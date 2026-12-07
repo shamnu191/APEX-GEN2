@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy import case, func
@@ -41,6 +41,8 @@ class Invoice(db.Model):
         Index("ix_invoices_receipt_created", "receipt", "created_at", "id"),
         Index("ix_invoices_payment_date", "payment_date", "id"),
         Index("ix_invoices_invoice_date", "invoice_date", "id"),
+        Index("ix_invoices_register_date_created_id",
+            text('invoice_date DESC NULLS LAST'),text('created_at DESC'),text('id DESC')),
         Index("ix_invoices_gr_status", "gr_status", "id"),
         Index("ix_invoices_cancelled_at", "cancelled_at", "id"),
         Index("ix_invoices_cancelled_actor", "cancelled_by_user_id", "cancelled_at", "id"),

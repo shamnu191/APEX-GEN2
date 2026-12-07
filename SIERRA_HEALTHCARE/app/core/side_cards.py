@@ -180,7 +180,7 @@ def authorized_catalog(user, modules=None):
             labels = {"supplier": "Customer" if current_workspace() == "life" else "Supplier", "item_count": "Item Count"}
         if key in INVOICE_KEYS:
             labels = {'item_count': 'Item Count', 'facility_name': 'Facility'}
-            spec['max_fields'] = 7
+            spec['max_fields'] = 10
             spec['invoice_specific'] = True
         for field in spec["fields"]:
             field["label"] = labels.get(field["id"], field["label"])
@@ -246,7 +246,7 @@ def _display_positions(spec, stored):
         pixels = pixels if isinstance(pixels, list) else []
         for index, old in enumerate(saved if isinstance(saved, list) else []):
             field = INVOICE_FIELD_ALIASES.get(old, old) if isinstance(old, str) else None
-            if field not in allowed or field in fields or len(fields) >= 7:
+            if field not in allowed or field in fields or len(fields) >= 10:
                 continue
             fields.append(field)
             width = pixels[index] if index < len(pixels) else None

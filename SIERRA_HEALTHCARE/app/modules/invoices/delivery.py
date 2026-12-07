@@ -23,7 +23,12 @@ def required_qty_expression():
 
 def delivery_register_subquery(invoice_ids=None):
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_coverage_subquery
-    coverage = invoice_coverage_subquery('invoice_register_exact_coverage')
+    # Bound the physical source calculations before any aggregation. Applying
+    # this condition only to the final invoice totals still reconciles every
+    # delivery in the workspace when the register requests a single page.
+    line_ids = (select(InvoiceLine.id).where(InvoiceLine.invoice_id.in_(invoice_ids))
+        if invoice_ids is not None else None)
+    coverage = invoice_coverage_subquery('invoice_register_exact_coverage', line_ids=line_ids)
     required = required_qty_expression()
     stmt = select(InvoiceLine.invoice_id,
         func.sum(required).label('delivery_required_qty'),

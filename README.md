@@ -1,4 +1,24 @@
-# APEX GEN2 0279
+# APEX GEN2 0280
+
+## Build 0280 — Healthcare invoice loading
+
+Continue the complete 0279 DigitalOcean application from this root. The Invoice
+register selects the requested page of authorized parent IDs before preparing
+its cards. Summary totals and filter suggestions load when their panels open;
+select an invoice to load its detail, and open Activity History for audit events.
+Card fields, invoice tracking and financial quantities keep their existing rules.
+
+Healthcare adds only the non-unique ordered paging index in
+`20261207_0280_invoice_paging`, following `20261207_0279_quick_modules` in each
+existing local/cloud history. The reviewed migration gate creates that index
+concurrently. The guided local updater preserves its existing atomic transaction
+and uses a short lock wait. Apply the pending revision through the documented
+migration workflow; do not reset, recreate or stamp either database.
+
+Sierra Life remains at `life_0014_quick_modules`. Keep the existing environment,
+Gunicorn, scheduler, SMTP, signed intercompany communication and separate
+SQLAlchemy sessions. No extra database, worker, cache service or dependency is
+introduced. Personal Quick Modules remains available in both workspaces.
 
 ## Build 0279 — personal Quick Modules on the ERP border
 
@@ -118,7 +138,7 @@ connection-picker labels remain unchanged. Transfer Out details show actual Area
 Facility Name and Delivery Mode from immutable confirmation snapshots or original
 source evidence, preserving distinct values and historical destinations.
 
-The included Healthcare head is 20261207_0279_quick_modules in both independent
+The included Healthcare head is 20261207_0280_invoice_paging in both independent
 local/cloud histories. Sierra Life's head is life_0014_quick_modules. Existing deployment
 configuration is unchanged; apply pending migrations through the approved gate.
 The two additive 0273 revisions retain Delivery Note descriptions and planned

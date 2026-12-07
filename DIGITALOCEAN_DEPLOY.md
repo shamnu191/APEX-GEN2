@@ -1,14 +1,14 @@
-# APEX GEN2 0279 — DigitalOcean configuration
+# APEX GEN2 0280 — DigitalOcean configuration
 
-## Existing DigitalOcean installation — Build 0279 quick check
+## Existing DigitalOcean installation — Build 0280 quick check
 
 The deployment ZIP contains the full application directly at its root. Use the
 existing GitHub repository and App Platform service, not either workspace as a
 separate application. Preserve the existing live environment and encrypted keys.
-The complete 0279 source includes the following migration heads; do not rename or
+The complete 0280 source includes the following migration heads; do not rename or
 rewrite these revisions to match the application build number:
 
-- Healthcare (cloud): `20261207_0279_quick_modules` (`defaultdb`).
+- Healthcare (cloud): `20261207_0280_invoice_paging` (`defaultdb`).
 - Sierra Life: `life_0014_quick_modules` (`apex_sierra_life`).
 
 For the existing approved PRE_DEPLOY job `apex-db-migrations`, retain
@@ -25,6 +25,30 @@ Take independent backups and verify migration status before publishing to the
 production branch. The review-only `deploy/app.yaml.example` is not a replacement
 for the existing live app specification. No cloud deployment or live database
 connection was performed during ZIP preparation. The existing migration histories and data-preserving upgrade path are retained.
+
+### Upgrade from deployed Build 0279
+
+If the live databases are already at the Build 0279 heads, Healthcare has exactly
+one new pending revision (`20261207_0280_invoice_paging`); Sierra Life has none.
+The new Healthcare migration is an additive, non-unique invoice-register index.
+The reviewed production migration path uses concurrent index creation. Actual
+pending revisions must be determined by the database gate, not the build label.
+
+**Deployment availability:** This build retains the existing strict schema-head
+readiness checks. Concurrent index creation reduces disruption from index
+building, but does not eliminate the possibility of HTTP 503 between committing
+the new Healthcare revision and the new web instance becoming ready. Schedule a
+quiet deployment window; do not disable either the migration gate or readiness
+checks. Zero-downtime schema compatibility requires a separately reviewed
+application change, including compatibility of the previously deployed version.
+
+**Package validation:** Python, Jinja and JavaScript syntax checks, all 561
+migration-manifest hashes and the migration graphs passed offline validation.
+All 559 migration files listed in Build 0279's manifests are unchanged. The
+Docker build, runtime startup, full pre-deploy gate and database migration were
+not verified in this packaging environment (runtime dependencies unavailable).
+Rehearse against restored database copies before a production release.
+
 The 0279 Quick Modules revisions add only the two initially empty preference
 tables in each workspace. An upgrade from the previously packaged Build 0275
 heads (`20261206_0273_dn_po_corrections` and `life_0013_notice_state`) also
@@ -35,7 +59,7 @@ Expected forward sequence if the live databases are still at those 0275 heads:
 
 | Workspace | Pending revisions in application order |
 | --- | --- |
-| Healthcare | `20261206_0276_line_workflow`, `20261206_0276_line_provenance`, `20261207_0277_invoice_header`, `20261207_0278_header_evidence`, `20261207_0279_quick_modules` |
+| Healthcare | `20261206_0276_line_workflow`, `20261206_0276_line_provenance`, `20261207_0277_invoice_header`, `20261207_0278_header_evidence`, `20261207_0279_quick_modules`, `20261207_0280_invoice_paging` |
 | Sierra Life | `life_0014_quick_modules` |
 
 The intervening Healthcare migrations include invoice tracking backfills and
@@ -46,14 +70,7 @@ Apply pending revisions through the existing authorized pre-deploy job. Do not
 change the existing deployment configuration merely to match the review-only
 example spec (which intentionally defaults to read-only `--check`).
 
-Package preparation compared all 548 previous 0275 manifest hashes against
-0279; all were retained unchanged. All 559 current manifest files and all five
-migration graphs passed the repository's offline integrity validator. Python,
-Jinja templates, JavaScript, JSON, requirements and example app-spec syntax were
-checked. These are source checks, not a Docker build or live migration test.
-The local verification environment does not have the complete pinned runtime
-installed, so the dependency-dependent pre-deploy command, web startup and
-restored-database rehearsal remain unverified.
+
 
 
 This complete release preserves both independent workspaces, the existing
@@ -97,7 +114,7 @@ It introduces no new migration, runtime dependency, service or database.
 
 Build 0271 includes source-backed Delivery Schedule outcomes and movement history,
 plus the preceding booked-stock staging and partial-issue progress update. As of
-Build 0279, the Healthcare head is `20261207_0279_quick_modules` in both local/cloud
+Build 0280, the Healthcare head is `20261207_0280_invoice_paging` in both local/cloud
 histories. The independent Sierra Life head is `life_0014_quick_modules`.
 The existing Build 0260 Healthcare revision adds one default-false flag on the response
 header, preserving historical fulfillment behavior and all business identities.
@@ -108,6 +125,21 @@ Preserve the existing DigitalOcean pre-deploy job and its currently approved
 with the example file below.
 
 The root run:app serves both independently configured workspaces. Preserve the existing App Platform application, web service, apex-db-migrations PRE_DEPLOY job, PostgreSQL cluster, encrypted variables, Gunicorn settings and connection pools. This package is prepared locally; no deployment is included.
+
+## Build 0280 Invoice paging index
+
+Healthcare adds `20261207_0280_invoice_paging` after the retained Quick Modules
+revision. It adds one non-unique index matching Invoice Date, creation time and
+permanent Invoice ID ordering. The existing reviewed `apex-db-migrations` path
+creates it concurrently while retaining the session advisory migration lock.
+An equivalent valid index is reused; an interrupted matching invalid index can
+be rebuilt safely. A conflicting definition stops with an actionable error.
+No invoice rows, relationships, financial quantities or Life schema are changed.
+
+The legacy guided local update path keeps its external transaction atomic and
+uses ordinary index creation with a short lock wait. Keep the existing selected
+migration profile and apply only revisions reported as pending. The application
+requires no increased worker count, pool size, timeout or additional service.
 
 ## Build 0279 Quick Modules migrations
 
@@ -129,8 +161,8 @@ conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261207_0279_quick_modules` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261207_0279_quick_modules` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261207_0280_invoice_paging` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261207_0280_invoice_paging` |
 | Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0014_quick_modules` |
 
 Build 0273 adds `20261206_0273_dn_workflow` after `20261205_0270_booked_staging`.

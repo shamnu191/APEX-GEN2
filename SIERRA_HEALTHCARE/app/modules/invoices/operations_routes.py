@@ -1,14 +1,16 @@
 """Existing Invoice blueprint endpoints for the Operations register."""
-from flask import jsonify, render_template, request, send_file, url_for
+from time import perf_counter
+from flask import current_app, jsonify, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from SIERRA_HEALTHCARE.app.core.security import permission_required, module_permissions
 from SIERRA_HEALTHCARE.app.core.presentation_preferences import PreferenceConflict
 from SIERRA_HEALTHCARE.app.extensions import db
 from . import operations_services as service
 from .services import InvoiceValidationError
 
-FILTER_KEYS=('action_required','sublist','q','operation_type','po_number','area','facility','date_from','date_to','cancelled_from','cancelled_to','cancelled_by','gr_status','workflow_status','payment_status','cancellation_status','delivery_status','queue','sort','page','per_page','status','missing','receipt','currency','selected')
+FILTER_KEYS=('action_required','sublist','q','operation_type','po_number','area','facility','date_from','date_to','cancelled_from','cancelled_to','cancelled_by','gr_status','workflow_status','payment_status','cancellation_status','delivery_status','queue','sort','page','per_page','status','missing','receipt','currency','selected','view','option_kind','option_q')
 
 
 def filters():
@@ -22,7 +24,7 @@ def filters():
 
 def preferences(sublist,payload=None):
     from SIERRA_HEALTHCARE.app.core.side_cards import definition,configuration,save_configuration
-    key='invoices.list_invoices' if sublist=='all' else 'invoices.'+sublist
+    key='invoices.list_invoices' if sublist in ('all','mixed') else 'invoices.'+sublist
     if payload is not None:return save_configuration(current_user,key,payload)
     return configuration(current_user,definition(current_user,key))
 
@@ -36,6 +38,9 @@ def bootstrap(sublist='all',full_view=False):
             [{'key':'cancelled','label':'Cancelled Invoices','workflow':'cancelled','url':url_for('invoices.cancelled')}],
         'permissions':service.permissions(current_user),'filters':filters(),
         'urls':{'list':url_for('invoices.api_list'),'preferences':url_for('invoices.api_preferences'),
+            'summary':url_for('invoices.api_summary'),'filter_options':url_for('invoices.api_filter_options'),
+            'history_template':url_for('invoices.api_history',invoice_id=0).replace('/0/','/{id}/'),
+            'connections_template':url_for('invoices.api_connections',invoice_id=0).replace('/0/','/{id}/'),
             'amend_template':url_for('invoices.amend_invoice',invoice_id=0).replace('/0/','/{id}/'),
             'pdf_template':url_for('invoices.invoice_pdf',invoice_id=0).replace('/0/','/{id}/'),
             'view_preferences':url_for('invoices.api_view_preferences'),
@@ -61,25 +66,64 @@ def register_routes(bp):
 
     def fail(exc,status):
         db.session.rollback()
-        return jsonify(ok=False,error=str(exc)),status
+        return jsonify(ok=False,error=str(exc)),status,{'Cache-Control':'no-store, private'}
+
+    def read_response(kind,load):
+        started=perf_counter();status=200
+        try:
+            # Match the existing Action Required read-projection convention.
+            # This expires with this request's transaction; it changes neither
+            # database settings nor worker, pool or timeout configuration.
+            db.session.execute(text('SET LOCAL jit = off'))
+            data=load()
+        except InvoiceValidationError as exc:
+            db.session.rollback();data={'ok':False,'error':str(exc)};status=400
+        except PermissionError as exc:
+            db.session.rollback();data={'ok':False,'error':str(exc)};status=403
+        except SQLAlchemyError as exc:
+            db.session.rollback();status=503
+            code=getattr(getattr(exc,'orig',None),'sqlstate',None)
+            # Never include SQL parameters, invoice references or customer data.
+            current_app.logger.warning('invoice_read_failed kind=%s timeout=%s sqlstate=%s elapsed_ms=%.1f',
+                kind,code=='57014',code or 'unknown',(perf_counter()-started)*1000)
+            data={'ok':False,'error':'This invoice '+kind.replace('_',' ')+' could not be loaded. Please retry this section.'}
+        elapsed=(perf_counter()-started)*1000
+        if elapsed>=1000 and status==200:
+            current_app.logger.info('invoice_read_slow kind=%s elapsed_ms=%.1f',kind,elapsed)
+        return jsonify(data),status,{'Cache-Control':'no-store, private','Server-Timing':f'invoice_{kind};dur={elapsed:.1f}'}
 
     @bp.get('/api/list')
     @login_required
     @view
     def api_list():
-        try:
-            data=service.list_data(current_user,filters());data['preferences']=preferences(service.normalize_sublist(request.args.get('sublist')))
-            return jsonify(data),200,{'Cache-Control':'no-store, private'}
-        except InvoiceValidationError as exc:return fail(exc,400)
-        except PermissionError as exc:return fail(exc,403)
+        return read_response('list',lambda:service.list_data(current_user,filters(),
+            preferences(service.normalize_sublist(request.args.get('sublist')))))
+
+    @bp.get('/api/summary')
+    @login_required
+    @view
+    def api_summary():return read_response('summary',lambda:service.summary_data(current_user,filters()))
+
+    @bp.get('/api/filter-options')
+    @login_required
+    @view
+    def api_filter_options():return read_response('filter_options',lambda:service.filter_options_data(current_user,filters()))
 
     @bp.get('/<int:invoice_id>/api')
     @login_required
     @view
     def api_detail(invoice_id):
-        try:return jsonify(ok=True,invoice=service.detail_data(current_user,invoice_id,request.args.get('sublist','all'))),200,{'Cache-Control':'no-store, private'}
-        except InvoiceValidationError as exc:return fail(exc,400)
-        except PermissionError as exc:return fail(exc,403)
+        return read_response('detail',lambda:dict(ok=True,invoice=service.detail_data(current_user,invoice_id,request.args.get('sublist','all'))))
+
+    @bp.get('/<int:invoice_id>/api/history')
+    @login_required
+    @view
+    def api_history(invoice_id):return read_response('history',lambda:service.history_data(current_user,invoice_id,request.args.get('cursor')))
+
+    @bp.get('/<int:invoice_id>/api/connections')
+    @login_required
+    @view
+    def api_connections(invoice_id):return read_response('connections',lambda:service.connections_data(current_user,invoice_id))
 
     @bp.route('/api/preferences',methods=['GET','POST'])
     @login_required
@@ -111,7 +155,7 @@ def register_routes(bp):
         if not isinstance(payload,dict):return fail(InvoiceValidationError('A valid JSON form is required.'),400)
         try:
             sublist=service.normalize_sublist(payload.get('sublist') or request.args.get('sublist','all'))
-            inline=handler in (service.update_gr,service.update_workflow,service.cancel_invoice)
+            inline=True
             before=None
             related_before={}
             aggregate_ids=aggregate_before=None

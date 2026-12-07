@@ -59,6 +59,7 @@ LABELS = {
     'review_required':'Review Required','submission_limit':'Marketplace Submission Limit',
     'awaiting_upload':'Awaiting Upload','submitted':'Submitted','approved':'Approved',
     'pod_pending':'POD Pending',
+    'uploaded':'Uploaded Invoices','unpaid':'Unpaid','partially_paid':'Partially Paid',
 }
 NEXT_ACTION = {
     'gr_pending':'Receive the required GR','reference_missing':'Record ASN Number',
@@ -85,6 +86,10 @@ QUEUE_SETS = {
     'mixed': ('all','gr_pending','ready_invoice_upload','payment_pending','paid','partial'),
     'cancelled': ('all',),
 }
+for _family,_queues in tuple(QUEUE_SETS.items()):
+    if _family!='cancelled':
+        _totals=('paid','unpaid','partially_paid') if _family=='direct' else ('gr_pending','gr_received','uploaded','paid','unpaid','partially_paid')
+        QUEUE_SETS[_family]=tuple(dict.fromkeys((*_queues,*_totals)))
 GR_LABELS = {'NO':'No GR/POD','POD':'POD Received','GR':'GR Received','REVIEW':'Receipt Needs Review'}
 REFERENCE_LABELS = {'asn_reference_missing':'ASN Reference Missing','waiting_gr':'Waiting GR',
     'proforma_missing':'Proforma Reference Missing','pending':'Pending','submitted':'Submitted',
@@ -361,13 +366,16 @@ def _po_completion_subquery(name='invoice_po_completion', *, order_ids=None):
     return stmt.group_by(OperationsOrderLine.operations_order_id).subquery(name)
 
 
-def _base_register(user, *, invoice_ids=None):
-    """One SQL row per fully authorized invoice, with no multiplicative history join."""
+def _base_register(user, *, invoice_ids=None, include_delivery=True, include_transfer_refs=True):
+    """Authoritative calculated rows, scoped *before* their aggregate inputs.
+
+    The list first selects parent IDs through ``register_queries``. Physical
+    coverage and transfer references are optional card fields and are omitted
+    unless requested; financial and workflow rules remain the same.
+    """
     from .delivery import delivery_register_subquery, delivery_status_expression
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_transfer_refs_subquery
-    from .line_workflows import canonical_operation_expr
-    op=canonical_operation_expr()
-    actual_type=case((InvoiceLine.operations_order_line_id.is_(None),'Direct Customers'),else_=func.coalesce(POType.name,OperationsOrderLine.type,'Review Required'))
+    from .line_workflows import source_operation_types
     line_ids=order_ids=None
     if invoice_ids is not None:
         if not isinstance(invoice_ids,SelectBase):invoice_ids=tuple(invoice_ids)
@@ -375,22 +383,12 @@ def _base_register(user, *, invoice_ids=None):
             .where(InvoiceLine.invoice_id.in_(invoice_ids)).distinct().cte('invoice_register_targets'))
         line_ids=select(targets.c.operations_order_line_id)
         order_ids=select(targets.c.operations_order_id)
-    doe=_invoice_doe_subquery('invoice_po_doe',line_ids=line_ids)
-    completion=_po_completion_subquery(order_ids=order_ids)
-    delivered_stmt=(select(OperationsBooking.operations_entry_id.label('line_id'),func.max(OperationsBooking.delivered_at).label('at'))
-        .where(OperationsBooking.status=='DELIVERED'))
-    if line_ids is not None:delivered_stmt=delivered_stmt.where(OperationsBooking.operations_entry_id.in_(line_ids))
-    delivered_at=delivered_stmt.group_by(OperationsBooking.operations_entry_id).subquery('invoice_delivery_time')
-    # Delivery coverage follows the canonical invoice issue sequence for each exact
-    # Operations line. Earlier partial invoices retain coverage; a later invoice
-    # cannot reuse their delivered quantity. This creates no inventory movement.
-    coverage_stmt=(select(InvoiceLine.id.label('invoice_line_id'),
-        func.sum(InvoiceLine.effective_qty).over(partition_by=InvoiceLine.operations_order_line_id,
-            order_by=(Invoice.created_at,Invoice.id,InvoiceLine.id),rows=(None,0)).label('required_delivery_qty'))
-        .join(Invoice,Invoice.id==InvoiceLine.invoice_id).where(Invoice.status=='ACTIVE'))
-    # Keep the entire selected line's issue sequence, not just changed invoices.
-    if line_ids is not None:coverage_stmt=coverage_stmt.where(InvoiceLine.operations_order_line_id.in_(line_ids))
-    coverage=coverage_stmt.subquery('invoice_delivery_coverage')
+    source_types=source_operation_types('invoice_register_source_types',line_ids=line_ids)
+    op=case((InvoiceLine.operations_order_line_id.is_(None),'direct_customers'),else_=source_types.c.operation_type)
+    actual_type=case((InvoiceLine.operations_order_line_id.is_(None),'Direct Customers'),else_=source_types.c.actual_type)
+    # Deprecated PO completion / DOE and issue-sequence delivery estimates are
+    # not consumed by any invoice surface. Physical coverage below uses the
+    # exact canonical delivery relationships, independently of financial status.
     # Retired amendment lines remain in issued history and authorization checks.
     # Current active metadata follows only effective financial lines; cancelled
     # records retain all of their actual historical source references.
@@ -414,15 +412,11 @@ def _base_register(user, *, invoice_ids=None):
         func.string_agg(func.distinct(OperationsOrder.external_po_number),', ').filter(current_line).label('po_number'),
         func.count(func.distinct(OperationsOrder.id)).filter(current_line).label('po_count'),func.min(OperationsOrder.id).filter(current_line).label('po_id'),
         func.string_agg(func.distinct(func.coalesce(InvoiceLine.hospital_store_snapshot,OperationsOrderLine.facility_name,OperationsOrderLine.hospital)),', ').filter(current_line).label('facility'),
-        func.string_agg(func.distinct(OperationsOrderLine.area),', ').filter(current_line).label('area'),
-        func.bool_and(or_(InvoiceLine.effective_qty==0,func.coalesce(OperationsOrderLine.delivered,0)+func.coalesce(doe.c.doe_qty,0)>=func.coalesce(coverage.c.required_delivery_qty,InvoiceLine.effective_qty))).label('delivery_confirmed'),
-        func.max(delivered_at.c.at).label('delivered_at'),func.bool_and(func.coalesce(completion.c.complete,False)).label('po_complete'))
+        func.string_agg(func.distinct(OperationsOrderLine.area),', ').filter(current_line).label('area'))
         .join(Invoice,Invoice.id==InvoiceLine.invoice_id)
         .outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id)
         .outerjoin(OperationsOrder,OperationsOrder.id==InvoiceLine.operations_order_id)
-        .join(Item,Item.id==InvoiceLine.item_id).outerjoin(POType,POType.id==OperationsOrderLine.po_type_id)
-        .outerjoin(coverage,coverage.c.invoice_line_id==InvoiceLine.id).outerjoin(completion,completion.c.order_id==OperationsOrder.id).outerjoin(delivered_at,delivered_at.c.line_id==OperationsOrderLine.id)
-        .outerjoin(doe,doe.c.operations_order_line_id==OperationsOrderLine.id))
+        .join(Item,Item.id==InvoiceLine.item_id).outerjoin(source_types,source_types.c.line_id==InvoiceLine.operations_order_line_id))
     # Treat an invoice as one record: do not disclose its hidden lines/totals.
     from .access import invoice_line_scope_predicate
     allowed=invoice_line_scope_predicate(user)
@@ -440,26 +434,12 @@ def _base_register(user, *, invoice_ids=None):
         evidence_stmt=evidence_stmt.where(or_(MarketplaceSubmission.operations_order_id.in_(order_ids),MarketplaceSubmission.id.in_(linked_submissions)))
     submission_evidence=evidence_stmt.group_by(MarketplaceSubmission.id).subquery('invoice_marketplace_evidence')
     slots_stmt=(select(MarketplaceSubmission.operations_order_id.label('po_id'),func.count(MarketplaceSubmission.id).label('used'),
-        func.bool_and(submission_evidence.c.has_nupco_gr).label('all_approved'),
-        func.count(MarketplaceSubmission.id).label('joinable'))
-        .join(submission_evidence,submission_evidence.c.submission_id==MarketplaceSubmission.id))
+        func.count(MarketplaceSubmission.id).label('joinable')))
     if order_ids is not None:slots_stmt=slots_stmt.where(MarketplaceSubmission.operations_order_id.in_(order_ids))
     slots=slots_stmt.group_by(MarketplaceSubmission.operations_order_id).subquery('invoice_marketplace_slots')
     effective_operation=case((and_(lines.c.po_type_count>1,~lines.c.invalid_operation),'mixed'),
         (InvoiceWorkflow.resolved_operation_type.is_not(None),InvoiceWorkflow.resolved_operation_type),
         (and_(lines.c.operation_count==1,lines.c.operation_candidate!='review'),lines.c.operation_candidate),else_='review')
-    # Required sibling invoice stages are evaluated against real canonical IDs.
-    sibling_stmt=(select(InvoiceLine.operations_order_id.label('po_id'),
-        func.bool_and(or_(Invoice.status=='CANCELLED',and_(InvoiceMarketplaceLink.id.is_not(None),
-            MarketplaceSubmission.external_reference.is_not(None),InvoiceWorkflow.nupco_gr_number.is_not(None),
-            Invoice.gr_status=='GR',InvoiceLine.financial_review_required.is_(False),Invoice.external_reconciliation_required.is_(False)))).label('all_ready'))
-        .join(Invoice,Invoice.id==InvoiceLine.invoice_id).outerjoin(InvoiceWorkflow,InvoiceWorkflow.invoice_id==Invoice.id)
-        .outerjoin(InvoiceMarketplaceLink,InvoiceMarketplaceLink.invoice_id==Invoice.id)
-        .outerjoin(MarketplaceSubmission,MarketplaceSubmission.id==InvoiceMarketplaceLink.submission_id)
-        .join(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id)
-        .outerjoin(POType,POType.id==OperationsOrderLine.po_type_id).where(op=='marketplace'))
-    if order_ids is not None:sibling_stmt=sibling_stmt.where(InvoiceLine.operations_order_id.in_(order_ids))
-    sibling=sibling_stmt.group_by(InvoiceLine.operations_order_id).subquery('invoice_marketplace_siblings')
     paid_stmt=(select(InvoicePayment.invoice_id.label('invoice_id'),func.max(InvoicePayment.id).label('payment_id'))
         .where(InvoicePayment.status=='PAID',InvoicePayment.payment_date.is_not(None),InvoicePayment.invoice_line_id.is_(None)))
     if invoice_ids is not None:paid_stmt=paid_stmt.where(InvoicePayment.invoice_id.in_(invoice_ids))
@@ -470,8 +450,8 @@ def _base_register(user, *, invoice_ids=None):
     last_cancellation=cancelled_stmt.group_by(InvoiceCancellation.invoice_id).subquery('invoice_last_cancellation')
     cancellation_record=aliased(InvoiceCancellation,name='invoice_last_cancellation_record')
     cancellation_actor=aliased(User,name='invoice_cancellation_actor')
-    physical=delivery_register_subquery(invoice_ids)
-    transfer_refs=invoice_transfer_refs_subquery('invoice_register_transfer_refs')
+    physical=delivery_register_subquery(invoice_ids) if include_delivery else None
+    transfer_refs=invoice_transfer_refs_subquery('invoice_register_transfer_refs',invoice_ids=invoice_ids) if include_transfer_refs else None
     from .historical_upload import EVIDENCE_ACTIONS as historical_import_actions
     historical = (select(InvoiceHistory.new_values).where(InvoiceHistory.invoice_id==Invoice.id,
         InvoiceHistory.action.in_(historical_import_actions)).order_by(InvoiceHistory.created_at.desc(),InvoiceHistory.id.desc())
@@ -493,10 +473,10 @@ def _base_register(user, *, invoice_ids=None):
         func.coalesce(lines.c.area,Invoice.city).label('area'),
         func.coalesce(func.nullif(func.btrim(Invoice.customer_name),''),lines.c.facility).label('customer_name'),
         Invoice.city,Invoice.customer_reference,
-        *[c for c in physical.c if c.name!='invoice_id'],
-        func.coalesce(transfer_refs.c.transfer_count,0).label('transfer_count'),
-        transfer_refs.c.first_reference.label('transfer_first_reference'),
-        transfer_refs.c.references.label('transfer_references'),transfer_refs.c.transfer_ids,
+        *([c for c in physical.c if c.name!='invoice_id'] if physical is not None else []),
+        *([func.coalesce(transfer_refs.c.transfer_count,0).label('transfer_count'),
+            transfer_refs.c.first_reference.label('transfer_first_reference'),
+            transfer_refs.c.references.label('transfer_references'),transfer_refs.c.transfer_ids] if transfer_refs is not None else []),
         effective_operation.label('operation_type'),
         InvoiceWorkflow.id.label('workflow_id'),InvoiceWorkflow.asn_delivery_date,InvoiceWorkflow.asn_added_at,InvoiceWorkflow.gr_added_at,
         InvoiceWorkflow.proforma_number,InvoiceWorkflow.proforma_added_at,InvoiceWorkflow.rgr_number,InvoiceWorkflow.rgr_added_at,
@@ -518,10 +498,8 @@ def _base_register(user, *, invoice_ids=None):
         and_(func.coalesce(historical_import,False),
             func.coalesce(historical.c.new_values['legacy_status_values'].astext,'{}')!='{}').label('historical_status_review'),
         MarketplaceSubmission.approved_at.label('marketplace_approved_at'),func.coalesce(slots.c.used,0).label('marketplace_used'),
-        func.coalesce(slots.c.joinable,0).label('marketplace_joinable'),func.coalesce(slots.c.all_approved,False).label('submissions_approved'),
-        func.coalesce(sibling.c.all_ready,False).label('marketplace_siblings_ready'))
-        .join(lines,lines.c.invoice_id==Invoice.id).join(physical,physical.c.invoice_id==Invoice.id)
-        .outerjoin(transfer_refs,transfer_refs.c.invoice_id==Invoice.id).outerjoin(InvoiceWorkflow,InvoiceWorkflow.invoice_id==Invoice.id)
+        func.coalesce(slots.c.joinable,0).label('marketplace_joinable'))
+        .join(lines,lines.c.invoice_id==Invoice.id).outerjoin(InvoiceWorkflow,InvoiceWorkflow.invoice_id==Invoice.id)
         .outerjoin(historical,literal(True))
         .outerjoin(last_paid_date,last_paid_date.c.invoice_id==Invoice.id).outerjoin(paid_record,paid_record.id==last_paid_date.c.payment_id)
         .outerjoin(last_cancellation,last_cancellation.c.invoice_id==Invoice.id)
@@ -530,9 +508,12 @@ def _base_register(user, *, invoice_ids=None):
         .outerjoin(InvoiceMarketplaceLink,InvoiceMarketplaceLink.invoice_id==Invoice.id)
         .outerjoin(MarketplaceSubmission,MarketplaceSubmission.id==InvoiceMarketplaceLink.submission_id)
         .outerjoin(submission_evidence,submission_evidence.c.submission_id==MarketplaceSubmission.id)
-        .outerjoin(slots,slots.c.po_id==lines.c.po_id).outerjoin(sibling,sibling.c.po_id==lines.c.po_id)).subquery('invoice_register_base')
+        .outerjoin(slots,slots.c.po_id==lines.c.po_id))
+    if physical is not None:base=base.join(physical,physical.c.invoice_id==Invoice.id)
+    if transfer_refs is not None:base=base.outerjoin(transfer_refs,transfer_refs.c.invoice_id==Invoice.id)
+    base=base.subquery('invoice_register_base')
     projection=workflow_projection(base.c,sql=True)
-    projection['physical_delivery_status']=delivery_status_expression(base.c)
+    if include_delivery:projection['physical_delivery_status']=delivery_status_expression(base.c)
     derived=select(base,*[value.label(key) for key,value in projection.items()]).subquery('invoice_register_status')
     since=case((derived.c.last_status==derived.c.workflow_status,derived.c.pending_since),else_=func.greatest(
         derived.c.gr_received_at,derived.c.asn_added_at,derived.c.gr_added_at,derived.c.proforma_added_at,derived.c.rgr_added_at,
@@ -580,8 +561,10 @@ def _filters_query(register,filters,*,include_queue=True):
             .outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id).where(InvoiceLine.invoice_id==register.c.id,
             or_(InvoiceLine.effective_qty>0,literal(sublist=='cancelled')),
             or_(Item.item_code.ilike(pattern),Item.nupco_code.ilike(pattern),Item.item_name.ilike(pattern),InvoiceLine.line_ref.ilike(pattern),
-                OperationsOrderLine.line_number.ilike(pattern),InvoiceLine.sales_rep_name_snapshot.ilike(pattern),InvoiceLine.tender_snapshot.ilike(pattern),InvoiceLine.hospital_store_snapshot.ilike(pattern))).exists())
-        stmt=stmt.where(or_(item_match,*[getattr(register.c,key).ilike(pattern) for key in ('invoice_number','po_number','facility','area','asn_number',
+                OperationsOrderLine.line_number.ilike(pattern),InvoiceLine.sales_rep_name_snapshot.ilike(pattern),InvoiceLine.tender_snapshot.ilike(pattern),InvoiceLine.hospital_store_snapshot.ilike(pattern)))
+            .limit(1).offset(0).exists())
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_transfer_reference_predicate
+        stmt=stmt.where(or_(item_match,invoice_transfer_reference_predicate(register.c.id,pattern),*[getattr(register.c,key).ilike(pattern) for key in ('invoice_number','po_number','facility','area','asn_number',
             'proforma_number','rgr_number','marketplace_reference','gr_number','nupco_gr_number','nupco_invoice_number','sus_number','customer_name','city','customer_reference')]))
     for key in ('area','facility','po_number'):
         value=str(filters.get(key) or '').strip()[:200]
@@ -648,6 +631,10 @@ def queue_predicate(r,key):
     if key=='partial':return and_(r.c.cancelled_qty>0,r.c.total_qty>0)
     if key=='cancelled':return fully_cancelled_predicate(r)
     if key=='gr_pending':return and_(r.c.operation_type!='direct_customers',r.c.gr_status!='GR',r.c.total_qty>0)
+    if key=='paid':return and_(r.c.total_qty>0,r.c.paid_complete.is_(True))
+    if key=='unpaid':return and_(r.c.total_qty>0,r.c.paid_complete.is_(False))
+    if key=='partially_paid':return and_(r.c.total_qty>0,r.c.paid_complete.is_(False),r.c.payment_status=='PARTIAL')
+    if key=='uploaded':return and_(r.c.total_qty>0,r.c.uploaded_complete.is_(True))
     if key=='payment_pending':return and_(r.c.total_qty>0,or_(r.c.workflow_status==key,and_(r.c.operation_type=='direct_customers',r.c.paid_complete.is_(False))))
     if key=='gr_number_pending':return r.c.workflow_status=='waiting_gr'
     if key in ('submitted','approved'):return and_(r.c.reference_status==key,r.c.total_qty>0)
@@ -665,7 +652,7 @@ def _card(row,*,money=True):
     status=row['workflow_status']
     card={key:row.get(key) for key in ('invoice_number','po_number','facility','area','customer_name','city','customer_reference','item_count','total_qty','gr_status',
         'payment_status','asn_number','rgr_number','marketplace_reference','gr_number','nupco_gr_number','nupco_invoice_number','review_required')}
-    card.update(id=str(row['id']),total_qty=int(row['total_qty']),total_qty_exact=str(row['total_qty']),original_qty_exact=str(row['original_qty']),invoice_date=_iso(row['invoice_date']),invoice_date_display=_date_display(row['invoice_date']),
+    card.update(id=str(row['id']),version=int(row['workflow_version']),total_qty=int(row['total_qty']),total_qty_exact=str(row['total_qty']),original_qty_exact=str(row['original_qty']),invoice_date=_iso(row['invoice_date']),invoice_date_display=_date_display(row['invoice_date']),
         pre_cancellation_qty_exact=str(row['pre_cancellation_qty']),pre_cancellation_qty=int(row['pre_cancellation_qty']),
         pre_cancellation_value=_money(row['pre_cancellation_value']) if money else None,
         cancelled_at=_iso(row.get('cancelled_at')),cancelled_at_display=_time_display(row.get('cancelled_at')),
@@ -700,74 +687,29 @@ def _card(row,*,money=True):
         'url':url_for('customer_delivery.details',transfer_id=identity)} for ref,identity in references]
     card['transfer_out_reference']=references[0][0]+(' (+'+str(len(references)-1)+')' if len(references)>1 else '') if references else 'No Reference'
     card['transfer_out_count']=len(references)
-    card['physical_delivery_status']=row['physical_delivery_status']
-    card['physical_delivery_label']=DELIVERY_LABELS.get(row['physical_delivery_status'],'Delivery Classification Review')
-    for key in ('delivery_required_qty','delivery_covered_qty','delivery_total_covered_qty','delivery_exempt_qty','delivery_review_lines'):
-        card[key]=str(row.get(key) or 0)
+    if 'transfer_references' not in row:
+        for key in ('transfer_out_references','transfer_out_reference','transfer_out_count'):card.pop(key,None)
+    if 'physical_delivery_status' in row:
+        card['physical_delivery_status']=row['physical_delivery_status']
+        card['physical_delivery_label']=DELIVERY_LABELS.get(row['physical_delivery_status'],'Delivery Classification Review')
+        for key in ('delivery_required_qty','delivery_covered_qty','delivery_total_covered_qty','delivery_exempt_qty','delivery_review_lines'):
+            card[key]=str(row.get(key) or 0)
     return card
 
 
-def list_data(user,filters):
-    require_permission(user,'view');sublist=normalize_sublist(filters.get('sublist'))
-    try:page=integer(filters.get('page') or 1,'Page');per_page=integer(filters.get('per_page') or 10,'Page size')
-    except InvoiceValidationError:raise
-    if per_page>500:raise InvoiceValidationError('Page size must be between 1 and 500 invoices.')
-    r=_base_register(user);scoped=_filters_query(r,filters)
-    count=int(db.session.scalar(select(func.count()).select_from(scoped.order_by(None).subquery())) or 0)
-    pages=max(1,math.ceil(count/per_page));page=min(page,pages)
-    sort=str(filters.get('sort') or 'newest')
-    if sort=='oldest':order=(r.c.invoice_date.asc().nulls_last(),r.c.created_at.asc(),r.c.id.asc())
-    elif sort=='oldest_pending':order=(r.c.action_pending_since.asc().nulls_last(),r.c.id.asc())
-    elif sort=='newest':order=(r.c.invoice_date.desc().nulls_last(),r.c.created_at.desc(),r.c.id.desc())
-    else:raise InvoiceValidationError('Choose a valid invoice sort order.')
-    rows=db.session.execute(scoped.order_by(*order).offset((page-1)*per_page).limit(per_page)).mappings().all()
-    selected_in_view=None
-    if filters.get('selected') not in (None,''):
-        selected=integer(filters['selected'],'Selected invoice ID')
-        selected_in_view=bool(db.session.scalar(select(scoped.with_only_columns(r.c.id).where(r.c.id==selected).exists())))
-    money=not permissions(user)['money_hidden']
-    items=[_card(row,money=money) for row in rows]
-    # Compact remarks use one bounded batch and never multiply money or record counts.
-    ids=[int(row['id']) for row in rows]
-    remarks=defaultdict(list)
-    if ids:
-        for iid,remark in db.session.execute(select(InvoiceRemark.invoice_id,InvoiceRemark.text).where(InvoiceRemark.invoice_id.in_(ids),InvoiceRemark.removed_at.is_(None)).order_by(InvoiceRemark.created_at.desc().nulls_last(),InvoiceRemark.id.desc())):
-            remarks[iid].append(remark)
-    for item in items:item['remarks']='\n\n'.join(remarks[int(item['id'])])
-    summary_base=_filters_query(r,filters,include_queue=False).subquery('invoice_summary_base')
-    family=view_family(sublist)
-    keys=QUEUE_SETS[family]
-    summary_value=summary_base.c.pre_cancellation_value if sublist=='cancelled' else summary_base.c.invoice_value
-    aggregate=[]
-    for idx,key in enumerate(keys):
-        pred=queue_predicate(summary_base,key)
-        aggregate.extend([func.count().filter(pred).label('count_'+str(idx)),func.coalesce(func.sum(summary_value).filter(pred),0).label('value_'+str(idx))])
-    totals=db.session.execute(select(*aggregate).select_from(summary_base)).one()
-    summaries=[{'key':key,'label':workflow_label(sublist,key),'count':int(totals[idx*2]),'value':None,'values_by_currency':{}} for idx,key in enumerate(keys)]
-    if money:
-        currency_aggregates=[summary_base.c.currency]
-        for idx,key in enumerate(keys):
-            currency_aggregates.append(func.sum(summary_value).filter(queue_predicate(summary_base,key)).label('value_'+str(idx)))
-        currencies=db.session.execute(select(*currency_aggregates).select_from(summary_base).group_by(summary_base.c.currency)).all()
-        for currency_row in currencies:
-            for idx,summary in enumerate(summaries):
-                if currency_row[idx+1] is not None:summary['values_by_currency'][currency_row.currency or 'UNRECORDED']=_money(currency_row[idx+1])
-        for summary in summaries:
-            if len(summary['values_by_currency'])==1:
-                summary['currency'],summary['value']=next(iter(summary['values_by_currency'].items()))
-            elif not summary['values_by_currency']:
-                summary['value']='0.000';summary['currency']=None
-    counts=_operation_counts(r)
-    options_stmt=select(r.c.area,r.c.facility).where(fully_cancelled_predicate(r) if sublist=='cancelled' else not_(fully_cancelled_predicate(r)))
-    if sublist not in ('all','cancelled'):options_stmt=options_stmt.where(_operation_predicate(r,sublist))
-    options=db.session.execute(options_stmt.distinct().limit(250)).all()
-    workflow_keys=(('cancelled',) if sublist=='cancelled' else ('pod_pending','payment_pending','paid','review_required') if family=='direct' else
-        tuple(k for k in LABELS if k not in ('all','no_gr_pod','pod_received','gr_received','partial','cancelled','gr_number_pending','awaiting_po_completion')))
-    return {'ok':True,'items':items,'selected_in_view':selected_in_view,'pagination':{'page':page,'per_page':per_page,'total':count,'pages':pages},
-        'summaries':summaries,'counts_by_operation':counts,
-        'filter_options':{'areas':sorted({r.area for r in options if r.area}), 'facilities':sorted({r.facility for r in options if r.facility}),
-            'workflow_statuses':[{'key':k,'label':workflow_label(sublist,k)} for k in workflow_keys],
-            'operations':list(OPERATION_BY_KEY.values())}}
+def list_data(user,filters,configuration=None):
+    from .register_services import list_data as load_page
+    return load_page(user,filters,configuration)
+
+
+def summary_data(user,filters):
+    from .register_services import summary_data as load_summary
+    return load_summary(user,filters)
+
+
+def filter_options_data(user,filters):
+    from .register_services import filter_options_data as load_options
+    return load_options(user,filters)
 
 
 def marketplace_listing_targets(invoice_id,payload):
@@ -805,49 +747,29 @@ def related_visible_listing_ids(invoice_id,payload):
 
 
 def listing_aggregate_state(user,invoice_ids,filters):
-    """Affected filtered counts and currency totals, without off-page cards.
+    """Only the affected matching-parent count for a shared-reference change.
 
-    Shared-reference changes can affect more invoices than the current page.
-    Reuse the authorized register and normal queue semantics, aggregating only
-    the selected invoice and its actual shared-submission IDs in PostgreSQL.
+    Summary panels are invalidated by the response and requested independently
+    if open. A status write never recalculates register-wide financial totals.
     """
-    register=_base_register(user,invoice_ids=invoice_ids)
-    scoped=_filters_query(register,filters).subquery('invoice_mutation_total_base')
-    total=int(db.session.scalar(select(func.count()).select_from(scoped)) or 0)
-    sublist=normalize_sublist(filters.get('sublist'))
-    family=view_family(sublist)
-    keys=QUEUE_SETS[family]
-    summary_base=_filters_query(register,filters,include_queue=False).subquery('invoice_mutation_summary_base')
-    summary_value=summary_base.c.pre_cancellation_value if sublist=='cancelled' else summary_base.c.invoice_value
-    counts=db.session.execute(select(*[func.count().filter(queue_predicate(summary_base,key))
-        .label('count_'+str(idx)) for idx,key in enumerate(keys)]).select_from(summary_base)).one()
-    summaries=[{'key':key,'count':int(counts[idx]),'values_by_currency':{}} for idx,key in enumerate(keys)]
-    if not permissions(user)['money_hidden']:
-        columns=[summary_base.c.currency,*[func.sum(summary_value)
-            .filter(queue_predicate(summary_base,key)).label('value_'+str(idx)) for idx,key in enumerate(keys)]]
-        for row in db.session.execute(select(*columns).select_from(summary_base).group_by(summary_base.c.currency)):
-            for idx,summary in enumerate(summaries):
-                if row[idx+1] is not None:summary['values_by_currency'][row.currency or 'UNRECORDED']=_money(row[idx+1])
-    return {'total':total,'summaries':summaries}
+    from .register_services import matching_query
+    require_permission(user,'view')
+    scoped=matching_query(user,{**filters,'sort':'newest'},invoice_ids=invoice_ids).subquery('invoice_mutation_matching_ids')
+    return {'total':int(db.session.scalar(select(func.count()).select_from(scoped)) or 0),'summaries':[]}
 
 
 def listing_state(user,invoice_id,filters):
-    """Project only the changed invoice against the currently visible filters.
-
-    Inline status saves can update or remove that one card without fetching a
-    new list page, resetting selection, or replacing the surrounding table.
-    """
-    register=_base_register(user,invoice_ids=(int(invoice_id),))
-    row=db.session.execute(select(register)).mappings().first()
+    """Compute a changed card once and test it against the active filters."""
+    register=select(_base_register(user,invoice_ids=(int(invoice_id),))).cte('invoice_changed_card').prefix_with('MATERIALIZED')
+    matched=_filters_query(register,filters).with_only_columns(register.c.id).exists().correlate(None)
+    row=db.session.execute(select(register,matched.label('matches_current_filters'))).mappings().first()
     if row is None:raise PermissionError('Invoice was not found in your authorized workspace and scope.')
-    matched=db.session.scalar(_filters_query(register,filters).with_only_columns(register.c.id).limit(1))
-    sublist=normalize_sublist(filters.get('sublist'))
-    family=view_family(sublist)
-    keys=QUEUE_SETS[family]
-    summary=db.session.execute(_filters_query(register,filters,include_queue=False).with_only_columns(
-        *[queue_predicate(register,key).label('queue_'+str(idx)) for idx,key in enumerate(keys)]).limit(1)).first()
-    summary_keys=[key for idx,key in enumerate(keys) if summary is not None and summary[idx]]
-    return {'matches':matched is not None,'summary':summary_keys,'card':_card(row,money=not permissions(user)['money_hidden'])}
+    card=_card(row,money=not permissions(user)['money_hidden'])
+    if str(filters.get('view') or '')=='full':
+        card['remarks']='\n\n'.join(db.session.scalars(select(InvoiceRemark.text).where(
+            InvoiceRemark.invoice_id==invoice_id,InvoiceRemark.removed_at.is_(None))
+            .order_by(InvoiceRemark.created_at.desc().nulls_last(),InvoiceRemark.id.desc())))
+    return {'matches':bool(row['matches_current_filters']),'summary':[],'card':card}
 
 
 def register_row(user,invoice_id):
@@ -869,7 +791,9 @@ def _load_invoice(user,invoice_id,*,lock=False,expected_version=None,active=Fals
     if lock:stmt=stmt.with_for_update().execution_options(populate_existing=True)
     invoice=db.session.scalar(stmt)
     if invoice is None:raise PermissionError('Invoice was not found in your authorized workspace and scope.')
-    register_row(user,invoice_id)
+    from .register_queries import authorized_ids
+    if db.session.scalar(authorized_ids(user).where(Invoice.id==invoice_id)) is None:
+        raise PermissionError('Invoice was not found in your authorized workspace and scope.')
     stmt=select(InvoiceLine).where(InvoiceLine.invoice_id==invoice_id).order_by(InvoiceLine.id)
     if lock:stmt=stmt.with_for_update().execution_options(populate_existing=True)
     lines=list(db.session.scalars(stmt))
@@ -1107,9 +1031,9 @@ def detail_data(user,invoice_id,sublist='all'):
     editable=bool((perms['workflow'] or perms['payment'] or (family=='direct' and perms['gr'])) and _belongs_operation(row,sublist) and row['operation_type'] in OPERATION_BY_KEY and row['total_qty']>0 and (not row['review_required'] or reference_review))
     if '*' in locks:
         keys={k for k in values};locks.update({key:locks['*'] for key in keys})
-    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_coverage_by_line_ids,invoice_delivery_details
-    physical_details=invoice_delivery_details(user,invoice_id)
-    exact_coverage=invoice_coverage_by_line_ids(line.id for line in lines)
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_delivery_details
+    physical_details=invoice_delivery_details(user,invoice_id,loaded=(invoice,lines))
+    exact_coverage={int(identity):int(quantity) for identity,quantity in physical_details['coverage_by_line'].items()}
     order_ids={line.operations_order_id for line in lines if line.operations_order_id is not None}
     order_numbers=dict(db.session.execute(select(OperationsOrder.id,OperationsOrder.external_po_number)
         .where(OperationsOrder.id.in_(order_ids))).all()) if order_ids else {}
@@ -1160,11 +1084,8 @@ def detail_data(user,invoice_id,sublist='all'):
         'created_at':_iso(r.created_at),'created_display':_time_display(r.created_at),'amount':_money(r.amount) if money else None,
         'remaining_value':_money(r.remaining_value) if money else None,'external_reconciliation_required':r.external_reconciliation_required,
         'reconciliation_reason':r.reconciliation_reason,'legacy':r.legacy,'lines':cancel_lines[int(r.id)]} for r in cancellations]
-    histories=[{'id':str(r.id),'reference':r.history_ref,'action':r.action,'actor_name':r.actor_name,'created_at':_iso(r.created_at),
-        'created_display':_time_display(r.created_at),'previous':_public_history(r.previous_values,money),'new':_public_history(r.new_values,money),'reason':r.reason}
-        for r in db.session.scalars(select(InvoiceHistory).where(InvoiceHistory.invoice_id==invoice_id).order_by(InvoiceHistory.id.desc()))]
-    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_reconciliation_evidence
-    histories=invoice_reconciliation_evidence(histories,invoice_id,user=user)
+    # Audit JSON is requested only when its section is opened; the primary
+    # preview needs neither every past event nor connection correction history.
     payment_records=list(db.session.scalars(select(InvoicePayment).where(InvoicePayment.invoice_id==invoice_id).order_by(InvoicePayment.id.desc())))
     payments=[{'id':str(r.id),'reference':r.payment_ref,'status':r.status,'external_reference':r.external_reference,
         'amount':_money(r.amount) if money and r.amount is not None else None,'payment_date':_date_display(r.payment_date),
@@ -1174,8 +1095,8 @@ def detail_data(user,invoice_id,sublist='all'):
     submissions=[];finals=[];final_link=None;asn_options=[]
     if row['po_count']==1:
         if family=='marketplace':
-            visible_register=_base_register(user)
-            visible_ids=select(visible_register.c.id)
+            from .register_queries import authorized_ids
+            visible_ids=authorized_ids(user)
             hidden_link=select(InvoiceMarketplaceLink.id).where(InvoiceMarketplaceLink.submission_id==MarketplaceSubmission.id,
                 InvoiceMarketplaceLink.invoice_id.not_in(visible_ids)).exists()
             for s in db.session.scalars(select(MarketplaceSubmission).where(MarketplaceSubmission.operations_order_id==row['po_id'],~hidden_link).order_by(MarketplaceSubmission.slot)):
@@ -1197,7 +1118,8 @@ def detail_data(user,invoice_id,sublist='all'):
             asn_options=[{'id':str(r.id),'reference':r.asn_number,'delivery_date':_iso(r.delivery_date)} for r in results]
     outcome=dict(card)
     from SIERRA_HEALTHCARE.app.modules.transfer_out.navigation import source_transfer_navigation
-    outcome['transfer_navigation']=source_transfer_navigation(user,'INVOICE',invoice_id)
+    outcome['transfer_navigation']=source_transfer_navigation(user,'INVOICE',invoice_id,
+        loaded=(invoice,lines),transfer_ids=row.get('transfer_ids') or [])
     from .amendments import blocked_reason
     amendment_reason = blocked_reason(invoice, workflow, row)
     delivery_permissions = module_permissions(user, 'customer_delivery')
@@ -1222,7 +1144,8 @@ def detail_data(user,invoice_id,sublist='all'):
             'delivery_status':card['physical_delivery_label'],'currency':invoice.currency},
         physical_delivery=physical_details,
         prepare_delivery_url=url_for('customer_delivery.prepare',invoice_id=invoice_id) if module_permissions(user,'customer_delivery').view and row['total_qty']>0 else None,
-        lines=line_rows,remarks=remarks,cancellations=cancel_rows,history=histories,payments=payments,permissions=perms,
+        lines=line_rows,remarks=remarks,cancellations=cancel_rows,history=[],history_deferred=True,
+        historical_connections=None,connections_deferred=True,payments=payments,permissions=perms,
         lifecycle=_lifecycle(invoice,row,workflow,payment_records,cancellations,final_link,money=money),
         workflow={'family':family,'values':values,'dates':dates,'locks':locks,
             'reconciliation_required':reference_review,
@@ -1233,12 +1156,33 @@ def detail_data(user,invoice_id,sublist='all'):
             'asn_booking_id':str(workflow.asn_booking_id) if workflow and workflow.asn_booking_id else None,
             'edit_url':url_for('invoices.'+row['operation_type'],selected=str(invoice_id)) if row['operation_type'] in OPERATION_BY_KEY and row['operation_type']!='mixed' else url_for('invoices.list_invoices',selected=str(invoice_id))},
         monetary_scale=3,rounding='ROUND_HALF_UP')
-    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_connection_history
-    outcome['historical_connections'] = invoice_connection_history(user, invoice_id)
     outcome['workflow']['historical_evidence']=bool(row.get('historical_document_import'))
     if row.get('historical_document_import'):
         outcome['workflow'].update(asn_options=[],marketplace_submissions=[],final_submissions=[])
     return outcome
+
+
+def history_data(user,invoice_id,cursor=None):
+    require_permission(user,'view')
+    from .register_queries import authorized_ids
+    if db.session.scalar(authorized_ids(user).where(Invoice.id==invoice_id)) is None:
+        raise PermissionError('Invoice was not found in your authorized workspace and scope.')
+    statement=select(InvoiceHistory).where(InvoiceHistory.invoice_id==invoice_id)
+    if cursor not in (None,''):statement=statement.where(InvoiceHistory.id<integer(cursor,'History cursor'))
+    records=list(db.session.scalars(statement.order_by(InvoiceHistory.id.desc()).limit(101)))
+    money=not permissions(user)['money_hidden']
+    histories=[{'id':str(r.id),'reference':r.history_ref,'action':r.action,'actor_name':r.actor_name,'created_at':_iso(r.created_at),
+        'created_display':_time_display(r.created_at),'previous':_public_history(r.previous_values,money),
+        'new':_public_history(r.new_values,money),'reason':r.reason} for r in records[:100]]
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_reconciliation_evidence
+    return {'ok':True,'history':invoice_reconciliation_evidence(histories,invoice_id,user=user),
+        'next_cursor':str(records[99].id) if len(records)>100 else None}
+
+
+def connections_data(user,invoice_id):
+    require_permission(user,'view')
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_connection_history
+    return {'ok':True,'historical_connections':invoice_connection_history(user,invoice_id)}
 
 
 def update_gr(user,invoice_id,payload):
@@ -2259,15 +2203,8 @@ def export_data(user,filters):
 
 
 def listing_absolute_state(user, filters):
-    """Current authorized counters for an acknowledgement replay only.
-
-    A replay may follow a lost successful response. Absolute aggregates repair
-    that client's stale counters without replaying a delta or fetching cards.
-    The normal aggregate service enforces the current filters and financial
-    visibility; operation counts use the same whole-invoice scope as the list.
-    """
-    require_permission(user, 'view')
-    state = listing_aggregate_state(user, None, filters)
-    register = _base_register(user)
-    counts = _operation_counts(register)
-    return {**state, 'counts_by_operation': counts}
+    """Repair a replay acknowledgement's counts without loading a summary."""
+    from .register_queries import authorized_ids,operation_rows
+    require_permission(user,'view')
+    state=listing_aggregate_state(user,None,filters)
+    return {**state,'counts_by_operation':_operation_counts(operation_rows(user=user))}

@@ -2,7 +2,7 @@
 from collections import defaultdict
 from SIERRA_HEALTHCARE.app.modules.delivery_notes.po_links import active_predicate as active_po_link
 from sqlalchemy import select, func, case, literal, union_all, and_, or_
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, joinedload
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine
 from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOut, TransferOutLine, TransferOutReturn, TransferOutReturnLine
@@ -19,6 +19,11 @@ def active_reconciliation_ids():
 
 def physical_quantities_subquery(name='customer_physical_net',transfer_line_ids=None):
     returned=confirmed_return_qty_by_transfer_line_subquery(name+'_returned')
+    if transfer_line_ids is not None:
+        # Retain the canonical confirmed-return predicate while placing the
+        # source restriction inside its GROUP BY, not around the resulting
+        # register-wide aggregate.
+        returned=returned.element.where(TransferOutReturnLine.transfer_out_line_id.in_(transfer_line_ids)).subquery(name+'_returned')
     previous=func.coalesce(func.sum(DeliveryPhysical.physical_qty).over(partition_by=DeliveryPhysical.transfer_out_line_id,
         order_by=DeliveryPhysical.id,rows=(None,-1)),0)
     raw=select(DeliveryPhysical.id.label('physical_id'),DeliveryPhysical.shipment_id,DeliveryPhysical.delivery_note_id,
@@ -46,7 +51,11 @@ def reconciled_physical_subquery(name='customer_reconciled_physical',reconciliat
         .join(physical,physical.c.physical_id==DeliveryReconciliationPhysical.delivery_physical_id)\
         .where(DeliveryReconciliationPhysical.reconciliation_id.in_(active_reconciliation_ids()))
     if physical_ids is not None:statement=statement.where(DeliveryReconciliationPhysical.delivery_physical_id.in_(physical_ids))
-    return statement.subquery(name)
+    if reconciliation_ids is None:return statement.subquery(name)
+    # The window must see competing reconciliations of each physical source.
+    # Restrict the returned rows only after assigning that shared quantity.
+    assigned=statement.subquery(name+'_source_budget')
+    return select(assigned).where(assigned.c.reconciliation_id.in_(reconciliation_ids)).subquery(name)
 
 
 def original_reconciliation_coverage_subquery(assigned,name='original_reconciliation_coverage',reconciliation_ids=None):
@@ -117,13 +126,19 @@ def coverage_rows_subquery(name='customer_effective_coverage',invoice_line_ids=N
     if invoice_line_ids is not None or note_line_ids is not None:
         direct_ids=select(DeliveryCoverage.id).where(DeliveryCoverage.invoice_line_id.in_(invoice_line_ids)) if invoice_line_ids is not None else select(DeliveryCoverage.id).where(DeliveryCoverage.delivery_note_line_id.in_(note_line_ids))
         reconciliation_ids=select(DeliveryReconciliationCoverage.reconciliation_id).where(DeliveryReconciliationCoverage.invoice_line_id.in_(invoice_line_ids)) if invoice_line_ids is not None else []
-        linked=select(DeliveryReconciliationPhysical.delivery_physical_id).where(DeliveryReconciliationPhysical.reconciliation_id.in_(reconciliation_ids))
-        transfer_ids=select(DeliveryPhysical.transfer_out_line_id).where(or_(DeliveryPhysical.original_coverage_id.in_(direct_ids),DeliveryPhysical.id.in_(linked)))
+        # Reconciled physical sources are calculated separately below. Direct
+        # coverage needs only the complete Transfer Out line partitions of its
+        # own Original sources.
+        transfer_ids=select(DeliveryPhysical.transfer_out_line_id).where(DeliveryPhysical.original_coverage_id.in_(direct_ids))
     physical=physical_quantities_subquery(name+'_physical',transfer_line_ids=transfer_ids)
     original=select(physical.c.original_coverage_id,func.sum(physical.c.net_qty).label('qty'))\
-        .where(physical.c.original_coverage_id.is_not(None)).group_by(physical.c.original_coverage_id).subquery(name+'_original')
+        .where(physical.c.original_coverage_id.is_not(None))
+    if direct_ids is not None:original=original.where(physical.c.original_coverage_id.in_(direct_ids))
+    original=original.group_by(physical.c.original_coverage_id).subquery(name+'_original')
     released=select(DeliveryCoverageAdjustment.coverage_id,func.sum(DeliveryCoverageAdjustment.released_qty).label('qty'))\
-        .where(DeliveryCoverageAdjustment.coverage_id.is_not(None)).group_by(DeliveryCoverageAdjustment.coverage_id).subquery(name+'_released')
+        .where(DeliveryCoverageAdjustment.coverage_id.is_not(None))
+    if direct_ids is not None:released=released.where(DeliveryCoverageAdjustment.coverage_id.in_(direct_ids))
+    released=released.group_by(DeliveryCoverageAdjustment.coverage_id).subquery(name+'_released')
     direct=select(DeliveryCoverage.invoice_line_id,DeliveryCoverage.delivery_note_line_id,
         DeliveryCoverage.id.label('coverage_id'),literal(None).cast(DeliveryCoverage.id.type).label('reconciliation_coverage_id'),
         case((DeliveryArrangement.method=='ORIGINAL',func.least(DeliveryCoverage.covered_qty,func.coalesce(original.c.qty,0))),
@@ -137,7 +152,11 @@ def coverage_rows_subquery(name='customer_effective_coverage',invoice_line_ids=N
     assigned=reconciled_physical_subquery(name+'_assigned',reconciliation_ids=reconciliation_ids)
     original_reconciled=original_reconciliation_coverage_subquery(assigned,name+'_original_reconciled',reconciliation_ids)
     adjustments=select(DeliveryCoverageAdjustment.reconciliation_coverage_id,func.sum(DeliveryCoverageAdjustment.released_qty).label('qty'))\
-        .where(DeliveryCoverageAdjustment.reconciliation_coverage_id.is_not(None)).group_by(DeliveryCoverageAdjustment.reconciliation_coverage_id).subquery(name+'_reconciliation_released')
+        .where(DeliveryCoverageAdjustment.reconciliation_coverage_id.is_not(None))
+    if reconciliation_ids is not None:
+        adjustment_ids=select(DeliveryReconciliationCoverage.id).where(DeliveryReconciliationCoverage.reconciliation_id.in_(reconciliation_ids))
+        adjustments=adjustments.where(DeliveryCoverageAdjustment.reconciliation_coverage_id.in_(adjustment_ids))
+    adjustments=adjustments.group_by(DeliveryCoverageAdjustment.reconciliation_coverage_id).subquery(name+'_reconciliation_released')
     recon=select(DeliveryReconciliationCoverage.invoice_line_id,literal(None).cast(DeliveryCoverage.delivery_note_line_id.type).label('delivery_note_line_id'),
         literal(None).cast(DeliveryCoverage.id.type).label('coverage_id'),DeliveryReconciliationCoverage.id.label('reconciliation_coverage_id'),
         case((DeliveryReconciliation.method=='ORIGINAL',func.coalesce(original_reconciled.c.covered_qty,0)),
@@ -183,7 +202,13 @@ def note_line_coverage(line_ids):
         .where(q.c.delivery_note_line_id.in_(ids)).group_by(q.c.delivery_note_line_id))}
 
 
-def invoice_transfer_refs_subquery(name='customer_invoice_transfer_refs',invoice_ids=None):
+def _invoice_transfer_paths(name, invoice_ids=None, transfer_ids=None):
+    """Canonical direct, reconciled DN/booking and pre-canonical invoice paths.
+
+    This identity-only stream deliberately performs no physical reconciliation
+    or return arithmetic. A repeated relationship is deduplicated only by the
+    caller that needs a display count; an IN search needs no such aggregate.
+    """
     direct=select(InvoiceLine.invoice_id,DeliveryShipment.transfer_out_id)\
         .join(DeliveryCoverage,DeliveryCoverage.invoice_line_id==InvoiceLine.id)\
         .join(DeliveryShipment,DeliveryShipment.id==DeliveryCoverage.shipment_id)\
@@ -198,7 +223,27 @@ def invoice_transfer_refs_subquery(name='customer_invoice_transfer_refs',invoice
         .where(TransferOut.source_type=='Invoice',TransferOut.source_record_id.is_not(None),TransferOut.status=='Confirmed',~select(DeliveryShipment.id).where(DeliveryShipment.transfer_out_id==TransferOut.id).exists())
     if invoice_ids is not None:
         direct=direct.where(InvoiceLine.invoice_id.in_(invoice_ids));reconciled=reconciled.where(InvoiceLine.invoice_id.in_(invoice_ids));legacy=legacy.where(TransferOut.source_record_id.in_(invoice_ids))
-    ids=union_all(direct,reconciled,legacy).subquery(name+'_paths')
+    if transfer_ids is not None:
+        direct=direct.where(DeliveryShipment.transfer_out_id.in_(transfer_ids))
+        reconciled=reconciled.where(DeliveryShipment.transfer_out_id.in_(transfer_ids))
+        legacy=legacy.where(TransferOut.id.in_(transfer_ids))
+    return union_all(direct,reconciled,legacy).subquery(name)
+
+
+def invoice_transfer_reference_predicate(invoice_id, pattern):
+    """Search every applicable invoice's actual confirmed Transfer Out refs.
+
+    The existing invoice permission predicate remains the caller's authority.
+    Matching references are resolved through the same permanent relationships
+    used by Show Transfer Out, including reconciled Delivery Note sources.
+    """
+    transfer_ids=select(TransferOut.id).where(TransferOut.status=='Confirmed',TransferOut.transfer_ref.ilike(pattern))
+    paths=_invoice_transfer_paths('invoice_search_transfer_paths',transfer_ids=transfer_ids)
+    return invoice_id.in_(select(paths.c.invoice_id))
+
+
+def invoice_transfer_refs_subquery(name='customer_invoice_transfer_refs',invoice_ids=None):
+    ids=_invoice_transfer_paths(name+'_paths',invoice_ids=invoice_ids)
     unique=select(ids.c.invoice_id,ids.c.transfer_out_id).distinct().subquery(name+'_unique')
     return select(unique.c.invoice_id,func.count(TransferOut.id).label('transfer_count'),
         func.min(TransferOut.transfer_ref).label('first_reference'),func.array_agg(TransferOut.transfer_ref).label('references'),
@@ -265,15 +310,34 @@ def invoice_reconciliation_evidence(value,invoice_id,*,user=None):
     return clean(value)
 
 
-def invoice_connection_history(user,invoice_id):
+def invoice_connection_history(user,invoice_id,*,loaded=None):
     """Historical references explicitly separate from live financial coverage."""
     from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _load_invoice
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNote
     from .models import DeliveryConnectionCorrection
-    invoice,lines=_load_invoice(user,int(invoice_id));ids=[line.id for line in lines]
-    direct=list(db.session.scalars(select(DeliveryCoverage).where(DeliveryCoverage.invoice_line_id.in_(ids)).order_by(DeliveryCoverage.id)))
+    invoice,lines=loaded if loaded is not None else _load_invoice(user,int(invoice_id))
+    if int(invoice.id)!=int(invoice_id):raise ValueError('Invoice history scope does not match the requested invoice.')
+    ids=[line.id for line in lines]
+    direct=list(db.session.scalars(select(DeliveryCoverage).where(DeliveryCoverage.invoice_line_id.in_(ids))
+        .options(joinedload(DeliveryCoverage.shipment).joinedload(DeliveryShipment.transfer),
+            joinedload(DeliveryCoverage.shipment).joinedload(DeliveryShipment.arrangement)).order_by(DeliveryCoverage.id)))
     reconciled=list(db.session.scalars(select(DeliveryReconciliation).where(DeliveryReconciliation.id.in_(
         select(DeliveryReconciliationCoverage.reconciliation_id).where(DeliveryReconciliationCoverage.invoice_line_id.in_(ids)))).order_by(DeliveryReconciliation.id)))
+    reconciliation_ids=[row.id for row in reconciled]
+    physical_by_reconciliation=defaultdict(list);coverage_by_reconciliation=defaultdict(list);note_ids=set()
+    if reconciliation_ids:
+        for rid,physical in db.session.execute(select(DeliveryReconciliationPhysical.reconciliation_id,DeliveryPhysical)
+                .join(DeliveryPhysical,DeliveryPhysical.id==DeliveryReconciliationPhysical.delivery_physical_id)
+                .where(DeliveryReconciliationPhysical.reconciliation_id.in_(reconciliation_ids))
+                .options(joinedload(DeliveryPhysical.shipment).joinedload(DeliveryShipment.transfer)).order_by(DeliveryPhysical.id)):
+            physical_by_reconciliation[rid].append(physical)
+            if physical.delivery_note_id:note_ids.add(physical.delivery_note_id)
+        for row in db.session.scalars(select(DeliveryReconciliationCoverage).where(
+                DeliveryReconciliationCoverage.reconciliation_id.in_(reconciliation_ids),DeliveryReconciliationCoverage.invoice_line_id.in_(ids))
+                .order_by(DeliveryReconciliationCoverage.id)):
+            coverage_by_reconciliation[row.reconciliation_id].append(row)
+    note_rows={row.id:row for row in db.session.execute(select(DeliveryNote.id,DeliveryNote.note_ref,DeliveryNote.note_date)
+        .where(DeliveryNote.id.in_(note_ids)))} if note_ids else {}
     transfers={};notes={};connections=[];corrections=set()
     for coverage in direct:
         shipment=coverage.shipment;transfer=shipment.transfer
@@ -283,16 +347,14 @@ def invoice_connection_history(user,invoice_id):
             'active':coverage.revoked_correction_id is None,'transfer_ids':[str(transfer.id)],'delivery_note_ids':[]})
         if coverage.revoked_correction_id:corrections.add(coverage.revoked_correction_id)
     for reconciliation in reconciled:
-        actual=list(db.session.scalars(select(DeliveryPhysical).join(DeliveryReconciliationPhysical,DeliveryReconciliationPhysical.delivery_physical_id==DeliveryPhysical.id)
-            .where(DeliveryReconciliationPhysical.reconciliation_id==reconciliation.id).order_by(DeliveryPhysical.id)))
         tids=set();nids=set()
-        for physical in actual:
+        for physical in physical_by_reconciliation[reconciliation.id]:
             transfer=physical.shipment.transfer;tids.add(transfer.id)
             transfers[transfer.id]={'id':str(transfer.id),'reference':transfer.transfer_ref,'date':transfer.transfer_date.isoformat()}
             if physical.delivery_note_id:
-                note=db.session.get(DeliveryNote,physical.delivery_note_id);nids.add(note.id)
+                note=note_rows[physical.delivery_note_id];nids.add(note.id)
                 notes[note.id]={'id':str(note.id),'reference':note.note_ref,'date':note.note_date.isoformat()}
-        for coverage in db.session.scalars(select(DeliveryReconciliationCoverage).where(DeliveryReconciliationCoverage.reconciliation_id==reconciliation.id,DeliveryReconciliationCoverage.invoice_line_id.in_(ids))):
+        for coverage in coverage_by_reconciliation[reconciliation.id]:
             connections.append({'kind':'RECONCILED','id':str(coverage.id),'reference':coverage.coverage_ref,'reconciliation_id':str(reconciliation.id),
                 'reconciliation_ref':reconciliation.reconciliation_ref,'method':reconciliation.method,'invoice_line_id':str(coverage.invoice_line_id),
                 'covered_qty':str(coverage.covered_qty),'active':reconciliation.revoked_correction_id is None,
@@ -668,67 +730,116 @@ def booking_invoice_amendment_credits(invoice_line_ids):
     return {int(line_id):int(quantity) for line_id,quantity in rows}
 
 
-def invoice_delivery_details(user,invoice_id):
+def invoice_delivery_details(user,invoice_id,*,loaded=None,coverage_by_line=None):
+    """Load one invoice's physical detail with a fixed set of scoped batches.
+
+    All shared-source windows retain their complete source partitions. Only the
+    resulting invoice connections, selected shipments and their actual physical
+    lines are serialized. Callers that already authorized/loaded this invoice
+    can pass ``loaded=(invoice, lines)`` to avoid repeating that work.
+    """
     from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _load_invoice
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNote
     from SIERRA_HEALTHCARE.app.modules.items.models import Item
+    from SIERRA_HEALTHCARE.app.modules.locations.models import Location
     from SIERRA_HEALTHCARE.app.modules.locations.display import location_display_name
-    invoice,lines=_load_invoice(user,int(invoice_id))
-    by_line={line.id:line for line in lines};physical=physical_quantities_subquery('invoice_details_physical')
-    direct_ids=list(db.session.scalars(select(DeliveryCoverage.shipment_id).where(DeliveryCoverage.invoice_line_id.in_(by_line),DeliveryCoverage.revoked_correction_id.is_(None)).distinct()))
-    recon_ids=list(db.session.scalars(select(DeliveryReconciliationCoverage.reconciliation_id).where(DeliveryReconciliationCoverage.invoice_line_id.in_(by_line),DeliveryReconciliationCoverage.reconciliation_id.in_(active_reconciliation_ids())).distinct()))
-    source_physical=list(db.session.scalars(select(DeliveryReconciliationPhysical.delivery_physical_id).where(DeliveryReconciliationPhysical.reconciliation_id.in_(recon_ids)))) if recon_ids else []
-    shipments=list(db.session.scalars(select(DeliveryShipment).where(or_(DeliveryShipment.id.in_(direct_ids),DeliveryShipment.id.in_(
-        select(DeliveryPhysical.shipment_id).where(DeliveryPhysical.id.in_(source_physical))))).order_by(DeliveryShipment.id)))
-    result=[];groups=[];cov=invoice_coverage_by_line_ids(by_line);transfers=set()
-    direct_values,reconciled_values=invoice_coverage_by_association(by_line)
     from SIERRA_HEALTHCARE.app.core.delivery_cost_access import item_cost_visibility_predicate
+    invoice,lines=loaded if loaded is not None else _load_invoice(user,int(invoice_id))
+    if int(invoice.id)!=int(invoice_id):raise ValueError('Invoice detail scope does not match the requested invoice.')
+    by_line={line.id:line for line in lines}
+    direct_rows=list(db.session.scalars(select(DeliveryCoverage).where(
+        DeliveryCoverage.invoice_line_id.in_(by_line),DeliveryCoverage.revoked_correction_id.is_(None)).order_by(DeliveryCoverage.id)))
+    reconciled_rows=list(db.session.execute(select(DeliveryReconciliationCoverage,
+        DeliveryReconciliation.method,DeliveryReconciliation.reconciliation_ref)
+        .join(DeliveryReconciliation,DeliveryReconciliation.id==DeliveryReconciliationCoverage.reconciliation_id)
+        .where(DeliveryReconciliationCoverage.invoice_line_id.in_(by_line),DeliveryReconciliation.revoked_correction_id.is_(None))
+        .order_by(DeliveryReconciliationCoverage.id)))
+    # Most historical invoices have no physical relationship. Do not build any
+    # reconciliation windows for that common case, or invent delivery evidence.
+    if not direct_rows and not reconciled_rows:
+        return {'rows':[],'groups':[],'transfer_count':0,'coverage_by_line':{}}
+    recon_ids={row[0].reconciliation_id for row in reconciled_rows}
+    recon_shipments=defaultdict(set)
+    if recon_ids:
+        for rid,sid in db.session.execute(select(DeliveryReconciliationPhysical.reconciliation_id,DeliveryPhysical.shipment_id)
+                .join(DeliveryPhysical,DeliveryPhysical.id==DeliveryReconciliationPhysical.delivery_physical_id)
+                .where(DeliveryReconciliationPhysical.reconciliation_id.in_(recon_ids)).distinct()):
+            recon_shipments[int(sid)].add(int(rid))
+    shipment_ids={row.shipment_id for row in direct_rows}|set(recon_shipments)
+    shipments=list(db.session.scalars(select(DeliveryShipment).where(DeliveryShipment.id.in_(shipment_ids))
+        .options(joinedload(DeliveryShipment.transfer),joinedload(DeliveryShipment.arrangement)).order_by(DeliveryShipment.id)))
     actual_ids=set(db.session.scalars(select(TransferOutLine.item_id).join(DeliveryPhysical,DeliveryPhysical.transfer_out_line_id==TransferOutLine.id)
-        .where(DeliveryPhysical.shipment_id.in_([row.id for row in shipments])).distinct()))
-    visible=set(db.session.scalars(select(Item.id).where(Item.id.in_(actual_ids),item_cost_visibility_predicate(user))))
+        .where(DeliveryPhysical.shipment_id.in_(shipment_ids)).distinct()))
+    visible=set(db.session.scalars(select(Item.id).where(Item.id.in_(actual_ids),item_cost_visibility_predicate(user)))) if actual_ids else set()
     if actual_ids!=visible:
+        cov=coverage_by_line if coverage_by_line is not None else invoice_coverage_by_line_ids(by_line)
         return {'rows':[],'groups':[],'restricted':True,'transfer_count':len({row.transfer_out_id for row in shipments}),
             'coverage_by_line':{str(k):str(v) for k,v in cov.items()}}
-    shown_reconciliation_coverage=set()
+    direct_values,reconciled_values=invoice_coverage_by_association(by_line)
+    cov=defaultdict(int)
+    direct_by_shipment=defaultdict(list)
+    for row in direct_rows:
+        direct_by_shipment[row.shipment_id].append(row)
+        cov[row.invoice_line_id]+=direct_values.get(row.id,0)
+    reconciled_by_id={}
+    for row,method,reference in reconciled_rows:
+        reconciled_by_id.setdefault(row.reconciliation_id,[]).append((row,method,reference))
+        cov[row.invoice_line_id]+=reconciled_values.get(row.id,0)
+    if coverage_by_line is not None:cov=coverage_by_line
+    physical=physical_quantities_subquery('invoice_details_physical',transfer_line_ids=
+        select(DeliveryPhysical.transfer_out_line_id).where(DeliveryPhysical.shipment_id.in_(shipment_ids)))
+    physical_by_shipment=defaultdict(list)
+    transfer_line_ids=set();note_ids=set()
+    for raw in db.session.execute(select(physical,DeliveryPhysical.physical_ref)
+            .join(DeliveryPhysical,DeliveryPhysical.id==physical.c.physical_id)
+            .where(physical.c.shipment_id.in_(shipment_ids)).order_by(physical.c.physical_id)).mappings():
+        physical_by_shipment[raw['shipment_id']].append(raw)
+        transfer_line_ids.add(raw['transfer_out_line_id'])
+        if raw['delivery_note_id']:note_ids.add(raw['delivery_note_id'])
+    transfer_lines={row.id:row for row in db.session.scalars(select(TransferOutLine).where(TransferOutLine.id.in_(transfer_line_ids))
+        .options(joinedload(TransferOutLine.item),joinedload(TransferOutLine.location).joinedload(Location.warehouse)))} if transfer_line_ids else {}
+    notes=dict(db.session.execute(select(DeliveryNote.id,DeliveryNote.note_ref).where(DeliveryNote.id.in_(note_ids))).all()) if note_ids else {}
+    items={row.id:row for row in db.session.execute(select(Item.id,Item.item_name,Item.item_code).where(Item.id.in_({line.item_id for line in lines})))}
+    returns_by_line=defaultdict(list)
+    if transfer_line_ids:
+        for lid,rid,ref,when,qty in db.session.execute(select(TransferOutReturnLine.transfer_out_line_id,
+                TransferOutReturn.id,TransferOutReturn.return_ref,TransferOutReturn.created_at,TransferOutReturnLine.return_qty)
+                .join(TransferOutReturn,TransferOutReturn.id==TransferOutReturnLine.return_id)
+                .where(TransferOutReturnLine.transfer_out_line_id.in_(transfer_line_ids),TransferOutReturn.status=='Confirmed')
+                .order_by(TransferOutReturnLine.id)):
+            returns_by_line[lid].append({'return_id':str(rid),'reference':ref,'date':when.isoformat(),'quantity':str(qty)})
+    result=[];groups=[];transfers=set();shown_reconciliation_coverage=set()
     for shipment in shipments:
-        transfer=shipment.transfer;transfers.add(transfer.id)
-        coverages=[]
-        for row in db.session.scalars(select(DeliveryCoverage).where(DeliveryCoverage.shipment_id==shipment.id,DeliveryCoverage.invoice_line_id.in_(by_line),DeliveryCoverage.revoked_correction_id.is_(None))):
-            line=by_line[row.invoice_line_id];coverages.append({'coverage_id':str(row.id),'invoice_line_id':str(line.id),
-                'invoice_line_ref':line.line_ref,'original_item_name':line.item.item_name,'original_item_code':line.item.item_code,
+        transfer=shipment.transfer;transfers.add(transfer.id);coverages=[]
+        for row in direct_by_shipment[shipment.id]:
+            line=by_line[row.invoice_line_id];item=items[line.item_id]
+            coverages.append({'coverage_id':str(row.id),'invoice_line_id':str(line.id),
+                'invoice_line_ref':line.line_ref,'original_item_name':item.item_name,'original_item_code':item.item_code,
                 'covered_qty':str(direct_values.get(row.id,0)),'recorded_covered_qty':str(row.covered_qty),
                 'connection_method':shipment.arrangement.method})
-        for row in db.session.scalars(select(DeliveryReconciliationCoverage).where(DeliveryReconciliationCoverage.reconciliation_id.in_(recon_ids),
-                DeliveryReconciliationCoverage.invoice_line_id.in_(by_line),DeliveryReconciliationCoverage.reconciliation_id.in_(
-                    select(DeliveryReconciliationPhysical.reconciliation_id).join(DeliveryPhysical,DeliveryPhysical.id==DeliveryReconciliationPhysical.delivery_physical_id)
-                    .where(DeliveryPhysical.shipment_id==shipment.id)))):
-            # A pooled connection can span several actual Transfer Outs. Its
-            # financial coverage is one relationship, displayed once per invoice.
-            if row.id in shown_reconciliation_coverage:continue
-            shown_reconciliation_coverage.add(row.id)
-            reconciliation=db.session.get(DeliveryReconciliation,row.reconciliation_id)
-            line=by_line[row.invoice_line_id];coverages.append({'reconciliation_coverage_id':str(row.id),'invoice_line_id':str(line.id),
-                'invoice_line_ref':line.line_ref,'original_item_name':line.item.item_name,'original_item_code':line.item.item_code,
-                'covered_qty':str(reconciled_values.get(row.id,0)),'recorded_covered_qty':str(row.covered_qty),
-                'connection_method':reconciliation.method,'reconciliation_id':str(reconciliation.id),
-                'reconciliation_ref':reconciliation.reconciliation_ref})
+        for rid in sorted(recon_shipments[shipment.id]):
+            for row,method,reference in reconciled_by_id.get(rid,()):
+                # One pooled financial relationship can use multiple Transfer
+                # Outs; retain its quantity exactly once in the rendered view.
+                if row.id in shown_reconciliation_coverage:continue
+                shown_reconciliation_coverage.add(row.id)
+                line=by_line[row.invoice_line_id];item=items[line.item_id]
+                coverages.append({'reconciliation_coverage_id':str(row.id),'invoice_line_id':str(line.id),
+                    'invoice_line_ref':line.line_ref,'original_item_name':item.item_name,'original_item_code':item.item_code,
+                    'covered_qty':str(reconciled_values.get(row.id,0)),'recorded_covered_qty':str(row.covered_qty),
+                    'connection_method':method,'reconciliation_id':str(rid),'reconciliation_ref':reference})
         group={'shipment_id':str(shipment.id),'shipment_ref':shipment.shipment_ref,'arrangement_id':str(shipment.arrangement_id),
             'arrangement_ref':shipment.arrangement.arrangement_ref,'method':shipment.arrangement.method,
             'transfer_id':str(transfer.id),'transfer_ref':transfer.transfer_ref,'transfer_date':transfer.transfer_date.isoformat(),
             'coverage':coverages,'physical':[]}
-        for raw in db.session.execute(select(physical,DeliveryPhysical.physical_ref).join(DeliveryPhysical,DeliveryPhysical.id==physical.c.physical_id)
-                .where(physical.c.shipment_id==shipment.id).order_by(physical.c.physical_id)).mappings():
-            transfer_line=db.session.get(TransferOutLine,raw['transfer_out_line_id']);item=transfer_line.item
-            note=db.session.get(DeliveryNote,raw['delivery_note_id']) if raw['delivery_note_id'] else None
-            returns=[{'return_id':str(rid),'reference':ref,'date':when.isoformat(),'quantity':str(qty)} for rid,ref,when,qty in db.session.execute(
-                select(TransferOutReturn.id,TransferOutReturn.return_ref,TransferOutReturn.created_at,TransferOutReturnLine.return_qty)
-                .join(TransferOutReturnLine,TransferOutReturnLine.return_id==TransferOutReturn.id)
-                .where(TransferOutReturnLine.transfer_out_line_id==transfer_line.id,TransferOutReturn.status=='Confirmed'))]
+        for raw in physical_by_shipment[shipment.id]:
+            transfer_line=transfer_lines[raw['transfer_out_line_id']];item=transfer_line.item
+            note_id=raw['delivery_note_id']
             itemrow={'physical_id':str(raw['physical_id']),'physical_ref':raw['physical_ref'],'item_id':str(item.id),'item_name':item.item_name,'item_code':item.item_code,
                 'batch':transfer_line.batch,'mfg_date':transfer_line.mfg_date.isoformat() if transfer_line.mfg_date else None,
                 'exp_date':transfer_line.exp_date.isoformat() if transfer_line.exp_date else None,'location':location_display_name(transfer_line.location),
                 'physical_qty':str(raw['physical_qty']),'returned_qty':str(raw['physical_qty']-raw['net_qty']),'net_physical_qty':str(raw['net_qty']),
-                'delivery_note_id':str(note.id) if note else None,'delivery_note_ref':note.note_ref if note else None,'returns':returns}
+                'delivery_note_id':str(note_id) if note_id else None,'delivery_note_ref':notes.get(note_id),'returns':returns_by_line[transfer_line.id]}
             group['physical'].append(itemrow)
             result.append({**{k:v for k,v in group.items() if k not in ('physical','coverage')},**itemrow,
                 'coverage':coverages if len(group['physical'])==1 else [],'covered_qty':str(sum(int(c['covered_qty']) for c in coverages)) if len(group['physical'])==1 else None,
@@ -737,7 +848,6 @@ def invoice_delivery_details(user,invoice_id):
                 'invoice_line_ref':coverages[0]['invoice_line_ref'] if len(coverages)==1 else None})
         groups.append(group)
     return {'rows':result,'groups':groups,'transfer_count':len(transfers),'coverage_by_line':{str(k):str(v) for k,v in cov.items()}}
-
 
 def additional_note_delivery_commitments_by_line_ids(line_ids):
     """Extra DN quantity beyond the existing canonical delivery/booking guard."""

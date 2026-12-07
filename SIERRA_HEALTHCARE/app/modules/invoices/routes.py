@@ -62,6 +62,11 @@ def _money_hidden() -> bool:
     return bool(scope_for_user(current_user).restricted)
 
 
+def _public_import_result(result):
+    """The receipt keeps every identity; the browser needs only its summary."""
+    return {key:value for key,value in result.items() if key!='invoice_ids'}
+
+
 def _filters() -> dict:
     return {
         key: request.args.get(key, "")
@@ -624,7 +629,7 @@ def excel_save():
         replay=begin_idempotent_import(claims)
         if replay is not None:
             db.session.rollback()
-            return jsonify(ok=True, **replay, message="This confirmed workbook was already imported.", redirect=url_for("invoices.list_invoices"))
+            return jsonify(ok=True, **_public_import_result(replay), message="This confirmed workbook was already imported.", redirect=url_for("invoices.list_invoices"))
         raw_rows=parse_invoice_workbook(data)
         preview=universal_preview(raw_rows,current_user,options=options,include_money=not _money_hidden(),lock=True)
         if not preview['ok']:
@@ -647,7 +652,7 @@ def excel_save():
         filename=_invoice_excel_filename()
         record_import(claims,**result,file_name=filename)
         db.session.commit()
-        return jsonify(ok=True, **result, message=f"{result['invoice_count']} invoice(s) processed. {result['summary']['new_lines']} new line(s), {result['summary']['proposed_updates']} update(s); re-imported lines were preserved without additional quantity.", redirect=url_for("invoices.list_invoices"))
+        return jsonify(ok=True, **_public_import_result(result), message=f"{result['invoice_count']} invoice(s) processed. {result['summary']['new_lines']} new line(s), {result['summary']['proposed_updates']} update(s); re-imported lines were preserved without additional quantity.", redirect=url_for("invoices.list_invoices"))
     except PermissionError as exc:
         db.session.rollback()
         return jsonify(ok=False,error=str(exc)),403

@@ -1,14 +1,16 @@
-# Local setup and update — APEX GEN2 0279
+# Local setup and update — APEX GEN2 0280
 
 Use this complete application in a clean folder. Preserve your existing local configuration and user uploads. Apply pending migrations using the existing independent database histories. No production deployment is included.
 
-Build 0279 adds the approved personal Quick Modules border panel in both
-workspaces and retains all 0278 invoice corrections. Healthcare's latest
-migration is `20261207_0279_quick_modules`; Life's is
-`life_0014_quick_modules`. These additive migrations create empty user preference
-and ordered shortcut tables. They do not change existing users, business records
-or permissions. Each user's saved shortcuts and icon position belong only to
-that user and workspace and are restored from PostgreSQL after login.
+Build 0280 updates Healthcare Invoice loading with parent-ID pagination,
+on-demand summaries/filter choices, selected-invoice detail and scoped delivery
+queries. Its latest Healthcare revision is `20261207_0280_invoice_paging`, an
+additive ordered index following `20261207_0279_quick_modules` in the selected
+local/cloud history. Existing financial and physical records are unchanged.
+Life remains at `life_0014_quick_modules`; this build adds no Life revision.
+
+Personal Quick Modules preferences remain independent per user and workspace in
+PostgreSQL, including shortcut order and the saved border position.
 
 Click the tab on the middle of the right ERP border, then use Settings to select
 and arrange permitted submodules. Choose Save My Shortcuts to keep the selection;
@@ -35,7 +37,7 @@ Stop the local APEX process. From the extracted `APEX_GEN2` folder in Windows Co
 .venv\Scripts\python.exe -m apex_runtime.migration_integrity
 .venv\Scripts\python.exe tools\database.py healthcare status
 .venv\Scripts\python.exe tools\database.py life status
-.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0279-preview.json
+.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0280-preview.json
 .venv\Scripts\python.exe tools\database.py life preview --file life-0014-preview.json
 ```
 
@@ -57,7 +59,7 @@ If preceding Healthcare revisions are pending, Build 0259 corrects only proven D
 Replace each confirmation placeholder with that workspace preview’s exact hash:
 
 ```bat
-.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0279-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
+.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0280-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
 .venv\Scripts\python.exe tools\database.py life apply --file life-0014-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
 .venv\Scripts\python.exe tools\database.py healthcare verify
 .venv\Scripts\python.exe tools\database.py life verify

@@ -722,7 +722,7 @@ _policy('auto_allocation.upload_page', get_edit=('operations_booked_qty',), edit
 _ENDPOINT_POLICIES["list_pagination.save_preference"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
 
 # Healthcare Operations invoice-specific capabilities; each service also checks scope.
-for _ep in ('api_list','api_detail','bags_tender','direct_purchase','formula_tender','celiac_tender','low_protein_tender','gluten_free_tender','marketplace','hospital_po','direct_customers','cancelled'):
+for _ep in ('api_list','api_detail','api_summary','api_filter_options','api_history','api_connections','bags_tender','direct_purchase','formula_tender','celiac_tender','low_protein_tender','gluten_free_tender','marketplace','hospital_po','direct_customers','cancelled'):
     _policy('invoices.'+_ep,view=('invoices',))
 _ENDPOINT_POLICIES['invoices.api_preferences']={'GET':(('invoices','view'),),'POST':(('invoices','view'),)}
 for _ep,_key in (('api_gr','invoices_gr'),('api_workflow','invoices_workflow'),('api_remarks','invoices_remarks'),('api_review','invoices_workflow')):

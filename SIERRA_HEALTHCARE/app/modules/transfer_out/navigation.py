@@ -44,7 +44,7 @@ def physical_booking_source_predicate(transfer_id):
         OperationsBooking.fulfillment_owner_booking_id.in_(path.correlate(TransferOut))) for path in paths))
 
 
-def visible_transfer_statement(user, statement):
+def visible_transfer_statement(user, statement, *, transfer_ids=None):
     """Keep exact navigation inside the existing item and document scopes.
 
     Warehouse View remains the module gate. Related document *scope* does not
@@ -76,14 +76,23 @@ def visible_transfer_statement(user, statement):
         allowed = or_(allowed, OperationsBooking.booking_header_id.in_(select(ASNBooking.id)))
     hidden_bookings = (select(OperationsBooking.id).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id)
         .where(physical_bookings, ~func.coalesce(allowed, False)).correlate(TransferOut))
-    paths = _transfer_invoice_lines('navigation_scope_invoice_paths')
+    paths = _transfer_invoice_lines('navigation_scope_invoice_paths', transfer_ids=transfer_ids)
     hidden_invoices = (select(paths.c.transfer_out_id).join(InvoiceLine, InvoiceLine.id == paths.c.invoice_line_id)
         .join(Item, Item.id == InvoiceLine.item_id).outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
         .where(paths.c.transfer_out_id == TransferOut.id, ~func.coalesce(invoice_line_scope_predicate(user), False)))
     requests = operations_delivery_request_statement(user=user).with_only_columns(DeliveryRequest.id).order_by(None)
+    if transfer_ids is not None:
+        connected_requests = select(TransferOut.delivery_request_id).where(TransferOut.id.in_(transfer_ids)).correlate(None).union(
+            select(DeliveryShipment.delivery_request_id).where(DeliveryShipment.transfer_out_id.in_(transfer_ids)).correlate(None))
+        requests = requests.where(DeliveryRequest.id.in_(connected_requests))
     hidden_requests = select(DeliveryShipment.id).where(DeliveryShipment.transfer_out_id == TransferOut.id,
         DeliveryShipment.delivery_request_id.is_not(None), DeliveryShipment.delivery_request_id.not_in(requests))
     note_ids = visible_notes(user).with_only_columns(DeliveryNote.id).order_by(None)
+    if transfer_ids is not None:
+        connected_notes = select(DeliveryPhysical.delivery_note_id).join(DeliveryShipment,
+            DeliveryShipment.id == DeliveryPhysical.shipment_id).where(DeliveryShipment.transfer_out_id.in_(transfer_ids)).correlate(None).union(
+                select(TransferOut.source_record_id).where(TransferOut.id.in_(transfer_ids),TransferOut.source_type == 'Delivery Note').correlate(None))
+        note_ids = note_ids.where(DeliveryNote.id.in_(connected_notes))
     hidden_notes = (select(DeliveryPhysical.id).join(DeliveryShipment, DeliveryShipment.id == DeliveryPhysical.shipment_id)
         .where(DeliveryShipment.transfer_out_id == TransferOut.id, DeliveryPhysical.delivery_note_id.is_not(None),
             DeliveryPhysical.delivery_note_id.not_in(note_ids)))
@@ -109,7 +118,7 @@ def _booking_transfer_ids(booking_ids):
     return select(paths.c[0]).where(paths.c[0].is_not(None)).distinct()
 
 
-def source_transfer_ids(user, kind, source_id):
+def source_transfer_ids(user, kind, source_id, *, loaded=None, transfer_ids=None):
     """Authorize the source and return its exact confirmed physical IDs."""
     kind = str(kind or '').upper()
     identity = _identity(source_id)
@@ -119,9 +128,16 @@ def source_transfer_ids(user, kind, source_id):
     if kind == 'INVOICE':
         from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _load_invoice
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_transfer_refs_subquery
-        invoice, _ = _load_invoice(user, identity)
-        refs = invoice_transfer_refs_subquery('navigation_invoice_transfers', invoice_ids=[identity])
-        ids = db.session.scalar(select(refs.c.transfer_ids)) or []
+        invoice, _ = loaded if loaded is not None else _load_invoice(user, identity)
+        if int(invoice.id) != identity:
+            raise ValueError('Invoice navigation scope does not match the requested invoice.')
+        if transfer_ids is not None:
+            if loaded is None:
+                raise ValueError('Reusing invoice Transfer Out IDs requires the authorized invoice context.')
+            ids = tuple(_identity(value) for value in transfer_ids)
+        else:
+            refs = invoice_transfer_refs_subquery('navigation_invoice_transfers', invoice_ids=[identity])
+            ids = db.session.scalar(select(refs.c.transfer_ids)) or []
         label = 'Invoice ' + invoice.invoice_number
         query = select(TransferOut.id).where(TransferOut.id.in_(ids))
     elif kind == 'ASN':
@@ -166,13 +182,19 @@ def source_transfer_ids(user, kind, source_id):
     return kind, identity, label, rows
 
 
-def source_transfer_navigation(user, kind, source_id):
-    kind, identity, label, rows = source_transfer_ids(user, kind, source_id)
+def source_transfer_navigation(user, kind, source_id, *, loaded=None, transfer_ids=None):
+    """Reuse an authorized invoice's scoped IDs while retaining every TO gate.
+
+    ``loaded`` and ``transfer_ids`` are internal read results, never request
+    input. Other callers continue to authorize and resolve the source normally.
+    """
+    kind, identity, label, rows = source_transfer_ids(user, kind, source_id, loaded=loaded, transfer_ids=transfer_ids)
     permitted = bool(module_permissions(user, 'transfer_out').view)
     visible = set()
     if permitted and rows:
+        identities = [row.id for row in rows]
         visible = set(db.session.scalars(visible_transfer_statement(user,
-            select(TransferOut.id).where(TransferOut.id.in_([row.id for row in rows])))))
+            select(TransferOut.id).where(TransferOut.id.in_(identities)), transfer_ids=identities)))
     permitted = permitted and all(row.id in visible for row in rows)
     references = [{'id': str(row.id), 'reference': row.transfer_ref,
         'url': url_for('transfer_out.list_transfers', open_transfer=row.id,
