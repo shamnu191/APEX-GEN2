@@ -12,6 +12,7 @@ from SIERRA_HEALTHCARE.app.core.models import AuditEvent, ReferenceCounter, User
 from SIERRA_HEALTHCARE.app.modules.table_layouts.models import TableLayout, TableLayoutColumn, UserTableLayout, UserTableLayoutColumn  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.admin_reversals.models import AdminActionReversal  # noqa: F401
 from SIERRA_HEALTHCARE.app.core.navigation_models import NavigationMainOverride, NavigationSubOverride  # noqa: F401 - registers metadata
+from SIERRA_HEALTHCARE.app.core.quick_module_models import UserQuickModulesPreference, UserQuickModuleShortcut  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.core.permissions import endpoint_policy
 from SIERRA_HEALTHCARE.app.core.navigation import NAV_MODE_SIDEBAR, all_modules_navigation, current_page_title, launcher_modules, normalize_navigation_mode, quick_launcher_modules, sidebar_sections
 from SIERRA_HEALTHCARE.app.core.preferences import APPEARANCE_LIGHT, normalize_appearance_theme
@@ -468,6 +469,8 @@ def create_app(config_class=Config):
         module_loading = loading_context(nav_modules, page_title) if current_user.is_authenticated else None
         from SIERRA_HEALTHCARE.app.core.launcher_preferences import settings as launcher_settings
         launcher_preference = launcher_settings(current_user) if current_user.is_authenticated else {"position": "CENTER", "design": "MODERN", "version": 0}
+        from SIERRA_HEALTHCARE.app.core.quick_modules import state as quick_modules_settings
+        quick_modules_preference = quick_modules_settings(current_user, request.endpoint, modules=nav_modules) if current_user.is_authenticated and not current_user.must_change_password else None
         return {
             "app_name": workspace["workspace_name"] if current_user.is_authenticated else "APEX Gen2",
             "nav_icon": render_icon,
@@ -475,6 +478,7 @@ def create_app(config_class=Config):
             "appearance_theme": appearance_theme,
             "navigation_launcher_mode": nav_mode == "MODULE_LAUNCHER",
             "launcher_preference": launcher_preference,
+            "quick_modules_state": quick_modules_preference,
             "navigation_modules": nav_modules,
             "quick_navigation_modules": quick_nav_modules,
             "sidebar_navigation_sections": sidebar_nav_sections,

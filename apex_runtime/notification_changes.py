@@ -21,7 +21,8 @@ ROOT_BY_TABLE = {value: key for key, value in ROOT_TABLES.items() if key != 'acc
 IGNORED = frozenset(('notifications', 'notification_email_deliveries', 'notification_sales_po_events',
     'task_messages', 'invoice_remarks', 'invoice_history', 'audit_events', 'reference_counters',
     'user_dashboard_layouts', 'user_dashboard_widgets', 'user_notification_preferences',
-    'user_quick_modules', 'federation_sessions', 'factory_purchase_order_documents',
+    'user_quick_modules', 'user_quick_module_preferences', 'user_quick_module_shortcuts',
+    'federation_sessions', 'factory_purchase_order_documents',
     'factory_response_draft_lines'))
 USER_FIELDS = frozenset(('is_active', 'is_admin', 'staff_access', 'is_factory_account',
     'access_status', 'must_change_password'))

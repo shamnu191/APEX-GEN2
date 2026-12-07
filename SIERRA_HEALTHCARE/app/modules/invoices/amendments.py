@@ -234,12 +234,11 @@ def _historical_matches(lines, *, lock=False):
 
 
 def _capacity(user, lines, source_ids):
-    """Return only the current invoice's own exact financial/booking credits."""
+    """Financial capacity plus this invoice's own exact effective contribution."""
     from .commitments import source_capacity_by_line_ids
-    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import booking_invoice_amendment_credits
     ids = sorted(set(source_ids))
     tracking = tracking_quantity_snapshots_by_line_ids(ids)
-    available = source_capacity_by_line_ids(user, tracking)
+    available = source_capacity_by_line_ids(user, tracking, financial=True)
     matches = _historical_matches(lines)
     current_qty, own_new, historical, recorded_match = defaultdict(int), defaultdict(int), defaultdict(int), defaultdict(int)
     for line in lines:
@@ -263,10 +262,11 @@ def _capacity(user, lines, source_ids):
         for identity, count in recorded_match.items():
             if identity in states:
                 future_historical[identity] = min(count, historical[identity] + states[identity].unmatched_qty)
-    booking = booking_invoice_amendment_credits(line.id for line in lines)
     limits = {}
     for identity in ids:
-        room = int(available.get(identity, 0)) + own_new[identity] + int(booking.get(identity, 0))
+        # Bookings/holds are operational commitments and confer no second
+        # financial credit. All repeated invoice rows are aggregated above.
+        room = int(available.get(identity, 0)) + own_new[identity]
         limits[identity] = {'capacity': room, 'own_contribution': own_new[identity],
             'historical_qty': historical[identity], 'existing_qty': current_qty[identity],
             'max_qty': max(current_qty[identity], max(0, room) + future_historical.get(identity, 0)),
@@ -332,12 +332,18 @@ def options(user, invoice_id, *, include_money=True, operations_order_id=None, o
         facts = list(db.session.execute(statement.outerjoin(POType, POType.id == OperationsOrderLine.po_type_id)
             .with_only_columns(OperationsOrderLine.id, OperationsOrderLine.line_number,
                 OperationsOrderLine.price_wo_vat, OperationsOrderLine.vat_rate,
+                POType.workflow_key.label('type_workflow'), POType.canonical_type_id,
                 func.coalesce(POType.name, OperationsOrderLine.type).label('type_name'))
             .order_by(OperationsOrderLine.id)))
         from .operations_services import operation_key
+        celiac_ids = set(db.session.scalars(select(POType.id).where(POType.workflow_key == 'CELIAC_TENDER')))
         eligible = []
         for fact in facts:
-            if row['operation_type'] != DIRECT_CUSTOMERS and operation_key(fact.type_name) != row['operation_type']:
+            operation = ('celiac_tender' if fact.type_workflow == 'CELIAC_TENDER' or fact.canonical_type_id in celiac_ids
+                else operation_key(fact.type_name))
+            if operation == 'review':
+                if len(problems) < 20:
+                    problems.append(f'Line {fact.line_number}: unsupported or missing canonical PO Type {fact.type_name!r}. Correct this source PO line before adding it.')
                 continue
             if limits[fact.id]['max_qty'] <= 0:
                 continue
@@ -532,8 +538,10 @@ def _prepare(user, invoice_id, payload, *, lock=False):
                 and old.item_id == source.item_id)
             if source.id not in eligible and not (same_identity and qty <= old.effective_qty):
                 raise InvoiceValidationError('A revised Sales PO Line is inactive, cancelled, closed or outside your authorized scope.')
-            if row['operation_type'] != DIRECT_CUSTOMERS and _context(source)['operation_type'] != row['operation_type']:
-                raise InvoiceValidationError('Revised PO lines must preserve this invoice’s operation type.')
+            if _context(source)['operation_type'] == 'review':
+                saved_type = (source.po_type.name if source.po_type else None) or source.type
+                raise InvoiceValidationError(f'PO {source.order.external_po_number} / Line {source.line_number}: '
+                    f'unsupported or missing canonical PO Type {saved_type!r}. Correct this source PO line before amending it.')
             if entry.get('item_id') is not None and (not old or not same_identity) and entry['item_id'] != source.item_id:
                 raise InvoiceValidationError('The proposed Item ID does not match the actual selected Sales PO Line.')
             finance = _amounts(old, qty) if same_identity else canonical_financial_snapshot(source, qty, currency=invoice.currency, default_missing=False)

@@ -514,7 +514,7 @@ def invoice_quick_view(invoice_id: int):
             return getattr(self.line,key)
     return render_template(
         "invoices/_quick_view.html", invoice=invoice, lines=[EffectiveLine(line) for line in lines], money_hidden=not include_money,
-        active_invoice_remarks=canonical['remarks'],
+        active_invoice_remarks=canonical['remarks'], canonical=canonical,
         total_qty=sum(row.effective_qty for row in lines),
         total_value=sum((row.effective_value for row in lines), Decimal("0.000")) if include_money else None,
     )
@@ -589,7 +589,8 @@ def excel_preview_page():
     try:
         return jsonify(preview_page(payload.get('preview_cache_token'), current_user,
             page=payload.get('page', 1), per_page=payload.get('per_page', 10),
-            search=payload.get('q', ''), status=payload.get('status', '')))
+            search=payload.get('q', ''), status=payload.get('status', ''),
+            view=payload.get('view', 'invoices'), invoice_key=payload.get('invoice_key')))
     except InvoiceValidationError as exc:
         return jsonify(ok=False, error=str(exc)), 400
 
@@ -646,7 +647,7 @@ def excel_save():
         filename=_invoice_excel_filename()
         record_import(claims,**result,file_name=filename)
         db.session.commit()
-        return jsonify(ok=True, **result, message=f"{result['invoice_count']} invoice(s) processed. {result['summary']['new_lines']} new line(s), {result['summary']['proposed_updates']} update(s); duplicates preserved without additional quantity.", redirect=url_for("invoices.list_invoices"))
+        return jsonify(ok=True, **result, message=f"{result['invoice_count']} invoice(s) processed. {result['summary']['new_lines']} new line(s), {result['summary']['proposed_updates']} update(s); re-imported lines were preserved without additional quantity.", redirect=url_for("invoices.list_invoices"))
     except PermissionError as exc:
         db.session.rollback()
         return jsonify(ok=False,error=str(exc)),403
@@ -667,7 +668,7 @@ def excel_save():
 @login_required
 @invoices_edit_required
 def excel_errors():
-    from SIERRA_HEALTHCARE.app.core.upload_errors import error_workbook_bytes
+    from .upload_errors import error_workbook_bytes
     try:
         cached = request.form.get('preview_cache_token')
         if cached:

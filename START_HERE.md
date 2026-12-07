@@ -1,6 +1,20 @@
-# Local setup and update — APEX GEN2 0275
+# Local setup and update — APEX GEN2 0279
 
 Use this complete application in a clean folder. Preserve your existing local configuration and user uploads. Apply pending migrations using the existing independent database histories. No production deployment is included.
+
+Build 0279 adds the approved personal Quick Modules border panel in both
+workspaces and retains all 0278 invoice corrections. Healthcare's latest
+migration is `20261207_0279_quick_modules`; Life's is
+`life_0014_quick_modules`. These additive migrations create empty user preference
+and ordered shortcut tables. They do not change existing users, business records
+or permissions. Each user's saved shortcuts and icon position belong only to
+that user and workspace and are restored from PostgreSQL after login.
+
+Click the tab on the middle of the right ERP border, then use Settings to select
+and arrange permitted submodules. Choose Save My Shortcuts to keep the selection;
+Cancel discards it. Drag the tab to change sides or height; its location saves
+automatically. There are no automatic shortcuts. The existing Modules launcher
+and Home shortcut settings remain available as before.
 
 ## Configuration
 
@@ -21,8 +35,8 @@ Stop the local APEX process. From the extracted `APEX_GEN2` folder in Windows Co
 .venv\Scripts\python.exe -m apex_runtime.migration_integrity
 .venv\Scripts\python.exe tools\database.py healthcare status
 .venv\Scripts\python.exe tools\database.py life status
-.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0273-preview.json
-.venv\Scripts\python.exe tools\database.py life preview --file life-0013-preview.json
+.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0279-preview.json
+.venv\Scripts\python.exe tools\database.py life preview --file life-0014-preview.json
 ```
 
 Review each local database identity, pending revisions and its returned `sha256`.
@@ -34,17 +48,17 @@ tables. Existing
 confirmed physical records, invoice values, identities and audit history remain
 unchanged. Planned assignments do not count as delivered quantities. Rehearse
 pending revisions on restored copies before applying them to important databases.
-Life head remains `life_0013_notice_state`. Keep the existing Healthcare
+Life head is `life_0014_quick_modules`. Keep the existing Healthcare
 local/cloud migration profile; never switch an applied lineage. No extra database,
 container or background worker is required.
 
-If preceding Healthcare revisions are pending, Build 0259 corrects only proven Direct Entry availability reservations while retaining their audited history; the ASN revision adds its optional parent Proforma Number column, while the Celiac revision adds configuration, denomination revision references and frozen request calculations. Existing business identities, quantities and historical snapshots are retained. No new Life migration is required.
+If preceding Healthcare revisions are pending, Build 0259 corrects only proven Direct Entry availability reservations while retaining their audited history; the ASN revision adds its optional parent Proforma Number column, while the Celiac revision adds configuration, denomination revision references and frozen request calculations. Existing business identities, quantities and historical snapshots are retained. The preceding Healthcare changes did not require a Life migration; apply the new 0279 Life preference migration as reported by the current preview.
 
 Replace each confirmation placeholder with that workspace preview’s exact hash:
 
 ```bat
-.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0273-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
-.venv\Scripts\python.exe tools\database.py life apply --file life-0013-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
+.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0279-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
+.venv\Scripts\python.exe tools\database.py life apply --file life-0014-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
 .venv\Scripts\python.exe tools\database.py healthcare verify
 .venv\Scripts\python.exe tools\database.py life verify
 .venv\Scripts\python.exe tools\reconcile_notifications.py healthcare

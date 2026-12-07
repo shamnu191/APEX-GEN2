@@ -1,0 +1,216 @@
+"""Global Quick Modules: authorized navigation and workspace-local UI settings.
+
+Only stable submodule identities are stored. Labels, grouping, icons, routes and
+permissions come from the existing navigation registry on every request. The
+legacy profile/launcher preferences are independent of this empty-by-default
+panel, and dragging its handle never changes its saved shortcut selection.
+"""
+from __future__ import annotations
+
+import math
+from urllib.parse import urlsplit
+
+from flask import current_app, has_request_context, request
+from sqlalchemy import select
+from werkzeug.exceptions import HTTPException
+from werkzeug.routing import BuildError
+
+from SIERRA_LIFE.app.core.icons import render_icon
+from SIERRA_LIFE.app.core.models import User
+from SIERRA_LIFE.app.core.navigation import effective_module_catalog
+from SIERRA_LIFE.app.core.permissions import endpoint_policy
+from SIERRA_LIFE.app.core.quick_module_models import UserQuickModuleShortcut, UserQuickModulesPreference
+from SIERRA_LIFE.app.core.security import has_any_permission
+from SIERRA_LIFE.app.core.workspaces import current_workspace, workspace_url_for
+from SIERRA_LIFE.app.extensions import db
+
+
+class QuickModulesError(ValueError):
+    status_code = 400
+
+
+class QuickModulesConflict(QuickModulesError):
+    status_code = 409
+
+
+class QuickModulesForbidden(QuickModulesError):
+    status_code = 403
+
+
+def _page_context():
+    """Resolve an optional local page path for active flags after an API save.
+
+    This path selects highlighting only; it grants no permission and is never
+    used as a destination or redirect. Local URL matching performs no request.
+    """
+    if not has_request_context():
+        return None, None
+    api_endpoints = {"auth.quick_modules_state", "auth.save_quick_module_shortcuts", "auth.save_quick_module_position"}
+    # Business pages may already use ?page=2 for pagination. Only our API treats
+    # this argument as the local page whose shortcut should remain highlighted.
+    page = request.args.get("page") if request.endpoint in api_endpoints else None
+    if page:
+        try:
+            parsed = urlsplit(page)
+            if len(page) > 4096 or parsed.scheme or parsed.netloc or not parsed.path.startswith("/") or parsed.path.startswith("//"):
+                return None, None
+            path = parsed.path
+            script_root = request.script_root
+            if script_root and path.startswith(script_root + "/"):
+                path = path[len(script_root):]
+            endpoint, _ = current_app.url_map.bind_to_environ(request.environ).match(path, method="GET")
+            return endpoint, parsed.path
+        except (HTTPException, ValueError):
+            return None, None
+    return request.endpoint, request.script_root + request.path
+
+
+def catalog(user, current_endpoint=None, *, modules=None):
+    """Return permitted, registered direct submodule destinations, grouped once."""
+    if current_endpoint is None:
+        current_endpoint, _ = _page_context()
+    source = modules if modules is not None else effective_module_catalog(user, current_endpoint)
+    groups = []
+    destinations = []
+    seen = set()
+    for module in source:
+        children = []
+        for link in module["links"]:
+            key = link["key"]
+            endpoint = link["endpoint"]
+            if key in seen or endpoint == "auth.module_hub" or endpoint not in current_app.view_functions:
+                continue
+            if not any("GET" in rule.methods for rule in current_app.url_map.iter_rules(endpoint)):
+                continue
+            rules = endpoint_policy(endpoint, "GET")
+            if rules and not has_any_permission(user, rules):
+                continue
+            try:
+                url = workspace_url_for(endpoint, _anchor=link.get("fragment") or None)
+            except BuildError:
+                # A record-only or removed route cannot become a broken shortcut.
+                continue
+            icon = link.get("icon") or module.get("icon") or "package"
+            destination = {
+                "key": key, "name": link["label"], "icon": icon,
+                "icon_svg": str(render_icon(icon)),
+                "description": link.get("description", ""),
+                "parent_key": module["key"], "parent_name": module["name"],
+                "url": url, "endpoint": endpoint, "active": bool(link.get("active")),
+            }
+            children.append(destination)
+            destinations.append(destination)
+            seen.add(key)
+        if children:
+            groups.append({"key": module["key"], "name": module["name"],
+                           "icon": module["icon"], "destinations": children})
+    return destinations, groups
+
+
+def _preference(user, *, lock=False):
+    query = select(UserQuickModulesPreference).where(
+        UserQuickModulesPreference.user_id == user.id,
+        UserQuickModulesPreference.workspace_key == current_workspace(),
+    )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    return db.session.execute(query).scalar_one_or_none()
+
+
+def state(user, current_endpoint=None, *, modules=None):
+    """Read without creating a preference or filling an empty shortcut list."""
+    destinations, groups = catalog(user, current_endpoint, modules=modules)
+    allowed = {row["key"]: row for row in destinations}
+    preference = _preference(user)
+    shortcuts = []
+    if preference is not None:
+        for row in sorted(preference.shortcuts, key=lambda item: (item.position, item.id)):
+            if row.submodule_key in allowed:
+                shortcuts.append({**allowed[row.submodule_key], "id": str(row.id)})
+    _, page = _page_context()
+    page_args = {"page": page} if page else {}
+    return {
+        "workspace": current_workspace(),
+        "user_id": str(user.id),
+        "preference_id": str(preference.id) if preference is not None else None,
+        "catalog": destinations, "groups": groups, "shortcuts": shortcuts,
+        "keys": [row["key"] for row in shortcuts],
+        "position": {"side": preference.side if preference is not None else "right",
+                     "vertical_position": preference.vertical_position if preference is not None else 0.5},
+        "shortcuts_version": int(preference.shortcuts_version) if preference is not None else 0,
+        "position_version": int(preference.position_version) if preference is not None else 0,
+        "urls": {
+            "state": workspace_url_for("auth.quick_modules_state", **page_args),
+            "shortcuts": workspace_url_for("auth.save_quick_module_shortcuts", **page_args),
+            "position": workspace_url_for("auth.save_quick_module_position", **page_args),
+        },
+    }
+
+
+def _version(value):
+    if type(value) is not int or not 0 <= value < 9223372036854775807:
+        raise QuickModulesError("A valid saved version is required. Reload Quick Modules and try again.")
+    return value
+
+
+def _locked_preference(user):
+    # Serialize initial creation as well as later updates on the actual local
+    # account. A client-supplied user/workspace identifier is never consulted.
+    owner = db.session.execute(select(User.id).where(User.id == user.id).with_for_update()).scalar_one_or_none()
+    if owner is None:
+        raise QuickModulesForbidden("Your account is no longer available.")
+    preference = _preference(user, lock=True)
+    if preference is None:
+        preference = UserQuickModulesPreference(user_id=user.id, workspace_key=current_workspace(),
+            side="right", vertical_position=0.5, shortcuts_version=0, position_version=0)
+        db.session.add(preference)
+    return preference
+
+
+def save_shortcuts(user, keys, expected_version):
+    expected_version = _version(expected_version)
+    if not isinstance(keys, list) or any(not isinstance(key, str) or not key or len(key) > 180 for key in keys):
+        raise QuickModulesError("Choose valid submodules from the current workspace catalog.")
+    if len(set(keys)) != len(keys):
+        raise QuickModulesError("Each submodule can be selected only once.")
+    destinations, _ = catalog(user)
+    allowed = {row["key"] for row in destinations}
+    if any(key not in allowed for key in keys):
+        raise QuickModulesForbidden("A selected submodule is no longer available to you. Reload Quick Modules before saving.")
+    preference = _locked_preference(user)
+    if int(preference.shortcuts_version) != expected_version:
+        raise QuickModulesConflict("Your shortcuts changed in another tab or device. Review the saved list before saving again.")
+    existing = {row.submodule_key: row for row in preference.shortcuts}
+    ordered = []
+    for position, key in enumerate(keys):
+        row = existing.get(key)
+        if row is None:
+            row = UserQuickModuleShortcut(submodule_key=key, position=position)
+        else:
+            row.position = position
+        ordered.append(row)
+    # Reuse retained rows and their BIGINT IDs; delete only explicit removals.
+    preference.shortcuts = ordered
+    preference.shortcuts_version = expected_version + 1
+    db.session.flush()
+
+
+def save_position(user, side, vertical_position, expected_version):
+    expected_version = _version(expected_version)
+    if side not in ("left", "right"):
+        raise QuickModulesError("Choose the left or right container border.")
+    if type(vertical_position) not in (int, float) or not 0 <= vertical_position <= 1 or not math.isfinite(vertical_position):
+        raise QuickModulesError("Choose a vertical position inside the container border.")
+    preference = _locked_preference(user)
+    if int(preference.position_version) != expected_version:
+        raise QuickModulesConflict("The Quick Modules position changed in another tab or device. The saved position has been restored.")
+    preference.side = side
+    preference.vertical_position = round(float(vertical_position), 6)
+    preference.position_version = expected_version + 1
+    db.session.flush()
+
+
+def validate_payload(payload, expected_fields):
+    if not isinstance(payload, dict) or set(payload) != set(expected_fields):
+        raise QuickModulesError("Send only the required Quick Modules fields.")
+    return payload

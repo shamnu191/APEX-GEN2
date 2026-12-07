@@ -38,8 +38,9 @@ from .services import (
 from .uploading import LABELS
 
 MONEY = Decimal('0.001')
-HEADER_KEYS = (
-    'invoice_date', 'gr_status', 'proforma_number', 'workflow_reference',
+HEADER_KEYS = ('invoice_date',)
+WORKFLOW_KEYS = (
+    'gr_status', 'proforma_number', 'workflow_reference',
     'nupco_gr_number', 'nupco_invoice_number', 'payment_status', 'payment_date',
     'asn_delivery_date', 'hospital_approval_status',
 )
@@ -151,6 +152,7 @@ class _IssuedLine:
     operations_order_id: int | None
     operations_order_line_id: int | None
     item_id: int
+    line_ref: str
     invoice_qty: int
     cancelled_qty: int
     delivery_classification: str
@@ -246,6 +248,7 @@ def _sql_key(column):
 
 
 def _line_options():
+    from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
     fields = ('id', 'operations_order_id', 'line_number', 'item_id', 'item_code', 'item_type',
         'product_description', 'type', 'po_type_id', 'facility_name', 'facility_type_id',
         'hospital', 'area', 'area_id', 'delivery_mode', 'med_rep', 'tender',
@@ -260,7 +263,8 @@ def _line_options():
         # The representative may also be the signed-in actor in this session.
         # Preserve its complete authorization state across populate_existing.
         joinedload(OperationsOrderLine.salesman_user),
-        related(OperationsOrderLine.po_type, ('id', 'name')),
+        joinedload(OperationsOrderLine.po_type).load_only(POType.id, POType.name, POType.workflow_key, POType.canonical_type_id)
+            .joinedload(POType.canonical_type).load_only(POType.id, POType.name, POType.workflow_key),
         related(OperationsOrderLine.facility_type, ('id', 'name')),
         related(OperationsOrderLine.sales_area, ('id', 'name')))
 
@@ -366,7 +370,7 @@ def _invoices(norms, source_lines=()):
     result = {}
     sources = {int(line.id): line for line in source_lines}
     columns = (InvoiceLine.id, InvoiceLine.invoice_id, InvoiceLine.operations_order_id,
-        InvoiceLine.operations_order_line_id, InvoiceLine.item_id, InvoiceLine.invoice_qty,
+        InvoiceLine.operations_order_line_id, InvoiceLine.item_id, InvoiceLine.line_ref, InvoiceLine.invoice_qty,
         InvoiceLine.cancelled_qty, InvoiceLine.delivery_classification,
         InvoiceLine.net_unit_price, InvoiceLine.vat_rate, InvoiceLine.unit_price,
         InvoiceLine.line_value, InvoiceLine.sales_rep_user_id, InvoiceLine.sales_rep_name_snapshot,
@@ -435,393 +439,465 @@ def _existing_financial(line, invoice):
         'sales_rep_user_id': line.sales_rep_user_id, 'sales_rep_name_snapshot': line.sales_rep_name_snapshot}
 
 
+def _workflow_inputs(raw, operation, *, historical=False):
+    """Interpret the shared reference using this exact source line's family."""
+    from .operations_services import OPERATION_BY_KEY
+    values = {key: raw[key] for key in WORKFLOW_KEYS if raw.get(key) not in (None, '')}
+    reference = values.pop('workflow_reference', None)
+    family = OPERATION_BY_KEY.get(operation, {}).get('workflow')
+    if reference is not None:
+        target = REFERENCE_FIELDS.get(family)
+        values[target or ('unmapped_workflow_reference' if historical else 'workflow_reference')] = reference
+    return values
+
+
+def _comparison_values(values, operation):
+    from .operations_services import OPERATION_BY_KEY
+    values = {key: _json(value) for key, value in values.items() if value not in (None, '')}
+    if OPERATION_BY_KEY.get(operation, {}).get('workflow') == 'asn' and values.get('nupco_gr_number'):
+        values['gr_number'] = values.pop('nupco_gr_number')
+    if values.get('hospital_approval_status') == 'SUBMITTED':
+        values['hospital_approval_status'] = 'PENDING'
+    return values
+
+
+def _match_saved_lines(row_numbers, raw_by_row, resolved, invoice_lines):
+    """Match existing financial line occurrences, never their document status.
+
+    Equal source/quantity occurrences consume existing IDs exactly once, in
+    stable ID order. Changing issued financial quantities still requires Amend.
+    """
+    matched, problems, source_rows = {}, {}, defaultdict(list)
+    for number in row_numbers:
+        source = resolved.get(number)
+        if source is not None and raw_by_row[number].get('invoice_qty') is not None:
+            source_rows[int(source.id)].append(number)
+    for source_id, numbers in source_rows.items():
+        existing = invoice_lines.get(source_id, [])
+        if not existing:
+            continue
+        by_qty = defaultdict(list)
+        for saved in sorted(existing, key=lambda line: int(line.id)):
+            by_qty[int(saved.invoice_qty)].append(saved)
+        unmatched = []
+        for qty, cohort in _group_rows_by_quantity(numbers, raw_by_row).items():
+            candidates = by_qty.get(qty, [])
+            for number, saved in zip(cohort, candidates):
+                matched[number] = saved
+            unmatched.extend(cohort[len(candidates):])
+        for number in unmatched:
+            problems[number] = ('The invoice already contains this canonical Sales PO line, but this row does not match an issued quantity occurrence. '
+                'Use Amend Invoice for changes or additions to an existing issued line.')
+    return matched, problems
+
+
+def _group_rows_by_quantity(numbers, raw_by_row):
+    result = defaultdict(list)
+    for number in numbers:
+        result[int(raw_by_row[number]['invoice_qty'])].append(number)
+    return result
+
+
+def _workflow_error_field(message):
+    value = str(message).casefold()
+    for label,key in (('payment date','payment_date'),('nupco invoice','nupco_invoice_number'),
+            ('nupco gr','nupco_gr_number'),('proforma','proforma_number'),('asn delivery','asn_delivery_date'),
+            ('hospital approval','hospital_approval_status'),('payment','payment_status'),
+            ('rgr','workflow_reference'),('marketplace','workflow_reference'),('hospital upload','workflow_reference'),
+            ('hospital portal','workflow_reference'),('asn','workflow_reference'),('gr','gr_status')):
+        if label in value:return key
+    return 'Workflow'
+
+
 def build_preview(raw_rows, user, *, options=None, include_money=True, lock=False):
-    from .operations_services import (OPERATION_BY_KEY, operation_key, permissions, preview_import_workflow, import_preview_context)
+    from .operations_services import OPERATION_BY_KEY, permissions, import_preview_context, preview_import_workflow
+    from .line_workflows import canonical_operation
+    from . import historical_upload
     options = normalized_options(options)
-    classification = options['invoice_classification']
+    classification = options['invoice_classification']; historical = classification == 'HISTORICAL'
     perms = permissions(user)
     if not perms.get('create'):
         raise PermissionError('You do not have permission to import invoices.')
     groups, rows, errors = {}, [], []
-    raw_by_row = {r['excel_row']: r for r in raw_rows}
-    display_by_row = {}
-    def issue(row_no, field, message, expected=''):
-        raw = raw_by_row[row_no]
-        error = error_record(row_no, LABELS.get(field, field), raw.get(field, ''), message, expected)
-        errors.append(error)
-        display_by_row[row_no]['errors'].append(message)
+    raw_by_row = {r['excel_row']: r for r in raw_rows}; display_by_row = {}
+
+    def issue(number, field, message, expected='', **facts):
+        raw = raw_by_row[number]; display = display_by_row[number]
+        entered = (raw.get('_entered_values') or {}).get(field, raw.get(field, ''))
+        error = error_record(number, LABELS.get(field, field), entered, message, expected)
+        error.update(invoice_number=raw.get('invoice_number', ''), po_number=display.get('po_number', raw.get('po_number', '')),
+            line_number=display.get('line_number', raw.get('line_number', '')),
+            saved_source_value=display.get('saved_po_type') if field == 'PO Type' else expected,
+            correction_guidance=expected or message,
+            entered_payment_status=(raw.get('_entered_values') or {}).get('payment_status',raw.get('payment_status','')))
+        error.update(facts)
+        errors.append(error); display['errors'].append(message)
+
     for raw in raw_rows:
         display = _PreviewRow(raw)
         display.update(errors=[], warnings=[], action='Conflict', action_key='conflict',
-            invoice_classification=classification,
-            invoice_classification_label=INVOICE_CLASSIFICATIONS[classification])
+            invoice_classification=classification, invoice_classification_label=INVOICE_CLASSIFICATIONS[classification],
+            row_invoice_qty=raw.get('invoice_qty'),
+            payment_status_entered=(raw.get('_entered_values') or {}).get('payment_status', raw.get('payment_status', '')))
         rows.append(display); display_by_row[raw['excel_row']] = display
-        for error in raw.get('_errors') or []:
-            if classification == 'HISTORICAL' and error.get('historical_status'):
+        for error in raw.get('_errors') or ():
+            if historical and error.get('historical_status'):
                 continue
-            errors.append(error); display['errors'].append(error['reason'])
+            if historical and error.get('historical_invalid_paid_date'):
+                display['warnings'].append('Invalid historical Payment Date ignored; original cell is retained in import evidence.')
+                continue
+            item = {**error, 'invoice_number': raw.get('invoice_number', ''), 'po_number': raw.get('po_number', ''),
+                'line_number': raw.get('line_number', ''), 'correction_guidance': error.get('expected') or error['reason']}
+            errors.append(item); display['errors'].append(error['reason'])
         if not raw.get('invoice_number'):
             continue
         number, norm = normalize_invoice_number(raw['invoice_number'])
-        group = groups.setdefault(norm, {'norm': norm, 'number': number, 'rows': [], 'values': {}, 'line_rows': []})
+        group = groups.setdefault(norm, {'norm':norm, 'number':number, 'rows':[], 'values':{}, 'line_rows':[]})
         group['rows'].append(raw['excel_row'])
         for key in HEADER_KEYS:
             value = raw.get(key)
-            if value in (None, ''):
-                continue
+            if value in (None, ''):continue
             if key in group['values'] and group['values'][key] != value:
-                # Record a conflict once. Mark every sibling after grouping;
-                # repeated conflicting rows must not produce quadratic errors.
                 group.setdefault('header_conflicts', set()).add(key)
-            else:
-                group['values'][key] = value
+            else:group['values'][key] = value
     for group in groups.values():
         for key in sorted(group.get('header_conflicts') or ()):
-            for row_no in group['rows']:
-                issue(row_no, key, f'Conflicting {LABELS[key]} values for Invoice {group["number"]}. One invoice header requires one explicit value.')
+            for number in group['rows']:
+                issue(number, key, f'Conflicting {LABELS[key]} values for Invoice {group["number"]}. One invoice requires one shared Invoice Date.',
+                    'Use the actual common Invoice Date on all rows of this invoice.')
+
     resolved, resolution_errors = _resolve_lines(raw_rows, user)
     existing = _invoices(groups, resolved.values())
     if lock:
         _lock_plan(groups, resolved, existing)
         resolved, resolution_errors = _resolve_lines(raw_rows, user)
         existing = _invoices(groups, resolved.values())
-    for row_no, message in resolution_errors.items():
-        issue(row_no, 'PO / Line', message)
+    for number, message in resolution_errors.items():issue(number, 'PO / Line', message)
     scope = scope_for_user(user)
-    line_ids = {int(line.id) for line in resolved.values()}
-    # The canonical snapshot joins several commitment aggregates, each reusing
-    # its ID predicate. Keep every SQL bind set bounded even at 25,000 PO lines.
-    tracking = {}
-    for batch in chunks(sorted(line_ids)):
-        tracking.update(tracking_quantity_snapshots_by_line_ids(batch))
+    line_ids = {int(line.id) for line in resolved.values()}; tracking = {}
+    for batch in chunks(sorted(line_ids)):tracking.update(tracking_quantity_snapshots_by_line_ids(batch))
     openings = _opening_states(line_ids, lock=lock)
-    workflow_map = {}
+    header_workflows = {}
     for batch in chunks([int(i.id) for i in existing.values()]):
-        workflow_map.update({int(w.invoice_id): w for w in db.session.scalars(select(InvoiceWorkflow).where(InvoiceWorkflow.invoice_id.in_(batch)))})
-    link_ids = set()
-    for batch in chunks([int(i.id) for i in existing.values()]):
-        link_ids.update(db.session.scalars(select(InvoiceMarketplaceLink.invoice_id).where(InvoiceMarketplaceLink.invoice_id.in_(batch))))
+        header_workflows.update({int(w.invoice_id):w for w in db.session.scalars(select(InvoiceWorkflow).where(InvoiceWorkflow.invoice_id.in_(batch)))})
+    operations = {number:canonical_operation(line) for number,line in resolved.items()}
+    source_rows, invoice_source_rows = defaultdict(list), defaultdict(list)
+    for raw in raw_rows:
+        line = resolved.get(raw['excel_row'])
+        if line is None or raw.get('invoice_qty') is None:continue
+        source_rows[int(line.id)].append(raw['excel_row'])
+        if raw.get('invoice_number'):
+            invoice_source_rows[(normalize_invoice_number(raw['invoice_number'])[1],int(line.id))].append(raw['excel_row'])
+    combined = {identity:sum(int(raw_by_row[number]['invoice_qty']) for number in numbers) for identity,numbers in source_rows.items()}
+    invoice_combined = {identity:sum(int(raw_by_row[number]['invoice_qty']) for number in numbers)
+        for identity,numbers in invoice_source_rows.items()}
     requested, historical_requested = defaultdict(int), defaultdict(int)
-    unique_rows, requirements, states = [], [], _PreviewFingerprint(options)
+    plans, requirements, states = [], [], _PreviewFingerprint(options)
     source_facts, financial_facts = {}, _FinancialFacts()
     for norm, group in groups.items():
         invoice = existing.get(norm)
-        group['invoice'] = invoice
-        group['workflow'] = workflow_map.get(int(invoice.id)) if invoice else None
-        group['expected_version'] = int(invoice.workflow_version) if invoice else None
+        group.update(invoice=invoice, workflow=header_workflows.get(int(invoice.id)) if invoice else None,
+            expected_version=int(invoice.workflow_version) if invoice else None,
+            source_scope_authorized=invoice is None)
         invoice_lines = defaultdict(list)
-        permitted = True
         if invoice:
             if any(saved.operations_order_line_id is None for saved in invoice._upload_line_facts):
-                for row_no in group['rows']:
-                    issue(row_no, 'invoice_number', 'This invoice contains actual Direct Customers items without a Sales PO. Use its reviewed manual item amendment or status editor; the Sales PO Excel template cannot replace its source identities.')
+                for number in group['rows']:issue(number, 'invoice_number', 'This invoice contains Direct Customers items without a Sales PO. Use its invoice status editor or Amend Invoice; this Sales PO template cannot change their source identity.')
                 continue
+            permitted = True
             for saved in invoice._upload_line_facts:
                 invoice_lines[int(saved.operations_order_line_id)].append(saved)
-                if (saved.operations_line is None or not _can_access_line_with_scope(scope, saved.operations_line)
-                        or (not delivery_cost_allowed(user) and is_delivery_cost_item(saved.operations_line.item))):
+                if saved.operations_line is None or not _can_access_line_with_scope(scope,saved.operations_line) or (not delivery_cost_allowed(user) and is_delivery_cost_item(saved.operations_line.item)):
                     permitted = False
             if not permitted:
-                for row_no in group['rows']:
-                    issue(row_no, 'invoice_number', 'The existing invoice is outside your complete authorized Sales scope.')
+                for number in group['rows']:issue(number, 'invoice_number', 'The existing invoice is outside your complete authorized Sales scope.')
                 continue
-            issued_classes = {saved.delivery_classification for saved in invoice._upload_line_facts}
-            if issued_classes != {classification}:
-                recorded = ', '.join(sorted(INVOICE_CLASSIFICATIONS.get(value, 'Review Required') for value in issued_classes)) or 'Not Recorded'
-                for row_no in group['rows']:
-                    issue(row_no, 'Invoice Classification',
-                        f'Invoice {invoice.invoice_number} is already classified as {recorded}. This upload selects {INVOICE_CLASSIFICATIONS[classification]}; Excel cannot change its original classification. Use a separate matching upload or the authorized correction workflow.')
-        group_types = {operation_key((saved.operations_line.po_type.name if saved.operations_line.po_type else None) or saved.operations_line.type)
-                       for saved in invoice._upload_line_facts} if invoice else set()
-        seen = {}
-        currencies = set()
-        for row_no in group['rows']:
-            raw, display, line = raw_by_row[row_no], display_by_row[row_no], resolved.get(row_no)
-            if line is None:
-                continue
-            line_id = int(line.id)
-            operation = operation_key((line.po_type.name if line.po_type else None) or line.type)
-            group_types.add(operation)
-            opening = openings.get(line_id)
-            current = invoice_lines.get(line_id, [])
-            duplicate = seen.get(line_id)
-            if line_id not in source_facts:
-                source_facts[line_id] = MappingProxyType(dict(operations_order_id=str(line.operations_order_id), operations_line_id=str(line.id),
-                    po_number=line.order.external_po_number, line_number=line.line_number,
-                    item_id=str(line.item_id) if line.item_id else None,
-                    item_name=line.item.item_name if line.item else line.product_description,
-                    item_code=line.item.item_code if line.item else line.item_code,
-                    nupco_code=line.item.nupco_code if line.item else None,
-                    operation_type=operation, po_type=OPERATION_BY_KEY.get(operation, {}).get('label', 'Review Required'),
-                    delivery_mode=line.delivery_mode, facility_name=line.facility_name or line.hospital,
-                    facility_type=line.facility_type.name if line.facility_type else None,
-                    area=line.sales_area.name if line.sales_area else line.area,
-                    sales_rep=line.med_rep or (line.salesman_user.username if line.salesman_user else None),
-                    invoiceable_qty=max(0, tracking[line_id].quantity - tracking[line_id].invoiced_qty) if line_id in tracking else 0,
-                    remaining_qty=max(0, tracking[line_id].quantity - tracking[line_id].invoiced_qty) if line_id in tracking else 0,
-                    unmatched_historical_qty=opening.unmatched_qty if opening else 0))
-            display.source = source_facts[line_id]
-            if duplicate:
-                if raw.get('invoice_qty') != raw_by_row[duplicate].get('invoice_qty'):
-                    issue(row_no, 'invoice_qty', 'Repeated rows for this exact invoice and Sales PO line have different quantities.')
-                    issue(duplicate, 'invoice_qty', 'Repeated rows for this exact invoice and Sales PO line have different quantities.')
-                else:
-                    display.update(action='Duplicate row — no additional quantity', action_key='duplicate', duplicate_of=duplicate)
-                continue
-            seen[line_id] = row_no
-            if len(current) > 1:
-                issue(row_no, 'invoice_number', 'This invoice has multiple historical lines for the same canonical Sales PO line. Controlled reconciliation is required; no line will be guessed.')
-                continue
-            saved = current[0] if current else None
-            qty = raw.get('invoice_qty')
-            if qty is None:
-                continue
-            if saved:
-                if qty != int(saved.invoice_qty):
-                    issue(row_no, 'invoice_qty', f'Existing issued quantity is {int(saved.invoice_qty):,}. Excel cannot overwrite quantities or cancellations; use the authorized correction workflow.')
-                if int(saved.item_id) != int(line.item_id or 0):
-                    issue(row_no, 'PO / Line', 'The Sales PO item differs from the issued invoice snapshot. Review this identity conflict before importing.')
-                finance = _existing_financial(saved, invoice)
-                display.update(action='Existing line — unchanged', action_key='unchanged', invoice_line_id=str(saved.id),
-                    effective_qty=int(saved.effective_qty), cancelled_qty=int(saved.cancelled_qty), snapshot_preserved=True,
-                    invoice_classification=saved.delivery_classification,
-                    invoice_classification_label=INVOICE_CLASSIFICATIONS.get(saved.delivery_classification, 'Review Required'))
-                if saved.cancelled_qty or invoice.status == 'CANCELLED':
-                    display['warnings'].append('Issued quantity, cancellation records and historical financial snapshots are preserved.')
-                if saved.financial_review_required:
-                    display['warnings'].append('The historical net/VAT breakdown needs financial review. The existing gross value is preserved; unknown components are not treated as zero.')
-            else:
-                if not line.is_active or line.is_cancelled or line.order.po_status != 'Active' or line.order.is_closed or line.line_type != 'NORMAL':
-                    issue(row_no, 'PO / Line', 'This Sales PO line is inactive, cancelled, closed or not an invoiceable item line.')
-                if line.item is None or not line.item.is_active:
-                    issue(row_no, 'PO / Line', 'The canonical Sales PO line needs an active linked Item Master record.')
-                if invoice:
-                    w = group['workflow']
-                    external = (invoice.status != 'ACTIVE' or invoice.paid or invoice.gr_status != 'NO'
-                        or invoice.asn_number or invoice.gr_number or invoice.sus_number or invoice.id in link_ids
-                        or any(l.cancelled_qty for l in invoice._upload_line_facts)
-                        or (w and any((w.proforma_number, w.rgr_number, w.nupco_gr_number, w.nupco_invoice_number,
-                            w.hospital_portal_reference, w.hospital_approval_status != 'PENDING', w.payment_status != 'PENDING'))))
-                    if external:
-                        issue(row_no, 'invoice_number', 'New lines cannot be appended after receipt, external processing, payment or cancellation. Use the authorized invoice correction workflow.')
-                # A compact bulk choice avoids sending 50,000 repeated reasons
-                # through the browser. It applies only to actual opening rows;
-                # fully open PO lines still add their invoice quantity normally.
-                opening_treatment = options['opening_modes'].get(str(row_no),
-                    options.get('opening_default', {}) if opening else {})
-                mode, reason = opening_treatment.get('mode'), opening_treatment.get('reason')
-                if opening:
-                    requirements.append({'excel_row': row_no, 'po_number': line.order.external_po_number,
-                        'line_number': line.line_number, 'invoice_number': group['number'],
-                        'unmatched_qty': opening.unmatched_qty, 'mode': mode or '', 'reason': reason or ''})
-                try:
-                    mode = _invoice_mode(mode, opening, user, reason)
-                except InvoiceValidationError as exc:
-                    issue(row_no, 'Opening balance', str(exc))
-                if mode == 'HISTORICAL':
-                    historical_requested[line_id] += qty
-                elif mode == 'NEW':
-                    requested[line_id] += qty
-                try:
-                    finance = canonical_financial_snapshot(line, qty, currency=invoice.currency if invoice else None,
-                        default_missing=invoice is None)
-                except InvoiceValidationError as exc:
-                    issue(row_no, 'Financial information', str(exc)); finance = {}
-                display.update(action='Add line to existing invoice' if invoice else 'New invoice / line',
-                    action_key='new_line' if invoice else 'new_invoice', effective_qty=qty, cancelled_qty=0,
-                    invoice_mode=mode, reconciliation_reason=reason or None)
-            if finance.get('currency'):
-                currencies.add(finance['currency'])
-            elif saved:
-                display['warnings'].append('Existing invoice currency is unrecorded; its financial snapshot is retained for controlled review.')
-            finance, display.finance = financial_facts.reuse(finance)
-            row_plan = {'excel_row': row_no, 'line': line, 'saved': saved, 'quantity': qty,
-                'finance': finance, 'mode': display.get('invoice_mode'), 'reason': display.get('reconciliation_reason'),
-                'invoice_classification': display['invoice_classification']}
-            group['line_rows'].append(row_plan); unique_rows.append(row_plan)
-            # Full issued state participates in confirmation; no prices or
-            # quantities from preview are trusted as write input.
-            states.append({'row': row_no, 'line': str(line.id), 'po': str(line.operations_order_id),
-                'item': str(line.item_id), 'canonical_identifiers': [line.order.external_po_number, line.line_number],
-                'active': [line.is_active, line.is_cancelled, line.order.po_status, line.order.is_closed],
-                'type': operation, 'finance': finance, 'quantity': qty,
-                'saved_id': str(saved.id) if saved else None, 'cancelled': int(saved.cancelled_qty) if saved else 0,
-                'invoice_classification': display['invoice_classification'],
-                'remaining': display['remaining_qty'], 'unmatched': opening.unmatched_qty if opening else None,
-                'assignment': [line.salesman_user_id, display['sales_rep']],
-                'context': [display['facility_name'], display['facility_type'], display['area'], line.delivery_mode]})
-        if len(group_types) != 1 or 'review' in group_types:
-            for row_no in group['rows']:
-                issue(row_no, 'PO Type', 'One invoice must resolve to one supported canonical PO type. Conflicting or missing Sales PO types require review.')
-            continue
-        operation = next(iter(group_types)); group['operation_type'] = operation
-        if len(currencies) > 1:
-            for row_no in group['rows']:
-                issue(row_no, 'Currency', 'One invoice cannot combine different authoritative currencies.')
-        group['currency'] = invoice.currency if invoice else (next(iter(currencies)) if len(currencies) == 1 else None)
-        values = dict(group['values'])
-        supplied_date = values.pop('invoice_date', None)
-        if invoice and supplied_date and invoice.invoice_date and str(invoice.invoice_date) != supplied_date:
-            for row_no in group['rows']:
-                issue(row_no, 'invoice_date', 'The supplied Invoice Date conflicts with the issued date. Use the authorized correction workflow; Excel preserves existing dates.')
-        effective_date = str(invoice.invoice_date) if invoice and invoice.invoice_date else supplied_date
-        if not effective_date and not invoice:
-            historical = (classification == 'HISTORICAL'
-                or any(r.get('mode') == 'HISTORICAL' for r in group['line_rows'])
-                or any(values.get(k) for k in ('workflow_reference', 'proforma_number', 'nupco_gr_number', 'nupco_invoice_number', 'payment_date'))
-                or values.get('payment_status') == 'PAID')
-            if historical:
-                for row_no in group['rows']:
-                    issue(row_no, 'invoice_date', 'Enter the actual Invoice Date for Historical Invoices (Old), historical opening reconciliation or external progress. A historical date will not be invented.')
-            else:
-                effective_date = business_today().isoformat()
-                for row_no in group['rows']:
-                    display_by_row[row_no]['warnings'].append('Blank Invoice Date uses the current authorized creation date shown in this preview.')
-        group['invoice_date'] = effective_date
-        group['date_changed'] = bool(invoice and not invoice.invoice_date and supplied_date)
-        if group['date_changed'] and not perms.get('workflow'):
-            for row_no in group['rows']:
-                issue(row_no, 'invoice_date', 'Workflow edit permission is required to complete a missing issued Invoice Date.')
-        family = OPERATION_BY_KEY[operation]['workflow']
-        reference = values.pop('workflow_reference', None)
-        if reference:
-            target = REFERENCE_FIELDS.get(family)
-            if target:
-                values[target] = reference
-            elif classification == 'HISTORICAL':
-                # Direct Customers has no operational upload stage. Preserve an
-                # actual legacy shared-column value without inventing its type.
-                values['unmapped_workflow_reference'] = reference
-            else:
-                for row_no in group['rows']:
-                    issue(row_no, 'workflow_reference', 'The shared upload reference is not applicable to this invoice operation type.')
-        po_ids = {int(r['line'].operations_order_id) for r in group['line_rows']}
+            group['source_scope_authorized']=True
+        matched, matching_errors = _match_saved_lines(group['rows'], raw_by_row, resolved, invoice_lines) if invoice else ({},{})
+        currencies = set(); group_types = set(); group_type_names = set()
         if invoice:
-            po_ids.update(int(l.operations_order_id) for l in invoice._upload_line_facts)
-        group['po_ids'] = sorted(po_ids)
-        group['import_values'] = values
-    prospective = [{'invoice_id': int(g['invoice'].id) if g.get('invoice') else None,
-        'operation_type': g['operation_type'], 'po_ids': g['po_ids'], 'values': g['import_values'],
-        'invoice_date': g['invoice_date'], 'currency': g['currency'],
-        'financial_review': any(r['saved'] and r['saved'].financial_review_required
-            for r in g['line_rows'])} for g in groups.values() if 'import_values' in g]
-    if classification == 'HISTORICAL':
-        from . import historical_upload
-        context = historical_upload.preview_context(
-            tuple(g['invoice'] for g in groups.values() if g.get('invoice')), workflow_map, user)
-    else:
-        context = import_preview_context(user, invoices=tuple(g['invoice'] for g in groups.values() if g.get('invoice')),
-            po_ids={po_id for group in groups.values() for po_id in group.get('po_ids', ())},
-            prospective_invoices=prospective)
-    for norm, group in groups.items():
-        if 'import_values' not in group:
-            continue
-        invoice, values, effective_date = group['invoice'], group['import_values'], group['invoice_date']
-        try:
-            if classification == 'HISTORICAL':
-                workflow_preview = historical_upload.prepare(user, operation_type=group['operation_type'],
-                    values=values, invoice=invoice, invoice_date=effective_date, context=context)
+            for issued in invoice._upload_line_facts:
+                if issued.effective_qty <= 0 and invoice.status != 'CANCELLED':continue
+                source = issued.operations_line
+                if source is not None:
+                    group_types.add(canonical_operation(source))
+                    group_type_names.add((source.po_type.name if source.po_type else source.type) or '')
+        for number in group['rows']:
+            raw, display, source = raw_by_row[number], display_by_row[number], resolved.get(number)
+            if source is None:continue
+            source_id = int(source.id); operation = operations[number]; opening = openings.get(source_id)
+            actual_type = source.po_type.name if source.po_type else source.type
+            group_types.add(operation)
+            group_type_names.add(actual_type or '')
+            if source_id not in source_facts:
+                snapshot = tracking.get(source_id)
+                ordered = int(snapshot.quantity) if snapshot else 0
+                invoiced = int(snapshot.invoiced_qty) if snapshot else 0
+                source_facts[source_id] = MappingProxyType(dict(operations_order_id=str(source.operations_order_id),
+                    operations_line_id=str(source.id), po_number=source.order.external_po_number, line_number=source.line_number,
+                    item_id=str(source.item_id) if source.item_id else None,
+                    item_name=source.item.item_name if source.item else source.product_description,
+                    item_code=source.item.item_code if source.item else source.item_code,
+                    nupco_code=source.item.nupco_code if source.item else None,
+                    operation_type=operation, po_type=OPERATION_BY_KEY.get(operation,{}).get('label','Review Required'),
+                    saved_po_type=actual_type or '', delivery_mode=source.delivery_mode,
+                    facility_name=source.facility_name or source.hospital,
+                    facility_type=source.facility_type.name if source.facility_type else None,
+                    area=source.sales_area.name if source.sales_area else source.area,
+                    sales_rep=source.med_rep or (source.salesman_user.username if source.salesman_user else None),
+                    invoiceable_qty=max(0,ordered-invoiced), remaining_qty=max(0,ordered-invoiced),
+                    ordered_qty=ordered, effective_already_invoiced_qty=invoiced,
+                    available_invoiceable_qty=max(0,ordered-invoiced),
+                    available_opening_qty=opening.unmatched_qty if opening else 0,
+                    unmatched_historical_qty=opening.unmatched_qty if opening else 0,
+                    combined_uploaded_qty=combined.get(source_id,0),
+                    contributing_excel_rows=tuple(source_rows.get(source_id,())[:30]),
+                    contributing_row_count=len(source_rows.get(source_id,()))))
+            display.source = source_facts[source_id]
+            repeated = invoice_source_rows.get((norm,source_id),())
+            display.update(repeated_line=len(repeated)>1,
+                combined_invoice_line_qty=invoice_combined.get((norm,source_id),0))
+            if len(repeated)>1:
+                rendered = ', '.join(str(n) for n in repeated[:12]) + (' …' if len(repeated)>12 else '')
+                display['warnings'].append(f'Repeated Sales PO line: Excel rows {rendered} total {display["combined_invoice_line_qty"]:,} units within this invoice. Every accepted row is retained and counted.')
+            if operation not in OPERATION_BY_KEY or operation in ('review','mixed'):
+                issue(number, 'PO Type', f'This exact Sales PO line has missing or unsupported saved PO type "{actual_type or "(blank)"}".',
+                    'Correct this Sales PO line to a supported canonical PO type, then compare again.')
+            if number in matching_errors:
+                issue(number, 'invoice_number', matching_errors[number]);continue
+            qty = raw.get('invoice_qty')
+            if qty is None:continue
+            saved = matched.get(number)
+            if saved:
+                if saved.delivery_classification != classification:
+                    issue(number,'Invoice Classification',f'Invoice line {saved.line_ref} is {INVOICE_CLASSIFICATIONS.get(saved.delivery_classification,"Review Required")}; this upload selects {INVOICE_CLASSIFICATIONS[classification]}.',
+                        'Use a matching classification; changing original classification requires the authorized correction workflow.')
+                if int(saved.item_id) != int(source.item_id or 0):
+                    issue(number, 'PO / Line', 'The canonical Sales PO Item ID differs from this issued invoice-line snapshot. Review the identity conflict before importing.')
+                finance = _existing_financial(saved,invoice)
+                display.update(action='Existing line — unchanged',action_key='unchanged',invoice_line_id=str(saved.id),
+                    invoice_line_reference=saved.line_ref,effective_qty=int(saved.effective_qty),cancelled_qty=int(saved.cancelled_qty),
+                    snapshot_preserved=True,invoice_classification=saved.delivery_classification,
+                    invoice_classification_label=INVOICE_CLASSIFICATIONS.get(saved.delivery_classification,'Review Required'))
+                if saved.cancelled_qty or invoice.status=='CANCELLED':display['warnings'].append('Issued quantity, cancellation records and financial snapshots are preserved.')
+                if saved.financial_review_required:display['warnings'].append('Existing historical gross value is preserved; its unknown net/VAT breakdown is not treated as zero.')
             else:
-                workflow_preview = preview_import_workflow(user, operation_type=group['operation_type'], values=values,
-                    invoice=invoice, po_ids=tuple(group['po_ids']), invoice_date=effective_date,
-                    prospective_invoices=prospective, preview_context=context)
-        except (InvoiceValidationError, PermissionError) as exc:
-            workflow_preview = {'errors': [str(exc)], 'values': values, 'changed': False}
-        group['workflow_preview'] = workflow_preview
-        changed = bool(workflow_preview.get('changed') or group['date_changed'])
-        group['changed'] = changed
-        if invoice and invoice.status == 'CANCELLED' and changed:
-            workflow_preview.setdefault('errors', []).append('Cancelled invoices are read-only; uploaded changes require the authorized reconciliation process.')
-        workflow_facts = dict(invoice_date=effective_date, currency=group['currency'],
-            workflow_status=workflow_preview.get('workflow_status'),
-            workflow_label=workflow_preview.get('workflow_label') or workflow_preview.get('label'),
-            reference_status=workflow_preview.get('reference_status'),
-            reference_status_label=workflow_preview.get('reference_status_label'),
-            references=_json(workflow_preview.get('values') or values),
-            historical_auto_fields=workflow_preview.get('historical_auto_fields', []),
-            historical_status_values=workflow_preview.get('historical_status_values', {}),
-            gr_status=workflow_preview.get('gr_status') or (workflow_preview.get('values') or values).get('gr_status', 'NO'),
-            payment_status=(workflow_preview.get('values') or values).get('payment_status', 'PENDING'))
-        for row_no in group['rows']:
-            display = display_by_row[row_no]
-            for problem in workflow_preview.get('errors') or []:
-                issue(row_no, 'Workflow', str(problem.get('message', problem)) if isinstance(problem, dict) else str(problem))
-            display['warnings'].extend(workflow_preview.get('warnings') or [])
-            display.workflow = workflow_facts
-            if display.get('action_key') == 'unchanged' and changed:
-                display.update(action='Update existing invoice fields', action_key='update')
-        states.append({'invoice': norm, 'id': str(invoice.id) if invoice else None,
-            'version': group['expected_version'], 'status': invoice.status if invoice else None,
-            'currency': group['currency'], 'date': effective_date, 'workflow': workflow_preview,
-            'line_ids': [str(l.id) for l in invoice._upload_line_facts] if invoice else []})
+                if invoice_lines.get(source_id):
+                    issue(number,'invoice_number','An unmatched row would append a possible duplicate against an existing issued Sales PO line. Use Amend Invoice to add a further line.');continue
+                if not source.is_active or source.is_cancelled or source.order.po_status!='Active' or source.order.is_closed or source.line_type!='NORMAL':
+                    issue(number,'PO / Line','This Sales PO line is inactive, cancelled, closed or not an invoiceable item line.')
+                if source.item is None or not source.item.is_active:issue(number,'PO / Line','The canonical Sales PO line needs an active linked Item Master record.')
+                if invoice:
+                    w = group.get('workflow')
+                    external = (invoice.status != 'ACTIVE' or invoice.gr_status != 'NO' or invoice.paid or bool(invoice.payment_date)
+                        or bool(invoice.asn_number or invoice.gr_number or invoice.sus_number)
+                        or any(l.cancelled_qty for l in invoice._upload_line_facts)
+                        or bool(w and (w.payment_status != 'PENDING' or any(getattr(w,k,None) for k in
+                            ('proforma_number','rgr_number','nupco_gr_number','nupco_invoice_number','hospital_portal_reference')))))
+                    if external:issue(number,'invoice_number','New lines cannot be appended after receipt, external processing, payment or cancellation. Use Amend Invoice.')
+                treatment=options['opening_modes'].get(str(number),options.get('opening_default',{}) if opening else {})
+                mode, reason=treatment.get('mode'),treatment.get('reason')
+                if opening:requirements.append({'excel_row':number,'po_number':source.order.external_po_number,
+                    'line_number':source.line_number,'invoice_number':group['number'],'unmatched_qty':opening.unmatched_qty,'mode':mode or '','reason':reason or ''})
+                try:mode=_invoice_mode(mode,opening,user,reason)
+                except InvoiceValidationError as exc:issue(number,'Opening balance',str(exc))
+                if mode=='HISTORICAL':historical_requested[source_id]+=qty
+                elif mode=='NEW':requested[source_id]+=qty
+                try:finance=canonical_financial_snapshot(source,qty,currency=invoice.currency if invoice else None,default_missing=invoice is None)
+                except InvoiceValidationError as exc:issue(number,'Financial information',str(exc));finance={}
+                display.update(action='Add line to existing invoice' if invoice else 'New invoice / line',
+                    action_key='new_line' if invoice else 'new_invoice',effective_qty=qty,cancelled_qty=0,
+                    invoice_mode=mode,reconciliation_reason=reason or None)
+            if finance.get('currency'):currencies.add(finance['currency'])
+            elif saved:display['warnings'].append('Existing invoice currency is unrecorded; its financial snapshot is retained for controlled review.')
+            finance,display.finance=financial_facts.reuse(finance)
+            row_plan={'excel_row':number,'line':source,'saved':saved,'quantity':qty,'finance':finance,
+                'mode':display.get('invoice_mode'),'reason':display.get('reconciliation_reason'),
+                'invoice_classification':display['invoice_classification'],'operation_type':operation,
+                'import_values':_workflow_inputs(raw,operation,historical=historical),
+                }
+            group['line_rows'].append(row_plan);plans.append(row_plan)
+            states.append({'row':number,'line':str(source.id),'po':str(source.operations_order_id),'item':str(source.item_id),
+                'canonical_identifiers':[source.order.external_po_number,source.line_number],
+                'active':[source.is_active,source.is_cancelled,source.order.po_status,source.order.is_closed],
+                'type':operation,'saved_type':actual_type,'finance':finance,'quantity':qty,'saved_id':str(saved.id) if saved else None,
+                'cancelled':int(saved.cancelled_qty) if saved else 0,'invoice_classification':display['invoice_classification'],
+                'remaining':display['remaining_qty'],'unmatched':opening.unmatched_qty if opening else None,
+                'assignment':[source.salesman_user_id,display['sales_rep']],
+                'context':[display['facility_name'],display['facility_type'],display['area'],source.delivery_mode]})
+        group['operation_types']=sorted(group_types)
+        group['operation_type']='review' if 'review' in group_types or not group_types else next(iter(group_types)) if len(group_type_names)==1 and len(group_types)==1 else 'mixed'
+        group['invoice_po_type']=next(iter(group_type_names)) if len(group_type_names)==1 else 'Multiple'
+        if len(currencies)>1:
+            for number in group['rows']:issue(number,'Currency','One invoice cannot combine different authoritative currencies.')
+        group['currency']=invoice.currency if invoice else (next(iter(currencies)) if len(currencies)==1 else None)
+        supplied_date=group['values'].get('invoice_date')
+        if invoice and supplied_date and invoice.invoice_date and str(invoice.invoice_date)!=supplied_date:
+            for number in group['rows']:issue(number,'invoice_date','The supplied Invoice Date conflicts with the issued date. Use the authorized correction workflow; Excel preserves existing dates.')
+        effective_date=str(invoice.invoice_date) if invoice and invoice.invoice_date else supplied_date
+        if not effective_date and not invoice:
+            documented=historical or any(r.get('mode')=='HISTORICAL' or any(r['import_values'].get(key) for key in ('asn_number','rgr_number','marketplace_reference','hospital_portal_reference','proforma_number','nupco_gr_number','nupco_invoice_number','payment_date')) or r['import_values'].get('payment_status')=='PAID' for r in group['line_rows'])
+            if documented:
+                for number in group['rows']:issue(number,'invoice_date','Enter the actual shared Invoice Date for historical or externally progressed invoices. A historical date will not be invented.')
+            else:
+                effective_date=business_today().isoformat()
+                for number in group['rows']:display_by_row[number]['warnings'].append('Blank Invoice Date uses the current authorized creation date shown in preview.')
+        group['invoice_date']=effective_date
+        group['date_changed']=bool(invoice and not invoice.invoice_date and supplied_date)
+        if group['date_changed'] and not perms.get('workflow'):
+            for number in group['rows']:issue(number,'invoice_date','Workflow edit permission is required to complete a missing issued Invoice Date.')
+        group['po_ids']=sorted({int(r['line'].operations_order_id) for r in group['line_rows']} | ({int(l.operations_order_id) for l in invoice._upload_line_facts if l.operations_order_id is not None and l.effective_qty > 0} if invoice else set()))
+
+    from .consolidation import historical_values, protect_manual_followup, evidence_counts
+    if historical:
+        context = historical_upload.preview_context(list(existing.values()), header_workflows, user)
+    for group in groups.values():
+        if 'invoice_date' not in group:continue
+        invoice = group['invoice']
+        inputs = [dict(row['import_values']) for row in group['line_rows']]
+        # NUPCO GR is one header reference. ASN-family historical rows map
+        # to the same field as RGR/Marketplace rows; their raw mapping survives.
+        if historical:
+            before, old_history = historical_upload._before(invoice, context)
+            if before.get('gr_number') and not before.get('nupco_gr_number'):
+                before['nupco_gr_number'] = before['gr_number']
+            source_evidence=[{'excel_row':r['excel_row'], 'operations_line_id':str(r['line'].id),
+                'quantity':r['quantity'], 'operation_type':r['operation_type'], 'values':r['import_values'],
+                'entered_values':raw_by_row[r['excel_row']].get('_entered_values') or {}} for r in group['line_rows']]
+            manual_overrides=old_history.get('manual_overrides') or {}
+            inputs=protect_manual_followup(inputs,source_evidence,manual_overrides)
+            for source_input,planned in zip(inputs,group['line_rows']):
+                source_input['_payment_applicable']=planned['saved'] is None or planned['saved'].effective_qty>0
+            # An update containing only a subset of an existing invoice cannot
+            # infer full payment from its supplied paid rows.
+            if invoice is not None:
+                matched_ids={r['saved'].id for r in group['line_rows'] if r['saved'] is not None}
+                if any(l.effective_qty>0 and l.id not in matched_ids for l in invoice._upload_line_facts):
+                    inputs.append({})
+            values, components, auto, unknown = historical_values(inputs, invoice_date=group['invoice_date'],
+                before=before, prior_components=old_history.get('reference_components') or {})
+            if values.get('nupco_gr_number'):
+                values['gr_number']=values['nupco_gr_number']
+                components['gr_number']=list(components.get('nupco_gr_number') or [])
+            group.update(import_values=values, reference_components=components,
+                auto_values=auto, unknown_values=unknown,
+                source_evidence=source_evidence, manual_overrides=manual_overrides)
+        else:
+            values = {}; conflicts = set()
+            for row in inputs:
+                for key, value in row.items():
+                    if key in values and values[key] != value:conflicts.add(key)
+                    else:values[key] = value
+            for key in sorted(conflicts):
+                for number in group['rows']:
+                    issue(number,key,f'New invoices require one shared {key.replace("_", " ")} value. Correct conflicting current document information.')
+            group['import_values']=values
+    prospective=[{'invoice_id':int(g['invoice'].id) if g.get('invoice') else None,
+        'operation_type':g['operation_type'],'operation_types':g['operation_types'],'po_ids':g['po_ids'],'values':g['import_values'],
+        'invoice_date':g['invoice_date'],'currency':g['currency'],
+        'financial_review':any(bool(r['saved'] and r['saved'].financial_review_required) for r in g['line_rows'])}
+        for g in groups.values() if 'import_values' in g and g['operation_type'] in OPERATION_BY_KEY]
+    if not historical:
+        context=import_preview_context(user, invoices=tuple(existing.values()),
+            po_ids={po_id for g in groups.values() for po_id in g.get('po_ids',())},prospective_invoices=prospective)
+    for norm,group in groups.items():
+        if 'invoice_date' not in group:continue
+        invoice=group['invoice']; values=group['import_values']
+        try:
+            if historical:
+                wf=historical_upload.prepare(user,operation_type=group['operation_type'],values=values,
+                    invoice=invoice,invoice_date=group['invoice_date'],context=context,consolidated=True,
+                    components=group['reference_components'],automatic=group['auto_values'],unknown=group['unknown_values'])
+            else:
+                wf=preview_import_workflow(user,operation_type=group['operation_type'],values=values,
+                    invoice=invoice,po_ids=group['po_ids'],invoice_date=group['invoice_date'],
+                    prospective_invoices=prospective,preview_context=context,operation_types=group['operation_types'])
+        except (InvoiceValidationError,PermissionError) as exc:
+            wf={'errors':[str(exc)],'values':values,'changed':False}
+        if historical and wf.get('values') and group.get('source_evidence'):
+            old_evidence = ((context.get('history', {}).get(int(invoice.id)) or {}) if invoice else {}).get('source_row_evidence', [])
+            current_evidence = group['source_evidence']
+            quantity_aware=all('quantity' in entry for entry in current_evidence+old_evidence)
+            if evidence_counts(current_evidence,include_quantity=quantity_aware) != evidence_counts(old_evidence,include_quantity=quantity_aware):
+                wf['changed'] = True
+            if invoice and invoice.status == 'CANCELLED' and wf.get('changed'):
+                wf.setdefault('errors', []).append('Fully cancelled invoices are read-only.')
+        group['workflow_preview']=wf
+        group['changed']=bool(group['date_changed'] or wf.get('changed'))
+        merged=wf.get('values') or values
+        shared=dict(invoice_date=group['invoice_date'],currency=group['currency'],invoice_po_type=group['invoice_po_type'],
+            workflow_status=wf.get('workflow_status'),workflow_label=wf.get('workflow_label') or wf.get('label'),
+            reference_status=wf.get('reference_status'),reference_status_label=wf.get('reference_status_label'),
+            references=_json(merged),historical_auto_fields=wf.get('historical_auto_fields',[]),
+            historical_status_values=wf.get('historical_status_values',{}),gr_status=merged.get('gr_status','NO'),
+            payment_status=merged.get('payment_status','PENDING'),
+            payment_status_display={'PAID':'Yes','PENDING':'No','PARTIAL':'Partially Paid'}.get(merged.get('payment_status'),'No'))
+        for number in group['rows']:
+            display=display_by_row[number]; display.workflow=shared
+            for problem in wf.get('errors') or ():
+                message=str(problem.get('message',problem)) if isinstance(problem,dict) else str(problem)
+                issue(number,_workflow_error_field(message),message)
+            display['warnings'].extend(wf.get('warnings') or ())
+            if display.get('action_key')=='unchanged' and wf.get('changed'):
+                display.update(action='Update invoice-level tracking',action_key='update')
+        states.append({'invoice':norm,'id':str(invoice.id) if invoice else None,'version':group['expected_version'],
+            'status':invoice.status if invoice else None,'currency':group['currency'],'date':group['invoice_date'],
+            'operation_type':group['operation_type'],'workflow':wf,
+            'source_evidence':group.get('source_evidence',[])})
+
     from .commitments import source_capacity_by_line_ids
-    invoice_capacity = {}
-    for batch in chunks(sorted(tracking)):
-        invoice_capacity.update(source_capacity_by_line_ids(user,
-            {identity: tracking[identity] for identity in batch}, lock=lock, financial=True))
-    for row_plan in unique_rows:
-        line_id = int(row_plan['line'].id); row_no = row_plan['excel_row']
-        if row_plan['saved']:
-            continue
-        if row_plan['mode'] == 'NEW' and requested[line_id] > max(0, invoice_capacity.get(line_id, 0)):
-            issue(row_no, 'invoice_qty', f'Combined additional Invoice Qty is {requested[line_id]:,}; available financial Invoiceable Qty is {max(0, invoice_capacity.get(line_id, 0)):,} (Ordered Qty minus Effective Invoiced Qty). The upload exceeds this limit by {requested[line_id] - max(0, invoice_capacity.get(line_id, 0)):,} units.')
-        if row_plan['mode'] == 'HISTORICAL' and historical_requested[line_id] > openings[line_id].unmatched_qty:
-            issue(row_no, 'invoice_qty', f'Combined historical Invoice Qty is {historical_requested[line_id]:,}; unmatched opening quantity is {openings[line_id].unmatched_qty:,}.')
-    # Repeated identical row values mirror the exact resolved first row, but are
-    # excluded from every quantity/amount total and every database write.
-    for row in rows:
-        if row.get('duplicate_of'):
-            original = display_by_row[row['duplicate_of']]
-            row.resolved_from(original)
-            if original['errors'] and not row['errors']:
-                issue(row['excel_row'], 'Duplicate row', f'This duplicates Excel row {row["duplicate_of"]}, which has validation issues. Resolve the original row before confirming.')
-        if row['errors']:
-            row['proposed_action'] = row['action']; row['action'] = 'Conflict — review'; row['action_key'] = 'conflict'
-    invalid = {e['row'] for e in errors}
-    totals, quantity, effective_quantity, missing_currency_lines = {}, 0, 0, 0
-    for row_plan in unique_rows:
-        row_no = row_plan['excel_row']
-        if row_no in invalid:
-            continue
-        display = display_by_row[row_no]; finance = row_plan['finance']
-        quantity += row_plan['quantity']; effective_quantity += int(display.get('effective_qty', 0))
-        code = finance.get('currency')
+    capacity={}
+    for batch in chunks(sorted(tracking)):capacity.update(source_capacity_by_line_ids(user,{identity:tracking[identity] for identity in batch},lock=lock,financial=True))
+    for row_plan in plans:
+        source_id=int(row_plan['line'].id);number=row_plan['excel_row'];display=display_by_row[number]
+        available=max(0,int(capacity.get(source_id,0)));additional=requested[source_id]
+        display.update(combined_additional_qty=additional,available_invoiceable_qty=available,
+            combined_opening_qty=historical_requested[source_id],excess_qty=max(0,additional-available))
+        if row_plan['saved']:continue
+        if row_plan['mode']=='NEW' and additional>available:
+            issue(number,'invoice_qty',f'Combined additional Invoice Qty {additional:,} exceeds available Invoiceable Qty {available:,} by {additional-available:,} units.',
+                'Reduce the combined additional quantity across every invoice using this exact Sales PO line, then compare again.',
+                ordered_qty=display['ordered_qty'],effective_already_invoiced_qty=display['effective_already_invoiced_qty'],
+                available_qty=available,combined_proposed_qty=additional,excess_qty=additional-available)
+        if row_plan['mode']=='HISTORICAL' and historical_requested[source_id]>openings[source_id].unmatched_qty:
+            available_opening=int(openings[source_id].unmatched_qty);proposed=historical_requested[source_id]
+            issue(number,'invoice_qty',f'Combined opening-reconciliation Qty {proposed:,} exceeds unmatched opening quantity {available_opening:,} by {proposed-available_opening:,} units.',
+                'Reconcile only the unmatched opening quantity; classify genuinely additional invoicing separately.',
+                ordered_qty=display['ordered_qty'],effective_already_invoiced_qty=display['effective_already_invoiced_qty'],
+                available_qty=available_opening,combined_proposed_qty=proposed,excess_qty=proposed-available_opening)
+    for display in rows:
+        if display['errors']:
+            display['proposed_action']=display['action'];display['action']='Conflict — review';display['action_key']='conflict'
+    invalid={e['row'] for e in errors};totals={};quantity=effective_quantity=missing_currency_lines=0
+    for row_plan in plans:
+        number=row_plan['excel_row']
+        if number in invalid:continue
+        display=display_by_row[number];finance=row_plan['finance']
+        quantity+=row_plan['quantity'];effective_quantity+=int(display.get('effective_qty',0));code=finance.get('currency')
         if code and finance.get('total_value') is not None:
-            total = totals.setdefault(code, {'net': Decimal(0), 'vat': Decimal(0), 'total': Decimal(0),
-                'quantity': 0, 'breakdown_complete': True, 'unknown_breakdown_lines': 0})
+            total=totals.setdefault(code,{'net':Decimal(0),'vat':Decimal(0),'total':Decimal(0),'quantity':0,'breakdown_complete':True,'unknown_breakdown_lines':0})
             if finance.get('net_value') is None or finance.get('vat_value') is None:
-                total['net'] = total['vat'] = None
-                total['breakdown_complete'] = False
-                total['unknown_breakdown_lines'] += 1
-            elif total['breakdown_complete']:
-                total['net'] += finance['net_value']; total['vat'] += finance['vat_value']
-            total['total'] += finance['total_value']; total['quantity'] += int(display.get('effective_qty', 0))
-        elif not code:
-            missing_currency_lines += 1
-    summary = {'new_invoices': sum(not bool(g.get('invoice')) for g in groups.values()),
-        'existing_invoices': sum(bool(g.get('invoice')) for g in groups.values()),
-        'new_lines': sum(r['saved'] is None for r in unique_rows),
-        'proposed_updates': sum(bool(g.get('changed')) for g in groups.values() if g.get('invoice')),
-        'duplicate_rows': sum(bool(r.get('duplicate_of')) for r in rows),
-        'unchanged_rows': sum(r['action_key'] == 'unchanged' for r in rows),
-        'total_quantity': str(quantity), 'total_effective_quantity': str(effective_quantity),
-        'missing_currency_lines': missing_currency_lines,
-        'totals_by_currency': _json(totals) if include_money else {},
-        'new_quantity': str(sum(r['quantity'] for r in unique_rows if not r['saved'] and r['excel_row'] not in invalid))}
-    fingerprint = states.hexdigest()
+                total['net']=total['vat']=None;total['breakdown_complete']=False;total['unknown_breakdown_lines']+=1
+            elif total['breakdown_complete']:total['net']+=finance['net_value'];total['vat']+=finance['vat_value']
+            total['total']+=finance['total_value'];total['quantity']+=int(display.get('effective_qty',0))
+        elif not code:missing_currency_lines+=1
+    repeated_count=sum(bool(row.get('repeated_line')) for row in rows)
+    summary={'new_invoices':sum(not bool(g.get('invoice')) for g in groups.values()),
+        'existing_invoices':sum(bool(g.get('invoice')) for g in groups.values()),'new_lines':sum(r['saved'] is None for r in plans),
+        'proposed_updates':sum(bool(g.get('changed')) for g in groups.values() if g.get('invoice')),
+        'duplicate_rows':repeated_count,'repeated_rows':repeated_count,'unchanged_rows':sum(r['action_key']=='unchanged' for r in rows),
+        'total_quantity':str(quantity),'total_effective_quantity':str(effective_quantity),'missing_currency_lines':missing_currency_lines,
+        'totals_by_currency':_json(totals) if include_money else {},
+        'new_quantity':str(sum(r['quantity'] for r in plans if not r['saved'] and r['excel_row'] not in invalid))}
     if not include_money:
         for row in rows:
-            for key in ('net_unit_price', 'vat_rate', 'net_value', 'vat_value', 'total_value', 'line_value', 'unit_price'):
-                row.pop(key, None)
-    return {'ok': not errors, 'rows': rows, 'errors': errors, 'error_count': len(errors),
-        'valid_rows': len(rows) - len(invalid), 'invalid_rows': len(invalid),
-        'line_count': len(rows), 'invoice_count': len(groups), 'summary': summary,
-        'invoice_classification': classification,
-        'invoice_classification_label': INVOICE_CLASSIFICATIONS[classification],
-        'opening_requirements': requirements, 'money_hidden': not include_money, 'fingerprint': fingerprint,
-        'message': 'Ready to confirm all validated changes.' if not errors else 'Correct every blocking issue and validate again. Nothing has been imported.',
-        '_plan': {'groups': groups, 'openings': openings, 'options': options}}
-
+            for key in ('net_unit_price','vat_rate','net_value','vat_value','total_value','line_value','unit_price'):row.pop(key,None)
+    return {'ok':not errors,'rows':rows,'errors':errors,'error_count':len(errors),'valid_rows':len(rows)-len(invalid),
+        'invalid_rows':len(invalid),'line_count':len(rows),'invoice_count':len(groups),'summary':summary,
+        'invoice_classification':classification,'invoice_classification_label':INVOICE_CLASSIFICATIONS[classification],
+        'opening_requirements':requirements,'money_hidden':not include_money,'fingerprint':states.hexdigest(),
+        'message':'Ready to confirm all validated changes. Repeated-line warnings do not block import.' if not errors else 'Correct every blocking issue and validate again. Nothing has been imported.',
+        '_plan':{'groups':groups,'openings':openings,'options':options}}
 
 def public_preview(result, *, row_offset=0, row_limit=10, error_limit=200):
     """Only browser rendering is bounded; validation and totals cover all rows."""

@@ -169,10 +169,11 @@ def orders(user, query):
 
 
 def _context(line):
-    operation = operation_key((line.po_type.name if line.po_type else None) or line.type)
+    from .line_workflows import canonical_operation
+    operation = canonical_operation(line)
     return {
         'operation_type': operation,
-        'po_type': OPERATION_BY_KEY.get(operation, {}).get('label', 'Review Required'),
+        'po_type': (line.po_type.name if line.po_type else line.type) if operation != 'review' else 'Review Required',
         'delivery_mode': line.delivery_mode,
         'facility_name': line.facility_name or line.hospital,
         'facility_type': line.facility_type.name if line.facility_type else None,
@@ -399,8 +400,11 @@ def _selection(user, rows, *, lock=False):
     if len(orders) != 1:
         raise InvoiceValidationError('Select items from one Sales PO for this invoice.')
     _validate_booking_order(orders)
-    if len(operations) != 1 or 'review' in operations:
-        raise InvoiceValidationError('One invoice must use one supported canonical PO Type. Select compatible PO lines.')
+    if 'review' in operations:
+        invalid = next(line for line in selected.values() if _context(line)['operation_type'] == 'review')
+        saved_type = (invalid.po_type.name if invalid.po_type else None) or invalid.type
+        raise InvoiceValidationError(f'PO {invalid.order.external_po_number} / Line {invalid.line_number}: '
+            f'unsupported or missing canonical PO Type {saved_type!r}. Correct this source PO line before invoicing.')
     if currencies != {'SAR'}:
         raise InvoiceValidationError('Manual invoices use SAR. Review the selected Sales PO currency before invoicing; currencies cannot be converted or relabelled here.')
     validate_invoice_total(finance['total_value'] for finance in finances.values())
@@ -427,7 +431,9 @@ def _review(number, when, rows, selected, finances, *, include_money=True):
         'operations_order_id': str(next(iter(selected.values())).operations_order_id),
         'po_number': next(iter(selected.values())).order.external_po_number,
         'facility_name': text_total(line['facility_name'] for line in lines),
-        'area': text_total(line['area'] for line in lines), 'po_type': lines[0]['po_type'],
+        'area': text_total(line['area'] for line in lines),
+        'po_type': lines[0]['po_type'] if len({line['po_type'] for line in lines}) == 1 else 'Multiple',
+        'po_types': list(dict.fromkeys(line['po_type'] for line in lines)),
         'line_count': len(lines), 'total_qty': str(sum(r['invoice_qty'] for r in rows)),
         'net_amount': str(sum((f['net_value'] for f in finances.values()), Decimal('0.000'))) if include_money else None,
         'vat_amount': str(sum((f['vat_value'] for f in finances.values()), Decimal('0.000'))) if include_money else None,

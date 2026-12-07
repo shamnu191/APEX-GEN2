@@ -55,9 +55,9 @@ class Invoice(db.Model):
     invoice_number: Mapped[str] = mapped_column(String(160), nullable=False)
     invoice_number_norm: Mapped[str] = mapped_column(String(160), nullable=False)
     receipt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
-    asn_number: Mapped[str | None] = mapped_column(String(160), nullable=True)
-    gr_number: Mapped[str | None] = mapped_column(String(160), nullable=True)
-    sus_number: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    asn_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    gr_number: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sus_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     paid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     payment_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -213,6 +213,71 @@ class InvoiceLine(db.Model):
             | (net+func.round(net*cls.vat_rate/100,3) != cls.line_value))
 
 
+class InvoiceLineWorkflow(db.Model):
+    """Document progress belonging to one permanent financial invoice line.
+
+    Archived line-specific evidence from build 0276. Invoice/InvoiceWorkflow
+    are the authoritative editable tracking records from build 0277 onward.
+    Retained for audit and permanent historical relationships.
+    """
+    __tablename__ = 'invoice_line_workflows'
+    id = db.Column(BigInteger, Identity(), primary_key=True)
+    line_workflow_ref = db.Column(String(40), nullable=False, unique=True)
+    invoice_line_id = db.Column(BigInteger, ForeignKey('invoice_lines.id', ondelete='RESTRICT'), nullable=False, unique=True)
+    gr_status = db.Column(String(12), nullable=False, default='NO', server_default='NO')
+    gr_received_at = db.Column(DateTime(timezone=True))
+    asn_number = db.Column(String(160))
+    asn_booking_id = db.Column(BigInteger, ForeignKey('asn_booking_headers.id', ondelete='RESTRICT'))
+    asn_delivery_date = db.Column(Date)
+    asn_added_at = db.Column(DateTime(timezone=True))
+    gr_number = db.Column(String(160))
+    gr_added_at = db.Column(DateTime(timezone=True))
+    proforma_number = db.Column(String(160))
+    proforma_added_at = db.Column(DateTime(timezone=True))
+    rgr_number = db.Column(String(160))
+    rgr_added_at = db.Column(DateTime(timezone=True))
+    marketplace_reference = db.Column(String(160))
+    marketplace_submission_id = db.Column(BigInteger, ForeignKey('invoice_marketplace_submissions.id', ondelete='RESTRICT'))
+    marketplace_added_at = db.Column(DateTime(timezone=True))
+    marketplace_approved_at = db.Column(DateTime(timezone=True))
+    nupco_gr_number = db.Column(String(160))
+    nupco_gr_added_at = db.Column(DateTime(timezone=True))
+    nupco_invoice_number = db.Column(String(160))
+    final_submission_id = db.Column(BigInteger, ForeignKey('invoice_final_submissions.id', ondelete='RESTRICT'))
+    nupco_invoice_added_at = db.Column(DateTime(timezone=True))
+    hospital_portal_status = db.Column(String(16), nullable=False, default='PENDING', server_default='PENDING')
+    hospital_portal_reference = db.Column(String(160))
+    hospital_portal_added_at = db.Column(DateTime(timezone=True))
+    hospital_approval_status = db.Column(String(16), nullable=False, default='PENDING', server_default='PENDING')
+    hospital_approval_reference = db.Column(String(160))
+    hospital_approval_added_at = db.Column(DateTime(timezone=True))
+    payment_status = db.Column(String(16), nullable=False, default='PENDING', server_default='PENDING')
+    payment_date = db.Column(Date)
+    payment_reference = db.Column(String(160))
+    payment_added_at = db.Column(DateTime(timezone=True))
+    provenance = db.Column(JSONB, nullable=False, default=dict, server_default='{}')
+    created_by_user_id = db.Column(BigInteger, ForeignKey('users.id', ondelete='SET NULL'))
+    updated_by_user_id = db.Column(BigInteger, ForeignKey('users.id', ondelete='SET NULL'))
+    created_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+    __table_args__ = (
+        CheckConstraint("gr_status IN ('NO','POD','GR','REVIEW')", name='ck_invoice_line_workflow_gr'),
+        CheckConstraint("payment_status IN ('PENDING','PARTIAL','PAID')", name='ck_invoice_line_workflow_payment'),
+        CheckConstraint("hospital_portal_status IN ('PENDING','UPLOADED')", name='ck_invoice_line_workflow_portal'),
+        CheckConstraint("hospital_approval_status IN ('PENDING','APPROVED','REJECTED')", name='ck_invoice_line_workflow_approval'),
+        Index('ix_invoice_line_workflow_payment', 'payment_status', 'invoice_line_id'),
+        Index('ix_invoice_line_workflow_gr', 'gr_status', 'invoice_line_id'),
+        Index('ix_invoice_line_workflow_payment_date', 'payment_date', 'invoice_line_id'),
+        Index('ix_invoice_line_workflow_asn', 'asn_number'),
+        Index('ix_invoice_line_workflow_proforma', 'proforma_number'),
+        Index('ix_invoice_line_workflow_rgr', 'rgr_number'),
+        Index('ix_invoice_line_workflow_nupco_gr', 'nupco_gr_number'),
+        Index('ix_invoice_line_workflow_nupco_invoice', 'nupco_invoice_number'),
+        Index('ix_invoice_line_workflow_marketplace', 'marketplace_submission_id', 'invoice_line_id'),
+        Index('ix_invoice_line_workflow_final', 'final_submission_id', 'invoice_line_id'),
+    )
+
+
 class InvoiceWorkflow(db.Model):
     __tablename__ = "invoice_workflows"
     id = db.Column(BigInteger, Identity(), primary_key=True)
@@ -226,22 +291,23 @@ class InvoiceWorkflow(db.Model):
     asn_delivery_date = db.Column(Date)
     asn_added_at = db.Column(DateTime(timezone=True))
     gr_added_at = db.Column(DateTime(timezone=True))
-    proforma_number = db.Column(String(160))
+    proforma_number = db.Column(Text)
     proforma_added_at = db.Column(DateTime(timezone=True))
-    rgr_number = db.Column(String(160))
+    rgr_number = db.Column(Text)
     rgr_added_at = db.Column(DateTime(timezone=True))
-    nupco_gr_number = db.Column(String(160))
+    marketplace_reference = db.Column(Text)
+    nupco_gr_number = db.Column(Text)
     nupco_gr_added_at = db.Column(DateTime(timezone=True))
-    nupco_invoice_number = db.Column(String(160))
+    nupco_invoice_number = db.Column(Text)
     nupco_invoice_added_at = db.Column(DateTime(timezone=True))
     hospital_portal_status = db.Column(String(16), nullable=False, default="PENDING", server_default="PENDING")
-    hospital_portal_reference = db.Column(String(160))
+    hospital_portal_reference = db.Column(Text)
     hospital_portal_added_at = db.Column(DateTime(timezone=True))
     hospital_approval_status = db.Column(String(16), nullable=False, default="PENDING", server_default="PENDING")
-    hospital_approval_reference = db.Column(String(160))
+    hospital_approval_reference = db.Column(Text)
     hospital_approval_added_at = db.Column(DateTime(timezone=True))
     payment_status = db.Column(String(16), nullable=False, default="PENDING", server_default="PENDING")
-    payment_reference = db.Column(String(160))
+    payment_reference = db.Column(Text)
     payment_added_at = db.Column(DateTime(timezone=True))
     pending_since = db.Column(DateTime(timezone=True))
     last_status = db.Column(String(64))
@@ -253,10 +319,10 @@ class InvoiceWorkflow(db.Model):
         CheckConstraint("hospital_portal_status IN ('PENDING','UPLOADED')", name="ck_invoice_workflow_portal"),
         CheckConstraint("hospital_approval_status IN ('PENDING','APPROVED','REJECTED')", name="ck_invoice_workflow_approval"),
         CheckConstraint("payment_status IN ('PENDING','PARTIAL','PAID')", name="ck_invoice_workflow_payment"),
-        Index("ix_invoice_workflow_rgr", "rgr_number"),
-        Index("ix_invoice_workflow_nupco_invoice", "nupco_invoice_number"),
-        Index("ix_invoice_workflow_proforma", "proforma_number"),
-        Index("ix_invoice_workflow_nupco_gr", "nupco_gr_number"),
+        Index("ix_invoice_workflow_rgr", "rgr_number", postgresql_using="hash"),
+        Index("ix_invoice_workflow_nupco_invoice", "nupco_invoice_number", postgresql_using="hash"),
+        Index("ix_invoice_workflow_proforma", "proforma_number", postgresql_using="hash"),
+        Index("ix_invoice_workflow_nupco_gr", "nupco_gr_number", postgresql_using="hash"),
         Index("ix_invoice_workflow_pending", "pending_since", "invoice_id"),
     )
 
@@ -305,6 +371,7 @@ class InvoicePayment(db.Model):
     id = db.Column(BigInteger, Identity(), primary_key=True)
     payment_ref = db.Column(String(40), nullable=False, unique=True)
     invoice_id = db.Column(BigInteger, ForeignKey("invoices.id", ondelete="RESTRICT"), nullable=False)
+    invoice_line_id = db.Column(BigInteger, ForeignKey('invoice_lines.id', ondelete='RESTRICT'), nullable=True, index=True)
     status = db.Column(String(16), nullable=False)
     external_reference = db.Column(String(160))
     amount = db.Column(Numeric(22, 3))

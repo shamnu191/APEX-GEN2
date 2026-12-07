@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from collections import defaultdict
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import json
 import os
@@ -30,8 +31,110 @@ LIFETIME = 1800
 MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024
 MAX_CACHE_BYTES = 768 * 1024 * 1024
 SEARCH_FIELDS = ('po_number', 'line_number', 'invoice_number', 'item_name',
-    'item_code', 'nupco_code', 'po_type', 'facility_name', 'sales_rep', 'invoice_date')
+    'item_code', 'nupco_code', 'po_type', 'facility_name', 'sales_rep', 'invoice_date',
+    'payment_status_entered', 'payment_status_display', 'gr_status', 'invoice_line_reference')
 STATUSES = {'', 'new', 'updated', 'unchanged', 'duplicate', 'invalid', 'opening'}
+
+
+def _invoice_key(row):
+    if row.get('invoice_key'):
+        return str(row['invoice_key'])
+    if row.get('invoice_number'):
+        from .services import normalize_invoice_number
+        return normalize_invoice_number(row['invoice_number'])[1]
+    return 'invalid-row:' + str(row.get('excel_row') or '')
+
+
+def _result_key(row):
+    return 'invalid' if row.get('errors') else {
+        'new_invoice':'new', 'new_line':'new', 'update':'updated',
+        'unchanged':'unchanged', 'duplicate':'duplicate',
+    }.get(row.get('action_key'), 'invalid')
+
+
+def _search_text(row):
+    return ' '.join([*(str(row.get(field) or '') for field in SEARCH_FIELDS),
+        *(str(value or '') for value in (row.get('references') or {}).values())]).casefold()
+
+
+def invoice_summaries(result):
+    """Yield one authorized, whole-invoice preview before item pagination.
+
+    Totals include every retained issued line and every proposed addition once.
+    They never depend on how many source rows fit on the current screen.
+    """
+    from .operations_services import OPERATION_BY_KEY, GR_LABELS
+    from .universal_upload import _existing_financial, _json
+    display_by_row = {row['excel_row']: row for row in result['rows']}
+    for group in (result.get('_plan') or {}).get('groups', {}).values():
+        invoice = group.get('invoice')
+        displays = [display_by_row[number] for number in group['rows']]
+        values = (group.get('workflow_preview') or {}).get('values') or {}
+        types = group.get('operation_types') or []
+        label = group.get('invoice_po_type') or ('Multiple' if len(types) > 1 else
+            OPERATION_BY_KEY.get(types[0] if types else '', {}).get('label', 'Review Required'))
+        errors = list(dict.fromkeys(message for row in displays for message in row.get('errors') or ()))
+        warnings = list(dict.fromkeys(message for row in displays for message in row.get('warnings') or ()))
+        quantity = effective = 0
+        totals = {'net_value': Decimal(0), 'vat_value': Decimal(0), 'total_value': Decimal(0)}
+        financial_rows, source_ids = [], set()
+        # A rejected existing invoice must not disclose its retained lines or
+        # totals. The importer records this only after full invoice scope checks.
+        if invoice is not None and group.get('source_scope_authorized'):
+            for saved in invoice._upload_line_facts:
+                quantity += int(saved.invoice_qty)
+                effective += int(saved.effective_qty)
+                financial_rows.append(_existing_financial(saved, invoice))
+                if saved.operations_order_line_id:
+                    source_ids.add(int(saved.operations_order_line_id))
+        for row in group['line_rows']:
+            if row['saved'] is None:
+                quantity += row['quantity']
+                effective += row['quantity']
+                financial_rows.append(row['finance'])
+            source_ids.add(int(row['line'].id))
+        for finance in financial_rows:
+            for key in totals:
+                if finance.get(key) is None:
+                    totals[key] = None
+                elif totals[key] is not None:
+                    totals[key] += Decimal(finance[key])
+        action_key = ('conflict' if errors else 'new_invoice' if invoice is None else
+            'update' if group.get('changed') or any(row['saved'] is None for row in group['line_rows']) else 'unchanged')
+        summary = dict(invoice_key=group['norm'], invoice_id=str(invoice.id) if invoice else None,
+            invoice_number=group['number'], invoice_date=group.get('invoice_date'), currency=group.get('currency'),
+            po_type=label, operation_label=label, operation_type=group.get('operation_type'), operation_types=types,
+            invoice_qty=quantity, effective_qty=effective,
+            uploaded_qty=sum(int(row.get('invoice_qty') or 0) for row in displays),
+            item_count=len(financial_rows), uploaded_row_count=len(displays),
+            gr_status=values.get('gr_status', 'NO'), gr_status_label=GR_LABELS.get(values.get('gr_status', 'NO'), 'No GR'),
+            payment_status=values.get('payment_status', 'PENDING'),
+            payment_status_label={'PAID':'Paid', 'PARTIAL':'Partially Paid', 'PENDING':'Unpaid'}.get(values.get('payment_status'), 'Unpaid'),
+            payment_date=values.get('payment_date'), asn_delivery_date=values.get('asn_delivery_date'),
+            nupco_gr_number=values.get('nupco_gr_number') or values.get('gr_number'),
+            nupco_invoice_number=values.get('nupco_invoice_number'), references=_json(values),
+            action_key=action_key,
+            action={'conflict':'Conflict — review', 'new_invoice':'New invoice', 'update':'Update invoice follow-up', 'unchanged':'Unchanged'}[action_key],
+            errors=errors, warnings=warnings, repeated_line=any(row.get('repeated_line') for row in displays),
+            excel_rows=group['rows'][:30], excel_row_count=len(group['rows']),
+            invoice_classification=result.get('invoice_classification'),
+            _operations_line_ids=sorted(source_ids))
+        if not result.get('money_hidden'):
+            summary.update(_json(totals))
+        yield summary
+    for row in result['rows']:
+        if row.get('invoice_number'):
+            continue
+        yield dict(invoice_key=_invoice_key(row), invoice_id=None,
+            invoice_number='Invoice Number required', invoice_date=row.get('invoice_date'),
+            currency=row.get('currency'), po_type=row.get('po_type') or 'Unresolved',
+            operation_label=row.get('po_type') or 'Unresolved', operation_types=[],
+            invoice_qty=int(row.get('invoice_qty') or 0), effective_qty=0, item_count=1, uploaded_row_count=1,
+            gr_status=row.get('gr_status') or 'NO', payment_status=row.get('payment_status') or 'PENDING',
+            payment_date=row.get('payment_date'), references={}, action_key='conflict', action='Conflict — review',
+            errors=list(row.get('errors') or ['Enter the actual Invoice Number.']), warnings=list(row.get('warnings') or []),
+            excel_rows=[row['excel_row']], excel_row_count=1,
+            _operations_line_ids=[row['operations_line_id']] if row.get('operations_line_id') else [])
 
 
 def _signer():
@@ -131,34 +234,57 @@ def store_preview(result, user, *, filename, confirmation_token=None):
     for error in result.get('errors') or ():
         errors_by_row[int(error['row'])].append(error)
     metadata = {key: value for key, value in result.items()
-        if key not in {'_plan', 'fingerprint', 'rows', 'errors', 'opening_requirements'}}
+        if key not in {'_plan', 'fingerprint', 'rows', 'invoice_summaries', 'errors', 'opening_requirements'}}
     metadata.update(actor=actor, scope=_scope_key(user),
         comparison_reference='IXP-' + identity[:12].upper(), file_name=filename,
         compared_at=datetime.now(timezone.utc).isoformat(),
         opening_requirement_count=len(opening), preview_token=confirmation_token or '')
     byte_count = 0
     source_ids = {}
+    invoice_search, invoice_errors, invoice_openings = defaultdict(set), defaultdict(list), set()
     try:
         with _private(temporary / 'rows.jsonl') as rows, _private(temporary / 'index.jsonl') as index, \
-                _private(temporary / 'errors.jsonl') as errors:
+                _private(temporary / 'errors.jsonl') as errors, \
+                _private(temporary / 'invoices.jsonl') as invoice_rows, \
+                _private(temporary / 'invoice_index.jsonl') as invoice_index:
             for row in result['rows']:
                 entry = dict(row)
+                invoice_key = _invoice_key(row)
+                entry['invoice_key'] = invoice_key
                 if errors_by_row.get(row['excel_row']):
                     source_ids[row['excel_row']] = row.get('operations_line_id')
                 if errors_by_row.get(row['excel_row']):
                     entry['_errors_detail'] = errors_by_row[row['excel_row']]
+                    invoice_errors[invoice_key].extend(entry['_errors_detail'])
                 if row['excel_row'] in opening:
                     entry['_opening'] = opening[row['excel_row']]
+                    invoice_openings.add(invoice_key)
                 encoded = _dump(entry) + b'\n'
-                key = 'invalid' if row.get('errors') else {
-                    'new_invoice': 'new', 'new_line': 'new', 'update': 'updated',
-                    'unchanged': 'unchanged', 'duplicate': 'duplicate',
-                }.get(row.get('action_key'), 'invalid')
-                search = ' '.join(str(row.get(field) or '') for field in SEARCH_FIELDS).casefold()
-                item = _dump([rows.tell(), key, bool(entry.get('_opening')), search]) + b'\n'
+                key, search = _result_key(row), _search_text(row)
+                # Parent references/statuses are indexed once on the summary;
+                # retain only distinct source-item search facts per invoice.
+                invoice_search[invoice_key].add(' '.join(str(row.get(field) or '') for field in
+                    ('po_number','line_number','item_name','item_code','nupco_code','facility_name','sales_rep')))
+                item = _dump([rows.tell(), key, bool(entry.get('_opening')), search, bool(row.get('repeated_line')), invoice_key]) + b'\n'
                 rows.write(encoded)
                 index.write(item)
                 byte_count += len(encoded) + len(item)
+                if byte_count > MAX_SNAPSHOT_BYTES:
+                    raise InvoiceValidationError('This workbook contains too much preview detail. Split it into smaller workbooks and validate again.')
+            for summary in invoice_summaries(result):
+                entry = dict(summary)
+                key = _invoice_key(entry)
+                entry['_errors_detail'] = invoice_errors.get(key, [])
+                entry['error_count'] = len(entry.get('errors') or [])
+                entry['warning_count'] = len(entry.get('warnings') or [])
+                entry['errors'] = entry.get('errors', [])[:100]
+                entry['warnings'] = entry.get('warnings', [])[:20]
+                encoded = _dump(entry) + b'\n'
+                search = ' '.join([_search_text(entry), *invoice_search.get(key, ())])
+                indexed = _dump([invoice_rows.tell(), _result_key(entry), key in invoice_openings,
+                    search, bool(entry.get('repeated_line')), key]) + b'\n'
+                invoice_rows.write(encoded); invoice_index.write(indexed)
+                byte_count += len(encoded) + len(indexed)
                 if byte_count > MAX_SNAPSHOT_BYTES:
                     raise InvoiceValidationError('This workbook contains too much preview detail. Split it into smaller workbooks and validate again.')
             for error in result.get('errors') or ():
@@ -194,7 +320,7 @@ def _snapshot(token, user):
         raise InvoiceValidationError('This preview expired or is no longer available. Upload & Compare the workbook again.') from exc
 
 
-def preview_page(token, user, *, page=1, per_page=10, search='', status=''):
+def preview_page(token, user, *, page=1, per_page=10, search='', status='', view='invoices', invoice_key=None):
     folder, metadata = _snapshot(token, user)
     try:
         page, per_page = max(1, int(page)), max(1, min(100, int(per_page)))
@@ -204,21 +330,31 @@ def preview_page(token, user, *, page=1, per_page=10, search='', status=''):
     status = str(status or '').strip().lower()
     if status not in STATUSES:
         raise InvoiceValidationError('Choose a valid comparison result filter.')
+    view = str(view or 'invoices').strip().lower()
+    if view not in {'invoices', 'items'}:
+        raise InvoiceValidationError('Choose invoice summaries or item quantity details.')
+    selected_invoice = str(invoice_key or '').strip()
+    if view == 'items' and not selected_invoice:
+        raise InvoiceValidationError('Select an invoice summary before inspecting its item quantities.')
     terms = query.split()
     offsets, matched, start = [], 0, (page - 1) * per_page
     try:
-        with open(folder / 'index.jsonl', 'rb') as index:
+        with open(folder / ('invoice_index.jsonl' if view == 'invoices' else 'index.jsonl'), 'rb') as index:
             for entry in index:
-                offset, key, has_opening, haystack = json.loads(entry)
-                if ((status == 'opening' and not has_opening)
-                        or (status and status != 'opening' and key != status)
+                indexed = json.loads(entry)
+                offset, key, has_opening, haystack = indexed[:4]
+                repeated = bool(indexed[4]) if len(indexed)>4 else key=='duplicate'
+                if ((view == 'items' and (len(indexed) < 6 or indexed[5] != selected_invoice))
+                        or (status == 'opening' and not has_opening)
+                        or (status == 'duplicate' and not repeated)
+                        or (status and status not in ('opening','duplicate') and key != status)
                         or any(term not in haystack for term in terms)):
                     continue
                 if start <= matched < start + per_page:
                     offsets.append(offset)
                 matched += 1
         rows, requirements, page_errors = [], [], []
-        with open(folder / 'rows.jsonl', 'rb') as handle:
+        with open(folder / ('invoices.jsonl' if view == 'invoices' else 'rows.jsonl'), 'rb') as handle:
             for offset in offsets:
                 handle.seek(offset)
                 row = json.loads(handle.readline())
@@ -229,9 +365,14 @@ def preview_page(token, user, *, page=1, per_page=10, search='', status=''):
                 rows.append(row)
     except (OSError, ValueError, TypeError) as exc:
         raise InvoiceValidationError('This preview is no longer available. Upload & Compare the workbook again.') from exc
-    _authorize_lines(user, (row.get('operations_line_id') for row in rows))
+    identities = set()
+    for row in rows:
+        identities.update(row.pop('_operations_line_ids', ()) or ())
+        if row.get('operations_line_id'):identities.add(row['operations_line_id'])
+    _authorize_lines(user, identities)
     public = {key: value for key, value in metadata.items() if key not in {'actor', 'scope'}}
     public.update(rows=rows, errors=page_errors[:200], errors_truncated=len(page_errors) > 200,
+        preview_kind=view, invoice_key=selected_invoice or None,
         page_error_count=len(page_errors), opening_requirements=requirements,
         preview_cache_token=token, page=page, per_page=per_page, filtered_count=matched,
         page_count=max(1, (matched + per_page - 1) // per_page), q=query, filter_status=status,

@@ -1,4 +1,62 @@
-# APEX GEN2 0275
+# APEX GEN2 0279
+
+## Build 0279 — personal Quick Modules on the ERP border
+
+Continues the complete 0278 application, retaining its invoice upload and parent
+follow-up corrections. The approved 32 × 56 px Aurora shortcut tab is attached
+to the main ERP container in both workspaces. Click to open inward at the same
+vertical position; drag along either border or across the container to change
+sides. Position is saved relative to the container height.
+
+Every user starts with no shortcuts. The panel's Settings icon opens a searchable
+catalog of the actual permitted submodules, grouped under their current main
+module names. Select submodules, arrange them with Up/Down, remove entries, then
+choose Save My Shortcuts. Cancel discards the unsaved selection. Main modules
+cannot be selected. The ordinary panel contains only personally saved shortcuts
+and highlights the current destination; it has no count or Add/Edit footer.
+
+Selections, order, border and vertical position are stored against the local
+logged-in BIGINT User ID in each workspace's existing PostgreSQL database.
+Position saves and shortcut saves have independent revision checks so dragging
+does not overwrite a draft selection. Stored shortcut IDs remain stable when
+reordering. The registry resolves current labels, routes and permissions on
+every request; newly registered submodules appear only in Settings, and revoked
+destinations are omitted. Existing Home shortcuts and the Modules launcher stay
+independent of this border panel.
+
+Healthcare adds `20261207_0279_quick_modules` after the retained 0278 revision in
+both local/cloud histories. Life adds `life_0014_quick_modules` after
+`life_0013_notice_state`. Each migration creates empty preference and shortcut
+tables with BIGINT identities and foreign keys. Existing users, business data,
+financial records, permissions, audit history and signed intercompany state are
+unchanged. No runtime dependency, service or additional database is required.
+
+## Build 0278 — simple invoice follow-up and historical upload
+
+Continue from the complete 0277 application. Invoices use one parent GR/status
+editor and one shared set of document references. The item table retains exact
+PO/line identities, issued quantities, prices, VAT and delivery connections.
+
+Historical uploads show one invoice summary before confirmation. Any GR row
+makes the invoice GR Received; POD is used when there is no GR evidence.
+Distinct whole references are merged with ` - `, preserving leading zeros and
+internal punctuation. The latest actual Payment Date is retained; mixed paid
+and unpaid or unrecorded quantities show Partially Paid. Different valid linked
+PO types display Multiple. Repeated rows contribute their combined quantity;
+reordered reuploads preserve issued quantities and subsequent parent corrections.
+Item quantity validation is expandable and paginated separately.
+
+Historical follow-up edits preserve evidence without creating ASN bookings,
+Marketplace submissions, payments or physical stock movements. Invoice lists,
+details, PDF and Excel exports use the same parent values. Normal New Invoice
+validation, financial/opening reconciliation, cancellation restrictions,
+permissions and the two independent business databases are retained.
+
+Healthcare adds the forward-only revision `20261207_0278_header_evidence` after
+`20261207_0277_invoice_header` in both local and cloud histories. It repairs
+historical reference evidence preserved by 0277 without changing later parent
+edits, invoice lines, values or movement connections. Existing applied revisions
+are unchanged. Sierra Life remains at `life_0013_notice_state`.
 
 Run this complete application from the extracted root. Local setup is in START_HERE.md; existing DigitalOcean configuration is in DIGITALOCEAN_DEPLOY.md.
 
@@ -60,8 +118,8 @@ connection-picker labels remain unchanged. Transfer Out details show actual Area
 Facility Name and Delivery Mode from immutable confirmation snapshots or original
 source evidence, preserving distinct values and historical destinations.
 
-The included Healthcare head is 20261206_0273_dn_po_corrections in both independent
-local/cloud histories. Sierra Life remains at life_0013_notice_state. Existing deployment
+The included Healthcare head is 20261207_0279_quick_modules in both independent
+local/cloud histories. Sierra Life's head is life_0014_quick_modules. Existing deployment
 configuration is unchanged; apply pending migrations through the approved gate.
 The two additive 0273 revisions retain Delivery Note descriptions and planned
 PO sources, then add revision references for audited PO connection corrections.

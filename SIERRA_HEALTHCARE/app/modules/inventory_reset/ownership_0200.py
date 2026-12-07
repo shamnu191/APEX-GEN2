@@ -21,6 +21,8 @@ PRESERVED_GROUPS = {
         'user_module_permissions',
         'user_notification_preferences',
         'user_quick_modules',
+        'user_quick_module_preferences',
+        'user_quick_module_shortcuts',
         'user_table_layout_columns',
         'user_table_layouts',
         'users',

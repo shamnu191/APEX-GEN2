@@ -48,7 +48,7 @@ ALIASES.update({normalized_header(label): key for label, key in (
 )})
 REQUIRED = {key for key, _, required, _ in COLUMNS if required}
 KIND = {key: kind for key, _, _, kind in COLUMNS}
-LIMITS = {'po_number': 120, 'line_number': 80}
+LIMITS = {'po_number': 120, 'line_number': 80, 'invoice_number': 160}
 CHOICES = {
     'gr': {'no': 'NO', 'pod': 'POD', 'gr': 'GR'},
     'payment': {'yes': 'PAID', 'no': 'PENDING'},
@@ -112,7 +112,7 @@ def parse_invoice_workbook(data):
                 continue
             if len(rows) >= MAX_INVOICE_XLSX_ROWS:
                 raise InvoiceValidationError(f'Upload at most {MAX_INVOICE_XLSX_ROWS:,} nonempty data rows per workbook.')
-            row = {'excel_row': row_no, '_errors': [], '_numeric_identity': []}
+            row = {'excel_row': row_no, '_errors': [], '_numeric_identity': [], '_entered_values': {}}
             for index, cell in enumerate(cells):
                 if index not in indices and cell.value is not None and str(cell.value).strip():
                     row['_errors'].append(error_record(row_no, 'Workbook', cell.value, 'Data appears in a column without an approved header.'))
@@ -136,6 +136,9 @@ def parse_invoice_workbook(data):
                     elif kind == 'date':
                         row[field] = excel_date(cell, LABELS[field]).isoformat()
                     elif kind in CHOICES:
+                        # Keep the user's actual Yes/No and legacy status text
+                        # for preview/audit; canonical codes are separate data.
+                        row['_entered_values'][field] = str(raw).strip()
                         value = str(raw).strip().casefold()
                         if value not in CHOICES[kind]:
                             # Only the explicit Historical classification may retain
@@ -150,7 +153,10 @@ def parse_invoice_workbook(data):
                         else:
                             row[field] = CHOICES[kind][value]
                     else:
-                        row[field] = identifier(cell, LABELS[field], max_length=LIMITS.get(field, 160), required=field in REQUIRED)
+                        # Historical parent references can contain many opaque
+                        # components. New operational references retain their
+                        # established limit in workflow validation.
+                        row[field] = identifier(cell, LABELS[field], max_length=LIMITS.get(field, 32767), required=field in REQUIRED)
                         if field in ('po_number', 'line_number'):
                             # A custom 00000 number format recovers a deliberate
                             # displayed identity; ordinary numeric cells do not.
@@ -160,11 +166,17 @@ def parse_invoice_workbook(data):
                             elif isinstance(raw, str) and re.fullmatch(r'(?:0|[1-9][0-9]*)\.0+', raw.strip()):
                                 row['_numeric_identity'].append(field)
                 except (ValueError, TypeError, InvoiceValidationError) as exc:
-                    row['_errors'].append(error_record(row_no, LABELS[field], getattr(cell, 'value', ''), str(exc)))
+                    error = error_record(row_no, LABELS[field], getattr(cell, 'value', ''), str(exc))
+                    if field == 'payment_date' and cell is not None and getattr(cell, 'data_type', None) != 'f':
+                        error['historical_invalid_paid_date'] = True
+                        row['_entered_values'][field] = str(getattr(cell, 'value', ''))
+                    row['_errors'].append(error)
             if not row['_errors']:
                 row.pop('_errors')
             if not row['_numeric_identity']:
                 row.pop('_numeric_identity')
+            if not row['_entered_values']:
+                row.pop('_entered_values')
             rows.append(row)
         if not rows:
             raise InvoiceValidationError('Invoice workbook contains no data rows.')

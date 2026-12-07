@@ -8,6 +8,7 @@ is synthesized, and no additional business database or entity is introduced.
 """
 from __future__ import annotations
 
+from collections import Counter
 from datetime import date
 from sqlalchemy import func, select
 
@@ -17,11 +18,13 @@ from SIERRA_HEALTHCARE.app.core.upload_contracts import chunks
 from .models import InvoiceHistory, InvoiceMarketplaceLink, MarketplaceSubmission
 
 ACTION = 'HISTORICAL_DOCUMENTS_IMPORTED'
+MANUAL_ACTION = 'INVOICE_FOLLOWUP_CORRECTED'
+EVIDENCE_ACTIONS = (ACTION, MANUAL_ACTION)
 STATUS_FIELDS = {'gr_status', 'payment_status', 'hospital_approval_status'}
 TEXT_FIELDS = {'asn_number', 'gr_number', 'proforma_number', 'rgr_number',
     'marketplace_reference', 'nupco_gr_number', 'nupco_invoice_number',
-    'hospital_portal_reference', 'unmapped_workflow_reference'}
-RAW_FIELDS = {'marketplace_reference', 'unmapped_workflow_reference'}
+    'hospital_portal_reference', 'hospital_approval_reference', 'payment_reference', 'unmapped_workflow_reference'}
+RAW_FIELDS = {'unmapped_workflow_reference'}
 DATE_FIELDS = {'asn_delivery_date', 'payment_date'}
 FIELDS = TEXT_FIELDS | DATE_FIELDS | STATUS_FIELDS
 
@@ -29,7 +32,7 @@ FIELDS = TEXT_FIELDS | DATE_FIELDS | STATUS_FIELDS
 def latest_history_statement(invoice_ids=None):
     """Latest complete historical snapshot, bounded by exact invoice identities."""
     statement = select(InvoiceHistory.invoice_id,
-        func.max(InvoiceHistory.id).label('history_id')).where(InvoiceHistory.action == ACTION)
+        func.max(InvoiceHistory.id).label('history_id')).where(InvoiceHistory.action.in_(EVIDENCE_ACTIONS))
     if invoice_ids is not None:
         statement = statement.where(InvoiceHistory.invoice_id.in_(invoice_ids))
     return statement.group_by(InvoiceHistory.invoice_id)
@@ -70,23 +73,89 @@ def _before(invoice, context):
             for key in FIELDS - {'asn_number', 'gr_number', 'gr_status', 'payment_date'} - RAW_FIELDS:
                 values[key] = getattr(workflow, key, None)
         values['payment_status'] = 'PAID' if invoice.paid else values.get('payment_status') or 'PENDING'
-        values['marketplace_reference'] = context['marketplace'].get(identity) or (history.get('values') or {}).get('marketplace_reference')
+        if 'marketplace_reference' not in (history.get('manual_overrides') or {}):
+            values['marketplace_reference'] = values.get('marketplace_reference') or context['marketplace'].get(identity) or (history.get('values') or {}).get('marketplace_reference')
         values['unmapped_workflow_reference'] = (history.get('values') or {}).get('unmapped_workflow_reference')
     return {key: _iso(value) for key, value in values.items() if value not in (None, '')}, history
 
 
-def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, context):
+def record_manual_update(invoice, workflow, user, previous, changed, *, reason=None):
+    """Keep shared edits authoritative without rewriting archived source rows."""
+    from .consolidation import REFERENCE_KEYS, evidence_counts, unique
+    from .operations_services import record_history
+    context = preview_context([invoice], {int(invoice.id): workflow}, user)
+    current, saved = _before(invoice, context)
+    current.update({key: _iso(value) for key, value in changed.items()})
+    snapshot = dict(saved)
+    components = dict(saved.get('reference_components') or {})
+    overrides = dict(saved.get('manual_overrides') or {})
+    rows = saved.get('source_row_evidence') or []
+    if not rows:
+        # Build 0276 kept each original source on its permanent line. Recover
+        # that exact archive when the consolidation migration has no row list;
+        # do not infer a source from Excel row position or displayed hyphens.
+        from sqlalchemy.orm import joinedload
+        from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine
+        from .models import InvoiceLine, InvoiceLineWorkflow
+        from .line_workflows import canonical_operation
+        statement=select(InvoiceLine,InvoiceLineWorkflow).join(InvoiceLineWorkflow,
+            InvoiceLineWorkflow.invoice_line_id==InvoiceLine.id).where(
+                InvoiceLine.invoice_id==invoice.id,InvoiceLine.operations_order_line_id.is_not(None)).options(
+                    joinedload(InvoiceLine.operations_line).joinedload(OperationsOrderLine.po_type)).order_by(InvoiceLine.id)
+        rows=[{'operations_line_id':str(line.operations_order_line_id),
+            'quantity':int(line.invoice_qty),'operation_type':canonical_operation(line),
+            'values':dict((archive.provenance or {}).get('import_values') or
+                {key:_iso(getattr(archive,key,None)) for key in FIELDS if getattr(archive,key,None) not in (None,'')}),
+            'archived_invoice_line_id':str(line.id)} for line,archive in db.session.execute(statement).unique()]
+        if rows:snapshot['source_row_evidence']=rows
+    for key in changed:
+        if key in REFERENCE_KEYS:
+            components[key] = unique([current.get(key)])
+        prior = overrides.get(key) or {}
+        quantity_aware=bool(rows) and all('quantity' in entry for entry in rows)
+        if prior:quantity_aware=quantity_aware and bool(prior.get('quantity_aware',False))
+        counts = evidence_counts(rows, key, include_quantity=quantity_aware)
+        counts |= Counter(prior.get('source_counts') or {})
+        original = [entry.get('values', {}).get(key) for entry in rows]
+        if key in ('gr_number', 'nupco_gr_number'):
+            original = [entry.get('values', {}).get('nupco_gr_number') or
+                entry.get('values', {}).get('gr_number') for entry in rows]
+        overrides[key] = {'value': current.get(key),
+            'source_counts': dict(counts), 'quantity_aware':quantity_aware,
+            'parent_only':not bool(rows),
+            'source_values': unique([*(prior.get('source_values') or []), previous.get(key),
+                *((saved.get('reference_components') or {}).get(key) or []), *original])}
+    legacy = dict(saved.get('legacy_status_values') or {})
+    for key in changed:
+        legacy.pop(key, None)
+    snapshot.update(classification='HISTORICAL', values=current,
+        reference_components=components, manual_overrides=overrides,
+        legacy_status_values=legacy, source='shared_invoice_followup',
+        parent_edit={'actor_id': str(user.id), 'fields': sorted(changed),
+            'workflow_version': int(invoice.workflow_version) + 1})
+    record_history(invoice, user, MANUAL_ACTION, {'values': previous}, snapshot, reason)
+
+
+def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, context,
+        consolidated=False, components=None, automatic=None, unknown=None):
     """Classified import preparation; financial, authorization and identity rules remain."""
     from .operations_services import OPERATION_BY_KEY, text_value, _parse_date, workflow_projection, workflow_label, REFERENCE_LABELS
     from .services import InvoiceValidationError
-    family = OPERATION_BY_KEY[operation_type]['workflow']
+    family = OPERATION_BY_KEY.get(operation_type, {}).get('workflow', 'review')
     before, old_history = _before(invoice, context)
     merged = dict(before)
     legacy = dict(old_history.get('legacy_status_values') or {})
-    errors, warnings, permission_errors, auto = [], [], [], {}
+    errors, warnings, permission_errors, auto = [], [], [], dict(automatic or {})
+    if consolidated:
+        for key, items in (unknown or {}).items():
+            legacy[key] = ' - '.join(items)
+            warnings.append(f'Historical {key.replace("_", " ")} values are preserved in the original import evidence.')
+        for key, details in auto.items():
+            warnings.append(f'{key.replace("_", " ").title()} automatically populated from {details["source"].replace("_", " ")}.')
     supplied = {key: value for key, value in values.items() if value not in (None, '')}
     if family == 'asn' and supplied.get('nupco_gr_number'):
-        supplied['gr_number'] = supplied.pop('nupco_gr_number')
+        supplied['gr_number'] = supplied['nupco_gr_number']
+        if not consolidated: supplied.pop('nupco_gr_number')
     for key, raw in supplied.items():
         if key not in FIELDS:
             errors.append(f'{key.replace("_", " ").title()} is not a supported historical document field.')
@@ -116,12 +185,14 @@ def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, co
                     legacy[key] = original
                     warnings.append('Historical Hospital Submitted status is preserved in import history; its missing upload reference has not been invented.')
                 else:
-                    legacy.pop(key, None)
+                    if not (consolidated and key in (unknown or {})): legacy.pop(key, None)
                 normalized = choices[normalized]
             else:
-                normalized = text_value(raw, key.replace('_', ' ').title(), 160)
+                # Workbook components are individually validated. Their combined
+                # header representation uses TEXT and is never truncated.
+                normalized = str(raw) if consolidated else text_value(raw, key.replace('_', ' ').title(), 160)
             old = before.get(key)
-            if old and key in TEXT_FIELDS | DATE_FIELDS and old != normalized:
+            if not consolidated and old and key in TEXT_FIELDS | DATE_FIELDS and old != normalized:
                 errors.append(f'Existing {key.replace("_", " ").title()} conflicts with this upload; use the authorized correction workflow with a reason.')
             if key == 'payment_status' and before.get(key) == 'PAID' and normalized != 'PAID':
                 errors.append('Received full payment cannot be erased by upload; financial reconciliation is required.')
@@ -135,7 +206,7 @@ def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, co
         merged['asn_delivery_date'] = _iso(_parse_date(invoice_date, 'Invoice Date'))
         auto['asn_delivery_date'] = {'source': 'invoice_date', 'value': merged['asn_delivery_date']}
         warnings.append('ASN Delivery Date automatically populated from Invoice Date for this Historical import.')
-    if family == 'rgr' and merged.get('rgr_number') and not merged.get('proforma_number'):
+    if family in ('rgr','mixed') and merged.get('rgr_number') and not merged.get('proforma_number'):
         merged['proforma_number'] = merged['rgr_number']
         auto['proforma_number'] = {'source': 'rgr_number', 'value': merged['proforma_number']}
         warnings.append('Proforma Number automatically populated from the actual RGR Number for this Historical import.')
@@ -146,6 +217,8 @@ def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, co
     # A newly imported historical header always has a classified evidence revision,
     # even when it contains no external references or only default status values.
     changed = changed or not old_history
+    if consolidated:
+        changed = changed or (components or {}) != (old_history.get('reference_components') or {})
     for key, value in merged.items():
         if (before.get(key) or None) == (value or None):
             continue
@@ -170,7 +243,7 @@ def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, co
     return dict(values=merged, previous_values=before, errors=errors, warnings=warnings,
         historical_supplied_values={key: _iso(value) for key, value in supplied.items()},
         permission_errors=permission_errors, changed=changed, historical_auto_fields=list(auto),
-        historical_auto_values=auto, historical_status_values=legacy,
+        historical_auto_values=auto, historical_status_values=legacy, reference_components=components or {},
         previous_historical_status_values=old_history.get('legacy_status_values') or {},
         **projection, workflow_label=workflow_label(operation_type, projection['workflow_status']),
         reference_status_label=REFERENCE_LABELS[projection['reference_status']],
@@ -199,6 +272,10 @@ def apply(groups, user, *, upload_reference, import_batch_id, history_references
                     setattr(workflow, key, value)
             invoice.receipt = invoice.gr_status in ('POD', 'GR')
             invoice.paid = workflow.payment_status == 'PAID'
+            # Legacy invoice-level lookup uses sus_number. Keep it synchronized
+            # with the authoritative consolidated NUPCO reference.
+            if values.get('nupco_invoice_number'):
+                invoice.sus_number = values['nupco_invoice_number']
             # Import time is audit time. No invented historic receipt, upload or
             # payment date/event is added to complete missing operational stages.
             if values.get('hospital_portal_reference'):
@@ -214,7 +291,9 @@ def apply(groups, user, *, upload_reference, import_batch_id, history_references
                  'legacy_status_values': plan['historical_status_values'],
                  'automatically_populated': plan['historical_auto_values'],
                  'import_reference': upload_reference, 'import_batch_id': str(import_batch_id),
-                 'excel_rows': group['rows']},
+                 'excel_rows': group['rows'], 'reference_components': plan.get('reference_components', {}),
+                 'source_row_evidence': group.get('source_evidence', []),
+                 'manual_overrides': group.get('manual_overrides', {})},
                 'Historical Excel document evidence; operational workflow was not reconstructed.',
                 history_reference=next(refs))
         db.session.flush()

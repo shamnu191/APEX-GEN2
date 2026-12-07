@@ -49,6 +49,13 @@ body.invoice-fullscreen-mode:has(.iv-workspace) .app-shell,body.invoice-fullscre
 @media(max-width:740px){.iv-heading{display:block}.iv-toolbar{max-width:none;justify-content:flex-start;margin-top:10px}.iv-workspace .iv-split{display:flex!important;flex-direction:column;height:auto;gap:12px;min-height:0}.iv-index{height:310px;max-height:45dvh;flex:none}.iv-detail.aw-detail{max-height:none;overflow:visible!important;min-height:380px!important}.iv-detail>.aw-empty{min-height:340px}.iv-full{height:70dvh}.iv-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.iv-filters .iv-search{grid-column:span 2}.iv-tools-bar{gap:2px;padding:3px 6px}.iv-tools-bar button{font-size:11px;padding:5px 6px;gap:5px}.iv-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.iv-detail-title{align-items:flex-start}.iv-total strong{font-size:18px}.iv-card-limits{margin-left:0}.iv-dialog-head,.iv-dialog-body,.iv-dialog-foot{padding:12px}.iv-cancel-totals{grid-template-columns:1fr}.iv-receipt{gap:5px}.iv-tick{min-width:62px;padding:5px 8px}}
 @media(max-width:500px){.iv-card-fields{grid-template-columns:minmax(0,1fr)}.iv-card-form{padding:12px}.iv-heading h1 span{display:block;font-size:14px}.iv-total{max-width:48%}.iv-next{align-items:flex-start}.iv-workflow-actions{flex-wrap:wrap}}
 
+/* Parent references retain their complete original text in display and editing. */
+.iv-workflow{table-layout:fixed}
+.iv-workflow td{vertical-align:top}
+.iv-workflow .iv-readonly{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+.iv-workflow textarea{display:block;width:100%;min-width:0;min-height:31px;max-height:240px;resize:vertical;padding:5px 8px;font:inherit;font-size:11px;line-height:1.5;border:1px solid var(--apex-border-strong);border-radius:7px;background:var(--apex-input-bg);color:var(--iv-ink);overflow-wrap:anywhere}
+.iv-workflow [hidden]{display:none!important}
+
 /* Universal Invoice upload: bounded preview, natural scrolling and precise widths. */
 #invoiceExcelModal .invoice-excel-modal-card{width:min(1540px,96vw);max-width:96vw;max-height:94vh;display:flex;flex-direction:column}
 #invoiceExcelModal .erp-modal-body{min-height:0;overflow:auto;padding:18px 22px;overscroll-behavior:contain}

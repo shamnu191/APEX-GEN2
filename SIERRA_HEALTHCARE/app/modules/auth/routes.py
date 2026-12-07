@@ -419,6 +419,69 @@ def update_notification_preferences():
     return redirect(workspace_url_for("auth.notification_preferences_page"))
 
 
+def _quick_modules_json(payload, status=200):
+    from flask import jsonify
+    response = jsonify(payload)
+    response.status_code = status
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+def _quick_modules_api(action=None):
+    from flask import current_app
+    from sqlalchemy.exc import SQLAlchemyError
+    from SIERRA_HEALTHCARE.app.core.quick_modules import (
+        QuickModulesError, save_position, save_shortcuts, state, validate_payload,
+    )
+    requested_owner = request.headers.get("X-APEX-Quick-Modules-User")
+    if requested_owner is not None and requested_owner != str(current_user.id):
+        # This is a stale-page guard, never an owner selector. An old tab must
+        # not submit its pending intent after a different account signs in.
+        return _quick_modules_json({"ok": False, "code": "owner_changed",
+            "message": "Your signed-in account changed. Reload this page before using Quick Modules."}, 409)
+    if current_user.must_change_password:
+        return _quick_modules_json({"ok": False, "message": "Change your password before using Quick Modules."}, 403)
+    try:
+        if action == "shortcuts":
+            payload = validate_payload(request.get_json(silent=True), ("keys", "version"))
+            save_shortcuts(current_user, payload["keys"], payload["version"])
+        elif action == "position":
+            payload = validate_payload(request.get_json(silent=True), ("side", "vertical_position", "version"))
+            save_position(current_user, payload["side"], payload["vertical_position"], payload["version"])
+        saved_state = state(current_user)
+        if action:
+            db.session.commit()
+        return _quick_modules_json({"ok": True, "state": saved_state})
+    except QuickModulesError as exc:
+        db.session.rollback()
+        response = {"ok": False, "message": str(exc)}
+        if exc.status_code in (403, 409):
+            response["state"] = state(current_user)
+        return _quick_modules_json(response, exc.status_code)
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("Quick Modules preferences could not be %s for user_id=%s", "saved" if action else "loaded", current_user.id)
+        return _quick_modules_json({"ok": False, "message": "Quick Modules could not be saved. Try again." if action else "Quick Modules could not be loaded. Try again."}, 503)
+
+
+@bp.get("/my-profile/quick-modules-state")
+@login_required
+def quick_modules_state():
+    return _quick_modules_api()
+
+
+@bp.post("/my-profile/quick-modules-state/shortcuts")
+@login_required
+def save_quick_module_shortcuts():
+    return _quick_modules_api("shortcuts")
+
+
+@bp.post("/my-profile/quick-modules-state/position")
+@login_required
+def save_quick_module_position():
+    return _quick_modules_api("position")
+
+
 @bp.get("/my-profile/quick-modules")
 @login_required
 def quick_modules_page():

@@ -1,6 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% block title %}Operations · Invoicing · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}?v=0269">{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}?v=0278">{% endblock %}
 {% block content %}
 <section id="invoiceWorkspace" class="iv-workspace" data-unsaved-changes="false">
   <header class="iv-heading">
@@ -90,11 +90,18 @@
   </form>
 </dialog>
 <div id="invoiceToast" class="iv-toast" role="status" aria-live="polite" hidden></div>
+<dialog id="invoiceReceiptCorrectionDialog" class="iv-dialog iv-remark-dialog" aria-labelledby="invoiceReceiptCorrectionTitle" aria-describedby="invoiceReceiptCorrectionSummary">
+  <form id="invoiceReceiptCorrectionForm" novalidate>
+    <header class="iv-dialog-head"><div><h2 id="invoiceReceiptCorrectionTitle">Correct GR Status</h2><p id="invoiceReceiptCorrectionSummary"></p></div><button type="button" class="btn btn-secondary" data-iv-receipt-correction-close aria-label="Close receipt correction">×</button></header>
+    <div class="iv-dialog-body"><label for="invoiceReceiptCorrectionReason">Correction Reason <span aria-hidden="true">*</span></label><textarea id="invoiceReceiptCorrectionReason" rows="3" maxlength="2000" required placeholder="Explain the correction to the recorded receipt status…"></textarea><div id="invoiceReceiptCorrectionError" class="iv-error" role="alert" hidden></div></div>
+    <footer class="iv-dialog-foot"><button type="button" class="btn btn-secondary" data-iv-receipt-correction-close>Cancel</button><button id="invoiceReceiptCorrectionSave" type="submit" class="btn btn-primary">Save Correction</button></footer>
+  </form>
+</dialog>
 <dialog id="invoiceAmendDialog" class="iv-dialog iv-amend-dialog" aria-labelledby="invoiceAmendDialogTitle"><header class="iv-dialog-head"><h2 id="invoiceAmendDialogTitle">Amend Invoice</h2><button id="invoiceAmendDialogClose" type="button" class="btn btn-secondary">Close</button></header><iframe id="invoiceAmendFrame" title="Amend selected invoice" src="about:blank"></iframe></dialog>
 {% endblock %}
 {% block extra_scripts %}
 <script id="invoiceOperationsConfig" type="application/json">{{ invoice_workspace_bootstrap|tojson }}</script>
 <script>window.INVOICE_LIST_CONFIG={{ {"userId":current_user.id|string,"excelPreviewUrl":url_for("invoices.excel_preview"),"excelSaveUrl":url_for("invoices.excel_save"),"excelErrorsUrl":url_for("invoices.excel_errors")} | tojson }};</script>
 <script src="{{ url_for('static',filename='js/invoices_list.js') }}" defer></script>
-<script src="{{ url_for('static',filename='js/operations_invoicing.js') }}?v=0275" defer></script>
+<script src="{{ url_for('static',filename='js/operations_invoicing.js') }}?v=0278" defer></script>
 {% endblock %}

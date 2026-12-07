@@ -1,7 +1,13 @@
-<div class="invoice-quick-view" data-invoice-quick-view-content>
+{% set parent = canonical|default({}) %}
+{% set values = parent.get('workflow', {}).get('values', {}) %}
+{% set payment_status = parent.get('payment_status') or values.get('payment_status') or ('PAID' if invoice.paid else 'PENDING') %}
+{% set payment_label = {'PAID':'Paid', 'PARTIAL':'Partially Paid', 'PENDING':'Unpaid'}.get(payment_status, payment_status) %}
+{% set receipt_status = parent.get('gr_status') or invoice.gr_status or 'NO' %}
+{% set receipt_label = {'GR':'GR Received', 'POD':'POD Received', 'NO':'No GR / POD'}.get(receipt_status, receipt_status) %}
+<div class="invoice-quick-view" id="invoiceQuickView-{{ invoice.id }}" data-invoice-quick-view-content>
   <div class="invoice-quick-view-status">
     <div><span class="eyebrow">Invoice</span><h2>{{ invoice.invoice_number }}</h2><small>{{ invoice.created_at|business_date }}</small></div>
-    <span class="status-badge {{ 'active' if invoice.paid else 'warning' }}">{{ 'Paid' if invoice.paid else 'Unpaid' }}</span>
+    <span id="invoiceQuickPaymentBadge-{{ invoice.id }}" class="status-badge {{ 'active' if payment_status == 'PAID' else 'warning' }}">{{ payment_label }}</span>
   </div>
   <div class="apex-tab-strip" role="tablist" aria-label="Invoice quick view">
     <button class="apex-tab is-active" type="button" data-invoice-drawer-tab="overview">Overview</button>
@@ -13,12 +19,18 @@
       <div><span>Total Lines</span><strong>{{ lines|length }}</strong></div>
       <div><span>Total Quantity</span><strong>{{ '{:,}'.format(total_qty) }}</strong></div>
       {% if not money_hidden %}<div><span>Total Value</span><strong>{{ '{:,.3f}'.format(total_value) }}</strong></div>{% endif %}
-      <div><span>Receipt</span><strong>{{ 'Yes' if invoice.receipt else 'No' }}</strong></div>
-      <div><span>Paid</span><strong>{{ 'Yes' if invoice.paid else 'No' }}</strong></div>
-      <div><span>Payment Date</span><strong>{{ invoice.payment_date|business_date if invoice.payment_date else '—' }}</strong></div>
-      <div><span>ASN</span><strong class="mono">{{ invoice.asn_number or '—' }}</strong></div>
-      <div><span>GR</span><strong class="mono">{{ invoice.gr_number or '—' }}</strong></div>
-      <div><span>SUS</span><strong class="mono">{{ invoice.sus_number or '—' }}</strong></div>
+      <div id="invoiceQuickType-{{ invoice.id }}"><span>PO Type</span><strong>{{ parent.get('operation_label') or '—' }}</strong></div>
+      <div id="invoiceQuickReceipt-{{ invoice.id }}"><span>GR Status</span><strong>{{ receipt_label }}</strong></div>
+      <div id="invoiceQuickPayment-{{ invoice.id }}"><span>Payment Status</span><strong>{{ payment_label }}</strong></div>
+      {% set payment_date = parent.get('payment_date') or values.get('payment_date') or invoice.payment_date %}
+      <div id="invoiceQuickPaymentDate-{{ invoice.id }}"><span>Payment Date</span><strong>{{ payment_date|upload_date if payment_date else '—' }}</strong></div>
+      <div id="invoiceQuickGRReference-{{ invoice.id }}"><span>NUPCO GR Number</span><strong class="mono">{{ values.get('nupco_gr_number') or parent.get('nupco_gr_number') or values.get('gr_number') or invoice.gr_number or '—' }}</strong></div>
+      <div id="invoiceQuickInvoiceReference-{{ invoice.id }}"><span>NUPCO Invoice Number</span><strong class="mono">{{ values.get('nupco_invoice_number') or parent.get('nupco_invoice_number') or '—' }}</strong></div>
+      {% for key, label in [('asn_number','ASN Number'),('proforma_number','Proforma Number'),('rgr_number','RGR Number'),('marketplace_reference','Marketplace Reference'),('hospital_portal_reference','Hospital Upload Reference'),('hospital_approval_reference','Hospital Approval Reference'),('payment_reference','Payment Reference')] %}
+        {% set reference = values.get(key) or parent.get(key) %}
+        {% if reference %}<div id="invoiceQuickReference-{{ invoice.id }}-{{ key }}"><span>{{ label }}</span><strong class="mono">{{ reference }}</strong></div>{% endif %}
+      {% endfor %}
+      {% if invoice.sus_number %}<div><span>SUS</span><strong class="mono">{{ invoice.sus_number }}</strong></div>{% endif %}
       {% if active_invoice_remarks %}<div class="invoice-drawer-wide"><span>Remarks</span>{% for remark in active_invoice_remarks %}<article class="iv-remark" data-remark-id="{{ remark.id }}"><div class="iv-remark-head"><strong>{{ remark.actor_name }}</strong><time>{{ remark.created_display }}</time></div><p>{{ remark.text }}</p></article>{% endfor %}</div>{% endif %}
     </div>
   </section>

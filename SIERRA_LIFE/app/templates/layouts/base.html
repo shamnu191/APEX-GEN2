@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en" data-theme="{{ appearance_theme|lower }}" data-workspace="{{ workspace_key|default('healthcare') }}">
 <head>
-  <meta name="apex-release" content="0255">
+  <meta name="apex-release" content="0279">
   {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/preview_guard.js') }}" data-preview-module="{{ url_for('static',filename='js/preview_loading.js') }}"></script>{% endif %}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -56,13 +56,14 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/scroll_layout.css') }}">
 {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static',filename='css/data_table_borders.css') }}">{% endif %}
 {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static',filename='css/activity_center.css') }}?v=0255">{% endif %}
+{% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static',filename='css/quick_modules.css') }}?v=0279">{% endif %}
 </head>
 <body data-workspace="{{ workspace_key|default('healthcare') }}" data-workspace-user-id="{{ shared_login_id if current_user.is_authenticated else '' }}" data-sidebar-user="{{ current_user.id if current_user.is_authenticated else '' }}" data-sidebar-version="{{ current_user.sidebar_preference_version if current_user.is_authenticated else 0 }}" data-sidebar-save-url="{{ workspace_url_for('auth.sidebar_preference') }}" class="{% if current_user.is_authenticated %}apex-ref-ui aurora-ui {% endif %}module-{{ request.blueprint or 'core' }}{% if request.endpoint in ['invoices.list_invoices','invoices.full_view'] %} invoice-workspace-mode{% endif %}{% if request.endpoint in ['operations.full_view','invoices.full_view'] %} operations-fullscreen-mode{% endif %}{% if request.endpoint == 'invoices.full_view' %} invoice-fullscreen-mode{% endif %}{% if current_user.is_authenticated %} navigation-mode-launcher{% endif %}">
 <script src="{{ url_for('static',filename='js/workspace_storage.js') }}"></script>
 {% if workspace_key == 'life' %}<script src="{{ url_for('static',filename='js/life_context.js') }}"></script>{% endif %}
   {% if current_user.is_authenticated %}<a class="ref-skip-link" href="#apexMainContent">Skip to workspace</a>{% endif %}
-  <div class="app-shell">
-    <main class="main-area">
+  <div class="app-shell" id="apexAppShell">
+    <main class="main-area" id="apexErpContainer">
       {% block application_header %}{% include 'components/topbar.html' %}{% endblock %}
       {% if current_user.is_authenticated %}{% include 'components/module_loading.html' %}{% endif %}
       <section class="content-wrap" id="apexMainContent" tabindex="-1">
@@ -77,6 +78,7 @@
         {% if side_card_configuration %}<script type="application/json" id="sideCardConfiguration">{{ side_card_configuration|tojson }}</script>{% endif %}
         {% block content %}{% endblock %}
       </section>
+      {% if current_user.is_authenticated %}{% include 'components/quick_modules.html' %}{% endif %}
     </main>
   </div>
   {% include 'workspaces/_switch.html' %}
@@ -128,5 +130,6 @@
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/list_pagination.js') }}?v=0230" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/scroll_layout.js') }}" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/data_table_borders.js') }}" defer></script>{% endif %}
+{% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/quick_modules.js') }}?v=0279" defer></script>{% endif %}
 </body>
 </html>

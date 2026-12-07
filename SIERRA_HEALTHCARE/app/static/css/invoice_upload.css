@@ -20,7 +20,7 @@
 #invoiceExcelWorkspace #invoiceExcelErrors h3 { margin: 14px 16px 6px; font-size: 13px; }
 #invoiceExcelWorkspace #invoiceExcelIssuesHelp { margin: 0 16px 10px; font-size: 11px; }
 #invoiceExcelWorkspace .invoice-excel-error-scroll { max-height: 350px; overflow: auto; }
-#invoiceExcelWorkspace .invoice-excel-error-scroll table { min-width: 1050px; width: 100%; table-layout: fixed; }
+#invoiceExcelWorkspace .invoice-excel-error-scroll table { min-width: 1650px; width: 100%; table-layout: fixed; }
 #invoiceExcelWorkspace .invoice-excel-error-scroll td { white-space: normal; overflow-wrap: anywhere; font-size: 11px; color: var(--apex-danger, var(--danger)); }
 #invoiceExcelWorkspace .invoice-excel-opening { padding: 12px 16px; border-bottom: 1px solid var(--apex-border, var(--line)); font-size: 12px; }
 #invoiceExcelWorkspace .invoice-excel-opening h3 { margin: 0 0 8px; font-size: 13px; }
@@ -43,3 +43,8 @@
   #invoiceExcelWorkspace .invoice-excel-preview-nav > span { flex-basis: 100%; }
   #invoiceExcelWorkspace #invoiceExcelUploadForm .form-field { flex-basis: 100%; }
 }
+
+/* One invoice summary with on-demand, server-paged quantity details. */
+#invoiceExcelWorkspace .invoice-excel-item-details[hidden]{display:none!important}#invoiceExcelWorkspace .invoice-excel-item-details>td{padding:0!important;white-space:normal!important}#invoiceExcelWorkspace .invoice-excel-item-content{padding:12px 16px;max-width:calc(100vw - 125px);position:relative;box-sizing:border-box;background:var(--apex-surface,var(--surface,#fff));color:var(--apex-text,var(--text))}#invoiceExcelWorkspace .invoice-excel-item-content h3{margin:0 0 6px;font-size:13px}#invoiceExcelWorkspace .invoice-excel-item-content p{margin:5px 0 10px;max-width:1050px;line-height:1.5}#invoiceExcelWorkspace .invoice-excel-item-scroll{max-height:460px;overflow:auto}#invoiceExcelWorkspace .invoice-excel-item-scroll table{min-width:1800px;table-layout:fixed}#invoiceExcelWorkspace .invoice-excel-item-scroll th:nth-child(4){width:220px}#invoiceExcelWorkspace .invoice-excel-item-scroll th:nth-child(7),#invoiceExcelWorkspace .invoice-excel-item-scroll th:nth-child(8){width:180px}#invoiceExcelWorkspace .invoice-excel-item-scroll th:last-child{width:260px}#invoiceExcelWorkspace .invoice-excel-item-content .invoice-excel-preview-nav{padding:10px 0 0}#invoiceExcelWorkspace .invoice-excel-item-content .iv-error{white-space:pre-wrap;overflow-wrap:anywhere}#invoiceExcelPreviewTable>tbody>tr>td{overflow-wrap:anywhere}
+
+#invoiceExcelPreviewTable>tbody>tr>td[data-layout-column="value"]{white-space:pre-line}

@@ -32,7 +32,7 @@ def bootstrap(sublist='all',full_view=False):
     selected=request.args.get('selected') or request.args.get('invoice_id') or request.args.get('selected_invoice')
     if selected and not str(selected).isdigit():selected=None
     return {'sublist':sublist,'full_view':full_view,'selected_id':selected,'user_id':str(current_user.id),
-        'operations':[dict(op,url=url_for('invoices.'+key)) for key,op in service.OPERATION_BY_KEY.items()]+
+        'operations':[dict(op,url=url_for('invoices.'+key)) for key,op in service.OPERATION_BY_KEY.items() if key!='mixed']+
             [{'key':'cancelled','label':'Cancelled Invoices','workflow':'cancelled','url':url_for('invoices.cancelled')}],
         'permissions':service.permissions(current_user),'filters':filters(),
         'urls':{'list':url_for('invoices.api_list'),'preferences':url_for('invoices.api_preferences'),

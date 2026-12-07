@@ -75,6 +75,7 @@ class InvoiceDocument:
     city: str = ""
     customer_reference: str = ""
     direct_customers: bool = False
+    workflow_entries: tuple[tuple[str, str], ...] = ()
 
 
 def _text(value, label, *, required=False):
@@ -108,7 +109,8 @@ def document_data(invoice, lines, register=None):
     ``load_document`` is the public authorization boundary for HTTP callers.
     """
     register = register or {}
-    direct_customers = register.get("resolved_operation_type") == "direct_customers"
+    direct_customers = (register.get("operation_type") == "direct_customers"
+        or register.get("resolved_operation_type") == "direct_customers")
     number = _text(invoice.invoice_number, "Invoice Number", required=True)
     currency = _text(invoice.currency, "Invoice currency", required=True).upper()
     if not re.fullmatch(r"[A-Z]{3}", currency):
@@ -181,10 +183,46 @@ def document_data(invoice, lines, register=None):
             or getattr(po_line, "facility_name", None) or getattr(po_line, "hospital", None), "Customer / Facility"))
         areas.append(_text(getattr(invoice, "area", None) or getattr(po_line, "area", None), "Area"))
         destinations.append(_text(getattr(invoice, "destination", None) or getattr(po_line, "delivery_location", None), "Delivery destination"))
+    # Display the same current parent follow-up as the invoice register. Archived
+    # per-line import evidence never overrides an authorized parent correction.
+    values = dict(register)
+    values.update((register.get('workflow') or {}).get('values') or {})
+    for key in ('gr_status', 'asn_number', 'gr_number', 'payment_date'):
+        if values.get(key) is None:
+            values[key] = getattr(invoice, key, None)
+    if values.get('payment_status') is None:
+        values['payment_status'] = 'PAID' if getattr(invoice, 'paid', False) else 'PENDING'
+    values['nupco_gr_number'] = values.get('nupco_gr_number') or values.get('gr_number')
+    tracking = []
+    for field, label in (
+        ('gr_status', 'GR / Receipt'), ('payment_status', 'Payment Status'),
+        ('payment_date', 'Payment Date'), ('proforma_number', 'Proforma Number'),
+        ('asn_number', 'ASN Number'), ('asn_delivery_date', 'ASN Delivery Date'),
+        ('rgr_number', 'RGR Number'), ('marketplace_reference', 'Marketplace Upload Reference'),
+        ('hospital_portal_reference', 'Hospital Upload Reference'),
+        ('nupco_gr_number', 'NUPCO GR Number'), ('nupco_invoice_number', 'NUPCO Invoice Number'),
+        ('hospital_approval_status', 'Hospital Approval'),
+        ('hospital_approval_reference', 'Hospital Approval Reference'), ('payment_reference', 'Payment Reference'),
+    ):
+        value = values.get(field)
+        if value in (None, ''):
+            continue
+        if field == 'hospital_approval_status' and value == 'PENDING' and not values.get('hospital_portal_reference'):
+            continue
+        if field == 'payment_status':
+            value = {'PAID':'Paid','PENDING':'Unpaid','PARTIAL':'Partially Paid'}.get(value, value)
+        elif field == 'gr_status':
+            value = {'NO':'No GR / POD','GR':'GR Received','POD':'POD Received'}.get(value, value)
+        elif field.endswith('_date'):
+            try:
+                value = date.fromisoformat(str(value)[:10]).strftime('%d-%m-%Y')
+            except (TypeError, ValueError):
+                pass
+        tracking.append((label, _text(value, label)))
     return InvoiceDocument(
         id=str(invoice.id), invoice_number=number, invoice_date=invoice_date,
         currency=currency, status="CANCELLED" if cancelled else "ACTIVE",
-        po_number=_unique(po_numbers), po_type="Direct Customers" if direct_customers else _unique(types),
+        po_number=_unique(po_numbers), po_type="Multiple" if register.get("operation_type")=="mixed" or len(set(filter(None, types))) > 1 else "Direct Customers" if direct_customers else _unique(types),
         facility=_unique(facilities), area=_unique(areas), destination=_unique(destinations),
         lines=tuple(prepared), total_quantity=sum(line.quantity for line in prepared),
         net_amount=None if review else sum((line.net_amount for line in prepared), ZERO),
@@ -194,7 +232,7 @@ def document_data(invoice, lines, register=None):
         financial_review=review,
         city=_text(getattr(invoice, "city", None), "City"),
         customer_reference=_text(getattr(invoice, "customer_reference", None), "Customer Reference"),
-        direct_customers=direct_customers,
+        direct_customers=direct_customers, workflow_entries=tuple(tracking),
     )
 
 
@@ -228,8 +266,16 @@ def load_document(user, invoice_id):
             .options(joinedload(InvoiceLine.item), joinedload(InvoiceLine.operations_order),
                 joinedload(InvoiceLine.operations_line).joinedload(OperationsOrderLine.po_type))
             .order_by(InvoiceLine.id).execution_options(populate_existing=True)))
-        resolved = db.session.scalar(select(InvoiceWorkflow.resolved_operation_type).where(InvoiceWorkflow.invoice_id == invoice_id))
-        document = document_data(invoice, lines, {**row, "resolved_operation_type": resolved})
+        workflow = db.session.scalar(select(InvoiceWorkflow).where(InvoiceWorkflow.invoice_id == invoice_id))
+        parent = dict(row)
+        if workflow is not None:
+            parent['resolved_operation_type'] = workflow.resolved_operation_type
+            for key in ('proforma_number','rgr_number','marketplace_reference','nupco_gr_number',
+                        'nupco_invoice_number','hospital_portal_reference','hospital_approval_status',
+                        'hospital_approval_reference','asn_delivery_date','payment_status','payment_reference'):
+                if parent.get(key) is None:
+                    parent[key] = getattr(workflow, key, None)
+        document = document_data(invoice, lines, parent)
         # Detect a concurrent amendment between the scoped header and line reads.
         current_version = db.session.scalar(select(Invoice.workflow_version).where(Invoice.id == invoice_id))
         if current_version is None or int(current_version) != version:
@@ -282,6 +328,7 @@ def render(data: InvoiceDocument, config: dict) -> bytes:
         company = _text(config.get("GUARANTEE_COMPANY_NAME") or REFERENCE_COMPANY, "Company name", required=True)
         _validate_fonts((normal, bold), [company, data.invoice_number, data.po_number, data.po_type,
             data.facility, data.area, data.destination, data.city, data.customer_reference, data.currency,
+            *[label + ": " + value for label, value in data.workflow_entries],
             *[value for line in data.lines for value in (line.line_number, line.item_code,
                 line.nupco_code, line.description, line.po_number)]])
         ink, green = colors.HexColor("#243F38"), colors.HexColor("#34594D")
@@ -450,6 +497,20 @@ def render(data: InvoiceDocument, config: dict) -> bytes:
                 story += [table, KeepTogether(closing)]
         else:
             story += [para("No active invoice items.", "note"), KeepTogether(closing)]
+
+        if data.workflow_entries:
+            story += [Spacer(1, 4 * mm), para("INVOICE STATUS AND DOCUMENT REFERENCES", "label"), Spacer(1, 2 * mm)]
+            tracking_rows = [[para("Field", "head"), para("Invoice Reference / Status", "head")]]
+            tracking_rows.extend([para(label), para(value)] for label, value in data.workflow_entries)
+            tracking = LongTable(tracking_rows, colWidths=[48 * mm, width - 48 * mm], repeatRows=1,
+                hAlign="LEFT", splitByRow=1, splitInRow=1)
+            tracking.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EAF0EB")),
+                ("GRID", (0, 0), (-1, -1), 0.35, border), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]))
+            story.append(tracking)
 
         frame = Frame(doc.leftMargin, doc.bottomMargin, doc.width, doc.height,
             leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
