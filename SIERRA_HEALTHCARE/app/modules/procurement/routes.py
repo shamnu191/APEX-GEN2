@@ -1517,9 +1517,9 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
         sort_filter = ""
     if show_po_table:
         if page_mode == "all":
-            stmt = statement(q, status=status_filter, supplier=supplier_filter)
+            stmt = statement(q, status=status_filter, supplier=supplier_filter, include_details=False)
         else:
-            stmt = statement(q, status=status_filter, supplier=supplier_filter, sort=sort_filter)
+            stmt = statement(q, status=status_filter, supplier=supplier_filter, sort=sort_filter, include_details=False)
         open_id = _optional_bigint_argument("open")
         if open_id:
             stmt = stmt.where(PurchaseOrder.id == open_id)
@@ -1544,9 +1544,15 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
         shortfall_page = paginate(shortfall_stmt, page=shortfall_number)
 
     from .open_order_view import open_order_totals, operational_label
-    operational_totals = open_order_totals(po.id for po in po_page.items) if page_mode in {"open", "all", "pending"} and po_page else {}
+    from SIERRA_HEALTHCARE.app.core.side_cards import configuration, definition
+    card_key = {'all':'procurement.purchase_orders','pending':'procurement.pending_orders','open':'procurement.open_orders'}.get(page_mode)
+    fields = set(configuration(current_user, definition(current_user, card_key))['fields']) if card_key else set()
+    progress_needed = page_mode == 'open' or bool(fields & {'under_production_qty','ready_qty','in_transit_qty','received_qty','remaining_qty'})
+    operational_totals = open_order_totals(po.id for po in po_page.items) if progress_needed and po_page else {}
     po_summaries = {}
     if po_page is not None:
+        from .queries import pending_cancellation_po_ids
+        pending_cancellations = pending_cancellation_po_ids(po.id for po in po_page.items)
         page_aggregates = _po_list_aggregate_map(po_page.items)
         confirmation_summaries = confirmation_summary_map(po.id for po in po_page.items)
         lifecycle = current_po_statuses(po.id for po in po_page.items)
@@ -1560,7 +1566,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
                     "product_count": product_count,
                     "open_status": _open_order_status_label(po, confirmation_summaries.get(int(po.id))),
                     "confirmation": confirmation_summaries.get(int(po.id), {}),
-                    "cancellation_pending": any(req.status == CANCEL_REQUEST_PENDING for req in po.cancellation_requests),
+                    "cancellation_pending": po.id in pending_cancellations,
                 }
             else:
                 po_summaries[po.id] = {
@@ -1568,7 +1574,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
                     "ordered_qty": int(aggregate.get("ordered_qty", 0)),
                     "confirmed_qty": int(aggregate.get("confirmed_qty", 0)),
                     "display_status":_open_order_status_label(po,confirmation_summaries.get(int(po.id))) if po.supplier_response is not None else po.status_label,
-                    "cancellation_pending": any(req.status == CANCEL_REQUEST_PENDING for req in po.cancellation_requests),
+                    "cancellation_pending": po.id in pending_cancellations,
                 }
             state = lifecycle.get(int(po.id), {})
             po_summaries[po.id].update(display_status=state.get("status_label", po.status_label),
@@ -1639,6 +1645,8 @@ def my_orders():
     summaries = {}
     page_aggregates = _po_list_aggregate_map(po_page.items)
     lifecycle = current_po_statuses(po.id for po in po_page.items)
+    from .queries import pending_cancellation_po_ids
+    pending_cancellations = pending_cancellation_po_ids(po.id for po in po_page.items)
     for po in po_page.items:
         aggregate = page_aggregates.get(int(po.id), {})
         # Preserve My Orders' existing quantity basis: operational confirmed qty
@@ -1654,7 +1662,7 @@ def my_orders():
             "display_status": lifecycle.get(int(po.id), {}).get("status_label", po.status_label),
             "product_count": int(aggregate.get("product_count", 0)),
             "qty": total_qty,
-            "cancellation_pending": any(req.status == CANCEL_REQUEST_PENDING for req in po.cancellation_requests),
+            "cancellation_pending": po.id in pending_cancellations,
         }
     return render_template(
         "procurement/my_orders.html",

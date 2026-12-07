@@ -135,6 +135,9 @@ class ImportPreview:
 
     @property
     def display_groups(self) -> tuple[dict, ...]:
+        return self.display_group_summaries()
+
+    def display_group_summaries(self, *, include_locations=True) -> tuple[dict, ...]:
         """Presentation-only Item + Batch summaries while preserving exact Location rows."""
         grouped: dict[tuple[str, str], list[ImportRow]] = defaultdict(list)
         for row in self.rows:
@@ -160,8 +163,7 @@ class ImportPreview:
                 "exp_date": next(iter(exp_values)) if len(exp_values) == 1 else ("Multiple" if exp_values else ""),
                 "total_qty": valid_qty,
                 "location_count": len(rows),
-                "rows": tuple(rows),
-                "locations": tuple(row.as_dict() for row in rows),
+                **({"rows":tuple(rows),"locations":tuple(row.as_dict() for row in rows)} if include_locations else {}),
                 "valid": not errors,
                 "errors": errors,
             })

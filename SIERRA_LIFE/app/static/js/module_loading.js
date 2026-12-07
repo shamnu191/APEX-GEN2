@@ -46,6 +46,7 @@
   }
   function showLoading(name, navigationMode = false) {
     if (workspaceBusy()) { hide(); return; }
+    if(!navigationMode&&content.dataset.auroraRenderStage==='preparing'){hide();return;}
     const selected = label(name);
     title.textContent = `Preparing ${dataLabel(selected)}…`;
     message.textContent = navigationMode ? 'Loading the selected page. You can choose another module above.' : 'Loading the information needed for this page.';
@@ -87,7 +88,7 @@
     if (!domReady || required.length) {
       // Interaction is gated immediately; the reveal threshold only decides
       // whether the visual indicator is needed for this particular load.
-      setBlocked(true);
+      setBlocked(content.dataset.auroraRenderStage!=='preparing');
       if (html.dataset.moduleLoading === 'loading') showLoading(cfg.label);
       else if (!showTimer) showTimer = setTimeout(() => {showTimer = null; if (!domReady || activeEssential().length) showLoading(cfg.label);}, Math.max(0, 120 - (performance.now() - (window.APEX_MODULE_LOADING_STARTED || 0))));
       return;
@@ -95,6 +96,7 @@
     hide(); clearTimeout(initialTimer);
     if (!initialComplete) { initialComplete = true; emit('ready', {label: cfg.label, elapsed: performance.now() - (window.APEX_MODULE_LOADING_STARTED || performance.now())}); }
   }
+  document.addEventListener('apex:register-ready',refresh);
   function hostFor(value) {
     let host = value instanceof Element ? value : null;
     const visible = node => node && node.getClientRects().length && !node.closest('[hidden]');

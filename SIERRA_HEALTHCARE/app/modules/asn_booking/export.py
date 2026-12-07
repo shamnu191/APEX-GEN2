@@ -24,8 +24,8 @@ ALLOCATION_COLUMN = HEADERS.index('Allocation Status')
 
 
 def rows_statement(user, listing):
-    positions=booking_positions_statement(user).subquery('asn_export_positions')
     ids=listing.with_only_columns(ASNBooking.id).order_by(None)
+    positions=booking_positions_statement(user, booking_ids=select(B.id).where(B.booking_header_id.in_(ids))).subquery('asn_export_positions')
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import source_invoice_rows_subquery
     invoices=source_invoice_rows_subquery('asn_export_invoice_sources',header_ids=ids,user=user)
     invoice_numbers=(select(invoices.c.booking_id,func.string_agg(func.distinct(invoices.c.invoice_number),', ').label('invoice_numbers'))

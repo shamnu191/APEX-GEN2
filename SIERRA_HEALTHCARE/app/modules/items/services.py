@@ -318,7 +318,8 @@ def validate_import_file(path: Path) -> ImportPreview:
     # Also accept a plain hyphen from manually edited workbooks while the generated template uses an em dash.
     type_by_display.update({f"{row.code} - {row.name}".casefold(): row for row in type_rows})
 
-    supplier_rows = list(db.session.execute(select(Supplier).where(Supplier.is_active.is_(True))).scalars())
+    supplier_keys = {" ".join(row["supplier_name"].split()).casefold() for row in raw_rows if row["supplier_name"]}
+    supplier_rows = list(db.session.scalars(select(Supplier).where(Supplier.is_active.is_(True), Supplier.identity_key.in_(supplier_keys)))) if supplier_keys else []
     supplier_map = {s.identity_key: s for s in supplier_rows}
 
     preview = []
@@ -370,19 +371,32 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Ite
     if len(nupcos)!=len(set(nupcos)): raise ItemValidationError("The confirmed import contains duplicate NUPCO Codes.")
     if db.session.execute(select(Item.item_code).where(Item.item_code.in_(codes)).limit(1)).scalar_one_or_none(): raise ItemDuplicateError("One confirmed Item Code already exists.")
     if db.session.execute(select(Item.nupco_code).where(Item.nupco_code.in_(nupcos)).limit(1)).scalar_one_or_none(): raise ItemDuplicateError("One confirmed NUPCO Code already exists.")
-    type_map={r.code:r for r in db.session.execute(select(ItemType).where(ItemType.is_active.is_(True))).scalars()}
-    supplier_map={s.identity_key:s for s in db.session.execute(select(Supplier).where(Supplier.is_active.is_(True))).scalars()}
+    type_codes = {row["item_type"] for row in normalized}
+    supplier_keys = {" ".join(row["supplier_name"].split()).casefold() for row in normalized}
+    type_map={r.code:r for r in db.session.scalars(select(ItemType).where(ItemType.is_active.is_(True), ItemType.code.in_(type_codes)))}
+    supplier_map={s.identity_key:s for s in db.session.scalars(select(Supplier).where(Supplier.is_active.is_(True), Supplier.identity_key.in_(supplier_keys)))}
     created=[]
     try:
         refs=reserve_serial_references("ITM",len(normalized),pad=6)
+        pending = []
+        def flush_batch():
+            # SQLAlchemy batches INSERT ... RETURNING while retaining each BIGINT
+            # identity, its canonical relationships and its individual audit row.
+            db.session.add_all(pending)
+            db.session.flush()
+            for item in pending:
+                add_audit_event(module="items",action="item_imported",summary=f"Item {item.item_ref} ({item.item_code}) was imported from Excel.",entity_type="item",entity_id=item.id,reference=item.item_ref,metadata={"item_code":item.item_code,"nupco_code":item.nupco_code,"item_type_id":item.item_type_id,"supplier_id":item.supplier_id},actor_id=actor_id)
+            created.extend(pending)
+            pending.clear()
         for values,ref in zip(normalized,refs,strict=True):
             item_type=type_map.get(values["item_type"]); supplier=supplier_map.get(" ".join(values["supplier_name"].split()).casefold())
             if item_type is None: raise ItemValidationError(f"Item Type {values['item_type']} is no longer active.")
             if supplier is None: raise ItemValidationError(f"Supplier {values['supplier_name']} is no longer active.")
-            item=Item(item_ref=ref,item_code=values["item_code"],nupco_code=values["nupco_code"],item_name=values["item_name"],item_type=item_type.code,item_type_id=item_type.id,manufacturer=supplier.name,email=None,supplier_id=supplier.id,created_by=actor_id,updated_by=actor_id)
-            db.session.add(item);db.session.flush()
-            add_audit_event(module="items",action="item_imported",summary=f"Item {item.item_ref} ({item.item_code}) was imported from Excel.",entity_type="item",entity_id=item.id,reference=item.item_ref,metadata={"item_code":item.item_code,"nupco_code":item.nupco_code,"item_type_id":item_type.id,"supplier_id":supplier.id},actor_id=actor_id)
-            created.append(item)
+            pending.append(Item(item_ref=ref,item_code=values["item_code"],nupco_code=values["nupco_code"],item_name=values["item_name"],item_type=item_type.code,item_type_id=item_type.id,manufacturer=supplier.name,email=None,supplier_id=supplier.id,created_by=actor_id,updated_by=actor_id))
+            if len(pending) >= 250:
+                flush_batch()
+        if pending:
+            flush_batch()
         add_audit_event(module="items",action="item_import_batch",summary=f"Excel Item import completed with {len(created)} valid row(s).",entity_type="item_import",metadata={"imported_count":len(created)},actor_id=actor_id)
         db.session.commit();return created
     except IntegrityError as exc:

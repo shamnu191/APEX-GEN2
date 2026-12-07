@@ -84,6 +84,17 @@ OFFER_LINE_UNABLE_TO_SUPPLY = "UNABLE_TO_SUPPLY"
 OFFER_ACTIVE_ALLOCATION_STATUSES = frozenset({OFFER_STATUS_AWAITING_RESPONSE})
 
 
+def active_offer_header_predicate(*, include_expired=False):
+    """Current temporary Life offer holds; expiry does not wait for maintenance."""
+    from sqlalchemy import and_, or_, func
+    state = DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES))
+    if include_expired:
+        return state
+    return and_(state, or_(DeliveryRequestOffer.expires_at.is_(None),
+                           DeliveryRequestOffer.expires_at > func.current_timestamp()))
+
+
+
 class DeliveryRequest(db.Model):
     """Normalized warehouse-delivery request.
 

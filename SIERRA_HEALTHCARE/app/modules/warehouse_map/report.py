@@ -24,6 +24,10 @@ def _safe(value):
     if value is None:
         return ""
     text = str(value)
+    # Excel numeric cells cannot retain more than 15 significant digits.
+    # Preserve PostgreSQL BIGINT quantities and identities as exact text.
+    if isinstance(value, int) and abs(value) >= 10**15:
+        return text
     if text.startswith(("=", "+", "-", "@")):
         return "'" + text
     return value
@@ -103,7 +107,7 @@ def warehouse_location_report_bytes(*, warehouse: str, generated_date: date, sum
         r = 4 + idx // 3 * 2
         cidx = 1 + (idx % 3) * 2
         ws.cell(r, cidx, label).font = Font(name="Aptos", size=8, bold=True, color=MUTED)
-        ws.cell(r + 1, cidx, value).font = Font(name="Aptos Display", size=12, bold=True, color=NAVY)
+        ws.cell(r + 1, cidx, _safe(value)).font = Font(name="Aptos Display", size=12, bold=True, color=NAVY)
         ws.cell(r + 1, cidx).number_format = '#,##0'
 
     headers = ["Main Location", "Rack", "Total Active Levels / Locations", "Occupied Locations", "Free Locations", "Rack Status"]
@@ -117,17 +121,20 @@ def warehouse_location_report_bytes(*, warehouse: str, generated_date: date, sum
     ws.sheet_view.showGridLines = False
 
     detail = wb.create_sheet("Location Stock Details")
-    detail_headers = ["Main Location", "Rack", "Level", "Combined Location", "Location Status", "Item Code", "Item Name", "Batch", "Current Quantity", "MFG", "EXP"]
-    _title(detail, "LOCATION STOCK DETAILS", f"Current active Location Master + canonical Inventory balance   |   {warehouse}", len(detail_headers))
+    detail_headers = ["Main Location", "Rack", "Level", "Combined Location", "Location Reference", "Location ID", "Location Type",
+                      "Location Status", "Item Code", "NUPCO Code", "Item Name", "Batch", "Current Quantity", "MFG", "EXP",
+                      "Available Quantity", "Booked Quantity", "Sales On Hold Quantity", "Warehouse Held Quantity",
+                      "Direct Allocation Quantity", "Expired Quantity"]
+    _title(detail, "LOCATION STOCK DETAILS", f"Physical stock by actual location; classifications may overlap and are not additional stock   |   {warehouse}", len(detail_headers))
     detail_header_row = 4
     _headers(detail, detail_header_row, detail_headers)
     detail_last = _body_rows(detail, detail_header_row + 1, detail_headers, detail_rows)
     detail.freeze_panes = f"A{detail_header_row + 1}"
     if detail_rows:
-        detail.auto_filter.ref = f"A{detail_header_row}:K{detail_last}"
-    _widths(detail, [16, 14, 12, 24, 18, 16, 30, 18, 16, 16, 16])
+        detail.auto_filter.ref = f"A{detail_header_row}:{get_column_letter(len(detail_headers))}{detail_last}"
+    _widths(detail, [16, 14, 12, 24, 22, 22, 22, 18, 16, 20, 34, 18, 18, 16, 16, 18, 18, 20, 20, 22, 18])
     detail.sheet_view.showGridLines = False
-    for row in detail.iter_rows(min_row=detail_header_row + 1, min_col=10, max_col=11):
+    for row in detail.iter_rows(min_row=detail_header_row + 1, min_col=14, max_col=15):
         for cell in row:
             if hasattr(cell.value, 'year'):
                 cell.number_format = 'dd-mm-yyyy'

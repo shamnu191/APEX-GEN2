@@ -8,7 +8,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload
 
 from SIERRA_HEALTHCARE.app.core.models import User
-from SIERRA_HEALTHCARE.app.core.pagination import Page
+from SIERRA_HEALTHCARE.app.core.pagination import Page, paginate
 from SIERRA_HEALTHCARE.app.core.security import module_permissions, permission_required
 from SIERRA_HEALTHCARE.app.core.timezone import business_today, format_business_date, format_business_datetime
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -24,7 +24,7 @@ from .models import (WarehouseStockHolding as Holding, WarehouseStockHoldingLine
                      WarehouseStockHoldingPosition as Position, WarehouseStockHoldingTransfer as TransferLink,
                      WarehouseHoldingAction as Action, WarehouseHoldingActionLine as ActionLine)
 from .queries import holding_totals_subquery, current_line_balances
-from .reporting import holding_filter_values, apply_holding_filters, holding_order
+from .reporting import holding_filter_values, apply_holding_filters, holding_order, holding_identity_statement
 from .services import create_holding, release_holding, cancel_holding, transfer_holding, exact_transfer_allowed, request_definitely_not_applied
 from . import booked
 
@@ -77,21 +77,24 @@ def list_holdings():
     if request.args.get("_facets") == "1":
         from SIERRA_HEALTHCARE.app.core.facets import holding_facets
         return holding_facets(current_user)
-    totals = holding_totals_subquery()
-    stmt = (select(Holding, totals.c.total_items, totals.c.original, totals.c.released,
-                   totals.c.transferred, totals.c.remaining, totals.c.effective_status)
-            .join(totals, totals.c.holding_id == Holding.id)
-            .options(joinedload(Holding.warehouse), joinedload(Holding.creator)))
     try:
         filters = holding_filter_values(request.args)
     except ValueError as exc:
         return jsonify(ok=False, message=str(exc)), 400
     q, status, warehouse_id = filters["q"], filters["status"], filters["warehouse_id"]
     sort, direction = filters["sort"], filters["direction"]
-    stmt = apply_holding_filters(stmt, totals, filters).order_by(*holding_order(totals, filters))
+    identity_page = paginate(holding_identity_statement(filters), request.args.get('page', 1), per_page=10)
+    ids = identity_page.items
+    totals = holding_totals_subquery(holding_ids=ids)
+    stmt = (select(Holding, totals.c.total_items, totals.c.original, totals.c.released,
+                   totals.c.transferred, totals.c.remaining, totals.c.effective_status)
+            .join(totals, totals.c.holding_id == Holding.id).where(Holding.id.in_(ids))
+            .options(joinedload(Holding.warehouse), joinedload(Holding.creator))
+            .order_by(*holding_order(totals, filters)))
     from SIERRA_HEALTHCARE.app.core.queue_sort import chronological
     stmt = chronological(stmt, Holding.created_at, Holding.id)
-    page = _page_rows(stmt)
+    rows = list(db.session.execute(stmt).mappings()) if ids else []
+    page = Page(rows, identity_page.page, identity_page.per_page, identity_page.total)
     contexts = booked.holding_context_by_ids(current_user, [row["WarehouseStockHolding"].id for row in page.items])
     warehouses = list(db.session.scalars(select(Warehouse).order_by(Warehouse.warehouse_code)))
     return render_template("warehouse_stock_holdings/list.html", holdings_page=page, q=q, status=status,

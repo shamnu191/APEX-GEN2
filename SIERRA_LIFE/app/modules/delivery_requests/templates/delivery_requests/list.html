@@ -6,8 +6,8 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_previews_0202.css') }}?v=0202">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_views_0206.css') }}?v=0206">
 {% include 'delivery_requests/_workspace_identity.html' %}
-<section class="hero-strip phase4-hero"><div><span class="phase-tag">WAREHOUSE</span><div><h2>Delivery Requests</h2><p>Pending requests submitted from Operations → Sales Orders. Creating a request does not move Inventory.</p></div></div></section>
-<section class="panel delivery-request-queue">
+<section class="hero-strip phase4-hero" data-aurora-source-heading="delivery_requests.list" hidden id="aurora-source-heading-delivery_requests-list"><div><span class="phase-tag">WAREHOUSE</span><div><h2>Delivery Requests</h2><p>Pending requests submitted from Operations → Sales Orders. Creating a request does not move Inventory.</p></div></div></section>
+<section class="panel delivery-request-queue" data-aurora-source-panel="delivery_requests.list" hidden id="aurora-source-panel-delivery_requests-list">
   <div class="panel-head"><div><p class="eyebrow">Warehouse Queue</p><h2>Delivery Requests</h2><p>Review normalized DRQ requests and exact requested quantities from Operations Lines.</p></div></div>
   <form class="items-searchbar phase4-filter-toolbar delivery-request-filters apex-filterbar" method="get">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ filters.q }}" placeholder="Search DRQ, PO, requester or Product"></div>
@@ -31,23 +31,23 @@
         <td><span class="cell-primary">{{ row.requested_by.username }}</span></td>
         <td>{% if row.is_private %}<span class="cell-secondary">—</span>{% else %}<span class="status-badge">{{ row.request_mode_label }}</span>{% endif %}</td>
         <td>{{ row.salesman_display }}</td><td>{{ row.supervisor_display }}</td>
-        <td class="product-count-cell"><span class="cell-primary">{{ row.lines|length }} Product{{ '' if row.lines|length == 1 else 's' }}</span></td>
+        <td class="product-count-cell"><span class="cell-primary">{{ row.product_count }} Product{{ '' if row.product_count == 1 else 's' }}</span></td>
         <td class="quantity-cell"><strong>{{ '{:,}'.format(row.total_requested_qty) }}</strong></td>
         <td class="date-cell">{{ row.created_at|business_date }}</td>
-        <td data-layout-column="status">{{ lifecycle_badge(row, warehouse=true) }}</td><td class="action-cell"><a class="btn btn-row-action" aria-label="View request {{ row.request_ref }}" href="{{ url_for('delivery_requests.request_details', request_id=row.id, return_to=request.full_path if request is defined else '') }}">View Request</a>{% if can_warehouse_reject(row, current_user) %}<button type="button" class="btn btn-danger drq-reject-outline btn-small" data-drq-reject-trigger data-drq-id="{{ row.id }}" data-drq-ref="{{ row.request_ref }}" data-drq-type="{{ row.request_type_label }}" data-drq-requester="{{ row.requested_by.username }}" data-drq-po="{{ row.order_reference }}" data-drq-status="{{ row.status_label }}" data-drq-actor="{{ current_user.id }}" data-drq-version="{{ row.offer.version if row.offer else 0 }}" data-drq-url="{{ url_for('delivery_requests.reject_warehouse_request', request_id=row.id) }}">Reject Request</button>{% endif %}</td>
+        <td data-layout-column="status">{{ lifecycle_badge(row, warehouse=true) }}</td><td class="action-cell"><a class="btn btn-row-action" aria-label="View request {{ row.request_ref }}" href="{{ url_for('delivery_requests.request_details', request_id=row.id, return_to=request.full_path if request is defined else '') }}">View Request</a>{% if can_warehouse_reject is defined and can_warehouse_reject(row, current_user) %}<button type="button" class="btn btn-danger drq-reject-outline btn-small" data-drq-reject-trigger data-drq-id="{{ row.id }}" data-drq-ref="{{ row.request_ref }}" data-drq-type="{{ row.request_type_label }}" data-drq-requester="{{ row.requested_by.username }}" data-drq-po="{{ row.order_reference }}" data-drq-status="{{ row.status_label }}" data-drq-actor="{{ current_user.id }}" data-drq-version="{{ row.offer.version if row.offer else 0 }}" data-drq-url="{{ url_for('delivery_requests.reject_warehouse_request', request_id=row.id) }}">Reject Request</button>{% endif %}</td>
       </tr>
     {% else %}<tr><td colspan="12"><div class="empty-state"><strong>No Delivery Requests found</strong><span>PO, Celiac and Private Delivery Requests requiring Warehouse action will appear here.</span></div></td></tr>{% endfor %}
     </tbody>
   </table></div>
   {{ render_pagination(request_page, 'delivery requests', 'delivery_requests.list_requests', 'page') }}
 </section>
-{% include 'delivery_requests/_warehouse_reject_dialog.html' %}
-{% include 'delivery_requests/_delivery_action_dialog_0202.html' %}
-<script src="{{ url_for('static',filename='js/delivery_actions_0202.js') }}?v=0208" defer></script>
+{% include 'delivery_requests/_warehouse_reject_dialog.html' ignore missing %}
+{% include 'delivery_requests/_delivery_action_dialog_0202.html' ignore missing %}
+{% if can_warehouse_reject is defined %}<script src="{{ url_for('static',filename='js/delivery_actions_0202.js') }}?v=0208" defer></script>{% endif %}
 
 {% if request_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "requests", "title": "Delivery Requests", "queueTitle": "Delivery Request Queue", "subtitle": "Review delivery requests and prepare the warehouse stock response.", "table": "table[data-layout-key=\"delivery_requests.list\"]", "queue": ["request_ref", "po_s", "total_requested_qty"], "status": "status", "facts": ["type", "products", "mode", "total_requested_qty"], "name": null, "sums": [["Requested Units", "total_requested_qty"], ["Requested Products", "products"]], "primaryFilters": ["request_type", "status"], "actionLabel": "View Request Details", "total": {{ request_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="warehouse")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Warehouse"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0208" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 {% endif %}
 {% endblock %}

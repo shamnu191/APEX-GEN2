@@ -263,7 +263,7 @@
     viewport.append(info);element.replaceChildren(viewport);
     if(record.statusText){const badge=document.createElement('span');badge.className='sc-status '+(record.statusClass||'wf-badge');badge.dataset.status=record.statusValue||record.statusText;badge.textContent=record.statusText;badge.title=record.statusText;element.append(badge);window.ApexCompactStatus.set(badge,record.statusText);}
     element.setAttribute('aria-label',[...config.fields.map(key=>value(record,key,config)),record.statusText].filter(Boolean).join(', '));
-    scheduleScroll();return element;
+    element.dataset.cardReady='true';scheduleScroll();return element;
   }
   // One horizontal scrollbar controls the information columns across the queue.
   // The status track and vertical queue position never scroll horizontally.

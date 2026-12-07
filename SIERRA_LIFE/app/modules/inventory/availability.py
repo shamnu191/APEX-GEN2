@@ -36,7 +36,8 @@ def available_by_item_statement(item_ids=None, *, item_id_query=None):
     # usable UNALLOCATED positions, never inbound procurement or pending receipts.
     from SIERRA_LIFE.app.modules.transfer_out.queries import _active_source_statement
     from SIERRA_LIFE.app.modules.inventory.models import InventoryReceipt
-    base = _active_source_statement(today=business_today())
+    scoped_ids = sorted({int(i) for i in item_ids if i is not None}) if item_ids is not None else item_id_query
+    base = _active_source_statement(today=business_today(), item_ids=scoped_ids)
     if item_ids is not None:
         item_ids = sorted({int(i) for i in item_ids if i is not None})
         base = base.where(InventoryReceipt.item_id.in_(item_ids))

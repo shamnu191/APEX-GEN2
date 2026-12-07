@@ -1,10 +1,10 @@
 {% extends 'layouts/base.html' %}
-{% block title %}Operations · Invoicing · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}?v=0280">{% endblock %}
+{% block title %}{{ 'Invoice Full View' if invoice_detail_page else 'Operations · Invoicing' }} · {{ app_name }}{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}?v=0282">{% endblock %}
 {% block content %}
-<section id="invoiceWorkspace" class="iv-workspace" data-unsaved-changes="false">
+<section id="invoiceWorkspace" class="iv-workspace{{ ' iv-detail-page' if invoice_detail_page }}" data-invoice-detail-page="{{ 'true' if invoice_detail_page else 'false' }}" data-unsaved-changes="false">
   <header class="iv-heading">
-    <div><a class="iv-back" href="{{ workspace_url_for('auth.module_hub',module_key='operations') }}">← Back to Operations</a>
+    <div>
       <h1>Invoicing <span id="invoicePageType">/ All Invoices</span></h1><p>Invoice register &amp; operation-specific processing</p></div>
     <div class="iv-toolbar"><button type="button" class="btn btn-secondary" id="invoiceViewSwitch">Full View</button>
       {% if invoice_permissions.edit %}<a class="btn btn-secondary" id="invoiceExcelUploadButton" href="{{ url_for('invoices.excel_workspace') }}">Excel Upload</a><a id="invoiceAddInvoice" class="btn btn-primary" href="{{ url_for('invoices.add_invoice') }}">＋ Add Invoice</a><a class="btn btn-secondary" href="{{ url_for('invoices.bulk_entry') }}">Bulk Invoice Entry</a>{% endif %}
@@ -56,7 +56,7 @@
       <div class="iv-card-scroll" id="invoiceCardScroll" tabindex="0" aria-label="Scroll invoice metadata horizontally" hidden><div></div></div>
       <footer class="iv-pagination" data-iv-pagination></footer>
     </aside>
-    <section id="invoiceDetail" class="iv-panel iv-detail aw-detail" data-preview-record="" aria-label="Selected invoice" aria-live="polite"><p class="aw-empty">Select an invoice to view its documents and workflow.</p><div id="invoiceItems" class="iv-table-scroll" hidden></div></section>
+    <section id="invoiceDetail" class="iv-panel iv-detail aw-detail" data-preview-record="" aria-label="Selected invoice" aria-live="polite">{% if invoice_detail_page %}<div id="invoiceFullDetailLoading" class="apex-preview-skeleton" role="status"><span class="apex-preview-label">Preparing Invoicing Data…</span><span class="apex-preview-bar title"></span><span class="apex-preview-bar"></span><span class="apex-preview-bar"></span></div>{% else %}<p class="aw-empty">Select an invoice to view its documents and workflow.</p>{% endif %}<div id="invoiceItems" class="iv-table-scroll" hidden></div></section>
   </div>
   <section id="invoiceFullView" class="iv-panel iv-full" hidden><header class="iv-panel-header"><strong>Invoice Register</strong><span id="invoiceFullCount"></span></header><div id="invoiceFullTable" class="iv-table-scroll"></div><footer class="iv-pagination" data-iv-pagination></footer></section>
   {% include 'invoices/_operations_tables.html' %}
@@ -104,5 +104,5 @@
 <script id="invoiceOperationsConfig" type="application/json">{{ invoice_workspace_bootstrap|tojson }}</script>
 <script>window.INVOICE_LIST_CONFIG={{ {"userId":current_user.id|string,"excelPreviewUrl":url_for("invoices.excel_preview"),"excelSaveUrl":url_for("invoices.excel_save"),"excelErrorsUrl":url_for("invoices.excel_errors")} | tojson }};</script>
 <script src="{{ url_for('static',filename='js/invoices_list.js') }}" defer></script>
-<script src="{{ url_for('static',filename='js/operations_invoicing.js') }}?v=0280" defer></script>
+<script src="{{ url_for('static',filename='js/operations_invoicing.js') }}?v=0282" defer></script>
 {% endblock %}

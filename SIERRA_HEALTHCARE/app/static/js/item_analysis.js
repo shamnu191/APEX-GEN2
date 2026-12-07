@@ -77,6 +77,27 @@
     refresh();
   }
 
+
+  function appendStockPages(host,payload,render,active,itemId) {
+    if(!payload.next_url)return;
+    const more=document.createElement('button');more.id='inventoryStockMore_'+itemId;more.type='button';more.className='btn btn-secondary';more.textContent='Load More';
+    const status=document.createElement('span');status.id='inventoryStockMoreStatus_'+itemId;status.setAttribute('role','status');
+    host.append(more,status);let next=payload.next_url;
+    more.addEventListener('click',async()=>{
+      if(!next||!active())return;more.disabled=true;status.textContent='Loading…';
+      try{
+        const url=new URL(next,location.origin);if(url.origin!==location.origin)throw new Error('Invalid stock page.');
+        const response=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',headers:{Accept:'application/json'}});
+        const data=await response.json();if(!response.ok||!data.ok||String(data.item_id)!==String(itemId))throw new Error(data.message||'Stock positions could not be loaded.');
+        if(!active())return;
+        const fragment=document.createElement('template');fragment.innerHTML=render(data);
+        const target=host.querySelector('tbody'),incoming=fragment.content.querySelector('tbody');if(target&&incoming)target.append(...incoming.children);
+        next=data.next_url;more.hidden=!next;more.textContent='Load More';status.textContent='';
+      }catch(error){if(active()){status.textContent=error.message;more.textContent='Retry';}}
+      finally{more.disabled=false;}
+    });
+  }
+
   document.addEventListener('click', async (event) => {
     const button = event.target.closest('.item-analysis-expand');
     if (!button) return;
@@ -108,6 +129,7 @@
       if (!response.ok || !payload.ok) throw new Error(payload.message || 'Unable to load Item detail.');
       if (row.hidden || row.dataset.requestId !== requestId) return;
       host.innerHTML = detailTable(payload.rows || []);
+      appendStockPages(host,payload,data=>detailTable(data.rows||[]),()=>row.dataset.requestId===requestId&&!row.hidden,id);
       const heading=host.querySelector('.item-analysis-detail-title strong');
       if (heading) heading.textContent = `${table.querySelector(`[data-analysis-item="${CSS.escape(id)}"] .table-clamp`)?.textContent || 'Item'} — Batch / Location Detail`;
     } catch (error) {

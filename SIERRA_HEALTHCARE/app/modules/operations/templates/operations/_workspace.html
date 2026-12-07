@@ -5,8 +5,8 @@
 {% for po in w.cards.items %}
 <a data-card-values='{{ dict(po.card_values, reference="PO " ~ po.number, po_date=(po.po_date.isoformat() if po.po_date else none), created_date=(po.created_at|business_date))|tojson }}'
    data-card-titles='{{ po.card_titles|tojson }}' data-po-id="{{ po.id }}"
-   class="aw-record {{ 'is-selected' if selected and po.id==selected.id }}"
-   href="{{ workspace_url(po_id=po.id,item_page=1) }}" {% if selected and po.id==selected.id %}aria-current="true"{% endif %}>
+   class="aw-record {{ 'is-selected' if po.id==w.selected_card_id }}"
+   href="{{ workspace_url(po_id=po.id,item_page=1) }}" {% if po.id==w.selected_card_id %}aria-current="true"{% endif %}>
   <strong title="PO {{ po.number }}">PO {{ po.number }}</strong>
   <span title="{{ po.card_titles.hospital }}">{{ po.hospital_summary }}</span>
   <span title="{{ po.count }} matching lines">{{ po.count }} lines</span>

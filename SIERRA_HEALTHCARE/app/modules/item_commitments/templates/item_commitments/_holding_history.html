@@ -1,0 +1,1 @@
+{% for action in rows %}<p id="holdingHistory_{{ holding_id }}_{{ loop.index }}">{{ action.action }} · {{ action.quantity }} · {{ action.creator }}<br>{{ action.date }} · {{ action.reason }}</p>{% else %}<p>No release or cancellation recorded for these active positions.</p>{% endfor %}

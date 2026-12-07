@@ -62,6 +62,22 @@ def _with_po_relations(stmt):
     )
 
 
+def _with_po_card_relations(stmt):
+    """Only parent metadata; item/history graphs belong to the selected PO."""
+    return stmt.options(joinedload(PurchaseOrder.requester), joinedload(PurchaseOrder.supplier),
+                        joinedload(PurchaseOrder.supplier_response))
+
+
+def pending_cancellation_po_ids(po_ids):
+    from SIERRA_HEALTHCARE.app.extensions import db
+    ids = tuple(po_ids)
+    if not ids:
+        return set()
+    return set(db.session.scalars(select(PurchaseOrderCancellationRequest.purchase_order_id)
+        .where(PurchaseOrderCancellationRequest.purchase_order_id.in_(ids),
+               PurchaseOrderCancellationRequest.status == CANCEL_REQUEST_PENDING).distinct()))
+
+
 def _pending_cancellation_exists():
     return exists(
         select(1).select_from(PurchaseOrderCancellationRequest).where(
@@ -135,7 +151,7 @@ def _filter_latest_po_status(stmt, status, *, current=None):
     return stmt.where(PurchaseOrder.id.in_(scoped))
 
 
-def purchase_orders_statement(search: str = "", *, status: str = "", email_status: str = "", cancellation: str = "", supplier: str = ""):
+def purchase_orders_statement(search: str = "", *, status: str = "", email_status: str = "", cancellation: str = "", supplier: str = "", include_details=True):
     stmt = select(PurchaseOrder)
     q = (search or "").strip()
     if q:
@@ -190,7 +206,8 @@ def purchase_orders_statement(search: str = "", *, status: str = "", email_statu
             Supplier.name.ilike(supplier_pattern), Supplier.email.ilike(supplier_pattern)
         )))
     stmt = _apply_cancellation_filter(stmt, cancellation)
-    return action_destination((_with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
+    stmt = _with_po_relations(stmt) if include_details else _with_po_card_relations(stmt)
+    return action_destination((stmt.order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
 
 
 def accessible_requester_orders_statement(user, search: str = "", *, status: str = "", cancellation: str = "", summary_only: bool = False):
@@ -232,8 +249,7 @@ def accessible_requester_orders_statement(user, search: str = "", *, status: str
     stmt = _apply_cancellation_filter(stmt, cancellation)
     if summary_only:
         # Main-list cells use only these relations; histories are loaded on demand.
-        stmt = stmt.options(joinedload(PurchaseOrder.requester), joinedload(PurchaseOrder.supplier),
-                            joinedload(PurchaseOrder.supplier_response), selectinload(PurchaseOrder.cancellation_requests))
+        stmt = _with_po_card_relations(stmt)
     else:
         stmt = _with_po_relations(stmt)
     return action_destination((stmt.order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
@@ -388,7 +404,7 @@ def purchase_order_shortfalls_statement(search: str = "", *, status: str = "OPEN
 
 
 
-def _confirmation_queue_filters(stmt, search="", *, status="", supplier="", sort=""):
+def _confirmation_queue_filters(stmt, search="", *, status="", supplier="", sort="", include_details=True):
     """Apply queue filters to parent IDs; matching lines never multiply a PO."""
     from .confirmation_queries import filter_confirmation_stage
     stmt = filter_confirmation_stage(stmt, status)
@@ -415,10 +431,10 @@ def _confirmation_queue_filters(stmt, search="", *, status="", supplier="", sort
         order = (PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
     else:
         order = action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id)
-    return _with_po_relations(stmt).order_by(*order)
+    return (_with_po_relations(stmt) if include_details else _with_po_card_relations(stmt)).order_by(*order)
 
 
-def open_purchase_orders_statement(search: str = "", *, status: str = "", supplier: str = "", sort: str = ""):
+def open_purchase_orders_statement(search: str = "", *, status: str = "", supplier: str = "", sort: str = "", include_details=True):
     """One canonical PO with at least one finally confirmed operational line.
 
     An unanswered sibling or an explicit zero response cannot create Open
@@ -426,7 +442,7 @@ def open_purchase_orders_statement(search: str = "", *, status: str = "", suppli
     """
     from flask import has_request_context, request
     if has_request_context() and request.args.get('action_required'):
-        return purchase_orders_statement(search, status=status, supplier=supplier)
+        return purchase_orders_statement(search, status=status, supplier=supplier, include_details=include_details)
     from .open_progress import filter_progress, STATUS_LABELS, outstanding_dispatch_orders
     stmt = select(PurchaseOrder).where(~PurchaseOrder.status.in_(("CANCELLED", "CLOSED")))
     # Stage searches include committed history; the unfiltered queue retains
@@ -435,10 +451,10 @@ def open_purchase_orders_statement(search: str = "", *, status: str = "", suppli
         stmt = stmt.where(or_(_dispatchable_open_line_exists(), _local_receivable_open_line_exists(),
             PurchaseOrder.id.in_(outstanding_dispatch_orders())))
     stmt = filter_progress(stmt, status)
-    return action_destination((_confirmation_queue_filters(stmt, search, status="", supplier=supplier, sort=sort)), 'purchase_order', PurchaseOrder.id)
+    return action_destination((_confirmation_queue_filters(stmt, search, status="", supplier=supplier, sort=sort, include_details=include_details)), 'purchase_order', PurchaseOrder.id)
 
 
-def pending_purchase_orders_statement(search: str = "", *, status: str = "", supplier: str = "", sort: str = ""):
+def pending_purchase_orders_statement(search: str = "", *, status: str = "", supplier: str = "", sort: str = "", include_details=True):
     """Unanswered or decision-pending lines keep the same parent accessible.
 
     This projection immediately restores affected historical headers without
@@ -446,10 +462,10 @@ def pending_purchase_orders_statement(search: str = "", *, status: str = "", sup
     """
     from flask import has_request_context, request
     if has_request_context() and request.args.get('action_required'):
-        return purchase_orders_statement(search, status=status, supplier=supplier)
+        return purchase_orders_statement(search, status=status, supplier=supplier, include_details=include_details)
     from .confirmation_queries import waiting_confirmation_exists
     stmt = select(PurchaseOrder).where(PurchaseOrder.status != "CANCELLED", waiting_confirmation_exists())
-    return action_destination((_confirmation_queue_filters(stmt, search, status=status, supplier=supplier, sort=sort)), 'purchase_order', PurchaseOrder.id)
+    return action_destination((_confirmation_queue_filters(stmt, search, status=status, supplier=supplier, sort=sort, include_details=include_details)), 'purchase_order', PurchaseOrder.id)
 
 
 def _local_receivable_open_line_exists():

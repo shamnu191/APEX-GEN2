@@ -314,6 +314,7 @@ if (text.length > 180 || text.split('\n').length > 3) {
     else task(async () => { page = next; await loadPreview(); });
   }
   $('poImportPager').addEventListener('click', event => pagerClick(event, false));
+  $('poImportPager').addEventListener('apex:list-size',event=>{event.preventDefault();task(async()=>{page=1;await loadPreview();});});
   $('poImportHistoryPager').addEventListener('click', event => pagerClick(event, true));
   $('poImportHistory').addEventListener('toggle', () => { if ($('poImportHistory').open) loadHistory(); });
   $('poImportCancel').addEventListener('click', () => {

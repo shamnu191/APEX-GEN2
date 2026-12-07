@@ -2,7 +2,7 @@
 (() => {
   'use strict';let queued=false;
   const main=document.getElementById('apexMainContent');if(!main)return;
-  const configurations=[['.aw-split','.aw-index','.aw-card-list','.aw-detail'],['.ar-split','.ar-queue','.ar-list','.ar-detail'],['.wf-grid','.wf-queue-frame','.wf-queue','#asnPreview, #commitmentPreview, #icPreview'],['.osh-list-layout','.osh-queue','.sc-native-list','.osh-preview']];
+  const configurations=[['#dnSplit','.iv-index','.iv-records','.iv-detail'],['.aw-split','.aw-index','.aw-card-list','.aw-detail'],['.ar-split','.ar-queue','.ar-list','.ar-detail'],['.wf-grid','.wf-queue-frame','.wf-queue','#asnPreview, #commitmentPreview, #icPreview'],['.osh-list-layout','.osh-queue','.sc-native-list','.osh-preview']];
   const observer=new ResizeObserver(schedule),observed=new WeakSet();
   function watch(node){if(node&&!observed.has(node)){observed.add(node);observer.observe(node);}}
   function layout(){
@@ -30,6 +30,7 @@
         queue.classList.add('apex-bounded-queue');list.classList.add('apex-queue-scroll');
         if(!list.hasAttribute('tabindex'))list.tabIndex=0;
         const value=Math.floor(height)+'px';
+        if(split.id==='dnSplit'){if(desktop){split.style.setProperty('--iv-split-height',value);split.style.minHeight='0';}else{split.style.removeProperty('--iv-split-height');split.style.removeProperty('min-height');}}
         for(const node of [queue,preview].filter(Boolean)){
           if(node.style.getPropertyValue('--apex-queue-height')!==value)node.style.setProperty('--apex-queue-height',value);
         }
@@ -49,5 +50,6 @@
   watch(main);watch(document.querySelector('.topbar'));
   window.addEventListener('resize',schedule);window.visualViewport?.addEventListener('resize',schedule);
   document.addEventListener('fullscreenchange',schedule);document.addEventListener('toggle',schedule,true);
+  window.ApexScrollLayout={layout};
   document.addEventListener('apex:layout-sections-changed',schedule);window.addEventListener('pageshow',schedule);schedule();
 })();

@@ -15,6 +15,7 @@ from itertools import islice
 from openpyxl import load_workbook
 from sqlalchemy import select, func, insert, update, tuple_, text, values, column, cast
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import joinedload
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.references import next_reference, reserve_references
@@ -252,6 +253,9 @@ def _existing_context(rows, *, parent_ids=None):
         po_by_id = {int(value): key for key, value in parent_ids.items()}
         if canonical_pairs:
             result = db.session.execute(select(OperationsOrderLine)
+                # The comparison hashes and validates each parent status.
+                # Load that scalar relationship with the bounded line batch.
+                .options(joinedload(OperationsOrderLine.order))
                 .where(tuple_(OperationsOrderLine.operations_order_id, OperationsOrderLine.line_number).in_(canonical_pairs))
                 .execution_options(populate_existing=True)).scalars()
             lines = {(str(po_by_id[int(line.operations_order_id)]), str(line.line_number)): line for line in result}

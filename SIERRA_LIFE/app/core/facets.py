@@ -6,6 +6,8 @@ PostgreSQL for distinct values. One UNION query returns choices and match state;
 no business rows, ORM hydration, per-row lookups or cross-user cache are involved.
 The caller is the existing authenticated/authorized page route.
 """
+
+from apex_runtime.sql_cte import materialized_cte
 from datetime import date
 from dataclasses import dataclass
 from flask import jsonify, request, current_app
@@ -74,6 +76,7 @@ def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_ji
                     .where(candidate.exists()))
         else:
             stmt = definition.query(other) if definition.query else _projection(builder(other), definition.expression, definition.label)
+            _nest_facet_ctes(stmt, shared_ctes)
             source = stmt.subquery()
             bounded = select(source.c.value, source.c.label).where(source.c.value.is_not(None), source.c.value != '')\
                 .distinct().order_by(source.c.label, source.c.value).limit(5001).subquery()
@@ -119,11 +122,12 @@ def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_ji
 
 
 def sales_facets(user, args=None):
-    from SIERRA_LIFE.app.modules.operations.queries import operations_line_statement, FILTER_COLUMNS, _join_authorized_stock, _stock_status_expression
+    from SIERRA_LIFE.app.modules.operations.queries import FILTER_COLUMNS, _stock_status_expression
+    from SIERRA_LIFE.app.modules.operations.register_queries import line_statement, adapt
     from SIERRA_LIFE.app.modules.operations.models import OperationsOrderLine as L
     from SIERRA_LIFE.app.modules.po_types.models import POType
     from SIERRA_LIFE.app.core.security import module_permissions
-    builder = lambda a: operations_line_statement(a, user=user)
+    builder = lambda a: line_statement(a, user=user, include_sort=False)[0]
     defs = {}
     for key, column in FILTER_COLUMNS.items():
         defs[key] = Facet(column, aliases=('cf_' + key,))
@@ -135,8 +139,11 @@ def sales_facets(user, args=None):
     defs['cf_vat_rate'] = Facet(L.vat_rate)
     def stock(a):
         a = {**a, 'sort': ''}
-        stmt, qty = _join_authorized_stock(builder(a), a, user, 'facet_stock')
-        expr = _stock_status_expression(qty)
+        from SIERRA_LIFE.app.modules.inventory.availability import available_by_item_statement
+        stmt, quantities = line_statement(a, user=user, quantities=True, include_sort=False, prefix='sales_facet')
+        stock = materialized_cte(available_by_item_statement().cte())
+        stmt = stmt.outerjoin(stock,stock.c.item_id == L.item_id)
+        expr = adapt(_stock_status_expression(func.coalesce(stock.c.available_qty,0)), quantities)
         labels = {'FULL':'Available','PARTIAL':'Partially Available','INSUFFICIENT':'Insufficient Stock',
                   'NONE':'Stock Unavailable','FULFILLED':'Fulfilled / No Open Requirement','CLOSED':'Closed'}
         return _projection(stmt, expr, case(labels, value=expr))

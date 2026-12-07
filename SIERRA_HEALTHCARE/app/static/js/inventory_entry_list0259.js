@@ -11,6 +11,34 @@
   window.addEventListener('resize', resize, {passive: true});
   let controller = null;
   let selected = null;
+  const registerResults=()=>window.ApexResults?.register({
+    active:()=>root.isConnected,host:root.querySelector('.entry-list-queue'),
+    prepare(doc,options={}) {
+      const next=doc.getElementById('inventoryEntryList');
+      const fresh=next?.querySelector('#entryListQueue');
+      if(!fresh)throw Error('Entry results could not be read. Your current list is unchanged.');
+      return()=>{
+        const queue=root.querySelector('#entryListQueue'),scroll={top:queue.scrollTop,left:queue.scrollLeft};
+        queue.replaceChildren(...fresh.childNodes);
+        const currentPager=root.querySelector('.pagination-row'),nextPager=next.querySelector('.pagination-row');
+        if(currentPager&&nextPager)currentPager.replaceWith(nextPager);
+        root.querySelector('.entry-list-queue-heading').replaceChildren(...next.querySelector('.entry-list-queue-heading').childNodes);
+        document.getElementById('entryListExport').href=next.querySelector('#entryListExport').href;
+        if(options.cardsOnly){
+          queue.scrollTop=scroll.top;queue.scrollLeft=scroll.left;
+          root.querySelectorAll('[data-entry-key][data-preview-url]').forEach(card=>{
+            const active=card.dataset.entryKey===selected;card.classList.toggle('is-active',active);card.setAttribute('aria-pressed',String(active));
+          });
+        }else{
+          controller?.abort();controller=null;selected=null;
+          preview.replaceChildren(...next.querySelector('#entryListPreview').childNodes);
+          queue.scrollTop=0;
+        }
+      };
+    }
+  });
+  if(window.ApexResults)registerResults();
+  else document.addEventListener('DOMContentLoaded',registerResults,{once:true});
   root.addEventListener('click', async (event) => {
     const card = event.target.closest('[data-entry-key][data-preview-url]');
     if (!card || !root.contains(card)) return;
@@ -46,6 +74,9 @@
       if (error.name !== 'AbortError' && controller === current) {
         loading.textContent = error.message || 'Unable to load this entry.';
         loading.setAttribute('role', 'alert');
+        const retry=document.createElement('button');retry.type='button';retry.className='btn btn-secondary';
+        retry.id='entryPreviewRetry_'+selected;retry.textContent='Retry';retry.addEventListener('click',()=>card.click());
+        preview.append(retry);
       }
     } finally {
       if (controller === current) preview.removeAttribute('aria-busy');

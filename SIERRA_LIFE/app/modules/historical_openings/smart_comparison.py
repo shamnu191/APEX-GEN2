@@ -630,7 +630,9 @@ def save_changes(records, stage_rows, *, batch):
 
 
 def mark_duplicates(batch_id):
-    db.session.execute(text('''WITH duplicated AS (
+    # Evaluate the batch's duplicate groups once before updating their rows.
+    # Inlining this aggregate can repeat it for each row after a large upload.
+    db.session.execute(text('''WITH duplicated AS MATERIALIZED (
       SELECT po_number,line_number,array_to_string((array_agg(excel_row ORDER BY excel_row))[1:20], ', ') rows
       FROM operations_opening_import_rows WHERE batch_id=:batch AND po_number IS NOT NULL AND line_number IS NOT NULL
       GROUP BY po_number,line_number HAVING count(*)>1)

@@ -69,15 +69,32 @@ def apply_holding_filters(stmt, totals, filters):
 
 
 def holding_order(totals, filters):
-    columns = {"date": Holding.created_at, "reference": Holding.holding_ref, "held_for": Holding.held_for,
-               "items": totals.c.total_items, "original": totals.c.original, "remaining": totals.c.remaining,
-               "status": totals.c.effective_status}
+    columns = {"date": Holding.created_at, "reference": Holding.holding_ref, "held_for": Holding.held_for}
+    if totals is not None:
+        columns.update(items=totals.c.total_items, original=totals.c.original,
+                       remaining=totals.c.remaining, status=totals.c.effective_status)
     column = columns.get(filters.get("sort"), Holding.created_at)
     return (column.asc() if filters.get("direction") == "asc" else column.desc(), Holding.id.desc())
 
 
-def holding_summary_statement(filters):
-    totals = holding_totals_subquery("whh_report_totals")
+def holding_identity_statement(filters):
+    """Filter parent IDs before preparing current-page quantity projections.
+
+    Explicit quantity/status sorting or filtering still evaluates the complete
+    matching register; ordinary date/reference pages require only parent data.
+    """
+    derived = bool(filters.get('status')) or filters.get('sort') in ('items', 'original', 'remaining', 'status')
+    totals = holding_totals_subquery('whh_matching_totals') if derived else None
+    stmt = select(Holding.id)
+    if derived:
+        stmt = stmt.join(totals, totals.c.holding_id == Holding.id)
+    else:
+        stmt = stmt.where(select(Line.id).where(Line.holding_id == Holding.id).exists())
+    return apply_holding_filters(stmt, totals, filters).order_by(*holding_order(totals, filters))
+
+
+def holding_summary_statement(filters, *, holding_ids=None):
+    totals = holding_totals_subquery("whh_report_totals", holding_ids=holding_ids)
     stmt = (select(Holding.id.label("holding_id"), Holding.holding_ref, Holding.created_at,
                    Warehouse.warehouse_code, Holding.warehouse_id, Holding.held_for, Holding.remarks,
                    totals.c.total_items, totals.c.original, totals.c.released, totals.c.transferred,

@@ -10,7 +10,7 @@ from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings import services as canonical
 from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.accounting import HoldingError, whole
-from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.reporting import holding_filter_values, holding_summary_statement, STATES
+from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.reporting import holding_filter_values, holding_summary_statement, holding_identity_statement, STATES
 from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.routes import (
     _page_rows, _page_json, holding_details_response, holding_history_response, holding_return_locations_response,
 )
@@ -88,8 +88,12 @@ def invalid(error):
 def list_holdings():
     filters = holding_filter_values(request.args)
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHolding as Holding
-    stmt = holding_summary_statement(filters).where(Holding.id.in_(select(Origin.holding_id)))
-    page = _page_rows(stmt)
+    from SIERRA_HEALTHCARE.app.core.pagination import Page, paginate
+    identity_page = paginate(holding_identity_statement(filters).where(Holding.id.in_(select(Origin.holding_id))),
+                             request.args.get('page', 1), per_page=10)
+    stmt = holding_summary_statement(filters, holding_ids=identity_page.items).where(Holding.id.in_(identity_page.items))
+    rows = list(db.session.execute(stmt).mappings()) if identity_page.items else []
+    page = Page(rows, identity_page.page, identity_page.per_page, identity_page.total)
     warehouses = list(db.session.scalars(select(Warehouse).order_by(Warehouse.warehouse_code)))
     return render_template("operations_stock_holdings/list.html", page=page, filters=filters,
                            warehouses=warehouses, statuses=STATES, cfg=config("list"))

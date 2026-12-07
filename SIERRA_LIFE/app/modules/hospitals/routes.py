@@ -148,10 +148,12 @@ def _coded_stmt(filters, status):
 
 def _paginate_tuples(stmt, page_requested):
     total = db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
-    pages = max(1, ceil(total / 10))
+    from SIERRA_LIFE.app.core.list_pagination import list_size
+    per_page = list_size()
+    pages = max(1, ceil(total / per_page))
     page_number = page_requested if 1 <= page_requested <= pages else 1
-    rows = db.session.execute(stmt.limit(10).offset((page_number - 1) * 10)).all()
-    return Page(items=rows, page=page_number, per_page=10, total=total)
+    rows = db.session.execute(stmt.limit(per_page).offset((page_number - 1) * per_page)).all()
+    return Page(items=rows, page=page_number, per_page=per_page, total=total)
 
 
 @hospital_codes_bp.get("/")
@@ -175,20 +177,20 @@ def list_codes():
     except HospitalError as exc:
         return render_template("hospitals/error.html", message=str(exc)), 400
     hospital_search = request.args.get("hospital_search", "").strip()[:100]
-    hospital_stmt = select(Hospital)
-    if hospital_search:
-        hospital_stmt = hospital_stmt.where(Hospital.name.ilike(f"%{hospital_search}%"))
-    hospitals = db.session.scalars(hospital_stmt.order_by(Hospital.name).limit(500)).all()
-    if filters["hospital_id"] and not any(h.id == filters["hospital_id"] for h in hospitals):
-        extra = db.session.get(Hospital, filters["hospital_id"])
-        if extra: hospitals.append(extra)
-    selected = next((h for h in hospitals if h.id == filters["hospital_id"]), None)
-    suppliers = db.session.execute(select(Supplier.id, Supplier.name).where(Supplier.is_active.is_(True)).order_by(Supplier.name)).all()
-    item_types = db.session.execute(select(ItemType.id, ItemType.name).where(ItemType.is_active.is_(True)).order_by(ItemType.name)).all()
+    # Filter options load on demand through the existing scoped facet API.
+    # Only the selected Hospital and this page's labels are needed initially.
+    selected = db.session.get(Hospital, filters["hospital_id"]) if filters["hospital_id"] else None
+    hospitals = [selected] if selected is not None else []
+    suppliers = db.session.execute(select(Supplier.id, Supplier.name).where(
+        Supplier.id == filters["supplier_id"])).all() if filters["supplier_id"] else []
+    item_types = db.session.execute(select(ItemType.id, ItemType.name).where(
+        ItemType.id == filters["item_type_id"])).all() if filters["item_type_id"] else []
+    hospital_names = ({selected.id:selected.name} if selected is not None else
+                      {int(row[3]):row[4] for row in page.items})
     permission = module_permissions(current_user, "hospital_codes")
     return render_template("hospitals/codes.html", page=page, filters=filters, status_filter=status, hospitals=hospitals, selected_hospital=selected,
         suppliers=suppliers, item_types=item_types, hospital_search=hospital_search, can_edit=permission.edit, can_import=module_permissions(current_user, "hospital_codes_import").edit,
-        can_export=module_permissions(current_user, "hospital_codes_export").view, hospital_names={h.id: h.name for h in hospitals})
+        can_export=module_permissions(current_user, "hospital_codes_export").view, hospital_names=hospital_names)
 
 
 @hospital_codes_bp.get("/<int:mapping_id>/details")

@@ -4,24 +4,24 @@
 {% block extra_head %}{{ super() }}<script src="{{ url_for('static',filename='js/analysis_preferences.js') }}" defer></script><link rel="stylesheet" href="{{ url_for('static', filename='css/procurement_reporting_followup.css') }}?v=20261022-reporting-1">{% endblock %}
 {% block content %}
 <script id="itemAnalysisPreferences" type="application/json">{{ dict(analysis_preferences, save_url=workspace_url_for('inventory.save_item_analysis_preferences'), defaults=overview_options|map(attribute=0)|list)|tojson }}</script>
-<section class="hero-strip inventory-hero item-analysis-hero">
+<section class="hero-strip inventory-hero item-analysis-hero" data-aurora-source-heading="inventory.item_analysis" hidden id="aurora-source-heading-inventory-item_analysis">
   <div><span class="phase-tag">INVENTORY · MANAGEMENT ANALYSIS</span><div><h2>Item Analysis</h2><p>Every Item Master record with current Inventory, commitments, authorized Operations requirement and selectable Procurement/Shipment metrics in one reconciled view.</p></div></div>
   <div class="hero-actions"><a data-excel-export-choice data-full-export-url="{{ full_export_url }}" data-export-filtered-description="All Items matching current row filters, across all pages, with standard and selected Procurement / Shipment columns." data-export-full-description="All eligible authorized Items and all available authorized columns. Temporary Item, Supplier and Warehouse filters are ignored." class="btn btn-secondary" href="{{ export_url }}">Export Excel</a></div>
 </section>
 
 <details class="item-analysis-summary" id="itemAnalysisSummary"><summary>Item summary <small>Expand to review all eight totals</small></summary>
 <section class="item-analysis-kpis" aria-label="Filtered Item Analysis totals">
-  <div><span>Total Items</span><strong>{{ '{:,}'.format(summary.total_items) }}</strong></div>
-  <div><span>Physical On Hand</span><strong>{{ '{:,}'.format(summary.inventory_qty) }}</strong></div>
-  <div><span>Booked Quantity</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.booked_qty) }}{% else %}—{% endif %}</strong></div>
-  <div><span>Sales PO On Hold</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.on_hold_qty) }}{% else %}—{% endif %}</strong></div>
-  <div><span>Held Stock</span><strong>{{ '{:,}'.format(summary.held_stock) }}</strong></div><div><span>Available Quantity</span><strong>{{ '{:,}'.format(summary.available_qty) }}</strong></div>
-  <div><span>Remaining Requirement</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.remaining_requirement) }}{% else %}—{% endif %}</strong></div>
-  <div><span>Shortfall</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.shortfall) }}{% else %}—{% endif %}</strong></div>
-  <div><span>Surplus</span><strong>{% if operations_metrics_visible %}{{ '{:,}'.format(summary.surplus) }}{% else %}—{% endif %}</strong></div>
+  <div><span>Total Items</span><strong data-inventory-total="total_items">{{ '{:,}'.format(summary.total_items) if summary.total_items is not none else '—' }}</strong></div>
+  <div><span>Physical On Hand</span><strong data-inventory-total="inventory_qty">{{ '{:,}'.format(summary.inventory_qty) if summary.inventory_qty is not none else '—' }}</strong></div>
+  <div><span>Booked Quantity</span><strong data-inventory-total="booked_qty">{% if operations_metrics_visible %}{{ '{:,}'.format(summary.booked_qty) if summary.booked_qty is not none else '—' }}{% else %}—{% endif %}</strong></div>
+  <div><span>Sales PO On Hold</span><strong data-inventory-total="on_hold_qty">{% if operations_metrics_visible %}{{ '{:,}'.format(summary.on_hold_qty) if summary.on_hold_qty is not none else '—' }}{% else %}—{% endif %}</strong></div>
+  <div><span>Held Stock</span><strong data-inventory-total="held_stock">{{ '{:,}'.format(summary.held_stock) if summary.held_stock is not none else '—' }}</strong></div><div><span>Available Quantity</span><strong data-inventory-total="available_qty">{{ '{:,}'.format(summary.available_qty) if summary.available_qty is not none else '—' }}</strong></div>
+  <div><span>Remaining Requirement</span><strong data-inventory-total="remaining_requirement">{% if operations_metrics_visible %}{{ '{:,}'.format(summary.remaining_requirement) if summary.remaining_requirement is not none else '—' }}{% else %}—{% endif %}</strong></div>
+  <div><span>Shortfall</span><strong data-inventory-total="shortfall">{% if operations_metrics_visible %}{{ '{:,}'.format(summary.shortfall) if summary.shortfall is not none else '—' }}{% else %}—{% endif %}</strong></div>
+  <div><span>Surplus</span><strong data-inventory-total="surplus">{% if operations_metrics_visible %}{{ '{:,}'.format(summary.surplus) if summary.surplus is not none else '—' }}{% else %}—{% endif %}</strong></div>
 </section></details>
 
-<section class="panel item-analysis-panel">
+<section class="panel item-analysis-panel" data-aurora-source-panel="inventory.item_analysis" hidden id="aurora-source-panel-inventory-item_analysis">
   <form class="item-analysis-filters apex-filter-grid" method="get" action="{{ url_for('inventory.item_analysis') }}">
     <label><span>Item Search</span><input type="search" name="q" value="{{ filters.search }}" placeholder="Item code, NUPCO or name"></label>
     <label><span>Warehouse</span><select name="warehouse_id"><option value="">All Warehouses</option>{% for row in warehouses %}<option value="{{ row.id }}" {% if filters.warehouse_id == row.id %}selected{% endif %}>{{ row.warehouse_code }}</option>{% endfor %}</select></label>
@@ -101,11 +101,12 @@
 
 {% if analysis_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script type="application/json" data-ar-config>{"kind": "analysis", "title": "Item Analysis", "queueTitle": "Item Analysis Queue", "subtitle": "Review available stock, commitments and demand, including zero-stock items.", "table": "table[data-layout-key=\"inventory.item_analysis\"]", "queue": ["item_code", "item_name", "shortfall"], "status": null, "facts": ["on_hand_qty", "held_stock", "available_qty", "remaining_requirement", "shortfall"], "name": "item_name", "sums": [], "primaryFilters": ["stock_status", "requirement_status"], "actionLabel": "Expand Stock Details", "total": {{ analysis_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory", "metrics": [{"label":"Held Stock","value":{{ summary.held_stock|tojson }}},{"label":"Matching Items","value":{{ summary.total_items|tojson }}},{"label":"On Hand Quantity","value":{{ summary.inventory_qty|tojson }}},{"label":"Available Quantity","value":{{ summary.available_qty|tojson }}},{"label":"Shortfall","value":{{ (summary.shortfall if operations_metrics_visible else none)|tojson }}}]}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<script type="application/json" data-ar-config>{"kind": "analysis", "title": "Item Analysis", "queueTitle": "Item Analysis Queue", "subtitle": "Review available stock, commitments and demand, including zero-stock items.", "table": "table[data-layout-key=\"inventory.item_analysis\"]", "queue": ["item_code", "item_name", "shortfall"], "status": null, "facts": ["on_hand_qty", "held_stock", "available_qty", "remaining_requirement", "shortfall"], "name": "item_name", "sums": [], "primaryFilters": ["stock_status", "requirement_status"], "actionLabel": "Expand Stock Details", "total": {{ analysis_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory", "summaryUrl": {{ summary_url|tojson }}, "metrics": [{"label":"Held Stock","value":{{ summary.held_stock|tojson }}},{"label":"Matching Items","value":{{ summary.total_items|tojson }}},{"label":"On Hand Quantity","value":{{ summary.inventory_qty|tojson }}},{"label":"Available Quantity","value":{{ summary.available_qty|tojson }}},{"label":"Shortfall","value":{{ (summary.shortfall if operations_metrics_visible else none)|tojson }}}]}</script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 {% endif %}
 {% endblock %}
 {% block extra_scripts %}
+<script src="{{ url_for('static',filename='js/inventory_totals.js') }}?v=0281" defer></script>
 {{ super() }}
-<script src="{{ url_for('static', filename='js/item_analysis.js') }}?v=20261018-cycle-columns-v1" defer></script>
+<script src="{{ url_for('static', filename='js/item_analysis.js') }}?v=0281" defer></script>
 {% endblock %}

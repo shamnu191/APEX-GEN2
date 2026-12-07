@@ -1,4 +1,12 @@
 /* Operations > Invoicing. All rules are local to the canonical invoice workspace. */
+/* Selected Invoice Full View shares the preview DOM and all of its actions. */
+.iv-workspace.iv-detail-page>.iv-heading,.iv-workspace.iv-detail-page>.iv-navigation,.iv-workspace.iv-detail-page>.iv-tools,.iv-workspace.iv-detail-page>#invoiceFullView{display:none!important}
+.iv-workspace.iv-detail-page .iv-split{grid-template-columns:minmax(0,1fr)!important}
+.iv-workspace.iv-detail-page .iv-index{display:none!important}
+.iv-detail-title-actions{display:flex;flex-direction:column;align-items:flex-end;gap:7px;min-width:0}
+.iv-detail-full-view{display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none}
+.iv-detail-full-view svg{width:14px;height:14px;flex:none}
+@media(max-width:740px){.iv-workspace.iv-detail-page .iv-split{display:block!important}.iv-detail-title-actions .iv-total{max-width:100%}}
 .iv-detail.aw-detail>.iv-lifecycle{width:100%;max-width:none;margin:14px 0 4px;padding:12px 10px;background:var(--apex-surface);border-color:var(--apex-border-strong)}
 .iv-lifecycle .apex-workflow-stage:not(:last-child)::after{background:var(--apex-border-strong)}
 .iv-lifecycle .apex-workflow-stage{flex:1 0 100px;min-width:100px}.iv-lifecycle-outcome{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;border-top:1px solid var(--apex-border);padding-top:9px;margin-top:8px;font-size:10px;color:var(--apex-text-muted)}.iv-lifecycle-reason{flex-basis:100%;white-space:pre-wrap;overflow-wrap:anywhere}.iv-view-notice{font-size:11px;color:var(--apex-info);background:var(--apex-info-soft);padding:8px 10px;border-radius:8px;margin:8px 0}

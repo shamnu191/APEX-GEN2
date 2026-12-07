@@ -417,11 +417,13 @@ def exact_excel_plan(lines, sources, targets, open_snapshots=None, *, threshold=
     return result
 
 
-def page(result, number=1):
+def page(result, number=1, *, per_page=10):
     """Only the final funded set is paginated; never recalculate a page budget."""
+    if type(per_page) is not int or not 1 <= per_page <= 1000:
+        raise rules.AllocationError("Choose a valid number of allocation lines per page.")
     total = len(result["funded"])
-    pages = max(1, (total + rules.PAGE_SIZE - 1) // rules.PAGE_SIZE)
+    pages = max(1, (total + per_page - 1) // per_page)
     number = min(max(1, int(number)), pages)
-    start = (number - 1) * rules.PAGE_SIZE
-    return result["funded"][start:start + rules.PAGE_SIZE], {
-        "page": number, "pages": pages, "total": total, "per_page": rules.PAGE_SIZE}
+    start = (number - 1) * per_page
+    return result["funded"][start:start + per_page], {
+        "page": number, "pages": pages, "total": total, "per_page": per_page}

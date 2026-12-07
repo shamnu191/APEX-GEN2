@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from sqlalchemy import case, exists, func, or_, select
 
+from SIERRA_HEALTHCARE.app.core.timezone import business_today
 from SIERRA_HEALTHCARE.app.modules.inventory.balances import operational_location_balance_subquery, inventory_location_balance_subquery
-from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryStockRemoval
+from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, InventoryStockRemoval
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
-from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE
+from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE, LOCATION_KIND_HOLDING
 from SIERRA_HEALTHCARE.app.modules.locations.selection import approved_aisle_clause
 from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder
 
@@ -14,14 +15,16 @@ def _escape_ilike(value: str) -> str:
     return str(value or "").replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def current_stock_by_location_subquery(name: str = "warehouse_map_current_stock", location_ids=None, *, physical_occupancy=False):
+def current_stock_by_location_subquery(name: str = "warehouse_map_current_stock", location_ids=None, *, physical_occupancy=True):
     """Aggregate canonical CURRENT Inventory remaining quantity by exact location_id.
 
     The quantity formula remains centralized in operational_location_balance_subquery.
     This wrapper only excludes receipts already removed by the existing Inventory
     removal workflow and aggregates positive current stock by operational Location.
     """
-    balances = (inventory_location_balance_subquery if physical_occupancy else operational_location_balance_subquery)(f"{name}_balances")
+    ids = [int(value) for value in (location_ids or [])]
+    allocation_ids=select(InventoryReceiptLocation.id).where(InventoryReceiptLocation.location_id.in_(ids)) if ids else None
+    balances = (inventory_location_balance_subquery if physical_occupancy else operational_location_balance_subquery)(f"{name}_balances",allocation_ids=allocation_ids,include_reservations=False)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)
@@ -31,12 +34,17 @@ def current_stock_by_location_subquery(name: str = "warehouse_map_current_stock"
         select(
             balances.c.location_id.label("location_id"),
             func.sum(balances.c.remaining_qty).label("remaining_qty"),
+            # Use the same physical balances and expiry boundary as the details
+            # panel. No per-shelf lookups or reservation deductions are needed.
+            func.sum(case(
+                (InventoryReceipt.exp_date < business_today(), balances.c.remaining_qty),
+                else_=0,
+            )).label("expired_qty"),
         )
         .select_from(balances)
         .join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
         .where(~removed, balances.c.remaining_qty > 0)
     )
-    ids = [int(value) for value in (location_ids or [])]
     if ids:
         stmt = stmt.where(balances.c.location_id.in_(ids))
     return stmt.group_by(balances.c.location_id).subquery(name)
@@ -65,17 +73,21 @@ def direct_location_statement(warehouse_id: int):
     )
 
 
-def direct_location_stock_statement(location_ids, *, physical_occupancy=False):
+def direct_location_stock_statement(location_ids, *, physical_occupancy=True):
     """Return one canonical remaining-stock aggregate per relevant exact Location ID."""
     ids = [int(value) for value in (location_ids or [])]
     if not ids:
-        return select(Location.id.label("location_id"), Location.id.label("remaining_qty")).where(False)
+        return select(
+            Location.id.label("location_id"), Location.id.label("remaining_qty"),
+            Location.id.label("expired_qty"),
+        ).where(False)
     stock = current_stock_by_location_subquery("warehouse_map_direct_layout_stock", ids, physical_occupancy=physical_occupancy)
-    return select(stock.c.location_id, stock.c.remaining_qty)
+    return select(stock.c.location_id, stock.c.remaining_qty, stock.c.expired_qty)
 
 
-def stock_details_statement(location_id: int, search_text: str | None = None, *, physical=False):
-    balances = (inventory_location_balance_subquery if physical else operational_location_balance_subquery)("warehouse_map_location_detail_balance")
+def stock_details_statement(location_id: int, search_text: str | None = None, *, physical=True):
+    allocation_ids=select(InventoryReceiptLocation.id).where(InventoryReceiptLocation.location_id==int(location_id))
+    balances = (inventory_location_balance_subquery if physical else operational_location_balance_subquery)("warehouse_map_location_detail_balance",allocation_ids=allocation_ids)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)
@@ -96,7 +108,12 @@ def stock_details_statement(location_id: int, search_text: str | None = None, *,
             balances.c.booking_allocated_qty.label("booking_allocated_qty"),
             balances.c.on_hold_qty.label("on_hold_qty"),
             balances.c.warehouse_held_qty.label("warehouse_held_qty"),
+            balances.c.direct_allocated_qty.label("direct_allocated_qty"),
             balances.c.available_qty.label("available_qty"),
+            case((InventoryReceipt.exp_date < business_today(), balances.c.remaining_qty), else_=0).label("expired_qty"),
+            case((InventoryReceipt.exp_date < business_today(), 0), else_=balances.c.remaining_qty).label("current_stock_qty"),
+            InventoryReceipt.sfda_status,
+            InventoryReceipt.stock_issue_status,
             InventoryReceipt.mfg_date,
             InventoryReceipt.exp_date,
             PurchaseOrder.po_ref,
@@ -133,30 +150,31 @@ def stock_details_statement(location_id: int, search_text: str | None = None, *,
     return stmt.order_by(Item.item_code.asc(), InventoryReceipt.exp_date.asc(), InventoryReceipt.batch.asc(), InventoryReceipt.id.asc())
 
 
-def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int = 101):
-    """Find unique ACTIVE MW Locations holding current positive stock matching q.
+def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int | None = None, include_holding: bool = False):
+    """Compact actual-location results, including an empty location-reference match.
 
-    Search remains PostgreSQL-side and uses the same canonical current-location
-    balance used by Inventory.  Results are grouped by Location ID so multiple
-    matching batches/items at one physical location form one camera destination.
+    Scope the ledger to matching allocations in this warehouse before computing
+    physical balances. The response contains one identity per location, never
+    every item's batches or historical movements. Expired physical stock still
+    occupies its location; this read does not authorize inventory transactions.
     """
     raw = str(search_text or "").strip()
     normalized = raw.upper()
     pattern = f"%{_escape_ilike(raw)}%"
-    balances = operational_location_balance_subquery("warehouse_map_search_balance")
-    removed = exists(
-        select(1)
-        .select_from(InventoryStockRemoval)
-        .where(InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id)
+    location_match = or_(
+        Location.location_ref.ilike(pattern, escape="\\"),
+        func.concat(Location.rack, "-", Location.level).ilike(pattern, escape="\\"),
+        Location.aisle_name.ilike(pattern, escape="\\"),
+        Location.holding_name.ilike(pattern, escape="\\"),
     )
-
-    match_filter = or_(
+    stock_match = or_(
         Item.item_code.ilike(pattern, escape="\\"),
         Item.nupco_code.ilike(pattern, escape="\\"),
         Item.item_name.ilike(pattern, escape="\\"),
         InventoryReceipt.batch.ilike(pattern, escape="\\"),
     )
     match_rank = case(
+        (func.upper(func.btrim(Location.location_ref)) == normalized, -1),
         (func.upper(func.btrim(Item.item_code)) == normalized, 0),
         (func.upper(func.btrim(Item.nupco_code)) == normalized, 1),
         (func.upper(func.btrim(InventoryReceipt.batch)) == normalized, 2),
@@ -164,53 +182,60 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int = 
         else_=4,
     )
 
-    return (
+    allowed_kinds = (LOCATION_KIND_AISLE, LOCATION_KIND_HOLDING) if include_holding else (LOCATION_KIND_AISLE,)
+    allocation_ids = (select(InventoryReceiptLocation.id)
+        .join(Location, Location.id == InventoryReceiptLocation.location_id)
+        .join(InventoryReceipt, InventoryReceipt.id == InventoryReceiptLocation.receipt_id)
+        .join(Item, Item.id == InventoryReceipt.item_id)
+        .where(Location.warehouse_id == int(warehouse_id), Location.is_active.is_(True),
+               Location.location_kind != LOCATION_KIND_HOLDING if not include_holding else True,
+               or_(location_match, stock_match)))
+    balances = inventory_location_balance_subquery("warehouse_map_search_balance", allocation_ids=allocation_ids, include_reservations=False)
+    matches = (select(balances.c.location_id,
+                      func.sum(balances.c.remaining_qty).label("matching_qty"),
+                      func.min(match_rank).label("match_rank"))
+        .select_from(balances)
+        .join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
+        .join(Item, Item.id == InventoryReceipt.item_id)
+        .join(Location, Location.id == balances.c.location_id)
+        .where(balances.c.remaining_qty > 0)
+        .group_by(balances.c.location_id).subquery("warehouse_location_matches"))
+    statement = (
         select(
             Location.id.label("location_id"),
             Location.location_ref,
             Location.main_location,
             Location.rack,
             Location.level,
-            Location.location_kind, Location.aisle_name,
-            func.sum(balances.c.remaining_qty).label("matching_qty"),
-            func.min(match_rank).label("match_rank"),
+            Location.location_kind, Location.aisle_name, Location.holding_name,
+            func.coalesce(matches.c.matching_qty, 0).label("matching_qty"),
+            func.coalesce(matches.c.match_rank, -1).label("match_rank"),
         )
-        .select_from(balances)
-        .join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
-        .join(Item, Item.id == InventoryReceipt.item_id)
-        .join(Location, Location.id == balances.c.location_id)
+        .select_from(Location)
+        .outerjoin(matches, matches.c.location_id == Location.id)
         .where(
-            ~removed,
-            balances.c.remaining_qty > 0,
             Location.is_active.is_(True),
             or_(
                 (Location.location_kind == LOCATION_KIND_PHYSICAL) & Location.level.is_not(None) & (func.btrim(Location.level) != "") & (func.btrim(Location.rack) != ""),
-                (Location.location_kind == LOCATION_KIND_AISLE) & Location.is_active.is_(True),
+                Location.location_kind.in_(allowed_kinds),
             ),
             Location.warehouse_id == int(warehouse_id),
-            match_filter,
-        )
-        .group_by(
-            Location.id,
-            Location.location_ref,
-            Location.main_location,
-            Location.rack,
-            Location.level,
-            Location.location_kind, Location.aisle_name,
+            or_(location_match, matches.c.location_id.is_not(None)),
         )
         .order_by(
-            func.min(match_rank).asc(),
+            func.coalesce(matches.c.match_rank, -1).asc(),
             Location.rack.asc(),
             Location.level.asc(),
             Location.id.asc(),
         )
-        .limit(max(1, int(limit)))
     )
+    return statement.limit(max(1, int(limit))) if limit is not None else statement
 
 
-def warehouse_location_report_stock_statement(warehouse_id: int):
+def warehouse_location_report_stock_statement(warehouse_id: int, *, include_holding: bool = False):
     """Current positive stock detail for the location report using canonical balances."""
-    balances = operational_location_balance_subquery("warehouse_location_report_balance")
+    allocation_ids=select(InventoryReceiptLocation.id).join(Location,Location.id==InventoryReceiptLocation.location_id).where(Location.warehouse_id==int(warehouse_id))
+    balances = inventory_location_balance_subquery("warehouse_location_report_balance",allocation_ids=allocation_ids)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)
@@ -222,10 +247,18 @@ def warehouse_location_report_stock_statement(warehouse_id: int):
             Location.main_location,
             Location.rack,
             Location.level,
+            Location.location_ref,
             Item.item_code,
+            Item.nupco_code,
             Item.item_name,
             InventoryReceipt.batch,
             balances.c.remaining_qty.label("current_qty"),
+            balances.c.available_qty,
+            balances.c.booking_allocated_qty,
+            balances.c.on_hold_qty,
+            balances.c.warehouse_held_qty,
+            balances.c.direct_allocated_qty,
+            case((InventoryReceipt.exp_date < business_today(), balances.c.remaining_qty), else_=0).label("expired_qty"),
             InventoryReceipt.mfg_date,
             InventoryReceipt.exp_date,
         )
@@ -238,11 +271,7 @@ def warehouse_location_report_stock_statement(warehouse_id: int):
             balances.c.remaining_qty > 0,
             Location.is_active.is_(True),
             Location.warehouse_id == int(warehouse_id),
-            or_(
-                (Location.location_kind == LOCATION_KIND_PHYSICAL) & Location.level.is_not(None)
-                & (func.btrim(Location.level) != "") & (func.btrim(Location.rack) != ""),
-                approved_aisle_clause(),
-            ),
+            Location.location_kind.in_((LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE, LOCATION_KIND_HOLDING) if include_holding else (LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE)),
         )
         .order_by(Location.rack.asc(), Location.level.asc(), Item.item_code.asc(), InventoryReceipt.exp_date.asc(), InventoryReceipt.batch.asc(), InventoryReceipt.id.asc())
     )

@@ -1,9 +1,10 @@
 {% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
 {% block title %}Inventory Import {{ 'Result' if import_complete else 'Preview' }} · {{ app_name }}{% endblock %}
 {% block page_heading %}Inventory Import {{ 'Result' if import_complete else 'Preview' }}{% endblock %}
 {% block content %}
 <div class="preview-metrics">
-  <article><span>Item / Batch Groups</span><strong>{{ preview.display_groups|length }}</strong></article>
+  <article><span>Item / Batch Groups</span><strong>{{ preview_page.total }}</strong></article>
   <article><span>Valid Receipts</span><strong>{{ preview.valid_count }}</strong></article>
   <article><span>{{ 'Imported' if import_complete else 'Invalid Receipts' }}</span><strong>{{ imported_count if import_complete else preview.invalid_count }}</strong></article>
 </div>
@@ -32,8 +33,8 @@
   </div>
 
   <div class="inventory-import-groups">
-    {% for group in preview.display_groups %}
-      <article class="inventory-import-group {{ 'preview-invalid' if not group.valid else '' }}">
+    {% for group in preview_page.items %}
+      <article id="inventoryUploadGroup_{{ group.id }}" class="inventory-import-group {{ 'preview-invalid' if not group.valid else '' }}">
         <div class="inventory-import-group-main">
           <div>
             <span class="cell-kicker mono">{{ group.item_code or '—' }}{% if group.nupco_code %} · NUPCO {{ group.nupco_code }}{% endif %}</span>
@@ -44,17 +45,18 @@
             <span><small>Total Quantity</small><strong>{{ '{:,}'.format(group.total_qty) }} pcs</strong></span>
             <span><small>Locations</small><strong>{{ group.location_count }}</strong></span>
           </div>
-          <button class="btn btn-ghost btn-small" type="button" data-preview-locations="preview-locations-{{ loop.index }}">View Locations</button>
+          <button class="btn btn-ghost btn-small" type="button" id="inventoryUploadLocations_{{ group.id }}" data-preview-locations="{{ url_for('inventory.upload_preview_locations',token=preview_token,group_id=group.id) }}">View Locations</button>
         </div>
         {% if not group.valid %}
           <div class="validation-errors inventory-import-errors">{% for error in group.errors %}<span>{{ error }}</span>{% endfor %}</div>
         {% endif %}
-        <script type="application/json" id="preview-locations-{{ loop.index }}">{{ group.locations|tojson }}</script>
+
       </article>
     {% else %}
       <div class="empty-state"><strong>No Inventory rows found.</strong></div>
     {% endfor %}
   </div>
+  {{ render_pagination(preview_page,"Groups","inventory.upload_preview",query_args={"token":preview_token,"per_page":preview_page.per_page}) }}
 </section>
 
 <div class="erp-modal" id="inventoryPreviewLocationsModal" aria-hidden="true" role="dialog" aria-modal="true">
@@ -64,7 +66,7 @@
     <div class="erp-modal-body">
       <div class="table-wrap"><table data-layout-key="inventory.preview.previewlocationtitle" class="erp-table" data-layout-module="Inventory" data-layout-label="Upload Location Preview" data-layout-permissions="inventory" data-layout-workspaces="healthcare" data-layout-access-rules="[[&quot;inventory&quot;,&quot;edit&quot;]]"><thead><tr><th data-layout-column="location" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Location</th><th data-layout-column="location_qty" class="quantity-cell" data-layout-min-width="72" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Location Quantity</th><th data-layout-column="validation" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Validation</th></tr></thead><tbody id="previewLocationRows"></tbody></table></div>
     </div>
-    <footer class="erp-modal-footer"><div></div><button class="btn btn-primary" type="button" data-preview-location-close>Close</button></footer>
+    <footer class="erp-modal-footer"><div id="previewLocationStatus" role="status"></div><button id="previewLocationMore" class="btn btn-ghost" type="button" hidden>Load More</button><button class="btn btn-primary" type="button" data-preview-location-close>Close</button></footer>
   </div>
 </div>
 {% endblock %}
@@ -78,14 +80,21 @@
   if (!modal || !body) return;
   const close = () => { modal.classList.remove('is-open'); modal.setAttribute('aria-hidden','true'); };
   document.querySelectorAll('[data-preview-location-close]').forEach((el) => el.addEventListener('click', close));
-  document.querySelectorAll('[data-preview-locations]').forEach((button) => button.addEventListener('click', () => {
-    const source = document.getElementById(button.dataset.previewLocations);
-    const rows = source ? JSON.parse(source.textContent || '[]') : [];
-    const first = rows[0] || {};
-    title.textContent = `${first.item_name || first.item_code || 'Item'} · Batch ${first.batch || '—'}`;
-    body.replaceChildren();
+  const status = document.getElementById('previewLocationStatus');
+  const more = document.getElementById('previewLocationMore');
+  let controller = null, nextUrl = null, loaded = 0;
+  async function loadLocations(url, append=false) {
+    controller?.abort(); controller = new AbortController();
+    if (!append) { body.replaceChildren(); loaded=0; }
+    status.textContent='Loading locations…'; more.hidden=true;
+    try {
+      const response=await fetch(url,{credentials:'same-origin',signal:controller.signal,headers:{'X-Requested-With':'XMLHttpRequest'}});
+      const data=await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.message || 'Locations could not be loaded.');
+      const rows=data.rows || []; const first=rows[0] || {};
+      title.textContent=`${first.item_name || first.item_code || 'Item'} · Batch ${first.batch || '—'}`;
     rows.forEach((row) => {
-      const tr = document.createElement('tr');
+      const tr = document.createElement('tr'); tr.id = `inventoryUploadLocation_${row.excel_row}`;
       const locationCell = document.createElement('td');
       const locationStrong = document.createElement('strong');
       locationStrong.textContent = row.location || row.main_location || '—';
@@ -112,7 +121,19 @@
       tr.append(locationCell, qtyCell, statusCell);
       body.appendChild(tr);
     });
+
+      loaded+=rows.length; nextUrl=data.next_url;
+      status.textContent=`${loaded} of ${data.total} locations`; more.textContent='Load More'; more.hidden=!nextUrl;
+    } catch(error) {
+      if(error.name==='AbortError') return;
+      status.textContent=error.message; nextUrl=url; more.textContent='Retry'; more.hidden=false;
+    }
+  }
+  more.addEventListener('click',()=>{if(nextUrl)loadLocations(nextUrl,true);});
+  document.querySelectorAll('[data-preview-location-close]').forEach(el=>el.addEventListener('click',()=>controller?.abort()));
+  document.querySelectorAll('[data-preview-locations]').forEach(button=>button.addEventListener('click',()=>{
     modal.classList.add('is-open'); modal.setAttribute('aria-hidden','false');
+    loadLocations(button.dataset.previewLocations);
   }));
 })();
 </script>

@@ -39,22 +39,45 @@ class WorkflowProvider:
         p=self.mod('modules.operations.sales_scope').operations_line_scope_predicate(self.user)
         return p if p is not None else True
 
-    def sales(self,identity):
+    def sales(self,identity,*,detail_key=None,page=1):
+        from sqlalchemy.orm import joinedload
+        from apex_runtime.workflow import StageAccumulator
         M=self.mod('modules.operations.models'); scope=self.mod('modules.operations.sales_scope')
         order=self.db.session.get(M.OperationsOrder,identity)
         if order is None:return None
-        rows=list(self.db.session.scalars(select(M.OperationsOrderLine).options(selectinload(M.OperationsOrderLine.item)).where(M.OperationsOrderLine.operations_order_id==identity,(scope.operations_line_scope_predicate(self.user) if scope.operations_line_scope_predicate(self.user) is not None else True))))
-        if not rows:return None
-        ids=[r.id for r in rows]
-        snapshots=self.mod('modules.operations.tracking_quantities').tracking_quantity_snapshots_by_line_ids(ids)
-        delivered=self.physical_fulfillment(ids)
-        def active(r):return r.is_active and not r.is_cancelled
-        delivery=[self.row(r,r.quantity,delivered.get(r.id,0),applicable=active(r),reason='Confirmed Transfer Out, net of confirmed returns; historical opening quantities are separate.') for r in rows]
-        invoice=[self.row(r,r.quantity,getattr(snapshots.get(r.id),'invoiced_qty',0),applicable=active(r),reason='Canonical effective invoiced quantity, including authorized historical opening values.') for r in rows]
-        complete=[self.row(r,r.quantity,min(max(delivered.get(r.id,0),getattr(snapshots.get(r.id),'historical_invoiced_qty',0)),getattr(snapshots.get(r.id),'invoiced_qty',0)),applicable=active(r),reason='Physical delivery and invoicing matched, with authorized historical invoiced fulfilment retained separately.') for r in rows]
-        return workflow('sales',order.id,order.external_po_number,[
-            stage('active','Active',[self.row(r,r.quantity,r.quantity if order.po_status=='Active' else 0,applicable=active(r)) for r in rows],at=order.created_at,reference=order.operations_ref,state='not_applicable' if order.po_status!='Active' else None),
-            stage('delivery','Delivery',delivery),stage('invoicing','Invoicing',invoice),stage('completed','Completed',complete)],
+        order_active = order.po_status == 'Active' if hasattr(order, 'po_status') else not order.is_closed
+        predicate=scope.operations_line_scope_predicate(self.user)
+        membership=select(M.OperationsOrderLine).options(joinedload(M.OperationsOrderLine.item)).where(
+            M.OperationsOrderLine.operations_order_id==identity,predicate if predicate is not None else True)
+        accumulators={key:StageAccumulator(key,label,detail=key==detail_key,page=page,
+            **({'at':order.created_at,'reference':order.operations_ref,
+                'state':'not_applicable' if not order_active else None} if key=='active' else {}))
+            for key,label in (('active','Active'),('delivery','Delivery'),('invoicing','Invoicing'),('completed','Completed'))}
+        cursor=0
+        while True:
+            # Aggregate all authoritative children, retaining only 250 ORM rows
+            # and at most 40 requested stage rows. No hidden full-parent graph.
+            rows=list(self.db.session.scalars(membership.where(M.OperationsOrderLine.id>cursor)
+                .order_by(M.OperationsOrderLine.id).limit(250)).unique())
+            if not rows:break
+            ids=[row.id for row in rows]
+            snapshots=self.mod('modules.operations.tracking_quantities').tracking_quantity_snapshots_by_line_ids(ids)
+            delivered=self.physical_fulfillment(ids)
+            for row in rows:
+                applicable=row.is_active and not row.is_cancelled
+                invoiced=getattr(snapshots.get(row.id),'invoiced_qty',0)
+                historical=getattr(snapshots.get(row.id),'historical_invoiced_qty',0)
+                physical=delivered.get(row.id,0)
+                accumulators['active'].add(self.row(row,row.quantity,row.quantity if order_active else 0,applicable=applicable))
+                accumulators['delivery'].add(self.row(row,row.quantity,physical,applicable=applicable,
+                    reason='Confirmed Transfer Out, net of confirmed returns; historical opening quantities are separate.'))
+                accumulators['invoicing'].add(self.row(row,row.quantity,invoiced,applicable=applicable,
+                    reason='Canonical effective invoiced quantity, including authorized historical opening values.'))
+                accumulators['completed'].add(self.row(row,row.quantity,min(max(physical,historical),invoiced),applicable=applicable,
+                    reason='Physical delivery and invoicing matched, with authorized historical invoiced fulfilment retained separately.'))
+            cursor=rows[-1].id
+        if not accumulators['active'].total:return None
+        return workflow('sales',order.id,order.external_po_number,[value.result() for value in accumulators.values()],
             note='Actual physical delivery and effective invoicing are independent. Historical invoice values do not prove delivery.')
 
     def physical_fulfillment(self,ids):
@@ -376,8 +399,16 @@ class WorkflowProvider:
         for p in physical:
             owner=p.operations_booking_id or (p.replacement_pair.operations_booking_id if p.replacement_pair else None) or owner_by_transfer.get(p.transfer_out_id)
             issued[owner]+=p.quantity;back[owner]+=return_by_line[p.id]
-        positions=self.mod('modules.inventory.booked_positions').booking_positions_statement().where(M.OperationsBooking.id.in_([b.id for b in bookings])).subquery()
-        allocated=dict(self.db.session.execute(select(positions.c.booking_id,func.sum(positions.c.quantity)).group_by(positions.c.booking_id)).all())
+        if self.package.startswith('SIERRA_LIFE.'):
+            # Life keeps its own active allocation ledger and has no Healthcare
+            # booked_positions projection. Use that ledger in the current DB.
+            A=M.OperationsBatchAllocation
+            allocated=dict(self.db.session.execute(select(A.operations_booking_id,func.sum(A.allocated_qty))
+                .where(A.operations_booking_id.in_([b.id for b in bookings]),A.status=='ACTIVE')
+                .group_by(A.operations_booking_id)).all())
+        else:
+            positions=self.mod('modules.inventory.booked_positions').booking_positions_statement().where(M.OperationsBooking.id.in_([b.id for b in bookings])).subquery()
+            allocated=dict(self.db.session.execute(select(positions.c.booking_id,func.sum(positions.c.quantity)).group_by(positions.c.booking_id)).all())
         def rows(kind):
             result=[]
             for b in bookings:
@@ -404,26 +435,8 @@ class WorkflowProvider:
             s['evidence']['returns']='; '.join(sorted({r.return_transaction.return_ref for r in returned}))
         return stages
 
-    def asn(self,identity):
-        S=self.mod('modules.asn_booking.services');a=S.get_header(self.user,identity);bs=S.visible_bookings(self.user,identity)
-        status=S.effective_status(a,bs)
-        history=self.mod('modules.asn_booking.history').status_history(a,bs)
-        review=self.mod('modules.asn_booking.review').review_information(a,bs)
-        closure=self.mod('modules.asn_booking.lifecycle').closure_information(a,bs)
-        stages=[stage('created','Created',[line(b.id,self.label(b.operations_entry),b.booked_qty,b.booked_qty,unit=self.unit(b.operations_entry)) for b in bs],at=a.header.created_at,reference=a.asn_number,actor=getattr(a.header.creator,'username',None))]
-        A=self.mod('core.models').AuditEvent
-        approved=status=='Approved' or (status!='New' and bool(self.db.session.scalar(select(A.id).where(A.entity_type=='asn_booking',A.entity_id==identity,A.event_metadata['after']['status'].astext=='Approved').limit(1))))
-        stages.append(stage('approved','Approved',[line(b.id,self.label(b.operations_entry),b.booked_qty,b.booked_qty if approved else 0,unit=self.unit(b.operations_entry)) for b in bs]))
-        if status=='Review':stages.append(self.event('review','Review Required',False,state='review',reason=(review or {}).get('explanation') or (review or {}).get('reason') or 'Non-delivery reason is required.'))
-        stages.append(self.event('scheduled','Scheduled',any(b.delivery_date for b in bs),at=next((b.delivery_date for b in bs if b.delivery_date),None)))
-        stages+=self.booking_stages(bs)
-        if status in {'Cancelled','Rejected','Not Delivered'}:
-            stages.append(self.event('closed',status,False,state='cancelled' if status=='Cancelled' else 'rejected' if status=='Rejected' else 'review',
-                         at=(closure or {}).get('closed_date'),actor=(closure or {}).get('closed_by'),reason=(closure or {}).get('reason') or status))
-        reopened=[e for e in history if e.get('before') in {'Cancelled','Rejected','Not Delivered'} and e.get('after') in {'New','Approved'}]
-        if reopened:
-            e=reopened[-1]; stages.append(self.event('reopened','Reopened',True,state='reopened',at=e.get('time'),actor=e.get('actor'),reason=e.get('reason'),reference=a.asn_number))
-        return workflow('asn',identity,a.asn_number,stages,note='One ASN, one PO line. Allocations and physical delivery are separate.')
+    def asn(self,identity,*,detail_key=None,page=1):
+        return self.mod('modules.asn_booking.workflow').project(self,identity,detail_key=detail_key,page=page)
 
     def booking(self,identity):
         M=self.mod('modules.operations.models');b=self.db.session.get(M.OperationsBooking,identity)

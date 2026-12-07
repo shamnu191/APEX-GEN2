@@ -2,12 +2,12 @@
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Inventory Summary · {{ app_name }}{% endblock %}
 {% block content %}
-<section class="hero-strip inventory-hero">
+<section class="hero-strip inventory-hero" data-aurora-source-heading="inventory.summary" hidden id="aurora-source-heading-inventory-summary">
   <div><span class="phase-tag">INVENTORY · SUMMARY</span><div><h2>Inventory Summary</h2><p>One row per Item using current effective stock. Expand only the Item you need for Batch and Location detail.</p></div></div>
   <div class="hero-actions"><a class="btn btn-secondary" href="{{ export_url }}">Export Excel</a></div>
 </section>
 
-<section class="panel inventory-summary-panel">
+<section class="panel inventory-summary-panel" data-aurora-source-panel="inventory.summary" hidden id="aurora-source-panel-inventory-summary">
   <form class="inventory-summary-filters apex-filter-grid" method="get" action="{{ url_for('inventory.inventory_summary') }}" data-inventory-summary-filter>
     <label><span>Item Search</span><input type="search" name="q" value="{{ filters.search }}" placeholder="Item code, NUPCO, name or supplier"></label>
     <label><span>Warehouse</span><select name="warehouse_id"><option value="">All Warehouses</option>{% for row in warehouses %}<option value="{{ row.id }}" {% if filters.warehouse_id == row.id %}selected{% endif %}>{{ row.warehouse_code }}</option>{% endfor %}</select></label>
@@ -62,7 +62,7 @@
         <tr><td colspan="11"><div class="empty-state"><strong>No matching Inventory</strong><span>Change the committed filters and try again.</span></div></td></tr>
       {% endfor %}
       </tbody>
-      <tfoot><tr><td colspan="5"><strong>GRAND TOTAL</strong><small class="cell-secondary">Across the full filtered Item result set</small></td><td class="quantity-cell"><strong>{{ '{:,}'.format(grand_totals.total_qty) }}</strong></td><td class="quantity-cell"><strong>{{ '{:,}'.format(grand_totals.booked_qty) if operations_metrics_visible else '—' }}</strong></td><td class="quantity-cell"><strong>{{ '{:,}'.format(grand_totals.on_hold_qty) if operations_metrics_visible else '—' }}</strong></td><td class="quantity-cell"><strong>{{ '{:,}'.format(grand_totals.held_stock) }}</strong></td><td class="quantity-cell"><strong>{{ '{:,}'.format(grand_totals.available_qty) }}</strong></td><td class="action-cell">—</td></tr></tfoot>
+      <tfoot><tr><td colspan="5"><strong>GRAND TOTAL</strong><small class="cell-secondary">Across the full filtered Item result set</small></td><td class="quantity-cell"><strong data-inventory-total="total_qty">{{ '{:,}'.format(grand_totals.total_qty) if grand_totals.total_qty is not none else '—' }}</strong></td><td class="quantity-cell"><strong data-inventory-total="booked_qty">{{ '{:,}'.format(grand_totals.booked_qty) if operations_metrics_visible and grand_totals.booked_qty is not none else '—' }}</strong></td><td class="quantity-cell"><strong data-inventory-total="on_hold_qty">{{ '{:,}'.format(grand_totals.on_hold_qty) if operations_metrics_visible and grand_totals.on_hold_qty is not none else '—' }}</strong></td><td class="quantity-cell"><strong data-inventory-total="held_stock">{{ '{:,}'.format(grand_totals.held_stock) if grand_totals.held_stock is not none else '—' }}</strong></td><td class="quantity-cell"><strong data-inventory-total="available_qty">{{ '{:,}'.format(grand_totals.available_qty) if grand_totals.available_qty is not none else '—' }}</strong></td><td class="action-cell">—</td></tr></tfoot>
     </table>
   </div>
   {{ render_pagination(summary_page, 'Items', 'inventory.inventory_summary', 'page') }}
@@ -70,10 +70,11 @@
 
 {% if summary_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script type="application/json" data-ar-config>{"kind": "summary", "title": "Inventory Summary", "queueTitle": "Stock by Item", "subtitle": "One stock view per item, with exact batches and warehouse positions.", "table": "table[data-layout-key=\"inventory.summary\"]", "queue": ["item_code", "item_name", "available_qty"], "status": null, "facts": ["on_hand_qty", "held_stock", "available_qty", "booked_qty", "on_hold_qty"], "name": "item_name", "sums": [], "primaryFilters": ["warehouse_id", "item_type_id"], "actionLabel": "Expand Stock Details", "total": {{ summary_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory", "metrics": [{"label":"Held Stock","value":{{ grand_totals.held_stock|tojson }}},{"label":"Matching Items","value":{{ summary_page.total|tojson }}},{"label":"Physical Stock Quantity","value":{{ grand_totals.total_qty|tojson }}},{"label":"Available Quantity","value":{{ grand_totals.available_qty|tojson }}},{"label":"Booked Quantity","value":{{ (grand_totals.booked_qty if operations_metrics_visible else none)|tojson }}}]}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<script type="application/json" data-ar-config>{"kind": "summary", "title": "Inventory Summary", "queueTitle": "Stock by Item", "subtitle": "One stock view per item, with exact batches and warehouse positions.", "table": "table[data-layout-key=\"inventory.summary\"]", "queue": ["item_code", "item_name", "available_qty"], "status": null, "facts": ["on_hand_qty", "held_stock", "available_qty", "booked_qty", "on_hold_qty"], "name": "item_name", "sums": [], "primaryFilters": ["warehouse_id", "item_type_id"], "actionLabel": "Expand Stock Details", "total": {{ summary_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory", "summaryUrl": {{ summary_url|tojson }}, "metrics": [{"label":"Held Stock","value":{{ grand_totals.held_stock|tojson }}},{"label":"Matching Items","value":{{ summary_page.total|tojson }}},{"label":"Physical Stock Quantity","value":{{ grand_totals.total_qty|tojson }}},{"label":"Available Quantity","value":{{ grand_totals.available_qty|tojson }}},{"label":"Booked Quantity","value":{{ (grand_totals.booked_qty if operations_metrics_visible else none)|tojson }}}]}</script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 {% endif %}
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/inventory_summary.js') }}?v=20261017-summary-position-commitments-v5" defer></script>
+<script src="{{ url_for('static',filename='js/inventory_totals.js') }}?v=0281" defer></script>
+<script src="{{ url_for('static', filename='js/inventory_summary.js') }}?v=0281" defer></script>
 {% endblock %}

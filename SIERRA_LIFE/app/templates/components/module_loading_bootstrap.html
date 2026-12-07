@@ -1,12 +1,13 @@
 {% if current_user.is_authenticated %}
 <script>
 window.APEX_MODULE_LOADING_CONFIG={{ module_loading|tojson }};
+window.APEX_MODULE_LOADING_CONFIG.registerPreparation={{ (page_info_configuration and page_info_configuration.initial_enabled|default(true))|tojson }};
 window.APEX_MODULE_LOADING_STARTED=performance.now();
 document.documentElement.dataset.moduleLoading='starting';
 // This only chooses whether a visible indicator is needed. It never delays a
 // completed page, starts a request, or waits for optional images/analytics.
 window.APEX_MODULE_LOADING_SHOW=setTimeout(function(){
-  if(document.documentElement.dataset.moduleLoading==='starting')document.documentElement.dataset.moduleLoading='loading';
+  if(!window.APEX_MODULE_LOADING_CONFIG.registerPreparation&&document.documentElement.dataset.moduleLoading==='starting')document.documentElement.dataset.moduleLoading='loading';
 },120);
 window.addEventListener('error',function(event){
   const target=event.target;
@@ -31,6 +32,6 @@ setTimeout(function(){
 },45000);
 </script>
 <link rel="stylesheet" href="{{ url_for('static', filename='css/module_loading.css') }}?v=0164">
-<script src="{{ url_for('static', filename='js/module_loading.js') }}?v=0164" defer data-module-loader-script></script>
+<script src="{{ url_for('static', filename='js/module_loading.js') }}?v=0282" defer data-module-loader-script></script>
 <noscript><style>#apexModuleLoading{display:none!important}</style></noscript>
 {% endif %}

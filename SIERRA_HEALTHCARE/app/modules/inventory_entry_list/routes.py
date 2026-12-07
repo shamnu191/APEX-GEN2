@@ -2,7 +2,7 @@ from math import ceil
 
 from flask import Blueprint, abort, render_template, request, send_file
 from flask_login import current_user, login_required
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 
 from SIERRA_HEALTHCARE.app.core.excel import xlsx_multi_sheet_response_bytes
 from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
@@ -31,23 +31,31 @@ def private(response):
 
 @bp.get('/')
 def index():
+    if request.args.get('_facets')=='1':
+        from SIERRA_HEALTHCARE.app.core.facets import Facet,render_facets
+        return render_facets(lambda args:queries.entries(args,include_totals=False)[0],{
+            'warehouse_id':Facet(query=lambda args:select(cast(Warehouse.id,String).label('value'),Warehouse.warehouse_code.label('label'))),
+            'entered_by':Facet(query=lambda args:select(cast(User.id,String).label('value'),User.username.label('label')))})
     filters = request.args.to_dict()
-    statement, registry = queries.entries(filters)
+    statement, registry = queries.entries(filters,include_totals=False)
     total = int(db.session.scalar(select(func.count()).select_from(statement.subquery())))
     per_page = list_size()
     page = min(max(1, ceil(total / per_page)), max(1, request.args.get('page', 1, type=int) or 1))
-    rows = queries.details(db.session.execute(queries.ordered(statement, registry, filters)
-        .limit(per_page).offset((page - 1) * per_page)).mappings())
+    from SIERRA_HEALTHCARE.app.core.side_cards import configuration,definition
+    fields=configuration(current_user,definition(current_user,'inventory_entry_list.index'))['fields']
+    rows = queries.cards(db.session.execute(queries.ordered(statement, registry, filters)
+        .limit(per_page).offset((page - 1) * per_page)).mappings(),fields)
     return render_template('inventory_entry_list/index.html', rows=rows, total=total, page=page,
-        filters=filters, warehouses=db.session.scalars(select(Warehouse).order_by(Warehouse.warehouse_code)).all(),
-        actors=db.session.execute(select(User.id, User.username).order_by(User.username)).all())
+        filters=filters, warehouses=list(db.session.scalars(select(Warehouse).where(Warehouse.id==queries._positive_id(filters.get('warehouse_id'))))) if filters.get('warehouse_id') else [],
+        actors=db.session.execute(select(User.id,User.username).where(User.id==queries._positive_id(filters.get('entered_by')))).all() if filters.get('entered_by') else [])
 
 
 @bp.get('/<kind>/<int:entry_id>/preview')
 def preview(kind, entry_id):
     if kind not in {'inbound', 'inventory'}:
         abort(404)
-    statement, registry = queries.entries()
+    statement, registry = queries.entries(inbound_ids=[entry_id] if kind=='inbound' else [],
+        receipt_ids=[entry_id] if kind=='inventory' else [])
     rows = queries.details(db.session.execute(statement.where(registry.c.kind == kind, registry.c.id == entry_id)).mappings())
     if not rows:
         abort(404)

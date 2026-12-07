@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_views_0206.css') }}?v=0206">
 {% include 'delivery_requests/_workspace_identity.html' %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0281" defer></script>
 <div class="ar-detail-page response-review-page drq-details-0195 drq-details-0202 drq-details-0206"><nav class="ar-detail-nav" data-ar-detail-back data-ar-return-explicit="{{ 'true' if '/operations/booked-qty' in return_to|default('') else 'false' }}" data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ return_to|default(url_for('delivery_requests.operations_requests'),true) }}">← {{ 'Back to Delivery Schedule' if '/operations/booked-qty' in return_to|default('') else 'Back to My Delivery Requests' }}</a></nav>
 
 {% set offer=delivery_request.offer if request_summary.response_visible else none %}

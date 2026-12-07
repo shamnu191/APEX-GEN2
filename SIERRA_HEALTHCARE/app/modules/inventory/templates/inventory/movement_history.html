@@ -2,12 +2,12 @@
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Inventory Movement · {{ app_name }}{% endblock %}
 {% block content %}
-<section class="hero-strip phase4-hero stock-activity-module-header">
+<section class="hero-strip phase4-hero stock-activity-module-header" data-aurora-source-heading="inventory.movement_history" hidden id="aurora-source-heading-inventory-movement_history">
   <div><span class="phase-tag">WAREHOUSE · TRACEABILITY</span><div><h2>Inventory Movement</h2><p>Canonical physical stock movement history from the existing Stock Activity ledger, including originating PO lineage where applicable.</p></div></div>
   <a data-excel-export-choice class="btn btn-secondary" href="{{ movement_export_url }}">Export Excel</a>
 </section>
 
-<section class="panel items-panel inventory-movement-panel" id="inventoryMovementPanel">
+<section class="panel items-panel inventory-movement-panel" id="inventoryMovementPanel" data-aurora-source-panel="inventory.movement_history" hidden>
   <div class="panel-head items-panel-head">
     <div><p class="eyebrow">Physical Stock Ledger</p><h2>Movement History</h2><p>One committed stock event produces one truthful movement event/set of exact physical lines. Page refreshes never create history.</p></div>
   </div>
@@ -85,7 +85,7 @@
 {% if movement_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "movement", "title": "Movement History", "queueTitle": "Recent Movement Queue", "subtitle": "Trace recorded stock events, quantities, locations and source references.", "table": "table[data-layout-key=\"inventory.movement_history.inventorymovementpanel\"]", "queue": ["reference", "item", "movement_amount"], "status": "current_state", "facts": ["movement_type", "date", "from", "to"], "name": null, "sums": [["Quantity In", "qty_in"], ["Quantity Out", "qty_out"]], "primaryFilters": ["warehouse_id", "movement_type"], "total": {{ movement_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 {% endif %}
 {% endblock %}
 {% block extra_scripts %}

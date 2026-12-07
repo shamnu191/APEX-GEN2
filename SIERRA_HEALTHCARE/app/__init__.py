@@ -98,6 +98,8 @@ def create_app(config_class=Config):
     install_asset_cache(app)
 
     db.init_app(app)
+    from apex_runtime.request_observability import install_request_observability
+    install_request_observability(app, db)
     from SIERRA_HEALTHCARE.app.modules.notifications.email_service import install_immediate_email
     install_immediate_email(app)
     from apex_runtime.notification_state import install_pending_notifications
@@ -172,6 +174,8 @@ def create_app(config_class=Config):
     app.register_blueprint(auth_bp)
     from .core.list_pagination import install as install_list_pagination
     install_list_pagination(app)
+    from apex_runtime.page_info import PageInfo
+    PageInfo('SIERRA_HEALTHCARE').install(app)
     app.register_blueprint(home_bp)
     app.register_blueprint(email_connections_bp)
     app.register_blueprint(admin_bp)
@@ -469,7 +473,7 @@ def create_app(config_class=Config):
         module_loading = loading_context(nav_modules, page_title) if current_user.is_authenticated else None
         from SIERRA_HEALTHCARE.app.core.launcher_preferences import settings as launcher_settings
         launcher_preference = launcher_settings(current_user) if current_user.is_authenticated else {"position": "CENTER", "design": "MODERN", "version": 0}
-        from SIERRA_HEALTHCARE.app.core.quick_modules import state as quick_modules_settings
+        from SIERRA_HEALTHCARE.app.core.quick_modules import bootstrap as quick_modules_settings
         quick_modules_preference = quick_modules_settings(current_user, request.endpoint, modules=nav_modules) if current_user.is_authenticated and not current_user.must_change_password else None
         return {
             "app_name": workspace["workspace_name"] if current_user.is_authenticated else "APEX Gen2",

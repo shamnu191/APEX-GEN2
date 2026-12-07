@@ -1,9 +1,4 @@
-"""Read-only Warehouse 3D management-area projections.
-
-Holding is a reservation view, not an Inventory position. Damage is recorded
-incident history: the present schema does not track damaged-stock disposition
-or a dedicated damage warehouse/location. Never advertise it as physical stock.
-"""
+"""Read-only actual Holding stock and separate recorded damage history."""
 from __future__ import annotations
 from sqlalchemy import select, func, cast, String, case, or_, literal, union
 from SIERRA_HEALTHCARE.app.core.models import User
@@ -13,14 +8,49 @@ from SIERRA_HEALTHCARE.app.modules.damage_reports.models import WarehouseDamageR
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, InboundReceiptBatch, InboundReceiptLine
 from SIERRA_HEALTHCARE.app.modules.shipments.models import WarehouseReceipt
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
-from SIERRA_HEALTHCARE.app.modules.locations.models import Location
-from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.reporting import holding_items_statement, line_location_label
+from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_HOLDING
+from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display
+from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
+from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_location_balance_subquery
+from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import (
+    WarehouseStockHolding as Holding, WarehouseStockHoldingLine as HoldingLine,
+    WarehouseStockHoldingPosition as HoldingPosition, ACTIVE_STATUSES,
+)
 
 DAMAGE_SCOPE = ("Recorded damage history, NOT current damaged On Hand. Only incidents whose canonical receipt allocation history identifies exactly one Warehouse are shown. "
                 "Unassigned or multi-warehouse incidents are excluded, not guessed. Damaged-stock location/disposition is not recorded. "
                 "Multiple receipt batches on one incident share one incident quantity; no per-batch damage split is invented.")
-HOLDING_SCOPE = ("Virtual reservation area. Remaining Held is already part of physical rack stock; do not add it to On Hand. "
-                 "Remaining Held and locations include only current reservation positions in this Warehouse. Original/released/transferred quantities are the full Holding-line history. Release/cancel changes reservations, not physical stock.")
+HOLDING_SCOPE = ("Current physical stock at this warehouse's actual Holding locations. This stock is already included in physical inventory. "
+                 "Booked stock retains its existing booking; moving it here does not create another Held Stock reservation. "
+                 "In-place reservations on ordinary shelves are not physical Holding Area stock.")
+
+
+def holding_statement(warehouse_id: int):
+    """One row per physical allocation, regardless of reservation-owner count."""
+    ids = (select(InventoryReceiptLocation.id)
+           .join(Location, Location.id == InventoryReceiptLocation.location_id)
+           .where(Location.warehouse_id == int(warehouse_id), Location.location_kind == LOCATION_KIND_HOLDING))
+    balances = inventory_location_balance_subquery("warehouse_area_physical_holding", allocation_ids=ids)
+    references = (select(HoldingPosition.inventory_allocation_id.label("allocation_id"),
+                         func.string_agg(func.distinct(Holding.display_reference), literal(" / ")).label("holding_refs"))
+                  .select_from(HoldingPosition)
+                  .join(HoldingLine, HoldingLine.id == HoldingPosition.holding_line_id)
+                  .join(Holding, Holding.id == HoldingLine.holding_id)
+                  .where(HoldingPosition.inventory_allocation_id.in_(ids), HoldingPosition.allocated_qty > 0,
+                         Holding.status.in_(ACTIVE_STATUSES))
+                  .group_by(HoldingPosition.inventory_allocation_id).subquery("warehouse_area_holding_references"))
+    return (select(balances.c.allocation_id.label("line_id"), InventoryReceipt.item_id,
+                   Item.item_code, Item.nupco_code, Item.item_name, InventoryReceipt.batch,
+                   InventoryReceipt.mfg_date, InventoryReceipt.exp_date, InventoryReceipt.display_reference.label("inventory_ref"),
+                   Location.id.label("location_id"), Location.location_ref, Location.holding_name,
+                   Warehouse.warehouse_code, balances.c.remaining_qty.label("line_remaining"),
+                   balances.c.booking_allocated_qty, balances.c.on_hold_qty, balances.c.warehouse_held_qty,
+                   balances.c.available_qty, references.c.holding_refs)
+            .select_from(balances).join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
+            .join(Item, Item.id == InventoryReceipt.item_id).join(Location, Location.id == balances.c.location_id)
+            .join(Warehouse, Warehouse.id == Location.warehouse_id)
+            .outerjoin(references, references.c.allocation_id == balances.c.allocation_id)
+            .where(balances.c.remaining_qty > 0, Location.warehouse_id == int(warehouse_id)))
 
 
 def damage_statement(warehouse_id: int):
@@ -59,19 +89,18 @@ def damage_statement(warehouse_id: int):
 
 def area_statement(kind: str, warehouse_id: int, query=""):
     if kind=="holding":
-        statement=holding_items_statement({"warehouse_id":int(warehouse_id),"sort":"date","direction":"desc"},active_only=True)
-        rows=statement.order_by(None).subquery("active_warehouse_held")
+        rows=holding_statement(warehouse_id).subquery("active_warehouse_held")
         statement=select(rows)
         if query:
-            p=f"%{query}%"
-            statement=statement.where(or_(rows.c.holding_ref.ilike(p),rows.c.stored_holding_ref.ilike(p),rows.c.held_for.ilike(p),rows.c.item_code.ilike(p),
-                                         cast(rows.c.nupco_code,String).ilike(p),rows.c.item_name.ilike(p),rows.c.batch.ilike(p)))
-        return statement.order_by(rows.c.created_at.desc(),rows.c.holding_id.desc(),rows.c.line_id)
+            p="%"+str(query).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")+"%"
+            statement=statement.where(or_(rows.c.holding_refs.ilike(p, escape="\\"),rows.c.location_ref.ilike(p, escape="\\"),rows.c.item_code.ilike(p, escape="\\"),
+                                         cast(rows.c.nupco_code,String).ilike(p, escape="\\"),rows.c.item_name.ilike(p, escape="\\"),rows.c.batch.ilike(p, escape="\\")))
+        return statement.order_by(rows.c.item_name, rows.c.exp_date, rows.c.batch, rows.c.line_id)
     if kind=="damage":
         rows=damage_statement(warehouse_id).subquery("selected_warehouse_damage")
         statement=select(rows)
         if query:
-            p=f"%{query}%"
+            p="%"+str(query).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")+"%"
             statement=statement.where(or_(rows.c.damage_ref.ilike(p),rows.c.item_code.ilike(p),cast(rows.c.nupco_code,String).ilike(p),
                                          rows.c.item_name.ilike(p),rows.c.batches.ilike(p),rows.c.remarks.ilike(p)))
         return statement.order_by(rows.c.reported_at.desc(),rows.c.id.desc())
@@ -87,10 +116,18 @@ def summary_statement(statement, kind):
 def serialize_area_row(row, kind):
     common={"item_code":str(row["item_code"] or ""),"nupco":str(row["nupco_code"] or ""),"item_name":row["item_name"]}
     if kind=="holding":
-        return {**common,"id":str(row["line_id"]),"reference":row["holding_ref"],"held_for":row["held_for"],"batch":row["batch"],
-                "location":line_location_label(row),"original":str(row["line_original"]),"released":str(row["line_released"]),
-                "transferred":str(row["line_transferred"]),"cancelled":str(row["line_cancelled"]),"remaining":str(row["line_remaining"]),
-                "status":row["effective_status"],"date":format_business_date(row["created_at"]),"remarks":row["remarks"]}
+        classifications = []
+        if row["booking_allocated_qty"]: classifications.append("Booked stock in Holding Area")
+        if row["warehouse_held_qty"]: classifications.append("Held Stock")
+        if row["on_hold_qty"]: classifications.append("Sales On Hold")
+        return {**common,"id":str(row["line_id"]),"reference":row["holding_refs"] or row["inventory_ref"],"batch":row["batch"],
+                "location":format_location_display(row["warehouse_code"], None, None, location_kind=LOCATION_KIND_HOLDING, holding_name=row["holding_name"]),
+                "location_id":str(row["location_id"]), "location_ref":row["location_ref"],
+                "remaining":str(row["line_remaining"]), "quantity":str(row["line_remaining"]),
+                "mfg":format_business_date(row["mfg_date"]), "exp":format_business_date(row["exp_date"]),
+                "booked_qty":str(row["booking_allocated_qty"] or 0), "manual_held_qty":str(row["warehouse_held_qty"] or 0),
+                "on_hold_qty":str(row["on_hold_qty"] or 0), "available_qty":str(row["available_qty"] or 0),
+                "classification":" · ".join(classifications) or "Restricted physical stock", "status":"Restricted physical stock"}
     return {**common,"id":str(row["id"]),"reference":row["damage_ref"],"batch":row["batches"] or "Not recorded",
             "quantity":str(row["damage_qty"]),"reason":row["remarks"],"receipt":row["receipt_ref"] or f"Inbound line {row['inbound_receipt_line_id']}",
             "date":format_business_date(row["reported_at"]),"recorded_by":row["recorded_by"],"location":"Not recorded for damaged stock"}

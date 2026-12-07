@@ -1,3 +1,31 @@
+window.ApexASNLinePagesMount=function(root){
+  if(!root||root.dataset.asnLinePagesReady)return;root.dataset.asnLinePagesReady='1';
+  const data=JSON.parse(root.dataset.asnData),known=new Set(data.lines.map(line=>String(line.id)));
+  let loading=false;root._asnLineAbort=new AbortController();
+  root.addEventListener('click',async event=>{
+    const button=event.target.closest('[data-asn-next-lines]');
+    if(!button||loading||button.disabled)return;event.preventDefault();loading=true;button.disabled=true;
+    const error=root.querySelector('#asnLinePageError');error.hidden=true;
+    const url=new URL(root.dataset.base+'/lines',location.href);url.searchParams.set('line_page',button.dataset.asnNextLines);url.searchParams.set('snapshot',data.snapshot);
+    try{
+      const response=await fetch(url,{credentials:'same-origin',cache:'no-store',erpSkipLoading:true,
+        signal:root._asnLineAbort.signal,headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest'}});
+      const value=await response.json();if(!response.ok||value.ok===false)throw Error(value.message||'These ASN lines could not load. Retry when ready.');
+      if(!root.isConnected)return;
+      const rows=document.createElement('template'),history=document.createElement('template');rows.innerHTML=value.rows_html;history.innerHTML=value.history_html;
+      if(rows.content.querySelector('script')||history.content.querySelector('script'))throw Error('The ASN line response was invalid.');
+      const added=(value.lines||[]).filter(line=>!known.has(String(line.id)));
+      if(added.length!==(value.lines||[]).length)throw Error('This ASN line page was already loaded.');
+      root.querySelector('#asnLineRows').append(rows.content);root.querySelector('#asnReleasedRows').append(history.content);
+      added.forEach(line=>{known.add(String(line.id));data.lines.push(line);});
+      data.line_page=value.line_page;data.line_next_page=value.line_next_page;root.dataset.asnData=JSON.stringify(data);
+      root._asnAppendLines?.(added);root.querySelector('#asnLinesLoaded').textContent=`${known.size} of ${data.line_count} authorized lines loaded`;
+      if(value.line_next_page)button.dataset.asnNextLines=value.line_next_page;else button.remove();
+      window.ApexTableViewport?.refresh();document.dispatchEvent(new CustomEvent('apex:section-loaded',{detail:{target:root.querySelector('#asnLineRows')}}));
+    }catch(e){if(e.name!=='AbortError'&&root.isConnected){error.textContent=e.message;error.hidden=false;}}
+    finally{loading=false;button.disabled=false;}
+  });
+};
 window.ApexASNEditorMount=function(root){
   'use strict';
   if(!root||root.dataset.ApexASNEditorMount)return;root.dataset.ApexASNEditorMount='1';if(!root.querySelector('#asnUpdate'))return;
@@ -117,8 +145,8 @@ window.ApexASNEditorMount=function(root){
     sourceStates();$('asnSourcePages').replaceChildren();if(page>1)$('asnSourcePages').append(button('Previous',()=>loadSources(page-1)));$('asnSourcePages').append(el('span',`Page ${page} / ${value.pages}`));if(page<value.pages)$('asnSourcePages').append(button('Next',()=>loadSources(page+1)));
   }
   function showSelector(id){current=id;getState(id);$('asnWarehouse').value='';$('asnSourceSearch').value='';$('asnSources').replaceChildren();$('asnSourcePages').replaceChildren();$('asnStockMessage').textContent='';$('asnAllocation').hidden=false;const line=byId.get(id);$('asnAllocationTitle').textContent=`${line.item} · ${line.po_number} / ${line.line_number}`;selection();$('asnAllocation').scrollIntoView({behavior:'smooth',block:'nearest'});}
-  root.querySelectorAll('[data-allocation-action]').forEach(b=>b.onclick=()=>run(()=>{const id=b.dataset.allocationAction,line=byId.get(id),state=getState(id);if(number(line.allocated,true)>0n&&!state.release){state.release=true;state.selected.clear();if(current===id){current=null;$('asnAllocation').hidden=true;}}else showSelector(id);refresh();}));
-  root.querySelectorAll('[data-edit-allocation]').forEach(button=>button.onclick=()=>run(()=>{
+  root.addEventListener('click',event=>{const b=event.target.closest('[data-allocation-action]');if(!b)return;run(()=>{const id=b.dataset.allocationAction,line=byId.get(id),state=getState(id);if(number(line.allocated,true)>0n&&!state.release){state.release=true;state.selected.clear();if(current===id){current=null;$('asnAllocation').hidden=true;}}else showSelector(id);refresh();});});
+  root.addEventListener('click',event=>{const button=event.target.closest('[data-edit-allocation]');if(!button)return;run(()=>{
     const id=button.dataset.editAllocation,line=byId.get(id),state=getState(id);
     if(!changedState(state)){
       state.release=true;
@@ -129,8 +157,21 @@ window.ApexASNEditorMount=function(root){
       }
     }
     showSelector(id);
-  }));
-  root.querySelectorAll('[data-undo-allocation]').forEach(b=>b.onclick=()=>run(()=>{states.delete(b.dataset.undoAllocation);if(current===b.dataset.undoAllocation){current=null;$('asnAllocation').hidden=true;}sourceStates();refresh();}));
+  });});
+  root.addEventListener('click',event=>{const b=event.target.closest('[data-undo-allocation]');if(!b)return;run(()=>{states.delete(b.dataset.undoAllocation);if(current===b.dataset.undoAllocation){current=null;$('asnAllocation').hidden=true;}sourceStates();refresh();});});
+  root._asnAppendLines=lines=>{
+    for(const line of lines){
+      const identity=String(line.id);if(byId.has(identity))continue;byId.set(identity,line);data.lines.push(line);
+      if(line.status==='AWAITING_DELIVERY'){const option=el('option',`${line.po_number} / ${line.line_number} · ${line.item}`);option.value=line.id;$('asnDeliveryChoice').append(option);}
+      for(const source of line.sources)if(source.status==='ACTIVE'){
+        const id=String(source.allocation_id),amount=number(source.quantity,true);
+        if(!sourceOwners.has(id))sourceOwners.set(id,new Map());const owners=sourceOwners.get(id);
+        owners.set(identity,(owners.get(identity)||0n)+amount);
+        if(capacities.has(id))capacities.set(id,capacities.get(id)+amount);
+      }
+    }
+    $('asnDeliveryChoiceLabel').hidden=$('asnDeliveryChoice').options.length<2;refresh();
+  };
   $('asnCloseSelector').onclick=()=>{current=null;$('asnAllocation').hidden=true;refresh();};
   $('asnWarehouse').onchange=()=>run(()=>loadSources());$('asnRefresh').onclick=()=>run(()=>loadSources(page));
   $('asnAuto').onclick=()=>run(async()=>{await loadSources();const state=getState(current),wid=$('asnWarehouse').value;for(const [id,row] of state.selected)if(row.warehouse_id===wid)state.selected.delete(id);for(const row of proposal)state.selected.set(row.allocation_id,{...row,quantity:String(row.quantity)});selection();});

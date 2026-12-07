@@ -129,12 +129,38 @@
     });
     url.searchParams.set('page', '1'); window.ApexResults?.supports()?window.ApexResults.refresh(url):location.assign(url.toString());
   };
-  document.querySelectorAll('[data-booking-column-filter]').forEach((control) => {
-    control.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); applyColumnFilters(); } });
+  document.addEventListener('keydown', event => {
+    if (event.target.matches('[data-booking-column-filter]') && event.key === 'Enter') {
+      event.preventDefault();applyColumnFilters();
+    }
   });
-
-  document.querySelectorAll('[data-apply-booking-filters]').forEach(button=>button.addEventListener('click',applyColumnFilters));
-  document.querySelectorAll('[data-apply-date-range]').forEach(button=>button.addEventListener('click',applyColumnFilters));
+  document.addEventListener('click', event => {
+    if (event.target.closest('[data-apply-booking-filters],[data-apply-date-range]')) applyColumnFilters();
+  });
+  const registerContent = document.getElementById('scheduleRegisterContent');
+  let registerPage = 1, registerLoader = null;
+  function mountRegister() {
+    if (!registerContent || registerLoader || !window.ApexLazySections) return;
+    registerLoader = window.ApexLazySections.register(registerContent, {context:false, url:() => {
+      const url = new URL(location.href);url.searchParams.set('_schedule_register','1');
+      url.searchParams.set('register_page',String(registerPage));return url.href;
+    }});
+  }
+  mountRegister();document.addEventListener('DOMContentLoaded',mountRegister);
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-schedule-register-page]');
+    if (!button || button.disabled) return;event.preventDefault();
+    registerPage = Math.max(1,Number(button.dataset.scheduleRegisterPage)||1);registerLoader?.refresh();
+  });
+  document.addEventListener('apex:section-loaded', event => {
+    if (event.detail?.target !== registerContent) return;
+    applyColumns();window.apexDateRanges?.mount?.(registerContent);window.ApexTableViewport?.refresh();
+  });
+  document.addEventListener('apex:results-updated', event => {
+    if (!event.detail?.cardsOnly && registerPage !== 1) {
+      registerPage=1;registerLoader?.invalidate();
+    }
+  });
 
   // Book Quantity popup: PO -> line. Server remains authoritative for quantities.
   const createModal = document.getElementById('opsBookingCreateModal');

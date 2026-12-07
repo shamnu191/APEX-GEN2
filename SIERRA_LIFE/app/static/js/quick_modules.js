@@ -16,6 +16,8 @@
   const retry = byId('apexQuickModulesRetry');
   const workspace = dock.dataset.workspace;
   const localUserId = dock.dataset.userId || '';
+  const cache = window.ApexQuickModulesCache;
+  const geometry = window.ApexQuickModulesGeometry?.attach(dock);
   const positionOutboxKey = localUserId ? `apex.quick-modules.position-pending.v1.${encodeURIComponent(workspace)}.${encodeURIComponent(localUserId)}` : '';
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const keyId = (kind, key) => `apexQuickModules${kind}-${encodeURIComponent(String(key))}`;
@@ -26,12 +28,15 @@
   let position = {side: 'right', vertical_position: .5}, savedPosition = {...position};
   let shortcutsVersion = 0, positionVersion = 0, draftVersion = 0;
   let opened = false, editing = false, saving = false, draft = [], query = '';
+  let renderedOpened = false;
   let drag = null, ignoreClick = false, pendingPosition = null, positionSaving = false;
   let activePositionSubmission = null;
   let retryAction = null, noticeKind = '', layoutQueued = false, loading = false;
   let catalogFresh = true, refreshAfterSave = false, loadError = '';
   let ownerBlocked = false;
   let lifecycle = 0, positionReviewId = '';
+  let hasSavedState = false, preferenceId = null, checkFlight = null, checkedAt = 0, checkedCatalogRevision = '';
+  let shortcutRenderSignature = '';
   let collapsedGroups = new Set();
 
   function sameOriginUrl(raw) {
@@ -52,6 +57,8 @@
     pendingPosition = null;
     editing = false;
     draft = [];
+    try { localStorage.removeItem(cache?.key); } catch (_) {}
+    clearPositionOutbox();
     loadError = 'Your signed-in account changed. Reload this page before using Quick Modules.';
     showNotice(loadError, () => window.location.reload(), 'owner');
     draw();
@@ -187,12 +194,32 @@
 
   function applyShortcuts(state) {
     if (!applyCatalog(state)) return false;
+    cache?.adopt(state);
+    preferenceId = state.preference_id || preferenceId;
     const version = Number(state.shortcuts_version) || 0;
     if (version >= shortcutsVersion) {
       shortcutsVersion = version;
       keys = uniqueKeys(state.keys);
     }
+    hasSavedState = true;
     return true;
+  }
+
+  function cacheSavedState(checked = true) {
+    if (!hasSavedState || ownerBlocked) return;
+    cache?.write({...cache.metadata, preference_id: preferenceId, keys,
+      position: savedPosition, shortcuts_version: shortcutsVersion,
+      position_version: positionVersion}, checked);
+    if (checked) { checkedAt = Date.now(); checkedCatalogRevision = cache?.metadata?.catalog_revision || ''; }
+  }
+
+  function adoptPosition(state, restorePosition = false) {
+    const remoteVersion = Number(state.position_version) || 0;
+    if (!positionSaving && !pendingPosition && !drag && remoteVersion >= positionVersion) {
+      positionVersion = remoteVersion;
+      savedPosition = validPosition(state.position);
+      if (restorePosition) position = {...savedPosition};
+    }
   }
 
   function announce(message) { status.textContent = message; }
@@ -251,6 +278,10 @@
   }
 
   function renderShortcuts() {
+    const signature = JSON.stringify([catalogFresh, loading, loadError, ownerBlocked,
+      keys, cache?.metadata?.catalog_revision || '', catalog.filter(row => row.active).map(row => row.key)]);
+    if (signature === shortcutRenderSignature && byId('apexQuickModulesLinks')) return;
+    shortcutRenderSignature = signature;
     const nav = create('nav', 'aqm-links');
     nav.id = 'apexQuickModulesLinks';
     nav.setAttribute('aria-label', 'My Shortcuts');
@@ -360,6 +391,8 @@
   }
 
   function draw() {
+    if (opened !== renderedOpened) toggle.classList.add('aqm-sliding');
+    renderedOpened = opened;
     toggle.setAttribute('aria-expanded', String(opened));
     toggle.setAttribute('aria-label', `${opened ? 'Collapse' : 'Expand'} Quick Modules`);
     panel.hidden = !opened;
@@ -378,13 +411,18 @@
     if (editing) renderSettings(); else renderShortcuts();
     place();
     scheduleLayout();
+    if (hasSavedState || loadError) dock.dataset.ready = 'true';
   }
 
   function dimensions() {
-    const width = dock.clientWidth, height = dock.clientHeight;
+    geometry?.update();
+    const style = getComputedStyle(dock), rect = dock.getBoundingClientRect();
+    const width = Number.parseFloat(style.width) || dock.clientWidth;
+    const height = Number.parseFloat(style.height) || dock.clientHeight;
     const tabWidth = toggle.offsetWidth || 32, tabHeight = toggle.offsetHeight || 56;
     const pad = Math.min(14, Math.max(0, (height - tabHeight) / 2));
-    return {width, height, tabWidth, tabHeight, pad, travel: Math.max(0, height - tabHeight - pad * 2)};
+    return {width, height, tabWidth, tabHeight, pad, travel: Math.max(0, height - tabHeight - pad * 2),
+      scaleY: rect.height / height || 1};
   }
 
   function place() {
@@ -440,14 +478,18 @@
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
       const response = await fetch(url, {
-        method: payload ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
+        method: payload ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', erpSkipLoading: true,
         headers: payload ? {'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRFToken': document.querySelector('meta[name="csrf-token"]')?.content || '', 'X-APEX-Quick-Modules-User': localUserId} : {'Accept': 'application/json', 'X-APEX-Quick-Modules-User': localUserId},
         ...(payload ? {body: JSON.stringify(payload), keepalive: true} : {}), signal: controller.signal
       });
       let body;
-      try { body = await response.json(); } catch (_) { throw new Error('Your session may have expired. Reload the page and try again.'); }
+      try { body = await response.json(); } catch (_) {
+        if (response.redirected || [401, 403].includes(response.status)) throw blockChangedOwner();
+        throw new Error('Your session may have expired. Reload the page and try again.');
+      }
       if (epoch !== lifecycle) { const error = new Error('Inactive page request'); error.staleContext = true; throw error; }
       if (ownerBlocked || body.code === 'owner_changed' || (body.state && !hasCurrentOwner(body.state))) throw blockChangedOwner();
+      if ([401, 403].includes(response.status) && !body.state) throw blockChangedOwner();
       if (!response.ok || body.ok === false) {
         const error = new Error(body.message || 'Your changes could not be saved. Please try again.');
         error.status = response.status;
@@ -456,7 +498,7 @@
       }
       const state = body.state || body;
       if (!hasCurrentOwner(state)) throw blockChangedOwner();
-      if (!Array.isArray(state.catalog)) throw new Error('Quick Modules returned an unexpected response. Reload the page and try again.');
+      if (!Array.isArray(state.catalog) && state.unchanged !== true) throw new Error('Quick Modules returned an unexpected response. Reload the page and try again.');
       return state;
     } finally { clearTimeout(timeout); }
   }
@@ -474,12 +516,8 @@
       const state = await request(urls.state);
       if (epoch !== lifecycle) return;
       applyShortcuts(state);
-      const remoteVersion = Number(state.position_version) || 0;
-      if (!positionSaving && !pendingPosition && !drag && remoteVersion >= positionVersion) {
-        positionVersion = remoteVersion;
-        savedPosition = validPosition(state.position);
-        if (restorePosition) position = {...savedPosition};
-      }
+      adoptPosition(state, restorePosition);
+      cacheSavedState();
       catalogFresh = true;
       clearNotice('load');
     } catch (error) {
@@ -492,6 +530,46 @@
     finally { if (epoch === lifecycle) { loading = false; draw(); } }
   }
 
+  function checkCurrent(force = false, restorePosition = false) {
+    if (ownerBlocked) return Promise.resolve();
+    if (!hasSavedState) return refresh(restorePosition);
+    if (checkFlight) return checkFlight;
+    if (!force && Date.now() - checkedAt < 15000) return Promise.resolve();
+    const epoch = lifecycle;
+    const url = new URL(urls.state, location.href);
+    url.searchParams.set('check', '1');
+    url.searchParams.set('shortcuts_version', String(shortcutsVersion));
+    url.searchParams.set('position_version', String(positionVersion));
+    url.searchParams.set('catalog_revision', checkedCatalogRevision);
+    url.searchParams.set('cache_scope', cache?.metadata?.cache_scope || '');
+    // Cached choices stay visible. This user-triggered check reads only scalar
+    // versions unless configuration or authorized module metadata changed.
+    checkFlight = (async () => {
+      try {
+        const state = await request(url.href);
+        if (epoch !== lifecycle) return;
+        if (state.unchanged) cache?.markChecked(state);
+        else {
+          applyShortcuts(state);
+          adoptPosition(state, restorePosition && !opened);
+          cacheSavedState();
+        }
+        checkedAt = Date.now();
+        checkedCatalogRevision = state.catalog_revision || checkedCatalogRevision;
+        catalogFresh = true;
+        loadError = '';
+        clearNotice('load');
+        draw();
+      } catch (error) {
+        if (epoch !== lifecycle) return;
+        if (!error.ownerChanged) {
+          showNotice('Saved shortcuts could not be checked. Your last confirmed settings remain available.', () => { void checkCurrent(true, true); }, 'load');
+        }
+      } finally { if (epoch === lifecycle) checkFlight = null; }
+    })();
+    return checkFlight;
+  }
+
   async function saveShortcuts() {
     if (ownerBlocked || !editing || saving || loading) return;
     const submitted = [...draft];
@@ -502,6 +580,8 @@
       const state = await request(urls.shortcuts, {keys: submitted, version: draftVersion});
       if (epoch !== lifecycle) return;
       applyShortcuts(state);
+      adoptPosition(state);
+      cacheSavedState();
       editing = false;
       draft = [];
       clearNotice('shortcuts');
@@ -509,7 +589,11 @@
     } catch (error) {
       if (epoch !== lifecycle) return;
       if (!error.ownerChanged) {
-        if (error.state && applyShortcuts(error.state) && error.status === 409) draftVersion = shortcutsVersion;
+        if (error.state && applyShortcuts(error.state)) {
+          adoptPosition(error.state);
+          cacheSavedState();
+          if (error.status === 409) draftVersion = shortcutsVersion;
+        }
         showNotice(error.status === 409 ? 'Your shortcuts changed in another session. Review your selection and choose Save My Shortcuts again.' : error.message, null, 'shortcuts');
       }
     } finally {
@@ -541,6 +625,7 @@
           // shortcuts may predate an overlapping permission or shortcut save.
           positionVersion = Number(state.position_version) || 0;
           savedPosition = validPosition(state.position);
+          cacheSavedState(false);
           if (!pendingPosition && !drag) position = {...savedPosition};
           const queued = readPositionOutbox();
           if (queued && queued.intent_id === activePositionSubmission.intent_id && samePosition(queued.target, savedPosition)) clearPositionOutbox(queued.intent_id);
@@ -553,6 +638,7 @@
           if (hasCurrentOwner(error.state)) {
             positionVersion = Number(error.state.position_version) || 0;
             savedPosition = validPosition(error.state.position);
+            cacheSavedState(false);
           }
           const queued = readPositionOutbox() || evidence || {target: pendingPosition || submitted, base_version: activePositionSubmission.version, base_position: activePositionSubmission.base_position, predecessor: null, requested_at: Date.now()};
           if (error.status === 409) {
@@ -597,10 +683,12 @@
   }
 
   toggle.addEventListener('pointerdown', event => {
-    if (ownerBlocked || loading || event.button !== 0 || event.isPrimary === false) return;
+    if (ownerBlocked || !hasSavedState || loading || event.button !== 0 || event.isPrimary === false) return;
     const rect = toggle.getBoundingClientRect();
+    toggle.classList.remove('aqm-sliding');
     ignoreClick = false;
-    drag = {id: event.pointerId, startX: event.clientX, startY: event.clientY, startSide: position.side, offsetY: event.clientY - rect.top, moved: false};
+    drag = {id: event.pointerId, startX: event.clientX, startY: event.clientY, startSide: position.side,
+      startPosition: {...position}, offsetY: event.clientY - rect.top, moved: false};
     toggle.setPointerCapture?.(event.pointerId);
   });
   toggle.addEventListener('pointermove', event => {
@@ -609,8 +697,8 @@
     drag.moved = true;
     toggle.classList.add('dragging');
     const rect = dock.getBoundingClientRect();
-    const {pad, travel} = dimensions();
-    position.vertical_position = travel ? clamp((event.clientY - rect.top - drag.offsetY - pad) / travel, 0, 1) : .5;
+    const {pad, travel, scaleY} = dimensions();
+    position.vertical_position = travel ? clamp(((event.clientY - rect.top - drag.offsetY) / scaleY - pad) / travel, 0, 1) : drag.startPosition.vertical_position;
     // A wide open panel can put its tab across the midpoint on a small screen.
     // Pure vertical movement must retain its original docking side.
     position.side = Math.abs(event.clientX - drag.startX) < 12 ? drag.startSide : (event.clientX < rect.left + rect.width / 2 ? 'left' : 'right');
@@ -619,33 +707,44 @@
   function endDrag(event) {
     if (!drag || event.pointerId !== drag.id) return;
     const moved = drag.moved;
+    const startPosition = drag.startPosition;
+    const changed = position.side !== startPosition.side ||
+      Math.abs(position.vertical_position - startPosition.vertical_position) * dimensions().travel > .5;
+    const completed = event.type === 'pointerup';
     ignoreClick = moved;
     drag = null;
     toggle.classList.remove('dragging');
     if (toggle.hasPointerCapture?.(event.pointerId)) toggle.releasePointerCapture(event.pointerId);
-    if (moved) queuePositionSave();
+    if (completed && moved && changed) queuePositionSave();
+    else { position = {...startPosition}; place(); }
   }
   toggle.addEventListener('pointerup', endDrag);
   toggle.addEventListener('pointercancel', endDrag);
   toggle.addEventListener('lostpointercapture', endDrag);
+  toggle.addEventListener('transitionend', event => {
+    if (event.propertyName === 'left') toggle.classList.remove('aqm-sliding');
+  });
   toggle.addEventListener('click', event => {
     if (ignoreClick && event.detail !== 0) { ignoreClick = false; return; }
     ignoreClick = false;
     if (opened) close();
-    else { catalogFresh = false; opened = true; void refresh(); draw(); }
+    else { opened = true; draw(); void checkCurrent(true); }
   });
   toggle.addEventListener('keydown', event => {
-    if (ownerBlocked || loading || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    if (ownerBlocked || !hasSavedState || loading || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
+    const previous = {...position};
     const {travel} = dimensions(), step = event.shiftKey ? 40 : 10;
     if (event.key === 'ArrowLeft') position.side = 'left';
     if (event.key === 'ArrowRight') position.side = 'right';
     position.vertical_position = clamp(position.vertical_position + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0) / Math.max(1, travel), 0, 1);
     place();
-    queuePositionSave();
+    if (!samePosition(previous, position)) queuePositionSave();
   });
-  gear.addEventListener('click', () => {
+  gear.addEventListener('click', async () => {
     if (ownerBlocked || saving || loading || !catalogFresh) return;
+    await checkCurrent();
+    if (ownerBlocked || !opened || saving || loading || !catalogFresh) return;
     editing = true;
     draft = [...keys];
     draftVersion = shortcutsVersion;
@@ -710,6 +809,12 @@
     toggle.focus({preventScroll: true});
   });
   window.addEventListener('resize', scheduleLayout);
+  dock.addEventListener('apex:quick-modules-geometry', () => {
+    // Scrollbar/viewport changes must take effect immediately, without sliding
+    // across a live scrollbar. Horizontal easing belongs only to open/close.
+    toggle.classList.remove('aqm-sliding');
+    scheduleLayout();
+  });
   window.visualViewport?.addEventListener('resize', scheduleLayout);
   document.addEventListener('fullscreenchange', scheduleLayout);
   window.addEventListener('pageshow', event => {
@@ -719,6 +824,7 @@
       pendingPosition = null;
       activePositionSubmission = null;
       positionSaving = false;
+      checkFlight = null;
       loading = false;
       saving = false;
       refreshAfterSave = false;
@@ -726,7 +832,7 @@
       toggle.classList.remove('dragging');
       catalogFresh = false;
       close();
-      void refresh(true).then(() => { if (epoch === lifecycle && catalogFresh && !ownerBlocked) resumePendingPosition(); });
+      void checkCurrent(true, true).then(() => { if (epoch === lifecycle && catalogFresh && !ownerBlocked) resumePendingPosition(); });
     }
   });
   if (typeof ResizeObserver !== 'undefined') {
@@ -734,14 +840,38 @@
     observer.observe(dock);
     observer.observe(panel);
   }
+  let restored = null;
   try {
-    const state = JSON.parse(byId('apexQuickModulesState').textContent);
-    if (!applyShortcuts(state)) return;
-    positionVersion = Number(state.position_version) || 0;
-    savedPosition = validPosition(state.position);
-    position = {...savedPosition};
+    const metadata = cache?.metadata || JSON.parse(byId('apexQuickModulesState').textContent);
+    if (!applyCatalog(metadata)) return;
+    restored = cache?.read();
+    if (restored) {
+      if (!applyShortcuts(restored)) return;
+      positionVersion = Number(restored.position_version) || 0;
+      savedPosition = validPosition(restored.position);
+      position = {...savedPosition};
+      checkedAt = restored.checked_at || 0;
+      checkedCatalogRevision = restored.validated_catalog_revision || '';
+    } else catalogFresh = false;
   } catch (_) { return; }
   dock.dataset.initialized = 'true';
   draw();
-  void restorePendingPosition();
+  window.addEventListener('apex:quick-modules-cache-ended', () => { if (!ownerBlocked) blockChangedOwner(); });
+  window.addEventListener('storage', event => {
+    if (ownerBlocked || !cache) return;
+    if (event.key === cache.ownerKey && event.newValue !== cache.owner) { blockChangedOwner(); return; }
+    if (event.key !== cache.key || !event.newValue) return;
+    const latest = cache.read();
+    if (!latest) return;
+    if (latest.needs_check) { void checkCurrent(true, !opened); return; }
+    applyShortcuts(latest);
+    adoptPosition(latest, !opened);
+    draw();
+  });
+  if (restored) {
+    if (readPositionOutbox()) void restorePendingPosition();
+    else if (restored.needs_check) void checkCurrent(true, true);
+  } else {
+    void refresh(true).then(() => { if (catalogFresh && !ownerBlocked) resumePendingPosition(); });
+  }
 })();

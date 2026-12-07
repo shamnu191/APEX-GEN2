@@ -3,8 +3,8 @@
 {% from 'components/list_size.html' import list_size_control %}
 {% block content %}
 <section id="aaWorkspace" class="aa-workspace internal-detail-page" data-mode="drafts">
-  <div class="aa-topline"><a class="btn btn-secondary" href="{{ url_for('auth.module_hub',module_key='operations') }}">← Back to Operations Modules</a>{% if aa.can_edit %}<a class="btn btn-primary" href="{{ aa.create_url }}">Create Auto Allocation</a>{% endif %}</div>
-  <div class="page-heading"><div><p class="text-muted">Sierra Healthcare · Operations</p><h1>Auto Allocation Drafts</h1><p>Review, revalidate and continue saved stock allocations.</p></div></div>
+  <div class="aa-topline"><a id="aaDraftBack" class="btn btn-secondary" href="{{ url_for('auth.module_hub',module_key='operations') }}">← Back to Operations Modules</a>{% if aa.can_edit %}<a id="aaDraftCreate" class="btn btn-primary" data-page-info-part="auto-allocation-actions" href="{{ aa.create_url }}">Create Auto Allocation</a>{% endif %}</div>
+  <div id="aaDraftHeading" class="page-heading" data-page-info-part="auto-allocation-heading"><div><p class="text-muted">Sierra Healthcare · Operations</p><h1>Auto Allocation Drafts</h1><p>Review, revalidate and continue saved stock allocations.</p></div></div>
   <div id="aaMessage" class="aa-message" role="status" aria-live="polite" hidden></div>
   <div id="aaDraftMetrics" class="aa-metrics" role="status"></div>
   <p class="aa-notice">Only your own active drafts are shown by default. Completed allocations remain in Booked History. Validation labels describe the saved check; opening a draft rechecks live stock.</p>
@@ -17,4 +17,4 @@
 <script id="aaConfig" type="application/json">{{ aa|tojson }}</script>
 <link rel="stylesheet" href="{{ url_for('static',filename='css/auto_allocation.css') }}?v=0177">
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation.js') }}?v=0255" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/auto_allocation.js') }}?v=0281" defer></script>{% endblock %}

@@ -2,13 +2,23 @@
 from functools import partial
 from sqlalchemy import and_, exists, false, func, literal, not_, or_, select
 from .action_providers import BOTH, HC, LIFE, columns, confirmation_stages
+from .notification_projection import source_id_predicate, source_id_statement
+
+
+def _invoice_register(ctx, service):
+    ids=ctx.source_ids('invoice')
+    scope=source_id_statement(ids) if ids is not None else None
+    # Action stages use the canonical financial workflow. Physical delivery
+    # cards and Transfer Out reference lists have independent display queries.
+    return select(service._base_register(ctx.user,invoice_ids=scope,
+        include_delivery=False,include_transfer_refs=False)).cte('actions_invoice_register').prefix_with('MATERIALIZED')
 
 
 def invoice(ctx, operation, stage, capability='workflow'):
     service=ctx.module('modules.invoices.operations_services')
     permissions=ctx.cached('invoice_rights',lambda:service.permissions(ctx.user))
     if not permissions['view'] or not permissions.get(capability):return None
-    register=ctx.cached('invoice_register',lambda:select(service._base_register(ctx.user, invoice_ids=ctx.source_ids('invoice'))).cte('actions_invoice_register').prefix_with('MATERIALIZED'))
+    register=ctx.cached('invoice_register',lambda:_invoice_register(ctx,service))
     predicate=and_(register.c.operation_type==operation,register.c.workflow_status==stage)
     if stage=='waiting_gr' and not permissions['gr']:
         predicate=and_(predicate,register.c.gr_status=='GR')
@@ -24,7 +34,7 @@ def invoice_review(ctx):
     s=ctx.module('modules.invoices.operations_services')
     rights=ctx.cached('invoice_rights',lambda:s.permissions(ctx.user))
     if not rights['view'] or not rights['review']:return None
-    rows=ctx.cached('invoice_register',lambda:select(s._base_register(ctx.user, invoice_ids=ctx.source_ids('invoice'))).cte('actions_invoice_register').prefix_with('MATERIALIZED'))
+    rows=ctx.cached('invoice_register',lambda:_invoice_register(ctx,s))
     return select(*columns(rows.c.id,rows.c.invoice_number,rows.c.workflow_status,rows.c.created_at,cycle=rows.c.workflow_version)).where(rows.c.workflow_status=='review_required')
 
 
@@ -56,7 +66,7 @@ def asn(ctx, kind):
         condition=and_(condition,~exists(select(B.id).join(L,L.id==B.operations_entry_id).where(B.booking_header_id==A.id,not_(scope))).correlate(A))
     if kind in ('allocate','deliver'):
         def totals():
-            booking_ids=select(B.id).where(B.booking_header_id.in_(ctx.source_ids('asn'))) if ctx.source_ids('asn') else None
+            booking_ids=select(B.id).where(source_id_predicate(B.booking_header_id,ctx.source_ids('asn'))) if ctx.source_ids('asn') else None
             positions=ctx.module('modules.inventory.booked_positions').booking_positions_statement(booking_ids=booking_ids).subquery('actions_asn_positions')
             return select(positions.c.booking_id,func.sum(positions.c.quantity).label('quantity')).group_by(positions.c.booking_id).cte('actions_asn_allocations')
         allocated=ctx.cached('asn_allocated',totals)

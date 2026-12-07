@@ -11,6 +11,7 @@ from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.security import permission_required, module_permissions
 from SIERRA_HEALTHCARE.app.core.workspaces import current_workspace
 from SIERRA_HEALTHCARE.app.core.timezone import format_business_datetime
+from SIERRA_HEALTHCARE.app.core.list_pagination import pagination as list_pagination
 from SIERRA_HEALTHCARE.app.core.excel import xlsx_response_bytes, xlsx_multi_sheet_response_bytes
 from SIERRA_HEALTHCARE.app.modules.operations.booking_services import BookingValidationError
 from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
@@ -161,7 +162,7 @@ def _line_results(state, page=1):
     # Compatibility GET uses the same global planner, never independent pages.
     context = planning.context(state)
     result = services.global_plan(current_user, context)
-    rows, pagination = planning.page(result, _page(page))
+    rows, pagination = planning.page(result, _page(page), per_page=list_pagination.size())
     rows = [services.presentation.present(row) for row in rows]
     return dict(rows=rows, pagination=pagination, filters=context, unfiltered=rules.no_filters(context))
 
@@ -175,8 +176,12 @@ def search_workspace():
     value = body()
     ids, entries, context = _payload(value)
     strict = request.path.endswith("/api/replan")
+    try:
+        per_page = list_pagination.validate(value["per_page"]) if "per_page" in value else list_pagination.size()
+    except ValueError as exc:
+        raise rules.AllocationError(str(exc)) from None
     result = services.workspace_result(current_user, ids, entries, context, value.get("session_token"),
-        page=_page(value.get("page")), initialize=value.get("initialize") is True,
+        page=_page(value.get("page")), per_page=per_page, initialize=value.get("initialize") is True,
         strict_manual=strict)
     return jsonify(ok=True, **result)
 
@@ -405,7 +410,8 @@ def export_current_page():
     rows, pagination = services.page_export_rows(current_user, context,
         value.get("session_token"), value.get("page_token"))
     from .page_export import worksheet_specs, format_workbook
-    sheets = worksheet_specs(rows, entries=rules.references(value.get("entries") or {}, rules.selected_ids(value.get("ids") or [])))
+    sheets = worksheet_specs(rows, maximum=pagination["per_page"],
+        entries=rules.references(value.get("entries") or {}, rules.selected_ids(value.get("ids") or [])))
     stream = xlsx_multi_sheet_response_bytes(sheets,
         report_name="PROVISIONAL — NOT YET BOOKED — Current Page",
         filters={"Status": "PROVISIONAL — NOT YET BOOKED",

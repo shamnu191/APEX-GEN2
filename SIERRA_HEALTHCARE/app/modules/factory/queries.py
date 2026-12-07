@@ -1,7 +1,7 @@
 """Bounded Factory views of the canonical Procurement response projections."""
 from __future__ import annotations
 
-from sqlalchemy import and_, case, exists, func, or_, select
+from sqlalchemy import and_, case, exists, false, func, literal, or_, select
 from sqlalchemy.orm import joinedload
 
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -15,7 +15,7 @@ from .proposal_models import FactoryQuantityDecision, FactoryQuantityProposal
 from .proposals import current_proposals_for_lines, pending_proposal_exists
 from .current_status import current_po_statuses
 from .lifecycle_models import FactoryOrderRequest
-from .routing import CONFIRMED_PERMISSION, FACTORY_PERMISSION, factory_lines_statement, require_factory_actor
+from .routing import CONFIRMED_PERMISSION, FACTORY_PERMISSION, factory_lines_statement, require_factory_actor, factory_parent_conditions
 
 
 def summary_subquery(actor, po_ids=None):
@@ -45,15 +45,26 @@ def summary_subquery(actor, po_ids=None):
 
 def orders_statement(actor, *, search="", status="", sort="newest", queue="requests"):
     require_factory_actor(actor, permission_key=CONFIRMED_PERMISSION if queue == "confirmed" else FACTORY_PERMISSION)
-    summary = summary_subquery(actor)
-    review = func.coalesce(FactoryOrderRequest.review_status, "NEW")
-    complete = and_(summary.c.answered_lines > 0, summary.c.waiting_lines == 0,
+    # Parent authorization stays in SQL; only its issued lines are probed.
+    # Item identity is guaranteed by the canonical line's required foreign key.
+    lines = confirmation_lines_statement(parent_id=PurchaseOrder.id).where(
+        PurchaseOrderLine.added_version <= PurchaseOrder.issued_version)
+    quantities = lines.selected_columns
+    def active_exists(*conditions):
+        return lines.with_only_columns(literal(1)).where(quantities.ordered > 0, *conditions).limit(1).offset(0).exists()
+    has_active = active_exists()
+    answered = active_exists(quantities.responded.is_(True))
+    waiting = active_exists(quantities.responded.is_(False))
+    shortfall = active_exists(quantities.responded.is_(True), quantities.shortfall > 0)
+    review = func.coalesce(select(FactoryOrderRequest.review_status).where(
+        FactoryOrderRequest.purchase_order_id == PurchaseOrder.id).correlate(PurchaseOrder).scalar_subquery(), "NEW")
+    complete = and_(answered, ~waiting,
                     review.notin_(("REJECTED", "EDIT_REQUESTED", "RECONFIRMATION")),
                     PurchaseOrder.document_version <= PurchaseOrder.issued_version,
-                    ~pending_proposal_exists(PurchaseOrder.id))
-    stmt = (select(PurchaseOrder).join(summary, summary.c.po_id == PurchaseOrder.id)
-            .outerjoin(FactoryOrderRequest, FactoryOrderRequest.purchase_order_id == PurchaseOrder.id)
-            .options(joinedload(PurchaseOrder.supplier)).where(PurchaseOrder.status != "CANCELLED", summary.c.active_ordered_qty > 0))
+                    pending_proposal_exists(PurchaseOrder.id).is_(False))
+    stmt = (select(PurchaseOrder)
+            .options(joinedload(PurchaseOrder.supplier)).where(PurchaseOrder.status != "CANCELLED",
+                *factory_parent_conditions(actor), has_active))
     if queue == "confirmed":
         stmt = stmt.where(complete)
     elif queue == "requests":
@@ -69,14 +80,21 @@ def orders_statement(actor, *, search="", status="", sort="newest", queue="reque
     if status == "AWAITING_REQUESTER_CONFIRMATION":
         stmt = stmt.where(pending_proposal_exists(PurchaseOrder.id))
     elif status in {"WAITING", "PARTIALLY_CONFIRMED", "SHORTFALL", "CONFIRMED", "INACTIVE"}:
-        stmt = stmt.where(summary.c.confirmation_status == status)
+        conditions = {"WAITING": ~answered, "PARTIALLY_CONFIRMED": and_(answered, waiting),
+            "SHORTFALL": and_(answered, ~waiting, shortfall),
+            "CONFIRMED": and_(answered, ~waiting, ~shortfall), "INACTIVE": false()}
+        stmt = stmt.where(conditions[status])
     elif status in {"NEW", "ACCEPTED", "REJECTED", "EDIT_REQUESTED", "RECONFIRMATION"}:
         stmt = stmt.where(review == status)
     elif status == "ABOVE_ORDERED":
-        stmt = stmt.where(summary.c.additional_confirmed_qty > 0)
+        stmt = stmt.where(active_exists(quantities.additional > 0))
     ordering = {"oldest": (PurchaseOrder.created_at.asc(), PurchaseOrder.id.asc()),
-                "po": (PurchaseOrder.po_ref.asc(), PurchaseOrder.id.asc()),
-                "eta": (summary.c.earliest_eta.asc().nulls_last(), PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())}
+                "po": (PurchaseOrder.po_ref.asc(), PurchaseOrder.id.asc())}
+    if sort == "eta":
+        # ETA is a global derived sort. Compute its metadata only when selected.
+        summary = summary_subquery(actor)
+        stmt = stmt.join(summary, summary.c.po_id == PurchaseOrder.id)
+        ordering["eta"] = (summary.c.earliest_eta.asc().nulls_last(), PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
     return stmt.order_by(*ordering.get(sort, (PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())))
 
 

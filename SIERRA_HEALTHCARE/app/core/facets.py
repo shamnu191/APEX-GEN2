@@ -6,6 +6,8 @@ PostgreSQL for distinct values. One UNION query returns choices and match state;
 no business rows, ORM hydration, per-row lookups or cross-user cache are involved.
 The caller is the existing authenticated/authorized page route.
 """
+
+from apex_runtime.sql_cte import materialized_cte
 from datetime import date
 from dataclasses import dataclass
 from flask import jsonify, request, current_app
@@ -74,6 +76,7 @@ def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_ji
                     .where(candidate.exists()))
         else:
             stmt = definition.query(other) if definition.query else _projection(builder(other), definition.expression, definition.label)
+            _nest_facet_ctes(stmt, shared_ctes)
             source = stmt.subquery()
             bounded = select(source.c.value, source.c.label).where(source.c.value.is_not(None), source.c.value != '')\
                 .distinct().order_by(source.c.label, source.c.value).limit(5001).subquery()
@@ -119,11 +122,12 @@ def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_ji
 
 
 def sales_facets(user, args=None):
-    from SIERRA_HEALTHCARE.app.modules.operations.queries import operations_line_statement, FILTER_COLUMNS, _join_authorized_stock, _stock_status_expression
+    from SIERRA_HEALTHCARE.app.modules.operations.queries import FILTER_COLUMNS, _stock_status_expression
+    from SIERRA_HEALTHCARE.app.modules.operations.register_queries import line_statement, adapt
     from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine as L
     from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
     from SIERRA_HEALTHCARE.app.core.security import module_permissions
-    builder = lambda a: operations_line_statement(a, user=user)
+    builder = lambda a: line_statement(a, user=user, include_sort=False)[0]
     defs = {}
     for key, column in FILTER_COLUMNS.items():
         defs[key] = Facet(column, aliases=('cf_' + key,))
@@ -135,8 +139,11 @@ def sales_facets(user, args=None):
     defs['cf_vat_rate'] = Facet(L.vat_rate)
     def stock(a):
         a = {**a, 'sort': ''}
-        stmt, qty = _join_authorized_stock(builder(a), a, user, 'facet_stock')
-        expr = _stock_status_expression(qty)
+        from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
+        stmt, quantities = line_statement(a, user=user, quantities=True, include_sort=False, prefix='sales_facet')
+        stock = materialized_cte(available_by_item_statement().cte())
+        stmt = stmt.outerjoin(stock,stock.c.item_id == L.item_id)
+        expr = adapt(_stock_status_expression(func.coalesce(stock.c.available_qty,0)), quantities)
         labels = {'FULL':'Available','PARTIAL':'Partially Available','INSUFFICIENT':'Insufficient Stock',
                   'NONE':'Stock Unavailable','FULFILLED':'Fulfilled / No Open Requirement','CLOSED':'Closed'}
         return _projection(stmt, expr, case(labels, value=expr))
@@ -193,6 +200,9 @@ def item_analysis_facets(user):
     def builder(a):
         filters = _item_analysis_filter_values(a)
         if not has_operations: filters['requirement_status'] = ''
+        if not (filters.get('stock_status') or filters.get('requirement_status')):
+            from SIERRA_HEALTHCARE.app.modules.inventory.registers import analysis_id_statement
+            return analysis_id_statement(user,filters).outerjoin(Supplier,Supplier.id==Item.supplier_id).outerjoin(ItemType,ItemType.id==Item.item_type_id)
         return item_analysis_statement(user, filters=filters, include_operations=has_operations)
     defs = {'supplier_id': Facet(Item.supplier_id, Supplier.name), 'item_type_id': Facet(Item.item_type_id, ItemType.name),
         'item_status': enum('ACTIVE','INACTIVE'), 'stock_status': enum('IN_STOCK','ZERO_STOCK','AVAILABLE','UNALLOCATED')}
@@ -318,7 +328,7 @@ def inventory_summary_facets(user):
     def builder(a):
         filters = _inventory_summary_filter_values(a)
         filters.pop('sort', None); filters.pop('direction', None)
-        balances = operational_location_balance_subquery('facet_summary_positions')
+        balances = operational_location_balance_subquery('facet_summary_positions',include_reservations=False)
         return select(R.id).select_from(R).join(Item, Item.id == R.item_id)\
             .join(Supplier, Supplier.id == Item.supplier_id).join(ItemType, ItemType.id == Item.item_type_id)\
             .join(balances, balances.c.receipt_id == R.id).join(Location, Location.id == balances.c.location_id)\
@@ -408,8 +418,8 @@ def movement_facets(user):
     from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
     def builder(a):
         filters=_movement_filters(a)
-        if a.get('open_activity'):return movement_statement().where(A.id==int(a['open_activity']))
-        return movement_statement(filters=filters)
+        if a.get('open_activity'):return movement_statement(include_current=False).where(A.id==int(a['open_activity']))
+        return movement_statement(filters=filters,include_current=False)
     def warehouses(a):
         source=builder(a).order_by(None).with_only_columns(A.from_location_id,A.to_location_id,A.inventory_receipt_id,maintain_column_froms=True).subquery()
         locations=union(select(source.c.from_location_id),select(source.c.to_location_id),

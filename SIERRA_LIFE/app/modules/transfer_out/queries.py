@@ -97,12 +97,47 @@ def _matching_transfer_ids(search: str = ""):
     )
 
 
-def transfer_out_list_statement(search: str = ""):
-    return _with_relations(
-        select(TransferOut)
+def transfer_out_list_statement(search: str = "", *, include_details=True):
+    statement = (select(TransferOut)
         .where(TransferOut.id.in_(_matching_transfer_ids(search)))
-        .order_by(TransferOut.created_at.desc(), TransferOut.id.desc())
-    )
+        .order_by(TransferOut.created_at.desc(), TransferOut.id.desc()))
+    return _with_relations(statement) if include_details else statement
+
+
+def transfer_card_rows(transfers):
+    """Batch card counts for the selected parent page, without movement graphs."""
+    from types import SimpleNamespace
+    from SIERRA_LIFE.app.extensions import db
+    transfers = list(transfers)
+    ids = [row.id for row in transfers]
+    if not ids:
+        return []
+    lines = (select(TransferOutLine.transfer_out_id.label('id'),
+        func.count(func.distinct(TransferOutLine.item_id)).label('unique_item_count'),
+        func.count(func.distinct(TransferOutLine.inventory_receipt_id)).label('batch_count'),
+        func.count(func.distinct(TransferOutLine.inventory_receipt_location_id)).label('location_count'),
+        func.sum(TransferOutLine.quantity).label('total_quantity'))
+        .where(TransferOutLine.transfer_out_id.in_(ids)).group_by(TransferOutLine.transfer_out_id)
+        .subquery('transfer_page_lines'))
+    returned = (select(TransferOutReturn.transfer_out_id.label('id'),
+        func.sum(TransferOutReturnLine.return_qty).label('returned_quantity'))
+        .join(TransferOutReturnLine, TransferOutReturnLine.return_id == TransferOutReturn.id)
+        .where(TransferOutReturn.transfer_out_id.in_(ids), TransferOutReturn.status == 'Confirmed')
+        .group_by(TransferOutReturn.transfer_out_id).subquery('transfer_page_returns'))
+    values = {int(row['id']): dict(row) for row in db.session.execute(
+        select(lines, func.coalesce(returned.c.returned_quantity, 0).label('returned_quantity'))
+        .outerjoin(returned, returned.c.id == lines.c.id)).mappings()}
+    cards = []
+    for transfer in transfers:
+        quantities = {key: int(values.get(transfer.id, {}).get(key, 0) or 0) for key in
+                      ('unique_item_count', 'batch_count', 'location_count', 'total_quantity', 'returned_quantity')}
+        total, back = quantities['total_quantity'], quantities['returned_quantity']
+        cards.append(SimpleNamespace(**{c.key: getattr(transfer, c.key) for c in TransferOut.__table__.columns},
+            **quantities, still_out_quantity=max(0, total-back),
+            return_status_label='Fully Returned' if total > 0 and back >= total else 'Partially Returned' if back > 0 else 'Confirmed',
+            is_expired_or_damaged=transfer.is_expired_or_damaged,
+            destination_label=transfer.destination_label, type_label=transfer.type_label))
+    return cards
 
 
 def transfer_out_by_id_statement(transfer_id: int):
@@ -146,13 +181,13 @@ def transferred_qty_by_allocation_subquery():
     )
 
 
-def _active_source_statement(*, today: date, allow_expired: bool = False):
+def _active_source_statement(*, today: date, allow_expired: bool = False, item_ids=None, allocation_ids=None):
     """One row per currently transferable Inventory location allocation.
 
     Remaining quantity comes from the shared Inventory current-balance aggregate.
     Only allocated, active, non-removed, non-expired stock reaches this source.
     """
-    balances = inventory_location_balance_subquery("transfer_active_location_balance")
+    balances = inventory_location_balance_subquery("transfer_active_location_balance", item_ids=item_ids, allocation_ids=allocation_ids)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)

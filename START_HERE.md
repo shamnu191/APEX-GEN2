@@ -1,13 +1,22 @@
-# Local setup and update — APEX GEN2 0280
+# Local setup and update — APEX GEN2 0283
 
 Use this complete application in a clean folder. Preserve your existing local configuration and user uploads. Apply pending migrations using the existing independent database histories. No production deployment is included.
 
-Build 0280 updates Healthcare Invoice loading with parent-ID pagination,
-on-demand summaries/filter choices, selected-invoice detail and scoped delivery
-queries. Its latest Healthcare revision is `20261207_0280_invoice_paging`, an
-additive ordered index following `20261207_0279_quick_modules` in the selected
-local/cloud history. Existing financial and physical records are unchanged.
-Life remains at `life_0014_quick_modules`; this build adds no Life revision.
+Build 0283 adds the realistic live 3D Warehouse viewer and corrects global
+Quick Modules scrollbar docking. Use a published saved warehouse layout; missing
+rack geometry remains visible as a configuration notice. All 0282 features,
+pagination, selected-record loading and database optimizations remain.
+
+No new migration is required when both workspaces are already at the 0281 heads.
+Existing user preferences, workflow history and business records are preserved.
+Use Page Info immediately after Card Customization to reclaim working height;
+the setting saves independently for each employee, workspace and register.
+
+The Healthcare head is `20261207_0281_stock_indexes` in the selected
+local/cloud history, and Life is at `life_0015_stock_indexes`. Those retained 0281 revisions
+add two internal-stock indexes without changing business rows. Apply only
+revisions reported as pending by the existing gate. Never reset, recreate or
+stamp a business database to match an application build number.
 
 Personal Quick Modules preferences remain independent per user and workspace in
 PostgreSQL, including shortcut order and the saved border position.
@@ -37,8 +46,8 @@ Stop the local APEX process. From the extracted `APEX_GEN2` folder in Windows Co
 .venv\Scripts\python.exe -m apex_runtime.migration_integrity
 .venv\Scripts\python.exe tools\database.py healthcare status
 .venv\Scripts\python.exe tools\database.py life status
-.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0280-preview.json
-.venv\Scripts\python.exe tools\database.py life preview --file life-0014-preview.json
+.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0283-preview.json
+.venv\Scripts\python.exe tools\database.py life preview --file life-0015-preview.json
 ```
 
 Review each local database identity, pending revisions and its returned `sha256`.
@@ -50,7 +59,7 @@ tables. Existing
 confirmed physical records, invoice values, identities and audit history remain
 unchanged. Planned assignments do not count as delivered quantities. Rehearse
 pending revisions on restored copies before applying them to important databases.
-Life head is `life_0014_quick_modules`. Keep the existing Healthcare
+Life head is `life_0015_stock_indexes`. Keep the existing Healthcare
 local/cloud migration profile; never switch an applied lineage. No extra database,
 container or background worker is required.
 
@@ -59,8 +68,8 @@ If preceding Healthcare revisions are pending, Build 0259 corrects only proven D
 Replace each confirmation placeholder with that workspace preview’s exact hash:
 
 ```bat
-.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0280-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
-.venv\Scripts\python.exe tools\database.py life apply --file life-0014-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
+.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0283-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
+.venv\Scripts\python.exe tools\database.py life apply --file life-0015-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
 .venv\Scripts\python.exe tools\database.py healthcare verify
 .venv\Scripts\python.exe tools\database.py life verify
 .venv\Scripts\python.exe tools\reconcile_notifications.py healthcare

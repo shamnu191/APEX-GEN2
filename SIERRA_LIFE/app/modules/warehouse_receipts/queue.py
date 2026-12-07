@@ -14,7 +14,7 @@ from SIERRA_LIFE.app.extensions import db
 from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrderDispatch
 from SIERRA_LIFE.app.modules.shipments.models import Shipment
 from .local_factory import incoming_dispatch_statement
-from .queries import warehouse_receipt_queue_statement
+from .queries import warehouse_receipt_queue_statement, shipment_card_rows
 
 
 FACTORY_PENDING_FILTERS = frozenset({'', 'ACTION_REQUIRED', 'AWAITING_RECEIPT'})
@@ -28,7 +28,7 @@ def receiving_queue_match_statement(search='', *, status=''):
 
 
 def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, _retry_on_change=True):
-    shipments = warehouse_receipt_queue_statement(search, status=status)
+    shipments = warehouse_receipt_queue_statement(search, status=status, include_details=False)
     if open_shipment:
         shipments = shipments.where(Shipment.id == open_shipment)
         page = 1
@@ -66,9 +66,9 @@ def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, _r
     ).limit(size).offset((number - 1) * size)).mappings())
     shipment_ids = [row['record_id'] for row in selected if row['kind'] == 'shipment']
     dispatch_ids = [row['record_id'] for row in selected if row['kind'] == 'factory']
-    shipment_rows = {row.id: row for row in db.session.scalars(
-        shipments.where(Shipment.id.in_(shipment_ids)).order_by(None)
-    )} if shipment_ids else {}
+    current_ids = list(db.session.scalars(shipments.with_only_columns(Shipment.id)
+        .where(Shipment.id.in_(shipment_ids)).order_by(None))) if shipment_ids else []
+    shipment_rows = shipment_card_rows(current_ids)
     factory_rows = {row['dispatch_line_id']: row for row in db.session.execute(
         select(incoming).where(incoming.c.dispatch_line_id.in_(dispatch_ids))
     ).mappings()} if dispatch_ids else {}

@@ -9,8 +9,10 @@ from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 
-def lots(filters,*,status=True):
-    b=inventory_location_balance_subquery('expired_lot_stock')
+def lots(filters,*,status=True,receipt_ids=None,include_held=True):
+    expired_ids=select(Lot.id).where(Lot.exp_date<business_today())
+    if receipt_ids is not None:expired_ids=expired_ids.where(Lot.id.in_(receipt_ids))
+    b=inventory_location_balance_subquery('expired_lot_stock',receipt_ids=expired_ids,include_reservations=include_held)
     totals=select(b.c.receipt_id,func.sum(b.c.remaining_qty).label('physical_qty'),func.sum(b.c.held_stock_qty).label('held_qty')).group_by(b.c.receipt_id).subquery()
     cleared=exists(select(StockActivity.id).where(StockActivity.inventory_receipt_id==Lot.id,StockActivity.activity_type=='EXPIRED_CLEARANCE'))
     q=select(Lot.id,Lot.display_reference.label("inventory_ref"),Lot.batch,Lot.mfg_date,Lot.exp_date,Item.item_name,Item.item_code,Item.nupco_code,totals.c.physical_qty,totals.c.held_qty).join(Item,Item.id==Lot.item_id).join(totals,totals.c.receipt_id==Lot.id).where(Lot.exp_date<business_today(),or_(totals.c.physical_qty>0,cleared))
@@ -27,6 +29,8 @@ def lots(filters,*,status=True):
     if status and state != 'all':q=q.where(totals.c.physical_qty==0 if state=='cleared' else totals.c.physical_qty>0)
     return action_destination((q.order_by(Lot.exp_date,Lot.id)), 'inventory_receipt', Lot.id)
 
-def locations(receipt_id):
-    b=inventory_location_balance_subquery('expired_location_stock')
-    return list(db.session.execute(select(b,Location.location_kind,Location.rack,Location.level,Location.aisle_name,Warehouse.warehouse_code).join(Location,Location.id==b.c.location_id).outerjoin(Warehouse,Warehouse.id==Location.warehouse_id).where(b.c.receipt_id==receipt_id).order_by(b.c.allocation_id)).mappings())
+def locations(receipt_id=None,*,receipt_ids=None):
+    ids=[receipt_id] if receipt_id is not None else list(receipt_ids or [])
+    if not ids:return []
+    b=inventory_location_balance_subquery('expired_location_stock',receipt_ids=ids)
+    return list(db.session.execute(select(b,Location.location_kind,Location.rack,Location.level,Location.aisle_name,Warehouse.warehouse_code).join(Location,Location.id==b.c.location_id).outerjoin(Warehouse,Warehouse.id==Location.warehouse_id).where(b.c.receipt_id.in_(ids)).order_by(b.c.receipt_id,b.c.allocation_id)).mappings())

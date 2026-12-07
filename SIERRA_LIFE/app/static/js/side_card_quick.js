@@ -10,8 +10,8 @@
   form.className='sc-customization-panel';if(!nested){form.method='post';form.action=config.save_url;}
   const grid=document.createElement('div');grid.className='sc-customization-fields';
   const actions=document.createElement('div');actions.className='sc-customization-actions';
-  const add=document.createElement('button');add.type='button';add.className='btn btn-secondary sc-add-field';add.textContent='+ Add Field';
-  const save=document.createElement('button');save.type=nested?'button':'submit';save.className='btn btn-secondary';save.textContent='Save My Cards';
+  const add=document.createElement('button');add.type='button';add.id='cardCustomizationAddField';add.className='btn btn-secondary sc-add-field';add.textContent='+ Add Field';
+  const save=document.createElement('button');save.type=nested?'button':'submit';save.id='cardCustomizationSave';save.className='btn btn-secondary';save.textContent='Save My Cards';
   const message=document.createElement('span');message.className='sc-customization-message';message.setAttribute('role','status');message.setAttribute('aria-live','polite');
   const limits=document.createElement('div');limits.className='sc-customization-limits';
   const maximum=Math.min(10,config.max_fields||10,config.fields_available.length);
@@ -37,7 +37,7 @@
    const key=++sequence,column=document.createElement('div');column.className='sc-customization-column';column.dataset.fieldKey=String(key);
    const head=document.createElement('div');head.className='sc-field-heading';
    const label=document.createElement('label'),select=document.createElement('select'),remove=document.createElement('button');
-   select.id='cardField'+key;label.htmlFor=select.id;select.required=true;remove.type='button';remove.className='sc-remove-field';remove.textContent='×';
+   select.id='cardField'+key;label.htmlFor=select.id;select.required=true;remove.type='button';remove.id='cardRemoveField'+key;remove.className='sc-remove-field';remove.textContent='×';
    if(nested)select.setAttribute('form','apex-card-preferences');else select.name='field_'+key;
    for(const f of config.fields_available)select.append(new Option(f.label,f.id));select.value=field;
    const widthLabel=document.createElement('label');widthLabel.textContent='Width (pixels)';
@@ -70,7 +70,12 @@
    try{
     const response=await fetch(config.save_url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content},body:JSON.stringify({fields,column_widths,version:config.version})});
     const result=await response.json();if(!response.ok||result.ok===false)throw Error(result.message||result.error||'Your preferences could not be saved. Please try again.');
+    const added=fields.filter(field=>!config.fields.includes(field));
     api.refresh(result.configuration||result.result||result);message.classList.remove('is-error');message.textContent='Your card preferences have been saved.';
+    if(added.length){
+      document.dispatchEvent(new CustomEvent('apex:card-fields-added',{detail:{fields:added,configuration:config}}));
+      if(window.ApexResults?.supports())await window.ApexResults.refresh(location.href,{historyMode:'none',cardsOnly:true});
+    }
    }catch(error){message.classList.add('is-error');message.textContent=error.message;}
    finally{busy=false;sync();}
   };

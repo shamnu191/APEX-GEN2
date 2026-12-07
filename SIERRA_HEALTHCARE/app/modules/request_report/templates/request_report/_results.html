@@ -1,9 +1,10 @@
 {% from 'components/pagination.html' import render_pagination %}
 {% from 'request_report/_macros.html' import invoice_links, transfer_links, source_link, detail_button %}
-<div id="requestReportSummary" class="rr-summary">
-  {% for key, label in summary_fields %}<div id="rrSummary-{{ key }}" class="rr-metric"><span>{{ label }}</span><strong>{{ '{:,}'.format(report.summary.get(key, 0)) }}</strong></div>{% endfor %}
-</div>
-<div class="rr-results-heading"><p id="requestReportScope" class="rr-note"><strong>{{ '{:,}'.format(report.summary.get('total_requests', 0)) }} unique {{ 'request' if report.summary.get('total_requests', 0) == 1 else 'requests' }}</strong> · {{ '{:,}'.format(report.total_lines) }} report {{ 'row' if report.total_lines == 1 else 'rows' }}.{% if 'recorded_item_lines' in report.summary %} {{ '{:,}'.format(report.summary.recorded_item_lines) }} recorded source item {{ 'line' if report.summary.recorded_item_lines == 1 else 'lines' }}.{% endif %}{% if report.summary.get('requests_without_recorded_lines') %} {{ '{:,}'.format(report.summary.requests_without_recorded_lines) }} {{ 'request has' if report.summary.requests_without_recorded_lines == 1 else 'requests have' }} no recorded item lines.{% endif %} Summary values count unique requests.</p><span class="rr-note">Open details for original items, physical delivery and repeat history.</span></div>
+<details id="requestReportSummaryPanel" class="rr-filters" data-apex-lazy-url="{{ url_for('request_report.summary', **filters) }}" data-apex-lazy-target="#requestReportSummaryContent">
+  <summary id="requestReportSummaryToggle">Summary</summary>
+  <div id="requestReportSummaryContent"></div>
+</details>
+<div class="rr-results-heading"><p id="requestReportScope" class="rr-note"><strong>{{ '{:,}'.format(report.total_lines) }} report {{ 'row' if report.total_lines == 1 else 'rows' }}</strong>. Summary values count unique requests across all matching rows.</p><span class="rr-note">Open details for original items, physical delivery and repeat history.</span></div>
 <div id="requestReportTableScroll" class="rr-table-scroll" tabindex="0" aria-label="Request Report table; scroll horizontally for additional columns">
   <div id="requestReportTableCanvas" class="rr-table-canvas">
   <table id="requestReportTable" class="rr-table" data-layout-key="operations.request_report" data-layout-module="Operations" data-layout-submodule-id="request_report" data-layout-label="Request Report" data-layout-permissions="operations_request_report" data-layout-workspaces="healthcare" data-layout-provider="SIERRA_HEALTHCARE.app.modules.request_report.presentation:COLUMNS" data-layout-context='{"kind":"full-page","template":"request_report/index.html","blueprint":"request_report","endpoint":"request_report.index"}'>

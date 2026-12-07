@@ -3,7 +3,7 @@ from __future__ import annotations
 from sqlalchemy import case, exists, func, or_, select
 
 from SIERRA_LIFE.app.modules.inventory.balances import inventory_location_balance_subquery
-from SIERRA_LIFE.app.modules.inventory.models import InventoryReceipt, InventoryStockRemoval
+from SIERRA_LIFE.app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, InventoryStockRemoval
 from SIERRA_LIFE.app.modules.items.models import Item
 from SIERRA_LIFE.app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE
 from SIERRA_LIFE.app.modules.locations.selection import approved_aisle_clause
@@ -21,7 +21,9 @@ def current_stock_by_location_subquery(name: str = "warehouse_map_current_stock"
     This wrapper only excludes receipts already removed by the existing Inventory
     removal workflow and aggregates positive current stock by operational Location.
     """
-    balances = inventory_location_balance_subquery(f"{name}_balances")
+    ids = [int(value) for value in (location_ids or [])]
+    allocation_ids = select(InventoryReceiptLocation.id).where(InventoryReceiptLocation.location_id.in_(ids)) if ids else None
+    balances = inventory_location_balance_subquery(f"{name}_balances", allocation_ids=allocation_ids, include_reservations=False)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)
@@ -75,7 +77,8 @@ def direct_location_stock_statement(location_ids):
 
 
 def stock_details_statement(location_id: int, search_text: str | None = None, *, physical=False):
-    balances = inventory_location_balance_subquery("warehouse_map_location_detail_balance")
+    allocation_ids = select(InventoryReceiptLocation.id).where(InventoryReceiptLocation.location_id == int(location_id))
+    balances = inventory_location_balance_subquery("warehouse_map_location_detail_balance", allocation_ids=allocation_ids)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)
@@ -143,7 +146,8 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int = 
     raw = str(search_text or "").strip()
     normalized = raw.upper()
     pattern = f"%{_escape_ilike(raw)}%"
-    balances = inventory_location_balance_subquery("warehouse_map_search_balance")
+    allocation_ids = select(InventoryReceiptLocation.id).join(Location, Location.id == InventoryReceiptLocation.location_id).where(Location.warehouse_id == int(warehouse_id))
+    balances = inventory_location_balance_subquery("warehouse_map_search_balance", allocation_ids=allocation_ids, include_reservations=False)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)
@@ -210,7 +214,8 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int = 
 
 def warehouse_location_report_stock_statement(warehouse_id: int):
     """Current positive stock detail for the location report using canonical balances."""
-    balances = inventory_location_balance_subquery("warehouse_location_report_balance")
+    allocation_ids = select(InventoryReceiptLocation.id).join(Location, Location.id == InventoryReceiptLocation.location_id).where(Location.warehouse_id == int(warehouse_id))
+    balances = inventory_location_balance_subquery("warehouse_location_report_balance", allocation_ids=allocation_ids, include_reservations=False)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)

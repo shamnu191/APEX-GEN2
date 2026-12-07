@@ -13,7 +13,7 @@ from SIERRA_LIFE.app.modules.operations.models import OperationsOrderLine
 from SIERRA_LIFE.app.modules.operations.closure import open_po_predicate
 from SIERRA_LIFE.app.modules.operations.sales_scope import operations_line_scope_predicate
 from SIERRA_LIFE.app.modules.operations.tracking_quantities import active_booked_qty_subquery, active_on_hold_qty_subquery
-from SIERRA_LIFE.app.modules.invoices.aggregates import effective_invoiced_qty_subquery
+from SIERRA_LIFE.app.core.scoped_quantities import effective_invoiced_qty_subquery
 
 
 SORT_KEYS = {
@@ -26,8 +26,8 @@ REQUIREMENT_STATUS_KEYS = {"", "HAS_REQUIREMENT", "NO_REQUIREMENT", "SHORTAGE", 
 ITEM_STATUS_KEYS = {"", "ACTIVE", "INACTIVE"}
 
 
-def _stock_by_item_subquery(*, warehouse_id: int | None = None, name: str = "item_analysis_stock"):
-    balances = inventory_location_balance_subquery(f"{name}_balances")
+def _stock_by_item_subquery(*, warehouse_id: int | None = None, name: str = "item_analysis_stock", item_ids=None):
+    balances = inventory_location_balance_subquery(f"{name}_balances", item_ids=item_ids)
     removed = exists(
         select(InventoryStockRemoval.id).where(
             InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id
@@ -38,6 +38,7 @@ def _stock_by_item_subquery(*, warehouse_id: int | None = None, name: str = "ite
             InventoryReceipt.item_id.label("item_id"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("inventory_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+            func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
             func.coalesce(
                 func.sum(
                     case(
@@ -51,14 +52,14 @@ def _stock_by_item_subquery(*, warehouse_id: int | None = None, name: str = "ite
         .select_from(InventoryReceipt)
         .join(balances, balances.c.receipt_id == InventoryReceipt.id)
         .join(Location, Location.id == balances.c.location_id)
-        .where(~removed)
+        .where(~removed, InventoryReceipt.item_id.in_(item_ids) if item_ids is not None else True)
     )
     if warehouse_id:
         stmt = stmt.where(Location.warehouse_id == int(warehouse_id))
     return stmt.group_by(InventoryReceipt.item_id).subquery(name)
 
 
-def _operations_by_item_subquery(user, *, include_operations: bool = True, name: str = "item_analysis_operations"):
+def _operations_by_item_subquery(user, *, include_operations: bool = True, name: str = "item_analysis_operations", item_ids=None):
     if not include_operations:
         return (
             select(
@@ -70,9 +71,10 @@ def _operations_by_item_subquery(user, *, include_operations: bool = True, name:
             .where(false())
             .subquery(name)
         )
-    invoiced = effective_invoiced_qty_subquery(f"{name}_invoice")
-    booked = active_booked_qty_subquery(f"{name}_booking")
-    held = active_on_hold_qty_subquery(f"{name}_hold")
+    line_ids = select(OperationsOrderLine.id).where(OperationsOrderLine.item_id.in_(item_ids)) if item_ids is not None else None
+    invoiced = effective_invoiced_qty_subquery(f"{name}_invoice", line_ids=line_ids)
+    booked = active_booked_qty_subquery(f"{name}_booking", line_ids=line_ids)
+    held = active_on_hold_qty_subquery(f"{name}_hold", line_ids=line_ids)
     remaining = (
         func.coalesce(OperationsOrderLine.quantity, 0)
         - func.coalesce(invoiced.c.invoiced_qty, 0)
@@ -90,7 +92,8 @@ def _operations_by_item_subquery(user, *, include_operations: bool = True, name:
         .outerjoin(invoiced, invoiced.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(booked, booked.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id)
-        .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.item_id.is_not(None))
+        .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.item_id.is_not(None),
+               OperationsOrderLine.item_id.in_(item_ids) if item_ids is not None else True)
     )
     scope = operations_line_scope_predicate(user)
     if scope is not None:
@@ -112,6 +115,7 @@ def _analysis_expressions(stock, operations):
         else_=None,
     )
     return {
+        "held_stock": func.coalesce(stock.c.held_stock, 0),
         "inventory_qty": inventory_qty,
         "available_qty": available_qty,
         "unallocated_qty": unallocated_qty,
@@ -124,12 +128,12 @@ def _analysis_expressions(stock, operations):
     }
 
 
-def item_analysis_statement(user, *, filters: dict, include_operations: bool = True, lifecycle_columns: tuple[str, ...] = ()):
+def item_analysis_statement(user, *, filters: dict, include_operations: bool = True, lifecycle_columns: tuple[str, ...] = (), item_ids=None):
     """Item-Master-driven view, retaining the caller's financial row scope."""
     from SIERRA_LIFE.app.core.delivery_cost_access import item_cost_visibility_predicate
     warehouse_id = filters.get("warehouse_id")
-    stock = _stock_by_item_subquery(warehouse_id=warehouse_id)
-    operations = _operations_by_item_subquery(user, include_operations=include_operations)
+    stock = _stock_by_item_subquery(warehouse_id=warehouse_id, item_ids=item_ids)
+    operations = _operations_by_item_subquery(user, include_operations=include_operations, item_ids=item_ids)
     x = _analysis_expressions(stock, operations)
     cycle = None
     cycle_column_lookup = {}
@@ -137,7 +141,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
         from SIERRA_LIFE.app.modules.inventory.procurement_cycle import procurement_cycle_by_item, COLUMN_BY_KEY, REVIEW_COLUMNS
         cycle_column_lookup = {key: COLUMN_BY_KEY[key][1] for key in lifecycle_columns}
         cycle = procurement_cycle_by_item(supplier_id=filters.get("supplier_id"),
-                                         include_ready="READY_TO_SHIP" in lifecycle_columns)
+                                         include_ready="READY_TO_SHIP" in lifecycle_columns, item_ids=item_ids)
 
     stmt = (
         select(
@@ -148,6 +152,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
             Supplier.name.label("supplier_name"),
             ItemType.name.label("item_type_name"),
             Item.is_active.label("is_active"),
+            x["held_stock"].label("held_stock"),
             x["inventory_qty"].label("inventory_qty"),
             x["available_qty"].label("available_qty"),
             x["booked_qty"].label("booked_qty"),
@@ -166,7 +171,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
         .outerjoin(ItemType, ItemType.id == Item.item_type_id)
         .outerjoin(stock, stock.c.item_id == Item.id)
         .outerjoin(operations, operations.c.item_id == Item.id)
-        .where(item_cost_visibility_predicate(user))
+        .where(item_cost_visibility_predicate(user), Item.id.in_(item_ids) if item_ids is not None else True)
     )
     if cycle is not None:
         stmt = stmt.outerjoin(cycle, cycle.c.item_id == Item.id)
@@ -234,7 +239,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
 
 
 def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = None):
-    balances = inventory_location_balance_subquery("item_analysis_detail_balance")
+    balances = inventory_location_balance_subquery("item_analysis_detail_balance", item_ids=[item_id])
     removed = exists(
         select(InventoryStockRemoval.id).where(
             InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id
@@ -242,6 +247,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
     )
     stmt = (
         select(
+            func.min(balances.c.allocation_id).label("position_id"),
             InventoryReceipt.batch.label("batch"),
             InventoryReceipt.mfg_date.label("mfg_date"),
             InventoryReceipt.exp_date.label("exp_date"),
@@ -254,6 +260,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
             Location.location_kind.label("location_kind"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("on_hand_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
+            func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
             func.coalesce(func.sum(balances.c.booking_allocated_qty), 0).label("booked_qty"),
             func.coalesce(func.sum(balances.c.on_hold_qty), 0).label("on_hold_qty"),
             InventoryReceipt.sfda_status.label("sfda_status"),

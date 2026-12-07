@@ -2,7 +2,7 @@
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Transfer Out · {{ app_name }}{% endblock %}
 {% block content %}
-<section class="hero-strip phase4-hero transfer-out-module-header">
+<section class="hero-strip phase4-hero transfer-out-module-header" data-aurora-source-heading="transfer_out.list" hidden id="aurora-source-heading-transfer_out-list">
   <div>
     <span class="phase-tag">OUTBOUND STOCK</span>
     <div><h2>Transfer Out</h2><p>Create and review physical warehouse stock movements from active allocated Inventory.</p></div>
@@ -12,9 +12,9 @@
 
 
 {% if source_filter %}<div id="transferOutSourceFilter" class="alert info" role="status" data-source-kind="{{ source_filter.source_kind }}" data-source-id="{{ source_filter.source_id }}"><span>Transfer Outs for <strong>{{ source_filter.source_label }}</strong> · {{ source_filter.count }} connected record{% if source_filter.count != 1 %}s{% endif %}</span> <a id="transferOutClearSourceFilter" class="btn btn-ghost" href="{{ url_for('transfer_out.list_transfers') }}">Clear source filter</a></div>{% endif %}
-<section class="panel items-panel" id="transferOutListPanel" data-aurora-history="true" data-auto-open="{{ request.args.get('open_transfer', '') }}">
+<section class="panel items-panel" id="transferOutListPanel" data-aurora-history="true" data-auto-open="{{ request.args.get('open_transfer', '') }}" data-aurora-source-panel="transfer_out.list" hidden>
   <div class="panel-head items-panel-head">
-    <div><p class="eyebrow">Transfer History</p><h2>Confirmed Transfer Outs</h2><p>Maximum 10 rows/page. Detailed Item, Batch, Location and procurement traceability is available in View.</p></div>
+    <div><p class="eyebrow">Transfer History</p><h2>Confirmed Transfer Outs</h2><p>Detailed Item, Batch, Location and procurement traceability is available in View.</p></div>
     <div class="toolbar-actions"><a id="transferOutExport" data-excel-export-choice class="btn btn-ghost" href="{{ url_for('transfer_out.export_transfers', q=q, source_kind=source_filter.source_kind if source_filter else none, source_id=source_filter.source_id if source_filter else none, open_transfer=request.args.get('open_transfer')) }}">Export Excel</a></div>
   </div>
 
@@ -85,6 +85,6 @@
 {% if transfer_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "transfer", "title": "Transfer Out", "queueTitle": "Transfer Out Register", "subtitle": "Review confirmed transfers, exact batches and recorded returns.", "table": "table[data-layout-key=\"transfer_out.list.transferoutlistpanel\"]", "queue": ["transfer_id", "destination", "total_qty"], "status": "status", "facts": ["type", "total_qty", "transfer_date", "status"], "name": null, "sums": [["Transferred Units", "total_qty"]], "primaryFilters": [], "total": {{ transfer_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="warehouse")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Warehouse"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0269" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 {% endif %}
 {% endblock %}

@@ -47,7 +47,7 @@
       <label class="form-field"><span>Comparison result</span><select id="poImportStatus" name="status"><option value="">All</option><option value="CHANGED">Changed</option><option value="NEW">New</option><option value="UNCHANGED">Unchanged</option><option value="INVALID">Invalid</option><option value="CONFLICT">Conflicts</option></select></label>
       <button id="poImportApplyFilter" class="btn btn-secondary" type="submit">Apply</button>
       <button id="poImportClearFilter" class="btn btn-ghost" type="button">Clear</button>
-      <span class="cell-secondary">10 source lines per page · all differences for each line</span>
+      <span class="cell-secondary">All differences for each source line</span>
     </form>
     <div id="poImportTableWrap" class="table-wrap po-import-table" hidden tabindex="0" aria-label="Field comparison; scroll horizontally for all columns">
       <table class="erp-table compact-table" id="operations-import_comparison-table" data-layout-key="operations.import_comparison" data-layout-module="Sales Orders" data-layout-module-id="operations" data-layout-submodule-id="order_tracking" data-layout-label="Excel Comparison" data-layout-permissions="operations_order_tracking" data-layout-access-rules="[[&quot;operations_order_tracking&quot;,&quot;edit&quot;]]" data-layout-workspaces="healthcare" data-layout-defaults="source"><thead><tr><th data-layout-column="excel_row" data-layout-required="true" data-layout-fixed="true" data-layout-align="right" data-layout-format="number">Excel Row</th><th data-layout-column="po_line" data-layout-required="true" data-layout-fixed="true" data-layout-wrap="true">PO Number / Line</th><th data-layout-column="item" data-layout-required="true" data-layout-fixed="true" data-layout-wrap="true">Item Code / NUPCO</th><th data-layout-column="change_type" data-layout-required="true" data-layout-fixed="true" data-layout-wrap="true">Change Type</th><th data-layout-column="changed_column" data-layout-required="true" data-layout-fixed="true" data-layout-wrap="true">Changed Column</th><th class="po-import-old-heading" data-layout-column="old_value" data-layout-required="true" data-layout-fixed="true" data-layout-wrap="true">Old Value</th><th class="po-import-new-heading" data-layout-column="new_value" data-layout-required="true" data-layout-fixed="true" data-layout-wrap="true">New Value</th><th data-layout-column="validation_status" data-layout-required="true" data-layout-fixed="true" data-layout-wrap="true">Validation Status</th></tr></thead><tbody id="poImportRows"></tbody></table>
@@ -81,6 +81,6 @@
 {% if can_reconcile %}{% include 'historical_openings/_business_opening_review.html' %}{% endif %}
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/sales_po_smart_import.js') }}?v=0274" defer></script>
+<script src="{{ url_for('static', filename='js/sales_po_smart_import.js') }}?v=0281" defer></script>
 {% if can_reconcile %}<script src="{{ url_for('static', filename='js/historical_opening_review.js') }}?v=0156" defer></script>{% endif %}
 {% endblock %}

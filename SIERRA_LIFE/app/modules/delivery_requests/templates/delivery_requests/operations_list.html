@@ -6,8 +6,8 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_previews_0202.css') }}?v=0202">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_views_0206.css') }}?v=0206">
 {% include 'delivery_requests/_workspace_identity.html' %}
-<section class="hero-strip phase4-hero"><div><span class="phase-tag">OPERATIONS · REQUEST DETAILS</span><div><h2>My Delivery Requests</h2><p>Track original request approval, Warehouse proposals and Sales response approval using the same Delivery Request.</p></div></div></section>
-<section class="panel delivery-request-queue operations-delivery-request-page">
+<section class="hero-strip phase4-hero" data-aurora-source-heading="delivery_requests.operations_list" hidden id="aurora-source-heading-delivery_requests-operations_list"><div><span class="phase-tag">OPERATIONS · REQUEST DETAILS</span><div><h2>My Delivery Requests</h2><p>Track original request approval, Warehouse proposals and Sales response approval using the same Delivery Request.</p></div></div></section>
+<section class="panel delivery-request-queue operations-delivery-request-page" data-aurora-source-panel="delivery_requests.operations_list" hidden id="aurora-source-panel-delivery_requests-operations_list">
   <div class="panel-head"><div><p class="eyebrow">Requester Status Tracking</p><h2>My Delivery Requests</h2><p>Only requests and Product Lines inside your current Operations access scope are shown.</p></div></div>
   <form class="items-searchbar phase4-filter-toolbar delivery-request-filters apex-filterbar" method="get" action="{{ url_for('delivery_requests.operations_requests') }}">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ filters.q }}" placeholder="Search DRQ, PO, Product or requester"></div>
@@ -33,7 +33,7 @@
         <td>{% if row.is_private %}<span class="cell-secondary">—</span>{% else %}<span class="status-badge">{{ row.request_mode_label }}</span>{% endif %}</td>
         <td>{{ row.salesman_display }}</td><td>{{ row.supervisor_display }}</td>
         <td class="quantity-cell"><strong>{{ '{:,}'.format(row.total_requested_qty) }}</strong></td>
-        {% set timing = delivery_timing_payload(row) %}<td class="date-cell">{{ timing.requested.label if timing.requested else 'Not recorded (legacy)' }}</td><td class="date-cell">{{ timing.final.label if timing.final else timing.proposed.label if timing.proposed else 'Awaiting confirmation' }}{% if timing.proposed and not timing.final %}<small class="cell-secondary">Proposed · awaiting finalization</small>{% endif %}</td>
+        {% set timing = delivery_timing_payload(row) if delivery_timing_payload is defined else {} %}<td class="date-cell">{{ timing.requested.label if timing.requested else 'Not recorded (legacy)' }}</td><td class="date-cell">{{ timing.final.label if timing.final else timing.proposed.label if timing.proposed else 'Awaiting confirmation' }}{% if timing.proposed and not timing.final %}<small class="cell-secondary">Proposed · awaiting finalization</small>{% endif %}</td>
         <td data-layout-column="status">{{ lifecycle_badge(row) }}</td>
         <td class="action-cell"><a class="btn btn-row-action" href="{{ url_for('delivery_requests.operations_request_details', request_id=row.request.id) }}">View Request</a></td>
       </tr>
@@ -45,5 +45,5 @@
 
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind":"requests","title":"My Delivery Requests","queueTitle":"My Delivery Requests","subtitle":"Review requests, warehouse proposals and your pending decisions.","table":".operations-delivery-request-page table","queue":["request_ref","po_po_count","requested_by"],"status":"status","facts":["type","mode","requested_date","warehouse_delivery"],"sums":[["Requested Quantity","total_requested_qty"]],"primaryFilters":["request_type","status","requested_date"],"total":{{ request_page.total|tojson }},"backUrl":{{ workspace_url_for('auth.module_hub',module_key='operations')|tojson }},"actor":{{ (current_user.id|string)|tojson }},"module":"Operations","actionLabel":"View Request"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0208" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 {% endblock %}

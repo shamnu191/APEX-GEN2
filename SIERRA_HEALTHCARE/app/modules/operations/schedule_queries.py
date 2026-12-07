@@ -227,7 +227,7 @@ def _schedule_candidates(*, state, user):
         source_identity = (OperationsBooking.booking_header_id if kind == 'asn' else
             booking_request_id_expression() if kind == 'drq' else OperationsBooking.id)
         base = base.where(source_identity == identity)
-    source = base.subquery()
+    source = base.cte('schedule_candidate_booking_keys').prefix_with('MATERIALIZED')
     asn_ids = select(ASNBooking.id)
     visible_requests = select(DeliveryRequest.id).where(_request_access_predicate(user),
         DeliveryRequest.request_type != 'PRIVATE')
@@ -247,7 +247,18 @@ def _schedule_candidates(*, state, user):
         private = private.where(DeliveryRequest.id == selected[1] if selected[0] == 'drq' else false())
     private = private.subquery()
     private_rows = select(literal('drq').label('kind'), private.c.identity, private.c.created_at)
-    union = union_all(grouped, standalone, private_rows, asns).subquery()
+    # Reuse each qualified parent set once. The kind remains a literal in the
+    # outer UNION, so lifecycle joins can still prune unrelated source paths.
+    # This avoids repeating the same permission/history query for every metric.
+    branches = []
+    for kind, statement, name in (('drq', grouped, 'request'),
+            ('booking', standalone, 'standalone'), ('drq', private_rows, 'private'),
+            ('asn', asns, 'asn')):
+        columns = statement.selected_columns
+        branch = statement.with_only_columns(columns.identity, columns.created_at).cte(
+            'schedule_qualified_' + name).prefix_with('MATERIALIZED')
+        branches.append(select(literal(kind).label('kind'), branch.c.identity, branch.c.created_at))
+    union = union_all(*branches).subquery()
     result = select(union.c.kind, union.c.identity, union.c.created_at)
     if selected:
         result = result.where(union.c.kind == selected[0], union.c.identity == selected[1])
@@ -260,8 +271,8 @@ def _schedule_candidates(*, state, user):
 
 def _schedule_projection(*, state, user):
     from .schedule_lifecycle_projection import schedule_evidence
-    candidates = _schedule_candidates(state=state, user=user).cte('schedule_lifecycle_candidates').prefix_with('MATERIALIZED')
-    evidence = schedule_evidence(candidates)
+    candidates = _schedule_candidates(state=state, user=user).cte('schedule_lifecycle_candidates').prefix_with('NOT MATERIALIZED')
+    evidence = schedule_evidence(candidates, include_quantities=False)
     if not hasattr(evidence, 'c'):
         evidence = evidence.cte()
     return (select(candidates.c.kind, candidates.c.identity, candidates.c.created_at,
@@ -432,6 +443,102 @@ def load_schedule_records(identities, *, user):
     return records
 
 
+def _page_children(identities, *, user, include_details=False):
+    request_ids = [int(row.identity) for row in identities if row.kind == 'drq']
+    booking_ids = [int(row.identity) for row in identities if row.kind == 'booking']
+    asn_ids = [int(row.identity) for row in identities if row.kind == 'asn']
+    return booking_list_statement(user=user, include_asn_management=True,
+        include_details=include_details).order_by(None).where(or_(
+            OperationsBooking.id.in_(booking_ids), booking_request_id_expression().in_(request_ids),
+            OperationsBooking.booking_header_id.in_(asn_ids)))
+
+
+def load_schedule_cards(identities, *, user):
+    """Parent cards only; batch allocation, children and history stay unopened."""
+    identities = list(identities)
+    if not identities:
+        return []
+    from SIERRA_HEALTHCARE.app.core.timezone import format_business_date
+    from SIERRA_HEALTHCARE.app.core.side_cards import configuration, definition
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.listing import request_card_rows
+    fields = set(configuration(user, definition(user, 'operations.booked_qty'))['fields'])
+    request_ids = [int(row.identity) for row in identities if row.kind == 'drq']
+    booking_ids = [int(row.identity) for row in identities if row.kind == 'booking']
+    asn_ids = [int(row.identity) for row in identities if row.kind == 'asn']
+    requests = {}
+    if request_ids:
+        parents = db.session.scalars(operations_delivery_request_statement(user=user, include_details=False)
+            .where(DeliveryRequest.id.in_(request_ids)))
+        requests = {row.id: row for row in request_card_rows(user, parents)}
+    children = _page_children(identities, user=user).with_only_columns(
+        OperationsBooking.id.label('id'), OperationsBooking.booking_header_id.label('header_id'),
+        OperationsBooking.booking_ref, OperationsBooking.delivery_date, OperationsBooking.booked_qty,
+        Item.item_name).subquery('schedule_page_card_lines')
+    asns = dict(db.session.execute(select(ASNBooking.id, ASNBooking.asn_number)
+        .where(ASNBooking.id.in_(asn_ids))).all()) if asn_ids else {}
+    asn_totals = {row.header_id: row for row in db.session.execute(select(children.c.header_id,
+        func.count().label('line_count')).where(children.c.header_id.in_(asn_ids))
+        .group_by(children.c.header_id))} if asn_ids else {}
+    first_dates = dict(db.session.execute(select(children.c.header_id, children.c.delivery_date)
+        .where(children.c.header_id.in_(asn_ids)).distinct(children.c.header_id)
+        .order_by(children.c.header_id, children.c.id)).all()) if asn_ids else {}
+    standalone = {row.id: row for row in db.session.execute(select(children)
+        .where(children.c.id.in_(booking_ids)))} if booking_ids else {}
+    invoices = {'requests': {}, 'headers': {}, 'bookings': {}}
+    if 'invoice_number' in fields:
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries
+        invoices = invoice_reference_summaries(user, booking_ids=booking_ids,
+            request_ids=request_ids, header_ids=asn_ids)
+    records = []
+    for identity in identities:
+        code = normalized_schedule_status(identity.status_code)
+        common = dict(status_code=code, tab=schedule_status_tab(code))
+        if identity.kind == 'asn':
+            total = asn_totals.get(identity.identity)
+            if total is None:
+                continue
+            when = first_dates.get(identity.identity)
+            records.append(DeliveryScheduleRecord(f'asn:{identity.identity}', asns[identity.identity],
+                format_business_date(when) if when else 'Not Scheduled',
+                f'{total.line_count} authorized lines', _status_label(code), identity.created_at,
+                invoice_info=invoices['headers'].get(identity.identity), **common))
+        elif identity.kind == 'booking':
+            booking = standalone.get(identity.identity)
+            if booking is not None:
+                records.append(DeliveryScheduleRecord(str(booking.id), booking.booking_ref,
+                    booking.item_name or 'Item unavailable', f'{int(booking.booked_qty):,}',
+                    _status_label(code), identity.created_at,
+                    invoice_info=invoices['bookings'].get(booking.id), **common))
+        else:
+            parent = requests.get(identity.identity)
+            if parent is not None:
+                records.append(DeliveryScheduleRecord(f'drq:{parent.id}', parent.request_ref,
+                    parent.hospital_name or parent.request_type_label,
+                    f"{parent.product_count} Item{'s' if parent.product_count != 1 else ''}",
+                    _status_label(code), identity.created_at,
+                    invoice_info=invoices['requests'].get(parent.id), **common))
+    return records
+
+
+def schedule_register_page(identities, *, user, page=1, per_page=100):
+    """Bounded child register for the requested parent page, opened on demand."""
+    identities = list(identities)
+    stmt = _page_children(identities, user=user)
+    total = int(db.session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    size = min(100, max(1, int(per_page)))
+    page = min(max(1, int(page)), max(1, ceil(total / size)))
+    rows = list(db.session.scalars(_page_children(identities, user=user, include_details=True)
+        .order_by(OperationsBooking.id).limit(size).offset((page - 1) * size)))
+    codes = {(row.kind, int(row.identity)): row.status_code for row in identities}
+    for row in rows:
+        parent = source_request(row)
+        key = ('asn', row.booking_header_id) if ('asn', row.booking_header_id) in codes else (
+            ('drq', parent.id) if parent else ('booking', row.id))
+        row.report_schedule_status_code = codes.get(key, row.status)
+        row.report_schedule_status_label = _status_label(row.report_schedule_status_code)
+    return Page(rows, page, size, total)
+
+
 def _selected_identity(selected_key):
     value = str(selected_key or '')
     kind, identity = value.split(':', 1) if value.startswith(('drq:', 'asn:')) else ('booking', value)
@@ -452,10 +559,42 @@ def schedule_record_tab(selected_key, *, user):
 selected_record_tab = schedule_record_tab
 
 
-def schedule_page(*, state, user, page=1, per_page=10, selected_key=None):
+def schedule_page_with_counts(*, state, user, page=1, per_page=10, selected_key=None, identities_only=False):
+    """Evaluate lifecycle once for accurate tabs, count and the requested page."""
+    from types import SimpleNamespace
+    source = _schedule_projection(state=state, user=user).cte('schedule_page_candidates').prefix_with('MATERIALIZED')
+    filtered = _filter_schedule_projection(select(source), state).cte('schedule_page_matches').prefix_with('MATERIALIZED')
+    per_page = min(100, max(1, int(per_page)))
+    requested = max(1, int(page or 1))
+    ordering = (filtered.c.created_at.asc(), filtered.c.kind, filtered.c.identity.asc()) if state.get('queue_order') == 'oldest' else (
+        filtered.c.created_at.desc(), filtered.c.kind, filtered.c.identity.desc())
+    ranked = select(filtered, func.row_number().over(order_by=ordering).label('position')).cte('schedule_page_ranked')
+    total = select(func.count()).select_from(filtered).scalar_subquery()
+    counts = select(*[func.count().filter(source.c.tab == key).label('count_'+key) for key, _ in SCHEDULE_TABS],
+        total.label('total')).select_from(source).cte('schedule_page_counts')
+    target_page = case((((requested-1)*per_page >= counts.c.total) & (literal(requested) > 1), 1), else_=requested)
+    selected = _selected_identity(selected_key)
+    if selected:
+        position = (select(ranked.c.position).where(ranked.c.kind == selected[0], ranked.c.identity == selected[1]).scalar_subquery())
+        target_page = case((position.is_not(None), func.floor((position-1) / per_page)+1), else_=target_page)
+    window = select(counts, cast(target_page, BigInteger).label('page')).cte('schedule_page_window')
+    statement = (select(window, ranked).select_from(window).outerjoin(ranked,
+        and_(ranked.c.position > (window.c.page-1)*per_page, ranked.c.position <= window.c.page*per_page))
+        .order_by(ranked.c.position))
+    rows = list(db.session.execute(statement).mappings())
+    summary = rows[0]
+    tab_counts = {key: int(summary['count_'+key]) for key, _ in SCHEDULE_TABS}
+    identities = [SimpleNamespace(**{key: row[key] for key in ('kind','identity','created_at','status_code','tab')})
+        for row in rows if row['identity'] is not None]
+    items = identities if identities_only else load_schedule_cards(identities, user=user)
+    return Page(items, int(summary['page']), per_page, int(summary['total'])), tab_counts
+
+
+def schedule_page(*, state, user, page=1, per_page=10, selected_key=None, total=None, identities_only=False):
     stmt = delivery_schedule_statement(state=state, user=user)
     source = stmt.subquery('schedule_page_source')
-    total = int(db.session.scalar(select(func.count()).select_from(source)))
+    if total is None:
+        total = int(db.session.scalar(select(func.count()).select_from(source)))
     per_page = min(1000, max(1, int(per_page)))
     pages = max(1, ceil(total / per_page))
     page = max(1, int(page or 1))
@@ -473,7 +612,7 @@ def schedule_page(*, state, user, page=1, per_page=10, selected_key=None):
             page = (int(position) - 1) // per_page + 1
     identities = list(db.session.execute(select(source).order_by(*ordering)
         .limit(per_page).offset((page - 1) * per_page)))
-    return Page(load_schedule_records(identities, user=user), page, per_page, total)
+    return Page(identities if identities_only else load_schedule_cards(identities, user=user), page, per_page, total)
 
 
 def schedule_booking_export_statement(*, state, user):

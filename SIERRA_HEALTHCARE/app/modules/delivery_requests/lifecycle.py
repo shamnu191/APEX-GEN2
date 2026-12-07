@@ -214,18 +214,24 @@ def booking_lifecycle_expression():
 
 
 def _booking_status_rows(*, cte_name=None):
+    from sqlalchemy import union_all
     from .models import DeliveryRequest, DeliveryRequestLine
     from ..operations.models import OperationsBooking, OperationsBookingHeader
-    # Compute each source-backed child state once for this request. A materialized
-    # scoped CTE prevents status aggregates/facets from repeatedly expanding the
-    # correlated physical evidence expressions during PostgreSQL planning.
-    return (select(func.coalesce(OperationsBookingHeader.source_delivery_request_id, DeliveryRequestLine.delivery_request_id).label("request_id"),
-                   booking_lifecycle_expression().label("code")).select_from(OperationsBooking)
-            .outerjoin(OperationsBookingHeader, OperationsBookingHeader.id == OperationsBooking.booking_header_id)
-            .outerjoin(DeliveryRequestLine, DeliveryRequestLine.id == OperationsBooking.source_delivery_request_line_id)
-            .where(func.coalesce(OperationsBookingHeader.source_delivery_request_id, DeliveryRequestLine.delivery_request_id) == DeliveryRequest.id,
-                   OperationsBooking.source_workflow_cycle == DeliveryRequest.workflow_cycle)
-            .correlate(DeliveryRequest).cte(cte_name, nesting=True).prefix_with("MATERIALIZED"))
+    # Header-linked and legacy line-linked bookings are disjoint. Each path
+    # reaches the current request through its FK before computing child status.
+    header = (select(OperationsBookingHeader.source_delivery_request_id.label('request_id'),
+        booking_lifecycle_expression().label('code')).select_from(OperationsBookingHeader)
+        .join(OperationsBooking, OperationsBooking.booking_header_id == OperationsBookingHeader.id)
+        .where(OperationsBookingHeader.source_delivery_request_id == DeliveryRequest.id,
+            OperationsBooking.source_workflow_cycle == DeliveryRequest.workflow_cycle).correlate(DeliveryRequest))
+    legacy = (select(DeliveryRequestLine.delivery_request_id.label('request_id'),
+        booking_lifecycle_expression().label('code')).select_from(DeliveryRequestLine)
+        .join(OperationsBooking, OperationsBooking.source_delivery_request_line_id == DeliveryRequestLine.id)
+        .outerjoin(OperationsBookingHeader, OperationsBookingHeader.id == OperationsBooking.booking_header_id)
+        .where(DeliveryRequestLine.delivery_request_id == DeliveryRequest.id,
+            OperationsBookingHeader.source_delivery_request_id.is_(None),
+            OperationsBooking.source_workflow_cycle == DeliveryRequest.workflow_cycle).correlate(DeliveryRequest))
+    return union_all(header, legacy).cte(cte_name, nesting=True).prefix_with('MATERIALIZED')
 
 
 def _booking_status_expression(*, cte_name=None):

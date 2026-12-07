@@ -4,7 +4,7 @@ from apex_runtime.action_registry import destination as action_destination
 from datetime import date
 
 from flask import current_app
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload, with_expression, aliased
 from SIERRA_LIFE.app.core.workflow_actionability import action_first_order, action_required_predicate
 from SIERRA_LIFE.app.core.delivery_cost_access import delivery_cost_allowed, delivery_cost_item_predicate
@@ -293,7 +293,7 @@ def _booking_cost_scope(stmt, user):
     )
 
 
-def booking_list_statement(*, state: dict | None = None, search: str = "", status: str = "", user=None):
+def booking_list_statement(*, state: dict | None = None, search: str = "", status: str = "", user=None, include_details: bool = True):
     stmt = select(OperationsBooking).join(
         OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id
     ).join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id).join(
@@ -307,7 +307,15 @@ def booking_list_statement(*, state: dict | None = None, search: str = "", statu
     stmt = _apply_booking_state(stmt, effective_state)
     if user is not None:
         stmt = _booking_cost_scope(apply_operations_scope(stmt, user), user)
-    return action_destination((_booking_relations(stmt.order_by(*action_first_order("operations_bookings", OperationsBooking.status, OperationsBooking.created_at, OperationsBooking.id)))), 'booking', OperationsBooking.id, user=user)
+    stmt = stmt.order_by(*action_first_order("operations_bookings", OperationsBooking.status, OperationsBooking.created_at, OperationsBooking.id))
+    if include_details:
+        stmt = _booking_relations(stmt)
+    else:
+        stmt = stmt.options(joinedload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.order),
+            joinedload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.item),
+            joinedload(OperationsBooking.item), joinedload(OperationsBooking.transfer_out),
+            joinedload(OperationsBooking.fulfillment_owner_booking).joinedload(OperationsBooking.transfer_out))
+    return action_destination(stmt, 'booking', OperationsBooking.id, user=user)
 
 
 def booking_export_statement(*, state: dict | None = None, search: str = "", status: str = "", user=None):

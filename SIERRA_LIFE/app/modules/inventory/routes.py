@@ -70,6 +70,14 @@ LOOKUP_LIMIT = 20
 LOCATION_LOOKUP_LIMIT = 10
 
 
+def _selected_filter_records(model, identity, *, active_only=False):
+    """Saved labels render immediately; existing facets retrieve choices on demand."""
+    if not identity:return []
+    row=db.session.get(model,int(identity))
+    return [row] if row is not None and (not active_only or row.is_active) else []
+
+
+
 def _flag_status_label(value: str | None) -> str:
     normalized = str(value or STOCK_ISSUE_CLEAR).strip().upper()
     return {
@@ -394,9 +402,8 @@ def list_inventory():
     if flag_status not in {"", STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
         flag_status = ""
     warehouse_id = request.args.get("warehouse_id", type=int)
-    warehouse_rows = active_warehouses()
-    active_ids = {int(row.id) for row in warehouse_rows}
-    if warehouse_id not in active_ids:
+    warehouse_rows = _selected_filter_records(Warehouse, warehouse_id, active_only=True)
+    if warehouse_id and not warehouse_rows:
         warehouse_id = None
     page = request.args.get("page", 1, type=int)
     stmt = inventory_list_statement(q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id)
@@ -437,6 +444,7 @@ def list_inventory():
             receipt.current_warehouse_held_qty = int(snapshot.get("warehouse_held_qty") or 0)
             receipt.current_allocated_qty = int(snapshot.get("allocated_qty") or 0)
             receipt.current_available_qty = int(snapshot.get("available_qty") or 0)
+        receipt.current_held_stock_qty = receipt.current_warehouse_held_qty + receipt.current_on_hold_qty
         receipt.current_locations = visible_locations
     permissions = module_permissions(current_user, "inventory")
     _, yesterday, tomorrow = business_date_bounds()
@@ -536,38 +544,27 @@ def inventory_summary():
         filters["flag_status"] = ""
 
     operations_metrics_visible = module_permissions(current_user, "operations_order_tracking").view
-    stmt = inventory_summary_statement(
-        **filters, booked_user=current_user, include_booked=operations_metrics_visible,
-    )
-    from SIERRA_LIFE.app.core.queue_sort import item_queue_order
-    stmt = item_queue_order(stmt)
-    source = stmt.order_by(None).subquery("inventory_summary_filtered")
-    totals = db.session.execute(select(
-        func.count(source.c.item_id),
-        func.coalesce(func.sum(source.c.total_qty), 0),
-        func.coalesce(func.sum(source.c.available_qty), 0),
-        func.coalesce(func.sum(source.c.booked_qty), 0),
-        func.coalesce(func.sum(source.c.on_hold_qty), 0),
-    )).one()
-    total = int(totals[0] or 0)
-    grand_totals = {
-        "total_qty": int(totals[1] or 0),
-        "available_qty": int(totals[2] or 0),
-        "booked_qty": int(totals[3] or 0),
-        "on_hold_qty": int(totals[4] or 0),
-    }
-    pages = max(1, ceil(total / per_page)) if total else 1
-    requested_page = max(1, args.get("page", 1, type=int) or 1)
-    page_no = requested_page if requested_page <= pages else 1
-    rows = list(db.session.execute(stmt.limit(per_page).offset((page_no - 1) * per_page)))
-    summary_page = Page(items=rows, page=page_no, per_page=per_page, total=total)
+    from .registers import summary_page as load_summary_page, summary_totals
+    if args.get("_summary") == "1":
+        totals=summary_totals(current_user,filters,include_booked=operations_metrics_visible)
+        if not operations_metrics_visible:
+            totals["booked_qty"]=totals["on_hold_qty"]=None
+        metrics=[{"label":label,"value":totals[key] if visible else None} for label,key,visible in (
+            ("Held Stock","held_stock",True),("Matching Items","total_items",True),
+            ("Physical Stock Quantity","total_qty",True),("Available Quantity","available_qty",True),
+            ("Booked Quantity","booked_qty",operations_metrics_visible))]
+        return jsonify(ok=True,metrics=metrics,totals=totals)
+    summary_page=load_summary_page(current_user,filters,include_booked=operations_metrics_visible,
+        page=args.get("page",1,type=int),per_page=per_page)
+    grand_totals={key:None for key in ("total_qty","available_qty","booked_qty","on_hold_qty","held_stock")}
 
-    warehouses = active_warehouses()
-    suppliers = list(db.session.execute(select(Supplier).where(Supplier.is_active.is_(True)).order_by(Supplier.name.asc(), Supplier.id.asc())).scalars())
-    item_types = list(db.session.execute(select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.name.asc(), ItemType.id.asc())).scalars())
+    warehouses = _selected_filter_records(Warehouse,filters['warehouse_id'],active_only=True)
+    suppliers = _selected_filter_records(Supplier,filters['supplier_id'],active_only=True)
+    item_types = _selected_filter_records(ItemType,filters['item_type_id'],active_only=True)
     return render_template(
         "inventory/summary.html",
         summary_page=summary_page, grand_totals=grand_totals, filters=filters,
+        summary_url=url_for("inventory.inventory_summary",**{**args.to_dict(),"_summary":"1"}),
         operations_metrics_visible=operations_metrics_visible,
         export_url=url_for("inventory.export_inventory_summary", **{k: v for k, v in args.items() if k != "page"}),
         warehouses=warehouses, suppliers=suppliers, item_types=item_types,
@@ -658,16 +655,30 @@ def inventory_summary_details(item_id: int):
     if item is None:
         abort(404)
     operations_visible = module_permissions(current_user, "operations_order_tracking").view
+    stock_url=url_for('inventory.inventory_summary_details',item_id=item_id,**{**request.args.to_dict(),'_stock':'1','_detail_page':1})
+    if request.args.get('_stock')=='0':
+        metrics={'visible':False,'booked_qty':None,'on_hold_qty':None}
+        if operations_visible:
+            commitments=db.session.execute(inventory_summary_item_commitments_statement(item_id,current_user)).one()
+            metrics={'visible':True,'booked_qty':int(commitments.booked_qty or 0),'on_hold_qty':int(commitments.on_hold_qty or 0)}
+        return jsonify(ok=True,item_id=str(item.id),item_code=item.item_code,item_name=item.item_name,
+            rows=[],summary_rows=[],metrics=metrics,stock_deferred=True,stock_url=stock_url)
     rows = []
+    detail_page=max(1,request.args.get('_detail_page',1,type=int) or 1)
     detail_filters = {k: v for k, v in filters.items() if k not in {"sort", "direction"}}
-    for row in db.session.execute(inventory_summary_detail_statement(
-        item_id, **detail_filters, booked_user=current_user if operations_visible else None,
-        include_booked=operations_visible,
-    )):
+    detail_statement=inventory_summary_detail_statement(item_id,**detail_filters,
+        booked_user=current_user if operations_visible else None,include_booked=operations_visible)
+    complete=detail_statement.order_by(None).subquery('selected_stock_group_totals')
+    complete_count,complete_booked,complete_hold=db.session.execute(select(func.count(),
+        func.coalesce(func.sum(complete.c.booked_qty),0),func.coalesce(func.sum(complete.c.on_hold_qty),0)).select_from(complete)).one()
+    for row in db.session.execute(detail_statement.limit(100).offset((detail_page-1)*100)):
         rows.append({
+            'id':str(row.position_id),
             "batch": row.batch or "—",
             "qty": int(row.qty or 0),
             "available_qty": int(row.available_qty or 0),
+            "held_stock": int(row.held_stock or 0),
+            "stock_classification": "Held Stock" if row.held_stock else "Inventory",
             "booked_qty": int(row.booked_qty or 0) if operations_visible else None,
             "on_hold_qty": int(row.on_hold_qty or 0) if operations_visible else None,
             "mfg_date": row.mfg_date.isoformat() if row.mfg_date else "",
@@ -689,8 +700,8 @@ def inventory_summary_details(item_id: int):
         hold_total = int(commitments.on_hold_qty or 0)
         assigned_booked = int(assigned.booked_qty or 0)
         assigned_hold = int(assigned.on_hold_qty or 0)
-        visible_booked = sum(int(row["booked_qty"] or 0) for row in rows)
-        visible_hold = sum(int(row["on_hold_qty"] or 0) for row in rows)
+        visible_booked = int(complete_booked)
+        visible_hold = int(complete_hold)
         # Do not mistake reservations outside active stock filters for unassigned.
         # Do not invent a Batch split for remaining business commitments.
         summary_rows = []
@@ -715,7 +726,9 @@ def inventory_summary_details(item_id: int):
         metrics = {"visible": False, "booked_qty": None, "on_hold_qty": None}
         summary_rows = []
     return jsonify(
-        ok=True, item_id=int(item.id), item_code=item.item_code,
+        ok=True, item_id=str(item.id), item_code=item.item_code,
+        total=int(complete_count),next_url=url_for('inventory.inventory_summary_details',item_id=item_id,
+            **{**request.args.to_dict(),'_stock':'1','_detail_page':detail_page+1}) if detail_page*100<int(complete_count) else None,
         item_name=item.item_name, rows=rows, summary_rows=summary_rows, metrics=metrics,
     )
 
@@ -800,49 +813,33 @@ def item_analysis():
         if filters.get("sort") in {"BOOKED_QTY", "ON_HOLD_QTY", "REMAINING_REQUIREMENT", "SHORTFALL", "SURPLUS"}:
             filters["sort"] = "ITEM_NAME"
             filters["direction"] = "ASC"
-    stmt = item_analysis_statement(current_user, filters=filters, include_operations=operations_metrics_visible,
-                                   lifecycle_columns=filters["lifecycle_columns"])
-    from SIERRA_LIFE.app.core.queue_sort import item_queue_order
-    stmt = item_queue_order(stmt)
-    source = stmt.order_by(None).subquery("item_analysis_filtered")
-    totals = db.session.execute(
-        select(
-            func.count(source.c.item_id),
-            func.coalesce(func.sum(source.c.inventory_qty), 0),
-            func.coalesce(func.sum(source.c.available_qty), 0),
-            func.coalesce(func.sum(source.c.booked_qty), 0),
-            func.coalesce(func.sum(source.c.on_hold_qty), 0),
-            func.coalesce(func.sum(source.c.remaining_requirement), 0),
-            func.coalesce(func.sum(source.c.shortfall), 0),
-            func.coalesce(func.sum(source.c.surplus), 0),
-        )
-    ).one()
-    total = int(totals[0] or 0)
-    pages = max(1, ceil(total / per_page)) if total else 1
-    requested_page = max(1, request.args.get("page", 1, type=int) or 1)
-    page_no = requested_page if requested_page <= pages else 1
-    rows = list(db.session.execute(stmt.limit(per_page).offset((page_no - 1) * per_page)))
-    analysis_page = Page(items=rows, page=page_no, per_page=per_page, total=total)
-    summary = {
-        "total_items": total,
-        "inventory_qty": int(totals[1] or 0),
-        "available_qty": int(totals[2] or 0),
-        "booked_qty": int(totals[3] or 0),
-        "on_hold_qty": int(totals[4] or 0),
-        "remaining_requirement": int(totals[5] or 0),
-        "shortfall": int(totals[6] or 0),
-        "surplus": int(totals[7] or 0),
-    }
+    from .registers import analysis_page as load_analysis_page, analysis_totals
+    if request.args.get("_summary") == "1":
+        totals=analysis_totals(current_user,filters,include_operations=operations_metrics_visible)
+        if not operations_metrics_visible:
+            for key in ("booked_qty","on_hold_qty","remaining_requirement","shortfall","surplus"):
+                totals[key]=None
+        metrics=[{"label":label,"value":totals[key] if visible else None} for label,key,visible in (
+            ("Held Stock","held_stock",True),("Matching Items","total_items",True),
+            ("On Hand Quantity","inventory_qty",True),("Available Quantity","available_qty",True),
+            ("Shortfall","shortfall",operations_metrics_visible))]
+        return jsonify(ok=True,metrics=metrics,totals=totals)
+    analysis_page=load_analysis_page(current_user,filters,include_operations=operations_metrics_visible,
+        page=request.args.get("page",1,type=int),per_page=per_page)
+    summary={key:None for key in ("inventory_qty","available_qty","booked_qty","on_hold_qty",
+        "remaining_requirement","shortfall","surplus","held_stock")}
+    summary["total_items"]=analysis_page.total
     return render_template(
         "inventory/item_analysis.html",
         analysis_preferences=personal, overview_options=metric_options(current_user),
         overview_selected=personal["rendered_values"]["overview"].split(","),
         analysis_page=analysis_page, summary=summary, filters=filters, operations_metrics_visible=operations_metrics_visible,
+        summary_url=url_for("inventory.item_analysis",**{**request.args.to_dict(),"_summary":"1"}),
         procurement_metrics_visible=procurement_metrics_visible,
         cycle_column_options=CYCLE_COLUMNS, cycle_column_lookup=COLUMN_BY_KEY, cycle_scope_note=CYCLE_SCOPE_NOTE,
-        warehouses=active_warehouses(),
-        suppliers=list(db.session.execute(select(Supplier).order_by(Supplier.name.asc(), Supplier.id.asc())).scalars()),
-        item_types=list(db.session.execute(select(ItemType).order_by(ItemType.name.asc(), ItemType.id.asc())).scalars()),
+        warehouses=_selected_filter_records(Warehouse,filters['warehouse_id'],active_only=True),
+        suppliers=_selected_filter_records(Supplier,filters['supplier_id']),
+        item_types=_selected_filter_records(ItemType,filters['item_type_id']),
         export_url=url_for("inventory.export_item_analysis", export_scope="filtered", **{k: v for k, v in request.args.items() if k not in {"page", "export_scope"}}),
         full_export_url=url_for("inventory.export_item_analysis", export_scope="full", sort=filters["sort"], direction=filters["direction"]),
     )
@@ -861,13 +858,23 @@ def item_analysis_details(item_id: int):
     filters = canonical_filters(current_user,request.args)
     operations_visible = module_permissions(current_user,"operations_order_tracking").view
     record = db.session.execute(item_analysis_statement(current_user, filters=filters,
-        include_operations=operations_visible, lifecycle_columns=filters["lifecycle_columns"])
+        include_operations=operations_visible, lifecycle_columns=filters["lifecycle_columns"],item_ids=[item_id])
         .where(Item.id == item_id)).one_or_none()
     if record is None:
         abort(404)
+    if request.args.get('_stock')=='0':
+        return jsonify(ok=True,item_id=str(record.item_id),item_code=record.item_code,item_name=record.item_name,
+            rows=[],overview_metrics=overview(current_user,record,filters,request.args),stock_deferred=True,
+            stock_url=url_for('inventory.item_analysis_details',item_id=item_id,**{**request.args.to_dict(),'_stock':'1','_detail_page':1}),
+            scope_note="Warehouse filters apply to stock; Sales Order commitments retain your authorized scope.",
+            cycle_scope_note=CYCLE_SCOPE_NOTE if filters['lifecycle_columns'] else '')
     rows = []
-    for row in db.session.execute(item_analysis_detail_statement(item_id, warehouse_id=filters.get("warehouse_id"))):
+    detail_page=max(1,request.args.get('_detail_page',1,type=int) or 1)
+    detail_statement=item_analysis_detail_statement(item_id,warehouse_id=filters.get('warehouse_id'))
+    total=int(db.session.scalar(select(func.count()).select_from(detail_statement.order_by(None).subquery())) or 0)
+    for row in db.session.execute(detail_statement.limit(100).offset((detail_page-1)*100)):
         rows.append({
+            'id':str(row.position_id),
             "batch": row.batch or "—",
             "mfg_date": row.mfg_date.isoformat() if row.mfg_date else "",
             "exp_date": row.exp_date.isoformat() if row.exp_date else "",
@@ -875,6 +882,8 @@ def item_analysis_details(item_id: int):
             "location": format_location_display(row.warehouse_code or row.main_location, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name),
             "on_hand_qty": int(row.on_hand_qty or 0),
             "available_qty": int(row.available_qty or 0),
+            "held_stock": int(row.held_stock or 0),
+            "stock_classification": "Held Stock" if row.held_stock else "Inventory",
             "booked_qty": int(row.booked_qty or 0),
             "on_hold_qty": int(row.on_hold_qty or 0),
             "sfda_status": sfda_status_label(row.sfda_status),
@@ -884,6 +893,8 @@ def item_analysis_details(item_id: int):
         for row in rows:
             row["booked_qty"] = row["on_hold_qty"] = None
     return jsonify(ok=True, item_id=str(record.item_id), item_code=record.item_code, item_name=record.item_name,
+        total=total,next_url=url_for('inventory.item_analysis_details',item_id=item_id,
+            **{**request.args.to_dict(),'_stock':'1','_detail_page':detail_page+1}) if detail_page*100<total else None,
         rows=rows, overview_metrics=overview(current_user,record,filters,request.args),
         scope_note="Warehouse filters apply to physical stock and batch locations. Supplier filters select matching Item Master products and their procurement lines. Booked, On Hold and Remaining Requirement retain your authorized Sales Order scope across warehouses.",
         cycle_scope_note=CYCLE_SCOPE_NOTE if filters["lifecycle_columns"] else "")
@@ -1439,10 +1450,13 @@ def movement_history():
     activity_id = request.args.get("open_activity", type=int)
     if activity_id:
         filters, page_number = {}, 1
-    statement = movement_statement(filters=filters)
-    if activity_id:
-        statement = statement.where(StockActivity.id == activity_id)
-    movement_page = paginate(statement, page=page_number)
+    statement = movement_statement(filters=filters,include_current=False,
+        activity_ids=[activity_id] if activity_id else None)
+    identity_page = paginate(statement.with_only_columns(StockActivity.id,maintain_column_froms=True),page=page_number)
+    identities=identity_page.items
+    records={row.id:row for row in db.session.scalars(movement_statement(filters=filters,activity_ids=identities)).unique()} if identities else {}
+    movement_page=Page(items=[records[i] for i in identities if i in records],page=identity_page.page,
+        per_page=identity_page.per_page,total=identity_page.total)
     rows = [movement_row(activity) for activity in movement_page.items]
     scoped_inventory = None
     if filters.get("inventory_id"):
@@ -1457,8 +1471,8 @@ def movement_history():
         movement_rows=rows,
         filters=filters,
         scoped_inventory=scoped_inventory,
-        warehouses=active_warehouses(),
-        suppliers=list(db.session.execute(select(Supplier).order_by(Supplier.name.asc(), Supplier.id.asc())).scalars()),
+        warehouses=_selected_filter_records(Warehouse,filters['warehouse_id'],active_only=True),
+        suppliers=_selected_filter_records(Supplier,filters['supplier_id']),
         movement_export_url=url_for("inventory.export_movement_history", **{key: value for key, value in request.args.items() if key != "page"}),
     )
 
@@ -1633,7 +1647,7 @@ def on_hold_breakdown(receipt_id: int):
     if receipt is None:
         abort(404)
     from SIERRA_LIFE.app.modules.delivery_requests.models import (
-        DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine, OFFER_ACTIVE_ALLOCATION_STATUSES
+        DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine, OFFER_ACTIVE_ALLOCATION_STATUSES, active_offer_header_predicate
     )
     rows = list(db.session.execute(
         select(DeliveryRequestOfferAllocationLine)
@@ -1641,7 +1655,7 @@ def on_hold_breakdown(receipt_id: int):
         .join(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
         .where(
             DeliveryRequestOfferAllocationLine.inventory_receipt_id == receipt.id,
-            DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)),
+            active_offer_header_predicate(),
         )
         .options(
             joinedload(DeliveryRequestOfferAllocationLine.offer_line)

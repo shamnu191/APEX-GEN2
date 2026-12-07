@@ -4,7 +4,7 @@ from sqlalchemy.ext.hybrid import hybrid_property
 from SIERRA_HEALTHCARE.app.core.reference_presentation import reference_text, inventory_expression, holding_reference, holding_expression
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, query_expression, relationship
 
@@ -331,6 +331,8 @@ class StockActivity(db.Model):
         CheckConstraint("(internal_quantity IS NULL AND from_inventory_allocation_id IS NULL AND to_inventory_allocation_id IS NULL) OR (internal_quantity IS NOT NULL AND internal_quantity > 0 AND from_inventory_allocation_id IS NOT NULL AND to_inventory_allocation_id IS NOT NULL AND from_inventory_allocation_id <> to_inventory_allocation_id AND from_location_id IS NOT NULL AND to_location_id IS NOT NULL AND quantity_in IS NULL AND quantity_out IS NULL)", name="ck_stock_internal_movement_shape"),
         Index("ix_stock_internal_from", "from_inventory_allocation_id"),
         Index("ix_stock_internal_to", "to_inventory_allocation_id"),
+        Index("ix_stock_internal_from_quantity", "from_inventory_allocation_id", postgresql_include=["internal_quantity"], postgresql_where=text("internal_quantity IS NOT NULL")),
+        Index("ix_stock_internal_to_quantity", "to_inventory_allocation_id", postgresql_include=["internal_quantity"], postgresql_where=text("internal_quantity IS NOT NULL")),
         Index("ix_stock_activities_created_id", "created_at", "id"),
         Index("ix_stock_activities_receipt_id", "inventory_receipt_id"),
         Index("ix_stock_activities_type_created", "activity_type", "created_at"),

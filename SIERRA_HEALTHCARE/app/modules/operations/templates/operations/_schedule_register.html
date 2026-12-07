@@ -1,0 +1,54 @@
+{% from 'components/date_range.html' import date_range %}
+{% from 'delivery_requests/_status_badge_0208.html' import status_badge with context %}
+  <button type="button" class="btn btn-secondary btn-small" data-apply-booking-filters>Apply Column Filters</button>
+<div class="table-wrap commercial-table-wrap ops-booking-table-wrap">
+    <table data-layout-key="operations.booked_qty.opsbookingtable" class="erp-table commercial-table ops-booking-table" id="opsBookingTable" data-layout-module="Delivery Schedule" data-layout-label="Main List" data-layout-permissions="operations_booked_qty" data-layout-workspaces="healthcare" data-layout-provider="SIERRA_HEALTHCARE.app.modules.operations.booking_columns:BOOKING_TABLE_COLUMNS">
+      <thead>
+        <tr class="ops-booking-label-row">
+          {% for column in booking_columns %}<th id="bookingColumnHeader-{{ column.key }}" data-layout-column="{{ column.key }}" data-booking-column="{{ column.key }}"{% if column.numeric %} class="numeric-cell{% if column.key=='status' %} ops-booking-status-col{% endif %}"{% elif column.key=='status' %} class="ops-booking-status-col"{% endif %} style="--booking-col-width:{{ column.width_px }}px">{{ column.label }}</th>{% endfor %}
+        </tr>
+        <tr class="ops-booking-column-filter-row" aria-label="ASN column filters">
+          {% for column in booking_columns %}<th id="bookingColumnFilterHeader-{{ column.key }}" data-layout-column="{{ column.key }}" data-booking-column="{{ column.key }}" style="--booking-col-width:{{ column.width_px }}px">
+            {% if column.filter_type == 'status' %}<select id="bookingColumnFilter-status" class="ops-booking-column-filter" data-booking-column-filter="status" data-facet-fixed-options><option value="">All</option>{% for code,label in [('PENDING_DELIVERY','Pending Delivery'),('PARTIALLY_DELIVERED','Partially Delivered'),('DELIVERED','Delivered'),('PARTIALLY_RETURNED','Partially Returned'),('RETURNED','Returned'),('CANCELLED','Cancelled'),('NOT_DELIVERED','Not Delivered'),('REVIEW','Review'),('REJECTED','Rejected')] %}<option value="{{ code }}"{% if state.cf_status==code or (code=='PENDING_DELIVERY' and state.cf_status=='AWAITING_DELIVERY') %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+            {% elif column.filter_type == 'allocation_status' %}<select id="bookingColumnFilter-allocation_status" class="ops-booking-column-filter" data-booking-column-filter="allocation_status"><option value="">All</option><option value="NOT_ALLOCATED"{% if state.cf_allocation_status=='NOT_ALLOCATED' %} selected{% endif %}>Not Allocated</option><option value="ACTIVE"{% if state.cf_allocation_status=='ACTIVE' %} selected{% endif %}>Batch Allocated</option><option value="RELEASED"{% if state.cf_allocation_status=='RELEASED' %} selected{% endif %}>Released</option><option value="CONSUMED"{% if state.cf_allocation_status=='CONSUMED' %} selected{% endif %}>Consumed</option></select>
+            {% elif column.key == 'delivery_date' %}{{ date_range('delivery', 'Delivery Date', state, 'delivery_date', 'booking') }}
+            {% elif column.filter_type == 'date' %}<input class="ops-booking-column-filter" data-booking-column-filter="{{ column.key }}" type="date" value="{{ state['cf_' ~ column.key] }}">
+            {% elif column.filter_type == 'number' %}<input class="ops-booking-column-filter numeric-cell" data-booking-column-filter="{{ column.key }}" type="number" min="{% if column.key=='booked_qty' %}1{% else %}0{% endif %}" step="1" value="{{ state['cf_' ~ column.key] }}" placeholder="{{ 'Quantity...' if column.key=='booked_qty' else 'ID...' }}">
+            {% else %}<input id="bookingColumnFilter-{{ column.key }}" class="ops-booking-column-filter" data-booking-column-filter="{{ column.key }}" type="search" value="{{ state['cf_' ~ column.key] }}" placeholder="Search...">{% endif %}
+          </th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+      {% for booking in booking_page.items %}{% set line=booking.operations_entry %}{% set item=booking.item %}{% set allocation=booking.active_batch_allocation or booking.latest_batch_allocation %}
+      <tr class="ops-booking-row" tabindex="0" data-booking-details-url="{{ url_for('operations.booking_details', booking_id=booking.id) }}">
+        {% for column in booking_columns %}<td data-booking-column="{{ column.key }}" style="--booking-col-width:{{ column.width_px }}px"{% if column.numeric %} class="numeric-cell"{% elif column.key=='status' %} class="ops-booking-status-col"{% endif %}>
+          {% if column.key=='asn_ref' %}<span class="reference-chip mono">{{ booking.booking_ref }}</span>
+          {% elif column.key=='invoice_number' %}<span id="scheduleTableInvoice-{{ booking.id }}" class="mono">{{ booking.report_invoice_summary.invoice_number }}</span>
+          {% elif column.key=='operations_id' %}<span class="mono">{{ line.id }}</span>
+          {% elif column.key=='po_number' %}<span class="mono">{{ line.order.external_po_number }}</span>
+          {% elif column.key=='line_number' %}<span class="mono">{{ line.line_number }}</span>
+          {% elif column.key=='nupco_code' %}<span class="mono">{{ item.nupco_code or '—' }}</span>
+          {% elif column.key=='item_code' %}<span class="mono">{{ item.item_code or '—' }}</span>
+          {% elif column.key=='product_name' %}<strong>{{ item.item_name }}</strong>
+          {% elif column.key=='area' %}{{ line.area or '—' }}
+          {% elif column.key=='type' %}{{ line.type or '—' }}
+          {% elif column.key=='booked_qty' %}<strong>{{ '{:,}'.format(booking.booked_qty) }}</strong>
+          {% elif column.key=='batch' %}{% set batch_data=booking.report_batch_lines or [] %}{% if batch_data %}<div class="ops-booking-batch-list">{% for batch in batch_data %}<span>{{ batch.display }}</span>{% endfor %}</div>{% else %}—{% endif %}
+          {% elif column.key=='delivery_date' %}{{ booking.report_delivery_window }}
+          {% elif column.key=='remarks' %}<span class="table-clamp ops-booking-remarks" title="{{ booking.remarks }}">{{ booking.remarks }}</span>
+          {% elif column.key=='created_date' %}{{ booking.created_at|business_date }}
+          {% elif column.key=='allocation_status' %}{% if booking.fulfillment_owner_booking_id %}Collective allocation{% elif allocation %}{% if allocation.status=='ACTIVE' %}Batch Allocated{% elif allocation.status=='CONSUMED' %}Consumed{% elif allocation.status=='RELEASED' %}Released{% else %}{{ allocation.status }}{% endif %}{% else %}Not Allocated{% endif %}
+          {% elif column.key=='transfer_ref' %}<span class="mono">{{ booking.transfer_out.transfer_ref if booking.transfer_out else (booking.fulfillment_owner_booking.transfer_out.transfer_ref if booking.fulfillment_owner_booking and booking.fulfillment_owner_booking.transfer_out else '—') }}</span>
+          {% elif column.key=='status' %}{{ status_badge(booking.report_schedule_status_code,booking.report_schedule_status_label,extra_class="ops-booking-status-badge") }}{% endif %}
+        </td>{% endfor %}
+      </tr>
+      {% else %}<tr><td colspan="{{ booking_columns|length }}"><div class="empty-state"><strong>No Delivery Schedule records found</strong><span>Create a booking or adjust the current filters.</span></div></td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+<div id="scheduleRegisterPagination" class="pagination-row"><span id="scheduleRegisterCount">{{ '{:,}'.format(booking_page.total) }} booking lines</span><nav aria-label="Detailed register pages">
+  {% for label, number in [('First', 1), ('Previous', booking_page.page - 1)] %}<button id="scheduleRegister{{ label }}" type="button" class="btn btn-secondary btn-small" data-schedule-register-page="{{ number }}"{% if booking_page.page == 1 %} disabled{% endif %}>{{ label }}</button>{% endfor %}
+  {% for number in range([1, booking_page.page - 2]|max, [booking_page.pages, booking_page.page + 2]|min + 1) %}<button id="scheduleRegisterPage-{{ number }}" type="button" class="btn btn-secondary btn-small" data-schedule-register-page="{{ number }}"{% if number == booking_page.page %} aria-current="page" disabled{% endif %}>{{ number }}</button>{% endfor %}
+  {% for label, number in [('Next', booking_page.page + 1), ('Last', booking_page.pages)] %}<button id="scheduleRegister{{ label }}" type="button" class="btn btn-secondary btn-small" data-schedule-register-page="{{ number }}"{% if booking_page.page >= booking_page.pages %} disabled{% endif %}>{{ label }}</button>{% endfor %}
+</nav></div>

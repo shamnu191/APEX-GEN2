@@ -81,12 +81,12 @@
   const writeSessionToggle = (key, enabled) => {
     try { window.ApexWorkspaceStorage.session.setItem(key, enabled ? '1' : '0'); } catch (_) {}
   };
-  const layoutUrl = root.dataset.layoutUrl || '';
-  const searchUrl = root.dataset.searchUrl || '';
-  const stockUrlTemplate = root.dataset.stockUrlTemplate || '';
-  const relocateUrl = root.dataset.relocateUrl || '';
-  const relocationLocationLookupUrl = root.dataset.relocationLocationLookupUrl || '';
-  const relocationDestinationsUrl = root.dataset.relocationDestinationsUrl || '';
+  let layoutUrl = root.dataset.layoutUrl || '';
+  let searchUrl = root.dataset.searchUrl || '';
+  let stockUrlTemplate = root.dataset.stockUrlTemplate || '';
+  let relocateUrl = root.dataset.relocateUrl || '';
+  let relocationLocationLookupUrl = root.dataset.relocationLocationLookupUrl || '';
+  let relocationDestinationsUrl = root.dataset.relocationDestinationsUrl || '';
   const canRelocate = root.dataset.canRelocate === '1';
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
   const withQuery = (url, params) => `${url}${url.includes('?') ? '&' : '?'}${params}`;
@@ -104,11 +104,13 @@
     if (fallback) fallback.hidden = false;
   };
 
-  const fetchJson = async url => {
+  let activeViewer = null, appEpoch = 0, requestController = new AbortController();
+  const fetchJson = async (url, signal = requestController.signal) => {
     const response = await fetch(url, {
       credentials:'same-origin',
       cache:'no-store',
       headers:{Accept:'application/json'},
+      signal,
     });
     const data = await response.json().catch(() => ({}));
     if(response.redirected && /\/login(?:\?|$)/.test(response.url))throw Object.assign(new Error('Your session expired. Sign in and reopen this page.'),{status:401});
@@ -136,7 +138,9 @@
   const hasWebGL = () => {
     try {
       const canvas = document.createElement('canvas');
-      return Boolean(window.WebGLRenderingContext && (canvas.getContext('webgl2') || canvas.getContext('webgl')));
+      const context = window.WebGLRenderingContext && (canvas.getContext('webgl2') || canvas.getContext('webgl'));
+      context?.getExtension('WEBGL_lose_context')?.loseContext();
+      return Boolean(context);
     } catch (_) {
       return false;
     }
@@ -147,30 +151,99 @@
     return;
   }
 
-  Promise.all([import('three'), import('three/addons/controls/OrbitControls.js'), import('./warehouse_rack_camera.js')])
-    .then(async ([THREE, controlsModule, rackCamera]) => {
-      if(initialLoading&&!initialLoading.active())return;
-      let layout;
-      try {
-        layout = await fetchJson(layoutUrl);
-      } catch (error) {
-        console.error('Warehouse layout status could not be loaded:', error);
-        fail('Unable to load active warehouse locations from Location Master. The rest of the ERP is unaffected.',false,error);
+  const libraries = Promise.all([import('three'), import('three/addons/controls/OrbitControls.js'), import('./warehouse_rack_camera.js'), import('./warehouse_realistic.js'), import('./warehouse_navigation.js')]);
+  const scopedUrl = (url, warehouseId) => {
+    const result = new URL(url, window.location.href); result.searchParams.set('warehouse_id', warehouseId);
+    return result.pathname + result.search;
+  };
+  function scopeWarehouse(warehouseId) {
+    for (const name of ['layoutUrl','searchUrl','stockUrlTemplate','relocateUrl','relocationDestinationsUrl','relocationLocationLookupUrl','areasUrl','areasSummaryUrl','areasReportUrl']) {
+      if (root.dataset[name]) root.dataset[name] = scopedUrl(root.dataset[name], warehouseId);
+    }
+    layoutUrl = root.dataset.layoutUrl; searchUrl = root.dataset.searchUrl; stockUrlTemplate = root.dataset.stockUrlTemplate;
+    relocateUrl = root.dataset.relocateUrl; relocationDestinationsUrl = root.dataset.relocationDestinationsUrl;
+    relocationLocationLookupUrl = root.dataset.relocationLocationLookupUrl;
+    document.querySelectorAll('[data-warehouse-selector]').forEach(select => {select.value = warehouseId;});
+    document.querySelectorAll('[data-warehouse-scoped-link]').forEach(link => {link.href = scopedUrl(link.href, warehouseId);});
+    root.dataset.warehouseId = warehouseId;
+    const address = new URL(window.location.href); address.searchParams.set('warehouse_id', warehouseId);
+    window.history.replaceState(window.history.state, '', address);
+  }
+  const byIdFallback = id => document.getElementById(id);
+  async function loadWarehouse(warehouseId, suppliedLayout = null, preservedView = null) {
+    if(activeViewer?.isBusy()){window.erpPhase4?.toast?.('Wait for the current stock relocation to finish before changing warehouses.');return;}
+    const ticket = ++appEpoch;
+    activeViewer?.dispose(); activeViewer = null;
+    requestController.abort(); requestController = new AbortController();
+    if (warehouseId) scopeWarehouse(String(warehouseId));
+    root.dataset.viewerReady = 'false';
+    if(byIdFallback('warehouseLayoutNote'))byIdFallback('warehouseLayoutNote').textContent='The published warehouse layout and active locations define this map. Select a shelf to see its current physical stock.';
+    root.dispatchEvent(new CustomEvent('apex:warehouse-changing'));
+    if (loading) loading.hidden = false;
+    if (fallback) fallback.hidden = true;
+    for (const el of [selectedCode, selectedLocation, selectedRef, selectedQty]) if (el) el.textContent = '—';
+    if (stockPanel) stockPanel.hidden = true;
+    if (searchInput) searchInput.value = '';
+    if (searchState) searchState.hidden = true;
+    if (searchMessage) searchMessage.hidden = true;
+    try {
+      const [[THREE, controlsModule, rackCamera, realisticModule, navigationModule], layout] = await Promise.all([libraries, suppliedLayout ? Promise.resolve(suppliedLayout) : fetchJson(layoutUrl)]);
+      if (ticket !== appEpoch) return;
+      root.dataset.mapScope = layout.map_scope || '';
+      root.dataset.viewerEnabled=String(layout.is_3d_enabled!==false && layout.is_rack_based!==false);
+      for(const id of ['warehouseLayoutDesigner','warehouseMapSetup','warehouseLocationReport']){const link=byIdFallback(id);if(link)link.hidden=root.dataset.viewerEnabled!=='true';}
+      document.querySelectorAll('[data-warehouse-scope]').forEach(el => {el.textContent = layout.map_scope || '';});
+      root.dispatchEvent(new CustomEvent('apex:warehouse-changed', {detail:layout}));
+      if (!layout?.positions?.length || !layout?.visual_layout?.objects?.some(row => row.type === 'RACK' && row.active !== false)) {
+        root.dispatchEvent(new CustomEvent('apex:warehouse-visual-layout', {detail:layout.visual_layout || {objects:[]}}));
+        fail(layout.message || 'This warehouse has no published rack layout mapped to active Location Master records. Use Layout Designer to configure its actual layout.', true);
         return;
       }
-      if(initialLoading&&!initialLoading.active())return;
-      if (!layout?.positions?.length || !layout?.geometry?.row_pairs?.length) {
-        fail('No active level-aware MW Locations are available. Activate/create Rack + Level records in Location Master first.', true);
-        return;
-      }
-      initWarehouse(THREE, controlsModule.OrbitControls, layout, rackCamera);
-    })
-    .catch(error => {
-      console.error('3D Warehouse Map failed to load:', error);
-      fail('Unable to load the 3D rendering library. Check network access for this page and try again. The rest of the ERP is unaffected.');
-    });
+      activeViewer = initWarehouse(THREE, controlsModule.OrbitControls, layout, rackCamera, realisticModule, navigationModule);
+      if(activeViewer)await activeViewer.ready;
+      if(ticket!==appEpoch)return;
+      root.dataset.viewerReady = activeViewer ? 'true' : 'false';
+      if(activeViewer && preservedView)activeViewer.restoreView(preservedView);
+    } catch (error) {
+      if (ticket !== appEpoch || error.name === 'AbortError') return;
+      console.error('Warehouse viewer could not be loaded:', error);
+      fail(error.message || 'Unable to load this warehouse. The rest of the ERP remains available.', false, error);
+    }
+  }
+  document.querySelectorAll('[data-warehouse-apply-form]').forEach(form => form.addEventListener('submit', event => {
+    event.preventDefault(); const select = form.querySelector('[name="warehouse_id"]');
+    if (select?.value) void loadWarehouse(select.value);
+  }));
+  let fullViewPlaceholder = null;
+  function applyFullViewShell(enabled) {
+    const shell=document.getElementById('apexErpContainer');
+    if(enabled && shell && !fullViewPlaceholder){fullViewPlaceholder=document.createComment('warehouse-full-view-origin');root.before(fullViewPlaceholder);shell.append(root);}
+    if(!enabled && fullViewPlaceholder){fullViewPlaceholder.replaceWith(root);fullViewPlaceholder=null;}
+    document.body.classList.toggle('warehouse-3d-fullview',enabled);root.classList.toggle('is-full-view',enabled);
+    if(shell){if(enabled)shell.dataset.erpFullView='true';else delete shell.dataset.erpFullView;}
+    fullViewButton?.setAttribute('aria-pressed',String(enabled));fullViewButton?.classList.toggle('is-active',enabled);
+    if(fullViewLabel)fullViewLabel.textContent=enabled?'Exit Full View':'Full View';
+    window.dispatchEvent(new Event('resize'));
+  }
+  fullViewButton?.addEventListener('click',()=>{if(!activeViewer)applyFullViewShell(!document.body.classList.contains('warehouse-3d-fullview'));});
+  document.addEventListener('keydown',event=>{if(!activeViewer&&event.key==='Escape'&&!event.defaultPrevented&&document.body.classList.contains('warehouse-3d-fullview'))fullViewButton?.click();});
+  void loadWarehouse(root.dataset.warehouseId || new URL(window.location.href).searchParams.get('warehouse_id'));
 
-  function initWarehouse(THREE, OrbitControls, initialLayout, rackCamera) {
+  function initWarehouse(THREE, OrbitControls, initialLayout, rackCamera, realisticModule, navigationModule) {
+    const lifetime = new AbortController();
+    const listen = (target, type, handler, options = {}) => target?.addEventListener(type, handler, {...options, signal:lifetime.signal});
+    let realistic = null, navigation = null, viewerVisible = true;
+    const byId = id => document.getElementById(id);
+    const levelControls = byId('warehouseLevelControls'), emptySelection = byId('warehouseSelectionEmpty');
+    let geometryVersion = initialLayout.geometry_version || '';
+    let searchRequestVersion = 0, searchAbort = null;
+    const searchMaterial = new THREE.MeshBasicMaterial({color:0xe6ac22, transparent:true, opacity:.3, depthWrite:false});
+    let roofVisible = false, stockVisible = true, labelsVisible = true;
+    const openInterior = enabled => {
+      realistic?.setInterior(enabled);
+      if(enabled && roofVisible){roofVisible=false;realistic?.setRoofVisible(false);byId('warehouseRoof')?.setAttribute('aria-pressed','false');byId('warehouseRoof')?.classList.remove('is-active');}
+    };
+    for(const [id,enabled] of [['warehouseRoof',false],['warehouseStockToggle',true],['warehouseLabels',true]]){byId(id)?.setAttribute('aria-pressed',String(enabled));byId(id)?.classList.toggle('is-active',enabled);}
     const geometry = initialLayout.geometry;
     const visualLayout = initialLayout.visual_layout || {objects:[], floor_width:null, floor_depth:null};
     const config = Object.freeze({
@@ -180,18 +253,20 @@
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xe7edf4);
-    scene.fog = new THREE.Fog(0xe7edf4, 82, 190);
+    scene.fog = new THREE.Fog(0xe7edf4, 103, 235);
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 300);
 
-    const rackDepth = 1.75;
+    const floorWidth=Number(visualLayout.floor_width),floorDepth=Number(visualLayout.floor_depth);
+    const savedRacks=(visualLayout.objects||[]).filter(row=>row.type==='RACK'&&row.active!==false&&[row.width,row.depth,row.height].every(value=>Number.isFinite(Number(value))&&Number(value)>0));
+    if(!Number.isFinite(floorWidth)||!Number.isFinite(floorDepth)||floorWidth<=0||floorDepth<=0||!savedRacks.length){
+      fail('The published warehouse dimensions are incomplete. Use Layout Designer to save valid physical dimensions.',true);return null;
+    }
+    const rackDepth=Number(savedRacks[0].width);
     const warehouse = {
-      // MW physical footprint comes from the authoritative sketch-based visual
-      // layout. Rack/Bay existence remains dynamic from Location Master, but the
-      // old symmetrical row footprint no longer influences world dimensions.
-      width: Math.max(9.5, Number(visualLayout.floor_width || 40)),
-      depth: Math.max(12, Number(visualLayout.floor_depth || 70)),
-      rackHeight: Math.max(7.5, Math.max(1, config.levelCodes.length) * 1.45 + 1.35),
-      bayDepth: 4.15,
+      width:floorWidth,
+      depth:floorDepth,
+      rackHeight:Math.max(...savedRacks.map(row=>Number(row.height))),
+      bayDepth:Number(savedRacks[0].depth),
       rackDepth,
     };
 
@@ -211,7 +286,9 @@
     // the scene gains depth without turning every shelf into an expensive caster.
     const allowSoftShadows = !window.matchMedia('(max-width: 820px)').matches && (navigator.hardwareConcurrency || 4) >= 4;
     renderer.shadowMap.enabled = allowSoftShadows;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.domElement.id='warehouseWebGLCanvas';
+    renderer.domElement.setAttribute('aria-label','Interactive saved warehouse model');
     stage.prepend(renderer.domElement);
     renderer.domElement.style.cursor = 'grab';
 
@@ -221,24 +298,25 @@
     // untouched, as do wheel zoom and all camera limits.
     controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
     controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
-    renderer.domElement.addEventListener('contextmenu', event => event.preventDefault());
+    listen(renderer.domElement, 'contextmenu', event => event.preventDefault());
     controls.enableDamping = true;
     controls.dampingFactor = .075;
     controls.enablePan = true;
     controls.screenSpacePanning = false;
-    controls.minDistance = 4.5;
+    controls.minDistance = 1.2;
     controls.maxDistance = Math.max(110, warehouse.depth * 2.2);
     controls.minPolarAngle = .05;
     controls.maxPolarAngle = Math.PI / 2 - .035;
 
-    const hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x8e9aa8, 1.55);
+    const hemisphereLight = new THREE.HemisphereLight(0xf5f8ff, 0x747880, 1.38);
     scene.add(hemisphereLight);
     const ambientLight = new THREE.AmbientLight(0xffffff, .28);
     scene.add(ambientLight);
-    const key = new THREE.DirectionalLight(0xfffbf2, 2.55);
-    key.position.set(-28, 42, -32);
+    const key = new THREE.DirectionalLight(0xfff3e3, 2.28);
+    key.position.set(-21, 54, -25);
     key.castShadow = allowSoftShadows;
-    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.normalBias = .024;
     const shadowSpan = Math.max(22, Math.max(warehouse.width, warehouse.depth) * .72);
     key.shadow.camera.left = -shadowSpan;
     key.shadow.camera.right = shadowSpan;
@@ -270,6 +348,7 @@
       strip.userData.decorativeCeilingLight = true;
       ceilingLightGroup.add(strip);
     }
+    ceilingLightGroup.visible = false;
     scene.add(ceilingLightGroup);
 
     const lightingState = {
@@ -298,11 +377,12 @@
       if (label) label.textContent = `Lights ${lightingState.enabled ? 'ON' : 'OFF'}`;
     };
     const applyLightingBlend = blend => {
+      realistic?.setLightingBlend(blend);
       const value = THREE.MathUtils.clamp(blend, 0, 1);
-      hemisphereLight.intensity = THREE.MathUtils.lerp(.30, 1.55, value);
+      hemisphereLight.intensity = THREE.MathUtils.lerp(.30, 1.38, value);
       ambientLight.intensity = THREE.MathUtils.lerp(.10, .28, value);
-      key.intensity = THREE.MathUtils.lerp(.34, 2.55, value);
-      fill.intensity = THREE.MathUtils.lerp(.08, 1.18, value);
+      key.intensity = THREE.MathUtils.lerp(.34, 2.28, value);
+      fill.intensity = THREE.MathUtils.lerp(.08, 1.02, value);
       backLight.intensity = THREE.MathUtils.lerp(.04, .52, value);
       renderer.toneMappingExposure = THREE.MathUtils.lerp(.70, 1.04, value);
       workingColor.copy(lightSceneOff).lerp(lightSceneOn, value);
@@ -334,7 +414,7 @@
       }
     };
     setWarehouseLights(lightingState.enabled, {immediate:true});
-    lightsToggle?.addEventListener('click', () => setWarehouseLights(!lightingState.enabled));
+    listen(lightsToggle, 'click', () => setWarehouseLights(!lightingState.enabled));
 
     const rackGroup = new THREE.Group();
     rackGroup.name = 'WarehouseRacks';
@@ -351,7 +431,7 @@
     const orange = new THREE.MeshStandardMaterial({color:0xe47d22, roughness:.46, metalness:.12});
     const shelfMaterial = new THREE.MeshStandardMaterial({color:0xbfc9d3, roughness:.68, metalness:.22});
     const floorMaterial = new THREE.MeshStandardMaterial({color:0xdfe5ea, roughness:.72, metalness:.03});
-    const levelMaterial = new THREE.MeshBasicMaterial({color:0x94a3b8, transparent:true, opacity:.045, depthWrite:false});
+    const levelMaterial = new THREE.MeshBasicMaterial({color:0x94a3b8, transparent:true, opacity:0, depthWrite:false, visible:false});
     const hoverMaterial = new THREE.MeshBasicMaterial({color:0x536dfe, transparent:true, opacity:.14, depthWrite:false});
     const relocationSourceMaterial = new THREE.MeshBasicMaterial({color:0xdc2626, transparent:true, opacity:.34, depthWrite:false});
     const relocationDestinationMaterial = new THREE.MeshBasicMaterial({color:0x16a34a, transparent:true, opacity:.46, depthWrite:false});
@@ -371,6 +451,7 @@
     floorGrid.material.transparent = true;
     floorGrid.material.opacity = .22;
     floorGrid.material.depthWrite = false;
+    floorGrid.visible = false;
     scene.add(floorGrid);
 
     const structureGroup = new THREE.Group();
@@ -380,8 +461,8 @@
     const shell = addPublishedStructures(THREE, structureGroup, visualLayout, warehouse, managementTargets);
     root.dispatchEvent(new CustomEvent('apex:warehouse-visual-layout', {detail:visualLayout}));
     let hoveredArea = null, selectedArea = null;
-    const highlightAreas = () => managementTargets.forEach(mesh => {mesh.material.opacity = mesh===hoveredArea||mesh===selectedArea ? .48 : .22;});
-    root.addEventListener('apex:warehouse-area-selected', event => {
+    const highlightAreas = () => managementTargets.forEach(mesh => {mesh.material.opacity = mesh===hoveredArea||mesh===selectedArea ? .48 : mesh.userData.searchMatch ? .42 : .22;});
+    listen(root, 'apex:warehouse-area-selected', event => {
       const key=event.detail?.key;
       selectedArea=managementTargets.find(mesh=>mesh.userData.managementArea.key===key || mesh.userData.managementArea.settings?.structural_role===`${key}_area`) || null;
       highlightAreas();
@@ -407,7 +488,7 @@
       THREE, rackGroup, visualLayout, warehouse, config, shared,
       blue, orange, shelfMaterial, levelMaterial, clickableLevels, adaptiveLabels, byCode
     );
-    addOrientationSprites(THREE, scene, warehouse);
+    addOrientationSprites(THREE, scene, warehouse, visualLayout);
 
     const selectionOutline = new THREE.LineSegments(
       new THREE.EdgesGeometry(shared.levelHit),
@@ -417,11 +498,21 @@
     selectionOutline.renderOrder = 6;
     rackGroup.add(selectionOutline);
 
+    // Classification is supplied for the whole shelf by the same physical
+    // stock query as the inventory panel. Never infer it from a batch page.
+    const setShelfStock = (mesh, state) => {
+      if (!state) return false;
+      const changed = mesh.userData.cartonState !== state;
+      mesh.userData.cartonState = state;
+      mesh.userData.hasStock = state !== 'empty';
+      return changed;
+    };
     const layoutByCode = new Map((initialLayout.positions || []).map(row => [row.position_code, row]));
     byCode.forEach((mesh, code) => {
       const row = layoutByCode.get(code);
-      if (!row) {
+      if (!row || row.mapped === false) {
         mesh.visible = false;
+        mesh.userData.active = false; mesh.userData.locationId = null;
         return;
       }
       Object.assign(mesh.userData, {
@@ -430,12 +521,16 @@
         locationRef:row.location_ref,
         locationLabel:row.location_label,
         hasStock:Boolean(row.has_stock),
+        cartonState:row.carton_state,
       });
       mesh.material = levelMaterial;
     });
 
     rackGroup.updateMatrixWorld(true);
-    syncSymbolicCartons(THREE, cartonGroup, byCode, shared.carton, cartonMaterial);
+    realistic = realisticModule.decorateWarehouse(THREE, {scene,renderer,visualLayout,warehouse,rackGroup,structureGroup,cartonGroup,byCode,allowSoftShadows,floor});
+    realistic.setLightingBlend(lightingState.blend);
+    realistic.setRoofVisible(roofVisible);
+    realistic.updateStock(byCode);
 
     const contentBounds = new THREE.Box3().setFromObject(rackGroup);
     if (structureGroup.children.length) contentBounds.union(new THREE.Box3().setFromObject(structureGroup));
@@ -448,6 +543,9 @@
     const contentCenter = contentBounds.getCenter(new THREE.Vector3());
     const contentSize = contentBounds.getSize(new THREE.Vector3());
 
+    // Group the far-view labels only when the published layout supplies
+    // actual face and row names. Keep individual labels for custom bays.
+    addOverviewLabels(THREE, scene, adaptiveLabels, visualLayout);
     // Decorative workers are intentionally independent of ERP employee/stock data.
     // One low-poly prototype is cloned twice and all movement runs inside the map's
     // existing render loop on a small safe-waypoint graph derived from visual geometry.
@@ -455,7 +553,7 @@
       enabled:readSessionToggle(WAREHOUSE_PEOPLE_SESSION_KEY, true),
       defaultCount:2,
       maxCount:3,
-      castShadows:allowSoftShadows,
+      castShadows:false,
     });
     const syncPeopleToggle = () => {
       if (!peopleToggle) return;
@@ -471,7 +569,7 @@
       syncPeopleToggle();
     };
     syncPeopleToggle();
-    peopleToggle?.addEventListener('click', () => setWarehousePeople(!workerSystem.enabled));
+    listen(peopleToggle, 'click', () => setWarehousePeople(!workerSystem.enabled));
 
     // One reusable high-priority label is used for the selected shelf.
     // Its texture changes only when selection changes; no label DOM/sprite churn occurs per frame.
@@ -527,29 +625,19 @@
     };
     const observer = new ResizeObserver(resize);
     observer.observe(stage);
+    const intersectionObserver = new IntersectionObserver(entries => {
+      viewerVisible = entries.some(entry => entry.isIntersecting);
+      if (!viewerVisible) {if(animationFrameId)cancelAnimationFrame(animationFrameId);animationFrameId=0;navigation?.stopTour();}
+      else if (!pageDisposed && !document.hidden && !animationFrameId) {lastFrameAt=performance.now();animationFrameId=requestAnimationFrame(animate);}
+    }, {threshold:0});
+    intersectionObserver.observe(stage);
     resize();
 
     const setFullView = active => {
-      fullViewActive = Boolean(active);
-      document.body.classList.toggle('warehouse-3d-fullview', fullViewActive);
-      root.classList.toggle('is-full-view', fullViewActive);
-      if (fullViewButton) {
-        fullViewButton.classList.toggle('is-active', fullViewActive);
-        fullViewButton.setAttribute('aria-pressed', fullViewActive ? 'true' : 'false');
-        fullViewButton.title = fullViewActive ? 'Exit focused 3D Full View' : 'Open focused 3D Full View';
-      }
-      if (fullViewLabel) fullViewLabel.textContent = fullViewActive ? 'Exit Full View' : 'Full View';
-      // Application-level Full View never reloads the page or resets current
-      // Warehouse/search/selection state. ResizeObserver handles the canvas; this
-      // explicit pass makes the transition immediate on browsers that batch it.
-      requestAnimationFrame(resize);
+      fullViewActive=Boolean(active);applyFullViewShell(fullViewActive);requestAnimationFrame(resize);
     };
-    fullViewButton?.addEventListener('click', () => setFullView(!fullViewActive));
-    document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || !fullViewActive || event.defaultPrevented) return;
-      if (relocationModal?.classList.contains('open')) return;
-      setFullView(false);
-    });
+    listen(fullViewButton, 'click', () => setFullView(!fullViewActive));
+
 
     const rackRowKey = mesh => String(mesh?.userData?.rowKey || mesh?.parent?.userData?.rowKey || mesh?.userData?.rackCode || '');
     const restoreRackRowVisibility = () => {
@@ -558,38 +646,15 @@
         if (child?.userData?.visualRack) child.visible = true;
       });
       clickableLevels.forEach(mesh => { mesh.userData.smartFocusHidden = false; });
-      cartonGroup.children.forEach(carton => { carton.visible = true; });
+      realistic?.syncVisibility();
     };
     const applySmartFocus = mesh => {
-      if (!mesh || relocationState) {
-        restoreRackRowVisibility();
-        return;
-      }
-      const rowKey = rackRowKey(mesh);
-      if (!rowKey) {
-        restoreRackRowVisibility();
-        return;
-      }
       restoreRackRowVisibility();
-      smartFocusRowKey = rowKey;
-      rackGroup.children.forEach(child => {
-        if (!child?.userData?.visualRack) return;
-        child.visible = String(child.userData.rowKey || child.userData.rackCode || '') === rowKey;
-      });
-      clickableLevels.forEach(level => {
-        level.userData.smartFocusHidden = rackRowKey(level) !== rowKey;
-      });
-      cartonGroup.children.forEach(carton => {
-        carton.visible = String(carton.userData.rowKey || '') === rowKey;
-      });
-      if (hovered && hovered.userData.smartFocusHidden) {
-        if (hovered !== selected) hovered.material = levelMaterial;
-        hovered = null;
-        if (hoverChip) hoverChip.hidden = true;
-      }
+      smartFocusRowKey = mesh ? rackRowKey(mesh) : null;
+      realistic?.syncVisibility();
     };
     const isFocusInteractiveMesh = mesh => Boolean(
-      mesh?.userData?.active &&
+      mesh?.visible !== false && mesh?.userData?.active && mesh.userData.locationId &&
       !mesh.userData.smartFocusHidden &&
       mesh.parent?.visible !== false
     );
@@ -610,67 +675,43 @@
       ) * margin;
     };
 
+    const configuredEntrances = (visualLayout.objects || []).filter(row => row.active !== false && ['DOOR','LOADING_DOOR'].includes(row.type));
+    const entranceObject = configuredEntrances.find(row => /main|entrance|entry/i.test(`${row.label || ''} ${row.settings?.role || ''}`)) || configuredEntrances[0];
+    const entranceCenter = entranceObject ? new THREE.Vector3(Number(entranceObject.x || 0), 1.8, Number(entranceObject.z || 0)) : new THREE.Vector3(0, 1.8, -warehouse.depth / 2);
+    const frontSide = Math.abs(entranceCenter.x) / warehouse.width > Math.abs(entranceCenter.z) / warehouse.depth ? (entranceCenter.x < 0 ? 'left' : 'right') : (entranceCenter.z < 0 ? 'front' : 'back');
+    const frontNormal = new THREE.Vector3(frontSide === 'left' ? -1 : frontSide === 'right' ? 1 : 0, 0, frontSide === 'front' ? -1 : frontSide === 'back' ? 1 : 0);
     const getPreset = name => {
-      const center = contentCenter.clone();
-      const size = contentSize.clone();
-      if (name === 'front-overview') {
-        // Fit all eight actual model corners in a front perspective, including
-        // depth foreshortening. This works for wide and deep warehouse layouts.
-        const direction=new THREE.Vector3(0,.42,-1).normalize();
-        const right=new THREE.Vector3(1,0,0),up=new THREE.Vector3().crossVectors(direction,right).normalize();
-        const tanH=Math.tan(horizontalFov()/2),tanV=Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
-        let distance=6;
-        for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){
-          const corner=new THREE.Vector3(x*size.x/2,y*size.y/2,z*size.z/2);
-          distance=Math.max(distance,corner.dot(direction)+Math.abs(corner.dot(right))*1.12/tanH,
-            corner.dot(direction)+Math.abs(corner.dot(up))*1.12/tanV);
+      const center = contentCenter.clone(), size = contentSize.clone();
+      if (name === 'overview' || name === 'front-overview') {
+        const direction = frontNormal.clone().multiplyScalar(1).add(new THREE.Vector3(.12, .66, 0)).normalize();
+        const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0,1,0), direction).normalize();
+        const up = new THREE.Vector3().crossVectors(direction, right).normalize();
+        const tanH = Math.tan(horizontalFov()/2), tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
+        let distance = 6;
+        for (const x of [-1,1]) for (const y of [-1,1]) for (const z of [-1,1]) {
+          const corner = new THREE.Vector3(x*size.x/2,y*size.y/2,z*size.z/2);
+          distance = Math.max(distance,corner.dot(direction)+Math.abs(corner.dot(right))*1.1/tanH,corner.dot(direction)+Math.abs(corner.dot(up))*1.1/tanV);
         }
-        controls.maxDistance=Math.max(controls.maxDistance,distance*1.2);
-        camera.far=Math.max(camera.far,distance+size.length()*2+20);camera.updateProjectionMatrix();
-        return {position:center.clone().addScaledVector(direction,distance),target:center,wall:{top:false,hidden:'front'}};
+        controls.maxDistance = Math.max(controls.maxDistance,distance*1.25);
+        camera.far = Math.max(camera.far,distance+size.length()*2+20); camera.updateProjectionMatrix();
+        return {position:center.clone().addScaledVector(direction,distance),target:center,wall:{top:false,hidden:frontSide}};
       }
       if (name === 'top') {
-        const distance = fitDistance(warehouse.width + 1.2, warehouse.depth + 1.2, 1.04);
-        return {
-          position:new THREE.Vector3(center.x, Math.max(center.y + distance, warehouse.rackHeight + 8), center.z + .01),
-          target:new THREE.Vector3(center.x, 0, center.z),
-          wall:{top:true, hidden:null},
-        };
+        const distance = fitDistance(warehouse.width+1.2,warehouse.depth+1.2,1.06);
+        return {position:new THREE.Vector3(center.x,Math.max(center.y+distance,warehouse.rackHeight+8),center.z+.01),target:new THREE.Vector3(center.x,0,center.z),wall:{top:true,hidden:null}};
       }
-      if (name === 'entrance' || name === 'back') {
-        const distance = fitDistance(size.x + 5, size.y + 3, 1.08) + size.z / 2;
-        // The MW floor-plan uses increasing world X for physical LEFT → RIGHT.
-        // A camera looking toward +Z reverses that horizontal reading on screen.
-        // Approach the warehouse from +Z for the Entrance preset so the SAME
-        // current geometry reads LEFT → RIGHT without mirroring/moving racks.
-        // Back remains the exact complementary view from the opposite side.
-        const sign = name === 'entrance' ? 1 : -1;
-        return {
-          position:new THREE.Vector3(center.x, center.y + Math.max(2.5, size.y * .25), center.z + sign * distance),
-          target:new THREE.Vector3(center.x, center.y * .82, center.z),
-          wall:{top:false, hidden:name === 'entrance' ? 'back' : 'front'},
-        };
+      if (name === 'entrance') {
+        // Look in from just inside the saved doorway, clear of its shutter.
+        // The existing navigation guard resolves any obstruction at this point.
+        const position = entranceCenter.clone().addScaledVector(frontNormal, -1.25);
+        position.y = 2.8;
+        return {position,target:new THREE.Vector3(center.x,2.8,center.z),wall:{top:false,hidden:frontSide}};
       }
-      if (name === 'left' || name === 'right') {
-        const distance = fitDistance(size.z + 5, size.y + 3, 1.08) + size.x / 2;
-        const sign = name === 'left' ? -1 : 1;
-        return {
-          position:new THREE.Vector3(center.x + sign * distance, center.y + Math.max(2.8, size.y * .28), center.z),
-          target:new THREE.Vector3(center.x, center.y * .82, center.z),
-          wall:{top:false, hidden:name},
-        };
-      }
-      const projectedHorizontal = (size.x + size.z) * .72;
-      const projectedVertical = size.y + Math.min(size.z * .36, 18);
-      const distance = fitDistance(projectedHorizontal, projectedVertical, 1.02) + Math.min(size.x, size.z) * .18;
-      // View from the back-right so world -X (Office / A-B / C-D start) is
-      // visually on the LEFT and the warehouse reads naturally LEFT → RIGHT.
-      const direction = new THREE.Vector3(1, .72, 1).normalize();
-      return {
-        position:center.clone().add(direction.multiplyScalar(distance)),
-        target:new THREE.Vector3(center.x, Math.max(1.5, center.y * .78), center.z),
-        wall:{top:false, hidden:'back'},
-      };
+      const direction = name === 'back' ? frontNormal.clone().negate() : new THREE.Vector3(name === 'left' ? -1 : 1,0,0);
+      const horizontalSpan = direction.x ? size.z : size.x, depthSpan = direction.x ? size.x : size.z;
+      const distance = fitDistance(horizontalSpan+4,size.y+3,1.1)+depthSpan/2;
+      const position = center.clone().addScaledVector(direction,distance);position.y=center.y+Math.max(2.8,size.y*.3);
+      return {position,target:new THREE.Vector3(center.x,Math.max(1.6,center.y*.8),center.z),wall:{top:false,hidden:direction.x<0?'left':direction.x>0?'right':direction.z<0?'front':'back'}};
     };
 
     const activateViewButton = name => {
@@ -679,9 +720,15 @@
       });
     };
 
+    let statePainted=false;
     const setWallPolicy = (hidden, top = false, mode = 'fixed') => {
       wallState.mode = mode;
       wallState.fixedHidden = hidden || null;
+      // Apply the initial cutaway before the first render, including snapshots.
+      if (!statePainted && mode==='fixed') {
+        for (const [name,wall] of Object.entries(shell.walls)) wall.material.opacity=top ? .54 : (name===hidden ? 0 : .78);
+        statePainted=true;
+      }
       wallState.top = Boolean(top);
       if (mode === 'fixed') wallState.currentHidden = hidden || null;
     };
@@ -689,7 +736,7 @@
     const setSearchNavBusy = busy => {
       searchBusy = Boolean(busy);
       if (searchPrev) searchPrev.disabled = searchBusy || searchIndex <= 0;
-      if (searchNext) searchNext.disabled = searchBusy || searchIndex < 0 || searchIndex >= searchResults.length - 1;
+      if (searchNext) searchNext.disabled = searchBusy || searchResults.length === 0 || searchIndex >= searchResults.length - 1;
     };
 
     const startCameraTween = (toPosition, toTarget, options = {}) => {
@@ -714,6 +761,8 @@
     };
 
     const animateCameraTo = name => {
+      navigation?.stop();
+      openInterior(name === 'entrance' || name === 'top');
       const view = getPreset(name);
       if (!view) return;
       // Preset navigation leaves close shelf-label focus mode. Selection data may remain,
@@ -737,14 +786,15 @@
     setCameraInstant('overview');
 
     document.querySelectorAll('[data-camera-view]').forEach(button => {
-      button.addEventListener('click', () => animateCameraTo(button.dataset.cameraView));
+      listen(button, 'click', () => animateCameraTo(button.dataset.cameraView));
     });
-    document.querySelector('[data-camera-reset]')?.addEventListener('click', () => {
+    listen(document.querySelector('[data-camera-reset]'), 'click', () => {
       clearSearchState({clearInput:true, clearSelection:true});
       animateCameraTo('front-overview');
     });
 
     controls.addEventListener('start', () => {
+      navigation?.stopTour();
       cameraTween = null;
       setSearchNavBusy(false);
       setWallPolicy(null, false, 'dynamic');
@@ -755,6 +805,14 @@
       if (!selectedStatus) return;
       selectedStatus.textContent = text;
       selectedStatus.className = `warehouse-phase-pill is-${kind}`;
+    };
+
+    const showStockStatus = mesh => {
+      const {cartonState, hasStock} = mesh.userData;
+      if (!hasStock) setStatusPill('Empty', 'empty');
+      else if (cartonState === 'mixed') setStatusPill('Mixed stock', 'mixed');
+      else if (cartonState === 'expired') setStatusPill('Expired stock', 'expired');
+      else setStatusPill(cartonState === 'non_expired' ? 'Non-expired' : 'Stock Present', 'stock');
     };
 
     const stockCommitmentText = () => ''; // Physical relocation retains active reservation links.
@@ -798,11 +856,15 @@
       if (stockEmpty) stockEmpty.hidden = true;
       if (stockPagination) stockPagination.hidden = true;
       if (relocateAction) relocateAction.hidden = true;
+      byId('warehouseStockClassifications').hidden = true;
     };
 
     const clearSelection = () => {
       if (relocationState) return;
       selected = null;
+      if (emptySelection) emptySelection.hidden = false;
+      levelControls?.replaceChildren();
+      byId('warehouseRefocus').disabled = true;
       selectedStock = null;
       focusLabelMode = false;
       selectionOutline.visible = false;
@@ -811,7 +873,7 @@
       activePreviewQuery = '';
       restoreRackRowVisibility();
       if (hovered) {
-        hovered.material = levelMaterial;
+        hovered.material = searchHighlights?.has(String(hovered.userData.locationId)) ? searchMaterial : levelMaterial;
         hovered = null;
       }
       if (hoverChip) hoverChip.hidden = true;
@@ -823,7 +885,44 @@
       clearStockPanel();
     };
 
+    const batchSection = byId('warehouseItemBatches');
+    const batchHome = batchSection.parentElement;
+    // Personal table designs can apply pixel widths with inline !important.
+    // Translate those widths to responsive shares within this inspector only.
+    // Keep saved preferences, cell formatting and column identities intact.
+    const batchTable = byId('warehouseBatchTable');
+    const fitBatchDesign = () => {
+      if (!batchTable.style.width.endsWith('px')) return;
+      const columns = [...batchTable.querySelectorAll('colgroup > col')];
+      const widths = columns.map(col => parseFloat(col.style.width) || 0);
+      const total = widths.reduce((sum, width) => sum + width, 0);
+      if (columns.length !== 4 || !total) return;
+      const minimum = [30, 20, 20, 22];
+      const shares = widths.map((value, i) => Math.max(value / total * 100 - minimum[i], 0));
+      const extra = shares.reduce((sum, value) => sum + value, 0);
+      const spare = 100 - minimum.reduce((sum, value) => sum + value, 0);
+      for (const node of [batchTable, ...batchTable.querySelectorAll('col, th, td')]) {
+        for (const prop of ['width', 'min-width', 'max-width']) node.style.removeProperty(prop);
+      }
+      // A full-page design supplies desktop padding and may prohibit wrapping.
+      // Use the compact cell metrics here even when that design is active.
+      for (const cell of batchTable.querySelectorAll('th, td')) {
+        for (const prop of ['padding', 'font-size', 'line-height', 'white-space', 'overflow-wrap', 'word-break']) {
+          cell.style.removeProperty(prop);
+        }
+      }
+      columns.forEach((col, i) => {
+        col.style.setProperty('width', (minimum[i] + shares[i] * spare / extra) + '%', 'important');
+      });
+    };
+    const batchDesignObserver = new MutationObserver(fitBatchDesign);
+    batchDesignObserver.observe(batchTable, {attributes:true, attributeFilter:['style']});
+    lifetime.signal.addEventListener('abort', () => batchDesignObserver.disconnect(), {once:true});
+    fitBatchDesign();
     const resetBatchPanel = () => {
+      if (batchSection.parentElement !== batchHome) batchHome.append(batchSection);
+      stockRows.querySelectorAll('.warehouse-inline-batches').forEach(row => row.remove());
+      batchSection.hidden = true;
       ++batchRequestVersion; selectedItem=null; selectedBatchPage=1; selectedStock=null;
       batchRows.replaceChildren(); batchWrap.hidden=true; batchPagination.hidden=true;
       batchSummary.textContent='';batchItem.hidden=true;batchItem.textContent='';
@@ -838,20 +937,20 @@
       if(!selectedItem||!selected?.userData.locationId)return;
       const itemId=String(selectedItem.item_id),locationId=String(selected.userData.locationId);
       const ticket=++batchRequestVersion;selectedBatchPage=page;
-      batchRows.replaceChildren();batchSummary.textContent='Loading…';batchItem.textContent=selectedItem.item_name;
+      batchRows.replaceChildren();batchSummary.textContent='Loading…';batchItem.textContent=selectedItem.item_name;batchSection.hidden=false;
       batchHint.hidden=false;batchHint.textContent='Loading batch details…';batchWrap.hidden=true;
       batchPagination.hidden=true;selectedStock=null;updateRelocateAction();
       const url=stockUrlTemplate.replace('__LOCATION_ID__',encodeURIComponent(locationId));
       try{
         const data=await fetchJson(withQuery(url,new URLSearchParams({view:'batches',item_id:itemId,page:String(page)}).toString()));
         if(ticket!==batchRequestVersion||String(selected?.userData.locationId)!==locationId||String(selectedItem?.item_id)!==itemId)return;
-        batchRows.replaceChildren();batchItem.hidden=false;batchItem.textContent=selectedItem.item_name;
+        batchRows.replaceChildren();batchItem.hidden=true;batchItem.textContent=selectedItem.item_name;
         batchSummary.textContent=`${data.total_rows} batch${Number(data.total_rows)===1?'':'es'} · ${qty(data.total_qty)} pcs`;
         batchTotal.textContent=qty(data.total_qty);
         const rows=data.rows||[];
         rows.forEach(row=>{
           row={...row,inventory_allocation_id:row.allocation_id_exact||String(row.inventory_allocation_id),inventory_receipt_id:row.receipt_id_exact||String(row.inventory_receipt_id),location_id:locationId,location_label:data.location?.label||''};
-          const tr=document.createElement('tr');tr.dataset.inventoryAllocationId=row.inventory_allocation_id;tr.dataset.inventoryReceiptId=row.inventory_receipt_id;
+          const tr=document.createElement('tr');tr.id=`warehouse-batch-${locationId}-${row.inventory_allocation_id}`;tr.dataset.inventoryAllocationId=row.inventory_allocation_id;tr.dataset.inventoryReceiptId=row.inventory_receipt_id;
           tr.innerHTML=`<td title="${escapeHtml(row.batch||'—')}">${escapeHtml(row.batch||'—')}</td><td>${batchDate(row.mfg_iso)}</td><td>${batchDate(row.exp_iso)}</td><td>${qty(row.remaining_qty)}</td>`;
           if(canRelocate){tr.className='is-stock-selectable';tr.tabIndex=0;tr.setAttribute('role','button');tr.setAttribute('aria-label',`Select batch ${row.batch||'—'}, ${qty(row.remaining_qty)} pcs for relocation`);tr.onclick=()=>setSelectedStock(row);tr.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedStock(row);}};}
           batchRows.append(tr);
@@ -860,12 +959,15 @@
         if(Number(data.pages)>1){batchPagination.hidden=false;batchPage.textContent=`Page ${data.page} of ${data.pages}`;batchPrev.disabled=data.page<=1;batchNext.disabled=data.page>=data.pages;}
       }catch(error){if(ticket!==batchRequestVersion)return;batchHint.hidden=false;batchHint.textContent='Unable to load batch details. Select the item to retry.';}
     };
-    batchPrev?.addEventListener('click',()=>renderBatches(Math.max(1,selectedBatchPage-1)));
-    batchNext?.addEventListener('click',()=>renderBatches(selectedBatchPage+1));
+    listen(batchPrev, 'click',()=>renderBatches(Math.max(1,selectedBatchPage-1)));
+    listen(batchNext, 'click',()=>renderBatches(selectedBatchPage+1));
     const chooseItem = row => {
       if(relocationState)return;
       selectedItem=row;selectedStock=null;updateRelocateAction();
       stockRows.querySelectorAll('[data-item-id]').forEach(tr=>{const active=tr.dataset.itemId===String(row.item_id);tr.classList.toggle('is-selected-item',active);tr.setAttribute('aria-selected',String(active));});
+      const parentRow = [...stockRows.querySelectorAll('tr[data-item-id]')].find(tr => tr.dataset.itemId === String(row.item_id));
+      stockRows.querySelectorAll('.warehouse-inline-batches').forEach(tr => {if(tr.contains(batchSection))batchHome.append(batchSection);tr.remove();});
+      if (parentRow) {const detailRow=document.createElement('tr');detailRow.id=`warehouse-item-batches-${selected.userData.locationId}-${row.item_id}`;detailRow.className='warehouse-inline-batches';const cell=document.createElement('td');cell.append(batchSection);detailRow.append(cell);parentRow.after(detailRow);batchSection.hidden=false;}
       void renderBatches(1);
     };
     const renderStock = async (page, options = {}) => {
@@ -879,15 +981,17 @@
       if (previewQuery) query.set('preview_q', previewQuery);
       try {
         const data = await fetchJson(withQuery(url, query.toString()));
+        if (pageDisposed) return;
         if (requestVersion !== stockRequestVersion || String(selected?.userData.locationId) !== requestedLocationId) return;
         stockPanel.hidden = false;
         if (selectedQty) selectedQty.textContent = data.status === 'STOCK_EXISTS' ? `${qty(data.total_qty)} pcs` : 'Empty';
         stockSummary.textContent = `${data.item_count} item${Number(data.item_count) === 1 ? '' : 's'} · ${qty(data.total_qty)} pcs`;
+        if(batchSection.parentElement!==batchHome)batchHome.append(batchSection);
         stockRows.replaceChildren();
         (data.rows||[]).forEach(row=>{
-          const tr=document.createElement('tr');tr.dataset.itemId=String(row.item_id);tr.className='is-item-selectable';tr.tabIndex=0;tr.setAttribute('role','button');
+          const tr=document.createElement('tr');tr.id=`warehouse-item-${requestedLocationId}-${row.item_id}`;tr.dataset.itemId=String(row.item_id);tr.className='is-item-selectable';tr.tabIndex=0;tr.setAttribute('role','button');
           const active=String(selectedItem?.item_id)===String(row.item_id);tr.classList.toggle('is-selected-item',active);tr.setAttribute('aria-selected',String(active));
-          tr.innerHTML=`<td>${escapeHtml(row.item_name)}</td>`;tr.onclick=()=>chooseItem(row);tr.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();chooseItem(row);}};stockRows.append(tr);
+          tr.innerHTML=`<td><span class="warehouse-item-name">${escapeHtml(row.item_name)}</span><span class="warehouse-item-quantity"><span>Physical stock</span><strong>${qty(row.remaining_qty ?? row.current_stock_qty ?? 0)} pcs</strong></span><span class="warehouse-item-quantity"><span>View batch details</span><span aria-hidden="true">⌄</span></span></td>`;tr.onclick=()=>chooseItem(row);tr.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();chooseItem(row);}};stockRows.append(tr);
         });
         if (stockEmpty) {stockEmpty.hidden = Boolean(data.rows?.length);stockEmpty.textContent = 'No current stock at this exact Location.';}
         if (stockPagination) {
@@ -897,8 +1001,10 @@
           if (stockNext) stockNext.disabled = data.page >= data.pages;
           window.ApexPagination.enhance(stockPagination,{page:data.page,pages:data.pages,label:false,onPageChange:target=>renderStock(target,{previewQuery:activePreviewQuery})});
         }
-        setStatusPill(data.status === 'STOCK_EXISTS' ? 'Stock Present' : 'Empty', data.status === 'STOCK_EXISTS' ? 'stock' : 'empty');
-        if(selectedItem)void renderBatches(selectedBatchPage);
+        if (!previewQuery && setShelfStock(selected, data.carton_state)) realistic.updateStock(byCode);
+        showStockStatus(selected);
+        renderClassifications(data.quantities || {});
+        if(selectedItem && (data.rows||[]).some(row=>String(row.item_id)===String(selectedItem.item_id))) chooseItem(selectedItem); else {resetBatchPanel();}
       } catch (error) {
         if (requestVersion !== stockRequestVersion) return;
         stockRows.replaceChildren();resetBatchPanel();stockPanel.hidden = false;
@@ -918,9 +1024,9 @@
       selectionOutline.visible = true;
     };
 
-    root.addEventListener('apex:warehouse-aisle-focus-stock', event => {
-      const id=Number(event.detail?.location_id||0);
-      const mesh=managementTargets.find(m=>m.userData?.storageAisle===true && Number(m.userData.locationId||0)===id);
+    listen(root, 'apex:warehouse-aisle-focus-stock', event => {
+      const id=String(event.detail?.location_id||'');
+      const mesh=managementTargets.find(m=>m.userData?.storageAisle===true && String(m.userData.locationId||'')===id);
       if(!mesh)return;
       // Routed through the existing exact location/batch stock selector.
       clearSearchState({clearInput:false,clearSelection:false});
@@ -931,11 +1037,14 @@
       if (!mesh?.userData?.active || !mesh.userData.locationId) return;
       clearStockPanel();
       selected = mesh;
+      if (emptySelection) emptySelection.hidden = true;
+      byId('warehouseRefocus').disabled = false;
+      renderLevelControls(mesh);
       activePreviewQuery = String(options.previewQuery || '').trim();
       selectedStockPage = 1;
       if (!relocationState) applySmartFocus(mesh);
       placeSelectionOutline(mesh);
-      const focusText = mesh.userData.storageAisle ? (mesh.userData.locationLabel || 'Storage Aisle') : `${mesh.userData.rackCode || ''} — ${mesh.userData.levelCode || ''}`.trim();
+      const focusText = mesh.userData.storageAisle ? (mesh.userData.locationLabel || 'Storage Aisle') : mesh.userData.positionCode;
       updateTextSprite(THREE, selectedFocusLabel, focusText, {
         fontSize:52,
         background:'rgba(37,74,145,.97)',
@@ -954,7 +1063,7 @@
       if (selectedLocation) selectedLocation.textContent = mesh.userData.locationLabel || '—';
       if (selectedRef) selectedRef.textContent = mesh.userData.locationRef || '—';
       if (selectedQty) selectedQty.textContent = mesh.userData.hasStock ? 'Loading…' : 'Empty';
-      setStatusPill(mesh.userData.hasStock ? 'Stock Present' : 'Empty', mesh.userData.hasStock ? 'stock' : 'empty');
+      showStockStatus(mesh);
       renderStock(1, {previewQuery:activePreviewQuery});
     };
 
@@ -969,7 +1078,7 @@
       }
     };
 
-    const relocationLocationId = mesh => Number(mesh?.userData?.locationId || 0);
+    const relocationLocationId = mesh => String(mesh?.userData?.locationId || '');
 
     const isEligibleRelocationDestination = mesh => {
       if (!relocationState || !mesh?.visible || !mesh?.userData?.active) return false;
@@ -1008,16 +1117,15 @@
       try {
         const data = await fetchJson(relocationDestinationsUrl);
         if (!relocationState) return;
-        const serverEligible = new Set([...(data.free_location_ids || []), ...(data.occupied_location_ids || [])].map(Number).filter(Boolean));
+        const serverEligible = new Set([...(data.free_location_ids || []), ...(data.occupied_location_ids || [])].map(String).filter(Boolean));
         serverEligible.delete(sourceId);
         relocationState.eligibleLocationIds = serverEligible;
-        const occupied = new Set((data.occupied_location_ids || []).map(Number).filter(Boolean));
+        const freeIds = new Set((data.free_location_ids || []).map(String));
         byCode.forEach(mesh => {
           const id = relocationLocationId(mesh);
-          if (!id) return;
-          if ((data.free_location_ids || []).map(Number).includes(id)) mesh.userData.hasStock = false;
-          else if (occupied.has(id)) mesh.userData.hasStock = true;
+          if (id) setShelfStock(mesh, freeIds.has(id) ? 'empty' : data.carton_states?.[id]);
         });
+        realistic.updateStock(byCode);
         if (relocationState.destinationMesh && !isEligibleRelocationDestination(relocationState.destinationMesh)) {
           relocationState.destinationMesh = null;
           if (relocationSelectedDestination) { relocationSelectedDestination.hidden = true; relocationSelectedDestination.textContent = ''; }
@@ -1114,8 +1222,8 @@
 
     const applyRelocationDestination = (destinationMesh, {focus = false} = {}) => {
       if (!relocationState || !destinationMesh?.userData?.locationId) return false;
-      const sourceLocationId = Number(relocationState.sourceMesh?.userData?.locationId || 0);
-      const destinationLocationId = Number(destinationMesh.userData.locationId || 0);
+      const sourceLocationId = String(relocationState.sourceMesh?.userData?.locationId || '');
+      const destinationLocationId = String(destinationMesh.userData.locationId || '');
       if (!sourceLocationId || sourceLocationId === destinationLocationId) {
         showSearchMessage('Select a different destination location.', 'warning');
         return false;
@@ -1159,15 +1267,15 @@
     const meshForLocationId = locationId => {
       let found = null;
       byCode.forEach(mesh => {
-        if (!found && Number(mesh.userData.locationId || 0) === Number(locationId)) found = mesh;
+        if (!found && String(mesh.userData.locationId || '') === String(locationId)) found = mesh;
       });
-      if(!found) found=managementTargets.find(mesh=>mesh.userData?.storageAisle === true && Number(mesh.userData.locationId||0)===Number(locationId)) || null;
+      if(!found) found=managementTargets.find(mesh=>mesh.userData?.storageAisle === true && String(mesh.userData.locationId||'')===String(locationId)) || null;
       return found;
     };
 
     const selectTypedRelocationDestination = entry => {
       if (!relocationState || !entry?.id) return;
-      const mesh = meshForLocationId(Number(entry.id));
+      const mesh = meshForLocationId(String(entry.id));
       if (!mesh || !mesh.visible || !mesh.userData.active) {
         clearRelocationLocationResults();
         showSearchMessage('Active ERP destination exists but is not available in this 3D layout.', 'warning');
@@ -1178,7 +1286,7 @@
       // The committed active-location server lookup is authoritative; make the exact
       // BIGINT Location immediately eligible even if the overview snapshot is
       // still in flight. Confirmation revalidates again under row locks.
-      relocationState.eligibleLocationIds?.add(Number(entry.id));
+      relocationState.eligibleLocationIds?.add(String(entry.id));
       paintRelocationAvailability();
       if (applyRelocationDestination(mesh, {focus:mesh.userData.storageAisle!==true})) {
         showSearchMessage(`Destination selected: ${entry.label || mesh.userData.locationLabel || mesh.userData.positionCode}. Confirm when ready, or click another shelf to change it.`, 'info');
@@ -1190,13 +1298,13 @@
       relocationLocationResults.innerHTML = '';
       (rows || []).forEach(entry => {
         const button = document.createElement('button');
-        button.type = 'button';
+        button.type = 'button';button.id=`warehouse-relocation-destination-${entry.id}`;
         const label = document.createElement('strong');
         label.textContent = entry.label || entry.position_code || 'Location';
         const meta = document.createElement('small');
         meta.textContent = `${qty(entry.current_qty || 0)} pcs currently`;
         button.append(label, meta);
-        button.addEventListener('click', () => selectTypedRelocationDestination(entry));
+        listen(button, 'click', () => selectTypedRelocationDestination(entry));
         relocationLocationResults.appendChild(button);
       });
       relocationLocationResults.hidden = !(rows || []).length;
@@ -1208,7 +1316,7 @@
       const query = String(relocationLocationInput.value || '').trim();
       const lookupEpoch = ++relocationLookupEpoch;
       const lookupState = relocationState;
-      const sourceLocationId = Number(relocationState.sourceMesh?.userData?.locationId || 0);
+      const sourceLocationId = String(relocationState.sourceMesh?.userData?.locationId || '');
       if (relocationLocationFind) { relocationLocationFind.disabled = true; relocationLocationFind.textContent = 'Finding…'; }
       clearRelocationLocationResults();
       try {
@@ -1220,7 +1328,7 @@
           showSearchMessage(data.message || 'Location not found.', 'warning');
           return;
         }
-        const exact = data.exact_match_id ? rows.find(row => Number(row.id) === Number(data.exact_match_id)) : null;
+        const exact = data.exact_match_id ? rows.find(row => String(row.id) === String(data.exact_match_id)) : null;
         if (exact) {
           selectTypedRelocationDestination(exact);
           return;
@@ -1236,12 +1344,12 @@
       }
     };
 
-    const refreshLocationHasStock = async locationId => {
+    const refreshLocationStock = async locationId => {
       const mesh = meshForLocationId(locationId);
       if (!mesh) return null;
-      const url = stockUrlTemplate.replace('__LOCATION_ID__', encodeURIComponent(Number(locationId)));
-      const data = await fetchJson(withQuery(url, 'page=1'));
-      mesh.userData.hasStock = Number(data.total_qty || 0) > 0;
+      const url = stockUrlTemplate.replace('__LOCATION_ID__', encodeURIComponent(String(locationId)));
+      const data = await fetchJson(withQuery(url, 'view=items&page=1'));
+      setShelfStock(mesh, data.carton_state);
       return data;
     };
 
@@ -1283,13 +1391,13 @@
           reason,
         });
         committed = true;
+        if(pageDisposed)return;
         setRelocationModalOpen(false);
-        // Source may still hold unrelated stock. Refresh only that affected shelf;
-        // destination is guaranteed occupied by the committed moved stock and its
-        // detailed panel is refreshed by selectMesh() below.
-        await refreshLocationHasStock(sourceLocationId).catch(error => console.warn('Unable to refresh relocation source shelf immediately:', error));
-        destinationMesh.userData.hasStock = true;
-        syncSymbolicCartons(THREE, cartonGroup, byCode, shared.carton, cartonMaterial);
+        // Either shelf can switch colours without becoming empty. The source
+        // is refreshed here and selectMesh loads the full destination totals.
+        await refreshLocationStock(sourceLocationId).catch(error => console.warn('Unable to refresh relocation source shelf immediately:', error));
+        if (pageDisposed) return;
+        if (realistic) realistic.updateStock(byCode);
         selectedStock = null;
         exitRelocationMode();
         clearSearchState({clearInput:false, clearSelection:false});
@@ -1313,12 +1421,12 @@
       }
     };
 
-    relocateButton?.addEventListener('click', beginRelocation);
-    relocationLocationFind?.addEventListener('click', () => runRelocationLocationSearch(1));
-    relocationLocationInput?.addEventListener('keydown', event => {
+    listen(relocateButton, 'click', beginRelocation);
+    listen(relocationLocationFind, 'click', () => runRelocationLocationSearch(1));
+    listen(relocationLocationInput, 'keydown', event => {
       if (event.key === 'Enter') { event.preventDefault(); runRelocationLocationSearch(); }
     });
-    relocationLocationInput?.addEventListener('input', () => {
+    listen(relocationLocationInput, 'input', () => {
       relocationLookupEpoch++;
       clearRelocationLocationResults();
       if (relocationState?.destinationMesh) {
@@ -1326,15 +1434,15 @@
         if (relocationState?.sourceMesh) relocationState.sourceMesh.material = relocationSourceMaterial;
       }
     });
-    relocationContinue?.addEventListener('click', () => {
+    listen(relocationContinue, 'click', () => {
       if (relocationState?.destinationMesh) openRelocationConfirmation(relocationState.destinationMesh);
     });
-    cancelRelocationButton?.addEventListener('click', () => {
+    listen(cancelRelocationButton, 'click', () => {
       exitRelocationMode();
       showSearchMessage('Relocation cancelled. No Inventory location was changed.', 'info');
     });
-    document.querySelectorAll('[data-relocation-modal-close]').forEach(button => button.addEventListener('click', closeRelocationConfirmation));
-    confirmRelocationButton?.addEventListener('click', confirmRelocation);
+    document.querySelectorAll('[data-relocation-modal-close]').forEach(button => listen(button, 'click', closeRelocationConfirmation));
+    listen(confirmRelocationButton, 'click', confirmRelocation);
 
     const wallSideFromPosition = position => {
       const offset = position.clone().sub(contentCenter);
@@ -1345,6 +1453,8 @@
     };
 
     const focusCameraOnMesh = (mesh, options = {}) => {
+      navigation?.stop();
+      openInterior(true);
       if (!mesh) return;
       focusLabelMode = true;
       if (!relocationState) applySmartFocus(mesh);
@@ -1376,30 +1486,35 @@
       activateViewButton(null);
     };
 
+    // Printed tickets route through the same eligibility checks and selected
+    // level as the original 3D picking volumes. No new stock target is created.
+    const shelfUnderPointer = () => realistic.pickLabel(raycaster,
+      raycaster.intersectObjects(focusRaycastTargets(), false)[0], isFocusInteractiveMesh);
     const updatePointer = event => {
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
     };
 
-    renderer.domElement.addEventListener('pointerdown', event => {
+    listen(renderer.domElement, 'pointerdown', event => {
       pointerDown = {x:event.clientX, y:event.clientY};
     });
-    renderer.domElement.addEventListener('pointermove', event => {
+    listen(renderer.domElement, 'pointermove', event => {
+      if (navigation?.walking) return;
       updatePointer(event);
       raycaster.setFromCamera(pointer, camera);
-      const shelfHit = raycaster.intersectObjects(focusRaycastTargets(), false)[0];
+      const shelfHit = shelfUnderPointer();
       const areaHit = !relocationState ? raycaster.intersectObjects(managementTargets, false)[0] : null;
       hoveredArea = areaHit && (!shelfHit || areaHit.distance < shelfHit.distance) ? areaHit.object : null;
       highlightAreas();
       if (hoveredArea) {
-        if (hovered && hovered !== selected) hovered.material = levelMaterial;
+        if (hovered && hovered !== selected) hovered.material = searchHighlights?.has(String(hovered.userData.locationId)) ? searchMaterial : levelMaterial;
         hovered = null; renderer.domElement.style.cursor='pointer';
         if (hoverChip) {hoverChip.hidden=false;hoverChip.textContent=`${hoveredArea.userData.managementArea.label} · View details`;hoverChip.style.left=`${event.offsetX}px`;hoverChip.style.top=`${event.offsetY}px`;}
         return;
       }
       const hit = shelfHit?.object || null;
-      if (hovered && hovered !== selected && hovered !== relocationState?.destinationMesh) hovered.material = relocationState ? relocationMaterialForMesh(hovered) : levelMaterial;
+      if (hovered && hovered !== selected && hovered !== relocationState?.destinationMesh) hovered.material = relocationState ? relocationMaterialForMesh(hovered) : (searchHighlights.has(String(hovered.userData.locationId)) ? searchMaterial : levelMaterial);
       hovered = hit;
       if (relocationState) {
         const isSource = hit && relocationLocationId(hit) === relocationLocationId(relocationState.sourceMesh);
@@ -1427,18 +1542,19 @@
         }
       }
     });
-    renderer.domElement.addEventListener('pointerleave', () => {
+    listen(renderer.domElement, 'pointerleave', () => {
       hoveredArea=null;highlightAreas();
-      if (hovered && hovered !== selected && hovered !== relocationState?.destinationMesh) hovered.material = relocationState ? relocationMaterialForMesh(hovered) : levelMaterial;
+      if (hovered && hovered !== selected && hovered !== relocationState?.destinationMesh) hovered.material = relocationState ? relocationMaterialForMesh(hovered) : (searchHighlights.has(String(hovered.userData.locationId)) ? searchMaterial : levelMaterial);
       hovered = null;
       renderer.domElement.style.cursor = 'grab';
       if (hoverChip) hoverChip.hidden = true;
     });
-    renderer.domElement.addEventListener('click', event => {
+    listen(renderer.domElement, 'click', event => {
+      if (navigation?.walking || event.button !== 0) return;
       if (pointerDown && Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 5) return;
       updatePointer(event);
       raycaster.setFromCamera(pointer, camera);
-      const hit = raycaster.intersectObjects(focusRaycastTargets(), false)[0];
+      const hit = shelfUnderPointer();
       const areaHit = !relocationState ? raycaster.intersectObjects(managementTargets, false)[0] : null;
       if (areaHit && (!hit || areaHit.distance < hit.distance)) {
         root.dispatchEvent(new CustomEvent('apex:warehouse-area-select', {detail:areaHit.object.userData.managementArea}));
@@ -1447,8 +1563,8 @@
       if (!hit) return;
       selectedArea=null;highlightAreas();
       if (relocationState) {
-        const sourceLocationId = Number(relocationState.sourceMesh?.userData?.locationId || 0);
-        const destinationLocationId = Number(hit.object.userData.locationId || 0);
+        const sourceLocationId = String(relocationState.sourceMesh?.userData?.locationId || '');
+        const destinationLocationId = String(hit.object.userData.locationId || '');
         if (!destinationLocationId || destinationLocationId === sourceLocationId) {
           showSearchMessage('Select a different destination location.', 'warning');
           return;
@@ -1460,30 +1576,40 @@
         openRelocationConfirmation(hit.object);
         return;
       }
-      if (searchResults.length) clearSearchState({clearInput:false, clearSelection:false});
+      if (searchResults.length) {searchIndex = searchResults.findIndex(row => String(row.location_id) === String(hit.object.userData.locationId)); renderSearchState();}
       selectMesh(hit.object, {previewQuery:''});
       // Manual click uses the exact same safe focus path as search navigation.
       focusCameraOnMesh(hit.object, {source:'click', hit});
     });
 
-    stockPrev?.addEventListener('click', () => {
+    listen(stockPrev, 'click', () => {
       if (selectedStockPage > 1) renderStock(selectedStockPage - 1, {previewQuery:activePreviewQuery});
     });
-    stockNext?.addEventListener('click', () => renderStock(selectedStockPage + 1, {previewQuery:activePreviewQuery}));
+    listen(stockNext, 'click', () => renderStock(selectedStockPage + 1, {previewQuery:activePreviewQuery}));
 
-    window.addEventListener('pagehide', event => {
-      pageDisposed = true;
+    const dispose = () => {
+      if (pageDisposed) return;
+      pageDisposed = true; resetBatchPanel(); lifetime.abort(); searchAbort?.abort(); navigation?.dispose();
       if (animationFrameId) cancelAnimationFrame(animationFrameId);
-      if(event.persisted)return; // Keep the same scene and camera in BFCache.
-      workerSystem.dispose();
-      ceilingLightGroup.removeFromParent();
-      ceilingStripGeometry.dispose?.();
-      ceilingStripMaterial.dispose?.();
-      observer.disconnect();
-      controls.dispose?.();
-      renderer.dispose?.();
+      ++stockRequestVersion; ++batchRequestVersion; ++searchRequestVersion; ++relocationLookupEpoch;
+      workerSystem.dispose(); observer.disconnect(); intersectionObserver.disconnect(); controls.dispose?.();
+      realistic?.dispose();
+      const geometries = new Set(), materials = new Set(), textures = new Set();
+      scene.traverse(object => {
+        if (object.geometry) geometries.add(object.geometry);
+        for (const material of Array.isArray(object.material) ? object.material : object.material ? [object.material] : []) {
+          materials.add(material); for (const value of Object.values(material)) if (value?.isTexture) textures.add(value);
+        }
+      });
+      geometries.forEach(value => value.dispose()); materials.forEach(value => value.dispose()); textures.forEach(value => value.dispose());
+      renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove();
+      setRelocationModalOpen(false); root.dataset.viewerReady = 'false';
+    };
+    listen(window, 'pagehide', event => {
+      if (event.persisted) {viewerVisible = false; navigation?.stopTour(); if (animationFrameId) cancelAnimationFrame(animationFrameId); animationFrameId = 0;}
+      else {requestController.abort(); dispose();}
     });
-    window.addEventListener('pageshow',event=>{if(event.persisted&&pageDisposed){pageDisposed=false;lastFrameAt=performance.now();resize();animate(lastFrameAt);}});
+    listen(window, 'pageshow', event => {if(event.persisted && !pageDisposed){viewerVisible=true;lastFrameAt=performance.now();resize();if(!animationFrameId)animate(lastFrameAt);}});
 
     const renderSearchState = () => {
       if (!searchState) return;
@@ -1493,7 +1619,7 @@
       if (searchCount) searchCount.textContent = `${searchResults.length} Location${searchResults.length === 1 ? '' : 's'} Found`;
       if (searchPosition) {
         const current = searchResults[searchIndex];
-        searchPosition.textContent = `Result ${searchIndex + 1} of ${searchResults.length}${current ? ` · ${current.location_label}` : ''}`;
+        searchPosition.textContent = searchIndex < 0 ? 'Choose Next or select a highlighted location' : `Result ${searchIndex + 1} of ${searchResults.length}${current ? ` · ${current.location_label}` : ''}`;
       }
       setSearchNavBusy(searchBusy);
     };
@@ -1511,52 +1637,48 @@
       const result = searchResults[searchIndex];
       renderSearchState();
       const mesh = byCode.get(result.position_code) || managementTargets.find(
-        item => item.userData?.storageAisle === true && Number(item.userData.locationId) === Number(result.location_id)
+        item => item.userData?.storageAisle === true && String(item.userData.locationId) === String(result.location_id)
       );
       if (!mesh || !mesh.visible) {
         console.warn('Active ERP location found but 3D object is unavailable.', result);
-        showSearchMessage('Active ERP location found but 3D object is unavailable.', 'warning');
+        clearSelection();
+        showSearchMessage(`${result.location_label || result.location_ref || 'This location'} is active but has no saved 3D shelf mapping. Use Layout Designer to map this actual location.`, 'warning');
         setSearchNavBusy(false);
         return;
       }
       showSearchMessage('');
-      selectMesh(mesh, {previewQuery:String(searchInput?.value || '').trim()});
+      selectMesh(mesh, {previewQuery:''});
       focusCameraOnMesh(mesh, {source:'search'});
     };
 
+    const searchHighlights = new Set();
+    function paintSearchHighlights() {
+      byCode.forEach(mesh => {if (!relocationState && mesh !== hovered) mesh.material = searchHighlights.has(String(mesh.userData.locationId)) ? searchMaterial : levelMaterial;});
+      managementTargets.forEach(mesh=>{mesh.userData.searchMatch=searchHighlights.has(String(mesh.userData.locationId));});highlightAreas();
+    }
     const runSearch = async () => {
       const query = String(searchInput?.value || '').trim();
-      if (!query) {
-        clearSearchState({clearInput:false, clearSelection:false});
-        showSearchMessage('Enter an Item Code, NUPCO, Item Name or Batch.', 'info');
-        return;
-      }
+      searchAbort?.abort(); searchAbort = new AbortController(); const ticket = ++searchRequestVersion;
+      if (!query) {clearSearchState({clearInput:false, clearSelection:false}); showSearchMessage('Enter an Item Code, NUPCO, Item Name, Batch or Location Reference.', 'info'); return;}
       if (searchButton) searchButton.disabled = true;
-      showSearchMessage('Searching current active warehouse Inventory…', 'info');
+      showSearchMessage('Searching this warehouse…', 'info');
       try {
-        const data = await fetchJson(withQuery(searchUrl, `q=${encodeURIComponent(query)}`));
-        searchResults = Array.isArray(data.results) ? data.results : [];
-        searchIndex = searchResults.length ? 0 : -1;
-        if (!searchResults.length) {
-          if (searchState) searchState.hidden = true;
-          showSearchMessage(`No current active warehouse inventory found for "${query}".`, 'empty');
-          return;
-        }
-        showSearchMessage(data.truncated ? `Showing the first ${data.limit} active Location matches.` : '');
-        renderSearchState();
-        focusSearchResult(0);
+        const data = await fetchJson(withQuery(searchUrl, `q=${encodeURIComponent(query)}`), searchAbort.signal);
+        if (ticket !== searchRequestVersion || query !== searchInput.value.trim() || pageDisposed) return;
+        searchResults = Array.isArray(data.results) ? data.results : []; searchIndex = -1;
+        searchHighlights.clear(); searchResults.forEach(row => searchHighlights.add(String(row.location_id)));
+        paintSearchHighlights(); renderSearchState();
+        showSearchMessage(searchResults.length ? '' : `No matching active warehouse locations found for "${query}".`, searchResults.length ? '' : 'empty');
       } catch (error) {
-        console.error('Warehouse stock search failed:', error);
-        searchResults = [];
-        searchIndex = -1;
-        if (searchState) searchState.hidden = true;
+        if (ticket !== searchRequestVersion || error.name === 'AbortError') return;
+        searchResults = []; searchIndex = -1; searchHighlights.clear(); paintSearchHighlights(); renderSearchState();
         showSearchMessage('Unable to search live Inventory right now.', 'error');
-      } finally {
-        if (searchButton) searchButton.disabled = false;
-      }
+      } finally {if (ticket === searchRequestVersion && searchButton) searchButton.disabled = false;}
     };
 
     function clearSearchState(options = {}) {
+      ++searchRequestVersion; searchAbort?.abort(); searchHighlights.clear(); paintSearchHighlights();
+      if (searchButton) searchButton.disabled = false;
       searchResults = [];
       searchIndex = -1;
       searchBusy = false;
@@ -1567,26 +1689,109 @@
       if (options.clearSelection) clearSelection();
     }
 
-    searchButton?.addEventListener('click', runSearch);
-    searchInput?.addEventListener('keydown', event => {
+    listen(searchButton, 'click', runSearch);
+    listen(searchInput, 'keydown', event => {
       if (event.key === 'Enter') {
         event.preventDefault();
         runSearch();
       }
     });
-    searchClear?.addEventListener('click', () => {clearSearchState({clearInput:true, clearSelection:true});animateCameraTo('front-overview');});
-    searchPrev?.addEventListener('click', () => {
+    listen(searchInput, 'input', () => {++searchRequestVersion;searchAbort?.abort();if(searchButton)searchButton.disabled=false;if(!searchInput.value.trim())clearSearchState({clearInput:false,clearSelection:false});});
+    listen(searchClear, 'click', () => {clearSearchState({clearInput:true, clearSelection:true});animateCameraTo('front-overview');});
+    listen(searchPrev, 'click', () => {
       if (!searchBusy && searchIndex > 0) focusSearchResult(searchIndex - 1);
     });
-    searchNext?.addEventListener('click', () => {
-      if (!searchBusy && searchIndex >= 0 && searchIndex < searchResults.length - 1) focusSearchResult(searchIndex + 1);
+    listen(searchNext, 'click', () => {
+      if (!searchBusy && searchIndex < searchResults.length - 1) focusSearchResult(searchIndex + 1);
     });
 
-    document.querySelector('[data-map-refresh]')?.addEventListener('click', event => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      window.location.reload();
+    const getViewState = () => ({camera:camera.position.toArray(),target:controls.target.toArray(),locationId:selected?.userData.locationId||null,query:String(searchInput?.value||''),roofVisible,stockVisible,labelsVisible});
+    const restoreView = state => {
+      if(Array.isArray(state.camera)&&Array.isArray(state.target)){camera.position.fromArray(state.camera);controls.target.fromArray(state.target);controls.update();navigation?.safeCamera(camera.position);}
+      for(const [id,key] of [['warehouseRoof','roofVisible'],['warehouseStockToggle','stockVisible'],['warehouseLabels','labelsVisible']]){const wanted=Boolean(state[key]);if(byId(id).getAttribute('aria-pressed')!==String(wanted))byId(id).click();}
+      const mesh=meshForLocationId(state.locationId);if(mesh?.userData.active&&mesh.visible)selectMesh(mesh);
+      if(state.query){searchInput.value=state.query;void runSearch();}
+    };
+    const refreshMap = async () => {
+      const button = byId('warehouseRefreshMap'); if (button) button.disabled = true;
+      try {
+        const next = await fetchJson(layoutUrl);
+        if (pageDisposed) return;
+        if (next.geometry_version !== geometryVersion) {
+          const preservedView=getViewState();await loadWarehouse(root.dataset.warehouseId, next, preservedView); return;
+        }
+        const positions = new Map((next.positions || []).map(row => [String(row.location_id), row]));
+        byCode.forEach(mesh => {
+          const row = positions.get(String(mesh.userData.locationId));
+          setShelfStock(mesh, row?.has_stock ? row.carton_state : 'empty');
+        });
+        const areas = new Map((next.visual_layout?.objects || []).map(row => [row.key, row]));
+        managementTargets.forEach(mesh => {const row = areas.get(mesh.userData.objectKey); if (row) mesh.userData.hasStock = Boolean(row.has_stock);});
+        realistic.updateStock(byCode);
+        if (selected) await renderStock(selectedStockPage);
+        showSearchMessage('Map occupancy refreshed.', 'info');
+      } catch(error) {if(error.name !== 'AbortError') showSearchMessage('Unable to refresh map occupancy. Please retry.', 'error');}
+      finally {if (button) button.disabled = false;}
+    };
+    listen(byId('warehouseRefreshMap'), 'click', refreshMap);
+
+    const renderClassifications = values => {
+      const holder = byId('warehouseStockClassifications'); holder.replaceChildren();
+      const total = BigInt(String(values.remaining_qty ?? values.physical_qty ?? values.current_stock_qty ?? 0));
+      const labels = [['available_qty','Available'],['booking_allocated_qty','Booked'],['on_hold_qty','Sales On Hold'],['warehouse_held_qty','Held Stock'],['direct_allocated_qty','Allocated Stock'],['expired_qty','Expired Stock']];
+      labels.forEach(([key,label]) => {
+        if (values[key] == null) return;
+        const value = BigInt(String(values[key] || 0)), percent = total > 0n ? Number((value * 10000n) / total) / 100 : 0;
+        const row=document.createElement('div');row.className='warehouse-status-total';row.dataset.kind=key;row.id=`warehouse-stock-status-${key}`;
+        row.innerHTML=`<span>${label}</span><strong>${qty(value)} · ${percent.toLocaleString('en-US',{maximumFractionDigits:1})}%</strong><span class="warehouse-status-meter"><i style="width:${Math.min(100,Math.max(0,percent))}%"></i></span>`;holder.append(row);
+      });
+      holder.hidden = !holder.children.length;
+    };
+    function renderLevelControls(mesh) {
+      levelControls?.replaceChildren(); if (!levelControls || !mesh.userData.rackCode) return;
+      const levels = [...byCode.values()].filter(item => item.userData.active && item.userData.locationId && item.userData.rackCode === mesh.userData.rackCode);
+      levels.forEach(level => {
+        const button=document.createElement('button');button.type='button';button.id=`warehouse-level-${level.userData.locationId}`;button.textContent=level.userData.levelCode;
+        button.setAttribute('aria-pressed',String(level===mesh));button.setAttribute('aria-label',`Select ${level.userData.positionCode}`);
+        button.onclick=()=>{if(relocationState)return;selectMesh(level);focusCameraOnMesh(level,{source:'click'});};levelControls.append(button);
+      });
+    }
+    navigation = navigationModule.createWarehouseNavigation(THREE, {root,stage,camera,controls,visualLayout,warehouse,canvas:renderer.domElement,onCameraChange:()=>{
+      cameraTween=null;focusLabelMode=false;restoreRackRowVisibility();setWallPolicy(null,false,'dynamic');openInterior(true);activateViewButton(null);
+    }});
+    listen(byId('warehouseRefocus'),'click',()=>{if(selected)focusCameraOnMesh(selected,{source:'click'});});
+    listen(byId('warehouseClearSelection'),'click',()=>{if(relocationState)return;clearSelection();animateCameraTo('front-overview');});
+    listen(document,'keydown',event=>{
+      if(event.key!=='Escape'||event.defaultPrevented||event.target?.closest?.('input,textarea,select,[contenteditable="true"]')||relocationModal?.classList.contains('open')||byId('warehouseAreaDialog')?.open)return;
+      if(navigation.walking){navigation.stop();event.preventDefault();return;}
+      if(relocationState){exitRelocationMode();event.preventDefault();return;}
+      if(selected){clearSelection();animateCameraTo('front-overview');event.preventDefault();return;}
+      if(fullViewActive){setFullView(false);event.preventDefault();}
     });
+    const visualToggle = (id, getter, setter) => listen(byId(id),'click',()=>{
+      const enabled=!getter();setter(enabled);byId(id).setAttribute('aria-pressed',String(enabled));byId(id).classList.toggle('is-active',enabled);
+    });
+    visualToggle('warehouseRoof',()=>roofVisible,value=>{roofVisible=value;realistic.setRoofVisible(value,true);});
+    visualToggle('warehouseStockToggle',()=>stockVisible,value=>{stockVisible=value;realistic.setStockVisible(value);});
+    visualToggle('warehouseLabels',()=>labelsVisible,value=>{labelsVisible=value;});
+    for(const [id,multiplier] of [['warehouseZoomIn',.8],['warehouseZoomOut',1.25]]) listen(byId(id),'click',()=>{
+      navigation.stop();cameraTween=null;const offset=camera.position.clone().sub(controls.target);const distance=THREE.MathUtils.clamp(offset.length()*multiplier,controls.minDistance,controls.maxDistance);camera.position.copy(controls.target).add(offset.normalize().multiplyScalar(distance));controls.update();
+    });
+    listen(byId('warehouseSnapshot'),'click',()=>{
+      try {
+        renderer.render(scene,camera);
+        const anchor=document.createElement('a');anchor.id='warehouseSnapshotDownload';
+        anchor.href=renderer.domElement.toDataURL('image/png');anchor.download=`${String(root.dataset.mapScope||'warehouse').replace(/[^a-z0-9_-]/gi,'_')}-warehouse.png`;
+        document.body.append(anchor);anchor.click();anchor.remove();
+      } catch(error) {showSearchMessage('The current view could not be downloaded. Try Snapshot again.','warning');}
+    });
+    listen(byId('warehouseHelpToggle'),'click',()=>{const help=byId('warehouseSceneHelp');help.hidden=!help.hidden;byId('warehouseHelpToggle').setAttribute('aria-pressed',String(!help.hidden));});
+    const fullscreenButton=byId('warehouseBrowserFullscreen'),fullscreenHost=document.getElementById('apexErpContainer')||root;
+    if(!fullscreenHost.requestFullscreen)fullscreenButton.disabled=true;
+    listen(fullscreenButton,'click',async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await fullscreenHost.requestFullscreen();}catch(_){showSearchMessage('Browser fullscreen is unavailable. Full View remains available.','info');}});
+    listen(document,'fullscreenchange',()=>{fullscreenButton.setAttribute('aria-pressed',String(Boolean(document.fullscreenElement)));resize();});
+    const unmappedCount = Number(initialLayout.unmapped_count || initialLayout.unmapped_positions?.length || 0);
+    if(unmappedCount)byId('warehouseLayoutNote').textContent=`${unmappedCount} active location${unmappedCount===1?' is':'s are'} not mapped in the published layout. Use Layout Designer to place the actual locations. Unmapped stock is not assigned to an estimated shelf.`;
 
     const clampNavigation = () => {
       controls.target.x = THREE.MathUtils.clamp(controls.target.x, -warehouse.width / 2 - 7, warehouse.width / 2 + 7);
@@ -1597,8 +1802,10 @@
 
     const wallTargetOpacity = (name, now) => {
       if (wallState.top) return .54;
+      if (camera.position.y < warehouse.rackHeight + 1 &&
+          Math.abs(camera.position.x) < warehouse.width/2 && Math.abs(camera.position.z) < warehouse.depth/2) return .95;
       const hidden = wallState.mode === 'fixed' ? wallState.fixedHidden : wallState.currentHidden;
-      return hidden === name ? .045 : .62;
+      return hidden === name ? 0 : .78;
     };
 
     const updateDynamicWallDecision = now => {
@@ -1625,10 +1832,12 @@
 
     const smoothstep = t => t * t * (3 - 2 * t);
     const animate = now => {
-      if (pageDisposed) return;
+      if (pageDisposed || document.hidden || !viewerVisible) {animationFrameId=0;return;}
       animationFrameId = requestAnimationFrame(animate);
-      const frameDelta = Math.min(.05, Math.max(.001, (now - lastFrameAt) / 1000));
+      const elapsedFrame = Math.max(1,now-lastFrameAt);
+      const frameDelta = Math.min(.05, Math.max(.001, elapsedFrame / 1000));
       lastFrameAt = now;
+      realistic?.sampleFrame(elapsedFrame);
       if (cameraTween) {
         const t = Math.min(1, (now - cameraTween.started) / cameraTween.duration);
         const eased = smoothstep(t);
@@ -1648,8 +1857,12 @@
           if (done) done();
         }
       }
+      const previousCamera = camera.position.clone();
       clampNavigation();
-      controls.update();
+      if (!navigation?.walking) controls.update();
+      navigation?.safeCamera(camera.position, previousCamera);
+      navigation?.update(now, frameDelta);
+      realistic?.syncVisibility(camera);
       updateAdaptiveLabels(THREE, camera, adaptiveLabels, {
         selected,
         hovered,
@@ -1657,18 +1870,47 @@
         selectedFocusLabel,
         contentCenter,
         contentSize,
+        viewportHeight:stage.clientHeight,
+        eyeLevel:camera.position.y <= warehouse.rackHeight + 1,
       });
+      if (!labelsVisible) {adaptiveLabels.forEach(label => {label.visible = false;}); selectedFocusLabel.visible = false;}
+      const raisedView = camera.position.y > warehouse.rackHeight + 2;
+      for (const label of structureGroup.children) {
+        if (!label.isSprite) continue;
+        // Keep rear exit names above the highest bays in the cutaway.
+        if (label.userData.isExit) label.position.y = raisedView && !wallState.top
+          ? Math.max(shell.wallHeight, label.userData.doorY) : label.userData.doorY;
+        label.visible = labelsVisible && !focusLabelMode &&
+          (raisedView || camera.position.distanceTo(label.position) < 24);
+        label.material.depthTest = !raisedView;
+        if (label.userData.isGate) label.center.y = wallState.top ? 1.35 : .5;
+        if (label.visible) sizeSceneLabel(THREE, label, camera, stage.clientHeight, 17, 130);
+      }
+      for (const label of scene.children) {
+        if (!label.userData?.orientationLabel) continue;
+        label.visible = labelsVisible && !focusLabelMode && raisedView;
+        if (label.visible) sizeSceneLabel(THREE, label, camera, stage.clientHeight, 18, 130);
+      }
       updateWallOpacity(now);
       updateWarehouseLighting(now);
       workerSystem.update(now, frameDelta);
       renderer.render(scene, camera);
     };
 
+    listen(document, 'visibilitychange',()=>{
+      if(document.hidden){cancelAnimationFrame(animationFrameId);animationFrameId=0;}
+      else if(!pageDisposed&&!animationFrameId){lastFrameAt=performance.now();animationFrameId=requestAnimationFrame(animate);}
+    });
+
     clearSelection();
-    if (loading) loading.hidden = true;
+    setFullView(document.body.classList.contains('warehouse-3d-fullview'));
     animate(performance.now());
-    clearTimeout(viewerDeadline);
-    initialLoading?.done();
+    const ready = realistic.ready.then(()=>{
+      if(pageDisposed)return;
+      renderer.render(scene,camera);
+      if(loading)loading.hidden=true;clearTimeout(viewerDeadline);initialLoading?.done();
+    });
+    return {dispose, refreshMap, restoreView, renderer, camera, scene, byCode, ready, isBusy:()=>relocationBusy};
   }
 
 
@@ -2011,9 +2253,8 @@
       const rowKey = String(row.settings?.row_key || row.settings?.continuous_row_key || rackCode);
       const activeLevels = config.levelsByRack[rackCode] || [];
       if (!rackCode || !activeLevels.length) return;
-      const width = Math.max(.8, Number(row.width || warehouse.rackDepth || 1.75));
-      const depth = Math.max(1.4, Number(row.depth || warehouse.bayDepth || 4.15));
-      const height = Math.max(3, Number(row.height || warehouse.rackHeight));
+      const width=Number(row.width),depth=Number(row.depth),height=Number(row.height);
+      if(![width,depth,height].every(value=>Number.isFinite(value)&&value>0))return;
       const side = Number(row.settings?.default_side || 1) < 0 ? -1 : 1;
       const rack = new THREE.Group();
       rack.name = `VisualRack_${rackCode}`;
@@ -2022,31 +2263,29 @@
       rack.userData = {visualRack:true, rackCode, rowKey, layoutObjectId:row.id, objectKey:row.key, physicalDimensions:{width, depth, height}};
       group.add(rack);
 
-      const uprightGeo = new THREE.BoxGeometry(.17, height, .17);
-      const footGeo = new THREE.BoxGeometry(.35, .08, .34);
-      const shelfGeo = new THREE.BoxGeometry(Math.max(.55, width - .18), .085, Math.max(.8, depth - .18));
-      const frontBeamGeo = new THREE.BoxGeometry(Math.max(.55, width - .04), .18, .15);
-      const sideBeamGeo = new THREE.BoxGeometry(.15, .18, Math.max(.8, depth - .04));
+      const levelStep=height/(Math.max(1,config.levelCodes.length)+.8);
+      const uprightSize=Math.min(.17,width*.08,depth*.08,height*.05);
+      const uprightGeo=new THREE.BoxGeometry(uprightSize,height,uprightSize);
+      const footGeo=new THREE.BoxGeometry(Math.min(.35,width*.22),Math.min(.08,height*.015),Math.min(.34,depth*.15));
+      const shelfGeo=new THREE.BoxGeometry(width*.92,Math.min(.085,levelStep*.08),depth*.96);
+      const frontBeamGeo=new THREE.BoxGeometry(width*.98,Math.min(.18,levelStep*.15),Math.min(.15,depth*.08));
+      const sideBeamGeo=new THREE.BoxGeometry(Math.min(.15,width*.08),Math.min(.18,levelStep*.15),depth*.98);
       [[-width/2,-depth/2],[-width/2,depth/2],[width/2,-depth/2],[width/2,depth/2]].forEach(([x,z]) => {
         const upright = new THREE.Mesh(uprightGeo, blue); upright.position.set(x,height/2,z); upright.castShadow=true; upright.receiveShadow=true; rack.add(upright);
         const foot = new THREE.Mesh(footGeo, blue); foot.position.set(x,.04,z); foot.receiveShadow=true; rack.add(foot);
       });
-      const levelStep = height / (Math.max(1, config.levelCodes.length) + .8);
       activeLevels.forEach(levelCode => {
         const idx = globalLevelIndex.get(levelCode) ?? activeLevels.indexOf(levelCode);
         const y = (idx + 1) * levelStep;
         const shelf = new THREE.Mesh(shelfGeo, shelfMaterial); shelf.position.y=y+.055; shelf.receiveShadow=true; rack.add(shelf);
         [-depth/2,depth/2].forEach(z => { const b=new THREE.Mesh(frontBeamGeo,orange);b.position.set(0,y,z);rack.add(b); });
         [-width/2,width/2].forEach(x => { const b=new THREE.Mesh(sideBeamGeo,orange);b.position.set(x,y,0);rack.add(b); });
-        const hitGeo = new THREE.BoxGeometry(Math.max(.6,width-.08), Math.max(.44,levelStep*.5), Math.max(.8,depth-.14));
+        const hitGeo = new THREE.BoxGeometry(width*.96,levelStep*.54,depth*.96);
         const hit = new THREE.Mesh(hitGeo, levelMaterial);
         hit.position.set(0,y+levelStep*.28,0);
         const positionCode = `${rackCode}-${levelCode}`;
         hit.userData={type:'warehouse-level',rackCode,rowKey,levelCode,positionCode,faceSide:side,faceSideExplicit:row.settings?.default_side!==undefined,shelfY:y,cartonAnchorLocal:{x:0,y:y+.31,z:0},active:true,smartFocusHidden:false};
         rack.add(hit); clickableLevels.push(hit); byCode.set(positionCode,hit);
-        const levelLabel=makeTextSprite(THREE,levelCode,{fontSize:32,background:'rgba(34,52,78,.88)',foreground:'#f8fbff',padding:10});
-        levelLabel.position.set(side*(width/2+.62),y+.28,-depth*.30);levelLabel.scale.set(.58,.24,1);
-        levelLabel.userData={adaptive:true,labelKind:'level',levelLabel:true,rackCode,rowKey,levelCode,positionCode};rack.add(levelLabel);labels.push(levelLabel);
       });
       const bayLabel=makeTextSprite(THREE,rackCode,{fontSize:44,background:'rgba(19,36,63,.88)',foreground:'#fff',padding:14});
       bayLabel.position.set(side*(width/2+.62),.68,0);bayLabel.scale.set(1.35,.54,1);bayLabel.userData={adaptive:true,labelKind:'rack',rackCode,rowKey,edge:true};rack.add(bayLabel);labels.push(bayLabel);
@@ -2063,7 +2302,7 @@
     const zoneMaterial = new THREE.MeshBasicMaterial({color:0x6c8bd2,transparent:true,opacity:.12,side:THREE.DoubleSide,depthWrite:false});
     (visualLayout?.objects || []).filter(row => row.type !== 'RACK' && row.active !== false).forEach(row => {
       let object;
-      const w=Math.max(.1,Number(row.width||1)),d=Math.max(.1,Number(row.depth||1)),h=Math.max(.1,Number(row.height||1));
+      const w=Number(row.width),d=Number(row.depth),h=Number(row.height);if(![w,d,h].every(value=>Number.isFinite(value)&&value>0))return;
       const managed = row.type==='ZONE' && (['damage_area','holding_area'].includes(row.settings?.structural_role) || row.settings?.zone_kind==='AISLE');
       if(managed){
         const color=row.settings?.structural_role==='damage_area'?0xb86754:row.settings?.structural_role==='holding_area'?0x8861be:row.settings?.category==='EMERGENCY_ACCESS'?0xbb8e36:0x668ba4;
@@ -2072,7 +2311,7 @@
       else if(row.type==='ZONE'){object=new THREE.Mesh(new THREE.PlaneGeometry(w,d),zoneMaterial.clone());object.rotation.x=-Math.PI/2;object.position.y=.018;}
       else {const material=row.type==='WALL'?wallMaterial.clone():(row.type==='LOADING_DOOR'?loadingMaterial:(row.type==='DOOR'?doorMaterial:(row.type==='COLUMN'?columnMaterial:officeMaterial)));object=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);object.position.y=Number(row.y ?? h/2);object.receiveShadow=true;}
       object.position.x=Number(row.x||0);object.position.z=Number(row.z||0);object.rotation.y += THREE.MathUtils.degToRad(Number(row.rotation_y||0));object.name=`Layout_${row.type}_${row.key}`;
-      const storageAisle=row.settings?.zone_kind==='AISLE'&&row.location_active===true&&Number(row.location_id)>0;
+      const storageAisle=row.settings?.zone_kind==='AISLE'&&row.location_active===true&&/^\d+$/.test(String(row.location_id||''));
       object.userData={layoutObject:true,objectType:row.type,objectKey:row.key,role:row.settings?.role||null,
         locationId:row.location_id||null,locationRef:row.location_ref||'',
         locationLabel:row.location_label||row.label||'',positionCode:row.label||'',active:Boolean(storageAisle),storageAisle:Boolean(storageAisle),allocationEligible:row.storage_eligible===true,
@@ -2082,7 +2321,15 @@
       if(row.type==='WALL'&&['front','back','left','right'].includes(String(row.settings?.role||''))){walls[row.settings.role]=object;}
       if(row.type==='OFFICE'){const side=String(row.settings?.door_side||'Front').toLowerCase();const door=new THREE.Mesh(new THREE.BoxGeometry(Math.min(1.2,w*.3),Math.min(2.2,h*.65),.08),doorMaterial);door.position.y=-h*.18;if(side==='front')door.position.z=-d/2-.05;else if(side==='back')door.position.z=d/2+.05;else if(side==='left'){door.rotation.y=Math.PI/2;door.position.x=-w/2-.05;}else{door.rotation.y=Math.PI/2;door.position.x=w/2+.05;}object.add(door);}
       const showStructureLabel = row.label && ['OFFICE','ZONE','DOOR','LOADING_DOOR'].includes(row.type) && !(row.type==='ZONE' && row.settings?.label_visible===false);
-      if(showStructureLabel){const label=makeTextSprite(THREE,row.label,{fontSize:34,background:'rgba(24,39,62,.86)',foreground:'#fff',padding:11});label.position.set(Number(row.x||0),row.type==='ZONE'?.35:Number(row.y??h/2)+h/2+.35,Number(row.z||0));label.scale.set(1.5,.46,1);group.add(label);}
+      if (showStructureLabel) {
+        const label=makeTextSprite(THREE,row.label,{fontSize:34,background:'rgba(24,39,62,.86)',foreground:'#fff',padding:11});
+        label.position.set(Number(row.x||0),row.type==='ZONE' ? .35 : Number(row.y??h/2)+h/2+.35,Number(row.z||0));
+        label.userData.isExit = row.settings?.structural_role === 'exit';
+        label.userData.doorY = label.position.y;
+        label.userData.isGate = row.type === 'LOADING_DOOR' || row.settings?.structural_role === 'main_gate';
+        label.scale.set(1.5,.46,1);
+        group.add(label);
+      }
     });
     return {walls,wallHeight:Math.max(11,warehouse.rackHeight+3.5),xBoundary:warehouse.width/2,zBoundary:warehouse.depth/2};
   }
@@ -2115,14 +2362,20 @@
     });
   }
 
-  function addOrientationSprites(THREE, scene, warehouse) {
+  function addOrientationSprites(THREE, scene, warehouse, visualLayout) {
+    const doors=(visualLayout?.objects||[]).filter(row=>row.active!==false&&['DOOR','LOADING_DOOR'].includes(row.type));
+    const entry=doors.find(row=>/main|entrance|entry/i.test(`${row.label||''} ${row.settings?.role||''}`))||doors[0];
+    if(!entry)return;
+    const x=Number(entry.x||0),z=Number(entry.z||0);
+    const direction=Math.abs(x)/warehouse.width>Math.abs(z)/warehouse.depth?new THREE.Vector3(Math.sign(x)||1,0,0):new THREE.Vector3(0,0,Math.sign(z)||-1);
     const entrance = makeTextSprite(THREE, 'ENTRANCE', {
       fontSize:50,
       background:'rgba(22,37,58,.94)',
       foreground:'#fff',
       padding:18,
     });
-    entrance.position.set(0, .55, -(warehouse.depth / 2 + 4.15));
+    entrance.userData.orientationLabel=true;
+    entrance.position.set(x,.55,z).addScaledVector(direction,2.4);
     entrance.scale.set(3.2, .85, 1);
     scene.add(entrance);
     const back = makeTextSprite(THREE, 'BACK', {
@@ -2131,7 +2384,8 @@
       foreground:'#fff',
       padding:18,
     });
-    back.position.set(0, .55, warehouse.depth / 2 + 4.15);
+    back.userData.orientationLabel=true;
+    back.position.set(-direction.x*(warehouse.width/2+2.4),.55,-direction.z*(warehouse.depth/2+2.4));
     back.scale.set(2.2, .85, 1);
     scene.add(back);
   }
@@ -2189,6 +2443,52 @@
     ctx.closePath();
   }
 
+  function addOverviewLabels(THREE, scene, labels, layout) {
+    const definitions = new Map(layout.objects.filter(row => row.type === 'RACK' && row.active !== false)
+      .map(row => [row.key, row.settings || {}]));
+    const rows = new Map();
+    for (const label of labels) {
+      if (label.userData.labelKind !== 'rack') continue;
+      const rack = label.parent;
+      const settings = definitions.get(rack.userData.objectKey);
+      const key = settings?.row_key || settings?.continuous_row_key;
+      if (!key || !settings.face) continue;
+      const mapped = rack.children.some(child => child.userData.type === 'warehouse-level' &&
+        child.userData.active && child.userData.locationId);
+      if (!mapped) continue;
+      if (!rows.has(key)) rows.set(key, {bays:[], names:new Set(), bounds:new THREE.Box3()});
+      const row = rows.get(key);
+      row.bays.push(label);
+      row.names.add(String(settings.face));
+      row.bounds.expandByPoint(rack.localToWorld(new THREE.Vector3(0, rack.userData.physicalDimensions.height, 0)));
+    }
+    for (const [key, row] of rows) {
+      if (row.bays.length < 2 || row.names.size > 3) continue;
+      const text = [...row.names].join(' / ');
+      const marker = makeTextSprite(THREE, text, {
+        fontSize:36, padding:14, background:'rgba(17,43,71,.95)', foreground:'#ffffff',
+      });
+      marker.name = 'WarehouseRow_' + key;
+      marker.userData = {adaptive:true, labelKind:'face', rowKey:key};
+      row.bounds.getCenter(marker.position);
+      marker.position.y = row.bounds.max.y + .55;
+      marker.visible = false;
+      scene.add(marker);
+      labels.push(marker);
+      for (const label of row.bays) label.userData.groupedOverview = true;
+    }
+  }
+
+  // Preserve the original text aspect ratio instead of stretching codes or
+  // shrinking long area names to the same fixed footprint.
+  function sizeSceneLabel(THREE, label, camera, viewportHeight, pixels, widthLimit) {
+    const image = label.material.map.image;
+    const width = Math.min(widthLimit, pixels * image.width / image.height);
+    const depth = -label.getWorldPosition(new THREE.Vector3()).applyMatrix4(camera.matrixWorldInverse).z;
+    const units = 2 * Math.max(.1, depth) * Math.tan(THREE.MathUtils.degToRad(camera.fov)*.5) / Math.max(1, viewportHeight);
+    label.scale.set(width * units, pixels * units, 1);
+  }
+
   function updateAdaptiveLabels(THREE, camera, labels, context = {}) {
     const selected = context.selected || null;
     const hovered = context.hovered || null;
@@ -2213,60 +2513,40 @@
     const mediumFocus = Boolean(selected && context.focusLabelMode && selectedDistance < 31);
     const farView = centerDistance > farThreshold && !closeFocus;
     const hoverRack = hovered?.userData?.rackCode || null;
+    const viewportHeight = context.viewportHeight || 700;
+    const rowOverview = centerDistance > mediumRackDistance &&
+      camera.position.y > contentCenter.y + Math.max(4, contentSize.y * .55);
 
     if (selectedFocusLabel) {
       selectedFocusLabel.visible = closeFocus || mediumFocus;
       if (selectedFocusLabel.visible) {
-        const scale = THREE.MathUtils.clamp(selectedDistance / 8.5, .92, 1.42);
-        selectedFocusLabel.scale.set(2.25 * scale, .62 * scale, 1);
+        sizeSceneLabel(THREE, selectedFocusLabel, camera, viewportHeight, 35, 245);
         selectedFocusLabel.material.opacity = 1;
       }
     }
 
     labels.forEach(label => {
-      const kind = label.userData.labelKind || (label.userData.levelLabel ? 'level' : 'rack');
-      const labelWorld = new THREE.Vector3();
-      label.getWorldPosition(labelWorld);
-      const labelDistance = camera.position.distanceTo(labelWorld);
-      const sameRack = Boolean(selected && label.userData.rackCode === selected.userData.rackCode);
-      const sameLevel = Boolean(sameRack && label.userData.levelCode === selected.userData.levelCode);
-
-      // Selected close view: one combined C09 — L4 label wins. No background label flood.
-      if (closeFocus) {
-        label.visible = false;
-        if (label.material) label.material.opacity = 0;
-        return;
-      }
-
-      // Transitional focus stays intentionally clean: the one combined selected
-      // location label has visual priority over every background rack/level marker.
-      if (mediumFocus) {
-        label.visible = false;
-        if (label.material) label.material.opacity = 0;
-        return;
-      }
-
-      // Far/overview: useful rack/bay labels only. Individual L1/L2/... labels stay hidden.
-      if (farView) {
-        label.visible = kind === 'rack' || kind === 'face';
-        if (label.material) label.material.opacity = kind === 'rack' ? .88 : .72;
-        return;
-      }
-
-      // Medium/manual-orbit LOD: nearby rack labels only. Individual level labels
-      // remain hidden; the single hover chip identifies the exact Rack-Level on demand.
-      if (kind === 'level') {
-        label.visible = false;
-        if (label.material) label.material.opacity = 0;
-        return;
-      }
+      const kind = label.userData.labelKind;
+      // At shelf scale the printed beam tickets remain in place. The single
+      // selected badge and pointer tip provide the only floating detail.
+      label.visible = false;
+      if (closeFocus || mediumFocus) return;
       if (kind === 'face') {
-        label.visible = centerDistance > Math.max(20, sceneSpan * .35);
-        if (label.material) label.material.opacity = label.visible ? .66 : 0;
+        label.visible = rowOverview;
+        if (label.visible) sizeSceneLabel(THREE, label, camera, viewportHeight, 21, 100);
         return;
       }
-      label.visible = labelDistance < mediumRackDistance;
-      if (label.material) label.material.opacity = label.visible ? .88 : 0;
+      if (rowOverview && label.userData.groupedOverview && label.userData.rackCode !== hoverRack) return;
+      const distance = camera.position.distanceTo(label.getWorldPosition(new THREE.Vector3()));
+      // In the aisles the physical signs do the work. Never project distant
+      // bay badges through nearer stock or the opposite side of a row.
+      label.visible = label.userData.rackCode === hoverRack ||
+        (context.eyeLevel ? distance < 9 : (farView || distance < mediumRackDistance || rowOverview));
+      if (label.visible) {
+        label.material.depthTest = !rowOverview;
+        label.material.opacity = .9;
+        sizeSceneLabel(THREE, label, camera, viewportHeight, farView ? 13 : 17, farView ? 29 : 76);
+      }
     });
   }
 

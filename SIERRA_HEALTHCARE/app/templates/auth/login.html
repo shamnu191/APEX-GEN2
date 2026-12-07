@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token() }}">
+  {% include 'components/quick_modules_bootstrap.html' %}
   {% include 'workspaces/_switch_bootstrap.html' %}
   <title>Sign in · APEX Gen2</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">

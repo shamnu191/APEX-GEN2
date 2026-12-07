@@ -6,6 +6,8 @@ relationships. Original coverage remains separate from replacement stock.
 """
 from __future__ import annotations
 
+from apex_runtime.sql_cte import materialized_cte
+
 from collections import defaultdict
 
 from flask import url_for
@@ -86,33 +88,78 @@ def _same(left, right):
     return and_(left.c.kind == right.c.kind, left.c.identity == right.c.identity)
 
 
-def _booking_members(candidates, *, user=None):
+def _booking_members(candidates, *, user=None, owner_ids=None):
+    """Disjoint FK paths allow indexed joins instead of a candidate cross join."""
     B, H, D, L = OperationsBooking, OperationsBookingHeader, DeliveryRequest, DeliveryRequestLine
-    request_id = func.coalesce(H.source_delivery_request_id, L.delivery_request_id)
-    current = or_(candidates.c.kind != 'drq', B.source_workflow_cycle == D.workflow_cycle)
-    statement = (select(candidates.c.kind, candidates.c.identity, B.id.label('booking_id'),
-        func.coalesce(B.fulfillment_owner_booking_id, B.id).label('owner_id'),
-        B.booked_qty, B.delivered_coverage_qty, B.status, B.fulfillment_mode,
-        B.operations_entry_id, B.source_workflow_cycle.label('workflow_cycle'), current.label('is_current'))
-        .select_from(B).outerjoin(H, H.id == B.booking_header_id)
-        .outerjoin(L, L.id == B.source_delivery_request_line_id)
-        .outerjoin(D, D.id == request_id)
-        .join(candidates, or_(and_(candidates.c.kind == 'asn', B.booking_header_id == candidates.c.identity),
-            and_(candidates.c.kind == 'booking', B.id == candidates.c.identity),
-            and_(candidates.c.kind == 'drq', request_id == candidates.c.identity))))
-    if user is not None:
-        from .booking_queries import booking_list_statement
-        allowed = booking_list_statement(state={'status': 'ALL'}, user=user, include_asn_management=True)
-        statement = statement.where(B.id.in_(allowed.with_only_columns(B.id).order_by(None)))
-    return statement.cte()
+    def columns(current):
+        return (candidates.c.kind, candidates.c.identity, B.id.label('booking_id'),
+            func.coalesce(B.fulfillment_owner_booking_id, B.id).label('owner_id'),
+            B.booked_qty, B.delivered_coverage_qty, B.status, B.fulfillment_mode,
+            B.operations_entry_id, B.source_workflow_cycle.label('workflow_cycle'), current.label('is_current'))
+    asn = (select(*columns(literal(True))).select_from(candidates)
+        .join(B, B.booking_header_id == candidates.c.identity).where(candidates.c.kind == 'asn'))
+    booking = (select(*columns(literal(True))).select_from(candidates)
+        .join(B, B.id == candidates.c.identity).where(candidates.c.kind == 'booking'))
+    current = B.source_workflow_cycle == D.workflow_cycle
+    header = (select(*columns(current)).select_from(candidates)
+        .join(H, H.source_delivery_request_id == candidates.c.identity)
+        .join(B, B.booking_header_id == H.id).outerjoin(D, D.id == candidates.c.identity)
+        .where(candidates.c.kind == 'drq'))
+    legacy = (select(*columns(current)).select_from(candidates)
+        .join(L, L.delivery_request_id == candidates.c.identity)
+        .join(B, B.source_delivery_request_line_id == L.id).outerjoin(H, H.id == B.booking_header_id)
+        .outerjoin(D, D.id == candidates.c.identity)
+        .where(candidates.c.kind == 'drq', H.source_delivery_request_id.is_(None)))
+    if owner_ids is not None:
+        # Resolve the small set of owners with physical evidence before joining
+        # every candidate's booking history. Preserve collective-owner priority.
+        owner_scope = or_(and_(B.fulfillment_owner_booking_id.is_(None), B.id.in_(owner_ids)),
+            B.fulfillment_owner_booking_id.in_(owner_ids))
+        asn, booking, header, legacy = (path.where(owner_scope)
+            for path in (asn, booking, header, legacy))
+    paths = union_all(asn, booking, header, legacy).cte()
+    if user is None:
+        return paths
+    from .booking_queries import booking_list_statement
+    allowed = booking_list_statement(state={'status': 'ALL'}, user=user,
+        include_asn_management=True, include_details=False)
+    return select(paths).where(paths.c.booking_id.in_(
+        allowed.with_only_columns(B.id).order_by(None))).cte()
+
+
+def _physical_owner_ids():
+    """Potential confirmed physical owners through the exact supported FK paths.
+
+    Core tables keep this shared ID set immutable when ORM compilers adapt a
+    surrounding report, facet or page query that reuses the same CTE graph.
+    """
+    B, T, L, P = (model.__table__ for model in (
+        OperationsBooking, TransferOut, TransferOutLine, TransferOutReplacementOriginalLine))
+    S, D, A = (model.__table__ for model in (
+        DeliveryShipment, DeliveryPhysical, OperationsBatchAllocation))
+    confirmed = select(T.c.id).where(T.c.status == 'Confirmed')
+    paths = materialized_cte(union_all(
+        select(L.c.operations_booking_id.label('owner_id')).where(
+            L.c.transfer_out_id.in_(confirmed), L.c.operations_booking_id.is_not(None)),
+        select(P.c.operations_booking_id.label('owner_id')).join(L, L.c.replacement_pair_id == P.c.id).where(
+            L.c.transfer_out_id.in_(confirmed), L.c.operations_booking_id.is_(None), P.c.operations_booking_id.is_not(None)),
+        select(B.c.id.label('owner_id')).where(B.c.transfer_out_id.in_(confirmed)),
+        select(S.c.operations_booking_id.label('owner_id'))
+            .join(D, D.c.shipment_id == S.c.id).join(L, L.c.id == D.c.transfer_out_line_id)
+            .where(L.c.transfer_out_id.in_(confirmed), S.c.operations_booking_id.is_not(None)),
+        select(A.c.operations_booking_id.label('owner_id'))
+            .where(A.c.consumed_transfer_out_id.in_(confirmed)),
+    ).cte())
+    return select(paths.c.owner_id)
 
 
 def _physical_rows(candidates, *, user=None):
     """One physical line per canonical schedule identity, including legacy FKs."""
     members = _booking_members(candidates, user=user)
-    owners = (select(members.c.kind, members.c.identity, members.c.owner_id,
-        func.bool_or(members.c.is_current).label('is_current'))
-        .group_by(members.c.kind, members.c.identity, members.c.owner_id).cte())
+    physical_members = _booking_members(candidates, user=user, owner_ids=_physical_owner_ids())
+    owners = (select(physical_members.c.kind, physical_members.c.identity, physical_members.c.owner_id,
+        func.bool_or(physical_members.c.is_current).label('is_current'))
+        .group_by(physical_members.c.kind, physical_members.c.identity, physical_members.c.owner_id).cte())
     B = aliased(OperationsBooking)
     T, L, P = TransferOut, TransferOutLine, TransferOutReplacementOriginalLine
     physical_columns = lambda source: (source.c.kind, source.c.identity, L.id.label('line_id'), source.c.is_current)
@@ -183,7 +230,7 @@ def _source_states(candidates):
     b = select(literal('booking').label('kind'), OperationsBooking.id.label('identity'),
         booking_lifecycle_expression().label('code')).where(OperationsBooking.id.in_(
             select(candidates.c.identity).where(candidates.c.kind == 'booking')))
-    return union_all(a, d, b).cte()
+    return materialized_cte(union_all(a, d, b).cte())
 
 
 def _quantity_rows(candidates, members):
@@ -216,14 +263,14 @@ def _quantity_rows(candidates, members):
     # Before then retain the complete last scheduled cycle, not one item's max.
     booked = func.sum(case((latest.c.workflow_cycle == latest.c.latest_cycle, latest.c.booked_qty),
         else_=latest.c.delivered_qty))
-    return (select(latest.c.kind, latest.c.identity, booked.label('booked_qty'),
+    return (materialized_cte(select(latest.c.kind, latest.c.identity, booked.label('booked_qty'),
         func.sum(latest.c.delivered_qty).label('delivered_coverage_qty'))
-        .group_by(latest.c.kind, latest.c.identity).cte())
+        .group_by(latest.c.kind, latest.c.identity).cte()))
 
 
-def schedule_evidence(candidates):
+def schedule_evidence(candidates, *, include_quantities=True):
     """One SQL row per authorized candidate; use before filtering/pagination."""
-    candidates = select(candidates.c.kind, candidates.c.identity).distinct().cte()
+    candidates = materialized_cte(select(candidates.c.kind, candidates.c.identity).distinct().cte(), materialized=False)
     physical, members = _physical_rows(candidates)
     states = _source_states(candidates)
     aggregate = (select(physical.c.kind, physical.c.identity,
@@ -234,7 +281,7 @@ def schedule_evidence(candidates):
         func.min(physical.c.transfer_date).label('transfer_date'),
         func.max(physical.c.transfer_date).label('latest_transfer_date'))
         .group_by(physical.c.kind, physical.c.identity).cte())
-    quantities = _quantity_rows(candidates, members)
+    quantities = _quantity_rows(candidates, members) if include_quantities else None
     raw = states.c.code
     current_returned = func.coalesce(aggregate.c.current_returned, 0)
     current_transferred = func.coalesce(aggregate.c.current_transferred, 0)
@@ -250,17 +297,19 @@ def schedule_evidence(candidates):
         else_=raw)
     transferred = func.coalesce(aggregate.c.transferred_qty, 0)
     returned = func.coalesce(aggregate.c.returned_qty, 0)
-    booked = func.coalesce(quantities.c.booked_qty, 0)
-    delivered = func.coalesce(quantities.c.delivered_coverage_qty, 0)
-    return (select(candidates.c.kind, candidates.c.identity, code.label('status_code'),
+    booked = func.coalesce(quantities.c.booked_qty, 0) if include_quantities else literal(0)
+    delivered = func.coalesce(quantities.c.delivered_coverage_qty, 0) if include_quantities else literal(0)
+    result = (select(candidates.c.kind, candidates.c.identity, code.label('status_code'),
         booked.label('booked_qty'), delivered.label('delivered_coverage_qty'),
         func.greatest(0, booked - delivered).label('outstanding_qty'),
         transferred.label('transferred_qty'), returned.label('returned_qty'),
         func.greatest(0, transferred - returned).label('net_physical_qty'),
         aggregate.c.transfer_date, aggregate.c.latest_transfer_date)
         .select_from(candidates).join(states, _same(candidates, states))
-        .outerjoin(aggregate, _same(candidates, aggregate))
-        .outerjoin(quantities, _same(candidates, quantities)).cte())
+        .outerjoin(aggregate, _same(candidates, aggregate)))
+    if include_quantities:
+        result = result.outerjoin(quantities, _same(candidates, quantities))
+    return materialized_cte(result.cte())
 
 
 def status_rows(kind, ids_select):

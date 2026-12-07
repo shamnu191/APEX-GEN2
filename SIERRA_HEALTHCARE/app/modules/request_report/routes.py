@@ -105,6 +105,14 @@ def index():
                            delivery_statuses=DELIVERY_STATUSES)
 
 
+@bp.get("/summary")
+def summary():
+    with _report_session() as session:
+        values = services.report_summary(current_user, _filters(), session=session)
+    return render_template("request_report/_summary.html", summary=values,
+                           summary_fields=SUMMARY_FIELDS)
+
+
 @bp.get("/<source_kind>/<source_id>/<source_line_id>/details")
 def details(source_kind, source_id, source_line_id):
     if source_kind not in {"drq", "drq_header", "celiac_intake", "asn", "direct_invoice", "direct_note"} or any(
@@ -132,8 +140,7 @@ def export():
     headers = [column["label"] for column in COLUMNS]
     reference_columns = [c["label"] for c in COLUMNS if c["format"] != "number"]
     with _report_session() as session:
-        summary = services.report_page(current_user, filters, page=1, per_page=1,
-                                       sort=order, session=session)["summary"]
+        summary = services.report_summary(current_user, filters, session=session)
         rows = (tuple(export_value(row, column) for column in COLUMNS)
                 for row in services.iter_export_rows(current_user, filters, sort=order, session=session))
         file = xlsx_response_bytes(headers, rows, report_name="Request Report", sheet_name="Request Report",

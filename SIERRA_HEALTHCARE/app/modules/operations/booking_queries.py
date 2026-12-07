@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from apex_runtime.sql_cte import materialized_cte
 from apex_runtime.action_registry import destination as action_destination
 
 from datetime import date
@@ -189,22 +191,35 @@ def _apply_effective_status_filter(stmt, normalized_status: str, *, effective=No
 
 
 def _booking_transfer_reference_match(pattern):
+    """Search each physical reference once, then match permanent source IDs.
+
+    A correlated OR across five ownership paths would rescan Transfer Out text
+    for every booking. The source paths and effective legacy header precedence
+    stay identical; only the direction of this read-only lookup changes.
+    """
+    from sqlalchemy import union_all
     from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOutLine, TransferOutReplacementOriginalLine
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.models import DeliveryShipment
-    physical = aliased(TransferOut, name='schedule_search_transfer')
+    physical = aliased(TransferOut)
+    matching = (materialized_cte(select(physical.id).where(physical.status == 'Confirmed',
+        physical.transfer_ref.ilike(pattern)).cte()))
+    transfer_ids = select(matching.c.id)
+    owner_paths = union_all(
+        select(TransferOutLine.operations_booking_id.label('booking_id')).where(
+            TransferOutLine.transfer_out_id.in_(transfer_ids),
+            TransferOutLine.operations_booking_id.is_not(None)),
+        select(TransferOutReplacementOriginalLine.operations_booking_id.label('booking_id')).where(
+            TransferOutReplacementOriginalLine.transfer_out_id.in_(transfer_ids),
+            TransferOutReplacementOriginalLine.operations_booking_id.is_not(None)),
+        select(DeliveryShipment.operations_booking_id.label('booking_id')).where(
+            DeliveryShipment.transfer_out_id.in_(transfer_ids),
+            DeliveryShipment.operations_booking_id.is_not(None)),
+        select(OperationsBatchAllocation.operations_booking_id.label('booking_id')).where(
+            OperationsBatchAllocation.consumed_transfer_out_id.in_(transfer_ids)),
+    ).cte()
     owner = func.coalesce(OperationsBooking.fulfillment_owner_booking_id, OperationsBooking.id)
-    explicit_line = exists(select(TransferOutLine.id).where(
-        TransferOutLine.transfer_out_id == physical.id, TransferOutLine.operations_booking_id == owner)).correlate(physical, OperationsBooking)
-    original_line = exists(select(TransferOutReplacementOriginalLine.id).where(
-        TransferOutReplacementOriginalLine.transfer_out_id == physical.id,
-        TransferOutReplacementOriginalLine.operations_booking_id == owner)).correlate(physical, OperationsBooking)
-    shipment = exists(select(DeliveryShipment.id).where(
-        DeliveryShipment.transfer_out_id == physical.id, DeliveryShipment.operations_booking_id == owner)).correlate(physical, OperationsBooking)
-    allocation = exists(select(OperationsBatchAllocation.id).where(
-        OperationsBatchAllocation.consumed_transfer_out_id == physical.id,
-        OperationsBatchAllocation.operations_booking_id == owner)).correlate(physical, OperationsBooking)
-    return exists(select(physical.id).where(physical.status == 'Confirmed', physical.transfer_ref.ilike(pattern),
-        or_(physical.id == _effective_transfer_id_expr(), explicit_line, original_line, shipment, allocation))).correlate(OperationsBooking)
+    return or_(_effective_transfer_id_expr().in_(transfer_ids),
+        owner.in_(select(owner_paths.c.booking_id)))
 
 
 def _apply_booking_state(stmt, state: dict | None, user=None):
@@ -389,7 +404,7 @@ def _booking_cost_scope(stmt, user):
     )
 
 
-def booking_list_statement(*, state: dict | None = None, search: str = "", status: str = "", user=None, include_asn_management: bool = False):
+def booking_list_statement(*, state: dict | None = None, search: str = "", status: str = "", user=None, include_asn_management: bool = False, include_details: bool = True):
     stmt = select(OperationsBooking).join(
         OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id
     ).join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id).join(
@@ -413,7 +428,9 @@ def booking_list_statement(*, state: dict | None = None, search: str = "", statu
             stmt=_booking_cost_scope(stmt,user)
         else:
             stmt = _booking_cost_scope(apply_operations_scope(stmt, user), user)
-    return action_destination((_booking_relations(stmt.order_by(*action_first_order("operations_bookings", OperationsBooking.status, OperationsBooking.created_at, OperationsBooking.id)))), 'booking', OperationsBooking.id, user=user)
+    stmt = stmt.order_by(*action_first_order("operations_bookings", OperationsBooking.status, OperationsBooking.created_at, OperationsBooking.id))
+    return action_destination(_booking_relations(stmt) if include_details else stmt,
+                              'booking', OperationsBooking.id, user=user)
 
 
 def booking_export_statement(*, state: dict | None = None, search: str = "", status: str = "", user=None):

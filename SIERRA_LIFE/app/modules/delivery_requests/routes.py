@@ -14,12 +14,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
-from SIERRA_LIFE.app.core.pagination import paginate
+from SIERRA_LIFE.app.core.pagination import Page, paginate
 from SIERRA_LIFE.app.core.timezone import business_today, utcnow
 from SIERRA_LIFE.app.core.security import module_permissions
 from SIERRA_LIFE.app.core.delivery_cost_access import item_cost_visibility_predicate, operations_cost_visibility_predicate
 from SIERRA_LIFE.app.extensions import db
 from SIERRA_LIFE.app.modules.delivery_requests.access import operations_delivery_request_view
+from .listing import request_card_rows
 from SIERRA_LIFE.app.modules.delivery_requests.comparison import proposal_comparison, requester_comparison
 from SIERRA_LIFE.app.modules.delivery_requests.suggestions import current_suggestions
 from SIERRA_LIFE.app.modules.delivery_requests.models import (
@@ -77,6 +78,9 @@ def _require_order_tracking_edit() -> None:
 
 
 def _expire_due_offers(*, request_id: int | None = None) -> int:
+    if request_id is None:
+        return 0  # Global expiry belongs to the scheduled maintenance command, not register loading.
+
     """Defensive server-side expiry; safe to run repeatedly and never uses browser timers."""
     try:
         count = expire_delivery_request_offers(request_id=request_id, limit=500)
@@ -627,10 +631,10 @@ def operations_requests():
         requested_date=filters["requested_date_value"],
         requested_date_to=_requested_date_end(),
         timezone_name=current_app.config["APP_TIMEZONE"],
+        include_details=False,
     )
     page_obj = paginate(stmt, page=page, per_page=10)
-    sales_scope = scope_for_user(current_user)
-    rows = [operations_delivery_request_view(current_user, row, scope=sales_scope) for row in page_obj.items]
+    rows = request_card_rows(current_user, page_obj.items)
     return render_template(
         "delivery_requests/operations_list.html",
         request_page=page_obj,
@@ -874,8 +878,11 @@ def list_requests():
         requested_date=requested_date,
         requested_date_to=_requested_date_end(),
         timezone_name=current_app.config["APP_TIMEZONE"],
+        include_details=False,
     )
     request_page_obj = paginate(stmt, page=page, per_page=10)
+    request_page_obj = Page(request_card_rows(current_user, request_page_obj.items, warehouse=True),
+        request_page_obj.page, request_page_obj.per_page, request_page_obj.total)
     return render_template(
         "delivery_requests/list.html",
         request_page=request_page_obj,

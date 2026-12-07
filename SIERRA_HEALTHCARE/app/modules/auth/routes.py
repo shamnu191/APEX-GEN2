@@ -431,7 +431,7 @@ def _quick_modules_api(action=None):
     from flask import current_app
     from sqlalchemy.exc import SQLAlchemyError
     from SIERRA_HEALTHCARE.app.core.quick_modules import (
-        QuickModulesError, save_position, save_shortcuts, state, validate_payload,
+        QuickModulesError, conditional_state, save_position, save_shortcuts, state, validate_payload,
     )
     requested_owner = request.headers.get("X-APEX-Quick-Modules-User")
     if requested_owner is not None and requested_owner != str(current_user.id):
@@ -442,6 +442,8 @@ def _quick_modules_api(action=None):
     if current_user.must_change_password:
         return _quick_modules_json({"ok": False, "message": "Change your password before using Quick Modules."}, 403)
     try:
+        if action is None and request.args.get("check") == "1":
+            return _quick_modules_json({"ok": True, "state": conditional_state(current_user, request.args)})
         if action == "shortcuts":
             payload = validate_payload(request.get_json(silent=True), ("keys", "version"))
             save_shortcuts(current_user, payload["keys"], payload["version"])

@@ -1625,7 +1625,7 @@
 
     const smoothstep = t => t * t * (3 - 2 * t);
     const animate = now => {
-      if (pageDisposed) return;
+      if (pageDisposed || document.hidden) {animationFrameId=0;return;}
       animationFrameId = requestAnimationFrame(animate);
       const frameDelta = Math.min(.05, Math.max(.001, (now - lastFrameAt) / 1000));
       lastFrameAt = now;
@@ -1663,6 +1663,11 @@
       workerSystem.update(now, frameDelta);
       renderer.render(scene, camera);
     };
+
+    document.addEventListener("visibilitychange",()=>{
+      if(document.hidden){cancelAnimationFrame(animationFrameId);animationFrameId=0;}
+      else if(!pageDisposed&&!animationFrameId){lastFrameAt=performance.now();animationFrameId=requestAnimationFrame(animate);}
+    });
 
     clearSelection();
     if (loading) loading.hidden = true;

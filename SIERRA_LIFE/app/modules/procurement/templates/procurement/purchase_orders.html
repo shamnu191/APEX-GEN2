@@ -3,12 +3,12 @@
 {% block title %}{{ workspace_title|default("Purchase Orders") }} · {{ app_name }}{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/open_order_progress.css') }}?v=0245"><script src="{{ url_for('static',filename='js/open_order_view.js') }}?v=0245" defer></script><script src="{{ url_for('static',filename='js/factory_proposal_review.js') }}?v=0122" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/supplier_confirmation.css') }}?v=0210"><link rel="stylesheet" href="{{ url_for('static',filename='css/procurement_workflow_layout.css') }}?v=0120"><script src="{{ url_for('static',filename='js/supplier_confirmation.js') }}?v=0210" defer></script><link rel="stylesheet" href="{{ url_for('static',filename='css/local_factory_status.css') }}?v=0122"><script src="{{ url_for('static',filename='js/local_factory_status.js') }}?v=0156" defer></script>{% endblock %}
 {% block content %}
-<section class="hero-strip phase4-hero">
+<section class="hero-strip phase4-hero" data-aurora-source-heading="procurement.purchase_orders" hidden id="aurora-source-heading-procurement-purchase_orders">
   <div><span class="phase-tag">PROCUREMENT</span><div><h2>{{ workspace_title|default("Purchase Orders") }}</h2><p>{{ workspace_description|default("Authorized Procurement processing for Purchase Orders.") }}</p></div></div>
 </section>
 
 {% if show_po_table|default(true) %}
-<section class="panel procurement-workspace-panel" id="purchaseOrdersPanel">
+<section class="panel procurement-workspace-panel" id="purchaseOrdersPanel" data-aurora-source-panel="procurement.purchase_orders" hidden>
   <div class="panel-head">
     <div><p class="eyebrow">{{ 'Complete History' if page_mode == 'all' else 'PO Register' }}</p><h2>{{ workspace_title|default("Purchase Orders") }}</h2><p>{{ workspace_description|default("Open a PO for details and operational actions.") }}</p></div>
     <div class="toolbar-actions">
@@ -199,7 +199,7 @@
 {% if po_page is defined and po_page and show_po_table|default(true) %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": {{ ("open_orders" if page_mode == "open" else "procurement")|tojson }}, "title": "Purchase Orders", "queueTitle": "Order Status Queue", "subtitle": "Review orders, supplier responses and recorded procurement progress.", "table": "#purchaseOrdersPanel table", "queue": ["po_id", "supplier", "products"], "status": "current_status", "facts": {{ ([] if page_mode == "open" else ["total_qty", "planned_etd", "created_date"])|tojson }}, "name": null, "sums": {{ ([["Supplier Confirmed Quantity", "total_qty"],["Dispatched Quantity","dispatched_qty"],["Remaining to Dispatch","remaining_qty"]] if page_mode == "open" else [["Displayed Quantity","total_qty"]])|tojson }}, "primaryFilters": ["status", "supplier"], "total": {{ po_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="procurement")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Procurement", "title": {{ workspace_title|default("Purchase Orders")|tojson }}}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0210" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 {% endif %}
 {% endblock %}
 {% block extra_scripts %}{{ super() }}<script src="{{ url_for('static',filename='js/po_placement.js') }}?v=0127" defer></script><script src="{{ url_for('static', filename='js/order_planned_etd.js') }}?v=0122" defer></script><script src="{{ url_for('static',filename='js/po_email_dialog.js') }}?v=0119" defer></script>{% endblock %}

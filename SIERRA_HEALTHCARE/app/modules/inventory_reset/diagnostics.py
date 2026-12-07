@@ -136,7 +136,7 @@ def _physical_positions(session, *, item_ids=None):
     email/history-deletion diagnostics.
     """
     scoped_ids = tuple(sorted({int(value) for value in item_ids})) if item_ids is not None else None
-    balances = inventory_location_balance_subquery("reset_preflight_positions")
+    balances = inventory_location_balance_subquery("reset_preflight_positions",item_ids=scoped_ids)
     statement = (select(InventoryReceipt, InventoryReceiptLocation, Item, Location, Warehouse, *balances.c)
         .join(InventoryReceiptLocation, InventoryReceiptLocation.receipt_id == InventoryReceipt.id)
         .join(balances, balances.c.allocation_id == InventoryReceiptLocation.id)
@@ -184,6 +184,7 @@ def _physical_positions(session, *, item_ids=None):
     for row in no_positions:
         blockers.append(_block("missing_stock_source", row.inventory_ref, "This live Inventory receipt has no canonical location balance. Reconcile its stock lineage before reset.", source_id=row.id))
     baseline = (select(InventoryReceiptLocation.receipt_id.label("receipt_id"), func.sum(InventoryReceiptLocation.quantity).label("quantity"))
+                .where(InventoryReceiptLocation.receipt_id.in_(select(InventoryReceipt.id).where(InventoryReceipt.item_id.in_(scoped_ids))) if scoped_ids is not None else True)
                 .group_by(InventoryReceiptLocation.receipt_id).subquery("reset_original_location_baselines"))
     for row in session.execute(select(InventoryReceipt.id, InventoryReceipt.inventory_ref, InventoryReceipt.received_qty, baseline.c.quantity)
             .join(baseline, baseline.c.receipt_id == InventoryReceipt.id)
@@ -256,7 +257,7 @@ def _inventory_blockers(session):
             .join(holding_balances, holding_balances.c.line_id == WarehouseStockHoldingLine.id)
             .where(holding_balances.c.remaining > 0)
             .order_by(WarehouseStockHolding.id, WarehouseStockHoldingLine.id)):
-        result.append(_block("warehouse_holding", holding.holding_ref, "Release or cancel the remaining Holding through Warehouse Stock Holdings.",
+        result.append(_block("warehouse_holding", holding.holding_ref, "Release or cancel the remaining Holding through Move to Holding Area.",
             item=str(line.item_id), batch=receipt.batch, quantity=int(remaining), status=holding.status,
             endpoint="warehouse_stock_holdings.details", params={"holding_id": holding.id}, source_id=line.id))
     for row in session.execute(select(holding_balances).where(holding_balances.c.original !=

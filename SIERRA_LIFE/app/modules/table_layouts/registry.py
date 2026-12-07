@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
+from functools import lru_cache
 import hashlib
 from html import unescape
 from html.parser import HTMLParser
@@ -109,18 +110,24 @@ def _plain(value):
     return ' '.join(unescape(re.sub(r'<[^>]+>', ' ', value)).split())
 
 
-def _evaluate(expression, context):
-    """Evaluate only code-owned expressions with supplied scalar inputs.
+@lru_cache(maxsize=4096)
+def _expression_variables(expression):
+    # Immutable source metadata only. User identity and expression values are
+    # never retained; authorization still projects each request independently.
+    return frozenset(meta.find_undeclared_variables(_ENV.parse('{{ ' + expression + ' }}')))
 
-    Unknown permission/record conditions remain structural possibilities. Their
-    authorization is applied server-side before a definition reaches a user.
-    This does not render a page or invoke a business-data provider.
-    """
+
+@lru_cache(maxsize=1024)
+def _compiled_expression(expression):
+    return _ENV.compile_expression(expression)
+
+
+def _evaluate(expression, context):
+    """Evaluate code-owned scalar expressions without running business helpers."""
     try:
-        parsed = _ENV.parse('{{ ' + expression + ' }}')
-        if meta.find_undeclared_variables(parsed) - set(context):
+        if _expression_variables(expression) - context.keys():
             return None, False
-        return _ENV.compile_expression(expression)(**context), True
+        return _compiled_expression(expression)(**context), True
     except Exception:
         return None, False
 

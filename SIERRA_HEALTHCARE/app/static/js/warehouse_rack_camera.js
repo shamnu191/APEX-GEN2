@@ -57,8 +57,10 @@ export function resolveRackFocus(THREE, {mesh, camera, racks = [], structures = 
   const center = geometry.local.getCenter(new THREE.Vector3()).applyMatrix4(rack.matrixWorld);
   const size = geometry.local.getSize(new THREE.Vector3());
   const selectedWorld = mesh.getWorldPosition(new THREE.Vector3());
-  const target = center.clone();
-  target.y = THREE.MathUtils.lerp(center.y, selectedWorld.y, .18);
+  // Frame the selected operational shelf; use the whole rack only to resolve
+  // its real accessible aisle face and neighboring physical obstructions.
+  const selectedGeometry = physicalBounds(THREE, mesh) || geometry;
+  const target = selectedGeometry.world.getCenter(new THREE.Vector3());
   const obstacles = [...racks, ...structures].filter(object => object !== rack &&
     (object.userData?.visualRack || ['COLUMN', 'OFFICE', 'WALL'].includes(object.userData?.objectType)))
     .map(object => physicalBounds(THREE, object)).filter(Boolean);
@@ -108,7 +110,7 @@ export function resolveRackFocus(THREE, {mesh, camera, racks = [], structures = 
   let position, distance, direction;
   for (const rise of [.24, .36, .5, .68, .85]) {
     direction = normal.clone().addScaledVector(tangent, lean).add(new THREE.Vector3(0, rise, 0)).normalize();
-    distance = fitCorners(THREE, geometry.corners, target, direction, camera, minDistance);
+    distance = fitCorners(THREE, selectedGeometry.corners, target, direction, camera, Math.max(2.3, minDistance));
     position = target.clone().addScaledVector(direction, distance);
     // Retain the existing smart-focus visibility. A visible paired/end rack may
     // not obscure the selected rack, and the camera may not end inside geometry.
@@ -120,5 +122,5 @@ export function resolveRackFocus(THREE, {mesh, camera, racks = [], structures = 
     });
     if (!blocked) break;
   }
-  return {position, target, normal, corners:geometry.corners, rack, clearance:chosen.clearance, distance};
+  return {position, target, normal, corners:selectedGeometry.corners, rack, clearance:chosen.clearance, distance};
 }

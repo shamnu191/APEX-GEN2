@@ -4,25 +4,39 @@ from SIERRA_HEALTHCARE.app.extensions import db
 from .models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderCancellationAction, SupplierResponse, SupplierResponseLine, APPROVED_CANCELLATION_ACTIONS
 from .confirmation_rules import STATUS_LABELS
 
-def confirmation_lines_statement(po_ids=None):
+def confirmation_lines_statement(po_ids=None, *, parent_id=None):
     ids=tuple(sorted({int(value) for value in po_ids})) if po_ids is not None else None
     cancelled=select(PurchaseOrderCancellationAction.purchase_order_line_id.label("line_id"),
         func.sum(PurchaseOrderCancellationAction.approved_cancel_qty).label("cancelled")).where(
         PurchaseOrderCancellationAction.action_type.in_(tuple(APPROVED_CANCELLATION_ACTIONS)),
         PurchaseOrderCancellationAction.purchase_order_line_id.is_not(None))
     if ids is not None:cancelled=cancelled.where(PurchaseOrderCancellationAction.purchase_order_id.in_(ids))
-    cancelled=cancelled.group_by(PurchaseOrderCancellationAction.purchase_order_line_id).subquery()
-    active=func.greatest(0,PurchaseOrderLine.ordered_qty-func.coalesce(cancelled.c.cancelled,0))
+    if parent_id is not None:
+        # Indexed per-line existence probes for parent-list eligibility. The
+        # same approved cancellation rows and quantity expression remain canonical.
+        cancelled_value = (select(func.coalesce(func.sum(PurchaseOrderCancellationAction.approved_cancel_qty), 0))
+            .where(PurchaseOrderCancellationAction.action_type.in_(tuple(APPROVED_CANCELLATION_ACTIONS)),
+                   PurchaseOrderCancellationAction.purchase_order_line_id == PurchaseOrderLine.id)
+            .correlate(PurchaseOrderLine).scalar_subquery())
+        cancelled = None
+    else:
+        cancelled=cancelled.group_by(PurchaseOrderCancellationAction.purchase_order_line_id).subquery()
+        cancelled_value = func.coalesce(cancelled.c.cancelled, 0)
+    active=func.greatest(0,PurchaseOrderLine.ordered_qty-cancelled_value)
     confirmed=func.coalesce(SupplierResponseLine.approved_qty,0)
     responded=func.coalesce(SupplierResponseLine.response_recorded,False)
     stmt=select(PurchaseOrderLine.purchase_order_id.label("po_id"),PurchaseOrderLine.id.label("line_id"),
         active.label("ordered"),confirmed.label("confirmed"),responded.label("responded"),
         case((responded,func.greatest(0,active-confirmed)),else_=0).label("shortfall"),
         case((responded,func.greatest(0,confirmed-active)),else_=0).label("additional"),
-        case((responded,0),else_=active).label("waiting")).select_from(PurchaseOrderLine).outerjoin(
-        cancelled,cancelled.c.line_id==PurchaseOrderLine.id).outerjoin(SupplierResponse,SupplierResponse.purchase_order_id==PurchaseOrderLine.purchase_order_id).outerjoin(
+        case((responded,0),else_=active).label("waiting")).select_from(PurchaseOrderLine)
+    if cancelled is not None:
+        stmt = stmt.outerjoin(cancelled, cancelled.c.line_id == PurchaseOrderLine.id)
+    stmt = stmt.outerjoin(SupplierResponse,SupplierResponse.purchase_order_id==PurchaseOrderLine.purchase_order_id).outerjoin(
         SupplierResponseLine,(SupplierResponseLine.purchase_order_line_id==PurchaseOrderLine.id)&(SupplierResponseLine.supplier_response_id==SupplierResponse.id))
     if ids is not None:stmt=stmt.where(PurchaseOrderLine.purchase_order_id.in_(ids))
+    if parent_id is not None:
+        stmt = stmt.where(PurchaseOrderLine.purchase_order_id == parent_id).correlate(PurchaseOrder)
     return stmt
 
 STAGE_LABELS = dict(STATUS_LABELS, AWAITING_REQUESTER_APPROVAL="Awaiting Purchaser Decision",

@@ -8,7 +8,7 @@ from sqlalchemy import select,func
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.workflow_actions import begin_action,authorize
 from SIERRA_HEALTHCARE.app.core.security import module_permissions
-from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking,OperationsOrderLine,OperationsBatchAllocation
+from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking,OperationsOrder,OperationsOrderLine,OperationsBatchAllocation
 from SIERRA_HEALTHCARE.app.modules.operations import booking_services as canonical
 from SIERRA_HEALTHCARE.app.modules.operations.delivery_progress import remaining_allocation, booking_physical_outstanding
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import can_access_operations_line
@@ -48,34 +48,48 @@ def assert_snapshot(asn,bookings,data):
         raise ValueError('This ASN changed after the page was opened. Reload and review the current date, status and allocations before updating.')
 
 
-def delivery_check(user,asn,b):
+def delivery_check(user,asn,b,*,returned=None,open_states=None):
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.services import exact_transfer_allowed
     if not (module_permissions(user,'asn_deliver').edit and module_permissions(user,'operations_booked_qty').edit and exact_transfer_allowed(user)):
         return 'Delivery / Transfer Out permission is required.'
-    if asn.status=='Returned' or services.stock_lifecycle.booking_returned(b):return services.RETURNED_MESSAGE
+    returned = services.stock_lifecycle.booking_returned(b) if returned is None else returned
+    if asn.status=='Returned' or returned:return services.RETURNED_MESSAGE
     if asn.status not in ALLOCATABLE:return 'Approve the ASN and allocate stock before completing delivery.'
     if b.status!='AWAITING_DELIVERY':return 'This Booking is no longer open.'
     if not can_access_operations_line(user,b.operations_entry):return 'This Booking is outside your delivery scope.'
     try:
-        services.validate_asn_line(b.operations_entry)
+        if open_states is None:
+            services.validate_asn_line(b.operations_entry)
+        else:
+            # Page hints read fresh eligibility in one batch. No write or stock
+            # approval occurs; the real delivery transaction retains PO locks.
+            state=open_states.get(b.operations_entry_id)
+            from SIERRA_HEALTHCARE.app.modules.operations.closure import CLOSED_MESSAGE,INACTIVE_MESSAGE
+            if state is None:raise ValueError('The Sales PO is no longer available.')
+            if state.is_cancelled:raise ValueError('This PO line is cancelled. Reactivate an eligible line in Edit PO before requesting delivery or booking.')
+            if state.po_status!='Active':raise ValueError(INACTIVE_MESSAGE)
+            if state.is_closed:raise ValueError(CLOSED_MESSAGE)
+            canonical.validate_booking_line(b.operations_entry,require_open=False,require_descriptive_fields=False)
         # Opening preparation never moves stock. Any missing batch allocation
         # is completed in the common interface and revalidated on confirmation.
-        services.guard_booking_action(b,user,'deliver',preparing=True)
+        # This read-only hint has already checked the same header, source,
+        # permission and return guards. Final delivery still calls the complete
+        # canonical guard in its own transaction. No stock is approved here.
     except (ValueError,PermissionError) as error:return str(error)
     return None
 
 
-def view(user,asn,rights):
+def view(user,asn,rights,*,line_page=1,line_size=100):
     bookings=services.visible_bookings(user,asn.id)
-    result=services.payload(user,asn)
+    result=services.payload(user,asn,rows=bookings)
     from SIERRA_HEALTHCARE.app.modules.transfer_out.navigation import source_transfer_navigation
     result['transfer_navigation']=source_transfer_navigation(user,'ASN',asn.id)
     total=db.session.scalar(select(func.count()).select_from(OperationsBooking).where(OperationsBooking.booking_header_id==asn.id))
     full=len(bookings)==total
     from .reopening import eligible
     result['can_reopen']=full and all(rights[k] for k in ('create','date','cancel')) and eligible(asn,bookings)
-    from .history import status_history
-    result['status_history']=status_history(asn,bookings)
+    result['status_history']=[]
+    result['status_history_url']=url_for('asn_booking.history',asn_id=asn.id)
     from .review import review_information
     result['review_information']=review_information(asn,bookings)
     result['can_review']=full and rights['status'] and asn.status=='Review'
@@ -99,7 +113,25 @@ def view(user,asn,rights):
     if result['status'] not in result['allowed_statuses']:
         result['allowed_statuses'].insert(0,result['status'])
     result['can_status']=not result['readonly'] and len(allowed)>1
-    for line,b in zip(result['lines'],bookings):
+    # Header quantities and the optimistic snapshot cover the complete parent.
+    # Transfer only one child batch; later batches merge into the same editor
+    # without replacing any staged allocation changes.
+    line_size=min(100,max(1,int(line_size)))
+    line_pages=max(1,(len(bookings)+line_size-1)//line_size)
+    line_page=min(line_pages,max(1,int(line_page or 1)))
+    start=(line_page-1)*line_size
+    result['lines']=result['lines'][start:start+line_size]
+    result['line_page']=line_page
+    result['line_pages']=line_pages
+    result['line_next_page']=line_page+1 if line_page<line_pages else None
+    page_bookings=bookings[start:start+line_size]
+    from .workflow import _physical
+    _,returned_by_owner,_=_physical(page_bookings)
+    open_states={r.id:r for r in db.session.execute(select(OperationsOrderLine.id,
+        OperationsOrderLine.is_cancelled,OperationsOrder.po_status,OperationsOrder.is_closed)
+        .join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id)
+        .where(OperationsOrderLine.id.in_([b.operations_entry_id for b in page_bookings])))}
+    for line,b in zip(result['lines'],page_bookings):
         line['sources']=sources(b)
         line['active_sources']=[s for s in line['sources'] if s['status'] in ('ACTIVE','CONSUMED')]
         summary={}
@@ -111,7 +143,7 @@ def view(user,asn,rights):
         for key in ('asn_qty','physical_required_qty','physical_pending_qty','booked','allocated','remaining','issued','unallocated'):line[key]=str(line[key])
         for source in line['sources']:source['quantity']=str(source['quantity'])
         line['can_allocate']=not result['readonly'] and rights['allocate'] and asn.status in ALLOCATABLE and b.status=='AWAITING_DELIVERY'
-        line['delivery_error']=delivery_check(user,asn,b)
+        line['delivery_error']=delivery_check(user,asn,b,returned=(b.status=='RETURNED' or bool(returned_by_owner[b.fulfillment_owner_booking_id or b.id])),open_states=open_states)
         line['delivery_url']=url_for('operations.booking_delivery',booking_id=b.id) if not line['delivery_error'] else None
     return result
 

@@ -1,4 +1,5 @@
-/* A border dock on the main ERP frame; it never participates in page layout. */
+/* A border dock on the non-scrolling main ERP shell. Its measured frame excludes
+   only real scrollbar space; it never adds gutters, padding or layout columns. */
 body.aurora-ui #apexErpContainer { position: relative; }
 .apex-quick-modules {
   --aqm-teal: #008675;
@@ -8,7 +9,10 @@ body.aurora-ui #apexErpContainer { position: relative; }
   --aqm-line: #cee0df;
   --aqm-soft: #edf7f3;
   position: absolute;
-  inset: 0;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
   z-index: 120;
   border-radius: inherit;
   overflow: hidden;
@@ -18,10 +22,27 @@ body.aurora-ui #apexErpContainer { position: relative; }
   line-height: 1.4;
 }
 .apex-quick-modules *, .apex-quick-modules *::before, .apex-quick-modules *::after { box-sizing: border-box; }
+#apexErpContainer[data-erp-full-view="true"] > .apex-quick-modules,
+#apexErpContainer:fullscreen > .apex-quick-modules { z-index: 1501; }
 .apex-quick-modules [hidden] { display: none !important; }
+.apex-quick-modules.aqm-scrollbar-yield * { pointer-events: none !important; }
+#apexMainContent > #apexQuickModulesScrollbarProbe {
+  position: absolute;
+  display: none;
+  height: 2px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  visibility: visible !important;
+  pointer-events: auto;
+  z-index: 1;
+}
 .apex-quick-modules :is(button, input, a, summary):focus-visible { outline: 2px solid var(--aqm-teal); outline-offset: 2px; }
 .apex-quick-modules button { font-family: inherit; cursor: pointer; }
+#apexQuickModulesDock[data-ready="false"] #apexQuickModulesToggle { visibility: hidden; }
 #apexQuickModulesToggle {
+  --aqm-edge-pad: clamp(0px, calc((100% - 56px) / 2), 14px);
   position: absolute;
   top: calc(50% - 28px);
   right: 0;
@@ -46,9 +67,10 @@ body.aurora-ui #apexErpContainer { position: relative; }
   touch-action: none;
   user-select: none;
   cursor: ns-resize;
-  transition: background .15s, border-color .15s, left .12s, box-shadow .12s;
+  transition: background .15s, border-color .15s, box-shadow .12s;
 }
 #apexQuickModulesToggle:hover { background: #d9f0e9; border-color: #82c6b7; }
+#apexQuickModulesToggle.aqm-sliding { transition: background .15s, border-color .15s, left .12s, box-shadow .12s; }
 #apexQuickModulesToggle.dragging { transition: none; background: #cbeae0; box-shadow: 0 3px 12px #00685633; }
 #apexQuickModulesToggle.side-right { border-right: 0; border-radius: 10px 0 0 10px; }
 #apexQuickModulesToggle.side-left { border-left: 0; border-radius: 0 10px 10px 0; }

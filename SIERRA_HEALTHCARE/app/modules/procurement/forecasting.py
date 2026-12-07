@@ -139,7 +139,7 @@ def _pipeline_projection_by_po_line(po_lines, shipped):
     Return line offsets and matching Shipment detail rows from one CTE graph.
     """
     from .receiving_balance import receipt_totals_by_po_line, commitment_projection_by_po_line
-    received = receipt_totals_by_po_line()
+    received = receipt_totals_by_po_line(select(po_lines.c.po_line_id))
     # A Supplier rename can return a locally received line to the international
     # route. Match only its actual direct receipts against older canonical
     # Dispatch capacity; never charge them again against a newer Dispatch.

@@ -180,7 +180,7 @@ def global_plan(user, context, ids=(), *, strict_manual=False):
 
     Retained selected lines outside a newly applied filter still compete for the
     SAME budget, so filtering cannot double-count their provisional positions.
-    Only <=50 funded rows are sent as a results page, never the candidate set.
+    Only the requested funded result page is sent, never the candidate set.
     """
     context = planning.context(context)
     ids = rules.selected_ids(list(ids))
@@ -279,11 +279,11 @@ def preview(user, ids, token, *, previous=None, context=None, entries=None, glob
                         "skipped": sum(not r["eligible"] for r in rows) + len(skipped)}, "provisional": True}
 
 
-def workspace_result(user, ids, entries, context, token, *, page=1, initialize=False, strict_manual=False):
+def workspace_result(user, ids, entries, context, token, *, page=1, per_page=10, initialize=False, strict_manual=False):
     context = planning.context(context)
     selection_key(token, user)  # Fail before database work for another user/tab.
     result = global_plan(user, context, ids, strict_manual=strict_manual)
-    rows, pagination = planning.page(result, page)
+    rows, pagination = planning.page(result, page, per_page=per_page)
     rows = [presentation.present(row) for row in rows]
     # Funded planning is independent of explicit Review & Book selection.
     # Even a fresh first-due plan starts with no automatically selected row.
@@ -300,7 +300,7 @@ def workspace_result(user, ids, entries, context, token, *, page=1, initialize=F
     page_token = _signer().dumps({"actor": str(user.id), "workspace": "healthcare",
         "purpose": "allocation_page", "key": selection_key(token, user),
         "planner_version": planning.VERSION, "context_digest": rules.digest(context),
-        "retained_ids": sorted(ids), "page": pagination["page"],
+        "retained_ids": sorted(ids), "page": pagination["page"], "per_page": pagination["per_page"],
         "page_ids": [row["id"] for row in rows], "page_digest": rules.digest(rows)})
     return {"rows": rows, "pagination": pagination, "filters": context,
             "unfiltered": rules.no_filters(context), "proposal": proposal,
@@ -327,7 +327,9 @@ def page_export_rows(user, context, token, page_token):
             or signed.get("context_digest") != rules.digest(context)):
         raise ProposalChanged(STALE_REVIEW)
     result = global_plan(user, context, rules.selected_ids(signed.get("retained_ids", [])))
-    rows, pagination = planning.page(result, signed["page"])
+    # Already-open pre-0281 reviews used fixed 50-row pages. New tokens bind
+    # their explicit display size; it never changes the global stock budget.
+    rows, pagination = planning.page(result, signed["page"], per_page=signed.get("per_page", rules.PAGE_SIZE))
     rows = [presentation.present(row) for row in rows]
     if (pagination["page"] != signed["page"]
             or [row["id"] for row in rows] != signed.get("page_ids")

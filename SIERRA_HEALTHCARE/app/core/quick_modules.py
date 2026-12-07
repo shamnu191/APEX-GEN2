@@ -7,6 +7,8 @@ panel, and dragging its handle never changes its saved shortcut selection.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from urllib.parse import urlsplit
 
@@ -117,9 +119,42 @@ def _preference(user, *, lock=False):
     return db.session.execute(query).scalar_one_or_none()
 
 
-def state(user, current_endpoint=None, *, modules=None):
-    """Read without creating a preference or filling an empty shortcut list."""
+def bootstrap(user, current_endpoint=None, *, modules=None):
+    """Current authorized registry metadata, without reading saved preferences.
+
+    The existing launcher already resolves permissions for the page. Reuse that
+    catalog to validate cached shortcut identities and update labels immediately;
+    a browser preference never becomes a source of authorization or navigation.
+    """
     destinations, groups = catalog(user, current_endpoint, modules=modules)
+    stable_catalog = [{key: value for key, value in row.items() if key != "active"}
+                      for row in destinations]
+    revision = hashlib.sha256(json.dumps(stable_catalog, sort_keys=True,
+        separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+    _, page = _page_context()
+    page_args = {"page": page} if page else {}
+    return {
+        "cache_schema": 2,
+        # This revision is public UI metadata, never a session credential. A
+        # global signout/password change advances it in the existing login flow.
+        "cache_scope": str(int(getattr(user, "auth_version", 1) or 1)),
+        "catalog_revision": revision,
+        "workspace": current_workspace(),
+        "user_id": str(user.id),
+        "catalog": destinations, "groups": groups,
+        "urls": {
+            "state": workspace_url_for("auth.quick_modules_state", **page_args),
+            "shortcuts": workspace_url_for("auth.save_quick_module_shortcuts", **page_args),
+            "position": workspace_url_for("auth.save_quick_module_position", **page_args),
+            "logout": workspace_url_for("auth.logout"),
+        },
+    }
+
+
+def state(user, current_endpoint=None, *, modules=None, _bootstrap=None):
+    """Read without creating a preference or filling an empty shortcut list."""
+    metadata = _bootstrap or bootstrap(user, current_endpoint, modules=modules)
+    destinations = metadata["catalog"]
     allowed = {row["key"]: row for row in destinations}
     preference = _preference(user)
     shortcuts = []
@@ -127,24 +162,45 @@ def state(user, current_endpoint=None, *, modules=None):
         for row in sorted(preference.shortcuts, key=lambda item: (item.position, item.id)):
             if row.submodule_key in allowed:
                 shortcuts.append({**allowed[row.submodule_key], "id": str(row.id)})
-    _, page = _page_context()
-    page_args = {"page": page} if page else {}
     return {
-        "workspace": current_workspace(),
-        "user_id": str(user.id),
+        **metadata,
         "preference_id": str(preference.id) if preference is not None else None,
-        "catalog": destinations, "groups": groups, "shortcuts": shortcuts,
+        "shortcuts": shortcuts,
         "keys": [row["key"] for row in shortcuts],
         "position": {"side": preference.side if preference is not None else "right",
                      "vertical_position": preference.vertical_position if preference is not None else 0.5},
         "shortcuts_version": int(preference.shortcuts_version) if preference is not None else 0,
         "position_version": int(preference.position_version) if preference is not None else 0,
-        "urls": {
-            "state": workspace_url_for("auth.quick_modules_state", **page_args),
-            "shortcuts": workspace_url_for("auth.save_quick_module_shortcuts", **page_args),
-            "position": workspace_url_for("auth.save_quick_module_position", **page_args),
-        },
     }
+
+
+def conditional_state(user, expected):
+    """One scalar preference read for an explicit cache validation request.
+
+    An unchanged response contains no saved rows or repeated catalog. Changed
+    permissions, module metadata or either saved channel return current state.
+    Ordinary module rendering does not invoke this database check.
+    """
+    metadata = bootstrap(user)
+    row = db.session.execute(select(
+        UserQuickModulesPreference.shortcuts_version,
+        UserQuickModulesPreference.position_version,
+    ).where(UserQuickModulesPreference.user_id == user.id,
+            UserQuickModulesPreference.workspace_key == current_workspace())).one_or_none()
+    shortcuts_version = int(row.shortcuts_version) if row else 0
+    position_version = int(row.position_version) if row else 0
+    unchanged = (
+        expected.get("catalog_revision") == metadata["catalog_revision"]
+        and expected.get("cache_scope") == metadata["cache_scope"]
+        and expected.get("shortcuts_version") == str(shortcuts_version)
+        and expected.get("position_version") == str(position_version)
+    )
+    if not unchanged:
+        return state(user, _bootstrap=metadata)
+    return {key: metadata[key] for key in (
+        "cache_schema", "cache_scope", "catalog_revision", "workspace", "user_id"
+    )} | {"unchanged": True, "shortcuts_version": shortcuts_version,
+         "position_version": position_version}
 
 
 def _version(value):

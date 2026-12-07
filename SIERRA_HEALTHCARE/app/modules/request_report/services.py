@@ -527,22 +527,45 @@ def _hydrate(session, user, graph, raw_records, *, details=False):
 
 def report_page(user, filters=None, page=1, per_page=10, sort='newest', *, session=None):
     session = session if session is not None else db.session
-    graph = report_graph(user)
-    statement = filtered_statement(graph, user, filters)
-    summary = _summary(session, statement)
-    total = summary['total_lines']
+    filters = filters or {}
     try:
         size = min(1000, max(1, int(per_page or 10)))
         page = max(1, int(page or 1))
     except (ValueError, TypeError):
         raise ValueError('Use a valid page and page size.') from None
-    pages = max(1, ceil(total / size))
-    page = min(page, pages)
-    raw = session.execute(ordered_statement(statement, graph, sort).limit(size).offset((page - 1) * size)).mappings().all()
+    physical_filters = any(filters.get(key) for key in ('q','transfer_out_reference','transferred_by','transferred_by_id'))
+    graph = report_graph(user, include_status=bool(filters.get('delivery_status')),
+        include_frequency=bool(filters.get('request_frequency')), include_quantities=False,
+        status_physical_only=not physical_filters)
+    statement = filtered_statement(graph, user, filters)
+    window = ordered_statement(statement, graph, sort).with_only_columns(
+        graph['rows'].c.row_key,func.count().over().label('matching_count'))
+    selected = list(session.execute(window.limit(size).offset((page-1)*size)))
+    total = int(selected[0].matching_count) if selected else 0
+    if not selected and page > 1:
+        # Preserve the existing last-page clamp for stale/out-of-range links.
+        total = int(session.scalar(select(func.count()).select_from(
+            statement.order_by(None).subquery('rr_filtered_count'))) or 0)
+        page = min(page,max(1,ceil(total/size)))
+        selected = list(session.execute(window.limit(size).offset((page-1)*size))) if total else []
+    pages = max(1,ceil(total/size))
+    keys = [row.row_key for row in selected]
+    graph = report_graph(user, row_keys=keys)
+    records = {row['row_key']: row for row in session.execute(select(graph['rows'])).mappings()} if keys else {}
+    raw = [records[key] for key in keys if key in records]
     return {'rows': _hydrate(session, user, graph, raw), 'page': page, 'pages': pages,
-        'per_page': size, 'total': total, 'total_lines': total, 'summary': summary,
+        'per_page': size, 'total': total, 'total_lines': total,
         'count_scope': 'Distinct authorized source requests; line counts are shown separately.',
         'frequency_scope': 'Complete authorized source history, before report date/search filters.'}
+
+
+def report_summary(user, filters=None, *, session=None):
+    """Complete authorized filtered totals, requested independently of paging."""
+    session = session if session is not None else db.session
+    filters = filters or {}
+    physical_filters = any(filters.get(key) for key in ('q','transfer_out_reference','transferred_by','transferred_by_id'))
+    graph = report_graph(user, include_quantities=False,status_physical_only=not physical_filters)
+    return _summary(session, filtered_statement(graph, user, filters))
 
 
 def report_details(user, source_kind, source_id, source_line_id, *, session=None):
@@ -550,7 +573,7 @@ def report_details(user, source_kind, source_id, source_line_id, *, session=None
     if source_kind not in ('drq', 'celiac_intake', 'drq_header', 'asn', 'direct_invoice', 'direct_note'):
         raise ValueError('Select an existing Request Report source.')
     source_id, line_id = _identity(source_id), _identity(source_line_id)
-    graph = report_graph(user)
+    graph = report_graph(user, row_keys=[f'{source_kind}:{source_id}:{line_id}'])
     rows = graph['rows']
     raw = session.execute(select(rows).where(rows.c.source_kind == source_kind,
         rows.c.source_id == source_id, rows.c.source_line_id == line_id)).mappings().one_or_none()
@@ -560,24 +583,44 @@ def report_details(user, source_kind, source_id, source_line_id, *, session=None
     result['related_requests'] = []
     result['related_requests_total'] = 0
     if raw['operations_line_id'] is not None:
-        related = select(rows).where(rows.c.operations_line_id == raw['operations_line_id'])
+        match_graph = report_graph(user, include_status=False, include_frequency=False, include_quantities=False)
+        match_rows = match_graph['rows']
+        related = select(match_rows).where(match_rows.c.operations_line_id == raw['operations_line_id'])
         result['related_requests_total'] = int(session.scalar(select(func.count()).select_from(related.subquery())) or 0)
-        raw_related = session.execute(ordered_statement(related, graph, 'oldest').limit(100)).mappings().all()
-        result['related_requests'] = _hydrate(session, user, graph, raw_related)
+        related_keys = list(session.scalars(ordered_statement(related, match_graph, 'oldest')
+            .with_only_columns(match_rows.c.row_key).limit(100)))
+        related_graph = report_graph(user, row_keys=related_keys)
+        related_rows = {row['row_key']: row for row in session.execute(select(related_graph['rows'])).mappings()} if related_keys else {}
+        result['related_requests'] = _hydrate(session, user, related_graph,
+            [related_rows[key] for key in related_keys if key in related_rows])
     return result
 
 
 def iter_export_rows(user, filters=None, sort='newest', *, session=None):
     """All matching rows, bounded hydration, one caller-owned report snapshot."""
     session = session if session is not None else db.session
-    graph = report_graph(user)
+    filters = filters or {}
+    physical_filters = any(filters.get(key) for key in ('q','transfer_out_reference','transferred_by','transferred_by_id'))
+    graph = report_graph(user,include_status=bool(filters.get('delivery_status')),
+        include_quantities=False,status_physical_only=not physical_filters)
     statement = ordered_statement(filtered_statement(graph, user, filters), graph, sort)
-    # A single server cursor computes complete-history frequency windows once.
-    # Hydration remains bounded and the caller retains the same read-only
-    # repeatable-read transaction until the complete workbook is finished.
+    # The cursor computes complete-history frequency windows once and applies
+    # every calculated filter before batching. Status and physical presentation
+    # need only the selected chunk; the report snapshot keeps both consistent.
     result = session.execute(statement.execution_options(stream_results=True, yield_per=250)).mappings()
     try:
         for records in result.partitions(250):
-            yield from _hydrate(session, user, graph, records)
+            # The cursor owns the once-per-report frequency/status calculation;
+            # supporting references must not replay the full physical graph for
+            # every Excel chunk. Keep complete siblings only for these sources.
+            details = report_graph(user,row_keys=[row['row_key'] for row in records],include_frequency=False)
+            values = {row['row_key']:dict(row) for row in session.execute(select(details['rows'])).mappings()}
+            hydrated = []
+            for source in records:
+                row = values[source['row_key']]
+                for key in ('repeat_count','po_line_request_count','po_request_count'):
+                    row[key] = source[key]
+                hydrated.append(row)
+            yield from _hydrate(session, user, details, hydrated)
     finally:
         result.close()

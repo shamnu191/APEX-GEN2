@@ -12,7 +12,7 @@ from werkzeug.utils import secure_filename
 
 from SIERRA_LIFE.app.core.audit import add_audit_event
 from SIERRA_LIFE.app.core.excel import excel_report_filename, location_template_bytes, xlsx_response_bytes
-from SIERRA_LIFE.app.core.pagination import paginate
+from SIERRA_LIFE.app.core.pagination import Page, paginate
 from SIERRA_LIFE.app.core.security import module_permissions, permission_required, verify_current_password
 from SIERRA_LIFE.app.core.timezone import format_business_date, format_business_datetime
 from SIERRA_LIFE.app.extensions import db
@@ -20,7 +20,7 @@ from SIERRA_LIFE.app.modules.locations.forms import LocationForm, LocationUpload
 from SIERRA_LIFE.app.modules.locations.models import Location, LOCATION_KIND_AISLE
 from SIERRA_LIFE.app.modules.locations.aisle_storage import location_presentation, storage_edit_version, update_aisle_storage
 from SIERRA_LIFE.app.modules.locations.queries import location_list_statement
-from SIERRA_LIFE.app.modules.locations.services import ImportRow, LocationDuplicateError, LocationValidationError, create_location, import_valid_rows, remove_location, update_location, validate_import_file
+from SIERRA_LIFE.app.modules.locations.services import ImportPreview, ImportRow, LocationDuplicateError, LocationValidationError, create_location, import_valid_rows, remove_location, update_location, validate_import_file
 from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
 from SIERRA_LIFE.app.modules.warehouses.services import active_warehouses
 
@@ -48,13 +48,19 @@ def _preview_path(token: str) -> Path:
     return _preview_dir()/f"{token}.json"
 
 def _save_preview(rows: tuple[ImportRow,...]) -> str:
-    _cleanup_old_previews(); token=secrets.token_hex(24); _preview_path(token).write_text(json.dumps([row.as_dict() for row in rows],ensure_ascii=False),encoding="utf-8"); return token
+    _cleanup_old_previews(); token=secrets.token_hex(24)
+    _preview_path(token).write_text(json.dumps({'version':2,'actor_id':int(current_user.id),'rows':[row.as_dict() for row in rows]},ensure_ascii=False),encoding="utf-8")
+    return token
 
 def _load_preview(token: str) -> list[dict]:
     path=_preview_path(token)
     if not path.is_file(): raise LocationValidationError("This import preview has expired. Upload the Excel file again.")
-    try: return json.loads(path.read_text(encoding="utf-8"))
+    try: value=json.loads(path.read_text(encoding="utf-8"))
     except (OSError,json.JSONDecodeError): raise LocationValidationError("This import preview could not be read. Upload the Excel file again.") from None
+    if isinstance(value,list):return value
+    if not isinstance(value,dict) or value.get('actor_id')!=int(current_user.id) or not isinstance(value.get('rows'),list):
+        raise LocationValidationError('This import preview belongs to another user or is no longer valid.')
+    return value['rows']
 
 
 def _location_payload(location: Location, *, can_edit: bool) -> dict:
@@ -100,7 +106,7 @@ def list_locations():
     if status_filter not in {"ACTIVE","INACTIVE"}: status_filter=""
     warehouse_id=request.args.get("warehouse_id",type=int)
     locations_page=paginate(location_list_statement(q,status=status_filter,warehouse_id=warehouse_id),page=request.args.get("page",1,type=int))
-    return render_template("locations/list.html",locations_page=locations_page,q=q,status_filter=status_filter,warehouse_filter=warehouse_id,warehouses=active_warehouses(),location_permissions=module_permissions(current_user,"locations"),auto_open_location=request.args.get("open_location",type=int),location_presentation=location_presentation)
+    return render_template("locations/list.html",locations_page=locations_page,q=q,status_filter=status_filter,warehouse_filter=warehouse_id,warehouses=list(db.session.scalars(select(Warehouse).where(Warehouse.id==warehouse_id,Warehouse.is_active.is_(True)))) if warehouse_id else [],location_permissions=module_permissions(current_user,"locations"),auto_open_location=request.args.get("open_location",type=int),location_presentation=location_presentation)
 
 
 @bp.route("/add",methods=["GET","POST"])
@@ -176,7 +182,7 @@ def upload_locations():
         try: preview=validate_import_file(temp_path); preview_token=_save_preview(preview.rows)
         except LocationValidationError as exc: flash(str(exc),"error"); return render_template("locations/upload.html",form=form)
         finally: temp_path.unlink(missing_ok=True)
-        return render_template("locations/preview.html",preview=preview,preview_token=preview_token)
+        return redirect(url_for('locations.upload_preview',token=preview_token))
     return render_template("locations/upload.html",form=form)
 
 
@@ -202,3 +208,18 @@ def export_locations():
     output=xlsx_response_bytes(["Location ID","Warehouse Code","Warehouse Name","Rack","Level","Display Location","Status","Created Date (Asia/Riyadh)","Updated Date (Asia/Riyadh)"],rows,report_name="Location Master Report",sheet_name="Locations",filters={"Search":q or None,"Status":status_filter.title() if status_filter else None,"Warehouse ID":warehouse_id})
     add_audit_event(module="locations",action="location_exported",summary="Location Master Excel report was exported.",entity_type="location_report",metadata={"search":q or None,"status":status_filter or None,"warehouse_id":warehouse_id},actor_id=current_user.id); db.session.commit()
     return send_file(output,as_attachment=True,download_name=excel_report_filename("Location_Master_Report"),mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@bp.get("/upload/preview/<token>")
+@login_required
+@location_edit_required
+def upload_preview(token):
+    try:rows=tuple(ImportRow(**row) for row in _load_preview(token))
+    except LocationValidationError as exc:flash(str(exc),'error');return redirect(url_for('locations.upload_locations'))
+    from SIERRA_LIFE.app.core.list_pagination import list_size
+    per_page=list_size()
+    total=len(rows);page=max(1,request.args.get('page',1,type=int) or 1)
+    if (page-1)*per_page>=total:page=1
+    window=Page(list(rows[(page-1)*per_page:page*per_page]),page,per_page,total)
+    return render_template('locations/preview.html',preview=ImportPreview(rows),preview_page=window,preview_token=token)
+

@@ -29,11 +29,12 @@ def preferences(sublist,payload=None):
     return configuration(current_user,definition(current_user,key))
 
 
-def bootstrap(sublist='all',full_view=False):
+def bootstrap(sublist='all',full_view=False,detail_id=None):
     sublist=service.normalize_sublist(sublist)
-    selected=request.args.get('selected') or request.args.get('invoice_id') or request.args.get('selected_invoice')
+    selected=str(detail_id) if detail_id is not None else request.args.get('selected') or request.args.get('invoice_id') or request.args.get('selected_invoice')
     if selected and not str(selected).isdigit():selected=None
-    return {'sublist':sublist,'full_view':full_view,'selected_id':selected,'user_id':str(current_user.id),
+    from SIERRA_HEALTHCARE.app.core.workspaces import workspace_url_for
+    return {'sublist':sublist,'full_view':full_view,'detail_page':detail_id is not None,'selected_id':selected,'user_id':str(current_user.id),
         'operations':[dict(op,url=url_for('invoices.'+key)) for key,op in service.OPERATION_BY_KEY.items() if key!='mixed']+
             [{'key':'cancelled','label':'Cancelled Invoices','workflow':'cancelled','url':url_for('invoices.cancelled')}],
         'permissions':service.permissions(current_user),'filters':filters(),
@@ -43,6 +44,8 @@ def bootstrap(sublist='all',full_view=False):
             'connections_template':url_for('invoices.api_connections',invoice_id=0).replace('/0/','/{id}/'),
             'amend_template':url_for('invoices.amend_invoice',invoice_id=0).replace('/0/','/{id}/'),
             'pdf_template':url_for('invoices.invoice_pdf',invoice_id=0).replace('/0/','/{id}/'),
+            'full_detail_template':url_for('invoices.invoice_full_detail',invoice_id=0).replace('/0/','/{id}/'),
+            'operations_module':workspace_url_for('auth.module_hub',module_key='operations'),
             'view_preferences':url_for('invoices.api_view_preferences'),
             'export':url_for('invoices.export_invoices'),'detail_template':url_for('invoices.api_detail',invoice_id=0).replace('/0/','/{id}/'),
             **{key+'_template':url_for('invoices.api_'+key,invoice_id=0).replace('/0/','/{id}/') for key in ('gr','workflow','remarks','cancellations','review')},
@@ -50,12 +53,22 @@ def bootstrap(sublist='all',full_view=False):
             'add':url_for('invoices.add_invoice'),'bulk':url_for('invoices.bulk_entry'),'all':url_for('invoices.list_invoices')}}
 
 
-def render_register(sublist=None):
+def render_register(sublist=None,*,detail_id=None):
     sublist=service.normalize_sublist(sublist or request.args.get('sublist'))
     full_view=request.endpoint=='invoices.full_view' or request.args.get('view')=='full'
-    return render_template('invoices/list.html',invoice_workspace_bootstrap=bootstrap(sublist,full_view),
+    context={}
+    if detail_id is not None:
+        # The selected-invoice page shares the exact preview component. Only
+        # local register state is carried back; no caller-controlled redirect.
+        from SIERRA_HEALTHCARE.app.core.workspaces import current_workspace
+        return_filters={key:value for key,value in filters().items() if value and key not in ('option_kind','option_q')}
+        return_filters.update(sublist=sublist,selected=str(detail_id))
+        return_url=url_for('invoices.list_invoices',**return_filters)
+        context['page_navigation']={'kind':'detail','list_url':url_for('invoices.list_invoices'),
+            'back_url':return_url,'label':'Invoices','workspace':current_workspace(),'endpoint':request.endpoint}
+    return render_template('invoices/list.html',invoice_workspace_bootstrap=bootstrap(sublist,full_view,detail_id),
         invoice_permissions=module_permissions(current_user,'invoices'),money_hidden=service.permissions(current_user)['money_hidden'],
-        filters=filters(),full_view=full_view),200,{'Cache-Control':'no-store, private'}
+        filters=filters(),full_view=full_view,invoice_detail_page=detail_id is not None,**context),200,{'Cache-Control':'no-store, private'}
 
 
 def register_routes(bp):

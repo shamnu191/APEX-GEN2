@@ -14,6 +14,7 @@ from sqlalchemy import event, inspect, select, text, true, update, or_
 from sqlalchemy.orm import lazyload
 
 from .notification_state import ROOT_TABLES, module, provider_root, _catalog, reconcile_sources
+from .notification_projection import source_id_predicate
 
 KEY = 'pending_notification_changes'
 GUARD = 'pending_notification_reconciling'
@@ -23,12 +24,27 @@ IGNORED = frozenset(('notifications', 'notification_email_deliveries', 'notifica
     'user_dashboard_layouts', 'user_dashboard_widgets', 'user_notification_preferences',
     'user_quick_modules', 'user_quick_module_preferences', 'user_quick_module_shortcuts',
     'federation_sessions', 'factory_purchase_order_documents',
-    'factory_response_draft_lines'))
+    'factory_response_draft_lines',
+    # Validation choices and retained comparison evidence do not change a
+    # business balance. Their FKs identify the proposed record, not a mutation
+    # of it. Actual order/opening/match writes are captured independently.
+    'operations_opening_import_batches', 'operations_opening_import_rows',
+    'operations_opening_import_invoice_selections', 'operations_po_import_changes',
+    'operations_import_file_chunks', 'operations_import_workers',
+    'minimum_stock_imports', 'minimum_stock_import_rows'))
 USER_FIELDS = frozenset(('is_active', 'is_admin', 'staff_access', 'is_factory_account',
     'access_status', 'must_change_password'))
 TASK_FIELDS = frozenset(('status', 'assigned_to_user_id', 'assignment_version'))
 SUPPLIER_FIELDS = frozenset(('name', 'is_active'))
 SCOPE_WORDS = ('permission', 'access', 'profile', 'grant', 'scope', 'factory_account_supplier')
+REVERSE_DEPENDENCIES = {
+    'transfer_outs': (('transfer_out_lines', 'transfer_out_id'), ('operations_bookings', 'transfer_out_id')),
+    'transfer_out_returns': (('transfer_out_return_lines', 'return_id'),),
+    'inbound_receipts': (('inbound_receipt_lines', 'inbound_receipt_id'),),
+    'operations_booking_headers': (('operations_bookings', 'booking_header_id'),),
+    'operations_order_lines': (('operations_bookings', 'operations_entry_id'), ('delivery_request_lines', 'operations_entry_id')),
+    'operations_orders': (('operations_order_lines', 'operations_order_id'),),
+}
 
 
 def _pending(session):
@@ -66,7 +82,7 @@ def _interesting(table):
         return False
     if name == 'users' or _scope_table(table) or name in ('suppliers', 'password_reset_requests'):
         return True
-    if name in ROOT_BY_TABLE: return True
+    if name in ROOT_BY_TABLE or name in REVERSE_DEPENDENCIES: return True
     # Follow only business foreign keys; user/master links cannot fan out into
     # another user's work or unrelated products/warehouses.
     return any(fk.target_fullname.split('.')[0] not in ('users','items','suppliers','warehouses','warehouse_locations','locations')
@@ -95,6 +111,12 @@ def _record_row(session, table, values):
 
 
 def _fk_target(column):
+    # Drafts have their own legitimate action, but their proposed stock/order
+    # references are not actual reservations or business mutations.
+    draft_parent = {'auto_allocation_draft_lines': 'draft_id',
+        'auto_allocation_draft_batches': 'draft_line_id'}.get(column.table.name)
+    if draft_parent is not None and column.name != draft_parent:
+        return None
     return next((fk.target_fullname.split('.')[0] for fk in column.foreign_keys
         if fk.target_fullname.endswith('.id')), None)
 
@@ -105,6 +127,7 @@ def _roots_from_changes(session, db, pending):
     for kind, ids in roots.items():
         if kind != 'access':frontier[ROOT_TABLES[kind]].update(ids)
     for name, rows in pending['rows'].items():
+        if name in IGNORED: continue
         table = db.metadata.tables.get(name)
         if table is None: continue
         for row in rows:
@@ -118,16 +141,10 @@ def _roots_from_changes(session, db, pending):
     # Header state and Sales assignment changes affect existing child work even
     # when the service does not rewrite every child row. These are exact reverse
     # dependencies of directly changed headers, not a walk across entire modules.
-    reverse = {
-        'transfer_outs': (('transfer_out_lines', 'transfer_out_id'), ('operations_bookings', 'transfer_out_id')),
-        'transfer_out_returns': (('transfer_out_return_lines', 'return_id'),),
-        'inbound_receipts': (('inbound_receipt_lines', 'inbound_receipt_id'),),
-        'operations_booking_headers': (('operations_bookings', 'booking_header_id'),),
-        'operations_order_lines': (('operations_bookings', 'operations_entry_id'), ('delivery_request_lines', 'operations_entry_id')),
-        'operations_orders': (('operations_order_lines', 'operations_order_id'),),
-    }
+    reverse = REVERSE_DEPENDENCIES
     direct = defaultdict(set)
     for parent, rows in pending['rows'].items():
+        if parent in IGNORED: continue
         direct[parent].update(int(row['id']) for row in rows if row.get('id') is not None)
     for kind, ids in pending['roots'].items():
         direct[ROOT_TABLES[kind]].update(ids)
@@ -143,7 +160,7 @@ def _roots_from_changes(session, db, pending):
                 if table is None or foreign not in table.c: continue
                 ordered = sorted(ids)
                 for offset in range(0, len(ordered), 500):
-                    values = set(connection.scalars(select(table.c.id).where(table.c[foreign].in_(ordered[offset:offset+500]))))
+                    values = set(connection.scalars(select(table.c.id).where(source_id_predicate(table.c[foreign],ordered[offset:offset+500]))))
                     frontier[child].update(values)
                     if values - direct[child]: added = True
                     direct[child].update(values)
@@ -163,7 +180,7 @@ def _roots_from_changes(session, db, pending):
             if not columns: continue
             for offset in range(0, len(ids), 500):
                 chunk = sorted(ids)[offset:offset+500]
-                for row in connection.execute(select(*columns).where(table.c.id.in_(chunk))).mappings():
+                for row in connection.execute(select(*columns).where(source_id_predicate(table.c.id,chunk))).mappings():
                     for col in columns:
                         if row[col.name] is not None: following[_fk_target(col)].add(int(row[col.name]))
         frontier = following
@@ -172,20 +189,20 @@ def _roots_from_changes(session, db, pending):
     # actual ASN/PO/lot. Expand those explicit relationships, never whole tables.
     tables = db.metadata.tables
     if seen.get('operations_booking_headers') and 'asn_booking_headers' in tables:
-        t=tables['asn_booking_headers'];roots['asn'].update(connection.scalars(select(t.c.id).where(t.c.id.in_(seen['operations_booking_headers']))))
+        t=tables['asn_booking_headers'];roots['asn'].update(connection.scalars(select(t.c.id).where(source_id_predicate(t.c.id,seen['operations_booking_headers']))))
     if seen.get('operations_order_lines') and 'invoice_lines' in tables:
-        t=tables['invoice_lines'];roots['invoice'].update(connection.scalars(select(t.c.invoice_id).where(t.c.operations_order_line_id.in_(seen['operations_order_lines']))))
+        t=tables['invoice_lines'];roots['invoice'].update(connection.scalars(select(t.c.invoice_id).where(source_id_predicate(t.c.operations_order_line_id,seen['operations_order_lines']))))
     if seen.get('operations_orders'):
-        t=tables['operations_order_lines'];ids=set(connection.scalars(select(t.c.id).where(t.c.operations_order_id.in_(seen['operations_orders']))))
+        t=tables['operations_order_lines'];ids=set(connection.scalars(select(t.c.id).where(source_id_predicate(t.c.operations_order_id,seen['operations_orders']))))
         roots['sales_change'].update(ids)
         if ids and 'invoice_lines' in tables:
-            t=tables['invoice_lines'];roots['invoice'].update(connection.scalars(select(t.c.invoice_id).where(t.c.operations_order_line_id.in_(ids))))
+            t=tables['invoice_lines'];roots['invoice'].update(connection.scalars(select(t.c.invoice_id).where(source_id_predicate(t.c.operations_order_line_id,ids))))
     if seen.get('suppliers'):
-        t=tables['purchase_orders'];roots['po'].update(connection.scalars(select(t.c.id).where(t.c.supplier_id.in_(seen['suppliers']))))
+        t=tables['purchase_orders'];roots['po'].update(connection.scalars(select(t.c.id).where(source_id_predicate(t.c.supplier_id,seen['suppliers']))))
     # Marketplace/final submissions depend on sibling invoices of the same PO.
     if roots.get('invoice') and 'invoice_lines' in tables:
         il=tables['invoice_lines'];ol=tables['operations_order_lines']
-        orders=select(ol.c.operations_order_id).join(il,il.c.operations_order_line_id==ol.c.id).where(il.c.invoice_id.in_(roots['invoice']))
+        orders=select(ol.c.operations_order_id).join(il,il.c.operations_order_line_id==ol.c.id).where(source_id_predicate(il.c.invoice_id,roots['invoice']))
         roots['invoice'].update(connection.scalars(select(il.c.invoice_id).join(ol,ol.c.id==il.c.operations_order_line_id).where(ol.c.operations_order_id.in_(orders))))
     return {key: set(values) for key, values in roots.items() if values}
 
@@ -196,9 +213,9 @@ def _recipient_ids(session, db, roots, workspace):
     users=set()
     if roots.get('task'):
         t=db.metadata.tables['tasks'];a=db.metadata.tables['task_assignments'];ids=roots['task']
-        users.update(session.scalars(select(t.c.created_by_user_id).where(t.c.id.in_(ids))))
-        users.update(session.scalars(select(a.c.user_id).where(a.c.task_id.in_(ids))))
-        users.update(session.scalars(select(t.c.assigned_to_user_id).where(t.c.id.in_(ids))))
+        users.update(session.scalars(select(t.c.created_by_user_id).where(source_id_predicate(t.c.id,ids))))
+        users.update(session.scalars(select(a.c.user_id).where(source_id_predicate(a.c.task_id,ids))))
+        users.update(session.scalars(select(t.c.assigned_to_user_id).where(source_id_predicate(t.c.id,ids))))
     other_roots = set(roots) - {'task'}
     if other_roots:
         # Candidate recipients are narrowed by the existing grant rows before
@@ -217,7 +234,7 @@ def _recipient_ids(session, db, roots, workspace):
     for root, ids in roots.items():
         provider_ids=[p.id for p in _catalog(workspace).values() if provider_root(p)[0]==root]
         users.update(session.scalars(select(N.recipient_user_id).where(N.action_provider.in_(provider_ids),
-            N.action_parent_id.in_(ids),N.action_pending == true())))
+            source_id_predicate(N.action_parent_id,ids),N.action_pending == true())))
     return sorted(int(value) for value in users if value is not None)
 
 

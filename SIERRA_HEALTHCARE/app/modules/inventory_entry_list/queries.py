@@ -10,7 +10,7 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import BigInteger, String, and_, case, cast, column, exists, func, literal, or_, select, union_all
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.orm import joinedload, selectinload
 
 from SIERRA_HEALTHCARE.app.core.models import AuditEvent, User
@@ -29,7 +29,7 @@ def _integer(value):
     return case((valid, cast(value, BigInteger)), else_=None)
 
 
-def creation_sources():
+def creation_sources(receipt_ids=None):
     audit = select(
         AuditEvent.entity_id.label('receipt_id'), AuditEvent.id.label('source_id'),
         AuditEvent.event_metadata.label('metadata'),
@@ -38,6 +38,7 @@ def creation_sources():
     ).where(
         AuditEvent.module == 'inventory', AuditEvent.entity_type == 'inventory_receipt',
         AuditEvent.action.in_(('inventory_receipt_created', 'inventory_receipt_imported')),
+        AuditEvent.entity_id.in_(receipt_ids) if receipt_ids is not None else True,
     )
     # Some older direct-placement movements predate complete creation audits.
     # Only an explicit DIRECT origin qualifies; a generic RECEIVED movement does not.
@@ -48,6 +49,7 @@ def creation_sources():
         literal(1).label('priority'),
     ).where(
         StockActivity.activity_type == 'RECEIVED', StockActivity.inventory_receipt_id.is_not(None),
+        StockActivity.inventory_receipt_id.in_(receipt_ids) if receipt_ids is not None else True,
         or_(StockActivity.activity_metadata['source_type'].astext == 'DIRECT',
             func.nullif(StockActivity.activity_metadata['direct_receipt_ref'].astext, '').is_not(None)),
     )
@@ -76,20 +78,34 @@ def _item_matches(pattern):
     return or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern))
 
 
-def entries(filters=None):
+def entries(filters=None,*,include_totals=True,inbound_ids=None,receipt_ids=None):
     filters = filters or {}
-    source = creation_sources()
+    source_ids=receipt_ids
+    if source_ids is None and not _positive_id(filters.get('warehouse_id')):
+        # Structured inbound entries cannot also be legacy parents. Eliminate
+        # those identities before choosing each legacy receipt's first evidence.
+        source_ids=(select(InventoryReceipt.id).where(InventoryReceipt.purchase_order_id.is_(None),
+            InventoryReceipt.purchase_order_line_id.is_(None),InventoryReceipt.shipment_id.is_(None),
+            InventoryReceipt.dispatch_id.is_(None),InventoryReceipt.warehouse_receipt_id.is_(None),
+            ~exists(select(1).where(InboundReceiptBatch.inventory_receipt_id==InventoryReceipt.id)),
+            ~exists(select(1).where(ExpiredReturnLine.inventory_receipt_id==InventoryReceipt.id)))
+            .cte('entry_legacy_candidates').prefix_with('MATERIALIZED'))
+        source_ids=select(source_ids.c.id)
+    source = creation_sources(source_ids)
     stats = select(
         InboundReceiptLine.inbound_receipt_id.label('parent_id'),
         func.sum(InboundReceiptLine.good_qty).label('entered_qty'),
         func.count(func.distinct(InboundReceiptLine.item_id)).label('item_count'),
-    ).group_by(InboundReceiptLine.inbound_receipt_id).subquery('direct_entry_totals')
+    ).where(InboundReceiptLine.inbound_receipt_id.in_(inbound_ids) if inbound_ids is not None else True).group_by(InboundReceiptLine.inbound_receipt_id).subquery('direct_entry_totals')
     direct = select(
         literal('inbound').label('kind'), InboundReceipt.id.label('id'),
         InboundReceipt.receipt_ref.label('entry_reference'), InboundReceipt.created_at.label('created_at'),
         InboundReceipt.created_by.label('created_by'), InboundReceipt.status.label('status'),
-        stats.c.entered_qty, stats.c.item_count,
-    ).join(stats, stats.c.parent_id == InboundReceipt.id).where(InboundReceipt.source_type == 'DIRECT')
+        stats.c.entered_qty if include_totals else cast(literal(None),BigInteger).label('entered_qty'),
+        stats.c.item_count if include_totals else cast(literal(None),BigInteger).label('item_count'),
+    ).where(InboundReceipt.source_type == 'DIRECT',InboundReceipt.id.in_(inbound_ids) if inbound_ids is not None else True)
+    if include_totals:direct=direct.join(stats,stats.c.parent_id==InboundReceipt.id)
+    else:direct=direct.where(exists(select(InboundReceiptLine.id).where(InboundReceiptLine.inbound_receipt_id==InboundReceipt.id)))
     legacy = select(
         literal('inventory').label('kind'), InventoryReceipt.id.label('id'),
         InventoryReceipt.inventory_ref.label('entry_reference'), InventoryReceipt.created_at.label('created_at'),
@@ -108,6 +124,7 @@ def entries(filters=None):
         source.c.metadata['purchase_order_line_id'].astext.is_(None),
         source.c.metadata['shipment_id'].astext.is_(None), source.c.metadata['dispatch_id'].astext.is_(None),
         source.c.metadata['warehouse_receipt_id'].astext.is_(None),
+        InventoryReceipt.id.in_(receipt_ids) if receipt_ids is not None else True,
     )
     query = str(filters.get('q') or '').strip()
     if query:
@@ -190,6 +207,58 @@ def _placements(quantity, metadata, locations, pending=False):
     return result
 
 
+def cards(rows,fields):
+    """Page card quantities/selected text only; previews retain full provenance."""
+    rows=[dict(row) for row in rows]
+    if not rows:return []
+    fields=set(fields)
+    inbound_ids=[row['id'] for row in rows if row['kind']=='inbound']
+    receipt_ids=[row['id'] for row in rows if row['kind']=='inventory']
+    totals={}
+    if inbound_ids:
+        columns=[InboundReceiptLine.inbound_receipt_id,
+                 func.sum(InboundReceiptLine.good_qty).label('entered_qty'),
+                 func.count(func.distinct(InboundReceiptLine.item_id)).label('item_count')]
+        if 'item_name' in fields:columns.append(func.array_agg(aggregate_order_by(Item.item_name,InboundReceiptLine.id)).label('item_names'))
+        stmt=select(*columns).where(InboundReceiptLine.inbound_receipt_id.in_(inbound_ids))
+        if 'item_name' in fields:stmt=stmt.join(Item,Item.id==InboundReceiptLine.item_id)
+        totals={row.inbound_receipt_id:row for row in db.session.execute(stmt.group_by(InboundReceiptLine.inbound_receipt_id)).mappings()}
+    batches={}
+    if inbound_ids and 'batch_number' in fields:
+        batches=dict(db.session.execute(select(InboundReceiptLine.inbound_receipt_id,
+            func.array_agg(aggregate_order_by(InboundReceiptBatch.batch,InboundReceiptLine.id,InboundReceiptBatch.id))).join(InboundReceiptBatch,
+                InboundReceiptBatch.inbound_receipt_line_id==InboundReceiptLine.id)
+            .where(InboundReceiptLine.inbound_receipt_id.in_(inbound_ids),InboundReceiptBatch.batch!='')
+            .group_by(InboundReceiptLine.inbound_receipt_id)).all())
+    legacy={}
+    if receipt_ids and fields.intersection({'item_name','batch_number'}):
+        source=creation_sources(receipt_ids)
+        legacy={row.id:row for row in db.session.execute(select(InventoryReceipt.id,Item.item_name,
+            func.coalesce(func.nullif(source.c.metadata['batch'].astext,''),InventoryReceipt.batch).label('batch'))
+            .join(Item,Item.id==InventoryReceipt.item_id).outerjoin(source,source.c.receipt_id==InventoryReceipt.id)
+            .where(InventoryReceipt.id.in_(receipt_ids))).mappings()}
+    for row in rows:
+        if row['kind']=='inbound':
+            values=totals[row['id']]
+            row['entered_qty']=int(values['entered_qty'] or 0);row['item_count']=int(values['item_count'] or 0)
+            item_name=', '.join(dict.fromkeys(name for name in values.get('item_names') or [] if name))
+            batch=', '.join(dict.fromkeys(batches.get(row['id']) or []))
+        else:
+            row['entered_qty']=int(row['entered_qty'] or 0)
+            values=legacy.get(row['id'],{})
+            item_name=values.get('item_name') or '';batch=values.get('batch') or ''
+        row['key']=f"{row['kind']}-{row['id']}"
+        row['entry_date']=format_business_date(row['created_at'])
+        row['entered_by']=row.get('entered_by') or 'System'
+        row['status_label']={'AWAITING_ALLOCATION':'Pending placement','PARTIALLY_ALLOCATED':'Partly placed',
+            'ALLOCATED':'Placed','ENTERED':'Entered'}.get(row['status'],row['status'])
+        row['card_values']=dict(entry_reference=row['entry_reference'],entry_date=to_business_tz(row['created_at']).date().isoformat(),
+            entered_qty=str(row['entered_qty']),entered_by=row['entered_by'],item_count=str(row['item_count']),
+            item_name=item_name,batch_number=batch)
+    # Only a configured Warehouse card needs recorded placement explanation.
+    return details(rows) if 'warehouse' in fields else rows
+
+
 def details(rows):
     """Hydrate only one server page (or bounded export batch), using batched reads."""
     rows = [dict(row) for row in rows]
@@ -205,7 +274,7 @@ def details(rows):
         receipt_ids.update(batch.inventory_receipt_id for line in parent.lines for batch in line.batches if batch.inventory_receipt_id)
     receipts = {receipt.id: receipt for receipt in db.session.scalars(select(InventoryReceipt)
         .where(InventoryReceipt.id.in_(receipt_ids)).options(joinedload(InventoryReceipt.item)))} if receipt_ids else {}
-    source = creation_sources()
+    source = creation_sources(receipt_ids)
     snapshots = {row.receipt_id: dict(row.metadata or {}) for row in db.session.execute(
         select(source).where(source.c.receipt_id.in_(receipt_ids)))} if receipt_ids else {}
     location_ids = set()

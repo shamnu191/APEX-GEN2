@@ -497,6 +497,22 @@ def invoice_details(invoice_id: int):
     return redirect(url_for("invoices.list_invoices",selected=str(invoice_id)))
 
 
+@bp.get("/<int:invoice_id>/full-view")
+@login_required
+@invoices_view_required
+def invoice_full_detail(invoice_id: int):
+    from .register_queries import authorized_ids
+    from .operations_routes import render_register
+    if not 0 < invoice_id <= 9223372036854775807:
+        return "Invoice not found.",404
+    # Authorize the permanent parent ID without loading register cards, counts,
+    # financial projections or other invoices. The canonical detail endpoint
+    # performs its existing independent authorization when the page loads it.
+    if db.session.scalar(authorized_ids(current_user,bounded=True).where(Invoice.id==invoice_id)) is None:
+        return "Invoice was not found in your authorized workspace and scope.",403
+    return render_register(detail_id=invoice_id)
+
+
 @bp.get("/<int:invoice_id>/quick-view")
 @login_required
 @invoices_view_required

@@ -26,6 +26,7 @@ from SIERRA_HEALTHCARE.app.modules.items.product_images import delete_product_im
 from SIERRA_HEALTHCARE.app.modules.items.queries import item_list_statement
 from SIERRA_HEALTHCARE.app.modules.items.services import (
     ImportRow,
+    ImportPreview,
     ItemDuplicateError,
     ItemValidationError,
     create_item,
@@ -80,7 +81,7 @@ def _preview_path(token: str) -> Path:
 def _save_preview(rows: tuple[ImportRow, ...]) -> str:
     _cleanup_old_previews()
     token = secrets.token_hex(24)
-    payload = [row.as_dict() for row in rows]
+    payload = {"user_id": int(current_user.id), "rows": [row.as_dict() for row in rows]}
     _preview_path(token).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return token
 
@@ -93,6 +94,12 @@ def _load_preview(token: str) -> list[dict]:
         rows = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         raise ItemValidationError("This import preview could not be read. Upload the Excel file again.") from None
+    if isinstance(rows, dict):
+        if rows.get("user_id") != int(current_user.id):
+            raise ItemValidationError("This import preview belongs to another user.")
+        rows = rows.get("rows")
+    if not isinstance(rows, list):
+        raise ItemValidationError("This import preview could not be read. Upload the Excel file again.")
     return rows
 
 
@@ -147,7 +154,7 @@ def list_items():
     page = request.args.get("page", 1, type=int)
     items_page = paginate(item_list_statement(q, status=status_filter, user=current_user), page=page)
     permissions = module_permissions(current_user, "items")
-    item_types = list(db.session.execute(select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.code.asc())).scalars())
+    item_types = []  # Modal choices load only when the user enables editing.
     return render_template(
         "items/list.html",
         items_page=items_page,
@@ -157,6 +164,19 @@ def list_items():
         auto_open_item=request.args.get("open_item", type=int),
         item_types=item_types,
     )
+
+
+@bp.get("/lookup/item-types")
+@login_required
+@item_edit_required
+def lookup_item_types():
+    q = str(request.args.get("q") or "").strip()[:300]
+    stmt = select(ItemType.id, ItemType.code, ItemType.name).where(ItemType.is_active.is_(True))
+    if q:
+        pattern = "%" + q + "%"
+        stmt = stmt.where(or_(ItemType.code.ilike(pattern), ItemType.name.ilike(pattern)))
+    rows = list(db.session.execute(stmt.order_by(ItemType.code, ItemType.id).limit(51)))
+    return jsonify(ok=True, results=[{"id": str(row.id), "label": f"{row.code} — {row.name}"} for row in rows[:50]], more=len(rows) > 50)
 
 
 @bp.get("/lookup/suppliers")
@@ -408,8 +428,28 @@ def upload_items():
             return render_template("items/upload.html", form=form)
         finally:
             temp_path.unlink(missing_ok=True)
-        return render_template("items/preview.html", preview=preview, preview_token=preview_token)
+        return redirect(url_for("items.import_preview", token=preview_token))
     return render_template("items/upload.html", form=form)
+
+
+@bp.get("/upload/preview/<token>")
+@login_required
+@item_edit_required
+def import_preview(token):
+    from SIERRA_HEALTHCARE.app.core.pagination import Page
+    try:
+        rows = _load_preview(token)
+    except ItemValidationError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("items.upload_items"))
+    preview = ImportPreview(tuple(ImportRow(**{**row, "errors": tuple(row.get("errors") or ())}) for row in rows))
+    state = request.args.get("validation", "")
+    matching = [row for row in preview.rows if state not in {"valid", "invalid"} or row.valid == (state == "valid")]
+    page_number = max(1, request.args.get("preview_page", 1, type=int) or 1)
+    if page_number > max(1, (len(matching) + 49) // 50):
+        page_number = 1
+    page = Page(matching[(page_number-1)*50:page_number*50], page_number, 50, len(matching))
+    return render_template("items/preview.html", preview=preview, preview_token=token, preview_page=page, validation=state)
 
 
 @bp.post("/upload/confirm")

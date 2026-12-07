@@ -3,8 +3,8 @@
 {% block title %}Pending Allocation · {{ app_name }}{% endblock %}
 {% block page_heading %}Pending Allocation{% endblock %}
 {% block content %}
-<section class="hero-strip inventory-hero"><div><span class="status-dot"></span><strong>Pending Allocation</strong><p>Purchase Good Quantity is already usable at the receiving Warehouse's protected Unallocated position. This queue tracks physical placement; Direct receipts retain their existing two-stage flow.</p></div><span class="phase-tag">WAREHOUSE</span></section>
-<section class="panel items-panel pending-allocation-panel">
+<section class="hero-strip inventory-hero" data-aurora-source-heading="inventory.pending_allocation" hidden id="aurora-source-heading-inventory-pending_allocation"><div><span class="status-dot"></span><strong>Pending Allocation</strong><p>Purchase Good Quantity is already usable at the receiving Warehouse's protected Unallocated position. This queue tracks physical placement; Direct receipts retain their existing two-stage flow.</p></div><span class="phase-tag">WAREHOUSE</span></section>
+<section class="panel items-panel pending-allocation-panel" data-aurora-source-panel="inventory.pending_allocation" hidden id="aurora-source-panel-inventory-pending_allocation">
   <div class="panel-head items-panel-head"><div><p class="eyebrow">Warehouse · Allocation</p><h2>Good Stock Awaiting Physical Placement</h2><p>Purchase stock can be booked, delivered or transferred directly from Unallocated before rack placement. Placement moves physical On Hand (including Booked/On Hold units) and never recreates Inventory.</p></div></div>
   <form class="items-searchbar apex-filterbar" method="get">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search receipt, PO, Shipment, Item or Batch"></div>
@@ -30,6 +30,6 @@
 {% if allocation_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "allocation", "title": "Pending Allocation", "queueTitle": "Placement Queue", "subtitle": "Place the remaining stock into its warehouse, rack and level.", "table": "table[data-layout-key=\"inventory.pending_allocation\"]", "queue": ["receipt", "item", "good_qty"], "status": "status", "facts": ["source", "good_qty", "batch_progress", "status"], "name": null, "sums": [["Good Quantity", "good_qty"]], "primaryFilters": ["source"], "actionLabel": "Select Location & Allocate", "total": {{ allocation_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 {% endif %}
 {% endblock %}

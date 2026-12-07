@@ -1,0 +1,3 @@
+{% for key,label,icon in [('po_count','Purchase Orders','▤'),('open_orders','Open Orders','✓'),('remaining_qty','Remaining Quantity','↗'),('attention','Needs Attention','△'),('total_qty','Ordered Quantity','▤'),('invoiced_qty','Invoiced Quantity','✓'),('booked_qty','Booked Quantity','◷'),('on_hold_qty','On Hold Quantity','◇')] %}
+<article class="aw-stat" id="sales-summary-{{ key }}"><div><span>{{ label }}</span><strong>{{ '{:,}'.format(summary[key]) if summary.get(key) is not none else '—' }}</strong></div><span class="aw-stat-icon" aria-hidden="true">{{ icon }}</span></article>
+{% endfor %}

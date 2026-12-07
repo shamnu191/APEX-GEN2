@@ -18,7 +18,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import lazyload
 
 from .action_registry import Context, providers, identity, reminder_settings
-from .notification_projection import projection, Recipient
+from .notification_projection import projection, Recipient, source_id_predicate
 
 ROOT_TABLES = {
     'task': 'tasks', 'drq': 'delivery_requests', 'po': 'purchase_orders',
@@ -222,7 +222,7 @@ def _apply_rows(ctx, provider, source_ids, rows, existing=None):
     if existing is None:
         existing = dict(ctx.db.session.execute(select(N.action_identity, N.id).where(
             N.recipient_user_id == ctx.user.id, N.action_provider == provider.id,
-            N.action_parent_id.in_(source_ids), N.action_pending == true())).all())
+            source_id_predicate(N.action_parent_id, source_ids), N.action_pending == true())).all())
     removed = set(existing) - set(desired)
     changes = len(removed)
     if removed:
@@ -271,7 +271,7 @@ def _project_provider(ctx, provider, ids):
     if query is None: return []
     column = query.selected_columns.get(field)
     if column is None: raise ValueError('Missing notification source projection for ' + provider.id)
-    query = query.where(column.in_(ids)).order_by(None)
+    query = query.where(source_id_predicate(column, ids)).order_by(None)
     from .notification_projection import bound_stock_sources
     query = bound_stock_sources(query, ctx)
     return list(ctx.execute(query, provider.domain).mappings())
@@ -302,7 +302,7 @@ def reconcile_sources(user, roots, *, workspace=None, provider_ids=None):
                 for pkey, action_key, row_id in ctx.db.session.execute(select(
                         N.action_provider, N.action_identity, N.id).where(
                         N.recipient_user_id == user.id, N.action_provider.in_([p.id for p in selected]),
-                        N.action_parent_id.in_(ids), N.action_pending == true())):
+                        source_id_predicate(N.action_parent_id, ids), N.action_pending == true())):
                     existing[pkey][action_key] = row_id
                 if root == 'invoice':
                     # Every Healthcare stage shares one materialized, source-ID
@@ -313,7 +313,7 @@ def reconcile_sources(user, roots, *, workspace=None, provider_ids=None):
                         query = ctx.query(provider) if ctx.active() else None
                         if query is not None:
                             branches.append(query.add_columns(literal(provider.id).label('provider_key'))
-                                .where(query.selected_columns.id.in_(ids)).order_by(None))
+                                .where(source_id_predicate(query.selected_columns.id, ids)).order_by(None))
                     grouped = defaultdict(list)
                     if branches:
                         statement = union_all(*branches) if len(branches) > 1 else branches[0]

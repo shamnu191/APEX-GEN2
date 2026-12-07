@@ -53,8 +53,8 @@ def _active_stock_predicate():
 
 
 def inventory_list_statement(search: str = "", *, sfda_status: str = "", flag_status: str = "", warehouse_id: int | None = None):
-    balances = operational_receipt_balance_subquery("inventory_list_receipt_balance")
-    location_balances = operational_location_balance_subquery("inventory_list_location_balance")
+    balances = operational_receipt_balance_subquery("inventory_list_receipt_balance",include_reservations=False)
+    location_balances = operational_location_balance_subquery("inventory_list_location_balance",include_reservations=False)
     stmt = (
         select(InventoryReceipt)
         .join(InventoryReceipt.item)
@@ -315,10 +315,11 @@ def _inventory_summary_conditions(
     expiry_operator: str = "",
     expiry_from=None,
     expiry_to=None,
+    include_physical: bool = True,
 ):
     """Shared predicates for Inventory Summary and its on-demand detail."""
     conditions = [
-        balances.c.remaining_qty > 0,
+        balances.c.remaining_qty > 0 if include_physical else True,
         ~exists(
             select(1)
             .select_from(InventoryStockRemoval)
@@ -372,7 +373,7 @@ def _inventory_summary_conditions(
     return conditions
 
 
-def _inventory_summary_operations_qty_by_item_subquery(user, *, kind: str, name: str):
+def _inventory_summary_operations_qty_by_item_subquery(user, *, kind: str, name: str,item_ids=None):
     """Permission-scoped physical Booked and separate Sales PO On Hold totals.
 
     Physical bookings aggregate canonical active source positions. Sales PO
@@ -387,9 +388,10 @@ def _inventory_summary_operations_qty_by_item_subquery(user, *, kind: str, name:
 
     if kind == "booked":
         from .booked_positions import booked_by_item
-        return booked_by_item(user,name=name)
+        return booked_by_item(user,name=name,item_ids=item_ids)
     elif kind == "hold":
-        effective = active_on_hold_qty_subquery(f"{name}_by_line")
+        line_ids=select(OperationsOrderLine.id).where(OperationsOrderLine.item_id.in_(item_ids)) if item_ids is not None else None
+        effective = active_on_hold_qty_subquery(f"{name}_by_line",line_ids=line_ids)
         field = effective.c.on_hold_qty
         label = "on_hold_qty"
     else:
@@ -405,6 +407,7 @@ def _inventory_summary_operations_qty_by_item_subquery(user, *, kind: str, name:
         .where(
             OperationsOrderLine.is_active.is_(True),
             OperationsOrderLine.item_id.is_not(None),
+            OperationsOrderLine.item_id.in_(item_ids) if item_ids is not None else True,
         )
     )
     scope = operations_line_scope_predicate(user)
@@ -493,10 +496,10 @@ def inventory_summary_item_commitments_statement(item_id: int, user):
     Run only when the caller has Operations Sales Orders view permission.
     """
     booked = _inventory_summary_operations_qty_by_item_subquery(
-        user, kind="booked", name="inventory_summary_detail_booked_by_item"
+        user, kind="booked", name="inventory_summary_detail_booked_by_item",item_ids=[item_id]
     )
     held = _inventory_summary_operations_qty_by_item_subquery(
-        user, kind="hold", name="inventory_summary_detail_hold_by_item"
+        user, kind="hold", name="inventory_summary_detail_hold_by_item",item_ids=[item_id]
     )
     return (
         select(
@@ -528,6 +531,7 @@ def inventory_summary_statement(
     include_booked: bool = True,
     sort: str = "ITEM_NAME",
     direction: str = "ASC",
+    item_ids=None,
 ):
     """One Item per row, with independent Inventory, Booking and Hold totals.
 
@@ -535,14 +539,14 @@ def inventory_summary_statement(
     active source reservations within the same Warehouse/Batch/Location filters.
     Sales PO On Hold remains a separate authorized business commitment.
     """
-    balances = operational_location_balance_subquery("inventory_summary_balance")
+    balances = operational_location_balance_subquery("inventory_summary_balance",item_ids=item_ids)
     conditions = _inventory_summary_conditions(
         balances, search=search, warehouse_id=warehouse_id, supplier_id=supplier_id,
         item_type_id=item_type_id, batch=batch, sfda_status=sfda_status, flag_status=flag_status,
         location=location, expiry_operator=expiry_operator, expiry_from=expiry_from, expiry_to=expiry_to,
     )
     from .booked_positions import booked_by_source
-    physical_booked = booked_by_source(booked_user,name='summary_physical_bookings')
+    physical_booked = booked_by_source(booked_user,name='summary_physical_bookings',item_ids=item_ids)
     stock = (
         select(
             Item.id.label("item_id"),
@@ -564,7 +568,7 @@ def inventory_summary_statement(
         .join(Location, Location.id == balances.c.location_id)
         .outerjoin(physical_booked,physical_booked.c.allocation_id==balances.c.allocation_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
-        .where(*conditions)
+        .where(*conditions,Item.id.in_(item_ids) if item_ids is not None else True)
         .group_by(Item.id, Item.item_code, Item.nupco_code, Item.item_name, Supplier.name, ItemType.name)
         .subquery("inventory_summary_stock_by_item")
     )
@@ -574,7 +578,7 @@ def inventory_summary_statement(
         if booked_user is None:
             raise ValueError("booked_user is required when including Operations Booked Quantity")
         held = _inventory_summary_operations_qty_by_item_subquery(
-            booked_user, kind="hold", name="inventory_summary_hold_by_item"
+            booked_user, kind="hold", name="inventory_summary_hold_by_item",item_ids=item_ids
         )
         booked_qty = stock.c.physical_booked
         on_hold_qty = func.coalesce(held.c.on_hold_qty, 0)
@@ -613,7 +617,7 @@ def inventory_summary_detail_statement(
     **filters,
 ):
     """Current Batch/Location detail for one Item; loaded only on Expand."""
-    balances = operational_location_balance_subquery("inventory_summary_detail_balance")
+    balances = operational_location_balance_subquery("inventory_summary_detail_balance",item_ids=[item_id])
     conditions = _inventory_summary_conditions(balances, search=search, **filters)
     conditions.append(Item.id == int(item_id))
     if include_booked:
@@ -629,6 +633,7 @@ def inventory_summary_detail_statement(
     stmt = (
         select(
             InventoryReceipt.batch.label("batch"),
+            func.min(balances.c.allocation_id).label('position_id'),
             func.jsonb_agg(func.distinct(func.jsonb_build_object("id", cast(InventoryReceipt.id, String), "reference", InventoryReceipt.display_reference))).label("inventory_lots"),
             InventoryReceipt.mfg_date.label("mfg_date"),
             InventoryReceipt.exp_date.label("exp_date"),
@@ -662,6 +667,7 @@ def inventory_summary_detail_statement(
             InventoryReceipt.exp_date.asc(), InventoryReceipt.batch.asc(),
             Warehouse.warehouse_code.asc().nullsfirst(), Location.rack.asc().nullsfirst(),
             Location.level.asc().nullsfirst(), Location.id.asc(),
+            func.min(balances.c.allocation_id).asc(),
         )
     )
 

@@ -6,11 +6,12 @@ revision nor a physical shipment made against a booking creates a new request.
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import (BigInteger, Date, DateTime, Numeric, String, and_, case,
-    cast, column, exists, false, func, literal, or_, select, true, union_all)
+    cast, column, exists, false, func, literal, or_, select, true, tuple_, union_all)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased
 
@@ -71,12 +72,25 @@ def _source_columns(kind, identity, line_id, reference, request_type, created,
 
 
 def _direct_transfers(user, visible_transfers):
-    from SIERRA_HEALTHCARE.app.modules.transfer_out.navigation import (
-        physical_booking_source_predicate, visible_transfer_statement,
-    )
+    from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation
     # Never reinterpret a completed/released booking as a new direct delivery.
-    booked = (select(OperationsBooking.id).where(physical_booking_source_predicate(TransferOut.id))
-        .correlate(TransferOut))
+    # Each physical provenance path points to a permanent booking owner. Test
+    # the indexed transfer FKs directly, without visiting every booking for
+    # every transfer in an imported historical register.
+    booked = or_(
+        select(OperationsBooking.id).where(OperationsBooking.transfer_out_id == TransferOut.id).exists(),
+        select(TransferOutLine.id).join(OperationsBooking,
+            OperationsBooking.id == TransferOutLine.operations_booking_id)
+            .where(TransferOutLine.transfer_out_id == TransferOut.id).exists(),
+        select(TransferOutReplacementOriginalLine.id).join(OperationsBooking,
+            OperationsBooking.id == TransferOutReplacementOriginalLine.operations_booking_id)
+            .where(TransferOutReplacementOriginalLine.transfer_out_id == TransferOut.id).exists(),
+        select(DeliveryShipment.id).join(OperationsBooking,
+            OperationsBooking.id == DeliveryShipment.operations_booking_id)
+            .where(DeliveryShipment.transfer_out_id == TransferOut.id).exists(),
+        TransferOut.id.in_(select(OperationsBatchAllocation.consumed_transfer_out_id).join(OperationsBooking,
+            OperationsBooking.id == OperationsBatchAllocation.operations_booking_id)
+            .where(OperationsBatchAllocation.consumed_transfer_out_id.is_not(None))))
     request_source = select(DeliveryShipment.id).where(
         DeliveryShipment.transfer_out_id == TransferOut.id,
         or_(DeliveryShipment.delivery_request_id.is_not(None),
@@ -91,7 +105,7 @@ def _direct_transfers(user, visible_transfers):
         DeliveryNote.source_booking_header_id.is_not(None))
     return select(TransferOut.id).where(TransferOut.id.in_(select(visible_transfers.c.id)),
         TransferOut.status == 'Confirmed', TransferOut.destination_type.in_(('Customer', 'Hospital')),
-        TransferOut.delivery_request_id.is_(None), ~booked.exists(), ~request_source.exists(),
+        TransferOut.delivery_request_id.is_(None), ~booked, ~request_source.exists(),
         ~note_booking.exists(), ~legacy_note_booking.exists()).cte('rr_direct_transfers')
 
 
@@ -305,18 +319,23 @@ def source_rows(user, visible_transfers):
 
 
 def booking_members(rows):
-    """Line-level booking ancestry including prior DRQ workflow cycles."""
-    B, H, L = OperationsBooking, OperationsBookingHeader, DeliveryRequestLine
-    joins = or_(and_(rows.c.source_kind == 'asn', B.id == rows.c.source_line_id),
-        and_(rows.c.source_kind == 'drq', or_(B.source_delivery_request_line_id == rows.c.source_line_id,
-            and_(B.source_delivery_request_line_id.is_(None), H.source_delivery_request_id == rows.c.source_id,
-                B.operations_entry_id == rows.c.operations_line_id))))
-    return (select(rows.c.row_key, rows.c.request_key, rows.c.source_kind, rows.c.source_id,
+    """Disjoint original-line FK paths, including prior DRQ workflow cycles."""
+    B, H = OperationsBooking, OperationsBookingHeader
+    columns = (rows.c.row_key, rows.c.request_key, rows.c.source_kind, rows.c.source_id,
         rows.c.source_line_id, B.id.label('booking_id'),
         func.coalesce(B.fulfillment_owner_booking_id, B.id).label('owner_id'),
         B.booked_qty, B.delivered_coverage_qty, B.status, B.fulfillment_mode,
         B.source_workflow_cycle.label('workflow_cycle'), B.delivery_date)
-        .select_from(B).outerjoin(H, H.id == B.booking_header_id).join(rows, joins).cte('rr_booking_members'))
+    asn = (select(*columns).select_from(rows).join(B, B.id == rows.c.source_line_id)
+        .where(rows.c.source_kind == 'asn'))
+    direct = (select(*columns).select_from(rows)
+        .join(B, B.source_delivery_request_line_id == rows.c.source_line_id)
+        .where(rows.c.source_kind == 'drq'))
+    legacy = (select(*columns).select_from(rows)
+        .join(H, H.source_delivery_request_id == rows.c.source_id)
+        .join(B, and_(B.booking_header_id == H.id, B.operations_entry_id == rows.c.operations_line_id))
+        .where(rows.c.source_kind == 'drq', B.source_delivery_request_line_id.is_(None)))
+    return union_all(asn, direct, legacy).cte('rr_booking_members')
 
 
 def physical_rows(rows, members, user, visible_transfers):
@@ -377,34 +396,115 @@ def physical_rows(rows, members, user, visible_transfers):
         .where(TransferOut.status == 'Confirmed', TransferOut.id.in_(select(visible_transfers.c.id))).cte('rr_physical'))
 
 
-def report_graph(user):
+def _source_identity_scope(source, row_keys, *, siblings=False):
+    """Turn the existing composite display key back into indexed source IDs.
+
+    Authorization remains in every source branch. Parent siblings are retained
+    for shared physical-pool ownership and workflow-cycle accounting.
+    """
+    identities = defaultdict(list)
+    allowed = {'drq','celiac_intake','drq_header','asn','direct_invoice','direct_note'}
+    for key in row_keys:
+        parts = str(key).split(':')
+        if len(parts) != 3 or parts[0] not in allowed:
+            raise ValueError('Select an existing Request Report source.')
+        try:
+            parent, line = (int(value) for value in parts[1:])
+        except ValueError:
+            raise ValueError('Select an existing Request Report source.') from None
+        if not 0 < parent <= 9223372036854775807 or not 0 < line <= 9223372036854775807:
+            raise ValueError('Select an existing Request Report source.')
+        kinds = (('drq','celiac_intake','drq_header') if parts[0] in ('drq','celiac_intake','drq_header')
+            else ('direct_invoice','direct_note') if parts[0].startswith('direct_') else ('asn',)) if siblings else (parts[0],)
+        for kind in kinds:
+            identities[kind].append((parent,line))
+    return or_(*(and_(source.c.source_kind == kind,
+        source.c.source_id.in_({parent for parent,line in pairs}) if siblings else
+        tuple_(source.c.source_id,source.c.source_line_id).in_(pairs))
+        for kind,pairs in identities.items())) if identities else false()
+
+
+def _page_history_sources(all_rows, rows):
+    """Complete history of only the page's permanent PO/line identities.
+
+    Apply the identity predicates inside each already-authorized source branch.
+    Filtering the finished union makes PostgreSQL visit every request merely to
+    find the page's historical occurrences. Both frequency projections reuse
+    this one source set; report date/search filters never truncate its history.
+    """
+    po_identity = func.coalesce(OperationsOrderLine.operations_order_id, rows.c.source_po_id)
+    page_pos = (select(po_identity.label('id')).select_from(rows)
+        .outerjoin(OperationsOrderLine, OperationsOrderLine.id == rows.c.operations_line_id)
+        .where(po_identity.is_not(None)).distinct().cte('rr_page_history_pos')
+        .prefix_with('MATERIALIZED'))
+    po_ids = select(page_pos.c.id)
+    page_lines = select(rows.c.operations_line_id).where(rows.c.operations_line_id.is_not(None))
+    relevant_lines = (select(OperationsOrderLine.id).where(or_(
+        OperationsOrderLine.id.in_(page_lines), OperationsOrderLine.operations_order_id.in_(po_ids)))
+        .cte('rr_page_history_lines').prefix_with('MATERIALIZED'))
+    line_ids = select(relevant_lines.c.id)
+    branches = []
+    for branch in all_rows.element.selects:
+        source = branch.selected_columns
+        branches.append(branch.where(or_(source.operations_line_id.in_(line_ids),
+            source.source_po_id.in_(po_ids))))
+    return union_all(*branches).cte('rr_page_history_sources').prefix_with('MATERIALIZED')
+
+
+def report_graph(user, *, row_keys=None, include_status=True, include_frequency=True, include_quantities=True, status_physical_only=False):
     """Single reusable SQL graph for filtering, counts, pagination and exports."""
     from SIERRA_HEALTHCARE.app.modules.transfer_out.navigation import visible_transfer_statement
     visible_transfers = visible_transfer_statement(user, select(TransferOut.id)).cte('rr_visible_transfers').prefix_with('MATERIALIZED')
-    rows = source_rows(user, visible_transfers)
-    members = booking_members(rows)
-    physical = physical_rows(rows, members, user, visible_transfers)
+    all_rows = source_rows(user, visible_transfers)
+    if row_keys is not None:
+        # Allow permanent line/PO filters from the selected page to reach each
+        # source branch. A global materialization here would repeat the whole
+        # source history for every selected-row detail/physical query.
+        all_rows = all_rows.prefix_with('NOT MATERIALIZED')
+    row_keys = list(row_keys) if row_keys is not None else None
+    rows = all_rows if row_keys is None else (select(all_rows).where(_source_identity_scope(all_rows,row_keys))
+        .cte('rr_page_sources').prefix_with('MATERIALIZED'))
+    # Shared replacement pools retain all siblings of the selected source; only
+    # their stable owner may carry a physical quantity on a displayed report row.
+    physical_scope = all_rows if row_keys is None else (select(all_rows)
+        .where(_source_identity_scope(all_rows,row_keys,siblings=True)).cte('rr_page_source_siblings'))
+    if status_physical_only and not include_quantities:
+        # Scheduled sources obtain their canonical state from schedule_evidence.
+        # Only direct transfers need this separate physical-total graph for a
+        # summary status. Callers with physical-reference filters keep all paths.
+        physical_scope = select(physical_scope).where(physical_scope.c.source_kind.in_(
+            ('direct_invoice','direct_note'))).cte('rr_direct_status_sources')
+    members = booking_members(physical_scope)
+    physical = physical_rows(physical_scope, members, user, visible_transfers)
     from SIERRA_HEALTHCARE.app.modules.operations.schedule_lifecycle_projection import schedule_evidence
     parent_kind = case((rows.c.source_kind.in_(('celiac_intake', 'drq_header')), 'drq'), else_=rows.c.source_kind)
     candidates = (select(parent_kind.label('kind'), rows.c.source_id.label('identity'))
         .where(rows.c.source_kind.in_(('asn', 'drq', 'celiac_intake', 'drq_header'))).distinct().cte('rr_lifecycle_sources'))
-    evidence = schedule_evidence(candidates)
+    evidence = schedule_evidence(candidates,include_quantities=False)
+    history_rows = _page_history_sources(all_rows, rows) if row_keys is not None and include_frequency else all_rows
     # One source occurrence per real PO line, even if source revisions preserve
     # several permanent booking-line identities for that line.
-    line_events = (select(rows.c.operations_line_id, rows.c.request_key,
-        func.min(rows.c.created_at).label('created_at'))
-        .where(rows.c.operations_line_id.is_not(None))
-        .group_by(rows.c.operations_line_id, rows.c.request_key).cte('rr_line_events'))
+    line_events_stmt = (select(history_rows.c.operations_line_id, history_rows.c.request_key,
+        func.min(history_rows.c.created_at).label('created_at'))
+        .where(history_rows.c.operations_line_id.is_not(None)))
+    if row_keys is not None:
+        line_events_stmt = line_events_stmt.where(history_rows.c.operations_line_id.in_(select(rows.c.operations_line_id)))
+    line_events = line_events_stmt.group_by(history_rows.c.operations_line_id, history_rows.c.request_key).cte('rr_line_events')
     frequencies = (select(line_events,
         func.row_number().over(partition_by=line_events.c.operations_line_id,
             order_by=(line_events.c.created_at, line_events.c.request_key)).label('repeat_count'),
         func.count().over(partition_by=line_events.c.operations_line_id).label('po_line_request_count'))
         .cte('rr_line_frequency'))
     source_po_id = func.coalesce(OperationsOrderLine.operations_order_id, rows.c.source_po_id)
-    po_events = (select(source_po_id.label('operations_order_id'), rows.c.request_key)
-        .outerjoin(OperationsOrderLine, OperationsOrderLine.id == rows.c.operations_line_id)
-        .where(source_po_id.is_not(None))
-        .distinct().cte('rr_po_events'))
+    historical_po_id = func.coalesce(OperationsOrderLine.operations_order_id, history_rows.c.source_po_id)
+    po_events_stmt = (select(historical_po_id.label('operations_order_id'), history_rows.c.request_key)
+        .select_from(history_rows).outerjoin(OperationsOrderLine, OperationsOrderLine.id == history_rows.c.operations_line_id)
+        .where(historical_po_id.is_not(None)))
+    if row_keys is not None:
+        relevant_pos = (select(source_po_id).select_from(rows)
+            .outerjoin(OperationsOrderLine, OperationsOrderLine.id == rows.c.operations_line_id))
+        po_events_stmt = po_events_stmt.where(historical_po_id.in_(relevant_pos))
+    po_events = po_events_stmt.distinct().cte('rr_po_events')
     po_counts = (select(po_events.c.operations_order_id, func.count().label('po_request_count'))
         .group_by(po_events.c.operations_order_id).cte('rr_po_counts'))
     totals = (select(physical.c.row_key,
@@ -424,10 +524,13 @@ def report_graph(user):
         (DeliveryRequest.request_type == 'CELIAC', 'Celiac'),
         (DeliveryRequest.request_type == 'PRIVATE', 'Private / Cash'), else_='PO Delivery')),
         else_=rows.c.request_type)
-    status = case((rows.c.source_kind.in_(('direct_invoice', 'direct_note')), direct_status), else_=evidence.c.status_code)
+    status = (case((rows.c.source_kind.in_(('direct_invoice', 'direct_note')), direct_status),
+        else_=evidence.c.status_code) if include_status else _null(String))
     asn_metadata = (select(ASNBooking.id, ASNBooking.asn_number, ASNBooking.proforma_number,
         OperationsBookingHeader.source_delivery_request_id)
         .join(OperationsBookingHeader, OperationsBookingHeader.id == ASNBooking.id).cte('rr_asn_metadata'))
+    direct_asn = asn_metadata.alias('rr_direct_asn_metadata')
+    request_asn = asn_metadata.alias('rr_request_asn_metadata')
     enriched = (select(*[c for c in rows.c if c.key != 'request_type'], type_.label('request_type'),
         OperationsOrder.id.label('po_id'), OperationsOrder.external_po_number.label('po_number'),
         OperationsOrderLine.line_number.label('po_line'),
@@ -443,30 +546,35 @@ def report_graph(user):
         func.coalesce(func.nullif(rows.c.source_facility, ''), OperationsOrderLine.facility_name,
             OperationsOrderLine.hospital).label('facility_name'),
         func.coalesce(func.nullif(rows.c.source_delivery_mode, ''), OperationsOrderLine.delivery_mode).label('delivery_mode'),
-        status.label('status_code'), asn_metadata.c.asn_number, asn_metadata.c.proforma_number,
-        asn_metadata.c.id.label('asn_id'),
-        func.coalesce(frequencies.c.repeat_count, 1).label('repeat_count'),
-        func.coalesce(frequencies.c.po_line_request_count, 0).label('po_line_request_count'),
-        func.coalesce(po_counts.c.po_request_count, 0).label('po_request_count'),
-        func.coalesce(totals.c.physical_delivery_qty, 0).label('physical_delivery_qty'),
-        func.coalesce(totals.c.returned_qty, 0).label('returned_qty'),
-        func.coalesce(totals.c.shared_physical_pool, False).label('shared_physical_pool'), totals.c.transfer_out_date)
+        status.label('status_code'),
+        func.coalesce(direct_asn.c.asn_number, request_asn.c.asn_number).label('asn_number'),
+        func.coalesce(direct_asn.c.proforma_number, request_asn.c.proforma_number).label('proforma_number'),
+        func.coalesce(direct_asn.c.id, request_asn.c.id).label('asn_id'),
+        (func.coalesce(frequencies.c.repeat_count, 1) if include_frequency else literal(0)).label('repeat_count'),
+        (func.coalesce(frequencies.c.po_line_request_count, 0) if include_frequency else literal(0)).label('po_line_request_count'),
+        (func.coalesce(po_counts.c.po_request_count, 0) if include_frequency else literal(0)).label('po_request_count'),
+        (func.coalesce(totals.c.physical_delivery_qty, 0) if include_quantities else literal(0)).label('physical_delivery_qty'),
+        (func.coalesce(totals.c.returned_qty, 0) if include_quantities else literal(0)).label('returned_qty'),
+        (func.coalesce(totals.c.shared_physical_pool, False) if include_quantities else literal(0)).label('shared_physical_pool'), (totals.c.transfer_out_date if include_quantities else _null(Date)).label('transfer_out_date'))
         .select_from(rows).outerjoin(OperationsOrderLine, OperationsOrderLine.id == rows.c.operations_line_id)
         .outerjoin(OperationsOrder, OperationsOrder.id == source_po_id)
         .outerjoin(Item, Item.id == rows.c.item_id)
         .outerjoin(DeliveryRequest, and_(parent_kind == 'drq', DeliveryRequest.id == rows.c.source_id))
-        .outerjoin(asn_metadata, or_(
-            and_(rows.c.source_kind == 'asn', asn_metadata.c.id == rows.c.source_id),
-            and_(parent_kind == 'drq', asn_metadata.c.source_delivery_request_id == rows.c.source_id)))
+        .outerjoin(direct_asn, and_(rows.c.source_kind == 'asn', direct_asn.c.id == rows.c.source_id))
+        .outerjoin(request_asn, and_(parent_kind == 'drq', request_asn.c.source_delivery_request_id == rows.c.source_id))
         .outerjoin(requester, requester.id == rows.c.requested_by_id)
         .outerjoin(requester_profile, requester_profile.user_id == requester.id)
         .outerjoin(rep, rep.id == OperationsOrderLine.salesman_user_id)
-        .outerjoin(rep_profile, rep_profile.user_id == rep.id)
-        .outerjoin(evidence, and_(evidence.c.kind == parent_kind, evidence.c.identity == rows.c.source_id))
-        .outerjoin(frequencies, and_(frequencies.c.operations_line_id == rows.c.operations_line_id,
+        .outerjoin(rep_profile, rep_profile.user_id == rep.id))
+    if include_status:
+        enriched = enriched.outerjoin(evidence, and_(evidence.c.kind == parent_kind, evidence.c.identity == rows.c.source_id))
+    if include_frequency:
+        enriched = (enriched.outerjoin(frequencies, and_(frequencies.c.operations_line_id == rows.c.operations_line_id,
             frequencies.c.request_key == rows.c.request_key))
-        .outerjoin(po_counts, po_counts.c.operations_order_id == OperationsOrder.id)
-        .outerjoin(totals, totals.c.row_key == rows.c.row_key).cte('rr_rows'))
+            .outerjoin(po_counts, po_counts.c.operations_order_id == OperationsOrder.id))
+    if include_status or include_quantities:
+        enriched = enriched.outerjoin(totals, totals.c.row_key == rows.c.row_key)
+    enriched = enriched.cte('rr_rows')
     return {'rows': enriched, 'sources': rows, 'members': members, 'physical': physical}
 
 

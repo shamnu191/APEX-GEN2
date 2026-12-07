@@ -62,6 +62,22 @@ def _with_po_relations(stmt):
     )
 
 
+def _with_po_card_relations(stmt):
+    """Only parent metadata; item/history graphs belong to the selected PO."""
+    return stmt.options(joinedload(PurchaseOrder.requester), joinedload(PurchaseOrder.supplier),
+                        joinedload(PurchaseOrder.supplier_response))
+
+
+def pending_cancellation_po_ids(po_ids):
+    from SIERRA_LIFE.app.extensions import db
+    ids = tuple(po_ids)
+    if not ids:
+        return set()
+    return set(db.session.scalars(select(PurchaseOrderCancellationRequest.purchase_order_id)
+        .where(PurchaseOrderCancellationRequest.purchase_order_id.in_(ids),
+               PurchaseOrderCancellationRequest.status == CANCEL_REQUEST_PENDING).distinct()))
+
+
 def _pending_cancellation_exists():
     return exists(
         select(1).select_from(PurchaseOrderCancellationRequest).where(
@@ -135,7 +151,7 @@ def _filter_latest_po_status(stmt, status, *, current=None):
     return stmt.where(PurchaseOrder.id.in_(scoped))
 
 
-def purchase_orders_statement(search: str = "", *, status: str = "", email_status: str = "", cancellation: str = "", supplier: str = ""):
+def purchase_orders_statement(search: str = "", *, status: str = "", email_status: str = "", cancellation: str = "", supplier: str = "", include_details=True):
     stmt = select(PurchaseOrder)
     q = (search or "").strip()
     if q:
@@ -190,7 +206,7 @@ def purchase_orders_statement(search: str = "", *, status: str = "", email_statu
             Supplier.name.ilike(supplier_pattern), Supplier.email.ilike(supplier_pattern)
         )))
     stmt = _apply_cancellation_filter(stmt, cancellation)
-    return action_destination((_with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
+    return action_destination(((_with_po_relations(stmt) if include_details else _with_po_card_relations(stmt)).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
 
 
 def accessible_requester_orders_statement(user, search: str = "", *, status: str = "", cancellation: str = "", summary_only: bool = False):
@@ -232,8 +248,7 @@ def accessible_requester_orders_statement(user, search: str = "", *, status: str
     stmt = _apply_cancellation_filter(stmt, cancellation)
     if summary_only:
         # Main-list cells use only these relations; histories are loaded on demand.
-        stmt = stmt.options(joinedload(PurchaseOrder.requester), joinedload(PurchaseOrder.supplier),
-                            joinedload(PurchaseOrder.supplier_response), selectinload(PurchaseOrder.cancellation_requests))
+        stmt = _with_po_card_relations(stmt)
     else:
         stmt = _with_po_relations(stmt)
     return action_destination((stmt.order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
@@ -388,11 +403,11 @@ def purchase_order_shortfalls_statement(search: str = "", *, status: str = "OPEN
 
 
 
-def open_purchase_orders_statement(search: str = "", *, status="", supplier="", sort=""):
+def open_purchase_orders_statement(search: str = "", *, status="", supplier="", sort="", include_details=True):
     """POs with at least one explicit supplier answer, including zero."""
     from flask import has_request_context, request
     if has_request_context() and request.args.get('action_required'):
-        return purchase_orders_statement(search, status=status, supplier=supplier)
+        return purchase_orders_statement(search, status=status, supplier=supplier, include_details=include_details)
     positive = exists(
         select(1)
         .select_from(SupplierResponseLine)
@@ -432,15 +447,15 @@ def open_purchase_orders_statement(search: str = "", *, status="", supplier="", 
         pattern = f"%{str(supplier).strip()}%"
         stmt = stmt.where(PurchaseOrder.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))))
     order = (PurchaseOrder.created_at.asc(), PurchaseOrder.id.asc()) if sort == 'oldest' else (PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc())
-    return action_destination((_with_po_relations(stmt).order_by(*order)), 'purchase_order', PurchaseOrder.id)
+    return action_destination(((_with_po_relations(stmt) if include_details else _with_po_card_relations(stmt)).order_by(*order)), 'purchase_order', PurchaseOrder.id)
 
 
 
-def pending_purchase_orders_statement(search: str = ""):
+def pending_purchase_orders_statement(search: str = "", *, include_details=True):
     """Pre-confirmation Procurement queue; positive Supplier Review belongs in Open Orders."""
     from flask import has_request_context, request
     if has_request_context() and request.args.get('action_required'):
-        return purchase_orders_statement(search)
+        return purchase_orders_statement(search, include_details=include_details)
     positive = exists(
         select(1).select_from(SupplierResponseLine)
         .join(SupplierResponse, SupplierResponse.id == SupplierResponseLine.supplier_response_id)
@@ -461,7 +476,7 @@ def pending_purchase_orders_statement(search: str = ""):
             PurchaseOrder.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))),
             line_match,
         ))
-    return action_destination((_with_po_relations(stmt).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
+    return action_destination(((_with_po_relations(stmt) if include_details else _with_po_card_relations(stmt)).order_by(*action_first_order("purchase_orders", PurchaseOrder.status, PurchaseOrder.created_at, PurchaseOrder.id))), 'purchase_order', PurchaseOrder.id)
 
 
 def _local_receivable_open_line_exists():

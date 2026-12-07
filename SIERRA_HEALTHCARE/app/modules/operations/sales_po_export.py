@@ -143,8 +143,9 @@ def iter_sales_po_rows(lines, *, financial_visible=True, chunk_size=250):
     iterator = iter(lines)
     while chunk := list(islice(iterator, chunk_size)):
         ids = [int(line.id) for line in chunk]
+        from .register_queries import prepare_display_quantities
+        quantities = prepare_display_quantities(chunk)
         attach_stock_availability(chunk)
-        quantities = tracking_quantity_snapshots_by_line_ids(ids)
         fulfillment = fulfillment_summaries_by_line_ids(ids)
         changed = business_update_timestamps(ids)
         for line in chunk:

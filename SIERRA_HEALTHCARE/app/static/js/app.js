@@ -71,6 +71,13 @@
   const confirmRemove = document.getElementById('confirmRemoveItem');
   const cancelRemove = document.getElementById('cancelRemoveItem');
   const itemTypeSelect = document.getElementById('modalItemType');
+  const itemTypeSearch = document.getElementById('modalItemTypeSearch');
+  const itemTypeSearchButton = document.getElementById('modalItemTypeSearchButton');
+  const itemTypeStatus = document.getElementById('modalItemTypeStatus');
+  const itemTypeSearchTools = document.getElementById('modalItemTypeSearchTools');
+  const itemTypeLookupUrl = document.getElementById('itemListPanel')?.dataset.itemTypeLookupUrl;
+  let itemTypeController = null, itemTypesLoadedFor = null;
+
   const supplierIdInput = document.getElementById('modalSupplierId');
   const supplierSearch = document.getElementById('modalSupplierSearch');
   const supplierSearchButton = document.getElementById('modalSupplierSearchButton');
@@ -130,6 +137,9 @@
     const editing=Boolean(originalItem?.can_edit&&enabled); if(enableEdit)enableEdit.checked=editing;
     editableInputs.forEach(input=>{input.readOnly=!editing;input.classList.toggle('is-editable',editing);});
     if(itemTypeSelect){itemTypeSelect.disabled=!editing;itemTypeSelect.classList.toggle('is-editable',editing);}
+    if(itemTypeSearchTools)itemTypeSearchTools.hidden=!editing;
+    if(editing && itemTypesLoadedFor !== currentItemId)searchItemTypes();
+    if(!editing){itemTypeController?.abort();itemTypeController=null;if(itemTypeSearchButton)itemTypeSearchButton.disabled=false;}
     if(supplierSearch){supplierSearch.readOnly=!editing;supplierSearch.classList.toggle('is-editable',editing);} if(supplierSearchButton)supplierSearchButton.hidden=!editing;
     if(activeEditControl)activeEditControl.hidden=!editing;if(editBadge)editBadge.hidden=!editing;if(saveButton)saveButton.hidden=!editing;if(cancelButton)cancelButton.hidden=!editing;if(editReasonSection)editReasonSection.hidden=!editing;
     if(editReason&&!editing)editReason.value='';if(productImageEditTools)productImageEditTools.hidden=!editing;if(productImageInput)productImageInput.disabled=!editing;if(removeProductImage)removeProductImage.disabled=!editing;
@@ -137,6 +147,7 @@
   }
   function openShell(){clearMessages();hideRemovalConfirm();modal.classList.add('open');modal.setAttribute('aria-hidden','false');document.body.classList.add('modal-open');if(form)form.hidden=true;if(loading)loading.hidden=false;if(editControls)editControls.hidden=true;if(dangerZone)dangerZone.hidden=true;setEditMode(false);dirty=false;}
   function forceClose(){
+    itemTypeController?.abort();itemTypeController=null;itemTypesLoadedFor=null;if(itemTypeSearch)itemTypeSearch.value='';if(itemTypeStatus)itemTypeStatus.textContent='';if(itemTypeSearchButton)itemTypeSearchButton.disabled=false;
     detailsController?.abort();saveController?.abort();removeController?.abort();supplierController?.abort();detailsController=null;saveController=null;removeController=null;supplierController=null;
     modal.classList.remove('open');modal.setAttribute('aria-hidden','true');document.body.classList.remove('modal-open');if(loading)loading.hidden=true;if(form)form.hidden=true;if(editControls)editControls.hidden=true;if(dangerZone)dangerZone.hidden=true;
     setEditMode(false);hideRemovalConfirm();hideSupplierResults();clearMessages();clearProductImageObjectUrl();currentItemId=null;currentDetailsUrl=null;currentUpdateUrl=null;currentRemoveUrl=null;originalItem=null;dirty=false;
@@ -153,6 +164,28 @@
       if(!rows.length)supplierResults.innerHTML='<div class="lookup-empty">No matching active Suppliers</div>';else rows.forEach(row=>{const b=document.createElement('button');b.type='button';b.className='lookup-option supplier-option-card';b.innerHTML=`<span><strong>${escapeHtml(row.supplier_name)}</strong><small>${escapeHtml(row.supplier_email||'')}${row.rep_name?' · '+escapeHtml(row.rep_name):''}</small></span><span>Select</span>`;b.addEventListener('click',()=>{if(supplierIdInput)supplierIdInput.value=String(row.supplier_id);supplierSearch.value=row.supplier_name||'';selectedSupplierName=supplierSearch.value;setText('modalSupplierEmail',row.supplier_email);setText('modalSupplierRep',row.rep_name);setText('modalSupplierContact',row.contact_number);setText('modalSupplierAddress',row.address);dirty=true;hideSupplierResults();});supplierResults.append(b);});supplierResults.hidden=false;
     }catch(e){if(e?.name!=='AbortError')showError(e.message||'Unable to search Suppliers.');}finally{if(supplierController===controller)supplierController=null;if(supplierSearchButton){supplierSearchButton.disabled=false;supplierSearchButton.textContent='Search';}}
   }
+  async function searchItemTypes(){
+    if(!enableEdit?.checked || !itemTypeLookupUrl || !itemTypeSelect)return;
+    itemTypeController?.abort();const controller=new AbortController();itemTypeController=controller;
+    const itemId=currentItemId,q=itemTypeSearch?.value.trim() || '';
+    if(itemTypeStatus)itemTypeStatus.textContent='Loading Item Types…';
+    if(itemTypeSearchButton)itemTypeSearchButton.disabled=true;
+    try{
+      const response=await fetch(`${itemTypeLookupUrl}?q=${encodeURIComponent(q)}`,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:controller.signal});
+      const data=await response.json();if(!response.ok || data.ok===false)throw new Error(data.error || 'Unable to load Item Types. Search again to retry.');
+      if(itemTypeController!==controller || currentItemId!==itemId || !enableEdit?.checked)return;
+      const selected=itemTypeSelect.value,keep=itemTypeSelect.selectedOptions[0]?.cloneNode(true);
+      itemTypeSelect.replaceChildren();
+      for(const row of data.results || []){const option=document.createElement('option');option.value=String(row.id);option.textContent=row.label;itemTypeSelect.append(option);}
+      if(keep && !Array.from(itemTypeSelect.options).some(option=>option.value===selected))itemTypeSelect.prepend(keep);
+      itemTypeSelect.value=selected;itemTypesLoadedFor=itemId;
+      if(itemTypeStatus)itemTypeStatus.textContent=data.more?'Showing 50 matches. Search by code or name to find any Item Type.':'';
+    }catch(error){if(error.name!=='AbortError' && itemTypeController===controller && itemTypeStatus)itemTypeStatus.textContent=error.message;}
+    finally{if(itemTypeController===controller){itemTypeController=null;if(itemTypeSearchButton)itemTypeSearchButton.disabled=false;}}
+  }
+  itemTypeSearchButton?.addEventListener('click',searchItemTypes);
+  itemTypeSearch?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();searchItemTypes();}});
+
   async function openItem({itemId,detailsUrl,updateUrl,removeUrl}){currentItemId=itemId;currentDetailsUrl=detailsUrl;currentUpdateUrl=updateUrl;currentRemoveUrl=removeUrl||`/items/${itemId}/remove`;openShell();detailsController?.abort();detailsController=new AbortController();const controller=detailsController;const timeoutId=window.setTimeout(()=>controller.abort(),12000);try{const response=await fetch(detailsUrl,{headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store',signal:controller.signal});const contentType=response.headers.get('content-type')||'';if(!response.ok){if(response.status===403)throw new Error('You do not have permission to view this Item.');if(response.status===404)throw new Error('This Item no longer exists.');throw new Error(`Unable to load Item details (HTTP ${response.status}).`);}if(!contentType.includes('application/json'))throw new Error('Item details returned an invalid response.');const payload=await response.json();if(!payload?.ok||!payload?.item)throw new Error(payload?.message||'Unable to load Item details.');originalItem=cloneItem(payload.item);fillItem(originalItem);if(editControls)editControls.hidden=!originalItem.can_edit;if(form)form.hidden=false;setEditMode(false);}catch(error){if(error?.name==='AbortError'){if(modal.classList.contains('open'))showError('Item details took too long to load. Close this popup and try again.');}else showError(error?.message||'Unable to load Item details.');if(form)form.hidden=true;}finally{window.clearTimeout(timeoutId);if(detailsController===controller)detailsController=null;if(loading)loading.hidden=true;}}
   function updateVisibleRow(item){const row=document.querySelector(`[data-item-row="${CSS.escape(String(item.id))}"]`);if(!row)return;const values={item_ref:item.item_ref,item_code:item.item_code,nupco_code:item.nupco_code,item_name:item.item_name,item_type:item.item_type,supplier_name:item.supplier_name};Object.entries(values).forEach(([key,value])=>{const cell=row.querySelector(`[data-row-field="${key}"]`);if(cell){cell.textContent=value||'';cell.title=value||'';}});row.classList.toggle('row-inactive',!item.is_active);const badge=row.querySelector('[data-row-status]');if(badge){badge.textContent=item.is_active?'Active':'Inactive';badge.classList.toggle('active',!!item.is_active);badge.classList.toggle('inactive',!item.is_active);}}
   async function saveChanges(){

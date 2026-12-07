@@ -284,9 +284,11 @@ def movement_row(activity: StockActivity) -> dict:
     }
 
 
-def movement_statement(*, filters: dict | None = None):
+def movement_statement(*, filters: dict | None = None,activity_ids=None,include_current=True):
     filters = filters or {}
-    balances = inventory_receipt_balance_subquery("movement_current_receipt_balance")
+    current=include_current or bool(filters.get('current_state'))
+    receipt_ids=select(StockActivity.inventory_receipt_id).where(StockActivity.id.in_(activity_ids)) if activity_ids is not None else None
+    balances = inventory_receipt_balance_subquery("movement_current_receipt_balance",receipt_ids=receipt_ids if current else [],include_reservations=False)
     transfer_qty = (
         select(func.coalesce(func.sum(TransferOutLine.quantity), 0))
         .where(TransferOutLine.transfer_out_id == StockActivity.transfer_out_id)
@@ -339,6 +341,8 @@ def movement_statement(*, filters: dict | None = None):
     )
 
     inventory_id = filters.get("inventory_id")
+    if activity_ids is not None:
+        stmt=stmt.where(StockActivity.id.in_(activity_ids))
     if inventory_id:
         stmt = stmt.where(StockActivity.inventory_receipt_id == int(inventory_id))
     po = str(filters.get("po") or "").strip()

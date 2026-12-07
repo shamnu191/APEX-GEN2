@@ -23,7 +23,7 @@ def _with_relations(stmt):
     )
 
 
-def upcoming_shipments_statement(search: str = "", *, status: str = "", transport: str = ""):
+def upcoming_shipments_statement(search: str = "", *, status: str = "", transport: str = "", include_details: bool = True):
     stmt = select(Shipment).join(Shipment.dispatch).where(
         Shipment.is_active.is_(True),
         PurchaseOrderDispatch.is_active.is_(True),
@@ -50,8 +50,37 @@ def upcoming_shipments_statement(search: str = "", *, status: str = "", transpor
     stmt = filter_workflow_status(stmt, "shipments", Shipment.status, status)
     if transport:
         stmt = stmt.where(Shipment.transport_mode == transport)
-    return action_destination((_with_relations(stmt).order_by(*action_first_order("shipments", Shipment.status, Shipment.created_at, Shipment.id))), 'shipment', Shipment.id)
+    stmt = (_with_relations(stmt) if include_details else stmt.options(
+        joinedload(Shipment.purchase_order).joinedload(PurchaseOrder.supplier),
+        joinedload(Shipment.dispatch), joinedload(Shipment.item)))
+    return action_destination(stmt.order_by(*action_first_order("shipments", Shipment.status, Shipment.created_at, Shipment.id)), 'shipment', Shipment.id)
 
+
+
+def prepare_shipment_cards(shipments):
+    """Only the selected parents' PO labels and product counts are required."""
+    from SIERRA_LIFE.app.extensions import db
+    ids = [shipment.id for shipment in shipments]
+    if not ids:
+        return
+    summaries = {value: {'po_refs': [], 'suppliers': [], 'product_count': 0} for value in ids}
+    rows = db.session.execute(select(ShipmentLine.shipment_id, PurchaseOrder.id,
+        PurchaseOrder.po_ref, Supplier.name.label('supplier_name'), func.count().label('product_count'))
+        .join(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id)
+        .outerjoin(Supplier, Supplier.id == PurchaseOrder.supplier_id)
+        .where(ShipmentLine.shipment_id.in_(ids))
+        .group_by(ShipmentLine.shipment_id, PurchaseOrder.id, PurchaseOrder.po_ref, Supplier.name)
+        .order_by(ShipmentLine.shipment_id, func.min(ShipmentLine.id)))
+    for row in rows:
+        summary = summaries[row.shipment_id]
+        summary['po_refs'].append(row.po_ref)
+        if row.supplier_name is not None and row.supplier_name not in summary['suppliers']:
+            summary['suppliers'].append(row.supplier_name)
+        summary['product_count'] += int(row.product_count)
+    for shipment in shipments:
+        shipment.card_summary = summaries[shipment.id]
+        if not shipment.card_summary['product_count'] and shipment.item_id:
+            shipment.card_summary['product_count'] = 1
 
 def shipment_by_id_statement(shipment_id: int):
     return _with_relations(select(Shipment).where(

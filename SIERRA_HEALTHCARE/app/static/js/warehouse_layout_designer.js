@@ -175,7 +175,7 @@
     initThree(controls.OrbitControls);
     await loadState('working');
     if(initialLoading&&!initialLoading.active())return;
-    animate();
+    if (!designerAnimationFrame) animate();
     initialLoading?.done();
   }).catch(error => {
     initialLoading?.fail(error);
@@ -1076,8 +1076,16 @@
     event.preventDefault(); event.stopPropagation(); openUnsavedModal(href);
   }, true);
 
+  let designerAnimationFrame = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { cancelAnimationFrame(designerAnimationFrame); designerAnimationFrame=0; }
+    else if (!designerAnimationFrame && renderer) animate();
+  });
+  window.addEventListener('pagehide', () => { cancelAnimationFrame(designerAnimationFrame); designerAnimationFrame=0; });
+  window.addEventListener('pageshow', () => { if (!document.hidden && !designerAnimationFrame && renderer) animate(); });
   function animate() {
-    requestAnimationFrame(animate);
+    if (document.hidden) { designerAnimationFrame=0; return; }
+    designerAnimationFrame=requestAnimationFrame(animate);
     if (!renderer || !activeCamera) return;
     if (orbit?.enabled) orbit.update();
     selectionHelpers.forEach((helper, key) => { const mesh = meshByKey.get(key); if (mesh) helper.setFromObject(mesh); });

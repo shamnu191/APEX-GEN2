@@ -3,8 +3,8 @@ from datetime import date,datetime
 from hmac import compare_digest
 import re
 import unicodedata
-from sqlalchemy import select,func
-from sqlalchemy.orm import selectinload
+from sqlalchemy import select,func,tuple_
+from sqlalchemy.orm import selectinload,joinedload
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.workflow_actions import authorize,begin_action
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
@@ -54,11 +54,21 @@ def status_value(value, *, allow_returned=False):
     if result is None:raise ValueError('Choose New, Approved, Cancelled, Not Delivered or Rejected. Delivered is set only by confirmed Transfer Out.')
     return result
 
-def visible_bookings(user,asn_id,*,fresh=False):
+def visible_bookings(user,asn_id,*,fresh=False,booking_ids=None):
     stmt=select(OperationsBooking).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id).where(OperationsBooking.booking_header_id.in_(asn_id) if isinstance(asn_id,(list,tuple)) else OperationsBooking.booking_header_id==asn_id)
     scope=line_visibility_predicate(user)
     if scope is not None:stmt=stmt.where(scope)
-    stmt=stmt.options(selectinload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.item),selectinload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.order),selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.inventory_receipt),selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.location))
+    if booking_ids is not None:stmt=stmt.where(OperationsBooking.id.in_(booking_ids))
+    from SIERRA_HEALTHCARE.app.modules.locations.models import Location
+    stmt=stmt.options(
+        selectinload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.item),
+        selectinload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.order),
+        selectinload(OperationsBooking.operations_entry).joinedload(OperationsOrderLine.facility_type),
+        selectinload(OperationsBooking.fulfillment_members).joinedload(OperationsBooking.operations_entry),
+        selectinload(OperationsBooking.fulfillment_owner_booking).joinedload(OperationsBooking.operations_entry),
+        selectinload(OperationsBooking.fulfillment_owner_booking).selectinload(OperationsBooking.fulfillment_members).joinedload(OperationsBooking.operations_entry),
+        selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.inventory_receipt),
+        selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.location).joinedload(Location.warehouse))
     return list(db.session.scalars(stmt.order_by(OperationsBooking.id).execution_options(populate_existing=fresh)))
 
 def visible_header_statement(user):
@@ -91,7 +101,7 @@ def allocation_totals(bookings):
     from SIERRA_HEALTHCARE.app.modules.inventory.booked_positions import booking_positions_statement
     ids=[b.id for b in bookings]
     if not ids:return {}
-    positions=booking_positions_statement().where(OperationsBooking.id.in_(ids)).subquery()
+    positions=booking_positions_statement(booking_ids=ids).subquery()
     return dict(db.session.execute(select(positions.c.booking_id,func.sum(positions.c.quantity)).group_by(positions.c.booking_id)).all())
 
 def allocation_total(booking):return int(allocation_totals([booking]).get(booking.id,0))
@@ -170,10 +180,68 @@ def resolve_line(user,po,line_number,*,action='create'):
     if len(rows)>1:raise ValueError(f'Line {number} under PO {po} matches multiple canonical PO Line IDs. Resolve the duplicate line identity first.')
     return validate_asn_line(rows[0])
 
+def resolve_lines(user, pairs, *, action='create'):
+    """Resolve workbook identities in batches, preserving duplicate/error rules."""
+    require_action(user, action)
+    pairs = sorted({(str(po or '').strip(), str(number or '').strip()) for po, number in pairs})
+    orders_by_number = defaultdict(list)
+    # Match the existing open-PO validation lock: closing/inactivating a header
+    # cannot race the current validation/commit transaction. Stable order avoids
+    # acquiring the same parent locks once per workbook row.
+    orders = list(db.session.scalars(select(OperationsOrder)
+        .where(func.btrim(OperationsOrder.external_po_number).in_(sorted({po for po, number in pairs if po and number})))
+        .order_by(OperationsOrder.id).with_for_update(read=True).execution_options(populate_existing=True)))
+    for order in orders:
+        orders_by_number[str(order.external_po_number).strip()].append(order)
+    identities = [(orders_by_number[po][0].id, number) for po, number in pairs
+        if po and number and len(orders_by_number[po]) == 1]
+    matches = defaultdict(list)
+    # PostgreSQL parameters and working memory stay bounded for a 5,000-row file.
+    for offset in range(0, len(identities), 1000):
+        statement = (select(OperationsOrderLine).where(tuple_(OperationsOrderLine.operations_order_id,
+            func.btrim(OperationsOrderLine.line_number)).in_(identities[offset:offset+1000]))
+            .options(joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.item))
+            .execution_options(populate_existing=True))
+        for line in db.session.scalars(statement):
+            matches[(line.operations_order_id, str(line.line_number).strip())].append(line)
+    from SIERRA_HEALTHCARE.app.modules.operations.closure import INACTIVE_MESSAGE, CLOSED_MESSAGE
+    result = {}
+    for po, number in pairs:
+        try:
+            if not po or not number:
+                raise ValueError('PO Number and Line Number are mandatory.')
+            candidates = orders_by_number[po]
+            if not candidates:
+                raise ValueError(f'PO Number {po} was not found.')
+            if len(candidates) > 1:
+                raise ValueError(f'PO Number {po} matches multiple canonical Sales PO records. Resolve the duplicate PO identity first.')
+            order = candidates[0]
+            lines = matches[(order.id, number)]
+            if not lines:
+                raise ValueError(f'Line {number} was not found under PO {po}.')
+            if len(lines) > 1:
+                raise ValueError(f'Line {number} under PO {po} matches multiple canonical PO Line IDs. Resolve the duplicate line identity first.')
+            line = lines[0]
+            if not line.is_active:
+                raise canonical.BookingValidationError('The selected Operations line is no longer available.')
+            if line.is_cancelled:
+                raise canonical.BookingValidationError('This PO line is cancelled. Reactivate an eligible line in Edit PO before requesting delivery or booking.')
+            if order.po_status != 'Active':
+                raise canonical.BookingValidationError(INACTIVE_MESSAGE)
+            if order.is_closed:
+                raise canonical.BookingValidationError(CLOSED_MESSAGE)
+            result[(po, number)] = canonical.validate_booking_line(line, require_open=False, require_descriptive_fields=False)
+        except (ValueError, canonical.BookingValidationError) as exc:
+            result[(po, number)] = str(exc)
+    return result
+
+
 def validate_rows(user,rows,*,lock=False,action='create'):
     require_action(user, action)
     if not isinstance(rows,list) or not 1<=len(rows)<=5000:raise ValueError('Provide between 1 and 5,000 ASN lines.')
     groups={};seen=set();results=[];resolved=[];references=set();group_errors=defaultdict(list)
+    resolved_pairs=resolve_lines(user, [(row.get('po_number'),row.get('line_number'))
+        for row in rows if isinstance(row,dict)], action=action)
     # The immutable ASN parent may contain several canonical PO lines. All
     # header fields must agree across those rows; no first-row-wins behavior.
     for row in rows:
@@ -202,7 +270,9 @@ def validate_rows(user,rows,*,lock=False,action='create'):
             else:
                 from .lifecycle import approval_date
                 when=approval_date(state,row.get('delivery_date'))
-            line=resolve_line(user,row.get('po_number'),row.get('line_number'),action=action);qty=whole(row.get('quantity'),'Booked Quantity')
+            line=resolved_pairs[(str(row.get('po_number') or '').strip(),str(row.get('line_number') or '').strip())]
+            if isinstance(line,str):raise ValueError(line)
+            qty=whole(row.get('quantity'),'Booked Quantity')
             key=(asn,line.id)
             if key in seen:raise ValueError('Duplicate ASN Number / PO Line entry detected.')
             seen.add(key)

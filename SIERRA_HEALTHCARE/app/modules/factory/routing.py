@@ -123,6 +123,12 @@ def factory_line_conditions(*, issued=True):
     return tuple(conditions)
 
 
+def factory_parent_conditions(actor):
+    """Equivalent issued-parent scope without multiplying or hydrating PO lines."""
+    conditions = [PurchaseOrder.issued_version > 0, supplier_scope(actor).is_(True)]
+    return tuple(conditions)
+
+
 def factory_lines_statement(actor=None, *, po_ids=None, issued=True):
     stmt = (select(PurchaseOrderLine)
             .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.purchase_order_id)

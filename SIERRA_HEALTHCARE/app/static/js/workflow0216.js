@@ -54,11 +54,53 @@ if(mode==='asn-new'){
  });
 }
 if(mode==='asn-list'){
- let ticket=0;root.querySelector('.wf-queue').addEventListener('click',e=>{const b=e.target.closest('[data-asn-id]');if(!b)return;run(async()=>{const epoch=++ticket;root.querySelectorAll('[data-asn-id]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));const r=await fetch(root.dataset.preview.replace('/0/','/'+b.dataset.asnId+'/'),{credentials:'same-origin',headers:{Accept:'text/html'}});if(!r.ok)throw Error('ASN preview could not be loaded.');const text=await r.text();if(epoch!==ticket)return;const t=el('template');t.innerHTML=text;if(t.content.querySelector('script')||t.content.querySelector('article')?.dataset.scheduleRecord!=='asn:'+b.dataset.asnId)throw Error('Unexpected preview response.');$('asnPreview').replaceChildren(t.content);document.dispatchEvent(new Event('apex:asn-preview-ready'));});});
-
+ const queue=root.querySelector('.wf-queue'),preview=$('asnPreview'),empty=preview.innerHTML;
+ let ticket=0,previewAbort=null,selected='';
+ const highlight=()=>queue.querySelectorAll('[data-asn-id]').forEach(card=>{
+  const active=card.dataset.asnId===selected;card.setAttribute('aria-pressed',String(active));card.classList.toggle('is-selected',active);
+ });
+ async function selectASN(id){
+  selected=String(id);highlight();previewAbort?.abort();previewAbort=new AbortController();const epoch=++ticket;
+  preview.setAttribute('aria-busy','true');
+  try{const response=await fetch(root.dataset.preview.replace('/0/','/'+selected+'/'),{signal:previewAbort.signal,credentials:'same-origin',cache:'no-store',headers:{Accept:'text/html'}});
+   if(!response.ok)throw Error('ASN preview could not be loaded.');const text=await response.text();if(epoch!==ticket)return;
+   const fragment=el('template');fragment.innerHTML=text;
+   if(fragment.content.querySelector('script')||fragment.content.querySelector('article')?.dataset.scheduleRecord!=='asn:'+selected)throw Error('Unexpected preview response.');
+   preview.replaceChildren(fragment.content);preview.scrollTop=0;document.dispatchEvent(new Event('apex:asn-preview-ready'));
+  }catch(exception){if(epoch!==ticket||exception.name==='AbortError')return;
+   const message=el('div',null,'wf-error'),copy=el('p',exception.message),retry=el('button','Retry','btn btn-secondary');
+   message.id='asnPreviewError';retry.id='asnPreviewRetry';retry.type='button';retry.onclick=()=>selectASN(selected);message.append(copy,retry);preview.replaceChildren(message);
+  }finally{if(epoch===ticket)preview.setAttribute('aria-busy','false');}
+ }
+ queue.addEventListener('click',event=>{const card=event.target.closest('[data-asn-id]');if(card)void selectASN(card.dataset.asnId);});
+ const registerResults=()=>window.ApexResults?.register({active:()=>root.isConnected,host:queue,prepare(doc,options={}){
+  const fresh=doc.querySelector('[data-workflow="asn-list"]'),next=fresh?.querySelector('.wf-queue');
+  if(!next)throw Error('ASN results were not returned.');
+  return()=>{const top=queue.scrollTop,left=queue.scrollLeft;
+   queue.replaceChildren(...next.childNodes);
+   const oldPager=root.querySelector('.pagination-row'),newPager=fresh.querySelector('.pagination-row');if(oldPager&&newPager)oldPager.replaceWith(newPager);
+   if(!options.cardsOnly){++ticket;previewAbort?.abort();selected='';preview.innerHTML=empty;preview.setAttribute('aria-busy','false');}
+   highlight();queue.scrollTop=top;queue.scrollLeft=left;
+  };
+ }});
+ if(window.ApexResults)registerResults();else document.addEventListener('DOMContentLoaded',registerResults,{once:true});
 }
 if(mode==='asn-upload'){
- let token=null;$('asnUpload').onsubmit=e=>{e.preventDefault();const upload=new FormData(e.target);run(async()=>{token=null;$('asnApply').hidden=true;const data=await api(e.target.dataset.url,upload,true);$('asnUploadRows').replaceChildren();for(const row of data.rows){const tr=el('tr');tr.id='asnUploadRow-'+row.row;tr.dataset.excelRow=String(row.row);[row.row,row.asn_number,row.proforma_number,[row.po_number,row.line_number].filter(Boolean).join(' / '),row.item,row.area,row.quantity,row.message].forEach(x=>cell(tr,x));if(!row.ok)tr.className='wf-error';$('asnUploadRows').append(tr);}$('asnUploadSummary').textContent=`${data.rows.length} rows · ${data.asn_count} ASNs · ${data.valid?'Ready to Apply':'Correct the reported rows and upload again.'}`;token=data.token;$('asnApply').hidden=!data.valid;});};$('asnApply').onclick=()=>run(async()=>{if(!token)throw Error('Validate the workbook first.');await post(root.dataset.action,{token});});
+ let token=null,previewToken=null;
+ function showUpload(data){
+  $('asnUploadRows').replaceChildren();
+  for(const row of data.rows){const tr=el('tr');tr.id='asnUploadRow-'+row.row;tr.dataset.excelRow=String(row.row);[row.row,row.asn_number,row.proforma_number,[row.po_number,row.line_number].filter(Boolean).join(' / '),row.item,row.area,row.quantity,row.message].forEach(value=>cell(tr,value));if(!row.ok)tr.className='wf-error';$('asnUploadRows').append(tr);}
+  $('asnUploadSummary').textContent=`${data.total} rows · ${data.asn_count} ASNs · ${data.valid?'Ready to Apply':'Correct the reported rows and upload again.'}`;
+  const pager=$('asnUploadPager');pager.hidden=data.pages<=1;pager.replaceChildren();
+  const navigate=page=>run(async()=>showUpload(await api(root.dataset.previewPage,{preview_token:previewToken,page})));
+  function pageButton(label,page,disabled=false){const control=el('button',label,'btn btn-secondary btn-small');control.type='button';control.id='asnUploadPage-'+label.replace(/\W/g,'');control.disabled=disabled;control.onclick=()=>navigate(page);pager.append(control);}
+  pageButton('First',1,data.page<=1);pageButton('Previous',data.page-1,data.page<=1);
+  for(let page=Math.max(1,data.page-2);page<=Math.min(data.pages,data.page+2);page++)pageButton(String(page),page,page===data.page);
+  pageButton('Next',data.page+1,data.page>=data.pages);pageButton('Last',data.pages,data.page>=data.pages);
+ }
+ $('asnUpload').onsubmit=event=>{event.preventDefault();const upload=new FormData(event.target);run(async()=>{token=null;previewToken=null;$('asnApply').hidden=true;const data=await api(event.target.dataset.url,upload,true);token=data.token;previewToken=data.preview_token;showUpload(data);$('asnApply').hidden=!data.valid;});};
+ $('asnApply').onclick=()=>run(async()=>{if(!token)throw Error('Validate the workbook first.');await post(root.dataset.action,{token});});
 }
 
 })();
+

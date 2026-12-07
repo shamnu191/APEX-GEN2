@@ -7,10 +7,10 @@
 {% block title %}Factory · {{ page_title }} · {{ app_name }}{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/factory_orders.css') }}?v=0122">{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 
-<section class="hero-strip phase4-hero"><div><span class="phase-tag">FACTORY</span><div><h2>{{ page_title }}</h2><p>{{ 'Review submitted responses, revisions and local dispatch.' if is_confirmed else 'Review internal Sierra POs and answer the lines awaiting your response.' }}</p></div></div><div class="toolbar-actions">{% if is_confirmed and can_requests %}<a class="btn btn-secondary" href="{{ url_for('factory.order_requests') }}">Order Request</a>{% elif not is_confirmed and can_confirmed %}<a class="btn btn-secondary" href="{{ url_for('factory.confirmed_orders') }}">Confirmed Orders</a>{% endif %}</div></section>
-<section class="panel procurement-workspace-panel">
+<section class="hero-strip phase4-hero" data-aurora-source-heading="factory.order_requests" hidden id="aurora-source-heading-factory-order_requests"><div><span class="phase-tag">FACTORY</span><div><h2>{{ page_title }}</h2><p>{{ 'Review submitted responses, revisions and local dispatch.' if is_confirmed else 'Review internal Sierra POs and answer the lines awaiting your response.' }}</p></div></div><div class="toolbar-actions">{% if is_confirmed and can_requests %}<a class="btn btn-secondary" href="{{ url_for('factory.order_requests') }}">Order Request</a>{% elif not is_confirmed and can_confirmed %}<a class="btn btn-secondary" href="{{ url_for('factory.confirmed_orders') }}">Confirmed Orders</a>{% endif %}</div></section>
+<section class="panel procurement-workspace-panel" data-aurora-source-panel="factory.order_requests" hidden id="aurora-source-panel-factory-order_requests">
   <div class="panel-head"><div><p class="eyebrow">Factory</p><h2>{{ page_title }}</h2></div><div class="toolbar-actions"><a class="btn btn-secondary" href="{{ url_for('factory.export_orders', q=q, status=status_filter, sort=sort, queue=queue) }}">Export Excel</a></div></div>
   <form class="items-searchbar phase4-filter-toolbar apex-filterbar" method="get">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search PO, Supplier or Item"></div>

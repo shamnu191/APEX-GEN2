@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Iterable
 
 from openpyxl import load_workbook
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from SIERRA_LIFE.app.core.audit import add_audit_event
@@ -239,13 +239,15 @@ def validate_import_file(path: Path) -> ImportPreview:
             raw_rows.append({"excel_row": excel_row, "warehouse": _cell_text(values[0]).upper(), "rack": _cell_text(values[1]).upper(), "level": _cell_text(values[2]).upper()})
     finally: wb.close()
 
-    active = {row.warehouse_code: row for row in db.session.execute(select(Warehouse).where(Warehouse.is_active.is_(True))).scalars()}
+    codes={row['warehouse'] for row in raw_rows if row['warehouse']}
+    active = {row.warehouse_code: row for row in db.session.execute(select(Warehouse).where(Warehouse.is_active.is_(True),Warehouse.warehouse_code.in_(codes))).scalars()}
     keys = []
     for row in raw_rows:
         wh = active.get(row["warehouse"])
         if wh:
             keys.append((wh.id, row["rack"] or None, row["level"] or None))
     counts = Counter(keys)
+    existing = _existing_import_locations(keys)
     preview = []
     for raw in raw_rows:
         errors = []; wh = active.get(raw["warehouse"])
@@ -260,8 +262,7 @@ def validate_import_file(path: Path) -> ImportPreview:
             key=(wh.id, raw["rack"] or None, raw["level"] or None)
             if counts[key] > 1: errors.append("This Warehouse / Rack / Level is duplicated in this file.")
             if not errors:
-                try: _assert_unique_location(wh, key[1], key[2])
-                except LocationDuplicateError as exc: errors.append(str(exc))
+                if (wh.id,key[1] or '',key[2] or '') in existing:errors.append(_import_duplicate_message(wh,key[1],key[2]))
         if len(raw["rack"]) > 120: errors.append("Rack is too long.")
         if len(raw["level"]) > 80: errors.append("Level is too long.")
         preview.append(ImportRow(errors=tuple(errors), **raw))
@@ -269,15 +270,20 @@ def validate_import_file(path: Path) -> ImportPreview:
 
 
 def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Location]:
+    rows=list(rows)
+    codes={str(row.get('warehouse') or '').strip().upper() for row in rows}
+    active={row.warehouse_code:row for row in db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True),Warehouse.warehouse_code.in_(codes)))}
     prepared=[]
     for row in rows:
-        wh=_warehouse_by_code(row.get("warehouse"))
+        wh=active.get(str(row.get('warehouse') or '').strip().upper())
         if wh is None: raise LocationValidationError("A selected Warehouse is no longer active. Download a fresh template and retry.")
         values=normalize_location_values(warehouse=wh, rack=row.get("rack"), level=row.get("level")); prepared.append((wh,values))
     if not prepared: raise LocationValidationError("There are no valid rows to import.")
     keys=[(wh.id, values["rack"], values["level"]) for wh,values in prepared]
     if len(keys)!=len(set(keys)): raise LocationValidationError("The confirmed import contains duplicate Warehouse + Rack + Level combinations.")
-    for wh,values in prepared: _assert_unique_location(wh,values["rack"],values["level"])
+    existing=_existing_import_locations(keys)
+    for wh,values in prepared:
+        if (wh.id,values['rack'] or '',values['level'] or '') in existing:raise LocationDuplicateError(_import_duplicate_message(wh,values['rack'],values['level']))
     refs=reserve_serial_references("LOC",len(prepared),pad=6); created=[]
     try:
         for (wh,values),ref in zip(prepared,refs,strict=True):
@@ -289,3 +295,21 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Loc
         db.session.rollback(); raise _friendly_integrity_error(exc) from None
     except Exception:
         db.session.rollback(); raise
+
+
+def _existing_import_locations(keys):
+    """Match only uploaded identities, including inactive physical Locations."""
+    requested=list({(warehouse_id,rack or '',level or '',rack is None,level is None) for warehouse_id,rack,level in keys})
+    existing=set()
+    columns=(Location.warehouse_id,func.coalesce(func.upper(func.btrim(Location.rack)),''),func.coalesce(func.upper(func.btrim(Location.level)),''),Location.rack.is_(None),Location.level.is_(None))
+    for start in range(0,len(requested),1000):
+        existing.update(db.session.execute(select(*columns[:3]).where(Location.location_kind==LOCATION_KIND_PHYSICAL,
+            tuple_(*columns).in_(requested[start:start+1000]))).all())
+    return existing
+
+
+
+def _import_duplicate_message(warehouse,rack,level):
+    if warehouse.is_rack_based:return f"Location {_display_parts(warehouse.warehouse_code,rack,level)} already exists."
+    return f"Warehouse {warehouse.warehouse_code} already has its rackless operational Location."
+

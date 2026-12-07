@@ -4,7 +4,7 @@
 {% block content %}
 {% include 'delivery_requests/_workspace_identity.html' %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0281" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ return_to|default(url_for('delivery_requests.list_requests'),true) }}">← Back to Requests</a></nav>
 
 <header class="drq-record-header"><div><h1>{{ delivery_request.request_ref }}</h1><span class="status-badge {{ delivery_lifecycle(delivery_request).code|delivery_status_class }}">{{ delivery_lifecycle(delivery_request).label }}</span><p>Warehouse · Request Details — review the original items before preparing a response.</p></div><div class="drq-record-actions"><a class="btn btn-secondary" href="#warehouseMessages">Messages &amp; History</a>{% if delivery_request_permissions.edit and delivery_request.status in ['PENDING','PENDING_WAREHOUSE_REVIEW'] and not delivery_request.offer %}<a class="btn btn-primary" href="{{ url_for('delivery_requests.edit_stock_response',request_id=delivery_request.id,return_to=return_to|default('')) }}">Prepare Stock Response</a>{% endif %}</div></header>

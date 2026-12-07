@@ -23,7 +23,7 @@
         const mainHeading=document.querySelector('.ar-heading');
         const hero=document.querySelector('#apexMainContent>.hero-strip');
         if(mainHeading)mainHeading.prepend(nav);
-        else if(hero){const title=hero.firstElementChild;if(title){const start=document.createElement('div');start.className='page-heading-start';title.before(start);start.append(nav,title);hero.classList.add('page-heading-with-back');}}
+        else if(hero&&!window.APEX_PAGE_INFO_CONFIG){const title=hero.firstElementChild;if(title){const start=document.createElement('div');start.className='page-heading-start';title.before(start);start.append(nav,title);hero.classList.add('page-heading-with-back');}}
         // Remove duplicated parent links from action groups, keeping actions on the right.
         const target=new URL(nav.querySelector('a').href,location.href);
         document.querySelectorAll('#apexMainContent .hero-actions a,#apexMainContent .ar-heading-actions a').forEach(a=>{const u=new URL(a.href,location.href);if(u.pathname===target.pathname&&u.search===target.search&&/Back|Modules/i.test(a.textContent))a.hidden=true;});

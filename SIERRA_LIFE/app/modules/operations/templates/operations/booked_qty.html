@@ -6,11 +6,11 @@
 {% block page_heading %}Delivery Schedule{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_schedule.css') }}?v=0195"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_comparison_0195.css') }}?v=0195">{% endblock %}
 {% block content %}
-{% include 'delivery_requests/_status_assets_0208.html' %}
+{% include 'delivery_requests/_status_assets_0208.html' ignore missing %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_previews_0202.css') }}?v=0202">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_views_0206.css') }}?v=0206">
-{% include 'delivery_requests/_delivery_action_dialog_0202.html' %}
-<script src="{{ url_for('static',filename='js/delivery_actions_0202.js') }}?v=0208" defer></script>
+{% include 'delivery_requests/_delivery_action_dialog_0202.html' ignore missing %}
+
 <section class="hero-strip phase4-hero ops-booking-hero">
   <div><span class="phase-tag">OPERATIONS</span><div><h2>Delivery Schedule</h2><p>Review one schedule per Delivery Request and its related operational lines.</p></div></div>
   <div class="ops-booking-actions">
@@ -57,8 +57,8 @@
     <div class="operations-filter-actions apex-filter-actions"><a class="btn btn-ghost" href="{{ url_for('operations.booked_qty') }}">Clear Filters</a><button class="btn btn-primary" type="submit">Apply Filters</button></div>
   </form>
 
-  {% include 'operations/_schedule_workspace.html' %}
-  <details class="schedule-register"><summary>Detailed register &amp; column filters</summary>
+  {% include 'operations/_schedule_workspace.html' ignore missing %}
+  <details class="schedule-register" open><summary>Detailed register &amp; column filters</summary>
   <button type="button" class="btn btn-secondary btn-small" data-apply-booking-filters>Apply Column Filters</button>
 <div class="table-wrap commercial-table-wrap ops-booking-table-wrap">
     <table data-layout-key="operations.booked_qty.opsbookingtable" class="erp-table commercial-table ops-booking-table" id="opsBookingTable" data-layout-module="Delivery Schedule" data-layout-label="Main List" data-layout-permissions="operations_booked_qty" data-layout-workspaces="life" data-layout-provider="SIERRA_LIFE.app.modules.operations.booking_columns:BOOKING_TABLE_COLUMNS">
@@ -79,7 +79,7 @@
       </thead>
       <tbody>
       {% for booking in booking_page.items %}{% set line=booking.operations_entry %}{% set item=booking.item %}{% set allocation=booking.active_batch_allocation or booking.latest_batch_allocation %}
-      <tr class="ops-booking-row" tabindex="0" data-booking-details-url="{{ url_for('operations.booking_details', booking_id=booking.id) }}">
+      <tr id="life-booking-{{ booking.id }}" class="ops-booking-row" tabindex="0" data-booking-details-url="{{ url_for('operations.booking_details', booking_id=booking.id) }}">
         {% for column in booking_columns %}<td data-booking-column="{{ column.key }}" style="--booking-col-width:{{ column.width_px }}px"{% if column.numeric %} class="numeric-cell"{% elif column.key=='status' %} class="ops-booking-status-col"{% endif %}>
           {% if column.key=='asn_ref' %}<span class="reference-chip mono">{{ booking.booking_ref }}</span>
           {% elif column.key=='operations_id' %}<span class="mono">{{ line.id }}</span>
@@ -92,7 +92,7 @@
           {% elif column.key=='type' %}{{ line.type or '—' }}
           {% elif column.key=='booked_qty' %}<strong>{{ '{:,}'.format(booking.booked_qty) }}</strong>
           {% elif column.key=='batch' %}{% set batch_data=booking.report_batch_lines or [] %}{% if batch_data %}<div class="ops-booking-batch-list">{% for batch in batch_data %}<span>{{ batch.display }}</span>{% endfor %}</div>{% else %}—{% endif %}
-          {% elif column.key=='delivery_date' %}{{ booking.report_delivery_window }}
+          {% elif column.key=='delivery_date' %}{{ booking.delivery_date|business_date if booking.delivery_date else '—' }}
           {% elif column.key=='remarks' %}<span class="table-clamp ops-booking-remarks" title="{{ booking.remarks }}">{{ booking.remarks }}</span>
           {% elif column.key=='created_date' %}{{ booking.created_at|business_date }}
           {% elif column.key=='allocation_status' %}{% if booking.fulfillment_owner_booking_id %}Collective allocation{% elif allocation %}{% if allocation.status=='ACTIVE' %}Batch Allocated{% elif allocation.status=='CONSUMED' %}Consumed{% elif allocation.status=='RELEASED' %}Released{% else %}{{ allocation.status }}{% endif %}{% else %}Not Allocated{% endif %}
@@ -105,6 +105,7 @@
     </table>
   </div>
   </details>
+  {{ render_pagination(booking_page, 'bookings', 'operations.booked_qty', 'page') }}
 
 </section>
 
@@ -127,4 +128,4 @@
 <div class="erp-modal" id="opsBookingAllocationModal" aria-hidden="true" role="dialog" aria-modal="true"><div class="erp-modal-backdrop" data-booking-allocation-close></div><div class="erp-modal-card ops-booking-allocation-modal"><header class="erp-modal-header"><div><p class="eyebrow">OPERATIONS · DELIVERY SCHEDULE</p><h2 id="opsBookingAllocationTitle">Allocate Batch</h2><p class="cell-secondary">Select exact Batch / Location / Quantity. Final allocation must equal Booked Quantity.</p></div><button class="modal-close-button" type="button" data-booking-allocation-close>×</button></header><div class="erp-modal-body item-modal-scroll"><div class="modal-error" id="opsBookingAllocationError" hidden></div><div class="booking-delivery-live-counter ops-allocation-counter"><article><span>BOOKED QUANTITY</span><strong id="opsAllocationBookedQty">0</strong></article><article><span>BATCH ASSIGNED QUANTITY</span><strong id="opsAllocationSelectedQty">0</strong></article><article><span>REMAINING TO ALLOCATE</span><strong id="opsAllocationRemainingQty">0</strong></article></div><div class="ops-allocation-layout"><section><div class="ops-allocation-subhead"><strong>Available Batches</strong><small>Only current Available stock is offered.</small></div><div id="opsAllocationBatchList" class="ops-allocation-batch-list"></div></section><section><div class="ops-allocation-subhead"><strong>Selected Batch / Locations</strong><small>Use one or multiple sources.</small></div><div id="opsAllocationSelectionList" class="ops-allocation-selection-list"></div></section></div></div><footer class="erp-modal-footer"><div class="modal-save-state" id="opsBookingAllocationState"></div><div class="modal-footer-actions"><button class="btn btn-ghost" type="button" data-booking-allocation-close>Close</button><button class="btn btn-primary" type="button" id="opsBookingAllocationConfirm">Confirm Allocation</button></div></footer></div></div>
 {% endif %}
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static',filename='js/delivery_schedule.js') }}?v=0208" defer></script><script>window.OPS_BOOKING_CONFIG={{ {'poLookupUrl':url_for('operations.lookup_bookable_pos'),'lineLookupUrl':url_for('operations.lookup_bookable_lines'),'createUrl':url_for('operations.create_booking_route'),'updateTemplate':url_for('operations.update_booking_route',booking_id=0),'allocateTemplate':url_for('operations.allocate_booking_route',booking_id=0),'allocatePageTemplate':url_for('operations.allocate_booking_page',booking_id=0),'cancelTemplate':url_for('operations.cancel_booking_route',booking_id=0),'deliveryTemplate':url_for('operations.booking_delivery',booking_id=0),'batchTemplate':url_for('operations.booking_stock_batches',booking_id=0,item_id=0),'locationTemplate':url_for('operations.booking_stock_locations',booking_id=0,inventory_id=0),'validateUploadUrl':url_for('operations.booking_upload_validate'),'importUploadUrl':url_for('operations.booking_upload_import'),'defaultColumns':booking_default_columns}|tojson }};</script><script src="{{ url_for('static', filename='js/operations_booked_qty.js') }}?v=0208" defer></script>{% endblock %}
+{% block extra_scripts %}<script>window.OPS_BOOKING_CONFIG={{ {'poLookupUrl':url_for('operations.lookup_bookable_pos'),'lineLookupUrl':url_for('operations.lookup_bookable_lines'),'createUrl':url_for('operations.create_booking_route'),'updateTemplate':url_for('operations.update_booking_route',booking_id=0),'allocateTemplate':url_for('operations.allocate_booking_route',booking_id=0),'allocatePageTemplate':url_for('operations.allocate_booking_page',booking_id=0),'cancelTemplate':url_for('operations.cancel_booking_route',booking_id=0),'deliveryTemplate':url_for('operations.booking_delivery',booking_id=0),'batchTemplate':url_for('operations.booking_stock_batches',booking_id=0,item_id=0),'locationTemplate':url_for('operations.booking_stock_locations',booking_id=0,inventory_id=0),'validateUploadUrl':url_for('operations.booking_upload_validate'),'importUploadUrl':url_for('operations.booking_upload_import'),'defaultColumns':booking_default_columns}|tojson }};</script><script src="{{ url_for('static', filename='js/operations_booked_qty.js') }}?v=0208" defer></script>{% endblock %}

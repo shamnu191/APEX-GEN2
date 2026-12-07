@@ -13,7 +13,9 @@ def effective_doe_qty_subquery(name="effective_doe_qty", *, line_ids=None):
             .outerjoin(SalesDOEReversal, SalesDOEReversal.doe_entry_id == SalesDOEEntry.id)
             .where(SalesDOEReversal.id.is_(None)))
     if line_ids is not None:
-        stmt = stmt.where(SalesDOEEntry.operations_order_line_id.in_(list(line_ids)))
+        from sqlalchemy.sql.selectable import SelectBase
+        ids = line_ids if isinstance(line_ids, SelectBase) else list(line_ids)
+        stmt = stmt.where(SalesDOEEntry.operations_order_line_id.in_(ids))
     return stmt.group_by(SalesDOEEntry.operations_order_line_id).subquery(name)
 
 

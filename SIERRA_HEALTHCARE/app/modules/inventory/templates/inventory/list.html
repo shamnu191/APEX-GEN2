@@ -4,14 +4,14 @@
 {% block page_heading %}Inventory{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/inventory_warehouse_held.css') }}?v=0217">{% endblock %}
 {% block content %}
-<div class="hero-strip inventory-hero">
+<div class="hero-strip inventory-hero" data-aurora-source-heading="inventory.list" hidden id="aurora-source-heading-inventory-list">
   <div><span class="status-dot"></span><strong>Current Active Inventory</strong><p>Current active stock only · removed stock is retained under Admin → Stock Activity · maximum 10 rows/page</p></div>
   <span class="phase-tag">WAREHOUSE</span>
 </div>
 
 
 
-<section class="panel items-panel" id="inventoryListPanel" data-auto-open-inventory="{{ auto_open_inventory or '' }}">
+<section class="panel items-panel" id="inventoryListPanel" data-auto-open-inventory="{{ auto_open_inventory or '' }}" data-aurora-source-panel="inventory.list" hidden>
   <div class="panel-head items-panel-head">
     <div><p class="eyebrow">Warehouse stock</p><h2>Active Inventory</h2><p>Only current active stock appears here. Fully removed receipts remain preserved in Stock Activity history.</p></div>
     <div class="toolbar-actions">
@@ -163,6 +163,6 @@
 {% if inventory_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "inventory", "title": "Active Inventory", "queueTitle": "Active Inventory Queue", "subtitle": "Inspect active receipts, batch details and physical stock positions.", "table": "table[data-layout-key=\"inventory.active_inventory\"]", "queue": ["inventory_id", "item", "available"], "status": "sfda_status", "facts": ["on_hand", "booked", "held_stock", "available"], "name": "item", "sums": [["On Hand", "on_hand"], ["Available Units", "available"]], "primaryFilters": ["warehouse_id", "sfda_status", "flag_status"], "total": {{ inventory_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 {% endif %}
 {% endblock %}

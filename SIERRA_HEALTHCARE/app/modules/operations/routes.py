@@ -173,17 +173,12 @@ def _render_tracking(*, full_view: bool):
     if request.args.get("_facets") == "1":
         from SIERRA_HEALTHCARE.app.core.facets import sales_facets
         return sales_facets(current_user)
-    # Defensive idempotent expiry keeps Operations On Hold current even if the
-    # external hourly scheduler is delayed. Never uses a browser timer.
-    from SIERRA_HEALTHCARE.app.modules.delivery_requests.offer_services import expire_delivery_request_offers
-    expired = expire_delivery_request_offers(limit=500)
-    if expired:
-        db.session.commit()
+    # SQL eligibility excludes elapsed temporary holds immediately; the existing
+    # bounded scheduler performs their audited terminal transitions.
     state = _query_state()
     if not full_view and request.headers.get("X-APEX-Preview") == "record":
         from SIERRA_HEALTHCARE.app.core.aurora_workspace import sales_workspace, workspace_url
         workspace = sales_workspace(state, current_user, preview_only=True)
-        workspace["quantities"] = tracking_quantity_snapshots_by_line_ids(line.id for line in workspace["lines"].items)
         html = render_template("operations/_preview.html", workspace=workspace,
             workspace_url=workspace_url, state=state,
             operations_permissions=module_permissions(current_user, PERMISSION_KEY),
@@ -198,24 +193,15 @@ def _render_tracking(*, full_view: bool):
         # The main page queries only its PO queue and selected preview.
         # No hidden duplicate line table, pagination count, or stock lookup.
         line_page = Page(items=[], page=1, per_page=per_page, total=0)
-    elif open_line:
-        rows = list(db.session.execute(operations_line_statement({}, user=current_user).where(OperationsOrderLine.id == open_line)).scalars().unique().all())
-        line_page = Page(items=rows, page=1, per_page=per_page, total=len(rows))
     else:
-        # Both list presentations share the authorized, filtered SQL query.
-        # Its default is newest first with the canonical line ID as a stable
-        # tie-breaker; older matches remain reachable through the same pager.
-        page = request.args.get("page", 1, type=int)
-        line_page = paginate(
-            operations_line_statement(state, user=current_user),
-            page=page,
-            per_page=per_page,
-            max_per_page=per_page,
-        )
+        from .register_queries import full_line_page
+        line_page = full_line_page(state, current_user, open_line=open_line)
     from SIERRA_HEALTHCARE.app.modules.inventory.availability import attach_stock_availability
+    from .register_queries import prepare_display_quantities
+    quantity_snapshots = prepare_display_quantities(line_page.items) if full_view else {}
     if full_view:
         attach_stock_availability(line_page.items)
-    summary = None if full_view else operations_summary(state, user=current_user)
+    summary = None
     # Only authorized visible IDs are passed to the shared grouped calculation.
     # Keep its immutable values outside the ORM's expirable query_expression state.
     permissions = module_permissions(current_user, PERMISSION_KEY)
@@ -237,11 +223,12 @@ def _render_tracking(*, full_view: bool):
         default_base = DEFAULT_COLUMN_KEYS
     default_columns = (*default_base, "edit_line")
     from SIERRA_HEALTHCARE.app.core.aurora_workspace import sales_workspace, workspace_url
-    workspace = None if full_view else sales_workspace(state, current_user, summary)
-    visible_lines = [*line_page.items, *(workspace["lines"].items if workspace else [])]
-    quantity_snapshots = tracking_quantity_snapshots_by_line_ids(line.id for line in visible_lines)
+    workspace = None if full_view else sales_workspace(state, current_user)
     if workspace:
-        workspace["quantities"] = quantity_snapshots
+        summary = {"po_count":workspace["cards"].total}
+    visible_lines = [*line_page.items, *(workspace["lines"].items if workspace else [])]
+    if workspace:
+        quantity_snapshots = workspace["quantities"]
     # Both menus use the same freshly queried, ordered master list. Editing
     # still receives only active types; historical filters retain every type.
     po_type_filter_options = type_options(active_only=False)
@@ -275,6 +262,15 @@ def _render_tracking(*, full_view: bool):
 @operations_view_required
 def order_tracking():
     return _render_tracking(full_view=False)
+
+
+@bp.get("/summary")
+@login_required
+@operations_view_required
+def tracking_summary():
+    from .register_summary import summary_data
+    summary = summary_data(_query_state(), current_user)
+    return render_template("operations/_summary.html", summary=summary), 200, {"Cache-Control":"no-store, private"}
 
 
 @bp.get("/full-view")
@@ -909,8 +905,9 @@ def export_excel():
     from SIERRA_HEALTHCARE.app.modules.operations.sales_po_export import HEADERS, iter_sales_po_rows, sales_po_workbook
     from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import EXPORT_FORMAT
     from SIERRA_HEALTHCARE.app.core.excel import ExcelExportError
+    from .register_queries import line_statement
     rows = db.session.execute(
-        operations_export_statement(state, user=current_user).execution_options(stream_results=True, max_row_buffer=1000)
+        line_statement(state, user=current_user, eager=True)[0].execution_options(stream_results=True, max_row_buffer=1000)
     ).scalars().yield_per(1000)
     try:
         output = sales_po_workbook(iter_sales_po_rows(rows, financial_visible=not _sales_order_view()))
@@ -1288,8 +1285,8 @@ def booked_qty():
     state = _booking_query_state()
     open_id = request.args.get("open_booking", type=int)
     from .schedule_presentation import queue_order, page_size
-    from .schedule_queries import (schedule_page, source_request, normalize_schedule_tab,
-                                   schedule_record_tab, schedule_tab_counts)
+    from .schedule_queries import (schedule_page_with_counts, source_request, normalize_schedule_tab,
+                                   schedule_record_tab, schedule_register_page)
     state["queue_order"] = queue_order(state.get("queue_order"))
     selected = request.args.get("schedule_selected", "") or (str(open_id) if open_id else "")
     # Existing notification/bookmark URLs identify a child Booking. Resolve its
@@ -1312,9 +1309,10 @@ def booked_qty():
     if selected and state["tab"] != requested_tab:
         state["status"] = state["cf_status"] = ""
     per_page = page_size(state)
-    parent_page = schedule_page(state=state, user=current_user, page=request.args.get("page", 1, type=int),
-                                per_page=per_page, selected_key=selected or None)
-    tab_counts = schedule_tab_counts(state=state, user=current_user)
+    register_open = request.args.get('_schedule_register') == '1'
+    parent_page, tab_counts = schedule_page_with_counts(state=state, user=current_user,
+        page=request.args.get("page", 1, type=int), per_page=per_page,
+        selected_key=selected or None, identities_only=register_open)
     query_args = {key: value for key, value in request.args.items()
                   if key not in {"schedule_selected", "open_booking"}}
     query_args["tab"] = state["tab"]
@@ -1330,28 +1328,28 @@ def booked_qty():
         args["tab"] = key
         schedule_tabs.append({"key": key, "label": label, "count": tab_counts.get(key, 0),
                               "url": url_for("operations.booked_qty", **args)})
-    children = [booking for record in parent_page.items for booking in record.bookings]
-    child_schedule_status = {booking.id: (record.status_code, record.status_label)
-                             for record in parent_page.items for booking in record.bookings}
-    from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries,reference_summary
-    invoice_summaries=invoice_reference_summaries(current_user,booking_ids=[booking.id for booking in children])
-    booking_page = Page(children, parent_page.page, parent_page.per_page, len(children))
-    for booking in booking_page.items:
-        booking.report_schedule_status_code, booking.report_schedule_status_label = child_schedule_status[booking.id]
-        booking.report_invoice_summary=invoice_summaries['bookings'].get(booking.id,reference_summary([]))
-        batch_summary = _booking_batch_summary(booking)
-        booking.report_batch_lines = batch_summary["rows"]
-        booking.report_batch_summary = batch_summary["display"]
-        parent = source_request(booking)
-        if parent is not None:
-            from SIERRA_HEALTHCARE.app.modules.delivery_requests.delivery_timing import finalized_delivery_window
-            window = finalized_delivery_window(parent)
-            booking.report_delivery_window = window["label"] if window else "Not confirmed"
-        else:
-            booking.report_delivery_window = format_business_date(booking.delivery_date) if booking.delivery_date else "Not scheduled"
+    booking_page = Page([], 1, 100, 0)
+    if register_open:
+        booking_page = schedule_register_page(parent_page.items, user=current_user,
+            page=request.args.get('register_page', 1, type=int) or 1)
+        from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries, reference_summary
+        invoice_summaries = invoice_reference_summaries(current_user,
+            booking_ids=[booking.id for booking in booking_page.items])
+        for booking in booking_page.items:
+            booking.report_invoice_summary=invoice_summaries['bookings'].get(booking.id,reference_summary([]))
+            batch_summary = _booking_batch_summary(booking)
+            booking.report_batch_lines = batch_summary["rows"]
+            booking.report_batch_summary = batch_summary["display"]
+            parent = source_request(booking)
+            if parent is not None:
+                from SIERRA_HEALTHCARE.app.modules.delivery_requests.delivery_timing import finalized_delivery_window
+                window = finalized_delivery_window(parent)
+                booking.report_delivery_window = window["label"] if window else "Not confirmed"
+            else:
+                booking.report_delivery_window = format_business_date(booking.delivery_date) if booking.delivery_date else "Not scheduled"
     permissions = module_permissions(current_user, BOOKING_PERMISSION_KEY)
     return render_template(
-        "operations/booked_qty.html",
+        "operations/_schedule_register.html" if register_open else "operations/booked_qty.html",
         booking_page=booking_page,
         schedule_page=parent_page,
         state=state,

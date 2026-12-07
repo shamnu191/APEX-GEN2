@@ -3,13 +3,13 @@
 {% block title %}Damage Reports · {{ app_name }}{% endblock %}
 {% block page_heading %}Damage Reports{% endblock %}
 {% block content %}
-<div class="hero-strip damage-report-hero">
+<div class="hero-strip damage-report-hero" data-aurora-source-heading="damage_reports.list" hidden id="aurora-source-heading-damage_reports-list">
   <div><span class="status-dot"></span><strong>Damage Reports</strong><p>Read-only Purchase and Direct receipt damage history · maximum 10 rows/page</p></div>
   <span class="phase-tag">WAREHOUSE · PHASE 1</span>
 </div>
 
 
-<section class="panel items-panel" id="damageReportsPanel">
+<section class="panel items-panel" id="damageReportsPanel" data-aurora-source-panel="damage_reports.list" hidden>
   <div class="panel-head items-panel-head">
     <div><p class="eyebrow">Warehouse exceptions</p><h2>Damage Reports</h2><p>Damaged quantity is historical only and never enters usable Inventory.</p></div>
     <div class="toolbar-actions"><a data-excel-export-choice class="btn btn-ghost" href="{{ url_for('damage_reports.export_reports', q=q) }}">Export Excel</a></div>
@@ -45,6 +45,6 @@
 {% if report_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "damage", "title": "Damage Reports", "queueTitle": "Damage Report Register", "subtitle": "Review recorded receipt damage and its source references.", "table": "table[data-layout-key=\"damage_reports.list.damagereportspanel\"]", "queue": ["damage_id", "item", "damage_qty"], "status": null, "facts": ["po_direct_receipt", "damage_qty", "reported_date"], "name": null, "sums": [["Damaged Units", "damage_qty"]], "primaryFilters": [], "total": {{ report_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="warehouse")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Warehouse"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 {% endif %}
 {% endblock %}

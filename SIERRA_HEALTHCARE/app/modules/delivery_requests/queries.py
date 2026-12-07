@@ -95,30 +95,19 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
         grouped = grouped.having(search_having)
     return grouped.order_by(func.max(OperationsOrderLine.updated_at).desc(), OperationsOrder.id.desc())
 
-def delivery_request_statement(
-    *,
-    user=None,
-    q: str = "",
-    request_ref: str = "",
-    order_ref: str = "",
-    requester: str = "",
-    salesman: str = "",
-    supervisor: str = "",
-    status: str = "",
-    request_type: str = "",
-    requested_date: date | None = None,
-    requested_date_to: date | None = None,
-    timezone_name: str = "Asia/Riyadh",
-):
-    from .approval_services import warehouse_approved_predicate, full_request_scope_predicate
-    requester_user = User.__table__.alias("delivery_request_requester")
-    stmt = (
-        select(DeliveryRequest).execution_options(populate_existing=True)
-        .where(warehouse_approved_predicate())
-        .outerjoin(OperationsOrder, OperationsOrder.id == DeliveryRequest.operations_order_id)
-        .outerjoin(PurchaseOrder, PurchaseOrder.id == DeliveryRequest.source_order_id)
-        .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
-        .options(
+def _request_card_options():
+    """Only scalar parent relationships used by a current-page request card."""
+    return (
+        with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
+        joinedload(DeliveryRequest.requested_by), joinedload(DeliveryRequest.celiac_area),
+        joinedload(DeliveryRequest.operations_order), joinedload(DeliveryRequest.source_order),
+        selectinload(DeliveryRequest.approval), selectinload(DeliveryRequest.offer),
+        selectinload(DeliveryRequest.booking_header),
+    )
+
+
+def _request_detail_options():
+    return (
             with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
             joinedload(DeliveryRequest.requested_by),
             selectinload(DeliveryRequest.approval),
@@ -145,6 +134,33 @@ def delivery_request_statement(
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.po_type),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.source_order_line).joinedload(PurchaseOrderLine.item),
         )
+
+
+def delivery_request_statement(
+    *,
+    user=None,
+    q: str = "",
+    request_ref: str = "",
+    order_ref: str = "",
+    requester: str = "",
+    salesman: str = "",
+    supervisor: str = "",
+    status: str = "",
+    request_type: str = "",
+    requested_date: date | None = None,
+    requested_date_to: date | None = None,
+    timezone_name: str = "Asia/Riyadh",
+    include_details: bool = True,
+):
+    from .approval_services import warehouse_approved_predicate, full_request_scope_predicate
+    requester_user = User.__table__.alias("delivery_request_requester")
+    stmt = (
+        select(DeliveryRequest).execution_options(populate_existing=True)
+        .where(warehouse_approved_predicate())
+        .outerjoin(OperationsOrder, OperationsOrder.id == DeliveryRequest.operations_order_id)
+        .outerjoin(PurchaseOrder, PurchaseOrder.id == DeliveryRequest.source_order_id)
+        .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
+        .options(*(_request_detail_options() if include_details else _request_card_options()))
     )
 
     if user is not None:
@@ -333,6 +349,7 @@ def operations_delivery_request_statement(
     requested_date: date | None = None,
     requested_date_to: date | None = None,
     timezone_name: str = "Asia/Riyadh",
+    include_details: bool = True,
 ):
     """Requester-facing DRQ query with Operations Sales scope applied before filters.
 
@@ -346,30 +363,7 @@ def operations_delivery_request_statement(
         select(DeliveryRequest).execution_options(populate_existing=True)
         .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
         .where(_request_access_predicate(user))
-        .options(
-            with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
-            joinedload(DeliveryRequest.requested_by),
-            selectinload(DeliveryRequest.approval),
-            joinedload(DeliveryRequest.celiac_area),
-            joinedload(DeliveryRequest.cancelled_by),
-            selectinload(DeliveryRequest.booking_header).selectinload(OperationsBookingHeader.lines),
-            selectinload(DeliveryRequest.offer).options(
-                joinedload(DeliveryRequestOffer.creator),
-                joinedload(DeliveryRequestOffer.responder),
-                selectinload(DeliveryRequestOffer.lines).options(
-                    joinedload(DeliveryRequestOfferLine.replacement_group).selectinload(DeliveryReplacementGroup.items).selectinload(DeliveryReplacementItem.mappings).joinedload(DeliveryReplacementMapping.original),
-                    joinedload(DeliveryRequestOfferLine.actual_item),
-                    selectinload(DeliveryRequestOfferLine.allocation_lines).options(
-                        joinedload(DeliveryRequestOfferAllocationLine.inventory_receipt).joinedload(InventoryReceipt.item),
-                        joinedload(DeliveryRequestOfferAllocationLine.location).joinedload(Location.warehouse),
-                    ),
-                ),
-            ),
-            joinedload(DeliveryRequest.operations_order),
-            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.item),
-            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.order),
-            selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.operations_entry).joinedload(OperationsOrderLine.po_type),
-        )
+        .options(*(_request_detail_options() if include_details else _request_card_options()))
     )
 
     text_q = str(q or "").strip()

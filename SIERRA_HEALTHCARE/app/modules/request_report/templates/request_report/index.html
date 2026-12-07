@@ -4,11 +4,11 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/request_report.css') }}">
 <section id="requestReport" class="rr-page" data-report-endpoint="{{ url_for('request_report.index') }}">
   <header id="requestReportHeader" class="rr-head">
-    <div><p class="eyebrow">Operations</p><h1>Request Report</h1><p class="rr-note">Delivery requests, ASNs and direct customer deliveries, with their original request lines and delivery history.</p></div>
+    <div id="requestReportHeading" data-page-info-part="request-report-heading"><p class="eyebrow">Operations</p><h1>Request Report</h1><p class="rr-note">Delivery requests, ASNs and direct customer deliveries, with their original request lines and delivery history.</p></div>
     <div class="rr-actions">
       <label class="rr-order" for="requestReportOrder">Order<select id="requestReportOrder" data-queue-order name="queue_order"><option value="newest"{% if order == 'newest' %} selected{% endif %}>Newest</option><option value="oldest"{% if order == 'oldest' %} selected{% endif %}>Oldest</option></select></label>
       <a id="requestReportCustomization" class="btn btn-secondary" href="{{ url_for('table_layouts.personal_designer', table_key='operations.request_report') }}">Table Customization</a>
-      <a id="requestReportExport" class="btn btn-secondary" data-excel-download href="{{ url_for('request_report.export', queue_order=order, **filters) }}">Export Excel</a>
+      <a data-page-info-part="request-report-export" id="requestReportExport" class="btn btn-secondary" data-excel-download href="{{ url_for('request_report.export', queue_order=order, **filters) }}">Export Excel</a>
     </div>
   </header>
   <details id="requestReportFilterPanel" class="rr-filters"{% if filters %} open{% endif %}>

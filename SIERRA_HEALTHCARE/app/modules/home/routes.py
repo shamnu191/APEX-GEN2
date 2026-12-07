@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from flask import Blueprint, jsonify, render_template, request, send_file
+from flask import Blueprint, current_app, jsonify, render_template, request, send_file
 from hashlib import sha256
 import json
 from flask_login import current_user, login_required
@@ -31,6 +31,51 @@ def dashboard():
     context["start_edit_mode"] = storage_ready and request.args.get("edit", "").strip().lower() in {"1", "true", "yes"}
     context["start_reset_prompt"] = storage_ready and request.args.get("reset", "").strip().lower() in {"1", "true", "yes"}
     return render_template("home/dashboard.html", **context)
+
+
+@bp.get("/widget/data")
+@login_required
+def widget_data():
+    """One current user's configured widget; no other business widget is run."""
+    instance = str(request.args.get("instance_key") or "")[:200]
+    try:
+        perms = _dashboard_permission_map(current_user)
+        specs, _ = dashboard_specs(current_user, perms=perms)
+        spec = next((row for row in specs if row["instance_key"] == instance), None)
+        if spec is None:
+            return jsonify(ok=False, error="This widget is no longer on your Home."), 404
+        widget = widget_payload(current_user, spec, perms=perms)
+        response = jsonify(ok=True, html=render_template("home/_widget.html", widget=widget, edit_markup=True))
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Vary"] = "Cookie"
+        return response
+    except PermissionError:
+        db.session.rollback()
+        return jsonify(ok=False, error="This widget is no longer available in your current scope."), 403
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.warning("Home widget load failed user_id=%s error_type=%s", current_user.id, type(exc).__name__)
+        return jsonify(ok=False, error="Unable to load this widget. Retry this widget to try again."), 503
+
+
+@bp.get("/widget/options")
+@login_required
+def widget_options():
+    from SIERRA_HEALTHCARE.app.modules.home.customization import dashboard_filter_options
+    try:
+        response = jsonify(ok=True, **dashboard_filter_options(current_user,
+            request.args.get("widget_key"), request.args.get("kind"),
+            request.args.get("q"), request.args.get("selected_id")))
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Vary"] = "Cookie"
+        return response
+    except PermissionError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc)), 403
+    except Exception as exc:
+        db.session.rollback()
+        current_app.logger.warning("Home filter load failed user_id=%s error_type=%s", current_user.id, type(exc).__name__)
+        return jsonify(ok=False, error="Unable to load these filter options. Search again to retry."), 503
 
 
 @bp.get("/widget/catalog")
@@ -149,10 +194,11 @@ def widget_details():
     try:
         perms = _dashboard_permission_map(current_user)
         spec = validate_widget_spec(current_user, payload, 1, perms)
-        # Authorization is rechecked by widget_payload before any detail query.
-        widget = widget_payload(current_user, spec, perms=perms)
+        # validate_widget_spec has rechecked the widget and every filter scope.
+        # Legacy detail services query their own dataset; do not also compute the chart.
         from SIERRA_HEALTHCARE.app.modules.home.metric_registry import DOMAINS
         if spec["widget_key"] in DOMAINS:
+            widget = widget_payload(current_user, spec, perms=perms)
             from SIERRA_HEALTHCARE.app.modules.home.metric_selection import SERIES_FIELDS
             data = widget["data"]
             labels = data.get("series_labels") or []

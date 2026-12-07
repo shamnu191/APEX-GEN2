@@ -60,7 +60,8 @@ def install(app):
     def workflow_response(response):
         spec=ROUTES.get(request.endpoint)
         if (not spec or request.method!='GET' or response.status_code!=200 or not current_user.is_authenticated
-            or response.direct_passthrough or request.args.get('_facets')=='1'):
+            or response.direct_passthrough or request.args.get('_facets')=='1'
+            or request.headers.get('X-APEX-Cards-Only')=='1'):
             return response
         kind,key=spec
         identity=request.args.get(key[1:],type=int) if key.startswith('?') else (request.view_args or {}).get(key)
@@ -82,6 +83,8 @@ def install(app):
                         'reason':cancellation.get('reason')}.items() if v}))
             value=dict(schema=1,kind='invoice',id=str(identity),reference=detail['invoice_number'],stages=stages,
                 note='Partially Cancelled' if lifecycle['partially_cancelled'] else None)
+        elif kind=='sales':value=provider.sales(identity,detail_key=request.args.get('workflow_stage'),page=request.args.get('workflow_page',1,type=int) or 1)
+        elif kind=='asn':value=provider.asn(identity,detail_key=request.args.get('workflow_stage'),page=request.args.get('workflow_page',1,type=int) or 1)
         elif kind=='factory':value=provider.procurement(identity,factory=True)
         elif kind=='procurement':value=provider.procurement(identity,open_orders=request.args.get('context','').strip().lower()=='open',pending_orders=request.args.get('context','').strip().lower()=='pending')
         elif kind=='receiving':value=provider.shipment(identity,receiving=True)

@@ -352,7 +352,7 @@ def _smart_batch_preview(batch):
             operations_order_id=str(row.operations_order_id) if row.operations_order_id else None,
             operations_line_id=str(row.operations_line_id) if row.operations_line_id else None,
             changes=public_changes(grouped.get(row.id, [])) if row.action != 'NEW_LINE' else new_line_values(row)))
-    return jsonify(ok=True, batch=_batch_data(batch), rows=public, page=result.page, per_page=10,
+    return jsonify(ok=True, batch=_batch_data(batch), rows=public, page=result.page, per_page=result.per_page,
                    total=result.total, pages=result.pages, pagination_html=_comparison_pager(result, comparison=batch.id))
 
 

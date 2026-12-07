@@ -44,6 +44,46 @@ def stage(key, label, rows=(), *, state=None, note=None, quantities=True, **evid
                 note=note, show_quantities=bool(quantities), rows=rows, evidence={k:str(v) for k,v in evidence.items() if v is not None})
 
 
+
+class StageAccumulator:
+    """Exact stage totals with only one requested detail window kept in memory.
+
+    Providers must feed each permanent line ID once, in deterministic order.
+    This is a presentation projection; it never changes authoritative quantities.
+    """
+    def __init__(self, key, label, *, detail=False, page=1, page_size=40, state=None, **evidence):
+        self.key, self.label, self.state, self.evidence = key, label, state, evidence
+        self.page = max(1, int(page))
+        self.start, self.end = (self.page-1)*page_size, self.page*page_size
+        self.detail = detail
+        self.rows = []
+        self.total = self.active = self.completed = self.partial = 0
+        self.groups = defaultdict(lambda: {'completed':0, 'required':0, 'remaining':0})
+
+    def add(self, row):
+        if self.detail and self.start <= self.total < self.end:
+            self.rows.append(row)
+        self.total += 1
+        if not row['applicable']:
+            return
+        self.active += 1
+        self.completed += row['state'] == 'completed'
+        self.partial += row['state'] == 'partial'
+        for key in ('completed','required','remaining'):
+            self.groups[row['unit']][key] += row[key]
+
+    def result(self):
+        derived = ('not_applicable' if self.total and not self.active else
+            'completed' if self.active and self.completed == self.active else
+            'partial' if self.completed or self.partial else 'pending')
+        result = stage(self.key, self.label, (), state=self.state or derived, **self.evidence)
+        result.update(completed_lines=self.completed, total_lines=self.active,
+            excluded_lines=self.total-self.active, partial_lines=self.partial,
+            quantities=[dict(unit=unit, **values) for unit,values in sorted(self.groups.items())],
+            rows=self.rows, _row_total=self.total, _row_page=self.page)
+        return result
+
+
 def workflow(kind, identity, reference, stages, *, note=None):
     return dict(schema=1, kind=kind, id=str(identity), reference=str(reference or identity),
                 stages=stages, note=note)
@@ -62,7 +102,8 @@ def public_view(value, *, detail_key=None, page=1, page_size=40):
         selected = next((s for s in value['stages'] if s['key'] == detail_key), None)
         if selected is None: return None
         page=max(1,int(page)); start=(page-1)*page_size
-        return safe_output(dict(id=value['id'], kind=value['kind'], stage={k:v for k,v in selected.items() if k!='rows'},
-                    rows=selected['rows'][start:start+page_size], page=page, total=len(selected['rows']),
-                    pages=max(1,(len(selected['rows'])+page_size-1)//page_size)))
-    return safe_output(dict(value, stages=[{k:v for k,v in s.items() if k!='rows'} for s in value['stages']]))
+        total=selected.get('_row_total',len(selected['rows']))
+        rows=selected['rows'] if selected.get('_row_page') == page else selected['rows'][start:start+page_size]
+        return safe_output(dict(id=value['id'], kind=value['kind'], stage={k:v for k,v in selected.items() if k!='rows' and not k.startswith('_')},
+                    rows=rows, page=page, total=total, pages=max(1,(total+page_size-1)//page_size)))
+    return safe_output(dict(value, stages=[{k:v for k,v in s.items() if k!='rows' and not k.startswith('_')} for s in value['stages']]))

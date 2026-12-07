@@ -28,8 +28,8 @@ REQUIREMENT_STATUS_KEYS = {"", "HAS_REQUIREMENT", "NO_REQUIREMENT", "SHORTAGE", 
 ITEM_STATUS_KEYS = {"", "ACTIVE", "INACTIVE"}
 
 
-def _stock_by_item_subquery(*, warehouse_id: int | None = None, name: str = "item_analysis_stock"):
-    balances = operational_location_balance_subquery(f"{name}_balances")
+def _stock_by_item_subquery(*, warehouse_id: int | None = None, name: str = "item_analysis_stock",item_ids=None):
+    balances = operational_location_balance_subquery(f"{name}_balances",item_ids=item_ids)
     removed = exists(
         select(InventoryStockRemoval.id).where(
             InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id
@@ -54,14 +54,14 @@ def _stock_by_item_subquery(*, warehouse_id: int | None = None, name: str = "ite
         .select_from(InventoryReceipt)
         .join(balances, balances.c.receipt_id == InventoryReceipt.id)
         .join(Location, Location.id == balances.c.location_id)
-        .where(~removed)
+        .where(~removed,InventoryReceipt.item_id.in_(item_ids) if item_ids is not None else True)
     )
     if warehouse_id:
         stmt = stmt.where(Location.warehouse_id == int(warehouse_id))
     return stmt.group_by(InventoryReceipt.item_id).subquery(name)
 
 
-def _operations_by_item_subquery(user, *, include_operations: bool = True, name: str = "item_analysis_operations"):
+def _operations_by_item_subquery(user, *, include_operations: bool = True, name: str = "item_analysis_operations",item_ids=None):
     if not include_operations:
         return (
             select(
@@ -73,10 +73,11 @@ def _operations_by_item_subquery(user, *, include_operations: bool = True, name:
             .where(false())
             .subquery(name)
         )
-    invoiced = effective_invoiced_qty_subquery(f"{name}_invoice")
-    booked = active_booked_qty_subquery(f"{name}_booking")
-    held = active_on_hold_qty_subquery(f"{name}_hold")
-    doe = effective_doe_qty_subquery(f"{name}_doe")
+    line_ids=select(OperationsOrderLine.id).where(OperationsOrderLine.item_id.in_(item_ids)) if item_ids is not None else None
+    invoiced = effective_invoiced_qty_subquery(f"{name}_invoice",line_ids=line_ids)
+    booked = active_booked_qty_subquery(f"{name}_booking",line_ids=line_ids)
+    held = active_on_hold_qty_subquery(f"{name}_hold",line_ids=line_ids)
+    doe = effective_doe_qty_subquery(f"{name}_doe",line_ids=line_ids)
     from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import remaining_qty_expression
     remaining = remaining_qty_expression(invoiced=invoiced.c.invoiced_qty, historical_invoiced=invoiced.c.historical_invoiced_qty, booked=booked.c.booked_qty,
         held=held.c.on_hold_qty, doe=doe.c.doe_qty)
@@ -91,7 +92,8 @@ def _operations_by_item_subquery(user, *, include_operations: bool = True, name:
         .outerjoin(invoiced, invoiced.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(booked, booked.c.operations_order_line_id == OperationsOrderLine.id)
         .outerjoin(held, held.c.operations_order_line_id == OperationsOrderLine.id).outerjoin(doe, doe.c.operations_order_line_id == OperationsOrderLine.id)
-        .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.item_id.is_not(None))
+        .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.item_id.is_not(None),
+               OperationsOrderLine.item_id.in_(item_ids) if item_ids is not None else True)
     )
     scope = operations_line_scope_predicate(user)
     if scope is not None:
@@ -126,15 +128,15 @@ def _analysis_expressions(stock, operations):
     }
 
 
-def item_analysis_statement(user, *, filters: dict, include_operations: bool = True, lifecycle_columns: tuple[str, ...] = ()):
+def item_analysis_statement(user, *, filters: dict, include_operations: bool = True, lifecycle_columns: tuple[str, ...] = (),item_ids=None):
     """Item-Master-driven view, retaining the caller's financial row scope."""
     from SIERRA_HEALTHCARE.app.core.delivery_cost_access import item_cost_visibility_predicate
     warehouse_id = filters.get("warehouse_id")
-    stock = _stock_by_item_subquery(warehouse_id=warehouse_id)
-    operations = _operations_by_item_subquery(user, include_operations=include_operations)
+    stock = _stock_by_item_subquery(warehouse_id=warehouse_id,item_ids=item_ids)
+    operations = _operations_by_item_subquery(user, include_operations=include_operations,item_ids=item_ids)
     x = _analysis_expressions(stock, operations)
     from .booked_positions import booked_by_item
-    physical_booked = booked_by_item(user,name='analysis_physical_booked',warehouse_id=warehouse_id)
+    physical_booked = booked_by_item(user,name='analysis_physical_booked',warehouse_id=warehouse_id,item_ids=item_ids)
     x['booked_qty'] = func.coalesce(physical_booked.c.booked_qty,0) if include_operations else literal(0)
     cycle = None
     cycle_column_lookup = {}
@@ -142,7 +144,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
         from SIERRA_HEALTHCARE.app.modules.inventory.procurement_cycle import procurement_cycle_by_item, COLUMN_BY_KEY, REVIEW_COLUMNS
         cycle_column_lookup = {key: COLUMN_BY_KEY[key][1] for key in lifecycle_columns}
         cycle = procurement_cycle_by_item(supplier_id=filters.get("supplier_id"),
-                                         include_ready="READY_TO_SHIP" in lifecycle_columns)
+                                         include_ready="READY_TO_SHIP" in lifecycle_columns,item_ids=item_ids)
 
     stmt = (
         select(
@@ -173,7 +175,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
         .outerjoin(stock, stock.c.item_id == Item.id)
         .outerjoin(operations, operations.c.item_id == Item.id)
         .outerjoin(physical_booked, physical_booked.c.item_id == Item.id)
-        .where(item_cost_visibility_predicate(user))
+        .where(item_cost_visibility_predicate(user),Item.id.in_(item_ids) if item_ids is not None else True)
     )
     if cycle is not None:
         stmt = stmt.outerjoin(cycle, cycle.c.item_id == Item.id)
@@ -242,7 +244,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
 
 
 def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = None):
-    balances = operational_location_balance_subquery("item_analysis_detail_balance")
+    balances = operational_location_balance_subquery("item_analysis_detail_balance",item_ids=[item_id])
     removed = exists(
         select(InventoryStockRemoval.id).where(
             InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id
@@ -251,6 +253,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
     stmt = (
         select(
             InventoryReceipt.batch.label("batch"),
+            func.min(balances.c.allocation_id).label('position_id'),
             func.jsonb_agg(func.distinct(func.jsonb_build_object("id", cast(InventoryReceipt.id, String), "reference", InventoryReceipt.display_reference))).label("inventory_lots"),
             InventoryReceipt.mfg_date.label("mfg_date"),
             InventoryReceipt.exp_date.label("exp_date"),
@@ -301,6 +304,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
         Location.rack.asc().nullsfirst(),
         Location.level.asc().nullsfirst(),
         Location.id.asc(),
+        func.min(balances.c.allocation_id).asc(),
     )
 
 

@@ -4,13 +4,13 @@
   'use strict';
   const config = document.getElementById('apexTableLayouts');
   if (!config) return;
-  const state = new WeakMap(), layouts = new Map(), definitions = new Map(), requested = new Set(), pageVisibility = new Map(), renderings = new WeakMap();
+  const state = new WeakMap(), layouts = new Map(), definitions = new Map(), requested = new Set(), pageVisibility = new Map(), renderings = new WeakMap(), readDispositions = new Map();
   const eligibleSelector='table[data-layout-key]:not([data-personal-preview]):not([data-layout-eligible="false"]):not([data-record-source="true"])';
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
   let canEdit = false, active = null, scheduled = false, reading = false, lastRead = 0;
   const globalManager = !!document.getElementById('tableLayoutCatalog');
   const managerNotice=document.getElementById('tableLayoutManagerMessage'),managerNoticeDefault=managerNotice?.textContent||'';
-  let managerReady=false;
+  let managerReady=false,rescanPending=false;
   function startManagerLoading(){return window.ApexModuleLoading?.begin({key:'table-layout-manager',label:'Table Layout Manager',essential:true,retry:()=>{managerLoading=startManagerLoading();scan(true);}});}
   let managerLoading=globalManager?startManagerLoading():null;
   const personalConfigUrl = config.dataset.personalConfigUrl || config.dataset.configUrl.replace(/\/config$/, '/personal/config');
@@ -24,6 +24,9 @@
     return row ? [...row.cells] : [];
   };
   const visible = element => getComputedStyle(element).display !== 'none';
+  const activatedTables = new WeakSet();
+  const tableHostOpen = table => table.isConnected && table.getClientRects().length &&
+    !table.closest('[hidden],[aria-hidden="true"],dialog:not([open]),details:not([open])');
   function message(text, error = false) {
     const target = active?.message || document.getElementById('tableLayoutManagerMessage');
     if (target) { target.textContent = text; target.classList.toggle('is-error', error); }
@@ -31,7 +34,7 @@
   const readNotices=new WeakMap();
   function layoutReadNotice(table,text='',retryable=true){
     let notice=readNotices.get(table);
-    if(!text){notice?.remove();readNotices.delete(table);table.dataset.layoutReadState='ready';return;}
+    if(!text){notice?.remove();readNotices.delete(table);table.dataset.layoutReadState='prepared';return;}
     table.dataset.layoutReadState='failed';
     if(!notice){
       notice=document.createElement('div');notice.className='apex-layout-read-notice';notice.setAttribute('role','status');notice._layoutTable=table;
@@ -701,9 +704,16 @@
     syncControls();addHandles(table);message('Display-only preview. Business values, filtering, column visibility and exports are unchanged.');column.focus();
   }
   function attach(table) {
-    const current=layouts.get(table.dataset.layoutKey);if(!current)return;
+    const identity=table.dataset.layoutKey,disposition=readDispositions.get(identity),current=layouts.get(identity);
+    if(disposition?.state==='denied'){table.hidden=true;table.dataset.layoutAccessRevoked='1';table.dataset.layoutReadState='denied';return;}
+    if(!current){
+      if(disposition?.state==='retired'||table.dataset.layoutReadState==='prepared')table.dataset.layoutReadState='ready';
+      else if(disposition?.state==='unavailable')layoutReadNotice(table,disposition.message);
+      return;
+    }
     const saved=remember(table);
     if(!active||active.table!==table)applyLayout(table,current);
+    if(!['failed','denied'].includes(table.dataset.layoutReadState))table.dataset.layoutReadState='ready';
     if(canEdit && globalManager && !saved.button){
       const button=document.createElement('button');button.type='button';button.className='btn btn-ghost btn-small apex-table-layout-trigger';
       button.textContent='Table Layout';button.title='Admin: column width and alignment only';button.addEventListener('click',()=>openEditor(table,button));
@@ -712,11 +722,12 @@
     }
   }
   async function scan(force=false) {
-    if(reading)return;
+    if(reading){rescanPending=true;return;}
     if(active && !active.table.isConnected && !active.saving)finish(false);
     document.querySelectorAll('.apex-table-layout-toolbar').forEach(bar=>{if(bar._layoutTable&&!bar._layoutTable.isConnected)bar.remove();});
     document.querySelectorAll('.apex-layout-read-notice').forEach(notice=>{if(!notice._layoutTable?.isConnected)notice.remove();});
-    const tables=[...document.querySelectorAll(eligibleSelector)];
+    // Defer hidden histories and collapsed sections until their host opens.
+    const tables=[...document.querySelectorAll(eligibleSelector)].filter(table=>tableHostOpen(table)||(force&&table.dataset.layoutAccessRevoked==='1'));
     const allKeys=[...new Set(tables.map(t=>t.dataset.layoutKey))];
     const keys=allKeys.filter(k=>force||!requested.has(k));
     if(keys.length){
@@ -738,6 +749,14 @@
         for(const key of data.denied_keys||[]){layouts.delete(key);definitions.delete(key);tables.filter(t=>t.dataset.layoutKey===key).forEach(t=>{t.hidden=true;t.dataset.layoutAccessRevoked='1';});}
         tables.forEach(t=>{if(data.layouts?.[t.dataset.layoutKey] && t.dataset.layoutAccessRevoked==='1'){t.hidden=false;delete t.dataset.layoutAccessRevoked;}});
         const unavailable=new Set(data.unavailable_keys||[]);
+        // Keep the server's read outcome for later replacement tables as well.
+        // A missing retired definition is a default-render fallback; denied keys
+        // remain hidden and unavailable definitions keep their local Retry.
+        for(const key of keys){
+          const issue=data.catalog_status?.issues?.find(item=>item.table_key===key);
+          const state=data.denied_keys?.includes(key)?'denied':unavailable.has(key)?'unavailable':data.layouts?.[key]?'ready':'retired';
+          readDispositions.set(key,{state,message:'This table’s saved appearance is unavailable. '+(issue?.reason||'Its current definition needs attention.')});
+        }
         tables.forEach(table=>{
           if(!keys.includes(table.dataset.layoutKey))return;
           const issue=data.catalog_status?.issues?.find(item=>item.table_key===table.dataset.layoutKey);
@@ -756,14 +775,15 @@
       }
       finally{reading=false;}
     }
-    tables.forEach(attach);
+    tables.forEach(table=>{attach(table);activatedTables.add(table);});
     if(globalManager&&!managerReady){managerReady=true;managerLoading?.done();}
+    if(rescanPending){rescanPending=false;schedule();}
   }
   function schedule(){if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;scan();});}
   const observer=new MutationObserver(records=>{
-    if(records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1&&(n.matches?.('table,tbody,tr,thead')||n.querySelector?.('table[data-layout-key]')))))schedule();
+    if(records.some(r=>r.type==='attributes' ? (!r.target.closest?.('table') && [...r.target.querySelectorAll?.(eligibleSelector)||[]].some(table=>!activatedTables.has(table)&&tableHostOpen(table))) : [...r.addedNodes].some(n=>n.nodeType===1&&(n.matches?.('table,tbody,tr,thead')||n.querySelector?.('table[data-layout-key]')))))schedule();
   });
-  observer.observe(document.body,{childList:true,subtree:true});
+  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden','open','aria-hidden','class','style']});
   document.addEventListener('apex:invoice-results-updated',schedule);
   // Existing page column choosers remain usable. Their explicit choices take
   // precedence for this page only; My Profile still owns the central layout.

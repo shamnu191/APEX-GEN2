@@ -75,7 +75,7 @@ def _with_receiving_relations(stmt):
     )
 
 
-def warehouse_receipt_queue_statement(search: str = "", *, status: str = ""):
+def warehouse_receipt_queue_statement(search: str = "", *, status: str = "", include_details: bool = True):
     totals = _received_totals_subquery()
     status_expr = _status_expression(totals.c.accounted_qty, totals.c.awaiting_allocation_qty, Shipment.shipped_qty)
     stmt = (
@@ -121,9 +121,47 @@ def warehouse_receipt_queue_statement(search: str = "", *, status: str = ""):
             func.lower(Shipment.container_number).like(identifier_prefix),
         ))
     stmt = filter_workflow_status(stmt, "warehouse_receiving", status_expr, status)
-    return action_destination((_with_receiving_relations(stmt).order_by(
+    if include_details:
+        stmt = _with_receiving_relations(stmt)
+    return action_destination((stmt.order_by(
         *action_first_order("warehouse_receiving", status_expr, Shipment.created_at, Shipment.id),
     )), 'shipment', Shipment.id)
+
+
+def shipment_card_rows(shipment_ids):
+    """One parent row plus compact page-only receipt/line summaries."""
+    from sqlalchemy.dialects.postgresql import aggregate_order_by
+    from SIERRA_LIFE.app.extensions import db
+    ids = list(shipment_ids)
+    if not ids:
+        return {}
+    receipts = {row.shipment_id: row for row in db.session.execute(select(
+        WarehouseReceipt.shipment_id, func.sum(WarehouseReceipt.received_qty).label('accounted'),
+        func.sum(WarehouseReceipt.accepted_qty).label('accepted'),
+        func.sum(WarehouseReceipt.missing_qty).label('missing'))
+        .where(WarehouseReceipt.shipment_id.in_(ids)).group_by(WarehouseReceipt.shipment_id))}
+    counts = dict(db.session.execute(select(ShipmentLine.shipment_id, func.count())
+        .where(ShipmentLine.shipment_id.in_(ids)).group_by(ShipmentLine.shipment_id)).all())
+    first_items = dict(db.session.execute(select(ShipmentLine.shipment_id, Item.item_name)
+        .join(Item, Item.id == ShipmentLine.item_id).where(ShipmentLine.shipment_id.in_(ids))
+        .distinct(ShipmentLine.shipment_id).order_by(ShipmentLine.shipment_id, ShipmentLine.id)).all())
+    po_lines = (select(ShipmentLine.shipment_id, PurchaseOrder.po_ref,
+        func.min(ShipmentLine.id).label('first_id')).join(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id)
+        .where(ShipmentLine.shipment_id.in_(ids)).group_by(ShipmentLine.shipment_id, PurchaseOrder.id, PurchaseOrder.po_ref)
+        .subquery('receiving_page_po_refs'))
+    references = dict(db.session.execute(select(po_lines.c.shipment_id,
+        func.array_agg(aggregate_order_by(po_lines.c.po_ref, po_lines.c.first_id)))
+        .group_by(po_lines.c.shipment_id)).all())
+    rows = list(db.session.scalars(select(Shipment).where(Shipment.id.in_(ids)).options(
+        joinedload(Shipment.purchase_order), joinedload(Shipment.dispatch), joinedload(Shipment.item))))
+    for shipment in rows:
+        received = receipts.get(shipment.id)
+        shipment.card_summary = dict(accounted=int(received.accounted or 0) if received else 0,
+            accepted=int(received.accepted or 0) if received else 0,
+            missing=int(received.missing or 0) if received else 0,
+            po_refs=references.get(shipment.id, []), line_count=counts.get(shipment.id, 0),
+            item_name=first_items.get(shipment.id) or (shipment.item.item_name if shipment.item else '—'))
+    return {row.id: row for row in rows}
 
 
 def warehouse_shipment_by_id_statement(shipment_id: int):

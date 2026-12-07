@@ -199,9 +199,14 @@ def task_details(task_id: int):
         abort(404)
     if not can_access_task(current_user, task):
         abort(403)
-    messages = list(db.session.execute(
-        select(TaskMessage).where(TaskMessage.task_id == task.id).options(joinedload(TaskMessage.sender)).order_by(TaskMessage.created_at.asc(), TaskMessage.id.asc())
-    ).scalars())
+    message_stmt = select(TaskMessage).where(TaskMessage.task_id == task.id).options(
+        joinedload(TaskMessage.sender)).order_by(TaskMessage.created_at.asc(), TaskMessage.id.asc())
+    message_number = request.args.get('message_page', 1, type=int) or 1
+    if request.args.get('message_page') == 'last':
+        count = int(db.session.scalar(select(func.count(TaskMessage.id)).where(TaskMessage.task_id == task.id)) or 0)
+        message_number = max(1, (count + 19) // 20)
+    message_page = paginate(message_stmt, page=message_number, per_page=20, max_per_page=100)
+    messages = message_page.items
     assignment_history = paginate(select(AuditEvent).where(AuditEvent.module == 'tasks',
         AuditEvent.entity_type == 'task', AuditEvent.entity_id == task.id,
         AuditEvent.action == 'task_reassigned').options(joinedload(AuditEvent.actor))
@@ -210,7 +215,7 @@ def task_details(task_id: int):
         for key in ('old_assigned_to_user_ids', 'new_assigned_to_user_ids')
         for uid in (event.event_metadata or {}).get(key, [])}
     return render_template(
-        "tasks/details.html", task=task, messages=messages, status_options=TASK_STATUSES,
+        "tasks/details.html", task=task, messages=messages, message_page=message_page, status_options=TASK_STATUSES,
         reply_token=secrets.token_urlsafe(24), can_reassign=can_reassign_task(current_user, task),
         task_assignees=task_assignees_by_task([task.id])[task.id],
         assignment_version=str(task.assignment_version), max_assignees=MAX_TASK_ASSIGNEES,
@@ -241,7 +246,7 @@ def reply_task(task_id: int):
     except Exception:
         _log_task_action_exception("reply", task_id)
         db.session.rollback(); flash("Unable to send the reply. Nothing was saved.", "error")
-    return redirect(url_for("tasks.task_details", task_id=task_id))
+    return redirect(url_for("tasks.task_details", task_id=task_id, message_page="last", _anchor="conversation"))
 
 
 @bp.post("/<int:task_id>/status")

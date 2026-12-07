@@ -163,17 +163,11 @@ def _render_tracking(*, full_view: bool):
     if request.args.get("_facets") == "1":
         from SIERRA_LIFE.app.core.facets import sales_facets
         return sales_facets(current_user)
-    # Defensive idempotent expiry keeps Operations On Hold current even if the
-    # external hourly scheduler is delayed. Never uses a browser timer.
-    from SIERRA_LIFE.app.modules.delivery_requests.offer_services import expire_delivery_request_offers
-    expired = expire_delivery_request_offers(limit=500)
-    if expired:
-        db.session.commit()
+    # Elapsed temporary holds are excluded in SQL; audited expiry is scheduled.
     state = _query_state()
     if not full_view and request.headers.get("X-APEX-Preview") == "record":
         from SIERRA_LIFE.app.core.aurora_workspace import sales_workspace, workspace_url
         workspace = sales_workspace(state, current_user, preview_only=True)
-        workspace["quantities"] = tracking_quantity_snapshots_by_line_ids(line.id for line in workspace["lines"].items)
         html = render_template("operations/_preview.html", workspace=workspace,
             workspace_url=workspace_url, state=state,
             operations_permissions=module_permissions(current_user, PERMISSION_KEY),
@@ -184,23 +178,14 @@ def _render_tracking(*, full_view: bool):
     # fifty lines; the authoritative total keeps older matches accessible.
     per_page = 10
     open_line = request.args.get("open_line", type=int)
-    if open_line:
-        rows = list(db.session.execute(operations_line_statement({}, user=current_user).where(OperationsOrderLine.id == open_line)).scalars().unique().all())
-        line_page = Page(items=rows, page=1, per_page=per_page, total=len(rows))
+    if not full_view:
+        line_page=Page([],1,10,0)
     else:
-        # Both list presentations share the authorized, filtered SQL query.
-        # Its default is newest first with the canonical line ID as a stable
-        # tie-breaker; older matches remain reachable through the same pager.
-        page = request.args.get("page", 1, type=int)
-        line_page = paginate(
-            operations_line_statement(state, user=current_user),
-            page=page,
-            per_page=per_page,
-            max_per_page=per_page,
-        )
+        from .register_queries import full_line_page
+        line_page=full_line_page(state,current_user,open_line=open_line)
     from SIERRA_LIFE.app.modules.inventory.availability import attach_stock_availability
-    attach_stock_availability(line_page.items)
-    summary = None if full_view else operations_summary(state, user=current_user)
+    if full_view:attach_stock_availability(line_page.items)
+    summary=None
     # Only authorized visible IDs are passed to the shared grouped calculation.
     # Keep its immutable values outside the ORM's expirable query_expression state.
     permissions = module_permissions(current_user, PERMISSION_KEY)
@@ -222,11 +207,14 @@ def _render_tracking(*, full_view: bool):
         default_base = DEFAULT_COLUMN_KEYS
     default_columns = (*default_base, "edit_line")
     from SIERRA_LIFE.app.core.aurora_workspace import sales_workspace, workspace_url
-    workspace = None if full_view else sales_workspace(state, current_user, summary)
+    workspace = None if full_view else sales_workspace(state, current_user)
+    if workspace:summary={"po_count":workspace["cards"].total}
     visible_lines = [*line_page.items, *(workspace["lines"].items if workspace else [])]
-    quantity_snapshots = tracking_quantity_snapshots_by_line_ids(line.id for line in visible_lines)
     if workspace:
-        workspace["quantities"] = quantity_snapshots
+        quantity_snapshots = workspace["quantities"]
+    else:
+        from .register_queries import prepare_display_quantities
+        quantity_snapshots = prepare_display_quantities(visible_lines)
     # Both menus use the same freshly queried, ordered master list. Editing
     # still receives only active types; historical filters retain every type.
     po_type_filter_options = type_options(active_only=False)
@@ -259,6 +247,14 @@ def _render_tracking(*, full_view: bool):
 @operations_view_required
 def order_tracking():
     return _render_tracking(full_view=False)
+
+
+@bp.get("/summary")
+@login_required
+@operations_view_required
+def tracking_summary():
+    from .register_summary import summary_data
+    return render_template("operations/_summary.html",summary=summary_data(_query_state(),current_user)),200,{"Cache-Control":"no-store, private"}
 
 
 @bp.get("/full-view")
@@ -803,16 +799,17 @@ def export_excel():
         state = {key: "" for key in state}
     selected_keys = _selected_export_columns()
     selected_columns = [TABLE_COLUMN_BY_KEY[key] for key in selected_keys]
-    rows = db.session.execute(operations_export_statement(state, user=current_user).execution_options(stream_results=True, max_row_buffer=1000)).scalars().yield_per(1000)
+    from .register_queries import line_statement, prepare_display_quantities
+    rows = db.session.execute(line_statement(state, user=current_user, eager=True)[0].execution_options(stream_results=True, max_row_buffer=1000)).scalars().yield_per(1000)
 
     def rendered_rows():
         from itertools import islice
         from SIERRA_LIFE.app.modules.inventory.availability import attach_stock_availability
         iterator=iter(rows)
         while chunk:=list(islice(iterator,250)):
+            quantity_snapshots = prepare_display_quantities(chunk)
             if "stock_availability_qty" in selected_keys:
                 attach_stock_availability(chunk)
-            quantity_snapshots = tracking_quantity_snapshots_by_line_ids(line.id for line in chunk)
             for line in chunk:
                 # Materialize values before advancing the streaming database cursor.
                 yield ColoredRow([_excel_value(line_value(line, column.key, quantity_snapshot=quantity_snapshots[int(line.id)]), money=column.money) for column in selected_columns], line.po_type)
@@ -1151,15 +1148,13 @@ def booked_qty():
         from SIERRA_LIFE.app.core.facets import booking_facets
         return booking_facets(current_user)
     state = _booking_query_state()
-    stmt = booking_list_statement(state=state, user=current_user)
+    stmt = booking_list_statement(state=state, user=current_user, include_details=False)
     open_id = request.args.get("open_booking", type=int)
     if open_id:
         stmt = stmt.where(OperationsBooking.id == open_id)
     booking_page = paginate(stmt, page=request.args.get('page', 1, type=int))
-    for booking in booking_page.items:
-        batch_summary = _booking_batch_summary(booking)
-        booking.report_batch_lines = batch_summary['rows']
-        booking.report_batch_summary = batch_summary['display']
+    from .booking_cards import booking_card_rows
+    booking_page = Page(booking_card_rows(booking_page.items), booking_page.page, booking_page.per_page, booking_page.total)
     permissions = module_permissions(current_user, BOOKING_PERMISSION_KEY)
     return render_template(
         "operations/booked_qty.html",

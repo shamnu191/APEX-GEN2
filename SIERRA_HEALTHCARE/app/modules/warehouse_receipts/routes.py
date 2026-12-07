@@ -57,7 +57,7 @@ def _unallocated_qty_by_inventory_receipt(receipts) -> dict[int, int]:
     inventory_ids=[int(row.inventory_receipt_id) for row in receipts or [] if row.inventory_receipt_id is not None]
     if not inventory_ids:
         return {}
-    balances=inventory_location_balance_subquery("warehouse_receipt_unallocated_state")
+    balances=inventory_location_balance_subquery("warehouse_receipt_unallocated_state", receipt_ids=inventory_ids)
     stmt=(select(balances.c.receipt_id,func.coalesce(func.sum(balances.c.remaining_qty),0).label("qty"))
           .select_from(balances).join(Location,Location.id==balances.c.location_id)
           .where(balances.c.receipt_id.in_(inventory_ids),Location.location_kind==LOCATION_KIND_UNALLOCATED)

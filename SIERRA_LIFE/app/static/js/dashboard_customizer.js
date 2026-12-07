@@ -38,6 +38,18 @@
   let draftCounter = 0;
   const catalogByKey = new Map((cfg.catalog || []).map(row => [row.key, row]));
   const options = cfg.options || {};
+  const widgetRequests = new Map();
+  const optionRequests = new Map();
+  let itemRequest = null;
+  let detailRequest = null;
+  const savedMarkup = new Map([...grid.querySelectorAll('.smart-widget')].map(node => [node.dataset.widgetInstance, node.outerHTML]));
+  const deferredQueue = [];
+  let activeWidgets = 0;
+  let leaving = false;
+  const cancelWidgetLoad = instance => {
+    const active = widgetRequests.get(instance);
+    if (active) { widgetRequests.delete(instance); active.controller.abort(); }
+  };
 
   const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
   const definitionForSpec = spec => catalogByKey.get(spec?.widget_key || '');
@@ -83,6 +95,11 @@
   };
   const closeModal = modal => {
     if (!modal) return;
+    if (modal === configModal) {
+      for (const controller of optionRequests.values()) controller.abort();
+      optionRequests.clear(); itemRequest?.abort(); itemRequest = null;
+    }
+    if (modal === detailModal) { detailRequest?.abort(); detailRequest = null; }
     modal.classList.remove('open');
     modal.setAttribute('aria-hidden', 'true');
     if (!document.querySelector('.erp-modal.open')) document.body.classList.remove('modal-open');
@@ -177,6 +194,75 @@
     return api(cfg.previewUrl, {method: 'POST', body: JSON.stringify(payload)});
   };
 
+
+  const widgetFailure = (instance, messageText) => {
+    const node = widgetNode(instance);
+    if (!node) return;
+    let state = node.querySelector('.smart-widget-load-state');
+    if (!state) { state = document.createElement('div'); state.className = 'smart-empty-state compact smart-widget-load-state'; node.append(state); }
+    state.setAttribute('role', 'alert');
+    state.innerHTML = `<strong>Unable to load widget</strong><small>${escapeHtml(messageText)}</small><button id="home_widget_retry_${escapeHtml(instance)}" type="button" class="btn btn-secondary btn-small" data-widget-refresh>Retry</button>`;
+  };
+  const loadWidget = (instance, deferred = false) => {
+    const pending = widgetRequests.get(instance);
+    if (pending) return pending.promise;
+    const spec = findSpec(instance), node = widgetNode(instance);
+    if (!spec || !node || leaving) return Promise.resolve();
+    const controller = new AbortController();
+    const requestState = {controller, promise: null};
+    node.setAttribute('aria-busy', 'true');
+    node.querySelectorAll('[data-widget-refresh]').forEach(button => { button.disabled = true; });
+    requestState.promise = (async () => {
+      try {
+        const data = deferred && cfg.widgetDataUrl
+          ? await api(`${cfg.widgetDataUrl}?instance_key=${encodeURIComponent(instance)}`, {signal: controller.signal})
+          : await api(cfg.previewUrl, {method: 'POST', signal: controller.signal, body: JSON.stringify({...deepCopy(spec), position: 1})});
+        if (widgetRequests.get(instance) !== requestState || !findSpec(instance) || leaving) return;
+        if (!replaceWidgetHtml(instance, data.html)) throw new Error('This widget could not be displayed.');
+        if (initialSpecs.some(row => row.instance_key === instance)) savedMarkup.set(instance, widgetNode(instance).outerHTML);
+      } catch (error) {
+        if (error.name !== 'AbortError' && widgetRequests.get(instance) === requestState && !leaving) widgetFailure(instance, error.message || 'Please retry this widget.');
+      } finally {
+        if (widgetRequests.get(instance) === requestState) {
+          widgetRequests.delete(instance);
+          const current = widgetNode(instance);
+          current?.removeAttribute('aria-busy');
+          current?.querySelectorAll('[data-widget-refresh]').forEach(button => { button.disabled = false; });
+        }
+      }
+    })();
+    widgetRequests.set(instance, requestState);
+    return requestState.promise;
+  };
+  const drainWidgets = () => {
+    if (leaving || document.hidden) return;
+    while (activeWidgets < 2 && deferredQueue.length) {
+      const instance = deferredQueue.shift();
+      if (widgetNode(instance)?.dataset.widgetDeferred !== '1') continue;
+      activeWidgets += 1;
+      loadWidget(instance, true).finally(() => { activeWidgets -= 1; drainWidgets(); });
+    }
+  };
+  const queueDeferredWidgets = () => {
+    grid.querySelectorAll('[data-widget-deferred="1"]').forEach(node => {
+      const instance = node.dataset.widgetInstance;
+      if (!deferredQueue.includes(instance) && !widgetRequests.has(instance)) deferredQueue.push(instance);
+    });
+    drainWidgets();
+  };
+  const restoreLayout = () => {
+    for (const instance of widgetRequests.keys()) cancelWidgetLoad(instance);
+    grid.querySelectorAll('.smart-widget').forEach(node => { window.APEX_ANALYTICS?.unmount(node); node.remove(); });
+    specs = deepCopy(initialSpecs);
+    for (const spec of specs) {
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML = savedMarkup.get(spec.instance_key) || '';
+      const node = wrapper.firstElementChild;
+      if (node) { grid.insertBefore(node, addSlot || null); window.APEX_ANALYTICS?.mount(node); }
+    }
+    syncGridOrder(); setEditMode(false); queueDeferredWidgets();
+  };
+
   const addWidget = async key => {
     const def = catalogByKey.get(key);
     if (!def) return showMessage('That widget is no longer available for your account.', 'error');
@@ -234,6 +320,7 @@
     if (specs.length <= 1) return showMessage('Keep at least one Home widget.', 'error');
     const spec = findSpec(instance), def = definitionForSpec(spec);
     specs = specs.filter(row => row.instance_key !== instance);
+    cancelWidgetLoad(instance);
     const removed = widgetNode(instance);
     if (removed) { window.APEX_ANALYTICS?.unmount(removed); removed.remove(); }
     normalizePositions();
@@ -331,9 +418,38 @@
     if (handle) beginResize(event, handle);
   });
 
+  const optionKinds = {warehouse_id: 'warehouses', supplier_id: 'suppliers', item_type_id: 'item_types', sales_rep_user_id: 'sales_reps'};
   const optionSelect = (name, label, rows, value, allLabel = 'All') => {
-    const opts = [`<option value="">${escapeHtml(allLabel)}</option>`].concat((rows || []).map(row => `<option value="${row.id}" ${String(value || '') === String(row.id) ? 'selected' : ''}>${escapeHtml(row.label)}</option>`));
-    return `<label class="detail-field"><span>${escapeHtml(label)}</span><select data-config-field="${name}">${opts.join('')}</select></label>`;
+    const values = [...(rows || [])];
+    if (value && !values.some(row => String(row.id) === String(value))) values.unshift({id: value, label: `Selected ${label} #${value}`});
+    const opts = [`<option value="">${escapeHtml(allLabel)}</option>`].concat(values.map(row => `<option value="${escapeHtml(row.id)}" ${String(value || '') === String(row.id) ? 'selected' : ''}>${escapeHtml(row.label)}</option>`));
+    return `<div class="detail-field"><label for="home_filter_${name}">${escapeHtml(label)}</label><div class="smart-commit-search"><input id="home_filter_search_${name}" type="search" data-option-search="${name}" placeholder="Search ${escapeHtml(label)}" aria-label="Search ${escapeHtml(label)}" autocomplete="off"><button id="home_filter_search_button_${name}" type="button" class="btn btn-secondary btn-small" data-option-search-button="${name}">Search</button></div><select id="home_filter_${name}" data-config-field="${name}" data-option-kind="${optionKinds[name]}" data-option-all="${escapeHtml(allLabel)}">${opts.join('')}</select><small data-option-status="${name}" role="status"></small></div>`;
+  };
+  const loadFilterOptions = async name => {
+    const instance = configuringInstance, spec = findSpec(instance);
+    const select = configFields.querySelector(`[data-config-field="${name}"]`);
+    const input = configFields.querySelector(`[data-option-search="${name}"]`);
+    const button = configFields.querySelector(`[data-option-search-button="${name}"]`);
+    const status = configFields.querySelector(`[data-option-status="${name}"]`);
+    if (!spec || !select || !cfg.optionsUrl) return;
+    optionRequests.get(name)?.abort();
+    const controller = new AbortController(); optionRequests.set(name, controller);
+    const selected = select.value;
+    const query = new URLSearchParams({widget_key: spec.widget_key, kind: select.dataset.optionKind, q: input?.value || '', selected_id: selected});
+    if (button) button.disabled = true;
+    if (status) status.textContent = 'Loading options…';
+    try {
+      const data = await api(`${cfg.optionsUrl}?${query}`, {signal: controller.signal});
+      if (optionRequests.get(name) !== controller || configuringInstance !== instance || !select.isConnected) return;
+      const current = select.value, rows = [...(data.results || [])];
+      if (current && !rows.some(row => String(row.id) === current)) rows.unshift({id: current, label: select.selectedOptions[0]?.textContent || `Selected #${current}`});
+      select.innerHTML = `<option value="">${escapeHtml(select.dataset.optionAll)}</option>` + rows.map(row => `<option value="${escapeHtml(row.id)}" ${String(row.id) === current ? 'selected' : ''}>${escapeHtml(row.label)}</option>`).join('');
+      if (status) status.textContent = data.more ? 'More options are available. Search to find any matching record.' : '';
+    } catch (error) {
+      if (error.name !== 'AbortError' && optionRequests.get(name) === controller && status) status.textContent = error.message || 'Unable to load options. Search again to retry.';
+    } finally {
+      if (optionRequests.get(name) === controller) { optionRequests.delete(name); if (button) button.disabled = false; }
+    }
   };
   const metricMetadata = (spec, def) => {
     let payload = {};
@@ -451,6 +567,8 @@
   const openConfig = instance => {
     const spec = findSpec(instance), def = definitionForSpec(spec);
     if (!spec || !def) return;
+    for (const controller of optionRequests.values()) controller.abort();
+    optionRequests.clear(); itemRequest?.abort(); itemRequest = null;
     configuringInstance = instance;
     configTitle.textContent = def.title;
     configSubtitle.textContent = 'Choose parameters and filters. Apply saves this widget immediately for your account.';
@@ -479,6 +597,7 @@
     syncDemandScopeVisibility();
     syncParameterSelection();
     openModal(configModal);
+    configFields.querySelectorAll('[data-option-kind]').forEach(select => loadFilterOptions(select.dataset.configField));
   };
   const readConfig = () => {
     const spec = deepCopy(findSpec(configuringInstance)), def = definitionForSpec(spec);
@@ -540,6 +659,7 @@
     applyConfig.disabled = true; applyConfig.textContent = 'Saving…';
     configError.hidden = true;
     const oldInstance = configuringInstance;
+    cancelWidgetLoad(oldInstance);
     try {
       const data = await api(cfg.configureUrl, {method: 'POST', body: JSON.stringify(draft)});
       const index = specs.findIndex(row => row.instance_key === oldInstance);
@@ -552,11 +672,24 @@
         if (oldKey === oldInstance) continue;
         const node = widgetNode(oldKey);
         const spec = findSpec(oldKey);
-        if (node) node.dataset.widgetInstance = newKey;
+        cancelWidgetLoad(oldKey);
+        if (node) { node.dataset.widgetInstance = newKey; node.id = `home_widget_${newKey}`; }
+        const original = initialSpecs.find(row => row.instance_key === oldKey);
+        if (original) { original.instance_key = newKey; original.id = /^db-\d+$/.test(newKey) ? Number(newKey.slice(3)) : original.id; }
+        if (savedMarkup.has(oldKey)) {
+          const copy = document.createElement('div'); copy.innerHTML = savedMarkup.get(oldKey);
+          if (copy.firstElementChild) { copy.firstElementChild.dataset.widgetInstance = newKey; copy.firstElementChild.id = `home_widget_${newKey}`; savedMarkup.set(newKey, copy.firstElementChild.outerHTML); }
+          savedMarkup.delete(oldKey);
+        }
         if (spec) { spec.instance_key = newKey; spec.id = /^db-\d+$/.test(newKey) ? Number(newKey.slice(3)) : spec.id; }
       }
       if (index >= 0) specs[index] = saved;
       replaceWidgetHtml(oldInstance, data.html, false);
+      const originalIndex = initialSpecs.findIndex(row => row.instance_key === oldInstance);
+      if (originalIndex >= 0) initialSpecs[originalIndex] = deepCopy(data.widget?.spec || saved);
+      if (widgetNode(saved.instance_key)) savedMarkup.set(saved.instance_key, widgetNode(saved.instance_key).outerHTML);
+      if (oldInstance !== saved.instance_key) savedMarkup.delete(oldInstance);
+      queueDeferredWidgets();
       configuringInstance = saved.instance_key;
       closeModal(configModal);
       showMessage(`${definitionForSpec(saved)?.title || 'Analytics'} configuration saved.`, 'success');
@@ -578,11 +711,15 @@
     const select = configFields.querySelector('[data-config-field="item_id"]');
     const spec = findSpec(configuringInstance);
     if (!input || !select || !spec) return;
+    itemRequest?.abort();
+    const controller = new AbortController(); itemRequest = controller;
+    const instance = configuringInstance;
     const q = input.value.trim();
     const button = configFields.querySelector('[data-item-search-button]');
     if (button) { button.disabled = true; button.textContent = 'Searching…'; }
     try {
-      const data = await api(`${cfg.itemLookupUrl}?q=${encodeURIComponent(q)}&page=1&widget_key=${encodeURIComponent(spec.widget_key)}`);
+      const data = await api(`${cfg.itemLookupUrl}?q=${encodeURIComponent(q)}&page=1&widget_key=${encodeURIComponent(spec.widget_key)}`, {signal: controller.signal});
+      if (itemRequest !== controller || configuringInstance !== instance || !select.isConnected) return;
       if (select.multiple) {
         const kept = [...select.selectedOptions].map(o=>({id:o.value,label:o.textContent})).filter(o=>o.id);
         const keys = new Set(kept.map(o=>String(o.id)));
@@ -593,9 +730,9 @@
         select.innerHTML = `<option value="">All Items</option>` + (data.results || []).map(row => `<option value="${row.id}" ${String(current || '') === String(row.id) ? 'selected' : ''}>${escapeHtml(row.label)}</option>`).join('');
       }
     } catch (error) {
-      configError.hidden = false; configError.textContent = error.message;
+      if (error.name !== 'AbortError' && itemRequest === controller) { configError.hidden = false; configError.textContent = error.message; }
     } finally {
-      if (button) { button.disabled = false; button.textContent = 'Search'; }
+      if (itemRequest === controller) { itemRequest = null; if (button) { button.disabled = false; button.textContent = 'Search'; } }
     }
   };
 
@@ -620,11 +757,12 @@
         data.widgets.forEach((saved, index) => {
           const previous = specs[index];
           const node = previous && widgetNode(previous.instance_key);
-          if (node) node.dataset.widgetInstance = saved.instance_key;
+          if (previous) cancelWidgetLoad(previous.instance_key);
+          if (node) { node.dataset.widgetInstance = saved.instance_key; node.id = `home_widget_${saved.instance_key}`; savedMarkup.set(saved.instance_key, node.outerHTML); }
         });
         specs = deepCopy(data.widgets);
         initialSpecs.splice(0, initialSpecs.length, ...deepCopy(specs));
-        syncGridOrder();
+        syncGridOrder(); queueDeferredWidgets();
       }
       setEditMode(false);
       showMessage(data.message || 'Home saved.', 'success');
@@ -676,10 +814,11 @@
   };
   const openWidgetDetails = async (instance, button) => {
     const spec = findSpec(instance); if (!spec) return;
+    detailRequest?.abort(); const controller = new AbortController(); detailRequest = controller;
     detailTitle.textContent = definitionForSpec(spec)?.title || 'Analytics Details'; detailSubtitle.textContent = 'Authorized contributing records only.'; detailError.hidden=true; detailBody.innerHTML='<div class="smart-empty-state compact"><strong>Loading details…</strong></div>'; openModal(detailModal);
     button.disabled=true;
-    try { const data=await api(cfg.detailUrl,{method:'POST',body:JSON.stringify({...deepCopy(spec),position:1})}); renderDetail(data.detail); if (data.detail?.subtitle) detailSubtitle.textContent=data.detail.subtitle; if (data.detail?.truncated) detailSubtitle.textContent='Browser drill-down is capped for readability. Excel uses the reporting service.'; }
-    catch(error){ detailError.hidden=false; detailError.textContent=error.message || 'Unable to load analytics detail.'; detailBody.innerHTML=''; }
+    try { const data=await api(cfg.detailUrl,{method:'POST',signal:controller.signal,body:JSON.stringify({...deepCopy(spec),position:1})}); if (detailRequest !== controller || !detailModal.classList.contains('open')) return; renderDetail(data.detail); if (data.detail?.subtitle) detailSubtitle.textContent=data.detail.subtitle; if (data.detail?.truncated) detailSubtitle.textContent='Browser drill-down is capped for readability. Excel uses the reporting service.'; }
+    catch(error){ if (error.name !== 'AbortError' && detailRequest === controller) { detailError.hidden=false; detailError.textContent=error.message || 'Unable to load analytics detail.'; detailBody.innerHTML=''; } }
     finally { button.disabled=false; }
   };
 
@@ -695,16 +834,12 @@
     else if (button.matches('[data-widget-excel]')) downloadWidgetExcel(instance, button);
     else if (button.matches('[data-widget-details]')) openWidgetDetails(instance, button);
     else if (button.matches('[data-widget-refresh]')) {
-      const spec = findSpec(instance); if (!spec) return;
-      button.disabled = true; button.textContent = 'Refreshing…';
-      try { const data = await previewSpec(spec); replaceWidgetHtml(instance, data.html); }
-      catch (error) { showMessage(error.message || 'Unable to refresh widget.', 'error'); }
-      finally { button.disabled = false; button.textContent = 'Refresh'; }
+      await loadWidget(instance, node?.dataset.widgetDeferred === '1');
     }
   });
 
   customize?.addEventListener('click', () => setEditMode(true));
-  cancelButton?.addEventListener('click', () => { specs = deepCopy(initialSpecs); window.location.reload(); });
+  cancelButton?.addEventListener('click', restoreLayout);
   saveButton?.addEventListener('click', saveLayout);
   resetButton?.addEventListener('click', resetLayout);
   addButton?.addEventListener('click', async () => {
@@ -744,6 +879,8 @@
       configError.hidden = true;
       syncParameterSelection();
     }
+    const optionButton = event.target.closest('[data-option-search-button]');
+    if (optionButton) loadFilterOptions(optionButton.dataset.optionSearchButton);
     if (event.target.closest('[data-item-search-button]')) searchItems();
     if (event.target.closest('[data-item-clear]')) {
       const select = configFields.querySelector('[data-config-field="item_id"]');
@@ -752,11 +889,14 @@
       if (input) input.value = '';
     }
   });
-  configFields?.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target.matches('[data-item-search]')) { event.preventDefault(); searchItems(); } });
+  configFields?.addEventListener('keydown', event => { if (event.key !== 'Enter') return; if (event.target.matches('[data-item-search]')) { event.preventDefault(); searchItems(); } else if (event.target.matches('[data-option-search]')) { event.preventDefault(); loadFilterOptions(event.target.dataset.optionSearch); } });
   document.addEventListener('keydown', event => { if (event.key === 'Escape') { if (detailModal?.classList.contains('open')) closeModal(detailModal); else if (configModal?.classList.contains('open')) closeModal(configModal); else if (catalogModal?.classList.contains('open')) closeModal(catalogModal); } });
 
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) drainWidgets(); });
+  window.addEventListener('pagehide', () => { leaving = true; for (const instance of widgetRequests.keys()) cancelWidgetLoad(instance); for (const controller of optionRequests.values()) controller.abort(); itemRequest?.abort(); detailRequest?.abort(); });
   renderCatalog('');
   syncGridOrder();
+  queueDeferredWidgets();
   if (root.dataset.startEdit === '1') setEditMode(true);
   if (root.dataset.startReset === '1') { setEditMode(true); window.setTimeout(resetLayout, 50); }
 })();

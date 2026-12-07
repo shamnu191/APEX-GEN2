@@ -83,7 +83,9 @@ def destination_context(request_row, lines=None):
     request_type = getattr(parent, "request_type", "PO_DELIVERY")
     hospital = _text(getattr(parent, "hospital_name", None))
     if not hospital and request_type == "PO_DELIVERY":
-        hospital = " · ".join(_unique(getattr(entry, "hospital", None) for entry in entries))
+        hospital = " · ".join(_unique(
+            _text(getattr(entry, "facility_name", None)) or getattr(entry, "hospital", None)
+            for entry in entries))
     location = _text(getattr(parent, "delivery_location", None))
     location_source = "request" if location else None
     if not location and request_type == "PO_DELIVERY":
@@ -97,6 +99,27 @@ def destination_context(request_row, lines=None):
     return {"hospital_destination": hospital or "Not Recorded",
             "delivery_location": location or "Not Recorded", "area": area or "Not Recorded",
             "delivery_location_recorded": bool(location), "delivery_location_source": location_source}
+
+
+def recorded_replacement_choice(request_row):
+    """Read the original recorded decision, without applying a legacy default.
+
+    Older PO requests stored the decision in request_mode before the explicit
+    Boolean was introduced. That saved mode is a real recorded choice. Private
+    requests with no Boolean have no recorded decision, even though their
+    existing transaction policy permits legacy replacements.
+    """
+    parent = getattr(request_row, "request", request_row)
+    value = getattr(parent, "replacement_allowed", None)
+    if value is not None:
+        return bool(value)
+    if getattr(parent, "request_type", "PO_DELIVERY") != "PRIVATE":
+        mode = getattr(parent, "request_mode", None)
+        if mode == "REPLACEMENT_ALLOWED":
+            return True
+        if mode == "ORIGINAL_ONLY":
+            return False
+    return None
 
 
 def public_request_comparison(request_row, *, visible_lines=None, suggestions=()):
@@ -160,12 +183,16 @@ def delivery_request_presenter(request_row, comparison_groups=None, *, warehouse
         timing = {**timing, "proposed": None, "final": None, "choice": None, "reason": None,
                   "response_requested": None, "confirmed_by_id": None, "confirmed_at": None, "changed": False}
     lifecycle = delivery_lifecycle(request_row, warehouse=warehouse)
+    replacement_allowed = recorded_replacement_choice(parent)
     breads = getattr(parent, "number_of_breads", None)
     bread_prefix = f"{int(breads):,} breads · " if request_type == "CELIAC" and not warehouse and breads is not None else ""
     return {"id": str(parent.id), "request_ref": parent.request_ref,
             "request_type": request_type, "request_type_label": parent.request_type_label,
             "status": parent.status, "status_label": lifecycle["label"],
             "lifecycle": lifecycle,
+            "replacement_allowed": replacement_allowed,
+            "replacement_allowed_label": "Not Recorded" if replacement_allowed is None else "Yes" if replacement_allowed else "No",
+            "replacement_allowed_state": "unknown" if replacement_allowed is None else "yes" if replacement_allowed else "no",
             "po_references": references, "po_number": po_number,
             **destination_context(request_row, lines), "timing": timing,
             "meals_box_size": f"{bread_prefix}{int(parent.number_of_meals or 0):,} meals · {parent.box_size_label}" if request_type == "CELIAC" else None,

@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import date,datetime,time,timedelta
 from zoneinfo import ZoneInfo
 from flask import current_app
-from sqlalchemy import and_,case,func,or_,select
+from sqlalchemy import and_,case,func,literal,or_,select
 from sqlalchemy.orm import aliased
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.models import User
@@ -43,28 +43,33 @@ def dated(stmt,column,f):
     if f.get('date_to'):stmt=stmt.where(column<datetime.combine(date.fromisoformat(f['date_to'])+timedelta(days=1),time.min,tz))
     return stmt
 
-def position_statement(user,f):
+def position_statement(user,f,*,item_ids=None):
     from SIERRA_HEALTHCARE.app.modules.inventory.booked_positions import physical_booked_positions
-    p=physical_booked_positions(user,'report_booked_positions')
+    p=physical_booked_positions(user,'report_booked_positions',item_ids=item_ids)
     stmt=select(p)
     if f.get('warehouse_id'):stmt=stmt.join(Location,Location.id==p.c.location_id).where(Location.warehouse_id==int(f['warehouse_id']))
     if f['status']!='All Active':stmt=stmt.where(p.c.display_status==f['status'])
     return dated(stmt,p.c.created_at,f)
 
 
-def booking_statement(user,f):
-    p=position_statement(user,f).subquery('report_scoped_positions')
+def booking_statement(user,f,*,item_ids=None):
+    p=position_statement(user,f,item_ids=item_ids).subquery('report_scoped_positions')
     columns=[p.c.kind,p.c.booking_id.label('id'),p.c.item_id,p.c.parent_id.label('booking_header_id'),
         p.c.booking_ref,p.c.operations_entry_id,p.c.created_by,p.c.created_at,p.c.delivery_date,
         p.c.po_number,p.c.line_number,p.c.asn_number,p.c.display_status,p.c.committed_qty]
     return select(*columns,func.sum(p.c.quantity).label('booked_qty')).group_by(*columns)
 
-def holding_statement(user,f):
-    h=held_positions_subquery('report_holding_owners');totals=holding_totals_subquery('report_manual_status')
-    state=case((h.c.kind=='manual',totals.c.effective_status),else_=h.c.status)
-    stmt=(select(h,state.label('display_status'),DeliveryRequest.request_ref)
-        .outerjoin(totals,and_(h.c.kind=='manual',totals.c.holding_id==h.c.owner_id))
-        .outerjoin(DeliveryRequest,DeliveryRequest.id==h.c.request_id))
+def holding_statement(user,f,*,item_ids=None,include_status=True):
+    h=held_positions_subquery('report_holding_owners',item_ids=item_ids)
+    totals=None
+    if include_status or f['status']!='All Active':
+        from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHoldingLine
+        owner_ids=(select(WarehouseStockHoldingLine.holding_id).where(WarehouseStockHoldingLine.item_id.in_(item_ids))) if item_ids is not None else None
+        totals=holding_totals_subquery('report_manual_status',holding_ids=owner_ids)
+    state=case((h.c.kind=='manual',totals.c.effective_status),else_=h.c.status) if totals is not None else literal(None)
+    stmt=select(h,state.label('display_status'),DeliveryRequest.request_ref)
+    if totals is not None:stmt=stmt.outerjoin(totals,and_(h.c.kind=='manual',totals.c.holding_id==h.c.owner_id))
+    stmt=stmt.outerjoin(DeliveryRequest,DeliveryRequest.id==h.c.request_id)
     if scope_for_user(user).restricted:
         # Manual reservations have no Sales-area assignment. Restricted users
         # may see their own, never another user's unrelated Warehouse Holding.
@@ -83,15 +88,16 @@ def holding_statement(user,f):
     if f['status']!='All Active':stmt=stmt.where(state==f['status'])
     return dated(stmt,h.c.created_at,f)
 
-def item_statement(user,f):
-    bookings=booking_statement(user,f).subquery('report_visible_bookings')
-    holds=holding_statement(user,f).subquery('report_visible_holds')
+def item_statement(user,f,*,item_ids=None):
+    bookings=booking_statement(user,f,item_ids=item_ids).subquery('report_visible_bookings')
+    holds=holding_statement(user,f,item_ids=item_ids,include_status=False).subquery('report_visible_holds')
     b=select(bookings.c.item_id,func.sum(bookings.c.booked_qty).label('booked')).group_by(bookings.c.item_id).subquery()
     h=(select(holds.c.item_id,func.sum(holds.c.quantity).label('held'),
         func.sum(case((nonexpired_stock_predicate(),holds.c.quantity),else_=0)).label('current_held'))
         .join(InventoryReceipt,InventoryReceipt.id==holds.c.receipt_id).group_by(holds.c.item_id).subquery())
     booked=func.coalesce(b.c.booked,0);held=func.coalesce(h.c.held,0)
     stmt=select(Item.id.label('item_id'),Item.item_name,Item.item_code,Item.nupco_code,booked.label('booked'),held.label('held'),func.coalesce(h.c.current_held,0).label('current_held'),(held-func.coalesce(h.c.current_held,0)).label('expired_held')).outerjoin(b,b.c.item_id==Item.id).outerjoin(h,h.c.item_id==Item.id).where(or_(booked>0,held>0))
+    if item_ids is not None:stmt=stmt.where(Item.id.in_(item_ids))
     for key,columns in [('q',(Item.item_name,Item.item_code,Item.nupco_code)),('item_code',(Item.item_code,)),('nupco',(Item.nupco_code,))]:
         if f.get(key):
             p='%'+f[key].replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
@@ -103,17 +109,34 @@ def item_statement(user,f):
     # the parent queue or multiply its quantities.
     return stmt.order_by(Item.item_name,Item.item_code,Item.id)
 
+
+def item_ids_statement(user,f):
+    """Positive ownership determines membership; page quantities are separate."""
+    positions=position_statement(user,f).subquery('report_member_bookings')
+    holds=holding_statement(user,f,include_status=False).subquery('report_member_holds')
+    booked=Item.id.in_(select(positions.c.item_id))
+    held=Item.id.in_(select(holds.c.item_id))
+    stmt=select(Item.id).where(or_(booked,held))
+    for key,columns in [('q',(Item.item_name,Item.item_code,Item.nupco_code)),('item_code',(Item.item_code,)),('nupco',(Item.nupco_code,))]:
+        if f.get(key):
+            pattern='%'+f[key].replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
+            stmt=stmt.where(or_(*(c.ilike(pattern,escape='\\') for c in columns)))
+    if f['kind']=='bookings':stmt=stmt.where(booked,~held)
+    elif f['kind']=='holdings':stmt=stmt.where(held,~booked)
+    elif f['kind']=='both':stmt=stmt.where(booked,held)
+    return stmt.order_by(Item.item_name,Item.item_code,Item.id)
+
 def identity_name(users,user_id):
     return users.get(user_id) or 'Actor not recorded'
 
-def details(user,item_id,f,*,session=None):
+def details(user,item_id,f,*,session=None,include_history=True):
     session = session if session is not None else db.session
     item_id=whole(item_id,'Item')
-    summary=session.execute(item_statement(user,f).where(Item.id==item_id)).mappings().first()
+    summary=session.execute(item_statement(user,f,item_ids=[item_id])).mappings().first()
     if summary is None:raise PermissionError('Item has no active references in your authorized report scope.')
-    booking_query=booking_statement(user,f).subquery('report_item_bookings')
+    booking_query=booking_statement(user,f,item_ids=[item_id]).subquery('report_item_bookings')
     bookings=list(session.execute(select(booking_query).where(booking_query.c.item_id==item_id).order_by(booking_query.c.created_at.desc(),booking_query.c.id)).mappings())
-    hs=holding_statement(user,f).subquery('report_detail_holds')
+    hs=holding_statement(user,f,item_ids=[item_id]).subquery('report_detail_holds')
     old_location=aliased(Location)
     holds=list(session.execute(select(hs,InventoryReceipt.batch,InventoryReceipt.mfg_date,InventoryReceipt.exp_date,
         Location,old_location).join(InventoryReceipt,InventoryReceipt.id==hs.c.receipt_id)
@@ -121,11 +144,11 @@ def details(user,item_id,f,*,session=None):
         .where(hs.c.item_id==item_id).order_by(hs.c.created_at.desc(),hs.c.owner_id,hs.c.position_id)))
     uids={r.created_by for r in bookings}|{r.creator_id for r in holds}
     users=dict(session.execute(select(User.id,User.username).where(User.id.in_([x for x in uids if x]))).all())
-    b=operational_location_balance_subquery('report_item_stock')
+    b=operational_location_balance_subquery('report_item_stock',item_ids=[item_id])
     physical=select(func.coalesce(func.sum(b.c.remaining_qty),0),func.coalesce(func.sum(b.c.available_qty),0)).join(InventoryReceipt,InventoryReceipt.id==b.c.receipt_id).where(InventoryReceipt.item_id==item_id)
     if f.get('warehouse_id'):physical=physical.join(Location,Location.id==b.c.location_id).where(Location.warehouse_id==int(f['warehouse_id']))
     onhand,available=session.execute(physical).one()
-    positions=position_statement(user,f).subquery('report_detail_positions')
+    positions=position_statement(user,f,item_ids=[item_id]).subquery('report_detail_positions')
     sources=defaultdict(list)
     for row in session.execute(select(positions,InventoryReceipt,Location,Item.item_name.label('source_item'),Item.item_code.label('source_code'))
         .join(InventoryReceipt,InventoryReceipt.id==positions.c.receipt_id).join(Item,Item.id==positions.c.item_id)
@@ -174,7 +197,7 @@ def details(user,item_id,f,*,session=None):
                 WarehouseStockHoldingLine.holding_id.in_(manual_ids),WarehouseStockHoldingLine.item_id==item_id)):
             group=held_groups[('manual',owner)];group['original']+=int(original);group['line_ids'].add(line_id)
     all_line_ids=set().union(*(g['line_ids'] for g in held_groups.values() if g['kind']=='manual')) if held_groups else set()
-    if all_line_ids:
+    if include_history and all_line_ids:
         for action,event,name in session.execute(select(WarehouseHoldingAction,WarehouseHoldingActionLine,User.username)
             .join(WarehouseHoldingActionLine,WarehouseHoldingActionLine.action_id==WarehouseHoldingAction.id)
             .outerjoin(User,User.id==WarehouseHoldingAction.actor_id)
@@ -184,8 +207,27 @@ def details(user,item_id,f,*,session=None):
             g['history'].append({'action':action.kind,'quantity':int(event.quantity),'reason':action.reason,
                 'creator':name or 'Actor not recorded','date':format_business_datetime(action.created_at)})
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.queries import reconciliation_history
-    for event in reconciliation_history([key[1] for key in held_groups if key[0]=='manual'],item_id=item_id,session=session):
+    for event in reconciliation_history([key[1] for key in held_groups if key[0]=='manual'],item_id=item_id,session=session) if include_history else ():
         held_groups[('manual',event['holding_id'])]['history'].append(event)
     for g in held_groups.values():g.pop('line_ids')
     return {**dict(summary),'item_id':str(item_id),'booked':int(summary.booked),'held':int(summary.held),
             'physical':int(onhand),'available':int(available),'bookings':list(grouped.values()),'holdings':list(held_groups.values())}
+
+
+def holding_history(user,item_id,holding_id,f,*,session=None):
+    session=session if session is not None else db.session
+    h=holding_statement(user,f,item_ids=[item_id]).subquery('history_permitted_owner')
+    if not session.scalar(select(h.c.owner_id).where(h.c.kind=='manual',h.c.owner_id==holding_id).limit(1)):
+        raise PermissionError('Holding history is outside your authorized report scope.')
+    from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHoldingLine
+    from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.queries import reconciliation_history
+    lines=select(WarehouseStockHoldingLine.id).where(WarehouseStockHoldingLine.holding_id==holding_id,WarehouseStockHoldingLine.item_id==item_id)
+    result=[]
+    for action,event,name in session.execute(select(WarehouseHoldingAction,WarehouseHoldingActionLine,User.username)
+        .join(WarehouseHoldingActionLine,WarehouseHoldingActionLine.action_id==WarehouseHoldingAction.id)
+        .outerjoin(User,User.id==WarehouseHoldingAction.actor_id)
+        .where(WarehouseHoldingActionLine.holding_line_id.in_(lines))
+        .order_by(WarehouseHoldingAction.created_at,WarehouseHoldingActionLine.id)):
+        result.append({'action':action.kind,'quantity':int(event.quantity),'reason':action.reason,
+            'creator':name or 'Actor not recorded','date':format_business_datetime(action.created_at)})
+    return result+list(reconciliation_history([holding_id],item_id=item_id,session=session))

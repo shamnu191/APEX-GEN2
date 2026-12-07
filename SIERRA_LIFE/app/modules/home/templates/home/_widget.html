@@ -3,7 +3,8 @@
 {% set spec = widget.spec %}
 {% set data = widget.data %}
 {% set title = data.title_override or definition.title %}
-<article class="smart-widget smart-widget-{{ data.kind }}"
+<article id="home_widget_{{ spec.instance_key }}" class="smart-widget smart-widget-{{ data.kind }}"
+         data-widget-deferred="{{ 1 if data.kind == 'loading' else 0 }}"
          data-ref-chart="{{ data.chart_type|default('') }}" data-widget-key="{{ definition.key }}" data-widget-instance="{{ spec.instance_key }}"
          data-widget-width-span="{{ spec.width_span }}" data-widget-height-span="{{ spec.height_span }}"
          data-widget-min-width-span="{{ spec.min_width_span }}" data-widget-min-height-span="{{ spec.min_height_span }}"
@@ -21,7 +22,10 @@
   <span class="smart-resize-dimensions" data-widget-resize-dimensions aria-hidden="true"></span>
 
   {% if definition.chart_types %}<script type="application/json" data-widget-metric-options>{{ {'options': data.metric_options|default([]), 'selected': data.selected_metrics|default(none)}|tojson }}</script>{% endif %}
-  {% if data.kind == 'shortcut' %}
+  {% if data.kind == 'loading' %}
+    <header class="smart-widget-head"><div><p class="eyebrow">WIDGET</p><h3>{{ title }}</h3></div></header>
+    <div class="smart-empty-state smart-widget-load-state" role="status"><span class="smart-empty-icon">{{ aurora_icon(definition.icon) }}</span><strong>Loading widget…</strong></div>
+  {% elif data.kind == 'shortcut' %}
     <a class="smart-module-shortcut" href="{{ data.target_url }}" data-module-widget-link>
       <span class="smart-module-shortcut-icon" aria-hidden="true" data-module-widget-icon>{{ aurora_icon(definition.icon) }}</span>
       <span class="smart-module-shortcut-copy"><small data-module-widget-parent>{{ data.module_name }}</small><strong data-module-widget-title>{{ title }}</strong><span data-module-widget-description>{{ data.description }}</span></span>
@@ -82,7 +86,7 @@
     {% else %}<div class="smart-empty-state"><span class="smart-empty-icon">{{ aurora_icon(definition.icon) }}</span><strong>No data in this scope</strong><small>{{ data.empty_state or 'No authorized ERP activity exists for the selected period and filters.' }}</small></div>{% endif %}
   {% elif data.kind == 'error' %}
     <header class="smart-widget-head"><div><p class="eyebrow">WIDGET</p><h3>{{ title }}</h3></div>{% if definition.chart_types %}<button type="button" class="smart-refresh-button" data-widget-configure aria-label="Configure {{ title }}">Configure</button>{% endif %}</header>
-    <div class="smart-empty-state"><span class="smart-empty-icon">{{ aurora_icon('warning') }}</span><strong>Unable to load widget</strong><small>{{ data.message }}</small></div>
+    <div class="smart-empty-state"><span class="smart-empty-icon">{{ aurora_icon('warning') }}</span><strong>Unable to load widget</strong><small>{{ data.message }}</small><button id="home_widget_retry_{{ spec.instance_key }}" class="btn btn-secondary btn-small" type="button" data-widget-refresh>Retry</button></div>
   {% else %}
     <header class="smart-widget-head"><div><p class="eyebrow">WIDGET</p><h3>{{ title }}</h3></div>{% if definition.chart_types %}<button type="button" class="smart-refresh-button" data-widget-configure aria-label="Configure {{ title }}">Configure</button>{% endif %}</header>
     <div class="smart-empty-state"><strong>No data</strong><small>{{ data.message or 'No canonical data is available.' }}</small></div>

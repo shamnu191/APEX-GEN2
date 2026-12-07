@@ -1,6 +1,5 @@
 {% if quick_modules_state|default(none) %}
-<div id="apexQuickModulesDock" class="apex-quick-modules" data-workspace="{{ workspace_key }}" data-user-id="{{ current_user.id }}">
-  <script id="apexQuickModulesState" type="application/json">{{ quick_modules_state|tojson }}</script>
+<div id="apexQuickModulesDock" class="apex-quick-modules" data-workspace="{{ workspace_key }}" data-user-id="{{ current_user.id }}" data-ready="false">
   <button id="apexQuickModulesToggle" class="aqm-toggle side-right" type="button" aria-label="Expand Quick Modules" aria-expanded="false" aria-controls="apexQuickModulesPanel" aria-describedby="apexQuickModulesInstructions" title="Quick Modules · click to open or close · drag along either border">
     <svg class="aqm-shortcut-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><g id="apexQuickModulesDirection" transform="translate(24 0) scale(-1 1)"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/><path d="M13.5 6.5H21M17.5 3L21 6.5 17.5 10"/></g></svg>
   </button>
@@ -29,4 +28,5 @@
   <p id="apexQuickModulesInstructions" class="aqm-visually-hidden">Click to open or close. Drag vertically along either ERP border. Use the arrow keys to move the tab, and Shift with Up or Down to move farther. Escape closes Quick Modules.</p>
   <span id="apexQuickModulesStatus" class="aqm-visually-hidden" role="status" aria-live="polite" aria-atomic="true"></span>
 </div>
+<script>window.ApexQuickModulesCache?.prepare(document.getElementById('apexQuickModulesDock'));</script>
 {% endif %}

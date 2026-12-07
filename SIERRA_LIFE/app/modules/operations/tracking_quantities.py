@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from SIERRA_LIFE.app.extensions import db
 from SIERRA_LIFE.app.modules.delivery_requests.models import (
-    OFFER_ACTIVE_ALLOCATION_STATUSES,
+    OFFER_ACTIVE_ALLOCATION_STATUSES, active_offer_header_predicate,
     OFFER_LINE_STOCK_PROPOSED,
     DeliveryRequestLine,
     DeliveryRequestOffer,
@@ -60,7 +60,7 @@ def active_on_hold_qty_subquery(name: str = "active_on_hold_qty", *, line_ids=No
         .join(DeliveryRequestLine, DeliveryRequestLine.id == DeliveryRequestOfferLine.delivery_request_line_id)
         .where(
             DeliveryRequestLine.operations_entry_id.is_not(None),
-            DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)),
+            active_offer_header_predicate(),
             DeliveryRequestOfferLine.disposition == OFFER_LINE_STOCK_PROPOSED,
         )
         .group_by(DeliveryRequestLine.operations_entry_id)

@@ -24,8 +24,8 @@
     form.dispatchEvent(new CustomEvent('apex:filters-cleared',{bubbles:true}));
   }
   function error(host,message,retry){
-    lastError?.remove();const box=document.createElement('div');box.className='apex-results-error';box.setAttribute('role','alert');
-    const copy=document.createElement('span');copy.textContent=message;const button=document.createElement('button');button.type='button';button.className='btn btn-secondary';button.textContent='Retry';button.onclick=retry;box.append(copy,button);host.classList.add('apex-data-local-host');host.append(box);lastError=box;
+    lastError?.remove();const box=document.createElement('div');box.id='apex-results-error';box.className='apex-results-error';box.setAttribute('role','alert');
+    const copy=document.createElement('span');copy.textContent=message;const button=document.createElement('button');button.type='button';button.id='apex-results-retry';button.className='btn btn-secondary';button.textContent='Retry';button.onclick=retry;box.append(copy,button);host.classList.add('apex-data-local-host');host.append(box);lastError=box;
   }
   function swapPager(currentRoot,nextRoot){
     const current=[...currentRoot.querySelectorAll('.pagination-row')],next=[...nextRoot.querySelectorAll('.pagination-row')];
@@ -36,8 +36,15 @@
     const split=main()?.querySelector('[data-record-preview]');
     if(split&&!document.getElementById('invoiceWorkspace'))return {
       host:split.querySelector('.aw-index')||split,
-      prepare(doc){const next=doc.querySelector('[data-record-preview]');if(!next||next.dataset.recordPreview!==split.dataset.recordPreview)throw Error('Result layout did not match this module.');
-        return ()=>{window.ApexPreview?.cancel();replaceChildren(split,next);
+      prepare(doc,options={}){const next=doc.querySelector('[data-record-preview]');if(!next||next.dataset.recordPreview!==split.dataset.recordPreview)throw Error('Result layout did not match this module.');
+        return ()=>{
+          if(options.cardsOnly){
+            const list=split.querySelector('.aw-card-list'),top=list?.scrollTop||0,left=list?.scrollLeft||0;
+            replaceChildren(split.querySelector('.aw-index'),next.querySelector('.aw-index'));
+            const replacement=split.querySelector('.aw-card-list');if(replacement){replacement.scrollTop=top;replacement.scrollLeft=left;}
+            return;
+          }
+          window.ApexPreview?.cancel();replaceChildren(split,next);
           const currentStats=main().querySelector('.aw-stats'),nextStats=doc.querySelector('#apexMainContent .aw-stats');replaceChildren(currentStats,nextStats);
           const currentTable=document.querySelector('#opsTable'),nextTable=doc.querySelector('#opsTable');if(currentTable&&nextTable){replaceChildren(currentTable.tBodies[0],nextTable.tBodies[0]);swapPager(currentTable.closest('.panel'),nextTable.closest('.panel'));}
         };
@@ -45,16 +52,25 @@
     };
     const schedule=document.getElementById('deliverySchedule');
     if(schedule)return {host:document.getElementById('scheduleRecords').parentElement,
-      prepare(doc){const next=doc.getElementById('deliverySchedule');if(!next||!next.querySelector('#scheduleRecords'))throw Error('Delivery Schedule results were missing.');return()=>{
+      prepare(doc,options={}){const next=doc.getElementById('deliverySchedule');if(!next||!next.querySelector('#scheduleRecords'))throw Error('Delivery Schedule results were missing.');return()=>{
+        const list=document.getElementById('scheduleRecords'),top=list.scrollTop,left=list.scrollLeft;
         replaceChildren(document.getElementById('scheduleRecords'),next.querySelector('#scheduleRecords'));swapPager(schedule,next);
+        const count=schedule.querySelector('.schedule-queue-head .aw-badge'),nextCount=next.querySelector('.schedule-queue-head .aw-badge');if(count&&nextCount)count.textContent=nextCount.textContent;
+        if(options.cardsOnly){list.scrollTop=top;list.scrollLeft=left;return;}
         const a=document.querySelector('#opsBookingTable tbody'),b=doc.querySelector('#opsBookingTable tbody');replaceChildren(a,b);
+        const changedTab=schedule.dataset.tab!==next.dataset.tab;
+        schedule.dataset.tab=next.dataset.tab||'pending';schedule.dataset.page=next.dataset.page||'1';schedule.dataset.selected=next.dataset.selected||'';
+        replaceChildren(document.getElementById('scheduleStatusViews'),doc.getElementById('scheduleStatusViews'));
+        const views=document.getElementById('scheduleStatusViews');if(views)views.dataset.currentTab=schedule.dataset.tab;
+        const filterTab=document.getElementById('scheduleFilterTab');if(filterTab)filterTab.value=schedule.dataset.tab;
+        if(changedTab){for(const field of document.querySelectorAll('[name="cf_status"],[data-booking-column-filter="status"]'))field.value='';}
         document.dispatchEvent(new CustomEvent('apex:schedule-results-updated',{detail:{selected:next.dataset.selected||''}}));
       };}};
     const table=main()?.querySelector('#opsTable,table[data-layout-key="tasks.list"]');
     if(table)return {host:table.closest('.table-wrap'),prepare(doc){const selector=table.id?'#'+CSS.escape(table.id):'table[data-layout-key="tasks.list"]',next=doc.querySelector(selector);if(!next?.tBodies[0])throw Error('The result table was not returned.');return()=>{replaceChildren(table.tBodies[0],next.tBodies[0]);swapPager(table.closest('.panel')||main(),next.closest('.panel')||doc.getElementById('apexMainContent'));};}};
     return null;
   }
-  async function refresh(value,{historyMode='push'}={}){
+  async function refresh(value,{historyMode='push',cardsOnly=false}={}){
     const active=adapter();if(!active)return false;
     let url;try{url=ownURL(value);}catch(e){error(active.host,e.message,()=>{});return false;}
     if(busyURL===url.href)return false;
@@ -65,13 +81,13 @@
     const task=window.ApexModuleLoading?.begin({host,key:'explicit-results',label:'Results',updating:true,immediate:true});
     let timedOut=false;const timeout=setTimeout(()=>{timedOut=true;ownController.abort();},45000);
     try{
-      const response=await fetch(url.href,{credentials:'same-origin',cache:'no-store',redirect:'error',signal:ownController.signal,erpSkipLoading:true,headers:{Accept:'text/html','X-Requested-With':'XMLHttpRequest','X-APEX-Results':'explicit'}});
+      const response=await fetch(url.href,{credentials:'same-origin',cache:'no-store',redirect:'error',signal:ownController.signal,erpSkipLoading:true,headers:{Accept:'text/html','X-Requested-With':'XMLHttpRequest','X-APEX-Results':'explicit','X-APEX-Cards-Only':cardsOnly?'1':'0'}});
       if(!response.ok)throw Error(response.status===401||response.status===403?'Your session or permissions changed. Sign in or contact Healthcare Admin.':`Results could not load (HTTP ${response.status}).`);
       if(!(response.headers.get('Content-Type')||'').includes('text/html'))throw Error('Unexpected results response. Your applied filters were not changed.');
       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
       if(request!==ticket)return false;
       if(!doc.getElementById('apexMainContent')||doc.body.dataset.workspace!==workspace||(doc.body.dataset.workspaceUserId||'')!==actor||document.body.dataset.workspace!==workspace||(document.body.dataset.workspaceUserId||'')!==actor)throw Error('The response did not match your authenticated workspace. No content was replaced.');
-      const apply=active.prepare(doc); // Validate required regions before changing history/content.
+      const apply=active.prepare(doc,{cardsOnly}); // Validate required regions before changing history/content.
       apply();
       for(const field of main().querySelectorAll('form[method=get] select[name]')){
         if(['sort','dir','direction','queue_order','page','per_page'].includes(field.name))continue;
@@ -89,10 +105,10 @@
         for(const key of new Set([...new URL(location.href).searchParams.keys(),...target.searchParams.keys()]))if(!['_erp_download_token','format','scope','columns'].includes(key))target.searchParams.delete(key);
         for(const [key,val] of url.searchParams)if(!['page','po_page','item_page','invoice_page'].includes(key))target.searchParams.set(key,val);link.href=target.href;
       });
-      document.dispatchEvent(new CustomEvent('apex:results-updated',{detail:{url:url.href}}));
+      document.dispatchEvent(new CustomEvent('apex:results-updated',{detail:{url:url.href,cardsOnly}}));
       document.dispatchEvent(new Event('apex:queue-ready'));window.ApexEmptyPreviews?.scan();window.ApexTableViewport?.refresh();
       requestAnimationFrame(()=>{if(request===ticket)window.scrollTo(x,y);});return true;
-    }catch(e){if(request===ticket&&(e.name!=='AbortError'||timedOut))error(host,timedOut?'Results took too long. Your applied filters are unchanged.':e.message,()=>refresh(url));return false;}
+    }catch(e){if(request===ticket&&(e.name!=='AbortError'||timedOut))error(host,timedOut?'Results took too long. Your applied filters are unchanged.':e.message,()=>refresh(url,{historyMode,cardsOnly}));return false;}
     finally{clearTimeout(timeout);task?.done();if(request===ticket){busyURL='';host.setAttribute('aria-busy','false');}}
   }
   function formURL(form){
@@ -106,6 +122,14 @@
     event.preventDefault();event.stopImmediatePropagation();refresh(formURL(form));
   }
   document.addEventListener('submit',handleSubmit,true);
+  document.addEventListener('apex:list-size',event=>{
+    if(event.defaultPrevented||!adapter()||document.getElementById('invoiceWorkspace')||!main()?.contains(event.target))return;
+    const control=event.target.closest('[data-list-size]');if(!control)return;
+    event.preventDefault();const url=ownURL(location.href);
+    url.searchParams.set('per_page',String(event.detail.per_page));url.searchParams.set(control.dataset.pageParam||'page','1');
+    selectedKeys.forEach(key=>url.searchParams.delete(key));
+    void refresh(url);
+  });
   document.addEventListener('click',event=>{
     if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
     const link=event.target.closest('a[href]');if(!link||!main()?.contains(link)||link.hasAttribute('download')||link.closest('.erp-modal,dialog'))return;

@@ -80,11 +80,17 @@ def status_projection(note_ids=None):
     return statement.subquery('dn_queue_status')
 
 
-def filtered_statement(user, filters, note_ids=None):
+def filtered_statement(user, filters, note_ids=None, *, include_details=True):
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import active_reconciliation_ids
     authorize_notes(user)
-    projection = status_projection(note_ids=note_ids)
-    stmt = visible_statement(user).add_columns(*[c for c in projection.c if c.key != 'note_id']).join(projection,projection.c.note_id == DeliveryNote.id)
+    needs_projection = include_details or any(filters.get(key) for key in
+        ('delivery_status', 'po_status', 'invoice_status', 'fully_reconciled'))
+    projection = status_projection(note_ids=note_ids) if needs_projection else None
+    stmt = visible_statement(user)
+    if note_ids is not None:
+        stmt = stmt.where(DeliveryNote.id.in_(note_ids))
+    if projection is not None:
+        stmt = stmt.add_columns(*[c for c in projection.c if c.key != 'note_id']).join(projection,projection.c.note_id == DeliveryNote.id)
     query = text_value(filters.get('q'),'Search',200)
     if query:
         pattern = '%' + query.replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
@@ -137,21 +143,26 @@ def _card(row):
 
 
 def list_data(user, filters):
-    stmt = filtered_statement(user,filters)
+    stmt = filtered_statement(user,filters,include_details=False).with_only_columns(DeliveryNote.id)
     try: page = max(1,int(filters.get('page') or 1)); per_page = min(100,max(1,int(filters.get('per_page') or 10)))
     except (ValueError,TypeError): raise DeliveryNoteError('Page and items per page must be whole numbers.') from None
     total = db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery()))
     pages = max(1,ceil(total/per_page)); page = page if page <= pages else 1
-    items = [_card(row) for row in db.session.execute(stmt.limit(per_page).offset((page-1)*per_page))]
-    aggregate = stmt.order_by(None).subquery('dn_filtered_summary')
+    identities = list(db.session.scalars(stmt.limit(per_page).offset((page-1)*per_page)))
+    scoped = filtered_statement(user, {'sort': filters.get('sort')}, note_ids=identities)
+    items = [_card(row) for row in db.session.execute(scoped)] if identities else []
+    return {'results':items,'page':page,'per_page':per_page,'pages':pages,'total':total}
+
+
+def summary_data(user, filters):
+    aggregate = filtered_statement(user, filters).order_by(None).subquery('dn_filtered_summary')
     summary = db.session.execute(select(func.count().label('notes'),func.coalesce(func.sum(aggregate.c.total_qty),0).label('document_qty'),
         func.coalesce(func.sum(aggregate.c.pending_qty),0).label('pending_qty'),func.coalesce(func.sum(aggregate.c.uninvoiced_physical_qty),0).label('uninvoiced_physical_qty'),
         func.count().filter(aggregate.c.po_status == 'AWAITING_PO').label('awaiting_po'),func.count().filter(aggregate.c.fully_reconciled).label('fully_reconciled')).select_from(aggregate)).mappings().one()
-    return {'results':items,'page':page,'per_page':per_page,'pages':pages,'total':total,
-        'summary':{key:str(value) if key.endswith('_qty') else value for key,value in summary.items()}}
+    return {'summary':{key:str(value) if key.endswith('_qty') else value for key,value in summary.items()}}
 
 
-def detail(user, note_id):
+def detail(user, note_id, *, include_history=False):
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import note_line_coverage,note_progress,invoice_coverage_by_association
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.models import DeliveryReconciliation,DeliveryReconciliationPhysical,DeliveryReconciliationCoverage,DeliveryPhysical,DeliveryArrangement,DeliveryShipment,DeliveryCoverage
     note,lines = load_note(user,note_id)
@@ -199,8 +210,8 @@ def detail(user, note_id):
             'active':connection.revoked_correction_id is None,'revoked_correction_id':str(connection.revoked_correction_id) if connection.revoked_correction_id else None}
         result['historical_invoice_connections'].append(connection_data)
         if connection.revoked_correction_id is None:result['invoice_connections'].append(connection_data)
-    result['history'] = [{'id':str(h.id),'reference':h.history_ref,'action':h.action,'reason':h.reason,'actor':h.actor_name,'created_at':h.created_at.isoformat(),
-        'before':h.previous_values,'after':h.new_values} for h in db.session.scalars(select(DeliveryNoteHistory).where(DeliveryNoteHistory.delivery_note_id == note.id).order_by(DeliveryNoteHistory.id.desc()))]
+    result['history'] = history_data(user, note.id)['rows'] if include_history else []
+    result['history_deferred'] = not include_history
     rights = permissions(user); active = note.status == 'ACTIVE'; free = int(progress['uninvoiced_physical_qty']) > 0
     arrangements=list(db.session.execute(select(DeliveryArrangement.id,DeliveryArrangement.arrangement_ref).join(DeliveryShipment,DeliveryShipment.arrangement_id == DeliveryArrangement.id)
         .join(DeliveryCoverage,DeliveryCoverage.shipment_id == DeliveryShipment.id).join(DeliveryNoteLine,DeliveryNoteLine.id == DeliveryCoverage.delivery_note_line_id)
@@ -214,6 +225,21 @@ def detail(user, note_id):
         'download_pdf':rights['export'],'manage_connections':rights['reconcile'] and rights['invoice_view'] and bool(result['physical_rows'])}
     result['connection_scope']='DELIVERY_NOTE'
     return result
+
+
+def history_data(user, note_id, *, before=None):
+    authorize_notes(user)
+    if db.session.scalar(visible_statement(user).with_only_columns(DeliveryNote.id).where(DeliveryNote.id == note_id)) is None:
+        raise DeliveryNoteError('Delivery Note was not found in your authorized workspace and scope.')
+    stmt = select(DeliveryNoteHistory).where(DeliveryNoteHistory.delivery_note_id == note_id)
+    if before not in (None, ''):
+        stmt = stmt.where(DeliveryNoteHistory.id < integer(before, 'History cursor'))
+    rows = list(db.session.scalars(stmt.order_by(DeliveryNoteHistory.id.desc()).limit(101)))
+    more = len(rows) > 100
+    rows = rows[:100]
+    return {'rows': [{'id':str(h.id),'reference':h.history_ref,'action':h.action,'reason':h.reason,'actor':h.actor_name,
+        'created_at':h.created_at.isoformat(),'before':h.previous_values,'after':h.new_values} for h in rows],
+        'next_before': str(rows[-1].id) if more else None}
 
 
 def _page(page=1, per_page=10):

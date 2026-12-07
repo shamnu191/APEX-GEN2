@@ -286,12 +286,15 @@ def _detail_payload(transfer, *, can_return: bool = False) -> dict:
 def list_transfers():
     q = request.args.get("q", "").strip()
     page = request.args.get("page", 1, type=int)
-    stmt = transfer_out_list_statement(q)
+    stmt = transfer_out_list_statement(q, include_details=False)
     open_id = request.args.get("open_transfer", type=int)
     if open_id:
         stmt = stmt.where(TransferOut.id == open_id)
         page = 1
     transfer_page = paginate(stmt, page=page, per_page=10)
+    from .queries import transfer_card_rows
+    from SIERRA_LIFE.app.core.pagination import Page
+    transfer_page = Page(transfer_card_rows(transfer_page.items), transfer_page.page, transfer_page.per_page, transfer_page.total)
     permissions = module_permissions(current_user, "transfer_out")
     return render_template(
         "transfer_out/list.html",

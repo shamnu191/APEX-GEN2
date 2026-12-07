@@ -71,6 +71,8 @@ window.APEX_DASHBOARD_CONFIG={{ {
   'saveUrl': url_for('home.save_layout'),
   'resetUrl': url_for('home.reset_layout'),
   'previewUrl': url_for('home.widget_preview'),
+  'widgetDataUrl': url_for('home.widget_data'),
+  'optionsUrl': url_for('home.widget_options'),
   'configureUrl': url_for('home.widget_configure'),
   'itemLookupUrl': url_for('home.item_lookup'),
   'detailUrl': url_for('home.widget_details'),
@@ -80,5 +82,5 @@ window.APEX_DASHBOARD_CONFIG={{ {
 </script>
 <script src="{{ url_for('static',filename='js/attention_configure.js') }}?v=20261027" defer></script>
 <script src="{{ url_for('static', filename='js/dashboard_analytics.js') }}?v=20261201-0246-dynamic" defer></script>
-<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=20261201-0246-dynamic" defer></script>
+<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=0281" defer></script>
 {% endblock %}

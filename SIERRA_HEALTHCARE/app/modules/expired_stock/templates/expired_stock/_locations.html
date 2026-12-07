@@ -1,0 +1,1 @@
+{% for loc in locations %}<p id="expiredLocation_{{ receipt_id }}_{{ loc.id }}">{{ loc.warehouse }} · {{ loc.location }}<br>Physical {{ loc.physical }} · Held {{ loc.held }}<br>{{ loc.classification }}</p>{% else %}<p>No warehouse locations are recorded for this lot.</p>{% endfor %}

@@ -51,16 +51,27 @@ def apply_filters(stmt, state):
 
 def selection_statement(user, context):
     state = filters(context)
+    order, line, item = (model.__table__ for model in (OperationsOrder, OperationsOrderLine, Item))
     candidates = apply_operations_scope(
-        select(OperationsOrderLine.item_id)
-        .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
-        .join(Item, Item.id == OperationsOrderLine.item_id)
-        .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False),
-               OperationsOrder.is_closed.is_(False), OperationsOrder.po_status == 'Active', ~active_predicate(OperationsOrder.id, OperationsOrderLine.id), Item.is_active.is_(True),
-               item_cost_visibility_predicate(user)), user)
-    candidate_items = apply_filters(candidates, state).distinct()
-    available = available_by_item_statement(item_id_query=candidate_items).subquery("auto_eligible_available")
-    stmt = _bookable_line_base().join(available, available.c.item_id == OperationsOrderLine.item_id)
+        select(line.c.id.label('line_id'), line.c.item_id).select_from(line)
+        .join(order, order.c.id == line.c.operations_order_id)
+        .join(item, item.c.id == line.c.item_id)
+        .where(line.c.is_active.is_(True), line.c.is_cancelled.is_(False),
+               order.c.is_closed.is_(False), order.c.po_status == 'Active',
+               ~active_predicate(order.c.id, line.c.id), item.c.is_active.is_(True),
+               item_cost_visibility_predicate(user, item.c)), user)
+    # Qualify authorized line IDs before canonical quantity joins. Otherwise
+    # PostgreSQL can compare the full Sales register against DOE totals before
+    # applying a selective PO/item search. This changes only query execution;
+    # the existing bookable formulas and all final eligibility checks stay below.
+    # Explicit distinct names also keep these two generative materialized
+    # CTEs separate when a combined application reuses anonymous object IDs.
+    candidate_lines = apply_filters(candidates, state).cte('auto_candidate_lines').prefix_with('MATERIALIZED')
+    candidate_items = (select(candidate_lines.c.item_id).distinct()
+        .cte('auto_candidate_items').prefix_with('MATERIALIZED'))
+    available = available_by_item_statement(item_id_query=select(candidate_items.c.item_id)).subquery("auto_eligible_available")
+    stmt = (_bookable_line_base().join(candidate_lines, candidate_lines.c.line_id == OperationsOrderLine.id)
+        .join(available, available.c.item_id == OperationsOrderLine.item_id))
     stmt = apply_operations_scope(stmt, user).where(
         Item.is_active.is_(True), item_cost_visibility_predicate(user),
         ~active_predicate(OperationsOrder.id, OperationsOrderLine.id), ~delivery_cost_operations_line_predicate(), ordinary_po_predicate(),
@@ -77,7 +88,7 @@ def selection_statement(user, context):
         with_expression(OperationsOrderLine.stock_availability_qty, available.c.available_qty),
         joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.item),
     )
-    return apply_filters(stmt, state).order_by(*due_order())
+    return stmt.order_by(*due_order())
 
 
 def selection_page(user, context, page=1):
@@ -109,7 +120,7 @@ def authorized_lines(user, ids):
 def source_rows(item_ids, *, maximum=None):
     if not item_ids:
         return []
-    stmt = _active_source_statement(today=business_today()).add_columns(Location.warehouse_id.label("warehouse_id")).where(InventoryReceipt.item_id.in_(sorted(set(item_ids))))
+    stmt = _active_source_statement(today=business_today(),item_ids=sorted(set(item_ids))).add_columns(Location.warehouse_id.label("warehouse_id")).where(InventoryReceipt.item_id.in_(sorted(set(item_ids))))
     if maximum is not None:
         stmt = stmt.limit(maximum + 1)
     rows = [dict(row) for row in db.session.execute(stmt).mappings()]

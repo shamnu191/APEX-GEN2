@@ -15,7 +15,7 @@ def eligible_sources(warehouse_id=None, item_ids=None, *, exclude_booking_ids=()
     physical = and_(Location.location_kind == "PHYSICAL", Location.is_system.is_(False),
         or_(Warehouse.is_rack_based.is_(False), and_(Location.rack.is_not(None), Location.rack != "",
                                                      Location.level.is_not(None), Location.level != "")))
-    stmt = _active_source_statement(today=business_today(), exclude_booking_ids=exclude_booking_ids).add_columns(Location.warehouse_id).where(
+    stmt = _active_source_statement(today=business_today(), exclude_booking_ids=exclude_booking_ids, item_ids=item_ids).add_columns(Location.warehouse_id).where(
         Warehouse.id.is_not(None), Warehouse.is_active.is_(True), or_(physical, approved_aisle_clause()))
     if warehouse_id is not None:
         stmt = stmt.where(Location.warehouse_id == warehouse_id)

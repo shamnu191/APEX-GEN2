@@ -3,7 +3,7 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/transfer_wizard_0208.css') }}?v=0208">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0267" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0281" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ booking_delivery_back_url if booking_delivery_mode|default(false) else url_for('transfer_out.list_transfers') }}">← {{ booking_delivery_back_label|default('Delivery Schedule') if booking_delivery_mode|default(false) else 'Back to Transfer Out' }}</a></nav>
 
 <section class="hero-strip phase4-hero transfer-out-module-header">

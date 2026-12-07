@@ -3,8 +3,8 @@
 {% block title %}Order Request · {{ app_name }}{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/local_factory_status.css') }}?v=0122"><script src="{{ url_for('static', filename='js/local_factory_status.js') }}?v=0156" defer></script>{% endblock %}
 {% block content %}
-<section class="hero-strip phase4-hero"><div><span class="phase-tag">PROCUREMENT</span><div><h2>Order Request</h2><p>Authorized Purchase Orders · review confirmations, delivery status, and receiving progress.</p></div></div></section>
-<section class="panel procurement-workspace-panel" id="myOrdersPanel" data-status-url-template="{{ url_for('procurement.order_status', po_id=0) }}">
+<section class="hero-strip phase4-hero" data-aurora-source-heading="procurement.my_orders" hidden id="aurora-source-heading-procurement-my_orders"><div><span class="phase-tag">PROCUREMENT</span><div><h2>Order Request</h2><p>Authorized Purchase Orders · review confirmations, delivery status, and receiving progress.</p></div></div></section>
+<section class="panel procurement-workspace-panel" id="myOrdersPanel" data-status-url-template="{{ url_for('procurement.order_status', po_id=0) }}" data-aurora-source-panel="procurement.my_orders" hidden>
   <div class="panel-head"><div><p class="eyebrow">Requester Workspace</p><h2>Order Request</h2><p>Track your requests, supplier responses and delivery progress.</p></div>{% if order_request_export_urls %}<div class="toolbar-actions"><a class="btn btn-secondary" data-excel-export-choice data-full-export-url="{{ order_request_export_urls.full }}" href="{{ order_request_export_urls.filtered }}">Export Excel</a></div>{% endif %}</div>
   <form class="items-searchbar phase4-filter-toolbar apex-filterbar" method="get">
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search PO, Supplier or Product"></div>
@@ -36,6 +36,6 @@
 
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind":"order_requests","title":"Order Request","queueTitle":"Order Requests","subtitle":"Review your requests, supplier responses and delivery progress.","table":"#myOrdersPanel table","queue":["po_id","supplier","products"],"status":"current_status","facts":["requested_by","requested_date","planned_etd","total_qty"],"sums":[["Requested Quantity","total_qty"]],"primaryFilters":["status","cancellation"],"total":{{ po_page.total|tojson }},"backUrl":{{ workspace_url_for('auth.module_hub',module_key='procurement')|tojson }},"actor":{{ (current_user.id|string)|tojson }},"module":"Procurement","actionLabel":"View Request"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0164" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
 {% endblock %}
 {% block extra_scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/order_planned_etd.js') }}?v=20261022-etd-live-1" defer></script><script src="{{ url_for('static', filename='js/factory_proposal_review.js') }}?v=0122" defer></script>{% endblock %}

@@ -11,30 +11,35 @@
     'items.list_items','locations.list_locations','warehouses.list_warehouses','suppliers.list_suppliers',
     'item_types.list_item_types','po_types.list_types','hospitals.list_hospitals','hospital_codes.list_codes',
     'minimum_stock.list_levels','tasks.list_tasks','notifications.list_notifications','notifications.email_delivery_admin',
+    'inventory_entry_list.index','expired_stock.index','item_commitments.index',
     'inventory.movement_history','inventory.pending_allocation','shortage_reports.list_reports',
     'warehouse_stock_holdings.list_holdings','procurement.my_orders','local_factory_receiving.local_orders','operations.sales_approvals','admin.dashboard','admin.stock_activity','admin_reversals.history','minimum_stock.preview']);
-  if(!pages.has(endpoint))return;
+  if(!pages.has(endpoint)||document.getElementById('invoiceWorkspace'))return;
   const filterSelector='form[method="get"] select[name],form[method="get"] input[list], [data-ops-column-filter-choice],select[data-ops-column-filter],select[data-booking-column-filter],select[data-aw-invoice-filter]';
   const excluded=new Set(['sort','dir','direction','per_page','page','qty_op','expiry_operator','schedule_range','delivery_range','date_range']);
   const keyFor=el=>el.dataset.queryParam || (el.dataset.opsColumnFilter?'cf_'+el.dataset.opsColumnFilter:'') || (el.dataset.bookingColumnFilter?'cf_'+el.dataset.bookingColumnFilter:'') || el.dataset.awInvoiceFilter || el.name;
   const controls=()=>[...document.querySelectorAll(filterSelector)].filter(el=>keyFor(el)&&!excluded.has(keyFor(el))&&!el.closest('.modal'));
+  const isVisible=control=>{
+    const disclosure=control.closest('details');
+    return !control.closest('[hidden]')&&(!disclosure||disclosure.open)&&control.getClientRects().length>0;
+  };
   let controller,timer,serial=0,last='',lastFields='',pendingSignature='',lastControls=new Set();
   const overrides=new Map(),labels=new WeakMap();
-  const status=document.createElement('p');status.className='facet-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.hidden=true;
-  const showStatus=message=>{if(!status.isConnected){const anchor=[...document.querySelectorAll('.ar-queue,.aw-index,#invoiceListResults,.table-wrap')].find(node=>node.getClientRects().length&&!node.closest('[hidden]'));if(anchor){anchor.classList.add('apex-data-local-host');anchor.append(status);}}status.textContent=message;status.hidden=!message;};
-  const parameters=()=>{
+  const status=document.createElement('p');status.id='apexFacetStatus';status.className='facet-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.hidden=true;
+  const showStatus=(message,retry=false)=>{if(!status.isConnected){const control=controls().find(node=>node.getClientRects().length&&!node.closest('[hidden]'));const anchor=control?.closest('.apex-collapsible-body,form,.ar-filter');if(anchor)anchor.append(status);}status.textContent=message;status.hidden=!message;if(retry){const button=document.createElement('button');button.id='apexFacetRetry';button.type='button';button.className='btn btn-secondary btn-small';button.textContent='Retry';button.onclick=()=>refresh(true);status.append(' ',button);}};
+  const parameters=current=>{
     const params=new URLSearchParams(location.search);
     // Only the last applied URL is authoritative. Pending edits never fetch facets.
-    params.set('_facets','1');params.set('_facet_fields',[...new Set(controls().map(keyFor))].sort().join(','));
-    ['page','po_page','item_page','invoice_page','invoice_item_page','po_id','selected_invoice','format'].forEach(k=>params.delete(k));
+    params.set('_facets','1');params.set('_facet_fields',[...new Set(current.map(keyFor))].sort().join(','));
+    ['page','per_page','po_page','item_page','invoice_page','invoice_item_page','po_id','selected_invoice','format','queue_order','sort','dir','direction'].forEach(k=>params.delete(k));
     return params;
   };
   const refresh=async(force=false)=>{
-    clearTimeout(timer); const current=controls();if(!current.length)return;
+    clearTimeout(timer); const current=controls().filter(isVisible);if(!current.length)return;
     // Page layouts can move the same controls. Their DOM order is not a filter
     // change, and an in-flight response already updates the current controls.
     const replaced=current.length!==lastControls.size||current.some(el=>!lastControls.has(el));lastControls=new Set(current);
-    const params=parameters(),signature=params.toString();
+    const params=parameters(current),signature=params.toString();
     if(!force&&signature===last&&(!replaced||signature===pendingSignature))return;
     last=signature;lastFields=params.get('_facet_fields');controller?.abort();controller=new AbortController();const turn=++serial;
     pendingSignature=signature;
@@ -63,12 +68,18 @@
       }
       showStatus(!data.has_matches||conflicts?'No results match this combination. Clear or change a filter; your selections have been kept.':data.truncated?'Refine Search to see more filter values.':'');
       document.dispatchEvent(new CustomEvent('apex:facets-updated',{detail:{hasMatches:data.has_matches,endpoint}}));
-    }catch(error){if(error.name!=='AbortError'){last='';showStatus('Filter choices could not be refreshed. Your selections are unchanged; try again.');}}
+    }catch(error){if(error.name!=='AbortError'){last='';showStatus('Filter choices could not be refreshed. Your selections are unchanged.',true);}}
     finally{if(turn===serial)pendingSignature='';}
   };
-  // One initial load supplies bounded authorized options. No input/change,
-  // focus, blur, debounce or DOM-observer request cascade. Page owners may
-  // explicitly refresh applied choices; opening a dropdown never calls refresh.
-  window.ApexFacets={refresh:()=>refresh(true)};
-  refresh();
+  // Existing selected values render immediately. Choices load only while their
+  // controls are open/visible; merely opening another UI control does no work.
+  const visibleControls=()=>controls().some(isVisible);
+  const check=()=>{if(visibleControls())void refresh();else if(pendingSignature){serial++;controller?.abort();pendingSignature='';last='';showStatus('');}};
+  window.ApexFacets={refresh:()=>{last='';check();}};
+  document.addEventListener('focusin',event=>{if(event.target.matches(filterSelector))void refresh();});
+  document.addEventListener('toggle',event=>{if(event.target.matches('details'))check();},true);
+  document.addEventListener('apex:layout-sections-changed',check);
+  document.addEventListener('apex:results-updated',check);
+  for(const name of ['pagehide','apex:workspace-transition-start','apex:workspace-access-revoked'])window.addEventListener(name,()=>{serial++;controller?.abort();pendingSignature='';});
+  requestAnimationFrame(()=>requestAnimationFrame(check));
 })();

@@ -83,6 +83,17 @@ def create_application(overrides=None):
         application.config['APPLICATION_ROOT'] = '/life' if name == 'life' else '/'
         application.config['SESSION_COOKIE_PATH'] = '/life' if name == 'life' else '/'
         application.config['REMEMBER_COOKIE_PATH'] = application.config['SESSION_COOKIE_PATH']
+        # Compile code-owned table metadata once before this worker serves a
+        # request. This reads source definitions only, never business tables or
+        # an inactive workspace's records. Authorization remains request-scoped.
+        try:
+            with application.app_context():
+                registry = importlib.import_module(package + '.modules.table_layouts.registry').TABLE_REGISTRY
+                application.extensions['apex_table_metadata_revision'] = registry.revision
+        except Exception as error:
+            # Table customization is secondary. Its own endpoint reports a
+            # retryable error while ordinary business pages remain available.
+            application.logger.error('Table metadata preparation failed: workspace=%s error_type=%s', name, type(error).__name__)
         from .readiness import install
         install(application,name)
         applications[name] = application

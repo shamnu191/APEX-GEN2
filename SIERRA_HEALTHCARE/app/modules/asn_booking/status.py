@@ -5,7 +5,9 @@ proved by the same physical-owner quantities and stock-source identities used
 by the canonical stock lifecycle. No inventory or operational record is changed
 while retrieving status, including older headers whose stored status is stale.
 """
-from sqlalchemy import String, and_, case, cast, func, or_, select
+
+from apex_runtime.sql_cte import materialized_cte
+from sqlalchemy import String, and_, case, cast, func, or_, select, union_all
 
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.operations.models import (
@@ -51,16 +53,24 @@ def status_rows(asn_ids):
     # pointer. References and remarks are never used to identify a delivery.
     explicit_owner = func.coalesce(TransferOutLine.c.operations_booking_id,
         TransferOutReplacementOriginalLine.c.operations_booking_id)
-    actual_lines = (select(owners.c.id.label('owner_id'), TransferOutLine.c.id.label('line_id'),
+    actual_columns = (owners.c.id.label('owner_id'), TransferOutLine.c.id.label('line_id'),
         TransferOutLine.c.inventory_receipt_location_id.label('source_id'),
         TransferOutLine.c.item_id, TransferOutLine.c.quantity)
-        .select_from(TransferOutLine)
-        .join(TransferOut, TransferOut.c.id == TransferOutLine.c.transfer_out_id)
-        .outerjoin(TransferOutReplacementOriginalLine,
-            TransferOutReplacementOriginalLine.c.id == TransferOutLine.c.replacement_pair_id)
-        .join(owners, or_(explicit_owner == owners.c.id,
-            and_(explicit_owner.is_(None), TransferOutLine.c.transfer_out_id == owners.c.transfer_out_id)))
-        .where(TransferOut.c.status == 'Confirmed').cte())
+    def actual_base():
+        return (select(*actual_columns).select_from(TransferOutLine)
+            .join(TransferOut, TransferOut.c.id == TransferOutLine.c.transfer_out_id)
+            .where(TransferOut.c.status == 'Confirmed'))
+    direct = actual_base().join(owners, owners.c.id == TransferOutLine.c.operations_booking_id)
+    pair = (actual_base().join(TransferOutReplacementOriginalLine,
+        TransferOutReplacementOriginalLine.c.id == TransferOutLine.c.replacement_pair_id)
+        .join(owners, owners.c.id == TransferOutReplacementOriginalLine.c.operations_booking_id)
+        .where(TransferOutLine.c.operations_booking_id.is_(None)))
+    legacy = (actual_base().outerjoin(TransferOutReplacementOriginalLine,
+        TransferOutReplacementOriginalLine.c.id == TransferOutLine.c.replacement_pair_id)
+        .join(owners, owners.c.transfer_out_id == TransferOutLine.c.transfer_out_id)
+        .where(TransferOutLine.c.operations_booking_id.is_(None),
+            TransferOutReplacementOriginalLine.c.operations_booking_id.is_(None)))
+    actual_lines = union_all(direct, pair, legacy).cte()
     actual_sources = (select(actual_lines.c.owner_id, actual_lines.c.source_id,
         func.sum(actual_lines.c.quantity).label('quantity'))
         .group_by(actual_lines.c.owner_id, actual_lines.c.source_id).cte())
@@ -108,7 +118,7 @@ def status_rows(asn_ids):
         .join(TransferOutReturn, TransferOutReturn.c.id == TransferOutReturnLine.c.return_id)
         .where(TransferOutReturn.c.status == 'Confirmed', TransferOutReturnLine.c.return_qty > 0)
         .distinct().cte())
-    verified = (select(owners.c.id,
+    verified = (materialized_cte(select(owners.c.id,
         func.coalesce(and_(actual.c.quantity > 0, actual.c.quantity == owners.c.physical_qty,
             case((expected.c.sources.is_not(None), expected.c.sources == actual.c.sources),
                 else_=~owners.c.id.in_(select(item_mismatch.c.owner_id)))), False).label('complete'),
@@ -117,14 +127,14 @@ def status_rows(asn_ids):
         owners.c.id.in_(select(returns.c.owner_id)).label('returned'))
         .outerjoin(actual, actual.c.owner_id == owners.c.id)
         .outerjoin(issued, issued.c.owner_id == owners.c.id)
-        .outerjoin(expected, expected.c.owner_id == owners.c.id).cte())
-    summary = (select(children.c.asn_id,
+        .outerjoin(expected, expected.c.owner_id == owners.c.id).cte()))
+    summary = (materialized_cte(select(children.c.asn_id,
         func.count(children.c.id).label('line_count'),
         func.sum(case((and_(children.c.status == 'DELIVERED', verified.c.complete), 1), else_=0)).label('completed'),
         func.sum(case((verified.c.started, 1), else_=0)).label('started'),
         func.sum(case((or_(children.c.status == 'RETURNED', verified.c.returned), 1), else_=0)).label('returned'))
         .join(verified, verified.c.id == children.c.owner_id)
-        .group_by(children.c.asn_id).cte())
+        .group_by(children.c.asn_id).cte()))
     status = case(
         (headers.c.status.in_(RELEASED_STATES), headers.c.status),
         (or_(headers.c.status == 'Returned', summary.c.returned > 0), 'Returned'),

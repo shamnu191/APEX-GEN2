@@ -135,6 +135,7 @@ class ContextCompiler:
         self.root = Path(root)
         self.templates = {}
         self.template_errors = {}
+        self._ancestry_cache = {}
         for path in self.root.rglob('*.html'):
             parts = path.parts
             if 'templates' in parts:
@@ -177,12 +178,17 @@ class ContextCompiler:
         removed. Unknown business conditions are never executed.
         """
         from .registry import _project_markup
+        cache_key = (source, offset, json.dumps(values or {}, sort_keys=True))
+        if cache_key in self._ancestry_cache:
+            return deepcopy(self._ancestry_cache[cache_key])
         marker = '<apex-preview-source-anchor></apex-preview-source-anchor>'
         projected = _project_markup(source[:offset] + marker + source[offset:], values or {})
         position = projected.find(marker)
         if position < 0:
             return []
-        return _path(SourceTree(projected).ancestors_at(position))
+        result = _path(SourceTree(projected).ancestors_at(position))
+        self._ancestry_cache[cache_key] = result
+        return deepcopy(result)
 
     def mounted(self, context):
         name, selector = context.get('template'), context.get('mount')

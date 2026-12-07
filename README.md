@@ -1,4 +1,138 @@
-# APEX GEN2 0280
+# APEX GEN2 0283
+
+
+## Build 0283 — live warehouse and stationary Quick Modules
+
+Continue the complete 0282 application from this root. The existing 3D Warehouse
+Map uses the selected warehouse's published layout and actual Location Master
+identities, with local realistic rack, pallet, carton and industrial materials.
+Shelf details, stock search, Holding Area, damage history, reports and relocation
+use the existing authorized inventory services. Locations without saved geometry
+are identified for Layout Designer configuration; they are never placed on
+estimated shelves. Camera, walkthrough, minimap and visualization controls run in
+the browser. Warehouse assets load only on the warehouse page.
+
+Quick Modules docks inside the non-scrolling Aurora shell, immediately beside
+the actual main scrollbar. Its saved side and height survive navigation and
+resizing; only an intentional completed position change is persisted. Existing
+user/workspace preferences, cache, routes and permissions are retained.
+
+This release preserves the 0282 features below and the existing migration heads.
+No new database, migration, dependency or server process is required.
+
+## Build 0282 — compact, stable Aurora workspaces
+
+Continue the complete 0281 application from this root. This release retains the
+existing deployment configuration, database histories, business rules and
+current-page loading. It does not require a new database migration.
+
+- Invoicing retains its main Back to Operations Modules navigation. The selected
+  invoice preview now offers Full View at a dedicated Invoice-ID route. It uses
+  the same details and actions and returns to the current register state.
+- Register presentation is prepared before its first visible render. Source
+  backing tables stay hidden; a local Aurora placeholder covers initialization.
+  Saved table widths, ordering and formatting are applied before that table is
+  revealed. Selected Delivery Requests use the compact shared loading structure.
+- Quick Modules retains its database-owned shortcuts, order and dock location.
+  A small user/workspace-scoped cache restores the UI across module navigation;
+  current authorized registry metadata and compact version checks keep it current.
+- Page Info appears after Card Customization on applicable registers. Collapse
+  the page heading, description and page actions to release working height while
+  retaining navigation, filters, pagination and selected-record actions. Choices
+  save in the existing PostgreSQL user preference owner per workspace and page.
+- Healthcare Sales and Warehouse Delivery Requests share the same compact summary
+  with actual saved destination, replacement permission and complete date ranges.
+- Warehouse Holding displays Move to Holding Area. Its IDs, routes, permissions,
+  existing shortcuts and booked-stock relocation workflow are unchanged.
+
+Registers still default to 10 records. Selecting 100 loads only the current
+page's card/list information. Record details and detailed history load when
+selected or opened. No automatic first-record selection is introduced.
+
+No production deployment is performed by this package. Follow START_HERE.md or
+the existing DigitalOcean procedure for your independently verified environment.
+
+## Build 0281 — efficient ERP registers
+
+Continue the complete 0280 DigitalOcean application from this root. Sales PO,
+Inventory, Item Analysis and the remaining operational registers separate their
+matching record identities from page detail. Existing Invoice improvements and
+financial rules are retained. A normal register starts with ten records and an
+empty preview; use the numeric page-size control and press Enter to change it.
+
+Open a summary, filter section, selected record, history or stock breakdown to
+load the information that section needs. Home loads the employee's configured
+widgets independently. Page changes and card-field updates retain the Aurora
+layout; changing only card widths does not fetch business records.
+
+Elapsed temporary Sales response holds no longer reduce availability while
+waiting for the existing bounded expiry scheduler. Audited expiry transitions
+still use the original service. Indefinite physical holdings keep their existing
+release and confirmation rules. Both workspaces retain their own authoritative
+quantity rules, permissions and database transactions.
+
+Build 0281 adds two partial covering indexes for internal stock movements in each
+workspace. The Healthcare head is `20261207_0281_stock_indexes` in its selected
+local/cloud history; Life uses `life_0015_stock_indexes`. The reviewed migration
+path creates these non-unique indexes concurrently, reuses equivalent indexes
+and preserves business rows, constraints and all earlier migration files.
+
+### Permanent development rules — mandatory for current and future modules
+
+**Rule One — independent business databases.** One application and one login
+system serve two independent workspaces. Sierra Healthcare uses `defaultdb`
+through `DATABASE_URL`; Sierra Life uses `apex_sierra_life` through
+`SIERRA_LIFE_DATABASE_URL`. Keep separate SQLAlchemy sessions, transaction
+boundaries and Alembic histories, with signed outbox/inbox communication. Never
+add a module database, reporting database, cross-database business write or
+fallback from one workspace to the other.
+
+**Rule Two — permanent identities.** Every persistent entity has a PostgreSQL
+BIGINT primary key and appropriate BIGINT foreign keys. Preserve existing
+relationships and human-readable references. Cards, tables, columns and controls
+use stable technical identities. Display text and row positions are never
+substitutes for authoritative record relationships.
+
+**Rule Three — efficient loading with accurate business results.** Apply all of
+the following to every new or changed register and its related services:
+
+- Apply authorization, complete-database search, filters and deterministic
+  sorting before selecting parent IDs for the requested page. Use permanent IDs
+  as sorting tie-breakers. Default to ten records and do not automatically select
+  the first record.
+- Prepare card quantities and display fields for those IDs. Fetch details only
+  for the selected record, with bounded child pages or incremental loading.
+  Parent totals and final transactions always use all applicable children.
+- Evaluate calculated filters and sorts globally when explicitly requested.
+  Keep exact counts and authoritative invoice, DOE, booking, hold, inventory and
+  financial formulas. A display cache must never authorize a transaction.
+- Load summaries, filter options, histories, stock batches and visualizations
+  when opened. Load configured Home widgets independently. Opening Quick
+  Modules, customization, a popup or a browser tab must not reload a register.
+- Batch related lookups and use scoped aggregation, selected columns and indexed
+  EXISTS conditions. Avoid unrestricted ORM graphs, hidden off-page HTML,
+  repeated expensive queries and per-record queries for a page.
+- Keep upload validation and confirmation complete and atomic, with batched
+  lookups and bounded previews. Export the entire authorized filtered scope
+  using streamed database rows and memory-conscious workbook generation.
+- Refresh affected records or the current page after a real change. Preserve
+  applicable filters, selection and scroll. Cancel obsolete browser requests,
+  guard against out-of-order responses, and isolate a secondary error with a
+  local retry while the main register remains usable.
+- Return connections after each request and roll back failed transactions. Use
+  the existing bounded scheduler; do not move bulk maintenance into normal list
+  requests or increase workers, pools and timeouts to mask inefficient queries.
+- Check actual PostgreSQL execution plans and representative large datasets.
+  Verify before/after business results, permission scope and both workspace
+  boundaries. Add indexes only for measured access paths, without duplicates,
+  using additive migrations and the existing deployment gate.
+
+The shared request observer logs slow list/detail/report requests and significant
+database failures using workspace, endpoint, category and elapsed time. It omits
+SQL parameters and business payloads. PostgreSQL query cancellation, lock waits,
+connection exhaustion and application memory errors have distinct categories.
+Gunicorn worker timeout or process termination remains visible in the existing
+process/runtime logs. Keep the current deployment resource and pool settings.
 
 ## Build 0280 — Healthcare invoice loading
 
@@ -138,8 +272,8 @@ connection-picker labels remain unchanged. Transfer Out details show actual Area
 Facility Name and Delivery Mode from immutable confirmation snapshots or original
 source evidence, preserving distinct values and historical destinations.
 
-The included Healthcare head is 20261207_0280_invoice_paging in both independent
-local/cloud histories. Sierra Life's head is life_0014_quick_modules. Existing deployment
+The included Healthcare head is 20261207_0281_stock_indexes in both independent
+local/cloud histories. Sierra Life's head is life_0015_stock_indexes. Existing deployment
 configuration is unchanged; apply pending migrations through the approved gate.
 The two additive 0273 revisions retain Delivery Note descriptions and planned
 PO sources, then add revision references for audited PO connection corrections.

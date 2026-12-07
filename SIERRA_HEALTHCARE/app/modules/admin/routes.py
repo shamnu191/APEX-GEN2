@@ -112,8 +112,10 @@ def dashboard():
     admin_count = db.session.execute(
         select(func.count(User.id)).where(User.is_admin.is_(True), User.is_active.is_(True))
     ).scalar_one()
-    module_options = db.session.execute(select(AuditEvent.module).distinct().order_by(AuditEvent.module)).scalars().all()
-    action_options = db.session.execute(select(AuditEvent.action).distinct().order_by(AuditEvent.action)).scalars().all()
+    # Facets provide complete authorized choices on demand; keep URL selections
+    # visible without scanning historical audit values during the first page.
+    module_options = [request.args['module']] if request.args.get('module') else []
+    action_options = [request.args['action']] if request.args.get('action') else []
 
     return render_template(
         "admin/dashboard.html",

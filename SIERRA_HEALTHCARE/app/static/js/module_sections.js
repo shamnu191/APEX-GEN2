@@ -15,14 +15,14 @@
   }saving=false;
  }
  function wrap(kind,elements){if(sections.has(kind)&&!sections.get(kind).isConnected)sections.delete(kind);if(!elements.length||sections.has(kind))return;
-  const box=document.createElement('details');box.className='apex-collapsible';box.dataset.moduleSection=kind;box.open=config[kind];
-  const heading=document.createElement('summary'),caption=document.createElement('span');
+  const box=document.createElement('details');box.className='apex-collapsible';box.id='apex-section-'+kind;box.dataset.moduleSection=kind;box.open=config[kind];
+  const heading=document.createElement('summary'),caption=document.createElement('span');heading.id=box.id+'-heading';
   const moduleName=config.key.split('.')[0];caption.textContent=kind==='filters'?'Search & Filters':/asn/.test(moduleName)?'ASN Summary':/inventory|commitment|expired/.test(moduleName)?'Inventory Summary':/invoice/.test(moduleName)?'Invoice Summary':/delivery|transfer|shipment|receipt/.test(moduleName)?'Delivery Summary':'Order Summary';heading.append(caption);
   const body=document.createElement('div');body.className='apex-collapsible-body';box.append(heading,body);
   elements[0].before(box);elements.forEach(el=>body.append(el));sections.set(kind,box);
   if(kind==='filters'){
    const indicator=document.createElement('span');indicator.dataset.activeFilterCount='';heading.append(indicator);
-   const clear=document.createElement('button');clear.type='button';clear.className='apex-section-clear';clear.textContent='Clear Filters';clear.dataset.clearFilters='';heading.append(clear);
+   const clear=document.createElement('button');clear.type='button';clear.id=box.id+'-clear';clear.className='apex-section-clear';clear.textContent='Clear Filters';clear.dataset.clearFilters='';heading.append(clear);
    clear.onclick=event=>{event.preventDefault();event.stopPropagation();const form=body.querySelector('form')||box.closest('form');if(!form)return;const special=form.querySelector('#aaDraftClear');if(special){special.click();return;}if(window.ApexResults?.clear)window.ApexResults.clear(form);else{for(const input of form.elements){if(input.name&&!ignored.has(input.name)){if(input.type==='checkbox'||input.type==='radio')input.checked=false;else input.value='';}}}form.requestSubmit();};
   }
   box.addEventListener('toggle',()=>{if(config[kind]===box.open)return;config[kind]=box.open;pending[kind]=box.open;void persist();document.dispatchEvent(new Event('apex:layout-sections-changed'));});
@@ -43,7 +43,7 @@
     const summary=box.querySelector(':scope>summary'),control=document.createElement('div'),button=document.createElement('button');
     control.className='apex-section-control';button.type='button';button.className='apex-section-toggle';
     box.id=box.id||'apex-section-'+(box.dataset.moduleSection||'cards');
-    button.setAttribute('aria-controls',box.id);button.setAttribute('aria-expanded',String(box.open));
+    button.id=box.id+'-toggle';control.id=box.id+'-control';button.setAttribute('aria-controls',box.id);button.setAttribute('aria-expanded',String(box.open));
     const marker=document.createElement('span');marker.className='apex-section-chevron';marker.setAttribute('aria-hidden','true');marker.textContent='▸';button.append(marker);
     // Move the original caption/indicator, keeping the Clear action outside the
     // toggle button. Forms, values, listeners and details state remain intact.
@@ -74,8 +74,9 @@
   filters.forEach(el=>el.querySelectorAll('a[data-excel-export-choice],a[data-excel-download],a[href*="export"],a[href$=".xlsx"]').forEach(link=>{const toolbar=document.createElement('div');toolbar.className='apex-visible-actions';el.before(toolbar);toolbar.append(link);}));
   wrap('filters',filters);const sum=sections.get('summary'),filter=sections.get('filters');compact();label();
  }
- function schedule(){if(!queued){queued=true;requestAnimationFrame(scan);}}
+ function schedule(){if(!queued){queued=true;queueMicrotask(scan);}}
  document.addEventListener('apex:side-cards-ready',schedule);document.addEventListener('apex:card-customization-ready',schedule);document.addEventListener('apex:queue-ready',schedule);document.addEventListener('apex:results-updated',schedule);document.addEventListener('apex:invoice-results-updated',schedule);
  new MutationObserver(changes=>{if(changes.some(m=>[...m.addedNodes].some(n=>n.nodeType===1&&(n.matches('form,.ar-kpis,.wf-stats,.aw-stats,[data-card-customization]')||n.querySelector('form,.ar-kpis,.wf-stats,.aw-stats,[data-card-customization]')))))schedule();}).observe(main,{childList:true,subtree:true});
+ window.ApexModuleSections={scan};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',schedule);else schedule();
 })();

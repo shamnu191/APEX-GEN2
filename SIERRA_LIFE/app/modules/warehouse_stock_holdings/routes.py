@@ -8,7 +8,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload
 
 from SIERRA_LIFE.app.core.models import User
-from SIERRA_LIFE.app.core.pagination import Page
+from SIERRA_LIFE.app.core.pagination import Page, paginate
 from SIERRA_LIFE.app.core.security import module_permissions, permission_required
 from SIERRA_LIFE.app.core.timezone import business_today, format_business_date, format_business_datetime
 from SIERRA_LIFE.app.extensions import db
@@ -27,7 +27,7 @@ from .models import (WarehouseStockHolding as Holding, WarehouseStockHoldingLine
                      WarehouseStockHoldingPosition as Position, WarehouseStockHoldingTransfer as TransferLink,
                      WarehouseHoldingAction as Action, WarehouseHoldingActionLine as ActionLine)
 from .queries import holding_totals_subquery, current_line_balances
-from .reporting import holding_filter_values, apply_holding_filters, holding_order
+from .reporting import holding_filter_values, apply_holding_filters, holding_order, holding_identity_statement
 from .services import create_holding, release_holding, cancel_holding, transfer_holding, exact_transfer_allowed, request_definitely_not_applied
 
 bp = Blueprint("warehouse_stock_holdings", __name__, url_prefix="/warehouse/holdings", template_folder="templates")
@@ -79,27 +79,46 @@ def list_holdings():
     if request.args.get("_facets") == "1":
         from SIERRA_LIFE.app.core.facets import holding_facets
         return holding_facets(current_user)
-    totals = holding_totals_subquery()
-    stmt = (select(Holding, totals.c.total_items, totals.c.original, totals.c.remaining, totals.c.effective_status)
-            .join(totals, totals.c.holding_id == Holding.id)
-            .options(joinedload(Holding.warehouse), joinedload(Holding.creator)))
     try:
         filters = holding_filter_values(request.args)
     except ValueError as exc:
         return jsonify(ok=False, message=str(exc)), 400
     q, status, warehouse_id = filters["q"], filters["status"], filters["warehouse_id"]
     sort, direction = filters["sort"], filters["direction"]
-    stmt = apply_holding_filters(stmt, totals, filters).order_by(*holding_order(totals, filters))
     from SIERRA_LIFE.app.core.queue_sort import chronological
+    identities = chronological(holding_identity_statement(filters), Holding.created_at, Holding.id)
+    identity_page = paginate(identities, request.args.get('page', 1), per_page=10)
+    ids = identity_page.items
+    totals = holding_totals_subquery(holding_ids=ids)
+    stmt = (select(Holding, totals.c.total_items, totals.c.original, totals.c.remaining, totals.c.effective_status)
+            .join(totals, totals.c.holding_id == Holding.id).where(Holding.id.in_(ids))
+            .options(joinedload(Holding.warehouse), joinedload(Holding.creator))
+            .order_by(*holding_order(totals, filters)))
     stmt = chronological(stmt, Holding.created_at, Holding.id)
-    page = _page_rows(stmt)
-    warehouses = list(db.session.scalars(select(Warehouse).order_by(Warehouse.warehouse_code)))
-    suppliers = list(db.session.execute(select(Supplier.id, Supplier.name).where(Supplier.is_active.is_(True)).order_by(Supplier.name)))
-    item_types = list(db.session.scalars(select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.name)))
+    page = Page(list(db.session.execute(stmt).mappings()) if ids else [], identity_page.page,
+                identity_page.per_page, identity_page.total)
+    warehouses = list(db.session.scalars(select(Warehouse).where(Warehouse.id == warehouse_id))) if warehouse_id else []
     return render_template("warehouse_stock_holdings/list.html", holdings_page=page, q=q, status=status,
                            statuses=STATES, warehouse_id=warehouse_id, warehouses=warehouses,
-                           suppliers=suppliers, item_types=item_types, rights=_rights(), sort=sort,
+                           suppliers=(), item_types=(), rights=_rights(), sort=sort,
                            direction=direction, report_filters=filters, today=business_today().isoformat())
+
+
+@bp.get("/options")
+@login_required
+@view_required
+@permission_required("warehouse_holding_create", "edit")
+def create_options():
+    """Creation metadata is read only after the existing Holding dialog opens."""
+    warehouses = db.session.execute(select(Warehouse.id, Warehouse.warehouse_code, Warehouse.warehouse_name)
+        .where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code, Warehouse.id))
+    suppliers = db.session.execute(select(Supplier.id, Supplier.name)
+        .where(Supplier.is_active.is_(True)).order_by(Supplier.name, Supplier.id))
+    types = db.session.execute(select(ItemType.id, ItemType.name)
+        .where(ItemType.is_active.is_(True)).order_by(ItemType.name, ItemType.id))
+    return jsonify(ok=True, warehouses=[{'id': str(row.id), 'label': f'{row.warehouse_code} · {row.warehouse_name}'} for row in warehouses],
+                   suppliers=[{'id': str(row.id), 'label': row.name} for row in suppliers],
+                   item_types=[{'id': str(row.id), 'label': row.name} for row in types])
 
 
 @bp.get("/export.xlsx")
@@ -231,8 +250,11 @@ def history(holding_id):
 @permission_required("warehouse_holding_create", "edit")
 def lookup(kind):
     try:
+        if kind not in {"items", "batches", "locations"}:
+            return jsonify(ok=False, message="Unknown selector."), 404
         wid = whole(request.args.get("warehouse_id"), "Warehouse")
-        stmt = _active_source_statement(today=business_today()).where(Location.warehouse_id == wid)
+        selected_item = whole(request.args.get("item_id"), "Item") if kind != "items" else None
+        stmt = _active_source_statement(today=business_today(), item_ids=[selected_item] if selected_item else None).where(Location.warehouse_id == wid)
         # The canonical selector already revalidates Item/Location/lot status.
         supplier_id = request.args.get("supplier_id", type=int)
         type_id = request.args.get("item_type_id", type=int)

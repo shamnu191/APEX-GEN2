@@ -125,7 +125,7 @@ def _policy(endpoint: str, *, view: Iterable[str] = (), get_edit: Iterable[str] 
 _ENDPOINT_POLICIES["home.dashboard"] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 for ep in ("home.save_layout", "home.reset_layout", "home.widget_preview", "home.widget_configure"):
     _ENDPOINT_POLICIES[ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
-for ep in ("home.item_lookup", "home.widget_catalog"):
+for ep in ("home.item_lookup", "home.widget_catalog", "home.widget_data", "home.widget_options"):
     _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 
 # Authenticated self-service account pages. These routes never accept another
@@ -198,6 +198,8 @@ for ep in ("item_types.list_item_types", "item_types.item_type_details"):
 for ep in ("item_types.create_item_type_route", "item_types.update_item_type_route"):
     _policy(ep, edit=("item_types",))
 _policy("items.lookup_suppliers", get_edit=("items",))
+_policy("items.lookup_item_types", get_edit=("items",))
+_policy("items.import_preview", get_edit=("items",))
 
 # Inventory, Direct Entry and Pending Allocation are distinct page permissions.
 for ep in (
@@ -259,7 +261,7 @@ _policy("delivery_requests.requester_resubmit", edit=("operations_delivery_reque
 # Warehouse Holding is isolated from receiving and physical placement permissions.
 for ep in ("warehouse_stock_holdings.list_holdings", "warehouse_stock_holdings.details", "warehouse_stock_holdings.history", "warehouse_stock_holdings.export_holdings"):
     _policy(ep, view=("warehouse_stock_holdings",))
-for ep in ("warehouse_stock_holdings.new_holding", "warehouse_stock_holdings.lookup"):
+for ep in ("warehouse_stock_holdings.new_holding", "warehouse_stock_holdings.lookup", "warehouse_stock_holdings.create_options"):
     _policy(ep, get_edit=("warehouse_holding_create",), edit=("warehouse_holding_create",))
 _policy("warehouse_stock_holdings.release", edit=("warehouse_holding_release",))
 _policy("warehouse_stock_holdings.cancel", edit=("warehouse_holding_cancel",))
@@ -562,3 +564,8 @@ _ENDPOINT_POLICIES["inventory.save_item_analysis_preferences"] = {"POST": (("inv
 
 # Own UI-only list preferences; does not grant access to list records.
 _ENDPOINT_POLICIES["list_pagination.save_preference"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
+_ENDPOINT_POLICIES["page_info.save_preference"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
+
+_policy('operations.tracking_summary',view=('operations_order_tracking',))
+
+_policy("locations.upload_preview", get_edit=("locations",))

@@ -138,6 +138,9 @@ def delivery_timing_changed(offer):
 
 
 def _has_converted_booking(request_row):
+    cached = getattr(request_row, "_apex_has_converted_booking", None)
+    if cached is not None:
+        return bool(cached)
     if getattr(request_row, "booking_header", None) is not None:
         return True
     # Earlier bookings retained the exact source DRQ Line FK without setting the

@@ -70,6 +70,7 @@ def bootstrap():
     if selected and (not selected.isascii() or not selected.isdigit()):selected=None
     return {'user_id':str(current_user.id),'today':business_today().isoformat(),'permissions':services.permissions(current_user),'filters':filters(),'selected_id':selected,
         'urls':{'home':url_for('delivery_notes.list_notes'),'list':url_for('delivery_notes.api_list'),'add':url_for('delivery_notes.add_note'),
+            'summary':url_for('delivery_notes.api_summary'),'history':template('delivery_notes.api_history'),
             'detail':template('delivery_notes.api_detail'),'amend':template('delivery_notes.amend_note'),'cancel':template('delivery_notes.cancel_note'),
             'pdf':template('delivery_notes.download_pdf'),'reconcile':template('delivery_notes.reconcile_note'),
             'preview':url_for('delivery_notes.preview_note'),'create':url_for('delivery_notes.confirm_note'),
@@ -139,11 +140,25 @@ def reconcile_note(note_id):
 def api_list():return jsonify(ok=True,**queries.list_data(current_user,filters()),preferences=card_config())
 
 
+@bp.get('/api/summary')
+@login_required
+@view_required
+@api
+def api_summary():return jsonify(ok=True,**queries.summary_data(current_user,filters()))
+
+
+@bp.get('/api/<int:note_id>/history')
+@login_required
+@view_required
+@api
+def api_history(note_id):return jsonify(ok=True,**queries.history_data(current_user,note_id,before=request.args.get('before')))
+
+
 @bp.get('/api/<int:note_id>')
 @login_required
 @view_required
 @api
-def api_detail(note_id):return jsonify(ok=True,note=queries.detail(current_user,note_id))
+def api_detail(note_id):return jsonify(ok=True,note=queries.detail(current_user,note_id,include_history=False))
 
 
 @bp.route('/api/preferences',methods=['GET','POST'])

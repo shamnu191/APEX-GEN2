@@ -223,7 +223,7 @@ html[data-theme="dark"] .warehouse-search-message.is-error{
 }
 
 /* 0241 selected-location inventory: item identities above exact physical lots. */
-.warehouse-item-table th:first-child{width:100%}.warehouse-item-table th,.warehouse-item-table td{font-size:11px!important;padding:9px 10px!important;text-align:left!important;line-height:1.4;white-space:normal;overflow-wrap:anywhere;color:var(--text)}
+.warehouse-item-table>thead>tr>th:first-child{width:100%}.warehouse-item-table>thead>tr>th,.warehouse-item-table>tbody>tr>td{font-size:11px!important;padding:9px 10px!important;text-align:left!important;line-height:1.4;white-space:normal;overflow-wrap:anywhere;color:var(--text)}
 .warehouse-item-table .is-item-selectable{cursor:pointer}.warehouse-item-table .is-item-selectable:hover td{background:var(--hover)}.warehouse-item-table .is-selected-item td{background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent,#009b80)}
 .warehouse-item-table tr:focus-visible,.warehouse-batch-table tr:focus-visible{outline:2px solid var(--accent,#009b80);outline-offset:-2px}
 .warehouse-stock-head{flex-wrap:wrap}.warehouse-stock-head strong{font-size:11px}.warehouse-stock-head span{font-size:10px}.warehouse-stock-table-wrap:has(.warehouse-item-table){max-height:205px;overflow-x:hidden}
@@ -240,3 +240,118 @@ html[data-theme="dark"] .warehouse-search-message.is-error{
 
 .warehouse-item-table thead th{background:var(--surface-raised);color:var(--text-muted)}
 .warehouse-stock-pagination[hidden],.warehouse-stock-table-wrap[hidden],.warehouse-stock-empty[hidden],#warehouseBatchItem[hidden]{display:none!important}
+
+/* 0283: compact realistic warehouse controls within the existing Aurora shell. */
+.warehouse-map-toolbar{gap:10px;padding:12px 14px;flex-wrap:wrap}
+.warehouse-map-toolbar-copy{min-width:180px;flex:1}
+.warehouse-map-view-buttons{flex:2;min-width:340px}
+.warehouse-map-body{grid-template-columns:minmax(0,1fr) 310px;align-items:stretch;height:clamp(520px,68vh,820px);min-height:0}
+.warehouse-map-stage{height:100%;min-height:0;max-height:none}
+.warehouse-map-inspector{display:block;min-height:0;max-height:100%;overflow-y:auto;overscroll-behavior:contain;padding:14px;background:var(--surface-raised)}
+.warehouse-map-stage>canvas{position:absolute;inset:0;width:100%;height:100%}
+.warehouse-scene-toolbar{position:absolute;z-index:6;left:12px;top:12px;display:flex;align-items:center;gap:2px;flex-wrap:wrap;max-width:calc(100% - 24px);padding:5px;border:1px solid #cadde6;border-radius:10px;background:rgba(250,254,255,.94);box-shadow:0 3px 12px #24394a14;backdrop-filter:blur(9px)}
+.warehouse-scene-btn{appearance:none;min-height:29px;border:0;border-radius:6px;background:transparent;color:#456a7b;font-family:inherit;font-size:10px;font-weight:600;line-height:1.2;padding:6px 9px;cursor:pointer;white-space:nowrap}
+.warehouse-scene-btn:hover,.warehouse-scene-btn.is-active{background:#e4f0f3;color:#13627a}
+.warehouse-scene-btn:disabled{opacity:.45;cursor:default}
+.warehouse-scene-divider{width:1px;height:18px;margin:0 3px;background:#d5e3e8}
+.warehouse-scene-actions{position:absolute;z-index:6;right:12px;bottom:12px;display:flex;gap:2px;background:rgba(250,254,255,.96);border:1px solid #d0dfe5;border-radius:9px;padding:5px;box-shadow:0 4px 18px #1a293618}
+.warehouse-scene-actions button{display:grid;place-items:center;width:30px;height:28px;border:0;border-radius:5px;background:transparent;color:#4a6678;font:600 17px/1 system-ui;cursor:pointer}
+.warehouse-scene-actions button:hover,.warehouse-scene-actions button[aria-pressed="true"]{background:#e9eff5;color:#5c45ae}
+.warehouse-scene-help{position:absolute;z-index:5;left:12px;bottom:42px;display:grid;gap:5px;max-width:270px;padding:12px 14px;border:1px solid #cfdee5;border-radius:10px;background:rgba(248,253,255,.94);box-shadow:0 8px 24px #35435412;pointer-events:none;color:#294454}
+.warehouse-scene-help strong{font-size:13px}.warehouse-scene-help>span{font-size:10px;line-height:1.5;color:#688396}.warehouse-scene-help small{font-size:9px;line-height:1.4;color:#79909f}
+.warehouse-mini-map{position:absolute;z-index:5;right:12px;bottom:61px;width:178px;padding:9px;border:1px solid #d1e0e7;border-radius:9px;background:rgba(249,253,255,.94);box-shadow:0 8px 24px #35435412}
+.warehouse-mini-map>div{display:flex;justify-content:space-between;gap:6px;font-size:7px;line-height:1.4;color:#6b8c9f;margin-bottom:5px}.warehouse-mini-map strong{font-size:7px;text-transform:uppercase;letter-spacing:.06em}.warehouse-mini-map canvas{position:static;width:100%;height:auto;border:1px solid #cad9e0;cursor:crosshair;touch-action:manipulation}
+.warehouse-walk-pad{position:absolute;z-index:7;left:14px;bottom:125px;display:grid;grid-template-columns:repeat(3,34px);grid-template-rows:repeat(2,34px);gap:4px}
+.warehouse-walk-pad button{border:1px solid #bfd3df;border-radius:7px;background:rgba(249,253,255,.96);color:#356476;font:700 19px/1 system-ui;touch-action:none;cursor:pointer;user-select:none}.warehouse-walk-pad button:active{background:#d1eee7}.warehouse-walk-pad button:first-child{grid-column:2}.warehouse-walk-pad button:nth-child(2){grid-column:1;grid-row:2}.warehouse-walk-pad button:nth-child(3){grid-column:2;grid-row:2}.warehouse-walk-pad button:nth-child(4){grid-column:3;grid-row:2}
+.warehouse-scene-help[hidden],.warehouse-mini-map[hidden],.warehouse-walk-pad[hidden],.warehouse-selection-empty[hidden],.warehouse-status-totals[hidden]{display:none!important}
+.warehouse-selection-empty{font-size:10px;color:var(--muted);margin:0 0 12px}
+.warehouse-selection-actions{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0}
+.warehouse-level-controls{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}.warehouse-level-controls:empty{display:none}.warehouse-level-controls button{min-width:34px;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--surface-soft);color:var(--text-secondary);font-size:10px;cursor:pointer}.warehouse-level-controls button[aria-pressed="true"]{border-color:var(--accent,#008d78);background:var(--accent-soft,#e5f5f0);color:var(--accent,#008d78)}
+.warehouse-stock-table-wrap:has(.warehouse-item-table){max-height:none;overflow:visible}.warehouse-item-table{table-layout:fixed}.warehouse-item-table .warehouse-item-name{display:block;font-weight:650;color:var(--text)}.warehouse-item-table .warehouse-item-quantity{display:flex;justify-content:space-between;margin-top:5px;color:var(--muted);font-size:10px}.warehouse-item-table .warehouse-item-quantity strong{font-size:10px;white-space:nowrap;color:var(--text)}
+.warehouse-inline-batches>td{padding:0!important;background:var(--surface-soft)}.warehouse-inline-batches .warehouse-item-batches{border:0}.warehouse-inline-batches .warehouse-stock-head{background:var(--surface-soft)}.warehouse-item-batches[hidden]{display:none!important}.warehouse-item-batches .warehouse-stock-table-wrap{max-height:320px;overflow:auto}.warehouse-item-batches .warehouse-batch-table th{white-space:normal}
+.warehouse-status-totals{display:grid;gap:7px;margin-top:12px}.warehouse-status-total{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;font-size:10px;color:var(--text-secondary)}.warehouse-status-total strong{font-variant-numeric:tabular-nums;font-size:10px}.warehouse-status-meter{grid-column:1/-1;height:4px;border-radius:3px;background:var(--surface-muted);overflow:hidden}.warehouse-status-meter>i{display:block;height:100%;border-radius:3px;background:var(--accent,#0da68b)}.warehouse-status-total[data-kind="expired_qty"] .warehouse-status-meter>i{background:#bc685c}.warehouse-status-total[data-kind="booking_allocated_qty"] .warehouse-status-meter>i{background:#7d85ca}.warehouse-status-total[data-kind="warehouse_held_qty"] .warehouse-status-meter>i{background:#b08abd}
+.warehouse-legend-swatch.is-search{background:#f2d273;border-color:#d8a733}
+.warehouse-status-legend{grid-template-columns:repeat(2,1fr)!important}.warehouse-phase-note{padding:10px}.warehouse-phase-note span{font-size:10px;line-height:1.5}
+.warehouse-map-stage.is-walking>canvas{cursor:move}.warehouse-map-stage:fullscreen{background:#e8f0f5}
+body.warehouse-3d-fullview .warehouse-map-body{height:auto;grid-template-columns:minmax(0,1fr) 310px}
+body.warehouse-3d-fullview .warehouse-map-toolbar{max-height:24vh;overflow-y:auto}
+body.warehouse-3d-fullview .warehouse-fullview-warehouse-control{display:flex;align-items:end;gap:7px}
+body.warehouse-3d-fullview .warehouse-management-bar{flex:none;max-height:15vh;overflow:auto}
+html[data-theme="dark"] .warehouse-scene-toolbar,html[data-theme="dark"] .warehouse-scene-actions,html[data-theme="dark"] .warehouse-scene-help,html[data-theme="dark"] .warehouse-mini-map,html[data-theme="dark"] .warehouse-walk-pad button{background:rgba(27,43,54,.94);border-color:#3e5665;color:#cadce5}
+html[data-theme="dark"] .warehouse-scene-btn,html[data-theme="dark"] .warehouse-scene-actions button{color:#bbd0da}html[data-theme="dark"] .warehouse-scene-btn.is-active,html[data-theme="dark"] .warehouse-scene-btn:hover,html[data-theme="dark"] .warehouse-scene-actions button:hover{background:#314e5b;color:#d9f3f4}html[data-theme="dark"] .warehouse-scene-help>span,html[data-theme="dark"] .warehouse-scene-help small{color:#9fb6c3}
+@media(max-width:1100px){.warehouse-map-body,body.warehouse-3d-fullview .warehouse-map-body{grid-template-columns:minmax(0,1fr) 280px}.warehouse-scene-help{max-width:210px}.warehouse-mini-map{width:155px}.warehouse-scene-btn{padding:6px;font-size:9px}}
+@media(max-width:760px){.warehouse-map-view-buttons{min-width:0;justify-content:flex-start}.warehouse-map-body{display:grid;grid-template-columns:1fr;height:auto;max-height:none}.warehouse-map-stage{height:62vh;min-height:420px}.warehouse-map-inspector{max-height:55vh;border-top:1px solid var(--line)}.warehouse-scene-toolbar{top:8px;left:8px;max-width:calc(100% - 16px)}.warehouse-scene-help{bottom:44px;max-width:170px;padding:9px}.warehouse-scene-help small{display:none}.warehouse-mini-map{width:126px;right:8px;bottom:58px}.warehouse-scene-actions{right:8px;bottom:8px}.warehouse-scene-actions button{width:27px}.warehouse-selection-actions{flex-wrap:nowrap}body.warehouse-3d-fullview .warehouse-map-body{display:grid;grid-template-columns:minmax(0,1fr) 240px;overflow:hidden}body.warehouse-3d-fullview .warehouse-map-inspector{border-top:0;border-left:1px solid var(--line);max-height:100%;padding:10px}body.warehouse-3d-fullview .warehouse-map-stage{min-height:0!important;height:auto!important}body.warehouse-3d-fullview .warehouse-scene-help{display:none}body.warehouse-3d-fullview .warehouse-mini-map{width:110px}}
+@media(max-width:520px){body.warehouse-3d-fullview .warehouse-map-body{display:block;overflow:auto}body.warehouse-3d-fullview .warehouse-map-stage{height:60vh!important;min-height:350px!important}body.warehouse-3d-fullview .warehouse-map-inspector{max-height:45vh}.warehouse-mini-map{width:115px}.warehouse-scene-help{max-width:150px;font-size:9px}.warehouse-scene-help strong{font-size:11px}}
+
+/* Full View remains an overlay inside the non-scrolling ERP frame. The same
+   live panel is restored at its original location on exit without data reload. */
+body.warehouse-3d-fullview #apexErpContainer{position:relative;height:100%!important;min-height:0!important;overflow:hidden}
+body.warehouse-3d-fullview #apexErpContainer>#warehouseMapApp{position:absolute;inset:0;width:auto;height:auto;z-index:1400;border-radius:inherit;overflow:hidden}
+body.warehouse-3d-fullview #apexErpContainer>.topbar{display:none!important}
+body.warehouse-3d-fullview #apexMainContent{height:auto!important;min-height:0!important;overflow:hidden!important}
+#apexErpContainer:fullscreen{width:100vw!important;height:100dvh!important;border:0;border-radius:0}
+
+/* The inline batch grid shares the width of the selected item, even in
+   Full View. Allow long references and quantities to grow vertically. */
+#warehouseItemBatches,
+#warehouseStockPanel .warehouse-item-table,
+#warehouseBatchTableWrap {
+  box-sizing:border-box;
+  width:100%;
+  max-width:100%;
+  min-width:0;
+}
+#warehouseStockRows>tr.warehouse-inline-batches>td{padding:0!important;min-width:0}
+#warehouseBatchTableWrap {
+  overflow-y:auto;
+  overflow-x:hidden;
+  overscroll-behavior:contain;
+  container-type:inline-size;
+}
+#warehouseBatchTable {
+  width:100%!important;
+  min-width:0!important;
+  max-width:100%!important;
+  table-layout:fixed!important;
+  border-collapse:collapse;
+  border-spacing:0;
+}
+#warehouseBatchTable :is(th,td) {
+  box-sizing:border-box;
+  width:auto!important;
+  min-width:0!important;
+  max-width:none!important;
+  padding:6px 3px!important;
+  font-size:10.5px!important;
+  line-height:1.35;
+  vertical-align:middle;
+  text-align:center!important;
+  white-space:normal!important;
+  overflow-wrap:anywhere!important;
+  word-break:normal!important;
+  font-variant-numeric:tabular-nums;
+}
+#warehouseBatchTable :is(th,td) > span {
+  white-space:normal!important;
+  overflow-wrap:anywhere!important;
+}
+#warehouseBatchTable :is(thead,tbody) :is(th,td):first-child {
+  padding-left:6px!important;
+  text-align:left!important;
+}
+#warehouseBatchTable :is(th,td):last-child,
+#warehouseBatchTable tfoot th {
+  text-align:right!important;
+  padding-right:6px!important;
+}
+#warehouseBatchTable tfoot td{font-weight:700}
+@container (max-width:260px) {
+  #warehouseBatchTable :is(th,td) {padding:5px 2px!important;font-size:10px!important;letter-spacing:0}
+  #warehouseBatchTable :is(thead,tbody) :is(th,td):first-child {padding-left:4px!important}
+  #warehouseBatchTable :is(th,td):last-child {padding-right:4px!important}
+}
+.warehouse-status-legend .warehouse-legend-carton{flex:0 0 14px;box-sizing:border-box;height:11px}
+.warehouse-status-legend .warehouse-legend-carton.is-expired{background:#fff;border-color:#98a7b6}
+.warehouse-status-legend .warehouse-legend-carton.is-mixed{background:linear-gradient(to right,#bb854d 50%,#fff 50%);border-color:#938572}
+#warehouseSelectedStatus.is-mixed{background:#fff1d9;color:#805514;border-color:#ead1a3}
+#warehouseSelectedStatus.is-expired{background:#fcece9;color:#943b33;border-color:#efc5be}

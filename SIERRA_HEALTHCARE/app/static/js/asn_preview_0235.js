@@ -2,8 +2,8 @@
   'use strict';
   const requestKey=()=>{const bytes=crypto.getRandomValues(new Uint8Array(16));return [...bytes].map(x=>x.toString(16).padStart(2,'0')).join('');};
   let mountedRoot=null;
-  function mount(){if(mountedRoot&&!mountedRoot.isConnected){mountedRoot._asnAbort?.abort();mountedRoot=null;}for(const root of document.querySelectorAll('[data-asn-editor]')){
-    mountedRoot=root;window.ApexASNReviewMount?.(root);window.ApexASNClosureMount?.(root);window.ApexASNEditorMount?.(root);window.ApexBusinessDates?.mount(root);
+  function mount(){if(mountedRoot&&!mountedRoot.isConnected){mountedRoot._asnAbort?.abort();mountedRoot._asnLineAbort?.abort();mountedRoot=null;}for(const root of document.querySelectorAll('[data-asn-editor]')){
+    mountedRoot=root;window.ApexASNLinePagesMount?.(root);window.ApexASNReviewMount?.(root);window.ApexASNClosureMount?.(root);window.ApexASNEditorMount?.(root);window.ApexBusinessDates?.mount(root);
     if(root.dataset.reopenReady)continue;root.dataset.reopenReady='1';
     const button=root.querySelector('[data-asn-reopen]');if(!button)continue;
     const modal=root.querySelector('#asnReopenDialog'),reason=root.querySelector('#asnReopenReason'),status=root.querySelector('#asnReopenStatus'),date=root.querySelector('#asnReopenDate'),confirm=root.querySelector('#asnReopenConfirm'),error=root.querySelector('#asnReopenError');
@@ -47,3 +47,11 @@
   };
   for(const e of ['DOMContentLoaded','apex:asn-preview-ready'])document.addEventListener(e,mount);mount();
 })();
+
+// Additional history batches stay local to the selected ASN disclosure.
+document.addEventListener('click', event => {
+ const button=event.target.closest('[data-asn-history-next]');if(!button)return;
+ event.preventDefault();const target=document.createElement('div');
+ target.id=button.id+'-page';target.dataset.apexLazyUrl=button.dataset.asnHistoryNext;
+ target.dataset.apexLazyContext='none';button.replaceWith(target);window.ApexLazySections?.scan();
+});

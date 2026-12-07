@@ -8,7 +8,7 @@ from sqlalchemy import BigInteger, String, cast, literal, select, union_all
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryStockRemoval
 
 
-def manual_reservations_statement():
+def manual_reservations_statement(*,allocation_ids=None,item_ids=None):
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import (
         ACTIVE_STATUSES, WarehouseStockHolding as H, WarehouseStockHoldingLine as L,
         WarehouseStockHoldingPosition as P)
@@ -21,11 +21,13 @@ def manual_reservations_statement():
         .select_from(P).join(L,L.id==P.holding_line_id).join(H,H.id==L.holding_id)
         .join(InventoryReceipt,InventoryReceipt.id==P.inventory_receipt_id)
         .outerjoin(InventoryStockRemoval,InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)
-        .where(H.status.in_(ACTIVE_STATUSES),H.reservation_mode != 'BOOKED',P.allocated_qty>0,InventoryStockRemoval.id.is_(None),
+        .where(P.inventory_allocation_id.in_(allocation_ids) if allocation_ids is not None else True,
+               InventoryReceipt.item_id.in_(item_ids) if item_ids is not None else True,
+               H.status.in_(ACTIVE_STATUSES),H.reservation_mode != 'BOOKED',P.allocated_qty>0,InventoryStockRemoval.id.is_(None),
                InventoryReceipt.inventory_reset_run_id.is_(None)))
 
 
-def sales_reservations_statement():
+def sales_reservations_statement(*,allocation_ids=None,item_ids=None):
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
         DeliveryRequestOffer as O, DeliveryRequestOfferLine as L,
         DeliveryRequestOfferAllocationLine as P, active_offer_stock_predicate)
@@ -39,9 +41,12 @@ def sales_reservations_statement():
         .select_from(P).join(L,L.id==P.offer_line_id).join(O,O.id==L.offer_id)
         .join(InventoryReceipt,InventoryReceipt.id==P.inventory_receipt_id)
         .outerjoin(InventoryStockRemoval,InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)
-        .where(active_offer_stock_predicate(),P.allocated_qty>P.issued_qty,InventoryStockRemoval.id.is_(None),
+        .where(P.inventory_allocation_id.in_(allocation_ids) if allocation_ids is not None else True,
+               InventoryReceipt.item_id.in_(item_ids) if item_ids is not None else True,
+               active_offer_stock_predicate(),P.allocated_qty>P.issued_qty,InventoryStockRemoval.id.is_(None),
                InventoryReceipt.inventory_reset_run_id.is_(None)))
 
 
-def held_positions_subquery(name='canonical_held_positions'):
-    return union_all(manual_reservations_statement(),sales_reservations_statement()).subquery(name)
+def held_positions_subquery(name='canonical_held_positions',*,item_ids=None,allocation_ids=None):
+    return union_all(manual_reservations_statement(item_ids=item_ids,allocation_ids=allocation_ids),
+                     sales_reservations_statement(item_ids=item_ids,allocation_ids=allocation_ids)).subquery(name)

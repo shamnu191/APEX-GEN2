@@ -1,0 +1,8 @@
+{# Life's own persisted request state remains authoritative. #}
+{% macro status_badge(code, label=none, extra_class='') -%}
+<span class="status-badge {{ code|delivery_status_class }}{% if extra_class %} {{ extra_class }}{% endif %}" data-delivery-status-code="{{ code }}">{{ label or code|replace('_', ' ')|title }}</span>
+{%- endmacro %}
+
+{% macro lifecycle_badge(record, warehouse=false, extra_class='') -%}
+{{ status_badge(record.status, record.warehouse_status_label if warehouse else record.status_label, extra_class) }}
+{%- endmacro %}

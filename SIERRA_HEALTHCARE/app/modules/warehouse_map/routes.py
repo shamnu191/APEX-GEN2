@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
 import re
 from collections import defaultdict
 from io import BytesIO
@@ -12,7 +15,7 @@ from SIERRA_HEALTHCARE.app.core.pagination import PAGE_SIZE
 from SIERRA_HEALTHCARE.app.core.security import module_permissions, permission_required
 from SIERRA_HEALTHCARE.app.core.timezone import business_today, format_business_date
 from SIERRA_HEALTHCARE.app.extensions import db
-from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_AISLE, LOCATION_KIND_PHYSICAL
+from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_AISLE, LOCATION_KIND_PHYSICAL, LOCATION_KIND_HOLDING
 from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display
 from SIERRA_HEALTHCARE.app.modules.locations.selection import approved_aisle_clause
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
@@ -50,9 +53,33 @@ warehouse_map_view_required = permission_required("warehouse_map", "view")
 warehouse_map_edit_required = permission_required("warehouse_map", "edit")
 
 MW_WAREHOUSE_CODE = "MW"
-SEARCH_RESULT_LIMIT = 100
 _RACK_RE = re.compile(r"^([A-Z]+?)(\d+)$")
 _NATURAL_RE = re.compile(r"(\d+)")
+_STOCK_QUANTITIES = ("remaining_qty", "current_stock_qty", "available_qty", "booking_allocated_qty",
+                     "on_hold_qty", "warehouse_held_qty", "direct_allocated_qty", "expired_qty")
+
+
+def _carton_state(physical_qty, expired_qty) -> str:
+    """Visual state for the entire physical location, across all items and lots."""
+    total = int(physical_qty or 0)
+    expired = int(expired_qty or 0)
+    if total <= 0:
+        return "empty"
+    if expired <= 0:
+        return "non_expired"
+    return "expired" if expired >= total else "mixed"
+
+
+def _location_carton_states(location_ids):
+    return {
+        int(row.location_id): _carton_state(row.remaining_qty, row.expired_qty)
+        for row in db.session.execute(direct_location_stock_statement(location_ids))
+        if row.remaining_qty > 0
+    }
+
+
+def _stock_quantity_values(row):
+    return {key: str(row[key] or 0) for key in _STOCK_QUANTITIES}
 
 
 def _norm(value) -> str:
@@ -68,9 +95,17 @@ def _active_warehouses():
 
 
 def _selected_warehouse(*, require_3d: bool = False) -> Warehouse:
-    warehouse_id = request.args.get("warehouse_id", type=int)
-    warehouse = db.session.get(Warehouse, warehouse_id) if warehouse_id else None
-    if warehouse is None or not warehouse.is_active:
+    raw_id = request.args.get("warehouse_id")
+    warehouse = None
+    if raw_id is not None:
+        if not raw_id.isascii() or not raw_id.isdecimal() or not 0 < int(raw_id) <= 9223372036854775807:
+            abort(400)
+        warehouse = db.session.get(Warehouse, int(raw_id))
+        # Explicit warehouse selection is an isolation boundary. An invalid ID
+        # must never silently show, search or mutate the default warehouse.
+        if warehouse is None or not warehouse.is_active:
+            abort(404)
+    else:
         warehouse = db.session.execute(
             select(Warehouse).where(Warehouse.is_active.is_(True), Warehouse.warehouse_code == MW_WAREHOUSE_CODE).limit(1)
         ).scalar_one_or_none()
@@ -85,7 +120,7 @@ def _selected_warehouse(*, require_3d: bool = False) -> Warehouse:
 
 def _combined_location_label(location: Location) -> str:
     code = location.warehouse.warehouse_code if location.warehouse else location.main_location
-    return format_location_display(code, location.rack, location.level, location_kind=location.location_kind, aisle_name=location.aisle_name)
+    return format_location_display(code, location.rack, location.level, location_kind=location.location_kind, aisle_name=location.aisle_name, holding_name=location.holding_name)
 
 
 def _geometry_from_active_locations(location_rows, warehouse_code: str) -> dict:
@@ -172,46 +207,12 @@ def _default_visual_layout(geometry: dict, warehouse_code: str) -> dict:
 
 
 def _merge_visual_layout(saved: dict | None, geometry: dict, warehouse_code: str) -> dict:
-    """Load persisted objects even when an old template profile marker is absent.
+    """Designer-only starting layout; saved geometry is never replaced by a preset.
 
-    Only the all-or-nothing profile gate is removed. Existing authoritative
-    MW rack fallback and explicit Designer override rules remain unchanged.
-    This projection never writes Warehouse Locations or Inventory.
+    A new configuration may start from the existing authorized designer template.
+    The operational map separately requires a published saved layout.
     """
-    if _norm(warehouse_code) != MW_WAREHOUSE_CODE:
-        return saved if saved is not None else _generic_visual_layout(geometry)
-    default = _default_visual_layout(geometry, warehouse_code)
-    if saved is None:
-        return default
-    active_racks = {rack for racks in (geometry.get("racks_by_face") or {}).values() for rack in racks}
-    saved_objects = list(saved.get("objects") or [])
-    default_rack_by_code = {str(row.get("rack_code") or ""): row for row in default["objects"] if row.get("type") == "RACK" and row.get("rack_code")}
-    authoritative_faces = {"K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U"}
-    filtered, retained_racks = [], set()
-    for row in saved_objects:
-        if row.get("type") != "RACK":
-            filtered.append(row); continue
-        rack_code = str(row.get("key") or "").removeprefix("RACK:")
-        if rack_code not in active_racks or rack_code in retained_racks:
-            continue
-        match = _RACK_RE.fullmatch(rack_code)
-        face = match.group(1) if match else rack_code
-        # Keep the current authoritative MW geometry for legacy/untouched K-U
-        # rack rows, but allow an explicit Layout Designer edit to persist.
-        # The flag is visual metadata only; rack/location identity remains canonical.
-        settings = row.get("settings") if isinstance(row.get("settings"), dict) else {}
-        if face in authoritative_faces and not bool(settings.get("designer_geometry_override")):
-            continue
-        filtered.append(row); retained_racks.add(rack_code)
-    default_racks = []
-    for rack_code in sorted(active_racks, key=_natural_key):
-        if rack_code in retained_racks:
-            continue
-        default_row = default_rack_by_code.get(rack_code)
-        if default_row is not None:
-            default_racks.append(default_row); retained_racks.add(rack_code)
-    merged = dict(saved); merged["objects"] = filtered + default_racks; merged["layout_profile"] = MW_LAYOUT_PROFILE
-    return merged
+    return copy.deepcopy(saved) if saved is not None else _default_visual_layout(geometry, warehouse_code)
 
 
 @bp.get("/")
@@ -234,6 +235,7 @@ def warehouse_map():
         layout_url=url_for("warehouse_map.layout_api", **query),
         areas_url=url_for("warehouse_map.area_details_api", **query),
         areas_summary_url=url_for("warehouse_map.area_summary_api", **query),
+        areas_report_url=url_for("warehouse_map.area_report", **query),
         can_view_holding_area=bool(module_permissions(current_user, "warehouse_stock_holdings").view),
         can_view_damage_area=bool(module_permissions(current_user, "damage_reports").view),
         search_url=url_for("warehouse_map.stock_search_api", **query),
@@ -251,20 +253,19 @@ def warehouse_map():
 @warehouse_map_view_required
 def location_report():
     warehouse = _selected_warehouse(require_3d=True)
-    location_rows = list(db.session.execute(direct_location_statement(warehouse.id)).mappings())
-    # Aisle locations are canonical physical locations, not rack geometry.
-    # Include storage-approved aisles without inventing rack/level labels.
-    aisle_rows = list(db.session.execute(select(
+    include_holding = bool(module_permissions(current_user, "warehouse_stock_holdings").view)
+    all_location_rows = list(db.session.execute(select(
         Location.id.label("location_id"), Location.location_ref, Location.main_location,
-        Location.rack, Location.level, Location.location_kind, Location.aisle_name,
+        Location.rack, Location.level, Location.location_kind, Location.aisle_name, Location.holding_name,
     ).where(
-        Location.warehouse_id == warehouse.id, Location.location_kind == LOCATION_KIND_AISLE,
-        approved_aisle_clause(),
-    ).order_by(Location.aisle_name.asc(), Location.id.asc())).mappings())
-    all_location_rows = location_rows + aisle_rows
-    location_ids = [int(row["location_id"]) for row in all_location_rows]
-    stock_by_location = {int(row.location_id): int(row.remaining_qty or 0) for row in db.session.execute(direct_location_stock_statement(location_ids))}
-    stock_rows = list(db.session.execute(warehouse_location_report_stock_statement(warehouse.id)).mappings())
+        Location.warehouse_id == warehouse.id, Location.is_active.is_(True),
+        Location.location_kind.in_((LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE, LOCATION_KIND_HOLDING) if include_holding else (LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE)),
+    ).order_by(Location.rack, Location.level, Location.id)).mappings())
+    location_rows = [row for row in all_location_rows if row["location_kind"] == LOCATION_KIND_PHYSICAL and row["rack"] and row["level"]]
+    stock_rows = list(db.session.execute(warehouse_location_report_stock_statement(warehouse.id, include_holding=include_holding)).mappings())
+    stock_by_location = defaultdict(int)
+    for row in stock_rows:
+        stock_by_location[int(row["location_id"])] += int(row["current_qty"] or 0)
     rack_map: dict[str, list[dict]] = defaultdict(list)
     for row in location_rows:
         rack_map[str(row["rack"])].append(row)
@@ -289,14 +290,25 @@ def location_report():
         loc_id = int(loc["location_id"])
         combined = format_location_display(
             warehouse.warehouse_code, loc["rack"], loc["level"],
-            location_kind=loc.get("location_kind"), aisle_name=loc.get("aisle_name"),
+            location_kind=loc.get("location_kind"), aisle_name=loc.get("aisle_name"), holding_name=loc.get("holding_name"),
         )
         rows = stock_detail_by_location.get(loc_id, [])
+        base = {"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"],
+                "Combined Location": combined, "Location Reference": loc["location_ref"],
+                "Location ID": str(loc_id), "Location Type": loc["location_kind"]}
         if not rows:
-            detail_rows.append({"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"], "Combined Location": combined, "Location Status": "Free", "Item Code": "", "Item Name": "", "Batch": "", "Current Quantity": 0, "MFG": "", "EXP": ""})
+            detail_rows.append({**base, "Location Status": "Free", "Item Code": "", "NUPCO Code": "", "Item Name": "", "Batch": "", "Current Quantity": 0, "MFG": "", "EXP": ""})
             continue
         for row in rows:
-            detail_rows.append({"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"], "Combined Location": combined, "Location Status": "Occupied", "Item Code": row["item_code"], "Item Name": row["item_name"], "Batch": row["batch"], "Current Quantity": int(row["current_qty"] or 0), "MFG": row["mfg_date"], "EXP": row["exp_date"]})
+            detail_rows.append({**base, "Location Status": "Occupied", "Item Code": row["item_code"],
+                "NUPCO Code": row["nupco_code"], "Item Name": row["item_name"], "Batch": row["batch"],
+                "Current Quantity": int(row["current_qty"] or 0), "MFG": row["mfg_date"], "EXP": row["exp_date"],
+                "Available Quantity": int(row["available_qty"] or 0),
+                "Booked Quantity": int(row["booking_allocated_qty"] or 0),
+                "Sales On Hold Quantity": int(row["on_hold_qty"] or 0),
+                "Warehouse Held Quantity": int(row["warehouse_held_qty"] or 0),
+                "Direct Allocation Quantity": int(row["direct_allocated_qty"] or 0),
+                "Expired Quantity": int(row["expired_qty"] or 0)})
     occupied_locations = sum(1 for row in all_location_rows if stock_by_location.get(int(row["location_id"]), 0) > 0)
     summary = {"total_active_locations": len(all_location_rows), "free_locations": len(all_location_rows) - occupied_locations, "occupied_locations": occupied_locations, "free_racks": free_racks, "partial_racks": partial_racks, "full_racks": full_racks, "total_current_qty": sum(stock_by_location.values())}
     today = business_today()
@@ -307,26 +319,79 @@ def location_report():
 @bp.get("/layout")
 @warehouse_map_view_required
 def layout_api():
-    warehouse = _selected_warehouse(require_3d=True)
+    warehouse = _selected_warehouse()
+    if not warehouse.is_3d_enabled or not warehouse.is_rack_based:
+        response = jsonify({"ok": True, "warehouse_id": str(warehouse.id),
+            "map_scope": warehouse.warehouse_code, "warehouse_name": warehouse.warehouse_name,
+            "is_3d_enabled": bool(warehouse.is_3d_enabled), "is_rack_based": bool(warehouse.is_rack_based),
+            "layout_configured": False, "layout_source": "DISABLED", "geometry": {}, "positions": [],
+            "unmapped_positions": [], "unmapped_count": 0, "visual_layout": {"objects": []},
+            "message": "3D layout is not enabled for this warehouse. Select a configured warehouse or use the existing Warehouse settings."})
+        response.headers["Cache-Control"] = "no-store"
+        return response
     location_rows = list(db.session.execute(direct_location_statement(warehouse.id)).mappings())
     geometry = _geometry_from_active_locations(location_rows, warehouse.warehouse_code)
     location_ids = [int(row["location_id"]) for row in location_rows]
-    stock_by_location = {int(row.location_id): int(row.remaining_qty or 0) for row in db.session.execute(direct_location_stock_statement(location_ids))}
-    positions, seen_codes, conflict_count = [], set(), 0
+    carton_states = _location_carton_states(location_ids)
+    published_layout = serialize_layout(get_layout(warehouse.id, LAYOUT_STATUS_PUBLISHED))
+    # Only a user's saved published geometry may place operational shelves. The
+    # designer still offers the existing setup workflow; a read never inserts
+    # estimated racks, relocates saved structures or creates Location records.
+    visual_layout = copy.deepcopy(published_layout) if published_layout else {
+        "id": None, "status": "UNCONFIGURED", "version_no": 0,
+        "floor_width": None, "floor_depth": None, "objects": [],
+    }
+    rack_objects = {str(obj.get("key") or "").removeprefix("RACK:"): obj
+                    for obj in visual_layout["objects"] if obj.get("type") == "RACK" and obj.get("active", True)}
+    codes = defaultdict(list)
+    for row in location_rows:
+        codes[f"{_norm(row['rack'])}-{_norm(row['level'])}"].append(row)
+    positions, unmapped = [], []
+    conflict_count = sum(len(rows) for rows in codes.values() if len(rows) > 1)
     for row in location_rows:
         rack, level = _norm(row["rack"]), _norm(row["level"])
         position_code = f"{rack}-{level}"
-        if position_code in seen_codes:
-            conflict_count += 1; continue
-        seen_codes.add(position_code)
         location_id = int(row["location_id"])
-        positions.append({"position_code": position_code, "location_id": location_id, "location_ref": row["location_ref"], "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"]), "has_stock": stock_by_location.get(location_id, 0) > 0})
-    published_layout = serialize_layout(get_layout(warehouse.id, LAYOUT_STATUS_PUBLISHED))
-    visual_layout = management_layout(_merge_visual_layout(published_layout, geometry, warehouse.warehouse_code))
+        mapped = rack in rack_objects and len(codes[position_code]) == 1
+        position = {"position_code": position_code, "warehouse_id": str(warehouse.id),
+                    "location_id": str(location_id), "location_ref": row["location_ref"],
+                    "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"]),
+                    "rack_code": rack, "level_code": level, "mapped": mapped,
+                    "has_stock": location_id in carton_states,
+                    "carton_state": carton_states.get(location_id, "empty")}
+        if len(codes[position_code]) == 1:
+            positions.append(position)
+        if not mapped:
+            unmapped.append({**position, "reason": "Ambiguous Location Master mapping" if len(codes[position_code]) > 1 else "No active saved rack geometry"})
     from SIERRA_HEALTHCARE.app.modules.warehouse_map.aisle_projection import attach_aisle_location_state
     visual_layout = attach_aisle_location_state(visual_layout, warehouse)
-    is_mw = _norm(warehouse.warehouse_code) == MW_WAREHOUSE_CODE
-    response = jsonify({"ok": True, "phase": 5, "warehouse_id": warehouse.id, "map_scope": warehouse.warehouse_code, "resolution": "ACTIVE_LOCATION_MASTER_DIRECT", "geometry": geometry, "positions": positions, "active_location_count": len(positions), "stock_location_count": sum(1 for row in positions if row["has_stock"]), "conflict_count": conflict_count, "layout_profile": visual_layout.get("layout_profile") or (MW_LAYOUT_PROFILE if is_mw else "generic-warehouse-v1"), "layout_source": "PUBLISHED" if published_layout else ("MW_SKETCH_REFERENCE" if is_mw else "GENERIC_LOCATION_STRUCTURE"), "layout_id": published_layout.get("id") if published_layout else None, "visual_layout": visual_layout})
+    # Wire IDs stay decimal strings so the browser cannot round BIGINT values.
+    for key in ("id", "warehouse_id", "source_layout_id"):
+        if visual_layout.get(key) is not None:
+            visual_layout[key] = str(visual_layout[key])
+    for obj in visual_layout["objects"]:
+        for key in ("id", "location_id"):
+            if obj.get(key) is not None:
+                obj[key] = str(obj[key])
+    stable_layout = {**visual_layout, "objects": [
+        {key: value for key, value in obj.items() if key not in {"has_stock", "stock_qty"}}
+        for obj in visual_layout["objects"]]}
+    version_data = {"warehouse_id": str(warehouse.id), "layout": stable_layout,
+                    "geometry": geometry, "positions": [
+                        {key: value for key, value in row.items() if key not in {"has_stock", "carton_state"}} for row in positions]}
+    geometry_version = hashlib.sha256(json.dumps(version_data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:32]
+    response = jsonify({"ok": True, "phase": 6, "warehouse_id": str(warehouse.id),
+        "map_scope": warehouse.warehouse_code, "warehouse_name": warehouse.warehouse_name,
+        "is_3d_enabled": bool(warehouse.is_3d_enabled), "is_rack_based": bool(warehouse.is_rack_based),
+        "resolution": "ACTIVE_LOCATION_MASTER_DIRECT", "geometry": geometry, "positions": positions,
+        "active_location_count": len(location_rows), "stock_location_count": sum(1 for row in positions if row["has_stock"]),
+        "conflict_count": conflict_count, "unmapped_positions": unmapped, "unmapped_count": len(unmapped),
+        "layout_configured": published_layout is not None, "geometry_version": geometry_version,
+        "layout_source": "PUBLISHED" if published_layout else "UNCONFIGURED",
+        "layout_id": str(published_layout["id"]) if published_layout else None,
+        "layout_profile": visual_layout.get("layout_profile") or "saved-warehouse-layout",
+        "visual_layout": visual_layout,
+        "configure_url": url_for("warehouse_map.layout_designer", warehouse_id=warehouse.id) if module_permissions(current_user, "warehouse_map").edit else None})
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -339,10 +404,16 @@ def stock_search_api():
     if not query:
         return jsonify({"ok": True, "query": "", "results": [], "count": 0, "truncated": False})
     query = query[:120]
-    rows = list(db.session.execute(stock_search_statement(query, warehouse.id, limit=SEARCH_RESULT_LIMIT + 1)).mappings())
-    truncated = len(rows) > SEARCH_RESULT_LIMIT; rows = rows[:SEARCH_RESULT_LIMIT]
-    results = [{"location_id": int(row["location_id"]), "location_ref": row["location_ref"], "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"], location_kind=row["location_kind"], aisle_name=row["aisle_name"]), "rack": row["rack"], "level": row["level"], "position_code": (str(row["aisle_name"] or "") if row["location_kind"] == LOCATION_KIND_AISLE else f"{_norm(row['rack'])}-{_norm(row['level'])}"), "matching_qty": int(row["matching_qty"] or 0)} for row in rows]
-    return jsonify({"ok": True, "query": query, "results": results, "count": len(results), "truncated": truncated, "limit": SEARCH_RESULT_LIMIT})
+    rows = db.session.execute(stock_search_statement(query, warehouse.id,
+        include_holding=bool(module_permissions(current_user, "warehouse_stock_holdings").view))).mappings()
+    results = [{"location_id": str(row["location_id"]), "location_ref": row["location_ref"],
+        "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"], location_kind=row["location_kind"], aisle_name=row["aisle_name"], holding_name=row["holding_name"]),
+        "location_kind": row["location_kind"], "rack": row["rack"], "level": row["level"],
+        "position_code": (str(row["aisle_name"] or "") if row["location_kind"] == LOCATION_KIND_AISLE else str(row["holding_name"] or "Holding Area") if row["location_kind"] == LOCATION_KIND_HOLDING else f"{_norm(row['rack'])}-{_norm(row['level'])}"),
+        "matching_qty": str(row["matching_qty"] or 0)} for row in rows]
+    response = jsonify({"ok": True, "query": query, "warehouse_id": str(warehouse.id), "results": results, "count": len(results), "truncated": False})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bp.get("/location/<int:location_id>/stock")
@@ -354,6 +425,10 @@ def location_stock_api(location_id: int):
         abort(404)
     if location.location_kind == LOCATION_KIND_AISLE:
         position_code = str(location.aisle_name or "Aisle")
+    elif location.location_kind == LOCATION_KIND_HOLDING:
+        if not module_permissions(current_user, "warehouse_stock_holdings").view:
+            abort(403)
+        position_code = str(location.holding_name or "Holding Area")
     elif location.location_kind == LOCATION_KIND_PHYSICAL and _norm(location.rack) and _norm(location.level):
         position_code = f"{_norm(location.rack)}-{_norm(location.level)}"
     else:
@@ -361,7 +436,7 @@ def location_stock_api(location_id: int):
     page = max(1, request.args.get("page", 1, type=int) or 1)
     preview_query = str(request.args.get("preview_q") or "").strip()[:120]
     view = request.args.get("view", "")
-    stmt = stock_details_statement(location.id, preview_query, physical=view in {"items", "batches"})
+    stmt = stock_details_statement(location.id, preview_query, physical=True)
     if view == "batches":
         raw_id = request.args.get("item_id", "")
         if not raw_id.isascii() or not raw_id.isdecimal() or not 0 < int(raw_id) <= 9223372036854775807:
@@ -371,26 +446,57 @@ def location_stock_api(location_id: int):
     detail_rows = stmt.order_by(None).subquery("warehouse_map_location_detail_rows")
     stats = db.session.execute(select(func.count().label("row_count"),
         func.count(func.distinct(detail_rows.c.item_id)).label("item_count"),
-        func.coalesce(func.sum(detail_rows.c.remaining_qty), 0).label("total_qty")).select_from(detail_rows)).one()
+        func.coalesce(func.sum(detail_rows.c.remaining_qty), 0).label("total_qty"),
+        *[func.coalesce(func.sum(detail_rows.c[key]), 0).label(key) for key in _STOCK_QUANTITIES]
+        ).select_from(detail_rows)).mappings().one()
+    common = {"ok": True, "view": view, "warehouse_id": str(warehouse.id),
+              "position": {"position_code": position_code},
+              "location": {"id": str(location.id), "location_ref": location.location_ref,
+                           "label": _combined_location_label(location), "active": True},
+              "status": "STOCK_EXISTS" if stats["total_qty"] > 0 else "EMPTY",
+              "total_qty": str(stats["total_qty"]), "quantities": _stock_quantity_values(stats)}
+    # A batch page or filtered preview is only a subset of the location.
+    # Only a whole-location response may update its 3D appearance.
+    if not preview_query and view != "batches":
+        common["carton_state"] = _carton_state(stats["total_qty"], stats["expired_qty"])
     if view == "items":
         # One row per actual Item PK. Names and batch strings are not identities.
-        total = int(stats.item_count or 0)
+        total = int(stats["item_count"] or 0)
         pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
         page = min(page, pages)
-        grouped = (select(detail_rows.c.item_id, detail_rows.c.item_name)
-            .group_by(detail_rows.c.item_id, detail_rows.c.item_name)
+        grouped = (select(detail_rows.c.item_id, detail_rows.c.item_name,
+                          detail_rows.c.item_code, detail_rows.c.nupco_code,
+                          *[func.coalesce(func.sum(detail_rows.c[key]), 0).label(key) for key in _STOCK_QUANTITIES])
+            .group_by(detail_rows.c.item_id, detail_rows.c.item_name, detail_rows.c.item_code, detail_rows.c.nupco_code)
             .order_by(detail_rows.c.item_name, detail_rows.c.item_id))
-        rows = db.session.execute(grouped.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE))
-        return jsonify(ok=True, view="items", location={"id": str(location.id)},
-            status="STOCK_EXISTS" if stats.total_qty > 0 else "EMPTY",
-            total_qty=str(stats.total_qty), item_count=total, total_rows=total,
+        rows = db.session.execute(grouped.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)).mappings()
+        response = jsonify(**common, item_count=total, total_rows=total,
             page=page, pages=pages, page_size=PAGE_SIZE,
-            rows=[{"item_id": str(row.item_id), "item_name": row.item_name} for row in rows])
-    total, total_qty = int(stats.row_count or 0), int(stats.total_qty or 0)
+            rows=[{"item_id": str(row["item_id"]), "item_name": row["item_name"],
+                   "item_code": row["item_code"], "nupco_code": row["nupco_code"],
+                   **_stock_quantity_values(row)} for row in rows])
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    total = int(stats["row_count"] or 0)
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE); page = min(page, pages)
     rows = list(db.session.execute(stmt.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)).mappings())
     can_relocate = bool(module_permissions(current_user, "inventory").edit)
-    return jsonify({"ok": True, "position": {"position_code": position_code}, "location": {"id": location.id, "location_ref": location.location_ref, "label": _combined_location_label(location), "active": True}, "status": "STOCK_EXISTS" if total_qty > 0 else "EMPTY", "total_qty": total_qty, "page": page, "pages": pages, "page_size": PAGE_SIZE, "total_rows": total, "can_relocate": can_relocate, "rows": [{"inventory_allocation_id": int(row["inventory_allocation_id"]), "inventory_receipt_id": int(row["inventory_receipt_id"]), "inventory_ref": row["inventory_ref"], "item_id": int(row["item_id"]), "item_code": row["item_code"], "nupco_code": row["nupco_code"], "item_name": row["item_name"], "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"])) if image_key(row["product_image_path"]) else None), "batch": row["batch"], "remaining_qty": int(row["remaining_qty"] or 0), "booking_allocated_qty": int(row["booking_allocated_qty"] or 0), "on_hold_qty": int(row["on_hold_qty"] or 0), "warehouse_held_qty": int(row["warehouse_held_qty"] or 0), "available_qty": int(row["available_qty"] or 0), "mfg_date": format_business_date(row["mfg_date"]), "exp_date": format_business_date(row["exp_date"]), "mfg_iso": row["mfg_date"].isoformat() if row["mfg_date"] else None, "exp_iso": row["exp_date"].isoformat() if row["exp_date"] else None, "allocation_id_exact": str(row["inventory_allocation_id"]), "receipt_id_exact": str(row["inventory_receipt_id"]), "po_ref": row["po_ref"]} for row in rows]})
+    response = jsonify({**common, "page": page, "pages": pages, "page_size": PAGE_SIZE,
+        "total_rows": total, "can_relocate": can_relocate, "rows": [{
+            "inventory_allocation_id": str(row["inventory_allocation_id"]),
+            "inventory_receipt_id": str(row["inventory_receipt_id"]), "inventory_ref": row["inventory_ref"],
+            "item_id": str(row["item_id"]), "item_code": row["item_code"], "nupco_code": row["nupco_code"],
+            "item_name": row["item_name"],
+            "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"])) if image_key(row["product_image_path"]) else None),
+            "batch": row["batch"], **_stock_quantity_values(row),
+            "sfda_status": row["sfda_status"], "stock_issue_status": row["stock_issue_status"],
+            "mfg_date": format_business_date(row["mfg_date"]), "exp_date": format_business_date(row["exp_date"]),
+            "mfg_iso": row["mfg_date"].isoformat() if row["mfg_date"] else None,
+            "exp_iso": row["exp_date"].isoformat() if row["exp_date"] else None,
+            "allocation_id_exact": str(row["inventory_allocation_id"]),
+            "receipt_id_exact": str(row["inventory_receipt_id"]), "po_ref": row["po_ref"]} for row in rows]})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bp.get("/relocation-destinations")
@@ -406,13 +512,15 @@ def relocation_destinations_api():
         approved_aisle_clause(),
     )).scalars())
     location_ids.extend(int(value) for value in aisle_ids)
-    occupied = {int(row.location_id) for row in db.session.execute(direct_location_stock_statement(location_ids, physical_occupancy=True)) if int(row.remaining_qty or 0) > 0}
+    carton_states = _location_carton_states(location_ids)
+    occupied = set(carton_states)
     active_ids = location_ids
     return jsonify({
         "ok": True,
-        "warehouse_id": int(warehouse.id),
-        "free_location_ids": [value for value in active_ids if value not in occupied],
-        "occupied_location_ids": sorted(occupied),
+        "warehouse_id": str(warehouse.id),
+        "free_location_ids": [str(value) for value in active_ids if value not in occupied],
+        "occupied_location_ids": [str(value) for value in sorted(occupied)],
+        "carton_states": {str(key): value for key, value in carton_states.items()},
         "active_location_count": len(active_ids),
     })
 
@@ -437,7 +545,9 @@ def relocate_stock_api():
         return jsonify({
             "ok": True,
             "message": f"{int(result['quantity']):,} pcs relocated from {result['source_location']} to {result['destination_location']}.",
-            "relocation": result,
+            "relocation": {key: str(value) if value is not None and
+                           (key.endswith("_id") or key.endswith("_qty") or key == "quantity") else value
+                           for key, value in result.items()},
         })
     except InventoryValidationError as exc:
         message = str(exc)
@@ -598,6 +708,65 @@ def area_details_api():
     response = jsonify(area_page(kind, warehouse.id, str(request.args.get("q") or "").strip()[:120], request.args.get("page", 1, type=int)))
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@bp.get("/areas/report.xlsx")
+@warehouse_map_view_required
+def area_report():
+    warehouse = _area_warehouse()
+    kind = str(request.args.get("kind") or "").strip().lower()
+    module = {"holding": "warehouse_stock_holdings", "damage": "damage_reports"}.get(kind)
+    if module is None:
+        abort(400)
+    if not module_permissions(current_user, module).view:
+        abort(403)
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from SIERRA_HEALTHCARE.app.modules.warehouse_map.areas import area_statement, serialize_area_row, HOLDING_SCOPE, DAMAGE_SCOPE
+    from SIERRA_HEALTHCARE.app.modules.warehouse_map.report import _safe
+    from SIERRA_HEALTHCARE.app.core.excel import configure_report_calculation
+    columns = ([('reference', 'Holding / Inventory Reference'), ('item_code', 'Item Code'), ('nupco', 'NUPCO Code'),
+                ('item_name', 'Item Name'), ('batch', 'Batch'), ('mfg', 'MFG'), ('exp', 'EXP'),
+                ('location', 'ERP Location'), ('location_ref', 'Location Reference'), ('location_id', 'Location ID'),
+                ('quantity', 'Physical Quantity'), ('classification', 'Classification'), ('booked_qty', 'Booked Quantity'),
+                ('manual_held_qty', 'Warehouse Held Quantity'), ('on_hold_qty', 'Sales On Hold Quantity'), ('available_qty', 'Available Quantity')]
+               if kind == 'holding' else
+               [('reference', 'Damage Reference'), ('item_code', 'Item Code'), ('nupco', 'NUPCO Code'), ('item_name', 'Item Name'),
+                ('batch', 'Receipt Batches'), ('quantity', 'Recorded Incident Quantity'), ('reason', 'Reason'),
+                ('receipt', 'Receipt Reference'), ('date', 'Recorded Date'), ('recorded_by', 'Recorded By'), ('location', 'Damage Location')])
+    workbook = Workbook(write_only=True)
+    configure_report_calculation(workbook)
+    sheet = workbook.create_sheet('Holding Physical Stock' if kind == 'holding' else 'Damage History')
+    from openpyxl.cell import WriteOnlyCell
+    title = WriteOnlyCell(sheet, value=f"{warehouse.warehouse_code} · {'HOLDING PHYSICAL STOCK' if kind == 'holding' else 'RECORDED DAMAGE HISTORY'}")
+    title.font = Font(name='Aptos', size=14, bold=True, color='17365D')
+    sheet.append([title])
+    sheet.append([HOLDING_SCOPE if kind == 'holding' else DAMAGE_SCOPE])
+    headers = []
+    for _, label in columns:
+        cell = WriteOnlyCell(sheet, value=label)
+        cell.fill = PatternFill('solid', fgColor='2F6B9A')
+        cell.font = Font(name='Aptos', bold=True, color='FFFFFF')
+        cell.alignment = Alignment(wrap_text=True)
+        headers.append(cell)
+    sheet.append(headers)
+    statement = area_statement(kind, warehouse.id, str(request.args.get('q') or '').strip()[:120])
+    for row in db.session.execute(statement.execution_options(yield_per=250)).mappings():
+        data = serialize_area_row(row, kind)
+        values = []
+        for key, _ in columns:
+            value = data.get(key, '')
+            # Excel only preserves 15 significant digits. Keep large quantities
+            # and every persistent ID as exact text, never a rounded number.
+            if key in {'quantity', 'booked_qty', 'manual_held_qty', 'on_hold_qty', 'available_qty'} and len(str(value).lstrip('-')) <= 15:
+                value = int(value or 0)
+            values.append(_safe(value))
+        sheet.append(values)
+    content = BytesIO()
+    workbook.save(content)
+    content.seek(0)
+    return send_file(content, mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                     as_attachment=True, download_name=f"{warehouse.warehouse_code}_{kind.title()}_Area_{business_today().isoformat()}.xlsx", max_age=0)
 
 
 @bp.get("/areas/summary")

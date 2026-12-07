@@ -70,7 +70,7 @@
 
 <div class="aurora-workspace">
 {% from 'components/workspace.html' import stat with context %}
-<section class="aw-stats" aria-label="Sales Orders summary">{{ stat('Purchase Orders',summary.po_count,'▤') }}{{ stat('Open Orders',workspace.open_orders,'✓') }}{{ stat('Remaining Quantity',summary.remaining_qty,'↗') }}{{ stat('Needs Attention',workspace.attention,'△') }}</section>
+<section class="aw-stats" id="salesOrderSummary" aria-label="Sales Orders summary" data-apex-lazy-url="{{ url_for('operations.tracking_summary') }}">{% include 'operations/_summary.html' %}</section>
 <form class="aw-filterbar aw-sales-filterbar" id="salesFilterToolbar" method="get">
 <input type="hidden" name="sort" value="{{ state.sort }}"><input type="hidden" name="dir" value="{{ state.dir }}">
 {% if state.home_filter %}<input type="hidden" name="home_filter" value="{{ state.home_filter }}">{% endif %}

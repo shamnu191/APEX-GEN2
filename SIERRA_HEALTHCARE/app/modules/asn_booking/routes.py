@@ -65,13 +65,19 @@ def index():
     per_page = list_size()
     stmt=listing();total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))
     pages=max(1,ceil(total/per_page));page=min(pages,max(1,request.args.get('page',1,type=int) or 1))
-    rows=services.payloads(current_user,db.session.scalars(stmt.limit(per_page).offset((page-1)*per_page)))
-    from .status import status_rows
-    count_base=status_rows(services.visible_header_statement(current_user).with_only_columns(ASNBooking.id).order_by(None))
-    counts=dict(db.session.execute(select(count_base.c.status,func.count()).group_by(count_base.c.status)).all())
+    from .listing import card_payloads
+    rows=card_payloads(current_user,db.session.scalars(stmt.limit(per_page).offset((page-1)*per_page)))
     prefs=preferences.read(current_user,'cards','operations.asn_booking')
     display_statuses=tuple(value for state in STATUSES for value in (('Partially Delivered',state) if state=='Delivered' else (state,)))
-    return render_template('asn_booking/index.html',rows=rows,page=page,pages=pages,total=total,statuses=display_statuses,rights=rights(),prefs=prefs,status_counts=counts)
+    return render_template('asn_booking/index.html',rows=rows,page=page,pages=pages,total=total,statuses=display_statuses,rights=rights(),prefs=prefs)
+
+@bp.get('/summary')
+def summary():
+    from .status import status_rows
+    count_base=status_rows(listing().with_only_columns(ASNBooking.id).order_by(None))
+    counts=dict(db.session.execute(select(count_base.c.status,func.count()).group_by(count_base.c.status)).all())
+    display_statuses=tuple(value for state in STATUSES for value in (('Partially Delivered',state) if state=='Delivered' else (state,)))
+    return render_template('asn_booking/_summary.html', statuses=display_statuses, status_counts=counts)
 @bp.get('/new')
 def new():
     require_action(current_user,'create')
@@ -92,6 +98,28 @@ def detail(asn_id):
 def review(asn_id):
     from .review import confirm_review
     return commit_result(confirm_review(current_user,asn_id,body()))
+
+@bp.get('/<int:asn_id>/history')
+def history(asn_id):
+    from .history import status_history
+    asn=services.get_header(current_user,asn_id)
+    after=services.whole(request.args.get('after'),'History cursor') if request.args.get('after') else None
+    events=status_history(asn,after_id=after,limit=101)
+    more=len(events)>100;events=events[:100]
+    return render_template('asn_booking/_history.html',events=events,
+        next_url=url_for('asn_booking.history',asn_id=asn.id,after=events[-1]['id']) if more else None,
+        asn_id=asn.id)
+
+@bp.get('/<int:asn_id>/lines')
+def lines_page(asn_id):
+    row=editor.view(current_user,services.get_header(current_user,asn_id),rights(),
+        line_page=request.args.get('line_page',1,type=int) or 1)
+    from hmac import compare_digest
+    if not compare_digest(str(request.args.get('snapshot') or ''),row['snapshot']):
+        return jsonify(ok=False,message='This ASN changed after it was opened. Reload and review its current lines before continuing.'),409
+    return jsonify(ok=True,lines=row['lines'],line_page=row['line_page'],line_next_page=row['line_next_page'],
+        rows_html=render_template('asn_booking/_line_rows.html',row=row),
+        history_html=render_template('asn_booking/_released_rows.html',row=row))
 
 @bp.post('/<int:asn_id>/reopen')
 def reopen(asn_id):
@@ -133,7 +161,7 @@ def allocate(asn_id):return commit_result(services.allocate(current_user,asn_id,
 def sources(asn_id):
     require_action(current_user,'allocate');asn=services.get_header(current_user,asn_id)
     services.stock_lifecycle.guard_asn(asn)
-    bid=request.args.get('booking_id',type=int);booking=next((b for b in services.visible_bookings(current_user,asn.id) if b.id==bid),None)
+    bid=request.args.get('booking_id',type=int);booking=next((b for b in services.visible_bookings(current_user,asn.id,booking_ids=[bid]) if b.id==bid),None)
     if booking is None:raise PermissionError('Booking line is outside your authorized scope.')
     if asn.status!='Approved' or booking.status!='AWAITING_DELIVERY':raise ValueError('Approve the ASN before selecting stock.')
     services.validate_asn_line(booking.operations_entry)
@@ -158,7 +186,23 @@ def upload_preview():
     rows=excel.parse(file.read(5*1024*1024+1));groups,results=services.validate_rows(current_user,rows,action='upload')
     valid=bool(results) and all(r['ok'] for r in results)
     token=signer().dumps({'actor':current_user.id,'rows':rows}) if valid else None
-    return jsonify(ok=True,rows=results,asn_count=len(groups),valid=valid,token=token)
+    preview_token=URLSafeTimedSerializer(current_app.secret_key,salt='asn-preview-pages-0281').dumps(
+        {'actor':current_user.id,'results':results,'asn_count':len(groups),'valid':valid})
+    return jsonify(ok=True,rows=results[:100],total=len(results),page=1,pages=max(1,ceil(len(results)/100)),
+        asn_count=len(groups),valid=valid,token=token,preview_token=preview_token)
+@bp.post('/upload/preview-page')
+def upload_preview_page():
+    require_action(current_user,'upload');data=body()
+    try:
+        saved=URLSafeTimedSerializer(current_app.secret_key,salt='asn-preview-pages-0281').loads(
+            data.get('preview_token',''),max_age=1800)
+    except BadSignature:raise ValueError('Import preview expired or changed. Upload and preview again.') from None
+    if saved.get('actor')!=current_user.id:raise PermissionError('This import preview belongs to another user.')
+    results=saved.get('results',[]);pages=max(1,ceil(len(results)/100))
+    try:page=min(pages,max(1,int(data.get('page',1))))
+    except (ValueError,TypeError):raise ValueError('Choose a valid preview page.') from None
+    return jsonify(ok=True,rows=results[(page-1)*100:page*100],total=len(results),page=page,pages=pages,
+        asn_count=saved['asn_count'],valid=saved['valid'])
 @bp.post('/upload/apply')
 def upload_apply():
     require_action(current_user,'upload');data=body()

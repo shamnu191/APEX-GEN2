@@ -36,10 +36,14 @@ def _strings(node, values):
 
 
 def _scoped_nodes(body):
-    for node in body:
+    # Preserve the original depth-first order and lexical-scope boundaries
+    # without recursively yielding every descendant through every ancestor.
+    pending = list(reversed(body))
+    while pending:
+        node = pending.pop()
         yield node
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-            yield from _scoped_nodes(list(ast.iter_child_nodes(node)))
+            pending.extend(reversed(list(ast.iter_child_nodes(node))))
 
 
 def _functions(body, prefix=''):

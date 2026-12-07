@@ -304,6 +304,8 @@
   document.addEventListener('scroll',event => {
     if (!event.target.classList?.contains('apex-table-viewport-bar')) schedule();
   },{capture:true,passive:true});
+  document.addEventListener('apex:layout-sections-changed',()=>schedule(true));
+  document.addEventListener('apex:register-ready',()=>schedule(true));
   window.addEventListener('resize',() => schedule(true),{passive:true});
   window.visualViewport?.addEventListener('resize',() => schedule(),{passive:true});
   window.visualViewport?.addEventListener('scroll',() => schedule(),{passive:true});

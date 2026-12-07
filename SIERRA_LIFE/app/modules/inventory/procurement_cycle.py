@@ -62,11 +62,13 @@ def parse_cycle_columns(value: str) -> tuple[str, ...]:
     return tuple(key for key, _, _ in CYCLE_COLUMNS if key in chosen)
 
 
-def _confirmed_po_lines(*, supplier_id=None):
+def _confirmed_po_lines(*, supplier_id=None,item_ids=None):
+    line_ids=select(PurchaseOrderLine.id).where(PurchaseOrderLine.item_id.in_(item_ids)) if item_ids is not None else None
     cancelled = (select(PurchaseOrderCancellationAction.purchase_order_line_id.label("line_id"),
                         func.sum(PurchaseOrderCancellationAction.approved_cancel_qty).label("qty"))
         .where(PurchaseOrderCancellationAction.action_type.in_(tuple(APPROVED_CANCELLATION_ACTIONS)),
-               PurchaseOrderCancellationAction.purchase_order_line_id.is_not(None))
+               PurchaseOrderCancellationAction.purchase_order_line_id.is_not(None),
+               PurchaseOrderCancellationAction.purchase_order_line_id.in_(line_ids) if line_ids is not None else True)
         .group_by(PurchaseOrderCancellationAction.purchase_order_line_id).subquery("ia_effective_cancellations"))
     current = func.greatest(PurchaseOrderLine.ordered_qty - func.coalesce(cancelled.c.qty, 0), 0)
     # Same explicit legacy exception as Procurement po_line_progress(); a legacy
@@ -96,13 +98,17 @@ def _confirmed_po_lines(*, supplier_id=None):
         .where(PurchaseOrder.status.notin_((PO_STATUS_DRAFT, PO_STATUS_CANCELLED, PO_STATUS_SUPPLIER_NOT_CONFIRMED))))
     if supplier_id:
         stmt = stmt.where(PurchaseOrder.supplier_id == int(supplier_id))
+    if item_ids is not None:
+        stmt = stmt.where(PurchaseOrderLine.item_id.in_(item_ids))
     return stmt.subquery("ia_current_po_lines")
 
 
-def _current_shipments():
+def _current_shipments(*,po_line_ids=None):
     # Legacy receipt header without line/batch FK is assigned only when the
     # shipment has exactly ONE canonical line. Multi-line unknowns are not guessed.
+    shipment_ids=select(ShipmentLine.shipment_id).where(ShipmentLine.purchase_order_line_id.in_(po_line_ids)) if po_line_ids is not None else None
     sole = (select(ShipmentLine.shipment_id, func.min(ShipmentLine.id).label("line_id"))
+            .where(ShipmentLine.shipment_id.in_(shipment_ids) if shipment_ids is not None else True)
             .group_by(ShipmentLine.shipment_id).having(func.count(ShipmentLine.id) == 1).subquery("ia_sole_shipment_line"))
     receipt_line = func.coalesce(WarehouseReceipt.shipment_line_id, ShipmentLineBatch.shipment_line_id, sole.c.line_id)
     receipts = (select(receipt_line.label("shipment_line_id"),
@@ -114,7 +120,7 @@ def _current_shipments():
         .select_from(WarehouseReceipt)
         .outerjoin(ShipmentLineBatch, ShipmentLineBatch.id == WarehouseReceipt.shipment_line_batch_id)
         .outerjoin(sole, sole.c.shipment_id == WarehouseReceipt.shipment_id)
-        .where(receipt_line.is_not(None)).group_by(receipt_line).subquery("ia_receipts_by_shipment_line"))
+        .where(receipt_line.is_not(None),WarehouseReceipt.shipment_id.in_(shipment_ids) if shipment_ids is not None else True).group_by(receipt_line).subquery("ia_receipts_by_shipment_line"))
     remaining = func.greatest(ShipmentLine.shipped_qty - func.coalesce(receipts.c.accounted, 0), 0)
     stage = case((Shipment.status == SHIPMENT_DISPATCHED, "dispatched"),
                  (Shipment.status == SHIPMENT_IN_TRANSIT, "in_transit"),
@@ -131,13 +137,15 @@ def _current_shipments():
         .select_from(ShipmentLine).join(Shipment, Shipment.id == ShipmentLine.shipment_id)
         .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == Shipment.dispatch_id)
         .outerjoin(receipts, receipts.c.shipment_line_id == ShipmentLine.id)
-        .where(Shipment.is_active.is_(True), PurchaseOrderDispatch.is_active.is_(True)).subquery("ia_current_shipments"))
+        .where(Shipment.is_active.is_(True), PurchaseOrderDispatch.is_active.is_(True),
+               ShipmentLine.purchase_order_line_id.in_(po_line_ids) if po_line_ids is not None else True).subquery("ia_current_shipments"))
 
 
-def procurement_cycle_by_item(*, supplier_id=None, include_ready=True):
+def procurement_cycle_by_item(*, supplier_id=None, include_ready=True,item_ids=None):
     """One row per Item; no screen/export calculation fork or stock writes."""
-    po = _confirmed_po_lines(supplier_id=supplier_id)
-    shipped = _current_shipments()
+    po = _confirmed_po_lines(supplier_id=supplier_id,item_ids=item_ids)
+    po_line_ids=select(po.c.po_line_id) if item_ids is not None else None
+    shipped = _current_shipments(po_line_ids=po_line_ids)
     from SIERRA_LIFE.app.modules.procurement.forecasting import _pipeline_balance_by_po_line
     # Keep this report's established receipt/legacy resolution and quantity
     # bases; reuse only the canonical future-supply overlap projection.
@@ -165,14 +173,16 @@ def procurement_cycle_by_item(*, supplier_id=None, include_ready=True):
     dispatches = (select(PurchaseOrderDispatchLine.purchase_order_line_id.label("po_line_id"),
                          func.sum(PurchaseOrderDispatchLine.dispatched_qty).label("qty"))
         .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == PurchaseOrderDispatchLine.dispatch_id)
-        .where(PurchaseOrderDispatch.is_active.is_(True))
+        .where(PurchaseOrderDispatch.is_active.is_(True),
+               PurchaseOrderDispatchLine.purchase_order_line_id.in_(po_line_ids) if po_line_ids is not None else True)
         .group_by(PurchaseOrderDispatchLine.purchase_order_line_id).subquery("ia_active_dispatches"))
     cumulative = func.coalesce(dispatches.c.qty, 0)
     local_receipts = (select(WarehouseReceipt.purchase_order_line_id.label("po_line_id"),
         func.sum(WarehouseReceipt.accepted_qty).label("good"),
         func.sum(WarehouseReceipt.received_qty-WarehouseReceipt.accepted_qty-WarehouseReceipt.missing_qty).label("damage"),
         func.sum(WarehouseReceipt.missing_qty).label("missing"))
-        .where(WarehouseReceipt.shipment_id.is_(None),WarehouseReceipt.purchase_order_line_id.is_not(None))
+        .where(WarehouseReceipt.shipment_id.is_(None),WarehouseReceipt.purchase_order_line_id.is_not(None),
+               WarehouseReceipt.purchase_order_line_id.in_(po_line_ids) if po_line_ids is not None else True)
         .group_by(WarehouseReceipt.purchase_order_line_id).subquery("ia_local_receipts"))
     international = po.c.procurement_route == "INTERNATIONAL"
     lines = (select(po.c.item_id, po.c.ordered_qty, po.c.supplier_confirmed_qty, po.c.supplier_shortfall_qty,

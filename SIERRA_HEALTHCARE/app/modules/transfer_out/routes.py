@@ -299,7 +299,7 @@ def list_transfers():
         abort(400, description=str(exc))
     except PermissionError as exc:
         abort(403, description=str(exc))
-    stmt = visible_transfer_statement(current_user, transfer_out_list_statement(q))
+    stmt = visible_transfer_statement(current_user, transfer_out_list_statement(q, include_details=False))
     if source_filter is not None:
         stmt = stmt.where(TransferOut.id.in_(source_filter['transfer_ids']))
     open_id = request.args.get("open_transfer", type=int)
@@ -312,6 +312,9 @@ def list_transfers():
         stmt = stmt.where(TransferOut.id == open_id)
         page = 1
     transfer_page = paginate(stmt, page=page, per_page=10)
+    from .queries import transfer_card_rows
+    from SIERRA_HEALTHCARE.app.core.pagination import Page
+    transfer_page = Page(transfer_card_rows(transfer_page.items), transfer_page.page, transfer_page.per_page, transfer_page.total)
     permissions = module_permissions(current_user, "transfer_out")
     return render_template(
         "transfer_out/list.html",

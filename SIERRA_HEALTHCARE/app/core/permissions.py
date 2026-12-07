@@ -58,11 +58,11 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("inventory", "Inventory", "WAREHOUSE"),
     PermissionDefinition("direct_stock_entry", "Direct Stock Entry", "WAREHOUSE"),
     PermissionDefinition("pending_allocation", "Pending Allocation", "WAREHOUSE"),
-    PermissionDefinition("warehouse_stock_holdings", "Stock Holdings", "WAREHOUSE"),
-    PermissionDefinition("warehouse_holding_create", "Warehouse Holding — Create", "WAREHOUSE"),
-    PermissionDefinition("warehouse_holding_release", "Warehouse Holding — Release", "WAREHOUSE"),
-    PermissionDefinition("warehouse_holding_cancel", "Warehouse Holding — Cancel", "WAREHOUSE"),
-    PermissionDefinition("warehouse_holding_transfer", "Warehouse Holding — Transfer Out", "WAREHOUSE"),
+    PermissionDefinition("warehouse_stock_holdings", "Move to Holding Area", "WAREHOUSE"),
+    PermissionDefinition("warehouse_holding_create", "Move to Holding Area — Create", "WAREHOUSE"),
+    PermissionDefinition("warehouse_holding_release", "Move to Holding Area — Release", "WAREHOUSE"),
+    PermissionDefinition("warehouse_holding_cancel", "Move to Holding Area — Cancel", "WAREHOUSE"),
+    PermissionDefinition("warehouse_holding_transfer", "Move to Holding Area — Transfer Out", "WAREHOUSE"),
     PermissionDefinition("warehouse_receipt", "Warehouse Receipt", "WAREHOUSE"),
     PermissionDefinition("warehouse_delivery_requests", "Delivery Requests", "WAREHOUSE"),
     PermissionDefinition("damage_reports", "Damage Reports", "WAREHOUSE"),
@@ -168,7 +168,7 @@ def _policy(endpoint: str, *, view: Iterable[str] = (), get_edit: Iterable[str] 
 _ENDPOINT_POLICIES["home.dashboard"] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 for ep in ("home.save_layout", "home.reset_layout", "home.widget_preview", "home.widget_configure"):
     _ENDPOINT_POLICIES[ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
-for ep in ("home.item_lookup", "home.widget_catalog"):
+for ep in ("home.item_lookup", "home.widget_catalog", "home.widget_data", "home.widget_options"):
     _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 
 # Authenticated self-service account pages. These routes never accept another
@@ -262,6 +262,8 @@ for ep in ("item_types.list_item_types", "item_types.item_type_details"):
 for ep in ("item_types.create_item_type_route", "item_types.update_item_type_route"):
     _policy(ep, edit=("item_types",))
 _policy("items.lookup_suppliers", get_edit=("items",))
+_policy("items.lookup_item_types", get_edit=("items",))
+_policy("items.import_preview", get_edit=("items",))
 
 # Inventory, Direct Entry and Pending Allocation are distinct page permissions.
 for ep in (
@@ -357,7 +359,7 @@ _policy("transfer_out.authorize_transfer_return", edit=("transfer_return",))
 _policy("transfer_out.return_transfer", get_edit=("transfer_return",), edit=("transfer_return",))
 
 # 3D Warehouse.
-for ep in ("warehouse_map.warehouse_map", "warehouse_map.location_report", "warehouse_map.layout_api", "warehouse_map.stock_search_api", "warehouse_map.location_stock_api", "warehouse_map.area_details_api", "warehouse_map.area_summary_api"):
+for ep in ("warehouse_map.warehouse_map", "warehouse_map.location_report", "warehouse_map.layout_api", "warehouse_map.stock_search_api", "warehouse_map.location_stock_api", "warehouse_map.area_details_api", "warehouse_map.area_summary_api", "warehouse_map.area_report"):
     _policy(ep, view=("warehouse_3d",))
 for ep in ("warehouse_map.layout_designer", "warehouse_map.designer_state_api", "warehouse_map.map_setup"):
     _policy(ep, get_edit=("warehouse_3d",))
@@ -445,7 +447,7 @@ for ep in ("shipments.update_shipment_route", "shipments.update_shipment_eta_rou
     _policy(ep, edit=("procurement_upcoming_shipments",))
 
 # Operations Sales Orders. Export is a View capability; creation/update require Edit.
-for ep in ("operations.order_tracking", "operations.full_view", "operations.filter_options_route", "operations.line_details", "operations.export_excel"):
+for ep in ("operations.order_tracking", "operations.full_view", "operations.tracking_summary", "operations.filter_options_route", "operations.line_details", "operations.export_excel"):
     _policy(ep, view=("operations_order_tracking",))
 for ep in ("operations.create_line", "operations.update_line", "operations.remove_line", "operations.transfer_sales_assignment", "operations.transfer_sales_targets", "operations.validate_upload", "operations.import_upload", "operations.order_tracking_add_entry", "operations.order_tracking_check_po", "operations.create_order_tracking_entry"):
     _policy(ep, get_edit=("operations_order_tracking",), edit=("operations_order_tracking",))
@@ -479,7 +481,7 @@ for ep in ("auto_allocation.create", "auto_allocation.review", "auto_allocation.
     _policy(ep, get_edit=("operations_booked_qty",), edit=("operations_booked_qty",))
 
 # Invoices. List/details/export require View; creation, lookups and bulk workflows require Edit.
-for ep in ("invoices.list_invoices", "invoices.full_view", "invoices.invoice_details", "invoices.invoice_quick_view", "invoices.export_invoices"):
+for ep in ("invoices.list_invoices", "invoices.full_view", "invoices.invoice_full_detail", "invoices.invoice_details", "invoices.invoice_quick_view", "invoices.export_invoices"):
     _policy(ep, view=("invoices",))
 for ep in (
     "invoices.add_invoice", "invoices.bulk_entry", "invoices.check_number", "invoices.lookup_orders",
@@ -702,7 +704,7 @@ _policy('operations_stock_holdings.reconcile_preview',get_edit=('operations_hold
 _policy('operations_stock_holdings.reconcile_apply',edit=('operations_holding_reconcile',),view=('operations_stock_holdings',))
 _policy('expired_stock.clear',edit=('inventory_expired_clearance',))
 for ep in ('index','detail','preview','export','save_preferences'):_policy('asn_booking.'+ep,view=('operations_asn',))
-for key,eps in {'asn_create':('new','lookup','create'),'asn_upload':('template','upload','upload_preview','upload_apply'),'asn_allocate':('sources','allocate'),'asn_date':('date',)}.items():
+for key,eps in {'asn_create':('new','lookup','create'),'asn_upload':('template','upload','upload_preview','upload_preview_page','upload_apply'),'asn_allocate':('sources','allocate'),'asn_date':('date',)}.items():
     for ep in eps:_policy('asn_booking.'+ep,get_edit=(key,),edit=(key,))
 _policy('asn_booking.update',view=('operations_asn',))
 _policy('asn_booking.edit_sources',get_edit=('asn_allocate',),edit=('asn_allocate',))
@@ -720,6 +722,7 @@ _policy('auto_allocation.upload_page', get_edit=('operations_booked_qty',), edit
 
 # Own UI-only list preferences; does not grant access to list records.
 _ENDPOINT_POLICIES["list_pagination.save_preference"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
+_ENDPOINT_POLICIES["page_info.save_preference"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
 
 # Healthcare Operations invoice-specific capabilities; each service also checks scope.
 for _ep in ('api_list','api_detail','api_summary','api_filter_options','api_history','api_connections','bags_tender','direct_purchase','formula_tender','celiac_tender','low_protein_tender','gluten_free_tender','marketplace','hospital_po','direct_customers','cancelled'):
@@ -746,3 +749,17 @@ for _ep in ('connection_preview','connection_confirm'):
 for _ep in ('update_request_delivery_date', 'confirm_request_not_delivered'):
     _policy('operations.' + _ep,
             edit=('operations_booked_qty', 'operations_delivery_request', 'warehouse_delivery_requests'))
+
+# Secondary reads retain the same permission as their parent register.
+_policy('asn_booking.summary', view=('operations_asn',))
+_policy('asn_booking.history', view=('operations_asn',))
+_policy('asn_booking.lines_page', view=('operations_asn',))
+_policy('delivery_notes.api_summary', view=('delivery_notes',))
+_policy('delivery_notes.api_history', view=('delivery_notes',))
+_policy('request_report.summary', view=('operations_request_report',))
+_policy('expired_stock.location_details', view=('inventory_expired_stock',))
+
+_policy('item_commitments.holding_history',view=('inventory_booked_hold_report',))
+_policy('inventory.upload_preview',get_edit=('inventory',))
+_policy('inventory.upload_preview_locations',get_edit=('inventory',))
+_policy('locations.upload_preview',get_edit=('locations',))

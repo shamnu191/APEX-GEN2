@@ -59,13 +59,15 @@ def install(app):
     def workflow_response(response):
         spec=ROUTES.get(request.endpoint)
         if (not spec or request.method!='GET' or response.status_code!=200 or not current_user.is_authenticated
-            or response.direct_passthrough or request.args.get('_facets')=='1'):
+            or response.direct_passthrough or request.args.get('_facets')=='1'
+            or request.headers.get('X-APEX-Cards-Only')=='1'):
             return response
         kind,key=spec
         identity=request.args.get(key[1:],type=int) if key.startswith('?') else (request.view_args or {}).get(key)
         if not identity or not 0<int(identity)<=9223372036854775807:return response
         provider=WorkflowProvider('SIERRA_LIFE.app',current_user)
-        if kind=='factory':value=provider.procurement(identity,factory=True)
+        if kind=='sales':value=provider.sales(identity,detail_key=request.args.get('workflow_stage'),page=request.args.get('workflow_page',1,type=int) or 1)
+        elif kind=='factory':value=provider.procurement(identity,factory=True)
         elif kind=='procurement':value=provider.procurement(identity,open_orders=request.args.get('context','').strip().lower()=='open',pending_orders=request.args.get('context','').strip().lower()=='pending')
         elif kind=='receiving':value=provider.shipment(identity,receiving=True)
         else:value=getattr(provider,kind)(identity)

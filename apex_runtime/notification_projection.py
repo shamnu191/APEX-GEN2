@@ -20,6 +20,25 @@ class Projection:
 _active = ContextVar('apex_notification_projection', default=None)
 
 
+def source_id_predicate(column, values):
+    """Keep exact ID membership in one PostgreSQL array parameter.
+
+    Source batches remain bounded by ``projection``. Repeating hundreds of
+    expanded placeholders inside every canonical aggregate adds substantial
+    client parsing work without changing the selected identities.
+    """
+    from sqlalchemy import BigInteger, any_, bindparam
+    from sqlalchemy.dialects.postgresql import ARRAY
+    return column == any_(bindparam(None, list(values), type_=ARRAY(BigInteger)))
+
+
+def source_id_statement(values):
+    """A typed SQL ID set for canonical helpers that accept a SELECT scope."""
+    from sqlalchemy import BigInteger, bindparam, func, select
+    from sqlalchemy.dialects.postgresql import ARRAY
+    return select(func.unnest(bindparam(None, list(values), type_=ARRAY(BigInteger))))
+
+
 def current_projection():
     from flask import current_app, has_app_context
     value = _active.get()

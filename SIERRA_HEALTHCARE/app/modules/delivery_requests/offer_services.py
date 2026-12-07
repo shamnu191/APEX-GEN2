@@ -1138,7 +1138,7 @@ def expire_delivery_request_offers(*, now=None, request_id: int | None = None, l
     stmt = (
         select(DeliveryRequestOffer.id, DeliveryRequestOffer.delivery_request_id)
         .where(
-            active_offer_header_predicate(),
+            active_offer_header_predicate(include_expired=True),
             DeliveryRequestOffer.expires_at <= cutoff,
         )
         .order_by(DeliveryRequestOffer.expires_at.asc(), DeliveryRequestOffer.id.asc())
@@ -1161,7 +1161,7 @@ def expire_delivery_request_offers(*, now=None, request_id: int | None = None, l
                 DeliveryRequestOffer.id == offer_id,
                 DeliveryRequestOffer.delivery_request_id == parent_request_id,
                 DeliveryRequestOffer.workflow_cycle == parent.workflow_cycle,
-                active_offer_header_predicate(),
+                active_offer_header_predicate(include_expired=True),
                 DeliveryRequestOffer.expires_at <= cutoff,
             ).with_for_update(skip_locked=True)
         ).scalar_one_or_none()

@@ -78,14 +78,22 @@ def kpi_payload(user, key, *, destination=None):
         endpoint = 'operations.booked_qty'
         params['home'] = '1'
     elif key.startswith('invoice_'):
-        from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _base_register,_filters_query
         params = {'status': 'ACTIVE'}
         if key in {'invoice_paid', 'invoice_unpaid'}: params['payment_status'] = 'PAID' if key == 'invoice_paid' else 'UNPAID'
         if key.startswith('invoice_missing_'): params['missing'] = key.removeprefix('invoice_missing_')
         if key == 'invoice_receipt_pending': params['receipt'] = 'no'
         if key == 'invoice_value': params['currency']='SAR'
-        register=_base_register(user);stmt=_filters_query(register,params)
-        value = _sum(stmt, register.c.invoice_value) if key == 'invoice_value' else _count(stmt, register.c.id)
+        from SIERRA_HEALTHCARE.app.modules.invoices.register_services import matching_query
+        matches = matching_query(user, params).order_by(None).subquery('home_matching_invoices')
+        if key == 'invoice_value':
+            from SIERRA_HEALTHCARE.app.modules.invoices.models import InvoiceLine
+            # Matching parents already enforce whole-Invoice authorization.
+            # Sum the canonical financial expression without constructing
+            # unrelated operation, delivery or Marketplace display metadata.
+            value = db.session.scalar(select(func.coalesce(func.sum(InvoiceLine.effective_value), 0))
+                .where(InvoiceLine.invoice_id.in_(select(matches.c.id)))) or 0
+        else:
+            value = int(db.session.scalar(select(func.count()).select_from(matches)) or 0)
         endpoint = 'invoices.list_invoices'
     elif key == 'open_tasks':
         from SIERRA_HEALTHCARE.app.modules.home.services import _home_task_counts

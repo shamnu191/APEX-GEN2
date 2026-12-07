@@ -19,7 +19,8 @@
     if (!rows?.length) return `<section class="ar-section"><h3>${esc(title)}</h3><p class="ar-note">No records in this view.</p></section>`;
     const identity=tableKey?` data-layout-key="${esc(tableKey)}"`:'';
     const columnKey=c=>c[3]||(typeof c[1]==='string'?c[1]:'');
-    return `<section class="ar-section"><h3>${esc(title)}</h3><div class="ar-table-wrap"><table class="ar-table"${identity}><thead><tr>${cols.map(c=>`<th${columnKey(c)?` data-layout-column="${esc(columnKey(c))}"`:''}${c[2]?' class="ar-number"':''}>${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map(c=>`<td${columnKey(c)?` data-layout-column="${esc(columnKey(c))}"`:''}${c[2]?' class="ar-number"':''}>${esc((c[2]?fmt:display)(cell(r,c[1])))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
+    const rowIdentity=r=>/^inventory\.(summary|analysis)_preview_positions$/.test(tableKey)&&/^[1-9][0-9]{0,18}$/.test(String(r.id||''))?` id="ar-position-${esc(tableKey)}-${esc(r.id)}"`:'';
+    return `<section class="ar-section"><h3>${esc(title)}</h3><div class="ar-table-wrap"><table class="ar-table"${identity}><thead><tr>${cols.map(c=>`<th${columnKey(c)?` data-layout-column="${esc(columnKey(c))}"`:''}${c[2]?' class="ar-number"':''}>${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr${rowIdentity(r)}>${cols.map(c=>`<td${columnKey(c)?` data-layout-column="${esc(columnKey(c))}"`:''}${c[2]?' class="ar-number"':''}>${esc((c[2]?fmt:display)(cell(r,c[1])))}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`;
   }
   function previewTable(key,rows,values={}) {
     const definition=previewSchemas.get(key);
@@ -184,11 +185,22 @@
       return {row,fields,val,action,url,status,statusText:text(status),statusClass:(status?.className||'').split(/\s+/).filter(c=>c==='status-badge'||c==='whh-status'||c.startsWith('status-')||['active','warning','inactive','success','danger','neutral','movement-state-badge'].includes(c)).join(' '),ref:val(config.queue[0])};
     });
     let records=readRecords();
-    const kpis=document.createElement('section');kpis.className='ar-kpis';kpis.setAttribute('aria-label','Record totals');
+    const kpis=document.createElement('section');kpis.id='aurora-record-summary-'+config.kind;kpis.className='ar-kpis';kpis.setAttribute('aria-label','Record totals');
     if(config.kind==='procurement'&&config.sums.length)config.sums[0][0]=headers.find(h=>h.key==='total_qty')?.label||'Order Quantity';
     const metrics=config.metrics||[{label:'Matching records',value:config.total},...(config.kind==='open_orders'?[]:[{label:'Records on this page',value:records.length}]),...config.sums.map(s=>({label:s[0]+' · this page',value:records.reduce((n,r)=>{const v=r.val(s[1]).replace(/,/g,'');return /^-?\d+$/.test(v)?n+BigInt(v):n;},0n).toString()}))];
     if(metrics.length<4)metrics.push({label:(config.kind==='procurement'?'Suppliers':config.kind==='receipts'?'PO groups':config.kind==='transfer'?'Destinations':config.kind==='damage'?'Affected Items':'Status groups')+' · this page',value:new Set(records.map(r=>r.val(config.kind==='procurement'?'supplier':config.kind==='receipts'?'po_dispatch':config.kind==='transfer'?'destination':config.kind==='damage'?'item':config.status)).filter(Boolean)).size});
     kpis.innerHTML=metrics.slice(0,4).map((m,i)=>`<article class="ar-kpi"><div><small>${esc(m.label)}</small><strong>${esc(fmt(m.value))}</strong></div><span class="ar-kpi-icon" aria-hidden="true">${['▤','◷','✓','◇'][i]}</span></article>`).join('');workspace.insertBefore(kpis,workspace.children[1]);
+    // Summary values are independent of the ordinary paginated register.
+    function bindSummary(){
+      if(!config.summaryUrl||!window.ApexLazySections)return;
+      window.ApexLazySections.register(kpis,{url:()=>config.summaryUrl,format:'json',onData:data=>{
+        const metrics=data.metrics||[];
+        kpis.innerHTML=metrics.slice(0,4).map((m,i)=>`<article class="ar-kpi"><div><small>${esc(m.label)}</small><strong>${esc(fmt(m.value))}</strong></div><span class="ar-kpi-icon" aria-hidden="true">${['▤','◷','✓','◇'][i]}</span></article>`).join('');
+        document.dispatchEvent(new CustomEvent('apex:summary-loaded',{detail:{...data,config,root:workspace}}));
+      }});
+      window.ApexLazySections.scan();
+    }
+    if(window.ApexLazySections)bindSummary();else document.addEventListener('DOMContentLoaded',bindSummary,{once:true});
     const split=recordSplit(config);workspace.insertBefore(split,panel);
     const queue=split.querySelector('.ar-queue'),list=split.querySelector('.ar-list'),detail=split.querySelector('.ar-detail');
     const pager=panel.querySelector(':scope>.pagination-row');if(pager)queue.append(pager);
@@ -218,7 +230,7 @@
       const host=detail.querySelector('#arOverview');const activeController=controller;let timedOut=false;const timeout=setTimeout(()=>{timedOut=true;activeController.abort();},30000);
       try{
         if(!rec.url){detail.setAttribute('aria-busy','false');host.innerHTML='<p class="ar-note">Use the record fields above to review this entry.</p>';return;}
-        const url=new URL(safe(rec.url));if(config.kind==='summary'||config.kind==='analysis')new URLSearchParams(location.search).forEach((v,k)=>url.searchParams.set(k,v));
+        const url=new URL(safe(rec.url));if(config.kind==='summary'||config.kind==='analysis'){new URLSearchParams(location.search).forEach((v,k)=>url.searchParams.set(k,v));url.searchParams.set('_stock','0');}
         const response=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,signal:controller.signal,headers:{'X-Requested-With':'XMLHttpRequest','X-APEX-Preview':'record'}});if(!response.ok)throw Error(`Record details could not be loaded (HTTP ${response.status}). Retry or open the full record.`);if(response.redirected)throw Error('Your session has expired. Sign in again to view this record.');
         let previewData;let rendered;if(response.headers.get('content-type')?.includes('application/json')){const data=parseExactJSON(await response.text());previewData=data;if(data.ok===false)throw Error(data.message||'Unable to load this record.');rendered=renderJSON(rec.row.dataset.factoryReceipt==='true'?'factory_receipts':config.kind,data);}else{const html=await response.text();rendered=renderPage(html,config.kind);}
         if(ticket!==revision)return;
@@ -238,10 +250,46 @@
         }
         if(config.kind==='summary'||config.kind==='analysis'){
           const itemId=rec.action.dataset.itemId;
-          host.innerHTML=rendered.summary+`<details class="ar-stock-details" data-item-id="${esc(itemId)}"><summary>Stock details · ${esc(rec.val(config.name))}</summary><div>${rendered.detail}</div></details>`;
+          host.innerHTML=rendered.summary+`<details class="ar-stock-details" data-item-id="${esc(itemId)}"><summary id="arStockSummary-${esc(itemId)}">Stock details · ${esc(rec.val(config.name))}</summary><div data-stock-body></div><p data-stock-status role="status"></p><button id="arStockMore-${esc(itemId)}" type="button" class="btn btn-secondary" data-stock-more hidden>Load More</button></details>`;
           const section=host.querySelector('.ar-stock-details'),button=detail.querySelector('[data-stock-toggle]');
           section.id='arStockDetails-'+itemId;button.disabled=false;button.setAttribute('aria-controls',section.id);button.setAttribute('aria-expanded','false');
-          section.addEventListener('toggle',()=>{button.textContent=section.open?'Collapse Stock Details':'Expand Stock Details';button.setAttribute('aria-expanded',String(section.open));});
+          const stockBody=section.querySelector('[data-stock-body]'),stockStatus=section.querySelector('[data-stock-status]'),more=section.querySelector('[data-stock-more]');
+          const initialStockURL=new URL(safe(previewData?.stock_url)||url.href);initialStockURL.searchParams.set('_stock','1');initialStockURL.searchParams.set('_detail_page','1');
+          const ownerSignal=controller.signal;let stockController=null,stockLoading=false,stockLoaded=false,nextStockURL=null,shown=0;
+          const currentStock=()=>ticket===revision&&section.isConnected&&!ownerSignal.aborted;
+          const cancelStock=()=>{stockController?.abort();stockLoading=false;};ownerSignal.addEventListener('abort',cancelStock,{once:true});
+          const loadStock=async(address,append=false)=>{
+            if(stockLoading||!currentStock())return;const target=safe(address);if(!target)return;
+            stockLoading=true;stockController=new AbortController();const stockTurn=stockController;
+            const deadline=setTimeout(()=>stockTurn.abort('timeout'),30000);
+            stockStatus.textContent='Loading stock positions…';more.hidden=true;section.setAttribute('aria-busy','true');
+            try{
+              const response=await fetch(target,{credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,signal:stockTurn.signal,headers:{'Accept':'application/json','X-APEX-Preview':'record'}});
+              const data=parseExactJSON(await response.text());
+              if(!response.ok||data.ok===false)throw Error(data.message||'Stock positions could not be loaded.');
+              if(String(data.item_id)!==String(itemId))throw Error('Stock positions did not match this Item.');
+              if(!currentStock()||!section.open||stockController!==stockTurn||stockTurn.signal.aborted)return;
+              const fresh=renderJSON(config.kind,data).detail;
+              if(append){
+                const fragment=document.createElement('template');fragment.innerHTML=fresh;
+                const key=config.kind==='analysis'?'inventory.analysis_preview_positions':'inventory.summary_preview_positions';
+                const existing=stockBody.querySelector(`table[data-layout-key="${key}"] tbody`),incoming=fragment.content.querySelector(`table[data-layout-key="${key}"] tbody`);
+                if(existing&&incoming)existing.append(...incoming.children);
+              }else{stockBody.innerHTML=fresh;shown=0;}
+              shown+=(data.rows||[]).length;stockLoaded=true;nextStockURL=data.next_url?safe(data.next_url):null;
+              stockStatus.textContent=data.total!==undefined?`${shown.toLocaleString()} of ${fmt(data.total)} stock positions`:`${shown.toLocaleString()} stock positions`;
+              more.textContent='Load More';more.hidden=!nextStockURL;
+              more.onclick=()=>loadStock(nextStockURL,true);
+            }catch(error){
+              if(!currentStock()||!section.open||stockTurn.signal.aborted&&stockTurn.signal.reason!=='timeout')return;
+              stockStatus.textContent=stockTurn.signal.reason==='timeout'?'Stock positions took too long to load. Retry this section.':error.message;
+              more.textContent='Retry';more.hidden=false;more.onclick=()=>loadStock(target,append);
+            }finally{clearTimeout(deadline);if(stockController===stockTurn){stockLoading=false;section.setAttribute('aria-busy','false');}}
+          };
+          section.addEventListener('toggle',()=>{
+            button.textContent=section.open?'Collapse Stock Details':'Expand Stock Details';button.setAttribute('aria-expanded',String(section.open));
+            if(section.open&&!stockLoaded)void loadStock(initialStockURL.href);else if(!section.open)cancelStock();
+          });
         }else host.innerHTML=rendered.summary+rendered.detail;
         if(rendered.workflow){host.querySelectorAll('.ar-timeline').forEach(n=>n.remove());window.ApexWorkflow?.mount(host,rendered.workflow);}
         if(config.approvalPreview&&rendered.approval){
@@ -342,19 +390,27 @@
     // Refresh read-only preview after the original modal saves/updates canonical data.
     const sourceSignature=()=>JSON.stringify(records.map(rec=>Object.keys(rec.fields).filter(k=>k!=='action').sort().map(k=>text(rec.fields[k].node))));let timer,lastSource=sourceSignature();const observer=new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(()=>{const now=sourceSignature();if(now===lastSource)return;lastSource=now;if(current>=0)select(current);},180);});observer.observe(source.tBodies[0],{childList:true,subtree:true,characterData:true});
     document.querySelectorAll('.erp-modal').forEach(modal=>{const header=modal.querySelector('.erp-modal-header'),close=header?.querySelector('.modal-close-button');if(!header||!close||header.querySelector('.ar-modal-back'))return;const b=document.createElement('button');b.type='button';b.className='btn btn-secondary ar-modal-back';b.textContent='← Back to '+config.title;b.addEventListener('click',()=>close.click());header.prepend(b);});
-    const registerResults=()=>window.ApexResults?.register({active:()=>workspace.isConnected,host:queue,prepare(doc){
+    const registerResults=()=>window.ApexResults?.register({active:()=>workspace.isConnected,host:queue,prepare(doc,options={}){
       const next=doc.querySelector(config.table);
       const data=[...doc.querySelectorAll('[data-ar-config]')].map(node=>{try{return parseExactJSON(node.textContent);}catch(_){return null;}}).find(value=>value?.table===config.table);
       if(!next?.tBodies[0]||!data)throw Error('The returned queue does not match this module. Your results were not changed.');
       return()=>{
-        invalidatePreview();current=-1;Object.assign(config,data);observer.disconnect();
+        const oldSelection=current>=0?records[current]?.url:null;
+        const oldScroll={top:list.scrollTop,left:list.scrollLeft};
+        if(!options.cardsOnly){invalidatePreview();current=-1;}
+        Object.assign(config,data);observer.disconnect();
         source.tBodies[0].replaceChildren(...Array.from(next.tBodies[0].children));records=readRecords();drawRecords();
         queue.querySelector('.ar-queue-head small').textContent=String(config.total)+' records';
         const nextPager=next.closest('.panel')?.querySelector(':scope > .pagination-row'),oldPager=queue.querySelector('.pagination-row');
         if(nextPager){if(oldPager)oldPager.replaceWith(nextPager);else queue.append(nextPager);}else oldPager?.remove();
         const newMetrics=config.metrics||[{label:'Matching records',value:config.total},...(config.kind==='open_orders'?[]:[{label:'Records on this page',value:records.length}]),...config.sums.map(sum=>({label:sum[0]+' · this page',value:records.reduce((n,row)=>{const value=row.val(sum[1]).replace(/,/g,'');return /^-?\d+$/.test(value)?n+BigInt(value):n;},0n).toString()}))];
         kpis.querySelectorAll('.ar-kpi').forEach((card,index)=>{const metric=newMetrics[index];if(metric){card.querySelector('small').textContent=metric.label;card.querySelector('strong').textContent=fmt(metric.value);}else card.querySelector('strong').textContent='—';});
-        detail.innerHTML='<div class="ar-empty">Select a record to view its details.</div>';list.scrollTop=0;
+        if(options.cardsOnly){
+          current=oldSelection?records.findIndex(record=>record.url===oldSelection):-1;
+          if(current>=0)list.children[current]?.setAttribute('aria-pressed','true');
+          list.scrollTop=oldScroll.top;list.scrollLeft=oldScroll.left;
+        }else{detail.innerHTML='<div class="ar-empty">Select a record to view its details.</div>';list.scrollTop=0;}
+        bindSummary();
         lastSource=sourceSignature();observer.observe(source.tBodies[0],{childList:true,subtree:true,characterData:true});
         window.ApexSideCards.apply(split,list,cardConfig,records.some(row=>row.statusText));
       };
@@ -363,6 +419,7 @@
     // base template. Register after all deferred dependencies have initialized.
     if(window.ApexResults)registerResults();
     else document.addEventListener('DOMContentLoaded',registerResults,{once:true});
+    window.ApexPageInfo?.scan();
     workspace.dataset.ready='true';
   }
   function detailNavigation(){

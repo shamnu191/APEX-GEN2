@@ -5,7 +5,7 @@
 {% block content %}
 <div class="hero-strip items-hero"><div><span class="status-dot"></span><strong>Centralized Master Data</strong><p>Items reference canonical Supplier and Item Type masters through BIGINT relationships.</p></div><span class="phase-tag">MASTER DATA</span></div>
 {% include 'components/master_tabs.html' %}
-<section class="panel items-panel" id="itemListPanel" data-auto-open-item="{{ auto_open_item or '' }}" data-supplier-lookup-url="{{ url_for('items.lookup_suppliers') }}">
+<section class="panel items-panel" id="itemListPanel" data-auto-open-item="{{ auto_open_item or '' }}" data-supplier-lookup-url="{{ url_for('items.lookup_suppliers') }}" data-item-type-lookup-url="{{ url_for('items.lookup_item_types') }}">
   <div class="panel-head items-panel-head"><div><p class="eyebrow">Master data</p><h2>Items</h2><p>Supplier contact is maintained once in Supplier Master. Item Type values come from Item Type Master.</p></div><div class="toolbar-actions">
     {% if item_permissions.edit %}<a class="btn btn-primary" href="{{ url_for('items.add_item') }}">＋ Add Item</a><a class="btn btn-secondary" href="{{ url_for('items.upload_items') }}">⇧ Upload Excel</a>{% endif %}
     <a data-excel-download class="btn btn-ghost" href="{{ url_for('items.download_template') }}">↓ Template</a><a data-excel-export-choice class="btn btn-ghost" href="{{ url_for('items.export_items', q=q, status=status_filter) }}">Export Excel</a>
@@ -35,7 +35,7 @@
 <label class="detail-field"><span>Item Code</span><input name="item_code" id="modalItemCode" type="text" readonly required></label>
 <label class="detail-field"><span>NUPCO Code</span><input name="nupco_code" id="modalNupcoCode" type="text" inputmode="numeric" pattern="[0-9]+" readonly required></label>
 <label class="detail-field detail-wide"><span>Item Name</span><input name="item_name" id="modalItemName" type="text" readonly required></label>
-<label class="detail-field"><span>Item Type</span><select name="item_type_id" id="modalItemType" disabled required>{% for type in item_types %}<option value="{{ type.id }}">{{ type.code }} — {{ type.name }}</option>{% endfor %}</select></label>
+<label class="detail-field"><span>Item Type</span><span id="modalItemTypeSearchTools" hidden><input id="modalItemTypeSearch" type="search" placeholder="Find Item Type" autocomplete="off"><button id="modalItemTypeSearchButton" type="button" class="btn btn-secondary btn-small">Search</button></span><select name="item_type_id" id="modalItemType" disabled required>{% for type in item_types %}<option value="{{ type.id }}">{{ type.code }} — {{ type.name }}</option>{% endfor %}</select><small id="modalItemTypeStatus" role="status"></small></label>
 </div></section>
 <section class="detail-section"><div class="detail-section-heading"><span>02</span><div><strong>Supplier</strong><small>Current contact information from Supplier Master</small></div></div><input type="hidden" id="modalSupplierId" name="supplier_id"><div class="detail-grid">
 <div class="detail-field detail-wide"><span>Supplier</span><div class="lookup-commit-row"><input id="modalSupplierSearch" type="search" readonly autocomplete="off" placeholder="Search Supplier name..."><button class="btn btn-secondary" id="modalSupplierSearchButton" type="button" hidden>Search</button></div><div class="lookup-results supplier-master-results" id="modalSupplierResults" hidden></div></div>

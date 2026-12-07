@@ -109,12 +109,22 @@ revision/expiry/cancellation workflow releases or replaces them.
     )
 
 
-def active_offer_header_predicate():
-    """Proposal with live holds; preserves the normal revision expiry policy."""
-    from sqlalchemy import and_, or_
-    return or_(DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)),
+def active_offer_header_predicate(*, include_expired=False):
+    """A live temporary reservation, independent of maintenance latency.
+
+    Expiry processing explicitly includes overdue rows so it can persist their
+    terminal state and audit history. Read/validation callers stop counting a
+    temporary reservation at its stored deadline even before that job runs.
+    Accepted Private holds use their separate indefinite predicate above.
+    """
+    from sqlalchemy import and_, or_, func
+    state = or_(DeliveryRequestOffer.status.in_(tuple(OFFER_ACTIVE_ALLOCATION_STATUSES)),
         and_(DeliveryRequestOffer.status == OFFER_STATUS_CHANGES_REQUESTED,
              DeliveryRequestOffer.inventory_removal_run_id.is_not(None)))
+    if include_expired:
+        return state
+    return and_(state, or_(DeliveryRequestOffer.expires_at.is_(None),
+                           DeliveryRequestOffer.expires_at > func.current_timestamp()))
 
 
 def retained_offer_edit_id(request_row):

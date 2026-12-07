@@ -44,19 +44,22 @@
     if (!p || typeof p.body !== 'object' || !p.body.idempotency_key || !['create','release','cancel','transfer'].includes(p.kind)) throw new Error('Stored request identity is invalid. Contact an administrator before repeating the action.');
     return p;
   }
-  async function api(path, body) {
-    const res = await fetch(base + path, {method: body ? 'POST' : 'GET', credentials: 'same-origin',
+  async function api(path, body, options = {}) {
+    const res = await fetch(base + path, {...options, method: body ? 'POST' : 'GET', credentials: 'same-origin',
       headers: {'Accept': 'application/json', ...(body ? {'Content-Type': 'application/json', 'X-CSRFToken': csrf} : {})},
       ...(body ? {body: JSON.stringify(body)} : {})});
     let data; try { data = await res.json(); } catch (_) { const e = new Error('The server response could not be verified. Retry the same saved request.'); e.uncertain = true; throw e; }
     if (!res.ok || data.ok !== true) { const e = new Error(data.message || 'The request could not be completed.'); e.status = res.status; e.notApplied = data.not_applied === true; throw e; }
     return data;
   }
+  const choiceRequests = new Map();
+  let optionsLoaded = false, optionsRequest = null;
   function open(id) { const m = $(id); m._focusReturn = document.activeElement; m.classList.add('open'); m.setAttribute('aria-hidden', 'false');
     if (id === 'whhAction') $('whhView').inert = true;
     m.querySelector('input:not([disabled]),textarea:not([disabled]),button:not([disabled])')?.focus(); }
   function close(id) {
     if ((id === 'whhCreate' && state.busy) || (id === 'whhAction' && state.actionBusy)) return;
+    if (id === 'whhCreate') { state.epoch++; choiceRequests.forEach(c => c.abort()); choiceRequests.clear(); optionsRequest?.abort(); optionsRequest = null; }
     const m = $(id); m.classList.remove('open'); m.setAttribute('aria-hidden','true');
     if (id === 'whhAction') $('whhView').inert = false;
     m._focusReturn?.focus?.();
@@ -92,13 +95,14 @@
   }
   const boxes = {items:['whhItems','whhItemsPager'], batches:['whhBatches','whhBatchesPager'], locations:['whhLocations','whhLocationsPager']};
   async function loadChoices(kind, page) {
+    choiceRequests.get(kind)?.abort(); const controller = new AbortController(); choiceRequests.set(kind, controller);
     const epoch = state.epoch, requestId = (state.counters[kind] || 0) + 1; state.counters[kind] = requestId;
     const params = {...state.filters, page};
     if (state.item) params.item_id = state.item.item_id;
     if (state.batch) params.inventory_id = state.batch.inventory_id;
     const [boxId, pagerId] = boxes[kind]; $(boxId).replaceChildren(node('p','Loading…'));
     try {
-      const data = await api(`lookup/${kind}?${new URLSearchParams(params)}`);
+      const data = await api(`lookup/${kind}?${new URLSearchParams(params)}`, null, {signal: controller.signal});
       if (epoch !== state.epoch || requestId !== state.counters[kind]) return;
       $(boxId).replaceChildren();
       if (!data.rows.length) $(boxId).append(node('p','No eligible stock found.'));
@@ -117,7 +121,7 @@
         $(boxId).append(b);
       });
       pager(pagerId, data, p => loadChoices(kind,p));
-    } catch (e) { if (epoch === state.epoch) { $(boxId).replaceChildren(node('p','Unable to load stock.')); error('whhCreateError',e.message); } }
+    } catch (e) { if (e.name !== 'AbortError' && epoch === state.epoch) { $(boxId).replaceChildren(node('p','Unable to load stock.')); error('whhCreateError',e.message); } }
   }
   function renderLocation(row) {
     const div = node('div', undefined, 'whh-location-row'), tools = node('div',undefined,'whh-location-actions');
@@ -158,12 +162,36 @@
       if(n.dataset.whhClose || n.id===confirmId) return; n.disabled=locked;
     });
   }
+  async function loadCreateOptions() {
+    if (optionsLoaded || optionsRequest) return;
+    const controller = new AbortController(); optionsRequest = controller;
+    const retry = $('whhOptionsRetry'); if (retry) retry.hidden = true;
+    try {
+      const data = await api('options', null, {signal: controller.signal});
+      if (optionsRequest !== controller || !$('whhCreate').classList.contains('open')) return;
+      for (const [id, key, empty] of [['whhWarehouse','warehouses','Select Warehouse'], ['whhSupplier','suppliers','All Suppliers'], ['whhType','item_types','All Types']]) {
+        const select = $(id), selected = id === 'whhWarehouse' && state.pendingCreate ? String(state.pendingCreate.body.warehouse_id) : select.value;
+        select.replaceChildren(new Option(empty, ''));
+        data[key].forEach(row => select.add(new Option(row.label, row.id)));
+        if (selected && ![...select.options].some(option => option.value === selected)) select.add(new Option(selected, selected));
+        select.value = selected;
+      }
+      optionsLoaded = true;
+      if (!state.pendingCreate) error('whhCreateError');
+    } catch (errorValue) {
+      if (errorValue.name === 'AbortError' || optionsRequest !== controller) return;
+      error('whhCreateError', errorValue.message);
+      let retryButton = $('whhOptionsRetry');
+      if (!retryButton) { retryButton = node('button', 'Retry options', 'btn btn-ghost'); retryButton.type = 'button'; retryButton.id = 'whhOptionsRetry'; retryButton.addEventListener('click', loadCreateOptions); $('whhCreateError').after(retryButton); }
+      retryButton.hidden = false;
+    } finally { if (optionsRequest === controller) optionsRequest = null; }
+  }
   $('whhNew')?.addEventListener('click',()=>{
     try {
       error('whhCreateError'); state.pendingCreate=readPending('create');
       if(state.pendingCreate){const b=state.pendingCreate.body;$('whhWarehouse').value=b.warehouse_id;$('whhHeldFor').value=b.held_for;$('whhRemarks').value=b.remarks;
         error('whhCreateError','An earlier Holding request has no verified response. Retry uses its original saved quantities; no new Holding identity will be created.');}
-      lockForm('whhCreate',!!state.pendingCreate,'whhCreateConfirm');$('whhCreateConfirm').textContent=state.pendingCreate?'Retry saved request':'Confirm Holding';open('whhCreate');
+      lockForm('whhCreate',!!state.pendingCreate,'whhCreateConfirm');$('whhCreateConfirm').textContent=state.pendingCreate?'Retry saved request':'Confirm Holding';open('whhCreate');loadCreateOptions();
     }catch(e){notice(e.message);}
   });
   $('whhWarehouse').addEventListener('change',()=>{

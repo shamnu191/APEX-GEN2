@@ -172,7 +172,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer"), key='delivery_requests.list_requests'),
             _link("Damage Reports", "warning", "damage_reports", "damage_reports.list_reports", active_prefixes=("damage_reports.",), key='damage_reports.list_reports'),
             _link("Shortage Report", "shortage", "shortage_reports", "shortage_reports.list_reports", active_prefixes=("shortage_reports.",), key='shortage_reports.list_reports'),
-            _link("Stock Holdings", "warehouse", "warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings", description="Reserve, release and transfer existing stock", active_prefixes=("warehouse_stock_holdings.",), key='warehouse_stock_holdings.list_holdings'),
+            _link("Move to Holding Area", "warehouse", "warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings", description="Move allocated booked stock to Holding Area", active_prefixes=("warehouse_stock_holdings.",), key='warehouse_stock_holdings.list_holdings'),
             NavigationLink("Transfer Out", "transfer-out", (("transfer_out", "transfer_out.list_transfers"), ("transfer_return", "transfer_out.list_transfers")), active_prefixes=("transfer_out.", "customer_delivery."), key='transfer_out.list_transfers'),
         ),
         active_prefixes=("warehouse_receipts.", "local_factory_receiving.", "damage_reports.", "shortage_reports.", "transfer_out.", "warehouse_stock_holdings."),
@@ -267,6 +267,7 @@ PAGE_TITLE_OVERRIDES: dict[str, str] = {
     "customer_delivery.prepare": "Prepare Customer Delivery",
     "invoices.list_invoices": "Invoices",
     "invoices.full_view": "Invoice List · Full View",
+    "invoices.invoice_full_detail": "Invoice Full View",
     "invoices.invoice_details": "Invoice View",
     "invoices.invoice_quick_view": "Invoices",
 }
@@ -411,6 +412,14 @@ def _build_effective_module_catalog(user, current_endpoint: str | None = None, *
                 continue
             key = _submodule_destination_key(m.key, link.key or link.candidates[0][1])
             display_override, parent_override, order_override = sub_overrides.get(key, (None, None, None))
+            # Old default labels may have been saved through module customization.
+            # Resolve those labels to the current name without rewriting the
+            # stable submodule identity, saved placement, or a custom user name.
+            if (key == 'warehouse::warehouse_stock_holdings.list_holdings'
+                    and str(display_override or '').strip().casefold() in {
+                        'warehouse holding', 'warehouse holdings', 'stock holdings',
+                        'warehouse stock holdings'}):
+                display_override = None
             # Shipments is now a distinct hub without changing its legacy pinned key.
             default_parent = ("operations" if m.key == "invoices" and "operations" in modules else
                               "shipments" if key == "procurement::shipments.upcoming_shipments" and "shipments" in modules else m.key)

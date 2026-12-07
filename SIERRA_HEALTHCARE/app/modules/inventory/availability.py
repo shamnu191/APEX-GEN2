@@ -36,9 +36,11 @@ def available_by_item_statement(item_ids=None, *, item_id_query=None, exclude_of
     # usable UNALLOCATED positions, never inbound procurement or pending receipts.
     from SIERRA_HEALTHCARE.app.modules.transfer_out.queries import _active_source_statement
     from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt
-    base = _active_source_statement(today=business_today(), exclude_offer_id=exclude_offer_id)
     if item_ids is not None:
         item_ids = sorted({int(i) for i in item_ids if i is not None})
+    scoped_items=item_ids if item_ids is not None else item_id_query
+    base = _active_source_statement(today=business_today(), exclude_offer_id=exclude_offer_id,item_ids=scoped_items)
+    if item_ids is not None:
         base = base.where(InventoryReceipt.item_id.in_(item_ids))
     if item_id_query is not None:
         base=base.where(InventoryReceipt.item_id.in_(item_id_query))

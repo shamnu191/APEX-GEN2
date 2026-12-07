@@ -1225,33 +1225,75 @@ def widget_payload(user, spec: dict, *, perms=None, service=None) -> dict:
     return {"definition": asdict(definition), "spec": spec, "data": data}
 
 def build_custom_dashboard_context(user) -> dict:
-    perms=_dashboard_permission_map(user); identity=dashboard_identity(user,perms); storage_ready=dashboard_storage_ready(); specs,customized=dashboard_specs(user,perms,identity,storage_ready=storage_ready); service=DashboardDataService(user,perms)
-    widgets=[]
+    """Render authorized layout metadata; business widgets load independently."""
+    perms = _dashboard_permission_map(user)
+    identity = dashboard_identity(user, perms)
+    storage_ready = dashboard_storage_ready()
+    specs, customized = dashboard_specs(user, perms, identity, storage_ready=storage_ready)
+    registry = widget_registry(user)
+    widgets = []
     for spec in specs:
-        try: widgets.append(widget_payload(user,spec,perms=perms,service=service))
-        except Exception as exc:
-            db.session.rollback()
-            message = str(exc) if isinstance(exc, (ValueError, PermissionError)) else "Unable to load this widget."
-            widgets.append({"definition":asdict(widget_registry(user)[spec["widget_key"]]),"spec":spec,"data":{"kind":"error","message":message}})
-    from SIERRA_LIFE.app.core.models import User, SalesProfile
-    profile=sales_profile_for_user(user)
-    sales_stmt=select(User.id, User.username, SalesProfile.display_name).join(SalesProfile, SalesProfile.user_id==User.id).where(User.is_active.is_(True), SalesProfile.active.is_(True))
-    if not getattr(user,"is_admin",False):
-        if profile and profile.sales_role=="SUPERVISOR":
-            sales_stmt=sales_stmt.where(or_(User.id==int(user.id), SalesProfile.supervisor_user_id==int(user.id)))
-        elif profile:
-            sales_stmt=sales_stmt.where(User.id==int(user.id))
+        definition = registry[spec["widget_key"]]
+        if definition.widget_type == "SHORTCUT" or definition.key == "quick_links":
+            widgets.append(widget_payload(user, spec, perms=perms))
         else:
-            sales_stmt=sales_stmt.where(User.id==int(user.id))
-    sales_rows=list(db.session.execute(sales_stmt.order_by(SalesProfile.display_name,User.username)))
-    options={
-        "warehouses":[{"id":int(r.id),"label":f"{r.warehouse_code} · {r.warehouse_name}"} for r in db.session.execute(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code)).scalars()],
-        "suppliers":[{"id":int(r.id),"label":r.name} for r in db.session.execute(select(Supplier).where(Supplier.is_active.is_(True)).order_by(Supplier.name).limit(250)).scalars()],
-        "item_types":[{"id":int(r.id),"label":f"{r.code} · {r.name}"} for r in db.session.execute(select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.name)).scalars()],
-        "sales_reps":[{"id":int(r.id),"label":str(r.display_name or r.username)} for r in sales_rows],
-    }
-    now=business_now(); greeting="Good Morning" if 5<=now.hour<12 else ("Good Afternoon" if 12<=now.hour<17 else "Good Evening")
-    return {"identity":identity,"greeting":greeting,"business_now":now,"widgets":widgets,"widget_specs":specs,"dashboard_customized":customized,"widget_catalog":authorized_catalog(user,perms),"dashboard_options":options,"dashboard_max_widgets":MAX_ACTIVE_WIDGETS,"dashboard_storage_ready":storage_ready,"dashboard_storage_message":None if storage_ready else "Dashboard customization storage is not upgraded yet. Home is using the permission-aware default layout until the latest database migration is applied."}
+            widgets.append({"definition": asdict(definition), "spec": spec,
+                            "data": {"kind": "loading"}})
+    now = business_now()
+    greeting = "Good Morning" if 5 <= now.hour < 12 else ("Good Afternoon" if 12 <= now.hour < 17 else "Good Evening")
+    return {"identity": identity, "greeting": greeting, "business_now": now,
+            "widgets": widgets, "widget_specs": specs, "dashboard_customized": customized,
+            "widget_catalog": authorized_catalog(user, perms), "dashboard_options": {},
+            "dashboard_max_widgets": MAX_ACTIVE_WIDGETS, "dashboard_storage_ready": storage_ready,
+            "dashboard_storage_message": None if storage_ready else
+                "Dashboard customization storage is not upgraded yet. Home is using the permission-aware default layout until the latest database migration is applied."}
+
+
+def dashboard_filter_options(user, widget_key, kind, query="", selected_id=None):
+    """Bounded searchable metadata, only for an authorized widget's filters."""
+    definition = widget_registry(user).get(str(widget_key or ""))
+    perms = _dashboard_permission_map(user)
+    keys = {"warehouses": "warehouse", "suppliers": "supplier",
+            "item_types": "item_type", "sales_reps": "sales_rep"}
+    if (definition is None or not widget_authorized(user, definition, perms)
+            or kind not in keys or keys[kind] not in definition.filters):
+        raise PermissionError("This widget filter is not available in your current scope.")
+    if kind == "warehouses":
+        identity = Warehouse.id
+        label = Warehouse.warehouse_code + literal(" · ") + Warehouse.warehouse_name
+        statement = select(identity.label("id"), label.label("label")).where(Warehouse.is_active.is_(True))
+    elif kind == "suppliers":
+        identity, label = Supplier.id, Supplier.name
+        statement = select(identity.label("id"), label.label("label")).where(Supplier.is_active.is_(True))
+    elif kind == "item_types":
+        identity = ItemType.id
+        label = ItemType.code + literal(" · ") + ItemType.name
+        statement = select(identity.label("id"), label.label("label")).where(ItemType.is_active.is_(True))
+    else:
+        from SIERRA_LIFE.app.core.models import User, SalesProfile
+        identity = User.id
+        label = func.coalesce(func.nullif(SalesProfile.display_name, ""), User.username)
+        statement = select(identity.label("id"), label.label("label")).join(
+            SalesProfile, SalesProfile.user_id == User.id).where(User.is_active.is_(True), SalesProfile.active.is_(True))
+        if not getattr(user, "is_admin", False):
+            profile = sales_profile_for_user(user)
+            if profile and profile.sales_role == "SUPERVISOR":
+                statement = statement.where(or_(User.id == int(user.id), SalesProfile.supervisor_user_id == int(user.id)))
+            else:
+                statement = statement.where(User.id == int(user.id))
+    matching = statement
+    query = str(query or "").strip()[:300]
+    if query:
+        matching = matching.where(label.ilike("%" + query + "%"))
+    rows = list(db.session.execute(matching.order_by(func.lower(label), identity).limit(51)).mappings())
+    more = len(rows) > 50
+    rows = rows[:50]
+    selected = _int_or_none(selected_id)
+    if selected and selected not in {int(row["id"]) for row in rows}:
+        current = db.session.execute(statement.where(identity == selected)).mappings().one_or_none()
+        if current:
+            rows.insert(0, current)
+    return {"results": [{"id": str(row["id"]), "label": row["label"]} for row in rows], "more": more}
 
 
 def _int_or_none(value):
@@ -1365,14 +1407,15 @@ def validate_widget_spec(user, raw: dict, position: int, perms=None) -> dict:
     sales_rep_user_id=None
     if "sales_rep" in definition.filters and _int_or_none(raw.get("sales_rep_user_id")):
         candidate=_int_or_none(raw.get("sales_rep_user_id")); profile=sales_profile_for_user(user)
-        allowed={int(user.id)}
+        allowed = candidate == int(user.id)
         if getattr(user,"is_admin",False):
             from SIERRA_LIFE.app.core.models import User
-            allowed={int(x) for x in db.session.execute(select(User.id).where(User.is_active.is_(True))).scalars()}
-        elif profile and profile.sales_role=="SUPERVISOR":
+            allowed = db.session.scalar(select(User.id).where(User.id == candidate, User.is_active.is_(True))) is not None
+        elif not allowed and profile and profile.sales_role=="SUPERVISOR":
             from SIERRA_LIFE.app.core.models import SalesProfile
-            allowed.update(int(x) for x in db.session.execute(select(SalesProfile.user_id).where(SalesProfile.supervisor_user_id==int(user.id),SalesProfile.active.is_(True))).scalars())
-        if candidate not in allowed: raise PermissionError("Selected Sales Rep is outside your authorized scope.")
+            allowed = db.session.scalar(select(SalesProfile.user_id).where(SalesProfile.user_id == candidate,
+                SalesProfile.supervisor_user_id == int(user.id), SalesProfile.active.is_(True))) is not None
+        if not allowed: raise PermissionError("Selected Sales Rep is outside your authorized scope.")
         sales_rep_user_id=candidate
     if definition.key == "item_demand" and clean_cfg.get("demand_basis") == "TRANSFER_OUT_QTY" and sales_rep_user_id:
         raise ValueError("Sales Rep is not applicable to Transfer Out Quantity demand.")
@@ -1395,9 +1438,15 @@ def save_layout(user, widgets: list[dict]) -> list[dict]:
     duplicated_singletons = [key for key, count in counts.items() if count > 1 and key in widget_registry(user) and not widget_registry(user)[key].allow_multiple]
     if duplicated_singletons: raise ValueError("This Home widget supports only one instance: " + ", ".join(widget_registry(user)[key].title for key in duplicated_singletons))
     perms=_dashboard_permission_map(user); validated=[validate_widget_spec(user,raw,i,perms) for i,raw in enumerate(widgets,1)]
+    previous_specs, _ = dashboard_specs(user, perms=perms)
+    previous_by_instance = {spec["instance_key"]: spec for spec in previous_specs}
     for spec in validated:
-        if spec["widget_key"] not in DOMAINS and "selected_metrics" in spec["config"]:
-            # Layout Save must enforce the same canonical metric whitelist as Apply.
+        previous = previous_by_instance.get(spec["instance_key"])
+        unchanged = previous is not None and previous["widget_key"] == spec["widget_key"] and all(
+            previous.get(key) == spec.get(key) for key in CONFIG_WIDGET_FIELDS)
+        if not unchanged and spec["widget_key"] not in DOMAINS and "selected_metrics" in spec["config"]:
+            # New/changed settings retain canonical validation. Moving or resizing
+            # an already saved widget must not recompute its business dataset.
             widget_payload(user, spec, perms=perms)
     instance_keys=[spec["instance_key"] for spec in validated]
     if len(instance_keys) != len(set(instance_keys)): raise ValueError("Dashboard widget instance identity is duplicated.")

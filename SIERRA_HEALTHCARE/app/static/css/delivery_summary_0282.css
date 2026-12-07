@@ -1,0 +1,89 @@
+/* Saved Delivery Request facts, shared by Sales, Warehouse and full details.
+   These final-layout rules are loaded in the Aurora head before any preview. */
+.drq-information-0282 {
+  --drq-info-border: var(--apex-border, #d9e3ed);
+  min-width: 0;
+  max-width: 100%;
+  margin: 9px 0 0;
+  border: 1px solid var(--drq-info-border);
+  border-radius: 8px;
+  overflow: hidden;
+  color: var(--apex-text, #173249);
+  background: color-mix(in srgb, var(--apex-surface, #fff) 96%, var(--apex-primary, #00977c) 4%);
+}
+.drq-information-0282 :is(.drq-information-core-0282, .drq-information-dates-0282) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+}
+.drq-information-0282 .drq-information-dates-0282 { border-top: 1px solid var(--drq-info-border); }
+.drq-information-0282 .drq-information-field-0282 {
+  flex: 1 1 115px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 10px;
+}
+.drq-information-0282 .drq-information-wide-0282 { flex: 1.6 1 170px; }
+.drq-information-0282 .drq-information-small-0282 { flex: .8 1 105px; }
+.drq-information-0282 .drq-information-dates-0282 > div { flex: 1 1 235px; }
+.drq-information-0282 .drq-information-field-0282 + .drq-information-field-0282 { border-inline-start: 1px solid var(--drq-info-border); }
+.drq-information-0282 dt {
+  margin: 0 0 3px;
+  color: var(--apex-text-muted, #60758b);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.drq-information-0282 dd {
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.drq-information-0282 dd small {
+  display: block;
+  margin-top: 2px;
+  color: var(--apex-text-muted, #60758b);
+  font-size: 10.5px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.drq-information-0282 .drq-recorded-choice-0282 {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--apex-text-muted, #60758b) 8%, transparent);
+}
+.drq-information-0282 [data-replacement-allowed="yes"] {
+  color: var(--apex-primary, #007b67);
+  background: color-mix(in srgb, var(--apex-primary, #00977c) 10%, transparent);
+}
+.drq-information-0282 [data-replacement-allowed="unknown"] { color: var(--apex-text-muted, #60758b); }
+.drq-information-0282 .drq-information-note-0282 {
+  margin: 0;
+  padding: 7px 10px;
+  border-top: 1px solid var(--drq-info-border);
+  color: var(--apex-text-muted, #60758b);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.drq-summary-0282 { min-width: 0; margin: 0 0 12px; }
+.drq-summary-0282 .drq-information-0282 { margin-top: 0; }
+.drq-preview-0206.drq-preview-0282 { gap: 10px; padding: 12px 14px; }
+.drq-preview-0206.drq-preview-0282 .drq-preview-header-0202 { align-items: center; flex-wrap: wrap; gap: 7px 10px; }
+.drq-preview-0206.drq-preview-0282 .drq-preview-identity-0282 { display: flex; flex: 1 1 auto; align-items: baseline; flex-wrap: wrap; gap: 3px 9px; }
+.drq-preview-0206.drq-preview-0282 .drq-preview-header-0202 h2 { font-size: 17px; }
+.drq-preview-0206.drq-preview-0282 .drq-preview-type-0282 { color: var(--apex-text-muted, #60758b); font-size: 11px; line-height: 1.4; }
+.drq-preview-0206.drq-preview-0282 .drq-preview-navigation-0202 { flex: 0 0 auto; margin: 0; }
+.drq-preview-0206.drq-preview-0282 .drq-preview-comparison-0206 { padding-top: 9px; }
+@media (max-width: 650px) {
+  .drq-preview-0206.drq-preview-0282 { padding: 10px; gap: 10px; }
+  .drq-information-0282 .drq-information-field-0282 { padding: 7px 8px; }
+}

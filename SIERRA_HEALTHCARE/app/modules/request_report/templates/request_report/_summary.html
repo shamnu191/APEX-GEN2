@@ -1,0 +1,4 @@
+<div id="requestReportSummary" class="rr-summary">
+  {% for key, label in summary_fields %}<div id="rrSummary-{{ key }}" class="rr-metric"><span>{{ label }}</span><strong>{{ '{:,}'.format(summary.get(key, 0)) }}</strong></div>{% endfor %}
+</div>
+<p id="requestReportSummaryScope" class="rr-note">{{ '{:,}'.format(summary.total_requests) }} unique requests · {{ '{:,}'.format(summary.total_lines) }} report rows · {{ '{:,}'.format(summary.recorded_item_lines) }} recorded source item lines.{% if summary.requests_without_recorded_lines %} {{ '{:,}'.format(summary.requests_without_recorded_lines) }} requests have no recorded item lines.{% endif %}</p>

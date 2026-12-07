@@ -3,7 +3,7 @@ from __future__ import annotations
 from SIERRA_HEALTHCARE.app.core.reference_presentation import reference_search
 from datetime import date
 
-from sqlalchemy import case, exists, func, or_, select
+from sqlalchemy import and_, case, exists, func, or_, select, union_all
 from sqlalchemy.orm import joinedload, selectinload
 
 from SIERRA_HEALTHCARE.app.core.models import User
@@ -61,6 +61,8 @@ def _matching_transfer_ids(search: str = ""):
         select(1)
         .select_from(TransferOutLine)
         .join(Item, Item.id == TransferOutLine.item_id)
+        .join(InventoryReceipt, InventoryReceipt.id == TransferOutLine.inventory_receipt_id)
+        .outerjoin(PurchaseOrder, PurchaseOrder.id == InventoryReceipt.purchase_order_id)
         .where(
             TransferOutLine.transfer_out_id == TransferOut.id,
             or_(
@@ -68,6 +70,7 @@ def _matching_transfer_ids(search: str = ""):
                 Item.item_name.ilike(pattern),
                 Item.nupco_code.ilike(pattern),
                 TransferOutLine.batch.ilike(pattern),
+                PurchaseOrder.po_ref.ilike(pattern),
             ),
         )
     )
@@ -94,16 +97,94 @@ def _matching_transfer_ids(search: str = ""):
             TransferOut.external_reference.ilike(pattern),
             line_match,
             original_match,
+            _document_reference_match(pattern),
         )
     )
 
 
-def transfer_out_list_statement(search: str = ""):
-    return _with_relations(
-        select(TransferOut)
+def _document_reference_match(pattern):
+    """Search source references through canonical IDs across the full history."""
+    from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine
+    from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNote, DeliveryNoteLine
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequest, DeliveryRequestLine, DeliveryRequestOffer, DeliveryRequestOfferLine
+    from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking, OperationsBookingHeader, OperationsOrder, OperationsOrderLine
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.models import DeliveryPhysical, DeliveryShipment, DeliveryCoverage
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import _invoice_transfer_paths
+    from .navigation import _booking_transfer_ids
+    po_ids = select(OperationsOrder.id).where(OperationsOrder.external_po_number.ilike(pattern))
+    po_lines = select(OperationsOrderLine.id).where(OperationsOrderLine.operations_order_id.in_(po_ids))
+    invoices = (select(Invoice.id).where(or_(Invoice.invoice_number.ilike(pattern),
+        Invoice.id.in_(select(InvoiceLine.invoice_id).where(InvoiceLine.operations_order_line_id.in_(po_lines))))))
+    invoice_paths = _invoice_transfer_paths('transfer_reference_invoice_paths', invoice_ids=invoices)
+    notes = (select(DeliveryNote.id).where(or_(DeliveryNote.note_ref.ilike(pattern),
+        DeliveryNote.id.in_(select(DeliveryNoteLine.delivery_note_id).where(DeliveryNoteLine.operations_order_line_id.in_(po_lines))))))
+    note_paths = union_all(
+        select(DeliveryShipment.transfer_out_id).join(DeliveryPhysical, DeliveryPhysical.shipment_id == DeliveryShipment.id)
+            .where(DeliveryPhysical.delivery_note_id.in_(notes)),
+        select(DeliveryShipment.transfer_out_id).join(DeliveryCoverage, DeliveryCoverage.shipment_id == DeliveryShipment.id)
+            .join(DeliveryNoteLine, DeliveryNoteLine.id == DeliveryCoverage.delivery_note_line_id)
+            .where(DeliveryNoteLine.delivery_note_id.in_(notes)),
+        select(TransferOut.id).where(TransferOut.source_type == 'Delivery Note', TransferOut.source_record_id.in_(notes))).subquery('transfer_reference_note_paths')
+    requests = select(DeliveryRequest.id).where(DeliveryRequest.request_ref.ilike(pattern))
+    request_headers = select(OperationsBookingHeader.id).where(OperationsBookingHeader.source_delivery_request_id.in_(requests))
+    request_lines = select(DeliveryRequestLine.id).where(DeliveryRequestLine.delivery_request_id.in_(requests))
+    matching_bookings = (select(OperationsBooking.id).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id)
+        .where(or_(OperationsBooking.booking_header_id.in_(select(ASNBooking.id).where(ASNBooking.asn_number.ilike(pattern))),
+            OperationsBooking.booking_header_id.in_(request_headers), OperationsBooking.source_delivery_request_line_id.in_(request_lines),
+            OperationsOrderLine.operations_order_id.in_(po_ids), OperationsOrderLine.facility_name.ilike(pattern),
+            OperationsOrderLine.hospital.ilike(pattern))).cte('transfer_reference_bookings').prefix_with('MATERIALIZED'))
+    bookings = _booking_transfer_ids(select(matching_bookings.c.id))
+    private_paths = (select(DeliveryShipment.transfer_out_id).outerjoin(DeliveryRequestOfferLine,
+        DeliveryRequestOfferLine.id == DeliveryShipment.delivery_request_offer_line_id)
+        .outerjoin(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
+        .where(or_(DeliveryShipment.delivery_request_id.in_(requests), DeliveryRequestOffer.delivery_request_id.in_(requests))))
+    return or_(TransferOut.id.in_(select(invoice_paths.c.transfer_out_id)),
+        TransferOut.id.in_(select(note_paths.c.transfer_out_id)), TransferOut.id.in_(bookings),
+        TransferOut.delivery_request_id.in_(requests), TransferOut.id.in_(private_paths))
+
+
+def transfer_out_list_statement(search: str = "", *, include_details=True):
+    statement = (select(TransferOut)
         .where(TransferOut.id.in_(_matching_transfer_ids(search)))
-        .order_by(TransferOut.created_at.desc(), TransferOut.id.desc())
-    )
+        .order_by(TransferOut.created_at.desc(), TransferOut.id.desc()))
+    return _with_relations(statement) if include_details else statement
+
+
+def transfer_card_rows(transfers):
+    """Batch card counts for the selected parent page, without movement graphs."""
+    from types import SimpleNamespace
+    from SIERRA_HEALTHCARE.app.extensions import db
+    transfers = list(transfers)
+    ids = [row.id for row in transfers]
+    if not ids:
+        return []
+    lines = (select(TransferOutLine.transfer_out_id.label('id'),
+        func.count(func.distinct(TransferOutLine.item_id)).label('unique_item_count'),
+        func.count(func.distinct(TransferOutLine.inventory_receipt_id)).label('batch_count'),
+        func.count(func.distinct(TransferOutLine.inventory_receipt_location_id)).label('location_count'),
+        func.sum(TransferOutLine.quantity).label('total_quantity'))
+        .where(TransferOutLine.transfer_out_id.in_(ids)).group_by(TransferOutLine.transfer_out_id)
+        .subquery('transfer_page_lines'))
+    returned = (select(TransferOutReturn.transfer_out_id.label('id'),
+        func.sum(TransferOutReturnLine.return_qty).label('returned_quantity'))
+        .join(TransferOutReturnLine, TransferOutReturnLine.return_id == TransferOutReturn.id)
+        .where(TransferOutReturn.transfer_out_id.in_(ids), TransferOutReturn.status == 'Confirmed')
+        .group_by(TransferOutReturn.transfer_out_id).subquery('transfer_page_returns'))
+    values = {int(row['id']): dict(row) for row in db.session.execute(
+        select(lines, func.coalesce(returned.c.returned_quantity, 0).label('returned_quantity'))
+        .outerjoin(returned, returned.c.id == lines.c.id)).mappings()}
+    cards = []
+    for transfer in transfers:
+        quantities = {key: int(values.get(transfer.id, {}).get(key, 0) or 0) for key in
+                      ('unique_item_count', 'batch_count', 'location_count', 'total_quantity', 'returned_quantity')}
+        total, back = quantities['total_quantity'], quantities['returned_quantity']
+        cards.append(SimpleNamespace(**{c.key: getattr(transfer, c.key) for c in TransferOut.__table__.columns},
+            **quantities, still_out_quantity=max(0, total-back),
+            return_status_label='Fully Returned' if total > 0 and back >= total else 'Partially Returned' if back > 0 else 'Confirmed',
+            is_expired_or_damaged=transfer.is_expired_or_damaged,
+            destination_label=transfer.destination_label, type_label=transfer.type_label))
+    return cards
 
 
 def transfer_out_by_id_statement(transfer_id: int):
@@ -147,13 +228,13 @@ def transferred_qty_by_allocation_subquery():
     )
 
 
-def _active_source_statement(*, today: date, allow_expired: bool = False, exclude_offer_id=None, exclude_booking_ids=(), booked_holding_ids=()):
+def _active_source_statement(*, today: date, allow_expired: bool = False, exclude_offer_id=None, exclude_booking_ids=(), booked_holding_ids=(),item_ids=None,allocation_ids=None):
     """One row per currently transferable Inventory location allocation.
 
     Remaining quantity comes from the shared Inventory current-balance aggregate.
     Only allocated, active, non-removed, non-expired stock reaches this source.
     """
-    balances = inventory_location_balance_subquery("transfer_active_location_balance", exclude_offer_id=exclude_offer_id, exclude_booking_ids=exclude_booking_ids)
+    balances = inventory_location_balance_subquery("transfer_active_location_balance", exclude_offer_id=exclude_offer_id, exclude_booking_ids=exclude_booking_ids,item_ids=item_ids,allocation_ids=allocation_ids)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)

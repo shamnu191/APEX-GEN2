@@ -1,0 +1,1 @@
+<div class="wf-toolbar" data-asn-status-counts>{% for status in statuses %}<span id="asnStatusCount_{{ loop.index }}" class="wf-badge" data-status="{{ status }}">{{ status }} · {{ status_counts.get(status,0) }}</span>{% endfor %}</div>
