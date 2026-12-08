@@ -1,5 +1,33 @@
 # APEX GEN2 0293 — DigitalOcean configuration
 
+## Build 0293 deployment packaging hotfix — required UOM catalog
+
+The failed PRE_DEPLOY log reporting `No such file or directory` for
+`/app/SIERRA_LIFE/app/data/uom_catalog_0292.json` is addressed in this package.
+The catalog was already present in the release ZIP, but the root `.gitignore`
+and `.dockerignore` excluded `data` directories. Both now allow only this
+reviewed immutable reference file within the otherwise excluded directory;
+other runtime data, databases, secrets and backups remain excluded by the
+existing rules. The existing Docker source-only gate and PRE_DEPLOY gate
+now verify the catalog's SHA256 and its 2,144 unique unit codes before any
+migration may run. The catalog and all migration scripts remain unchanged.
+
+Extract the corrected package into the existing repository, including the
+root dotfiles. Stage the changes and verify that the following file is tracked
+before pushing the commit:
+
+```
+git ls-files -- SIERRA_LIFE/app/data/uom_catalog_0292.json
+```
+
+If the prior failed deployment applied Healthcare revisions, do not downgrade,
+stamp, reset or reapply them manually. Back up both databases and use the
+existing approved PRE_DEPLOY job to review the actual database states and
+apply only outstanding migrations. Do not change live environment variables
+or disable any safety checks. The full Docker image build and live database
+migration rehearsal must still be verified; local source checks do not prove
+production deployment success.
+
 ## Existing DigitalOcean installation — Build 0293 quick check
 
 The deployment ZIP contains the full application directly at its root. Use the

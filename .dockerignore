@@ -26,3 +26,8 @@
 **/IMPLEMENTATION_REPORT_*
 **/VERIFIED_RESULTS_*
 **/RELEASE_MANIFEST_*
+
+# Include the reviewed catalog while excluding all other data files.
+!SIERRA_LIFE/app/data
+SIERRA_LIFE/app/data/*
+!SIERRA_LIFE/app/data/uom_catalog_0292.json

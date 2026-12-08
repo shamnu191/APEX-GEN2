@@ -22,3 +22,8 @@ node_modules/
 *-schema-review*.json
 factory-review*.json
 home-*-schema*.json
+
+# Bundled, immutable Sierra Life reference data (not local runtime data).
+!/SIERRA_LIFE/app/data/
+/SIERRA_LIFE/app/data/*
+!/SIERRA_LIFE/app/data/uom_catalog_0292.json
