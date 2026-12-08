@@ -16,6 +16,7 @@
   const money = value => exactFormat(value,true);
   const quantity = (line,key) => String(line[key+'_exact']??line[key]??'0');
   const date = value => !value ? '—' : /^\d{4}-\d{2}-\d{2}/.test(String(value)) ? String(value).slice(8,10)+'-'+String(value).slice(5,7)+'-'+String(value).slice(0,4) : String(value);
+  const canonicalDate = value => {const text=String(value||'');if(!/^\d{4}-\d{2}-\d{2}$/.test(text))return '';const parsed=new Date(text+'T00:00:00Z');return Number.isFinite(parsed.getTime())&&parsed.toISOString().slice(0,10)===text?text:'';};
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
   const initial = new URLSearchParams(location.search), filters = $('invoiceQueryForm');
   for(const [key,value] of Object.entries(config.filters||{}))if(value!=null&&value!==''&&!initial.has(key))initial.set(key,String(value));
@@ -32,9 +33,7 @@
   const detailSections=new Map();
   const viewCache=new Map(),viewVersions=new Map(),viewSaved=new Map(),pendingViewSaves=new Map();
   const workflowBaseline=new Map(),reviewBaseline=new Map();
-  const pageNavigation=document.querySelector('[data-page-navigation]');
-  const pageBack=pageNavigation?.querySelector('a');
-  if(pageBack&&!pageBack.id)pageBack.id='invoicePageBack';
+  const manualStatusDraft=new Map();
   const detailReturnKey='apex.invoice.detailReturn.v1.user.'+String(config.user_id||'');
   let detailReturn=null,detailPushedHere=false;
   const registerPath=new URL(config.urls.all||location.pathname,location.origin).pathname;
@@ -63,8 +62,10 @@
   };
   const idKey = () => crypto.randomUUID ? crypto.randomUUID() : 'invoice-'+Array.from(crypto.getRandomValues(new Uint32Array(4))).map(x=>x.toString(16)).join('-');
   const errorAt = (id, message) => { const node=$(id); node.textContent=message||''; node.hidden=!message; };
-  const statusTone = value => /cancel|reject|review|^no$/i.test(String(value)) ? 'danger' : /paid$|ready|^gr$|approved|confirmed/i.test(String(value)) ? 'good' : 'warning';
+  const statusTone = value => /cancel|delete|reject|review|^no$/i.test(String(value)) ? 'danger' : /paid$|ready|^gr$|approved|confirmed/i.test(String(value)) ? 'good' : 'warning';
   const badge = (value, tone, extra='') => '<span class="iv-badge '+esc(tone||statusTone(value))+' '+extra+'">'+esc(value||'—')+'</span>';
+  const nextActionLabel = row => row.next_action_label||row.next_action||row.workflow_label||'Review Required';
+  const nextActionTone = row => ({red:'danger',amber:'warning',blue:'info',green:'good',success:'good'})[row.next_action_tone]||row.next_action_tone||'warning';
   function toast(message) { $('invoiceToast').textContent=message; $('invoiceToast').hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>{$('invoiceToast').hidden=true;},4200); }
   const hasDraft = () => state.dirty||state.remarkDirty||state.reviewDirty;
   function markDirty() { root.dataset.unsavedChanges=String(state.busy||hasDraft()); }
@@ -75,7 +76,7 @@
   }
   function snapshotDraft() {
     return {workflowEditing:state.workflowEditing,workflow: Object.fromEntries([...$('invoiceDetail').querySelectorAll('[data-workflow-field]')].filter(el=>state.dirty&&el.value!==workflowBaseline.get(el.dataset.workflowField)).map(el=>[el.dataset.workflowField,el.value])),
-      reason:$('invoiceWorkflowReason')?.value||'', remarks:$('invoiceNewRemark')?.value||'', dirty:state.dirty, remarkDirty:state.remarkDirty,
+      manualStatuses:[...manualStatusDraft],reason:$('invoiceWorkflowReason')?.value||'', remarks:$('invoiceNewRemark')?.value||'', dirty:state.dirty, remarkDirty:state.remarkDirty,
       review:Object.fromEntries([...$('invoiceDetail').querySelectorAll('#invoiceReviewForm [name]')].filter(el=>state.reviewDirty&&el.value!==reviewBaseline.get(el.name)).map(el=>[el.name,el.value])), reviewOpen:$('invoiceReviewDisclosure')?.open||false, reviewDirty:state.reviewDirty,
       stage:$('invoiceLifecycle')?.querySelector('[data-stage][aria-expanded="true"]')?.dataset.stage||null,
       focus:document.activeElement?.id,selectionStart:document.activeElement?.selectionStart,selectionEnd:document.activeElement?.selectionEnd};
@@ -84,11 +85,12 @@
     if (!draft) return;
     setWorkflowEditing(Boolean(draft.workflowEditing));
     for (const el of $('invoiceDetail').querySelectorAll('[data-workflow-field]')) if (Object.hasOwn(draft.workflow,el.dataset.workflowField)) el.value=draft.workflow[el.dataset.workflowField];
+    manualStatusDraft.clear();for(const [key,value] of draft.manualStatuses||[])manualStatusDraft.set(key,value);
     if ($('invoiceWorkflowReason')) $('invoiceWorkflowReason').value=draft.reason;
     if ($('invoiceNewRemark')) $('invoiceNewRemark').value=draft.remarks;
     for (const el of $('invoiceDetail').querySelectorAll('#invoiceReviewForm [name]')) if(Object.hasOwn(draft.review||{},el.name))el.value=draft.review[el.name];
     if ($('invoiceReviewDisclosure')) $('invoiceReviewDisclosure').open=draft.reviewOpen;
-    state.dirty=draft.dirty; state.remarkDirty=draft.remarkDirty; state.reviewDirty=Boolean(draft.reviewDirty&&$('invoiceReviewForm')); markDirty(); correctionVisibility();
+    state.dirty=draft.dirty; state.remarkDirty=draft.remarkDirty; state.reviewDirty=Boolean(draft.reviewDirty&&$('invoiceReviewForm')); markDirty();syncReferenceDraft();correctionVisibility();
     if(draft.stage){const stage=$('invoiceLifecycle')?.querySelector('[data-stage="'+draft.stage+'"]');if(stage?.getAttribute('aria-expanded')!=='true')stage?.click();}
   }
   function restoreFocus(draft) {
@@ -213,12 +215,8 @@
     const q=query();q.set('selected',String(id));target.search=q.toString();return target.pathname+target.search;
   }
   function updateDetailNavigation() {
-    if(pageBack){
-      pageBack.href=state.detailPage?registerURL():config.urls.operations_module;
-      pageBack.textContent=state.detailPage?'← Back to Invoices':'← Back to Operations Modules';
-      pageNavigation.dataset.kind=state.detailPage?'detail':'main';pageNavigation.dataset.listUrl=config.urls.all;
-    }
     const full=$('invoiceOpenFullDetail');if(full){full.hidden=state.detailPage;if(state.invoice)full.href=fullDetailURL(state.invoice.id);}
+    const back=$('invoiceReturnToRegister');if(back){back.hidden=!state.detailPage;back.href=registerURL();}
   }
   function rememberDetailReturn() {
     detailReturn={at:Date.now(),url:registerURL(),selected:state.selected,left:$('invoiceRecords').scrollTop,
@@ -346,7 +344,7 @@
       if(serial!==state.filterOptionsRequest||key!==state.filterOptionsKey)return;
       const options=result.filter_options;
       if(!options||typeof options!=='object')throw new Error('Filter choices could not be loaded. You can still search or enter an exact area or facility.');
-      for(const [field,target,prompt] of [['areas','invoiceAreaFilter','All areas'],['facilities','invoiceFacilityFilter','All facilities'],['workflow_statuses','invoiceWorkflowFilter','All workflow statuses']]){
+      for(const [field,target,prompt] of [['areas','invoiceAreaFilter','All areas'],['facilities','invoiceFacilityFilter','All facilities'],['workflow_statuses','invoiceWorkflowFilter','All next actions']]){
         if(Array.isArray(options[field]))fillFilter($(target),options[field],prompt);
       }
       if(!kind)state.filterOptionsLoaded=true;
@@ -377,18 +375,22 @@
   const paymentLabel = row => row.payment_status==='PARTIAL'?'Partially Paid':directInvoice(row)?(row.payment_status==='PAID'?'Yes':'No'):({PAID:'Paid',PENDING:'Unpaid',UNPAID:'Unpaid'})[row.payment_status]||row.payment_status||'Unpaid';
   function metadata(row,key) {
     const fields={operation_type:row.operation_label,invoice_date:row.invoice_date_display||date(row.invoice_date),
+      record_status:row.record_status_label||(row.is_deleted?'Deleted':row.cancellation_status==='FULL'?'Cancelled':'Active'),deleted_at:row.deleted_at_display||date(row.deleted_at),
       cancelled_at:row.cancelled_at_display||date(row.cancelled_at),pre_cancellation_qty:number(row.pre_cancellation_qty_exact),pre_cancellation_value:money(row.pre_cancellation_value),facility_name:row.facility,total_quantity:number(cancelledView()?row.pre_cancellation_qty_exact:row.total_qty_exact??row.total_qty),invoice_value:(row.currency||'Currency not recorded')+' '+money(cancelledView()?row.pre_cancellation_value:row.invoice_value),
       pending_days:row.pending_days==null?'—':row.pending_days+' days',gr_status:row.gr_status_label||row.gr_status,
-      asn_delivery_date:date(row.asn_delivery_date),payment_status:paymentLabel(row),next_action:row.next_action||row.workflow_label};
+      asn_delivery_date:date(row.asn_delivery_date),payment_status:paymentLabel(row),next_action:nextActionLabel(row)};
     return fields[key]??row[key]??'—';
   }
   function normalizePrefs(prefs) {
     const fields=(prefs?.fields_available||fallbackFields.map(([id,label])=>({id,label}))).filter(f=>f.id!=='invoice_value'||!allowed('money_hidden'));
-    return {...prefs,fields_available:fields,fields:prefs?.fields||['operation_type','invoice_date','gr_status'],column_widths:prefs?.column_widths||[140,100,100],show_reference:prefs?.show_reference!==false,version:prefs?.version||0};
+    return {...prefs,fields_available:fields,fields:prefs?.fields||['operation_type','invoice_date','next_action'],column_widths:prefs?.column_widths||[140,100,100],show_reference:prefs?.show_reference!==false,version:prefs?.version||0};
   }
   function cardHTML(row) {
-    const p=state.preferences||normalizePrefs();
-    return '<button type="button" id="invoiceCard_'+esc(row.id)+'" class="iv-record'+(state.selected===String(row.id)?' active':'')+'" data-invoice-id="'+esc(row.id)+'" aria-label="'+esc(row.invoice_number)+'"'+(state.selected===String(row.id)?' aria-current="true"':'')+'><span class="iv-record-row">'+(p.show_reference?'<span class="iv-record-reference" title="'+esc(row.invoice_number)+'">'+esc(row.invoice_number)+'</span>':'')+(!allowed('money_hidden')?'<span class="iv-record-value">'+esc(row.currency||'Currency not recorded')+' '+money(cancelledView()?row.pre_cancellation_value:row.invoice_value)+'</span>':'')+'</span><span class="iv-card-viewport"><span class="iv-card-track">'+p.fields.map(key=>'<span class="iv-card-value" data-card-field="'+esc(key)+'" title="'+esc((p.fields_available.find(f=>f.id===key)?.label||key)+': '+metadata(row,key))+'">'+(key==='gr_status'?badge(metadata(row,key),statusTone(row.gr_status)):esc(metadata(row,key)))+'</span>').join('')+'</span></span><span class="iv-record-row">'+badge(row.workflow_label,statusTone(row.workflow_status),'iv-stage')+(row.cancellation_status==='PARTIAL'?badge('Partially Cancelled','danger'):'')+'</span></button>';
+    const p=state.preferences||normalizePrefs(),supplementAction=!p.fields.includes('next_action');
+    // Saved metadata choices stay untouched. The operational action remains
+    // visible when an older or explicitly chosen layout shows GR independently.
+    const action=supplementAction?'<span id="invoiceCardNextAction_'+esc(row.id)+'" class="iv-badge iv-next-action-badge iv-card-next-action '+esc(nextActionTone(row))+'" data-next-action-key="'+esc(row.next_action_key||row.workflow_status)+'" title="'+esc('Next Action: '+nextActionLabel(row))+'">'+esc(nextActionLabel(row))+'</span>':'';
+    return '<button type="button" id="invoiceCard_'+esc(row.id)+'" class="iv-record'+(state.selected===String(row.id)?' active':'')+'" data-invoice-id="'+esc(row.id)+'" aria-label="'+esc(row.invoice_number)+'"'+(state.selected===String(row.id)?' aria-current="true"':'')+'><span class="iv-record-row'+(supplementAction?' iv-record-status-row':'')+'">'+(p.show_reference?'<span class="iv-record-reference" title="'+esc(row.invoice_number)+'">'+esc(row.invoice_number)+'</span>':'')+action+(!allowed('money_hidden')?'<span class="iv-record-value">'+esc(row.currency||'Currency not recorded')+' '+money(cancelledView()?row.pre_cancellation_value:row.invoice_value)+'</span>':'')+'</span><span class="iv-card-viewport"><span class="iv-card-track">'+p.fields.map(key=>'<span class="iv-card-value" data-card-field="'+esc(key)+'" title="'+esc((p.fields_available.find(f=>f.id===key)?.label||key)+': '+metadata(row,key))+'">'+(key==='gr_status'?badge(metadata(row,key),statusTone(row.gr_status)):key==='next_action'?badge(nextActionLabel(row),nextActionTone(row),'iv-next-action-badge'):esc(metadata(row,key)))+'</span>').join('')+'</span></span>'+(row.is_deleted?'<span class="iv-record-row">'+badge('Deleted','danger','iv-deleted-badge')+'</span>':row.cancellation_status==='PARTIAL'?'<span class="iv-record-row">'+badge('Partially Cancelled','danger')+'</span>':'')+'</button>';
   }
   function updateCounts() {
     $('invoiceCount').textContent=number(state.pagination.total)+' invoice'+(state.pagination.total===1?'':'s');
@@ -516,7 +518,18 @@
       return row[key];
     });table.id='invoicePhysicalDeliveryTable';$('invoicePhysicalStock').replaceChildren(table);
   }
+  const registerReferenceOwners={
+    asn_proforma_number:['asn_proforma_number'],asn_delivery_date:['asn_number'],asn_added_at:['asn_number'],
+    proforma_number:['proforma_number'],proforma_added_at:['proforma_number'],rgr_number:['rgr_number'],rgr_added_at:['rgr_number'],
+    marketplace_status:['marketplace_reference'],marketplace_reference:['marketplace_reference'],marketplace_added_at:['marketplace_reference'],marketplace_approved_at:['marketplace_reference'],
+    gr_number:['gr_number','nupco_gr_number'],gr_added_at:['gr_number','nupco_gr_number'],nupco_gr_added_at:['gr_number','nupco_gr_number'],
+    nupco_invoice_number:['nupco_invoice_number'],nupco_invoice_added_at:['nupco_invoice_number'],
+    hospital_portal_status:['hospital_portal_reference'],hospital_portal_reference:['hospital_portal_reference'],hospital_portal_added_at:['hospital_portal_reference'],
+    hospital_approval_status:['hospital_portal_reference'],hospital_approval_reference:['hospital_portal_reference'],hospital_approval_added_at:['hospital_portal_reference']
+  };
   function registerCell(row,key,cell) {
+    const owners=registerReferenceOwners[key];
+    if(owners&&(!owners.some(owner=>String(row[owner]??'').trim())||/_added_at$|_approved_at$/.test(key)&&!row[key]))return document.createTextNode('');
     if(key==='invoice_number'){const button=cell.querySelector('[data-invoice-slot="invoice_number"]')||document.createElement('button');button.type='button';button.id='invoiceOpen-'+row.id;button.dataset.invoiceFullId=row.id;button.textContent=row.invoice_number;return button;}
     if(key==='gr_status'){
       if(!allowed('gr')||row.cancellation_status==='FULL')return directInvoice(row)?(row.gr_status==='POD'?'POD':'No'):(row.gr_status_label||row.gr_status);
@@ -524,18 +537,22 @@
       for(const [key,title] of (directInvoice(row)?[['NO','No'],['POD','POD']]:[['NO','No'],['POD','POD'],['GR','GR']]))select.append(new Option(title,key));select.value=row.gr_status;select.dataset.previous=row.gr_status;return select;
     }
     if(key==='payment_status')return paymentLabel(row);
+    if(key==='hospital_approval_status')return ({SUBMITTED:'Submitted',APPROVED:'Approved',REJECTED:'Rejected'})[row.hospital_status]||document.createTextNode('');
     if(key==='po_number')return row.po_number||(directInvoice(row)?'No PO':'—');
     if(key==='total_quantity')return number(row.total_qty_exact??row.total_qty);
     if(key==='transfer_out_reference')return transferReferences(row);
     if(key==='physical_delivery_status')return row.physical_delivery_label;
     if(key==='effective_value')return money(row.invoice_value);
     if(key==='cancelled_at')return row.cancelled_at_display||date(row.cancelled_at);
+    if(key==='deleted_at')return row.deleted_at_display||date(row.deleted_at);
+    if(key==='record_status'){const node=document.createElement('span');node.id='invoiceRegisterStatus_'+row.id;node.className='iv-badge danger'+(row.is_deleted?' iv-deleted-badge':'');node.textContent=row.record_status_label||(row.is_deleted?'Deleted':'Cancelled');return node;}
     if(key==='pre_cancellation_qty')return number(row.pre_cancellation_qty_exact);
     if(key==='pre_cancellation_value')return money(row.pre_cancellation_value);
     if(key==='operation_type')return row.operation_label;
     if(key==='facility_name')return row.facility;
+    if(key==='next_action'){const node=document.createElement('span');node.id='invoiceRegisterNextAction_'+row.id;node.className='iv-badge iv-next-action-badge '+nextActionTone(row);node.textContent=nextActionLabel(row);return node;}
     if(key==='workflow_status')return row.workflow_label;
-    if(key==='cancellation_status')return ({NONE:'Active',PARTIAL:'Partially Cancelled',FULL:'Cancelled'})[row.cancellation_status]||row.cancellation_status;
+    if(key==='cancellation_status')return row.is_deleted?'Deleted':({NONE:'Active',PARTIAL:'Partially Cancelled',FULL:'Cancelled'})[row.cancellation_status]||row.cancellation_status;
     if(key==='gr_number')return row.gr_number||row.nupco_gr_number;
     if(key==='gr_added_at')return row.gr_added_at||row.nupco_gr_added_at;
     if(/_date$|_added_at$/.test(key))return row[key+'_display']||date(row[key]);
@@ -566,17 +583,17 @@
     if(field.type==='indicator'||field.derived===true)return '<span class="iv-derived-indicator">'+badge(field.value_label||field.display_value||value||'Pending')+'<small>'+esc(field.help||field.description||'Calculated from saved references and completed stages')+'</small></span>';
     const choice=field.options?.find(o=>String(typeof o==='object'?(o.value??o.key):o)===String(value)),shown=typeof choice==='object'?choice.label:choice;
     let html;
-    const attributes=' data-workflow-field="'+esc(field.key)+'" data-status-permitted="'+String(permitted)+'"'+(!isEditable()||!permitted?' disabled':'');
-    if(field.type==='select'||field.options?.length)html='<select id="invoiceField_'+esc(field.key)+'"'+attributes+'>'+(field.options||[]).map(option=>{const key=typeof option==='object'?(option.value??option.key):option,title=typeof option==='object'?(option.label??key):String(option).replaceAll('_',' ');return '<option value="'+esc(key)+'"'+(String(value)===String(key)?' selected':'')+'>'+esc(title)+'</option>';}).join('')+'</select>';
+    const attributes=' data-workflow-field="'+esc(field.key)+'" data-status-permitted="'+String(permitted)+'" aria-label="'+esc(field.label)+'"'+(field.reference_status?' data-reference-status="true"':'')+(!isEditable()||!permitted?' disabled':'');
+    if(field.type==='select'||field.options?.length)html='<select id="invoiceField_'+esc(field.key)+'"'+attributes+'>'+(field.reference_status?'<option value="" disabled hidden'+(value===''?' selected':'')+'></option>':'')+(field.options||[]).map(option=>{const key=typeof option==='object'?(option.value??option.key):option,title=typeof option==='object'?(option.label??key):String(option).replaceAll('_',' ');return '<option value="'+esc(key)+'"'+(String(value)===String(key)?' selected':'')+'>'+esc(title)+'</option>';}).join('')+'</select>';
     else if(field.type==='date')html='<input id="invoiceField_'+esc(field.key)+'"'+attributes+' type="text" value="'+esc(value?date(value):'')+'" placeholder="DD-MM-YYYY" data-business-date class="apex-business-date">';
     else html='<textarea id="invoiceField_'+esc(field.key)+'"'+attributes+' rows="'+(String(value).length>100?'3':'1')+'" placeholder="'+esc(field.label)+'" spellcheck="false">'+esc(value)+'</textarea>';
-    const display=field.key==='payment_status'&&!directInvoice(state.invoice)?paymentLabel({payment_status:value}):shown||(field.type==='date'?date(value):String(value||'—'));
+    const display=field.blank_when_empty&&!String(value??'').trim()?'':field.key==='payment_status'&&!directInvoice(state.invoice)?paymentLabel({payment_status:value}):shown||(field.type==='date'?date(value):String(value||'—'));
     return '<span class="iv-readonly" data-status-display'+(isEditable()?' hidden':'')+'>'+esc(display)+'</span><span data-status-editor'+(!isEditable()?' hidden':'')+'>'+html+(field.lock_reason?'<span class="iv-lock-reason">'+esc(field.lock_reason)+'</span>':'')+'</span>';
   }
   function relatedChoices(invoice) {
     const w=invoice.workflow||{};if(w.historical_evidence||!canEditStatus()||!allowed('workflow')||directInvoice(invoice))return '';
     let html='';
-    if(w.family==='marketplace'||w.family==='mp'){
+    if((w.families||[w.family]).some(family=>family==='marketplace'||family==='mp')){
       const entries=w.marketplace_submissions||[];
       html+='<label class="iv-mp-link">Marketplace Submission<select id="invoiceMarketplaceLink" data-workflow-field="marketplace_submission_id" data-status-permitted="true" disabled><option value="">Create a new submission ('+esc(w.marketplace_capacity??0)+' slots available)</option>'+entries.map(entry=>'<option value="'+esc(entry.id)+'"'+(String(entry.id)===String(w.marketplace_submission_id)?' selected':'')+(entry.eligible===false&&String(entry.id)!==String(w.marketplace_submission_id)?' disabled':'')+'>'+esc(entry.reference||entry.ref||entry.id)+' · '+esc(entry.external_reference||entry.status||'')+'</option>').join('')+'</select><small>Invoices linked to one submission share its status and references and use one of the PO’s four submission slots.</small></label>';
       if((w.final_submissions||[]).length)html+='<label class="iv-mp-link">Final NUPCO Invoice Submission<select id="invoiceFinalSubmissionLink" data-workflow-field="final_submission_id" data-status-permitted="true" disabled><option value="">Record a new final submission</option>'+w.final_submissions.map(entry=>'<option value="'+esc(entry.id)+'"'+(String(entry.id)===String(w.final_submission_id)?' selected':'')+'>'+esc(entry.reference||entry.id)+(entry.external_reference?' · '+esc(entry.external_reference):'')+'</option>').join('')+'</select><small>Select an existing shared submission when it covers this invoice.</small></label>';
@@ -588,20 +605,22 @@
     if(!invoice.review_required)return '';
     let controls='';
     if(allowed('review')&&!invoice.fully_cancelled){
-      controls='<details id="invoiceReviewDisclosure"><summary>Review legacy invoice information</summary><form id="invoiceReviewForm"><div class="iv-review-controls"><label>Operation Type<select name="operation_type"><option value="">Choose canonical operation</option>'+actualOperations.map(o=>'<option value="'+esc(o.key)+'"'+(o.key===invoice.operation_type?' selected':'')+'>'+esc(o.label)+'</option>').join('')+'</select></label><label>Invoice Date<input name="invoice_date" data-business-date value="'+esc(invoice.info?.invoice_date?date(invoice.info.invoice_date):'')+'" placeholder="DD-MM-YYYY"></label><label>Currency<input name="currency" maxlength="3" value="'+esc(invoice.currency||'')+'" placeholder="SAR"></label></div>'+
-        invoice.lines.filter(l=>l.financial_review).map(l=>'<label class="iv-review-controls">'+esc(l.line_number+' · '+l.code)+' VAT (%)<input type="number" name="vat_'+esc(l.id)+'" min="0" max="100" step="0.001" required value="'+esc(l.financial_review?'':l.vat_rate??'')+'"></label>').join('')+
-        '<label class="iv-review-controls">Review Reason<input name="reason" required maxlength="4000" placeholder="Explain the verified source and correction"></label><button type="submit" class="btn btn-primary">Save Reviewed Information</button></form></details>';
+      const currentDate=canonicalDate(String(invoice.info?.invoice_date||'').slice(0,10)),today=window.ApexBusinessDates?.today()||'';
+      const retainedOperation=invoice.operation_type&&!actualOperations.some(o=>o.key===invoice.operation_type)?'<option value="'+esc(invoice.operation_type)+'" selected disabled>'+esc(invoice.operation_label||invoice.operation_type)+'</option>':'';
+      controls='<details id="invoiceReviewDisclosure"><summary>Review legacy invoice information</summary><form id="invoiceReviewForm"><div class="iv-review-controls"><label for="invoiceReviewOperation">Operation Type<select id="invoiceReviewOperation" name="operation_type"><option value="">Choose canonical operation</option>'+retainedOperation+actualOperations.map(o=>'<option value="'+esc(o.key)+'"'+(o.key===invoice.operation_type?' selected':'')+'>'+esc(o.label)+'</option>').join('')+'</select></label><label for="invoiceReviewDate">Invoice Date<input id="invoiceReviewDate" type="date" lang="en-GB" class="apex-business-date" name="invoice_date" data-business-date="invoice" value="'+esc(currentDate)+'"'+(today?' max="'+esc(today)+'"':'')+'></label><label for="invoiceReviewCurrency">Currency<input id="invoiceReviewCurrency" name="currency" maxlength="3" value="'+esc(invoice.currency||'')+'" placeholder="SAR"></label></div>'+
+        invoice.lines.filter(l=>l.financial_review).map(l=>'<label for="invoiceReviewVat_'+esc(l.id)+'" class="iv-review-controls">'+esc(l.line_number+' · '+l.code)+' VAT (%)<input id="invoiceReviewVat_'+esc(l.id)+'" type="number" name="vat_'+esc(l.id)+'" min="0" max="100" step="0.001" value="" placeholder="Enter verified VAT rate"></label>').join('')+
+        '<label for="invoiceReviewReason" class="iv-review-controls">Review Reason<input id="invoiceReviewReason" name="reason" required maxlength="4000" placeholder="Explain the verified source and correction"></label><button id="invoiceSaveReview" type="submit" class="btn btn-primary">Save Reviewed Information</button></form></details>';
     }
     return '<div class="iv-warning"><strong>Invoice information requires review</strong><p>'+esc((invoice.review_reasons||[]).join(' · '))+'</p>'+controls+'</div>';
   }
   function cancelledSummaryHTML(invoice) {
     if(!invoice.fully_cancelled)return '';const summary=invoice.cancellation_summary||{};
-    const facts=[['Cancelled By',summary.cancelled_by],['Cancellation Date',summary.cancelled_at_display||date(summary.cancelled_at)],['Original PO Number',summary.original_po_number||(summary.original_po_numbers||[]).join(' / ')||'No PO'],['Original Invoice Quantity',number(summary.original_qty)],['Invoice Quantity Including Cancellations',number(summary.pre_cancellation_qty??summary.original_qty)],...(!allowed('money_hidden')?[['Original Invoice Value Including VAT',(invoice.currency||'SAR')+' '+money(summary.original_value??invoice.issued_value)]]:[])];
-    return '<section id="invoiceCancelledSummary" class="iv-cancellation-history"><div class="iv-section-head"><span>Cancellation Record</span>'+badge('Cancelled','danger')+'</div><div class="iv-information">'+facts.map(([title,value],index)=>'<div id="invoiceCancellationFact_'+index+'" class="iv-fact"><span>'+esc(title)+'</span><strong>'+esc(value||'—')+'</strong></div>').join('')+'</div><p id="invoiceCancellationReason">'+esc(summary.reason||'See the recorded cancellation history below.')+'</p></section>';
+    const facts=[['Cancelled By',summary.cancelled_by],['Cancellation Date',summary.cancelled_at_display||date(summary.cancelled_at)],...(invoice.is_deleted?[['Deleted By',invoice.deleted_by],['Deletion Date',invoice.deleted_at_display||date(invoice.deleted_at)]]:[]),['Original PO Number',summary.original_po_number||(summary.original_po_numbers||[]).join(' / ')||'No PO'],['Original Invoice Quantity',number(summary.original_qty)],['Invoice Quantity Including Cancellations',number(summary.pre_cancellation_qty??summary.original_qty)],...(!allowed('money_hidden')?[['Original Invoice Value Including VAT',(invoice.currency||'SAR')+' '+money(summary.original_value??invoice.issued_value)]]:[])];
+    return '<section id="invoiceCancelledSummary" class="iv-cancellation-history"><div class="iv-section-head"><span>'+(invoice.is_deleted?'Deletion & Cancellation Record':'Cancellation Record')+'</span>'+badge(invoice.is_deleted?'Deleted':'Cancelled','danger',invoice.is_deleted?'iv-deleted-badge':'')+'</div><div class="iv-information">'+facts.map(([title,value],index)=>'<div id="invoiceCancellationFact_'+index+'" class="iv-fact"><span>'+esc(title)+'</span><strong>'+esc(value||'—')+'</strong></div>').join('')+'</div><p id="invoiceCancellationReason"><strong>Cancellation Reason: </strong>'+esc(summary.reason||'See the recorded cancellation history below.')+'</p>'+(invoice.is_deleted?'<p id="invoiceDeletionReason"><strong>Deletion Reason: </strong>'+esc(invoice.deletion_reason||'—')+'</p>':'')+'<details id="invoiceAuditIdentity" class="iv-audit-identity"><summary>Technical &amp; Audit Reference</summary><dl><dt>Original Invoice ID</dt><dd id="invoiceOriginalId">'+esc(invoice.id)+'</dd>'+(invoice.is_deleted?'<dt>Deletion Reference</dt><dd id="invoiceDeletionReference">'+esc(invoice.deletion_reference||'—')+'</dd><dt>Deleted By User ID</dt><dd id="invoiceDeletedById">'+esc(invoice.deleted_by_user_id||'—')+'</dd>':'')+'</dl></details></section>';
   }
   function cancellationHistory(invoice) {
     if(!invoice.cancellations?.length)return '';
-    return '<section class="iv-cancellation-history"><div class="iv-section-head"><span>Cancellation History</span><small>'+invoice.cancellations.length+' records</small></div>'+invoice.cancellations.map(c=>'<article class="iv-cancellation-entry" data-cancellation-id="'+esc(c.id)+'"><div><strong>'+esc(c.reference)+' · '+esc(c.mode==='FULL'?'Full Cancellation':'Partial Cancellation')+'</strong> '+(!allowed('money_hidden')?badge((invoice.currency||'Currency not recorded')+' '+money(c.amount),'danger'):'')+'</div><small>'+esc(c.actor_name)+' · '+esc(c.created_display)+'</small><p>'+esc(c.reason)+'</p><ul>'+c.lines.map(l=>'<li>'+esc(l.name)+' ('+esc(l.code)+'): '+number(quantity(l,'cancelled_qty'))+' cancelled · '+number(quantity(l,'remaining_qty'))+' remaining'+(!allowed('money_hidden')?' · '+esc(invoice.currency)+' '+money(l.amount):'')+'</li>').join('')+'</ul>'+(c.external_reconciliation_required?'<small>External / financial reconciliation required.</small>':'')+'</article>').join('')+'</section>';
+    return '<section class="iv-cancellation-history"><div class="iv-section-head"><span>Cancellation History</span><small>'+invoice.cancellations.length+' records</small></div>'+invoice.cancellations.map(c=>'<article class="iv-cancellation-entry" data-cancellation-id="'+esc(c.id)+'"><div><strong>'+esc(c.reference)+' · '+esc(c.mode==='DELETE'?'Cancel & Delete Invoice':c.mode==='FULL'?'Full Cancellation':'Partial Cancellation')+'</strong> '+(!allowed('money_hidden')?badge((invoice.currency||'Currency not recorded')+' '+money(c.amount),'danger'):'')+'</div><small>'+esc(c.actor_name)+' · '+esc(c.created_display)+'</small><p>'+esc(c.reason)+'</p><ul>'+c.lines.map(l=>'<li>'+esc(l.name)+' ('+esc(l.code)+'): '+number(quantity(l,'cancelled_qty'))+' cancelled · '+number(quantity(l,'remaining_qty'))+' remaining'+(!allowed('money_hidden')?' · '+esc(invoice.currency)+' '+money(l.amount):'')+'</li>').join('')+'</ul>'+(c.external_reconciliation_required?'<small>External / financial reconciliation required.</small>':'')+'</article>').join('')+'</section>';
   }
   function historicalConnectionsHTML(invoice){
     if(!invoice.fully_cancelled)return '';const history=invoice.historical_connections||{},transfers=history.transfers||[],notes=history.delivery_notes||[],connections=history.connections||[],corrections=history.corrections||[];
@@ -628,7 +647,7 @@
     if(cancellation){
       const outcome=document.createElement('div');outcome.id='invoiceLifecycleCancellation';outcome.className='iv-lifecycle-outcome';
       outcome.dataset.cancellationStatus=cancellation.status;
-      outcome.innerHTML=badge(cancellation.status==='FULL'?'Cancelled':'Partially Cancelled','danger')+
+      outcome.innerHTML=badge(invoice.is_deleted?'Deleted':cancellation.status==='FULL'?'Cancelled':'Partially Cancelled','danger',invoice.is_deleted?'iv-deleted-badge':'')+
         '<span>'+esc([cancellation.reference,cancellation.date_display||date(cancellation.date)].filter(v=>v&&v!=='—').join(' · '))+'</span>'+
         (cancellation.reason?'<span class="iv-lifecycle-reason">'+esc(cancellation.reason)+'</span>':'');
       widget.append(outcome);
@@ -643,11 +662,11 @@
   }
   function remarksHTML(invoice) {
     const entries=invoice.remarks||[];
-    const add=permissions().remarks?'<button type="button" class="btn btn-secondary" id="invoiceAddRemark">+ Add Remarks</button>':'';
+    const add=permissions().remarks&&!invoice.is_deleted?'<button type="button" class="btn btn-secondary" id="invoiceAddRemark">+ Add Remarks</button>':'';
     if(!entries.length)return add?'<div class="iv-remark-actions" id="invoiceRemarkActions">'+add+'</div>':'';
     return '<section class="iv-remarks" id="invoiceRemarks"><div class="iv-section-head"><span>Remarks</span></div><div class="iv-saved-remarks">'+entries.map(entry=>
       '<article class="iv-remark" id="invoiceRemark_'+esc(entry.id)+'" data-remark-id="'+esc(entry.id)+'"><div class="iv-remark-head"><strong>'+esc(entry.actor_name)+'</strong><time datetime="'+esc(entry.created_at)+'">'+esc(entry.created_display)+'</time>'+
-      (entry.can_remove?'<button type="button" class="iv-remove-remark" id="invoiceRemoveRemark_'+esc(entry.id)+'" data-remove-remark-id="'+esc(entry.id)+'" aria-label="Remove your remark" title="Remove your remark"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button>':'')+
+      (entry.can_remove&&!invoice.is_deleted?'<button type="button" class="iv-remove-remark" id="invoiceRemoveRemark_'+esc(entry.id)+'" data-remove-remark-id="'+esc(entry.id)+'" aria-label="Remove your remark" title="Remove your remark"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button>':'')+
       '</div><p>'+esc(entry.text)+'</p></article>').join('')+'</div>'+(add?'<div class="iv-remark-actions" id="invoiceRemarkActions">'+add+'</div>':'')+'</section>';
   }
   function invoiceActions(invoice) {
@@ -659,8 +678,8 @@
     if(p.amend&&amendPath)amend=blocked?'<button type="button" id="invoiceOpenAmendment" class="btn btn-secondary" disabled title="'+esc(invoice.amendment_blocked_reason||'This invoice cannot be amended.')+'">Amend Invoice</button>':'<a id="invoiceOpenAmendment" class="btn btn-secondary" href="'+esc(amendPath)+'">Amend Invoice</a>';
     const pdf=p.pdf&&pdfPath?'<button type="button" id="invoiceDownloadPdf" class="btn btn-secondary" data-invoice-pdf="'+esc(pdfPath)+'">Download Invoice PDF</button>':'';
     const transfer=invoice.transfer_out_allowed&&invoice.transfer_out_url&&!cancelled?'<a id="invoiceTransferOut" class="btn btn-secondary" href="'+esc(invoice.transfer_out_url)+'" data-invoice-id="'+esc(invoice.id)+'">Transfer Out</a>':'';
-    const cancel=(p.cancel_full||p.cancel_partial)?'<button type="button" class="btn iv-danger" id="invoiceOpenCancellation"'+(cancelled?' disabled':'')+'>'+(cancelled?'Invoice Cancelled':'Cancel Invoice')+'</button>':'';
-    const note=invoice.amendment_blocked_reason||(cancelled?'All invoice quantities cancelled.':invoice.cancellation_status==='PARTIAL'?'Partially cancelled · Original quantities retained.':'');
+    const cancel=invoice.is_deleted?'<span id="invoiceDeletedReadOnly" class="iv-readonly-record">Deleted · Read-only record</span>':cancelled?(p.delete?'<button type="button" class="btn iv-danger" id="invoiceOpenDeletion"'+(invoice.deletion_allowed===false?' disabled title="'+esc(invoice.deletion_blocked_reason||'Deletion is not available for this invoice.')+'"':'')+'>Delete Invoice</button>':''):(p.cancel_full||p.cancel_partial)?'<button type="button" class="btn iv-danger" id="invoiceOpenCancellation">Cancel Invoice</button>':'';
+    const note=invoice.is_deleted?'The original invoice and its audit history are retained. This deleted record no longer reserves its Invoice Number.':cancelled?(invoice.deletion_blocked_reason||'All invoice quantities cancelled. The Invoice Number remains reserved until this record is marked Deleted.'):invoice.amendment_blocked_reason||(invoice.cancellation_status==='PARTIAL'?'Partially cancelled · Original quantities retained.':'');
     return '<div class="iv-invoice-actions"><div class="iv-invoice-amend-action">'+amend+'</div><div class="iv-invoice-document-actions">'+pdf+transfer+cancel+'</div></div>'+(note?'<p class="iv-invoice-action-note">'+esc(note)+'</p>':'');
   }
   function updateAmendmentAction(invoice) {
@@ -695,15 +714,35 @@
     finally{invoicePdfLoading=false;if(control.isConnected){control.disabled=false;control.textContent='Download Invoice PDF';}}
   }
   function receiptHTML(invoice) {
-    const p=permissions(),cancelled=invoice.fully_cancelled;
-    if(directInvoice(invoice))return '<div id="invoiceReceipt" class="iv-receipt"><span class="iv-receipt-label">Document Status</span>'+badge(invoice.gr_status==='POD'?'POD':'No')+'<span class="iv-receipt-meta">'+esc(invoice.gr_status==='NO'?'No document received':invoice.gr_received_display||'POD received')+'</span></div>';
-    return '<div id="invoiceReceipt" class="iv-receipt"><span class="iv-receipt-label">GR Status</span>'+['NO','POD','GR'].map(s=>'<button type="button" id="invoiceGrStatus_'+s+'" class="iv-tick '+s+(s===invoice.gr_status?' selected':'')+'" data-iv-gr="'+s+'" aria-pressed="'+(s===invoice.gr_status)+'"'+(!p.gr||cancelled?' disabled':'')+'><span class="iv-check">'+(s===invoice.gr_status?'<span>✓</span>':'')+'</span>'+(s==='NO'?'No':s)+'</button>').join('')+'<span class="iv-receipt-meta">'+esc(invoice.gr_status==='NO'?'No document received':invoice.gr_received_display||'Receipt date requires review')+(cancelled?' · Read-only':'')+'</span></div>';
+    const p=permissions(),cancelled=invoice.fully_cancelled,direct=directInvoice(invoice),choices=direct?['NO','POD']:['NO','POD','GR'];
+    return '<div id="invoiceReceipt" class="iv-receipt"><span class="iv-receipt-label">'+(direct?'Document Status':'GR Status')+'</span>'+choices.map(s=>'<button type="button" id="invoiceGrStatus_'+s+'" class="iv-tick '+s+(s===invoice.gr_status?' selected':'')+'" data-iv-gr="'+s+'" aria-pressed="'+(s===invoice.gr_status)+'"'+(!p.gr||cancelled?' disabled':'')+'><span class="iv-check">'+(s===invoice.gr_status?'<span>✓</span>':'')+'</span>'+(s==='NO'?'No':s)+'</button>').join('')+'<span class="iv-receipt-meta">'+esc(invoice.gr_status==='NO'?'No document received':invoice.gr_received_display||(direct?'POD received':'Receipt date requires review'))+(cancelled?' · Read-only':'')+'</span></div>';
   }
-  function nextActionHTML(invoice) { return '<div id="invoiceNextAction" class="iv-next"><div><small>NEXT ACTION</small><strong>'+esc(invoice.workflow_label)+'</strong><p>'+esc(invoice.next_action||'')+'</p></div><span class="iv-sub">'+(invoice.pending_days==null?'':number(invoice.pending_days)+' days pending')+'</span></div>'; }
+  function nextActionHTML(invoice) {
+    return '<div id="invoiceNextAction" class="iv-next '+esc(nextActionTone(invoice))+'" data-next-action="'+esc(invoice.next_action_key||invoice.workflow_status)+'"><div><small>NEXT ACTION</small><strong>'+esc(nextActionLabel(invoice))+'</strong></div><span class="iv-sub">'+(invoice.pending_days==null?'':number(invoice.pending_days)+' days pending')+'</span></div>';
+  }
+  const referenceStages = invoice => invoice?.workflow?.reference_stages||invoice?.reference_stages||[];
+  function referenceField(invoice,key,label,extra={}) {
+    const stored=(invoice.workflow?.fields||[]).find(field=>field.key===key)||{};
+    return {...stored,key,label:label||stored.label||key,type:stored.type||'text',readonly:false,lock_reason:'',...extra};
+  }
+  function referenceStageHTML(invoice,stage) {
+    const w=invoice.workflow||{},values=w.values||{},present=workflowEvidence(values,stage.reference_key),reference=referenceField(invoice,stage.reference_key,stage.label,{blank_when_empty:true}),status=referenceField(invoice,stage.status_key,stage.label+' status',{
+      type:'select',value:present?stage.status||'SUBMITTED':'',reference_status:true,blank_when_empty:true,options:[{value:'SUBMITTED',label:'Submitted'},{value:'APPROVED',label:'Approved'},{value:'REJECTED',label:'Rejected'}]});
+    let input=fieldHTML(reference,values);
+    if(stage.key==='asn')input='<div class="iv-asn-reference"><div><label class="iv-reference-sublabel" for="invoiceField_'+esc(stage.reference_key)+'">ASN Number</label>'+input+'</div><div><label class="iv-reference-sublabel" for="invoiceField_asn_delivery_date">Delivery Date</label>'+fieldHTML(referenceField(invoice,'asn_delivery_date','ASN Delivery Date',{type:'date',blank_when_empty:true}),values)+'</div></div>';
+    if(stage.key==='hospital'&&values.hospital_approval_reference)input+='<div id="invoiceHospitalApprovalReference" class="iv-retained-reference"><span>Approval Reference</span><strong>'+esc(values.hospital_approval_reference)+'</strong></div>';
+    return '<tr id="invoiceStatusRow_'+esc(stage.key)+'" data-reference-stage="'+esc(stage.key)+'"><th scope="row"><label for="invoiceField_'+esc(stage.reference_key)+'">'+esc(stage.label)+'</label></th><td class="iv-reference-value">'+input+'<small id="invoiceReferenceLock_'+esc(stage.key)+'" class="iv-lock-reason" data-reference-lock hidden></small></td><td class="iv-reference-status">'+fieldHTML(status,values)+'<small id="invoiceApprovalSource_'+esc(stage.key)+'" class="iv-approval-source" data-approval-source></small><button id="invoiceConfirmApproval_'+esc(stage.key)+'" type="button" class="iv-record-approval" data-confirm-reference-approval="'+esc(stage.key)+'" title="Record your independent approval of '+esc(stage.label)+'. This approval will remain if subsequent evidence is removed." hidden>Record approval</button></td><td class="iv-reference-date"><span id="invoiceReferenceDate_'+esc(stage.key)+'" class="iv-auto-date">'+esc(present&&stage.added_at?date(stage.added_at):'')+'</span></td><td class="iv-reference-action"><span data-remove-reference-wrap><button id="invoiceRemoveReference_'+esc(stage.key)+'" type="button" class="iv-remove-reference" data-remove-reference="'+esc(stage.key)+'" aria-label="Remove '+esc(stage.label)+'" aria-describedby="invoiceReferenceLock_'+esc(stage.key)+'" disabled>Remove</button></span></td></tr>';
+  }
+  function paymentFieldsHTML(invoice) {
+    const w=invoice.workflow||{},fields=(w.fields||[]).filter(field=>field.key.startsWith('payment')).map(field=>Array.isArray(w.payment_required_fields)?{...field,readonly:Boolean(field.immutable_reason),lock_reason:''}:field);
+    if(!fields.length)return '';
+    return '<section id="invoicePaymentControls" class="iv-payment-controls" aria-label="Invoice payment"><div class="iv-payment-heading">Payment</div><div class="iv-payment-grid">'+fields.map(field=>'<div id="invoicePaymentField_'+esc(field.key)+'"><label for="invoiceField_'+esc(field.key)+'">'+esc(field.label)+'</label>'+fieldHTML(field,w.values||{})+'<small id="invoicePaymentLock_'+esc(field.key)+'" class="iv-lock-reason" hidden></small></div>').join('')+'</div></section>';
+  }
   function statusHTML(invoice) {
-    const w=invoice.workflow||{},editable=isEditable(),canSave=canEditStatus();
+    const w=invoice.workflow||{},editable=isEditable(),canSave=canEditStatus(),stages=referenceStages(invoice);
+    const referenceTable=stages.length?'<div class="iv-table-scroll iv-reference-scroll"><table id="invoiceStatusTable" class="iv-workflow iv-reference-workflow" data-layout-eligible="false"><colgroup><col class="iv-reference-label-col"><col class="iv-reference-value-col"><col class="iv-reference-status-col"><col class="iv-reference-date-col"><col class="iv-reference-action-col"></colgroup><thead><tr><th id="invoiceStatusFieldHead">Field</th><th id="invoiceStatusValueHead">Reference</th><th id="invoiceStatusStatusHead">Status</th><th id="invoiceStatusDateHead">Added Date</th><th id="invoiceStatusActionHead">Action</th></tr></thead><tbody>'+stages.map(stage=>referenceStageHTML(invoice,stage)).join('')+'</tbody></table></div>':'';
     return '<section id="invoiceStatusSection" aria-label="Invoice status updates"><div class="iv-section-head"><span>'+esc(invoice.operation_label||'Invoice')+' · Status Updates</span>'+(canSave?'<button id="invoiceEditStatus" type="button" class="btn btn-primary" data-iv-edit-status'+(editable?' hidden':'')+'>Edit Status Update</button>':'<small>'+(invoice.fully_cancelled?'Read-only · Cancelled':'Read-only')+'</small>')+'</div>'+
-      '<form id="invoiceWorkflowForm"><div data-status-editor'+(!editable?' hidden':'')+'>'+relatedChoices(invoice)+'</div><div class="iv-table-scroll"><table id="invoiceStatusTable" class="iv-workflow" data-layout-eligible="false"><thead><tr><th id="invoiceStatusFieldHead">Field</th><th id="invoiceStatusValueHead">Reference / Status</th><th id="invoiceStatusDateHead">Added Date</th></tr></thead><tbody>'+(w.fields||[]).map(field=>'<tr id="invoiceStatusRow_'+esc(field.key)+'"><td><label for="invoiceField_'+esc(field.key)+'">'+esc(field.label)+'</label></td><td>'+fieldHTML(field,w.values||{})+'</td><td><span class="iv-auto-date">'+esc(field.added_date||'—')+'</span></td></tr>').join('')+'</tbody></table></div><div id="invoiceCorrectionRow" class="iv-mp-link" hidden><label for="invoiceWorkflowReason">Correction Reason</label><input id="invoiceWorkflowReason" maxlength="4000" placeholder="Explain the correction to an existing reference or completed stage"'+(!editable?' disabled':'')+'></div><div id="invoiceStatusActions" class="iv-workflow-actions"'+(!editable?' hidden':'')+'><span>'+esc(directInvoice(invoice)?'Document receipt and payment dates are recorded automatically.':'Reference dates are recorded on first save. Corrections retain the original added date.')+'</span>'+(canSave?'<button type="button" class="btn btn-secondary" id="invoiceCancelStatus">Cancel</button><button type="submit" class="btn btn-primary" id="invoiceSaveWorkflow">Save Status Updates</button>':'')+'</div><div id="invoiceWorkflowError" class="iv-error" role="alert" hidden></div></form></section>';
+      '<form id="invoiceWorkflowForm"><div data-status-editor'+(!editable?' hidden':'')+'>'+relatedChoices(invoice)+'</div>'+referenceTable+paymentFieldsHTML(invoice)+'<div id="invoiceCorrectionRow" class="iv-mp-link" hidden><label for="invoiceWorkflowReason">Correction Reason</label><input id="invoiceWorkflowReason" maxlength="4000" placeholder="Explain the correction to an existing reference or completed stage"'+(!editable?' disabled':'')+'></div><div id="invoiceStatusActions" class="iv-workflow-actions"'+(!editable?' hidden':'')+'><span>'+esc(stages.length?'Reference additions and corrections retain their audit history.':'Payment tracking is independent of the document status above.')+'</span>'+(canSave?'<button type="button" class="btn btn-secondary" id="invoiceCancelStatus">Cancel</button><button type="submit" class="btn btn-primary" id="invoiceSaveWorkflow">Save Status Update</button>':'')+'</div><div id="invoiceWorkflowError" class="iv-error" role="alert" hidden></div></form></section>';
   }
   function historyHTML(invoice) {
     const deferred=invoice.history_deferred&&config.urls.history_template;
@@ -741,7 +780,103 @@
       if(detailSections.get(section)===entry){detailSections.delete(section);host.setAttribute('aria-busy','false');if($('invoiceHistoryMore'))$('invoiceHistoryMore').disabled=false;}
     }
   }
-  function captureWorkflowBaseline() { workflowBaseline.clear();$('invoiceStatusSection')?.querySelectorAll('[data-workflow-field]').forEach(el=>workflowBaseline.set(el.dataset.workflowField,el.value)); }
+  function captureWorkflowBaseline() {
+    workflowBaseline.clear();manualStatusDraft.clear();
+    $('invoiceStatusSection')?.querySelectorAll('[data-workflow-field]').forEach(el=>workflowBaseline.set(el.dataset.workflowField,el.value));
+  }
+  function workflowDraftValues() {
+    const values={...(state.invoice?.workflow?.values||{})};
+    $('invoiceStatusSection')?.querySelectorAll('[data-workflow-field]').forEach(node=>values[node.dataset.workflowField]=node.value.trim());
+    return values;
+  }
+  function workflowFieldLabel(key) {
+    const stage=referenceStages(state.invoice).find(item=>item.reference_key===key||item.status_key===key);
+    return stage?.label||(state.invoice?.workflow?.fields||[]).find(item=>item.key===key)?.label||({gr_status:'GR Received',payment_status:'received payment',asn_delivery_date:'ASN Delivery Date'})[key]||'dependent record';
+  }
+  function workflowEvidence(values,key) {
+    const value=values[key];
+    if(key==='payment_status')return ['PARTIAL','PAID'].includes(String(value));
+    if(typeof value==='boolean')return value;
+    return value!=null&&String(value).trim()!=='';
+  }
+  function syncReferenceDraft() {
+    const invoice=state.invoice,section=$('invoiceStatusSection');if(!invoice||!section)return;
+    const w=invoice.workflow||{},stages=referenceStages(invoice),values=workflowDraftValues(),editable=isEditable()&&!state.busy&&allowed('workflow');
+    // The server supplies the dependency graph and independent approval facts.
+    // This only previews field eligibility; Next Action is always server-owned.
+    for(const stage of stages){
+      const referencePresent=workflowEvidence(values,stage.reference_key);
+      const changed=String(values[stage.reference_key]??'').trim()!==String((w.values||{})[stage.reference_key]??'').trim();
+      const manual=manualStatusDraft.get(stage.status_key)||(changed?'SUBMITTED':stage.manual_status||stage.status||'SUBMITTED');
+      const automatic=Boolean(!changed&&stage.external_approval_evidence)||(stage.automatic_from||[]).some(key=>workflowEvidence(values,key));
+      const status=!referencePresent?'':manual==='REJECTED'?'REJECTED':manual==='APPROVED'||automatic?'APPROVED':'SUBMITTED';
+      values[stage.status_key]=status;
+      const node=$('invoiceField_'+stage.status_key);if(node)node.value=status;
+      const added=$('invoiceReferenceDate_'+stage.key);if(added)added.textContent=referencePresent&&!changed&&stage.added_at?date(stage.added_at):'';
+      const note=$('invoiceApprovalSource_'+stage.key);
+      if(note){note.textContent=status!=='APPROVED'?'':manual==='APPROVED'?'Independent approval':'Approved by subsequent evidence';note.hidden=!note.textContent;}
+      const approve=$('invoiceConfirmApproval_'+stage.key);if(approve)approve.hidden=!editable||status!=='APPROVED'||manual==='APPROVED';
+    }
+    for(const stage of stages){
+      const row=$('invoiceStatusRow_'+stage.key);if(!row)continue;
+      row.dataset.referenceState=values[stage.status_key];
+      const hasReference=workflowEvidence(values,stage.reference_key),savedReference=workflowEvidence(w.values||{},stage.reference_key);
+      const missing=(stage.required_fields||[]).filter(key=>!workflowEvidence(values,key));
+      const rejected=(stage.previous_status_keys||[]).filter(key=>values[key]==='REJECTED');
+      const downstream=(stage.dependent_fields||[]).filter(key=>workflowEvidence(values,key));
+      const immutable=stage.immutable_reason||'';
+      const paymentProtected=stage.payment_protected===true;
+      const prerequisite=w.historical_evidence?'':stage.requires_gr&&invoice.gr_status!=='GR'?'GR must be received in the top invoice area first.':rejected.length?'Correct and resubmit '+rejected.map(workflowFieldLabel).join(', ')+' first.':missing.length?'Required first: '+missing.map(workflowFieldLabel).join(', ')+'.':'';
+      const dependent=paymentProtected?'Recorded payment must be corrected through the authorized financial process first.':downstream.length?'Remove dependent data first: '+downstream.map(workflowFieldLabel).join(', ')+'.':'';
+      const graphAvailable=Array.isArray(stage.required_fields)&&Array.isArray(stage.dependent_fields);
+      const referenceReason=immutable||dependent||(!hasReference&&!savedReference?prerequisite:'')||(!graphAvailable&&stage.editable===false?stage.blocked_reason||'This reference cannot be edited.':'');
+      const statusReason=immutable||!hasReference&&'Enter the reference before changing its status.'||prerequisite||(!graphAvailable&&stage.status_editable===false?stage.status_reason||'This status cannot be changed.':'');
+      const removalReason=immutable||dependent||!hasReference&&'No reference to remove.'||(!graphAvailable&&stage.removable===false?stage.remove_reason||'This reference cannot be removed.':'');
+      const reference=$('invoiceField_'+stage.reference_key),status=$('invoiceField_'+stage.status_key),remove=$('invoiceRemoveReference_'+stage.key);
+      if(reference){reference.disabled=!editable||Boolean(referenceReason);reference.title=referenceReason;reference.setAttribute('aria-describedby','invoiceReferenceLock_'+stage.key);}
+      if(status){status.disabled=!editable||Boolean(statusReason);status.title=statusReason||dependent;for(const option of status.options)option.disabled=option.value!=='APPROVED'&&Boolean(dependent||stage.external_approval_evidence);}
+      const approve=$('invoiceConfirmApproval_'+stage.key);if(approve){approve.disabled=Boolean(status?.disabled);approve.hidden=approve.hidden||approve.disabled;}
+      if(remove){remove.disabled=!editable||Boolean(removalReason);remove.title=removalReason||'Remove '+stage.label;remove.parentElement.title=!isEditable()?'Use Edit Status Update to change references.':remove.title;}
+      const lock=row.querySelector('[data-reference-lock]');if(lock){lock.textContent=referenceReason||(hasReference?statusReason:'');lock.hidden=!isEditable()||!lock.textContent;}
+      if(stage.key==='asn'){
+        const delivery=$('invoiceField_asn_delivery_date');
+        if(delivery){delivery.disabled=!editable||Boolean(referenceReason)||!hasReference;delivery.title=referenceReason||(!hasReference?'Enter the ASN Number first.':'');}
+      }
+    }
+    for(const [control,key] of [['invoiceMarketplaceLink','marketplace_reference'],['invoiceFinalSubmissionLink','nupco_invoice_number'],['invoiceASNLink','asn_number']]){
+      const node=$(control),reference=$('invoiceField_'+key);if(node)node.disabled=!editable||Boolean(reference?.disabled);
+    }
+    if(Array.isArray(w.payment_required_fields)){
+      const missing=!w.historical_evidence&&w.payment_required_fields.some(key=>!workflowEvidence(values,key));
+      const rejected=!w.historical_evidence&&(w.payment_previous_status_keys||[]).some(key=>values[key]==='REJECTED');
+      const approval=!w.historical_evidence&&w.payment_requires_hospital_approval&&values.hospital_approval_status!=='APPROVED';
+      const reason=missing?'Complete the required invoice references first.':rejected?'Correct the rejected reference first.':approval?'Hospital Upload approval is required first.':'';
+      section.querySelectorAll('[data-workflow-field^="payment"]').forEach(node=>{const field=(w.fields||[]).find(item=>item.key===node.dataset.workflowField);node.disabled=!isEditable()||state.busy||!allowed('payment')||Boolean(reason)||Boolean(field?.immutable_reason);node.title=reason||field?.immutable_reason||'';});
+      const payment=$('invoiceField_payment_status');if(payment)for(const option of payment.options)option.disabled=Boolean(w.payment_protected)&&(option.value==='PENDING'||(w.values?.payment_status==='PAID'&&option.value==='PARTIAL'));
+      const paymentDate=$('invoiceField_payment_date');if(paymentDate){paymentDate.required=Boolean(w.payment_protected&&w.values?.payment_date);if(!workflowEvidence(values,'payment_status')){paymentDate.disabled=true;paymentDate.title=reason||'Select received payment before recording its date.';}else if(w.values?.payment_date&&!allowed('reconcile')){paymentDate.disabled=true;paymentDate.title='Reconciliation permission is required to correct a recorded payment date.';}}
+      section.querySelectorAll('[data-workflow-field^="payment"]').forEach(node=>{const note=$('invoicePaymentLock_'+node.dataset.workflowField);if(note){note.textContent=node.title;note.hidden=!isEditable()||!note.textContent;}});
+    }
+  }
+  function clearReference(stage) {
+    const input=$('invoiceField_'+stage.reference_key);if(!input)return;
+    input.value='';manualStatusDraft.delete(stage.status_key);
+    const linked=stage.clear_with||(stage.key==='asn'?['asn_delivery_date','asn_booking_id']:stage.key==='marketplace'?['marketplace_submission_id']:stage.key==='nupco_invoice'?['final_submission_id']:[]);
+    const selectors={asn_booking_id:'invoiceASNLink',marketplace_submission_id:'invoiceMarketplaceLink',final_submission_id:'invoiceFinalSubmissionLink'};
+    for(const key of linked){const node=$('invoiceField_'+key)||$(selectors[key]);if(node)node.value='';}
+    state.dirty=true;syncReferenceDraft();markDirty();correctionVisibility();
+  }
+  function collectWorkflowChanges() {
+    const values={},stages=referenceStages(state.invoice),statusKeys=new Set(stages.map(stage=>stage.status_key));
+    for(const node of $('invoiceStatusSection').querySelectorAll('[data-workflow-field]')){
+      const key=node.dataset.workflowField,value=node.value.trim();
+      if(node.dataset.statusPermitted!=='true'||statusKeys.has(key))continue;
+      // A later draft reference can lock an earlier changed field. It must
+      // still be submitted together with the dependent reference, including ''.
+      if(value!==String(workflowBaseline.get(key)??'').trim())values[key]=value;
+    }
+    for(const [key,value] of manualStatusDraft){const stage=stages.find(item=>item.status_key===key);if(stage&&workflowEvidence(workflowDraftValues(),stage.reference_key))values[key]=value;}
+    return values;
+  }
   function setWorkflowEditing(editing) {
     state.workflowEditing=Boolean(editing&&canEditStatus());const section=$('invoiceStatusSection');if(!section)return;
     section.dataset.editing=String(state.workflowEditing);
@@ -749,7 +884,7 @@
     section.querySelectorAll('[data-status-editor]').forEach(node=>node.hidden=!state.workflowEditing);
     section.querySelectorAll('[data-workflow-field]').forEach(node=>node.disabled=!state.workflowEditing||node.dataset.statusPermitted!=='true'||state.busy);
     if($('invoiceEditStatus'))$('invoiceEditStatus').hidden=state.workflowEditing;
-    $('invoiceStatusActions').hidden=!state.workflowEditing;$('invoiceWorkflowReason').disabled=!state.workflowEditing||state.busy;correctionVisibility();
+    $('invoiceStatusActions').hidden=!state.workflowEditing;$('invoiceWorkflowReason').disabled=!state.workflowEditing||state.busy;syncReferenceDraft();correctionVisibility();
   }
   function beginStatusEdit() {
     if(state.busy||!canEditStatus())return;
@@ -761,10 +896,10 @@
   function cancelStatusEdit() {
     if(state.busy)return;
     $('invoiceStatusSection').querySelectorAll('[data-workflow-field]').forEach(node=>{node.value=workflowBaseline.get(node.dataset.workflowField)??'';});
-    $('invoiceWorkflowReason').value='';state.dirty=false;setWorkflowEditing(false);errorAt('invoiceWorkflowError','');markDirty();$('invoiceEditStatus')?.focus({preventScroll:true});
+    $('invoiceWorkflowReason').value='';manualStatusDraft.clear();state.dirty=false;setWorkflowEditing(false);errorAt('invoiceWorkflowError','');markDirty();$('invoiceEditStatus')?.focus({preventScroll:true});
   }
   function fullDetailControl(invoice) {
-    return '<a id="invoiceOpenFullDetail" class="btn btn-secondary iv-detail-full-view" data-invoice-full-detail="'+esc(invoice.id)+'" href="'+esc(fullDetailURL(invoice.id))+'" aria-label="Open full view of invoice '+esc(invoice.invoice_number)+'"'+(state.detailPage?' hidden':'')+'><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"/></svg><span>Full View</span></a>';
+    return '<a id="invoiceReturnToRegister" class="btn btn-secondary iv-detail-full-view" data-invoice-return-register href="'+esc(registerURL())+'"'+(!state.detailPage?' hidden':'')+'>← Back to Invoices</a><a id="invoiceOpenFullDetail" class="btn btn-secondary iv-detail-full-view" data-invoice-full-detail="'+esc(invoice.id)+'" href="'+esc(fullDetailURL(invoice.id))+'" aria-label="Open full view of invoice '+esc(invoice.invoice_number)+'"'+(state.detailPage?' hidden':'')+'><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"/></svg><span>Full View</span></a>';
   }
   function renderDetail() {
     const r=state.invoice;if(!r)return;const p=permissions(),info=r.info||{},isDirect=directInvoice(r);
@@ -788,13 +923,13 @@
     renderPhysicalDelivery(r);
     captureWorkflowBaseline();
     reviewBaseline.clear();$('invoiceDetail').querySelectorAll('#invoiceReviewForm [name]').forEach(el=>reviewBaseline.set(el.name,el.value));
-    setWorkflowEditing(state.workflowEditing);mountLifecycle(r);document.dispatchEvent(new Event('apex:results-updated'));markDirty();correctionVisibility();fitPanels();
+    setWorkflowEditing(state.workflowEditing);mountLifecycle(r);window.ApexBusinessDates?.mount($('invoiceDetail'));document.dispatchEvent(new Event('apex:results-updated'));markDirty();correctionVisibility();fitPanels();
   }
   function correctionVisibility() {
     const el=$('invoiceCorrectionRow');if(!el)return;if(!state.workflowEditing||directInvoice(state.invoice)){el.hidden=true;return;}
     const old=state.invoice?.workflow?.values||{};
     el.hidden=!state.invoice?.workflow?.reconciliation_required&&(!state.dirty||![...$('invoiceDetail').querySelectorAll('[data-workflow-field]')].some(n=>{
-      const previous=old[n.dataset.workflowField];return previous!=null&&String(previous)!==''&&!['PENDING','NO','0'].includes(String(previous))&&String(n.value)!==String(previous)&&date(previous)!==n.value;
+      const key=n.dataset.workflowField;if(n.dataset.referenceStatus==='true'&&!manualStatusDraft.has(key))return false;const previous=old[key];return previous!=null&&String(previous)!==''&&!['PENDING','NO','0'].includes(String(previous))&&String(n.value)!==String(previous)&&date(previous)!==n.value;
     }));
   }
   async function mutate(name,payload,{keepWorkflow=true,keepRemarks=true,keepReview=true,closeCancel=false,closeRemarks=false,closeRemoval=false,pathValues={}}={}) {
@@ -810,13 +945,13 @@
       if(closeCancel)$('invoiceCancelDialog').close();
       if(closeRemarks)$('invoiceRemarkDialog').close();
       if(closeRemoval)$('invoiceRemoveRemarkDialog').close();
-      renderDetail();restoreDraft({...draft,workflow:keepWorkflow?draft.workflow:{},reason:keepWorkflow?draft.reason:'',remarks:keepRemarks?draft.remarks:'',review:keepReview?draft.review:{},dirty:state.dirty,remarkDirty:state.remarkDirty,reviewDirty:state.reviewDirty});freezeEditors();
+      renderDetail();restoreDraft({...draft,workflow:keepWorkflow?draft.workflow:{},manualStatuses:keepWorkflow?draft.manualStatuses:[],reason:keepWorkflow?draft.reason:'',remarks:keepRemarks?draft.remarks:'',review:keepReview?draft.review:{},dirty:state.dirty,remarkDirty:state.remarkDirty,reviewDirty:state.reviewDirty});freezeEditors();
       $('invoiceDetail').scrollTop=scroll;
       let refreshed;
       if(result.listing){applyListingResults(result);state.outsideView=result.listing.matches===false;if(state.outsideView)showOutsideViewNote();refreshed={moved:state.outsideView};syncLocation();}
       else{invalidateSummary({refresh:false});refreshed=await loadList({reconcileSelected:true});}$('invoiceRecords').scrollTop=leftScroll;
       if(state.selected)$('invoiceDetail').scrollTop=scroll;
-      toast(refreshed?.moved?(state.invoice?.fully_cancelled?'Invoice cancelled. It is available in Cancelled Invoices.':'Invoice saved and moved out of the current filters.')+(refreshed.draft?' Your unsaved changes remain open.':''):(result.message||'Invoice saved.'));return true;
+      toast(refreshed?.moved?(state.invoice?.is_deleted?'Invoice marked Deleted. The original record remains in Cancelled Invoices.':state.invoice?.fully_cancelled?'Invoice cancelled. It is available in Cancelled Invoices.':'Invoice saved and moved out of the current filters.')+(refreshed.draft?' Your unsaved changes remain open.':''):(result.message||'Invoice saved.'));return true;
     } finally {state.busy=false;root.setAttribute('aria-busy','false');markDirty();for(const [node,disabled] of frozen)if(node.isConnected)node.disabled=disabled;restoreFocus(draft);if($('invoiceCancelDialog').open)calculateCancellation();}
   }
   function replaceStatusPart(id,html) { const old=$(id);if(!old)return;const shell=document.createElement('div');shell.innerHTML=html;old.replaceWith(shell.firstElementChild); }
@@ -857,7 +992,7 @@
     const draft=snapshotDraft(),historyOpen=$('invoiceActivityHistory')?.open;
     clearDetailSections();state.invoice=result.invoice;state.workflowEditing=Boolean(keepWorkflow&&draft.workflowEditing);state.dirty=Boolean(keepWorkflow&&draft.dirty);
     replaceStatusPart('invoiceStatusSection',statusHTML(state.invoice));captureWorkflowBaseline();
-    if(keepWorkflow){for(const node of $('invoiceStatusSection').querySelectorAll('[data-workflow-field]'))if(Object.hasOwn(draft.workflow,node.dataset.workflowField))node.value=draft.workflow[node.dataset.workflowField];$('invoiceWorkflowReason').value=draft.reason;}
+    if(keepWorkflow){for(const node of $('invoiceStatusSection').querySelectorAll('[data-workflow-field]'))if(Object.hasOwn(draft.workflow,node.dataset.workflowField))node.value=draft.workflow[node.dataset.workflowField];for(const [key,value] of draft.manualStatuses||[])manualStatusDraft.set(key,value);$('invoiceWorkflowReason').value=draft.reason;}
     setWorkflowEditing(state.workflowEditing);updateAmendmentAction(state.invoice);window.ApexBusinessDates?.mount($('invoiceStatusSection'));
     replaceStatusPart('invoiceReceipt',receiptHTML(state.invoice));replaceStatusPart('invoiceNextAction',nextActionHTML(state.invoice));replaceStatusPart('invoiceActivityHistory',historyHTML(state.invoice));if($('invoiceActivityHistory'))$('invoiceActivityHistory').open=historyOpen;
     mountLifecycle(state.invoice);if(draft.stage){const stage=$('invoiceLifecycle')?.querySelector('[data-stage="'+draft.stage+'"]');if(stage?.getAttribute('aria-expanded')!=='true')stage?.click();}
@@ -873,7 +1008,7 @@
       const result=await request(apiUrl('workflow_template',id),{method:'POST',body:JSON.stringify({sublist:state.sublist,expected_version:state.invoice.version,values,reason:$('invoiceWorkflowReason')?.value.trim()||'',view_filters:Object.fromEntries(query()),visible_ids:state.items.map(row=>String(row.id))})});
       if(String(state.selected)!==id)return;applyStatusResult(result);toast(result.listing?.matches===false?'Status saved. This invoice no longer matches the current filters.':result.message||'Status updates saved.');
     }catch(error){errorAt('invoiceWorkflowError',error.message);if(/reason/i.test(error.message)&&!directInvoice(state.invoice))$('invoiceCorrectionRow').hidden=false;}
-    finally{state.busy=false;markDirty();$('invoiceStatusSection')?.removeAttribute('aria-busy');setWorkflowEditing(state.workflowEditing);if($('invoiceEditStatus'))$('invoiceEditStatus').disabled=false;if($('invoiceCancelStatus'))$('invoiceCancelStatus').disabled=false;if($('invoiceSaveWorkflow')){$('invoiceSaveWorkflow').disabled=false;$('invoiceSaveWorkflow').textContent='Save Status Updates';}$('invoiceDetail').scrollTop=scroll;$('invoiceRecords').scrollTop=left;window.scrollTo(windowX,windowY);}
+    finally{state.busy=false;markDirty();$('invoiceStatusSection')?.removeAttribute('aria-busy');setWorkflowEditing(state.workflowEditing);if($('invoiceEditStatus'))$('invoiceEditStatus').disabled=false;if($('invoiceCancelStatus'))$('invoiceCancelStatus').disabled=false;if($('invoiceSaveWorkflow')){$('invoiceSaveWorkflow').disabled=false;$('invoiceSaveWorkflow').textContent='Save Status Update';}$('invoiceDetail').scrollTop=scroll;$('invoiceRecords').scrollTop=left;window.scrollTo(windowX,windowY);}
   }
   function receiptCorrectionReason(invoice,value) {
     const dialog=$('invoiceReceiptCorrectionDialog'),form=$('invoiceReceiptCorrectionForm'),input=$('invoiceReceiptCorrectionReason');
@@ -926,28 +1061,45 @@
     for(const record of invoice.cancellations){const amount=decimal(record.amount,3);if(amount===null)return '—';total+=amount;}
     return scaledMoney(total);
   }
-  let cancellationKey=null,cancelOpener=null;
-  function cancellationExternal() {const r=state.invoice,w=r?.workflow?.values||{};return Boolean(r?.external_reconciliation_required||r?.external_processing||w.nupco_invoice_number||w.rgr_number||w.nupco_gr_number||w.hospital_portal_status==='UPLOADED'||['SUBMITTED','APPROVED'].includes(w.marketplace_status)||['PAID','PARTIAL'].includes(w.payment_status));}
-  function openCancellation() {
-    if(!state.invoice||state.invoice.fully_cancelled)return;cancelOpener=document.activeElement;cancellationKey=idKey();$('invoiceCancelForm').reset();errorAt('invoiceCancelError','');
+  let cancellationKey=null,cancelOpener=null,deletionOnly=false;
+  const deleteWarning='This invoice will be fully cancelled and marked as Deleted. Its original Invoice Number will become available for reuse. The original invoice and its audit history will remain in Cancelled Invoices.';
+  function cancellationExternal() {const r=state.invoice,w=r?.workflow?.values||{};return Boolean(r?.external_reconciliation_required||r?.external_processing||w.nupco_invoice_number||w.rgr_number||w.nupco_gr_number||w.hospital_portal_status==='UPLOADED'||(w.marketplace_reference&&['SUBMITTED','APPROVED'].includes(w.marketplace_status))||['PAID','PARTIAL'].includes(w.payment_status));}
+  function cancellationMode(){return deletionOnly?'delete':$('invoiceCancelForm').querySelector('input[name="cancel_mode"]:checked')?.value||'full';}
+  function updateCancellationCopy(){
+    const r=state.invoice,mode=cancellationMode(),deleting=mode==='delete';
+    $('invoiceCancelTitle').textContent=deletionOnly?'Delete Invoice':'Cancel Invoice';
+    $('invoiceCancelWarning').textContent=deletionOnly?'This cancelled invoice will be marked as Deleted. Its original Invoice Number will become available for reuse. The original invoice and its audit history will remain in Cancelled Invoices.':deleting?deleteWarning:(cancellationExternal()?'This invoice has external processing or payment records. Internal cancellation changes effective invoice quantities only. A credit note, portal correction or payment reconciliation must be completed separately; original payments, issued values and physical warehouse movements are retained.':'Cancellation adjusts effective invoice quantities. Original quantities, prices, documents, remarks and warehouse movements are preserved.')+(r.lines.some(l=>l.financial_review)?' Some historical VAT rates require review. Their cancellation values use the preserved issued VAT-inclusive unit price; no VAT rate is assumed.':'');
+    $('invoiceCancelConfirm').textContent=deletionOnly?'Delete Invoice':deleting?'Cancel & Delete Invoice':'Confirm Cancellation';
+    $('invoiceCancelReasonLabel').innerHTML=(deletionOnly?'Deletion Reason':deleting?'Cancellation / Deletion Reason':'Cancellation Reason')+' <span aria-hidden="true">*</span>';
+    $('invoiceCancelReason').placeholder=deletionOnly?'Explain why this cancelled invoice should be marked Deleted…':deleting?'Explain why this invoice must be cancelled and its number released…':'Enter the reason for cancelling this invoice or selected quantities…';
+    $('invoiceReconcileLabel').hidden=deletionOnly||!cancellationExternal();
+    const blocked=r.deletion_allowed===false?r.deletion_blocked_reason||'Deletion is not available for this invoice.':'';
+    $('invoiceDeleteBlocked').textContent=blocked;$('invoiceDeleteBlocked').hidden=!blocked;
+    $('invoiceCancelModes').hidden=deletionOnly;$('invoiceCancelTable').hidden=deletionOnly;
+    $('invoiceCancelTotals').hidden=deletionOnly||allowed('money_hidden');
+  }
+  function openCancellation({deleteOnly=false}={}) {
+    if(state.busy||!state.invoice||state.invoice.is_deleted||Boolean(state.invoice.fully_cancelled)!==deleteOnly)return;
+    const permission=permissions();if(deleteOnly&&(!permission.delete||state.invoice.deletion_allowed===false))return;
+    if(!deleteOnly&&!permission.cancel_full&&!permission.cancel_partial)return;
+    deletionOnly=deleteOnly;cancelOpener=document.activeElement;cancellationKey=idKey();$('invoiceCancelForm').reset();errorAt('invoiceCancelError','');
     const r=state.invoice,p=permissions();$('invoiceCancelSubtitle').textContent=r.invoice_number+' · '+(r.operation_label||'Requires Review')+' · '+(r.info.facility||'');
-    $('invoiceCancelWarning').textContent=(cancellationExternal()?'This invoice has external processing or payment records. Internal cancellation changes effective invoice quantities only. A credit note, portal correction or payment reconciliation must be completed separately; original payments, issued values and physical warehouse movements are retained.':'Cancellation adjusts effective invoice quantities. Original quantities, prices, documents, remarks and warehouse movements are preserved.')+
-      (r.lines.some(l=>l.financial_review)?' Some historical VAT rates require review. Their cancellation values use the preserved issued VAT-inclusive unit price; no VAT rate is assumed.':'');
-    $('invoiceReconcileLabel').hidden=!cancellationExternal();
-    const modes=$('invoiceCancelForm').querySelectorAll('input[name="cancel_mode"]');modes.forEach(n=>{n.disabled=n.value==='full'?!p.cancel_full:!p.cancel_partial;n.checked=n.value===(p.cancel_full?'full':'partial');});
+    const modes=$('invoiceCancelForm').querySelectorAll('input[name="cancel_mode"]');modes.forEach(n=>{n.disabled=n.value==='delete'?!p.delete||r.deletion_allowed===false:n.value==='full'?!p.cancel_full:!p.cancel_partial;n.checked=n.value===(deleteOnly?'delete':p.cancel_full?'full':'partial');n.closest('label').title=n.value==='delete'&&r.deletion_allowed===false?r.deletion_blocked_reason||'Deletion is not available for this invoice.':'';});
     renderCancellationRows();$('invoiceCancelDialog').showModal();
   }
   function renderCancellationRows() {
-    const mode=$('invoiceCancelForm').querySelector('input[name="cancel_mode"]:checked')?.value||'full';
+    const mode=cancellationMode();updateCancellationCopy();
+    if(deletionOnly){$('invoiceCancelTable').replaceChildren();calculateCancellation();return;}
     const table=tableFrom('invoiceCancellationTemplate',state.invoice.lines,(line,key,cell)=>{
       if(key==='item'){const holder=cell.firstElementChild||document.createElement('span'),title=holder.querySelector('[data-invoice-slot="item_name"]')||document.createElement('strong'),sub=holder.querySelector('[data-invoice-slot="item_meta"]')||document.createElement('small');title.textContent=line.name;sub.textContent=line.code+' · Line '+line.line_number;sub.className='iv-item-code';holder.replaceChildren(title,sub);return holder;}
-      if(key==='cancel_qty'){const input=cell.querySelector('[data-invoice-slot="cancel_qty"]')||document.createElement('input');input.type='text';input.inputMode='numeric';input.pattern='[0-9]+';input.required=true;input.value=mode==='full'?quantity(line,'effective_qty'):'0';input.readOnly=mode==='full'||BigInt(quantity(line,'effective_qty'))===0n;input.dataset.cancelLine=line.id;input.setAttribute('aria-label','Cancel quantity for '+line.code+' '+line.name);return input;}
+      if(key==='cancel_qty'){const input=cell.querySelector('[data-invoice-slot="cancel_qty"]')||document.createElement('input');input.id='invoiceCancelQty_'+line.id;input.type='text';input.inputMode='numeric';input.pattern='[0-9]+';input.required=true;input.value=mode!=='partial'?quantity(line,'effective_qty'):'0';input.readOnly=mode!=='partial'||BigInt(quantity(line,'effective_qty'))===0n;input.dataset.cancelLine=line.id;input.setAttribute('aria-label','Cancel quantity for '+line.code+' '+line.name);return input;}
       return key==='original_qty'?number(quantity(line,'original_qty')):key==='available_qty'?number(quantity(line,'effective_qty')):key==='remaining_qty'?number(quantity(line,'effective_qty')):'0.00';
     });
     $('invoiceCancelTable').replaceChildren(table);calculateCancellation();document.dispatchEvent(new Event('apex:results-updated'));
   }
   function calculateCancellation() {
-    const r=state.invoice;if(!r)return null;const mode=$('invoiceCancelForm').querySelector('input[name="cancel_mode"]:checked')?.value||'full';
+    const r=state.invoice;if(!r)return null;const mode=cancellationMode(),reason=$('invoiceCancelReason').value.trim();
+    if(deletionOnly){const error=!allowed('delete')?'You do not have permission to delete invoices.':r.deletion_allowed===false?r.deletion_blocked_reason||'Deletion is not available for this invoice.':'';$('invoiceCancelConfirm').disabled=Boolean(error)||!reason||state.busy;errorAt('invoiceCancelError',error);return {mode,lines:[],reason,error,ack:true};}
     const moneyHidden=allowed('money_hidden');
     let valid=true,remaining=0n,amount=0n,current=0n,lines=[],financialReview=false;
     const inputs=new Map([...$('invoiceCancelTable').querySelectorAll('[data-cancel-line]')].map(n=>[n.dataset.cancelLine,n]));
@@ -962,10 +1114,10 @@
       const row=input?.closest('tr');if(row){row.querySelector('[data-layout-column="remaining_qty"]').textContent=ok?number(available-qty):'—';const value=row.querySelector('[data-layout-column="cancelled_value"]');if(value)value.textContent=ok&&before!==null&&after!==null?scaledMoney(before-after):'Requires Review';}
       if(ok&&qty>0n)lines.push({invoice_line_id:String(line.id),quantity:String(qty)});
     }
-    const error=financialReview?'The historical price information requires review before cancellation.':!valid?'Enter whole quantities from zero to the available quantity.':!lines.length?'Enter a quantity to cancel.':mode==='partial'&&remaining===0n?'Select Full Cancellation to cancel all remaining quantities.':'';
+    const error=mode==='delete'&&(!allowed('delete')||r.deletion_allowed===false)?r.deletion_blocked_reason||'Deletion is not available for this invoice.':financialReview?'The historical price information requires review before cancellation.':!valid?'Enter whole quantities from zero to the available quantity.':!lines.length?'Enter a quantity to cancel.':mode==='partial'&&remaining===0n?'Select Full Cancellation to cancel all remaining quantities.':'';
     $('invoiceCancelCurrent').textContent=(r.currency||'')+' '+money(r.effective_value);$('invoiceCancelAmount').textContent=financialReview?'Requires Review':scaledMoney(amount);$('invoiceCancelRemaining').textContent=financialReview?'Requires Review':scaledMoney(current-amount);
     $('invoiceCancelCurrent').closest('.iv-cancel-totals').hidden=moneyHidden;
-    const reason=$('invoiceCancelReason').value.trim(),ack=!cancellationExternal()||$('invoiceReconcileConfirm').checked;
+    const ack=!cancellationExternal()||$('invoiceReconcileConfirm').checked;
     $('invoiceCancelConfirm').disabled=Boolean(error)||!reason||!ack||state.busy;errorAt('invoiceCancelError',error);
     return {mode,lines,reason,error,ack};
   }
@@ -1020,6 +1172,8 @@
     if(section&&event.target.open)void loadDetailSection(section);
   },true);
   root.addEventListener('click',event=>{
+    const registerReturn=event.target.closest('[data-invoice-return-register]');
+    if(registerReturn&&event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();event.stopPropagation();void returnToRegister();return;}
     const fullDetail=event.target.closest('[data-invoice-full-detail]');
     if(fullDetail&&event.button===0){
       if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey){rememberDetailReturn();return;}
@@ -1028,6 +1182,10 @@
     const amend=event.target.closest('#invoiceOpenAmendment');if(amend&&amend.tagName==='A'&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();event.stopPropagation();openAmendment(amend);return;}
     if(event.target.closest('#invoiceEditStatus')){event.preventDefault();event.stopPropagation();beginStatusEdit();return;}
     if(event.target.closest('#invoiceCancelStatus')){event.preventDefault();cancelStatusEdit();return;}
+    const confirmApproval=event.target.closest('[data-confirm-reference-approval]');
+    if(confirmApproval){event.preventDefault();if(!confirmApproval.disabled&&isEditable()){const stage=referenceStages(state.invoice).find(item=>item.key===confirmApproval.dataset.confirmReferenceApproval);if(stage){manualStatusDraft.set(stage.status_key,'APPROVED');state.dirty=true;syncReferenceDraft();markDirty();correctionVisibility();}}return;}
+    const removeReference=event.target.closest('[data-remove-reference]');
+    if(removeReference){event.preventDefault();if(!removeReference.disabled&&isEditable()){const stage=referenceStages(state.invoice).find(item=>item.key===removeReference.dataset.removeReference);if(stage)clearReference(stage);}return;}
     const internal=event.target.closest('[data-iv-sublist]');
     if(internal&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&event.button===0){
       event.preventDefault();event.stopPropagation();
@@ -1047,35 +1205,46 @@
     if(event.target.closest('[data-iv-detail-retry]')){selectInvoice(state.selected,{ask:false});return;}
     const pdf=event.target.closest('[data-invoice-pdf]');if(pdf){event.preventDefault();void downloadInvoicePdf(pdf);return;}
     if(event.target.closest('#invoiceOpenCancellation')){openCancellation();return;}
+    if(event.target.closest('#invoiceOpenDeletion')){openCancellation({deleteOnly:true});return;}
     if(event.target.closest('#invoiceAddRemark')){openRemarkDialog();return;}
     const remarkRemoval=event.target.closest('[data-remove-remark-id]');if(remarkRemoval){openRemarkRemoval(remarkRemoval.dataset.removeRemarkId);return;}
     const link=event.target.closest('a');if(link&&(state.busy||hasDraft())&&!clearForNavigation())event.preventDefault();
   });
   root.addEventListener('input',event=>{
-    if(event.target.matches('[data-workflow-field],#invoiceWorkflowReason')){state.dirty=true;markDirty();correctionVisibility();}
+    if(event.target.matches('[data-workflow-field],#invoiceWorkflowReason')){
+      const node=event.target,key=node.dataset.workflowField;
+      if(node.dataset.referenceStatus==='true')manualStatusDraft.set(key,node.value);
+      const stage=referenceStages(state.invoice).find(item=>item.reference_key===key);
+      if(stage)manualStatusDraft.delete(stage.status_key);
+      if(key==='payment_status'&&node.value==='PENDING'&&!state.invoice?.workflow?.payment_protected){const paymentDate=$('invoiceField_payment_date');if(paymentDate)paymentDate.value=workflowBaseline.get('payment_date')||'';}
+      if(stage&&!node.value.trim())clearReference(stage);
+      else if(key==='asn_number'&&$('invoiceASNLink')&&node.value!==String(state.invoice?.workflow?.values?.asn_number||''))$('invoiceASNLink').value='';
+      state.dirty=true;syncReferenceDraft();markDirty();correctionVisibility();
+    }
     if(event.target.id==='invoiceNewRemark'){state.remarkDirty=Boolean(event.target.value);markDirty();}
     if(event.target.closest('#invoiceReviewForm')){state.reviewDirty=true;markDirty();}
     if(event.target.matches('[data-card-width]'))state.cardDraft.column_widths[Number(event.target.dataset.cardWidth)]=Number(event.target.value);
   });
   root.addEventListener('change',event=>{
     const el=event.target;
-    if(el.matches('[data-workflow-field]')){state.dirty=true;markDirty();correctionVisibility();}
+    if(el.matches('[data-workflow-field]')){if(el.dataset.referenceStatus==='true')manualStatusDraft.set(el.dataset.workflowField,el.value);state.dirty=true;markDirty();}
     if(el.closest('#invoiceReviewForm')){state.reviewDirty=true;markDirty();}
     if(el.matches('[data-invoice-gr-id]'))saveGR(el.value,el.dataset.invoiceGrId,el);
     if(el.matches('[data-card-choice]')){state.cardDraft.fields[Number(el.dataset.cardChoice)]=el.value;renderCardEditor();}
     if(el.id==='invoiceShowReference')state.cardDraft.show_reference=el.checked;
     if(el.id==='invoiceMarketplaceLink'){
       const linked=(state.invoice.workflow.marketplace_submissions||[]).find(s=>String(s.id)===el.value);
-      if(linked){for(const [key,value] of [['marketplace_reference',linked.external_reference||linked.marketplace_reference||''],['marketplace_status',linked.status]]){const target=$('invoiceField_'+key);if(target)target.value=value;}}
+      if(linked){const target=$('invoiceField_marketplace_reference');if(target)target.value=linked.external_reference||linked.marketplace_reference||'';manualStatusDraft.delete('marketplace_status');}
     }
     if(el.dataset.workflowField==='final_submission_id'){
       const linked=(state.invoice.workflow.final_submissions||[]).find(s=>String(s.id)===el.value);
-      if(linked&&$('invoiceField_nupco_invoice_number'))$('invoiceField_nupco_invoice_number').value=linked.external_reference||linked.nupco_invoice_number||'';
+      if(linked&&$('invoiceField_nupco_invoice_number')){$('invoiceField_nupco_invoice_number').value=linked.external_reference||linked.nupco_invoice_number||'';manualStatusDraft.delete('nupco_invoice_status');}
     }
     if(el.id==='invoiceASNLink'){
       const asn=(state.invoice.workflow.asn_options||[]).find(s=>String(s.id)===el.value);
-      if(asn){if($('invoiceField_asn_number'))$('invoiceField_asn_number').value=asn.asn_number||asn.number||asn.reference;if($('invoiceField_asn_delivery_date'))$('invoiceField_asn_delivery_date').value=date(asn.delivery_date);}
+      if(asn){if($('invoiceField_asn_number'))$('invoiceField_asn_number').value=asn.asn_number||asn.number||asn.reference;if($('invoiceField_asn_delivery_date'))$('invoiceField_asn_delivery_date').value=date(asn.delivery_date);manualStatusDraft.delete('asn_status');}
     }
+    if(el.matches('[data-workflow-field]')){syncReferenceDraft();correctionVisibility();}
   });
   root.addEventListener('keydown',event=>{
     if(event.key==='Enter'&&event.target.matches('[data-iv-page-size]')){
@@ -1101,24 +1270,35 @@
   $('invoiceDetail').addEventListener('submit',async event=>{
     const form=event.target;event.preventDefault();event.stopPropagation();if(state.busy||!state.invoice)return;
     if(form.id==='invoiceWorkflowForm'){
-      const values=Object.fromEntries([...$('invoiceStatusSection').querySelectorAll('[data-workflow-field]')].filter(node=>!node.disabled&&node.value.trim()!==String(workflowBaseline.get(node.dataset.workflowField)??'').trim()).map(node=>[node.dataset.workflowField,node.value.trim()]));
+      if(!form.reportValidity())return;
+      const values=collectWorkflowChanges();
       await saveStatus(values);
     }else if(form.id==='invoiceReviewForm'){
       if(!form.reportValidity())return;const data=Object.fromEntries(new FormData(form));
-      const lines=state.invoice.lines.filter(l=>l.financial_review).map(l=>({invoice_line_id:String(l.id),vat_rate:data['vat_'+l.id]}));
-      try{await mutate('review_template',{expected_version:state.invoice.version,operation_type:data.operation_type,invoice_date:data.invoice_date,currency:data.currency,reason:data.reason,lines},{keepWorkflow:false,keepReview:false});}
+      const reason=String(data.reason||'').trim(),payload={expected_version:state.invoice.version,reason};
+      if(!reason){errorAt('invoicePageError','Enter the review reason before saving.');$('invoiceReviewReason').focus();return;}
+      for(const key of ['operation_type','invoice_date','currency']){
+        const normalize=value=>key==='currency'?String(value||'').trim().toUpperCase():String(value||'').trim();
+        const value=normalize(data[key]);if(!value||value===normalize(reviewBaseline.get(key)))continue;
+        if(key==='invoice_date'&&!canonicalDate(value)){errorAt('invoicePageError','Choose a valid Invoice Date.');$('invoiceReviewDate').focus();return;}
+        payload[key]=value;
+      }
+      const lines=state.invoice.lines.filter(line=>line.financial_review&&String(data['vat_'+line.id]||'').trim()!==''&&data['vat_'+line.id]!==reviewBaseline.get('vat_'+line.id)).map(line=>({invoice_line_id:String(line.id),vat_rate:String(data['vat_'+line.id]).trim()}));
+      if(lines.length)payload.lines=lines;
+      if(Object.keys(payload).length===2){errorAt('invoicePageError','Change the invoice information you have verified before saving.');return;}
+      try{await mutate('review_template',payload,{keepWorkflow:false,keepReview:false});}
       catch(error){errorAt('invoicePageError',error.message);}
     }
   });
   let remarkOpener=null,removalOpener=null,removeRemarkId=null;
   function openRemarkDialog() {
-    if(state.busy||!state.invoice||!allowed('remarks'))return;
+    if(state.busy||!state.invoice||state.invoice.is_deleted||!allowed('remarks'))return;
     remarkOpener=document.activeElement;$('invoiceRemarkReference').textContent=state.invoice.invoice_number;
     $('invoiceRemarkForm').reset();errorAt('invoiceRemarkError','');state.remarkDirty=false;markDirty();
     $('invoiceRemarkDialog').showModal();$('invoiceNewRemark').focus();
   }
   function openRemarkRemoval(id) {
-    if(state.busy||!state.invoice)return;
+    if(state.busy||!state.invoice||state.invoice.is_deleted)return;
     const remark=state.invoice.remarks.find(entry=>String(entry.id)===String(id));if(!remark?.can_remove)return;
     removeRemarkId=String(remark.id);removalOpener=document.activeElement;
     $('invoiceRemoveRemarkReference').textContent=state.invoice.invoice_number;
@@ -1156,14 +1336,12 @@
   $('invoiceCancelDialog').addEventListener('close',()=>{cancelOpener?.focus?.();});
   $('invoiceCancelForm').addEventListener('submit',async event=>{
     event.preventDefault();const draft=calculateCancellation();if(!draft||draft.error||!draft.reason||!draft.ack||state.busy)return;$('invoiceCancelConfirm').disabled=true;
-    try{await mutate('cancellations_template',{mode:draft.mode,lines:draft.lines,reason:draft.reason,idempotency_key:cancellationKey,expected_version:state.invoice.version,acknowledge_reconciliation:!cancellationExternal()||$('invoiceReconcileConfirm').checked,reconciliation_reason:cancellationExternal()?draft.reason:''},{closeCancel:true});}
+    const payload={reason:draft.reason,idempotency_key:cancellationKey,expected_version:state.invoice.version};
+    if(!deletionOnly)Object.assign(payload,{mode:draft.mode.toUpperCase(),lines:draft.lines,acknowledge_reconciliation:!cancellationExternal()||$('invoiceReconcileConfirm').checked,reconciliation_reason:cancellationExternal()?draft.reason:''});
+    try{await mutate(deletionOnly?'delete_template':'cancellations_template',payload,{closeCancel:true,keepWorkflow:false,keepReview:false});}
     catch(error){errorAt('invoiceCancelError',error.message);$('invoiceCancelConfirm').disabled=false;}
   });
   window.addEventListener('beforeunload',event=>{if(state.busy||hasDraft()){event.preventDefault();event.returnValue='';}});
-  pageBack?.addEventListener('click',event=>{
-    if(!state.detailPage||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
-    event.preventDefault();event.stopPropagation();void returnToRegister();
-  });
   window.addEventListener('popstate',()=>{
     const [start,end]=String(config.urls.full_detail_template).split('{id}'),path=location.pathname;
     const id=path.startsWith(start)&&path.endsWith(end)?path.slice(start.length,path.length-end.length):'';

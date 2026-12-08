@@ -755,7 +755,7 @@ function createRackSigns(THREE, renderer, parent, resource, signs) {
     ctx.fillText(text, x, y, width);
   };
   function paint(ctx, sign) {
-    const {code, reference, end} = sign;
+    const {code, end} = sign;
     ctx.fillStyle = end ? '#122f53' : '#eef0ea';
     ctx.fillRect(0, 0, cellW, cellH);
     if (end) {
@@ -770,15 +770,9 @@ function createRackSigns(THREE, renderer, parent, resource, signs) {
     ctx.fillStyle = '#fdfdf8'; ctx.fillRect(4, 4, 312, 56);
     ctx.fillStyle = ink; ctx.fillRect(4, 4, 9, 56);
     ctx.fillStyle = '#f1a530'; ctx.fillRect(13, 4, 4, 56);
-    const showRef = reference && reference !== code;
-    const split = code.length > 9 ? 193 : 174;
-    if (showRef) {
-      ctx.fillStyle = '#e6ebeb';ctx.fillRect(split, 5, 315-split, 54);
-      ctx.fillStyle = '#a4b1b8';ctx.fillRect(split, 8, 1, 48);
-      drawText(ctx, reference, (split+315)/2, 34, 303-split, 22, '#2c4257');
-    }
-    const right = showRef ? split : 315;
-    drawText(ctx, code, (18+right)/2, 34, right-29, 43, '#0b1a2a', 800);
+    // Show the saved rack/level name only. Location references and technical
+    // identities remain on the source mesh for inspection and picking.
+    drawText(ctx, code, (18+315)/2, 34, 315-29, 43, '#0b1a2a', 800);
   }
   for (let base=0; base<signs.length; base+=capacity) {
     const records = signs.slice(base, base+capacity);

@@ -34,6 +34,7 @@ from .models import (Invoice, InvoiceLine, InvoiceWorkflow, InvoiceHistory, Invo
     InvoiceCancellation, InvoiceCancellationLine, MarketplaceSubmission, InvoiceMarketplaceLink,
     InvoiceMarketplaceLine, InvoiceFinalSubmission, InvoiceFinalSubmissionLink)
 from .services import InvoiceValidationError, canonical_invoice_currency
+from . import reference_workflow as reference_rules
 
 MONEY = Decimal('0.001')
 OPERATIONS = (
@@ -97,12 +98,21 @@ REFERENCE_LABELS = {'asn_reference_missing':'ASN Reference Missing','waiting_gr'
 REFERENCE_LABELS.update({'pod_pending':'POD Pending','pod_received':'POD Received'})
 
 
+LABELS.update(reference_rules.ACTION_LABELS)
+NEXT_ACTION.update(reference_rules.ACTION_LABELS)
+for _family in QUEUE_SETS:
+    if _family != 'cancelled':
+        QUEUE_SETS[_family] = tuple(dict.fromkeys(('all', *[item['key'] for item in reference_rules.action_options(_family)], 'gr_received','uploaded','paid','unpaid','partially_paid','partial')))
+
+
+def next_action_options(sublist='all'):
+    return reference_rules.action_options(sublist)
+
+
 def workflow_label(operation_type,status):
     if operation_type=='cancelled' and status=='all':return 'Cancelled Invoices'
     if operation_type=='direct_customers' and status=='no_gr_pod':return 'No POD'
-    if operation_type=='hospital_po':
-        return {'ready_invoice_upload':'Awaiting Upload','payment_pending':'Approved — Awaiting Payment'}.get(status,LABELS[status])
-    return LABELS[status]
+    return LABELS.get(status, 'Review Required')
 
 
 def _rule_operators(values, sql):
@@ -116,116 +126,11 @@ def _rule_operators(values, sql):
 
 
 def _workflow_conflict_rules(values, *, sql=False):
-    v, has, both, either, negate = _rule_operators(values, sql)
-    asn = v('operation_type').in_(ASN_TYPES) if sql else v('operation_type') in ASN_TYPES
-    rgr = v('operation_type').in_(RGR_TYPES) if sql else v('operation_type') in RGR_TYPES
-    mp, hospital = v('operation_type') == 'marketplace', v('operation_type') == 'hospital_po'
-    direct = v('operation_type') == 'direct_customers'
-    non_asn_submission = either(both(rgr, either(has('rgr_number'),has('nupco_gr_number'),has('nupco_invoice_number'))),
-        both(mp, either(has('marketplace_reference'),has('nupco_gr_number'),has('nupco_invoice_number'))),
-        both(hospital, has('hospital_portal_reference')))
-    rules = [
-        (both(asn,has('gr_number'),v('gr_status','NO')!='GR'), 'The recorded NUPCO GR conflicts with the ASN receipt status. Review the actual receipt evidence.'),
-        (both(asn,has('gr_number'),negate(has('asn_number'))), 'The NUPCO GR has no corresponding ASN reference.'),
-        (both(asn,has('nupco_invoice_number'),either(negate(has('asn_number')),negate(has('gr_number')),negate(has('asn_delivery_date')))), 'The recorded final NUPCO invoice lacks required ASN, delivery date or NUPCO GR evidence.'),
-        (both(non_asn_submission,v('gr_status','NO')!='GR'), 'The recorded submission lacks its separate hospital GR. NUPCO GR does not create hospital receipt history.'),
-        (both(rgr,has('rgr_number'),negate(has('proforma_number'))), 'The recorded RGR lacks its required Proforma reference.'),
-        (both(rgr,has('nupco_gr_number'),negate(has('rgr_number'))), 'The NUPCO GR has no corresponding RGR reference.'),
-        (both(rgr,has('nupco_invoice_number'),either(negate(has('proforma_number')),negate(has('rgr_number')),negate(has('nupco_gr_number')))), 'The final NUPCO invoice lacks required RGR workflow evidence.'),
-        (both(mp,has('nupco_gr_number'),negate(has('marketplace_reference'))), 'The NUPCO GR has no reliable canonical Marketplace submission relationship.'),
-        (both(mp,v('marketplace_stored_status','SUBMITTED')=='APPROVED',negate(v('marketplace_approval_evidence',False))), 'A historical Marketplace approval has no corresponding NUPCO GR evidence. Its approval event is retained for review.'),
-        (both(mp,has('nupco_invoice_number'),negate(v('final_submission_recorded',False))), 'The final NUPCO invoice lacks its canonical invoice submission relationship.'),
-        (both(hospital,v('hospital_approval_status','PENDING')!='PENDING',negate(has('hospital_portal_reference'))), 'The hospital approval decision has no corresponding upload reference.'),
-        (both(hospital,v('hospital_portal_status','PENDING')=='UPLOADED',negate(has('hospital_portal_reference'))), 'The historical hospital upload has no recorded upload reference.'),
-        (both(negate(direct),either(v('paid',False),v('payment_status','PENDING')!='PENDING'),either(both(hospital,v('hospital_approval_status','PENDING')!='APPROVED'),both(negate(hospital),negate(has('nupco_invoice_number'))))), 'Recorded payment lacks the required approved hospital submission or final NUPCO invoice evidence.'),
-        (both(direct,v('gr_status','NO')=='GR'), 'Direct Customers accepts No or POD; a GR receipt requires review of the saved document.'),
-        (both(either(v('paid',False),v('payment_status','PENDING')=='PAID'),negate(has('payment_date'))), 'The actual historical Payment Date is unrecorded; the payment recording timestamp cannot replace it.'),
-    ]
-    # Explicit Historical Excel evidence is not required to satisfy today's
-    # operational sequence. Invoice identity/financial rules remain independent.
-    historical = v('historical_document_import', False)
-    return [(both(negate(historical), condition), message) for condition, message in rules]
+    return reference_rules.conflict_rules(values, sql=sql)
 
 
 def workflow_projection(values, *, sql=False):
-    """One authoritative reference-derived workflow for every Invoice surface.
-
-    Marketplace readiness follows this invoice's own submission evidence.
-    Direct Customers has an independent POD/payment lifecycle with no upload.
-    """
-    v, has, both, either, negate = _rule_operators(values, sql)
-    asn = v('operation_type').in_(ASN_TYPES) if sql else v('operation_type') in ASN_TYPES
-    rgr = v('operation_type').in_(RGR_TYPES) if sql else v('operation_type') in RGR_TYPES
-    mp, hospital = v('operation_type') == 'marketplace', v('operation_type') == 'hospital_po'
-    direct = v('operation_type') == 'direct_customers'
-    mixed = v('operation_type') == 'mixed'
-    historical = v('historical_document_import', False)
-    choose = (lambda rules, default: case(*rules, else_=default)) if sql else (lambda rules, default: next((result for condition,result in rules if condition),default))
-    conflicts = either(*[condition for condition,_ in _workflow_conflict_rules(values,sql=sql)])
-    review = either(v('operation_type')=='review',v('gr_status','NO')=='REVIEW',v('financial_review',False),
-        v('historical_status_review',False),
-        negate(has('invoice_date')),negate(has('currency')),conflicts)
-    mp_ready = both(v('po_count',0)==1,
-        has('marketplace_reference'),has('nupco_gr_number'),v('gr_status','NO')=='GR',negate(v('financial_review',False)),negate(v('external_reconciliation_required',False)))
-    reference = choose([
-        (both(historical,either(has('nupco_invoice_number'),v('hospital_approval_status','PENDING')=='APPROVED')),'approved'),
-        (both(historical,either(has('asn_number'),has('proforma_number'),has('rgr_number'),has('marketplace_reference'),has('hospital_portal_reference'))),'submitted'),
-        (both(historical,negate(direct)),'pending'),
-        (both(mixed,either(has('nupco_invoice_number'),has('hospital_portal_reference'))),'approved'),(mixed,'pending'),
-        (both(direct,v('gr_status','NO')=='POD'),'pod_received'),(direct,'pod_pending'),
-        (both(asn,negate(has('asn_number'))),'asn_reference_missing'),
-        (both(asn,negate(has('gr_number'))),'waiting_gr'),(asn,'approved'),
-        (both(rgr,negate(has('proforma_number'))),'proforma_missing'),
-        (both(rgr,negate(has('rgr_number'))),'pending'),
-        (both(rgr,negate(has('nupco_gr_number'))),'submitted'),(rgr,'approved'),
-        (both(mp,negate(has('marketplace_reference'))),'pending'),
-        (both(mp,negate(has('nupco_gr_number'))),'submitted'),(mp,'approved'),
-        (both(hospital,negate(has('hospital_portal_reference'))),'awaiting_upload'),
-        (both(hospital,v('hospital_approval_status','PENDING')=='REJECTED'),'rejected'),
-        (both(hospital,v('hospital_approval_status','PENDING')=='APPROVED'),'approved'),(hospital,'submitted')], 'review')
-    status = choose([
-        (either(v('total_qty',1)<=0,v('status','ACTIVE')=='CANCELLED'),'cancelled'),
-        (review,'review_required'),(either(v('paid',False),v('payment_status','PENDING')=='PAID'),'paid'),
-        (both(historical,either(v('payment_status','PENDING')=='PARTIAL',has('nupco_invoice_number'),v('hospital_approval_status','PENDING')=='APPROVED')),'payment_pending'),
-        (both(historical,negate(direct),v('gr_status','NO')!='GR'),'gr_pending'),
-        (both(historical,negate(direct)),'ready_invoice_upload'),
-        (both(mixed,v('gr_status','NO')!='GR'),'gr_pending'),
-        (both(mixed,either(has('nupco_invoice_number'),has('hospital_portal_reference'))),'payment_pending'),(mixed,'ready_invoice_upload'),
-        (both(direct,v('gr_status','NO')!='POD'),'pod_pending'),(direct,'payment_pending'),
-        (both(asn,negate(has('asn_number'))),'reference_missing'),
-        (both(asn,negate(has('gr_number'))),'waiting_gr'),
-        (both(asn,has('nupco_invoice_number')),'payment_pending'),(asn,'ready_invoice_upload'),
-        (both(hospital,negate(has('hospital_portal_reference'))),'awaiting_upload'),
-        (v('gr_status','NO')!='GR','gr_pending'),
-        (both(rgr,negate(has('proforma_number'))),'proforma_missing'),
-        (both(rgr,negate(has('rgr_number'))),'ready_rgr'),
-        (both(rgr,negate(has('nupco_gr_number'))),'rgr_awaiting_gr'),
-        (both(rgr,negate(has('nupco_invoice_number'))),'ready_invoice_upload'),(rgr,'payment_pending'),
-        (both(mp,negate(has('marketplace_reference')),v('marketplace_used',0)>=4,v('marketplace_joinable',0)==0),'submission_limit'),
-        (both(mp,negate(has('marketplace_reference'))),'ready_marketplace'),
-        (both(mp,negate(has('nupco_gr_number'))),'marketplace_submitted'),
-        (both(mp,has('nupco_invoice_number')),'payment_pending'),
-        (both(mp,mp_ready),'ready_invoice_upload'),(mp,'review_required'),
-        (negate(has('hospital_portal_reference')),'ready_invoice_upload'),
-        (v('hospital_approval_status','PENDING')=='REJECTED','correction_required'),
-        (v('hospital_approval_status','PENDING')!='APPROVED','awaiting_hospital_approval')], 'payment_pending')
-    upload_recorded=either(both(hospital,either(has('hospital_portal_reference'),v('hospital_portal_status','PENDING')=='UPLOADED')),
-        both(negate(hospital),has('nupco_invoice_number')))
-    uploaded=either(both(historical,upload_recorded),both(v('gr_status','NO')=='GR',either(
-        both(mixed,either(has('nupco_invoice_number'),has('hospital_portal_reference'))),
-        both(hospital,has('hospital_portal_reference')),
-        both(asn,has('nupco_invoice_number'),has('asn_number'),has('asn_delivery_date'),has('gr_number')),
-        both(rgr,has('nupco_invoice_number'),has('proforma_number'),has('rgr_number'),has('nupco_gr_number')),
-        both(mp,has('nupco_invoice_number'),has('marketplace_reference'),has('nupco_gr_number'),v('final_submission_recorded',False)))))
-    return {'workflow_status':status,'reference_status':reference,'review_required':review,
-        'reference_conflict':conflicts,'marketplace_final_ready':mp_ready,
-        'gr_complete':either(both(direct,v('gr_status','NO')=='POD'),both(negate(direct),v('gr_status','NO')=='GR')),
-        'upload_recorded':upload_recorded,'uploaded_complete':uploaded,
-        'paid_complete':either(v('paid',False),v('payment_status','PENDING')=='PAID'),
-        'hospital_effective_status':choose([(both(hospital,either(has('hospital_portal_reference'),v('historical_document_import',False)),v('hospital_approval_status','PENDING')=='APPROVED'),'APPROVED'),
-            (both(hospital,either(has('hospital_portal_reference'),v('historical_document_import',False)),v('hospital_approval_status','PENDING')=='REJECTED'),'REJECTED'),
-            (both(hospital,has('hospital_portal_reference')),'SUBMITTED')],None),
-        'marketplace_status':choose([(both(has('marketplace_reference'),has('nupco_gr_number')),'APPROVED'),(has('marketplace_reference'),'SUBMITTED')],'PENDING')}
+    return reference_rules.projection(values, sql=sql)
 
 
 def operation_key(value):
@@ -255,6 +160,7 @@ def permissions(user):
         values[key]=bool(grant.view if key=='export' else grant.edit)
     values['review']=bool(values['workflow'] and access_state(user)['admin'])
     values['amend']=bool(values['create'] and values['workflow'])
+    values['delete']=values['cancel_full']
     values['pdf']=bool(values['view'] and values['export'] and not values['money_hidden'])
     return values
 
@@ -341,6 +247,7 @@ def ensure_workflow(invoice,user=None):
     if workflow is None:
         workflow=InvoiceWorkflow(workflow_ref=next_serial_reference('IWF'),invoice_id=invoice.id,
             payment_status='PAID' if invoice.paid else 'PENDING',created_by_user_id=getattr(user,'id',None),updated_by_user_id=getattr(user,'id',None))
+        reference_rules.initialize_reference_decisions(invoice, workflow)
         db.session.add(workflow);db.session.flush()
     return workflow
 
@@ -425,8 +332,10 @@ def _base_register(user, *, invoice_ids=None, include_delivery=True, include_tra
     # bool_and ignores NULLs, so require an explicit True for every invoice line.
     line_stmt=line_stmt.group_by(InvoiceLine.invoice_id).having(func.bool_and(func.coalesce(allowed,False)))
     lines=line_stmt.subquery('invoice_register_lines')
+    valid_submission_gr=func.nullif(func.btrim(InvoiceWorkflow.nupco_gr_number),'').is_not(None)
     evidence_stmt=(select(MarketplaceSubmission.id.label('submission_id'),
-        func.bool_or(InvoiceWorkflow.nupco_gr_number.is_not(None)).label('has_nupco_gr'))
+        func.bool_or(valid_submission_gr).label('has_nupco_gr'),
+        func.count(InvoiceWorkflow.id).filter(valid_submission_gr).label('nupco_gr_count'))
         .outerjoin(InvoiceMarketplaceLink,InvoiceMarketplaceLink.submission_id==MarketplaceSubmission.id)
         .outerjoin(InvoiceWorkflow,InvoiceWorkflow.invoice_id==InvoiceMarketplaceLink.invoice_id))
     if order_ids is not None:
@@ -460,6 +369,9 @@ def _base_register(user, *, invoice_ids=None, include_delivery=True, include_tra
         historical.c.new_values['classification'].astext=='HISTORICAL')
     marketplace_override=and_(historical_import,func.coalesce(
         historical.c.new_values['manual_overrides'].op('?')('marketplace_reference'),False))
+    marketplace_document_override=or_(marketplace_override,and_(historical_import,
+        InvoiceWorkflow.marketplace_reference.is_not(None),MarketplaceSubmission.external_reference.is_not(None),
+        InvoiceWorkflow.marketplace_reference!=MarketplaceSubmission.external_reference))
     base=(select(Invoice.id.label('id'),Invoice.invoice_number,Invoice.invoice_date,Invoice.currency,Invoice.created_at,
         Invoice.gr_status,Invoice.gr_received_at,or_(Invoice.paid,func.coalesce(InvoiceWorkflow.payment_status=='PAID',False)).label('paid'),
         case((historical_import,Invoice.payment_date),
@@ -467,7 +379,9 @@ def _base_register(user, *, invoice_ids=None, include_delivery=True, include_tra
         func.coalesce(Invoice.cancelled_at,cancellation_record.created_at).label('cancelled_at'),
         func.coalesce(cancellation_record.actor_name,cancellation_actor.username).label('cancelled_by'),
         Invoice.cancelled_by_user_id,func.coalesce(Invoice.cancel_reason,cancellation_record.reason).label('cancel_reason'),
-        Invoice.workflow_version,Invoice.external_reconciliation_required,Invoice.asn_number,Invoice.gr_number,Invoice.sus_number,
+        Invoice.workflow_version,Invoice.external_reconciliation_required,Invoice.is_deleted,Invoice.deleted_at,
+        Invoice.deleted_by_user_id,Invoice.deleted_by_name,Invoice.deletion_reason,Invoice.deletion_reference,
+        Invoice.asn_number,Invoice.gr_number,Invoice.sus_number,
         *[c for c in lines.c if c.name not in ('invoice_id','facility','area')],
         func.coalesce(func.nullif(func.btrim(Invoice.customer_name),''),lines.c.facility).label('facility'),
         func.coalesce(lines.c.area,Invoice.city).label('area'),
@@ -484,16 +398,22 @@ def _base_register(user, *, invoice_ids=None, include_delivery=True, include_tra
         InvoiceWorkflow.hospital_portal_status,InvoiceWorkflow.hospital_portal_reference,InvoiceWorkflow.hospital_portal_added_at,
         InvoiceWorkflow.hospital_approval_status,InvoiceWorkflow.hospital_approval_reference,InvoiceWorkflow.hospital_approval_added_at,
         InvoiceWorkflow.payment_status,InvoiceWorkflow.payment_reference,InvoiceWorkflow.payment_added_at,
+        *[getattr(InvoiceWorkflow,key) for key in reference_rules.MANUAL_COLUMNS if key != 'marketplace_manual_status'],
+        case((marketplace_document_override,InvoiceWorkflow.marketplace_manual_status),
+            else_=func.coalesce(MarketplaceSubmission.manual_status,InvoiceWorkflow.marketplace_manual_status)).label('marketplace_manual_status'),
+        func.coalesce(marketplace_document_override,False).label('marketplace_reference_overridden'),
         InvoiceWorkflow.pending_since,InvoiceWorkflow.last_status,
         InvoiceMarketplaceLink.submission_id.label('marketplace_submission_id'),MarketplaceSubmission.status.label('marketplace_stored_status'),
-        func.coalesce(submission_evidence.c.has_nupco_gr,False).label('marketplace_approval_evidence'),
+        and_(~func.coalesce(marketplace_document_override,False),func.coalesce(submission_evidence.c.has_nupco_gr,False)).label('marketplace_approval_evidence'),
+        and_(~func.coalesce(marketplace_document_override,False),func.coalesce(submission_evidence.c.nupco_gr_count,0)>case((valid_submission_gr,1),else_=0)).label('marketplace_external_approval_evidence'),
         select(InvoiceFinalSubmissionLink.id).join(InvoiceFinalSubmission,InvoiceFinalSubmission.id==InvoiceFinalSubmissionLink.final_submission_id)
             .where(InvoiceFinalSubmissionLink.invoice_id==Invoice.id,InvoiceFinalSubmission.operations_order_id==lines.c.po_id,
                 InvoiceFinalSubmission.external_reference==InvoiceWorkflow.nupco_invoice_number).exists().label('final_submission_recorded'),
         case((marketplace_override,InvoiceWorkflow.marketplace_reference),else_=func.coalesce(
             InvoiceWorkflow.marketplace_reference,MarketplaceSubmission.external_reference,case((historical_import,
             historical.c.new_values['values']['marketplace_reference'].astext),else_=None))).label('marketplace_reference'),
-        MarketplaceSubmission.submitted_at.label('marketplace_added_at'),
+        case((marketplace_document_override,InvoiceWorkflow.marketplace_added_at),
+            else_=func.coalesce(InvoiceWorkflow.marketplace_added_at,MarketplaceSubmission.submitted_at)).label('marketplace_added_at'),
         func.coalesce(historical_import,False).label('historical_document_import'),
         and_(func.coalesce(historical_import,False),
             func.coalesce(historical.c.new_values['legacy_status_values'].astext,'{}')!='{}').label('historical_status_review'),
@@ -512,15 +432,24 @@ def _base_register(user, *, invoice_ids=None, include_delivery=True, include_tra
     if physical is not None:base=base.join(physical,physical.c.invoice_id==Invoice.id)
     if transfer_refs is not None:base=base.outerjoin(transfer_refs,transfer_refs.c.invoice_id==Invoice.id)
     base=base.subquery('invoice_register_base')
-    projection=workflow_projection(base.c,sql=True)
-    if include_delivery:projection['physical_delivery_status']=delivery_status_expression(base.c)
-    derived=select(base,*[value.label(key) for key,value in projection.items()]).subquery('invoice_register_status')
+    # Each expression is named once before it is reused. Repeating the whole
+    # reference CASE in labels/filters otherwise multiplies SQL planning work.
+    family_rows=select(base,*[value.label('_ref_family_'+key) for key,value in
+        reference_rules.family_conditions(base.c,sql=True).items()]).subquery()
+    stage_rows=select(family_rows,*[value.label('_ref_effective_'+key) for key,value in
+        reference_rules.effective_statuses(family_rows.c,sql=True).items()]).subquery()
+    conflicts=or_(*[condition for condition,_ in reference_rules.conflict_rules(stage_rows.c,sql=True)])
+    rule_inputs=select(stage_rows,conflicts.label('_ref_conflict')).subquery()
+    projection=workflow_projection(rule_inputs.c,sql=True)
+    if include_delivery:projection['physical_delivery_status']=delivery_status_expression(rule_inputs.c)
+    status_rows=select(rule_inputs,*[value.label(key) for key,value in projection.items()]).cte().prefix_with('MATERIALIZED')
+    derived=select(status_rows,*[value.label(key) for key,value in reference_rules.display_projection(status_rows.c).items()]).subquery('invoice_register_status')
     since=case((derived.c.last_status==derived.c.workflow_status,derived.c.pending_since),else_=func.greatest(
         derived.c.gr_received_at,derived.c.asn_added_at,derived.c.gr_added_at,derived.c.proforma_added_at,derived.c.rgr_added_at,
         derived.c.nupco_gr_added_at,derived.c.nupco_invoice_added_at,derived.c.marketplace_added_at,derived.c.marketplace_approved_at,
         derived.c.hospital_portal_added_at,derived.c.hospital_approval_added_at))
     # An unknown historical stage date stays unknown rather than invoice-age fiction.
-    since=case((derived.c.workflow_status.in_(('paid','cancelled')),None),else_=since)
+    since=case((derived.c.workflow_status.in_(('paid','cancelled','deleted')),None),else_=since)
     return select(derived,since.label('action_pending_since')).subquery('invoice_register')
 
 
@@ -581,10 +510,16 @@ def _filters_query(register,filters,*,include_queue=True):
             stmt=stmt.where(register.c.cancelled_at<boundary if end else register.c.cancelled_at>=boundary)
     cancelled_by=str(filters.get('cancelled_by') or '').strip()[:200]
     if cancelled_by:stmt=stmt.where(register.c.cancelled_by.ilike('%'+cancelled_by+'%'))
-    status=str(filters.get('status') or '').upper()
-    if status in ('ACTIVE','CANCELLED'):stmt=stmt.where(register.c.status==status)
+    status=str(filters.get('cancelled_status') or filters.get('status') or '').upper()
+    if status=='DELETED':stmt=stmt.where(register.c.is_deleted.is_(True))
+    elif status in ('ACTIVE','CANCELLED'):stmt=stmt.where(register.c.status==status,register.c.is_deleted.is_(False))
+    elif status not in ('','ALL'):raise InvoiceValidationError('Choose All, Cancelled or Deleted invoice status.')
     currency=str(filters.get('currency') or '').upper()
     if currency:stmt=stmt.where(register.c.currency==currency)
+    next_action=str(filters.get('next_action') or filters.get('next_action_key') or '')
+    if next_action:
+        if next_action not in reference_rules.ACTION_LABELS:raise InvoiceValidationError('Choose a valid Next Action.')
+        stmt=stmt.where(register.c.next_action_key==next_action)
     missing=str(filters.get('missing') or '')
     if missing=='asn':stmt=stmt.where(or_(*[_operation_predicate(register,key) for key in ASN_TYPES]),register.c.asn_number.is_(None))
     elif missing=='gr':stmt=stmt.where(or_(and_(or_(*[_operation_predicate(register,key) for key in ASN_TYPES]),register.c.gr_number.is_(None)),
@@ -630,7 +565,7 @@ def queue_predicate(r,key):
     if key=='gr_received':return and_(r.c.gr_status=='GR',r.c.total_qty>0)
     if key=='partial':return and_(r.c.cancelled_qty>0,r.c.total_qty>0)
     if key=='cancelled':return fully_cancelled_predicate(r)
-    if key=='gr_pending':return and_(r.c.operation_type!='direct_customers',r.c.gr_status!='GR',r.c.total_qty>0)
+    if key=='gr_pending':return and_(r.c.workflow_status=='gr_pending',r.c.total_qty>0)
     if key=='paid':return and_(r.c.total_qty>0,r.c.paid_complete.is_(True))
     if key=='unpaid':return and_(r.c.total_qty>0,r.c.paid_complete.is_(False))
     if key=='partially_paid':return and_(r.c.total_qty>0,r.c.paid_complete.is_(False),r.c.payment_status=='PARTIAL')
@@ -657,10 +592,18 @@ def _card(row,*,money=True):
         pre_cancellation_value=_money(row['pre_cancellation_value']) if money else None,
         cancelled_at=_iso(row.get('cancelled_at')),cancelled_at_display=_time_display(row.get('cancelled_at')),
         cancelled_by=row.get('cancelled_by'),cancel_reason=row.get('cancel_reason'),
+        is_deleted=bool(row.get('is_deleted')),record_status='DELETED' if row.get('is_deleted') else row['status'],
+        record_status_label='Deleted' if row.get('is_deleted') else 'Cancelled' if row['status']=='CANCELLED' else 'Active',
+        deleted_at=_iso(row.get('deleted_at')),deleted_at_display=_time_display(row.get('deleted_at')),
+        deleted_by=row.get('deleted_by_name'),deleted_by_user_id=str(row['deleted_by_user_id']) if row.get('deleted_by_user_id') is not None else None,
+        deletion_reason=row.get('deletion_reason'),deletion_reference=row.get('deletion_reference'),
         operation_type=row['operation_type'],operation_label=('Multiple' if row['operation_type']=='mixed' else (row.get('po_type_candidate') or op['label']) if row['operation_type'] not in ('review','direct_customers') else op['label']),workflow_family=op['workflow'],
         invoice_value=_money(row['invoice_value']) if money else None,issued_value=_money(row['issued_value']) if money else None,
         currency=row['currency'],gr_status_label=GR_LABELS.get(row['gr_status'],'Review Required'),
-        workflow_status=status,workflow_label=workflow_label(row['operation_type'],status),next_action=NEXT_ACTION.get(status,''),pending_days=days,
+        workflow_status=status,workflow_label=row.get('next_action_label') or workflow_label(row['operation_type'],status),
+        next_action=row.get('next_action_label') or NEXT_ACTION.get(status,''),
+        next_action_key=row.get('next_action_key',status),next_action_label=row.get('next_action_label') or workflow_label(row['operation_type'],status),
+        next_action_tone=row.get('next_action_tone','amber'),pending_days=days,
         reference_status=row.get('reference_status'),reference_status_label=REFERENCE_LABELS.get(row.get('reference_status'),'Review Required'),
         marketplace_status=row.get('marketplace_status'),
         hospital_status=row.get('hospital_effective_status'),
@@ -668,6 +611,8 @@ def _card(row,*,money=True):
         payment_status='PAID' if row['paid'] else row.get('payment_status') or 'PENDING',payment_date=_iso(row['payment_date']),
         asn_proforma_number=row.get('asn_number') if op['workflow']=='asn' else row.get('proforma_number'),
         asn_delivery_date=_iso(row['asn_delivery_date']),url=url_for('invoices.list_invoices',selected=str(row['id'])))
+    card['workflow_families']=reference_rules.families_for(row)
+    if len(card['workflow_families']) == 1:card['workflow_family']=card['workflow_families'][0]
     card['facility_name']=card.get('facility')
     card['paid']=bool(row['paid'])
     card['document_status']=row['gr_status']
@@ -677,6 +622,8 @@ def _card(row,*,money=True):
     card['total_quantity']=card.get('total_qty')
     for key in ('marketplace_status','hospital_portal_status','hospital_portal_reference','hospital_approval_status','hospital_approval_reference','payment_reference','proforma_number'):
         card[key]=row.get(key)
+    card['hospital_portal_status']=row.get('hospital_portal_status') if row.get('hospital_portal_reference') else None
+    card['hospital_approval_status']=row.get('hospital_effective_status')
     for key in ('asn_added_at','gr_added_at','proforma_added_at','rgr_added_at','nupco_gr_added_at','nupco_invoice_added_at','payment_added_at',
                 'marketplace_added_at','marketplace_approved_at','hospital_portal_added_at','hospital_approval_added_at'):
         card[key]=_date_display(row.get(key))
@@ -772,14 +719,14 @@ def listing_state(user,invoice_id,filters):
     return {'matches':bool(row['matches_current_filters']),'summary':[],'card':card}
 
 
-def register_row(user,invoice_id):
-    r=_base_register(user,invoice_ids=(invoice_id,))
+def register_row(user,invoice_id,*,include_delivery=True):
+    r=_base_register(user,invoice_ids=(invoice_id,),include_delivery=include_delivery,include_transfer_refs=include_delivery)
     row=db.session.execute(select(r).where(r.c.id==invoice_id)).mappings().one_or_none()
     if row is None:raise PermissionError('Invoice was not found in your authorized workspace and scope.')
     return row
 
 
-def _load_invoice(user,invoice_id,*,lock=False,expected_version=None,active=False):
+def _load_invoice(user,invoice_id,*,lock=False,expected_version=None,active=False,allow_deleted=False):
     require_permission(user,'view')
     # Lock canonical PO line rows first, matching invoice creation/reconciliation lock order.
     ids=list(db.session.scalars(select(InvoiceLine.operations_order_line_id).where(InvoiceLine.invoice_id==invoice_id,InvoiceLine.operations_order_line_id.is_not(None))))
@@ -794,6 +741,8 @@ def _load_invoice(user,invoice_id,*,lock=False,expected_version=None,active=Fals
     from .register_queries import authorized_ids
     if db.session.scalar(authorized_ids(user).where(Invoice.id==invoice_id)) is None:
         raise PermissionError('Invoice was not found in your authorized workspace and scope.')
+    if lock and invoice.is_deleted and not allow_deleted:
+        raise InvoiceValidationError('Deleted invoices are read-only. Their original identities and history are retained.')
     stmt=select(InvoiceLine).where(InvoiceLine.invoice_id==invoice_id).order_by(InvoiceLine.id)
     if lock:stmt=stmt.with_for_update().execution_options(populate_existing=True)
     lines=list(db.session.scalars(stmt))
@@ -809,7 +758,7 @@ def _advance(invoice,workflow,user,before_status):
     invoice.workflow_version+=1;invoice.updated_by_user_id=user.id
     workflow.updated_by_user_id=user.id
     db.session.flush()
-    row=register_row(user,invoice.id)
+    row=register_row(user,invoice.id,include_delivery=False)
     if row['workflow_status']!=before_status:
         workflow.last_status=row['workflow_status'];workflow.pending_since=utcnow()
     db.session.flush()
@@ -823,8 +772,11 @@ def _references(row,workflow):
     result['asn_booking_id']=str(workflow.asn_booking_id) if workflow and workflow.asn_booking_id else None
     result['asn_delivery_date']=_iso(result['asn_delivery_date'])
     result['payment_date']=_iso(result['payment_date'])
-    result['marketplace_status']=result.get('marketplace_status') or 'PENDING'
     result['payment_status']='PAID' if row['paid'] else result.get('payment_status') or 'PENDING'
+    for key in ('asn','proforma','rgr','nupco_gr','nupco_invoice'):
+        result[key+'_status']=row.get(key+'_effective_status')
+    result['marketplace_status']=row.get('marketplace_status')
+    result['hospital_approval_status']=row.get('hospital_effective_status')
     result['reference_status']=row.get('reference_status')
     result['reference_status_label']=REFERENCE_LABELS.get(row.get('reference_status'),'Review Required')
     return result
@@ -836,10 +788,10 @@ def _workflow_fields(family,values,dates,locks,editable,payment_allowed,workflow
     if family!='direct' and values.get('payment_status')=='PARTIAL':choices['payment_status'].insert(1,('PARTIAL','Partially Paid — existing'))
     definitions={
         'asn':[('asn_number','ASN Number'),('asn_delivery_date','ASN Delivery Date'),('gr_number','NUPCO GR Number'),('nupco_invoice_number','NUPCO Invoice Number'),('payment_status','Payment Status'),('payment_date','Payment Date')],
-        'rgr':[('proforma_number','Proforma Number'),('rgr_number','RGR Number'),('nupco_gr_number','NUPCO GR Number'),('nupco_invoice_number','NUPCO Invoice Number'),('payment_status','Payment Status'),('payment_date','Payment Date')],
+        'rgr':[('proforma_number','Proforma ASN Number'),('rgr_number','RGR Number'),('nupco_gr_number','NUPCO GR Number'),('nupco_invoice_number','NUPCO Invoice Number'),('payment_status','Payment Status'),('payment_date','Payment Date')],
         'marketplace':[('marketplace_reference','Marketplace Reference Number'),('nupco_gr_number','NUPCO GR Number'),('nupco_invoice_number','NUPCO Invoice Number'),('payment_status','Payment Status'),('payment_date','Payment Date')],
         'hospital':[('hospital_portal_reference','Hospital Upload Reference'),('hospital_approval_status','Hospital Approval Status'),('payment_status','Payment Status'),('payment_date','Payment Date')],
-        'direct':[('gr_status','Document Status'),('payment_status','Paid')],
+        'direct':[('payment_status','Paid')],
     }
     fields=definitions.get(family,[])
     if family=='mixed':
@@ -880,50 +832,21 @@ def _review_reasons(row):
 
 
 def _locks(row,values,*,allow_reference_review=False):
-    locks={}
-    family=OPERATION_BY_KEY.get(row['operation_type'],{}).get('workflow','review')
-    if row['total_qty']<=0:return {'*':'Fully cancelled invoices are read-only.'}
+    if row['total_qty'] <= 0:return {'*':'Fully cancelled invoices are read-only.'}
     if row['review_required'] and not allow_reference_review:return {'*':'Complete the recorded legacy-information review before progressing workflow references.'}
-    if row.get('historical_document_import'):
-        # The shared editor changes historical evidence. Missing live ASN,
-        # RGR or Marketplace stages must not lock its parent fields.
-        return locks
-    if family=='asn':
-        if not values.get('asn_number'):locks['gr_number']='Record the corresponding ASN Number first.'
-        missing=[]
-        if not values.get('asn_number'):missing.append('ASN Number')
-        if not values.get('asn_delivery_date'):missing.append('ASN Delivery Date')
-        if row['gr_status']!='GR':missing.append('NUPCO GR receipt')
-        if not values.get('gr_number'):missing.append('GR Number')
-        if missing:locks['nupco_invoice_number']='Required first: '+', '.join(missing)+'.'
-    elif family=='rgr':
-        missing=[]
-        if row['gr_status']!='GR':missing.append('hospital GR receipt')
-        if not values.get('proforma_number'):missing.append('Proforma Number')
-        if missing:locks['rgr_number']='Required first: '+', '.join(missing)+'.'
-        if not values.get('rgr_number') or row['gr_status']!='GR':locks['nupco_gr_number']='Hospital GR and RGR Number must be recorded first.'
-        if row['gr_status']!='GR' or any(not values.get(k) for k in ('proforma_number','rgr_number','nupco_gr_number')):
-            locks['nupco_invoice_number']='Hospital GR, Proforma Number, RGR Number and subsequent NUPCO GR Number are required.'
-    elif family=='marketplace':
-        if row['gr_status']!='GR':
-            locks['marketplace_status']=locks['marketplace_reference']='Hospital GR is required before Marketplace submission.'
-        if not values.get('marketplace_reference'):locks['nupco_gr_number']='Record or select the corresponding Marketplace submission first.'
-        if not row['marketplace_final_ready']:
-            missing=[]
-            if row['po_count']!=1:missing.append('a single reviewed canonical PO')
-            if row['gr_status']!='GR':missing.append('this invoice’s hospital GR')
-            if not values.get('marketplace_reference'):missing.append('this invoice’s Marketplace submission')
-            if not values.get('nupco_gr_number'):missing.append('this invoice’s NUPCO GR')
-            if row.get('financial_review') or row.get('external_reconciliation_required'):missing.append('this invoice’s financial reconciliation')
-            locks['nupco_invoice_number']='Locked until '+', '.join(missing or ['the canonical Marketplace prerequisites are complete'])+'.'
-    elif family=='hospital':
-        if row['gr_status']!='GR':locks['hospital_portal_reference']='Hospital GR must be received before portal upload.'
-        if not values.get('hospital_portal_reference'):locks['hospital_approval_status']='Record the Hospital Upload Reference first.'
-    if family=='hospital':
-        if values.get('hospital_approval_status')!='APPROVED':locks['payment_status']=locks['payment_reference']='Hospital approval is required before recording received payment.'
-    elif family not in ('direct','mixed') and not values.get('nupco_invoice_number'):
-        locks['payment_status']='Record the required NUPCO Invoice Number before marking payment Yes.'
-    if 'payment_status' in locks:locks['payment_date']=locks['payment_status']
+    locks = {}
+    for stage in reference_rules.stage_metadata(row,values,{}):
+        if not stage['editable']:locks[stage['reference_key']]=stage['blocked_reason']
+        if not stage['status_editable']:locks[stage['status_key']]=stage['status_reason']
+        if stage['key']=='asn':
+            if not values.get('asn_number'):locks['asn_delivery_date']='Record ASN Number first.'
+            elif not stage['editable']:locks['asn_delivery_date']=stage['blocked_reason']
+    if not row.get('historical_document_import'):
+        families=reference_rules.families_for(row)
+        if any(f in families for f in ('asn','rgr','marketplace')) and (not values.get('nupco_invoice_number') or values.get('nupco_invoice_status')=='REJECTED'):
+            locks['payment_status']='Record a valid final NUPCO Invoice submission first.'
+        if 'hospital' in families and values.get('hospital_approval_status')!='APPROVED':locks['payment_status']='Hospital approval is required before payment.'
+        if 'payment_status' in locks:locks['payment_date']=locks['payment_status']
     return locks
 
 
@@ -1069,7 +992,7 @@ def detail_data(user,invoice_id,sublist='all'):
             'financial_review':bool(line.financial_review_required)})
     remarks=[{'id':str(r.id),'reference':r.remark_ref,'text':r.text,'actor_name':'Legacy author unconfirmed' if r.legacy else r.actor_name or 'Author not recorded',
         'actor_user_id':str(r.actor_user_id) if r.actor_user_id is not None else None,
-        'can_remove':bool(perms['remarks'] and not r.legacy and r.actor_user_id==user.id),
+        'can_remove':bool(not invoice.is_deleted and perms['remarks'] and not r.legacy and r.actor_user_id==user.id),
         'legacy_attribution':r.actor_name if r.legacy else None,'created_at':_iso(r.created_at),'created_display':_time_display(r.created_at) or 'Date not recorded','legacy':r.legacy}
         for r in db.session.scalars(select(InvoiceRemark).where(InvoiceRemark.invoice_id==invoice_id,InvoiceRemark.removed_at.is_(None)).order_by(InvoiceRemark.created_at.desc().nulls_last(),InvoiceRemark.id.desc()))]
     cancellations=list(db.session.scalars(select(InvoiceCancellation).where(InvoiceCancellation.invoice_id==invoice_id).order_by(InvoiceCancellation.created_at.desc().nulls_last(),InvoiceCancellation.id.desc())))
@@ -1156,9 +1079,34 @@ def detail_data(user,invoice_id,sublist='all'):
             'asn_booking_id':str(workflow.asn_booking_id) if workflow and workflow.asn_booking_id else None,
             'edit_url':url_for('invoices.'+row['operation_type'],selected=str(invoice_id)) if row['operation_type'] in OPERATION_BY_KEY and row['operation_type']!='mixed' else url_for('invoices.list_invoices',selected=str(invoice_id))},
         monetary_scale=3,rounding='ROUND_HALF_UP')
+    stage_row=dict(row);stage_row['payment_evidence']=any(p.status in ('PARTIAL','PAID') for p in payment_records)
+    stages=reference_rules.stage_metadata(stage_row,values,dates,editable=editable,workflow_allowed=perms['workflow'])
+    outcome['workflow']['reference_stages']=stages
+    outcome['reference_stages']=stages
+    outcome['workflow']['families']=reference_rules.families_for(row)
+    outcome['workflow']['payment_required_fields']=['nupco_invoice_number'] if any(f in reference_rules.families_for(row) for f in ('asn','rgr','marketplace')) else []
+    outcome['workflow']['payment_previous_status_keys']=['nupco_invoice_status'] if outcome['workflow']['payment_required_fields'] else []
+    outcome['workflow']['payment_requires_hospital_approval']='hospital' in reference_rules.families_for(row)
+    outcome['workflow']['payment_protected']=bool(row['paid'] or values.get('payment_status') in ('PARTIAL','PAID') or any(p.status in ('PARTIAL','PAID') for p in payment_records))
     outcome['workflow']['historical_evidence']=bool(row.get('historical_document_import'))
     if row.get('historical_document_import'):
         outcome['workflow'].update(asn_options=[],marketplace_submissions=[],final_submissions=[])
+    from .deletion import processing_reason,needs_reconciliation_permission
+    deletion_reason=processing_reason(invoice,workflow,
+        paid_evidence=any(p.status in ('PAID','PARTIAL') or (p.amount is not None and p.amount>0) for p in payment_records),
+        marketplace_link=bool(row['marketplace_submission_id']),final_link=bool(final_link or row['final_submission_recorded']))
+    if not deletion_reason and any(exact_coverage.values()):
+        deletion_reason='Record the applicable return or authorized delivery connection correction before releasing this Invoice Number.'
+    needs_reconcile=needs_reconciliation_permission(invoice,workflow)
+    if not deletion_reason and needs_reconcile and not perms['reconcile']:
+        deletion_reason='Invoice reconciliation permission is required because this invoice has recorded GR/POD or ASN evidence.'
+    if not deletion_reason and not perms['delete']:deletion_reason='Full invoice cancellation permission is required to delete an invoice.'
+    outcome.update(deletion_allowed=not bool(deletion_reason),deletion_blocked_reason=deletion_reason,
+        deletion_requires_reconciliation=needs_reconcile,
+        deletion_summary={'invoice_id':str(invoice.id),'invoice_number':invoice.invoice_number,
+            'deleted_at':card['deleted_at'],'deleted_at_display':card['deleted_at_display'],
+            'deleted_by':card['deleted_by'],'deleted_by_user_id':card['deleted_by_user_id'],
+            'reason':card['deletion_reason'],'reference':card['deletion_reference'],'number_released':card['is_deleted']})
     return outcome
 
 
@@ -1191,7 +1139,7 @@ def update_gr(user,invoice_id,payload):
     invoice,lines=_load_invoice(user,invoice_id,lock=True,expected_version=payload.get('expected_version'),active=True)
     status=payload.get('gr_status')
     if status not in ('NO','POD','GR'):raise InvoiceValidationError('Choose No, POD or GR.')
-    workflow=ensure_workflow(invoice,user);row=register_row(user,invoice_id);before_status=row['workflow_status']
+    workflow=ensure_workflow(invoice,user);row=register_row(user,invoice_id,include_delivery=False);before_status=row['workflow_status']
     if row.get('historical_document_import'):
         if invoice.gr_status==status:return invoice
         return _apply_historical_followup(user,invoice,lines,row,{'gr_status':status},
@@ -1200,8 +1148,8 @@ def update_gr(user,invoice_id,payload):
         raise InvoiceValidationError('Direct Customers Document Status must be No or POD.')
     if invoice.gr_status==status:return invoice
     if invoice.gr_status=='GR' and status!='GR':
-        dependent=any((invoice.gr_number,workflow.rgr_number,workflow.nupco_gr_number,workflow.nupco_invoice_number,
-            workflow.hospital_portal_status=='UPLOADED',invoice.paid)) or db.session.scalar(select(InvoiceMarketplaceLink.id).where(InvoiceMarketplaceLink.invoice_id==invoice_id))
+        dependent=any((invoice.gr_number,workflow.proforma_number,workflow.rgr_number,workflow.nupco_gr_number,workflow.nupco_invoice_number,workflow.marketplace_reference,
+            workflow.hospital_portal_status=='UPLOADED',invoice.paid,workflow.payment_status in ('PARTIAL','PAID'))) or db.session.scalar(select(InvoiceMarketplaceLink.id).where(InvoiceMarketplaceLink.invoice_id==invoice_id))
         if dependent:raise InvoiceValidationError('GR cannot be removed while dependent submission, receipt or payment records exist. Reconcile the downstream records first.')
     before={'gr_status':invoice.gr_status,'gr_received_at':invoice.gr_received_at}
     invoice.gr_status=status;invoice.receipt=status in ('POD','GR');invoice.gr_received_at=utcnow()
@@ -1272,7 +1220,8 @@ COMMON_WORKFLOW_INPUTS={'gr_status','payment_status','payment_date'}
 REFERENCE_DATE_FIELDS={'asn_number':('invoice','asn_added_at'),'gr_number':('invoice','gr_added_at'),
     'proforma_number':('workflow','proforma_added_at'),'rgr_number':('workflow','rgr_added_at'),
     'nupco_gr_number':('workflow','nupco_gr_added_at'),'nupco_invoice_number':('workflow','nupco_invoice_added_at'),
-    'hospital_portal_reference':('workflow','hospital_portal_added_at')}
+    'hospital_portal_reference':('workflow','hospital_portal_added_at'),
+    'marketplace_reference':('workflow','marketplace_added_at')}
 
 
 def _blank(value):return value is None or isinstance(value,str) and not value.strip()
@@ -1691,7 +1640,7 @@ def _marketplace_change(user,invoice,lines,workflow,values,reason):
                 used=set(db.session.scalars(select(MarketplaceSubmission.slot).where(MarketplaceSubmission.operations_order_id==po_id)))
                 if len(used)>=4:raise InvoiceValidationError('This canonical PO already has four distinct Marketplace submissions.')
                 current=MarketplaceSubmission(submission_ref=next_serial_reference('MPS'),operations_order_id=po_id,
-                    slot=next(slot for slot in range(1,5) if slot not in used),external_reference=reference,status='SUBMITTED',
+                    slot=next(slot for slot in range(1,5) if slot not in used),external_reference=reference,status='SUBMITTED',manual_status='SUBMITTED',
                     created_by_user_id=user.id,updated_by_user_id=user.id)
                 db.session.add(current);db.session.flush()
         link=InvoiceMarketplaceLink(link_ref=next_serial_reference('MPI'),submission_id=current.id,invoice_id=invoice.id,created_by_user_id=user.id)
@@ -1712,9 +1661,11 @@ def _marketplace_change(user,invoice,lines,workflow,values,reason):
     current.external_reference=reference
     # Approval is shared evidence. Each invoice's effective status still derives
     # from its own corresponding NUPCO GR; another invoice's receipt is not copied.
-    evidence=bool(workflow.nupco_gr_number) or bool(db.session.scalar(select(InvoiceWorkflow.id)
+    evidence=bool((workflow.nupco_gr_number or '').strip()) or bool(db.session.scalar(select(InvoiceWorkflow.id)
         .join(InvoiceMarketplaceLink,InvoiceMarketplaceLink.invoice_id==InvoiceWorkflow.invoice_id)
-        .where(InvoiceMarketplaceLink.submission_id==current.id,InvoiceWorkflow.nupco_gr_number.is_not(None)).limit(1)))
+        .where(InvoiceMarketplaceLink.submission_id==current.id,func.nullif(func.btrim(InvoiceWorkflow.nupco_gr_number),'').is_not(None)).limit(1)))
+    if evidence and (current.manual_status=='REJECTED' or current.status=='REJECTED'):
+        raise InvoiceValidationError('Correct the rejected Marketplace submission before adding dependent NUPCO GR evidence.')
     if evidence:
         if current.status!='APPROVED' and current.approved_at is None:current.approved_at=utcnow()
         current.status='APPROVED'
@@ -1749,7 +1700,7 @@ def _final_submission(user,invoice,lines,workflow,values,reason):
         if selected and int(selected)!=saved.id:raise InvoiceValidationError('The saved final submission relationship cannot be replaced.')
         if workflow.nupco_invoice_number!=saved.external_reference:raise InvoiceValidationError('Shared final NUPCO reference must be corrected through an authorized reconciliation of every linked invoice.')
         return
-    row=register_row(user,invoice.id)
+    row=register_row(user,invoice.id,include_delivery=False)
     if not row['marketplace_final_ready']:
         raise InvoiceValidationError(_locks(row,_references(row,workflow)).get('nupco_invoice_number','This invoice’s Marketplace submission requirements are not met.'))
     if selected:
@@ -1774,7 +1725,10 @@ def _final_submission(user,invoice,lines,workflow,values,reason):
 
 def _apply_workflow_values(user,invoice_id,*,operation_type,values,expected_version=None,reason=None,imported=False):
     invoice,lines=_load_invoice(user,invoice_id,lock=True,expected_version=expected_version,active=False)
-    row=register_row(user,invoice.id);before_status=row['workflow_status']
+    row=register_row(user,invoice.id,include_delivery=False);before_status=row['workflow_status']
+    if not imported:
+        from .reference_updates import apply_manual_update
+        return apply_manual_update(user,invoice,lines,row,values,reason=reason)
     if row.get('historical_document_import') and not imported:
         return _apply_historical_followup(user,invoice,lines,row,values,reason=reason)
     plan=_prepare_workflow(user,operation_type=operation_type,values=values,invoice=invoice,
@@ -1813,6 +1767,7 @@ def _apply_workflow_values(user,invoice_id,*,operation_type,values,expected_vers
             if any(downstream):raise InvoiceValidationError(f'{key.replace("_"," ").title()} cannot be cleared while subsequent records depend on it.')
         setattr(target,key,new)
         if new and getattr(workflow,date_key) is None:setattr(workflow,date_key,utcnow())
+        elif not new:setattr(workflow,date_key,None)
     if family in ('asn','mixed'):
         if 'asn_delivery_date' in prepared:workflow.asn_delivery_date=_parse_date(prepared['asn_delivery_date'],'ASN Delivery Date')
         if prepared.get('asn_booking_id'):workflow.asn_booking_id=integer(prepared['asn_booking_id'],'ASN Booking ID')
@@ -1827,6 +1782,7 @@ def _apply_workflow_values(user,invoice_id,*,operation_type,values,expected_vers
     if family=='marketplace':
         _marketplace_change(user,invoice,lines,workflow,prepared,reason)
         if 'marketplace_reference' in prepared:workflow.marketplace_reference=None
+    reference_rules.initialize_reference_decisions(invoice, workflow, marketplace_reference=prepared.get('marketplace_reference') or row.get('marketplace_reference'))
     # All normal final-submission gates see real staged references and canonical
     # links. No physical delivery, ASN booking or stock movement is created here.
     db.session.flush()
@@ -1941,7 +1897,7 @@ def update_workflow(user,invoice_id,payload):
     if not (perms['workflow'] or perms['payment'] or perms['gr']):raise PermissionError('You do not have permission to update this invoice workflow.')
     _require_version(payload)
     sublist=normalize_sublist(payload.get('sublist'))
-    row=register_row(user,invoice_id);actual=row['operation_type']
+    row=register_row(user,invoice_id,include_delivery=False);actual=row['operation_type']
     if not _belongs_operation(row,sublist):raise InvoiceValidationError('The selected invoice does not belong to this operation view.')
     return _apply_workflow_values(user,invoice_id,operation_type=actual,values=payload.get('values'),
         expected_version=payload['expected_version'],reason=text_value(payload.get('reason'),'Correction reason',2000),imported=False)
@@ -1958,8 +1914,9 @@ def apply_import_workflow(user,invoice_id,*,operation_type,values,expected_versi
 
 
 def cancel_invoice(user,invoice_id,payload):
-    mode=str(payload.get('mode') or '').upper()
-    if mode not in ('FULL','PARTIAL'):raise InvoiceValidationError('Choose Full Cancellation or Partial Cancellation.')
+    requested_mode=str(payload.get('mode') or '').upper();delete_requested=requested_mode=='DELETE'
+    if requested_mode not in ('FULL','PARTIAL','DELETE'):raise InvoiceValidationError('Choose Partial Cancellation, Full Cancellation or Cancel & Delete Invoice.')
+    mode='FULL' if delete_requested else requested_mode
     require_permission(user,'cancel_full' if mode=='FULL' else 'cancel_partial')
     reason=text_value(payload.get('reason'),'Cancellation reason',4000)
     if not reason:raise InvoiceValidationError('A non-empty cancellation reason is required.')
@@ -1980,17 +1937,18 @@ def cancel_invoice(user,invoice_id,payload):
     from .booking_locks import (lock_invoice_booking_sources, assert_invoice_booking_sources,
         lock_private_booking_source_rows)
     locked_booking_sources=lock_invoice_booking_sources([invoice_id])
-    invoice,lines=_load_invoice(user,invoice_id,lock=True)
+    invoice,lines=_load_invoice(user,invoice_id,lock=True,allow_deleted=True)
     lock_private_booking_source_rows(locked_booking_sources)
     assert_invoice_booking_sources([invoice_id],locked_booking_sources)
     invoice._cancellation_replayed=False
     replay=db.session.scalar(select(InvoiceCancellation).where(InvoiceCancellation.invoice_id==invoice_id,InvoiceCancellation.idempotency_key==token))
     if replay:
         saved=dict(db.session.execute(select(InvoiceCancellationLine.invoice_line_id,InvoiceCancellationLine.cancelled_qty).where(InvoiceCancellationLine.cancellation_id==replay.id)).all())
-        if replay.mode!=mode or replay.reason!=reason or {k:v for k,v in quantities.items() if v}!=saved:
+        if replay.mode!=mode or replay.reason!=reason or {k:v for k,v in quantities.items() if v}!=saved or delete_requested!=(invoice.deletion_request_key==token):
             raise InvoiceValidationError('This confirmation token was already used for a different cancellation.')
         invoice._cancellation_replayed=True
         return invoice
+    if invoice.is_deleted:raise InvoiceValidationError('This invoice has already been marked Deleted and remains read-only.')
     if payload['expected_version']!=invoice.workflow_version:raise InvoiceValidationError('Invoice quantities changed in another session. Refresh the cancellation dialog.')
     if invoice.status=='CANCELLED' or not any(l.effective_qty for l in lines):raise InvoiceValidationError('The invoice is fully cancelled; there is no quantity left to cancel.')
     available={int(line.id):line.effective_qty for line in lines}
@@ -2005,7 +1963,10 @@ def cancel_invoice(user,invoice_id,payload):
     if mode=='FULL' and not all_remaining:raise InvoiceValidationError('Full Cancellation must select every currently remaining invoice quantity.')
     if mode=='PARTIAL' and all_remaining:raise InvoiceValidationError('All remaining quantities are selected. Choose Full Cancellation.')
     if all_remaining:assert_invoice_cancellation_sources(user,invoice_id,locked_delivery_ids)
-    workflow=ensure_workflow(invoice,user);before_status=register_row(user,invoice_id)['workflow_status']
+    workflow=ensure_workflow(invoice,user);before_status=register_row(user,invoice_id,include_delivery=False)['workflow_status']
+    if delete_requested:
+        from .deletion import assert_release_allowed
+        assert_release_allowed(user,invoice,workflow)
     external=bool(invoice.paid or workflow.payment_status!='PENDING' or workflow.nupco_invoice_number or workflow.rgr_number or workflow.nupco_gr_number or
         workflow.hospital_portal_status=='UPLOADED' or workflow.hospital_approval_status!='PENDING' or
         db.session.scalar(select(InvoiceMarketplaceLink.id).where(InvoiceMarketplaceLink.invoice_id==invoice_id)))
@@ -2016,7 +1977,7 @@ def cancel_invoice(user,invoice_id,payload):
             raise InvoiceValidationError('This invoice has external processing or payments. An authorized reconciler must acknowledge the separate external/financial correction and record its reason.')
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_booking_coverage_evidence
     booking_before=invoice_booking_coverage_evidence(invoice.id)
-    before_total=sum((l.effective_value for l in lines),Decimal(0));changed=[]
+    before_total=sum((l.effective_value for l in lines),Decimal(0));before_quantity=sum(l.effective_qty for l in lines);changed=[]
     for line in lines:
         qty=quantities.get(int(line.id),0)
         if not qty:continue
@@ -2041,8 +2002,17 @@ def cancel_invoice(user,invoice_id,payload):
         {'effective_value':after_total,'status':invoice.status,'cancellation_id':str(event.id),'cancellation_reference':event.cancellation_ref,
             'lines':[{'invoice_line_id':str(l.id),'cancelled_qty':q,'previous_effective_qty':prev,'effective_qty':l.effective_qty} for l,q,prev,v in changed],
             'external_reconciliation_required':external,'reconciliation_reason':reconcile_reason,'booking_connections':booking_after},reason)
+    if delete_requested:
+        from .deletion import mark_deleted
+        mark_deleted(invoice,lines,workflow,user,reason=reason,token=token,cancellation=event,
+            previous_status='ACTIVE',previous_quantity=before_quantity,previous_value=before_total)
     _advance(invoice,workflow,user,before_status)
     return invoice
+
+
+def delete_invoice(user,invoice_id,payload):
+    from .deletion import delete_cancelled
+    return delete_cancelled(user,invoice_id,payload)
 
 
 def review_invoice(user,invoice_id,payload):
@@ -2050,7 +2020,7 @@ def review_invoice(user,invoice_id,payload):
     reason=text_value(payload.get('reason'),'Review reason',4000)
     if not reason:raise InvoiceValidationError('A documented review reason is required.')
     invoice,lines=_load_invoice(user,invoice_id,lock=True,expected_version=payload['expected_version'],active=True)
-    workflow=ensure_workflow(invoice,user);row=register_row(user,invoice_id);before_status=row['workflow_status'];before={};after={}
+    workflow=ensure_workflow(invoice,user);row=register_row(user,invoice_id,include_delivery=False);before_status=row['workflow_status'];before={};after={}
     allowed={'expected_version','reason','operation_type','invoice_date','currency','lines'}
     if set(payload)-allowed:raise InvoiceValidationError('The review includes unsupported fields.')
     if 'operation_type' in payload:
@@ -2152,9 +2122,13 @@ def export_data(user,filters):
         ('Hospital Approval Added Date','hospital_approval_added_at','date'),('Payment Reference','payment_reference','raw'),('Payment Added Date','payment_added_at','date'),
         ('Original Quantity','original_qty','raw'),('Effective Quantity','total_qty','raw'),('Review Required','review_required','raw'),
         ('External Reconciliation Required','external_reconciliation_required','raw'),('SUS Number — Legacy Reference','sus_number','raw'),
-        ('Derived Workflow Position','reference_status','reference'),('Customer Name','customer_name','raw'),
+        ('Derived Workflow Position','reference_status','reference'),('Next Action','next_action_label','raw'),('Next Action Code','next_action_key','raw'),
+        ('ASN Status','asn_effective_status','raw'),('Proforma ASN Status','proforma_effective_status','raw'),
+        ('RGR Status','rgr_effective_status','raw'),('NUPCO GR Status','nupco_gr_effective_status','raw'),('NUPCO Invoice Status','nupco_invoice_effective_status','raw'),('Customer Name','customer_name','raw'),
         ('City','city','raw'),('Customer Reference','customer_reference','raw'),
         ('Cancellation Date','cancelled_at','time'),('Cancelled By','cancelled_by','raw'),('Cancellation Reason','cancel_reason','raw'),
+        ('Deleted','is_deleted','raw'),('Deleted Date','deleted_at','time'),('Deleted By','deleted_by_name','raw'),
+        ('Deleted By User ID','deleted_by_user_id','raw'),('Deletion Reason','deletion_reason','raw'),('Deletion Reference','deletion_reference','raw'),
         ('Invoice Quantity Including Cancellations','pre_cancellation_qty','raw')]
     append(register,['Invoice Number','Invoice Date','Operation Type','Facility','Area','PO Number','ASN / Proforma Number','ASN Delivery Date','GR Status',
         'RGR Number','RGR Added Date','Marketplace Reference','GR Number','NUPCO GR Number','NUPCO GR Added Date','NUPCO Invoice Number','NUPCO Invoice Added Date',
@@ -2178,7 +2152,7 @@ def export_data(user,filters):
             append(register,[c['invoice_number'],c['invoice_date_display'],c['operation_label'],c['facility'],c['area'],c['po_number'],c['asn_proforma_number'],_date_display(row['asn_delivery_date']),c['gr_status_label'],
                 row['rgr_number'],_date_display(row['rgr_added_at']),row['marketplace_reference'],row['gr_number'],row['nupco_gr_number'],_date_display(row['nupco_gr_added_at']),row['nupco_invoice_number'],_date_display(row['nupco_invoice_added_at']),
                 Decimal(c['issued_value']) if money else None,Decimal(c['invoice_value']) if money else None,c['currency'],c['payment_status'],_date_display(row['payment_date']),c['workflow_label'],c['pending_days'],c['cancellation_status'],'\n\n'.join(remarks[int(row['id'])])]
-                +[(_date_display(row[key]) if kind=='date' else _time_display(row[key]) if kind=='time' else REFERENCE_LABELS.get(row[key],row[key]) if kind=='reference' else row[key]) for label,key,kind in extra_fields]+[row['pre_cancellation_value'] if money else None,str(row['id'])])
+                +[(_date_display(row[key]) if kind=='date' else _time_display(row[key]) if kind=='time' else REFERENCE_LABELS.get(row[key],row[key]) if kind=='reference' else c.get(key) if key=='hospital_portal_status' else row[key]) for label,key,kind in extra_fields]+[row['pre_cancellation_value'] if money else None,str(row['id'])])
         for line in db.session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id.in_(ids)).options(joinedload(InvoiceLine.item),joinedload(InvoiceLine.operations_line)).order_by(InvoiceLine.invoice_id,InvoiceLine.id)):
             review=line.financial_review_required
             append(items,[byid[int(line.invoice_id)]['invoice_number'],line.line_ref,line.operations_line.line_number if line.operations_line else None,line.item.item_code,line.item.item_name,line.invoice_qty,line.effective_qty,

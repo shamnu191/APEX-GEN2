@@ -43,13 +43,13 @@ INVOICE_FIELDS = ('invoice_number operation_type invoice_date gr_status po_numbe
                   'marketplace_reference gr_number nupco_invoice_number payment_status next_action pending_days transfer_out_reference physical_delivery_status '
                   'customer_name city customer_reference')
 for _invoice_key in INVOICE_KEYS:
-    CATALOG[_invoice_key] = ('invoice_number', ['operation_type', 'invoice_date', 'gr_status'], INVOICE_FIELDS)
+    CATALOG[_invoice_key] = ('invoice_number', ['operation_type', 'invoice_date', 'next_action'], INVOICE_FIELDS)
 DIRECT_INVOICE_FIELDS = ('invoice_number operation_type invoice_date customer_name city customer_reference po_number '
     'item_count total_quantity invoice_value gr_status payment_status next_action pending_days transfer_out_reference physical_delivery_status')
-CATALOG['invoices.direct_customers'] = ('invoice_number', ['customer_name', 'city', 'gr_status'], DIRECT_INVOICE_FIELDS)
+CATALOG['invoices.direct_customers'] = ('invoice_number', ['customer_name', 'city', 'next_action'], DIRECT_INVOICE_FIELDS)
 CANCELLED_INVOICE_FIELDS = ('invoice_number operation_type invoice_date customer_name city customer_reference po_number '
-    'pre_cancellation_qty pre_cancellation_value cancelled_at cancelled_by cancel_reason transfer_out_reference')
-CATALOG['invoices.cancelled'] = ('invoice_number', ['operation_type', 'cancelled_at', 'cancelled_by'], CANCELLED_INVOICE_FIELDS)
+    'pre_cancellation_qty pre_cancellation_value record_status cancelled_at cancelled_by cancel_reason deleted_at deleted_by deletion_reason transfer_out_reference next_action')
+CATALOG['invoices.cancelled'] = ('invoice_number', ['operation_type', 'cancelled_at', 'next_action'], CANCELLED_INVOICE_FIELDS)
 INVOICE_FIELD_ALIASES = {'reference': 'invoice_number', 'po': 'po_number', 'created_date': 'invoice_date',
                          'hospital': 'facility_name', 'asn_number': 'asn_proforma_number', 'sus_number': 'nupco_invoice_number'}
 LABELS = {"reference":"Reference", "po_id":"PO Number", "po_number":"PO Number", "drq_number":"DRQ Number", "request_ref":"DRQ Number", "shipment":"Shipment", "shipment_id":"Shipment", "po_s":"PO(s)", "po_po_count":"PO(s)", "po":"PO Number", "products":"Products", "nupco":"NUPCO", "inventory_id":"Inventory Reference", "po_dispatch":"PO / Dispatch", "exp":"Expiry", "eta":"ETA", "hospital":"Destination / Hospital", "movement_amount":"Movement Quantity", "item_count":"Item Count", "po_type":"PO Type", "delivery_mode":"Delivery Mode", "facility_name":"Facility Name", "schedule_date":"Schedule Date"}
@@ -68,7 +68,8 @@ LABELS.update({"entry_reference": "Entry Reference", "entry_date": "Entry Date",
 LABELS.update({"note_ref":"Delivery Note", "note_date":"Note Date", "customer_name":"Customer / Facility", "delivered_qty":"Delivered Qty", "pending_qty":"Outstanding Qty", "delivery_status":"Delivery Status", "po_status":"PO Status", "invoice_status":"Invoicing Status", "transfer_out_reference":"Transfer Out Reference", "physical_delivery_status":"Physical Delivery Status"})
 LABELS.update({'city': 'City', 'customer_reference': 'Customer Reference'})
 LABELS.update({'pre_cancellation_qty':'Invoice Quantity Including Cancellations','pre_cancellation_value':'Invoice Value Including Cancellations',
-    'cancelled_at':'Cancellation Date','cancelled_by':'Cancelled By','cancel_reason':'Cancellation Reason'})
+    'cancelled_at':'Cancellation Date','cancelled_by':'Cancelled By','cancel_reason':'Cancellation Reason',
+    'record_status':'Status','deleted_at':'Deletion Date','deleted_by':'Deleted By','deletion_reason':'Deletion Reason'})
 MIN_COLUMN_WIDTH = 30
 MAX_COLUMN_WIDTH = 360
 DEFAULT_WIDTHS = [140, 100, 100]
@@ -81,7 +82,7 @@ FIELD_FORMATS.update({"note_date":"date", "delivered_qty":"number", "pending_qty
 FIELD_FORMATS["po_value"] = "money"
 FIELD_FORMATS.update({'invoice_value': 'money', 'total_quantity': 'number', 'pending_days': 'number',
                       'invoice_date': 'date', 'asn_delivery_date': 'date'})
-FIELD_FORMATS.update({'pre_cancellation_qty':'number','pre_cancellation_value':'money','cancelled_at':'date'})
+FIELD_FORMATS.update({'pre_cancellation_qty':'number','pre_cancellation_value':'money','cancelled_at':'date','deleted_at':'date'})
 
 def _reference_label(key, ref):
     if key == "asn_booking.index": return "Show ASN Reference"

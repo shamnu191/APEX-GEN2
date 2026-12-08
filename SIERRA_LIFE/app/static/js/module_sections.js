@@ -2,7 +2,7 @@
 (() => {'use strict';
  const raw=document.getElementById('moduleSectionConfiguration');if(!raw)return;
  const config=JSON.parse(raw.textContent),main=document.getElementById('apexMainContent');
- const sections=new Map(),controls=new Map();let pending={},saving=false,queued=false,strip;
+ const sections=new Map(),controls=new Map();let pending={},saving=false,queued=false,strip=main.querySelector('[data-compact-section-rail]');
  const ignored=new Set(['page','per_page','sort','dir','direction','queue_order','view','tab','workspace','queue_selected','selected','open','open_booking','schedule_selected','po_page','po_id','item_page','selected_invoice','invoice_item_page','open_asn','order','_facets']);
  const active=()=>[...new URL(location.href).searchParams].filter(([k,v])=>v&&!ignored.has(k)&&!k.startsWith('_'));
  function label(){const count=active().length;const section=sections.get('filters');if(section){(controls.get(section)||section).querySelector('[data-active-filter-count]').textContent=count?` — ${count} active filter${count===1?'':'s'}`:'';(controls.get(section)||section).querySelector('[data-clear-filters]').hidden=!count;}}

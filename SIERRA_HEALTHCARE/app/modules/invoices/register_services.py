@@ -33,6 +33,31 @@ def card_configuration(user,sublist):
     return configuration(user,definition(user,key))
 
 
+def listing_states(user,invoice_ids,filters):
+    """Refresh visible shared-submission cards in one bounded projection."""
+    identities=tuple(sorted(set(int(identity) for identity in invoice_ids)))
+    if not identities:return {}
+    if len(identities)>500:
+        raise rules.InvoiceValidationError('At most 500 visible invoice records may be refreshed.')
+    register=select(rules._base_register(user,invoice_ids=identities)).cte('invoice_changed_cards').prefix_with('MATERIALIZED')
+    matched=rules._filters_query(register,filters).with_only_columns(register.c.id).cte('invoice_changed_card_matches')
+    rows=db.session.execute(select(register,matched.c.id.is_not(None).label('matches_current_filters'))
+        .outerjoin(matched,matched.c.id==register.c.id)).mappings()
+    money=not rules.permissions(user)['money_hidden']
+    result={int(row['id']):{'matches':bool(row['matches_current_filters']),'summary':[],
+                          'card':rules._card(row,money=money)} for row in rows}
+    if len(result)!=len(identities):
+        raise PermissionError('Invoice was not found in your authorized workspace and scope.')
+    if str(filters.get('view') or '')=='full':
+        remarks=defaultdict(list)
+        for identity,value in db.session.execute(select(InvoiceRemark.invoice_id,InvoiceRemark.text)
+                .where(InvoiceRemark.invoice_id.in_(identities),InvoiceRemark.removed_at.is_(None))
+                .order_by(InvoiceRemark.created_at.desc().nulls_last(),InvoiceRemark.id.desc())):
+            remarks[identity].append(value)
+        for identity,item in result.items():item['card']['remarks']='\n\n'.join(remarks[identity])
+    return result
+
+
 def _page_cards(user,identities,filters,configuration):
     if not identities:return []
     fields=set(configuration.get('fields') or ())
@@ -199,8 +224,7 @@ def filter_options_data(user,filters):
         if query:stmt=stmt.where(values.c.value.ilike('%'+query+'%'))
         found=list(db.session.scalars(stmt.order_by(func.lower(values.c.value),values.c.value).limit(51)))
         options[key]=found[:50];more[key]=len(found)>50
-    workflow_keys=(('cancelled',) if sublist=='cancelled' else ('pod_pending','payment_pending','paid','review_required') if family=='direct' else
-        tuple(key for key in rules.LABELS if key not in ('all','no_gr_pod','pod_received','gr_received','partial','cancelled','gr_number_pending','awaiting_po_completion','uploaded','unpaid','partially_paid')))
-    options.update(workflow_statuses=[{'key':key,'label':rules.workflow_label(sublist,key)} for key in workflow_keys],
+    next_actions=rules.next_action_options(sublist)
+    options.update(workflow_statuses=next_actions,next_actions=next_actions,
         operations=list(rules.OPERATION_BY_KEY.values()))
     return {'ok':True,'filter_options':options,'more':more}

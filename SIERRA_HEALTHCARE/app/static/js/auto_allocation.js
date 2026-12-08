@@ -466,12 +466,14 @@
     if(d.legacy_distribution_warning){notify(d.legacy_distribution_warning,true);state.legacyDistributionWarning=true;}
     if(d.requires_percentage_correction && (!readOnly || config.can_edit)){
       reviewToken=null;
-      const fix=document.createElement('a');fix.className='btn btn-secondary';
+      const fix=document.createElement('a');fix.id='aaCorrectAllocationStrategy';fix.className='btn btn-secondary';
       // A read-only View Draft goes through authorized Continue Draft first,
       // so correction never loses the existing draft's selection context.
       fix.href=d.requires_excel_strategy?`${config.api}/create/upload?draft_id=${encodeURIComponent(d.id)}`:readOnly?`${config.api}/drafts/${config.draft_id}/continue`:config.create_url;
       fix.textContent=d.requires_excel_strategy?'Choose Allocation Strategy':'Correct Percentages';
-      root.querySelector('.aa-topline')?.append(fix);
+      // Compact parent navigation reuses the existing heading when the old
+      // Back-only row is removed. Keep draft recovery in that live action host.
+      (root.querySelector('.aa-topline')||root.querySelector('[data-compact-module-back]')?.parentElement)?.append(fix);
     }
     $('aaDraftRef').textContent=d.draft_ref;
     committed=d.status==='BOOKED';

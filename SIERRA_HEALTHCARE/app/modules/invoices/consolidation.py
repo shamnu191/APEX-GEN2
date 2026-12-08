@@ -54,9 +54,6 @@ def historical_values(rows, *, invoice_date=None, before=None, prior_components=
         if old and ' - '.join(prior) != old:
             prior = [] if old == ' - '.join(current) else [old]
         refs[key] = unique([*prior, *current])
-    if refs['rgr_number'] and not refs['proforma_number']:
-        refs['proforma_number'] = list(refs['rgr_number'])
-        auto['proforma_number'] = {'source': 'rgr_number', 'value': ' - '.join(refs['proforma_number'])}
     values = {key: ' - '.join(parts) for key, parts in refs.items() if parts}
     gr = []
     payment = []
@@ -87,12 +84,9 @@ def historical_values(rows, *, invoice_date=None, before=None, prior_components=
         values['payment_status'] = 'PENDING'
     paid_date = latest_date([before.get('payment_date'), *(row.get('payment_date') for row in rows)])
     if paid_date: values['payment_date'] = paid_date
-    # Explicit ASN delivery dates remain authoritative; use the invoice date
-    # only when none exists. The raw differing dates remain in row evidence.
+    # Only actual recorded ASN delivery evidence may populate this field.
+    # Differing supplied dates remain preserved in the original row evidence.
     asn_date = latest_date([before.get('asn_delivery_date'), *(row.get('asn_delivery_date') for row in rows)])
-    if not asn_date and invoice_date:
-        asn_date = latest_date([invoice_date])
-        if asn_date: auto['asn_delivery_date'] = {'source': 'invoice_date', 'value': asn_date}
     if asn_date: values['asn_delivery_date'] = asn_date
     if approvals:
         # Retain contradictory outcomes in original evidence, rather than

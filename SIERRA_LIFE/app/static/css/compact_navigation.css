@@ -1,0 +1,20 @@
+/* Shared parent navigation is rendered directly into the applicable control rail. */
+.apex-compact-navigation{display:inline-flex;align-items:center;flex:none;order:-1000;margin:0;padding:0;min-width:0;align-self:center}
+body.apex-ref-ui a.apex-compact-back{display:inline-flex;align-items:center;justify-content:center;gap:5px;box-sizing:border-box;min-height:30px;padding:4px 9px;border:1px solid #afd6ce;border-radius:7px;background:#e6f5f0;color:#067a70;font:inherit;font-size:12px;font-weight:650;line-height:20px;text-decoration:none;box-shadow:none;max-width:100%;white-space:normal}
+body.apex-ref-ui a.apex-compact-back:hover{background:#d9eee7;border-color:#85bfb2;color:#056b62}
+body.apex-ref-ui a.apex-compact-back:focus-visible{outline:2px solid var(--apex-primary,#008c72);outline-offset:2px}
+.apex-compact-back>span:first-child{flex:none;font-size:13px;line-height:1}
+.apex-section-controls>.apex-compact-navigation{margin-right:1px}
+[data-compact-nav-host]{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.apex-compact-navigation+.apex-section-control{margin-left:0}
+html[data-theme="dark"] body.apex-ref-ui a.apex-compact-back{background:#173a36;border-color:#38685f;color:#8cdbca}
+html[data-theme="dark"] body.apex-ref-ui a.apex-compact-back:hover{background:#204a43;border-color:#549483;color:#b9f1e4}
+/* Full invoice detail keeps its module navigation and its separate register-return action. */
+.iv-workspace.iv-detail-page>.iv-tools:has([data-compact-module-back]){display:block!important}
+.iv-workspace.iv-detail-page>.iv-tools>.iv-tools-bar>:not([data-compact-module-back]),
+.iv-workspace.iv-detail-page>.iv-tools>:not(.iv-tools-bar){display:none!important}
+/* Page Info must never hide the module action embedded in an existing toolbar. */
+html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexErpContainer #apexMainContent [data-compact-nav-host]{display:flex!important}
+html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexErpContainer #apexMainContent [data-compact-nav-host][data-page-info-part]>:not([data-compact-module-back]):not(:has([data-compact-module-back])):not(.apex-page-info-control):not(.apex-section-control):not([data-card-customization]){display:none!important}
+@media(max-width:640px){body.apex-ref-ui a.apex-compact-back{font-size:11px;padding:4px 7px}.apex-section-controls>.apex-compact-navigation{margin-right:0}}
+@media print{.apex-compact-navigation{display:none!important}}

@@ -137,7 +137,8 @@ def record_manual_update(invoice, workflow, user, previous, changed, *, reason=N
 
 
 def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, context,
-        consolidated=False, components=None, automatic=None, unknown=None):
+        consolidated=False, components=None, automatic=None, unknown=None,
+        operation_types=None, currency=None):
     """Classified import preparation; financial, authorization and identity rules remain."""
     from .operations_services import OPERATION_BY_KEY, text_value, _parse_date, workflow_projection, workflow_label, REFERENCE_LABELS
     from .services import InvoiceValidationError
@@ -202,14 +203,10 @@ def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, co
             merged[key] = normalized
         except InvoiceValidationError as exc:
             errors.append(str(exc))
-    if not merged.get('asn_delivery_date') and invoice_date:
-        merged['asn_delivery_date'] = _iso(_parse_date(invoice_date, 'Invoice Date'))
-        auto['asn_delivery_date'] = {'source': 'invoice_date', 'value': merged['asn_delivery_date']}
-        warnings.append('ASN Delivery Date automatically populated from Invoice Date for this Historical import.')
-    if family in ('rgr','mixed') and merged.get('rgr_number') and not merged.get('proforma_number'):
-        merged['proforma_number'] = merged['rgr_number']
-        auto['proforma_number'] = {'source': 'rgr_number', 'value': merged['proforma_number']}
-        warnings.append('Proforma Number automatically populated from the actual RGR Number for this Historical import.')
+    # Missing intermediate evidence remains missing. Invoice Date is not an ASN
+    # Delivery Date, and an RGR reference is not a Proforma ASN reference.
+    # Existing recorded values and supplied historical evidence are preserved;
+    # the canonical Next Action projection identifies any outstanding stage.
     if merged.get('hospital_portal_reference') and str(legacy.get('hospital_approval_status', '')).upper() == 'SUBMITTED':
         legacy.pop('hospital_approval_status', None)
     changed = any((before.get(key) or None) != (value or None) for key, value in merged.items())
@@ -235,8 +232,8 @@ def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, co
             permission_errors.append(message); errors.append(message)
     if invoice is not None and invoice.status == 'CANCELLED' and changed:
         errors.append('Fully cancelled invoices are read-only.')
-    facts = dict(merged, operation_type=operation_type, invoice_date=invoice_date,
-        currency=invoice.currency if invoice is not None else 'SAR',
+    facts = dict(merged, operation_type=operation_type, operation_types=operation_types or (), invoice_date=invoice_date,
+        currency=invoice.currency if invoice is not None else currency or 'SAR',
         historical_document_import=True, historical_status_review=bool(legacy),
         paid=merged.get('payment_status') == 'PAID')
     projection = workflow_projection(facts)
@@ -245,7 +242,7 @@ def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, co
         permission_errors=permission_errors, changed=changed, historical_auto_fields=list(auto),
         historical_auto_values=auto, historical_status_values=legacy, reference_components=components or {},
         previous_historical_status_values=old_history.get('legacy_status_values') or {},
-        **projection, workflow_label=workflow_label(operation_type, projection['workflow_status']),
+        **projection, workflow_label=projection.get('next_action_label') or workflow_label(operation_type, projection['workflow_status']),
         reference_status_label=REFERENCE_LABELS[projection['reference_status']],
         gr_status=merged.get('gr_status', 'NO'), payment_status=merged.get('payment_status', 'PENDING'))
 
@@ -280,6 +277,8 @@ def apply(groups, user, *, upload_reference, import_batch_id, history_references
             # payment date/event is added to complete missing operational stages.
             if values.get('hospital_portal_reference'):
                 workflow.hospital_portal_status = 'UPLOADED'
+            from .reference_workflow import initialize_reference_decisions
+            initialize_reference_decisions(invoice, workflow, marketplace_reference=values.get('marketplace_reference'))
             invoice.workflow_version = int(invoice.workflow_version) + 1
             invoice.updated_by_user_id = user.id; invoice.updated_at = utcnow()
             workflow.updated_by_user_id = user.id

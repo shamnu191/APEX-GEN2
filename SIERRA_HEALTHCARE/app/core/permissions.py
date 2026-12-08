@@ -731,6 +731,7 @@ _ENDPOINT_POLICIES['invoices.api_preferences']={'GET':(('invoices','view'),),'PO
 for _ep,_key in (('api_gr','invoices_gr'),('api_workflow','invoices_workflow'),('api_remarks','invoices_remarks'),('api_review','invoices_workflow')):
     _policy('invoices.'+_ep,edit=(_key,))
 _policy('invoices.api_cancellations',edit=('invoices_cancel_partial','invoices_cancel_full'))
+_policy('invoices.api_delete',edit=('invoices_cancel_full',))
 _policy('invoices.export_invoices',view=('invoices_export',))
 _policy('delivery_requests.reopen_request',edit=('operations_delivery_request','operations_order_tracking'))
 _ENDPOINT_POLICIES['delivery_requests.attention_required']={'GET':((AUTHENTICATED_SELF_SERVICE,'view'),)}

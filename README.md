@@ -1,4 +1,83 @@
-# APEX GEN2 0283
+# APEX GEN2 0286
+
+## Build 0286 — consistent invoice actions and compact module navigation
+
+This complete application continues build 0285. All invoice views use the same
+authoritative Next Action. Saved GR Status fields remain independent and retain
+their selected positions and widths; a compact Next Action indicator stays
+visible when those saved fields omit it. Updates retain the current page,
+selection, filters and scroll position.
+
+Empty references have no active approval status or Added Date. Existing valid
+references initialize as Submitted unless independent decisions or downstream
+evidence establish another status. Independent approvals and rejections remain
+separate from reversible downstream approvals. Unknown historical reference
+dates remain unknown. Healthcare revision `20261208_0286_reference_empty`
+normalizes these existing values once, archives genuine orphan approval/date
+evidence before clearing its active fields, and preserves original invoices,
+financial records, cancellations, deletions, connections and inventory records.
+It follows `20261208_0285_invoice_delete` in the selected local/cloud history.
+
+Both workspaces render the compact Back to parent module action first in the
+existing applicable toolbar. Parent names and routes come from the authorized
+module registry. The old standalone navigation section is removed; existing
+solid disclosure triangles, Page Info, personalization and Quick Modules remain.
+Sierra Life has no new business migration and stays at `life_0015_stock_indexes`.
+No dependency, database, background request, worker or service is added.
+
+## Build 0285 — bulk dates, Review corrections and retained invoice deletion
+
+This complete application continues the delivered 0284 build. Bulk Invoice Entry
+includes an actual Invoice Date for each invoice group and a common date control.
+New current rows default to the Saudi business date; historical rows require
+their original date. Grouped dates are validated before the existing atomic save.
+Review accepts validated page-refresh context separately from its strict business
+fields, so a missing date can be corrected without re-entering established data.
+
+Partial and Full Cancellation retain their existing behavior and reserve the
+invoice number. Cancel & Delete performs the existing full cancellation and
+marks the original invoice Deleted. An eligible previously cancelled invoice can
+also be marked Deleted without another quantity reversal. Deleted records remain
+read-only in Cancelled Invoices, with their original number, permanent ID, audit
+and connections. A reused number creates a separate new invoice ID. Payment,
+external-processing, delivery-coverage and reconciliation safeguards remain.
+
+Apply Healthcare revision `20261208_0285_invoice_delete` through the existing
+selected local/cloud history after `20261208_0284_reference_status`. It adds
+retained deletion metadata and replaces unconditional number uniqueness with a
+unique index for non-deleted invoices. Existing business values are preserved;
+no historical invoice dates are backfilled. Sierra Life remains at
+`life_0015_stock_indexes`. No dependency, database, worker or service is added.
+All 0284 workflow, warehouse and bounded-loading changes remain in place.
+
+## Build 0284 — invoice Next Action and reference corrections
+
+This complete application continues the supplied 0283 Stock Update build.
+Healthcare invoices share one reference-derived Next Action across cards,
+previews, full detail, register filters, summaries, Action Required and exports.
+Reference rows separate Reference, Status, Added Date and Action; ASN retains
+its Delivery Date beside its number. GR/POD stays in the existing top control.
+Submitted, Approved and Rejected decisions remain distinct from approvals
+derived automatically from subsequent references. Authorized corrections and
+removals follow downstream dependencies and retain the existing audit trail,
+historical import evidence, payment protections and physical connections.
+
+Next Action is included in new invoice card layouts. Existing saved field
+choices and order remain authoritative. Marketplace continues to use shared
+submission identities and individual invoice NUPCO GR references. Direct
+Customers retain POD-based Next Action with independent payment tracking.
+
+The realistic 3D rack tickets display actual saved rack location names without
+technical location references. Published geometry, stable identities, picking,
+stock calculations, brown/white/mixed cartons and the compact batch table remain.
+
+Apply the additive Healthcare revision `20261208_0284_reference_status` through
+the existing selected local/cloud history. It follows
+`20261207_0281_stock_indexes` and adds reference-decision provenance to existing
+invoice and Marketplace records. Sierra Life stays at `life_0015_stock_indexes`.
+Both business databases, independent sessions and signed communication remain.
+No dependency, database, worker or service is added. Follow START_HERE.md or
+DIGITALOCEAN_DEPLOY.md for the existing reviewed migration procedure.
 
 
 ## Build 0283 — live warehouse and stationary Quick Modules

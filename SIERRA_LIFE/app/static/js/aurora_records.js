@@ -165,8 +165,8 @@
     const personal=window.ApexSideCards.readConfig(document);
     const cardConfig=personal||{reference:config.queue[0],fields:config.queue.slice(0,3),left_percent:null};
     if(config.kind==='analysis')config.facts=[];
-    const workspace=document.createElement('div');workspace.className='ar-workspace';workspace.dataset.kind=config.kind;workspace.dataset.module=config.module;panel.before(workspace);config.queue=config.queue.slice(0,3);
-    const heading=document.createElement('header');heading.className='ar-heading';heading.innerHTML=`<a class="btn btn-secondary ar-back" href="${esc(config.backUrl)}">← Back to ${esc(config.module)} Modules</a><div class="ar-heading-copy"><h1>${esc(config.title)}</h1><p>${esc(config.subtitle)}</p></div><div class="ar-heading-actions"></div>`;workspace.append(heading);
+    const workspace=panel.closest('[data-compact-workspace]')||document.createElement('div');workspace.className='ar-workspace';workspace.dataset.kind=config.kind;workspace.dataset.module=config.module;if(!workspace.isConnected)panel.before(workspace);config.queue=config.queue.slice(0,3);
+    const heading=document.createElement('header');heading.className='ar-heading';heading.innerHTML=`<div class="ar-heading-copy"><h1>${esc(config.title)}</h1><p>${esc(config.subtitle)}</p></div><div class="ar-heading-actions"></div>`;workspace.prepend(heading);
     const oldHero=[...document.querySelectorAll('.hero-strip')].find(h=>h.compareDocumentPosition(panel)&Node.DOCUMENT_POSITION_FOLLOWING);
     if(oldHero){oldHero.style.display='none';oldHero.querySelectorAll('a.btn,button.btn').forEach(b=>heading.lastElementChild.append(b));oldHero.hidden=true;}
     panel.querySelectorAll(':scope>.panel-head .toolbar-actions>*,:scope>.panel-head .modal-footer-actions>*').forEach(b=>heading.lastElementChild.append(b));

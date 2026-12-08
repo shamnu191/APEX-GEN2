@@ -1,22 +1,21 @@
-# Local setup and update — APEX GEN2 0283
+# Local setup and update — APEX GEN2 0286
 
 Use this complete application in a clean folder. Preserve your existing local configuration and user uploads. Apply pending migrations using the existing independent database histories. No production deployment is included.
 
-Build 0283 adds the realistic live 3D Warehouse viewer and corrects global
-Quick Modules scrollbar docking. Use a published saved warehouse layout; missing
-rack geometry remains visible as a configuration notice. All 0282 features,
-pagination, selected-record loading and database optimizations remain.
+Build 0286 keeps the same invoice Next Action across All Invoices and categories,
+initializes existing reference statuses, and leaves empty reference/status/date
+cells blank. Saved GR Status card choices remain separate and unchanged. Both
+workspaces place compact Back navigation first in their existing controls.
+All 0285 bulk-date, Review, controlled-deletion, warehouse, Quick Modules and
+performance improvements remain.
 
-No new migration is required when both workspaces are already at the 0281 heads.
-Existing user preferences, workflow history and business records are preserved.
-Use Page Info immediately after Card Customization to reclaim working height;
-the setting saves independently for each employee, workspace and register.
-
-The Healthcare head is `20261207_0281_stock_indexes` in the selected
-local/cloud history, and Life is at `life_0015_stock_indexes`. Those retained 0281 revisions
-add two internal-stock indexes without changing business rows. Apply only
-revisions reported as pending by the existing gate. Never reset, recreate or
-stamp a business database to match an application build number.
+The Healthcare head is `20261208_0286_reference_empty` in the selected
+local/cloud history, following `20261208_0285_invoice_delete`. It normalizes
+independent reference decisions and archives genuine orphan status/date evidence
+before clearing active values. It does not invent historical reference dates or
+change financial and inventory records. Life remains at `life_0015_stock_indexes`;
+no Life migration is added. Apply only revisions reported as pending by the
+existing gate. Never reset, recreate or stamp a database to match a build number.
 
 Personal Quick Modules preferences remain independent per user and workspace in
 PostgreSQL, including shortcut order and the saved border position.
@@ -46,7 +45,7 @@ Stop the local APEX process. From the extracted `APEX_GEN2` folder in Windows Co
 .venv\Scripts\python.exe -m apex_runtime.migration_integrity
 .venv\Scripts\python.exe tools\database.py healthcare status
 .venv\Scripts\python.exe tools\database.py life status
-.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0283-preview.json
+.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0286-preview.json
 .venv\Scripts\python.exe tools\database.py life preview --file life-0015-preview.json
 ```
 
@@ -68,7 +67,7 @@ If preceding Healthcare revisions are pending, Build 0259 corrects only proven D
 Replace each confirmation placeholder with that workspace preview’s exact hash:
 
 ```bat
-.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0283-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
+.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0286-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
 .venv\Scripts\python.exe tools\database.py life apply --file life-0015-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
 .venv\Scripts\python.exe tools\database.py healthcare verify
 .venv\Scripts\python.exe tools\database.py life verify

@@ -439,7 +439,7 @@ def create_app(config_class=Config):
         sidebar_nav_sections = sidebar_sections(current_user, request.endpoint) if current_user.is_authenticated else tuple()
         all_nav_modules = all_modules_navigation(current_user, request.endpoint) if current_user.is_authenticated else tuple()
         page_title = current_page_title(current_user, request.endpoint) if current_user.is_authenticated else "Home"
-        from SIERRA_LIFE.app.core.page_navigation import page_navigation
+        from SIERRA_LIFE.app.core.page_navigation import page_navigation, compact_page_content
         content_navigation = page_navigation(nav_modules) if current_user.is_authenticated else None
         from SIERRA_LIFE.app.core.side_cards import CATALOG, authorized_catalog, configuration as card_configuration
         card_spec = authorized_catalog(current_user,nav_modules).get(request.endpoint) if current_user.is_authenticated and request.endpoint in CATALOG else None
@@ -465,6 +465,8 @@ def create_app(config_class=Config):
             "current_page_title": page_title,
             "module_loading": module_loading,
             "page_navigation": content_navigation,
+            "compact_page_content": compact_page_content,
+            "compact_module_navigation": content_navigation,
             "side_card_configuration": side_card_configuration,
             "app_timezone": app.config["APP_TIMEZONE"],
             "default_landing_endpoint": default_landing_endpoint(current_user) if current_user.is_authenticated else "auth.login",

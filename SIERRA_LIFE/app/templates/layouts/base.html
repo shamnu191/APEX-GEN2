@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en" data-theme="{{ appearance_theme|lower }}" data-workspace="{{ workspace_key|default('healthcare') }}">
 <head>
-  <meta name="apex-release" content="0283">
+  <meta name="apex-release" content="0286">
   {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/preview_guard.js') }}" data-preview-module="{{ url_for('static',filename='js/preview_loading.js') }}"></script>{% endif %}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -61,6 +61,7 @@
 {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static',filename='css/activity_center.css') }}?v=0255">{% endif %}
 {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static',filename='css/quick_modules.css') }}?v=0283">{% endif %}
 {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0282"><link rel="stylesheet" href="{{ url_for('static',filename='css/initial_render.css') }}?v=0282">{% endif %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/compact_navigation.css') }}?v=0286">
 </head>
 <body data-workspace="{{ workspace_key|default('healthcare') }}" data-workspace-user-id="{{ shared_login_id if current_user.is_authenticated else '' }}" data-sidebar-user="{{ current_user.id if current_user.is_authenticated else '' }}" data-sidebar-version="{{ current_user.sidebar_preference_version if current_user.is_authenticated else 0 }}" data-sidebar-save-url="{{ workspace_url_for('auth.sidebar_preference') }}" class="{% if current_user.is_authenticated %}apex-ref-ui aurora-ui {% endif %}module-{{ request.blueprint or 'core' }}{% if request.endpoint in ['invoices.list_invoices','invoices.full_view','invoices.invoice_full_detail'] %} invoice-workspace-mode{% endif %}{% if request.endpoint in ['operations.full_view','invoices.full_view'] %} operations-fullscreen-mode{% endif %}{% if request.endpoint == 'invoices.full_view' %} invoice-fullscreen-mode{% endif %}{% if current_user.is_authenticated %} navigation-mode-launcher{% endif %}">
 <script src="{{ url_for('static',filename='js/workspace_storage.js') }}"></script>
@@ -78,10 +79,11 @@
             </div>
           {% endif %}
         {% endwith %}
-        {% include 'components/page_navigation.html' %}
         {% if page_info_configuration and page_info_configuration.initial_enabled|default(true) %}{% include 'components/register_preparation.html' %}{% endif %}
         {% if side_card_configuration %}<script type="application/json" id="sideCardConfiguration">{{ side_card_configuration|tojson }}</script>{% endif %}
-        {% block content %}{% endblock %}
+        {% set compact_navigation_markup %}{% include 'components/page_navigation.html' %}{% endset %}
+        {% set rendered_page_content %}{% block content %}{% endblock %}{% endset %}
+        {{ compact_page_content(rendered_page_content, compact_module_navigation, compact_navigation_markup, module_section_configuration) }}
       </section>
       {% if current_user.is_authenticated %}{% include 'components/quick_modules.html' %}{% endif %}
     </main>

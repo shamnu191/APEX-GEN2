@@ -50,6 +50,8 @@ def _authorize(user):
 
 def blocked_reason(invoice, workflow, row):
     """Shared action availability and final fiscal restrictions."""
+    if invoice.is_deleted:
+        return 'Deleted invoices are read-only. Create a new invoice identity to reuse its released number.'
     if invoice.status != 'ACTIVE' or not row['total_qty']:
         return 'Cancelled invoices are read-only. Use the existing financial correction workflow.'
     if invoice.external_reconciliation_required or row['review_required']:

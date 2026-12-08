@@ -135,7 +135,7 @@ def main(argv=None):
 
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
         if args.source_only:
-            print(json.dumps({"build": "0283", "sources": sources}, indent=2))
+            print(json.dumps({"build": "0286", "sources": sources}, indent=2))
             return 0
         validate_targets()
         if args.migrate and not boolean_setting("APEX_AUTO_MIGRATE", False):
@@ -170,7 +170,7 @@ def main(argv=None):
         if not args.audit:
             _require_ready(reports)
         reconciliation = {workspace: _reconcile_notifications(workspace) for workspace in WORKSPACES} if args.migrate else None
-        result = {"build": "0283", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
+        result = {"build": "0286", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
                   "sources": sources, "databases": reports}
         if reconciliation is not None:
             result['notification_reconciliation'] = reconciliation

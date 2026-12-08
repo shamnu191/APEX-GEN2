@@ -92,6 +92,15 @@ def optional_date(value, label: str = "Payment Date"):
         raise InvoiceValidationError(f"{label} must be a valid date.") from None
 
 
+def bulk_invoice_date(value):
+    """Use the same actual-date rules as reviewed manual invoice creation."""
+    from apex_runtime.business_dates import actual
+    try:
+        return actual(value, 'Invoice Date', optional=True)
+    except ValueError as exc:
+        raise InvoiceValidationError(str(exc)) from None
+
+
 def normalize_invoice_number(value) -> tuple[str, str]:
     display = clean_text(value, max_length=160)
     if not display:
@@ -282,11 +291,11 @@ def serialize_line_state(state: InvoiceLineState, *, include_money: bool = True)
     item = line.item
     price = state.unit_price
     return {
-        "operations_order_id": int(line.operations_order_id),
-        "operations_line_id": int(line.id),
+        "operations_order_id": str(line.operations_order_id),
+        "operations_line_id": str(line.id),
         "po_number": line.order.external_po_number,
         "line_number": line.line_number,
-        "item_id": int(line.item_id) if line.item_id is not None else None,
+        "item_id": str(line.item_id) if line.item_id is not None else None,
         "item_code": item.item_code if item else (line.item_code or ""),
         "nupco_code": item.nupco_code if item else "",
         "item_name": item.item_name if item else (line.product_description or ""),
@@ -302,7 +311,7 @@ def serialize_line_state(state: InvoiceLineState, *, include_money: bool = True)
         "vat_rate": str(line.vat_rate) if line.vat_rate is not None else None,
         "tender": line.tender or "",
         "hospital_store": line.hospital or "",
-        "sales_rep_user_id": int(line.salesman_user_id) if line.salesman_user_id else None,
+        "sales_rep_user_id": str(line.salesman_user_id) if line.salesman_user_id else None,
         "sales_rep": line.med_rep or (line.salesman_user.username if line.salesman_user else ""),
         "invoiceable": bool(line.is_active and line.item_id and (state.invoiceable_qty > 0 or state.unmatched_historical_qty > 0)),
     }
@@ -313,12 +322,16 @@ def invoice_number_exists(invoice_number, *, exclude_invoice_id=None) -> bool:
 
 
 def invoice_identity_for_number(invoice_number, *, exclude_invoice_id=None) -> int | None:
-    """One indexed lookup in the existing workspace-wide uniqueness scope."""
+    """Find the one non-deleted owner of a normalized business reference.
+
+    Cancelled invoices still reserve their number. Deleted history keeps its
+    original number and is resolved only through its permanent Invoice ID.
+    """
     _, norm = normalize_invoice_number(invoice_number)
-    statement = select(Invoice.id).where(Invoice.invoice_number_norm == norm)
+    statement = select(Invoice.id).where(Invoice.invoice_number_norm == norm, Invoice.is_deleted.is_(False))
     if exclude_invoice_id is not None:
         statement = statement.where(Invoice.id != exclude_invoice_id)
-    return db.session.execute(statement.limit(1)).scalar_one_or_none()
+    return db.session.execute(statement).scalar_one_or_none()
 
 
 def searchable_orders(user, query: str, *, limit: int = 20) -> list[dict]:
@@ -447,9 +460,12 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
     requested_by_line: dict[int, int] = defaultdict(int)
     normalized_group_lines: list[list[dict]] = []
     for group_index, group in enumerate(groups, start=1):
+        if bulk:
+            invoice_date = bulk_invoice_date(group.get('invoice_date'))
+            if invoice_date is None:
+                raise InvoiceValidationError(f"Invoice Date is required for Invoice {clean_text(group.get('invoice_number')) or group_index}.")
+            group = {**group, 'invoice_date': invoice_date}
         header = _header_from_payload(group)
-        if bulk and not group.get('invoice_date'):
-            header['invoice_date'] = None
         if bulk and not group.get('currency'):
             header['currency'] = None
         if header['currency'] is not None and (len(header['currency']) != 3 or not header['currency'].isascii() or not header['currency'].isalpha()):
@@ -503,7 +519,8 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
         raise InvoiceValidationError("Repeated Invoice Number groups must be combined into one Invoice Header.")
     existing = set()
     for batch in chunks(sorted(norms)):
-        existing.update(db.session.execute(select(Invoice.invoice_number_norm).where(Invoice.invoice_number_norm.in_(batch))).scalars())
+        existing.update(db.session.execute(select(Invoice.invoice_number_norm).where(
+            Invoice.invoice_number_norm.in_(batch), Invoice.is_deleted.is_(False))).scalars())
     if existing:
         duplicate = next(header["invoice_number"] for header in normalized_headers if header["invoice_number_norm"] in existing)
         raise InvoiceValidationError(f"Invoice number already exists: {duplicate}.")
@@ -754,6 +771,8 @@ def update_invoice_header(*, invoice_id: int, actor_id: int, payload: dict) -> I
     invoice = db.session.execute(select(Invoice).where(Invoice.id == invoice_id).with_for_update()).scalar_one_or_none()
     if invoice is None:
         raise InvoiceValidationError("Invoice was not found.")
+    if invoice.is_deleted:
+        raise InvoiceValidationError("Deleted Invoice is read-only.")
     if invoice.status != INVOICE_STATUS_ACTIVE:
         raise InvoiceValidationError("Cancelled Invoice is read-only.")
     try:
@@ -801,6 +820,7 @@ def _optional_bool(value):
 def _raw_header_values(row: dict) -> dict:
     """Normalized optional bulk Header values; blank means unspecified."""
     return {
+        "invoice_date": bulk_invoice_date(row.get("invoice_date")),
         "receipt": _optional_bool(row.get("receipt")),
         "asn_number": optional_text(row.get("asn_number"), max_length=160),
         "gr_number": optional_text(row.get("gr_number"), max_length=160),
@@ -818,6 +838,8 @@ def _merge_bulk_header(existing: dict, incoming: dict, invoice_number: str) -> d
             continue
         current = merged.get(key)
         if current is not None and current != value:
+            if key == 'invoice_date':
+                raise InvoiceValidationError(f"Conflicting Invoice Dates for Invoice {invoice_number}. Use one Invoice Date for every line in the invoice.")
             raise InvoiceValidationError(f"Conflicting header values for Invoice {invoice_number}.")
         merged[key] = value
     return merged
@@ -910,6 +932,7 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
             "line_number": clean_text(raw.get("line_number"), max_length=80),
             "invoice_number": clean_text(raw.get("invoice_number"), max_length=160),
             "invoice_qty": str(raw.get("invoice_qty") or "").strip(),
+            "invoice_date": str(raw.get("invoice_date") or "").strip(),
             "errors": [],
         }
         result_by_row[idx] = base
@@ -957,10 +980,12 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
     existing_numbers: set[str] = set()
     for batch in chunks(sorted(invoice_norms)):
         existing_numbers.update(db.session.execute(select(Invoice.invoice_number_norm)
-            .where(Invoice.invoice_number_norm.in_(batch))).scalars())
+            .where(Invoice.invoice_number_norm.in_(batch), Invoice.is_deleted.is_(False))).scalars())
     group_errors = {}
     for norm, values in header_values_by_norm.items():
         try:
+            if values.get('invoice_date') is None:
+                raise InvoiceValidationError(f'Invoice Date is required for Invoice {norm}. Enter the actual invoice date.')
             # Group-level Paid/Date validation uses exactly the manual Header contract.
             _header_from_payload(dict(values, invoice_number=norm))
             if require_nupco and values.get('payment_date') and not values.get('paid'):
@@ -975,6 +1000,8 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
     historical_requested: dict[int, int] = defaultdict(int)
     for entry in prepared:
         result = result_by_row[entry["row"]]
+        invoice_date = header_values_by_norm[entry['invoice_number_norm']].get('invoice_date')
+        result['invoice_date'] = invoice_date.isoformat() if invoice_date is not None else None
         row_errors = result["errors"]
         pair=(entry["po_number"], entry["line_number"])
         line = by_pair.get(pair)
@@ -1048,6 +1075,7 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
     if aggregate_errors:
         for result in result_by_row.values():
             line_id = result.get("operations_line_id")
+            line_id = int(line_id) if line_id is not None else None
             if line_id in aggregate_errors:
                 result["errors"].append(aggregate_errors[line_id])
 
@@ -1102,7 +1130,10 @@ def groups_from_bulk_rows(rows: list[dict]) -> list[dict]:
     for norm in ordered_norms:
         group = groups[norm]
         header = merged_headers.get(norm, {})
+        if header.get('invoice_date') is None:
+            raise InvoiceValidationError(f"Invoice Date is required for Invoice {group['invoice_number']}. Enter the actual invoice date.")
         group.update({
+            "invoice_date": header['invoice_date'],
             "receipt": header.get("receipt"),
             "asn_number": header.get("asn_number"),
             "gr_number": header.get("gr_number"),

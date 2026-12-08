@@ -14,7 +14,7 @@ from SIERRA_HEALTHCARE.app.core.excel import excel_report_filename, xlsx_respons
 from SIERRA_HEALTHCARE.app.core.import_identifiers import nupco_identifier
 from SIERRA_HEALTHCARE.app.core.pagination import paginate
 from SIERRA_HEALTHCARE.app.core.security import module_permissions, permission_required
-from SIERRA_HEALTHCARE.app.core.timezone import format_business_datetime
+from SIERRA_HEALTHCARE.app.core.timezone import business_today, format_business_datetime
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice, InvoiceLine
 from SIERRA_HEALTHCARE.app.modules.invoices.queries import invoice_export_lines_statement, invoice_line_list_statement, invoice_quantity_filter, visible_lines_statement
@@ -169,7 +169,7 @@ def add_invoice():
 def bulk_entry():
     return render_template(
         "invoices/bulk.html", invoice_permissions=module_permissions(current_user, PERMISSION_KEY),
-        money_hidden=_money_hidden(),
+        money_hidden=_money_hidden(), invoice_business_date=business_today().isoformat(),
     )
 
 

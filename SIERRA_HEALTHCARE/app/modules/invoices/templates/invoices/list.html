@@ -1,6 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% block title %}{{ 'Invoice Full View' if invoice_detail_page else 'Operations · Invoicing' }} · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}?v=0282">{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}?v=0286">{% endblock %}
 {% block content %}
 <section id="invoiceWorkspace" class="iv-workspace{{ ' iv-detail-page' if invoice_detail_page }}" data-invoice-detail-page="{{ 'true' if invoice_detail_page else 'false' }}" data-unsaved-changes="false">
   <header class="iv-heading">
@@ -28,10 +28,11 @@
         <label><span>Invoice date from</span><input id="invoiceFilter_date_from" name="date_from" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date></label>
         <label><span>Invoice date to</span><input id="invoiceFilter_date_to" name="date_to" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date></label>
         <label><span id="invoiceDocumentFilterLabel">GR Status</span><select id="invoiceDocumentFilter" name="gr_status"><option value="">All GR statuses</option><option value="NO">No GR / POD</option><option value="POD">POD</option><option value="GR">GR</option></select></label>
-        <label><span>Workflow Status</span><select name="workflow_status" id="invoiceWorkflowFilter"><option value="">All workflow statuses</option></select></label>
+        <label><span>Next Action</span><select name="workflow_status" id="invoiceWorkflowFilter"><option value="">All next actions</option></select></label>
         <label><span id="invoicePaymentFilterLabel">Payment Status</span><select id="invoicePaymentFilter" name="payment_status"><option value="">All payments</option><option value="PENDING">Pending</option><option value="UNPAID">Not Fully Paid</option><option value="PARTIAL">Partially Paid</option><option value="PAID">Paid</option></select></label>
         <label for="invoiceDeliveryFilter"><span>Physical Delivery</span><select id="invoiceDeliveryFilter" name="delivery_status"><option value="">All physical delivery statuses</option><option value="PENDING_TRANSFER_OUT">New invoices · Pending Transfer Out</option><option value="PARTIALLY_COVERED">Partially Covered</option><option value="FULLY_COVERED">Fully Covered</option><option value="HISTORICAL_EXEMPT">Historical Exempt</option><option value="REVIEW">Delivery Classification Review</option></select></label>
         <label id="invoiceActiveCancellationFilter"><span>Cancellation Status</span><select id="invoiceFilter_cancellation_status" name="cancellation_status"><option value="">All active invoices</option><option value="NONE">Active</option><option value="PARTIAL">Partially Cancelled</option></select></label>
+        <label data-cancelled-filter hidden><span>Status</span><select id="invoiceCancelledStatus" name="cancelled_status" disabled><option value="all">All</option><option value="cancelled">Cancelled</option><option value="deleted">Deleted</option></select></label>
         <label data-cancelled-filter hidden><span>Cancellation date from</span><input id="invoiceCancelledFrom" name="cancelled_from" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date disabled></label>
         <label data-cancelled-filter hidden><span>Cancellation date to</span><input id="invoiceCancelledTo" name="cancelled_to" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date disabled></label>
         <label data-cancelled-filter hidden><span>Cancelled By</span><input id="invoiceCancelledBy" name="cancelled_by" type="search" maxlength="200" placeholder="User name" disabled></label>
@@ -77,17 +78,22 @@
 </dialog>
 <dialog class="iv-dialog" id="invoiceCancelDialog" aria-labelledby="invoiceCancelTitle">
   <form id="invoiceCancelForm" novalidate>
-    <header class="iv-dialog-head"><div><h2 id="invoiceCancelTitle">Cancel Invoice</h2><p id="invoiceCancelSubtitle"></p></div><button type="button" class="btn btn-secondary" data-iv-cancel-close aria-label="Close cancellation popup">×</button></header>
+    <header class="iv-dialog-head"><div><h2 id="invoiceCancelTitle">Cancel Invoice</h2><p id="invoiceCancelSubtitle"></p></div><button type="button" class="btn btn-secondary" id="invoiceCancelClose" data-iv-cancel-close aria-label="Close cancellation popup">×</button></header>
     <div class="iv-dialog-body">
       <div class="iv-warning" id="invoiceCancelWarning"></div>
-      <div class="iv-cancel-modes" role="group" aria-label="Cancellation type"><label><input type="radio" name="cancel_mode" value="full" checked>Full Cancellation</label><label><input type="radio" name="cancel_mode" value="partial">Partial Cancellation</label></div>
+      <div class="iv-cancel-modes" id="invoiceCancelModes" role="group" aria-label="Cancellation type">
+        <label for="invoiceCancelModePartial"><input id="invoiceCancelModePartial" type="radio" name="cancel_mode" value="partial"><span><strong>Partial Cancellation</strong><small>Cancel selected quantities</small></span></label>
+        <label for="invoiceCancelModeFull"><input id="invoiceCancelModeFull" type="radio" name="cancel_mode" value="full" checked><span><strong>Full Cancellation</strong><small>Cancel invoice and retain its number</small></span></label>
+        <label for="invoiceCancelModeDelete"><input id="invoiceCancelModeDelete" type="radio" name="cancel_mode" value="delete"><span><strong>Cancel &amp; Delete Invoice</strong><small>Cancel invoice and release its number for reuse</small></span></label>
+      </div>
+      <p id="invoiceDeleteBlocked" class="iv-cancel-safety" role="status" hidden></p>
       <div class="iv-table-scroll" id="invoiceCancelTable"></div>
-      <div class="iv-cancel-totals"><div><small>Current Invoice Value including VAT</small><strong id="invoiceCancelCurrent"></strong></div><div><small>Cancellation Amount including VAT</small><strong id="invoiceCancelAmount"></strong></div><div><small>Remaining Invoice Value including VAT</small><strong id="invoiceCancelRemaining"></strong></div></div>
-      <label for="invoiceCancelReason">Cancellation Reason <span aria-hidden="true">*</span></label><textarea id="invoiceCancelReason" maxlength="4000" rows="3" required placeholder="Enter the reason for cancelling this invoice or selected quantities…"></textarea>
+      <div class="iv-cancel-totals" id="invoiceCancelTotals"><div><small>Current Invoice Value including VAT</small><strong id="invoiceCancelCurrent"></strong></div><div><small>Cancellation Amount including VAT</small><strong id="invoiceCancelAmount"></strong></div><div><small>Remaining Invoice Value including VAT</small><strong id="invoiceCancelRemaining"></strong></div></div>
+      <label for="invoiceCancelReason" id="invoiceCancelReasonLabel">Cancellation Reason <span aria-hidden="true">*</span></label><textarea id="invoiceCancelReason" maxlength="4000" rows="3" required placeholder="Enter the reason for cancelling this invoice or selected quantities…"></textarea>
       <label id="invoiceReconcileLabel" class="iv-reconcile" hidden><input type="checkbox" id="invoiceReconcileConfirm">I acknowledge that the recorded external or financial correction must be reconciled separately.</label>
       <div id="invoiceCancelError" class="iv-error" role="alert" hidden></div>
     </div>
-    <footer class="iv-dialog-foot"><button type="button" class="btn btn-secondary" data-iv-cancel-close>Back</button><button type="submit" class="btn iv-danger" id="invoiceCancelConfirm" disabled>Confirm Cancellation</button></footer>
+    <footer class="iv-dialog-foot"><button type="button" class="btn btn-secondary" id="invoiceCancelBack" data-iv-cancel-close>Back</button><button type="submit" class="btn iv-danger" id="invoiceCancelConfirm" disabled>Confirm Cancellation</button></footer>
   </form>
 </dialog>
 <div id="invoiceToast" class="iv-toast" role="status" aria-live="polite" hidden></div>
@@ -104,5 +110,5 @@
 <script id="invoiceOperationsConfig" type="application/json">{{ invoice_workspace_bootstrap|tojson }}</script>
 <script>window.INVOICE_LIST_CONFIG={{ {"userId":current_user.id|string,"excelPreviewUrl":url_for("invoices.excel_preview"),"excelSaveUrl":url_for("invoices.excel_save"),"excelErrorsUrl":url_for("invoices.excel_errors")} | tojson }};</script>
 <script src="{{ url_for('static',filename='js/invoices_list.js') }}" defer></script>
-<script src="{{ url_for('static',filename='js/operations_invoicing.js') }}?v=0282" defer></script>
+<script src="{{ url_for('static',filename='js/operations_invoicing.js') }}?v=0286" defer></script>
 {% endblock %}

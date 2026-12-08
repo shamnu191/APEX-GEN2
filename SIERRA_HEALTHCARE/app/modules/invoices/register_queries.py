@@ -91,7 +91,7 @@ def _membership(rows,key):
 
 
 def requires_projection(filters, *, include_queue=True):
-    if any(filters.get(key) for key in ('workflow_status','delivery_status')):return True
+    if any(filters.get(key) for key in ('workflow_status','delivery_status','next_action','next_action_key')):return True
     queue=str(filters.get('queue') or 'all') if include_queue else 'all'
     if queue not in ('all','no_gr_pod','pod_received','gr_received','partial','cancelled','paid','unpaid','partially_paid'):return True
     return str(filters.get('sort') or 'newest')=='oldest_pending'
@@ -170,8 +170,13 @@ def candidate_ids(user,filters, *, include_queue=True, include_categories=True, 
     if invoice_ids is not None:stmt=stmt.where(Invoice.id.in_(invoice_ids))
     if include_sort:stmt=stmt.add_columns(Invoice.invoice_date,Invoice.created_at)
     stmt=stmt.where(cancelled if sublist=='cancelled' else not_(cancelled))
-    status=str(filters.get('status') or '').upper()
-    if status in ('ACTIVE','CANCELLED'):stmt=stmt.where(Invoice.status==status)
+    status=str(filters.get('cancelled_status') or filters.get('status') or '').upper()
+    if status=='DELETED':stmt=stmt.where(Invoice.is_deleted.is_(True))
+    elif status=='CANCELLED':stmt=stmt.where(Invoice.status=='CANCELLED',Invoice.is_deleted.is_(False))
+    elif status=='ACTIVE':stmt=stmt.where(Invoice.status=='ACTIVE',Invoice.is_deleted.is_(False))
+    elif status not in ('','ALL'):
+        from .services import InvoiceValidationError
+        raise InvoiceValidationError('Choose All, Cancelled or Deleted invoices.')
     currency=str(filters.get('currency') or '').upper()
     if currency:stmt=stmt.where(Invoice.currency==currency)
     if any(filters.get(key) for key in ('cancelled_from','cancelled_to','cancelled_by')):

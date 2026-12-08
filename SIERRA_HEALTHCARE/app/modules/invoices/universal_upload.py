@@ -376,7 +376,7 @@ def _invoices(norms, source_lines=()):
         InvoiceLine.line_value, InvoiceLine.sales_rep_user_id, InvoiceLine.sales_rep_name_snapshot,
         InvoiceLine.effective_qty, InvoiceLine.effective_value, InvoiceLine.financial_review_required)
     for batch in chunks(sorted(norms)):
-        stmt = (select(Invoice).where(Invoice.invoice_number_norm.in_(batch))
+        stmt = (select(Invoice).where(Invoice.invoice_number_norm.in_(batch), Invoice.is_deleted.is_(False))
             .execution_options(populate_existing=True))
         headers = {}
         for invoice in db.session.scalars(stmt).unique():
@@ -807,7 +807,8 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
             if historical:
                 wf=historical_upload.prepare(user,operation_type=group['operation_type'],values=values,
                     invoice=invoice,invoice_date=group['invoice_date'],context=context,consolidated=True,
-                    components=group['reference_components'],automatic=group['auto_values'],unknown=group['unknown_values'])
+                    components=group['reference_components'],automatic=group['auto_values'],unknown=group['unknown_values'],
+                    operation_types=group['operation_types'],currency=group['currency'])
             else:
                 wf=preview_import_workflow(user,operation_type=group['operation_type'],values=values,
                     invoice=invoice,po_ids=group['po_ids'],invoice_date=group['invoice_date'],
@@ -827,6 +828,7 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
         merged=wf.get('values') or values
         shared=dict(invoice_date=group['invoice_date'],currency=group['currency'],invoice_po_type=group['invoice_po_type'],
             workflow_status=wf.get('workflow_status'),workflow_label=wf.get('workflow_label') or wf.get('label'),
+            next_action_key=wf.get('next_action_key'),next_action_label=wf.get('next_action_label'),next_action_tone=wf.get('next_action_tone'),
             reference_status=wf.get('reference_status'),reference_status_label=wf.get('reference_status_label'),
             references=_json(merged),historical_auto_fields=wf.get('historical_auto_fields',[]),
             historical_status_values=wf.get('historical_status_values',{}),gr_status=merged.get('gr_status','NO'),

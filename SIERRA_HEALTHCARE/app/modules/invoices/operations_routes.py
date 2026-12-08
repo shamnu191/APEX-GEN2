@@ -10,7 +10,8 @@ from SIERRA_HEALTHCARE.app.extensions import db
 from . import operations_services as service
 from .services import InvoiceValidationError
 
-FILTER_KEYS=('action_required','sublist','q','operation_type','po_number','area','facility','date_from','date_to','cancelled_from','cancelled_to','cancelled_by','gr_status','workflow_status','payment_status','cancellation_status','delivery_status','queue','sort','page','per_page','status','missing','receipt','currency','selected','view','option_kind','option_q')
+FILTER_KEYS=('action_required','sublist','q','operation_type','po_number','area','facility','date_from','date_to','cancelled_from','cancelled_to','cancelled_by','cancelled_status','gr_status','workflow_status','next_action','next_action_key','payment_status','cancellation_status','delivery_status','queue','sort','page','per_page','status','missing','receipt','currency','selected','view','option_kind','option_q')
+MUTATION_CONTEXT_KEYS=frozenset(('sublist','view_filters','visible_ids'))
 
 
 def filters():
@@ -48,7 +49,7 @@ def bootstrap(sublist='all',full_view=False,detail_id=None):
             'operations_module':workspace_url_for('auth.module_hub',module_key='operations'),
             'view_preferences':url_for('invoices.api_view_preferences'),
             'export':url_for('invoices.export_invoices'),'detail_template':url_for('invoices.api_detail',invoice_id=0).replace('/0/','/{id}/'),
-            **{key+'_template':url_for('invoices.api_'+key,invoice_id=0).replace('/0/','/{id}/') for key in ('gr','workflow','remarks','cancellations','review')},
+            **{key+'_template':url_for('invoices.api_'+key,invoice_id=0).replace('/0/','/{id}/') for key in ('gr','workflow','remarks','cancellations','delete','review')},
             'remark_remove_template':url_for('invoices.api_remark_remove',invoice_id=0,remark_id=1).replace('/0/','/{id}/').replace('/1/remove','/{remark_id}/remove'),
             'add':url_for('invoices.add_invoice'),'bulk':url_for('invoices.bulk_entry'),'all':url_for('invoices.list_invoices')}}
 
@@ -64,8 +65,9 @@ def render_register(sublist=None,*,detail_id=None):
         return_filters={key:value for key,value in filters().items() if value and key not in ('option_kind','option_q')}
         return_filters.update(sublist=sublist,selected=str(detail_id))
         return_url=url_for('invoices.list_invoices',**return_filters)
-        context['page_navigation']={'kind':'detail','list_url':url_for('invoices.list_invoices'),
-            'back_url':return_url,'label':'Invoices','workspace':current_workspace(),'endpoint':request.endpoint}
+        # The global Back action belongs to the authorized parent module. The
+        # selected invoice has its own local return-to-register action.
+        context['invoice_register_return_url']=return_url
     return render_template('invoices/list.html',invoice_workspace_bootstrap=bootstrap(sublist,full_view,detail_id),
         invoice_permissions=module_permissions(current_user,'invoices'),money_hidden=service.permissions(current_user)['money_hidden'],
         filters=filters(),full_view=full_view,invoice_detail_page=detail_id is not None,**context),200,{'Cache-Control':'no-store, private'}
@@ -167,7 +169,16 @@ def register_routes(bp):
         payload=request.get_json(silent=True)
         if not isinstance(payload,dict):return fail(InvoiceValidationError('A valid JSON form is required.'),400)
         try:
+            if 'sublist' in payload and not isinstance(payload['sublist'],str):
+                raise InvoiceValidationError('The current invoice sublist must be valid text.')
             sublist=service.normalize_sublist(payload.get('sublist') or request.args.get('sublist','all'))
+            visible=payload.get('visible_ids',[])
+            if not isinstance(visible,list) or len(visible)>500:
+                raise InvoiceValidationError('At most 500 visible invoice identities may be refreshed.')
+            if any(type(value) not in (int,str) for value in visible):
+                raise InvoiceValidationError('Visible invoice identities must be exact integer IDs.')
+            visible=[str(service.integer(value,'Visible invoice ID')) for value in visible]
+            payload={**payload,'visible_ids':visible}
             inline=True
             before=None
             related_before={}
@@ -181,7 +192,7 @@ def register_routes(bp):
                 # Validate filters and capture the previous visible state before
                 # a write. Both projections are bounded to this invoice ID.
                 before=service.listing_state(current_user,invoice_id,current_filters)
-                if handler is service.update_workflow and before['card']['operation_type']=='marketplace':
+                if handler is service.update_workflow and 'marketplace' in before['card'].get('workflow_families',()):
                     grants=service.permissions(current_user)
                     if not any(grants[key] for key in ('workflow','payment','gr')):
                         raise PermissionError('You do not have permission to update this invoice workflow.')
@@ -193,10 +204,14 @@ def register_routes(bp):
                         expected_version=payload['expected_version'])
                     before=service.listing_state(current_user,invoice_id,current_filters)
                     related_ids,aggregate_ids=service.marketplace_listing_targets(invoice_id,payload)
-                    related_before={identity:service.listing_state(current_user,identity,current_filters)
-                        for identity in related_ids}
+                    from .register_services import listing_states
+                    related_before=listing_states(current_user,related_ids,current_filters)
                     aggregate_before=service.listing_aggregate_state(current_user,aggregate_ids,current_filters)
-            invoice=handler(current_user,invoice_id,payload)
+            # UI refresh context is validated independently of business edits.
+            # Review and deletion retain their strict service allowlists.
+            business_payload=({key:value for key,value in payload.items() if key not in MUTATION_CONTEXT_KEYS}
+                if handler in (service.review_invoice,service.delete_invoice) else payload)
+            invoice=handler(current_user,invoice_id,business_payload)
             db.session.flush()
             data=service.detail_data(current_user,invoice_id,sublist)
             result=dict(ok=True,message='Saved successfully.',invoice=data,version=int(invoice.workflow_version))
@@ -206,8 +221,11 @@ def register_routes(bp):
                     'card':after['card'],'previous_card':before['card'],
                     'summary_before':before['summary'],'summary_after':after['summary']}
                 related=[]
+                if related_before:
+                    from .register_services import listing_states
+                    related_after=listing_states(current_user,related_before,current_filters)
                 for identity,old in related_before.items():
-                    current=service.listing_state(current_user,identity,current_filters)
+                    current=related_after[identity]
                     if current!=old:
                         related.append({'matches':current['matches'],'matched_before':old['matches'],
                             'card':current['card'],'previous_card':old['card'],
@@ -216,7 +234,8 @@ def register_routes(bp):
                 if aggregate_ids is not None:
                     result['aggregate_updates']={'before':aggregate_before,
                         'after':service.listing_aggregate_state(current_user,aggregate_ids,current_filters)}
-                if handler is service.cancel_invoice and getattr(invoice,'_cancellation_replayed',False):
+                if (handler in (service.cancel_invoice,service.delete_invoice) and
+                        (getattr(invoice,'_cancellation_replayed',False) or getattr(invoice,'_deletion_replayed',False))):
                     result['replayed']=True
                     result['listing_absolute']=service.listing_absolute_state(current_user,current_filters)
             db.session.commit()
@@ -252,6 +271,11 @@ def register_routes(bp):
     @login_required
     @view
     def api_cancellations(invoice_id):return mutation(service.cancel_invoice,invoice_id)
+
+    @bp.post('/<int:invoice_id>/delete')
+    @login_required
+    @view
+    def api_delete(invoice_id):return mutation(service.delete_invoice,invoice_id)
 
     @bp.post('/<int:invoice_id>/review')
     @login_required

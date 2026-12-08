@@ -1,5 +1,6 @@
 """Content-level back links. Authorization stays in the existing route policies."""
 from flask import request
+from apex_runtime.compact_navigation import compact_page_content
 from werkzeug.routing import BuildError
 
 # Deep routes outside the registered list's active endpoint family.
@@ -41,7 +42,7 @@ PREFIX_PARENTS = (("procurement_update.", "procurement.my_orders"),
 def page_navigation(modules):
     from SIERRA_LIFE.app.core.workspaces import workspace_url_for, current_workspace
     endpoint = request.endpoint or ""
-    if not endpoint or endpoint.startswith(("auth.", "home.", "workspaces.", "static")) or endpoint == "index":
+    if not endpoint or endpoint.startswith(("home.", "workspaces.", "static")) or endpoint in {"index", "auth.login", "auth.logout", "auth.forgot_password", "auth.change_password", "auth.choose_workspace", "auth.enter_workspace", "auth.module_hub", "auth.modules_page"}:
         return None
     links = [(module, link) for module in modules for link in module.get("links", ())]
     by_endpoint = {link["endpoint"]: (module, link) for module, link in links}
@@ -62,9 +63,9 @@ def page_navigation(modules):
     module, link = choice
     try:
         list_url = workspace_url_for(link["endpoint"])
-        back_url = workspace_url_for("auth.module_hub", **module["landing_kwargs"]) if is_main else list_url
+        back_url = workspace_url_for("auth.module_hub", **module["landing_kwargs"])
     except BuildError:
         return None
     return {"kind": "main" if is_main else "detail", "list_url": list_url,
-            "back_url": back_url, "label": (module["name"] + " Modules") if is_main else LABELS.get(link["endpoint"], link["label"]),
+            "back_url": back_url, "label": module["name"], "module_key": module["key"],
             "workspace": current_workspace(), "endpoint": endpoint}

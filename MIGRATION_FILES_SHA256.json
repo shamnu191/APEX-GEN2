@@ -199,6 +199,8 @@
   "SIERRA_HEALTHCARE/migrations/versions/20261207_0279_quick_modules.py": "8b7c4130ecabe6e033a613c1b8fee565a7aa9aa9f842f1605fc3914c0cc0d465",
   "SIERRA_HEALTHCARE/migrations/versions/20261207_0280_invoice_paging.py": "4c4c6e45e4ae21b5a9db3e2d09a206e53ad6c42829b901296b54a1d488760d01",
   "SIERRA_HEALTHCARE/migrations/versions/20261207_0281_stock_indexes.py": "bf4ce68473efdc79ca04655abc20e5c8b090b80f8987fdf7bf7428d50c6cb414",
+  "SIERRA_HEALTHCARE/migrations/versions/20261208_0284_reference_status.py": "1a60799cb8fbe2151ea71ee8047c221459954c40b2f299566b21bc8ccd8a4d6a",
+  "SIERRA_HEALTHCARE/migrations/versions/20261208_0285_invoice_delete.py": "354f528a0438d44a80720aa04472f0180e94127ae3a1f447960ec183299cf841",
   "SIERRA_HEALTHCARE/migrations_life/env.py": "6b159ec8edd093b50b84a7680892d49945a1e2252e4ab1293c41412a832cb6c4",
   "SIERRA_HEALTHCARE/migrations_life/schema/life_0001_business.sql": "0a208dc384dee39cfe95aa5f0102ec606e79de1ce01ccd3d95a85562a074078a",
   "SIERRA_HEALTHCARE/migrations_life/schema/life_0001_extensions.sql": "654219d213b9ca2863cacc4e7cf951c4a7fae093734b8bc773c7e9c9e1c37ac8",
@@ -361,5 +363,6 @@
   "SIERRA_LIFE/migrations_life/versions/life_0011_proposal_terms.py": "8f6b1da52afd10949089bba2f4d9e22f679fe8fbe6c0988a4b9a63c2d5496110",
   "SIERRA_LIFE/migrations_life/versions/life_0012_stock_lifecycle.py": "b308798b70b6654bd4f84291a3ee778bb9fceab041f0e01aa6acac2e26877602",
   "SIERRA_LIFE/migrations_life/versions/life_0013_notification_state.py": "3fa169d89e4825a27f54e9f4564f7a10f458693de374db3ea0573c4e85c304c7",
-  "SIERRA_LIFE/migrations_life/versions/life_0014_quick_modules.py": "6cb6643527edc7d6c7ddab9ba6a71ab748fb9380a815e4da24359db1369a3117"
+  "SIERRA_LIFE/migrations_life/versions/life_0014_quick_modules.py": "6cb6643527edc7d6c7ddab9ba6a71ab748fb9380a815e4da24359db1369a3117",
+  "SIERRA_HEALTHCARE/migrations/versions/20261208_0286_reference_empty.py": "fb628d1439e72d5dbbb1964499ba14c4322013a2ec3e4c49ea58cc345cbcfde9"
 }

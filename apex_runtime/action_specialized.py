@@ -4,6 +4,9 @@ from sqlalchemy import and_, exists, false, func, literal, not_, or_, select
 from .action_providers import BOTH, HC, LIFE, columns, confirmation_stages
 from .notification_projection import source_id_predicate, source_id_statement
 
+INVOICE_STAGE_ALIASES = {'asn_gr_pending':'gr_pending','waiting_gr':'nupco_gr_pending',
+    'rgr_awaiting_gr':'nupco_gr_pending','correction_required':'hospital_upload_rejected'}
+
 
 def _invoice_register(ctx, service):
     ids=ctx.source_ids('invoice')
@@ -19,14 +22,16 @@ def invoice(ctx, operation, stage, capability='workflow'):
     permissions=ctx.cached('invoice_rights',lambda:service.permissions(ctx.user))
     if not permissions['view'] or not permissions.get(capability):return None
     register=ctx.cached('invoice_register',lambda:_invoice_register(ctx,service))
-    predicate=and_(register.c.operation_type==operation,register.c.workflow_status==stage)
-    if stage=='waiting_gr' and not permissions['gr']:
-        predicate=and_(predicate,register.c.gr_status=='GR')
-    if stage=='asn_gr_pending':
-        predicate=and_(register.c.operation_type==operation,register.c.gr_status.in_(('NO','POD')),register.c.workflow_status.notin_(('paid','cancelled','review_required')))
-    if stage=='awaiting_upload':
-        predicate=and_(predicate,register.c.gr_status!='GR' if capability=='gr' else register.c.gr_status=='GR')
-    return select(*columns(register.c.id,register.c.invoice_number,register.c.workflow_status,register.c.created_at,
+    actual_stage=INVOICE_STAGE_ALIASES.get(stage,stage)
+    predicate=and_(register.c.operation_type==operation,register.c.next_action_key==actual_stage)
+    if stage=='awaiting_upload' and capability=='gr':
+        # Retain this legacy provider identity; the canonical GR provider now
+        # owns receipt requests and prevents two copies of the same action.
+        predicate=false()
+    if operation=='direct_customers' and stage=='payment_pending':
+        # Customer POD Next Action and its independent payment queue coexist.
+        predicate=and_(register.c.operation_type==operation,service.queue_predicate(register,'payment_pending'))
+    return select(*columns(register.c.id,register.c.invoice_number,register.c.next_action_key,register.c.created_at,
         cycle=register.c.workflow_version)).where(predicate)
 
 
@@ -209,12 +214,34 @@ def register_specialized(add):
     stages={
         'asn': [('asn_gr_pending','Record separate GR receipt','gr'),('reference_missing','Record ASN references','workflow'),('waiting_gr','Record NUPCO GR','workflow'),('ready_invoice_upload','Record invoice submission','workflow')],
         'rgr': [('gr_pending','Record GR receipt','gr'),('proforma_missing','Record Proforma','workflow'),('ready_rgr','Record RGR','workflow'),('rgr_awaiting_gr','Record NUPCO GR','workflow'),('ready_invoice_upload','Record invoice submission','workflow')],
-        'marketplace': [('gr_pending','Record GR receipt','gr'),('ready_marketplace','Submit / join Marketplace','workflow'),('marketplace_submitted','Record NUPCO GR','workflow'),('ready_invoice_upload','Record final invoice submission','workflow'),('submission_limit','Review submission capacity','workflow')],
+        'marketplace': [('gr_pending','Record GR receipt','gr'),('ready_marketplace','Submit / join Marketplace','workflow'),('marketplace_submitted','Approve Marketplace / record NUPCO GR','workflow'),('ready_invoice_upload','Record final invoice submission','workflow'),('submission_limit','Review submission capacity','workflow')],
         'hospital': [('awaiting_upload','Record Hospital GR receipt','gr'),('awaiting_upload','Record Hospital upload','workflow'),('gr_pending','Record Hospital GR receipt','gr'),('awaiting_hospital_approval','Record Hospital approval','workflow'),('correction_required','Correct rejected submission','workflow')],
     }
+    stages['asn'] += [('missing_delivery_date','Record ASN Delivery Date','workflow'),('asn_rejected','Correct rejected ASN','workflow')]
+    stages['rgr'] += [('proforma_rejected','Correct rejected Proforma ASN','workflow'),('rgr_awaiting_approval','Approve RGR / record NUPCO GR','workflow'),('rgr_rejected','Correct rejected RGR','workflow')]
+    stages['marketplace'] += [('marketplace_rejected','Correct rejected Marketplace reference','workflow'),('nupco_gr_pending','Record NUPCO GR','workflow')]
+    for family in ('asn','rgr','marketplace'):
+        stages[family] += [('nupco_gr_rejected','Correct rejected NUPCO GR','workflow'),('invoice_upload_rejected','Correct rejected invoice submission','workflow')]
     for operation,label,family in operations:
-        for stage,action,capability in stages[family]+[('payment_pending','Record payment','payment')]:
+        for stage,action,capability in stages[family]+[('payment_pending','Record payment','payment'),('partially_paid','Record remaining payment','payment')]:
             identifier='invoices.'+operation+'.'+stage+('.gr' if stage=='awaiting_upload' and capability=='gr' else '')
             add(identifier,'invoices',label,action,partial(invoice,operation=operation,stage=stage,capability=capability),'invoices.'+operation,
-                argument='selected',targets={'invoice':'id'},workspaces=HC,permission=('invoices','invoices_'+capability),params={} if stage=='asn_gr_pending' else {'workflow_status':stage})
+                argument='selected',targets={'invoice':'id'},workspaces=HC,permission=('invoices','invoices_'+capability),params={'next_action':INVOICE_STAGE_ALIASES.get(stage,stage)})
+    mixed_stages={}
+    for choices in stages.values():
+        for stage,action,capability in choices:
+            if stage=='awaiting_upload' and capability=='gr':continue
+            mixed_stages.setdefault(INVOICE_STAGE_ALIASES.get(stage,stage),(action,capability))
+    mixed_stages.update(payment_pending=('Record payment','payment'),partially_paid=('Record remaining payment','payment'))
+    for stage,(action,capability) in mixed_stages.items():
+        add('invoices.mixed.'+stage,'invoices','Invoices · Multiple',action,
+            partial(invoice,operation='mixed',stage=stage,capability=capability),'invoices.list_invoices',
+            argument='selected',targets={'invoice':'id'},workspaces=HC,permission=('invoices','invoices_'+capability),
+            params={'operation_type':'mixed','next_action':stage})
+    add('invoices.direct_customers.pod_pending','invoices','Direct Customers','Record customer POD',
+        partial(invoice,operation='direct_customers',stage='pod_pending',capability='gr'),'invoices.direct_customers',
+        argument='selected',targets={'invoice':'id'},workspaces=HC,permission=('invoices','invoices_gr'),params={'next_action':'pod_pending'})
+    add('invoices.direct_customers.payment_pending','invoices','Direct Customers','Record outstanding customer payment',
+        partial(invoice,operation='direct_customers',stage='payment_pending',capability='payment'),'invoices.direct_customers',
+        argument='selected',targets={'invoice':'id'},workspaces=HC,permission=('invoices','invoices_payment'),params={'payment_status':'UNPAID'})
     add('invoices.review','invoices','Invoices','Review conflicting invoice information',invoice_review,'invoices.list_invoices',argument='selected',targets={'invoice':'id'},workspaces=HC,permission=('invoices','invoices_workflow'),params={'workflow_status':'review_required'})

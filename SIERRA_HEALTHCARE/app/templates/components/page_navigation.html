@@ -1,5 +1,5 @@
-{% if page_navigation %}
-<nav id="apexPageNavigation" class="page-return-nav" aria-label="Page navigation" data-page-navigation data-kind="{{ page_navigation.kind }}" data-list-url="{{ page_navigation.list_url }}" data-actor="{{ current_user.id }}" data-workspace="{{ page_navigation.workspace }}">
-<a id="apexPageBack" class="btn btn-secondary page-return-link" href="{{ page_navigation.back_url }}">← Back to {{ page_navigation.label }}</a>
+{% if compact_module_navigation %}
+<nav id="apexPageNavigation" class="apex-compact-navigation" aria-label="Parent module navigation" data-page-navigation data-compact-module-back data-kind="{{ compact_module_navigation.kind }}" data-list-url="{{ compact_module_navigation.list_url }}" data-module-key="{{ compact_module_navigation.module_key }}" data-actor="{{ current_user.id }}" data-workspace="{{ compact_module_navigation.workspace }}">
+<a id="apexPageBack" class="apex-compact-back" href="{{ compact_module_navigation.back_url }}"><span aria-hidden="true">←</span><span>Back to {{ compact_module_navigation.label }}</span></a>
 </nav>
 {% endif %}

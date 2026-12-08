@@ -35,6 +35,7 @@ body.invoice-fullscreen-mode:has(.iv-workspace) .app-shell,body.invoice-fullscre
 .iv-records{display:flex;flex-direction:column;gap:6px;flex:1 1 0;min-height:0;overflow:auto;padding:9px 10px 10px;scrollbar-width:thin;scrollbar-gutter:stable;overscroll-behavior-y:auto}
 .iv-record{display:flex;flex-direction:column;gap:5px;width:100%;min-width:0;flex:0 0 auto;background:var(--iv-soft);border:1px solid var(--apex-border-strong);border-radius:13px;padding:9px 10px;color:var(--iv-ink);text-align:left;cursor:pointer;text-decoration:none;box-sizing:border-box}.iv-record:hover{background:var(--apex-row-hover);border-color:var(--iv-primary)}.iv-record.active{background:linear-gradient(110deg,var(--apex-primary-soft),var(--iv-surface));border-color:var(--iv-primary);box-shadow:inset 0 0 0 1px var(--iv-primary)}
 .iv-record-row{display:flex;justify-content:space-between;align-items:center;gap:8px;min-width:0}.iv-record-reference{font-weight:700;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.iv-record-value{font-weight:650;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:auto;color:var(--apex-text-secondary)}
+.iv-record-status-row .iv-record-reference{flex:0 1 auto;min-width:40px}.iv-record-status-row .iv-card-next-action{display:block;flex:0 1 auto;min-width:42px;max-width:52%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;padding:3px 5px}.iv-record-status-row .iv-record-value{flex:none}
 .iv-card-viewport{display:block;width:100%;min-width:0;overflow:hidden}.iv-card-track{display:grid;grid-template-columns:var(--iv-card-columns,140px 100px 100px);width:max-content;min-height:20px;align-items:center}.iv-card-value{display:block;padding:0 7px;line-height:18px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-left:1px solid var(--apex-border-strong);font-size:11px;color:var(--iv-muted);min-width:0}.iv-card-value:first-child{border-left:0;padding-left:0}.iv-card-scroll{margin:0 12px 5px;flex:none;height:14px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:var(--iv-muted) var(--iv-soft)}.iv-card-scroll>div{height:1px}
 .iv-badge{display:inline-flex;align-items:center;justify-content:center;flex:none;max-width:100%;padding:2px 7px;line-height:15px;border-radius:999px;background:var(--apex-info-soft);color:var(--apex-info);font-size:10px;font-weight:600;text-align:center;white-space:normal;overflow:hidden;overflow-wrap:normal}.iv-stage{max-width:78%;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;text-align:left}.iv-badge.good{background:var(--apex-success-soft);color:var(--apex-success)}.iv-badge.warning{background:var(--apex-warning-soft);color:var(--apex-warning)}.iv-badge.danger{background:var(--apex-danger-soft);color:var(--apex-danger)}
 .iv-pagination{display:flex;flex-wrap:wrap;gap:7px;align-items:center;justify-content:space-between;border-top:1px solid var(--iv-border);padding:8px 10px;font-size:10px;color:var(--iv-muted);flex:none;min-width:0}.iv-pages{display:flex;gap:3px;flex-wrap:wrap;align-items:center;min-width:0}.iv-pages button{min-width:23px;height:25px;border:1px solid var(--iv-border);border-radius:7px;background:var(--iv-surface);color:var(--apex-text-secondary);font-size:10px;padding:2px 4px;cursor:pointer}.iv-pages button.current{background:var(--iv-primary);border-color:var(--iv-primary);color:#fff}.iv-pages button:disabled{opacity:.4;cursor:default}.iv-page-size{display:flex;gap:5px;align-items:center;margin-left:auto;white-space:nowrap}.iv-page-size input{appearance:auto;width:64px;min-width:64px;height:29px;min-height:29px;padding:3px 6px;border:1px solid var(--apex-border-strong);border-radius:7px;text-align:center;font-size:11px}.iv-page-info{width:100%;font-size:10px}
@@ -124,3 +125,54 @@ body.invoice-fullscreen-mode:has(.iv-workspace) .app-shell,body.invoice-fullscre
 
 /* The amendment form retains the mounted register behind its dialog. */
 .iv-amend-dialog{width:min(1380px,96vw);max-width:96vw;height:94vh;max-height:94vh;padding:0;overflow:hidden}.iv-amend-dialog[open]{display:flex;flex-direction:column}.iv-amend-dialog .iv-dialog-head{flex:0 0 auto}.iv-amend-dialog iframe{border:0;width:100%;flex:1;min-height:0;background:var(--surface,#fff)}
+
+/* Invoice-level reference corrections use the existing Aurora status editor. */
+.iv-reference-workflow{min-width:0;table-layout:fixed}
+.iv-reference-workflow .iv-reference-label-col{width:17%}
+.iv-reference-workflow .iv-reference-value-col{width:39%}
+.iv-reference-workflow .iv-reference-status-col{width:18%}
+.iv-reference-workflow .iv-reference-date-col{width:16%}
+.iv-reference-workflow .iv-reference-action-col{width:10%}
+.iv-reference-workflow th,.iv-reference-workflow td{width:auto!important;padding:7px 6px;vertical-align:top;overflow-wrap:anywhere}
+.iv-reference-workflow tbody th{font-size:10px;font-weight:600;line-height:1.5;background:var(--iv-soft);color:var(--iv-ink)}
+.iv-reference-workflow tbody th label{display:block}
+.iv-reference-workflow .iv-reference-date{font-size:10px;line-height:31px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.iv-reference-workflow .iv-reference-action{font-size:10px;text-align:center}
+.iv-asn-reference{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:6px;align-items:start}
+.iv-reference-sublabel{display:block;font-size:9px;line-height:1.35;color:var(--iv-muted);margin-bottom:3px;font-weight:500}
+.iv-reference-workflow .iv-asn-reference input,.iv-reference-workflow .iv-asn-reference textarea{padding-inline:6px;font-size:10px}
+.iv-reference-workflow .iv-readonly{min-height:24px;line-height:1.5;padding-block:4px}
+.iv-reference-workflow .iv-reference-status .iv-readonly{font-size:10px;font-weight:600}
+.iv-reference-workflow [data-reference-state="REJECTED"] .iv-reference-status .iv-readonly{color:var(--apex-danger)}
+.iv-reference-workflow [data-reference-state="APPROVED"] .iv-reference-status .iv-readonly{color:var(--apex-success)}
+.iv-reference-workflow [data-reference-state="SUBMITTED"] .iv-reference-status .iv-readonly{color:var(--apex-warning)}
+.iv-approval-source{display:block;font-size:9px;line-height:1.4;color:var(--iv-muted);margin-top:4px;font-weight:400}
+.iv-remove-reference{border:1px solid var(--apex-border-strong);background:var(--iv-surface);color:var(--apex-danger);border-radius:6px;min-height:29px;max-width:100%;padding:4px 5px;font-family:inherit;font-size:10px;font-weight:600;line-height:1.3;cursor:pointer}
+.iv-record-approval{display:block;border:0;background:transparent;color:var(--apex-primary);padding:4px 0;font-family:inherit;font-size:9px;font-weight:600;line-height:1.4;text-align:left;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.iv-record-approval[hidden]{display:none}
+.iv-remove-reference:hover:not(:disabled){background:var(--apex-danger-soft);border-color:var(--apex-danger)}
+.iv-remove-reference:disabled{opacity:.5;cursor:default}
+.iv-retained-reference{margin-top:6px;font-size:10px;line-height:1.45}
+.iv-retained-reference>span{display:block;color:var(--iv-muted);font-size:9px}
+.iv-retained-reference>strong{font-weight:500;white-space:pre-wrap;overflow-wrap:anywhere}
+.iv-payment-controls{padding:10px 11px;border:1px solid var(--iv-border);border-radius:9px;background:var(--iv-soft);margin-top:10px}
+.iv-payment-heading{font-size:11px;font-weight:650;margin-bottom:7px;color:var(--iv-ink)}
+.iv-payment-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px 12px}
+.iv-payment-grid label{display:block;font-size:10px;font-weight:500;color:var(--iv-muted);margin-bottom:4px}
+.iv-payment-grid input,.iv-payment-grid select,.iv-payment-grid textarea{display:block;width:100%;min-width:0;height:31px;min-height:31px;padding:5px 8px;border:1px solid var(--apex-border-strong);border-radius:7px;background:var(--apex-input-bg);color:var(--iv-ink);font-size:11px}
+.iv-payment-grid [data-status-display]{font-size:11px;line-height:1.5}
+.iv-payment-grid [hidden]{display:none!important}
+.iv-payment-grid :disabled{background:var(--apex-input-readonly-bg);color:var(--iv-muted)}
+.iv-card-value[data-card-field="next_action"]{white-space:normal;overflow-wrap:anywhere}
+.iv-next-action-badge{white-space:normal;text-align:left;justify-content:flex-start;line-height:1.4;overflow-wrap:anywhere;border-radius:7px}
+.iv-next.warning{background:var(--apex-warning-soft);border-color:color-mix(in srgb,var(--apex-warning) 25%,var(--iv-border))}
+.iv-next.danger{background:var(--apex-danger-soft);border-color:color-mix(in srgb,var(--apex-danger) 25%,var(--iv-border))}
+.iv-next.good{background:var(--apex-success-soft);border-color:color-mix(in srgb,var(--apex-success) 25%,var(--iv-border))}
+.iv-next.info{background:var(--apex-info-soft);border-color:color-mix(in srgb,var(--apex-info) 25%,var(--iv-border))}
+.iv-next.warning strong,.iv-next.warning small{color:var(--apex-warning)}
+.iv-next.danger strong,.iv-next.danger small{color:var(--apex-danger)}
+.iv-next.good strong,.iv-next.good small{color:var(--apex-success)}
+.iv-next.info strong,.iv-next.info small{color:var(--apex-info)}
+@media(max-width:600px){.iv-reference-workflow{min-width:570px}.iv-payment-grid{grid-template-columns:minmax(0,1fr)}}
+.iv-cancel-modes label{min-width:200px;align-items:flex-start}.iv-cancel-modes label>span{display:grid;gap:4px}.iv-cancel-modes label strong{font-size:12px}.iv-cancel-modes label small{font-size:10px;line-height:1.45;color:var(--apex-text-secondary)}.iv-cancel-modes label:has(input:disabled){opacity:.65;cursor:default}.iv-cancel-modes label:has(#invoiceCancelModeDelete:checked){border-color:var(--apex-danger);background:var(--apex-danger-soft)}.iv-cancel-safety{margin:0 0 12px;color:var(--apex-text-secondary);font-size:12px;line-height:1.5}
+.iv-badge.iv-deleted-badge{background:var(--apex-danger);color:#fff;border-color:var(--apex-danger)}.iv-readonly-record{padding:8px 10px;font-size:12px;color:var(--apex-text-secondary)}.iv-audit-identity{margin-top:12px;font-size:11px;color:var(--apex-text-secondary)}.iv-audit-identity summary{cursor:pointer}.iv-audit-identity dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px}.iv-audit-identity dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}#invoiceReviewDate{min-height:36px;color-scheme:light}html[data-theme="dark"] #invoiceReviewDate{color-scheme:dark}

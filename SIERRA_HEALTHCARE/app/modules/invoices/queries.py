@@ -56,9 +56,10 @@ def _apply_line_filters(stmt, user, filters: dict):
     # and POD is not a completed applicable GR.
     from .operations_services import _base_register, _filters_query
     canonical={key:filters.get(key) for key in ('sublist','q','operation_type','po_number','area','facility','date_from','date_to','cancelled_from','cancelled_to','cancelled_by',
-        'gr_status','workflow_status','payment_status','cancellation_status','queue','missing','receipt','currency') if filters.get(key) not in (None,'')}
-    canonical['status']=filters.get('status') or ('CANCELLED' if filters.get('sublist')=='cancelled' else 'ACTIVE')
-    if canonical['status']=='CANCELLED' and not filters.get('sublist'):canonical['sublist']='cancelled'
+        'cancelled_status','gr_status','workflow_status','next_action','next_action_key','payment_status','cancellation_status','queue','missing','receipt','currency') if filters.get(key) not in (None,'')}
+    canonical['status']=filters.get('status') or ('ALL' if filters.get('sublist')=='cancelled' else 'ACTIVE')
+    status=str(canonical.get('cancelled_status') or canonical['status']).strip().upper()
+    if status in ('CANCELLED','DELETED') and not filters.get('sublist'):canonical['sublist']='cancelled'
     receipt=str(filters.get('receipt') or '').strip().lower()
     if receipt in ('yes','1','true'):canonical['receipt']='yes'
     elif receipt in ('no','0','false'):canonical['receipt']='no'
@@ -70,9 +71,10 @@ def _apply_line_filters(stmt, user, filters: dict):
     stmt=stmt.where(Invoice.id.in_(matching))
     stmt = stmt.where(invoice_line_scope_predicate(user))
 
-    status = str(canonical['status']).strip().upper()
     if status in {"ACTIVE", "CANCELLED"}:
-        stmt = stmt.where(Invoice.status == status)
+        stmt = stmt.where(Invoice.status == status,Invoice.is_deleted.is_(False))
+    elif status=='DELETED':
+        stmt=stmt.where(Invoice.is_deleted.is_(True))
 
     for key, column in (
         ("po", OperationsOrder.external_po_number),

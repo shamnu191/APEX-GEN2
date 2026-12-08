@@ -26,13 +26,23 @@ INVOICE_STATUS_CANCELLED = "CANCELLED"
 class Invoice(db.Model):
     """One external/business invoice header.
 
-    ``invoice_number_norm`` is the canonical uniqueness key.  The human-entered
-    number remains separate so formatting/case is preserved for display.
+    ``invoice_number_norm`` reserves the business number while the invoice is
+    not deleted. Historical deleted records retain their original number and
+    permanent ID; a reused number always belongs to a separate new invoice.
     """
 
     __tablename__ = "invoices"
     __table_args__ = (
-        UniqueConstraint("invoice_number_norm", name="uq_invoices_number_norm"),
+        Index("uq_invoices_number_norm", "invoice_number_norm", unique=True,
+            postgresql_where=text('is_deleted IS FALSE')),
+        UniqueConstraint("deletion_reference", name="uq_invoices_deletion_reference"),
+        CheckConstraint("(is_deleted IS FALSE AND deleted_at IS NULL AND deleted_by_user_id IS NULL "
+            "AND deleted_by_name IS NULL AND deletion_reason IS NULL AND deletion_reference IS NULL "
+            "AND deletion_request_key IS NULL) OR (is_deleted IS TRUE AND status = 'CANCELLED' "
+            "AND deleted_at IS NOT NULL AND deleted_by_name IS NOT NULL AND length(btrim(deleted_by_name)) > 0 "
+            "AND deletion_reason IS NOT NULL AND length(btrim(deletion_reason)) > 0 "
+            "AND deletion_reference IS NOT NULL AND deletion_request_key IS NOT NULL)",
+            name="ck_invoices_deletion_audit"),
         CheckConstraint("invoice_number_norm = upper(btrim(invoice_number))", name="ck_invoices_number_norm"),
         CheckConstraint("status IN ('ACTIVE','CANCELLED')", name="ck_invoices_status"),
         Index("ix_invoices_created_id", "created_at", "id"),
@@ -64,6 +74,13 @@ class Invoice(db.Model):
     payment_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default=INVOICE_STATUS_ACTIVE, server_default=INVOICE_STATUS_ACTIVE)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    deleted_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_by_user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    deleted_by_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    deletion_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    deletion_reference: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    deletion_request_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
     invoice_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
     # Actual document details; a Direct Customers invoice needs no fabricated PO
@@ -86,6 +103,7 @@ class Invoice(db.Model):
     created_by: Mapped["User | None"] = relationship("User", foreign_keys=[created_by_user_id])
     updated_by: Mapped["User | None"] = relationship("User", foreign_keys=[updated_by_user_id])
     cancelled_by: Mapped["User | None"] = relationship("User", foreign_keys=[cancelled_by_user_id])
+    deleted_by: Mapped["User | None"] = relationship("User", foreign_keys=[deleted_by_user_id])
     lines: Mapped[list["InvoiceLine"]] = relationship(
         "InvoiceLine", back_populates="invoice", cascade="all, delete-orphan", order_by="InvoiceLine.id"
     )
@@ -298,10 +316,17 @@ class InvoiceWorkflow(db.Model):
     rgr_number = db.Column(Text)
     rgr_added_at = db.Column(DateTime(timezone=True))
     marketplace_reference = db.Column(Text)
+    marketplace_added_at = db.Column(DateTime(timezone=True))
     nupco_gr_number = db.Column(Text)
     nupco_gr_added_at = db.Column(DateTime(timezone=True))
     nupco_invoice_number = db.Column(Text)
     nupco_invoice_added_at = db.Column(DateTime(timezone=True))
+    asn_status = db.Column(String(16), nullable=True)
+    proforma_status = db.Column(String(16), nullable=True)
+    rgr_status = db.Column(String(16), nullable=True)
+    nupco_gr_status = db.Column(String(16), nullable=True)
+    nupco_invoice_status = db.Column(String(16), nullable=True)
+    marketplace_manual_status = db.Column(String(16), nullable=True)
     hospital_portal_status = db.Column(String(16), nullable=False, default="PENDING", server_default="PENDING")
     hospital_portal_reference = db.Column(Text)
     hospital_portal_added_at = db.Column(DateTime(timezone=True))
@@ -318,6 +343,12 @@ class InvoiceWorkflow(db.Model):
     created_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (
+        CheckConstraint("asn_status IN ('SUBMITTED','APPROVED','REJECTED')", name="ck_invoice_workflow_asn_status"),
+        CheckConstraint("proforma_status IN ('SUBMITTED','APPROVED','REJECTED')", name="ck_invoice_workflow_proforma_status"),
+        CheckConstraint("rgr_status IN ('SUBMITTED','APPROVED','REJECTED')", name="ck_invoice_workflow_rgr_status"),
+        CheckConstraint("nupco_gr_status IN ('SUBMITTED','APPROVED','REJECTED')", name="ck_invoice_workflow_nupco_gr_status"),
+        CheckConstraint("nupco_invoice_status IN ('SUBMITTED','APPROVED','REJECTED')", name="ck_invoice_workflow_nupco_invoice_status"),
+        CheckConstraint("marketplace_manual_status IN ('SUBMITTED','APPROVED','REJECTED')", name="ck_invoice_workflow_marketplace_manual_status"),
         CheckConstraint("hospital_portal_status IN ('PENDING','UPLOADED')", name="ck_invoice_workflow_portal"),
         CheckConstraint("hospital_approval_status IN ('PENDING','APPROVED','REJECTED')", name="ck_invoice_workflow_approval"),
         CheckConstraint("payment_status IN ('PENDING','PARTIAL','PAID')", name="ck_invoice_workflow_payment"),
@@ -432,8 +463,9 @@ class MarketplaceSubmission(db.Model):
     operations_order_id = db.Column(BigInteger, ForeignKey("operations_orders.id", ondelete="RESTRICT"), nullable=False)
     slot = db.Column(BigInteger, nullable=False)
     external_reference = db.Column(String(160), nullable=False)
-    status = db.Column(String(16), nullable=False, default="SUBMITTED", server_default="SUBMITTED")
-    submitted_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    status = db.Column(String(16), nullable=True)
+    manual_status = db.Column(String(16), nullable=True)
+    submitted_at = db.Column(DateTime(timezone=True), nullable=True, default=utcnow)
     approved_at = db.Column(DateTime(timezone=True))
     created_by_user_id = db.Column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     updated_by_user_id = db.Column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
@@ -441,7 +473,11 @@ class MarketplaceSubmission(db.Model):
     updated_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (UniqueConstraint("operations_order_id", "slot", name="uq_invoice_marketplace_po_slot"),
         CheckConstraint("slot BETWEEN 1 AND 4", name="ck_invoice_marketplace_slot"),
-        CheckConstraint("status IN ('SUBMITTED','APPROVED')", name="ck_invoice_marketplace_status"),
+        CheckConstraint("status IN ('SUBMITTED','APPROVED','REJECTED')", name="ck_invoice_marketplace_status"),
+        CheckConstraint("manual_status IN ('SUBMITTED','APPROVED','REJECTED')", name="ck_invoice_marketplace_manual_status"),
+        CheckConstraint("NULLIF(btrim(external_reference), '') IS NOT NULL OR "
+            "(status IS NULL AND manual_status IS NULL AND submitted_at IS NULL AND approved_at IS NULL)",
+            name="ck_invoice_marketplace_reference_state"),
         Index("ix_invoice_marketplace_reference", "external_reference"))
 
 

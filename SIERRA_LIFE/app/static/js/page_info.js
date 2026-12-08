@@ -4,7 +4,7 @@ const config=window.APEX_PAGE_INFO_CONFIG,main=document.getElementById('apexMain
 const html=document.documentElement,key='apex.pageInfo.v1:'+config.workspace+':'+config.user_id+':'+config.identity;
 let control=null,toggle=null,status=null,retry=null,saving=false,pending=null,confirmed=config.visible,scanQueued=false;
 const excluded='.ar-detail,.aw-detail,.iv-detail,#asnPreview,#commitmentPreview,#icPreview,.osh-preview,dialog,.erp-modal,[data-invoice-detail-page="true"]';
-const tag=(node,name)=>{if(!node||node.closest(excluded))return;node.dataset.pageInfoPart=name;if(!node.id)node.id='apexPageInfo-'+config.identity.replace(/[^a-zA-Z0-9_-]/g,'-')+'-'+name;};
+const tag=(node,name)=>{if(!node||node.closest(excluded))return;if(node.matches('[data-compact-module-back]')||node.querySelector('[data-compact-module-back]')){[...node.children].filter(child=>!child.matches('[data-compact-module-back]')&&!child.querySelector('[data-compact-module-back]')).forEach((child,index)=>tag(child,name+'-'+index));return;}node.dataset.pageInfoPart=name;if(!node.id)node.id='apexPageInfo-'+config.identity.replace(/[^a-zA-Z0-9_-]/g,'-')+'-'+name;};
 function cache(){try{localStorage.setItem(key,JSON.stringify({visible:confirmed,version:config.version}));}catch(_){}}
 function apply(value){config.visible=value;html.dataset.pageInfoVisible=String(value);toggle?.setAttribute('aria-expanded',String(value));document.dispatchEvent(new Event('apex:layout-sections-changed'));}
 async function persist(){
