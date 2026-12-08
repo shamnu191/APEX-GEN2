@@ -134,8 +134,14 @@ def sales_facets(user, args=None):
         defs['cf_' + key] = Facet(column, aliases=(key,))
     po_value = func.coalesce(cast(L.po_type_id, String), 'none')
     po_label = func.coalesce(POType.name, 'Not Assigned')
-    defs['po_type_id'] = Facet(po_value, po_label, aliases=('cf_po_type',))
-    defs['cf_po_type'] = Facet(po_value, po_label, aliases=('po_type_id',))
+    def po_types(a):
+        assigned = _projection(builder(a), po_value, po_label)
+        mixed = select(literal('multiple').label('value'),literal('Multiple').label('label')).where(
+            builder({**a, 'po_type_id':'multiple', 'cf_po_type':''}).order_by(None).exists())
+        return union(assigned, mixed)
+    defs['po_type_id'] = Facet(query=po_types, aliases=('cf_po_type',))
+    defs['cf_po_type'] = Facet(query=po_types, aliases=('po_type_id',))
+    defs['marketplace_asn_po'] = Facet(values=choices((('yes','ASN PO'),('no','Standard PO'))))
     defs['cf_vat_rate'] = Facet(L.vat_rate)
     def stock(a):
         a = {**a, 'sort': ''}
@@ -157,13 +163,13 @@ def sales_facets(user, args=None):
 
 def invoice_facets(user):
     from SIERRA_HEALTHCARE.app.modules.invoices.queries import invoice_line_list_statement
-    from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice
+    from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine
     from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine as L
     from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
     defs = {key: Facet(case((column.is_(True), 'yes'), else_='no'), case((column.is_(True), 'Yes'), else_='No'))
         for key, column in (('receipt', Invoice.receipt), ('paid', Invoice.paid))}
     defs['status'] = Facet(Invoice.status, clear_value='ALL')
-    defs['po_type_id'] = Facet(func.coalesce(cast(L.po_type_id, String), 'none'), func.coalesce(POType.name, 'Not Assigned'))
+    defs['po_type_id'] = Facet(func.coalesce(cast(InvoiceLine.po_type_id_snapshot, String), 'none'), InvoiceLine.po_type_name_snapshot)
     return render_facets(lambda a: invoice_line_list_statement(user, a), defs)
 
 
@@ -397,14 +403,16 @@ def my_procurement_facets(user):
 
 
 def holding_facets(user):
-    from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.queries import holding_totals_subquery
+    from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.queries import (holding_totals_subquery,
+        celiac_quantity_columns, celiac_status_expression)
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.reporting import holding_filter_values,apply_holding_filters
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHolding as H
     from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
-    totals=holding_totals_subquery()
+    totals=holding_totals_subquery(include_celiac=True)
+    status=celiac_status_expression(celiac_quantity_columns(totals,totals),totals.c.effective_status)
     base=select(H).join(totals,totals.c.holding_id==H.id).join(Warehouse,Warehouse.id==H.warehouse_id)
-    return render_facets(lambda a:apply_holding_filters(base,totals,holding_filter_values(a)),
-        {'warehouse_id':Facet(H.warehouse_id,Warehouse.warehouse_code),'status':Facet(totals.c.effective_status)})
+    return render_facets(lambda a:apply_holding_filters(base,totals,holding_filter_values(a),status_column=status),
+        {'warehouse_id':Facet(H.warehouse_id,Warehouse.warehouse_code),'status':Facet(status)})
 
 
 def movement_facets(user):

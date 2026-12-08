@@ -1,0 +1,20 @@
+/* Submission review is a compact, vertically scrolling Aurora dialog. */
+#deliveryRequestReview{box-sizing:border-box;width:min(850px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100dvh - 40px);padding:0;overflow:hidden}
+#deliveryRequestReview[open]{display:flex;flex-direction:column}
+#deliveryReviewHeader,#deliveryReviewActions{flex:none;padding:14px 18px;background:var(--apex-surface,var(--surface));margin:0}
+#deliveryRequestReview #deliveryReviewHeader{display:flex;flex-direction:row;justify-content:space-between;gap:12px;border-bottom:1px solid var(--apex-border,var(--line));align-items:center}
+#deliveryReviewHeader h3{margin:0;min-width:0;overflow-wrap:anywhere}
+#deliveryReviewHeader .btn{flex:none}
+#deliveryReviewActions{display:flex;justify-content:flex-end;border-top:1px solid var(--apex-border,var(--line))}
+#deliveryReviewBody{min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;padding:0 18px;overscroll-behavior:contain}
+#deliveryReviewBody>p{margin:12px 0;font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+#deliveryReviewItems{width:100%;max-width:100%;min-width:0;overflow:visible}
+#deliveryReviewItems table.erp-table{width:100%!important;max-width:100%!important;min-width:0!important;table-layout:fixed;border-collapse:collapse;margin:0}
+#deliveryReviewItems :is(th,td){box-sizing:border-box;min-width:0!important;max-width:none!important;padding:8px 9px!important;line-height:1.45;vertical-align:top;white-space:normal!important;overflow-wrap:anywhere;font-size:12px}
+#deliveryReviewItems col[data-layout-column="po_line"]{width:76px!important}
+#deliveryReviewItems col[data-layout-column="requested_qty"]{width:154px!important}
+#deliveryReviewItems col[data-layout-column="item"]{width:auto!important}
+#deliveryReviewItems :is(th,td)[data-layout-column="po_line"]{width:76px!important}
+#deliveryReviewItems :is(th,td)[data-layout-column="requested_qty"]{width:154px!important;text-align:right;font-variant-numeric:tabular-nums}
+#deliveryReviewItems :is(th,td)[data-layout-column="item"]{width:auto!important}
+@media(max-width:540px){#deliveryReviewHeader,#deliveryReviewActions{padding:12px}#deliveryReviewBody{padding:0 12px}#deliveryReviewItems :is(th,td){padding:7px 5px!important;font-size:11px}#deliveryReviewItems :is(col,th,td)[data-layout-column="po_line"]{width:58px!important}#deliveryReviewItems :is(col,th,td)[data-layout-column="requested_qty"]{width:112px!important}}

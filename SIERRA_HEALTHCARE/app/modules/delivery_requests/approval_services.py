@@ -335,6 +335,28 @@ def get_approval_request(request_id, *, user, lock=False):
     return row
 
 
+def approval_information(row):
+    """Saved, scoped decision data without invoice/stock reconciliation.
+
+    The approval loader has already authorized the complete request and loaded
+    its selected lines and their PO headers. First approval does not need a
+    Warehouse stock comparison or unrelated lines from those POs.
+    """
+    from .delivery_timing import requested_delivery_payload
+    from .presentation import canonical_po_references, destination_context, recorded_replacement_choice
+    references = canonical_po_references(row)
+    types = list(dict.fromkeys(str(line.operations_entry.po_type.name if line.operations_entry.po_type
+        else line.operations_entry.type or '').strip() for line in row.lines if line.operations_entry is not None))
+    replacement = recorded_replacement_choice(row)
+    return {'id': str(row.id), 'request_ref': row.request_ref, 'request_type_label': row.request_type_label,
+        'po_number': ' · '.join(value['number'] for value in references) or
+            ('Pending Warehouse selection' if row.is_celiac else 'Not Recorded'),
+        'po_type': ' · '.join(value for value in types if value) or 'Not Recorded',
+        **destination_context(row), 'requested_delivery': requested_delivery_payload(row),
+        'replacement_label': 'Yes' if replacement is True else 'No' if replacement is False else 'Not Recorded',
+        'replacement_state': 'yes' if replacement is True else 'no' if replacement is False else 'unknown'}
+
+
 def _fresh(row, version):
     expected = _positive(version, 'Approval Version')
     if row.approval.version != expected:
@@ -517,7 +539,7 @@ def decide_request_approval(*, request_id, actor_user, expected_version, action,
         # backend visibility as the Warehouse query before resolving recipients.
         recipients = _scoped_recipient_ids(eligible_user_ids_for_permission('warehouse_delivery_requests', capability='edit'), row)
         emit_event(event_code='DELIVERY_REQUEST_FIRST_APPROVED', user_ids=recipients, permission_key='warehouse_delivery_requests', capability='edit',
-            message=f'{row.request_ref} was approved for Warehouse review. An exact original-item response is accepted automatically; any deviation requires the original requester’s decision.',
+            message=(f'{row.request_ref} was approved for Warehouse review. Celiac Holding stock remains in its original locations until the original requester accepts the Warehouse response.' if row.is_celiac else f'{row.request_ref} was approved for Warehouse review. An exact original-item response is accepted automatically; any deviation requires the original requester’s decision.'),
             source_type='DELIVERY_REQUEST', source_id=row.id, target_action='DELIVERY_WAREHOUSE_REVIEW',
             event_key=f'drq-first-approved:{row.id}:{approval.version}', reference=row.request_ref, actor_user_id=actor_user.id)
     else:

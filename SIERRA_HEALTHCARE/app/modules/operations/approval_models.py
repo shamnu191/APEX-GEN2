@@ -1,5 +1,5 @@
 """Proposed Sales Orders have no effective quantity until canonical approval."""
-from sqlalchemy import BigInteger,Identity,ForeignKey,String,Text,Date,DateTime,Integer,Numeric,CheckConstraint,UniqueConstraint
+from sqlalchemy import BigInteger,Identity,ForeignKey,String,Text,Date,DateTime,Integer,Numeric,CheckConstraint,UniqueConstraint,Boolean
 from sqlalchemy.dialects.postgresql import JSONB
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
@@ -18,6 +18,8 @@ class SalesOrderApproval(db.Model):
     version = db.Column(Integer,nullable=False,default=1)
     operations_order_id = db.Column(BigInteger,ForeignKey('operations_orders.id',ondelete='RESTRICT'),index=True)
     po_type_id = db.Column(BigInteger,ForeignKey('po_types.id',ondelete='RESTRICT'),index=True)
+    po_type_mode = db.Column(String(16),nullable=False,default='single',server_default='single')
+    marketplace_asn_po = db.Column(Boolean,nullable=False,default=False,server_default='false')
     supervisor_user_id = db.Column(BigInteger,ForeignKey('users.id',ondelete='RESTRICT'),index=True)
     salesman_user_id = db.Column(BigInteger,ForeignKey('users.id',ondelete='RESTRICT'),nullable=False,index=True)
     area = db.Column(String(180))
@@ -44,6 +46,8 @@ class SalesOrderApprovalLine(db.Model):
     approval_id = db.Column(BigInteger,ForeignKey('sales_order_approvals.id',ondelete='RESTRICT'),nullable=False,index=True)
     position = db.Column(Integer,nullable=False)
     requested_line_number = db.Column(String(80))
+    po_type_id = db.Column(BigInteger,ForeignKey('po_types.id',name='fk_sales_approval_lines_po_type',ondelete='RESTRICT'))
+    po_type = db.relationship('POType')
     delivery_mode = db.Column(String(32))
     facility_name = db.Column(String(200))
     facility_type_id = db.Column(BigInteger,ForeignKey("facility_types.id",name="fk_sales_approval_lines_facility_type",ondelete="RESTRICT"))

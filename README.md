@@ -1,4 +1,170 @@
-# APEX GEN2 0287
+# APEX GEN2 0293
+
+## Build 0293 — shipment destinations and verified intercompany receiving
+
+Sierra Life port clearance now requires an explicit Arrival Location in the
+existing confirmation dialog. Life-bound shipments retain the Life receiving
+process. Healthcare-bound shipments use the existing signed outbox/inbox to
+verify distinct items, retain permanent mappings and create an incoming entry
+in Healthcare Warehouse Receipt. Missing items or a communication outage do
+not prevent recording actual port clearance. Mapping readiness is separate from
+the physical shipment status.
+
+Authorized users can resolve items from the same Shipment page or change the
+destination with a reason before warehouse arrival. Healthcare mapping and
+creation enforce Healthcare Item Master and Supplier permissions. Healthcare
+receiving-unit evidence explicitly confirms the same physical unit; quantities
+are never automatically converted. A pending item blocks the entire arrival
+confirmation, while partial good/damaged/missing receiving remains available
+after all items are verified and arrival is confirmed.
+
+The Life source transaction grants exclusive, versioned arrival authority.
+Stale or withdrawn receiving entries cannot obtain that grant. Once granted,
+the destination is locked while its acknowledgment completes; retries reuse the
+same operation. Physical receipts and inventory belong only to the selected
+workspace. Healthcare progress updates the original Life procurement records
+through signed events without creating Life physical stock or fake Healthcare
+Purchase Orders. Source and destination identities remain independently qualified.
+
+Apply Healthcare `20261208_0293_arrival_routing` and Life
+`life_0017_shipment_arrival` through the existing PRE_DEPLOY process before
+starting this build. Existing histories, quantities and completed receiving
+destinations are retained. An older unarrived shipment with no reliable
+destination requires authorized destination selection. No new database,
+dependency, worker or environment setting is introduced.
+
+## Build 0292 — compact Delivery Requests and Sierra Life Item units
+
+Healthcare Sales submission confirmation fits the dialog width with wrapped
+Item Names and compact quantity columns. Standard PO replacement places the
+searchable Item selector, Required Qty, FEFO stock rows, live counter and Add to
+Response in one container. Adding validates current eligible stock on the
+server, retains exact batch/location identities, then clears only the current
+item. Continue to Review validates the prepared response and protects unadded
+selections. Existing final Review, Summary PDF, partial supply and submission
+remain in place; preparation performs no physical movement.
+
+Sierra Life Item Master displays Item Code, Item Name, Unit of Measurement and
+Supplier Name. Add/Edit Item uses canonical Supplier and UOM identities with a
+bounded searchable dropdown and inline Custom Unit option. Custom creation and
+item save share one transaction; recognized aliases reuse existing units.
+There is no separate UOM submodule. Units used by established transaction history
+cannot be changed through ordinary Item Master editing.
+
+The packaged catalog contains 1,756 active Recommendation 20 units and 388
+applicable Recommendation 21 package count units from UN/CEFACT's official
+2021 workbooks. Source revisions and file hashes are retained. Withdrawn,
+deprecated and nonmeasurement cargo/material classifications are excluded.
+Symbols such as mg/Mg and ml/Ml retain their distinct meanings. Excel uses
+qualified official names and codes so scientific units round-trip exactly.
+
+Apply the new Life-only revision `life_0016_item_units` through the existing
+reviewed migration/PRE_DEPLOY process before starting the updated app. It adds
+BIGINT UOM relationships, seeds the bundled catalog once, preserves legacy unit
+text and flags missing/ambiguous values without invented defaults. Older hidden
+Item metadata remains stored; new Life items do not require Healthcare-specific
+NUPCO or Item Type fields. Stock and financial quantities are never converted.
+Healthcare remains at `20261208_0289_celiac_response`. The Healthcare Item Master,
+Celiac workflows, Quick Modules and independent database architecture are retained.
+
+## Build 0291 — item-first standard Sales PO replacement selection
+
+For ordinary Healthcare PO Delivery Request replacement, search and select one
+eligible item before entering its actual required quantity. Show Stock loads
+only that item's eligible FEFO positions. Checking rows fills up to the remaining
+required quantity; deselection and target corrections recalculate locally.
+Add to Response & Select Next Item preserves added stock and clears the current
+item. View Selected Stock, edit, review, Summary PDF and final Send continue
+using the existing preparation and coverage services. Per-item targets are
+validated in the existing canonical compiler. Original coverage remains distinct
+from physical replacement quantities. There is no new reservation or movement
+at preparation time. Celiac Holding and Celiac responses are unchanged.
+No new migration, dependency, or deployment setting is required from 0290.
+
+## Build 0290 — approval preview and Celiac Holding quantity management
+
+This complete application continues build 0289. First Delivery Request approval
+now replaces its temporary preview with the selected request's authoritative
+information and authorized actions. Failed loads provide Retry; selecting another
+record ignores an older response. Approval decisions retain existing permissions,
+version checks, rejection reasons, notifications and audit history.
+
+Celiac Holding separates original Held Qty, accepted Qty Used, Released Qty,
+Cancelled Qty, Qty Remaining, pending commitments and Available for Allocation.
+The register, item/batch/location details, customization and exports use the same
+existing action and position records. Cancel Holding offers full cancellation or
+partial release with mandatory reasons and protection of pending allocations.
+Creation starts with Item search, Quantity to Hold and explicit Show Stock. Each
+selected FEFO row fills only its eligible quantity and the remaining target.
+Multiple items, edits and batch choices stay in one prepared Holding until final
+atomic Save. Creation and logical release retain original physical locations.
+
+The 0289 Celiac response workflow, acceptance-only staging, exact document lookup,
+ordinary PO replacement workflow and independent workspace databases remain.
+No database schema, dependency or environment change is introduced by 0290.
+Healthcare remains at `20261208_0289_celiac_response`; Sierra Life remains at
+`life_0015_stock_indexes`. Existing PRE_DEPLOY checks remain required.
+
+## Build 0289 — exact document lookup and Celiac Holding responses
+
+This complete application continues build 0288. Healthcare Transfer Out document
+selection opens immediately with an empty number field. Check Invoice or Check
+Delivery Note validates only the entered identity through the existing connection
+and delivery-coverage rules. No candidate search runs on opening or typing.
+
+Celiac Holding uses the existing IN_PLACE reservation architecture. Eligible
+stock can be reserved without an ASN, request, invoice, Sales PO or booking,
+retaining the original batch, rack and inventory allocation. Ordinary booked
+physical staging remains available separately. Releasing unused pool stock
+removes its logical reservation without a reverse physical movement.
+
+New Celiac responses retain requested-item selection and the approved delivery
+calendar, with an independent Replace choice per selected line. An item-level
+Allocate Qty popup uses Celiac Holding balances, automatic FEFO and optional
+manual batches for Original Only lines. Explicit Add actions save exact claims;
+Done closes the popup. The prepared summary, stock details, edits, removals and
+existing Summary PDF remain available before final Submit. Actual replacement
+units and declared original coverage remain distinct under the existing rules.
+Submit does not move stock. Authorized acceptance stages only accepted quantities
+through the existing booking and internal movement services. Rejection, expiry
+or cancellation releases response claims back into the general Celiac pool.
+
+Ordinary PO response workflows retain their existing screens and coverage rules.
+Only replacement stock selection adds a required actual-quantity target, the
+existing FEFO table and a local selected/remaining counter. Private/Cash and
+historical completed responses retain their established workflows.
+
+Healthcare adds the additive revision `20261208_0289_celiac_response` after
+`20261208_0288_po_routing` in both existing local and cloud histories. Historical
+holdings stay GENERAL; historical offers retain their original behavior. New
+BIGINT preparation and claim identities link existing records, without another
+stock ledger or database. Sierra Life remains at `life_0015_stock_indexes`.
+The one-login/two-database architecture, Quick Modules, invoice optimizations,
+3D Warehouse and production deployment settings remain included.
+
+## Build 0288 — Marketplace ASN PO and individual PO line types
+
+This complete application continues the delivered 0287 build. In Healthcare,
+Add/Edit Sales PO supports Multiple entry mode with an actual PO Type Master
+selection for each product line. A saved PO summary is derived from its real
+line assignments. The compact ASN PO control routes applicable Marketplace
+lines through the existing ASN workflow while retaining their commercial type.
+Sales requests continue through the existing approval process.
+
+Existing classifications require an authorized reason and an actual-record
+confirmation. Eligible invoices can adopt the new workflow; processed invoices
+retain their established route, references, approvals and financial evidence.
+Invoice line snapshots keep commercial PO identity separate from processing
+family. The same safeguards apply to confirmed Excel type corrections.
+
+Healthcare adds `20261208_0288_po_routing` after
+`20261208_0286_reference_empty` in the existing local or cloud lineage. It starts
+existing PO flags as false and records established invoice routing once.
+Sierra Life remains at `life_0015_stock_indexes`, with no functional or schema
+change. Existing 3D Warehouse, Quick Modules, invoice status rules, paging,
+quantity calculations, source identities and independent database connections
+remain included. Deployment instructions are in START_HERE.md and
+DIGITALOCEAN_DEPLOY.md. No live deployment is part of this package.
 
 ## Build 0287 — direct 3D Warehouse access and immersive Full View
 

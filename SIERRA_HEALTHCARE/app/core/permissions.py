@@ -336,9 +336,9 @@ for ep in ("index", "preview", "export"):
     _policy("inventory_entry_list." + ep, view=("inventory_entry_list",))
 
 # Warehouse receipt/reporting.
-for ep in ("warehouse_receipts.list_receipts", "warehouse_receipts.receipt_details", "warehouse_receipts.export_receipts"):
+for ep in ("warehouse_receipts.list_receipts", "warehouse_receipts.receipt_details", "warehouse_receipts.export_receipts", "warehouse_receipts.intercompany_details"):
     _policy(ep, view=("warehouse_receipt",))
-for ep in ("warehouse_receipts.lookup_locations", "warehouse_receipts.confirm_arrival", "warehouse_receipts.confirm_receipt", "warehouse_receipts.confirm_allocation", "warehouse_receipts.add_warehouse_shipment_batches", "warehouse_receipts.correct_warehouse_shipment_batch"):
+for ep in ("warehouse_receipts.lookup_locations", "warehouse_receipts.confirm_arrival", "warehouse_receipts.confirm_receipt", "warehouse_receipts.confirm_allocation", "warehouse_receipts.add_warehouse_shipment_batches", "warehouse_receipts.correct_warehouse_shipment_batch", "warehouse_receipts.intercompany_arrival", "warehouse_receipts.intercompany_receive", "warehouse_receipts.intercompany_add_batches", "warehouse_receipts.intercompany_correct_batch"):
     _policy(ep, get_edit=("warehouse_receipt",), edit=("warehouse_receipt",))
 for ep in ("damage_reports.list_reports", "damage_reports.view_report", "damage_reports.report_details", "damage_reports.export_reports"):
     _policy(ep, view=("damage_reports",))

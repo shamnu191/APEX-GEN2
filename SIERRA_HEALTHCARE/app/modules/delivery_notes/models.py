@@ -43,6 +43,7 @@ class DeliveryNote(db.Model):
         Index('ix_delivery_notes_customer', 'customer_name', 'id'),
         Index('ix_delivery_notes_actor', 'created_by', 'id'),
         Index('ix_delivery_notes_status_date', 'status', 'note_date', 'id'),
+        Index('ix_delivery_notes_number_norm', func.upper(func.btrim(note_ref))),
     )
 
 

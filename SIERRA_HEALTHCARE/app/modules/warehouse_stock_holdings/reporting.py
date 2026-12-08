@@ -14,10 +14,11 @@ from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 from .models import WarehouseStockHolding as Holding, WarehouseStockHoldingLine as Line, WarehouseStockHoldingPosition as Position
-from .queries import holding_totals_subquery, line_balances_subquery
+from .queries import (holding_totals_subquery, line_balances_subquery,
+    celiac_quantity_columns, celiac_status_expression)
 
 STATES = ("ACTIVE", "PARTIALLY RELEASED", "PARTIALLY TRANSFERRED", "PARTIALLY COMPLETED",
-          "RELEASED", "TRANSFERRED OUT", "COMPLETED", "CANCELLED")
+          "PARTIALLY USED", "FULLY USED", "RELEASED", "TRANSFERRED OUT", "COMPLETED", "CANCELLED")
 SORTS = ("date", "reference", "held_for", "items", "original", "remaining", "status")
 
 
@@ -47,7 +48,7 @@ def holding_filter_values(args):
     return result
 
 
-def apply_holding_filters(stmt, totals, filters):
+def apply_holding_filters(stmt, totals, filters, *, status_column=None):
     if filters.get("q"):
         pattern = f"%{filters['q']}%"
         stmt = stmt.where(or_(holding_search(Holding, pattern), Holding.held_for.ilike(pattern),
@@ -63,7 +64,7 @@ def apply_holding_filters(stmt, totals, filters):
     if filters.get("warehouse_id"):
         stmt = stmt.where(Holding.warehouse_id == filters["warehouse_id"])
     if filters.get("status"):
-        stmt = stmt.where(totals.c.effective_status == filters["status"])
+        stmt = stmt.where((totals.c.effective_status if status_column is None else status_column) == filters["status"])
     # Inclusive business dates, half-open timestamp interval; no casting away
     # the indexed timestamp and no UTC-vs-Riyadh end-date drift.
     tz = ZoneInfo("Asia/Riyadh")
@@ -104,33 +105,38 @@ def _booking_reference_match(pattern):
             .exists())
 
 
-def holding_order(totals, filters):
+def holding_order(totals, filters, *, status_column=None):
     columns = {"date": Holding.created_at, "reference": Holding.holding_ref, "held_for": Holding.held_for}
     if totals is not None:
         columns.update(items=totals.c.total_items, original=totals.c.original,
-                       remaining=totals.c.remaining, status=totals.c.effective_status)
+                       remaining=totals.c.remaining,
+                       status=totals.c.effective_status if status_column is None else status_column)
     column = columns.get(filters.get("sort"), Holding.created_at)
     return (column.asc() if filters.get("direction") == "asc" else column.desc(), Holding.id.desc())
 
 
-def holding_identity_statement(filters):
+def holding_identity_statement(filters, *, include_celiac=False):
     """Filter parent IDs before preparing current-page quantity projections.
 
     Explicit quantity/status sorting or filtering still evaluates the complete
     matching register; ordinary date/reference pages require only parent data.
     """
     derived = bool(filters.get('status')) or filters.get('sort') in ('items', 'original', 'remaining', 'status')
-    totals = holding_totals_subquery('whh_matching_totals') if derived else None
+    totals = holding_totals_subquery('whh_matching_totals', include_celiac=include_celiac) if derived else None
     stmt = select(Holding.id)
+    status_column = None
     if derived:
         stmt = stmt.join(totals, totals.c.holding_id == Holding.id)
+        if include_celiac and (filters.get('status') or filters.get('sort') == 'status'):
+            status_column = celiac_status_expression(celiac_quantity_columns(totals, totals), totals.c.effective_status)
     else:
         stmt = stmt.where(select(Line.id).where(Line.holding_id == Holding.id).exists())
-    return apply_holding_filters(stmt, totals, filters).order_by(*holding_order(totals, filters))
+    return apply_holding_filters(stmt, totals, filters, status_column=status_column).order_by(
+        *holding_order(totals, filters, status_column=status_column))
 
 
-def holding_summary_statement(filters, *, holding_ids=None):
-    totals = holding_totals_subquery("whh_report_totals", holding_ids=holding_ids)
+def holding_summary_statement(filters, *, holding_ids=None, include_celiac=False):
+    totals = holding_totals_subquery("whh_report_totals", holding_ids=holding_ids, include_celiac=include_celiac)
     stmt = (select(Holding.id.label("holding_id"), Holding.display_reference.label("holding_ref"), Holding.holding_ref.label("stored_holding_ref"), Holding.created_at,
                    Warehouse.warehouse_code, Holding.warehouse_id, Holding.held_for, Holding.remarks,
                    totals.c.total_items, totals.c.original, totals.c.released, totals.c.transferred,
@@ -139,7 +145,14 @@ def holding_summary_statement(filters, *, holding_ids=None):
             .select_from(Holding).join(totals, totals.c.holding_id == Holding.id)
             .join(Warehouse, Warehouse.id == Holding.warehouse_id)
             .outerjoin(User, User.id == Holding.created_by))
-    return apply_holding_filters(stmt, totals, filters).order_by(*holding_order(totals, filters))
+    status_column = None
+    if include_celiac:
+        quantities = celiac_quantity_columns(totals, totals)
+        status_column = celiac_status_expression(quantities, totals.c.effective_status)
+        stmt = stmt.add_columns(Holding.purpose,
+            *[column.label(key) for key, column in quantities.items()], status_column.label('status_label'))
+    return apply_holding_filters(stmt, totals, filters, status_column=status_column).order_by(
+        *holding_order(totals, filters, status_column=status_column))
 
 
 def active_positions_subquery(name="whh_report_positions", warehouse_id=None):
@@ -156,15 +169,15 @@ def active_positions_subquery(name="whh_report_positions", warehouse_id=None):
     return stmt.group_by(Position.holding_line_id).subquery(name)
 
 
-def holding_items_statement(filters, *, active_only=False):
+def holding_items_statement(filters, *, active_only=False, include_celiac=False):
     # The list/export filters the Holding's original Warehouse. The 3D area
     # instead follows current canonical positions, including a legitimately
     # relocated reservation, without changing its original Holding header.
     header_filters = dict(filters)
     if active_only:
         header_filters.pop("warehouse_id", None)
-    headers = holding_summary_statement(header_filters).order_by(None).subquery("whh_selected_headers")
-    balances = line_balances_subquery("whh_report_line_balances")
+    headers = holding_summary_statement(header_filters, include_celiac=include_celiac).order_by(None).subquery("whh_selected_headers")
+    balances = line_balances_subquery("whh_report_line_balances", include_celiac=include_celiac)
     positions = active_positions_subquery(warehouse_id=filters.get("warehouse_id") if active_only else None)
     stmt = (select(headers, Line.id.label("line_id"), Line.item_id, Item.item_code, Item.nupco_code, Item.item_name,
                    Supplier.name.label("supplier"), InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
@@ -183,6 +196,9 @@ def holding_items_statement(filters, *, active_only=False):
             .outerjoin(positions, positions.c.line_id == Line.id))
     if active_only:
         stmt = stmt.where(balances.c.remaining > 0, positions.c.qty > 0)
+    if include_celiac:
+        stmt = stmt.add_columns(*[column.label('line_' + key)
+            for key, column in celiac_quantity_columns(balances, balances).items()])
     # One row per durable Holding line. Split positions stay a JSON array, never
     # multiply Original/Released/Transferred in the exported totals.
     sorts = {"date": headers.c.created_at, "reference": headers.c.holding_ref, "held_for": headers.c.held_for,
@@ -218,6 +234,38 @@ def item_values(row):
             row["effective_status"], to_business_tz(row["created_at"]).replace(tzinfo=None), row["remarks"], str(row["holding_id"]))
 
 
+CELIAC_SUMMARY_HEADERS = ["HOLDING REFERENCE", "CREATED DATE", "WAREHOUSE", "HELD FOR", "REMARKS",
+    "HELD QTY", "QTY USED", "RELEASED QTY", "TRANSFERRED QTY", "CANCELLED QTY", "QTY REMAINING",
+    "PENDING RESPONSE QTY", "AVAILABLE FOR ALLOCATION", "STATUS", "CREATED BY", "HOLDING RECORD ID", "PURPOSE"]
+CELIAC_ITEM_HEADERS = ["HOLDING REFERENCE", "WAREHOUSE", "HELD FOR", "ITEM CODE", "NUPCO", "ITEM NAME",
+    "SUPPLIER", "BATCH", "MFG", "EXP", "CANONICAL LOCATION", "HELD QTY", "QTY USED", "RELEASED QTY",
+    "TRANSFERRED QTY", "CANCELLED QTY", "QTY REMAINING", "PENDING RESPONSE QTY", "AVAILABLE FOR ALLOCATION",
+    "HOLDING STATUS", "CREATED DATE", "REMARKS", "HOLDING RECORD ID", "PURPOSE"]
+
+
+def celiac_summary_values(row):
+    celiac = row['purpose'] == 'CELIAC'
+    return (row['holding_ref'], to_business_tz(row['created_at']).replace(tzinfo=None), row['warehouse_code'],
+        row['held_for'], row['remarks'], int(row['original']), int(row['used_qty'] or 0) if celiac else '',
+        int(row['released_qty'] or 0) if celiac else int(row['released']), int(row['transferred']),
+        int(row['cancelled']), int(row['remaining']), int(row['pending_qty'] or 0) if celiac else '',
+        int(row['available_qty'] or 0) if celiac else '', row['status_label'], row['created_by'],
+        str(row['holding_id']), row['purpose'])
+
+
+def celiac_item_values(row):
+    celiac = row['purpose'] == 'CELIAC'
+    return (row['holding_ref'], row['warehouse_code'], row['held_for'], str(row['item_code'] or ''),
+        str(row['nupco_code'] or ''), row['item_name'], row['supplier'] or '', row['batch'], row['mfg_date'],
+        row['exp_date'], line_location_label(row), int(row['line_original']),
+        int(row['line_used_qty'] or 0) if celiac else '',
+        int(row['line_released_qty'] or 0) if celiac else int(row['line_released']), int(row['line_transferred']),
+        int(row['line_cancelled']), int(row['line_remaining']),
+        int(row['line_pending_qty'] or 0) if celiac else '', int(row['line_available_qty'] or 0) if celiac else '',
+        row['status_label'], to_business_tz(row['created_at']).replace(tzinfo=None), row['remarks'],
+        str(row['holding_id']), row['purpose'])
+
+
 def holding_workbook(filters):
     from SIERRA_HEALTHCARE.app.core.excel import xlsx_multi_sheet_response_bytes
     from SIERRA_HEALTHCARE.app.core.report_snapshot import report_snapshot
@@ -228,6 +276,8 @@ def holding_workbook(filters):
     labels["Location basis"] = "Current reservation positions; fully consumed lines retain their original location as historical reference."
     with report_snapshot() as report_connection:
         return xlsx_multi_sheet_response_bytes([
-            {"name": "Holding Summary", "headers": SUMMARY_HEADERS, "rows": stream(holding_summary_statement(filters), summary_values)},
-            {"name": "Holding Items", "headers": ITEM_HEADERS, "rows": stream(holding_items_statement(filters), item_values)},
+            {"name": "Holding Summary", "headers": CELIAC_SUMMARY_HEADERS,
+             "rows": stream(holding_summary_statement(filters, include_celiac=True), celiac_summary_values)},
+            {"name": "Holding Items", "headers": CELIAC_ITEM_HEADERS,
+             "rows": stream(holding_items_statement(filters, include_celiac=True), celiac_item_values)},
         ], report_name="Holded Stock by Warehouse", filters=labels)

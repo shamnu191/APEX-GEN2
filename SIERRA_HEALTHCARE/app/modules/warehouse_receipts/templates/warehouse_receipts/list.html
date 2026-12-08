@@ -2,6 +2,7 @@
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Warehouse Receipt · {{ app_name }}{% endblock %}
 {% block page_heading %}Warehouse Receipt{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/shipment_arrival_0293.css') }}?v=0293">{% endblock %}
 {% block content %}
 <div class="hero-strip warehouse-receipt-hero" data-aurora-source-heading="warehouse_receipts.list" hidden id="aurora-source-heading-warehouse_receipts-list"><div><span class="status-dot"></span><strong>Warehouse Receiving</strong><p>One physical Shipment · one receipt screen · Batch-level Good/Damage/Missing · Allocate Good Quantity now or leave the remaining quantity for Pending Allocation</p></div><span class="phase-tag">WAREHOUSE</span></div>
 
@@ -11,7 +12,18 @@
 
   <div class="table-wrap warehouse-receipt-table-wrap"><table data-record-source="true" data-layout-eligible="false" data-layout-key="warehouse.receipt" class="erp-table warehouse-receipt-table" data-layout-module="Warehouse" data-layout-label="International Receiving" data-layout-permissions="warehouse_receipt" data-layout-workspaces="healthcare"><thead><tr><th data-layout-column="shipment" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Shipment / Dispatch</th><th data-layout-column="bl_no" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">BL No</th><th data-layout-column="po_dispatch" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">PO / Dispatch</th><th data-layout-column="products" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Products</th><th data-layout-column="shipment_qty" class="quantity-head" data-layout-min-width="72" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Shipment Quantity</th><th data-layout-column="warehouse_arrival" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Warehouse Arrival</th><th data-layout-column="receiving_status" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Receiving Status</th><th data-layout-column="action" class="action-head" data-layout-min-width="96" data-layout-width="145" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false">Action</th></tr></thead><tbody>
   {% for entry in receipt_page.items %}
-    {% if entry.kind == 'factory' %}{% set row = entry.dispatch %}
+    {% if entry.kind == 'intercompany' %}{% set row = entry.incoming %}
+    <tr id="incomingShipmentRow0293-{{ row.id }}" data-intercompany-handover-row="{{ row.id }}" data-record-id="intercompany-shipment:{{ row.id }}">
+      <td><span class="reference-chip mono">{{ row.shipment_ref }}</span><small class="cell-secondary">Sierra Life Shipment</small></td>
+      <td><span class="cell-primary mono">{{ row.bl_number or 'Not Recorded' }}</span></td>
+      <td><strong class="cell-primary mono">{{ row.source_po_refs|join(' · ') }}</strong><small class="cell-secondary mono">{{ row.dispatch_ref or '' }}</small></td>
+      <td><strong class="cell-primary">{{ row.item_name }}</strong>{% if row.line_count>1 %}<small class="cell-secondary">+{{ row.line_count-1 }} more line{{ '' if row.line_count==2 else 's' }}</small>{% endif %}</td>
+      <td class="quantity-cell"><strong>{{ '{:,}'.format(row.shipped_qty|int) }}</strong>{% if row.accounted_qty %}<small class="cell-secondary">{{ '{:,}'.format(row.accounted_qty|int) }} accounted</small>{% endif %}</td>
+      <td>{{ row.actual_warehouse_arrival_date|business_date if row.actual_warehouse_arrival_date else '—' }}</td>
+      <td><span class="status-badge {{ 'warning' if row.arrival_pending else 'active' }}">{{ row.receiving_status_label }}</span>{% if row.verification_status_label %}<small class="cell-secondary">{{ row.verification_status_label }}</small>{% endif %}</td>
+      <td class="action-cell"><button id="incomingShipmentOpen0293-{{ row.id }}" class="btn btn-row-action warehouse-receipt-trigger" type="button" data-details-url="{{ row.details_url }}">{% if row.can_confirm_arrival %}Confirm Arrival{% elif row.arrival_pending %}View Incoming Shipment{% elif warehouse_permissions.edit %}Receive / View{% else %}View{% endif %}</button></td>
+    </tr>
+    {% elif entry.kind == 'factory' %}{% set row = entry.dispatch %}
     <tr data-incoming-dispatch="{{ row.dispatch_line_id }}" data-record-id="factory-dispatch-line:{{ row.dispatch_line_id }}" data-factory-receipt="true">
       <td><span class="reference-chip mono">{{ row.dispatch_ref }}</span><small class="cell-secondary">Line {{ row.line_number }}</small></td>
       <td><span class="cell-primary">Local Factory</span></td>
@@ -47,7 +59,7 @@
   <div class="erp-modal-card warehouse-receipt-modal warehouse-receipt-modal-wide" role="document">
     <header class="erp-modal-header"><div><p class="eyebrow" id="wrModalEyebrow">Warehouse · Physical Receipt</p><div class="modal-title-line"><h2 id="warehouseReceiptModalTitle">Receive Shipment</h2><span class="reference-chip mono" id="wrModalShipmentRef">—</span></div></div><button class="modal-close-button" type="button" data-wr-modal-close aria-label="Close">×</button></header>
     <div class="erp-modal-body warehouse-receipt-modal-body"><div class="modal-error" id="wrModalError" hidden></div><div class="modal-loading" id="wrModalLoading"><span class="loading-ring"></span><span>Loading Shipment…</span></div>
-      <div id="wrModalContent" hidden>
+      <div id="wrModalContent" hidden><section id="wrIntercompanyReadiness0293" class="shipment-arrival-0293" hidden aria-live="polite"></section>
         <div class="readonly-summary-grid warehouse-shipment-summary warehouse-arrival-summary" id="wrArrivalSummary" hidden>
           <div class="readonly-value"><span>Shipment ID</span><strong class="mono" id="wrArrivalShipmentRef">—</strong></div>
           <div class="readonly-value"><span>Dispatch ID</span><strong class="mono" id="wrArrivalDispatchRef">—</strong></div>
@@ -114,6 +126,6 @@
 {% if receipt_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "receipts", "title": "Warehouse Receipt", "queueTitle": "Receiving Queue", "subtitle": "Review incoming shipments and factory dispatches, then record actual warehouse receipts.", "table": "table[data-layout-key=\"warehouse.receipt\"]", "queue": ["shipment", "po_dispatch", "products"], "status": "receiving_status", "facts": ["shipment_qty", "warehouse_arrival", "bl_no", "receiving_status"], "name": null, "sums": [["Shipment Quantity", "shipment_qty"]], "primaryFilters": ["status"], "total": {{ receipt_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="warehouse")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Warehouse"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0293" defer></script>
 {% endif %}
 {% endblock %}

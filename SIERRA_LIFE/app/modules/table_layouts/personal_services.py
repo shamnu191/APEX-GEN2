@@ -246,6 +246,13 @@ def catalog_status():
 
 def serialize_personal(row, table_key, definition=None):
     permitted = {column['key'] for column in definition['columns']} if definition else None
+    # Only Life's Item register changed from eight business/technical columns
+    # to the approved four-field view. Retain the user's styling while retiring
+    # obsolete dimensions that otherwise make the new compact table overflow.
+    item_register = table_key == 'items.list.itemlistpanel'
+    legacy_item_layout = item_register and row is not None and any(
+        column.column_key in {'item_id', 'nupco', 'item_type', 'status'} for column in row.columns)
+    current_columns = {column['key']: column for column in definition['columns']} if definition else {}
     columns = {}
     if row is not None:
         for column in row.columns:
@@ -258,6 +265,12 @@ def serialize_personal(row, table_key, definition=None):
             # Null is inheritance; sparse output allows the renderer to preserve
             # existing page-specific defaults when a setting was never touched.
             values = {key: value for key, value in values.items() if value is not None}
+            if legacy_item_layout:
+                for key in ('width', 'position', 'visible'):
+                    values.pop(key, None)
+                default_width = current_columns.get(column.column_key, {}).get('default_width')
+                if default_width is not None:
+                    values['width'] = default_width
             if values:
                 columns[column.column_key] = values
     appearance = {field: getattr(row, field) if row is not None else None for field in DEFAULT_APPEARANCE}
@@ -274,6 +287,12 @@ def serialize_personal(row, table_key, definition=None):
 def effective_layout(definition, global_layout, personal):
     global_columns = (global_layout or {}).get('columns', {})
     personal_columns = deepcopy(personal['columns'])
+    item_register = definition.get('key') == 'items.list.itemlistpanel'
+    if item_register and set(global_columns).intersection({'item_id', 'nupco', 'item_type', 'status'}):
+        global_columns = deepcopy(global_columns)
+        for values in global_columns.values():
+            for field in ('width', 'position', 'visible'):
+                values.pop(field, None)
     columns = {}
     for definition_column in definition['columns']:
         key = definition_column['key']
@@ -288,6 +307,8 @@ def effective_layout(definition, global_layout, personal):
         # control restrictions never override today's canonical table definition.
         if spec['width'] is not None:
             spec['width'] = max(int(definition_column.get('min_width', 48)), min(900, int(spec['width'])))
+            if item_register and key in {'item_code', 'uom', 'action'}:
+                spec['width'] = min(spec['width'], {'item_code': 160, 'uom': 160, 'action': 108}[key])
         if definition_column.get('required'):
             spec['visible'] = True
         if definition_column.get('fixed_position'):

@@ -199,7 +199,7 @@ class WarehouseReceipt(db.Model):
         CheckConstraint("accepted_qty + missing_qty <= received_qty", name="ck_warehouse_receipts_good_missing_within_accounted"),
         CheckConstraint("((batch IS NULL AND mfg_date IS NULL AND exp_date IS NULL) OR (batch IS NOT NULL AND mfg_date IS NOT NULL AND exp_date IS NOT NULL AND exp_date > mfg_date))", name="ck_warehouse_receipts_lot_dates"),
         CheckConstraint("sfda_status IN ('CLEARED','PENDING')", name="ck_warehouse_receipts_sfda_status"),
-        CheckConstraint("(shipment_id IS NOT NULL AND dispatch_id IS NOT NULL AND dispatch_line_id IS NULL) OR (shipment_id IS NULL AND dispatch_id IS NULL AND dispatch_line_id IS NULL AND shipment_line_id IS NULL AND shipment_line_batch_id IS NULL AND purchase_order_line_id IS NOT NULL) OR (shipment_id IS NULL AND shipment_line_id IS NULL AND shipment_line_batch_id IS NULL AND dispatch_id IS NOT NULL AND dispatch_line_id IS NOT NULL AND purchase_order_line_id IS NOT NULL)", name="ck_warehouse_receipts_canonical_source"),
+        CheckConstraint("(incoming_batch_id IS NOT NULL AND purchase_order_id IS NULL AND purchase_order_line_id IS NULL AND shipment_id IS NULL AND shipment_line_id IS NULL AND shipment_line_batch_id IS NULL AND dispatch_id IS NULL AND dispatch_line_id IS NULL) OR (incoming_batch_id IS NULL AND purchase_order_id IS NOT NULL AND ((shipment_id IS NOT NULL AND dispatch_id IS NOT NULL AND dispatch_line_id IS NULL) OR (shipment_id IS NULL AND dispatch_id IS NULL AND dispatch_line_id IS NULL AND shipment_line_id IS NULL AND shipment_line_batch_id IS NULL AND purchase_order_line_id IS NOT NULL) OR (shipment_id IS NULL AND shipment_line_id IS NULL AND shipment_line_batch_id IS NULL AND dispatch_id IS NOT NULL AND dispatch_line_id IS NOT NULL AND purchase_order_line_id IS NOT NULL)))", name="ck_warehouse_receipts_canonical_source"),
         Index("ix_warehouse_receipts_shipment_created", "shipment_id", "created_at"),
         Index("ix_warehouse_receipts_shipment_line_created", "shipment_line_id", "created_at"),
         Index("ix_warehouse_receipts_shipment_line_batch", "shipment_line_batch_id", unique=True),
@@ -211,7 +211,8 @@ class WarehouseReceipt(db.Model):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     receipt_ref: Mapped[str] = mapped_column(String(32), nullable=False)
-    purchase_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=False)
+    purchase_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=True)
+    incoming_batch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("incoming_shipment_batches.id", ondelete="RESTRICT"), nullable=True, index=True)
     shipment_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="RESTRICT"), nullable=True)
     shipment_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipment_lines.id", ondelete="RESTRICT"), nullable=True)
     shipment_line_batch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipment_line_batches.id", ondelete="RESTRICT"), nullable=True)
@@ -232,6 +233,7 @@ class WarehouseReceipt(db.Model):
     shipment: Mapped[Shipment] = relationship("Shipment", back_populates="warehouse_receipts")
     shipment_line: Mapped["ShipmentLine | None"] = relationship("ShipmentLine", back_populates="warehouse_receipts")
     shipment_line_batch: Mapped["ShipmentLineBatch | None"] = relationship("ShipmentLineBatch", foreign_keys=[shipment_line_batch_id])
+    incoming_batch = relationship("IncomingShipmentBatch", foreign_keys=[incoming_batch_id])
     purchase_order: Mapped["PurchaseOrder"] = relationship("PurchaseOrder")
     dispatch: Mapped["PurchaseOrderDispatch"] = relationship("PurchaseOrderDispatch", foreign_keys=[dispatch_id])
     dispatch_line: Mapped["PurchaseOrderDispatchLine | None"] = relationship("PurchaseOrderDispatchLine", foreign_keys=[dispatch_line_id])

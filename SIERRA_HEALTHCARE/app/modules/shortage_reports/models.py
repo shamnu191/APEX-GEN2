@@ -40,7 +40,7 @@ class WarehouseShortageReport(db.Model):
         CheckConstraint("missing_qty > 0", name="ck_warehouse_shortage_reports_missing_positive"),
         CheckConstraint("good_qty + damage_qty + missing_qty <= expected_qty", name="ck_warehouse_shortage_reports_accounting"),
         CheckConstraint(
-            "(source_type = 'PURCHASE' AND warehouse_receipt_id IS NOT NULL AND shipment_id IS NOT NULL AND shipment_line_id IS NOT NULL AND dispatch_id IS NOT NULL AND purchase_order_id IS NOT NULL AND purchase_order_line_id IS NOT NULL) "
+            "(source_type = 'PURCHASE' AND warehouse_receipt_id IS NOT NULL AND ((incoming_batch_id IS NULL AND shipment_id IS NOT NULL AND shipment_line_id IS NOT NULL AND dispatch_id IS NOT NULL AND purchase_order_id IS NOT NULL AND purchase_order_line_id IS NOT NULL) OR (incoming_batch_id IS NOT NULL AND shipment_id IS NULL AND shipment_line_id IS NULL AND dispatch_id IS NULL AND purchase_order_id IS NULL AND purchase_order_line_id IS NULL))) "
             "OR (source_type = 'DIRECT' AND warehouse_receipt_id IS NULL AND shipment_id IS NULL AND shipment_line_id IS NULL AND dispatch_id IS NULL AND purchase_order_id IS NULL AND purchase_order_line_id IS NULL)",
             name="ck_warehouse_shortage_reports_source_roots",
         ),
@@ -62,6 +62,7 @@ class WarehouseShortageReport(db.Model):
     shipment_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="RESTRICT"), nullable=True)
     shipment_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipment_lines.id", ondelete="RESTRICT"), nullable=True)
     warehouse_receipt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("warehouse_receipts.id", ondelete="RESTRICT"), nullable=True)
+    incoming_batch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("incoming_shipment_batches.id", ondelete="RESTRICT"), nullable=True, index=True)
 
     inbound_receipt_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("inbound_receipts.id", ondelete="RESTRICT"), nullable=False)
     inbound_receipt_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("inbound_receipt_lines.id", ondelete="RESTRICT"), nullable=False)

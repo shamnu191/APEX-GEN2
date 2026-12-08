@@ -145,6 +145,12 @@ def _booking_header(user,source,*,lock=False):
         'delivery_date':min((b.delivery_date for b in pending if b.delivery_date),default=None),
         'item_count':len(rows),'booked_qty':str(sum(int(b.booked_qty) for b in pending)),
         'eligible_qty':str(sum(int(r['invoice_qty']) for r in rows)),'lines':rows}
+    types={row['po_type'] for row in rows};operations={row['operation_type'] for row in rows}
+    result['po_type']=next(iter(types)) if len(types)==1 else 'Multiple'
+    result['operation_type']=next(iter(operations)) if len(types)==1 and len(operations)==1 else 'mixed'
+    result['workflow_families']=sorted({row['workflow_family'] for row in rows})
+    from .line_workflows import routing_family
+    result['workflow_family']=routing_family(result)
     if result['delivery_date']:result['delivery_date']=result['delivery_date'].isoformat()
     return result,allocations
 

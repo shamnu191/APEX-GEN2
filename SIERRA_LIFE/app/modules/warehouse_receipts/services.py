@@ -77,6 +77,14 @@ class WarehouseReceiptValidationError(ValueError):
     pass
 
 
+def _require_life_receiving(shipment, *, expected_route_version=None, arrival=False):
+    from SIERRA_LIFE.app.modules.shipments.arrival_routing import require_life_destination
+    try:
+        return require_life_destination(shipment, expected_route_version=expected_route_version, arrival=arrival)
+    except ValueError as exc:
+        raise WarehouseReceiptValidationError(str(exc)) from None
+
+
 def _parse_business_date(value, label: str) -> date:
     if label in ('Warehouse Arrival Date', 'Actual Warehouse Arrival Date'):
         from apex_runtime.business_dates import actual
@@ -293,7 +301,7 @@ def _refresh_inbound_status(inbound: InboundReceipt) -> str:
     return inbound.status
 
 
-def confirm_warehouse_arrival(*, shipment_id: int, actor_id: int, warehouse_arrival_date) -> Shipment:
+def confirm_warehouse_arrival(*, shipment_id: int, actor_id: int, warehouse_arrival_date, expected_route_version=None) -> Shipment:
     """Warehouse takes custody after Port clearance and confirms physical arrival.
 
     Procurement's Shipments stops at CLEARED_FROM_PORT. This dedicated
@@ -301,12 +309,15 @@ def confirm_warehouse_arrival(*, shipment_id: int, actor_id: int, warehouse_arri
     Shipment/status history rather than creating a duplicate queue record.
     """
     arrival = _parse_business_date(warehouse_arrival_date, "Warehouse Arrival Date")
+    if expected_route_version is None:
+        raise WarehouseReceiptValidationError("Reload the receiving queue to obtain the current routing authorization before Confirm Arrival.")
     try:
         shipment = db.session.execute(
-            select(Shipment).where(Shipment.id == int(shipment_id)).with_for_update()
+            select(Shipment).where(Shipment.id == int(shipment_id)).with_for_update().execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if shipment is None:
             raise WarehouseReceiptValidationError("Shipment was not found.")
+        _require_life_receiving(shipment, expected_route_version=expected_route_version)
         if shipment.status != SHIPMENT_CLEARED_PORT:
             if shipment.status in {SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}:
                 raise WarehouseReceiptValidationError("Warehouse arrival has already been confirmed for this Shipment.")
@@ -328,6 +339,8 @@ def confirm_warehouse_arrival(*, shipment_id: int, actor_id: int, warehouse_arri
             raise WarehouseReceiptValidationError("Shipment Purchase Order linkage is invalid.")
 
         old_status = shipment.status
+        arrival_route = _require_life_receiving(shipment, expected_route_version=expected_route_version, arrival=True)
+        arrival_route.authorization_date = arrival
         shipment.status = SHIPMENT_ARRIVED_WAREHOUSE
         shipment.actual_warehouse_arrival_date = arrival
         shipment.updated_at = utcnow()
@@ -441,10 +454,11 @@ def receive_shipment_lines(
 
     try:
         shipment = db.session.execute(
-            select(Shipment).where(Shipment.id == int(shipment_id)).with_for_update()
+            select(Shipment).where(Shipment.id == int(shipment_id)).with_for_update().execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if shipment is None:
             raise WarehouseReceiptValidationError("Shipment was not found.")
+        _require_life_receiving(shipment)
         if shipment.status != SHIPMENT_ARRIVED_WAREHOUSE:
             raise WarehouseReceiptValidationError(
                 "Physical Warehouse Receipt becomes available only after Warehouse confirms the Shipment Arrived in Warehouse."
@@ -859,9 +873,10 @@ def define_shipment_batches_for_warehouse(*, shipment_id: int, shipment_line_id:
     if not raw:
         raise WarehouseReceiptValidationError("Add at least one Batch.")
     try:
-        shipment = db.session.execute(select(Shipment).where(Shipment.id == int(shipment_id)).with_for_update()).scalar_one_or_none()
+        shipment = db.session.execute(select(Shipment).where(Shipment.id == int(shipment_id)).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
         if shipment is None or shipment.status != SHIPMENT_ARRIVED_WAREHOUSE:
             raise WarehouseReceiptValidationError("Warehouse Batch entry is available only after Shipment arrival and before receipt confirmation.")
+        _require_life_receiving(shipment)
         line = db.session.execute(select(ShipmentLine).where(ShipmentLine.id == int(shipment_line_id), ShipmentLine.shipment_id == shipment.id).with_for_update()).scalar_one_or_none()
         if line is None:
             raise WarehouseReceiptValidationError("Shipment Product line was not found.")
@@ -913,9 +928,10 @@ def correct_shipment_batch_for_warehouse(*, shipment_id: int, batch_id: int, act
     if not reason_text:
         raise WarehouseReceiptValidationError("Reason for Batch correction is required.")
     try:
-        shipment=db.session.execute(select(Shipment).where(Shipment.id==int(shipment_id)).with_for_update()).scalar_one_or_none()
+        shipment=db.session.execute(select(Shipment).where(Shipment.id==int(shipment_id)).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
         if shipment is None or shipment.status != SHIPMENT_ARRIVED_WAREHOUSE:
             raise WarehouseReceiptValidationError("Warehouse Batch correction is available only before receipt confirmation.")
+        _require_life_receiving(shipment)
         batch=db.session.execute(select(ShipmentLineBatch).join(ShipmentLine, ShipmentLine.id==ShipmentLineBatch.shipment_line_id).where(ShipmentLineBatch.id==int(batch_id), ShipmentLine.shipment_id==shipment.id).with_for_update()).scalar_one_or_none()
         if batch is None:
             raise WarehouseReceiptValidationError("Shipment Batch was not found.")
@@ -979,8 +995,9 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
         if total>good: raise WarehouseReceiptValidationError(f"Batch line {index}: Allocated Quantity exceeds Good Quantity. Please update the allocation.")
         normalized.append({"shipment_line_batch_id":batch_id,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"damage_remarks":reason,"allocations":clean})
     try:
-        shipment=db.session.execute(select(Shipment).where(Shipment.id==int(shipment_id)).with_for_update()).scalar_one_or_none()
+        shipment=db.session.execute(select(Shipment).where(Shipment.id==int(shipment_id)).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
         if shipment is None: raise WarehouseReceiptValidationError("Shipment was not found.")
+        _require_life_receiving(shipment)
         if shipment.status != SHIPMENT_ARRIVED_WAREHOUSE: raise WarehouseReceiptValidationError("Physical Warehouse Receipt becomes available only after Warehouse confirms the Shipment Arrived in Warehouse.")
         try: receipt_sfda_status = shipment.sfda_status if shipment.sfda_status in {SFDA_CLEARED,SFDA_PENDING} else normalize_sfda_status(sfda_status)
         except ValueError: raise WarehouseReceiptValidationError("SFDA Status is required before final Warehouse Receipt. Select SFDA Cleared or SFDA Pending.") from None
@@ -1022,6 +1039,8 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
             raise WarehouseReceiptValidationError("Receiving Warehouse is required.") from None
         warehouse=db.session.execute(select(Warehouse).where(Warehouse.id==warehouse_pk,Warehouse.is_active.is_(True)).with_for_update()).scalar_one_or_none()
         if warehouse is None: raise WarehouseReceiptValidationError("Select an active receiving Warehouse.")
+        if shipment.arrival_warehouse_id is None:
+            shipment.arrival_warehouse_id = warehouse.id
         unallocated_location=ensure_unallocated_location(warehouse_id=warehouse.id,actor_id=actor_id,lock=True)
         inbound=InboundReceipt(receipt_ref=next_serial_reference("INB",pad=6),source_type=INBOUND_SOURCE_PURCHASE,purchase_order_id=po_ids[0] if len(po_ids)==1 else None,shipment_id=shipment.id,dispatch_id=shipment.dispatch_id,status=INBOUND_AWAITING_ALLOCATION if any(int(r["good_qty"])>0 for r in normalized) else INBOUND_ALLOCATED,created_by=actor_id,created_at=utcnow(),updated_at=utcnow())
         db.session.add(inbound); db.session.flush()
@@ -1217,10 +1236,11 @@ def receive_shipment_batches(
 
     try:
         shipment = db.session.execute(
-            select(Shipment).where(Shipment.id == int(shipment_id)).with_for_update()
+            select(Shipment).where(Shipment.id == int(shipment_id)).with_for_update().execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if shipment is None:
             raise WarehouseReceiptValidationError("Shipment was not found.")
+        _require_life_receiving(shipment)
         if shipment.status != SHIPMENT_ARRIVED_WAREHOUSE:
             raise WarehouseReceiptValidationError(
                 "Physical Warehouse Receipt becomes available only after Warehouse confirms the Shipment Arrived in Warehouse."
@@ -1517,10 +1537,11 @@ def allocate_receipt(
             raise WarehouseReceiptValidationError("This Warehouse Receipt has already been allocated.")
 
         shipment = db.session.execute(
-            select(Shipment).where(Shipment.id == receipt.shipment_id).with_for_update()
+            select(Shipment).where(Shipment.id == receipt.shipment_id).with_for_update().execution_options(populate_existing=True)
         ).scalar_one_or_none()
         if shipment is None:
             raise WarehouseReceiptValidationError("Shipment relationship is invalid.")
+        _require_life_receiving(shipment)
         if receiving_progress(shipment.id).remaining_qty > 0:
             raise WarehouseReceiptValidationError(
                 "Complete physical receipt for all Shipment Products before Warehouse Allocation."

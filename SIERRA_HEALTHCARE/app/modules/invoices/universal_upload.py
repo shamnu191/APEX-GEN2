@@ -156,6 +156,10 @@ class _IssuedLine:
     invoice_qty: int
     cancelled_qty: int
     delivery_classification: str
+    po_type_id_snapshot: int | None
+    po_type_name_snapshot: str
+    operation_type_snapshot: str
+    workflow_family_snapshot: str
     net_unit_price: Decimal | None
     vat_rate: Decimal | None
     unit_price: Decimal
@@ -258,7 +262,7 @@ def _line_options():
         model = relation.property.mapper.class_
         return joinedload(relation).load_only(*(getattr(model, name) for name in names), raiseload=True)
     return (load_only(*(getattr(OperationsOrderLine, name) for name in fields), raiseload=True),
-        related(OperationsOrderLine.order, ('id', 'external_po_number', 'currency', 'po_status', 'is_closed')),
+        related(OperationsOrderLine.order, ('id', 'external_po_number', 'currency', 'po_status', 'is_closed', 'marketplace_asn_po')),
         related(OperationsOrderLine.item, ('id', 'item_code', 'item_name', 'nupco_code', 'is_active')),
         # The representative may also be the signed-in actor in this session.
         # Preserve its complete authorization state across populate_existing.
@@ -372,6 +376,8 @@ def _invoices(norms, source_lines=()):
     columns = (InvoiceLine.id, InvoiceLine.invoice_id, InvoiceLine.operations_order_id,
         InvoiceLine.operations_order_line_id, InvoiceLine.item_id, InvoiceLine.line_ref, InvoiceLine.invoice_qty,
         InvoiceLine.cancelled_qty, InvoiceLine.delivery_classification,
+        InvoiceLine.po_type_id_snapshot, InvoiceLine.po_type_name_snapshot,
+        InvoiceLine.operation_type_snapshot, InvoiceLine.workflow_family_snapshot,
         InvoiceLine.net_unit_price, InvoiceLine.vat_rate, InvoiceLine.unit_price,
         InvoiceLine.line_value, InvoiceLine.sales_rep_user_id, InvoiceLine.sales_rep_name_snapshot,
         InvoiceLine.effective_qty, InvoiceLine.effective_value, InvoiceLine.financial_review_required)
@@ -439,12 +445,12 @@ def _existing_financial(line, invoice):
         'sales_rep_user_id': line.sales_rep_user_id, 'sales_rep_name_snapshot': line.sales_rep_name_snapshot}
 
 
-def _workflow_inputs(raw, operation, *, historical=False):
+def _workflow_inputs(raw, operation, *, historical=False, workflow_family=None):
     """Interpret the shared reference using this exact source line's family."""
     from .operations_services import OPERATION_BY_KEY
     values = {key: raw[key] for key in WORKFLOW_KEYS if raw.get(key) not in (None, '')}
     reference = values.pop('workflow_reference', None)
-    family = OPERATION_BY_KEY.get(operation, {}).get('workflow')
+    family = workflow_family or OPERATION_BY_KEY.get(operation, {}).get('workflow')
     if reference is not None:
         target = REFERENCE_FIELDS.get(family)
         values[target or ('unmapped_workflow_reference' if historical else 'workflow_reference')] = reference
@@ -511,7 +517,7 @@ def _workflow_error_field(message):
 
 def build_preview(raw_rows, user, *, options=None, include_money=True, lock=False):
     from .operations_services import OPERATION_BY_KEY, permissions, import_preview_context, preview_import_workflow
-    from .line_workflows import canonical_operation
+    from .line_workflows import canonical_operation, line_family
     from . import historical_upload
     options = normalized_options(options)
     classification = options['invoice_classification']; historical = classification == 'HISTORICAL'
@@ -614,32 +620,39 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
                 continue
             group['source_scope_authorized']=True
         matched, matching_errors = _match_saved_lines(group['rows'], raw_by_row, resolved, invoice_lines) if invoice else ({},{})
-        currencies = set(); group_types = set(); group_type_names = set()
+        currencies = set(); group_types = set(); group_type_names = set(); group_families = set()
         if invoice:
             for issued in invoice._upload_line_facts:
                 if issued.effective_qty <= 0 and invoice.status != 'CANCELLED':continue
                 source = issued.operations_line
                 if source is not None:
-                    group_types.add(canonical_operation(source))
-                    group_type_names.add((source.po_type.name if source.po_type else source.type) or '')
+                    group_types.add(canonical_operation(issued))
+                    group_type_names.add(issued.po_type_name_snapshot or 'Review Required')
+                    group_families.add(line_family(issued))
         for number in group['rows']:
             raw, display, source = raw_by_row[number], display_by_row[number], resolved.get(number)
             if source is None:continue
-            source_id = int(source.id); operation = operations[number]; opening = openings.get(source_id)
-            actual_type = source.po_type.name if source.po_type else source.type
+            source_id = int(source.id); saved = matched.get(number); opening = openings.get(source_id)
+            operation = canonical_operation(saved) if saved is not None else operations[number]
+            family = line_family(saved if saved is not None else source)
+            actual_type = saved.po_type_name_snapshot if saved is not None else (source.po_type.name if source.po_type else source.type)
             group_types.add(operation)
             group_type_names.add(actual_type or '')
-            if source_id not in source_facts:
+            group_families.add(family)
+            source_fact_key=(source_id, operation, actual_type, family)
+            if source_fact_key not in source_facts:
                 snapshot = tracking.get(source_id)
                 ordered = int(snapshot.quantity) if snapshot else 0
                 invoiced = int(snapshot.invoiced_qty) if snapshot else 0
-                source_facts[source_id] = MappingProxyType(dict(operations_order_id=str(source.operations_order_id),
+                source_facts[source_fact_key] = MappingProxyType(dict(operations_order_id=str(source.operations_order_id),
                     operations_line_id=str(source.id), po_number=source.order.external_po_number, line_number=source.line_number,
                     item_id=str(source.item_id) if source.item_id else None,
                     item_name=source.item.item_name if source.item else source.product_description,
                     item_code=source.item.item_code if source.item else source.item_code,
                     nupco_code=source.item.nupco_code if source.item else None,
-                    operation_type=operation, po_type=OPERATION_BY_KEY.get(operation,{}).get('label','Review Required'),
+                    operation_type=operation, workflow_family=family,
+                    marketplace_asn_po=operation=='marketplace' and family=='asn',
+                    po_type=OPERATION_BY_KEY.get(operation,{}).get('label','Review Required'),
                     saved_po_type=actual_type or '', delivery_mode=source.delivery_mode,
                     facility_name=source.facility_name or source.hospital,
                     facility_type=source.facility_type.name if source.facility_type else None,
@@ -653,7 +666,7 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
                     combined_uploaded_qty=combined.get(source_id,0),
                     contributing_excel_rows=tuple(source_rows.get(source_id,())[:30]),
                     contributing_row_count=len(source_rows.get(source_id,()))))
-            display.source = source_facts[source_id]
+            display.source = source_facts[source_fact_key]
             repeated = invoice_source_rows.get((norm,source_id),())
             display.update(repeated_line=len(repeated)>1,
                 combined_invoice_line_qty=invoice_combined.get((norm,source_id),0))
@@ -713,19 +726,20 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
             finance,display.finance=financial_facts.reuse(finance)
             row_plan={'excel_row':number,'line':source,'saved':saved,'quantity':qty,'finance':finance,
                 'mode':display.get('invoice_mode'),'reason':display.get('reconciliation_reason'),
-                'invoice_classification':display['invoice_classification'],'operation_type':operation,
-                'import_values':_workflow_inputs(raw,operation,historical=historical),
+                'invoice_classification':display['invoice_classification'],'operation_type':operation, 'workflow_family':family,
+                'import_values':_workflow_inputs(raw,operation,historical=historical,workflow_family=family),
                 }
             group['line_rows'].append(row_plan);plans.append(row_plan)
             states.append({'row':number,'line':str(source.id),'po':str(source.operations_order_id),'item':str(source.item_id),
                 'canonical_identifiers':[source.order.external_po_number,source.line_number],
                 'active':[source.is_active,source.is_cancelled,source.order.po_status,source.order.is_closed],
-                'type':operation,'saved_type':actual_type,'finance':finance,'quantity':qty,'saved_id':str(saved.id) if saved else None,
+                'type':operation,'workflow_family':family,'marketplace_asn_po':bool(source.order.marketplace_asn_po),'saved_type':actual_type,'finance':finance,'quantity':qty,'saved_id':str(saved.id) if saved else None,
                 'cancelled':int(saved.cancelled_qty) if saved else 0,'invoice_classification':display['invoice_classification'],
                 'remaining':display['remaining_qty'],'unmatched':opening.unmatched_qty if opening else None,
                 'assignment':[source.salesman_user_id,display['sales_rep']],
                 'context':[display['facility_name'],display['facility_type'],display['area'],source.delivery_mode]})
         group['operation_types']=sorted(group_types)
+        group['workflow_families']=sorted(group_families)
         group['operation_type']='review' if 'review' in group_types or not group_types else next(iter(group_types)) if len(group_type_names)==1 and len(group_types)==1 else 'mixed'
         group['invoice_po_type']=next(iter(group_type_names)) if len(group_type_names)==1 else 'Multiple'
         if len(currencies)>1:
@@ -793,7 +807,7 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
                     issue(number,key,f'New invoices require one shared {key.replace("_", " ")} value. Correct conflicting current document information.')
             group['import_values']=values
     prospective=[{'invoice_id':int(g['invoice'].id) if g.get('invoice') else None,
-        'operation_type':g['operation_type'],'operation_types':g['operation_types'],'po_ids':g['po_ids'],'values':g['import_values'],
+        'operation_type':g['operation_type'],'operation_types':g['operation_types'],'workflow_families':g['workflow_families'],'po_ids':g['po_ids'],'values':g['import_values'],
         'invoice_date':g['invoice_date'],'currency':g['currency'],
         'financial_review':any(bool(r['saved'] and r['saved'].financial_review_required) for r in g['line_rows'])}
         for g in groups.values() if 'import_values' in g and g['operation_type'] in OPERATION_BY_KEY]
@@ -808,11 +822,11 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
                 wf=historical_upload.prepare(user,operation_type=group['operation_type'],values=values,
                     invoice=invoice,invoice_date=group['invoice_date'],context=context,consolidated=True,
                     components=group['reference_components'],automatic=group['auto_values'],unknown=group['unknown_values'],
-                    operation_types=group['operation_types'],currency=group['currency'])
+                    operation_types=group['operation_types'],workflow_families=group['workflow_families'],currency=group['currency'])
             else:
                 wf=preview_import_workflow(user,operation_type=group['operation_type'],values=values,
                     invoice=invoice,po_ids=group['po_ids'],invoice_date=group['invoice_date'],
-                    prospective_invoices=prospective,preview_context=context,operation_types=group['operation_types'])
+                    prospective_invoices=prospective,preview_context=context,operation_types=group['operation_types'],workflow_families=group['workflow_families'])
         except (InvoiceValidationError,PermissionError) as exc:
             wf={'errors':[str(exc)],'values':values,'changed':False}
         if historical and wf.get('values') and group.get('source_evidence'):
@@ -827,6 +841,7 @@ def build_preview(raw_rows, user, *, options=None, include_money=True, lock=Fals
         group['changed']=bool(group['date_changed'] or wf.get('changed'))
         merged=wf.get('values') or values
         shared=dict(invoice_date=group['invoice_date'],currency=group['currency'],invoice_po_type=group['invoice_po_type'],
+            workflow_families=group['workflow_families'],
             workflow_status=wf.get('workflow_status'),workflow_label=wf.get('workflow_label') or wf.get('label'),
             next_action_key=wf.get('next_action_key'),next_action_label=wf.get('next_action_label'),next_action_tone=wf.get('next_action_tone'),
             reference_status=wf.get('reference_status'),reference_status_label=wf.get('reference_status_label'),
@@ -1009,7 +1024,8 @@ def apply_preview(result, user, *, upload_reference):
                 if row['saved']:
                     continue
                 line, finance = row['line'], row['finance']
-                issued = InvoiceLine(invoice_id=invoice.id, operations_order_id=line.operations_order_id,
+                from .line_workflows import snapshot_values
+                issued = InvoiceLine(**snapshot_values(line), invoice_id=invoice.id, operations_order_id=line.operations_order_id,
                     operations_order_line_id=line.id, item_id=line.item_id, purchase_order_id=None, purchase_order_line_id=None,
                     line_ref=next(line_refs), invoice_qty=row['quantity'], cancelled_qty=0,
                     delivery_classification=row['invoice_classification'],

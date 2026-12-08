@@ -16,6 +16,7 @@
 {% set sales_item_columns = [
   ('line_number','PO Line',60,54,0,true,true,false,false),
   ('item','Item',420,220,270,true,true,true,false),
+  ('po_type','PO Type',150,110,0,false,false,true,false),
   ('ordered','Ordered Qty',80,64,0,false,false,false,true),
   ('invoiced','Invoiced Qty',80,64,0,false,false,false,true),
   ('requested','Requested Qty',80,64,0,false,false,false,true),
@@ -34,6 +35,7 @@
 <tr class="aw-item-row" data-ops-row data-line-id="{{ line.id }}" data-url="{{ url_for('operations.line_details',line_id=line.id) }}" tabindex="0" aria-label="Open line {{ line.line_number }} {{ line.product_description }}">
 <td data-layout-column="line_number"><span class="aw-line-no">{{ line.line_number }}</span></td>
 <td data-layout-column="item"><div class="aw-item-identity"><div class="aw-item-name"><strong>{{ line.item.item_name if line.item else line.product_description or 'Non-stock line' }}</strong><small>NUPCO {{ line.item.nupco_code if line.item else '—' }} · {{ line.item_code or '—' }}</small><small>Area: {{ line.area or 'Not specified' }}</small></div></div></td>
+<td data-layout-column="po_type">{{ line.po_type.name if line.po_type else line.type or 'Not Assigned' }}</td>
 {% for key,value in [('ordered',q.quantity),('invoiced',q.invoiced_qty),('requested',w.requested.get(line.id,0)),('on_hold',q.on_hold_qty),('booked',q.booked_qty),('remaining',q.remaining_qty)] %}<td data-layout-column="{{ key }}" class="quantity-cell"><strong>{{ '{:,}'.format(value) }}</strong>{% if key=='requested' %}{% for drq in w.active_requests.get(line.id,[]) %}<a class="cell-secondary" href="{{ url_for('delivery_requests.operations_request_details',request_id=drq.id|int) }}">{{ drq.reference }}</a>{% endfor %}{% endif %}</td>{% endfor %}
 <td data-layout-column="line_status"><span class="status-badge {{ 'neutral' if line.is_cancelled else 'success' }}">{{ 'Cancelled' if line.is_cancelled else 'Active' }}</span></td><td data-layout-column="stock_availability"><span class="status-badge stock-{{ coverage.status|lower }}">{{ coverage.label }}</span></td></tr>{% endfor %}</tbody></table></div>{{ pager(w.lines,'item_page','matching lines') }}</div>
 {% if delivery_request_permissions.view %}<div id="awSalesRequests" role="tabpanel" class="aw-tab-panel" hidden><h3>Recent delivery requests</h3>{% for drq in w.requests %}<a class="aw-record" href="{{ url_for('delivery_requests.operations_request_details',request_id=drq.id) }}"><strong>{{ drq.request_ref }}</strong><span class="aw-badge">{{ drq.status_label }}</span></a>{% else %}<p class="aw-empty">No visible requests for these order lines.</p>{% endfor %}<a class="btn btn-secondary" href="{{ url_for('delivery_requests.operations_requests',order_ref=selected.number) }}">All Delivery Requests ↗</a></div>{% endif %}

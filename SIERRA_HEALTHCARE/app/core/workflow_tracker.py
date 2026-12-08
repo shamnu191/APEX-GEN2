@@ -88,6 +88,13 @@ def install(app):
         elif kind=='factory':value=provider.procurement(identity,factory=True)
         elif kind=='procurement':value=provider.procurement(identity,open_orders=request.args.get('context','').strip().lower()=='open',pending_orders=request.args.get('context','').strip().lower()=='pending')
         elif kind=='receiving':value=provider.shipment(identity,receiving=True)
+        elif kind=='holding' and response.is_json:
+            payload=response.get_json()
+            detail=payload.get('holding') if isinstance(payload,dict) else None
+            if isinstance(detail,dict) and detail.get('purpose')=='CELIAC':
+                from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.celiac import holding_workflow
+                value=holding_workflow(detail)
+            else:value=provider.holding(identity)
         else:value=getattr(provider,kind)(identity)
         if not value:return response
         if request.args.get('workflow_stage'):

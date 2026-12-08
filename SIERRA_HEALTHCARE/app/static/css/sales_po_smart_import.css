@@ -76,6 +76,14 @@
 .po-import-confirm-summary dt { color: var(--apex-text-muted, var(--muted)); }
 .po-import-confirm-summary dd { margin: 0; font-weight: 750; font-variant-numeric: tabular-nums; }
 .po-import-confirm-dialog .form-actions { margin: 16px -20px -20px; padding: 14px 20px; }
+.po-import-confirm-dialog:has(.po-import-routing-impact:not([hidden])) { width: min(860px, 94vw); max-height: 90dvh; overflow-y: auto; }
+.po-import-routing-impact h3 { margin: 14px 0 8px; font-size: 14px; }
+.po-import-routing-impact details { margin: 8px 0; border: 1px solid var(--apex-border, var(--line)); border-radius: 8px; }
+.po-import-routing-impact summary { cursor: pointer; padding: 9px 10px; font-size: 12px; font-weight: 650; }
+.po-import-routing-table { overflow-x: auto; }
+.po-import-routing-table table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.po-import-routing-table th, .po-import-routing-table td { text-align: start; vertical-align: top; padding: 7px 9px; border-top: 1px solid var(--apex-border, var(--line)); overflow-wrap: anywhere; }
+.po-import-routing-pager { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; font-size: 11px; }
 #businessOpeningReview { margin-top: 16px; }
 #businessOpeningReview > .panel { margin-top: 12px; }
 #businessOpeningReview .opening-dialog { background: var(--apex-surface-raised, var(--surface)); color: var(--apex-text, var(--text)); }

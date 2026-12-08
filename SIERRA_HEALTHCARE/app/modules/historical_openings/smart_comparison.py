@@ -231,6 +231,8 @@ def _record_hash(line, po_number, snap, opening, parent_id=None):
     values = {c.name: getattr(line, c.name) for c in OperationsOrderLine.__table__.columns}
     values['po_number'] = po_number
     values['po_status'] = line.order.po_status
+    values['marketplace_asn_po'] = bool(line.order.marketplace_asn_po)
+    values['order_updated_at'] = line.order.updated_at
     values['commitments'] = [snap.invoiced_qty, snap.booked_qty, snap.on_hold_qty, snap.doe_qty, snap.opening_delivered_qty] if snap else None
     values['opening'] = [opening.opening.id, opening.opening.version,
                          opening.opening.original_po_qty, opening.opening.imported_remaining_qty] if opening else None
@@ -499,6 +501,10 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
         if not line or type_changed:
             row['po_type'] = source.get('po_type')
             type_rows.append(row)
+        if (line and type_changed and line.line_type == 'NORMAL'
+                and line.item_id is not None and not row.get('po_type')):
+            errors_by_row[n].append(_error(n, 'PO Type', source.get('po_type'),
+                'An existing product line must retain a valid PO Type. Select an active Master type instead of clearing it.'))
         # Blank assignments retain canonical IDs. Supplied unchanged labels also
         # retain historical inactive assignments, matching manual Edit rules.
         sales_changed = not line or any(field in provided and source.get(field) != getattr(line, field)
@@ -811,6 +817,9 @@ def smart_summary(batch_id):
         func.count(s.id).filter(s.status == 'CONFLICT').label('conflict_rows'),
         func.count(s.id).filter(s.status == 'VALID', s.payload['_doe_plan']['requires_reason'].as_boolean().is_(True)).label('doe_correction_requires_reason'),
         func.count(s.id).filter(s.status == 'VALID', s.payload['_doe_plan']['changed'].as_boolean().is_(True)).label('doe_changed_lines'),
+        func.count(s.id).filter(s.status == 'VALID', s.item_id.is_not(None),
+            s.payload['line_type'].as_string() == 'NORMAL', select(Change.id).where(
+            Change.stage_row_id == s.id, Change.field_name == 'po_type_id').exists()).label('classification_changed_lines'),
         func.count(s.id).filter(s.status.in_(['VALID', 'UNCHANGED'])).label('valid_rows'))
         .where(s.batch_id == batch_id)).mappings().one()
     return {key: int(value or 0) for key, value in row.items()}

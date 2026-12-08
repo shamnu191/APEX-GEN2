@@ -32,7 +32,7 @@ from .models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderDispatch, Pur
 from .ready_models import ReadyToShip, ReadyToShipLine, ReadyToShipRelease, ReadyDispatchBatch, ReadyDispatchAllocation
 from .ready_queries import ready_record_scope, ready_line_balances, raw_ready_by_po_line, authoritative_line_values, ready_details_statement
 from SIERRA_LIFE.app.modules.suppliers.models import Supplier
-from SIERRA_LIFE.app.modules.items.models import Item
+from SIERRA_LIFE.app.modules.items.models import Item, MeasurementUnit
 
 PERMISSIONS = {'view': 'procurement_ready_to_ship', 'stage': 'procurement_ready_stage',
     'release': 'procurement_ready_release', 'dispatch': 'procurement_ready_dispatch',
@@ -221,7 +221,7 @@ def _load(operation, actor, token):
 
 def _snapshot(rows):
     fields = ('ready_line_id', 'ready_id', 'line_id', 'po_id', 'item_id', 'header_supplier_id',
-        'po_ref', 'line_number', 'item_code', 'item_name', 'nupco_code', 'supplier_id', 'supplier_name', 'workflow', 'active_ordered_qty',
+        'po_ref', 'line_number', 'item_code', 'item_name', 'nupco_code', 'uom_id', 'unit', 'supplier_id', 'supplier_name', 'workflow', 'active_ordered_qty',
         'accepted_confirmed_qty', 'committed_qty', 'remaining_capacity', 'raw_ready_qty', 'active_ready_qty',
         'already_ready_qty', 'eligible_qty', 'document_version', 'issued_version', 'po_updated_at',
         'response_updated_at', 'factory_review_status', 'ready_date')
@@ -248,7 +248,7 @@ def _serial_line(row):
         if key.endswith('_id') or key.endswith('_qty') or key in ('line_id', 'remaining_capacity', 'document_version', 'issued_version'):
             value[key] = str(value[key]) if value[key] is not None else None
         elif hasattr(value[key], 'isoformat'): value[key] = value[key].isoformat()
-    value['unit'] = 'PCS'
+    value['unit'] = value.get('unit') or ''
     value['available_qty'] = value.get('active_ready_qty', value.get('eligible_qty', '0'))
     value['status'] = ('Review Required' if int(value.get('raw_ready_qty', 0)) > int(value.get('active_ready_qty', value.get('raw_ready_qty', 0)))
         else 'Ready' if int(value.get('active_ready_qty', value.get('eligible_qty', 0))) > 0
@@ -384,15 +384,25 @@ def _header_summary(row):
         'item_count': int(row['item_count']), 'status': status, 'status_label': status.replace('_', ' ').title(),
         'workflow': row['workflow'], 'created_at': row['created_at'].isoformat(),
         'remarks': row.get('remarks') or '', 'has_active': active > 0, 'has_unreleased': raw > 0,
-        'unit_totals': [{'quantity': str(active), 'unit': 'PCS'}]}
+        'unit_totals': row.get('unit_totals') or []}
 
 
 def _header_list_statement(actor, q='', status='ACTIVE', supplier_id=None):
     require_actor(actor)
     details = ready_details_statement().subquery('rts_list_values')
-    totals = (select(details.c.ready_id, func.count(details.c.ready_line_id).label('item_count'),
+    # Group printed quantities by their canonical unit; never label a mixed
+    # kilogram/box/custom quantity total as PCS. The existing raw totals and
+    # eligibility arithmetic remain the sum of the same authoritative lines.
+    per_unit = (select(details.c.ready_id, details.c.uom_id, details.c.unit,
+        func.count(details.c.ready_line_id).label('item_count'),
         func.sum(details.c.raw_ready_qty).label('raw_ready_qty'), func.sum(details.c.active_ready_qty).label('active_ready_qty'),
-        func.sum(details.c.dispatched_qty).label('dispatched_qty')).group_by(details.c.ready_id).subquery('rts_list_totals'))
+        func.sum(details.c.dispatched_qty).label('dispatched_qty'))
+        .group_by(details.c.ready_id, details.c.uom_id, details.c.unit).subquery('rts_list_by_unit'))
+    totals = (select(per_unit.c.ready_id,
+        *(func.sum(per_unit.c[key]).label(key) for key in ('item_count','raw_ready_qty','active_ready_qty','dispatched_qty')),
+        func.jsonb_agg(func.jsonb_build_object('quantity', cast(per_unit.c.active_ready_qty, String),
+            'unit', per_unit.c.unit, 'uom_id', cast(per_unit.c.uom_id, String))).label('unit_totals'))
+        .group_by(per_unit.c.ready_id).subquery('rts_list_totals'))
     stmt = (select(ReadyToShip.id, ReadyToShip.ready_ref, ReadyToShip.created_at, ReadyToShip.remarks,
         PurchaseOrder.id.label('po_id'), PurchaseOrder.po_ref, customer_reference_expression(PurchaseOrder.id).label('customer_po_reference'), PurchaseOrder.supplier_id, Supplier.name.label('supplier_name'),
         case((Supplier.name.ilike('%sierra%'), 'LOCAL'), else_='INTERNATIONAL').label('workflow'), totals)
@@ -429,7 +439,7 @@ def _item_group_statement(actor, po_line_ids=None):
     require_actor(actor)
     source = ready_details_statement(po_line_ids=po_line_ids).subquery('rts_item_sources')
     identities = ('line_id', 'po_id', 'po_ref', 'customer_po_reference', 'line_number', 'item_code', 'item_name',
-        'nupco_code', 'supplier_id', 'supplier_name', 'workflow', 'confirmed_qty', 'accepted_confirmed_qty')
+        'nupco_code', 'uom_id', 'unit', 'supplier_id', 'supplier_name', 'workflow', 'confirmed_qty', 'accepted_confirmed_qty')
     group = (select(*(source.c[key] for key in identities),
         func.min(source.c.ready_id).label('ready_id'), func.min(source.c.ready_line_id).label('first_source_id'),
         func.max(source.c.staged_at).label('created_at'), func.count(source.c.ready_line_id).label('source_count'),
@@ -627,11 +637,13 @@ def history_payload(actor, ready_id, page=1, ready_line_id=None):
         ReadyDispatchBatch.batch_ref.label('reference'), literal('Dispatch').label('action'),
         PurchaseOrderDispatch.id.label('dispatch_id'), PurchaseOrderDispatch.dispatch_ref,
         PurchaseOrder.po_ref, PurchaseOrderLine.line_number, Item.item_name,
+        func.coalesce(MeasurementUnit.display_label, Item.uom_legacy_value, '').label('unit'),
         case((PurchaseOrderDispatch.is_active.is_(True), 'Dispatched'), else_='Voided').label('status'), ReadyDispatchBatch.remarks)
         .join(ReadyDispatchBatch, ReadyDispatchBatch.id == ReadyDispatchAllocation.batch_id)
         .join(ReadyToShipLine, ReadyToShipLine.id == ReadyDispatchAllocation.ready_line_id)
         .join(PurchaseOrderLine, PurchaseOrderLine.id == ReadyToShipLine.purchase_order_line_id)
         .join(Item, Item.id == ReadyToShipLine.item_id)
+        .outerjoin(MeasurementUnit, MeasurementUnit.id == Item.uom_id)
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.purchase_order_id)
         .join(PurchaseOrderDispatchLine, PurchaseOrderDispatchLine.id == ReadyDispatchAllocation.dispatch_line_id)
         .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == PurchaseOrderDispatchLine.dispatch_id)
@@ -641,19 +653,21 @@ def history_payload(actor, ready_id, page=1, ready_line_id=None):
         ReadyToShip.ready_ref.label('reference'), literal('Release').label('action'),
         literal(None).cast(PurchaseOrderDispatch.id.type).label('dispatch_id'), literal(None).label('dispatch_ref'),
         PurchaseOrder.po_ref, PurchaseOrderLine.line_number, Item.item_name,
+        func.coalesce(MeasurementUnit.display_label, Item.uom_legacy_value, '').label('unit'),
         literal('Released').label('status'), ReadyToShipRelease.remarks)
         .join(ReadyToShipLine, ReadyToShipLine.id == ReadyToShipRelease.ready_line_id)
         .join(ReadyToShip, ReadyToShip.id == ReadyToShipLine.ready_id)
         .join(PurchaseOrderLine, PurchaseOrderLine.id == ReadyToShipLine.purchase_order_line_id)
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.purchase_order_id)
-        .join(Item, Item.id == ReadyToShipLine.item_id).where(ReadyToShipLine.ready_id == int(ready_id)))
+        .join(Item, Item.id == ReadyToShipLine.item_id)
+        .outerjoin(MeasurementUnit, MeasurementUnit.id == Item.uom_id).where(ReadyToShipLine.ready_id == int(ready_id)))
     events = union_all(dispatches, releases).subquery('rts_history')
     stmt = select(events).order_by(events.c.created_at.desc(), events.c.id.desc(), events.c.action)
     if ready_line_id is not None:
         stmt = stmt.where(events.c.ready_line_id == int(ready_line_id))
     result = _page(stmt, page)
     result['rows'] = [{**{key: value.isoformat() if hasattr(value, 'isoformat') else str(value) if isinstance(value, int) and not isinstance(value, bool) else value
-        for key, value in row.items()}, 'unit': 'PCS'} for row in result['rows']]
+        for key, value in row.items()}} for row in result['rows']]
     return result
 
 

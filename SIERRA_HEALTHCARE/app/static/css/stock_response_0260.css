@@ -31,3 +31,40 @@ body.aurora-ui .sr260 table.sr-table :is(th,td)[data-layout-column="action"]{pos
 /* 0264: one common preparation surface; explicit replacement has one card. */
 .sr260 .sr-methods{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
 .sr260 .sr-coverage .sr-info p{margin-bottom:0}
+.sr-replacement-target{display:grid;grid-template-columns:minmax(220px,360px) auto;gap:10px 14px;align-items:end;padding:14px;border:1px solid var(--border-color,#d6e6e3);border-radius:12px;background:var(--surface-soft,#f5faf9);margin:14px 0}
+.sr-replacement-target>.sr-button{justify-self:start;margin-bottom:24px}
+.sr-replacement-target>#srReplacementCounter,.sr-replacement-target>#srReplacementTargetError{grid-column:1/-1}
+.sr-replacement-target .sr-stats{grid-template-columns:repeat(5,minmax(0,1fr));margin:0}
+@media(max-width:760px){.sr-replacement-target{grid-template-columns:1fr}.sr-replacement-target>.sr-button{margin-bottom:0}.sr-replacement-target .sr-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* 0292: standard PO replacement stays inside one compact item container. */
+.sr260 .sr-replacement-container{padding:14px;min-width:0}
+.sr260 .sr-replacement-container>h3{margin:0 0 12px;font-size:13px}
+.sr260 .sr-replacement-fields{display:grid;grid-template-columns:minmax(0,4fr) minmax(160px,1fr);gap:14px;align-items:start}
+.sr260 .sr-replacement-fields>.sr-field{min-width:0}
+.sr260 .sr-replacement-fields :is(.sr-field>span,.sr-field>label){display:block;margin:0 0 6px;font-size:11px;font-weight:650}
+.sr260 .sr-replacement-search,.sr260 .sr-replacement-item-value,.sr260 .sr-replacement-quantity{display:flex;align-items:center;gap:7px;min-width:0}
+.sr260 .sr-replacement-search>.sr-text-input{min-width:0;flex:1}
+.sr260 .sr-replacement-search>.sr-button,.sr260 .sr-replacement-item-value>.sr-button{flex:none}
+.sr260 .sr-replacement-item-value{min-height:38px;padding:5px 8px;border:1px solid var(--sr-border);border-radius:8px;background:var(--apex-input-bg);justify-content:space-between}
+.sr260 .sr-replacement-item-value>span{min-width:0;line-height:1.45;overflow-wrap:anywhere}
+.sr260 .sr-replacement-item-value small{display:block;font-size:10px;font-weight:400;color:var(--sr-muted);margin-top:2px}
+.sr260 .sr-replacement-quantity .sr-qty-input{min-width:62px;max-width:none;min-height:38px;flex:1}
+.sr260 .sr-replacement-quantity .sr-button{min-height:38px;padding:6px 8px;flex:none}
+.sr260 #srReplacementQuantityHint{margin:8px 0 0}
+.sr260 #srReplacementStockHeading{font-size:12px;margin:15px 0 0}
+.sr260 .sr-replacement-container .sr-toolbar{margin:10px 0;gap:10px}
+.sr260 .sr-replacement-container .sr-table-wrap{min-width:0}
+.sr260 .sr-stock-table.sr-item-first-stock{min-width:635px}
+.sr260 .sr-stock-table.sr-item-first-stock :is(th,td){padding:8px 7px;font-size:11px}
+.sr260 .sr-item-first-stock .sr-qty-input{min-width:50px;padding:5px 6px}
+.sr260 .sr-replacement-bottom{display:flex;align-items:flex-end;gap:12px;justify-content:space-between;margin-top:12px;border-top:1px solid var(--sr-border);padding-top:12px}
+.sr260 #srReplacementCounter{flex:1;min-width:0}
+.sr260 .sr-replacement-counts{display:flex;align-items:baseline;gap:10px 24px;flex-wrap:wrap;margin:0;font-size:12px}
+.sr260 .sr-replacement-counts>div{display:flex;align-items:baseline;gap:7px}
+.sr260 .sr-replacement-counts dt{color:var(--sr-muted);font-size:11px}
+.sr260 .sr-replacement-counts dd{margin:0;font-weight:700;font-variant-numeric:tabular-nums}
+.sr260 #srReplacementSelected{color:var(--sr-green)}
+.sr260 #srReplacementCounter p{margin:7px 0 0}
+.sr260 .sr-replacement-container #srAddResponse{flex:none}
+@media(max-width:680px){.sr260 .sr-replacement-fields{grid-template-columns:minmax(0,1fr)}.sr260 .sr-replacement-quantity{max-width:240px}.sr260 .sr-replacement-bottom{flex-wrap:wrap}.sr260 .sr-replacement-bottom #srAddResponse{margin-left:auto}.sr260 .sr-replacement-counts{gap:8px 16px}}

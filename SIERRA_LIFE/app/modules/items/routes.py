@@ -13,13 +13,15 @@ from werkzeug.utils import secure_filename
 
 from SIERRA_LIFE.app.core.audit import add_audit_event
 from SIERRA_LIFE.app.core.delivery_cost_access import delivery_cost_allowed, delivery_cost_item_predicate
-from SIERRA_LIFE.app.core.excel import excel_report_filename, item_template_bytes, xlsx_response_bytes
+from SIERRA_LIFE.app.core.excel import excel_report_filename, xlsx_response_bytes
 from SIERRA_LIFE.app.core.pagination import paginate
 from SIERRA_LIFE.app.core.security import module_permissions, permission_required, verify_current_password
 from SIERRA_LIFE.app.core.timezone import format_business_date, format_business_datetime
 from SIERRA_LIFE.app.extensions import db
 from SIERRA_LIFE.app.modules.items.forms import ItemForm, ItemUploadForm
-from SIERRA_LIFE.app.modules.items.models import Item
+from SIERRA_LIFE.app.modules.items.models import Item, MeasurementUnit
+from SIERRA_LIFE.app.modules.items.excel import item_template_bytes
+from SIERRA_LIFE.app.modules.items.units import option as unit_option, search_units
 from SIERRA_LIFE.app.modules.item_types.models import ItemType
 from SIERRA_LIFE.app.modules.suppliers.models import Supplier
 from SIERRA_LIFE.app.modules.items.product_images import delete_product_image, image_key, product_image_source, save_optimized_product_image
@@ -78,15 +80,15 @@ def _preview_path(token: str) -> Path:
     return _preview_dir() / f"{token}.json"
 
 
-def _save_preview(rows: tuple[ImportRow, ...]) -> str:
+def _save_preview(rows: tuple[ImportRow, ...], *, edit_reason=None) -> str:
     _cleanup_old_previews()
     token = secrets.token_hex(24)
-    payload = {"user_id": int(current_user.id), "rows": [row.as_dict() for row in rows]}
+    payload = {"user_id": int(current_user.id), "rows": [row.as_dict() for row in rows], "edit_reason": edit_reason}
     _preview_path(token).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return token
 
 
-def _load_preview(token: str) -> list[dict]:
+def _load_preview(token: str, *, include_metadata=False):
     path = _preview_path(token)
     if not path.is_file():
         raise ItemValidationError("This import preview has expired. Upload the Excel file again.")
@@ -94,26 +96,38 @@ def _load_preview(token: str) -> list[dict]:
         rows = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         raise ItemValidationError("This import preview could not be read. Upload the Excel file again.") from None
+    edit_reason = None
     if isinstance(rows, dict):
         if rows.get("user_id") != int(current_user.id):
             raise ItemValidationError("This import preview belongs to another user.")
+        edit_reason = rows.get("edit_reason")
         rows = rows.get("rows")
     if not isinstance(rows, list):
         raise ItemValidationError("This import preview could not be read. Upload the Excel file again.")
-    return rows
+    return (rows, edit_reason) if include_metadata else rows
 
 
 def _item_payload(item: Item, *, can_edit: bool) -> dict:
     return {
-        "id": item.id,
+        "id": str(item.id),
         "item_ref": item.item_ref,
         "item_code": item.item_code,
         "nupco_code": item.nupco_code,
         "item_name": item.item_name,
         "item_type": item.item_type_master.code if item.item_type_master else item.item_type,
-        "item_type_id": item.item_type_id,
+        "item_type_id": str(item.item_type_id) if item.item_type_id is not None else None,
         "item_type_name": item.item_type_master.name if item.item_type_master else item.item_type,
-        "supplier_id": item.supplier_id,
+        "supplier_id": str(item.supplier_id),
+        "uom_id": str(item.uom_id) if item.uom_id is not None else None,
+        "uom_name": item.uom.name if item.uom else "",
+        "uom_display": item.uom_display,
+        "uom_label": unit_option(item.uom)["label"] if item.uom else item.uom_display,
+        "uom_code": item.uom.code if item.uom else "",
+        "uom_kind": item.uom.kind if item.uom else None,
+        "uom_is_custom": bool(item.uom and item.uom.kind == "CUSTOM"),
+        "uom_legacy_value": item.uom_legacy_value,
+        "uom_correction_required": bool(item.uom_correction_required),
+        "uom_needs_review": bool(item.uom_correction_required),
         "supplier_name": item.supplier.name if item.supplier else item.manufacturer,
         "supplier_email": item.supplier.email if item.supplier else item.email,
         "supplier_rep_name": item.supplier.rep_name if item.supplier and item.supplier.rep_name else "",
@@ -194,9 +208,20 @@ def lookup_suppliers():
         ).order_by(Supplier.name.asc(), Supplier.id.asc()).limit(20)
     ).scalars())
     return jsonify(results=[{
-        "supplier_id": row.id, "supplier_ref": row.supplier_ref, "supplier_name": row.name,
+        "supplier_id": str(row.id), "supplier_ref": row.supplier_ref, "supplier_name": row.name,
         "supplier_email": row.email, "rep_name": row.rep_name or "", "contact_number": row.contact_number or "", "address": row.address or "",
     } for row in rows])
+
+
+@bp.get("/lookup/units")
+@login_required
+@item_edit_required
+def lookup_units():
+    results, more = search_units(request.args.get("q", ""))
+    response = jsonify(ok=True, results=results, more=more, has_more=more)
+    # Private lookup results change immediately after a custom unit is saved.
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @bp.route("/add", methods=["GET", "POST"])
@@ -204,32 +229,29 @@ def lookup_suppliers():
 @item_edit_required
 def add_item():
     form = ItemForm()
-    active_types = list(db.session.execute(select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.code.asc())).scalars())
-    form.item_type_id.choices = [(0, "Select Item Type")] + [(row.id, f"{row.code} — {row.name}") for row in active_types]
+    uom_choices = []
     if form.validate_on_submit():
-        saved_image = None
         try:
-            saved_image = save_optimized_product_image(form.product_image.data)
-            item = create_item(
-                actor_id=current_user.id,
-                item_code=form.item_code.data,
-                nupco_code=form.nupco_code.data,
-                item_name=form.item_name.data,
-                item_type_id=form.item_type_id.data,
-                supplier_id=form.supplier_id.data,
-                product_image_path=saved_image,
-            )
+            item = create_item(actor_id=current_user.id, item_code=form.item_code.data,
+                               item_name=form.item_name.data, supplier_id=form.supplier_id.data,
+                               uom_id=form.uom_id.data, custom_unit_name=form.custom_unit_name.data)
             flash(f"Item {item.item_ref} created successfully.", "success")
             return redirect(url_for("items.list_items"))
         except (ItemValidationError, ItemDuplicateError) as exc:
-            if saved_image:
-                delete_product_image(saved_image)
+            uom_choices = exc.choices
             flash(str(exc), "error")
-        except Exception:
-            if saved_image:
-                delete_product_image(saved_image)
-            raise
-    return render_template("items/form.html", form=form, item=None, supplier_lookup_url=url_for("items.lookup_suppliers"))
+    supplier_record = None
+    uom_record = None
+    for value, model, key in ((form.supplier_id.data, Supplier, "supplier"), (form.uom_id.data, MeasurementUnit, "unit")):
+        raw = str(value or "")
+        if raw.isascii() and raw.isdigit() and 0 < int(raw) <= 9223372036854775807:
+            record = db.session.get(model, int(raw))
+            if key == "supplier": supplier_record = record
+            else: uom_record = record
+    return render_template("items/form.html", form=form, item=None,
+                           supplier_lookup_url=url_for("items.lookup_suppliers"), supplier_record=supplier_record,
+                           uom_record=uom_record, uom_selected_text=unit_option(uom_record)["label"] if uom_record else "",
+                           uom_choices=uom_choices)
 
 
 @bp.get("/<int:item_id>/details")
@@ -237,7 +259,7 @@ def add_item():
 @item_view_required
 def item_details(item_id: int):
     # Primary-key lookup retrieves only the requested Item, never the full table.
-    item = db.session.execute(select(Item).options(joinedload(Item.supplier), joinedload(Item.item_type_master)).where(Item.id == item_id)).scalar_one_or_none()
+    item = db.session.execute(select(Item).options(joinedload(Item.supplier), joinedload(Item.item_type_master), joinedload(Item.uom)).where(Item.id == item_id)).scalar_one_or_none()
     if item is None: abort(404)
     permissions = module_permissions(current_user, "items")
     return jsonify({"ok": True, "item": _item_payload(item, can_edit=permissions.edit)})
@@ -269,9 +291,11 @@ def update_item_popup(item_id: int):
 
         update_kwargs = dict(
             actor_id=current_user.id,
-            item_code=data.get("item_code"),
-            nupco_code=data.get("nupco_code"),
-            item_name=data.get("item_name"),
+            item_code=data.get("item_code", item.item_code),
+            nupco_code=data.get("nupco_code", item.nupco_code),
+            item_name=data.get("item_name", item.item_name),
+            uom_id=data.get("uom_id", item.uom_id),
+            custom_unit_name=data.get("custom_unit_name"),
             item_type_id=data.get("item_type_id", item.item_type_id),
             supplier_id=data.get("supplier_id", item.supplier_id),
             is_active=item.is_active if "is_active" not in data else _parse_boolean(data.get("is_active")),
@@ -283,7 +307,7 @@ def update_item_popup(item_id: int):
     except (ItemValidationError, ItemDuplicateError) as exc:
         if image_changed and new_image:
             delete_product_image(new_image)
-        return jsonify({"ok": False, "message": str(exc)}), 400
+        return jsonify({"ok": False, "message": str(exc), "choices": exc.choices}), 400
     except Exception:
         if image_changed and new_image:
             delete_product_image(new_image)
@@ -314,9 +338,11 @@ def edit_item(item_id: int):
         update_item(
             item,
             actor_id=current_user.id,
-            item_code=request.form.get("item_code"),
-            nupco_code=request.form.get("nupco_code"),
-            item_name=request.form.get("item_name"),
+            item_code=request.form.get("item_code", item.item_code),
+            nupco_code=request.form.get("nupco_code", item.nupco_code),
+            item_name=request.form.get("item_name", item.item_name),
+            uom_id=request.form.get("uom_id", item.uom_id),
+            custom_unit_name=request.form.get("custom_unit_name"),
             item_type_id=request.form.get("item_type_id", item.item_type_id),
             supplier_id=request.form.get("supplier_id", item.supplier_id),
             is_active=item.is_active,
@@ -360,7 +386,7 @@ def remove_item_record(item_id: int):
     try:
         remove_item(item, actor_id=current_user.id, removal_reason=reason)
     except (ItemValidationError, ItemDuplicateError) as exc:
-        return jsonify({"ok": False, "message": str(exc)}), 400
+        return jsonify({"ok": False, "message": str(exc), "choices": exc.choices}), 400
     return jsonify({
         "ok": True,
         "message": f"Item {item.item_ref} removed from future use.",
@@ -391,16 +417,9 @@ def download_template():
     suppliers = list(db.session.execute(
         select(Supplier).where(Supplier.is_active.is_(True)).order_by(Supplier.name.asc(), Supplier.id.asc())
     ).scalars())
-    item_types = list(db.session.execute(
-        select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.code.asc(), ItemType.id.asc())
-    ).scalars())
-    output = item_template_bytes(
-        suppliers=[{"supplier_id": row.id, "company_name": row.name} for row in suppliers],
-        item_types=[{
-            "item_type_id": row.id, "code": row.code, "name": row.name,
-            "display": f"{row.code} — {row.name}",
-        } for row in item_types],
-    )
+    units = list(db.session.scalars(select(MeasurementUnit).where(MeasurementUnit.is_active.is_(True))
+                                   .order_by(MeasurementUnit.priority, MeasurementUnit.name, MeasurementUnit.id)))
+    output = item_template_bytes(suppliers=suppliers, units=units)
     return send_file(
         output,
         as_attachment=True,
@@ -421,8 +440,8 @@ def upload_items():
         temp_path = _preview_dir() / f"upload-{token}-{safe_name}"
         upload.save(temp_path)
         try:
-            preview = validate_import_file(temp_path)
-            preview_token = _save_preview(preview.rows)
+            preview = validate_import_file(temp_path, edit_reason=form.edit_reason.data)
+            preview_token = _save_preview(preview.rows, edit_reason=form.edit_reason.data)
         except ItemValidationError as exc:
             flash(str(exc), "error")
             return render_template("items/upload.html", form=form)
@@ -458,9 +477,9 @@ def import_preview(token):
 def confirm_upload():
     token = request.form.get("preview_token", "")
     try:
-        rows = _load_preview(token)
+        rows, edit_reason = _load_preview(token, include_metadata=True)
         valid_rows = [row for row in rows if not row.get("errors")]
-        created = import_valid_rows(valid_rows, actor_id=current_user.id)
+        created = import_valid_rows(valid_rows, actor_id=current_user.id, edit_reason=edit_reason)
         _preview_path(token).unlink(missing_ok=True)
         flash(f"Imported {len(created)} Item(s) successfully.", "success")
         return redirect(url_for("items.list_items"))
@@ -479,37 +498,11 @@ def export_items():
         status_filter = ""
     stmt = item_list_statement(q, status=status_filter, user=current_user)
     result = db.session.execute(stmt.execution_options(stream_results=True, max_row_buffer=1000)).scalars().yield_per(1000)
-    rows = (
-        (
-            item.item_ref,
-            item.item_code,
-            item.nupco_code,
-            item.item_name,
-            item.item_type_master.code if item.item_type_master else item.item_type,
-            item.supplier.name if item.supplier else item.manufacturer,
-            item.supplier.email if item.supplier else item.email,
-            "Active" if item.is_active else "Inactive",
-            format_business_datetime(item.created_at),
-            format_business_datetime(item.updated_at),
-        )
-        for item in result
-    )
+    rows = ((item.item_code, item.item_name, item.uom_export_value,
+             item.supplier.name if item.supplier else item.manufacturer) for item in result)
     output = xlsx_response_bytes(
-        [
-            "Item ID",
-            "Item Code",
-            "NUPCO Code",
-            "Item Name",
-            "Item Type",
-            "Supplier",
-            "Supplier Email (Current)",
-            "Status",
-            "Created Date (Asia/Riyadh)",
-            "Updated Date (Asia/Riyadh)",
-        ],
-        rows,
-        report_name="Items Report",
-        sheet_name="Items",
+        ["Item Code", "Item Name", "Unit of Measurement", "Supplier Name"], rows,
+        report_name="Items Report", sheet_name="Items",
         filters={"Search": q or None, "Status": status_filter.title() if status_filter else None},
     )
     add_audit_event(

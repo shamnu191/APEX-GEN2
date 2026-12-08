@@ -22,6 +22,7 @@ from SIERRA_LIFE.app.modules.shipments.models import (
 )
 from SIERRA_LIFE.app.modules.shipments.queries import shipment_by_id_statement, shipment_export_statement, upcoming_shipments_statement
 from SIERRA_LIFE.app.modules.shipments.services import ShipmentValidationError, progress_shipment_status, update_shipment, update_shipment_eta
+from SIERRA_LIFE.app.modules.shipments.arrival_routing import arrival_payload
 from SIERRA_LIFE.app.modules.shipments.comments import list_comments, add_comment, edit_comment, remove_comment
 from SIERRA_LIFE.app.modules.inventory.sfda import sfda_status_label
 from SIERRA_LIFE.app.modules.procurement.services import po_line_progress
@@ -265,6 +266,7 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
         "delete_dispatch_url": url_for('shipments.delete_dispatch_route', shipment_id=shipment.id) if can_delete else None,
         "comments_url": f"/shipments/{shipment.id}/comments",
         "can_comment": bool(can_edit),
+        "arrival": arrival_payload(shipment, actor_id=current_user.id, can_edit=can_edit),
         "status_url": f"/shipments/{shipment.id}/status",
         "activities": [{
             "activity_ref": activity.activity_ref,
@@ -292,8 +294,11 @@ def upcoming_shipments():
     q = request.args.get("q", "").strip()
     status_filter = _filter_value("status", SHIPMENT_FILTER_STATUSES)
     transport_filter = _filter_value("transport", SHIPMENT_FILTER_TRANSPORT)
+    arrival_workspace_filter = str(request.args.get("arrival_workspace") or "").lower()
+    receiving_readiness_filter = str(request.args.get("receiving_readiness") or "").lower()
     page = request.args.get("page", 1, type=int)
-    stmt = upcoming_shipments_statement(q, status=status_filter, transport=transport_filter, include_details=False)
+    stmt = upcoming_shipments_statement(q, status=status_filter, transport=transport_filter, include_details=False,
+        arrival_workspace=arrival_workspace_filter, receiving_readiness=receiving_readiness_filter)
     open_id = request.args.get("open", type=int)
     if open_id:
         stmt = stmt.where(Shipment.id == open_id)
@@ -308,6 +313,8 @@ def upcoming_shipments():
         q=q,
         status_filter=status_filter,
         transport_filter=transport_filter,
+        arrival_workspace_filter=arrival_workspace_filter,
+        receiving_readiness_filter=receiving_readiness_filter,
         shipment_permissions=permissions,
     )
 
@@ -542,7 +549,14 @@ def progress_shipment_status_route(shipment_id: int):
             sfda_status=payload.get("sfda_status"),
             expected_po_id=existing.purchase_order_id,
             expected_dispatch_id=existing.dispatch_id,
+            arrival_workspace=payload.get("arrival_workspace"),
+            expected_route_version=payload.get("expected_route_version"),
         )
+        arrival_event_id = getattr(shipment, "_arrival_event_id", None)
+        if arrival_event_id:
+            from .arrival_routing import deliver_after_commit
+            deliver_after_commit(arrival_event_id)
+            db.session.expire_all()
         activity_ref = getattr(shipment, "_transition_activity_ref", None)
         persisted_status = shipment.status
         try:
@@ -576,6 +590,104 @@ def progress_shipment_status_route(shipment_id: int):
         return jsonify(ok=False, message="Unable to update the Shipment status. No changes were saved. Check the ERP console log for the exact failing stage."), 500
 
 
+def _arrival_action(shipment_id, operation):
+    from .arrival_routing import arrival_payload, run_remote_action
+    values = request.get_json(silent=True) or {}
+    try:
+        shipment, delivered = run_remote_action(shipment_id=shipment_id, actor_id=current_user.id, operation=operation, values=values)
+        result = delivered.get("result") or {}
+        failed = result.get("ok", True) is False
+        message = result.get("error") if failed else "Verification is pending. Port clearance remains available." if delivered.get("pending") else "Shipment verification updated."
+        return jsonify(ok=not failed, message=message, pending=bool(delivered.get("pending")),
+            arrival=arrival_payload(shipment, actor_id=current_user.id, can_edit=shipment_workspace_permissions(current_user).edit),
+            verification=result.get("verification", result)), int(result.get("status", 400)) if failed else 202 if delivered.get("pending") else 200
+    except PermissionError as exc:
+        db.session.rollback(); return jsonify(ok=False, message=str(exc)), 403
+    except ShipmentValidationError as exc:
+        db.session.rollback(); return jsonify(ok=False, message=str(exc)), 400
+    except (RuntimeError, ConnectionError, TimeoutError) as exc:
+        db.session.rollback()
+        current_app.logger.warning("Shipment verification unavailable shipment_id=%s error=%s", shipment_id, exc)
+        return jsonify(ok=False, pending=True, message="Healthcare verification is unavailable. Port clearance can still be confirmed. Retry verification before warehouse arrival."), 503
+
+
+@bp.post("/<int:shipment_id>/arrival/verify")
+@login_required
+@shipment_view_required
+def arrival_verify(shipment_id):
+    return _arrival_action(shipment_id, "shipment.verify")
+
+
+@bp.post("/<int:shipment_id>/arrival/map")
+@login_required
+@shipment_view_required
+def arrival_map(shipment_id):
+    return _arrival_action(shipment_id, "shipment.map")
+
+
+@bp.post("/<int:shipment_id>/arrival/create")
+@login_required
+@shipment_view_required
+def arrival_create(shipment_id):
+    return _arrival_action(shipment_id, "shipment.create")
+
+
+@bp.post("/<int:shipment_id>/arrival/retry")
+@login_required
+@shipment_view_required
+def arrival_retry(shipment_id):
+    shipment = db.session.get(Shipment, shipment_id)
+    if shipment is None:
+        abort(404)
+    operation = "shipment.route" if shipment.status == SHIPMENT_CLEARED_PORT and shipment.arrival_routing_status in {"PENDING", "FAILED"} else "shipment.verify"
+    return _arrival_action(shipment_id, operation)
+
+
+@bp.post("/<int:shipment_id>/arrival/change")
+@login_required
+@shipment_edit_required
+def arrival_change(shipment_id):
+    from .arrival_routing import arrival_payload, change_destination
+    values = request.get_json(silent=True) or {}
+    try:
+        shipment, delivery = change_destination(shipment_id=shipment_id, actor_id=current_user.id,
+            arrival_workspace=values.get("arrival_workspace"), expected_route_version=values.get("expected_route_version"), reason=values.get("reason"))
+        return jsonify(ok=True, message="Arrival Location updated. Shipment remains Cleared from Port.",
+            pending=bool(delivery.get("pending")), arrival=arrival_payload(shipment, actor_id=current_user.id, can_edit=True),
+            verification=delivery.get("result") or {})
+    except PermissionError as exc:
+        db.session.rollback(); return jsonify(ok=False, message=str(exc)), 403
+    except ShipmentValidationError as exc:
+        db.session.rollback(); return jsonify(ok=False, message=str(exc)), 400
+
+
+def _arrival_lookup(shipment_id, operation):
+    from .arrival_routing import remote_lookup
+    try:
+        result = remote_lookup(shipment_id=shipment_id, actor_id=current_user.id, operation=operation, values=request.args)
+        return jsonify(**result)
+    except PermissionError as exc:
+        return jsonify(ok=False, message=str(exc)), 403
+    except ShipmentValidationError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    except (RuntimeError, ConnectionError, TimeoutError):
+        return jsonify(ok=False, message="Healthcare Item Master lookup is unavailable. Retry when communication is restored."), 503
+
+
+@bp.get("/<int:shipment_id>/arrival/search")
+@login_required
+@shipment_view_required
+def arrival_search(shipment_id):
+    return _arrival_lookup(shipment_id, "shipment.search/items")
+
+
+@bp.get("/<int:shipment_id>/arrival/options")
+@login_required
+@shipment_view_required
+def arrival_options(shipment_id):
+    return _arrival_lookup(shipment_id, "shipment.search/suppliers" if request.args.get("kind") == "suppliers" else "shipment.options")
+
+
 @bp.get("/export.xlsx")
 @login_required
 @shipment_view_required
@@ -583,18 +695,25 @@ def export_shipments():
     q = request.args.get("q", "").strip()
     status_filter = _filter_value("status", SHIPMENT_FILTER_STATUSES)
     transport_filter = _filter_value("transport", SHIPMENT_FILTER_TRANSPORT)
-    rows = db.session.execute(shipment_export_statement(q, status=status_filter, transport=transport_filter).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
+    arrival_workspace_filter = str(request.args.get("arrival_workspace") or "").lower()
+    receiving_readiness_filter = str(request.args.get("receiving_readiness") or "").lower()
+    rows = db.session.execute(shipment_export_statement(q, status=status_filter, transport=transport_filter,
+        arrival_workspace=arrival_workspace_filter, receiving_readiness=receiving_readiness_filter).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
     output = xlsx_response_bytes(
         [
             "PO ID", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "Item Name", "Dispatch Quantity",
             "Transport Mode", "Dispatch Date", "ETA", "Actual Port Arrival",
             "Actual Warehouse Arrival", "Current Status", "Supplier",
+            "Arrival Location", "Item Verification", "Routing Synchronization",
         ],
         ((
             row.po_ref, row.dispatch_ref, row.shipment_ref, row.bl_number or "", row.container_number or "", row.item_code, row.item_name,
             int(row.shipped_qty), row.transport_mode.title(), row.dispatch_date,
             row.expected_arrival_date, row.actual_port_arrival_date or "",
             row.actual_warehouse_arrival_date or "", SHIPMENT_STATUS_LABELS.get(row.status, row.status.replace("_", " ").title()), row.supplier_name,
+            {"life": "Sierra Life Warehouse", "healthcare": "Sierra Healthcare Warehouse"}.get(row.arrival_workspace, "Destination Required"),
+            (row.arrival_verification_status or "DESTINATION_REQUIRED").replace("_", " ").title(),
+            (row.arrival_routing_status or "NOT_ROUTED").replace("_", " ").title(),
         ) for row in rows),
         report_name="Shipments Report",
         sheet_name="Shipments",
@@ -602,6 +721,8 @@ def export_shipments():
             "Search": q or None,
             "Status": SHIPMENT_STATUS_LABELS.get(status_filter, status_filter.replace("_", " ").title()) if status_filter else None,
             "Transport": transport_filter.title() if transport_filter else None,
+            "Arrival Location": arrival_workspace_filter or None,
+            "Receiving Readiness": receiving_readiness_filter or None,
         },
         summary_metrics=[
             ("SHIPMENT LINES", EXCEL_RECORD_COUNT),

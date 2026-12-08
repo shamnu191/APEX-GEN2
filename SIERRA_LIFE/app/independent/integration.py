@@ -37,6 +37,10 @@ MASTERS = frozenset(('users', 'suppliers', 'items', 'item_types'))
 ALLOWED = ORDER_TABLES | FACTORY_TABLES | MASTERS
 MAX_ROWS = 10000
 MAX_BYTES = 25 * 1024 * 1024
+# Life owns its canonical UOM catalog. Ordinary Factory order replication must
+# neither copy those local IDs to Healthcare nor invent units for imported
+# Healthcare masters. Shipment verification uses explicit unit descriptors.
+LOCAL_ITEM_FIELDS = frozenset(('uom_id', 'uom_legacy_value', 'uom_correction_required'))
 
 
 def _key():
@@ -126,6 +130,8 @@ def order_graph(conn, po_id):
         missing = {}
         for name, rows in list(records.items()):
             for col in tables[name].c:
+                if name == 'items' and col.name in LOCAL_ITEM_FIELDS:
+                    continue
                 parent = fk_target(col)
                 if not parent: continue
                 ids = {int(row[col.name]) for row in rows.values() if row.get(col.name) is not None}
@@ -173,6 +179,8 @@ def enqueue_order(session, po_id, changed=None, *, transition=False):
             if name != 'users':
                 for col in db.metadata.tables[name].c:
                     if col.name == 'id': continue
+                    if name == 'items' and col.name in LOCAL_ITEM_FIELDS:
+                        continue
                     value = record.get(col.name)
                     parent = fk_target(col)
                     if parent and value is not None:
@@ -344,6 +352,10 @@ def _apply(envelope, signature):
         fields = {}
         for col in table.c:
             if col.name == 'id': continue
+            if name == 'items' and col.name in LOCAL_ITEM_FIELDS:
+                if col.name == 'uom_correction_required':
+                    fields[col.name] = True
+                continue
             value = row['fields'].get(col.name)
             if isinstance(value, dict) and 'reference' in value:
                 parent, parent_origin, parent_id = value['reference']
@@ -475,13 +487,19 @@ def dispatch_pending(limit=50, *, fail_after_apply=False):
     for source_name in (target(),):
         try:
             with new_session(source_name) as source:
-                ids = list(source.scalars(select(IntercompanyOutbox.id).where(IntercompanyOutbox.acknowledged_at.is_(None))
+                ids = list(source.execute(select(IntercompanyOutbox.id, IntercompanyOutbox.event_id,
+                    IntercompanyOutbox.payload['protocol'].astext.label('protocol')).where(IntercompanyOutbox.acknowledged_at.is_(None))
                     .order_by(IntercompanyOutbox.attempts, IntercompanyOutbox.id).limit(limit)))
         except Exception:
             current_app.logger.exception('Intercompany source queue unavailable: %s', source_name)
             results['failed'] += 1
             continue
-        for identifier in ids:
+        for identifier, event_id, protocol in ids:
+            if protocol == 'shipment-v1':
+                from apex_runtime.shipment_exchange import deliver_event
+                acknowledgement = deliver_event(event_id, fail_after_apply=fail_after_apply)
+                results['failed' if acknowledgement['pending'] else 'delivered'] += 1
+                continue
             with new_session(source_name) as source:
                 row = source.scalar(select(IntercompanyOutbox).where(IntercompanyOutbox.id==identifier).with_for_update(skip_locked=True))
                 if row is None or row.acknowledged_at: continue

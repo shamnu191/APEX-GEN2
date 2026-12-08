@@ -54,7 +54,7 @@ def summarize_po_lines(rows):
     # supplies Delivery Mode, which reads only its dedicated canonical field.
     canonical_types = any(_text(row.get("po_type")) for row in rows)
     type_rows = [dict(po_type=row.get("po_type") if canonical_types else row.get("legacy_type")) for row in rows]
-    result["po_type_summary"], titles["po_type"] = _classification(type_rows, "po_type", "Multiple PO types")
+    result["po_type_summary"], titles["po_type"] = _classification(type_rows, "po_type", "Multiple")
     result["area_summary"] = area_summary(row.get("area") for row in rows)
     _, titles["area"] = _classification(rows, "area", "Multiple Areas")
 

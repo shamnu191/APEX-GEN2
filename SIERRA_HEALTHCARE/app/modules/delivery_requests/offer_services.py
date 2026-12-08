@@ -334,7 +334,7 @@ def _is_exact_match_offer(*, request_lines: list[DeliveryRequestLine], offer: De
                 and offer.is_exact_match_response)
 
 
-def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> DeliveryRequestOffer:
+def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int, _celiac_preparation=None) -> DeliveryRequestOffer:
     """Atomically save Warehouse fulfillment and create business-quantity holds."""
     if not isinstance(payload,dict):raise DeliveryRequestOfferError("Invalid Warehouse response.")
     if any(field in payload for field in ('request_type', 'request_mode', 'replacement_allowed', 'allowed', 'type')):
@@ -350,6 +350,11 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             or not module_permissions(warehouse_actor, "warehouse_delivery_requests").edit):
         raise DeliveryRequestOfferError("Your account is not authorized to submit Warehouse responses.", status_code=403)
     request_row, request_lines = _load_request_lines_locked(request_id, actor_user=warehouse_actor)
+    from .celiac_preparation import uses_holding_workflow
+    if uses_holding_workflow(request_row) and _celiac_preparation is None:
+        raise DeliveryRequestOfferError("Use the Celiac Holding Stock Response preparation for this request.", status_code=409)
+    if _celiac_preparation is not None and not request_row.is_celiac:
+        raise DeliveryRequestOfferError("Celiac Holding allocations belong only to Celiac Delivery Requests.", status_code=403)
     from .stock_response_contract import validate_editor_input, validate_source_identity_hints, submission_identity, response_version
     from .stock_response_rules import clear_unable_draft_selections
     try:
@@ -474,6 +479,11 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         raise DeliveryRequestOfferError('Replacement groups are not allowed for Private / Cash requests.')
     by_id = {int(row.id): row for row in request_lines}
     normalized = _normalize_offer_payload(payload, set(by_id), is_private=request_row.request_type == REQUEST_TYPE_PRIVATE, collective_owners=collective_owners)
+    celiac_stock_credit, celiac_line_choices = {}, {}
+    if _celiac_preparation is not None:
+        from .celiac_preparation import validate_for_offer
+        celiac_stock_credit, celiac_line_choices = validate_for_offer(
+            request_row, _celiac_preparation, warehouse_actor, normalized)
     from .stock_response_rules import normalize_suggestions
     try:
         suggestions = normalize_suggestions(payload,request_lines,normalized)
@@ -488,7 +498,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
     # New Celiac proposals use the canonical Celiac Tender Item population.
     # Historical offers and acceptance/replay paths retain their recorded IDs.
     celiac_proposal_scope = []
-    if request_row.is_celiac:
+    if request_row.is_celiac and _celiac_preparation is None:
         from .celiac import celiac_tender_item_predicate
         celiac_proposal_scope.append(celiac_tender_item_predicate())
     if suggestion_ids:
@@ -577,6 +587,11 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             .where(balances.c.allocation_id.in_(requested_sources))
         )
     } if requested_sources else {}
+
+    if _celiac_preparation is not None:
+        # Exact pool claims are already reserved by canonical IN_PLACE holdings.
+        # The trusted preparation proof above authorizes only these quantities.
+        available = dict(celiac_stock_credit)
 
     source_use_totals: dict[int, int] = defaultdict(int)
     audit_lines: list[dict] = []
@@ -735,6 +750,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
         created_by_user_id=int(actor_id), created_at=now, version=1,
     )
     offer._submission_replayed = False
+    offer.celiac_holding_response = _celiac_preparation is not None
     offer.inventory_removal_run_id = None
     if revising:
         offer.version += 1
@@ -771,6 +787,8 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
                 db.session.add(line)
             line.disposition = row['disposition']
             line.preparation_method = row.get('preparation_method')
+            if _celiac_preparation is not None:
+                line.celiac_replacement_allowed = bool(celiac_line_choices.get(int(request_line.id), {}).get('replacement_allowed', False))
             line.actual_item_id = row['actual_item_id']
             line.proposed_qty = int(row['original_qty_consumed'])
             line.original_qty_consumed = int(row['original_qty_consumed'])
@@ -910,7 +928,7 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int) -> 
             source_type='DELIVERY_REQUEST', source_id=request_row.id, target_action='DELIVERY_REQUESTER_REVIEW',
             event_key=f'delivery-request-unable:{persisted_offer.id}:{persisted_offer.version}', reference=request_row.request_ref)
         db.session.flush()
-    if exact_match:
+    if exact_match and not persisted_offer.celiac_holding_response:
         # The same locked and validated fulfillment path as manual acceptance.
         # This is a system decision triggered by Warehouse submission, not an
         # impersonated decision by the original requester.
@@ -1061,6 +1079,9 @@ def _release_offer_holds(offer: DeliveryRequestOffer, *, terminal_status: str, r
         else:
             request_line.status = request_status
         request_line.updated_at = now
+    if offer.celiac_holding_response and terminal_status != OFFER_STATUS_CHANGES_REQUESTED:
+        from .celiac_preparation import release_preparation
+        release_preparation(request_row, actor_id=actor_id, reason=reason or terminal_status)
     add_audit_event(
         module="delivery_requests",
         action="stock_allocation_released",
@@ -1249,6 +1270,11 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         .with_for_update().execution_options(populate_existing=True)
     ).scalars())
     request_by_id = {int(row.id): row for row in request_lines}
+    celiac_preparation, celiac_claims = None, []
+    if offer.celiac_holding_response:
+        from SIERRA_HEALTHCARE.app.core.models import User
+        from .celiac_preparation import acceptance_claims
+        celiac_preparation, celiac_claims = acceptance_claims(request_row, offer, db.session.get(User, int(actor_id)))
     stock_offer_lines = [row for row in offer.lines if row.disposition == OFFER_LINE_STOCK_PROPOSED]
     if not stock_offer_lines:
         raise DeliveryRequestOfferError("This Warehouse response contains no stock proposal to Accept.")
@@ -1479,6 +1505,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
 
     created_bookings: list[OperationsBooking] = []
     bookings_by_offer_line: dict[int, OperationsBooking] = {}
+    booking_allocation_by_offer_allocation = {}
     for offer_line in stock_offer_lines:
         request_line = request_by_id[int(offer_line.delivery_request_line_id)]
         op_line = entries[int(request_line.operations_entry_id)]
@@ -1562,14 +1589,16 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         batch_allocation_ids: list[int] = [int(row.id) for row, _group in allocation_headers]
         for batch_allocation, group in allocation_headers:
             for warehouse_allocation in group["allocations"]:
-                db.session.add(OperationsBatchAllocationLine(
+                booking_allocation = OperationsBatchAllocationLine(
                     allocation_id=int(batch_allocation.id),
                     inventory_receipt_id=int(warehouse_allocation.inventory_receipt_id),
                     inventory_allocation_id=int(warehouse_allocation.inventory_allocation_id),
                     location_id=int(warehouse_allocation.location_id),
                     allocated_qty=int(warehouse_allocation.allocated_qty),
                     created_at=now,
-                ))
+                )
+                db.session.add(booking_allocation)
+                booking_allocation_by_offer_allocation[int(warehouse_allocation.id)] = booking_allocation
 
         created_bookings.append(booking)
         bookings_by_offer_line[int(offer_line.id)] = booking
@@ -1617,6 +1646,19 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         request_line.status = (DELIVERY_REQUEST_ACCEPTED if int(request_line.id) in stock_ids else
             'COMPLETED' if response_requested_quantity(request_line) == 0 else DELIVERY_REQUEST_UNABLE_TO_SUPPLY)
         request_line.updated_at = now
+
+    if celiac_preparation is not None:
+        # Only the authorized accepted transaction performs physical staging.
+        # New booking owners and old pool reservations coexist transiently here;
+        # the helper credits those exact owners while conserving physical stock.
+        db.session.flush()
+        from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.celiac import consume_for_acceptance
+        consume_for_acceptance(celiac_claims, request_row=request_row, offer=offer,
+            actor_id=int(actor_id), booking_allocation_map=booking_allocation_by_offer_allocation)
+        celiac_preparation.status = 'ACCEPTED'
+        celiac_preparation.updated_at = now
+        celiac_preparation.updated_by_user_id = int(actor_id)
+        celiac_preparation.version = int(celiac_preparation.version) + 1
 
     add_audit_event(
         module="delivery_requests",
@@ -1713,6 +1755,9 @@ def cancel_delivery_request(*, request_id: int, actor_user, cancellation_reason:
             request_line.status = DELIVERY_REQUEST_CANCELLED
             request_line.updated_at = now
 
+    if request_row.is_celiac:
+        from .celiac_preparation import release_preparation
+        release_preparation(request_row, actor_id=int(actor_user.id), reason=reason)
     request_row.cancelled_by_user_id = int(actor_user.id)
     request_row.cancelled_at = now
     request_row.cancellation_reason = reason

@@ -1,0 +1,25 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Celiac Stock Response · {{ app_name }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/stock_response_0260.css') }}?v=0289">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/celiac_stock_response_0289.css') }}?v=0289">
+{% endblock %}
+{% block content %}
+<div class="sr260 csr289" id="celiacStockResponsePage" aria-busy="true">
+  <header class="sr-page-head">
+    <div><p class="sr-eyebrow">Warehouse · Celiac Delivery Requests</p><h1>Prepare Stock Response</h1><p class="sr-subtitle">Select requested items, confirm delivery timing and allocate Celiac held stock.</p></div>
+    <a class="sr-button sr-button-secondary" id="srLeave" href="{{ response_config.urls.details }}">Back to Request</a>
+  </header>
+  {% include 'delivery_requests/_stock_preparation.html' %}
+  <dialog id="csrAllocationDialog" class="csr-dialog" aria-labelledby="csrAllocationTitle">
+    <div class="csr-dialog-head"><div><p class="sr-eyebrow">Celiac Holding</p><h2 id="csrAllocationTitle">Allocate Qty</h2></div><button id="csrClosePopup" type="button" class="sr-button sr-button-quiet" data-action="done" aria-label="Close stock allocation popup">✕</button></div>
+    <div id="csrPopupError" class="sr-message" role="alert" tabindex="-1" hidden></div>
+    <div id="csrPopupBody" class="csr-dialog-body"></div>
+    <footer class="csr-dialog-footer"><div id="csrCounter" aria-live="polite" aria-atomic="true"></div><p id="csrCounterWarning" class="sr-coverage-error" role="status" hidden></p><div class="csr-dialog-actions"><span class="sr-help">Only quantities confirmed with Add to Response are prepared.</span><button id="csrDone" type="button" class="sr-button sr-button-primary" data-action="done">Done</button></div></footer>
+  </dialog>
+</div>
+<script type="application/json" id="celiacStockResponseConfig">{{ response_config|tojson }}</script>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/celiac_stock_response_0289.js') }}?v=0289" defer></script>
+{% endblock %}

@@ -3,7 +3,7 @@
   {% if row.ready_date and not row.has_unknown_date|default(false) and row.ready_date_count|default(1)|int <= 1 %}
     {{ row.ready_date|ready_business_date }}
   {% elif dates|length > 1 or row.ready_date_count|default(0)|int > 1 %}
-    <details class="ready-date-breakdown"><summary>Multiple dates</summary><ul>{% for entry in dates %}<li>{{ entry.ready_date|ready_business_date if entry.ready_date else 'Not recorded' }} · {{ '{:,}'.format(entry.quantity|int) }} PCS</li>{% endfor %}</ul>{% if row.has_more_dates|default(false) %}<a href="{{ url_for('ready_to_ship.group_sources',po_line_id=row.purchase_order_line_id) }}">All staging dates</a>{% endif %}</details>
+    <details class="ready-date-breakdown"><summary>Multiple dates</summary><ul>{% for entry in dates %}<li>{{ entry.ready_date|ready_business_date if entry.ready_date else 'Not recorded' }} · {{ '{:,}'.format(entry.quantity|int) }} {{ row.unit or '—' }}</li>{% endfor %}</ul>{% if row.has_more_dates|default(false) %}<a href="{{ url_for('ready_to_ship.group_sources',po_line_id=row.purchase_order_line_id) }}">All staging dates</a>{% endif %}</details>
   {% else %}
     <span class="cell-secondary">Not recorded</span>
   {% endif %}

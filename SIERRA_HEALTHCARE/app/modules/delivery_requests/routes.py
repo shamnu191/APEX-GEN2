@@ -93,7 +93,7 @@ def private_request_preview_response(response):
         'delivery_requests.private_request_page', 'delivery_requests.create_private_request',
         'delivery_requests.lookup_private_items',
         'delivery_requests.edit_stock_response', 'delivery_requests.stock_response_data',
-        'delivery_requests.stock_response_stock', 'delivery_requests.lookup_celiac_pos',
+        'delivery_requests.stock_response_stock', 'delivery_requests.validate_replacement_stock', 'delivery_requests.lookup_celiac_pos',
         'delivery_requests.preparation_summary_pdf',
         'delivery_requests.lookup_celiac_po_lines', 'delivery_requests.select_celiac_po',
     }:
@@ -1166,6 +1166,11 @@ def edit_stock_response(request_id: int):
             abort(exc.status_code, description=str(exc))
         flash(str(exc), "warning")
         return redirect(url_for("delivery_requests.request_details", request_id=request_id))
+    from .celiac_preparation import uses_holding_workflow
+    if uses_holding_workflow(row):
+        return render_template("delivery_requests/celiac_stock_response.html", delivery_request=row,
+            response_config={"urls": _celiac_preparation_urls(row.id), "request_id": str(row.id),
+                "celiac_holding_workflow": True}, return_to=_warehouse_return_url())
     return render_template("delivery_requests/stock_response.html", delivery_request=row,
         response_config={"urls": _preparation_urls(row.id)}, return_to=_warehouse_return_url())
 
@@ -1173,6 +1178,7 @@ def edit_stock_response(request_id: int):
 def _preparation_urls(request_id):
     return {"data": url_for("delivery_requests.stock_response_data", request_id=request_id),
         "stock": url_for("delivery_requests.stock_response_stock", request_id=request_id),
+        "validate_stock": url_for("delivery_requests.validate_replacement_stock", request_id=request_id),
         "send": url_for("delivery_requests.send_offer", request_id=request_id),
         "summary_pdf": url_for("delivery_requests.preparation_summary_pdf", request_id=request_id),
         "po_search": url_for("delivery_requests.lookup_celiac_pos", request_id=request_id),
@@ -1218,8 +1224,21 @@ def stock_response_stock(request_id):
         return jsonify(preparation_stock(request_id, current_user,
             line_keys=request.args.get("line_keys"), method=request.args.get("method"),
             po_id=request.args.get("po_id"), search=request.args.get("q", ""),
-            warehouse_id=request.args.get("warehouse_id"), page=request.args.get("page", "1")))
+            warehouse_id=request.args.get("warehouse_id"), page=request.args.get("page", "1"),
+            item_id=request.args.get("item_id"), items_only=request.args.get("items_only") == "1"))
     except (DeliveryRequestOfferError, DeliveryRequestValidationError) as exc:
+        return _preparation_error(exc)
+
+
+@bp.post("/<int:request_id>/stock-response-validate")
+@login_required
+def validate_replacement_stock(request_id):
+    """Explicit Add check; no offer, reservation, booking or stock movement."""
+    _warehouse_edit_required()
+    from .preparation import validate_replacement_preparation
+    try:
+        return jsonify(validate_replacement_preparation(request_id, request.get_json(silent=True), current_user))
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError, ValueError) as exc:
         return _preparation_error(exc)
 
 
@@ -1771,3 +1790,171 @@ def attention_required():
 
 from .approval_routes import register_approval_routes
 register_approval_routes(bp)
+
+
+# Celiac pool response endpoints. Each write is one existing Healthcare session
+# transaction; read endpoints never create a preparation or reserve inventory.
+def _celiac_preparation_urls(request_id):
+    return {**_preparation_urls(request_id),
+        'data': url_for('delivery_requests.celiac_preparation_data', request_id=request_id),
+        'selection': url_for('delivery_requests.celiac_preparation_selection', request_id=request_id),
+        'timing': url_for('delivery_requests.celiac_preparation_timing', request_id=request_id),
+        'items': url_for('delivery_requests.celiac_preparation_items', request_id=request_id),
+        'batches': url_for('delivery_requests.celiac_preparation_batches', request_id=request_id),
+        'allocations': url_for('delivery_requests.celiac_preparation_add', request_id=request_id),
+        'allocation_action': url_for('delivery_requests.celiac_preparation_allocation', request_id=request_id, allocation_id=0).replace('/0/details', '/0'),
+        'summary_pdf': url_for('delivery_requests.celiac_preparation_pdf', request_id=request_id),
+        'send': url_for('delivery_requests.celiac_preparation_submit', request_id=request_id)}
+
+
+def _celiac_result(result, request_id):
+    if isinstance(result, dict) and 'preparation' in result:
+        result = {**result, 'urls': _celiac_preparation_urls(request_id)}
+    return jsonify(result)
+
+
+def _celiac_mutation(request_id, callback, *args):
+    try:
+        result = callback(request_id, current_user, *args, request.get_json(silent=True))
+        response = _celiac_result(result, request_id)
+        db.session.commit()
+        return response
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError, ValueError) as exc:
+        db.session.rollback()
+        return _preparation_error(exc)
+    except IntegrityError:
+        db.session.rollback()
+        current_app.logger.exception('Celiac preparation integrity failure request_id=%s', request_id)
+        return jsonify(ok=False, error='The stock or response changed concurrently. Reload the saved preparation before continuing.'), 409
+
+
+@bp.get('/<int:request_id>/celiac-preparation/data')
+@login_required
+def celiac_preparation_data(request_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import data
+    try:
+        return _celiac_result(data(request_id, current_user, po_id=request.args.get('po_id')), request_id)
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError, ValueError) as exc:
+        return _preparation_error(exc)
+
+
+@bp.post('/<int:request_id>/celiac-preparation/selection')
+@login_required
+def celiac_preparation_selection(request_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import save_selection
+    return _celiac_mutation(request_id, save_selection)
+
+
+@bp.post('/<int:request_id>/celiac-preparation/timing')
+@login_required
+def celiac_preparation_timing(request_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import save_timing
+    return _celiac_mutation(request_id, save_timing)
+
+
+@bp.get('/<int:request_id>/celiac-preparation/items')
+@login_required
+def celiac_preparation_items(request_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import items
+    try:
+        return jsonify(items(request_id, current_user, request_line_id=request.args.get('request_line_id'),
+            query=request.args.get('q', ''), page=request.args.get('page', '1'),
+            editing_allocation_id=request.args.get('editing_allocation_id')))
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError, ValueError) as exc:
+        return _preparation_error(exc)
+
+
+@bp.get('/<int:request_id>/celiac-preparation/batches')
+@login_required
+def celiac_preparation_batches(request_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import batches
+    try:
+        return jsonify(batches(request_id, current_user, request_line_id=request.args.get('request_line_id'),
+            item_id=request.args.get('item_id'), page=request.args.get('page', '1'),
+            editing_allocation_id=request.args.get('editing_allocation_id')))
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError, ValueError) as exc:
+        return _preparation_error(exc)
+
+
+@bp.post('/<int:request_id>/celiac-preparation/allocations')
+@login_required
+def celiac_preparation_add(request_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import add_allocation
+    return _celiac_mutation(request_id, add_allocation)
+
+
+@bp.get('/<int:request_id>/celiac-preparation/allocations/<int:allocation_id>')
+@bp.get('/<int:request_id>/celiac-preparation/allocations/<int:allocation_id>/details')
+@login_required
+def celiac_preparation_allocation(request_id, allocation_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import details
+    try:
+        return jsonify(details(request_id, current_user, allocation_id))
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError, ValueError) as exc:
+        return _preparation_error(exc)
+
+
+@bp.post('/<int:request_id>/celiac-preparation/allocations/<int:allocation_id>/remove')
+@login_required
+def celiac_preparation_remove(request_id, allocation_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import remove_allocation
+    return _celiac_mutation(request_id, remove_allocation, allocation_id)
+
+
+@bp.post('/<int:request_id>/celiac-preparation/allocations/<int:allocation_id>/update')
+@login_required
+def celiac_preparation_update(request_id, allocation_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import update_allocation
+    return _celiac_mutation(request_id, update_allocation, allocation_id)
+
+
+@bp.post('/<int:request_id>/celiac-preparation/summary.pdf')
+@login_required
+def celiac_preparation_pdf(request_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import summary_pdf
+    try:
+        content, filename = summary_pdf(request_id, current_user, request.get_json(silent=True))
+        return send_file(BytesIO(content), mimetype='application/pdf', as_attachment=True, download_name=filename, max_age=0)
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError, ValueError) as exc:
+        return _preparation_error(exc)
+
+
+@bp.post('/<int:request_id>/celiac-preparation/submit')
+@login_required
+def celiac_preparation_submit(request_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import submit
+    try:
+        offer = submit(request_id, current_user, request.get_json(silent=True))
+        row = offer.delivery_request
+        replayed = bool(getattr(offer, '_submission_replayed', False))
+        approval_required = offer.status == OFFER_STATUS_AWAITING_RESPONSE
+        if approval_required and not replayed:
+            emit_event(event_code='DELIVERY_REQUEST_REVISED' if offer.version > 1 else 'DELIVERY_REQUEST_RESPONSE',
+                user_ids=(row.requested_by_user_id,), permission_key='operations_delivery_request',
+                message=f'Warehouse response for {row.request_ref} is awaiting your explicit approval. Review the items, batches and expiry dates.',
+                source_type='DELIVERY_REQUEST', source_id=row.id, target_action='DELIVERY_REQUESTER_REVIEW',
+                event_key=f'delivery-request-response:{offer.id}:{offer.version}', reference=row.request_ref)
+        result = {'ok': True, 'offer_id': str(offer.id), 'request_id': str(row.id),
+            'offer_status': offer.status, 'request_status': row.status, 'version': int(offer.version),
+            'idempotent': replayed, 'approval_required': approval_required, 'auto_approved': False,
+            'redirect_url': url_for('delivery_requests.request_details', request_id=row.id)}
+        db.session.commit()
+        return jsonify(result)
+    except (DeliveryRequestOfferError, DeliveryRequestValidationError, ValueError) as exc:
+        db.session.rollback()
+        return _preparation_error(exc)
+    except IntegrityError:
+        db.session.rollback()
+        current_app.logger.exception('Celiac response submission integrity failure request_id=%s', request_id)
+        return jsonify(ok=False, error='The response or stock changed concurrently. Reload its current saved state.'), 409

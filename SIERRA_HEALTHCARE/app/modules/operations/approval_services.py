@@ -20,7 +20,8 @@ from SIERRA_HEALTHCARE.app.modules.notifications.services import emit_event
 
 def approval_statement(user):
     stmt=select(SalesOrderApproval).options(joinedload(SalesOrderApproval.requester),joinedload(SalesOrderApproval.salesman),
-        joinedload(SalesOrderApproval.reviewer),selectinload(SalesOrderApproval.lines).joinedload(SalesOrderApprovalLine.item))
+        joinedload(SalesOrderApproval.reviewer),selectinload(SalesOrderApproval.lines).joinedload(SalesOrderApprovalLine.item),
+        selectinload(SalesOrderApproval.lines).joinedload(SalesOrderApprovalLine.po_type))
     if not getattr(user,'is_admin',False):
         stmt=stmt.where(SalesOrderApproval.requester_id==user.id)
     if not delivery_cost_allowed(user):
@@ -55,12 +56,12 @@ def submit_sales_order(payload, actor):
     if salesman != actor.id:
         raise OperationsValidationError('Your Sales Profile cannot be resolved to your authenticated account.')
     po_date=parse_date(payload.get('po_date'),'PO Date')
-    from SIERRA_HEALTHCARE.app.modules.po_types.services import type_options
-    po_type_id=payload.get('po_type_id') or None
-    if po_type_id is not None:
-        try:po_type_id=int(po_type_id)
-        except (ValueError,TypeError):raise OperationsValidationError('Select a valid PO Type.') from None
-        if po_type_id not in {p.id for p in type_options()}:raise OperationsValidationError('Select an active PO Type.')
+    from .po_classification import entry_mode, type_records, assigned_type, flag_value, is_marketplace_type
+    mode = entry_mode(payload)
+    masters = type_records([payload.get('po_type_id'), *[
+        row.get('po_type_id') for row in raw if isinstance(row,dict) and mode == 'multiple']])
+    main_type = assigned_type(payload.get('po_type_id'), masters) if mode == 'single' else None
+    po_type_id = main_type.id if main_type else None
     prepared=[]
     requested_numbers=set()
     for n,line in enumerate(raw,1):
@@ -73,8 +74,11 @@ def submit_sales_order(payload, actor):
         number=required_text(line.get('line_number') or f'{n*10:05d}',f'Line {n} PO Line',max_length=80)
         if number in requested_numbers:raise OperationsValidationError(f'PO Line {number} appears more than once.')
         requested_numbers.add(number)
+        selected_type = assigned_type(line.get('po_type_id') if mode == 'multiple' else po_type_id,
+            masters,required=mode == 'multiple',label=f'PO Line {number}')
         from .services import _classification_values
         prepared.append({**_classification_values({**payload, **line}), 'item_id':iid,'quantity':qty,'requested_line_number':number,
+            'po_type_id': selected_type.id if selected_type else None,
             'schedule_date':parse_date(line.get('schedule_date'),f'Line {n} Schedule Date')})
     ids={r['item_id'] for r in prepared}
     active=set(db.session.execute(select(Item.id).where(Item.id.in_(ids),Item.is_active.is_(True),item_cost_visibility_predicate(actor))).scalars())
@@ -82,6 +86,8 @@ def submit_sales_order(payload, actor):
     # Existing POs may receive additional lines only after scope validation.
     target=db.session.execute(select(OperationsOrder).where(OperationsOrder.external_po_number==po)).scalar_one_or_none()
     if target:
+        if 'marketplace_asn_po' in payload and flag_value(payload['marketplace_asn_po']) != target.marketplace_asn_po:
+            raise OperationsValidationError('Changing ASN PO on an existing PO requires authorized Staff access through Edit PO.')
         from SIERRA_HEALTHCARE.app.modules.operations.queries import operations_line_statement
         from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine
         visible=db.session.execute(operations_line_statement({},user=actor).where(OperationsOrderLine.operations_order_id==target.id).limit(1)).scalar_one_or_none()
@@ -92,7 +98,9 @@ def submit_sales_order(payload, actor):
             raise OperationsValidationError('PO Date differs from the existing PO. Correct the date before submitting.')
     common={key:clean_text(payload.get(key),max_length=limit) for key,limit in {'area':180,'hospital':300,'delivery_location':300,'hospital_internal_po':180,'tender':180,'moh_code':160,'hospital_code':160,'remarks':4000}.items()}
     req=SalesOrderApproval(request_ref=next_reference('SOR'),requester_id=actor.id,submission_token=token,payload_digest=digest,
-        po_number=po,po_date=po_date,operations_order_id=target.id if target else None,supervisor_user_id=supervisor,salesman_user_id=salesman,po_type_id=po_type_id,**common)
+        po_number=po,po_date=po_date,operations_order_id=target.id if target else None,supervisor_user_id=supervisor,salesman_user_id=salesman,po_type_id=po_type_id,
+        po_type_mode=mode,marketplace_asn_po=bool(target.marketplace_asn_po) if target else (
+            flag_value(payload.get('marketplace_asn_po',False)) and any(is_marketplace_type(masters.get(row['po_type_id'])) for row in prepared)),**common)
     db.session.add(req);db.session.flush()
     for n,row in enumerate(prepared,1):
         db.session.add(SalesOrderApprovalLine(approval_id=req.id,position=n,**row))
@@ -146,10 +154,17 @@ def review_sales_order(request_id,payload,actor):
             if price is None:raise OperationsValidationError(f'Line {line.position}: Admin must enter the required unit price.')
             vat=parse_vat_rate(value.get('vat_rate'))
             new_lines.append({'delivery_mode':line.delivery_mode,'facility_name':line.facility_name,'facility_type_id':line.facility_type_id,'line_number':line.requested_line_number,'item_id':line.item_id,'quantity':line.quantity,'schedule_date':line.schedule_date.isoformat() if line.schedule_date else '',
+                'po_type_id':line.po_type_id if line.po_type_id is not None else req.po_type_id,
                 'price_wo_vat':str(price),'vat_rate':vat})
             line.price_wo_vat=price;line.vat_rate=vat
         data={k:getattr(req,k) for k in ('po_type_id','supervisor_user_id','salesman_user_id','area','hospital','delivery_location','hospital_internal_po','tender','moh_code','hospital_code','remarks')}
-        result=save_operations_order_add_or_edit({**data,'po_number':req.po_number,'po_date':req.po_date,'new_lines':new_lines},actor_id=actor.id,actor_user=requester)
+        proposed = {**data,'po_number':req.po_number,'po_date':req.po_date,'new_lines':new_lines,
+            'po_type_mode':req.po_type_mode,'marketplace_asn_po':req.marketplace_asn_po}
+        # An existing PO's current approved workflow setting remains authoritative
+        # if Staff changed it while these additional lines awaited approval.
+        if existing is not None:
+            proposed.pop('marketplace_asn_po',None)
+        result=save_operations_order_add_or_edit(proposed,actor_id=actor.id,actor_user=requester)
         if len(result['created'])!=len(req.lines):raise OperationsValidationError('All proposed lines must be created atomically.')
         for pending,created in zip(req.lines,result['created']):pending.operations_order_line_id=created.id
         req.operations_order_id=result['created'][0].operations_order_id

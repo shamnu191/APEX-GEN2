@@ -35,6 +35,7 @@ class InboundReceipt(db.Model):
         UniqueConstraint("receipt_ref", name="uq_inbound_receipts_ref"),
         CheckConstraint("source_type IN ('PURCHASE','DIRECT')", name="ck_inbound_receipts_source_type"),
         CheckConstraint("status IN ('AWAITING_ALLOCATION','PARTIALLY_ALLOCATED','ALLOCATED')", name="ck_inbound_receipts_status"),
+        CheckConstraint("incoming_handover_id IS NULL OR (source_type = 'PURCHASE' AND purchase_order_id IS NULL AND shipment_id IS NULL AND dispatch_id IS NULL)", name="ck_inbound_receipts_incoming_source"),
         Index("ix_inbound_receipts_source_created", "source_type", "created_at"),
         Index("ix_inbound_receipts_status_created", "status", "created_at"),
         Index("ix_inbound_receipts_shipment", "shipment_id"),
@@ -45,6 +46,7 @@ class InboundReceipt(db.Model):
     purchase_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="SET NULL"), nullable=True)
     shipment_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="SET NULL"), nullable=True)
     dispatch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_dispatches.id", ondelete="SET NULL"), nullable=True)
+    incoming_handover_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("incoming_shipment_handovers.id", ondelete="RESTRICT"), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default=INBOUND_AWAITING_ALLOCATION, server_default=INBOUND_AWAITING_ALLOCATION)
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -52,6 +54,7 @@ class InboundReceipt(db.Model):
 
     lines: Mapped[list["InboundReceiptLine"]] = relationship("InboundReceiptLine", back_populates="receipt", cascade="all, delete-orphan", order_by="InboundReceiptLine.id")
     creator: Mapped["User | None"] = relationship("User", foreign_keys=[created_by])
+    incoming_handover = relationship("IncomingShipment", foreign_keys=[incoming_handover_id])
 
 
 class InboundReceiptLine(db.Model):

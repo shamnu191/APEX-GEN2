@@ -57,6 +57,9 @@ ACTION_LABELS = {
 
 
 def families_for(values):
+    explicit = values.get('workflow_families')
+    if explicit is not None:
+        return [family for family in FAMILY_TYPES if family in explicit]
     operation = values.get('operation_type')
     types = values.get('operation_types') or ()
     return [family for family, candidates in FAMILY_TYPES.items()
@@ -82,7 +85,9 @@ def family_conditions(values, sql=False):
     v, has, both, either, negate, choose = operators(values, sql)
     result = {}
     for family, types in FAMILY_TYPES.items():
-        if sql:
+        if sql and 'workflow_families' in values:
+            result[family] = func.coalesce(cast(v('workflow_families'), ARRAY(Text())).any(family), False)
+        elif sql:
             included = cast(v('operation_types'), ARRAY(Text())).overlap(list(types))
             result[family] = either(v('operation_type').in_(types), both(v('operation_type') == 'mixed', func.coalesce(included, False)))
         else:
@@ -271,6 +276,8 @@ FAMILY_ACTIONS = {
 def action_options(operation='all'):
     family=operation if operation in FAMILY_ACTIONS else next((f for f,types in FAMILY_TYPES.items() if operation in types),None)
     keys=FAMILY_ACTIONS[family] if family else ('cancelled','deleted') if operation=='cancelled' else tuple(ACTION_LABELS)
+    if operation == 'marketplace':
+        keys = tuple(dict.fromkeys((*keys, *FAMILY_ACTIONS['asn'])))
     return [{'key':key,'label':ACTION_LABELS[key]} for key in keys]
 
 def stage_definitions(values):

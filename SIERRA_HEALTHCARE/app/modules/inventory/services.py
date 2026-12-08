@@ -1504,7 +1504,10 @@ def allocate_inbound_line(
 
         if inbound.source_type == INBOUND_SOURCE_PURCHASE:
             from SIERRA_HEALTHCARE.app.modules.shipments.models import SHIPMENT_RECEIVED_WAREHOUSE, Shipment
-            if inbound.shipment_id is None:
+            if inbound.incoming_handover_id is not None:
+                from SIERRA_HEALTHCARE.app.modules.warehouse_receipts.intercompany import validate_incoming_inventory_line
+                validate_incoming_inventory_line(inbound, line)
+            elif inbound.shipment_id is None:
                 # A local Factory receipt already entered the canonical stock
                 # ledger without an international Shipment. Validate its actual
                 # PO-line/receipt/item lineage, then use the same placement flow.

@@ -14,7 +14,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, Ope
 from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
 from .models import Invoice, InvoiceLine, InvoiceWorkflow, InvoiceHistory, InvoiceMarketplaceLink, MarketplaceSubmission, InvoiceCancellation
 from .access import invoice_line_scope_predicate
-from .line_workflows import source_operation_types
+from .line_workflows import canonical_operation_expr, canonical_type_expr, canonical_family_expr
 
 
 def authorized_ids(user, *, bounded=False):
@@ -54,34 +54,32 @@ def active_quantity_exists(*,bounded=False):
 
 def operation_rows(invoice_ids=None, *, user=None):
     """Only the metadata required for category membership; one row per parent."""
-    line_ids=select(InvoiceLine.operations_order_line_id).where(InvoiceLine.invoice_id.in_(invoice_ids)) if invoice_ids is not None else None
-    source_types=source_operation_types('invoice_category_source_types',line_ids=line_ids)
-    operation=case((InvoiceLine.operations_order_line_id.is_(None),'direct_customers'),else_=source_types.c.operation_type)
+    operation=canonical_operation_expr()
     current=or_(Invoice.status=='CANCELLED',InvoiceLine.effective_qty>0)
-    actual_type=case((InvoiceLine.operations_order_line_id.is_(None),'Direct Customers'),
-        else_=source_types.c.actual_type)
+    actual_type=canonical_type_expr()
     lines=(select(InvoiceLine.invoice_id.label('invoice_id'),
         func.bool_or(InvoiceLine.effective_qty>0).label('has_quantity'),
         func.count(func.distinct(actual_type)).filter(current).label('type_count'),
         func.count(func.distinct(operation)).filter(current).label('operation_count'),
         func.min(operation).filter(current).label('candidate'),
         func.bool_or(operation=='review').filter(current).label('invalid'),
-        func.array_agg(func.distinct(operation)).filter(current).label('operation_types'))
+        func.array_agg(func.distinct(operation)).filter(current).label('operation_types'),
+        func.array_agg(func.distinct(canonical_family_expr())).filter(current).label('workflow_families'))
         .join(Invoice,Invoice.id==InvoiceLine.invoice_id)
-        .outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id)
-        .outerjoin(source_types,source_types.c.line_id==InvoiceLine.operations_order_line_id))
+        .outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id))
     if invoice_ids is not None:lines=lines.where(InvoiceLine.invoice_id.in_(invoice_ids))
     lines=lines.group_by(InvoiceLine.invoice_id)
     if user is not None:
         lines=lines.join(Item,Item.id==InvoiceLine.item_id).having(func.bool_and(func.coalesce(invoice_line_scope_predicate(user),False)))
     lines=lines.subquery('invoice_category_lines')
-    effective=case((and_(lines.c.type_count>1,not_(lines.c.invalid)),'mixed'),
+    effective=case((InvoiceWorkflow.resolved_operation_type=='direct_customers','direct_customers'),
+        (and_(lines.c.type_count>1,not_(lines.c.invalid)),'mixed'),
         (InvoiceWorkflow.resolved_operation_type.is_not(None),InvoiceWorkflow.resolved_operation_type),
         (and_(lines.c.operation_count==1,lines.c.candidate!='review'),lines.c.candidate),else_='review')
     return (select(Invoice.id.label('id'),Invoice.invoice_date,Invoice.created_at,Invoice.status,
         Invoice.asn_number,Invoice.gr_number,Invoice.gr_status,InvoiceWorkflow.nupco_gr_number,InvoiceWorkflow.nupco_invoice_number,
         case((lines.c.has_quantity,1),else_=0).label('total_qty'),
-        effective.label('operation_type'),lines.c.operation_types)
+        effective.label('operation_type'),lines.c.operation_types,lines.c.workflow_families)
         .join(lines,lines.c.invoice_id==Invoice.id)
         .outerjoin(InvoiceWorkflow,InvoiceWorkflow.invoice_id==Invoice.id)).subquery('invoice_category_metadata')
 
@@ -281,11 +279,11 @@ def candidate_ids(user,filters, *, include_queue=True, include_categories=True, 
         rows=operation_rows(select(candidates.c.id))
         columns=[rows.c.id,*([rows.c.invoice_date,rows.c.created_at] if include_sort else [])]
         stmt=select(*columns).where(*[_membership(rows,key) for key in categories] if include_categories else [])
-        from .operations_services import ASN_TYPES,RGR_TYPES
-        if missing=='asn':stmt=stmt.where(or_(*[_membership(rows,key) for key in ASN_TYPES]),rows.c.asn_number.is_(None))
+        family=lambda key:cast(rows.c.workflow_families,ARRAY(Text())).any(key)
+        if missing=='asn':stmt=stmt.where(family('asn'),rows.c.asn_number.is_(None))
         elif missing=='gr':stmt=stmt.where(or_(
-            and_(or_(*[_membership(rows,key) for key in ASN_TYPES]),rows.c.gr_number.is_(None)),
-            and_(or_(*[_membership(rows,key) for key in (*RGR_TYPES,'marketplace')]),rows.c.nupco_gr_number.is_(None)),
-            and_(_membership(rows,'hospital_po'),rows.c.gr_status!='GR')))
-        elif missing=='sus':stmt=stmt.where(rows.c.operation_type.not_in(('hospital_po','direct_customers')),rows.c.nupco_invoice_number.is_(None))
+            and_(family('asn'),rows.c.gr_number.is_(None)),
+            and_(or_(family('rgr'),family('marketplace')),rows.c.nupco_gr_number.is_(None)),
+            and_(family('hospital'),rows.c.gr_status!='GR')))
+        elif missing=='sus':stmt=stmt.where(or_(family('asn'),family('rgr'),family('marketplace')),rows.c.nupco_invoice_number.is_(None))
     return stmt

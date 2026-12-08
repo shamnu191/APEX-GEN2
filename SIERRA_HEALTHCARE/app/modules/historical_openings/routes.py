@@ -371,6 +371,17 @@ def _invalidate_after_known_failure(batch_id, message):
         db.session.rollback()  # never mask the original error/outcome
 
 
+@bp.post('/batches/<int:batch_id>/classification-preview')
+def classification_preview(batch_id):
+    owner_gate(current_user.id)
+    batch = _batch(batch_id, lock=True)
+    payload = request.get_json(silent=True) or {}
+    from .routing_changes import preview_import_routing
+    impact = preview_import_routing(batch, actor=_actor(), expected_version=payload.get('version'))
+    db.session.commit()  # Saved review metadata only; no PO or invoice changes.
+    return jsonify(ok=True, classification_impact=impact, batch=_batch_data(batch))
+
+
 @bp.post('/batches/<int:batch_id>/confirm')
 def confirm(batch_id):
     owner_gate(current_user.id)

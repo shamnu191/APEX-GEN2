@@ -43,6 +43,7 @@ class Shipment(db.Model):
         Index("ix_shipments_po_id", "purchase_order_id"),
         Index("ix_shipments_status_eta", "status", "expected_arrival_date"),
         Index("ix_shipments_created_id", "created_at", "id"),
+        Index("ix_shipments_arrival_destination", "arrival_workspace", "status", "id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -63,6 +64,16 @@ class Shipment(db.Model):
     cleared_from_port_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     actual_warehouse_arrival_date: Mapped[object | None] = mapped_column(Date, nullable=True)
     sfda_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Arrival ownership is local source authority. A Healthcare warehouse ID is
+    # an external, workspace-qualified identity, never a cross-database FK.
+    arrival_workspace: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    arrival_route_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    arrival_route_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipment_arrival_routes.id", ondelete="RESTRICT", use_alter=True), nullable=True)
+    arrival_warehouse_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    arrival_locked_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    arrival_verification_status: Mapped[str] = mapped_column(String(40), nullable=False, default="DESTINATION_REQUIRED", server_default="DESTINATION_REQUIRED")
+    arrival_verification_summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    arrival_routing_status: Mapped[str] = mapped_column(String(32), nullable=False, default="NOT_ROUTED", server_default="NOT_ROUTED")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     void_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     voided_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -89,6 +100,26 @@ class Shipment(db.Model):
         if not self.is_active:
             return "Voided"
         return SHIPMENT_STATUS_LABELS.get(self.status, self.status.replace("_", " ").title())
+
+    @property
+    def arrival_workspace_label(self) -> str:
+        return {"life": "Sierra Life Warehouse", "healthcare": "Sierra Healthcare Warehouse"}.get(self.arrival_workspace, "Destination Required")
+
+    @property
+    def item_verification_label(self) -> str:
+        return {
+            "DESTINATION_REQUIRED": "Destination Required", "NOT_REQUIRED": "Life Item Master",
+            "ALL_ITEMS_VERIFIED": "All Items Verified", "PENDING_ITEM_MAPPING": "Pending Item Mapping",
+            "VERIFICATION_PENDING": "Verification Pending", "VERIFICATION_UNAVAILABLE": "Verification Unavailable",
+        }.get(self.arrival_verification_status, "Verification Pending")
+
+    @property
+    def routing_status_label(self) -> str:
+        return {
+            "NOT_ROUTED": "Destination Required", "PENDING": "Routing Pending", "FAILED": "Routing Failed",
+            "ACTIVE": "Routing Synchronized", "ARRIVAL_LOCKED": "Arrival Confirmed",
+            "SYNC_PENDING": "Receiving Synchronization Pending", "COMPLETE": "Receiving Complete",
+        }.get(self.arrival_routing_status, "Routing Pending")
 
 
 class ShipmentLine(db.Model):
@@ -244,6 +275,70 @@ class WarehouseReceipt(db.Model):
     def allocation_status(self) -> str:
         # Damage-only receipts need no storage allocation and are complete.
         return "AWAITING_ALLOCATION" if self.needs_allocation else "ALLOCATED"
+
+
+class ShipmentArrivalRoute(db.Model):
+    """Permanent, versioned receiving authorization for one source shipment."""
+    __tablename__ = "shipment_arrival_routes"
+    __table_args__ = (
+        UniqueConstraint("shipment_id", "version", name="uq_shipment_arrival_route_version"),
+        UniqueConstraint("authorization_key", name="uq_shipment_arrival_route_authorization"),
+        CheckConstraint("destination IN ('life','healthcare')", name="ck_shipment_arrival_route_destination"),
+        CheckConstraint("version > 0", name="ck_shipment_arrival_route_version"),
+        Index("ix_shipment_arrival_routes_source", "shipment_id", "id"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    shipment_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="RESTRICT"), nullable=False)
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    destination: Mapped[str] = mapped_column(String(16), nullable=False)
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    selected_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_snapshot: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    remote_handover_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    authorization_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    authorization_date: Mapped[object | None] = mapped_column(Date, nullable=True)
+    authorized_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    arrived_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class ShipmentReceiptAcknowledgement(db.Model):
+    """Healthcare receipt evidence for native Life purchasing, never Life stock."""
+    __tablename__ = "shipment_receipt_acknowledgements"
+    __table_args__ = (
+        UniqueConstraint("destination_instance", "destination_receipt_id", name="uq_shipment_remote_receipt"),
+        CheckConstraint("good_qty >= 0 AND damage_qty >= 0 AND missing_qty >= 0", name="ck_shipment_remote_receipt_nonnegative"),
+        CheckConstraint("accounted_qty > 0 AND accounted_qty = good_qty + damage_qty + missing_qty", name="ck_shipment_remote_receipt_accounted"),
+        Index("ix_shipment_remote_receipt_shipment", "shipment_id", "id"),
+        Index("ix_shipment_remote_receipt_line", "shipment_line_id", "id"),
+        Index("ix_shipment_remote_receipt_po_line", "purchase_order_line_id", "id"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    route_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("shipment_arrival_routes.id", ondelete="RESTRICT"), nullable=False)
+    shipment_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("shipments.id", ondelete="RESTRICT"), nullable=False)
+    shipment_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("shipment_lines.id", ondelete="RESTRICT"), nullable=False)
+    shipment_line_batch_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipment_line_batches.id", ondelete="RESTRICT"), nullable=True)
+    purchase_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=False)
+    purchase_order_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=False)
+    item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
+    destination_instance: Mapped[str] = mapped_column(String(36), nullable=False)
+    destination_receipt_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    destination_receipt_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    destination_item_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    destination_batch_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    destination_inventory_receipt_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    batch_number: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    mfg_date: Mapped[object | None] = mapped_column(Date, nullable=True)
+    exp_date: Mapped[object | None] = mapped_column(Date, nullable=True)
+    destination_warehouse_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    accounted_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    good_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    damage_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    missing_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    occurred_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+    acknowledged_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class ShipmentComment(db.Model):

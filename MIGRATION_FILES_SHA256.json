@@ -201,6 +201,10 @@
   "SIERRA_HEALTHCARE/migrations/versions/20261207_0281_stock_indexes.py": "bf4ce68473efdc79ca04655abc20e5c8b090b80f8987fdf7bf7428d50c6cb414",
   "SIERRA_HEALTHCARE/migrations/versions/20261208_0284_reference_status.py": "1a60799cb8fbe2151ea71ee8047c221459954c40b2f299566b21bc8ccd8a4d6a",
   "SIERRA_HEALTHCARE/migrations/versions/20261208_0285_invoice_delete.py": "354f528a0438d44a80720aa04472f0180e94127ae3a1f447960ec183299cf841",
+  "SIERRA_HEALTHCARE/migrations/versions/20261208_0286_reference_empty.py": "fb628d1439e72d5dbbb1964499ba14c4322013a2ec3e4c49ea58cc345cbcfde9",
+  "SIERRA_HEALTHCARE/migrations/versions/20261208_0288_po_routing.py": "6b05b266b0c9f5afbdabc251afd03c194632fd12189795d1ff4e3d10c5919364",
+  "SIERRA_HEALTHCARE/migrations/versions/20261208_0289_celiac_response.py": "ef7d84ba2dc25fe4cd806b6471bb9be6a1d0908982c9fec5e6f9d30ddae07ef9",
+  "SIERRA_HEALTHCARE/migrations/versions/20261208_0293_arrival_routing.py": "05047d8fc7645f8d2929e688b48d4a1496ab6737ab2cd8e4e695835d66f6d9ee",
   "SIERRA_HEALTHCARE/migrations_life/env.py": "6b159ec8edd093b50b84a7680892d49945a1e2252e4ab1293c41412a832cb6c4",
   "SIERRA_HEALTHCARE/migrations_life/schema/life_0001_business.sql": "0a208dc384dee39cfe95aa5f0102ec606e79de1ce01ccd3d95a85562a074078a",
   "SIERRA_HEALTHCARE/migrations_life/schema/life_0001_extensions.sql": "654219d213b9ca2863cacc4e7cf951c4a7fae093734b8bc773c7e9c9e1c37ac8",
@@ -364,5 +368,6 @@
   "SIERRA_LIFE/migrations_life/versions/life_0012_stock_lifecycle.py": "b308798b70b6654bd4f84291a3ee778bb9fceab041f0e01aa6acac2e26877602",
   "SIERRA_LIFE/migrations_life/versions/life_0013_notification_state.py": "3fa169d89e4825a27f54e9f4564f7a10f458693de374db3ea0573c4e85c304c7",
   "SIERRA_LIFE/migrations_life/versions/life_0014_quick_modules.py": "6cb6643527edc7d6c7ddab9ba6a71ab748fb9380a815e4da24359db1369a3117",
-  "SIERRA_HEALTHCARE/migrations/versions/20261208_0286_reference_empty.py": "fb628d1439e72d5dbbb1964499ba14c4322013a2ec3e4c49ea58cc345cbcfde9"
+  "SIERRA_LIFE/migrations_life/versions/life_0016_item_units.py": "df8e8a44e92ec0a5ff469ea8549f55f2e82d3b6212997d0808dce3600162ad8a",
+  "SIERRA_LIFE/migrations_life/versions/life_0017_shipment_arrival.py": "848c775029e6477e242ab94aa226989124efbbc8021d177a9450ae5f9d52d687"
 }

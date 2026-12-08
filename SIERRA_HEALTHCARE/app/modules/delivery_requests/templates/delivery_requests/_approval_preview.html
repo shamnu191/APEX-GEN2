@@ -1,0 +1,26 @@
+{% from 'delivery_requests/_status_badge_0208.html' import lifecycle_badge, status_badge with context %}
+{% set info = approval_information %}
+<article id="drqApprovalPreview-{{ delivery_request.id }}" class="drq-preview-0202 drq-preview-0206 drq-preview-0282" data-drq-compact-preview data-request-id="{{ delivery_request.id }}" data-request-status="{{ delivery_request.status }}" data-drq-approval-preview="{{ approval_preview_config|tojson|forceescape }}">
+  <header id="drqApprovalPreviewHeader-{{ delivery_request.id }}" class="drq-preview-header-0202"><div class="drq-preview-identity-0282"><h2 id="drqApprovalPreviewReference-{{ delivery_request.id }}">{{ info.request_ref }}</h2><span class="drq-preview-type-0282">{{ info.request_type_label }}</span></div>{{ lifecycle_badge(delivery_request) }}</header>
+  <section id="drqApprovalInformation-{{ delivery_request.id }}" class="drq-information-0282" data-drq-information data-request-id="{{ delivery_request.id }}" aria-label="Delivery request approval information">
+    <dl class="drq-information-core-0282">
+      {% for key, label in [('po_number','PO Number'),('po_type','PO Type'),('hospital_destination','Facility Name'),('delivery_location','Delivery Location'),('area','Area')] %}
+      <div id="drqApprovalInfo-{{ delivery_request.id }}-{{ key }}" class="drq-information-field-0282{% if key in ['hospital_destination','delivery_location'] %} drq-information-wide-0282{% endif %}"><dt>{{ label }}</dt><dd>{{ info[key] }}</dd></div>
+      {% endfor %}
+      <div id="drqApprovalInfo-{{ delivery_request.id }}-replacement" class="drq-information-field-0282 drq-information-small-0282"><dt>Replacement Allowed</dt><dd><span class="drq-recorded-choice-0282" data-replacement-allowed="{{ info.replacement_state }}">{{ info.replacement_label }}</span></dd></div>
+    </dl>
+    <dl class="drq-information-dates-0282">
+      <div id="drqApprovalInfo-{{ delivery_request.id }}-requested-delivery" class="drq-information-field-0282"><dt>Requested Delivery Date</dt><dd>{{ info.requested_delivery.label if info.requested_delivery else 'Not Recorded' }}</dd></div>
+      <div id="drqApprovalInfo-{{ delivery_request.id }}-requester" class="drq-information-field-0282"><dt>Requested By</dt><dd>{{ delivery_request.requested_by.username if delivery_request.requested_by else 'Not Recorded' }}</dd></div>
+      <div id="drqApprovalInfo-{{ delivery_request.id }}-created" class="drq-information-field-0282"><dt>Request Date</dt><dd>{{ delivery_request.created_at|business_datetime }}</dd></div>
+      {% if delivery_request.is_celiac %}<div id="drqApprovalInfo-{{ delivery_request.id }}-celiac" class="drq-information-field-0282"><dt>Celiac Requirement</dt><dd>{% if delivery_request.number_of_breads is not none %}{{ '{:,}'.format(delivery_request.number_of_breads) }} breads · {% endif %}{{ '{:,}'.format(delivery_request.number_of_meals or 0) }} meals · {{ delivery_request.box_size_label }}</dd></div>{% endif %}
+    </dl>
+  </section>
+  {% include 'delivery_requests/_approval_status.html' %}
+  {% include 'delivery_requests/_approval_requested_items.html' %}
+  <footer class="drq-preview-actions-0202 ar-detail-footer" id="drqApprovalActions-{{ delivery_request.id }}">
+    <a id="drqApprovalFull-{{ delivery_request.id }}" class="btn btn-secondary btn-small" data-approval-full href="{{ url_for('delivery_requests.approval_details', request_id=delivery_request.id) }}">View Full Details</a>
+    {% if approval_permissions.edit and approval.status in ['PENDING','RETURNED'] %}<a id="drqApprovalEdit-{{ delivery_request.id }}" class="btn btn-secondary btn-small" href="{{ url_for('delivery_requests.approval_edit', request_id=delivery_request.id) }}">Edit Request</a>{% endif %}
+    {% if approval_permissions.history %}<a id="drqApprovalHistory-{{ delivery_request.id }}" class="btn btn-ghost btn-small" href="{{ url_for('delivery_requests.approval_details', request_id=delivery_request.id) }}#original-request-history">View History</a>{% endif %}
+  </footer>
+</article>

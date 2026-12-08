@@ -424,6 +424,8 @@ class DeliveryRequestLine(db.Model):
         Index("ix_delivery_request_lines_status", "status", "id"),
     )
 
+    # Explicit per-line Warehouse decision; null identifies untouched history.
+    warehouse_replacement_allowed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     delivery_request_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("delivery_requests.id", ondelete="CASCADE"), nullable=False
@@ -493,6 +495,8 @@ class DeliveryRequestOffer(db.Model):
         Index("ix_delivery_request_offers_request", "delivery_request_id", "id"),
     )
 
+    # Only the new pool-backed workflow opts in; legacy responses keep their rules.
+    celiac_holding_response: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     inventory_removal_run_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("admin_inventory_removal_runs.id", ondelete="RESTRICT"), nullable=True, index=True)
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     offer_ref: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -658,6 +662,7 @@ class DeliveryRequestOfferLine(db.Model):
         Index("ix_dr_offer_lines_disposition", "disposition", "id"),
     )
 
+    celiac_replacement_allowed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     offer_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("delivery_request_offers.id", ondelete="CASCADE"), nullable=False
@@ -820,3 +825,70 @@ class DeliveryRequestReopening(db.Model):
     actor = relationship("User")
     request = relationship("DeliveryRequest")
 
+
+
+class CeliacResponsePreparation(db.Model):
+    """Durable response preparation; quantities remain in the canonical Holding ledger."""
+    __tablename__ = "celiac_response_preparations"
+    __table_args__ = (
+        UniqueConstraint("delivery_request_id", "workflow_cycle", name="uq_celiac_prep_request_cycle"),
+        CheckConstraint("workflow_cycle >= 1 AND version >= 1", name="ck_celiac_prep_version"),
+        CheckConstraint("status IN ('PREPARING','SUBMITTED','ACCEPTED','RELEASED')", name="ck_celiac_prep_status"),
+        Index("ix_celiac_prep_offer", "offer_id", "id"),
+        Index("ix_celiac_prep_status_request", "status", "delivery_request_id", "workflow_cycle"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    delivery_request_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("delivery_requests.id", ondelete="RESTRICT"), nullable=False)
+    workflow_cycle: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="PREPARING", server_default="PREPARING")
+    offer_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("delivery_request_offers.id", ondelete="RESTRICT"))
+    state: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    created_by_user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    updated_by_user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    request = relationship("DeliveryRequest")
+    offer = relationship("DeliveryRequestOffer")
+    allocations: Mapped[list["CeliacResponseAllocation"]] = relationship(
+        "CeliacResponseAllocation", back_populates="preparation", foreign_keys="CeliacResponseAllocation.preparation_id")
+
+
+class CeliacResponseAllocation(db.Model):
+    """Exact claim on an existing pool position, retained after release or staging.
+
+    One confirmed item addition may span several positions. Its first row is the
+    permanent group anchor and carries original coverage once, never per batch.
+    """
+    __tablename__ = "celiac_response_allocations"
+    __table_args__ = (
+        CheckConstraint("quantity > 0 AND covered_qty >= 0", name="ck_celiac_claim_qty"),
+        CheckConstraint("selection_method IN ('FEFO','MANUAL')", name="ck_celiac_claim_method"),
+        Index("ix_celiac_claim_prep_live", "preparation_id", "released_at", "id"),
+        Index("ix_celiac_claim_position_live", "holding_position_id", "released_at", "preparation_id"),
+        Index("ix_celiac_claim_anchor", "group_anchor_id", "id"),
+        Index("ix_celiac_claim_offer_allocation", "offer_allocation_id", "id"),
+        Index("ix_celiac_claim_request_line", "request_line_id", "id"),
+        Index("ix_celiac_claim_inventory", "inventory_allocation_id", "id"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    preparation_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("celiac_response_preparations.id", ondelete="RESTRICT"), nullable=False)
+    group_anchor_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("celiac_response_allocations.id", ondelete="RESTRICT"))
+    request_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("delivery_request_lines.id", ondelete="RESTRICT"), nullable=False)
+    item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
+    holding_position_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("warehouse_stock_holding_positions.id", ondelete="RESTRICT"), nullable=False)
+    inventory_receipt_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("inventory_receipts.id", ondelete="RESTRICT"), nullable=False)
+    inventory_allocation_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=False)
+    location_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="RESTRICT"), nullable=False)
+    offer_allocation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("delivery_request_offer_allocation_lines.id", ondelete="SET NULL"))
+    quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    covered_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    selection_method: Mapped[str] = mapped_column(String(8), nullable=False)
+    created_by_user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    released_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
+    released_by_user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"))
+    release_reason: Mapped[str | None] = mapped_column(Text)
+    preparation: Mapped[CeliacResponsePreparation] = relationship("CeliacResponsePreparation", back_populates="allocations", foreign_keys=[preparation_id])
+    item = relationship("Item")
+    request_line = relationship("DeliveryRequestLine")

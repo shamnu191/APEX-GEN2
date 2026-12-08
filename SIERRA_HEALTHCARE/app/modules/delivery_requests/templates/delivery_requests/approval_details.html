@@ -1,30 +1,19 @@
-{% extends 'layouts/preview.html' if request.method == 'GET' and request.headers.get('X-APEX-Preview') == 'record' else 'layouts/base.html' %}
+{% extends 'layouts/preview.html' if request.method == 'GET' and request.headers.get('X-APEX-Preview') in ['record','approval-review'] else 'layouts/base.html' %}
 {% from 'delivery_requests/_item_identity.html' import po_identity %}
 {% block title %}{{ delivery_request.request_ref }} · Delivery Request Approval · {{ app_name }}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_request_approval.css') }}?v=0132">{% endblock %}
 {% block content %}
 {% include 'delivery_requests/_workspace_identity.html' %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0281" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0290" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('delivery_requests.approval_list') }}">← Back to Delivery Request Approval</a></nav>
 
 {% with show_celiac_breads=true %}{% include 'delivery_requests/_po_summary.html' %}{% endwith %}
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">DELIVERY REQUEST APPROVAL</span><div><h2>Review Original Request</h2><p>Validate the request details before the same DRQ reaches Warehouse.</p></div></div></section>
-<section class="panel delivery-request-details-page delivery-approval-page" id="deliveryApprovalReview" data-action-url="{{ url_for('delivery_requests.approval_action', request_id=delivery_request.id) }}" data-version="{{ approval.version }}">
+<section class="panel delivery-request-details-page delivery-approval-page" id="deliveryApprovalReview" data-request-id="{{ delivery_request.id }}" data-action-url="{{ url_for('delivery_requests.approval_action', request_id=delivery_request.id) }}" data-version="{{ approval.version }}">
   <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" href="{{ url_for('delivery_requests.approval_list') }}">← Back</a></div><div><strong>Original request approval</strong></div>{% if approval_permissions.history %}<div><a class="btn btn-secondary btn-small" href="#original-request-history">View History</a></div>{% endif %}</div>
   {% include 'delivery_requests/_approval_status.html' %}
-  <section class="detail-section">
-    <div class="detail-section-heading"><span>01</span><div><strong>Requested Items</strong><small>Review PO identity, item and requested quantity within the permitted request scope.</small></div></div>
-    <div class="table-wrap"><table class="erp-table compact-table drq-approval-items" data-layout-key="delivery_requests.approval_items" data-layout-module="Delivery Requests" data-layout-label="Delivery Approval · Requested Item Lines" data-layout-permissions="delivery_request_approval" data-layout-workspaces="healthcare"><thead><tr><th data-layout-column="po_line">PO / Line</th><th data-layout-column="item_code_nupco" data-layout-wrap="true" data-layout-width="260">Item Code / NUPCO</th><th data-layout-column="requested_item" data-layout-wrap="true" data-layout-width="260">Requested Item</th><th data-layout-column="area">Area</th><th data-layout-column="hospital_delivery_information">Hospital / Delivery Information</th><th class="quantity-head" data-layout-column="requested_quantity">Requested Quantity</th></tr></thead>
-      <tbody>{% for line in delivery_request.lines %}<tr>
-        <td>{{ po_identity(line) }}</td><td><strong class="mono">{{ line.item.item_code }}</strong><span class="cell-secondary mono">{{ line.item.nupco_code or '—' }}</span></td><td><span class="cell-primary">{{ line.item.item_name }}</span></td>
-        <td>{{ delivery_request.celiac_area_name if delivery_request.is_celiac else (line.operations_entry.area if line.operations_entry and line.operations_entry.area else '—') }}</td>
-        <td>{{ delivery_request.hospital_name if delivery_request.is_celiac else (line.operations_entry.hospital if line.operations_entry and line.operations_entry.hospital else '—') }}{% if line.operations_entry and line.operations_entry.delivery_location %}<span class="cell-secondary">{{ line.operations_entry.delivery_location }}</span>{% endif %}</td>
-        <td class="quantity-cell">{{ '{:,}'.format(line.requested_qty) }}</td>
-      </tr>{% else %}<tr><td colspan="6"><div class="empty-state"><strong>{{ 'Celiac intake request' if delivery_request.is_celiac else 'No requested items' }}</strong><span>{{ 'Review the area, hospital, bread and meal counts, and replacement permission above. Warehouse selects the Celiac Tender PO and applicable items after original request approval.' if delivery_request.is_celiac else 'This request must contain valid items before approval.' }}</span></div></td></tr>{% endfor %}</tbody>
-    </table></div>
-    {% if delivery_request.remarks %}<p class="controlled-request-note"><strong>Requester Remarks:</strong> {{ delivery_request.remarks }}</p>{% endif %}
-  </section>
+  {% include 'delivery_requests/_approval_requested_items.html' %}
   {% if (approval.status == 'PENDING' and (approval_permissions.approve or approval_permissions.reject or approval_permissions.return_for_edit or approval_permissions.edit)) or (approval.status == 'RETURNED' and approval_permissions.edit) %}
   <section class="detail-section drq-approval-decisions">
     <div class="detail-section-heading"><span>02</span><div><strong>Original Request Decision</strong><small>Approval here does not approve a later Warehouse stock response.</small></div></div>
@@ -33,9 +22,9 @@
     {% endif %}
     <div class="modal-error" id="deliveryApprovalError" role="alert" hidden></div>
     <div class="drq-approval-actions">
-      {% if approval.status == 'PENDING' and approval_permissions.approve %}<button class="btn btn-primary" type="button" data-drq-approval-action="APPROVE">Approve</button>{% endif %}
-      {% if approval.status == 'PENDING' and approval_permissions.reject %}<button class="btn btn-danger" type="button" data-drq-approval-action="REJECT">Reject</button>{% endif %}
-      {% if approval.status == 'PENDING' and approval_permissions.return_for_edit %}<button class="btn btn-secondary" type="button" data-drq-approval-action="RETURN">Send Back for Edit</button>{% endif %}
+      {% if approval.status == 'PENDING' and approval_permissions.approve %}<button class="btn btn-primary" type="button" id="deliveryApprovalAction-{{ delivery_request.id }}-APPROVE" data-drq-approval-action="APPROVE">Approve</button>{% endif %}
+      {% if approval.status == 'PENDING' and approval_permissions.reject %}<button class="btn btn-danger" type="button" id="deliveryApprovalAction-{{ delivery_request.id }}-REJECT" data-drq-approval-action="REJECT">Reject</button>{% endif %}
+      {% if approval.status == 'PENDING' and approval_permissions.return_for_edit %}<button class="btn btn-secondary" type="button" id="deliveryApprovalAction-{{ delivery_request.id }}-RETURN" data-drq-approval-action="RETURN">Send Back for Edit</button>{% endif %}
       {% if approval_permissions.edit %}<a class="btn btn-secondary" href="{{ url_for('delivery_requests.approval_edit', request_id=delivery_request.id) }}">Edit Request</a>{% endif %}
     </div>
   </section>
@@ -45,4 +34,4 @@
 
 </div>
 {% endblock %}
-{% block extra_scripts %}<script src="{{ url_for('static', filename='js/delivery_request_approval.js') }}?v=0156" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/delivery_request_approval.js') }}?v=0290" defer></script>{% endblock %}

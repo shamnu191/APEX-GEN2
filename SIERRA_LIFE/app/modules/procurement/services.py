@@ -3103,6 +3103,17 @@ def update_dispatch(
     if eta < ddate:
         raise ProcurementValidationError("ETA cannot be earlier than Dispatch Date.")
     try:
+        # Shipment owns the receiving authorization. Take its lock before PO
+        # locks, matching clearance and arrival, and preserve finalized source
+        # quantities even when the physical receipt belongs to Healthcare.
+        shipment = db.session.scalar(select(Shipment).where(Shipment.dispatch_id == dispatch_id)
+            .with_for_update().execution_options(populate_existing=True))
+        if shipment is not None and (shipment.arrival_locked_at or shipment.status in {
+            SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE
+        }):
+            raise ProcurementValidationError(
+                "Shipment Dispatch details are locked after Cleared from Port. Use the dedicated Arrival Location correction before warehouse arrival."
+            )
         dispatch = db.session.execute(select(PurchaseOrderDispatch).where(
             PurchaseOrderDispatch.id == dispatch_id,
             PurchaseOrderDispatch.is_active.is_(True),
@@ -3123,7 +3134,6 @@ def update_dispatch(
         if len(pos) != len(po_ids):
             raise ProcurementValidationError("Dispatch Purchase Order linkage is invalid.")
         po_map = {row.id: row for row in pos}
-        shipment = db.session.execute(select(Shipment).where(Shipment.dispatch_id == dispatch.id).with_for_update()).scalar_one_or_none()
         shipment_lines = list(db.session.execute(
             select(ShipmentLine).where(ShipmentLine.shipment_id == shipment.id).order_by(ShipmentLine.id).with_for_update()
         ).scalars()) if shipment else []

@@ -1,0 +1,60 @@
+<div class="erp-modal whh-modal ch290" id="whhCeliacCreate" role="dialog" aria-modal="true" aria-labelledby="whhCeliacTitle" aria-hidden="true">
+  <div class="erp-modal-backdrop" id="whhCeliacBackdrop" data-celiac-holding-close></div>
+  <div class="erp-modal-card whh-wide">
+    <header class="erp-modal-header"><div><p class="eyebrow">Warehouse · In-place reservation</p><h2 id="whhCeliacTitle">Celiac Holding</h2></div><button id="whhCeliacClose" class="modal-close-button" type="button" data-celiac-holding-close aria-label="Close">×</button></header>
+    <div class="erp-modal-body whh-body">
+      <div id="whhCeliacError" class="modal-error" role="alert" tabindex="-1" hidden></div>
+      <section id="whhCeliacSelectStep" aria-labelledby="whhCeliacSelectTitle">
+        <h3 id="whhCeliacSelectTitle">1. Select Item</h3>
+        <p class="whh-help ch290-intro">Prepare each item's quantity and stock positions. Stock remains reserved at its original location after saving.</p>
+        <div id="whhCeliacItemPicker">
+          <label for="whhCeliacItemSearch">Item</label>
+          <div class="ch290-search"><input id="whhCeliacItemSearch" type="search" maxlength="200" autocomplete="off" placeholder="Search Item Name, Item Code or NUPCO Code"><button id="whhCeliacItemSearchButton" class="btn btn-secondary" type="button">Search</button><button id="whhCeliacItemClearSearch" class="btn btn-ghost" type="button">Clear</button></div>
+          <div id="whhCeliacItemResults" class="ch290-items" aria-live="polite"><p class="whh-help">Search for an item to begin.</p></div>
+          <div id="whhCeliacItemPager" class="whh-pager"></div>
+        </div>
+        <div id="whhCeliacCurrentItem" class="ch290-current" hidden><div><strong id="whhCeliacCurrentItemName"></strong><small id="whhCeliacCurrentItemCode"></small></div><button id="whhCeliacChangeItem" class="btn btn-ghost" type="button">Clear Current Item</button><button id="whhCeliacCancelEdit" class="btn btn-secondary" type="button" hidden>Cancel Edit</button></div>
+        <section id="whhCeliacQuantityStep" hidden aria-labelledby="whhCeliacQuantityTitle">
+          <h3 id="whhCeliacQuantityTitle">2. Quantity to Hold</h3>
+          <div class="ch290-quantity-fields">
+            <label for="whhCeliacRequired">Quantity to Hold<input id="whhCeliacRequired" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="19" autocomplete="off" placeholder="Enter quantity"></label>
+            <label for="whhCeliacWarehouse">Warehouse<select id="whhCeliacWarehouse"><option value="">Select Warehouse</option>{% for wh in warehouses if wh.is_active %}<option value="{{ wh.id }}">{{ wh.warehouse_code }} · {{ wh.warehouse_name }}</option>{% endfor %}</select></label>
+            <button id="whhCeliacShowStock" class="btn btn-secondary" type="button">Show Stock</button>
+          </div>
+          <p id="whhCeliacAvailability" class="whh-help" role="status"></p>
+        </section>
+        <section id="whhCeliacStockStep" hidden aria-labelledby="whhCeliacStockTitle">
+          <div class="whh-section-heading"><h3 id="whhCeliacStockTitle">3. Select Stock · Earliest Expiry First</h3><button id="whhCeliacClearSelected" class="btn btn-ghost" type="button">Clear Selection</button></div>
+          <p class="whh-help">Select a row to fill its available quantity. The final row is limited to the remaining quantity required.</p>
+          <div class="table-wrap ch290-stock-scroll"><table id="whhCeliacStockTable" class="erp-table whh-detail-table ch290-stock-table" data-layout-key="warehouse.holdings.celiac_create_stock" data-layout-module="Warehouse" data-layout-label="Celiac Holding · Select Stock" data-layout-permissions="warehouse_stock_holdings" data-layout-workspaces="healthcare" data-layout-access-rules='[["warehouse_holding_create","edit"]]' data-no-auto-pagination="true"><thead><tr>
+            <th id="whhCeliacCol_select" data-layout-column="select" data-layout-width="64" data-layout-min-width="56" data-layout-required="true" data-layout-fixed="true">Select</th>
+            <th id="whhCeliacCol_batch" data-layout-column="batch" data-layout-width="130" data-layout-wrap="true">Batch Number</th>
+            <th id="whhCeliacCol_mfg" data-layout-column="mfg" data-layout-width="100">MFG</th>
+            <th id="whhCeliacCol_exp" data-layout-column="exp" data-layout-width="100">EXP</th>
+            <th id="whhCeliacCol_location" data-layout-column="location" data-layout-width="230" data-layout-wrap="true">Location</th>
+            <th id="whhCeliacCol_available" data-layout-column="available" data-layout-width="105" class="numeric">Available Qty</th>
+            <th id="whhCeliacCol_hold" data-layout-column="hold" data-layout-width="105" data-layout-required="true" class="numeric">Hold Qty</th>
+          </tr></thead><tbody id="whhCeliacStockRows"></tbody></table></div>
+          <div id="whhCeliacPager" class="whh-pager"></div>
+          <button id="whhCeliacStockRetry" class="btn btn-secondary" type="button" hidden>Retry Stock Loading</button>
+          <div id="whhCeliacStockActions" class="ch290-stock-actions">
+          <dl id="whhCeliacCounter" class="ch290-counter" aria-live="polite" aria-atomic="true"><div><dt>Required Qty</dt><dd id="whhCeliacCounterRequired">0</dd></div><div><dt>Selected Qty</dt><dd id="whhCeliacCounterSelected">0</dd></div><div><dt>Remaining Qty to Select</dt><dd id="whhCeliacCounterRemaining">0</dd></div></dl>
+          <div class="ch290-add"><button id="whhCeliacAddItem" class="btn btn-primary" type="button" disabled>Add Item &amp; Select Next Item</button></div>
+          </div>
+          <details id="whhCeliacSelected" class="ch290-details" hidden><summary id="whhCeliacSelectedTotal">Selected Stock Details</summary><div id="whhCeliacSelectedRows" class="whh-selected-rows"></div></details>
+        </section>
+        <section id="whhCeliacPrepared" aria-labelledby="whhCeliacPreparedTitle">
+          <div class="whh-section-heading"><h3 id="whhCeliacPreparedTitle">Prepared Celiac Holding</h3><span id="whhCeliacPreparedTotal">No items prepared</span></div>
+          <div class="table-wrap"><table id="whhCeliacPreparedTable" class="erp-table whh-detail-table ch290-prepared-table" data-layout-key="warehouse.holdings.celiac_create_prepared" data-layout-module="Warehouse" data-layout-label="Celiac Holding · Prepared Items" data-layout-permissions="warehouse_stock_holdings" data-layout-workspaces="healthcare" data-layout-access-rules='[["warehouse_holding_create","edit"]]'><thead><tr><th id="whhCeliacPreparedCol_item" data-layout-column="item" data-layout-width="480" data-layout-wrap="true">Item Name</th><th id="whhCeliacPreparedCol_required" data-layout-column="required" data-layout-width="105" class="numeric">Required Qty</th><th id="whhCeliacPreparedCol_selected" data-layout-column="selected" data-layout-width="105" class="numeric">Selected Qty</th><th id="whhCeliacPreparedCol_action" data-layout-column="action" data-layout-width="160" data-layout-required="true" data-layout-fixed="true">Action</th></tr></thead><tbody id="whhCeliacPreparedRows"><tr><td colspan="4">Add an item after selecting its required stock.</td></tr></tbody></table></div>
+        </section>
+        <form id="whhCeliacForm" class="ch290-metadata"><label for="whhCeliacHeldFor">Held For *<input id="whhCeliacHeldFor" type="text" maxlength="255" value="Celiac Holding pool" required></label><label for="whhCeliacRemarks">Remarks *<textarea id="whhCeliacRemarks" rows="2" maxlength="2000" required></textarea></label></form>
+      </section>
+      <section id="whhCeliacReviewStep" aria-labelledby="whhCeliacReviewTitle" hidden>
+        <h3 id="whhCeliacReviewTitle">Review and Save Celiac Holding</h3><dl id="whhCeliacReviewMeta" class="whh-view-meta"></dl>
+        <div class="table-wrap"><table id="whhCeliacReviewTable" class="erp-table whh-detail-table ch290-review-table" data-layout-key="warehouse.holdings.celiac_create_review" data-layout-module="Warehouse" data-layout-label="Celiac Holding · Final Review" data-layout-permissions="warehouse_stock_holdings" data-layout-workspaces="healthcare" data-layout-access-rules='[["warehouse_holding_create","edit"]]'><thead><tr><th id="whhCeliacReviewCol_item" data-layout-column="item" data-layout-width="320" data-layout-wrap="true">Item Name</th><th id="whhCeliacReviewCol_batch" data-layout-column="batch" data-layout-width="110" data-layout-wrap="true">Batch</th><th id="whhCeliacReviewCol_mfg" data-layout-column="mfg" data-layout-width="95">MFG</th><th id="whhCeliacReviewCol_exp" data-layout-column="exp" data-layout-width="95">EXP</th><th id="whhCeliacReviewCol_location" data-layout-column="location" data-layout-width="210" data-layout-wrap="true">Original Location</th><th id="whhCeliacReviewCol_quantity" data-layout-column="quantity" data-layout-width="100" class="numeric">Hold Qty</th></tr></thead><tbody id="whhCeliacReviewRows"></tbody></table></div>
+        <p id="whhCeliacReviewTotal" class="whh-help"></p><p class="whh-help">Saving reserves these quantities for Celiac Delivery Requests at their original batches and locations. Stock moves to the Holding Area only after an applicable Celiac response is accepted.</p>
+      </section>
+    </div>
+    <footer class="erp-modal-footer"><span id="whhCeliacProgress" role="status"></span><div class="modal-footer-actions"><button id="whhCeliacBack" class="btn btn-secondary" type="button" hidden>Back</button><button id="whhCeliacReview" class="btn btn-primary" type="button" disabled>Review and Save Celiac Holding</button><button id="whhCeliacConfirm" class="btn btn-primary" type="button" hidden>Save Celiac Holding</button><button id="whhCeliacFooterClose" class="btn btn-ghost" type="button" data-celiac-holding-close>Close</button></div></footer>
+  </div>
+</div>

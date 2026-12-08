@@ -21,7 +21,7 @@ CATALOG = {
  "delivery_requests.approval_list": ("drq_number", ["drq_number","po_number","requester"], "request_type request_date"),
  "warehouse_receipts.list_receipts": ("shipment", ["shipment","po_dispatch","products"], "bl_no shipment_qty warehouse_arrival"),
  "transfer_out.list_transfers": ("transfer_id", ["transfer_id","destination","total_qty"], "type items transfer_date"),
- "warehouse_stock_holdings.list_holdings": ("holding_ref", ["holding_ref","held_for","remaining_held_qty"], "date warehouse total_items original_hold_qty created_by asn_number request_reference booking_reference invoice_number holding_area transferred_qty returned_qty booking_status"),
+ "warehouse_stock_holdings.list_holdings": ("holding_ref", ["holding_ref","held_for","remaining_held_qty"], "date warehouse total_items original_hold_qty used_qty pending_qty available_qty released_qty cancelled_qty created_by asn_number request_reference booking_reference invoice_number holding_area transferred_qty returned_qty booking_status"),
  "shortage_reports.list_reports": ("shortage_id", ["shortage_id","item","missing_qty"], "source po_receipt expected_qty good_qty damage_qty date"),
  "damage_reports.list_reports": ("damage_id", ["damage_id","item","damage_qty"], "po_direct_receipt reported_date"),
  "inventory.item_analysis": ("item_code", ["item_code","item_name","shortfall"], "nupco supplier item_type on_hand_qty available_qty booked_qty on_hold_qty held_stock remaining_requirement surplus coverage"),
@@ -33,7 +33,7 @@ CATALOG = {
  "shipments.upcoming_shipments": ("shipment_id", ["shipment_id","supplier","products"], "bl_no po_id transport eta"),
  "factory.order_requests": ("po_number", ["po_number","supplier","item_count"], "po_date eta"),
  "factory.confirmed_orders": ("po_number", ["po_number","supplier","confirmed_qty"], "ordered_qty eta"),
- "operations.order_tracking": ("reference", ["reference","item_count","po_type"], "po_type delivery_mode facility_name facility_type area schedule_date tender ordered_qty invoiced_qty remaining_qty po_date po_value created_date stock_availability"),
+ "operations.order_tracking": ("reference", ["reference","item_count","po_type"], "po_type marketplace_asn_po delivery_mode facility_name facility_type area schedule_date tender ordered_qty invoiced_qty remaining_qty po_date po_value created_date stock_availability"),
 }
 INVOICE_KEYS = frozenset('invoices.' + key for key in (
     'list_invoices', 'bags_tender', 'direct_purchase', 'formula_tender',
@@ -58,6 +58,7 @@ ASN_KEY = "asn_booking.index"
 SALES_KEY = "operations.order_tracking"
 SALES_FIELD_ALIASES = {"location": "facility_name", "delivery_type": "delivery_mode", "line_count": "item_count", "po_number": "reference"}
 LABELS.update({"item_count":"Line Count", "invoiced_qty":"Effective Invoiced Qty", "po_value":"PO Value", "stock_availability":"Stock Availability", "facility_type":"Facility Type", "hospital":"Customer / Destination"})
+LABELS["marketplace_asn_po"] = "ASN PO"
 LABELS.update({'invoice_number': 'Invoice Number', 'operation_type': 'Operation Type', 'invoice_date': 'Invoice Date',
                'gr_status': 'GR Status', 'total_quantity': 'Total Quantity', 'invoice_value': 'Invoice Value',
                'asn_proforma_number': 'ASN / Proforma Number', 'asn_delivery_date': 'ASN Delivery Date',
@@ -78,6 +79,7 @@ OPS_FIELDS = {"booked_qty","on_hold_qty","remaining_requirement","shortfall","su
 FIELD_FORMATS = {key: "number" for key in ("asn_qty", "booked", "allocated", "unallocated", "held_stock", "expired_held", "remaining_held_qty", "original_hold_qty", "total_items", "ordered_qty", "invoiced_qty", "remaining_qty", "confirmed_qty", "in_transit_qty", "dispatched_qty", "under_production_qty", "ready_qty", "received_qty", "total_qty", "available_qty", "on_hand_qty", "booked_qty", "on_hold_qty", "remaining_requirement", "shortfall", "surplus")}
 FIELD_FORMATS.update({key: "date" for key in ("delivery_date", "po_date", "created_date", "requested_date", "schedule_date", "planned_etd", "transfer_date")})
 FIELD_FORMATS.update({"entry_date": "date", "entered_qty": "number"})
+FIELD_FORMATS.update({key: "number" for key in ("used_qty", "released_qty", "cancelled_qty")})
 FIELD_FORMATS.update({"note_date":"date", "delivered_qty":"number", "pending_qty":"number"})
 FIELD_FORMATS["po_value"] = "money"
 FIELD_FORMATS.update({'invoice_value': 'money', 'total_quantity': 'number', 'pending_days': 'number',
@@ -153,6 +155,11 @@ def authorized_catalog(user, modules=None):
     }.items():
         if key in result:
             result[key]["value_labels"] = labels
+    if "warehouse_stock_holdings.list_holdings" in result:
+        holding_labels = {"original_hold_qty": "Held Qty", "used_qty": "Qty Used", "remaining_held_qty": "Qty Remaining", "pending_qty": "Pending Qty", "available_qty": "Available for Allocation", "released_qty": "Released Qty", "cancelled_qty": "Cancelled Qty"}
+        for field in result["warehouse_stock_holdings.list_holdings"]["fields"]:
+            field["label"] = holding_labels.get(field["id"], field["label"])
+        result["warehouse_stock_holdings.list_holdings"]["value_labels"] = holding_labels
     if "inventory_entry_list.index" in result:
         for field in result["inventory_entry_list.index"]["fields"]:
             if field["id"] == "item_count": field["label"] = "Number of Items"
@@ -176,7 +183,7 @@ def authorized_catalog(user, modules=None):
         if key.startswith("delivery_requests."):
             labels = {"requested_date": "Requested Delivery Date", "request_date": "Created Date", "po_po_count": "PO References", "po_s": "PO References", "products": "Item Count"}
         if key == "warehouse_stock_holdings.list_holdings":
-            labels = {"remaining_held_qty": "Remaining Holding Qty", "original_hold_qty": "Original Moved Qty", "total_items": "Item Count", "request_reference": "Delivery Request Reference", "returned_qty": "Returned to Storage Qty", "transferred_qty": "Transferred Qty", "holding_area": "Holding Area", "booking_reference": "Booking Reference", "booking_status": "Booking Status"}
+            labels = {"remaining_held_qty": "Qty Remaining", "original_hold_qty": "Held Qty", "total_items": "Item Count", "request_reference": "Delivery Request Reference", "returned_qty": "Returned to Storage Qty", "transferred_qty": "Transferred Qty", "holding_area": "Holding Area", "booking_reference": "Booking Reference", "booking_status": "Booking Status"}
         if key.startswith("factory."):
             labels = {"supplier": "Customer" if current_workspace() == "life" else "Supplier", "item_count": "Item Count"}
         if key in INVOICE_KEYS:

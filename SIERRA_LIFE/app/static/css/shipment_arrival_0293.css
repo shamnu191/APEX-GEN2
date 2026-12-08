@@ -1,0 +1,76 @@
+/* Shipment destination and master verification use the existing Aurora surfaces. */
+.shipment-arrival-0293,.shipment-arrival-0293 *{box-sizing:border-box}
+.shipment-arrival-0293{min-width:0;font-size:12px;color:var(--apex-text,var(--text));line-height:1.45}
+.shipment-arrival-0293 [hidden]{display:none!important}
+.shipment-arrival-0293 .sa-panel{padding:12px;border:1px solid var(--apex-border,var(--line));border-radius:10px;background:var(--apex-surface,var(--surface));margin:10px 0;min-width:0}
+.shipment-arrival-0293 .sa-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px}
+.shipment-arrival-0293 .sa-heading h3{font-size:13px;margin:0}
+.shipment-arrival-0293 .sa-options{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}
+.shipment-arrival-0293 .sa-option{display:flex;align-items:center;gap:7px;padding:8px 10px;border:1px solid var(--apex-border,var(--line));border-radius:8px;background:var(--apex-surface-muted,var(--surface-soft));cursor:pointer;flex:1 1 200px}
+.shipment-arrival-0293 .sa-option:has(input:checked){border-color:var(--apex-primary,#008f80);background:var(--apex-primary-soft,var(--accent-soft))}
+.shipment-arrival-0293 input[type=radio],.shipment-arrival-0293 input[type=checkbox]{width:16px;height:16px;accent-color:var(--apex-primary,#008f80);flex:0 0 auto}
+.shipment-arrival-0293 .sa-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 18px}
+.shipment-arrival-0293 .sa-fact{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.shipment-arrival-0293 .sa-fact>span,.shipment-arrival-0293 .sa-muted{color:var(--apex-text-muted,var(--muted));font-size:11px}
+.shipment-arrival-0293 .sa-fact>strong{font-size:12px;overflow-wrap:anywhere}
+.shipment-arrival-0293 .sa-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
+.shipment-arrival-0293 .sa-actions .btn,.shipment-arrival-0293 .sa-small{min-height:28px;padding:5px 9px;font-size:11px;line-height:1.35}
+.shipment-arrival-0293 .sa-counts{display:flex;gap:8px 16px;flex-wrap:wrap;margin:6px 0 9px;color:var(--apex-text-muted,var(--muted));font-size:11px}
+.shipment-arrival-0293 .sa-counts strong{color:var(--apex-text,var(--text));margin-inline-start:4px}
+.shipment-arrival-0293 .sa-table-scroll{max-height:260px;overflow-y:auto;overflow-x:hidden;border:1px solid var(--apex-border,var(--line));border-radius:8px;min-width:0}
+.shipment-arrival-0293 table.sa-verification{width:100%;min-width:0!important;table-layout:fixed;border-collapse:collapse;margin:0}
+.shipment-arrival-0293 table.sa-verification th,.shipment-arrival-0293 table.sa-verification td{min-width:0!important;white-space:normal;padding:7px 8px;overflow-wrap:anywhere;vertical-align:top;border-bottom:1px solid var(--apex-border,var(--line));font-size:11px;line-height:1.4}
+.shipment-arrival-0293 table.sa-verification th{position:sticky;top:0;z-index:1;background:var(--apex-surface-muted,var(--surface-soft));text-align:left;font-size:10px}
+.shipment-arrival-0293 table.sa-verification .sa-code{width:15%}.shipment-arrival-0293 table.sa-verification .sa-item{width:35%}.shipment-arrival-0293 table.sa-verification .sa-qty{width:12%;text-align:right}.shipment-arrival-0293 table.sa-verification .sa-state{width:20%}.shipment-arrival-0293 table.sa-verification .sa-action{width:18%}
+.shipment-arrival-0293 .sa-table-actions{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.shipment-arrival-0293 .sa-table-actions .btn{font-size:10px;min-height:25px;padding:4px 6px;white-space:normal;max-width:100%}
+.shipment-arrival-0293 .sa-status{display:inline-block;font-size:10px;font-weight:650;padding:3px 6px;border-radius:6px;background:var(--apex-surface-muted,var(--surface-soft))}
+.shipment-arrival-0293 .sa-status[data-status=MATCHED]{background:var(--apex-primary-soft,var(--accent-soft));color:var(--apex-primary,#008f80)}
+.shipment-arrival-0293 .sa-warning{padding:9px 10px;border:1px solid var(--apex-warning,#b28a38);border-radius:8px;background:var(--apex-warning-soft,#b28a3810);margin:8px 0;font-size:11px;line-height:1.5}
+.shipment-arrival-0293 .sa-error{color:var(--apex-danger,var(--danger,#b63c50));margin:8px 0;font-size:12px;overflow-wrap:anywhere}
+.shipment-arrival-0293 .sa-search-row{display:flex;gap:6px;min-width:0;align-items:center}
+.shipment-arrival-0293 .sa-search-row input{flex:1;min-width:0}
+.shipment-arrival-0293 .sa-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px}
+.shipment-arrival-0293 .sa-field{display:flex;flex-direction:column;gap:5px;min-width:0;margin:0}
+.shipment-arrival-0293 .sa-field>span,.shipment-arrival-0293 .sa-field>label{font-size:11px;font-weight:600}
+.shipment-arrival-0293 .sa-field-wide{grid-column:1/-1}
+.shipment-arrival-0293 :is(input:not([type=radio]):not([type=checkbox]),select,textarea){max-width:100%;min-width:0;color:var(--apex-text,var(--text));background:var(--apex-input-bg,var(--surface));border:1px solid var(--apex-border-strong,var(--line));border-radius:7px;font:inherit;padding:8px}
+.shipment-arrival-0293 .sa-field :is(input,select,textarea){width:100%}
+.shipment-arrival-0293 textarea{resize:vertical;min-height:62px}
+.shipment-arrival-0293 .sa-field input[readonly]{background:var(--apex-surface-muted,var(--surface-soft))}
+.shipment-arrival-0293 .sa-result-list{max-height:230px;overflow-y:auto;margin:6px 0;padding:4px;border:1px solid var(--apex-border,var(--line));border-radius:7px}
+.shipment-arrival-0293 .sa-result{display:flex;flex-direction:column;gap:3px;width:100%;border:0;background:transparent;color:inherit;padding:8px;text-align:left;border-radius:5px;font:inherit;cursor:pointer}
+.shipment-arrival-0293 .sa-result:hover,.shipment-arrival-0293 .sa-result[aria-pressed=true]{background:var(--apex-primary-soft,var(--accent-soft))}
+.shipment-arrival-0293 .sa-check{display:flex;gap:8px;align-items:flex-start;margin:10px 0;font-size:11px}
+.shipment-arrival-0293 .sa-editor{border-top:1px solid var(--apex-border,var(--line));padding-top:12px;margin-top:12px}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .erp-modal-card,body.aurora-ui .sa-modal .erp-modal-card{width:min(900px,calc(100vw - 32px));max-width:calc(100vw - 32px);min-width:0;max-height:calc(100dvh - 32px);display:flex;flex-direction:column}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .erp-modal-body,body.aurora-ui .sa-modal .erp-modal-body{min-height:0;overflow-y:auto;overflow-x:hidden;padding:16px}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance :is(.erp-modal-header,.erp-modal-footer),body.aurora-ui .sa-modal :is(.erp-modal-header,.erp-modal-footer){flex:0 0 auto}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .status-confirm-inner{width:100%;max-width:none}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .system-detail-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .status-confirm-date{max-width:220px;margin:10px 0}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .detail-section{margin:10px 0;padding:10px 0}
+body.aurora-ui .sa-modal{z-index:20050}
+.sa-inline-notice{margin:8px 0}
+@media(max-width:640px){.shipment-arrival-0293 .sa-facts,.shipment-arrival-0293 .sa-form-grid{grid-template-columns:minmax(0,1fr)}.shipment-arrival-0293 table.sa-verification th,.shipment-arrival-0293 table.sa-verification td{padding:6px 4px;font-size:10px}.shipment-arrival-0293 table.sa-verification .sa-item{width:29%}.shipment-arrival-0293 table.sa-verification .sa-state{width:23%}.shipment-arrival-0293 table.sa-verification .sa-action{width:21%}}
+
+.shipment-arrival-0293 .sa-result{overflow-wrap:anywhere}
+
+/* Keep the event fields compact so verification is visible in the same popup. */
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .status-confirm-inner{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,2fr);gap:10px 16px}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .status-confirm-inner>:is(.modal-error,.system-detail-grid,.workflow-confirm-text,#shipmentClearanceArrival0293){grid-column:1/-1;margin-top:0;margin-bottom:0}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .system-detail-grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .system-detail-grid .system-detail{min-width:0;padding:9px}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .status-confirm-next{grid-column:auto;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:5px}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .status-confirm-date{max-width:none;margin:0;align-self:start}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance #statusConfirmSfdaWrap{margin:0;padding:9px}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .sa-panel{margin:0}
+@media(max-width:640px){body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .status-confirm-inner{grid-template-columns:minmax(0,1fr)}body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance .system-detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.shipment-arrival-0293 table.sa-verification td>small.cell-secondary{display:block;margin-top:3px;white-space:normal;overflow-wrap:anywhere}
+
+/* The clearance date is outside the added verification section. Preserve Aurora
+   input tokens there and in the inline editors in both appearance modes. */
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance #statusConfirmDate,
+body.aurora-ui :is(#shipmentResolveArrival0293,#shipmentChangeArrival0293,#shipmentClearanceArrival0293) :is(input:not([type=radio]):not([type=checkbox]),select,textarea){background-color:var(--apex-input-bg);color:var(--apex-text);color-scheme:inherit;transition-property:border-color,box-shadow}
+body.aurora-ui #phase4ShipmentStatusConfirmModal.sa-clearance #statusConfirmDate::-webkit-datetime-edit{color:var(--apex-text)}

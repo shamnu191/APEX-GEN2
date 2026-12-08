@@ -46,7 +46,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.booking_quantities import canonica
 from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
 from SIERRA_HEALTHCARE.app.modules.po_types.services import type_options
 from SIERRA_HEALTHCARE.app.modules.facility_types.services import facility_options
-from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import assignment_candidates_statement, _active_profiles_by_ids, _optional_user_id, assignment_options_for_user, require_operations_line_access, sales_transfer_targets_for_user, scope_for_user
+from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import assignment_candidates_statement, _active_profiles_by_ids, _optional_user_id, assignment_options_for_user, require_operations_line_access, can_access_operations_line, sales_transfer_targets_for_user, scope_for_user
 from SIERRA_HEALTHCARE.app.modules.operations.booking_importing import (
     MAX_BOOKING_UPLOAD_BYTES, BookingImportError, booking_template_bytes, import_booking_rows, validate_booking_workbook,
 )
@@ -105,6 +105,10 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
     attach_stock_availability([line])
     quantities = tracking_quantity_snapshots_by_line_ids([line.id])
     data = serialize_line(line, quantity_snapshot=quantities[int(line.id)])
+    data.update(operations_order_id=str(line.operations_order_id),
+        po_editor_url=url_for('operations.order_tracking_add_entry', po_id=line.operations_order_id),
+        marketplace_asn_po=bool(line.order.marketplace_asn_po),
+        order_updated_at=line.order.updated_at.isoformat() if line.order.updated_at else '')
     data["stock_status"] = line_value(line, "stock_availability_qty", quantity_snapshot=quantities[int(line.id)])
     if include_opening:
         data.pop("delivered",None)
@@ -130,7 +134,7 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
 
 def _query_state() -> dict:
     keys = (
-        "home_filter", "q", "po_status", "line_status", "item_type", "area", "type", "po_type_id", "hospital", "delivery_location", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
+        "home_filter", "q", "po_status", "line_status", "item_type", "area", "type", "po_type_id", "marketplace_asn_po", "hospital", "delivery_location", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
         "supervisor", "med_rep", "update_from", "update_to", "sort", "dir",
     )
     state = {key: request.args.get(key, "").strip() for key in keys}
@@ -281,13 +285,16 @@ def full_view():
 
 
 def _entry_existing_line_payload(line: OperationsOrderLine, *, snapshot=None, compact=False) -> dict:
+    from .po_classification import is_marketplace_type
     item = line.item
     payload = {
         "operations_entry_id": str(line.id),
         "line_cancelled": bool(line.is_cancelled),
         "line_type": line.line_type,
-        "po_type_id": line.po_type_id,
+        "po_type_id": str(line.po_type_id) if line.po_type_id is not None else None,
         "po_type": line.po_type.name if line.po_type else None,
+        "po_type_active": bool(line.po_type.is_active) if line.po_type else None,
+        "po_type_is_marketplace": is_marketplace_type(line.po_type),
         "facility_name": line.facility_name,
         "facility_type_id": str(line.facility_type_id) if line.facility_type_id else None,
         "facility_type": line.facility_type.name if line.facility_type else None,
@@ -385,9 +392,12 @@ def order_tracking_add_entry():
         if selected_line is None:
             abort(404)
         selected_po = selected_line.order
+    po_type_options = type_options()
+    from .po_classification import is_marketplace_type
     return render_template(
         "operations/order_tracking_add.html",
-        po_type_options=type_options(),
+        po_type_options=po_type_options,
+        marketplace_po_type_ids=[str(row.id) for row in po_type_options if is_marketplace_type(row)],
         facility_type_options=facility_options(),
         sales_assignment_options=assignment_options_for_user(current_user),
         sales_restricted=_sales_order_view(),
@@ -449,6 +459,9 @@ def order_tracking_check_po():
             common["currency"] = order.currency
         common["supervisor"] = _consistent_line_value(all_active, "supervisor") if all_active else None
         common["med_rep"] = _consistent_line_value(all_active, "med_rep") if all_active else None
+        from .po_classification import header_classification
+        classification = header_classification(all_active, marketplace_asn_po=order.marketplace_asn_po)
+        common.update(classification)
         return jsonify({
             "ok": True,
             "exists": True,
@@ -458,10 +471,51 @@ def order_tracking_check_po():
             "message": "Existing PO Loaded",
             "po_closed": order.is_closed, "closed_version": str(order.closed_version),
             "order_updated_at": order.updated_at.isoformat() if order.updated_at else "",
+            **classification,
             "common": common,
             "lines": [_entry_existing_line_payload(line, snapshot=quantities.get(int(line.id)), compact=compact) for line in all_active],
         })
     except OperationsValidationError as exc:
+        return _error(str(exc), 400)
+
+
+@bp.post("/add-entry/classification-preview")
+@login_required
+@operations_edit_required
+def order_classification_preview():
+    from .po_classification import prepare_existing_classification, preview_classification
+    from .line_change_services import can_review
+    if not can_review(current_user):
+        return _error("PO Type and ASN PO changes require authorized Staff access.", 403)
+    payload = request.get_json(silent=True) or {}
+    try:
+        po_number = str(payload.get("po_number") or "").strip()
+        order = db.session.scalar(select(OperationsOrder).where(
+            OperationsOrder.external_po_number == po_number).with_for_update())
+        if order is None:
+            return _error("PO not found or not available to your account.", 404)
+        lines = list(db.session.scalars(select(OperationsOrderLine).where(
+            OperationsOrderLine.operations_order_id == order.id,
+            OperationsOrderLine.is_active.is_(True))
+            .options(joinedload(OperationsOrderLine.po_type))
+            .order_by(OperationsOrderLine.id).with_for_update(of=OperationsOrderLine)).unique())
+        if not lines or any(not can_access_operations_line(current_user, line) for line in lines):
+            return _error("PO not found or not available to your account.", 404)
+        plan = prepare_existing_classification(order, lines, payload, actor=current_user)
+        impact = preview_classification(plan, actor=current_user)
+        response = jsonify(ok=True, classification_impact=impact,
+            classification_confirmation_token=impact.get("confirmation_token"))
+        response.headers["Cache-Control"] = "no-store, private"
+        db.session.rollback()
+        return response
+    except OperationsEditConflict as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc), code="edit_conflict"), 409
+    except PermissionError as exc:
+        db.session.rollback()
+        return _error(str(exc), 403)
+    except ValueError as exc:
+        db.session.rollback()
         return _error(str(exc), 400)
 
 
@@ -492,7 +546,9 @@ def create_order_tracking_entry():
     payload = request.get_json(silent=True) or {}
     try:
         po_number = str(payload.get("po_number") or "").strip()
-        if _sales_order_view() and "po_type_change" in payload:
+        if _sales_order_view() and ("po_type_change" in payload or any(
+            isinstance(row, dict) and "po_type_id" in (row.get("changes") or {})
+            for row in payload.get("existing_lines") or [])):
             return _error("PO Type changes require authorized Staff access.", 403)
         if _sales_order_view() and ("currency_change" in payload or "currency" in payload):
             return _error("PO Currency changes require authorized Staff access.", 403)
@@ -506,6 +562,8 @@ def create_order_tracking_entry():
             order = db.session.scalar(select(OperationsOrder).where(OperationsOrder.external_po_number == po_number))
             if order is None:
                 return _error('PO not found or not available to your account.', 404)
+            if "marketplace_asn_po" in payload and payload["marketplace_asn_po"] != order.marketplace_asn_po:
+                return _error("ASN PO changes require authorized Staff access.", 403)
             if 'po_closed' in payload and payload['po_closed'] != order.is_closed:
                 anchor = db.session.scalar(operations_line_statement({}, user=current_user)
                     .where(OperationsOrderLine.operations_order_id == order.id).order_by(None).order_by(OperationsOrderLine.id).limit(1))
@@ -604,10 +662,15 @@ def create_order_tracking_entry():
             "order_updated_at": result["order"].updated_at.isoformat() if result["order"].updated_at else "",
             "currency": result["order"].currency if not _sales_order_view() else None,
             "ok": True, "message": message, "mode": mode,
-            "created_line_ids": [int(line.id) for line in created],
-            "updated_line_ids": [int(line.id) for line in updated],
+            "created_line_ids": [str(line.id) for line in created],
+            "updated_line_ids": [str(line.id) for line in updated],
             "line_numbers": [line.line_number for line in (*updated, *created)],
         }
+        from .po_classification import header_classification
+        current_lines = result["classification_header_lines"]
+        response_payload.update(header_classification(current_lines,
+            marketplace_asn_po=result["order"].marketplace_asn_po))
+        response_payload["classification_impact"] = result.get("classification_impact")
         db.session.commit()
         return jsonify(response_payload), status
     except OperationsEditConflict as exc:
@@ -618,6 +681,11 @@ def create_order_tracking_entry():
         return _error(str(exc), 403)
     except ValueError as exc:
         db.session.rollback()
+        from .po_classification import ClassificationConfirmationRequired
+        if isinstance(exc, ClassificationConfirmationRequired):
+            return jsonify(ok=False, error=str(exc), code="confirmation_required",
+                classification_impact=exc.impact,
+                classification_confirmation_token=exc.impact.get("confirmation_token")), 409
         from .editor_validation import error_field
         return jsonify(ok=False, error=str(exc), field=error_field(exc)), 400
     except IntegrityError:
@@ -754,7 +822,7 @@ def create_line():
         line = create_operations_line(payload, actor_id=current_user.id)
         db.session.commit()
         return jsonify({"ok": True, "message": "Operations entry created.", "line": _serialize_operations_line_for_current_user(line)}), 201
-    except OperationsValidationError as exc:
+    except ValueError as exc:
         db.session.rollback()
         return _error(str(exc), 400)
     except IntegrityError:
@@ -800,7 +868,7 @@ def update_line(line_id: int):
             .limit(1)
         ).scalar_one()
         return jsonify({"ok": True, "message": "Operations entry updated.", "line": _serialize_operations_line_for_current_user(refreshed, include_opening=True), "changes": changes})
-    except OperationsValidationError as exc:
+    except ValueError as exc:
         db.session.rollback()
         return _error(str(exc), 400)
     except IntegrityError:
@@ -873,6 +941,8 @@ def transfer_sales_assignment(line_id: int):
 @operations_edit_required
 def remove_line(line_id: int):
     payload = request.get_json(silent=True) or request.form.to_dict()
+    from .closure import lock_order_for_line
+    lock_order_for_line(line_id)
     line = db.session.execute(
         select(OperationsOrderLine).where(OperationsOrderLine.id == int(line_id)).with_for_update()
     ).scalar_one_or_none()

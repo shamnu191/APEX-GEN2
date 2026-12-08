@@ -1,28 +1,33 @@
-# Local setup and update — APEX GEN2 0287
+# Local setup and update — APEX GEN2 0293
 
-Use this complete application in a clean folder. Preserve your existing local configuration and user uploads. Apply pending migrations using the existing independent database histories. No production deployment is included.
+Use this complete application in a clean folder. Preserve the existing local
+configuration and user uploads. Apply only pending revisions through the
+existing independent database histories.
 
-Build 0287 opens 3D Warehouse directly from the Module Launcher and adds an
-immersive, reversible Full View through the existing viewer control. The live
-scene and right-side details remain interactive, with camera and selection
-preserved. Click Exit Full View or press Escape to restore normal ERP controls.
-Both workspaces retain their existing warehouse design and permissions.
-No migration or configuration change is added beyond the 0286 requirements below.
+Build 0293 adds explicit Shipment Arrival Location during Sierra Life port
+clearance and a dedicated destination correction before arrival. Healthcare
+destinations use signed item verification, authorized mapping/creation and the
+existing Healthcare Warehouse Receipt process. Unresolved mappings remain
+visible and do not block actual clearance; all items must pass verification
+before warehouse arrival. Destination changes are fenced by a versioned source
+authorization and lock as soon as arrival is authorized. Retrying a pending
+arrival preserves its original operation, date and warehouse.
 
-Build 0286 keeps the same invoice Next Action across All Invoices and categories,
-initializes existing reference statuses, and leaves empty reference/status/date
-cells blank. Saved GR Status card choices remain separate and unchanged. Both
-workspaces place compact Back navigation first in their existing controls.
-All 0285 bulk-date, Review, controlled-deletion, warehouse, Quick Modules and
-performance improvements remain.
+Sierra Life Item Master now uses four business fields and an internal canonical
+Unit of Measurement catalog. Standard units and inline Custom Unit creation are
+available only within Add/Edit Item. Existing supplier and item identities are
+preserved. The original 0291 Item schema did not contain a UOM field: missing
+historical units stay unassigned and marked for authorized correction. Where
+legacy text exists, verified aliases are mapped; ambiguous information remains
+stored for correction. No quantities, prices or valuations are converted.
 
-The Healthcare head is `20261208_0286_reference_empty` in the selected
-local/cloud history, following `20261208_0285_invoice_delete`. It normalizes
-independent reference decisions and archives genuine orphan status/date evidence
-before clearing active values. It does not invent historical reference dates or
-change financial and inventory records. Life remains at `life_0015_stock_indexes`;
-no Life migration is added. Apply only revisions reported as pending by the
-existing gate. Never reset, recreate or stamp a database to match a build number.
+Healthcare adds `20261208_0293_arrival_routing` after
+`20261208_0289_celiac_response` in its existing local/cloud history. Sierra Life
+adds `life_0017_shipment_arrival` after `life_0016_item_units`. Apply both pending
+migrations before the updated app starts. The earlier bundled official UOM
+catalog remains installed by its versioned Life migration, not by normal
+startup or page requests. Never reset, recreate or stamp a database to match the
+application number. No new database, dependency or runtime setting is needed.
 
 Personal Quick Modules preferences remain independent per user and workspace in
 PostgreSQL, including shortcut order and the saved border position.
@@ -52,8 +57,8 @@ Stop the local APEX process. From the extracted `APEX_GEN2` folder in Windows Co
 .venv\Scripts\python.exe -m apex_runtime.migration_integrity
 .venv\Scripts\python.exe tools\database.py healthcare status
 .venv\Scripts\python.exe tools\database.py life status
-.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0286-preview.json
-.venv\Scripts\python.exe tools\database.py life preview --file life-0015-preview.json
+.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0292-preview.json
+.venv\Scripts\python.exe tools\database.py life preview --file life-0016-preview.json
 ```
 
 Review each local database identity, pending revisions and its returned `sha256`.
@@ -65,7 +70,7 @@ tables. Existing
 confirmed physical records, invoice values, identities and audit history remain
 unchanged. Planned assignments do not count as delivered quantities. Rehearse
 pending revisions on restored copies before applying them to important databases.
-Life head is `life_0015_stock_indexes`. Keep the existing Healthcare
+Life head is `life_0016_item_units`. Keep the existing Healthcare
 local/cloud migration profile; never switch an applied lineage. No extra database,
 container or background worker is required.
 
@@ -74,8 +79,8 @@ If preceding Healthcare revisions are pending, Build 0259 corrects only proven D
 Replace each confirmation placeholder with that workspace preview’s exact hash:
 
 ```bat
-.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0286-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
-.venv\Scripts\python.exe tools\database.py life apply --file life-0015-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
+.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0292-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
+.venv\Scripts\python.exe tools\database.py life apply --file life-0016-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
 .venv\Scripts\python.exe tools\database.py healthcare verify
 .venv\Scripts\python.exe tools\database.py life verify
 .venv\Scripts\python.exe tools\reconcile_notifications.py healthcare
@@ -98,13 +103,15 @@ Status editing stays within the selected invoice. Marketplace final NUPCO proces
 
 Amend Invoice permits eligible PO, line, item, quantity and authorized pricing corrections after review and a required reason. Transfer Out History provides Update Connected Invoice, and Delivery Notes provides Connect Invoice and Manage Connections. Original connections retain actual item and applicable PO/net quantity matching; Replacement physical quantities remain independent of financial coverage. All three actions share the same validation and preserve physical movements. Fully cancelled invoices are available in the separate Cancelled Invoices view; active lists and new connection selections exclude them. Saved card and table preferences remain in place.
 
-Warehouse Stock Response loads the actual approved request into Select Items → Confirm Delivery Date → Select Stock → Review & Send. Replacement permission and request type cannot be changed by Warehouse. The page uses temporary memory only: refresh, any Back navigation, leaving or reopening restarts preparation. Explicit Edit in Selected History retains the current temporary item selection. Celiac PO selection previews quantities without saving a PO or creating request lines; final Send resolves and validates it in the response transaction.
+Standard PO and Private/Cash Stock Response load the actual approved request into Select Items → Confirm Delivery Date → Select Stock → Review & Send. Replacement permission and request type cannot be changed by Warehouse. The page uses temporary memory only: refresh, any Back navigation, leaving or reopening restarts preparation. Explicit Edit in Selected History retains the current temporary item selection.
 
 Replacement-enabled requests show Group by Group before Item by Item, with neither selected automatically. Choose an eligible method before continuing; an unavailable group option does not select Item by Item as a fallback. Original-only requests keep direct original-stock selection without these options or Qty to Cover. Remaining Qty immediately follows Requested Qty and shows the canonical Sales PO balance, independently of warehouse Available Qty. When the eligible preparation quantity differs, the screen identifies that limit separately. Private/Cash shows a dash because it has no Sales PO relationship.
 
 Add to Response accumulates selected stock while keeping the current item or replacement group open. Use Add More Stock to add eligible products, batches or locations, and use Next Item or Continue to Review when ready. Selected quantities remain editable in memory. Summary PDF beside Send Warehouse Response downloads the complete unsubmitted preparation, including individual product batches, coverage, delivery timing and remarks, without saving or reserving anything. These actions do not start Transfer Out.
 
-Send Warehouse Response is the only commitment point. Failed submissions preserve editable selections on the current page and roll back all business writes. Exact original responses retain automatic approval; other applicable responses retain original-requester review and the existing three-day hold. Accepted new Private/Cash responses appear in Delivery Schedule and retain exact stock until the existing Delivered or Cancelled action consumes or releases it. The response itself creates no physical Transfer Out.
+For the standard PO and Private/Cash preparation workflow, Send Warehouse Response is the commitment point. Failed submissions preserve editable selections on the current page and roll back all business writes. Applicable exact original responses retain automatic approval; other applicable responses retain original-requester review and the existing three-day hold. Accepted new Private/Cash responses appear in Delivery Schedule and retain exact stock until the existing Delivered or Cancelled action consumes or releases it. The response itself creates no physical Transfer Out.
+
+Celiac Stock Response uses its separate three-step workflow from 0289. Requested-line selection, line-level replacement choices, delivery timing and explicitly added stock claims are saved against the actual request. Its held stock stays in the original rack during preparation and submission. All new Celiac responses require the existing authorized acceptance process before their accepted quantities move into physical Holding Area staging. Removing, rejecting or expiring a response allocation restores availability inside Celiac Holding; it does not release the general pool to ordinary stock.
 
 Before submitting new Celiac requests, an authorized user must assign Bread or Meals to each applicable item in the consolidated Celiac Denomination table and save both box quantities. Existing quantities remain available after migration; categories remain unassigned until selected. New requests require at least one positive Bread or Meals count. The selected eligible PO determines the applicable Items, and the saved configuration supplies their box denomination and category multiplier. Pending requests can continue with their existing identities and snapshots; finalized request lines retain their committed quantities.
 

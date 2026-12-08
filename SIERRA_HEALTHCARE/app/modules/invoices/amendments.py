@@ -573,7 +573,7 @@ def _prepare(user, invoice_id, payload, *, lock=False):
         matched_qty = min(qty, int(inherited_match.matched_qty)) if inherited_match else 0
         prepared_entry = {'key': entry['key'], 'source': source, 'existing': old if keep else None,
             'replaces': old if old and not keep else None, 'qty': qty, 'finance': finance,
-            'previous_qty': prior_qty, 'direct': is_direct, 'matched_qty': matched_qty,
+            'previous_qty': prior_qty, 'direct': is_direct, 'invoice_direct':direct, 'matched_qty': matched_qty,
             'opening_match': inherited_match if not keep else None}
         prepared.append(prepared_entry)
         used_sources[('item', target_item_id) if is_direct else ('po', source_id)].append(prepared_entry)
@@ -583,6 +583,22 @@ def _prepare(user, invoice_id, payload, *, lock=False):
             'operations_order_line_id': source_id, 'qty': qty,
             'customer_name': invoice.customer_name or (source.facility_name or source.hospital if not is_direct else '') or row['facility'],
             'city': invoice.city or (source.area if not is_direct else '') or row['area']})
+    # Quantity-only edits keep the issued route; a new source resolves its own
+    # saved PO setting. Existing processing cannot be reinterpreted by replacing
+    # a line with one from an incompatible workflow family.
+    from .line_workflows import line_family
+    from .reference_workflow import families_for
+    proposed_families={line_family(entry['existing']) if entry['existing'] else
+        line_family(entry['replaces']) if entry['replaces'] and entry['replaces'].operations_order_line_id == (None if entry['direct'] else entry['source'].id) else
+        'direct' if entry['direct'] else line_family(entry['source']) for entry in prepared}
+    if direct:proposed_families={'direct'}
+    if proposed_families != set(families_for(row)):
+        from .po_routing import _processed_reason
+        from .models import InvoicePayment
+        has_payments=db.session.scalar(select(InvoicePayment.id).where(InvoicePayment.invoice_id==invoice.id).limit(1))
+        reason=_processed_reason(invoice,workflow,[True] if has_payments else [],
+            [True] if row.get('marketplace_submission_id') else [],[True] if row.get('final_submission_recorded') else [])
+        if reason:raise InvoiceValidationError('The revised PO lines would change a processed invoice workflow. '+reason)
     target_orders = {entry['operations_order_id'] for entry in positive}
     current_orders = {line.operations_order_id for line in current}
     if len(target_orders) != 1 and (normalized['order_supplied'] or None in target_orders or not target_orders.issubset(current_orders)):
@@ -658,6 +674,17 @@ def _totals(entries):
         'total_amount': str(sum((finance['total_value'] for _, finance in entries), Decimal('0.000')))}
 
 
+def _entry_routing(entry):
+    from .line_workflows import snapshot_values, SNAPSHOT_COLUMNS
+    old=entry['existing'] or entry['replaces']
+    source_id=None if entry['direct'] else entry['source'].id
+    route=({key:getattr(old,key) for key in SNAPSHOT_COLUMNS}
+        if old is not None and old.operations_order_line_id==source_id else
+        snapshot_values(None if entry['direct'] else entry['source']))
+    if entry.get('invoice_direct'):route['workflow_family_snapshot']='direct'
+    return route
+
+
 def _review(invoice, lines, row, prepared, normalized, plan):
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.reconciliation import amendment_plan_review
     rows = []
@@ -668,6 +695,7 @@ def _review(invoice, lines, row, prepared, normalized, plan):
         # A new financial identity contributes only its revised quantity here,
         # so both column sums agree with the invoice comparison totals.
         previous_qty = 0 if entry['replaces'] else entry['previous_qty']
+        route=_entry_routing(entry)
         rows.append({'key': entry['key'],
             'operations_order_id': None if direct else str(source.operations_order_id),
             'operations_line_id': None if direct else str(source.id),
@@ -679,6 +707,8 @@ def _review(invoice, lines, row, prepared, normalized, plan):
             'previous_item_name': old.item.item_name if old else None,
             'previous_item_id': str(old.item_id) if old else None,
             'po_number': None if direct else source.order.external_po_number,
+            'po_type':route['po_type_name_snapshot'],'operation_type':route['operation_type_snapshot'],
+            'workflow_family':route['workflow_family_snapshot'],
             'item_id': str(item.id), 'line_number': None if direct else source.line_number,
             'item_name': item.item_name, 'item_code': item.item_code, 'nupco_code': item.nupco_code,
             'invoice_qty': str(qty), 'previous_qty': str(previous_qty), 'revised_qty': str(qty),
@@ -697,6 +727,9 @@ def _review(invoice, lines, row, prepared, normalized, plan):
     after_pos = sorted({entry['source'].order.external_po_number for entry in prepared if entry['qty'] and not entry['direct']})
     previous = _totals([(line.effective_qty, _amounts(line, line.effective_qty)) for line in active])
     totals = _totals([(entry['qty'], entry['finance']) for entry in prepared])
+    types={entry['po_type'] for entry in rows};operations={entry['operation_type'] for entry in rows}
+    proposed_operation=('direct_customers' if row['operation_type']==DIRECT_CUSTOMERS else
+        next(iter(operations)) if len(types)==1 and len(operations)==1 else 'mixed')
     return {'invoice_id': str(invoice.id), 'invoice_number': invoice.invoice_number,
         'previous_invoice_number': invoice.invoice_number,
         'revised_invoice_number': normalized['revised_number'],
@@ -706,11 +739,12 @@ def _review(invoice, lines, row, prepared, normalized, plan):
         'previous_po_number': ' / '.join(before_pos) or None,
         'revised_po_number': ' / '.join(after_pos) or None,
         'po_number': ' / '.join(after_pos) or None, 'currency': invoice.currency,
-        'operation_type': row['operation_type'], 'customer_name': invoice.customer_name,
-        'city': invoice.city, 'customer_reference': invoice.customer_reference,
+        'operation_type': proposed_operation, 'previous_operation_type':row['operation_type'],
+        'workflow_families':sorted({entry['workflow_family'] for entry in rows}),
+        'customer_name': invoice.customer_name, 'city': invoice.city, 'customer_reference': invoice.customer_reference,
         'facility_name': row['facility'], 'area': row['area'],
         'po_type': 'Direct Customers' if row['operation_type'] == DIRECT_CUSTOMERS else
-            _context(next(entry['source'] for entry in prepared if entry['qty']))['po_type'],
+            next(iter(types)) if len(types)==1 else 'Multiple',
         'line_count': sum(bool(entry['qty']) for entry in prepared), 'lines': rows,
         'reason': normalized['reason'], 'previous_totals': previous, **totals,
         'connections': amendment_plan_review(plan),
@@ -770,6 +804,12 @@ def _copy_financial_line(invoice, entry, user, line_ref, current):
             hospital_store_snapshot=optional_text(source.facility_name or source.hospital, max_length=300),
             sales_rep_user_id=source.salesman_user_id,
             sales_rep_name_snapshot=finance['sales_rep_name_snapshot'])
+    from .line_workflows import snapshot_values, SNAPSHOT_COLUMNS
+    if old is not None and old.operations_order_line_id == kwargs.get('operations_order_line_id'):
+        kwargs.update({key:getattr(old,key) for key in SNAPSHOT_COLUMNS})
+    else:
+        kwargs.update(snapshot_values(None if entry['direct'] else source))
+    if entry.get('invoice_direct'):kwargs['workflow_family_snapshot']='direct'
     return InvoiceLine(**kwargs)
 
 

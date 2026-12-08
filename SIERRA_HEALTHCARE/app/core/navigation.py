@@ -175,7 +175,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer"), key='delivery_requests.list_requests'),
             _link("Damage Reports", "warning", "damage_reports", "damage_reports.list_reports", active_prefixes=("damage_reports.",), key='damage_reports.list_reports'),
             _link("Shortage Report", "shortage", "shortage_reports", "shortage_reports.list_reports", active_prefixes=("shortage_reports.",), key='shortage_reports.list_reports'),
-            _link("Move to Holding Area", "warehouse", "warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings", description="Move allocated booked stock to Holding Area", active_prefixes=("warehouse_stock_holdings.",), key='warehouse_stock_holdings.list_holdings'),
+            _link("Celiac Holding", "warehouse", "warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings", description="Reserve stock in place for Celiac responses", active_prefixes=("warehouse_stock_holdings.",), key='warehouse_stock_holdings.list_holdings'),
             NavigationLink("Transfer Out", "transfer-out", (("transfer_out", "transfer_out.list_transfers"), ("transfer_return", "transfer_out.list_transfers")), active_prefixes=("transfer_out.", "customer_delivery."), key='transfer_out.list_transfers'),
         ),
         active_prefixes=("warehouse_receipts.", "local_factory_receiving.", "damage_reports.", "shortage_reports.", "transfer_out.", "warehouse_stock_holdings."),

@@ -138,11 +138,14 @@ def record_manual_update(invoice, workflow, user, previous, changed, *, reason=N
 
 def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, context,
         consolidated=False, components=None, automatic=None, unknown=None,
-        operation_types=None, currency=None):
+        operation_types=None, workflow_families=None, currency=None):
     """Classified import preparation; financial, authorization and identity rules remain."""
     from .operations_services import OPERATION_BY_KEY, text_value, _parse_date, workflow_projection, workflow_label, REFERENCE_LABELS
     from .services import InvoiceValidationError
-    family = OPERATION_BY_KEY.get(operation_type, {}).get('workflow', 'review')
+    from .line_workflows import routing_family
+    route_facts=dict(operation_type=operation_type,operation_types=operation_types or ())
+    if workflow_families is not None:route_facts['workflow_families']=workflow_families
+    family = routing_family(route_facts)
     before, old_history = _before(invoice, context)
     merged = dict(before)
     legacy = dict(old_history.get('legacy_status_values') or {})
@@ -236,6 +239,7 @@ def prepare(user, *, operation_type, values, invoice=None, invoice_date=None, co
         currency=invoice.currency if invoice is not None else currency or 'SAR',
         historical_document_import=True, historical_status_review=bool(legacy),
         paid=merged.get('payment_status') == 'PAID')
+    if workflow_families is not None:facts['workflow_families']=workflow_families
     projection = workflow_projection(facts)
     return dict(values=merged, previous_values=before, errors=errors, warnings=warnings,
         historical_supplied_values={key: _iso(value) for key, value in supplied.items()},

@@ -49,6 +49,9 @@ class OperationsOrder(db.Model):
     # Explicit PO source for future invoice snapshots. Legacy currency is unknown
     # until authorized Staff records it; never infer from an invoice or default.
     currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    # Workflow intent applies only to Marketplace product lines. Commercial
+    # classification remains the existing line-level PO Type master identity.
+    marketplace_asn_po: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

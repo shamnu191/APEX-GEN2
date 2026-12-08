@@ -169,10 +169,11 @@ def orders(user, query):
 
 
 def _context(line):
-    from .line_workflows import canonical_operation
+    from .line_workflows import canonical_operation, line_family
     operation = canonical_operation(line)
     return {
-        'operation_type': operation,
+        'operation_type': operation, 'workflow_family': line_family(line),
+        'marketplace_asn_po': bool(operation == 'marketplace' and line_family(line) == 'asn'),
         'po_type': (line.po_type.name if line.po_type else line.type) if operation != 'review' else 'Review Required',
         'delivery_mode': line.delivery_mode,
         'facility_name': line.facility_name or line.hospital,
@@ -434,6 +435,7 @@ def _review(number, when, rows, selected, finances, *, include_money=True):
         'area': text_total(line['area'] for line in lines),
         'po_type': lines[0]['po_type'] if len({line['po_type'] for line in lines}) == 1 else 'Multiple',
         'po_types': list(dict.fromkeys(line['po_type'] for line in lines)),
+        'workflow_families':list(dict.fromkeys(line['workflow_family'] for line in lines)),
         'line_count': len(lines), 'total_qty': str(sum(r['invoice_qty'] for r in rows)),
         'net_amount': str(sum((f['net_value'] for f in finances.values()), Decimal('0.000'))) if include_money else None,
         'vat_amount': str(sum((f['vat_value'] for f in finances.values()), Decimal('0.000'))) if include_money else None,
@@ -530,6 +532,7 @@ def _create(user, payload):
         invoice.customer_reference = metadata['customer_reference']
         workflow = ensure_workflow(invoice, user)
         workflow.resolved_operation_type = DIRECT_CUSTOMERS
+        for line in invoice.lines:line.workflow_family_snapshot='direct'
         workflow.classification_reason = 'Explicit reviewed Direct Customers invoice with its actual Sales PO.'
         workflow.classified_by_user_id = user.id; workflow.classified_at = utcnow()
         workflow.pending_since = invoice.created_at; workflow.last_status = 'pod_pending'

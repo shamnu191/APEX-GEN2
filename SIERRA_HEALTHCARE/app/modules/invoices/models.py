@@ -137,12 +137,14 @@ class InvoiceLine(db.Model):
         CheckConstraint("vat_rate IS NULL OR vat_rate BETWEEN 0 AND 100", name="ck_invoice_lines_vat_snapshot"),
         CheckConstraint("delivery_classification IN ('NEW','HISTORICAL','REVIEW')", name="ck_invoice_line_delivery_classification"),
         CheckConstraint("(operations_order_id IS NULL) = (operations_order_line_id IS NULL)", name="ck_invoice_line_po_pair"),
+        CheckConstraint("workflow_family_snapshot IN ('asn','rgr','marketplace','hospital','direct','review')", name="ck_invoice_line_routing_family"),
         Index("ix_invoice_lines_invoice", "invoice_id", "id"),
         Index("ix_invoice_lines_created_amendment", "created_amendment_id", "id"),
         Index("ix_invoice_lines_replaces", "replaces_invoice_line_id", "id"),
         Index("ix_invoice_line_delivery_classification", "invoice_id", "delivery_classification"),
         Index("ix_invoice_lines_operations_order", "operations_order_id", "id"),
         Index("ix_invoice_lines_operations_line", "operations_order_line_id", "id"),
+        Index("ix_invoice_lines_type_snapshot", "po_type_id_snapshot", "invoice_id"),
         Index("ix_invoice_lines_item", "item_id", "id"),
         Index("ix_invoice_lines_sales_rep", "sales_rep_user_id", "id"),
         Index("ix_invoice_lines_procurement_po", "purchase_order_id", "id"),
@@ -155,6 +157,13 @@ class InvoiceLine(db.Model):
     replaces_invoice_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("invoice_lines.id", ondelete="RESTRICT"), nullable=True)
     operations_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("operations_orders.id", ondelete="RESTRICT"), nullable=True)
     operations_order_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("operations_order_lines.id", ondelete="RESTRICT"), nullable=True)
+    # Issued commercial identity and processing route are independent snapshots.
+    # A later PO edit may adopt a new route only through the confirmed impact
+    # service; processed invoices never follow a mutable source implicitly.
+    po_type_id_snapshot: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("po_types.id", name="fk_invoice_lines_po_type_snapshot", ondelete="RESTRICT"), nullable=True)
+    po_type_name_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
+    operation_type_snapshot: Mapped[str] = mapped_column(String(32), nullable=False)
+    workflow_family_snapshot: Mapped[str] = mapped_column(String(16), nullable=False)
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
     # These nullable relationships are populated only when a real canonical
     # Procurement relationship exists. Never derive them from PO text.
@@ -519,3 +528,15 @@ class InvoiceFinalSubmissionLink(db.Model):
     invoice_id = db.Column(BigInteger, ForeignKey("invoices.id", ondelete="RESTRICT"), nullable=False, unique=True)
     created_by_user_id = db.Column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     created_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+# Register once with SQLAlchemy's session, covering manual, bulk, booking and
+# delivery creation without a separate routing implementation for each screen.
+from sqlalchemy import event as _routing_event
+from sqlalchemy.orm import Session as _RoutingSession
+
+def _initialize_invoice_routing(session, flush_context, instances):
+    from .line_workflows import initialize_new_line_snapshots
+    initialize_new_line_snapshots(session, flush_context, instances)
+
+_routing_event.listen(_RoutingSession, 'before_flush', _initialize_invoice_routing)

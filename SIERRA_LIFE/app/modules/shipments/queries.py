@@ -2,7 +2,7 @@ from __future__ import annotations
 from apex_runtime.action_registry import destination as action_destination
 
 from sqlalchemy import exists, func, or_, select
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import defer, joinedload, selectinload
 from SIERRA_LIFE.app.core.workflow_actionability import filter_workflow_status, action_first_order
 
 from SIERRA_LIFE.app.modules.items.models import Item
@@ -23,7 +23,21 @@ def _with_relations(stmt):
     )
 
 
-def upcoming_shipments_statement(search: str = "", *, status: str = "", transport: str = "", include_details: bool = True):
+def _arrival_filters(stmt, arrival_workspace="", receiving_readiness=""):
+    if arrival_workspace in {"life", "healthcare"}:
+        stmt = stmt.where(Shipment.arrival_workspace == arrival_workspace)
+    if receiving_readiness == "pending":
+        stmt = stmt.where(Shipment.arrival_workspace == "healthcare", Shipment.arrival_verification_status != "ALL_ITEMS_VERIFIED")
+    elif receiving_readiness == "ready":
+        stmt = stmt.where(Shipment.status == "CLEARED_FROM_PORT", Shipment.arrival_routing_status == "ACTIVE",
+            Shipment.arrival_verification_status.in_({"ALL_ITEMS_VERIFIED", "NOT_REQUIRED"}))
+    elif receiving_readiness == "routingpending":
+        stmt = stmt.where(Shipment.arrival_routing_status.in_({"PENDING", "FAILED", "SYNC_PENDING"}))
+    return stmt
+
+
+def upcoming_shipments_statement(search: str = "", *, status: str = "", transport: str = "", include_details: bool = True,
+                                arrival_workspace: str = "", receiving_readiness: str = ""):
     stmt = select(Shipment).join(Shipment.dispatch).where(
         Shipment.is_active.is_(True),
         PurchaseOrderDispatch.is_active.is_(True),
@@ -50,7 +64,9 @@ def upcoming_shipments_statement(search: str = "", *, status: str = "", transpor
     stmt = filter_workflow_status(stmt, "shipments", Shipment.status, status)
     if transport:
         stmt = stmt.where(Shipment.transport_mode == transport)
+    stmt = _arrival_filters(stmt, arrival_workspace, receiving_readiness)
     stmt = (_with_relations(stmt) if include_details else stmt.options(
+        defer(Shipment.arrival_verification_summary),
         joinedload(Shipment.purchase_order).joinedload(PurchaseOrder.supplier),
         joinedload(Shipment.dispatch), joinedload(Shipment.item)))
     return action_destination(stmt.order_by(*action_first_order("shipments", Shipment.status, Shipment.created_at, Shipment.id)), 'shipment', Shipment.id)
@@ -89,13 +105,14 @@ def shipment_by_id_statement(shipment_id: int):
     ).limit(1))
 
 
-def shipment_export_statement(search: str = "", *, status: str = "", transport: str = ""):
+def shipment_export_statement(search: str = "", *, status: str = "", transport: str = "", arrival_workspace: str = "", receiving_readiness: str = ""):
     stmt = (
         select(Shipment.shipment_ref, PurchaseOrder.po_ref, PurchaseOrderDispatch.dispatch_ref,
                Shipment.bl_number, Shipment.container_number,
                Item.item_code, Item.item_name, ShipmentLine.shipped_qty, Shipment.transport_mode,
                Shipment.dispatch_date, Shipment.expected_arrival_date, Shipment.actual_port_arrival_date,
-               Shipment.actual_warehouse_arrival_date, Shipment.status, Supplier.name.label("supplier_name"))
+               Shipment.actual_warehouse_arrival_date, Shipment.status, Supplier.name.label("supplier_name"),
+               Shipment.arrival_workspace, Shipment.arrival_verification_status, Shipment.arrival_routing_status)
         .select_from(ShipmentLine)
         .join(Shipment, Shipment.id == ShipmentLine.shipment_id)
         .join(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id)
@@ -117,5 +134,6 @@ def shipment_export_statement(search: str = "", *, status: str = "", transport: 
             func.lower(Shipment.bl_number).like(identifier_prefix),func.lower(Shipment.container_number).like(identifier_prefix)))
     stmt = filter_workflow_status(stmt, "shipments", Shipment.status, status)
     if transport: stmt=stmt.where(Shipment.transport_mode==transport)
+    stmt = _arrival_filters(stmt, arrival_workspace, receiving_readiness)
     return stmt.order_by(Shipment.created_at.desc(),Shipment.id.desc(),ShipmentLine.id.asc())
 

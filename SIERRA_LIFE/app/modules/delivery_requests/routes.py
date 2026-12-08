@@ -401,8 +401,8 @@ def lookup_private_items():
             func.count().over().label("total_count"),
         )
         .join(Supplier, Supplier.id == Item.supplier_id)
-        .join(ItemType, ItemType.id == Item.item_type_id)
-        .where(Item.is_active.is_(True), Supplier.is_active.is_(True), ItemType.is_active.is_(True), item_cost_visibility_predicate(current_user))
+        .outerjoin(ItemType, ItemType.id == Item.item_type_id)
+        .where(Item.is_active.is_(True), Supplier.is_active.is_(True), or_(Item.item_type_id.is_(None), ItemType.is_active.is_(True)), item_cost_visibility_predicate(current_user))
     )
     if supplier_id:
         stmt = stmt.where(Item.supplier_id == int(supplier_id))
@@ -1109,7 +1109,7 @@ def lookup_offer_items(request_id: int):
                 "id": int(item.id), "item_id": int(item.id), "item_code": item.item_code,
                 "item_name": item.item_name, "nupco_code": item.nupco_code,
                 "supplier_id": int(item.supplier_id), "supplier_name": item.supplier.name if item.supplier else "",
-                "item_type": item.item_type or "NA", "item_type_id": int(item.item_type_id),
+                "item_type": item.item_type or "NA", "item_type_id": int(item.item_type_id) if item.item_type_id is not None else None,
             }],
             "page": 1, "per_page": 10, "total": 1, "start": 1, "end": 1,
             "has_prev": False, "has_next": False,

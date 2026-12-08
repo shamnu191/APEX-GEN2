@@ -106,6 +106,7 @@ def _audit(holding, action, changes):
                     entity_type="WarehouseStockHolding", entity_id=holding.id, reference=holding.holding_ref,
                     actor_id=action.actor_id, summary=f"{holding.holding_ref}: {action.kind.lower()} stock holding action.",
                     metadata={"action_id": action.id, "reason": action.reason, "held_for": holding.held_for,
+                              "purpose": holding.purpose, "reservation_mode": holding.reservation_mode,
                               "warehouse_id": holding.warehouse_id, "transfer_out_id": action.transfer_out_id,
                               "lines": changes})
 
@@ -166,9 +167,10 @@ def _locked_holding(holding_id, *, allow_legacy=False):
 def _validate_physical_positions(holding, positions, allocations=None):
     active = [p for p in positions if p.allocated_qty > 0]
     in_place = holding.reservation_mode == 'IN_PLACE'
-    if in_place:
+    if in_place and holding.purpose != 'CELIAC':
         from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.services import require_origin
         require_origin(holding.id)
+    if in_place:
         if any(p.physical_moved_at is not None or p.movement_activity_id is not None for p in active):
             raise HoldingError('An in-place reservation cannot claim a physical Holding Area movement.')
     elif any(p.physical_moved_at is None or p.movement_activity_id is None for p in active):
@@ -186,7 +188,7 @@ def _validate_physical_positions(holding, positions, allocations=None):
                 else a.location.location_kind != LOCATION_KIND_HOLDING or not a.location.is_system)
             or int(a.location.warehouse_id or 0) != int(holding.warehouse_id)):
             raise HoldingError("Holding position lineage is inconsistent. Admin review is required.")
-    balances = inventory_location_balance_subquery("validate_physical_holding")
+    balances = inventory_location_balance_subquery("validate_physical_holding", allocation_ids=tuple(ids))
     for b in db.session.execute(select(balances.c.raw_remaining_qty, balances.c.warehouse_held_qty,
             balances.c.allocated_qty).where(balances.c.allocation_id.in_(ids))):
         if int(b.raw_remaining_qty or 0) < int(b.warehouse_held_qty or 0) + int(b.allocated_qty or 0):
@@ -202,8 +204,14 @@ def _move_metadata(holding, line, kind, position=None):
 
 
 def create_holding(*, actor_id, warehouse_id, held_for, remarks, lines, idempotency_key, commit=True,
-                   permission_scope="warehouse", required_items=None):
+                   permission_scope="warehouse", required_items=None, holding_purpose="GENERAL"):
     try:
+        if holding_purpose not in {'GENERAL', 'CELIAC'} or (holding_purpose == 'CELIAC' and permission_scope != 'warehouse'):
+            raise HoldingError('Select a supported Holding purpose.')
+        if holding_purpose == 'CELIAC':
+            from SIERRA_HEALTHCARE.app.independent.database import target
+            if target() != 'healthcare':
+                raise PermissionError('Celiac Holding is available only in Sierra Healthcare.')
         actor = _authorize(actor_id, "CREATE", permission_scope=permission_scope)
         wid = whole(warehouse_id, "Warehouse")
         recipient = required_text(held_for, "Held For", 255)
@@ -218,17 +226,33 @@ def create_holding(*, actor_id, warehouse_id, held_for, remarks, lines, idempote
             combined[aid] += whole(row.get("quantity"), "Hold Quantity")
             whole(combined[aid], "Combined Hold Quantity")
         payload = {"warehouse_id": wid, "held_for": recipient, "reason": reason, "lines": sorted(combined.items())}
+        if holding_purpose == 'CELIAC':
+            payload['holding_purpose'] = 'CELIAC'
         if permission_scope == "operations":
             from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.rules import normalize_draft
             targets, entries = normalize_draft(required_items, lines)
             payload.update(origin="operations", required_items=sorted(targets.items()),
                            identities=[entries[key] for key in sorted(entries)])
+        elif holding_purpose == 'CELIAC' and required_items is not None:
+            from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.rules import normalize_draft
+            if not isinstance(required_items, list) or any(not isinstance(item, dict) for item in required_items):
+                raise HoldingError('Prepare valid Item quantities before saving Celiac Holding.')
+            targets, entries = normalize_draft([
+                {'item_id': item.get('item_id'), 'required_qty': item.get('quantity')}
+                for item in required_items], lines)
+            selected = defaultdict(int)
+            for entry in entries.values():
+                selected[entry['item_id']] += entry['quantity']
+            if dict(selected) != targets:
+                raise HoldingError('Each Item must have its full required holding quantity selected before saving.')
+            payload.update(required_items=sorted(targets.items()),
+                identities=[entries[key] for key in sorted(entries)])
         elif required_items is not None:
-            raise HoldingError("Item targets belong to Operations Stock Holding.")
+            raise HoldingError("Item targets belong to an item-based stock Holding workflow.")
         token, digest, previous = _request(actor, idempotency_key, "CREATE", payload)
         if previous:
             return _finish(previous, commit, replay=True)
-        if permission_scope == 'warehouse':
+        if permission_scope == 'warehouse' and holding_purpose != 'CELIAC':
             raise HoldingError('New Warehouse Holding requires an active booking and its exact physical allocations. Select the booking before preparing Holding.')
         warehouse = db.session.get(Warehouse, wid)
         if not warehouse or not warehouse.is_active:
@@ -240,17 +264,33 @@ def create_holding(*, actor_id, warehouse_id, held_for, remarks, lines, idempote
             validate_selection(wid, targets, entries, complete=True)
         # Canonical source validation includes expiry, SFDA, flags and commitments.
         sources = _load_and_lock_sources(sorted(combined.items()), transfer_date=business_today())
+        if holding_purpose == 'CELIAC':
+            from SIERRA_HEALTHCARE.app.core.delivery_cost_access import item_cost_visibility_predicate
+            from SIERRA_HEALTHCARE.app.modules.items.models import Item
+            item_ids = {int(row.stock_source.receipt.item_id) for row in sources}
+            allowed_items = set(db.session.scalars(select(Item.id).where(Item.id.in_(item_ids),
+                item_cost_visibility_predicate(db.session.get(User, actor)))))
+            if item_ids != allowed_items:
+                raise PermissionError('You do not have permission to reserve one of the selected items.')
+            if required_items is not None:
+                for normalized in sources:
+                    source = normalized.stock_source
+                    entry = entries.get(int(source.id))
+                    if entry is None or any(entry[key] != actual for key, actual in (
+                            ('item_id', int(source.receipt.item_id)), ('inventory_id', int(source.receipt_id)),
+                            ('location_id', int(source.location_id)), ('quantity', int(normalized.quantity)))):
+                        raise HoldingError(f'Inventory allocation {source.id} no longer matches the selected Item, batch, location or quantity. Review that stock position.')
         if any(int(row.stock_source.location.warehouse_id or 0) != wid for row in sources):
             raise HoldingError("Every selected stock position must belong to this Warehouse.")
         if any(row.stock_source.location.location_kind not in {"PHYSICAL", "AISLE"} for row in sources):
             raise HoldingError("Select stock from a physical shelf/root or an approved storage aisle.")
         for row in sources:
             validate_return_location(row.stock_source.location, wid)
-        in_place = permission_scope == 'operations'
+        in_place = permission_scope == 'operations' or holding_purpose == 'CELIAC'
         holding_location = None if in_place else ensure_holding_location(wid, actor)
         holding = Holding(holding_ref=next_serial_reference("OH" if permission_scope == "operations" else "WHH"), warehouse_id=wid, held_for=recipient,
                           remarks=reason, created_by=actor, status="ACTIVE",
-                          reservation_mode='IN_PLACE' if in_place else 'PHYSICAL')
+                          reservation_mode='IN_PLACE' if in_place else 'PHYSICAL', purpose=holding_purpose)
         db.session.add(holding); db.session.flush()
         if permission_scope == "operations":
             from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.models import OperationsStockHoldingOrigin
@@ -283,7 +323,14 @@ def create_holding(*, actor_id, warehouse_id, held_for, remarks, lines, idempote
         action = _new_action(holding, actor, "CREATE", token, digest, reason)
         _audit(holding, action, [{"holding_line_id": line.id, "item_id": line.item_id,
                                 "inventory_allocation_id": line.original_allocation_id,
-                                "location_id": line.original_location_id, "quantity": line.held_qty} for line in added])
+                                "location_id": line.original_location_id, "quantity": line.held_qty,
+                                **({"holding_position_id": position.id,
+                                    "inventory_receipt_id": line.inventory_receipt_id,
+                                    "batch_number": source.stock_source.receipt.batch,
+                                    "mfg_date": source.stock_source.receipt.mfg_date.isoformat(),
+                                    "exp_date": source.stock_source.receipt.exp_date.isoformat()}
+                                   if holding_purpose == 'CELIAC' else {})}
+                                for line, position, source in zip(added, positions, sources)])
         return _finish(action, commit)
     except Exception:
         db.session.rollback()
@@ -338,10 +385,15 @@ def mutate_holding(*, holding_id, actor_id, kind, lines=None, reason, idempotenc
         if kind == "TRANSFER" and not isinstance(delivery_payload, dict):
             raise HoldingError("Connect an Invoice or Delivery Note through Customer Delivery before transferring held stock.")
         holding, business_lines, positions = _locked_holding(hid)
+        if holding.purpose == 'CELIAC' and kind == 'TRANSFER':
+            raise HoldingError('Celiac Holding is reserved for accepted Celiac Delivery Requests. Release unused stock before an unrelated delivery.')
         in_place = holding.reservation_mode == 'IN_PLACE'
         if in_place and destinations:
             raise HoldingError('In-place release keeps the current physical location; no return destination is permitted.')
         plan = plan_consumption(canonical, positions, cancel_all=kind == "CANCEL")
+        if holding.purpose == 'CELIAC':
+            from .celiac import assert_release_available
+            assert_release_available(plan, positions)
         by_id = {int(p.id): p for p in positions}
         if set(destinations) - {int(s.position_id) for s in plan}:
             raise HoldingError("A return destination does not belong to the selected Holding quantities.")

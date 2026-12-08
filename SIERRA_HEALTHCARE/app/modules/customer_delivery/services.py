@@ -190,7 +190,7 @@ def apply_booking_invoice_allocations(actor,booking_header_id,createdinvoice):
     return result
 
 
-def _load_sources(user,selections,lock=False,extra_line_ids=(),validate_delivery=True):
+def _load_sources(user,selections,lock=False,extra_line_ids=(),validate_delivery=True,lookup=False):
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNoteLine
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.services import load_note
     normalized=[];seen=set()
@@ -210,6 +210,17 @@ def _load_sources(user,selections,lock=False,extra_line_ids=(),validate_delivery
     for kind,identity in sorted(normalized):
         document,lines=_load_invoice(user,identity,lock=lock,active=True) if kind=='INVOICE' else load_note(user,identity,lock=lock)
         if document.status!='ACTIVE':raise CustomerDeliveryError('Cancelled source documents cannot create a new delivery.')
+        if lookup:
+            # Identity and whole-document access have already been validated.
+            # Hydrate only this document in one bounded query, avoiding an ORM
+            # request per item/PO line while displaying its connection details.
+            model=InvoiceLine if kind=='INVOICE' else DeliveryNoteLine
+            parent=model.invoice_id if kind=='INVOICE' else model.delivery_note_id
+            lines=list(db.session.scalars(select(model).where(parent==identity).order_by(model.id).options(
+                joinedload(model.item),
+                joinedload(model.operations_line).joinedload(OperationsOrderLine.order),
+                joinedload(model.operations_line).joinedload(OperationsOrderLine.facility_type),
+                joinedload(model.operations_line).joinedload(OperationsOrderLine.sales_area))))
         documents[(kind,identity)]=document
         coverage=invoice_coverage_by_line_ids(l.id for l in lines) if kind=='INVOICE' else note_line_coverage(l.id for l in lines)
         legacy={}
@@ -635,61 +646,97 @@ def _booking_plans(user,context,source_rows,*,auto_only=False,arrangements=()):
 
 
 def source_candidates(user,payload):
-    from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _base_register
-    from SIERRA_HEALTHCARE.app.modules.delivery_notes.services import visible_statement
-    from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNote,DeliveryNoteLine
+    """Check one explicit document number; never browse same-PO candidates.
+
+    The number lookup precedes source hydration and uses the existing invoice
+    identity index or the Delivery Note reference indexes. Scope, coverage and
+    booking protections remain the same as the actual connection service.
+    This read-only operation does not reserve stock or persist a connection.
+    """
+    from SIERRA_HEALTHCARE.app.modules.invoices.services import normalize_invoice_number
+    from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNote
     from .queries import invoice_transfer_refs_subquery
-    authorize(user,'customer_delivery');context=_context(user,payload)
+    authorize(user,'customer_delivery')
     kind=str(payload.get('kind') or 'INVOICE').upper()
     if kind not in ('INVOICE','DELIVERY_NOTE'):raise CustomerDeliveryError('Choose Invoice or Delivery Note.')
-    search=_text(payload.get('q'),'Source search',180);page=max(1,integer(payload.get('page',1),'Page'))
-    allowed_ops={b.operations_entry_id for b in context['bookings']}
+    label='Invoice' if kind=='INVOICE' else 'Delivery Note'
+    search=_text(payload.get('q'),label+' Number',160 if kind=='INVOICE' else 40)
+    empty={'ok':True,'rows':[],'items':[],'results':[],'page':1,'pages':1,'total':0}
+    if not search:return empty
     if kind=='INVOICE':
         authorize(user,'invoices')
-        visible=_base_register(user)
-        stmt=select(Invoice.id).where(Invoice.status=='ACTIVE',Invoice.id.in_(select(visible.c.id)))
-        if allowed_ops:stmt=stmt.where(Invoice.id.in_(select(InvoiceLine.invoice_id).where(InvoiceLine.operations_order_line_id.in_(allowed_ops),InvoiceLine.effective_qty>0)))
-        if search:stmt=stmt.where(Invoice.invoice_number.ilike('%'+search+'%'))
-        stmt=stmt.order_by(Invoice.created_at.desc(),Invoice.id.desc())
+        _,normalized=normalize_invoice_number(search)
+        identity=db.session.scalar(select(Invoice.id).where(
+            Invoice.invoice_number_norm==normalized,Invoice.is_deleted.is_(False)))
+        if identity is None:
+            raise CustomerDeliveryError('Invoice not found. Check the exact Invoice Number; deleted invoices cannot be connected.')
     else:
-        authorize(user,'delivery_notes');stmt=visible_statement(user).with_only_columns(DeliveryNote.id).where(DeliveryNote.status=='ACTIVE')
-        if allowed_ops:stmt=stmt.where(DeliveryNote.id.in_(select(DeliveryNoteLine.delivery_note_id).where(DeliveryNoteLine.operations_order_line_id.in_(allowed_ops),DeliveryNoteLine.effective_qty>0)))
-        if search:stmt=stmt.where(DeliveryNote.note_ref.ilike('%'+search+'%'))
-        stmt=stmt.order_by(DeliveryNote.created_at.desc(),DeliveryNote.id.desc())
-    total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
-    pages=max(1,(total+9)//10);page=min(page,pages)
-    identities=list(db.session.scalars(stmt.limit(10).offset((page-1)*10)));result=[]
+        authorize(user,'delivery_notes')
+        identity=db.session.scalar(select(DeliveryNote.id).where(DeliveryNote.note_ref==search))
+        if identity is None:
+            # Preserve any historical case-sensitive identities. A normalized
+            # fallback must never silently choose between two distinct notes.
+            identities=list(db.session.scalars(select(DeliveryNote.id).where(
+                func.upper(func.btrim(DeliveryNote.note_ref))==search.upper()).limit(2)))
+            if len(identities)>1:
+                raise CustomerDeliveryError('More than one Delivery Note matches that spelling. Enter the complete number with its recorded letter case.')
+            identity=identities[0] if identities else None
+        if identity is None:raise CustomerDeliveryError('Delivery Note not found. Enter its exact Delivery Note Number.')
+
+    selection={'kind':kind,'id':identity}
+    documents,lines=_load_sources(user,[selection],lookup=True)
+    context=_context(user,payload)
+    _limit_other_booking_connections(context,lines)
+    allowed_ops={b.operations_entry_id for b in context['bookings']}
+    selected=[row for row in lines.values() if row['requested_qty']>0
+        and (not allowed_ops or row['operations_line_id'] in allowed_ops)]
+    if not selected:
+        raise CustomerDeliveryError(f'{label} does not match an applicable pending PO line for this delivery.')
+    _assert_context_sources(context,selected)
+    if len({row['customer_key'] for row in selected})!=1:
+        raise CustomerDeliveryError(f'{label} contains different customer / facility destinations. Review its delivery connections.')
+    _shared_destination(selected)
+    additional_only=not any(row['outstanding_qty']>0 for row in selected)
+    if additional_only:
+        # Existing replacement arrangements legitimately permit later physical
+        # shipments with zero additional original coverage. Reuse the existing
+        # connection authority for this exceptional path rather than discarding
+        # that approved functionality or inventing new coverage calculations.
+        verified=source_data(user,{**dict(payload),'sources':[selection]})
+        own_keys={row['key'] for row in selected}
+        if not any(own_keys.intersection(arrangement.get('line_keys',())) for arrangement in verified.get('arrangements',())):
+            raise CustomerDeliveryError(f'{label} has no eligible quantity remaining for this delivery.')
+        if verified.get('mode')=='BOOKING':
+            if not any(str(plan.get('method') or '').upper()=='REPLACEMENT'
+                and int(plan.get('physical_required_qty') or 0)>0
+                and any(original.get('key') in own_keys for original in plan.get('originals',()))
+                for plan in verified.get('plans',())):
+                raise CustomerDeliveryError(f'{label} has no eligible quantity remaining for this delivery.')
+
+    document=documents[(kind,identity)]
+    document_date=document.invoice_date if kind=='INVOICE' else document.note_date
+    connected=False
     if kind=='INVOICE':
-        refs=invoice_transfer_refs_subquery('source_candidate_refs',invoice_ids=identities)
-        references={int(r.invoice_id):r for r in db.session.execute(select(refs).where(refs.c.invoice_id.in_(identities)))}
-    else:references={}
-    for identity in identities:
-        # Browsing candidates must not run selected-source delivery validation.
-        # An incomplete document stays searchable and gives its targeted message
-        # only when the user actually connects it.
-        try:documents,lines=_load_sources(user,[{'kind':kind,'id':identity}],validate_delivery=False)
-        except PermissionError:continue
-        selected=[r for r in lines.values() if r['requested_qty']>0 and (not allowed_ops or r['operations_line_id'] in allowed_ops)]
-        if not selected:continue
-        if context.get('holding') or context['request'] and not context['bookings']:
-            try:_assert_context_sources(context,selected)
-            except CustomerDeliveryError:continue
-        document=documents[(kind,identity)]
-        document_date=document.invoice_date if kind=='INVOICE' else document.note_date
-        if kind=='INVOICE':
-            prior=references.get(identity);transfers=[{'id':str(tid),'reference':ref} for tid,ref in zip(prior.transfer_ids,prior.references)] if prior else []
-        else:
-            transfers=[{'id':str(tid),'reference':ref} for tid,ref in db.session.execute(select(TransferOut.id,TransferOut.transfer_ref)
-                .join(DeliveryShipment,DeliveryShipment.transfer_out_id==TransferOut.id).join(DeliveryPhysical,DeliveryPhysical.shipment_id==DeliveryShipment.id)
-                .where(DeliveryPhysical.delivery_note_id==identity).distinct())]
-        result.append({'id':str(identity),'kind':kind,'number':document.invoice_number if kind=='INVOICE' else document.note_ref,
-            'reference':document.invoice_number if kind=='INVOICE' else document.note_ref,'gr_status':document.gr_status if kind=='INVOICE' else 'N/A',
-            'transfer_out_refs':transfers,'date':document_date.isoformat() if document_date else None,
-            'customer_name':selected[0]['customer_name'],'destination':selected[0]['destination'],
-            **{key:selected[0][key] for key in ('facility_name','facility_type','city','area','customer_reference')},
-            'po_number':', '.join(dict.fromkeys(_public_line(r)['po_number'] for r in selected if r['operations_line_id'])),
-            'lines':[_public_line(r) for r in selected]})
-    return {'ok':True,'rows':result,'items':result,'results':result,'page':page,'pages':pages,'total':total}
+        refs=invoice_transfer_refs_subquery('source_exact_refs',invoice_ids=[identity])
+        prior=db.session.execute(select(refs).where(refs.c.invoice_id==identity)).first()
+        transfers=[{'id':str(tid),'reference':ref} for tid,ref in zip(prior.transfer_ids,prior.references)] if prior else []
+        if context['bookings'] or context['request']:
+            from .booking_connections import pending_connection_rows
+            connected=any(int(row['invoice_id'])==identity for row in pending_connection_rows(context))
+    else:
+        transfers=[{'id':str(tid),'reference':ref} for tid,ref in db.session.execute(select(TransferOut.id,TransferOut.transfer_ref)
+            .join(DeliveryShipment,DeliveryShipment.transfer_out_id==TransferOut.id).join(DeliveryPhysical,DeliveryPhysical.shipment_id==DeliveryShipment.id)
+            .where(DeliveryPhysical.delivery_note_id==identity).distinct())]
+    public_lines=[_public_line(row) for row in selected]
+    result=[{'id':str(identity),'kind':kind,'number':document.invoice_number if kind=='INVOICE' else document.note_ref,
+        'reference':document.invoice_number if kind=='INVOICE' else document.note_ref,'gr_status':document.gr_status if kind=='INVOICE' else 'N/A',
+        'connected':connected,'additional_only':additional_only,
+        'transfer_out_refs':transfers,'date':document_date.isoformat() if document_date else None,
+        'customer_name':selected[0]['customer_name'],'destination':selected[0]['destination'],
+        **{key:selected[0][key] for key in ('facility_name','facility_type','city','area','customer_reference')},
+        'po_number':', '.join(dict.fromkeys(row['po_number'] for row in public_lines if row['operations_line_id'])),
+        'lines':public_lines}]
+    return {'ok':True,'rows':result,'items':result,'results':result,'page':1,'pages':1,'total':1}
 
 
 @dataclass

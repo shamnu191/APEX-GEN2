@@ -13,11 +13,12 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import Image, KeepTogether, LongTable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload, selectinload
 
 from SIERRA_LIFE.app.core.timezone import format_business_date
 from SIERRA_LIFE.app.extensions import db
+from SIERRA_LIFE.app.modules.items.models import Item, MeasurementUnit
 from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderLine
 from SIERRA_LIFE.app.modules.procurement.supplier_order import SupplierOrderSnapshot, current_supplier_order_snapshot
 
@@ -321,6 +322,14 @@ def _items_table(po: PurchaseOrder, styles, supplier_order: SupplierOrderSnapsho
     else:
         display_rows = [(line.item, int(line.active_qty)) for line in supplier_order.lines]
         display_ids = [line.purchase_order_line_id for line in supplier_order.lines]
+    # One bounded join for document rows, including callers that supplied a PO
+    # without its unit relationship eagerly loaded. Stored PDF bytes are never
+    # rewritten, and missing historical units stay visibly unrecorded.
+    item_ids = {int(item.id) for item, _ in display_rows if item is not None and getattr(item, 'id', None) is not None}
+    unit_labels = dict(db.session.execute(select(Item.id,
+        func.coalesce(MeasurementUnit.display_label, Item.uom_legacy_value, ''))
+        .outerjoin(MeasurementUnit, MeasurementUnit.id == Item.uom_id)
+        .where(Item.id.in_(item_ids))).all()) if item_ids else {}
     line_numbers={int(line.id):str(getattr(line,"line_number",None) or index) for index,line in enumerate(po.lines or [],1)}
     for index, (item, active_qty) in enumerate(display_rows, 1):
         line_id = int(display_ids[index-1])
@@ -333,7 +342,7 @@ def _items_table(po: PurchaseOrder, styles, supplier_order: SupplierOrderSnapsho
             row.append(Paragraph(_safe(getattr(item, "nupco_code", None)), styles["table_code"]))
         row.extend([
             Paragraph(description, styles["table_body"]),
-            Paragraph("PCS", styles["table_body_center"]),
+            Paragraph(_safe(unit_labels.get(getattr(item, "id", None), "")), styles["table_body_center"]),
             Paragraph(_qty(active_qty), styles["table_body_right"]),
         ])
         data.append(row)

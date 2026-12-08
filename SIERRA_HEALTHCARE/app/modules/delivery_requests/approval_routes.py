@@ -16,7 +16,7 @@ from SIERRA_HEALTHCARE.app.core.delivery_cost_access import item_cost_visibility
 from .approval_models import DeliveryRequestApproval
 from .approval_services import (
     ApprovalConflict, ApprovalNotFound, ApprovalPermissionError, DeliveryRequestValidationError,
-    approval_history_for_user, approval_load_options, approval_permissions, decide_request_approval,
+    approval_history_for_user, approval_information, approval_load_options, approval_permissions, decide_request_approval,
     edit_original_request, full_request_scope_predicate, get_approval_request,
     requester_edit_allowed, resubmit_original_request,
 )
@@ -149,6 +149,16 @@ def register_approval_routes(bp):
         # A cancelled request retains its approval history, but no live actions.
         if row.status not in (DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED):
             permissions = {**permissions, 'approve': False, 'reject': False, 'return_for_edit': False, 'edit': False}
+        if request.headers.get('X-APEX-Preview') == 'record':
+            # The compact preview replaces the complete temporary loading shell.
+            # History stays available in the existing full detail view and does
+            # not delay the data needed for this first-approval decision.
+            actions = [action for action, key in (('APPROVE', 'approve'), ('REJECT', 'reject'), ('RETURN', 'return_for_edit'))
+                       if row.approval.status == 'PENDING' and permissions[key]]
+            return render_template('delivery_requests/_approval_preview.html', delivery_request=row, approval=row.approval,
+                approval_permissions=permissions, approval_information=approval_information(row),
+                approval_preview_config={'requestId': str(row.id), 'version': str(row.approval.version),
+                    'url': url_for('delivery_requests.approval_action', request_id=row.id), 'actions': actions})
         return render_template('delivery_requests/approval_details.html', delivery_request=row, approval=row.approval,
             approval_history=approval_history_for_user(current_user, row), approval_permissions=permissions,
             can_edit_returned=requester_edit_allowed(current_user, row), requester_edit_url=None)
@@ -163,7 +173,10 @@ def register_approval_routes(bp):
             row = decide_request_approval(request_id=request_id, actor_user=current_user,
                 expected_version=payload.get('version'), action=payload.get('action'), remarks=payload.get('remarks'))
             db.session.commit()
+            from .lifecycle import delivery_status_presentation
             return jsonify(ok=True, version=str(row.approval.version), status=row.status,
+                request_id=str(row.id), approval_status=row.approval.status,
+                approval_presentation=delivery_status_presentation(row.approval.status, row.approval.status_label),
                 redirect_url=url_for('delivery_requests.approval_details', request_id=row.id))
         except DeliveryRequestValidationError as exc:
             return _error(exc)

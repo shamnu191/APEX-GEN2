@@ -10,9 +10,9 @@
   <div class="panel-head"><div><p class="eyebrow">Warehouse · Read-only shortage history</p><h2>{{ shortage.shortage_ref }}</h2><p>Physical receiving shortage. No stock adjustment or Procurement reorder action is available from this page.</p></div><a class="btn btn-ghost" href="{{ url_for('shortage_reports.list_reports') }}">Back</a></div>
   <div class="readonly-summary-grid">
     <div class="readonly-value"><span>Shortage Reference</span><strong class="mono">{{ shortage.shortage_ref }}</strong></div>
-    <div class="readonly-value"><span>Source</span><strong>{{ 'Purchase' if shortage.source_type=='PURCHASE' else 'Direct' }}</strong></div>
-    <div class="readonly-value"><span>PO Number</span><strong class="mono">{{ shortage.purchase_order.po_ref if shortage.purchase_order else '—' }}</strong></div>
-    <div class="readonly-value"><span>Shipment</span><strong class="mono">{{ shortage.shipment.shipment_ref if shortage.shipment else '—' }}</strong></div>
+    <div class="readonly-value"><span>Source</span><strong>{{ 'Sierra Life Shipment' if shortage.incoming_batch_id else 'Purchase' if shortage.source_type=='PURCHASE' else 'Direct' }}</strong></div>
+    <div class="readonly-value"><span>PO Number</span><strong class="mono">{{ shortage.warehouse_receipt.incoming_batch.line.source_po_reference if shortage.incoming_batch_id else shortage.purchase_order.po_ref if shortage.purchase_order else '—' }}</strong></div>
+    <div class="readonly-value"><span>Shipment</span><strong class="mono">{{ shortage.inbound_receipt.incoming_handover.source_reference if shortage.incoming_batch_id else shortage.shipment.shipment_ref if shortage.shipment else '—' }}</strong></div>
     <div class="readonly-value"><span>Warehouse / Direct Receipt</span><strong class="mono">{{ shortage.warehouse_receipt.receipt_ref if shortage.warehouse_receipt else shortage.inbound_receipt.receipt_ref }}</strong></div>
     <div class="readonly-value"><span>Item</span><strong>{{ shortage.item.item_code }} — {{ shortage.item.item_name }}</strong></div>
     <div class="readonly-value"><span>Expected Quantity</span><strong>{{ '{:,}'.format(shortage.expected_qty) }}</strong></div>

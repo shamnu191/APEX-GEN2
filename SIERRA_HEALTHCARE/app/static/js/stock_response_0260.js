@@ -44,7 +44,7 @@
   const deliveryMethodLabel=method=>method==='original'?'Original Delivery':method==='replacement'?'Replacement Delivery':methodNames[method];
 
   // Component definitions are also the source for the shared table layout catalog.
-  const definitions = /* apex-table-definitions */ [{"key":"delivery_requests.stock_response.requested_po_original","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Requested Items \u00b7 PO / Celiac \u00b7 Original Only","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"select","label":"Select","default_width":32,"min_width":32,"required":true,"fixed":true,"wrap_allowed":true},{"key":"po_line","label":"PO Line","default_width":85,"min_width":65,"required":true,"fixed":false,"wrap_allowed":true},{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"remaining","label":"Remaining Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Requested Items \u00b7 PO / Celiac \u00b7 Original Only","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.requested_po_replacement","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Requested Items \u00b7 PO / Celiac \u00b7 Replacement Allowed","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"select","label":"Select","default_width":32,"min_width":32,"required":true,"fixed":true,"wrap_allowed":true},{"key":"po_line","label":"PO Line","default_width":85,"min_width":65,"required":true,"fixed":false,"wrap_allowed":true},{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"remaining","label":"Remaining Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"cover","label":"Qty to Cover","default_width":130,"min_width":105,"required":true,"fixed":true,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Requested Items \u00b7 PO / Celiac \u00b7 Replacement Allowed","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.requested_private_original","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Requested Items \u00b7 Private \u00b7 Original Only","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"select","label":"Select","default_width":32,"min_width":32,"required":true,"fixed":true,"wrap_allowed":true},{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"remaining","label":"Remaining Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Requested Items \u00b7 Private \u00b7 Original Only","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.requested_private_replacement","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Requested Items \u00b7 Private \u00b7 Replacement Allowed","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"select","label":"Select","default_width":32,"min_width":32,"required":true,"fixed":true,"wrap_allowed":true},{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"remaining","label":"Remaining Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"cover","label":"Qty to Cover","default_width":130,"min_width":105,"required":true,"fixed":true,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Requested Items \u00b7 Private \u00b7 Replacement Allowed","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.stock","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Eligible Stock","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"select","label":"Select","default_width":32,"min_width":32,"required":true,"fixed":true,"wrap_allowed":true},{"key":"item","label":"Stock Item","default_width":380,"min_width":220,"required":true,"fixed":false,"wrap_allowed":true},{"key":"batch","label":"Batch","default_width":125,"min_width":85,"required":true,"fixed":false,"wrap_allowed":true},{"key":"mfg","label":"MFG","default_width":105,"min_width":85,"required":true,"fixed":false,"wrap_allowed":true},{"key":"exp","label":"EXP","default_width":105,"min_width":85,"required":true,"fixed":false,"wrap_allowed":true},{"key":"location","label":"Warehouse / Location","default_width":190,"min_width":130,"required":true,"fixed":false,"wrap_allowed":true},{"key":"available","label":"Available Qty","default_width":105,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"quantity","label":"Delivery Qty","default_width":115,"min_width":100,"required":true,"fixed":true,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Eligible Stock","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.group_items","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Selected Group","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"po_line","label":"PO Line","default_width":85,"min_width":65,"required":true,"fixed":false,"wrap_allowed":true},{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"remaining","label":"Remaining Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"cover","label":"Qty to Cover","default_width":130,"min_width":105,"required":true,"fixed":true,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Selected Group","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.selected_stock","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Selected Products","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"item","label":"Proposed Item","default_width":650,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"batches","label":"Batch Count","default_width":155,"min_width":130,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"quantity","label":"Actual Delivery Qty","default_width":125,"min_width":100,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"action","label":"Action","default_width":155,"min_width":130,"required":true,"fixed":true,"wrap_allowed":true}],"render_context":{"kind":"full-page","label":"Selected Products","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.coverage","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Per-Item Coverage","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"target","label":"Qty to Cover","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"original","label":"Original Supplied","default_width":130,"min_width":100,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"covered","label":"Covered Qty","default_width":140,"min_width":110,"required":true,"fixed":true,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Per-Item Coverage","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.history","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Selected History","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"requested_item","label":"Requested Item","default_width":310,"min_width":220,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested_qty","label":"Requested Qty","default_width":110,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"proposed_items","label":"Proposed Items","default_width":350,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"actual_qty","label":"Actual Delivery Qty","default_width":125,"min_width":100,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"covered_qty","label":"Covered Qty","default_width":105,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"batch_details","label":"Batch Details","default_width":180,"min_width":135,"required":true,"fixed":false,"wrap_allowed":true},{"key":"action","label":"Action","default_width":75,"min_width":60,"required":true,"fixed":true,"wrap_allowed":true}],"render_context":{"kind":"full-page","label":"Selected History","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.review","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Review & Send","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"requested_item","label":"Requested Item","default_width":310,"min_width":220,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested_qty","label":"Requested Qty","default_width":110,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"proposed_items","label":"Proposed Items","default_width":350,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"actual_qty","label":"Actual Delivery Qty","default_width":125,"min_width":100,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"covered_qty","label":"Covered Qty","default_width":105,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"batch_details","label":"Batch Details","default_width":180,"min_width":135,"required":true,"fixed":false,"wrap_allowed":true},{"key":"action","label":"Action","default_width":75,"min_width":60,"required":true,"fixed":true,"wrap_allowed":true}],"render_context":{"kind":"full-page","label":"Review & Send","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}}];
+  const definitions = /* apex-table-definitions */ [{"key":"delivery_requests.stock_response.requested_po_original","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Requested Items \u00b7 PO / Celiac \u00b7 Original Only","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"select","label":"Select","default_width":32,"min_width":32,"required":true,"fixed":true,"wrap_allowed":true},{"key":"po_line","label":"PO Line","default_width":85,"min_width":65,"required":true,"fixed":false,"wrap_allowed":true},{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"remaining","label":"Remaining Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Requested Items \u00b7 PO / Celiac \u00b7 Original Only","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.requested_po_replacement","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Requested Items \u00b7 PO / Celiac \u00b7 Replacement Allowed","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"select","label":"Select","default_width":32,"min_width":32,"required":true,"fixed":true,"wrap_allowed":true},{"key":"po_line","label":"PO Line","default_width":85,"min_width":65,"required":true,"fixed":false,"wrap_allowed":true},{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"remaining","label":"Remaining Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"cover","label":"Qty to Cover","default_width":130,"min_width":105,"required":true,"fixed":true,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Requested Items \u00b7 PO / Celiac \u00b7 Replacement Allowed","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.requested_private_original","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Requested Items \u00b7 Private \u00b7 Original Only","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"select","label":"Select","default_width":32,"min_width":32,"required":true,"fixed":true,"wrap_allowed":true},{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"remaining","label":"Remaining Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Requested Items \u00b7 Private \u00b7 Original Only","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.requested_private_replacement","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Requested Items \u00b7 Private \u00b7 Replacement Allowed","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"select","label":"Select","default_width":32,"min_width":32,"required":true,"fixed":true,"wrap_allowed":true},{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"remaining","label":"Remaining Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"cover","label":"Qty to Cover","default_width":130,"min_width":105,"required":true,"fixed":true,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Requested Items \u00b7 Private \u00b7 Replacement Allowed","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.stock","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Eligible Stock","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"select","label":"Select","default_width":32,"min_width":32,"required":true,"fixed":true,"wrap_allowed":true},{"key":"item","label":"Stock Item","default_width":380,"min_width":220,"required":true,"fixed":false,"wrap_allowed":true},{"key":"batch","label":"Batch","default_width":125,"min_width":85,"required":true,"fixed":false,"wrap_allowed":true},{"key":"mfg","label":"MFG","default_width":105,"min_width":85,"required":true,"fixed":false,"wrap_allowed":true},{"key":"exp","label":"EXP","default_width":105,"min_width":85,"required":true,"fixed":false,"wrap_allowed":true},{"key":"location","label":"Warehouse / Location","default_width":190,"min_width":130,"required":true,"fixed":false,"wrap_allowed":true},{"key":"available","label":"Available Qty","default_width":105,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"quantity","label":"Delivery Qty","default_width":115,"min_width":100,"required":true,"fixed":true,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Eligible Stock","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.group_items","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Selected Group","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"po_line","label":"PO Line","default_width":85,"min_width":65,"required":true,"fixed":false,"wrap_allowed":true},{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"remaining","label":"Remaining Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"cover","label":"Qty to Cover","default_width":130,"min_width":105,"required":true,"fixed":true,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Selected Group","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.selected_stock","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Selected Products","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"item","label":"Proposed Item","default_width":650,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"batches","label":"Batch Count","default_width":155,"min_width":130,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"quantity","label":"Actual Delivery Qty","default_width":125,"min_width":100,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"action","label":"Action","default_width":155,"min_width":130,"required":true,"fixed":true,"wrap_allowed":true}],"render_context":{"kind":"full-page","label":"Selected Products","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.coverage","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Per-Item Coverage","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"item","label":"Requested Item","default_width":640,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested","label":"Requested Qty","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"target","label":"Qty to Cover","default_width":115,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"original","label":"Original Supplied","default_width":130,"min_width":100,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"covered","label":"Covered Qty","default_width":140,"min_width":110,"required":true,"fixed":true,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Per-Item Coverage","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.history","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Selected History","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"requested_item","label":"Requested Item","default_width":310,"min_width":220,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested_qty","label":"Requested Qty","default_width":110,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"proposed_items","label":"Proposed Items","default_width":350,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"actual_qty","label":"Actual Delivery Qty","default_width":125,"min_width":100,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"covered_qty","label":"Covered Qty","default_width":105,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"batch_details","label":"Batch Details","default_width":180,"min_width":135,"required":true,"fixed":false,"wrap_allowed":true},{"key":"action","label":"Action","default_width":75,"min_width":60,"required":true,"fixed":true,"wrap_allowed":true}],"render_context":{"kind":"full-page","label":"Selected History","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.review","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Review & Send","permissions":["warehouse_delivery_requests","customer_delivery"],"access_rules":[["warehouse_delivery_requests","edit"],["customer_delivery","view"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"requested_item","label":"Requested Item","default_width":310,"min_width":220,"required":true,"fixed":false,"wrap_allowed":true},{"key":"requested_qty","label":"Requested Qty","default_width":110,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"proposed_items","label":"Proposed Items","default_width":350,"min_width":230,"required":true,"fixed":false,"wrap_allowed":true},{"key":"actual_qty","label":"Actual Delivery Qty","default_width":125,"min_width":100,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"covered_qty","label":"Covered Qty","default_width":105,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"batch_details","label":"Batch Details","default_width":180,"min_width":135,"required":true,"fixed":false,"wrap_allowed":true},{"key":"action","label":"Action","default_width":75,"min_width":60,"required":true,"fixed":true,"wrap_allowed":true}],"render_context":{"kind":"full-page","label":"Review & Send","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"],"alternates":[{"id":"customer-delivery","kind":"full-page","label":"Customer Delivery \u00b7 Shared Stock Preparation","template":"customer_delivery/prepare.html","mount":"#srStage","blueprint":"customer_delivery","endpoint":"customer_delivery.prepare","scripts":["js/customer_delivery_0264.js","js/stock_response_0260.js"]}]}},{"key":"delivery_requests.stock_response.replacement_item_stock","module":"Warehouse","module_id":"warehouse","submodule_id":"warehouse_delivery_requests","label":"Stock Response \u00b7 Replacement Item Stock","permissions":["warehouse_delivery_requests"],"access_rules":[["warehouse_delivery_requests","edit"]],"workspaces":["healthcare"],"default_sizing":"source","columns":[{"key":"select","label":"Select","default_width":32,"min_width":32,"required":true,"fixed":true,"wrap_allowed":true},{"key":"batch","label":"Batch Number","default_width":90,"min_width":85,"required":true,"fixed":false,"wrap_allowed":true},{"key":"mfg","label":"MFG","default_width":84,"min_width":84,"required":true,"fixed":false,"wrap_allowed":true},{"key":"exp","label":"EXP","default_width":84,"min_width":84,"required":true,"fixed":false,"wrap_allowed":true},{"key":"location","label":"Location","default_width":160,"min_width":130,"required":true,"fixed":false,"wrap_allowed":true},{"key":"available","label":"Available Qty","default_width":90,"min_width":90,"required":true,"fixed":false,"wrap_allowed":true,"format":"number","default_alignment":"right"},{"key":"quantity","label":"Selected Qty","default_width":95,"min_width":95,"required":true,"fixed":true,"wrap_allowed":true,"format":"number","default_alignment":"right"}],"render_context":{"kind":"full-page","label":"Replacement Item Stock","template":"delivery_requests/stock_response.html","mount":"#srStage","blueprint":"delivery_requests","endpoint":"delivery_requests.edit_stock_response","scripts":["js/stock_response_0260.js"]}}];
   const definition = name => definitions.find(value => value.key === `delivery_requests.stock_response.${name}`);
   function table(name, rows, classes = '', label = '', headerOverrides = {}) {
     const def = definition(name);
@@ -66,6 +66,8 @@
       dateChoice:'CONFIRM', from:'', to:'', dateReason:'', index:0, method:'',
       picks:new Map(), added:new Map(), summaryMode:false, addedOnce:false, expandedProducts:new Set(),
       declared:new Map(), reason:'', prepared:new Map(), editReturn:null,
+      replacementTarget:'', replacementTargetConfirmed:false, replacementItem:null, replacementTargets:new Map(),
+      replacementQuery:'', replacementItems:[], replacementItemPage:1, replacementItemPages:1, replacementItemSearched:false, replacementItemLoading:false, replacementItemError:'', replacementStockLoaded:false, replacementStockAvailable:null,
       navigation:[], composers:new Map(), composerKey:'', resumeKey:'', poPickerOpen:false,
       search:'', warehouse:'', showSelected:false, page:1, perPage:10, stockRows:[],
       stockTotal:0, stockPages:1, warehouses:[], stockLoading:false, stockError:'',
@@ -141,6 +143,105 @@
   }
   function privateRequest() { return /PRIVATE|CASH/i.test(String(cfg.request.type || cfg.request.request_type || '')); }
   function celiacRequest() { return /CELIAC/i.test(String(cfg.request.type || cfg.request.request_type || '')); }
+  // Only the ordinary PO Warehouse response uses this item-first editor.
+  function standardPoRequest() { return !directMode && String(cfg.request.type || cfg.request.request_type || '').toUpperCase() === 'PO_DELIVERY'; }
+  function itemFirstReplacement() { return standardPoRequest() && state.method === 'replacement'; }
+  function itemTotals(stocks) {
+    const totals=new Map();
+    for(const stock of stocks)totals.set(stock.item_id,(totals.get(stock.item_id)||0n)+num(stock.quantity));
+    return totals;
+  }
+  function pruneReplacementTargets() {
+    const totals=itemTotals(state.added.values());
+    for(const id of state.replacementTargets.keys())if(!totals.has(id))state.replacementTargets.delete(id);
+  }
+  function replacementTargetProblem(complete) {
+    if (!itemFirstReplacement()) return '';
+    const added=itemTotals(state.added.values());
+    for(const [id,qty] of added) {
+      const limit=integer(state.replacementTargets.get(id));
+      if(limit===null || qty>limit)return 'A prepared replacement item exceeds its required quantity. Edit its batch quantities or add a new item selection.';
+    }
+    if(complete)return '';
+    if(!state.replacementItem)return state.picks.size?'Select a replacement item first.':'';
+    const required=integer(state.replacementTarget);
+    if(required===null || required<1n || !state.replacementTargetConfirmed)return 'Enter and apply a positive required quantity for this item.';
+    if(state.stockLoading)return 'Wait for the selected item’s stock to finish loading.';
+    if(state.stockError)return 'Retry loading the selected item’s stock before adding it.';
+    if([...state.picks.values()].some(stock=>stock.item_id!==state.replacementItem.item_id))return 'The selected stock must belong to the current replacement item.';
+    if(sum([...state.picks.values()].map(stock=>stock.quantity))>required)return 'Selected stock exceeds this item’s required quantity.';
+    if(max(num(state.replacementTargets.get(state.replacementItem.item_id)),(added.get(state.replacementItem.item_id)||0n)+required)>MAX)return 'The item’s combined required quantity exceeds the supported range.';
+    return '';
+  }
+  function replacementItemResults() {
+    if(state.replacementItemLoading)return '<p class="sr-help" role="status">Searching eligible items…</p>';
+    if(state.replacementItemError)return `<div class="sr-info" role="alert">${esc(state.replacementItemError)} ${button('replacement-search','Retry','secondary')}</div>`;
+    if(!state.replacementItemSearched)return '';
+    if(!state.replacementItems.length)return '<p class="sr-help">No eligible items match your search.</p>';
+    return `<div class="sr-po-results">${state.replacementItems.map(item=>`<button id="srReplacementItem-${idFor(item.item_id)}" type="button" class="sr-po-result" data-action="replacement-item" data-item-id="${esc(item.item_id)}"><span>${itemName(item)}<small>Available Qty: ${fmt(max(0n,num(item.available_qty)-replacementItemDraftUsage(item.item_id)))}</small></span><span>Select →</span></button>`).join('')}</div>${state.replacementItemPages>1?`<div class="sr-pagination"><span>Page ${state.replacementItemPage} of ${state.replacementItemPages}</span><div class="sr-pagination-controls">${button('replacement-prev','Previous','secondary',state.replacementItemPage<=1?'disabled':'')}${button('replacement-next','Next','secondary',state.replacementItemPage>=state.replacementItemPages?'disabled':'')}</div></div>`:''}`;
+  }
+  function replacementTargetMarkup() {
+    if(!itemFirstReplacement() || state.summaryMode || state.methodChooser)return '';
+    const item=state.replacementItem, ready=!!item&&state.replacementTargetConfirmed;
+    const selector=item?`<div class="sr-replacement-item-value" id="srReplacementSelectedItem"><span><strong>${esc(item.item_name)}</strong>${meta(item)?`<small>${esc(meta(item))}</small>`:''}</span>${button('change-replacement-item','Change Item','secondary','class="sr-button-small"')}</div>`:`<div class="sr-replacement-search"><input id="srReplacementQuery" class="sr-text-input" type="search" placeholder="Search item name, code or NUPCO" aria-label="Search replacement items" autocomplete="off" value="${esc(state.replacementQuery)}">${button('replacement-search','Search','secondary',state.replacementItemLoading?'disabled':'')}</div>`;
+    return `<section class="sr-po-selector sr-replacement-container" id="srReplacementPicker" aria-labelledby="srReplacementHeading"><h3 id="srReplacementHeading">Replacement Item Selection</h3><div class="sr-replacement-fields"><div class="sr-field"><span id="srReplacementItemLabel">Select Replacement Item</span>${selector}</div><div class="sr-field" id="srReplacementTargetPanel"><label for="srReplacementTarget">Required Qty</label><div class="sr-replacement-quantity"><input id="srReplacementTarget" class="sr-qty-input" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="${esc(state.replacementTarget)}" placeholder="Quantity" aria-describedby="srReplacementQuantityHint"${item?'':' disabled'}>${item?button('apply-replacement-target',state.replacementStockLoaded?'Update':'Show Stock','secondary','id="srApplyReplacementTarget" class="sr-button-small"'):''}</div></div></div>${item?`<p class="sr-inline-note" id="srReplacementQuantityHint">Actual units of the selected item. Original requested coverage remains separate.</p><p class="sr-cell-error" id="srReplacementTargetError" role="alert" hidden></p>${ready?`<h4 id="srReplacementStockHeading">Available Stock — FEFO</h4>${stockToolbar()}<div id="srStockResults">${stockResults()}</div>`:''}<div class="sr-replacement-bottom"><div id="srReplacementCounter" aria-live="polite"></div>${button('add-response','Add to Response','primary','id="srAddResponse" disabled')}</div>`:`<p class="sr-inline-note" id="srReplacementQuantityHint">Select an item before entering its required quantity.</p><div id="srReplacementItemResults">${replacementItemResults()}</div>`}</section>`;
+  }
+  function updateReplacementCounter() {
+    const host=document.getElementById('srReplacementCounter');if(!host||!state.replacementItem)return;
+    const required=num(state.replacementTarget), current=sum([...state.picks.values()].map(stock=>stock.quantity));
+    const eligible=state.replacementStockAvailable===null?null:max(0n,num(state.replacementStockAvailable)-replacementItemDraftUsage(state.replacementItem.item_id));
+    host.innerHTML=`<dl class="sr-replacement-counts"><div><dt>Required Qty</dt><dd id="srReplacementRequired">${fmt(required)}</dd></div><div><dt>Selected Qty</dt><dd id="srReplacementSelected">${fmt(current)}</dd></div><div><dt>Remaining Qty</dt><dd id="srReplacementRemaining">${fmt(max(0n,required-current))}</dd></div></dl>${current>required?'<p class="sr-coverage-error">Selected quantity exceeds this item’s required quantity.</p>':current<required&&state.replacementTargetConfirmed?`<p class="sr-inline-note">${fmt(required-current)} units still to select. If stock is insufficient, revise the target or explicitly add the partial quantity.</p>`:''}${eligible!==null&&state.replacementTargetConfirmed&&eligible<required?`<p class="sr-coverage-error">Available for this item: ${fmt(eligible)}. Shortage: ${fmt(required-eligible)} units.</p>`:''}`;
+  }
+  function replacementItemDraftUsage(id) {
+    let used=0n;
+    for(const key of expectedKeys()){
+      const editor=state.composers.get(key);
+      const stocks=key===activeKey()?[...state.added.values()]:editor?[...editor.added.values(),...editor.picks.values()]:(state.prepared.get(key)?.stocks||[]);
+      for(const stock of stocks)if(stock.item_id===id)used+=num(stock.quantity);
+    }
+    return used;
+  }
+  function resetReplacementPicker() {
+    stockAbort?.abort();stockSequence+=1;
+    state.replacementItem=null;state.replacementTarget='';state.replacementTargetConfirmed=false;state.replacementStockLoaded=false;state.replacementStockAvailable=null;
+    state.replacementQuery='';state.replacementItems=[];state.replacementItemPage=1;state.replacementItemPages=1;state.replacementItemSearched=false;state.replacementItemLoading=false;state.replacementItemError='';
+    state.search='';state.warehouse='';state.warehouses=[];state.showSelected=false;state.page=1;state.stockRows=[];state.stockTotal=0;state.stockPages=1;state.stockLoading=false;state.stockError='';
+  }
+  async function searchReplacementItems(page=1) {
+    if(!itemFirstReplacement()||state.replacementItem||state.methodChooser||state.summaryMode||state.replacementItemLoading)return;
+    const query=document.getElementById('srReplacementQuery')?.value.trim()??state.replacementQuery;
+    if(!query){message('Enter an item name, item code or NUPCO code.',true);return;}
+    if(query!==state.replacementQuery)page=1;
+    state.replacementQuery=query;state.replacementItemPage=page;state.replacementItemLoading=true;state.replacementItemError='';state.replacementItemSearched=true;
+    const current=generation,token=++stockSequence;stockAbort?.abort();stockAbort=new AbortController();
+    const host=document.getElementById('srReplacementItemResults');if(host)host.innerHTML=replacementItemResults();
+    const search=document.querySelector('[data-action="replacement-search"]');if(search)search.disabled=true;
+    try {
+      const data=await jsonRequest(getUrl('stock',{line_keys:targetLines().map(line=>line.key).join(','),method:'replacement',items_only:1,q:query,page}),{signal:stockAbort.signal});
+      if(current!==generation||token!==stockSequence||disposed)return;
+      state.replacementItems=(data.items||[]).map(item=>({...item,item_id:String(item.item_id)}));state.replacementItemPage=Math.max(1,Number(data.page)||1);state.replacementItemPages=Math.max(1,Number(data.pages)||1);message();
+    }catch(error){if(error.name!=='AbortError'&&current===generation&&token===stockSequence)state.replacementItemError=error.message;}
+    finally{if(current===generation&&token===stockSequence&&!disposed){state.replacementItemLoading=false;const next=document.getElementById('srReplacementItemResults');if(next)next.innerHTML=replacementItemResults();const search=document.querySelector('[data-action="replacement-search"]');if(search)search.disabled=false;}}
+  }
+  function chooseReplacementItem(id) {
+    const item=state.replacementItems.find(row=>row.item_id===id);if(!item||!itemFirstReplacement())return;
+    resetReplacementPicker();state.replacementItem={...item};const shortage=max(0n,num(state.replacementTargets.get(id))-(itemTotals(state.added.values()).get(id)||0n));state.replacementTarget=shortage>0n?String(shortage):'';message();renderStock();document.getElementById('srReplacementTarget')?.focus();
+  }
+  function reallocateReplacementPicks() {
+    if(!itemFirstReplacement())return;
+    let left=num(state.replacementTarget);
+    for(const [id,pick] of state.picks){
+      const qty=pick.item_id===state.replacementItem?.item_id?min(left,remaining(pick)):0n;
+      if(qty>0n){pick.quantity=String(qty);left-=qty;}else state.picks.delete(id);
+    }
+  }
+  function applyReplacementTarget() {
+    if(!itemFirstReplacement()||!state.replacementItem||state.summaryMode||state.stockLoading)return;
+    const amount=integer(state.replacementTarget);
+    if(amount===null||amount<1n){const error=document.getElementById('srReplacementTargetError');if(error){error.hidden=false;error.textContent='Enter a positive whole-number replacement quantity.';}return;}
+    state.replacementTargetConfirmed=true;reallocateReplacementPicks();message();renderStock();
+    if(!state.replacementStockLoaded||state.stockError)fetchStock(state.page);
+  }
   function selectedLines() { return cfg.lines.filter(line => state.selected.has(line.key)); }
   function hasPoLine(line) { return !!line.operations_line_id; }
   function preparationLimit(line) {
@@ -180,14 +281,14 @@
   }
   // These maps and action locations exist only for this live page. A location
   // stores where to go, never an old copy of the user's quantities to roll back.
-  const composerFields = ['method','methodChooser','picks','added','summaryMode','addedOnce','expandedProducts',
+  const composerFields = ['method','methodChooser','picks','added','summaryMode','addedOnce','expandedProducts','replacementTarget','replacementTargetConfirmed','replacementItem','replacementTargets','replacementQuery','replacementItems','replacementItemPage','replacementItemPages','replacementItemSearched','replacementItemError','replacementStockLoaded','replacementStockAvailable',
     'declared','reason','search','warehouse','showSelected','page','stockRows','stockTotal','stockPages','stockError'];
   function composerCopy(source = state) {
     const copy = {};
     for (const name of composerFields) {
       const value = source[name];
       copy[name] = value instanceof Map ? new Map([...value].map(([key,row])=>[key,typeof row==='object'?{...row}:row]))
-        : value instanceof Set ? new Set(value) : Array.isArray(value) ? value.map(row=>({...row})) : value;
+        : value instanceof Set ? new Set(value) : Array.isArray(value) ? value.map(row=>({...row})) : value && typeof value==='object' ? {...value} : value;
     }
     return copy;
   }
@@ -213,8 +314,9 @@
       state.method=plan.method;state.added=new Map(plan.stocks.map(stock=>[currentSourceKey(stock),{...stock}]));
       state.declared=new Map(plan.originals.map(original=>[original.key,original.covered_qty]));
       state.reason=plan.reason;state.summaryMode=true;state.addedOnce=true;
+      state.replacementTargets=new Map((plan.replacement_item_targets||[]).map(row=>[String(row.item_id),String(row.required_qty)]));
     }
-    state.stockLoading=false;
+    state.stockLoading=false;state.replacementItemLoading=false;
   }
   function showLocation(location) {
     if(location.step===3){
@@ -264,7 +366,8 @@
       for(const [key,stock] of editor.picks)quantities.set(key,(quantities.get(key)||0n)+num(stock.quantity));
       const originalIds=new Set(plan.originals.map(original=>cfg.lines.find(line=>line.key===original.key)?.item_id));
       const hasAlternative=[...editor.added.values(),...editor.picks.values()].some(stock=>!originalIds.has(stock.item_id));
-      const changed=editor.method!==plan.method || editor.picks.size>0 || ((plan.method==='unable'||(directMode&&plan.method==='replacement'&&!cfg.additional_shipment)) && editor.reason.trim()!==plan.reason)
+      const targetChanged=!!plan.replacement_item_targets&&(editor.replacementTargets.size!==plan.replacement_item_targets.length||plan.replacement_item_targets.some(row=>String(editor.replacementTargets.get(row.item_id))!==String(row.required_qty)));
+      const changed=targetChanged||editor.method!==plan.method || editor.picks.size>0 || ((plan.method==='unable'||(directMode&&plan.method==='replacement'&&!cfg.additional_shipment)) && editor.reason.trim()!==plan.reason)
         || quantities.size!==plan.stocks.length || plan.stocks.some(stock=>quantities.get(currentSourceKey(stock))!==num(stock.quantity))
 ;
       if(changed)errors.push(`${plan.originals.map(original=>cfg.lines.find(line=>line.key===original.key)?.item_name).filter(Boolean).join(', ')}: item changes are still being prepared. Open Edit and save them, or use Cancel Edit to keep the previous prepared selection.`);
@@ -498,6 +601,11 @@
   function protectedQuantity(source){return sum((approvedPlan()?.stocks||[]).filter(stock=>String(stock.allocation_id)===String(source.allocation_id)).map(stock=>stock.quantity));}
   function maxPick(source) {
     let limit = remaining(source);
+    if(itemFirstReplacement()){
+      if(!state.replacementTargetConfirmed||source.item_id!==state.replacementItem?.item_id)return 0n;
+      const selected=sum([...state.picks.values()].filter(stock=>stock.allocation_id!==source.allocation_id).map(stock=>stock.quantity));
+      limit=min(limit,max(0n,num(state.replacementTarget)-selected));
+    }
     const approved=approvedPlan();
     if(approved?.physical_required_qty){const current=sum(currentStocks().filter(stock=>stock.allocation_id!==source.allocation_id).map(stock=>stock.quantity))+num(state.added.get(currentSourceKey(source))?.quantity);limit=min(limit,max(0n,num(approved.physical_required_qty)-current));}
     if (state.method === 'original' && isOriginal(source)) {
@@ -510,6 +618,10 @@
   }
   function maxTotalPick(source) {
     let limit = available(source);
+    if(itemFirstReplacement()){
+      const selected=sum([...state.added.values()].filter(stock=>stock.item_id===source.item_id&&stock.allocation_id!==source.allocation_id).map(stock=>stock.quantity));
+      limit=min(max(0n,limit-num(state.picks.get(currentSourceKey(source))?.quantity)),max(0n,num(state.replacementTargets.get(source.item_id))-selected));
+    }
     const approved=approvedPlan();
     if(approved?.physical_required_qty){const others=sum(currentStocks().filter(stock=>stock.allocation_id!==source.allocation_id).map(stock=>stock.quantity));limit=min(limit,max(0n,num(approved.physical_required_qty)-others));}
     if (state.method === 'original' && isOriginal(source)) {
@@ -546,6 +658,7 @@
   }
   function stockProblems(complete = true) {
     if (!state.method) return ['Choose how to supply this item.'];
+    const targetProblem=replacementTargetProblem(complete);if(targetProblem)return [targetProblem];
     if (state.method === 'unable') return state.reason.trim() ? [] : ['Enter a reason for being unable to provide the selected item.'];
     const cov = coverage(), errors = [];
     if(complete && state.summaryMode && state.picks.size)errors.push('Additional batch selections are preserved. Choose Add More Stock, then Add to Response or remove those selections before continuing.');
@@ -588,7 +701,7 @@
     return `<div class="sr-methods">${options.map(([key,icon,title,hint]) => `<button id="srMethod-${idFor(activeKey())}-${key}" type="button" class="sr-method ${key === 'unable' ? 'sr-method-unable' : ''} ${state.method === key ? 'is-selected' : ''}" data-action="method" data-method="${key}" aria-pressed="${state.method === key}"><span class="sr-method-icon" aria-hidden="true">${icon}</span><strong>${title}</strong><small>${hint}</small></button>`).join('')}</div>`;
   }
   function stockToolbar() {
-    return `<div class="sr-toolbar"><label class="sr-search-field"><span>Search stock</span><div class="sr-search"><input id="srStockSearch" type="search" class="sr-text-input" placeholder="Item, code, NUPCO or batch" autocomplete="off" value="${esc(state.search)}" aria-label="Search stock by item, code, NUPCO or batch">${button('search-stock','Search','secondary')}</div></label><label><span>Warehouse</span><select id="srWarehouse" class="sr-filter-select" aria-label="Filter stock by warehouse">${warehouseOptions()}</select></label><label class="sr-show-selected"><input type="checkbox" id="srShowSelected"${state.showSelected ? ' checked' : ''}>Show Selected Stock <span id="srSelectedStockCount">(${currentStocks().length})</span></label></div>`;
+    return `<div class="sr-toolbar"><label class="sr-search-field"><span>Search stock</span><div class="sr-search"><input id="srStockSearch" type="search" class="sr-text-input" placeholder="${itemFirstReplacement()?'Batch number':'Item, code, NUPCO or batch'}" autocomplete="off" value="${esc(state.search)}" aria-label="Search stock by item, code, NUPCO or batch">${button('search-stock','Search','secondary')}</div></label><label><span>Warehouse</span><select id="srWarehouse" class="sr-filter-select" aria-label="Filter stock by warehouse">${warehouseOptions()}</select></label><label class="sr-show-selected"><input type="checkbox" id="srShowSelected"${state.showSelected ? ' checked' : ''}>Show Selected Stock <span id="srSelectedStockCount">(${itemFirstReplacement()?state.picks.size:currentStocks().length})</span></label></div>`;
   }
   function warehouseOptions() {
     return '<option value="">All Warehouses</option>' + state.warehouses.map(warehouse => `<option value="${esc(warehouse.id)}"${String(warehouse.id) === state.warehouse ? ' selected' : ''}>${esc(warehouse.label || warehouse.name)}</option>`).join('');
@@ -596,7 +709,7 @@
   function stockRowsView() {
     if (!state.showSelected) return state.stockRows;
     // Selected rows remain inspectable across any server search or page.
-    return currentStocks().sort(sourceOrder);
+    return (itemFirstReplacement()?[...state.picks.values()]:currentStocks()).sort(sourceOrder);
   }
   function stockResults() {
     if (state.stockLoading && !state.showSelected) return '<div class="sr-loading" role="status">Loading eligible stock…</div>';
@@ -604,10 +717,10 @@
     const rows = stockRowsView().map(source => {
       const id = currentSourceKey(source), pick = state.picks.get(id), original = isOriginal(source), limit = maxPick(source), value = pick?.quantity ?? '';
       const q = integer(value), invalid = !!pick && (q === null || q < 1n || q > limit);
-      return `<tr id="sr-stock-${idFor(id)}" data-stock-id="${esc(id)}" class="${pick ? 'is-selected' : ''}">${td('select',`<input id="srPickStock-${idFor(id)}" type="checkbox" data-pick-stock="${esc(id)}" aria-label="Select ${esc(source.item_name)}, batch ${esc(source.batch || '—')}, ${esc(source.location || source.warehouse)}"${pick ? ' checked' : ''}${!pick && limit === 0n ? ' disabled' : ''}>`,'sr-select')}${td('item',`${itemName(source)}${cfg.allowed ? `<span class="sr-stock-type${original ? '' : ' is-alternative'}">${original ? 'Original' : 'Alternative'}</span>` : ''}`,'sr-item')}${td('batch',esc(source.batch || '—'),'sr-mono')}${td('mfg',dateText(source.mfg_date))}${td('exp',dateText(source.exp_date))}${td('location',`${esc(source.warehouse || '—')}<small>${esc(source.location || '—')}</small>`)}${td('available',`${fmt(remaining(source))}${state.added.has(id)?`<small class="sr-availability-note">${fmt(state.added.get(id).quantity)} already added</small>`:''}${otherUsage(source)>0n ? `<small class="sr-availability-note">${fmt(otherUsage(source))} selected elsewhere</small>` : ''}`,'sr-number')}${td('quantity',`<input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" id="srStockQty-${idFor(id)}" class="sr-qty-input" data-stock-qty="${esc(id)}" value="${esc(value)}" placeholder="0" aria-label="Delivery Qty for ${esc(source.item_name)}, batch ${esc(source.batch || '—')}, ${esc(source.location)}" aria-invalid="${invalid}"${pick ? '' : ' disabled'}><small class="sr-cell-error" data-stock-error="${esc(id)}"${invalid ? '' : ' hidden'}>${invalid ? `Enter 1–${fmt(limit)}.` : ''}</small>`,'sr-number')}</tr>`;
+      return `<tr id="sr-stock-${idFor(id)}" data-stock-id="${esc(id)}" class="${pick ? 'is-selected' : ''}">${td('select',`<input id="srPickStock-${idFor(id)}" type="checkbox" data-pick-stock="${esc(id)}" aria-label="Select ${esc(source.item_name)}, batch ${esc(source.batch || '—')}, ${esc(source.location || source.warehouse)}"${pick ? ' checked' : ''}${!pick && limit === 0n ? ' disabled' : ''}>`,'sr-select')}${itemFirstReplacement()?'':td('item',`${itemName(source)}${cfg.allowed ? `<span class="sr-stock-type${original ? '' : ' is-alternative'}">${original ? 'Original' : 'Alternative'}</span>` : ''}`,'sr-item')}${td('batch',esc(source.batch || '—'),'sr-mono')}${td('mfg',dateText(source.mfg_date))}${td('exp',dateText(source.exp_date))}${td('location',`${esc(source.warehouse || '—')}<small>${esc(source.location || '—')}</small>`)}${td('available',`${fmt(remaining(source))}${state.added.has(id)?`<small class="sr-availability-note">${fmt(state.added.get(id).quantity)} already added</small>`:''}${otherUsage(source)>0n ? `<small class="sr-availability-note">${fmt(otherUsage(source))} selected elsewhere</small>` : ''}`,'sr-number')}${td('quantity',`<input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" id="srStockQty-${idFor(id)}" class="sr-qty-input" data-stock-qty="${esc(id)}" value="${esc(value)}" placeholder="0" aria-label="Delivery Qty for ${esc(source.item_name)}, batch ${esc(source.batch || '—')}, ${esc(source.location)}" aria-invalid="${invalid}"${pick ? '' : ' disabled'}${itemFirstReplacement()?' readonly':''}><small class="sr-cell-error" data-stock-error="${esc(id)}"${invalid ? '' : ' hidden'}>${invalid ? `Enter 1–${fmt(limit)}.` : ''}</small>`,'sr-number')}</tr>`;
     }).join('');
     const empty = state.showSelected ? 'No stock selected yet.' : 'No eligible stock matches this selection. Try another search or warehouse.';
-    return table('stock',rows || `<tr><td class="sr-empty" colspan="8">${empty}</td></tr>`,'sr-stock-table','Eligible stock batches',{select:'<span class="sr-visually-hidden">Select</span>',available:state.added.size?'Remaining Selectable':'Available Qty',quantity:state.added.size?'Additional Qty':'Delivery Qty'}) + `<div class="sr-pagination"><span>${state.showSelected ? `${currentStocks().length} selected stock positions` : `${state.stockTotal.toLocaleString('en-US')} stock positions · FEFO preferred`}</span>${state.showSelected ? '' : `<div class="sr-pagination-controls">${button('stock-prev','Previous','secondary',`class="sr-button-small"${state.page <= 1 ? ' disabled' : ''}`)}<span>Page ${state.page} of ${state.stockPages}</span>${button('stock-next','Next','secondary',`class="sr-button-small"${state.page >= state.stockPages ? ' disabled' : ''}`)}</div>`}</div>`;
+    return table(itemFirstReplacement()?'replacement_item_stock':'stock',rows || `<tr><td class="sr-empty" colspan="${itemFirstReplacement()?7:8}">${empty}</td></tr>`,itemFirstReplacement()?'sr-stock-table sr-item-first-stock':'sr-stock-table','Eligible stock batches',{select:'<span class="sr-visually-hidden">Select</span>',available:itemFirstReplacement()?'Available Qty':state.added.size?'Remaining Selectable':'Available Qty',quantity:itemFirstReplacement()?'Selected Qty':state.added.size?'Additional Qty':'Delivery Qty'}) + `<div class="sr-pagination"><span>${state.showSelected ? `${itemFirstReplacement()?state.picks.size:currentStocks().length} selected stock positions` : `${state.stockTotal.toLocaleString('en-US')} stock positions · FEFO preferred`}</span>${state.showSelected ? '' : `<div class="sr-pagination-controls">${button('stock-prev','Previous','secondary',`class="sr-button-small"${state.page <= 1 ? ' disabled' : ''}`)}<span>Page ${state.page} of ${state.stockPages}</span>${button('stock-next','Next','secondary',`class="sr-button-small"${state.page >= state.stockPages ? ' disabled' : ''}`)}</div>`}</div>`;
   }
   function groupProducts(stocks) {
     const products = new Map();
@@ -619,9 +732,10 @@
     for (const product of products.values()) product.sources.sort(sourceOrder);
     return [...products.values()];
   }
+  function replacementRequiredText(product){const required=num(state.replacementTargets.get(product.item_id));return `Required: ${fmt(required)}${required>product.quantity?` · Short: ${fmt(required-product.quantity)}`:''}`;}
   function selectedStockSummary() {
-    const stocks = currentStocks();
-    if (!stocks.length) return '';
+    const stocks = itemFirstReplacement()?[...state.added.values()]:currentStocks();
+    if (!stocks.length) return itemFirstReplacement()?'<section class="sr-selected-stock" id="srPreparedResponse"><div class="sr-section-title"><h3>Prepared Response</h3></div><p class="sr-inline-note">Items appear here only after Add to Response.</p></section>':'';
     const products = groupProducts(stocks);
     const batches = new Set(stocks.map(stock=>stock.inventory_id)).size;
     const rows = products.map(product=>{
@@ -633,9 +747,9 @@
         const limit=maxTotalPick(source), q=integer(source.quantity), invalid=q===null||q<1n||q>limit;
         return `<div class="sr-selected-batch" data-selected-batch="${esc(source.allocation_id)}" id="sr-selected-batch-${idFor(activeKey())}-${idFor(source.allocation_id)}"><div><small>Batch Number</small><strong>${esc(source.batch||'—')}</strong></div><div><small>MFG Date</small><span>${dateText(source.mfg_date)}</span></div><div><small>EXP Date</small><span>${dateText(source.exp_date)}</span></div><div><small>Warehouse / Location</small><span>${esc(source.warehouse||'—')}<br>${esc(source.location||'—')}</span></div><label><small>Selected Batch Qty</small><input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" id="srSelectedQty-${idFor(activeKey())}-${idFor(source.allocation_id)}" class="sr-qty-input" data-total-stock="${esc(source.allocation_id)}" value="${esc(source.quantity)}" aria-label="Selected Batch Qty for ${esc(product.item_name)}, batch ${esc(source.batch||'—')}, ${esc(source.location)}" aria-invalid="${invalid}"><small class="sr-cell-error" data-total-error="${esc(source.allocation_id)}"${invalid?'':' hidden'}>${invalid?`Enter 1–${fmt(limit)}.`:''}</small></label>${button('remove-stock','Remove Batch','quiet',`class="sr-button-small" data-stock-id="${esc(source.allocation_id)}" aria-label="Remove batch ${esc(source.batch||'—')} at ${esc(source.location)} for ${esc(product.item_name)}"`)}</div>`;
       }).join('');
-      return `<tr id="srProduct-${idFor(activeKey())}-${idFor(product.item_id)}" data-item-id="${esc(product.item_id)}">${td('item',`<strong>${esc(product.item_name||product.item_code||'Item')}</strong>`,'sr-item')}${td('batches',batches,'sr-number')}${td('quantity',`<span data-product-quantity="${esc(product.item_id)}">${fmt(product.quantity)}</span>`,'sr-number')}${td('action',actions)}</tr><tr id="srProductDetails-${idFor(activeKey())}-${idFor(product.item_id)}" data-product-details="${esc(product.item_id)}"${expanded?'':' hidden'}><td colspan="4"><div class="sr-selected-batches" id="${detailsId}" aria-label="Selected batches for ${esc(product.item_name)}">${details}</div></td></tr>`;
+      return `<tr id="srProduct-${idFor(activeKey())}-${idFor(product.item_id)}" data-item-id="${esc(product.item_id)}">${td('item',`<strong>${esc(product.item_name||product.item_code||'Item')}</strong>`,'sr-item')}${td('batches',batches,'sr-number')}${td('quantity',`<span data-product-quantity="${esc(product.item_id)}">${fmt(product.quantity)}</span>${itemFirstReplacement()?`<small data-product-required="${esc(product.item_id)}">${replacementRequiredText(product)}</small>`:''}`,'sr-number')}${td('action',actions)}</tr><tr id="srProductDetails-${idFor(activeKey())}-${idFor(product.item_id)}" data-product-details="${esc(product.item_id)}"${expanded?'':' hidden'}><td colspan="4"><div class="sr-selected-batches" id="${detailsId}" aria-label="Selected batches for ${esc(product.item_name)}">${details}</div></td></tr>`;
     }).join('');
-    return `<div class="sr-selected-stock"><div class="sr-section-title"><h3>Selected Stock</h3><small>${products.length} ${products.length === 1 ? 'product' : 'products'} · ${batches} ${batches === 1 ? 'batch' : 'batches'}</small></div>${table('selected_stock',rows,'sr-stock-summary-table','Products selected for this response')}</div>`;
+    return `<div class="sr-selected-stock"${itemFirstReplacement()?' id="srPreparedResponse"':''}><div class="sr-section-title"><h3>${itemFirstReplacement()?'Prepared Response':'Selected Stock'}</h3><small>${products.length} ${products.length === 1 ? 'product' : 'products'} · ${batches} ${batches === 1 ? 'batch' : 'batches'}</small></div>${table('selected_stock',rows,'sr-stock-summary-table','Products selected for this response')}</div>`;
   }
   function statsMarkup(cov) {
     return `<div class="sr-stats"><div class="sr-stat"><small>${cfg.allowed ? 'Qty to Cover' : 'Requested Qty'}</small><strong>${fmt(cov.target)}</strong></div><div class="sr-stat"><small>Actual Delivery Qty</small><strong>${fmt(cov.actual)}</strong></div><div class="sr-stat is-covered"><small>Covered Qty</small><strong>${fmt(cov.covered)}</strong></div><div class="sr-stat is-uncovered"><small>Uncovered Requested Qty</small><strong>${fmt(max(0n,cov.requested-cov.covered))}</strong></div></div>`;
@@ -649,22 +763,25 @@
     const editing = !!state.editReturn;
     const methods = !directMode && cfg.allowed && (!state.method || state.methodChooser) ? methodButtons() : '';
     const selectedMethod = state.method && !state.methodChooser;
+    const stockReady = !itemFirstReplacement() || (!!state.replacementItem && state.replacementTargetConfirmed);
     const methodHeading = selectedMethod ? `<div class="sr-method-heading"><span class="sr-method-label">${esc(directMode?deliveryMethodLabel(state.method):methodNames[state.method])}${!directMode&&!cfg.allowed ? ' · Original Only' : ''}</span>${directMode?'':cfg.allowed ? button('change-method','Change Method','quiet','class="sr-button-small"') : (state.method === 'unable' ? button('method','Select Original Stock','secondary','data-method="original" class="sr-button-small"') : button('method','Unable to Deliver','danger','data-method="unable" class="sr-button-small"'))}</div>` : '';
-    const current = state.method === 'unable' ? `<div class="sr-unable"><label class="sr-field"><span>Reason for being unable to provide ${state.planning === 'group' ? 'these items' : 'this item'}</span><textarea id="srUnableReason" maxlength="2000" rows="3" placeholder="Explain why the requested stock cannot be supplied">${esc(state.reason)}</textarea></label><p class="sr-inline-note">No stock or covered quantity will be proposed for this selection.</p></div>` : `${selectedMethod && !state.summaryMode ? `${state.added.size?'<p class="sr-inline-note">Enter additional quantities. Previously added stock remains in Selected Stock below.</p>':''}${stockToolbar()}<div id="srStockResults">${stockResults()}</div>`:''}<div id="srSelectedProducts">${selectedStockSummary()}</div>${selectedMethod?`<div id="srCoverageEditor">${coverageEditor(coverage())}</div><div id="srStockStats">${statsMarkup(coverage())}</div>`:''}`;
+    const current = state.method === 'unable' ? `<div class="sr-unable"><label class="sr-field"><span>Reason for being unable to provide ${state.planning === 'group' ? 'these items' : 'this item'}</span><textarea id="srUnableReason" maxlength="2000" rows="3" placeholder="Explain why the requested stock cannot be supplied">${esc(state.reason)}</textarea></label><p class="sr-inline-note">No stock or covered quantity will be proposed for this selection.</p></div>` : `${selectedMethod?replacementTargetMarkup():''}${selectedMethod && !itemFirstReplacement() && stockReady && !state.summaryMode ? `${state.added.size?'<p class="sr-inline-note">Enter additional quantities. Previously added stock remains in Selected Stock below.</p>':''}${stockToolbar()}<div id="srStockResults">${stockResults()}</div>`:''}<div id="srSelectedProducts">${selectedStockSummary()}</div>${selectedMethod?`<div id="srCoverageEditor">${coverageEditor(coverage())}</div><div id="srStockStats">${statsMarkup(coverage())}</div>`:''}`;
     const nextLabel = editing ? 'Save Changes' : state.index === expectedKeys().length-1 ? 'Continue to Review →' : 'Next Item →';
-    const controls = state.summaryMode ? `${state.method!=='unable'?button('add-more','+ Add More Stock','secondary','id="srAddMoreStock"'):''}${button('finish-item',nextLabel,'primary','id="srFinishItem" disabled')}` : `${state.addedOnce?button('show-stock-summary','View Selected Stock','secondary','id="srViewSelectedStock"'):''}${button('add-response','Add to Response','primary','id="srAddResponse" disabled')}`;
+    const controls = itemFirstReplacement() && selectedMethod ? `${state.summaryMode?button('add-more','+ Add More Stock','secondary','id="srAddMoreStock"'):''}${button('continue-review',editing?'Save Changes':'Continue to Review','primary','id="srContinueReview"')}` : state.summaryMode ? `${state.method!=='unable'?button('add-more','+ Add More Stock','secondary','id="srAddMoreStock"'):''}${button('finish-item',nextLabel,'primary','id="srFinishItem" disabled')}` : `${state.addedOnce?button('show-stock-summary','View Selected Stock','secondary','id="srViewSelectedStock"'):''}${button('add-response','Add to Response','primary','id="srAddResponse" disabled')}`;
     stage.innerHTML = `<div class="sr-panel-body">${header('Select Stock',state.planning === 'group' ? 'Add stock to the shared group, then continue when the group is ready.' : 'Add stock to this item, then choose when to continue.')}${editing ? `<div class="sr-edit-banner"><span>Editing a prepared selection. Your active item is preserved until you save or cancel this edit.</span>${button('cancel-edit','Cancel Edit','secondary','class="sr-button-small"')}</div>` : ''}${targetHeader()}${methodHeading}${methods}${current}<p class="sr-coverage-error" id="srStockProblem" role="status" hidden></p>${changedSelectionsMarkup()}<div id="srHistory">${historyMarkup()}</div></div>${foot(controls)}`;
     updateStockComputed();
   }
   async function fetchStock(page = 1) {
     if (!cfg || !['original','replacement'].includes(state.method)) return;
+    if(itemFirstReplacement()&&(!state.replacementItem||!state.replacementTargetConfirmed||state.methodChooser||state.summaryMode))return;
     const current = generation, token = ++stockSequence; stockAbort?.abort(); stockAbort = new AbortController();
     state.page = page; state.stockLoading = true; state.stockError = '';
     const host = document.getElementById('srStockResults'); if (host) host.innerHTML = stockResults();
     try {
-      const data = await jsonRequest(getUrl('stock',{line_keys:targetLines().map(line=>line.key).join(','), po_id:state.selectedPo,method:state.method,q:state.search,warehouse_id:state.warehouse,page,...(directMode?{sources:JSON.stringify(cfg.sources.map(source=>({kind:source.kind,id:source.id}))),booking_header_id:cfg.booking_header_id||bootstrap.booking_header_id,request_id:cfg.request_id||bootstrap.request_id,holding_id:cfg.holding_id||bootstrap.holding_id,holding_scope:cfg.holding_scope||bootstrap.holding_scope}:{})}), {signal:stockAbort.signal});
+      const data = await jsonRequest(getUrl('stock',{line_keys:targetLines().map(line=>line.key).join(','), po_id:state.selectedPo,method:state.method,q:state.search,warehouse_id:state.warehouse,page,...(itemFirstReplacement()?{item_id:state.replacementItem.item_id}:{}),...(directMode?{sources:JSON.stringify(cfg.sources.map(source=>({kind:source.kind,id:source.id}))),booking_header_id:cfg.booking_header_id||bootstrap.booking_header_id,request_id:cfg.request_id||bootstrap.request_id,holding_id:cfg.holding_id||bootstrap.holding_id,holding_scope:cfg.holding_scope||bootstrap.holding_scope}:{})}), {signal:stockAbort.signal});
       if (current !== generation || token !== stockSequence || disposed) return;
       state.stockRows = (data.rows || data.items || []).map(normalizeSource);
+      if(itemFirstReplacement()){state.stockRows=state.stockRows.filter(stock=>stock.item_id===state.replacementItem.item_id);state.replacementStockLoaded=true;if(!state.search&&!state.warehouse&&data.total_qty!=null)state.replacementStockAvailable=String(data.total_qty);}
       state.stockTotal = Math.max(0,Number(data.total)||0); state.stockPages = Math.max(1,Number(data.pages)||1);
       state.page = Math.max(1,Number(data.page)||page); state.perPage = Math.max(1,Number(data.per_page)||10);
       if (data.warehouses) state.warehouses = data.warehouses.map(w=>({id:String(w.id),label:w.label || w.name || w.warehouse_name}));
@@ -678,6 +795,7 @@
     finally {
       if (token === stockSequence && current === generation && !disposed) {
         state.stockLoading = false;
+        if(itemFirstReplacement()&&!state.stockError)reallocateReplacementPicks();
         const next = document.getElementById('srStockResults'); if (next) next.innerHTML = stockResults();
         const warehouses = document.getElementById('srWarehouse'); if (warehouses) warehouses.innerHTML = warehouseOptions();
         updateStockComputed();
@@ -687,16 +805,18 @@
   function refreshStockRows() { const host = document.getElementById('srStockResults'); if (host) host.innerHTML = stockResults(); }
   function updateStockComputed() {
     if (state.step !== 3) return;
+    updateReplacementCounter();
     const cov = coverage();
     const products = document.getElementById('srSelectedProducts');
     if (products) {
       if (!products.contains(document.activeElement)) products.innerHTML = selectedStockSummary();
       else {
-        for (const product of groupProducts(cov.stocks)) {
+        for (const product of groupProducts(itemFirstReplacement()?[...state.added.values()]:cov.stocks)) {
           const total=[...products.querySelectorAll('[data-product-quantity]')].find(el=>el.dataset.productQuantity===product.item_id);
           if(total)total.textContent=fmt(product.quantity);
+          if(itemFirstReplacement()){const required=[...products.querySelectorAll('[data-product-required]')].find(el=>el.dataset.productRequired===product.item_id);if(required)required.textContent=replacementRequiredText(product);}
         }
-        for (const stock of cov.stocks) {
+        for (const stock of (itemFirstReplacement()?[...state.added.values()]:cov.stocks)) {
           const input=[...products.querySelectorAll('[data-total-stock]')].find(el=>el.dataset.totalStock===stock.allocation_id);
           const error=[...products.querySelectorAll('[data-total-error]')].find(el=>el.dataset.totalError===stock.allocation_id);
           const q=integer(stock.quantity),limit=maxTotalPick(stock),invalid=q===null||q<1n||q>limit;
@@ -718,25 +838,26 @@
       }
     }
     const stats = document.getElementById('srStockStats'); if (stats) stats.innerHTML = statsMarkup(cov);
-    const count = document.getElementById('srSelectedStockCount'); if (count) count.textContent = `(${cov.stocks.length})`;
+    const count = document.getElementById('srSelectedStockCount'); if (count) count.textContent = `(${itemFirstReplacement()?state.picks.size:cov.stocks.length})`;
     for (const row of stage.querySelectorAll('[data-stock-id]')) {
       const source = state.picks.get(row.dataset.stockId) || state.stockRows.find(s=>currentSourceKey(s) === row.dataset.stockId) || state.added.get(row.dataset.stockId);
       if (!source) continue;
       const pick = state.picks.get(row.dataset.stockId), q = integer(pick?.quantity), limit = maxPick(source);
       const input = row.querySelector('[data-stock-qty]'), check = row.querySelector('[data-pick-stock]'), error = row.querySelector('[data-stock-error]');
       const invalid = !!pick && (q === null || q < 1n || q > limit);
-      if (check) {check.disabled = !pick && limit === 0n;check.checked = !!pick;}
-      if (input) {input.disabled = !pick; input.setAttribute('aria-invalid',String(invalid));}
+      if (check) {check.disabled = itemFirstReplacement()&&!state.replacementTargetConfirmed || !pick && limit === 0n;check.checked = !!pick;}
+      if (input) {if(itemFirstReplacement())input.value=pick?.quantity??'';input.disabled = !pick; input.setAttribute('aria-invalid',String(invalid));}
       if (error) {error.hidden = !invalid;error.textContent = invalid ? `Enter 1–${fmt(limit)}.` : '';}
     }
     const errors = stockProblems(state.summaryMode), add = document.getElementById('srAddResponse');
-    if (add) add.disabled = errors.length > 0 || !!state.methodChooser || (state.method!=='unable' && !state.picks.size);
+    if (add) add.disabled = state.busy || errors.length > 0 || !!state.methodChooser || (state.method!=='unable' && !state.picks.size);
+    const review=document.getElementById('srContinueReview');if(review)review.disabled=state.busy||!!state.methodChooser;
     const next=document.getElementById('srFinishItem');
     if(next)next.disabled=errors.length>0||!!state.methodChooser||!state.addedOnce;
     const view=document.getElementById('srViewSelectedStock');
     if(view)view.disabled=state.picks.size>0||!!state.methodChooser;
     const problem = document.getElementById('srStockProblem');
-    const show = cov.stocks.length > 0 && state.method !== 'unable' && errors.length > 0;
+    const show = cov.stocks.length > 0 && state.method !== 'unable' && errors.length > 0 && (!itemFirstReplacement()||state.summaryMode||state.picks.size>0||state.replacementTargetConfirmed);
     if (problem) {problem.hidden = !show;problem.textContent = show ? errors.join('\n') : '';}
   }
   function batchDetails(product, planKey, context) {
@@ -787,6 +908,7 @@
     state.method = fixedDeliveryMethod() || (cfg.allowed ? '' : 'original'); state.methodChooser = false; state.picks = new Map(); state.added = new Map(); state.summaryMode=false; state.addedOnce=false; state.expandedProducts=new Set(); state.declared = new Map(); state.reason = '';
     state.search = ''; state.warehouse = ''; state.showSelected = false; state.page = 1; state.stockRows = []; state.stockTotal = 0; state.stockPages = 1; state.stockError = ''; state.stockLoading = false;
     state.composerKey=activeKey();
+    if(standardPoRequest())resetReplacementPicker();else{state.replacementTarget='';state.replacementTargetConfirmed=false;}state.replacementTargets=new Map();
   }
   function chooseMethod(method) {
     if(directMode&&fixedDeliveryMethod()&&method!==fixedDeliveryMethod())return;
@@ -796,30 +918,60 @@
     const originals = originalIds();
     const incompatible=currentStocks().some(pick=>method==='unable'||(method==='original'&&!originals.has(pick.item_id)));
     if(incompatible){message('The selected supply method is incompatible with stock already selected. Remove the incompatible stock explicitly, or keep the current method. Your stock selections have been preserved.',true);return;}
+    if(method!==state.method&&state.picks.size&&standardPoRequest()&&(method==='replacement'||state.method==='replacement')){message('Add or remove the current batch selection before changing the supply method.',true);return;}
+    const oldMethod=state.method;
     rememberAction();
     if(method==='original'&&state.planning==='group'&&!cfg.preparation_groups?.length){state.planning='item';state.index=0;state.composerKey=activeKey();}
     state.method = method; state.methodChooser = false; state.stockRows = []; state.page = 1; state.stockError = '';
+    if(oldMethod!==method&&standardPoRequest()){resetReplacementPicker();if(itemFirstReplacement())state.replacementTargets=new Map([...itemTotals(state.added.values())].map(([id,q])=>[id,String(q)]));}
+    else if(itemFirstReplacement())state.replacementStockLoaded=false;
     state.summaryMode=false;
     message(); renderStock();
     if (method !== 'unable') fetchStock(1);
   }
-  function addResponse() {
-    if(state.summaryMode)return;
+  async function addResponse() {
+    if(state.summaryMode||state.busy)return;
     const errors = stockProblems(false);
     if(state.method!=='unable'&&!state.picks.size)errors.push('Select additional stock to add to this response.');
     if (errors.length) {message(errors.join('\n'),true);return;}
+    if(itemFirstReplacement()){
+      const selected=sum([...state.picks.values()].map(stock=>stock.quantity)),required=num(state.replacementTarget);
+      if(selected<required&&!window.confirm(`Only ${fmt(selected)} of ${fmt(required)} required units are selected. Add this partial quantity? Original coverage must be reviewed separately.`))return;
+      const id=state.replacementItem.item_id;
+      const targets=new Map(state.replacementTargets);
+      targets.set(id,String(max(num(targets.get(id)),(itemTotals(state.added.values()).get(id)||0n)+required)));
+      const candidate=currentPlan(targets),content=payload([...orderedPlans().filter(plan=>plan.key!==candidate.key),candidate]);
+      content.current_plan_key=candidate.key;
+      const current=generation;
+      state.busy=true;stage.inert=true;root.setAttribute('aria-busy','true');updateStockComputed();message();
+      const add=document.getElementById('srAddResponse');if(add)add.textContent='Checking Stock…';
+      try {
+        const checked=await jsonRequest(getUrl('validate_stock'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf},body:JSON.stringify(content)});
+        if(disposed||current!==generation)return;
+        const balances=new Map((checked.stocks||[]).map(stock=>[String(stock.allocation_id),String(stock.available_qty)]));
+        const stocks=[...state.stockRows,...state.added.values(),...state.picks.values(),...[...state.composers.values()].flatMap(editor=>[...editor.added.values(),...editor.picks.values()]),...[...state.prepared.values()].flatMap(plan=>plan.stocks)];
+        for(const stock of stocks)if(balances.has(stock.allocation_id))stock.available_qty=balances.get(stock.allocation_id);
+        state.replacementTargets=targets;
+        state.added=new Map(currentStocks().map(stock=>[currentSourceKey(stock),{...stock,quantity:String(num(stock.quantity))}]));
+        state.picks=new Map();state.addedOnce=true;state.summaryMode=false;resetReplacementPicker();message();
+      } catch(error) {
+        if(!disposed&&current===generation)message(error.message,true);
+      } finally {
+        stage.inert=false;
+        if(!disposed&&current===generation){state.busy=false;root.setAttribute('aria-busy','false');renderStock();if(!state.replacementItem)document.getElementById('srReplacementQuery')?.focus();}
+      }
+      return;
+    }
     rememberAction();
     state.added=new Map(currentStocks().map(stock=>[currentSourceKey(stock),{...stock,quantity:String(num(stock.quantity))}]));
     state.picks=new Map();state.summaryMode=true;state.addedOnce=true;message();renderStock();
     document.getElementById('srSelectedProducts')?.scrollIntoView({behavior:'smooth',block:'nearest'});
   }
-  function finishItem() {
-    if(!state.summaryMode||!state.addedOnce)return;
-    const errors=stockProblems();
-    if(errors.length){message(errors.join('\n'),true);return;}
+  function currentPlan(replacementTargets=state.replacementTargets) {
     const lines = targetLines(), cov = coverage();
-    const plan = {
+    return {
       key:activeKey(), method:state.method,
+      ...(itemFirstReplacement()?{replacement_item_targets:[...replacementTargets].filter(([id])=>cov.stocks.some(stock=>stock.item_id===id)).map(([item_id,required_qty])=>({item_id,required_qty}))}:{}),
       originals:lines.map(line=>({key:line.key,qty_to_cover:String(target(line)),covered_qty:state.method === 'unable' ? '0' : String(cov.coveredBy.get(line.key)||0n)})),
       stocks:state.method === 'unable' ? [] : currentStocks().map(stock=>({...stock,quantity:String(num(stock.quantity))})).sort(sourceOrder),
       reason:state.method === 'unable' ? state.reason.trim() : (directMode?cfg.additional_reason||state.reason.trim():''),
@@ -828,6 +980,26 @@
       booking_id:directMode?cfg.preparation_groups?.find(group=>group.key===activeKey())?.booking_id||null:null,
       offer_line_id:directMode?cfg.preparation_groups?.find(group=>group.key===activeKey())?.offer_line_id||null:null
     };
+  }
+  function continueReplacementReview() {
+    if(!itemFirstReplacement()||state.busy)return;
+    if(state.picks.size||state.replacementItem){message('The current replacement item has not been added. Choose Add to Response, or use Change Item to clear this selection before continuing. Previously added items are preserved.',true);return;}
+    const errors=stockProblems(true);
+    if(!state.addedOnce||!state.added.size)errors.push('Add at least one replacement item to the prepared response before continuing.');
+    if(errors.length){message([...new Set(errors)].join('\n'),true);return;}
+    const plan=currentPlan();state.prepared.set(plan.key,plan);keepComposer();message();
+    if(state.editReturn){restoreEditor(true);return;}
+    const missing=expectedKeys().findIndex(key=>!state.prepared.has(key));
+    if(missing>=0){rememberAction();state.index=missing;loadComposer(activeKey());renderStock();message('Complete the remaining requested item before continuing to Review. Your prepared replacement items have been retained.',true);if(state.method&&state.method!=='unable'&&!state.methodChooser&&!state.summaryMode)fetchStock();return;}
+    const problems=preparationProblems();
+    if(problems.length){message(problems.join('\n'),true);return;}
+    rememberAction();state.step=4;render();stage.scrollIntoView({behavior:'smooth',block:'start'});
+  }
+  function finishItem() {
+    if(!state.summaryMode||!state.addedOnce)return;
+    const errors=stockProblems();
+    if(errors.length){message(errors.join('\n'),true);return;}
+    const plan=currentPlan();
     state.prepared.set(plan.key,plan); message();
     keepComposer();
     if (state.editReturn) {restoreEditor(true);return;}
@@ -840,6 +1012,7 @@
   function editorSnapshot() {
     return {
       step:state.step, index:state.index, activeKey:activeKey(), composerKey:state.composerKey, method:state.method, methodChooser:state.methodChooser,
+      ...composerCopy(),
       picks:new Map([...state.picks].map(([id,pick])=>[id,{...pick}])), declared:new Map(state.declared), reason:state.reason,
       added:new Map([...state.added].map(([id,pick])=>[id,{...pick}])),summaryMode:state.summaryMode,addedOnce:state.addedOnce,expandedProducts:new Set(state.expandedProducts),
       search:state.search,warehouse:state.warehouse,showSelected:state.showSelected,page:state.page,
@@ -853,6 +1026,7 @@
     keepComposer();state.editReturn = {...editorSnapshot(),navigation:[...state.navigation]}; state.navigation=[];stockAbort?.abort(); stockSequence+=1;
     state.step = 3; state.index = Math.max(0,expectedKeys().indexOf(plan.key));
     state.method = plan.method; state.methodChooser = false;
+    if(standardPoRequest())resetReplacementPicker();else{state.replacementTarget=plan.required_stock_qty||'';state.replacementTargetConfirmed=!!plan.required_stock_qty;}state.replacementTargets=new Map((plan.replacement_item_targets||[]).map(row=>[String(row.item_id),String(row.required_qty)]));
     state.composerKey=key;
     state.picks=new Map();state.added=new Map(plan.stocks.map(stock=>[currentSourceKey(stock),{...stock}]));state.summaryMode=true;state.addedOnce=true;state.expandedProducts=new Set();
     state.declared = new Map(plan.originals.map(original=>[original.key,original.covered_qty])); state.reason = plan.reason;
@@ -883,13 +1057,15 @@
     state.editReturn = null;message();render();
     if (state.step === 3 && state.method && state.method !== 'unable' && !state.summaryMode) fetchStock(state.page);
   }
-  function payload() {
+  function payload(plans=orderedPlans()) {
     if(directMode)return directPayload();
     return {
       workflow:'STOCK_RESPONSE_V3', context_token:cfg.context_token, version:cfg.version, workflow_cycle:cfg.workflow_cycle,
       celiac_po_id:state.selectedPo || null, delivery_timing:deliveryTiming(), warehouse_reply_remarks:state.warehouseRemarks.trim(),
-      plans:orderedPlans().map(plan=>({
+      plans:plans.map(plan=>({
         key:plan.key, method:plan.method, originals:plan.originals.map(original=>({...original})), reason:plan.reason,
+        ...(plan.required_stock_qty?{required_stock_qty:plan.required_stock_qty}:{}),
+        ...(plan.replacement_item_targets?{replacement_item_targets:plan.replacement_item_targets.map(row=>({...row}))}:{}),
         stocks:plan.stocks.map(stock=>({allocation_id:stock.allocation_id,inventory_id:stock.inventory_id,item_id:stock.item_id,location_id:stock.location_id,quantity:stock.quantity}))
       }))
     };
@@ -962,19 +1138,30 @@
     }
     if (action === 'edit-delivery-date') {rememberAction();state.step=2;render();return;}
     if (action === 'method') {chooseMethod(control.dataset.method);return;}
-    if (action === 'change-method') {if(directMode){showDirectRequirements();return;}rememberAction();state.methodChooser=true;state.summaryMode=false;renderStock();return;}
+    if (action === 'apply-replacement-target') {applyReplacementTarget();return;}
+    if(action==='replacement-search'){searchReplacementItems(1);return;}
+    if(action==='replacement-prev'&&state.replacementItemPage>1){searchReplacementItems(state.replacementItemPage-1);return;}
+    if(action==='replacement-next'&&state.replacementItemPage<state.replacementItemPages){searchReplacementItems(state.replacementItemPage+1);return;}
+    if(action==='replacement-item'){chooseReplacementItem(control.dataset.itemId);return;}
+    if(action==='change-replacement-item'&&itemFirstReplacement()){
+      if(state.picks.size&&!window.confirm('Discard only the current unadded batch selection and choose another item? Previously added items are kept.'))return;
+      state.picks.clear();resetReplacementPicker();message();renderStock();return;
+    }
+    if (action === 'change-method') {if(directMode){showDirectRequirements();return;}stockAbort?.abort();stockSequence+=1;state.stockLoading=false;state.replacementItemLoading=false;rememberAction();state.methodChooser=true;state.summaryMode=false;renderStock();return;}
     if (action === 'search-stock') {state.search=document.getElementById('srStockSearch')?.value.trim()||'';fetchStock(1);return;}
     if (action === 'retry-stock') {fetchStock(state.page);return;}
     if (action === 'stock-prev' && state.page>1) {fetchStock(state.page-1);return;}
     if (action === 'stock-next' && state.page<state.stockPages) {fetchStock(state.page+1);return;}
     if (action === 'remove-product') {
       if(!approvedPlan()?.allow_partial&&(approvedPlan()?.stocks||[]).some(stock=>stock.item_id===control.dataset.itemId)){message('This product includes existing approved allocations. Preserve those quantities and add the missing stock.',true);return;}
-      for(const collection of [state.picks,state.added])for(const [id,stock] of collection)if(stock.item_id===control.dataset.itemId)collection.delete(id);
+      for(const collection of (itemFirstReplacement()?[state.added]:[state.picks,state.added]))for(const [id,stock] of collection)if(stock.item_id===control.dataset.itemId)collection.delete(id);
+      if(itemFirstReplacement()){pruneReplacementTargets();reallocateReplacementPicks();}
       document.getElementById('srSelectedProducts').innerHTML=selectedStockSummary();refreshStockRows();updateStockComputed();return;
     }
     if (action === 'remove-stock') {
       if(!approvedPlan()?.allow_partial&&(approvedPlan()?.stocks||[]).some(stock=>stock.allocation_id===control.dataset.stockId)){message('This batch is already allocated to the booking. Its approved quantity must be preserved.',true);return;}
-      state.picks.delete(control.dataset.stockId);state.added.delete(control.dataset.stockId);
+      if(!itemFirstReplacement())state.picks.delete(control.dataset.stockId);state.added.delete(control.dataset.stockId);
+      if(itemFirstReplacement()){pruneReplacementTargets();reallocateReplacementPicks();}
       document.getElementById('srSelectedProducts').innerHTML=selectedStockSummary();refreshStockRows();updateStockComputed();return;
     }
     if (action === 'toggle-product' || action === 'edit-product') {
@@ -988,6 +1175,7 @@
     if (action === 'add-more') {rememberAction();state.summaryMode=false;state.showSelected=false;message();renderStock();fetchStock(state.page);return;}
     if (action === 'show-stock-summary' && !state.picks.size) {rememberAction();state.summaryMode=true;message();renderStock();return;}
     if (action === 'finish-item') {finishItem();return;}
+    if (action === 'continue-review') {continueReplacementReview();return;}
     if (action === 'edit-plan') {editPlan(control.dataset.planKey);return;}
     if (action === 'cancel-edit') {restoreEditor();return;}
     if (action === 'send-response') {sendResponse();return;}
@@ -1017,20 +1205,24 @@
     if (el.id==='srWarehouse') {state.warehouse=el.value;fetchStock(1);return;}
     if (el.id==='srShowSelected') {state.showSelected=el.checked;refreshStockRows();return;}
     if (el.matches('[data-pick-stock]')) {
+      if(itemFirstReplacement()&&(!state.replacementItem||!state.replacementTargetConfirmed||state.stockLoading||state.stockError)){refreshStockRows();return;}
       const id=el.dataset.pickStock;
-      if(el.checked){const source=state.stockRows.find(row=>currentSourceKey(row)===id)||state.picks.get(id)||state.added.get(id);if(source){const limit=maxPick(source);if(limit>0n)state.picks.set(id,{...source,quantity:String(state.method==='original'&&isOriginal(source)?limit:1n)});}}
+      if(el.checked){const source=state.stockRows.find(row=>currentSourceKey(row)===id)||state.picks.get(id)||state.added.get(id);if(source){const limit=maxPick(source);if(limit>0n)state.picks.set(id,{...source,quantity:String(itemFirstReplacement()||state.method==='original'&&isOriginal(source)?limit:1n)});}}
       else state.picks.delete(id);
+      if(itemFirstReplacement())reallocateReplacementPicks();
       refreshStockRows();updateStockComputed();
     }
   });
   root.addEventListener('input',event=>{
     if(!cfg||state.busy||state.pdfBusy)return;
     const el=event.target;
+    if(el.id==='srReplacementQuery'&&itemFirstReplacement()){stockAbort?.abort();stockSequence+=1;state.replacementQuery=el.value;state.replacementItems=[];state.replacementItemLoading=false;state.replacementItemSearched=false;state.replacementItemError='';state.replacementItemPage=1;state.replacementItemPages=1;const host=document.getElementById('srReplacementItemResults');if(host)host.innerHTML=replacementItemResults();const search=document.querySelector('[data-action="replacement-search"]');if(search)search.disabled=false;return;}
+    if(el.id==='srReplacementTarget'&&itemFirstReplacement()){state.replacementTarget=el.value;state.replacementTargetConfirmed=false;if(state.stockLoading){stockAbort?.abort();stockSequence+=1;state.stockLoading=false;state.replacementStockLoaded=false;}updateStockComputed();return;}
     if(el.matches('[data-cover-line]')){state.covers.set(el.dataset.coverLine,el.value);updateSelection();}
-    else if(el.matches('[data-stock-qty]')){const pick=state.picks.get(el.dataset.stockQty);if(pick){pick.quantity=el.value;updateStockComputed();}}
+    else if(el.matches('[data-stock-qty]')){if(itemFirstReplacement())return;const pick=state.picks.get(el.dataset.stockQty);if(pick){pick.quantity=el.value;updateStockComputed();}}
     else if(el.matches('[data-total-stock]')){
       const id=el.dataset.totalStock,stock=state.added.get(id)||state.picks.get(id);
-      if(stock){stock.quantity=el.value;if(state.added.has(id))state.picks.delete(id);refreshStockRows();updateStockComputed();}
+      if(stock){stock.quantity=el.value;if(itemFirstReplacement()){reallocateReplacementPicks();}else if(state.added.has(id))state.picks.delete(id);refreshStockRows();updateStockComputed();}
     }
     else if(el.matches('[data-covered-line]')){state.declared.set(el.dataset.coveredLine,el.value);updateStockComputed();}
     else if(el.id==='srActualDeliveryDate'){state.from=el.value;state.to=el.value;updateDate();}
@@ -1040,6 +1232,8 @@
   });
   root.addEventListener('keydown',event=>{
     if(event.key!=='Enter'||!cfg||state.busy)return;
+    if(event.target.id==='srReplacementTarget'){event.preventDefault();applyReplacementTarget();return;}
+    if(event.target.id==='srReplacementQuery'){event.preventDefault();searchReplacementItems(1);return;}
     if(event.target.id==='srStockSearch'){event.preventDefault();state.search=event.target.value.trim();fetchStock(1);}
     if(event.target.id==='srPoQuery'){event.preventDefault();fetchPos(1);}
   });

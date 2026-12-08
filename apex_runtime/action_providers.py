@@ -181,9 +181,22 @@ def receiving(ctx):
     m=ctx.module('modules.shipments.models'); S=m.Shipment; R=m.WarehouseReceipt
     D=ctx.module('modules.procurement.models').PurchaseOrderDispatch
     totals=select(R.shipment_id,func.sum(R.received_qty).label('received')).group_by(R.shipment_id).subquery('actions_received')
-    return select(*columns(S.id,S.shipment_ref,literal('Awaiting receipt'),S.updated_at)).join(D,D.id==S.dispatch_id).outerjoin(totals,totals.c.shipment_id==S.id).where(
+    statement = select(*columns(S.id,S.shipment_ref,literal('Awaiting receipt'),S.updated_at)).join(D,D.id==S.dispatch_id).outerjoin(totals,totals.c.shipment_id==S.id).where(
         S.is_active.is_(True),D.is_active.is_(True),S.status.in_(('CLEARED_FROM_PORT','ARRIVED_AT_WAREHOUSE','RECEIVED_IN_WAREHOUSE')),
         func.coalesce(totals.c.received,0)<S.shipped_qty)
+    if ctx.workspace == 'life':
+        statement = statement.where(S.arrival_workspace == 'life')
+    return statement
+
+
+def incoming_receiving(ctx):
+    if not ctx.permitted('warehouse_receipt'):return None
+    H = ctx.module('modules.warehouse_receipts.intercompany_models').IncomingShipment
+    return select(*columns(H.id,H.source_reference,
+        case((H.arrival_date.is_(None),'Awaiting arrival'),else_='Awaiting receipt'),
+        H.updated_at,cycle=H.route_version)).where(H.status=='ACTIVE',
+        or_(and_(H.physical_status=='CLEARED_FROM_PORT',H.verification['ready'].as_boolean().is_(True)),
+            H.physical_status=='ARRIVED_AT_WAREHOUSE'))
 
 
 def allocation(ctx):
@@ -225,6 +238,9 @@ def register_defaults(register):
     add('ready.review','procurement','Ready to Ship','Review changed Ready entries',partial(ready,review=True),'ready_to_ship.list_ready','ready_to_ship.ready_entry','ready_line_id',{'ready_line':'id','purchase_order':'parent_id'},permission=('procurement_ready_release',),params={'status':'REVIEW_REQUIRED'},unit='entries',destination_predicates={'ready_line':partial(ready_pending,review=True)})
     add('shipments.confirm','shipments','Shipments','Confirm shipment movement / clearance',shipments,'shipments.upcoming_shipments',argument='open',targets={'shipment':'id'},permission=('procurement_upcoming_shipments',))
     add('warehouse.receive','warehouse','Warehouse','Receive arriving shipments',receiving,'warehouse_receipts.list_receipts',argument='open_shipment',targets={'shipment':'id'},permission=('warehouse_receipt',))
+    add('warehouse.incoming_life','warehouse','Warehouse','Receive Sierra Life shipments',incoming_receiving,
+        'warehouse_receipts.list_receipts','warehouse_receipts.list_receipts','open_incoming',
+        {'incoming_shipment':'id'},workspaces=HC,permission=('warehouse_receipt',))
     add('inventory.allocate','inventory','Inventory','Allocate received stock',allocation,'inventory.pending_allocation','inventory.allocate_pending_line','line_id',{'inbound_receipt_line':'id'},permission=('pending_allocation',),unit='lines')
     add('sales.approval','operations','Sales Orders','Review submitted Sales Orders',sales_approval,'operations.sales_approvals','operations.approval_details','request_id',{'sales_approval':'id'},permission=('operations_order_tracking',))
     from .action_specialized import register_specialized

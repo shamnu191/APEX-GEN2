@@ -3,7 +3,7 @@
 {% block extra_head %}
 {{ super() }}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/historical_openings.css') }}?v=0101">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/sales_po_smart_import.css') }}?v=0115">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/sales_po_smart_import.css') }}?v=0288">
 {% endblock %}
 {% block content %}
 <div id="salesPoImportWorkspace" data-root="{{ url_for('historical_openings.workspace') }}" data-user="{{ current_user.id }}">
@@ -71,16 +71,17 @@
     <div class="panel-head"><div><p class="eyebrow">SALES ORDERS</p><h2 id="poImportConfirmTitle">Confirm Sales PO Update</h2></div></div>
     <p id="poImportConfirmFile" class="cell-secondary"></p>
     <dl id="poImportConfirmSummary" class="po-import-confirm-summary"></dl>
+    <section id="poImportRoutingImpact" class="po-import-routing-impact" aria-labelledby="poImportRoutingTitle" hidden></section>
     <p id="poImportConfirmText">Confirm applying these validated changes to the existing Sales Orders? <strong>Confirm Update changes the centralized database.</strong> Existing lines will receive the reviewed field changes, and valid new lines will be inserted.</p>
     <p id="poImportConfirmRemaining" class="po-import-target-help" hidden>Apply the reviewed historical corrections. Invoiced and Remaining corrections do not change Ordered Qty or physical stock. Existing invoices, bookings and holds are preserved.</p>
     <p class="cell-secondary">All rows must pass validation. The complete update is checked again and committed together.</p>
-    <label class="form-field" id="poImportReasonField" hidden><span>Correction reason *</span><input id="poImportCorrectionReason" maxlength="2000" placeholder="Explain the quantity or DOE correction"></label><p id="poImportReasonError" role="alert" class="opening-message is-error" hidden></p>
+    <label class="form-field" id="poImportReasonField" hidden><span>Correction reason *</span><input id="poImportCorrectionReason" maxlength="2000" placeholder="Explain the PO classification, quantity or DOE correction"></label><p id="poImportReasonError" role="alert" class="opening-message is-error" hidden></p>
     <div class="form-actions"><button id="poImportConfirmBack" class="btn btn-ghost" type="button" autofocus>Cancel</button><button id="poImportConfirmApply" class="btn btn-primary" type="button">Confirm Update</button></div>
   </dialog>
 </div>
 {% if can_reconcile %}{% include 'historical_openings/_business_opening_review.html' %}{% endif %}
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/sales_po_smart_import.js') }}?v=0281" defer></script>
+<script src="{{ url_for('static', filename='js/sales_po_smart_import.js') }}?v=0288" defer></script>
 {% if can_reconcile %}<script src="{{ url_for('static', filename='js/historical_opening_review.js') }}?v=0156" defer></script>{% endif %}
 {% endblock %}

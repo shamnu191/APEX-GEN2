@@ -29,8 +29,13 @@ def _payload(row):
     shipment = row.shipment
     item = row.item
     shipment_line = receipt.shipment_line if receipt else None
+    incoming_batch = receipt.incoming_batch if receipt and receipt.incoming_batch_id else None
+    incoming_line = incoming_batch.line if incoming_batch else None
+    incoming_shipment = incoming_line.handover if incoming_line else None
 
-    if shipment_line is not None:
+    if incoming_batch is not None:
+        source_qty = int(incoming_batch.quantity)
+    elif shipment_line is not None:
         source_qty = int(shipment_line.shipped_qty or 0)
     elif shipment is not None:
         source_qty = int(shipment.shipped_qty or 0)
@@ -42,14 +47,17 @@ def _payload(row):
     good_qty = int(receipt.accepted_qty or 0) if receipt else int(direct_line.good_qty or 0) if direct_line else 0
     received_at = receipt.created_at if receipt else direct_line.created_at if direct_line else row.reported_at
     receipt_ref = receipt.receipt_ref if receipt else direct_receipt.receipt_ref if direct_receipt else None
-    source_type = "Purchase Shipment" if shipment is not None else "Direct Stock" if direct_receipt is not None else "Legacy"
+    source_type = "Sierra Life Shipment" if incoming_shipment is not None else "Purchase Shipment" if shipment is not None else "Direct Stock" if direct_receipt is not None else "Legacy"
     return {
         "id": row.id,
         "damage_ref": row.damage_ref,
         "source_type": source_type,
-        "po_ref": po.po_ref if po else None,
-        "dispatch_ref": dispatch.dispatch_ref if dispatch else None,
-        "shipment_ref": shipment.shipment_ref if shipment else None,
+        "po_ref": po.po_ref if po else incoming_line.source_po_reference if incoming_line else None,
+        "dispatch_ref": dispatch.dispatch_ref if dispatch else incoming_shipment.dispatch_reference if incoming_shipment else None,
+        "shipment_ref": shipment.shipment_ref if shipment else incoming_shipment.source_reference if incoming_shipment else None,
+        "incoming_handover_id": str(incoming_shipment.id) if incoming_shipment else None,
+        "source_workspace": "life" if incoming_shipment else "healthcare",
+        "source_shipment_id": str(incoming_shipment.source_shipment_id) if incoming_shipment else None,
         "receipt_ref": receipt_ref,
         "supplier_name": (po.supplier_name_snapshot if po else item.manufacturer if item else None),
         "item_code": item.item_code if item else None,

@@ -26,7 +26,7 @@ def cards_for_orders(order_ids, args, user):
         func.max(case((source.c.remaining > 0,1),else_=0)).label('has_open'))
         .group_by(source.c.order_id)).subquery('sales_card_totals')
     statement = (select(Order.id,Order.external_po_number.label('number'),Order.po_date,
-        Order.created_at,Order.updated_at,Order.is_closed,Order.po_status,
+        Order.created_at,Order.updated_at,Order.is_closed,Order.po_status,Order.marketplace_asn_po,
         *[column for column in grouped.c if column.key != 'order_id'])
         .join(grouped,grouped.c.order_id == Order.id).where(Order.id.in_(ids)))
     records = {row['id']:dict(row) for row in db.session.execute(statement).mappings()}
@@ -52,12 +52,15 @@ def metadata_for_orders(order_ids, user, *, fields=None):
         include_sort=False,prefix='sales_metadata')
     base = base.outerjoin(FacilityType,FacilityType.id == Line.facility_type_id)
     columns = [Line.operations_order_id.label('order_id'),func.count().label('line_count'),
-        func.sum(Line.quantity).label('ordered_qty')]
+        func.sum(Line.quantity).label('ordered_qty'),func.bool_or(Order.marketplace_asn_po).label('marketplace_asn_po')]
     classifications = {'delivery_mode':Line.delivery_mode,'facility_name':Line.facility_name,
         'facility_type':FacilityType.name,'hospital':Line.hospital,'tender':Line.tender,
         'po_type':POType.name,'legacy_type':Line.type,'area':Line.area}
     for key,column in classifications.items():
-        columns.append(func.array_agg(func.distinct(column)).label(key))
+        aggregate = func.array_agg(func.distinct(column))
+        if key in {'po_type', 'legacy_type'}:
+            aggregate = aggregate.filter(and_(Line.line_type == 'NORMAL', Line.item_id.is_not(None)))
+        columns.append(aggregate.label(key))
     financial = not scope_for_user(user).restricted
     if financial and wants('po_value'):
         columns.append(func.sum(total_financial_value_expression()).label('po_value'))
@@ -95,7 +98,13 @@ def metadata_for_orders(order_ids, user, *, fields=None):
         for key,plural in plurals.items():
             metadata[key + '_summary'],titles[key] = _classification([{key:value} for value in row[key] or ()],key,plural)
         types = row['po_type'] if any(str(value or '').strip() for value in row['po_type'] or ()) else row['legacy_type']
-        metadata['po_type_summary'],titles['po_type'] = _classification([{'po_type':value} for value in types or ()],'po_type','Multiple PO types')
+        metadata['po_type_summary'],titles['po_type'] = _classification([{'po_type':value} for value in types or ()],'po_type','Multiple')
+        from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import operation_key
+        asn_po = bool(row['marketplace_asn_po']) and any(operation_key(str(value or '')) == 'marketplace' for value in types or ())
+        metadata['marketplace_asn_po'] = asn_po
+        if asn_po and operation_key(metadata['po_type_summary']) == 'marketplace':
+            metadata['po_type_summary'] += ' (ASN PO)'
+        titles['marketplace_asn_po'] = 'Marketplace lines use the ASN invoice workflow.' if asn_po else 'No Marketplace ASN workflow override.'
         metadata['area_summary'] = area_summary(row['area'] or ())
         _,titles['area'] = _classification([{'area':value} for value in row['area'] or ()],'area','Multiple Areas')
         if wants('schedule_date'):
@@ -120,6 +129,7 @@ def metadata_for_orders(order_ids, user, *, fields=None):
                 schedule_scope='outstanding' if outstanding else 'historical',schedule_date_label=label,schedule_date_hint=hint)
             titles['schedule_date'] = hint
         values = {'po_type':metadata['po_type_summary'],'delivery_mode':metadata['delivery_mode_summary'],
+            'marketplace_asn_po':'ASN PO' if asn_po else '—',
             'facility_name':metadata['facility_name_summary'],'facility_type':metadata['facility_type_summary'],
             'hospital':metadata['hospital_summary'],'area':metadata['area_summary'],'tender':metadata['tender_summary'],
             'item_count':str(row['line_count']) + (' line' if row['line_count'] == 1 else ' lines'),

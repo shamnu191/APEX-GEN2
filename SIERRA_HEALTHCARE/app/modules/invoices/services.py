@@ -13,6 +13,7 @@ from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.import_identifiers import nupco_identifier
 from SIERRA_HEALTHCARE.app.core.change_control import ChangeReasonError, normalize_reason
 from SIERRA_HEALTHCARE.app.extensions import db
+from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
 from SIERRA_HEALTHCARE.app.core.references import reserve_serial_references
 from SIERRA_HEALTHCARE.app.core.timezone import business_today
 from SIERRA_HEALTHCARE.app.modules.invoices.models import INVOICE_STATUS_ACTIVE, Invoice, InvoiceLine
@@ -436,7 +437,8 @@ def _load_locked_lines(line_ids: Iterable[int]) -> dict[int, OperationsOrderLine
     rows = {}
     for batch in chunks(ids):
         stmt = select(OperationsOrderLine).options(joinedload(OperationsOrderLine.order),
-            joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.salesman_user)).where(
+            joinedload(OperationsOrderLine.item), joinedload(OperationsOrderLine.salesman_user),
+            joinedload(OperationsOrderLine.po_type).joinedload(POType.canonical_type)).where(
                 OperationsOrderLine.id.in_(batch)).execution_options(populate_existing=True)
         rows.update({int(row.id):row for row in db.session.execute(stmt).unique().scalars() if int(row.id) in locked_ids})
     return rows
@@ -621,7 +623,9 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
             price = snapshot['unit_price']
             value = snapshot['total_value']
             total += value
+            from .line_workflows import snapshot_values
             invoice_line = InvoiceLine(
+                **snapshot_values(line),
                 invoice_id=invoice.id,
                 operations_order_id=line.operations_order_id,
                 operations_order_line_id=line.id,

@@ -1,5 +1,5 @@
 {% extends 'layouts/base.html' %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/sales_assignment_picker.css') }}?v=20261024-1"><link rel="stylesheet" href="{{ url_for('static', filename='css/operations_po_editor.css') }}?v=0168">{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/sales_assignment_picker.css') }}?v=20261024-1"><link rel="stylesheet" href="{{ url_for('static', filename='css/operations_po_editor.css') }}?v=0288">{% endblock %}
 
 {% block title %}Edit / Add Sales PO · Operations · {{ app_name }}{% endblock %}
 {% block page_heading %}Edit / Add Sales PO{% endblock %}
@@ -28,7 +28,7 @@
     <label class="form-field"><span>PO Date</span><input id="opsMultiPoDate" type="date"></label>
     {% if not sales_restricted %}<label class="form-field"><span>PO Currency</span><input id="opsMultiCurrency" type="text" maxlength="3" pattern="[A-Za-z]{3}" autocomplete="off" placeholder="Three-letter code"><small>Required for new invoice uploads. A change requires an update remark and preserves issued invoice values.</small></label>{% endif %}
     <label class="form-field"><span>Area</span><input id="opsMultiArea" type="text" maxlength="180"></label>
-    <label class="form-field"><span>PO Type</span><select id="opsMultiPOType"><option value="">— Not Assigned —</option>{% for pt in po_type_options %}<option value="{{ pt.id }}">{{ pt.name }}</option>{% endfor %}</select><small>PO-level value. A Staff change applies consistently to all active lines when Save Changes is pressed.</small></label>
+    <div class="form-field ops-po-type-field"><label for="opsMultiPOType">PO Type</label><select id="opsMultiPOType" aria-describedby="opsPoTypeHint"><option value="">— Not Assigned —</option>{% for pt in po_type_options %}<option value="{{ pt.id }}">{{ pt.name }}</option>{% endfor %}<option value="multiple">Multiple</option></select><small id="opsPoTypeHint">New product lines use the selected PO Type.</small><label id="opsMarketplaceAsnWrap" class="ops-po-asn-option" hidden><input type="checkbox" id="opsMarketplaceAsnPo" aria-describedby="opsMarketplaceAsnHint"><span>ASN PO</span></label><small id="opsMarketplaceAsnHint" hidden>Marketplace lines follow the Marketplace workflow.</small></div>
     <label class="form-field"><span>Facility Name</span><input id="opsMultiFacilityName" type="text" maxlength="200" placeholder="Facility name for new PO lines"></label>
     <label class="form-field"><span>Facility Type</span><input type="search" data-facility-search="near" placeholder="Search Facility Types" aria-label="Search Facility Types"><select id="opsMultiFacilityType"><option value="">— Not Assigned —</option>{% for ft in facility_type_options %}<option value="{{ ft.id }}">{{ ft.name }}</option>{% endfor %}</select><small>Default for new lines; existing line assignments are edited in More Details.</small></label>
     <label class="form-field"><span>Delivery Mode</span><select id="opsMultiDeliveryMode"><option value="">— Not Assigned —</option><option value="NUPCO WH">NUPCO WH</option><option value="HOSPITAL WH">HOSPITAL WH</option></select></label>
@@ -48,8 +48,8 @@
   </div>
   <div class="ops-entry-grid-wrap">
     <table class="ops-entry-grid ops-order-entry-grid ops-po-editor-grid" aria-label="Editable PO lines" data-layout-key="operations.order_entry_lines" data-layout-defaults="source" data-layout-module="Sales Orders" data-layout-label="Sales Orders · Entry Lines" data-layout-permissions="operations_order_tracking" data-layout-workspaces="healthcare">
-      <colgroup><col class="col-line"><col class="col-product"><col class="col-date"><col class="col-qty"><col class="col-cancel"></colgroup>
-      <thead><tr><th data-layout-column="po_line" data-layout-label="PO Line" data-layout-required="true" data-layout-fixed="true">PO Line</th><th data-layout-column="product_nupco" data-layout-label="Product / NUPCO" data-layout-required="true" data-layout-fixed="true">Product / NUPCO</th><th data-layout-column="schedule_date" data-layout-label="Schedule Date" data-layout-required="true" data-layout-fixed="true">Schedule Date</th><th class="quantity-head" data-layout-column="ordered_qty" data-layout-label="Ordered Quantity" data-layout-required="true" data-layout-fixed="true">Ordered Quantity</th><th data-layout-column="line_status" data-layout-label="Line Status" data-layout-required="true" data-layout-fixed="true">Line Status</th></tr></thead>
+      <colgroup><col class="col-line"><col class="col-product"><col class="col-po-type" data-po-type-column hidden><col class="col-date"><col class="col-qty"><col class="col-cancel"></colgroup>
+      <thead><tr><th data-layout-column="po_line" data-layout-label="PO Line" data-layout-required="true" data-layout-fixed="true">PO Line</th><th data-layout-column="product_nupco" data-layout-label="Product / NUPCO" data-layout-required="true" data-layout-fixed="true">Product / NUPCO</th><th id="opsLinePoTypeHeading" data-po-type-column data-layout-column="po_type" data-layout-label="PO Type" data-layout-required="true" data-layout-fixed="true" hidden>PO Type</th><th data-layout-column="schedule_date" data-layout-label="Schedule Date" data-layout-required="true" data-layout-fixed="true">Schedule Date</th><th class="quantity-head" data-layout-column="ordered_qty" data-layout-label="Ordered Quantity" data-layout-required="true" data-layout-fixed="true">Ordered Quantity</th><th data-layout-column="line_status" data-layout-label="Line Status" data-layout-required="true" data-layout-fixed="true">Line Status</th></tr></thead>
       <tbody id="opsMultiLineBody"></tbody>
     </table>
   </div>
@@ -75,11 +75,16 @@
   </details>
 </section>
 <div class="panel ops-entry-page-footer ops-po-save-bar">
-  <label class="form-field"><span>Update remarks <small>(optional)</small></span><input id="opsPoUpdateRemarks" maxlength="1000" placeholder="Optional note for the audit history"></label>
+  <label class="form-field"><span>Update remarks <small>(required for PO Type / ASN PO changes)</small></span><input id="opsPoUpdateRemarks" maxlength="1000" placeholder="Reason for changing classification or other audit note"></label>
   <div class="ops-po-save-actions"><a class="btn btn-ghost" href="{{ url_for('operations.order_tracking') }}" data-ops-entry-back>Cancel / Back</a><button class="btn btn-primary" type="button" data-ops-multi-save disabled>{{ "Submit for Approval" if sales_restricted else "Save Changes" }}</button></div>
 </div>
-</div>{% include 'operations/_line_editor_modal.html' %}{% endblock %}
+</div>{% include 'operations/_line_editor_modal.html' %}
+<dialog id="opsClassificationConfirm" class="ops-line-editor ops-classification-confirm" aria-labelledby="opsClassificationConfirmTitle" aria-describedby="opsClassificationConfirmSummary">
+  <header class="erp-modal-header"><div><p class="eyebrow">SALES PO CLASSIFICATION</p><h2 id="opsClassificationConfirmTitle">Review PO Type &amp; workflow changes</h2></div><button id="opsClassificationConfirmClose" type="button" class="modal-close-button" data-classification-cancel aria-label="Keep editing">×</button></header>
+  <div class="ops-line-editor-body"><p id="opsClassificationConfirmSummary"></p><div id="opsClassificationImpact"></div></div>
+  <footer class="erp-modal-footer"><button id="opsClassificationConfirmCancel" type="button" class="btn btn-ghost" data-classification-cancel>Keep Editing</button><button id="opsClassificationConfirmSave" type="button" class="btn btn-primary">Confirm &amp; Save</button></footer>
+</dialog>{% endblock %}
 {% block extra_scripts %}<script src="{{ url_for('static', filename='js/facility_type_picker_0204.js') }}" defer></script><script src="{{ url_for('static', filename='js/sales_assignment_picker.js') }}?v=0156" defer></script>
-<script>window.OPS_MULTI_ENTRY_CONFIG={{ {'poCheckUrl':url_for('operations.order_tracking_check_po'),'itemLookupUrl':url_for('operations.lookup_items'),'createUrl':url_for('operations.create_order_tracking_entry'),'backUrl':url_for('operations.order_tracking'),'salesRestricted':sales_restricted,'canCorrectOpening':current_user.is_admin,'canEditExisting':can_edit_existing,'initialPoId':selected_po.id|string if selected_po else '', 'editorLineUrl':url_for('operations.editor_line_details',line_id=0)}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/operations_order_tracking_add.js') }}?v=0168" defer></script>
+<script>window.OPS_MULTI_ENTRY_CONFIG={{ {'poCheckUrl':url_for('operations.order_tracking_check_po'),'itemLookupUrl':url_for('operations.lookup_items'),'createUrl':url_for('operations.create_order_tracking_entry'),'classificationPreviewUrl':url_for('operations.order_classification_preview'),'marketplacePoTypeIds':marketplace_po_type_ids,'backUrl':url_for('operations.order_tracking'),'salesRestricted':sales_restricted,'canCorrectOpening':current_user.is_admin,'canEditExisting':can_edit_existing,'initialPoId':selected_po.id|string if selected_po else '', 'editorLineUrl':url_for('operations.editor_line_details',line_id=0)}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/operations_order_tracking_add.js') }}?v=0288" defer></script>
 {% endblock %}

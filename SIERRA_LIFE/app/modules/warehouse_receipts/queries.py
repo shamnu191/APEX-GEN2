@@ -83,6 +83,7 @@ def warehouse_receipt_queue_statement(search: str = "", *, status: str = "", inc
         .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == Shipment.dispatch_id)
         .outerjoin(totals, totals.c.shipment_id == Shipment.id)
         .where(Shipment.status.in_({SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}), Shipment.is_active.is_(True), PurchaseOrderDispatch.is_active.is_(True))
+        .where(or_(Shipment.arrival_workspace == "life", Shipment.arrival_workspace.is_(None)))
     )
     q = (search or "").strip()
     if q:
@@ -166,7 +167,7 @@ def shipment_card_rows(shipment_ids):
 
 def warehouse_shipment_by_id_statement(shipment_id: int):
     return _with_receiving_relations(
-        select(Shipment).where(Shipment.id == shipment_id).limit(1)
+        select(Shipment).where(Shipment.id == shipment_id, or_(Shipment.arrival_workspace == "life", Shipment.arrival_workspace.is_(None))).limit(1)
     )
 
 
@@ -236,6 +237,7 @@ def warehouse_receipt_export_statement(search: str = "", *, status: str = ""):
         .outerjoin(User, User.id == WarehouseReceipt.created_by)
         .outerjoin(locations, locations.c.inventory_receipt_id == InventoryReceipt.id)
         .where(Shipment.status.in_({SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE}), Shipment.is_active.is_(True), PurchaseOrderDispatch.is_active.is_(True))
+        .where(Shipment.arrival_workspace == "life")
     )
     q = (search or "").strip()
     if q:

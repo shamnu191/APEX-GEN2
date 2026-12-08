@@ -58,3 +58,36 @@
 
 .ops-line-editor .erp-modal-footer{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end}
 .ops-line-editor .erp-modal-footer>button{width:auto;flex:0 0 auto}
+
+/* 0288: actual line classifications, with one reviewed transactional save. */
+.ops-po-type-field>label:first-child{display:block;font-size:12px;font-weight:600;margin-bottom:5px}
+.ops-po-type-field>select{width:100%;min-width:0}
+.ops-po-type-field>small{display:block;margin-top:5px}
+.ops-po-type-field .ops-po-asn-option{display:flex;align-items:center;gap:8px;margin:8px 0 0;font-size:12px;font-weight:600;width:max-content}
+.ops-po-asn-option input{width:16px;height:16px;margin:0;accent-color:var(--primary,#009e88)}
+.operations-entry-page .ops-po-editor-grid.has-multiple-types{min-width:1000px}
+.ops-po-editor-grid .col-po-type{width:180px}
+.operations-entry-page .ops-po-line-type select{font-size:12px}
+.ops-po-editor-grid .ops-field-error{display:block;margin-top:5px;font-size:11px;line-height:1.4;color:#b33030}
+.ops-po-editor-grid [data-line-po-type][aria-invalid=true]{border-color:#c34242;outline:1px solid #c34242}
+.ops-classification-confirm{display:flex;flex-direction:column;width:min(820px,calc(100vw - 28px))}
+.ops-classification-confirm:not([open]){display:none}
+.ops-classification-confirm .erp-modal-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.ops-classification-confirm h2{font-size:19px}
+.ops-classification-confirm .ops-line-editor-body{font-size:13px}
+.ops-classification-summary{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--apex-border,#dce7ee);border:1px solid var(--apex-border,#dce7ee);border-radius:10px;overflow:hidden;margin:12px 0}
+.ops-classification-summary>div{padding:10px 12px;background:var(--apex-surface-soft,#f5f8fc)}
+.ops-classification-summary>div:last-child:nth-child(odd){grid-column:1/-1}
+.ops-classification-summary dt{font-size:11px;color:var(--apex-text-muted,#647b96)}
+.ops-classification-summary dd{margin:3px 0 0;font-weight:600}
+.ops-classification-list{margin:12px 0}
+.ops-classification-list>summary{cursor:pointer;font-weight:600;color:var(--primary,#008f7a)}
+.ops-classification-table-wrap{max-height:240px;overflow:auto;margin-top:8px;border:1px solid var(--apex-border,#dce7ee);border-radius:8px}
+.ops-classification-table-wrap table{width:100%;border-collapse:collapse;font-size:12px;table-layout:auto}
+.ops-classification-table-wrap th,.ops-classification-table-wrap td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--apex-border,#dce7ee);white-space:normal}
+.ops-classification-table-wrap thead th{position:sticky;top:0;background:var(--apex-surface-soft,#f5f8fc)}
+.ops-classification-list ul{margin:8px 0;padding:0;list-style:none;max-height:220px;overflow:auto}
+.ops-classification-list li{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;padding:8px 0;border-bottom:1px solid var(--apex-border,#dce7ee)}
+.ops-classification-list li small{grid-column:1/-1;color:var(--apex-text-muted,#647b96)}
+.ops-classification-retained{font-size:12px;color:var(--apex-text-muted,#647b96);line-height:1.5}
+@media(max-width:600px){.ops-classification-summary{grid-template-columns:1fr}.ops-classification-list li{grid-template-columns:1fr}}

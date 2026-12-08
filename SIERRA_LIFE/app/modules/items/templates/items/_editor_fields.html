@@ -1,0 +1,29 @@
+{% macro unit_field(prefix, lookup_url, value='', display='', custom_name='', readonly=false, correction=false, legacy_value='') -%}
+<div class="field life-unit-field" data-life-unit-field data-unit-lookup-url="{{ lookup_url }}" data-prefix="{{ prefix }}">
+  <label for="{{ prefix }}Search">Unit of Measurement <b>*</b></label>
+  <input type="hidden" name="uom_id" id="{{ prefix }}Id" value="{{ value or '' }}" data-unit-id>
+  <div class="life-lookup-control">
+    <input id="{{ prefix }}Search" data-unit-search type="search" value="{{ '+ Custom Unit' if value == 'custom' else display }}" placeholder="Search unit, symbol or standard code" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="{{ prefix }}Options" aria-describedby="{{ prefix }}Help" {% if readonly %}readonly{% endif %}>
+    <button id="{{ prefix }}Open" data-unit-open class="btn btn-ghost life-lookup-open" type="button" aria-label="Choose Unit of Measurement" aria-controls="{{ prefix }}Options" aria-expanded="false" {% if readonly %}hidden{% endif %}>▾</button>
+  </div>
+  <div id="{{ prefix }}Options" data-unit-options class="life-unit-options" role="listbox" aria-label="Units of Measurement" hidden></div>
+  <small id="{{ prefix }}Help" data-unit-help class="field-help-inline" role="status">{% if correction %}Review the existing unit: {{ legacy_value or display }}.{% else %}Search standard units or choose + Custom Unit.{% endif %}</small>
+  <div class="life-custom-unit" data-custom-unit {% if value != 'custom' %}hidden{% endif %}>
+    <label for="{{ prefix }}CustomName">Custom Unit Name <b>*</b></label>
+    <input id="{{ prefix }}CustomName" name="custom_unit_name" data-custom-unit-name type="text" maxlength="120" value="{{ custom_name or '' }}" placeholder="e.g. Production Batch" autocomplete="off" {% if value == 'custom' %}required{% else %}disabled{% endif %}>
+  </div>
+</div>
+{%- endmacro %}
+
+{% macro supplier_field(prefix, lookup_url, value='', display='', readonly=false) -%}
+<div class="field life-supplier-field" data-life-supplier-field data-supplier-lookup-url="{{ lookup_url }}" data-prefix="{{ prefix }}">
+  <label for="{{ prefix }}Search">Supplier Name <b>*</b></label>
+  <input type="hidden" name="supplier_id" id="{{ prefix }}Id" value="{{ value or '' }}" data-supplier-id>
+  <div class="lookup-commit-row">
+    <input id="{{ prefix }}Search" data-supplier-search type="search" value="{{ display }}" placeholder="Search Supplier name" autocomplete="off" aria-controls="{{ prefix }}Options" aria-describedby="{{ prefix }}Help" {% if readonly %}readonly{% endif %}>
+    <button id="{{ prefix }}Find" data-supplier-find class="btn btn-secondary" type="button" {% if readonly %}hidden{% endif %}>Search</button>
+  </div>
+  <div id="{{ prefix }}Options" data-supplier-options class="lookup-results life-supplier-options" hidden></div>
+  <small id="{{ prefix }}Help" data-supplier-help class="field-help-inline" role="status">Select a Supplier from Supplier Master.</small>
+</div>
+{%- endmacro %}

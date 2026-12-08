@@ -73,12 +73,19 @@ def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=N
         pending_placement_qty = int(unallocated_by_inventory.get(int(row.inventory_receipt_id or 0), 0))
         needs_allocation = bool(int(row.accepted_qty or 0) > 0 and pending_placement_qty > 0)
         shipment_line = row.shipment_line
-        history_item = shipment_line.item if shipment_line is not None else row.shipment.item
-        history_shipment_qty = int(row.shipment_line_batch.qty) if row.shipment_line_batch is not None else (int(shipment_line.shipped_qty) if shipment_line is not None else int(row.shipment.shipped_qty))
+        if row.incoming_batch_id is not None:
+            incoming_line = row.incoming_batch.line
+            history_item = incoming_line.item
+            history_shipment_qty = int(row.incoming_batch.quantity)
+            history_po_ref = incoming_line.source_po_reference
+        else:
+            history_item = shipment_line.item if shipment_line is not None else row.shipment.item
+            history_shipment_qty = int(row.shipment_line_batch.qty) if row.shipment_line_batch is not None else (int(shipment_line.shipped_qty) if shipment_line is not None else int(row.shipment.shipped_qty))
+            history_po_ref = row.purchase_order.po_ref if row.purchase_order else None
         rows.append({
-            "id": row.id,
+            "id": str(row.id) if row.incoming_batch_id else row.id,
             "receipt_ref": row.receipt_ref,
-            "po_ref": row.purchase_order.po_ref if row.purchase_order else None,
+            "po_ref": history_po_ref,
             "item_code": history_item.item_code if history_item else None,
             "item_name": history_item.item_name if history_item else None,
             "shipment_qty": history_shipment_qty,
@@ -90,7 +97,7 @@ def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=N
             "damage_ref": damage.damage_ref if damage else None,
             "shortage_ref": row.shortage_report.shortage_ref if row.shortage_report else None,
             "damage_remarks": damage.remarks if damage else None,
-            "shipment_line_batch_id": str(row.shipment_line_batch_id) if row.shipment_line_batch_id else None,
+            "shipment_line_batch_id": str(row.incoming_batch_id or row.shipment_line_batch_id) if row.incoming_batch_id or row.shipment_line_batch_id else None,
             "batch": row.batch,
             "mfg_date": row.mfg_date.isoformat() if row.mfg_date else None,
             "exp_date": row.exp_date.isoformat() if row.exp_date else None,
@@ -301,7 +308,8 @@ def list_receipts():
     page = request.args.get("page", 1, type=int)
     from .queue import receiving_queue_page
     receipt_page = receiving_queue_page(q, status=status, page=page,
-                                       open_shipment=request.args.get("open_shipment", type=int))
+                                       open_shipment=request.args.get("open_shipment", type=int),
+                                       open_incoming=request.args.get("open_incoming", type=int))
     permissions = module_permissions(current_user, "warehouse_receipt")
     _, yesterday, tomorrow = business_date_bounds()
     return render_template(
@@ -376,6 +384,90 @@ def receipt_details(shipment_id: int):
         abort(404)
     permissions = module_permissions(current_user, "warehouse_receipt")
     return jsonify({"ok": True, "shipment": _shipment_payload(shipment, can_receive=permissions.edit)})
+
+
+@bp.get("/intercompany/<int:handover_id>/details")
+@login_required
+@warehouse_view_required
+def intercompany_details(handover_id: int):
+    from .intercompany import incoming_payload
+    try:
+        response = jsonify(ok=True, shipment=incoming_payload(handover_id, actor_id=current_user.id))
+    except ValueError as exc:
+        return jsonify(ok=False, message=str(exc)), 404
+    response.headers["Cache-Control"] = "no-store, private"
+    return response
+
+
+@bp.post("/intercompany/<int:handover_id>/arrival")
+@login_required
+@warehouse_receive_required
+def intercompany_arrival(handover_id: int):
+    from .intercompany import request_arrival, incoming_payload
+    data = request.get_json(silent=True) or {}
+    try:
+        result = request_arrival(handover_id=handover_id, actor_id=current_user.id,
+            warehouse_arrival_date=data.get("warehouse_arrival_date"), warehouse_id=data.get("warehouse_id"),
+            expected_route_version=data.get("expected_route_version"), operation_id=data.get("operation_id"))
+        shipment = incoming_payload(handover_id, actor_id=current_user.id)
+    except (ValueError, PermissionError) as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 403 if isinstance(exc, PermissionError) else 400
+    rejected = result.get("result") or {}
+    if not rejected.get("ok", True):
+        return jsonify(ok=False, message=rejected.get("error", "Arrival authorization was rejected."), shipment=shipment), 409
+    return jsonify(ok=True, pending=bool(result.get("pending")), shipment=shipment,
+        message="Arrival authorization is pending. Retry this same authorization after the synchronization issue is resolved."
+        if shipment["arrival_pending"] else "Shipment confirmed Arrived in Warehouse. Arrival Location is locked.")
+
+
+@bp.post("/intercompany/<int:handover_id>/receive")
+@login_required
+@warehouse_receive_required
+def intercompany_receive(handover_id: int):
+    from .intercompany import receive, incoming_payload
+    data = request.get_json(silent=True) or {}
+    try:
+        result = receive(handover_id=handover_id, actor_id=current_user.id, lines=data.get("lines"),
+            warehouse_id=data.get("warehouse_id"), sfda_status=data.get("sfda_status"),
+            expected_route_version=data.get("expected_route_version"), operation_id=data.get("operation_id"))
+        shipment = incoming_payload(handover_id, actor_id=current_user.id)
+    except (ValueError, PermissionError) as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 403 if isinstance(exc, PermissionError) else 400
+    return jsonify(ok=True, shipment=shipment, **result,
+        message="Warehouse Receipt saved. Sierra Life receiving synchronization is pending."
+        if result.get("synchronization_pending") else "Warehouse Receipt saved and synchronized with the source Shipment.")
+
+
+@bp.post("/intercompany/<int:handover_id>/lines/<int:line_id>/batches")
+@login_required
+@warehouse_receive_required
+def intercompany_add_batches(handover_id: int, line_id: int):
+    from .intercompany import define_batches, incoming_payload
+    data = request.get_json(silent=True) or {}
+    try:
+        define_batches(handover_id=handover_id, line_id=line_id, actor_id=current_user.id,
+            batches=data.get("batches"), expected_route_version=data.get("expected_route_version"))
+        return jsonify(ok=True, message="Actual receiving Batch details saved.", shipment=incoming_payload(handover_id, actor_id=current_user.id))
+    except (ValueError, PermissionError) as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 403 if isinstance(exc, PermissionError) else 400
+
+
+@bp.post("/intercompany/<int:handover_id>/batches/<int:batch_id>/correct")
+@login_required
+@warehouse_receive_required
+def intercompany_correct_batch(handover_id: int, batch_id: int):
+    from .intercompany import correct_batch, incoming_payload
+    data = request.get_json(silent=True) or {}
+    try:
+        correct_batch(handover_id=handover_id, batch_id=batch_id, actor_id=current_user.id, values=data,
+            expected_route_version=data.get("expected_route_version"))
+        return jsonify(ok=True, message="Batch correction saved with its original source identity.", shipment=incoming_payload(handover_id, actor_id=current_user.id))
+    except (ValueError, PermissionError) as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), 403 if isinstance(exc, PermissionError) else 400
 
 
 @bp.post("/<int:shipment_id>/lines/<int:line_id>/batches")

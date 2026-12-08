@@ -64,6 +64,7 @@ from SIERRA_HEALTHCARE.app.modules.procurement.models import (  # noqa: F401
     SupplierResponse,
 )
 from SIERRA_HEALTHCARE.app.modules.shipments.models import Shipment, ShipmentActivity, ShipmentComment, ShipmentLine, WarehouseReceipt  # noqa: F401
+from SIERRA_HEALTHCARE.app.modules.warehouse_receipts import intercompany_models  # noqa: F401 - destination-owned receiving lineage
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, StockActivity  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.damage_reports.models import WarehouseDamageReport  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.shortage_reports.models import WarehouseShortageReport  # noqa: F401 - registers metadata

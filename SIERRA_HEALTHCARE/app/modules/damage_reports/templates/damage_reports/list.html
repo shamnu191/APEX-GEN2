@@ -26,7 +26,7 @@
       {% for row in report_page.items %}
         <tr>
           <td class="reference-cell"><span class="reference-chip table-reference mono">{{ row.damage_ref }}</span></td>
-          <td class="reference-cell"><span class="reference-chip table-reference subtle mono">{{ row.purchase_order.po_ref if row.purchase_order else (row.inbound_receipt_line.receipt.receipt_ref if row.inbound_receipt_line and row.inbound_receipt_line.receipt else 'Direct') }}</span></td>
+          <td class="reference-cell">{% if row.warehouse_receipt and row.warehouse_receipt.incoming_batch_id %}<span class="reference-chip table-reference subtle mono">{{ row.warehouse_receipt.incoming_batch.line.source_po_reference }}</span><small class="cell-secondary table-subline mono">{{ row.inbound_receipt_line.receipt.incoming_handover.source_reference if row.inbound_receipt_line and row.inbound_receipt_line.receipt.incoming_handover else 'Sierra Life Shipment' }}</small>{% else %}<span class="reference-chip table-reference subtle mono">{{ row.purchase_order.po_ref if row.purchase_order else (row.inbound_receipt_line.receipt.receipt_ref if row.inbound_receipt_line and row.inbound_receipt_line.receipt else 'Direct') }}</span>{% endif %}</td>
           <td class="item-summary-cell"><span class="cell-primary table-clamp" title="{{ row.item.item_name }}">{{ row.item.item_name }}</span><span class="cell-secondary mono table-subline">{{ row.item.item_code }}</span></td>
           <td class="quantity-cell damage-value"><strong>{{ '{:,}'.format(row.damage_qty) }}</strong></td>
           <td class="date-cell">{{ row.reported_at|business_date }}</td>

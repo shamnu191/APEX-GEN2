@@ -494,6 +494,8 @@ def progress_shipment_status(
     sfda_status=None,
     expected_po_id: int | None = None,
     expected_dispatch_id: int | None = None,
+    arrival_workspace=None,
+    expected_route_version=None,
 ) -> Shipment:
     """Confirm exactly one normal Shipment milestone and verify persistence.
 
@@ -507,6 +509,7 @@ def progress_shipment_status(
         raise ShipmentValidationError("Selected Shipment status update is invalid.")
 
     stage = "request_received"
+    arrival_event_id = None
     logger.info(
         "shipment status request received shipment_id=%s target=%s expected_po_id=%s expected_dispatch_id=%s",
         shipment_id, status, expected_po_id, expected_dispatch_id,
@@ -556,6 +559,10 @@ def progress_shipment_status(
 
         selected_sfda_status = shipment.sfda_status
         if status == SHIPMENT_CLEARED_PORT:
+            from .arrival_routing import _destination, _version
+            _destination(arrival_workspace)
+            if expected_route_version is not None:
+                _version(shipment, expected_route_version)
             shipment_lines_for_clear = list(db.session.execute(
                 select(ShipmentLine).where(ShipmentLine.shipment_id == shipment.id).order_by(ShipmentLine.id).with_for_update()
             ).scalars())
@@ -623,6 +630,10 @@ def progress_shipment_status(
             raise ShipmentValidationError("Shipment Purchase Order linkage is invalid.")
         if expected_po_id is not None and int(expected_po_id) not in po_ids:
             raise ShipmentValidationError("Shipment does not belong to the selected Purchase Order.")
+
+        if status == SHIPMENT_CLEARED_PORT:
+            from .arrival_routing import prepare_destination
+            arrival_event_id = prepare_destination(shipment, arrival_workspace=arrival_workspace, actor_id=actor_id)
 
         metadata = {"dispatch_ref": dispatch.dispatch_ref, "confirmed": True}
         if status == SHIPMENT_ARRIVED:
@@ -709,7 +720,7 @@ def progress_shipment_status(
             exclude_user_ids=requester_ids, message=event_message, source_type="SHIPMENT", source_id=shipment.id,
             target_action="SHIPMENT_STATUS", event_key=event_key, reference=dispatch.dispatch_ref,
         )
-        if status == SHIPMENT_CLEARED_PORT:
+        if status == SHIPMENT_CLEARED_PORT and shipment.arrival_workspace == "life":
             # Cleared from port means the stock is on the way to the warehouse;
             # physical Warehouse Receiving becomes actionable only after the
             # separate ARRIVED_AT_WAREHOUSE event.
@@ -739,6 +750,7 @@ def progress_shipment_status(
             )
             raise ShipmentValidationError("Shipment status could not be verified after save. Check the server log before retrying.")
         persisted._transition_activity_ref = activity.activity_ref
+        persisted._arrival_event_id = arrival_event_id
         logger.info("shipment persistence verified shipment_id=%s status=%s", shipment_id, persisted.status)
         return persisted
     except IntegrityError as exc:

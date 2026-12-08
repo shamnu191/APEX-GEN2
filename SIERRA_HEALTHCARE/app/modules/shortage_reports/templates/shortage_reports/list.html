@@ -15,8 +15,8 @@
     {% for row in report_page.items %}
       <tr>
         <td><span class="reference-chip mono">{{ row.shortage_ref }}</span></td>
-        <td><span class="status-badge">{{ 'Purchase' if row.source_type=='PURCHASE' else 'Direct' }}</span></td>
-        <td><strong class="mono">{% if row.source_type=='PURCHASE' and row.purchase_order %}{{ row.purchase_order.po_ref }}{% else %}{{ row.inbound_receipt.receipt_ref }}{% endif %}</strong>{% if row.shipment %}<small class="cell-secondary table-subline mono">{{ row.shipment.shipment_ref }}</small>{% endif %}</td>
+        <td><span class="status-badge">{{ 'Sierra Life Shipment' if row.incoming_batch_id else 'Purchase' if row.source_type=='PURCHASE' else 'Direct' }}</span></td>
+        <td><strong class="mono">{% if row.incoming_batch_id %}{{ row.warehouse_receipt.incoming_batch.line.source_po_reference }}{% elif row.source_type=='PURCHASE' and row.purchase_order %}{{ row.purchase_order.po_ref }}{% else %}{{ row.inbound_receipt.receipt_ref }}{% endif %}</strong>{% if row.incoming_batch_id %}<small class="cell-secondary table-subline mono">{{ row.inbound_receipt.incoming_handover.source_reference }}</small>{% elif row.shipment %}<small class="cell-secondary table-subline mono">{{ row.shipment.shipment_ref }}</small>{% endif %}</td>
         <td><strong class="table-clamp">{{ row.item.item_name }}</strong><small class="cell-secondary table-subline mono">{{ row.item.item_code }}</small></td>
         <td class="quantity-cell">{{ '{:,}'.format(row.expected_qty) }}</td><td class="quantity-cell">{{ '{:,}'.format(row.good_qty) }}</td><td class="quantity-cell">{{ '{:,}'.format(row.damage_qty) }}</td><td class="quantity-cell"><strong>{{ '{:,}'.format(row.missing_qty) }}</strong></td>
         <td class="date-cell">{{ row.recorded_at|business_date }}</td><td class="action-cell"><a class="btn btn-row-action" href="{{ url_for('shortage_reports.view_report', report_id=row.id) }}">View</a></td>

@@ -226,7 +226,8 @@
     const previousShipmentId=current?.id;
     current=data;
     if(String(previousShipmentId)!==String(data?.id)) receiptPlacementDrafts.clear();
-    const arrivalOnly=Boolean(current.can_confirm_arrival);
+    const arrivalOnly=Boolean(current.can_confirm_arrival || current.arrival_pending);
+    const routeNotice=document.getElementById('wrLifeArrivalRouting0293');if(routeNotice){routeNotice.hidden=!current.arrival_block_reason;routeNotice.textContent=current.arrival_block_reason||'';}
     const poRefs=(current.po_refs||[]).join(' · ')||current.po_ref||'—';
     const statusLabel=current.shipment_status_label||current.receiving_status_label;
     const sfdaBadge=document.getElementById('wrSfdaStatusBadge');
@@ -256,8 +257,9 @@
     clearedPortDate.value=current.cleared_from_port_date||window.ApexBusinessDates.today();
     arrivalDate.min=current.cleared_from_port_date||'';
     if(!arrivalDate.value) arrivalDate.value=current.cleared_from_port_date||'';
-    arrivalSection.hidden=!current.can_confirm_arrival;
-    confirmArrival.hidden=!current.can_confirm_arrival;
+    arrivalSection.hidden=!arrivalOnly;
+    confirmArrival.hidden=!arrivalOnly;
+    confirmArrival.disabled=!current.can_confirm_arrival;
     renderArrivalManifest(current.lines||[]);
     const outstandingLines=(current.lines||[]).filter(line=>line.can_receive && Number(line.remaining_qty||0)>0);
     if(physicalSection) physicalSection.hidden=arrivalOnly || current.fully_accounted || outstandingLines.length===0;
@@ -282,10 +284,11 @@
   modal.querySelectorAll('[data-wr-modal-close]').forEach(button => button.addEventListener('click',()=>{setModal(modal,false); current=null;arrivalDate.value='';}));
   confirmArrival.addEventListener('click',async()=>{
     showError('');
+    if(!current?.can_confirm_arrival){showError(current?.arrival_block_reason||'Warehouse arrival is not currently authorized. Refresh the shipment details.');return;}
     if(!arrivalDate.value){showError('Warehouse Arrival Date is required.');return;}
     confirmArrival.disabled=true;
     try{
-      const data=await fetchJson(current.arrival_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({warehouse_arrival_date:arrivalDate.value})});
+      const data=await fetchJson(current.arrival_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({warehouse_arrival_date:arrivalDate.value,expected_route_version:current.arrival_route_version})});
       toast(data.message||'Warehouse arrival confirmed.');
       setModal(modal,false);
       current=null;
@@ -293,7 +296,7 @@
       window.location.reload();
       return;
     }catch(err){showError(err.message||'Unable to confirm Warehouse arrival.');}
-    finally{confirmArrival.disabled=false;}
+    finally{confirmArrival.disabled=!current?.can_confirm_arrival;}
   });
   confirm.addEventListener('click',async()=>{
     showError(''); const rows=payload(); if(!rows.length){showError('No remaining Shipment Batch line is available for receipt.');return;}

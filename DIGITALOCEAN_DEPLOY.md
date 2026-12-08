@@ -1,15 +1,15 @@
-# APEX GEN2 0287 — DigitalOcean configuration
+# APEX GEN2 0293 — DigitalOcean configuration
 
-## Existing DigitalOcean installation — Build 0287 quick check
+## Existing DigitalOcean installation — Build 0293 quick check
 
 The deployment ZIP contains the full application directly at its root. Use the
 existing GitHub repository and App Platform service, not either workspace as a
 separate application. Preserve the existing live environment and encrypted keys.
-The complete 0287 source includes the following migration heads; do not rename or
+The complete 0293 source includes the following migration heads; do not rename or
 rewrite these revisions to match the application build number:
 
-- Healthcare (cloud): `20261208_0286_reference_empty` (`defaultdb`).
-- Sierra Life: `life_0015_stock_indexes` (`apex_sierra_life`).
+- Healthcare (cloud): `20261208_0293_arrival_routing` (`defaultdb`).
+- Sierra Life: `life_0017_shipment_arrival` (`apex_sierra_life`).
 
 For the existing approved PRE_DEPLOY job `apex-db-migrations`, retain
 `python -m deploy.predeploy_gate --migrate` and the job-only
@@ -26,26 +26,132 @@ production branch. The review-only `deploy/app.yaml.example` is not a replacemen
 for the existing live app specification. No cloud deployment or live database
 connection was performed during ZIP preparation. The existing migration histories and data-preserving upgrade path are retained.
 
+### Pending migrations by deployed build
+
+Assuming both production databases were fully migrated for the indicated build,
+the expected number of forward revisions to reach 0293 is:
+
+| Deployed build | Healthcare (cloud) | Sierra Life |
+| --- | ---: | ---: |
+| 0292 | 1 | 1 |
+| 0289, 0290 or 0291 | 1 | 2 |
+| 0288 | 2 | 2 |
+| 0286 or 0287 | 3 | 2 |
+| 0284 | 5 | 2 |
+| 0285 | 4 | 2 |
+| 0281, 0282 or 0283 | 6 | 2 |
+| 0280 | 7 | 3 |
+| 0279 | 8 | 3 |
+| 0275 | 13 | 4 |
+
+From the 0287 production heads, Healthcare applies
+`20261208_0288_po_routing`, `20261208_0289_celiac_response`,
+`20261208_0293_arrival_routing`; Life applies `life_0016_item_units`,
+`life_0017_shipment_arrival`. Confirm actual revisions using the existing
+read-only gate: `python -m deploy.predeploy_gate --audit`. Never infer live
+database state from a build label alone.
+
+The existing exact-schema-head readiness checks remain in effect. This is not
+a zero-downtime schema migration release. Both 0293 migrations modify schema;
+Life also backfills historical arrival-route evidence. Schedule a quiet
+deployment window and rehearse on restored copies of both databases.
+Do not disable the migration or readiness gates. After deployment, verify both
+workspaces, and rehearse both Life-bound and Healthcare-bound receipt paths
+in a non-production environment before relying on the new workflow.
+
+### Upgrade from deployed Build 0292
+
+Both independent histories receive one forward migration. Healthcare adds
+destination-owned handovers, permanent item mappings, explicit receiving-unit
+evidence and nullable incoming lineage on the existing receipt structures.
+Life adds versioned source routing and remote receipt acknowledgments. Both
+outbox/inbox tables retain structured signed operation results for safe replay.
+The migrations preserve existing receipts, inventory and item identities and
+do not transfer physical stock between databases.
+
+Retain the existing reviewed database pairing, signing keys, durable outbox
+worker and PRE_DEPLOY command. Missing mapping or an unavailable remote service
+does not roll back port clearance. Warehouse arrival requires successful item
+validation and an exclusive source authorization; an interrupted authorization
+must be retried using its saved date, warehouse and operation identity. The
+source locks the destination as soon as authorization commits. No new service,
+runtime dependency or environment setting is required.
+
+### Upgrade from deployed Build 0291
+
+Build 0292 includes the new Sierra Life revision `life_0016_item_units` after
+`life_0015_stock_indexes`. The existing PRE_DEPLOY gate installs the integrity-
+checked bundled official UOM catalog and canonical BIGINT Item/UOM relationship.
+Legacy unit information and all existing Item IDs are retained; no quantity or
+financial conversion occurs. Missing/ambiguous units are marked for authorized
+correction. The migration uses the existing Life transaction and a five-second
+lock-acquisition timeout. Apply it before starting the updated workers.
+
+Healthcare has no new revision. Its Delivery Request changes preserve the
+existing coverage and physical stock services. No new database, worker, service,
+dependency or environment setting is introduced. Keep the current two database
+URLs, independent histories, signing keys and PRE_DEPLOY command.
+
+### Upgrade from deployed Build 0290
+
+Build 0291 changes only standard Healthcare PO Delivery Request replacement
+stock preparation. No database schema, dependency, worker, migration, or
+environment setting changes are required. The existing PRE_DEPLOY verification
+continues to use the same independent Healthcare and Life migration heads.
+
+### Upgrade from deployed Build 0289
+
+Build 0290 changes the first Delivery Request approval preview and Celiac Holding
+creation, quantity display and release/cancellation controls. It derives usage
+from existing accepted movement records and introduces no new database columns,
+revision, worker, dependency or environment setting. Keep the existing PRE_DEPLOY
+command: it verifies both independent databases and applies only genuinely
+pending earlier revisions. A database already at the 0289 Healthcare and 0015
+Life heads has no new migration to apply for this update.
+
+### Upgrade from deployed Build 0288
+
+Healthcare applies `20261208_0289_celiac_response` after the existing 0288 head.
+It adds purpose metadata to existing holdings, nullable line replacement choices,
+a false-by-default offer workflow flag, two BIGINT response-preparation/claim
+relations and a normalized Delivery Note lookup index. Existing holdings remain
+GENERAL; historical responses retain their original workflow. No physical stock,
+booking, invoice, financial or completed-request rows are rewritten.
+
+Use the existing PRE_DEPLOY migration gate before starting the new workers.
+The revision is transactional and uses a five-second lock-acquisition timeout;
+index creation is an ordinary transactional operation, so retain the established
+quiet deployment window. Local and cloud histories each contain their own
+matching additive revision. No new database, environment variable, dependency,
+background worker or service is required. Sierra Life has no new migration.
+
+### Upgrade from deployed Build 0287
+
+Healthcare applies `20261208_0288_po_routing` after the existing 0286 reference
+revision. This additive migration introduces the Marketplace ASN PO flag,
+retains individual PO Type IDs through Sales approval requests, and records
+commercial type and effective workflow snapshots on existing invoice lines.
+All existing Marketplace PO flags start false. A one-time invoice history entry
+records the established routing; existing references, decisions, financials,
+quantities and physical stock relationships remain intact. Established explicit
+Direct Customers invoices retain their direct workflow, including genuine
+PO-linked invoices.
+
+Apply this revision with the existing PRE_DEPLOY gate before starting the new
+application workers. The revision uses the existing transaction and a five-second
+lock-acquisition timeout. Keep the current migration profile and deployment
+window. No additional database, worker, service, environment variable or package
+dependency is introduced. Sierra Life has no new migration or functional change.
+
 ### Upgrade from deployed Build 0286
 
 Build 0287 changes only 3D Warehouse navigation and its reversible Full View
 presentation. It reuses the authorized viewer routes, existing renderer and
 loaded inventory in each workspace. No schema revision, dependency, service,
-background task or environment variable is added. Keep the existing deployment
-job and database histories; the gate reports no pending revisions when both
-databases already have the heads above. Earlier invoice, navigation and
-performance improvements remain included.
-
-**0287 deployment availability:** When both live databases already match the
-0286 heads, this release requires no schema migration and avoids the specific
-old-instance/new-schema mismatch caused by advancing a migration head. The
-existing strict readiness checks and PRE_DEPLOY job remain enabled. Rolling
-deployment still depends on healthy instances, database availability and
-successful startup; zero downtime is not guaranteed. Preserve all existing
-production settings. Static package checks verified all 570 retained migration
-files against their manifests and Build 0286, all five Alembic histories, and
-Python, Jinja and JavaScript syntax. Live migration, runtime and browser
-validation remain required separately.
+background task or environment variable was added by 0287. To reach this 0293
+release from 0286, apply the three pending Healthcare revisions and both Life
+revisions listed above through the existing gate. Keep the existing deployment job and database histories.
+Earlier invoice, navigation and performance improvements remain included.
 
 ### Upgrade from deployed Build 0285
 
@@ -64,8 +170,10 @@ duration. Use the established quiet deployment window. No initialization runs on
 ordinary page loads. Sierra Life has no new revision. The navigation change is
 shared presentation code and requires no new service or database query.
 
-For older deployed builds, apply their pending revisions below and then the
-0286 reference revision through the same gate.
+For older deployed builds, apply their pending revisions below, the 0286
+reference revision, the 0288 PO routing revision, the 0289 Celiac response
+revision and the 0293 arrival-routing revision, plus pending Life revisions,
+through the same gate.
 
 ### Upgrade from deployed Build 0284
 
@@ -99,11 +207,13 @@ identities. Preserve the existing environment and Gunicorn settings.
 
 ### Upgrade from deployed Build 0279
 
-If the live databases are already at the Build 0279 heads, Healthcare has exactly
-five new pending revisions (`20261207_0280_invoice_paging`,
+If the live databases are already at the Build 0279 heads, Healthcare has eight
+pending revisions (`20261207_0280_invoice_paging`,
 `20261207_0281_stock_indexes`, `20261208_0284_reference_status`,
-`20261208_0285_invoice_delete` and `20261208_0286_reference_empty`);
-Sierra Life has `life_0015_stock_indexes`. The retained 0280/0281 revisions add
+`20261208_0285_invoice_delete`, `20261208_0286_reference_empty`,
+`20261208_0288_po_routing`, `20261208_0289_celiac_response` and
+`20261208_0293_arrival_routing`); Sierra Life has three:
+`life_0015_stock_indexes`, `life_0016_item_units` and `life_0017_shipment_arrival`. The retained 0280/0281 revisions add
 non-unique Invoice and internal-stock indexes; 0284 adds reference statuses and
 0285 adds retained deletion metadata with conditional number uniqueness; 0286
 normalizes reference decisions and preserves historical evidence as described above.
@@ -149,8 +259,8 @@ Expected forward sequence if the live databases are still at those 0275 heads:
 
 | Workspace | Pending revisions in application order |
 | --- | --- |
-| Healthcare | `20261206_0276_line_workflow`, `20261206_0276_line_provenance`, `20261207_0277_invoice_header`, `20261207_0278_header_evidence`, `20261207_0279_quick_modules`, `20261207_0280_invoice_paging`, `20261207_0281_stock_indexes`, `20261208_0284_reference_status`, `20261208_0285_invoice_delete`, `20261208_0286_reference_empty` |
-| Sierra Life | `life_0014_quick_modules`, `life_0015_stock_indexes` |
+| Healthcare | `20261206_0276_line_workflow`, `20261206_0276_line_provenance`, `20261207_0277_invoice_header`, `20261207_0278_header_evidence`, `20261207_0279_quick_modules`, `20261207_0280_invoice_paging`, `20261207_0281_stock_indexes`, `20261208_0284_reference_status`, `20261208_0285_invoice_delete`, `20261208_0286_reference_empty`, `20261208_0288_po_routing`, `20261208_0289_celiac_response`, `20261208_0293_arrival_routing` |
+| Sierra Life | `life_0014_quick_modules`, `life_0015_stock_indexes`, `life_0016_item_units`, `life_0017_shipment_arrival` |
 
 The intervening Healthcare migrations include invoice tracking backfills and
 reference-evidence corrections, not just new preference tables. Back up both
@@ -251,9 +361,9 @@ conflicting historical scripts in one Alembic tree.
 
 | Target | Profile and directory | Current source head |
 | --- | --- | --- |
-| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261208_0286_reference_empty` |
-| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261208_0286_reference_empty` |
-| Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0015_stock_indexes` |
+| Existing DigitalOcean Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=cloud`; `SIERRA_HEALTHCARE/migrations_cloud` | `20261208_0293_arrival_routing` |
+| Existing local Healthcare lineage | `HEALTHCARE_MIGRATION_PROFILE=local`; `SIERRA_HEALTHCARE/migrations` | `20261208_0293_arrival_routing` |
+| Independent Sierra Life | `SIERRA_LIFE/migrations_life`; separate `alembic_version_life` table | `life_0017_shipment_arrival` |
 
 Build 0273 adds `20261206_0273_dn_workflow` after `20261205_0270_booked_staging`.
 It adds nullable facility, city and customer reference descriptions to Delivery

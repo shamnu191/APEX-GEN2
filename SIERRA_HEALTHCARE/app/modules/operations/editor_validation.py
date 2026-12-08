@@ -23,6 +23,10 @@ def normalize_quantity(value):
 
 def error_field(message):
     text = str(message).lower()
+    if "po type" in text:
+        return "po_type_id"
+    if "asn po" in text:
+        return "marketplace_asn_po"
     if any(word in text for word in ("quantity", "invoic", "commitment", "booked", "on-hold")):
         return "quantity"
     if "price" in text or "vat" in text:

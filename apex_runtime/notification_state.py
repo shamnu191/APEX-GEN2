@@ -22,7 +22,7 @@ from .notification_projection import projection, Recipient, source_id_predicate
 
 ROOT_TABLES = {
     'task': 'tasks', 'drq': 'delivery_requests', 'po': 'purchase_orders',
-    'shipment': 'shipments', 'inbound': 'inbound_receipt_lines',
+    'shipment': 'shipments', 'incoming_shipment': 'incoming_shipment_handovers', 'inbound': 'inbound_receipt_lines',
     'inventory': 'inventory_receipts', 'invoice': 'invoices',
     'asn': 'asn_booking_headers', 'booking': 'operations_bookings',
     'draft': 'auto_allocation_drafts', 'sales_approval': 'sales_order_approvals',
@@ -47,6 +47,7 @@ def provider_root(provider):
     if key.startswith(('procurement.', 'ready.', 'factory.')) or key == 'warehouse.local_receive':
         return 'po', 'parent_id' if ('parent_id' in provider.targets.values() or key in ('ready.dispatch', 'ready.review')) else 'id'
     if key in ('shipments.confirm', 'warehouse.receive'): return 'shipment', 'id'
+    if key == 'warehouse.incoming_life': return 'incoming_shipment', 'id'
     if key == 'inventory.allocate': return 'inbound', 'id'
     if key.startswith('inventory.'): return 'inventory', 'id'
     if key.startswith('invoices.'): return 'invoice', 'id'
@@ -197,6 +198,9 @@ def _source_metadata(provider):
             'delivery_requests.warehouse':'DELIVERY_WAREHOUSE_REVIEW'}.get(provider.id, 'BOOKING_DETAIL')),
         'po': ('PURCHASE_ORDER', 'PROCUREMENT', 'PROCUREMENT_ACTION', 'FACTORY_ORDER' if provider.domain == 'factory' else 'PROCUREMENT_ORDER'),
         'shipment': ('SHIPMENT', 'WAREHOUSE' if provider.id == 'warehouse.receive' else 'SHIPMENT', 'WAREHOUSE_RECEIVING', 'WAREHOUSE_RECEIPT' if provider.id == 'warehouse.receive' else 'SHIPMENT_STATUS'),
+        # The provider and source root qualify this handover identity; the
+        # existing broad Shipment category needs no new notification enum.
+        'incoming_shipment': ('SHIPMENT', 'WAREHOUSE', 'WAREHOUSE_RECEIVING', 'NOTIFICATION_ACTION'),
         'inbound': ('WAREHOUSE_RECEIPT', 'WAREHOUSE', 'WAREHOUSE_RECEIVING', 'PENDING_ALLOCATION'),
         'inventory': ('INVENTORY', 'INVENTORY', 'OPERATIONS_ACTION', 'INVENTORY_DETAIL'),
         'invoice': ('OPERATIONS', 'OPERATIONS', 'OPERATIONS_ACTION', 'NOTIFICATION_ACTION'),

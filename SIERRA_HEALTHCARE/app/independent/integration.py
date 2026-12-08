@@ -474,13 +474,19 @@ def dispatch_pending(limit=50, *, fail_after_apply=False):
     for source_name in (target(),):
         try:
             with new_session(source_name) as source:
-                ids = list(source.scalars(select(IntercompanyOutbox.id).where(IntercompanyOutbox.acknowledged_at.is_(None))
+                ids = list(source.execute(select(IntercompanyOutbox.id, IntercompanyOutbox.event_id,
+                    IntercompanyOutbox.payload['protocol'].astext.label('protocol')).where(IntercompanyOutbox.acknowledged_at.is_(None))
                     .order_by(IntercompanyOutbox.attempts, IntercompanyOutbox.id).limit(limit)))
         except Exception:
             current_app.logger.exception('Intercompany source queue unavailable: %s', source_name)
             results['failed'] += 1
             continue
-        for identifier in ids:
+        for identifier, event_id, protocol in ids:
+            if protocol == 'shipment-v1':
+                from apex_runtime.shipment_exchange import deliver_event
+                acknowledgement = deliver_event(event_id, fail_after_apply=fail_after_apply)
+                results['failed' if acknowledgement['pending'] else 'delivered'] += 1
+                continue
             with new_session(source_name) as source:
                 row = source.scalar(select(IntercompanyOutbox).where(IntercompanyOutbox.id==identifier).with_for_update(skip_locked=True))
                 if row is None or row.acknowledged_at: continue

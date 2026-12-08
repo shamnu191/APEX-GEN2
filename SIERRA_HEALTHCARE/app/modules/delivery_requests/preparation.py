@@ -31,7 +31,7 @@ from .request_quantities import response_requested_quantity
 from .group_rules import MAX_BIGINT, positive_int64
 from .models import (
     DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_REVISION,
-    DeliveryRequest, current_cycle_offer, retained_offer_edit_id,
+    DeliveryRequest, current_cycle_offer, retained_offer_edit_id, REQUEST_TYPE_PO_DELIVERY,
 )
 from .offer_services import DeliveryRequestOfferError, _offer_with_relations, create_warehouse_offer
 from .queries import delivery_request_by_id_statement
@@ -172,10 +172,12 @@ def _serializer():
     return URLSafeTimedSerializer(business_signing_key(), salt="warehouse-response-preparation-v3")
 
 
-def preparation_data(request_id, actor, *, po_id=None):
+def preparation_data(request_id, actor, *, po_id=None, _request_row=None):
     """Fresh original request and optional read-only Celiac PO calculation."""
     with db.session.no_autoflush:
-        row = _authorized_request(request_id, actor)
+        row = _request_row if _request_row is not None else _authorized_request(request_id, actor)
+        if int(row.id) != int(request_id):
+            raise _error("The authorized request context changed.", status=409)
         lines, selected, po_locked = _context_lines(row, actor, po_id)
         offer = current_cycle_offer(row)
         entries = [line.operations_entry for line in row.lines if line.operations_entry is not None]
@@ -202,7 +204,7 @@ def preparation_data(request_id, actor, *, po_id=None):
         return result
 
 
-def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, search="", warehouse_id=None, page=1):
+def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, search="", warehouse_id=None, page=1, item_id=None, items_only=False):
     """Paginated canonical available stock, with current request restrictions."""
     with db.session.no_autoflush:
         row = _authorized_request(request_id, actor)
@@ -221,8 +223,55 @@ def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, searc
         if len({value["operations_order_id"] for value in selected_lines}) > 1:
             raise _error("A replacement group cannot contain unrelated POs.")
         original_items = {int(value["item_id"]) for value in selected_lines}
-        stmt = _active_source_statement(today=business_today(), exclude_offer_id=retained_offer_edit_id(row)).add_columns(
+        # The standard PO item-first editor scopes the canonical balance calculation
+        # before reading positions. Legacy original/private/Celiac callers are unchanged.
+        item_scope = None
+        if row.request_type == REQUEST_TYPE_PO_DELIVERY and method == "replacement" and not items_only and item_id in (None, ""):
+            raise _error("Select a replacement item before loading its stock. Reopen the response if needed.")
+        if items_only or item_id not in (None, ""):
+            if row.request_type != REQUEST_TYPE_PO_DELIVERY or method != "replacement":
+                raise _error("Item-first stock selection is only for standard PO replacement.", status=403)
+            if items_only:
+                if item_id not in (None, ""):
+                    raise _error("Search for an item or select one item, not both.")
+                query = str(search or "").strip()[:180]
+                if not query:
+                    return {"ok": True, "items": [], "total": 0, "page": 1, "pages": 1}
+                text = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                pattern = f"%{text}%"
+                item_scope = select(Item.id).where(Item.is_active.is_(True),
+                    item_cost_visibility_predicate(actor), item_cost_visibility_predicate(row.requested_by),
+                    or_(*(column.ilike(pattern, escape="\\") for column in
+                        (Item.item_name, Item.item_code, Item.nupco_code))))
+                # The existing canonical availability service is the only source of
+                # eligibility. Group the matched items, never return their batches.
+                active = _active_source_statement(today=business_today(),
+                    exclude_offer_id=retained_offer_edit_id(row), item_ids=item_scope).subquery()
+                results = select(active.c.item_id, active.c.item_name, active.c.item_code,
+                    active.c.nupco_code, func.sum(active.c.available_qty).label("available_qty"),
+                    func.count().over().label("total_count")).group_by(active.c.item_id,
+                    active.c.item_name, active.c.item_code, active.c.nupco_code)
+                try:
+                    page = max(1, min(MAX_BIGINT // 10, int(page or 1)))
+                except (ValueError, TypeError):
+                    raise _error("The item search page is invalid.") from None
+                def get_page(number):
+                    return list(db.session.execute(results.order_by(active.c.item_name,
+                        active.c.item_code, active.c.item_id).limit(10).offset((number - 1) * 10)))
+                values = get_page(page)
+                if not values and page > 1:
+                    page = 1
+                    values = get_page(page)
+                total = int(values[0].total_count) if values else 0
+                return {"ok": True, "items": [{"item_id": str(value.item_id),
+                    "item_name": value.item_name, "item_code": value.item_code,
+                    "nupco_code": value.nupco_code or "", "available_qty": str(value.available_qty)}
+                    for value in values], "total": total, "page": page, "pages": max(1, (total + 9) // 10)}
+            item_scope = [_quantity(item_id, "Replacement Item")]
+        stmt = _active_source_statement(today=business_today(), exclude_offer_id=retained_offer_edit_id(row), item_ids=item_scope).add_columns(
             Location.warehouse_id.label("warehouse_id"))
+        if item_scope is not None:
+            stmt = stmt.where(Item.id.in_(item_scope))
         stmt = stmt.where(item_cost_visibility_predicate(actor), item_cost_visibility_predicate(row.requested_by))
         if row.is_celiac:
             from .celiac import celiac_tender_item_predicate
@@ -245,7 +294,14 @@ def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, searc
                 .order_by(warehouse_source.c.warehouse_code, warehouse_source.c.warehouse_id))]
         if warehouse_id not in (None, ""):
             stmt = stmt.where(Location.warehouse_id == _quantity(warehouse_id, "Warehouse"))
-        total = int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+        count_source = stmt.order_by(None).subquery()
+        total_qty = None
+        if item_scope is not None:
+            count_row = db.session.execute(select(func.count(), func.coalesce(func.sum(count_source.c.available_qty), 0))
+                .select_from(count_source)).one()
+            total, total_qty = int(count_row[0]), str(count_row[1])
+        else:
+            total = int(db.session.scalar(select(func.count()).select_from(count_source)) or 0)
         pages = max(1, (total + 14) // 15)
         try:
             page = max(1, min(pages, int(page or 1)))
@@ -267,7 +323,8 @@ def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, searc
                 "location": format_location_display(value["warehouse_code"], value["rack"], value["level"],
                     location_kind=value["location_kind"], aisle_name=value["aisle_name"]),
                 "available_qty": str(value["available_qty"])})
-        return {"ok": True, "rows": result, "items": result, "page": page, "pages": pages, "total": total, "warehouses": warehouses}
+        return {"ok": True, "rows": result, "items": result, "page": page, "pages": pages, "total": total, "warehouses": warehouses,
+            **({"total_qty": total_qty} if total_qty is not None else {})}
 
 
 def _canonical_payload(payload, row, context_lines, canonical_lines, *, line_order=None):
@@ -302,6 +359,19 @@ def _canonical_payload(payload, row, context_lines, canonical_lines, *, line_ord
         method = plan.get("method")
         if not isinstance(method, str) or method not in {"original", "replacement", "alternative", "mixed", "unable"}:
             raise _error("Select a valid supply option.")
+        item_targets = None
+        if "required_stock_qty" in plan or "replacement_item_targets" in plan:
+            if method != "replacement" or row.request_type != REQUEST_TYPE_PO_DELIVERY:
+                raise _error("A replacement stock target is valid only for an ordinary PO replacement selection.")
+            if "required_stock_qty" in plan:
+                _quantity(plan["required_stock_qty"], "Required replacement quantity")
+            if "replacement_item_targets" in plan:
+                item_targets = {}
+                for target in _rows(plan["replacement_item_targets"], "Replacement item targets", maximum=200, required=True):
+                    iid = _quantity(target.get("item_id"), "Replacement Item")
+                    if iid in item_targets:
+                        raise _error("Combine repeated replacement item targets into one row.")
+                    item_targets[iid] = _quantity(target.get("required_qty"), "Required item quantity")
         if not row.effective_replacement_allowed and method not in {"original", "unable"}:
             raise _error("Replacement is not allowed by the original Sales request.", status=403)
         selected = []
@@ -358,6 +428,23 @@ def _canonical_payload(payload, row, context_lines, canonical_lines, *, line_ord
                     raise _error("The selected Batch / Location identity changed. Select its current stock again.", status=409)
             products.setdefault(iid, []).append({"allocation_id": aid, "quantity": qty,
                 "inventory_id": int(source.receipt_id), "location_id": int(source.location_id)})
+        if item_targets is not None:
+            if set(item_targets) != set(products):
+                raise _error("Each selected replacement item must have its own required quantity.")
+            if any(sum(value["quantity"] for value in values) > item_targets[iid]
+                   for iid, values in products.items()):
+                raise _error("Selected replacement stock exceeds its item's required quantity.")
+        # Optional target belongs only to the new ordinary PO replacement picker.
+        # Existing partial supply and original coverage remain authoritative.
+        if "required_stock_qty" in plan:
+            required_stock_qty = _quantity(plan["required_stock_qty"], "Required replacement quantity")
+            selected_stock_qty = sum(value["quantity"] for values in products.values() for value in values)
+            if selected_stock_qty > required_stock_qty:
+                raise _error("Selected replacement stock exceeds the required replacement quantity.")
+            for selected_line in selected:
+                for saved_selection in normalized["preparation"]:
+                    if saved_selection["request_line_id"] == selected_line["line"].id:
+                        saved_selection["required_stock_qty"] = required_stock_qty
         original_items = {int(value["line"].item_id) for value in selected}
         original_products = set(products) & original_items
         alternatives = set(products) - original_items
@@ -485,6 +572,51 @@ def preparation_summary_context(request_id, payload, actor):
     return row, lines, selected, po_locked
 
 
+def validate_replacement_preparation(request_id, payload, actor):
+    """Validate an explicit PO Add to Response without creating a reservation.
+
+    The existing compiler retains original coverage and exact stock identities.
+    Availability is read from the same bounded canonical source used by the
+    picker and final fulfillment service, including Celiac Holding exclusions.
+    Final submission still owns locking, commitments and the transaction.
+    """
+    from .stock_response_contract import stock_entries
+
+    with db.session.no_autoflush:
+        row, context_lines, _selected, _locked = preparation_summary_context(request_id, payload, actor)
+        if row.request_type != REQUEST_TYPE_PO_DELIVERY or not row.effective_replacement_allowed:
+            raise _error("This stock check is only for authorized standard PO replacement responses.", status=403)
+        plans = _rows(payload.get("plans"), "Stock response plans", required=True)
+        current_key = payload.get("current_plan_key")
+        current = [plan for plan in plans if plan.get("key") == current_key]
+        if (not isinstance(current_key, str) or len(current) != 1
+                or current[0].get("method") != "replacement"
+                or not current[0].get("replacement_item_targets")):
+            raise _error("Select the replacement item and its required quantity before adding stock.")
+        canonical = _canonical_payload({**payload, "submission_key": None}, row, context_lines, list(row.lines))
+        quantities = {}
+        for _originals, _item_id, allocations in stock_entries(canonical):
+            for allocation in allocations:
+                identity = int(allocation["allocation_id"])
+                quantities[identity] = quantities.get(identity, 0) + int(allocation["quantity"])
+        if not quantities:
+            raise _error("Select positive replacement stock quantities before adding them.")
+        statement = _active_source_statement(today=business_today(),
+            exclude_offer_id=retained_offer_edit_id(row), allocation_ids=tuple(quantities)).where(
+                item_cost_visibility_predicate(actor), item_cost_visibility_predicate(row.requested_by))
+        available = {int(value["allocation_id"]): value for value in db.session.execute(statement).mappings()}
+        for identity, quantity in quantities.items():
+            source = available.get(identity)
+            if source is None:
+                raise _error("A selected Batch / Location is no longer eligible or available. Reload its stock and correct the selection.", status=409)
+            balance = max(0, int(source["available_qty"] or 0))
+            if quantity > balance:
+                raise _error(f'{source["item_name"]} · Batch {source["batch"]}: '
+                    f'selected {quantity:,}; current Available Qty {balance:,}. Reload stock and correct the selection.', status=409)
+        return {"ok": True, "stocks": [{"allocation_id": str(identity),
+            "available_qty": str(available[identity]["available_qty"])} for identity in sorted(quantities)]}
+
+
 def submit_preparation(request_id, payload, actor):
     """Only final Send enters this mutation path; caller owns commit/rollback."""
     if not isinstance(payload, dict) or payload.get("workflow") != WORKFLOW:
@@ -534,5 +666,10 @@ def submit_preparation(request_id, payload, actor):
         entity_type="delivery_request", entity_id=row.id, reference=row.request_ref, actor_id=actor.id,
         metadata={"submission_key": key, "submission_fingerprint": fingerprint,
             "offer_id": str(offer.id), "version": offer.version, "workflow_cycle": int(row.workflow_cycle),
-            "preparation_persisted": False})
+            "preparation_persisted": False,
+            "replacement_stock_targets": [{"request_line_ids": [str(value.get("key")).split(":", 1)[-1] for value in plan.get("originals", [])],
+                **({"required_stock_qty": str(plan["required_stock_qty"])} if "required_stock_qty" in plan else {}),
+                **({"replacement_item_targets": plan["replacement_item_targets"]} if "replacement_item_targets" in plan else {})}
+                for plan in payload.get("plans", [])
+                if "required_stock_qty" in plan or "replacement_item_targets" in plan]})
     return offer

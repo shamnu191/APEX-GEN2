@@ -24,34 +24,47 @@
   const openHistory=()=>{const details=document.querySelector('#original-request-history .drq-approval-events');if(details)details.open=true;};
   document.querySelectorAll('a[href="#original-request-history"]').forEach(link=>link.addEventListener('click',openHistory));
   if(location.hash==='#original-request-history')openHistory();
-  if(review){
-    let busy=false;
-    const error=document.getElementById('deliveryApprovalError');
-    const remarks=document.getElementById('deliveryApprovalRemarks');
+  function mountReview(review){
+    if(review.dataset.approvalMounted)return;review.dataset.approvalMounted='true';
+    let busy=false,stale=false;
+    const error=review.querySelector('#deliveryApprovalError'),remarks=review.querySelector('#deliveryApprovalRemarks');
     const controls=[...review.querySelectorAll('[data-drq-approval-action]')];
+    const lock=value=>{busy=value;controls.forEach(control=>control.disabled=value||stale);if(remarks)remarks.disabled=value||stale;};
+    const refresh=async()=>{
+      if(busy||!review.isConnected)return;lock(true);
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
+      try{
+        const response=await fetch(location.href,{credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal,erpSkipLoading:true,headers:{'X-APEX-Preview':'approval-review'}});
+        if(!response.ok)throw Error('The approval review could not be refreshed. Retry this review.');
+        const doc=new DOMParser().parseFromString(await response.text(),'text/html'),next=doc.querySelector('#deliveryApprovalReview');
+        if(!next||next.dataset.requestId!==review.dataset.requestId)throw Error('The refreshed approval did not match this request. Retry this review.');
+        const incoming=document.importNode(next,true);review.replaceWith(incoming);
+        const oldContext=document.querySelector('.ar-detail-page .drq-po-context'),newContext=doc.querySelector('.drq-po-context');
+        if(oldContext&&newContext)oldContext.replaceWith(document.importNode(newContext,true));
+        const source=doc.querySelector('[data-apex-workflow]');
+        if(source){try{window.ApexWorkflow?.mount(incoming.closest('.ar-detail-page'),JSON.parse(source.dataset.apexWorkflow));}catch(_){}}
+        mountReview(incoming);incoming.querySelectorAll('a[href="#original-request-history"]').forEach(link=>link.addEventListener('click',openHistory));
+      }catch(exc){message(error,exc.name==='AbortError'?'The approval review took too long to load. Retry this review.':exc.message);stale=true;showReload();}
+      finally{clearTimeout(timer);lock(false);}
+    };
+    const showReload=()=>{
+      let reload=review.querySelector('[data-drq-reload-review]');
+      if(!reload){reload=el('button','btn btn-ghost btn-small','Reload Review');reload.id='deliveryApprovalReload-'+review.dataset.requestId;reload.type='button';reload.dataset.drqReloadReview='';reload.addEventListener('click',()=>refresh());error?.insertAdjacentElement('afterend',reload);}
+    };
     controls.forEach(button=>button.addEventListener('click',async()=>{
-      if(busy)return;
-      const action=button.dataset.drqApprovalAction,value=String(remarks?.value||'').trim();
-      message(error);
-      if(['REJECT','RETURN'].includes(action)&&!value){
-        message(error,'Remarks are required for '+(action==='REJECT'?'Reject.':'Send Back for Edit.'));
-        remarks?.focus();return;
-      }
+      if(busy||stale||!review.isConnected)return;
+      const action=button.dataset.drqApprovalAction,value=String(remarks?.value||'').trim();message(error);
+      if(['REJECT','RETURN'].includes(action)&&!value){message(error,'Remarks are required for '+(action==='REJECT'?'Reject.':'Send Back for Edit.'));remarks?.focus();return;}
       if(remarks&&!remarks.checkValidity()){remarks.reportValidity();return;}
-      busy=true;controls.forEach(control=>control.disabled=true);if(remarks)remarks.disabled=true;
+      lock(true);
       try{
         const result=await api(review.dataset.actionUrl,{version:review.dataset.version,action,remarks:value});
-        window.erpPhase4?.toast?.(result.message||'Original request decision saved.');
-        location.reload();
-      }catch(exc){
-        message(error,exc.message);
-        if(exc.status===409){
-          let reload=review.querySelector('[data-drq-reload-review]');
-          if(!reload){reload=el('button','btn btn-ghost btn-small','Reload Review');reload.type='button';reload.dataset.drqReloadReview='';reload.addEventListener('click',()=>location.reload());error?.insertAdjacentElement('afterend',reload);}
-        }
-      }finally{busy=false;controls.forEach(control=>control.disabled=false);if(remarks)remarks.disabled=false;}
+        stale=true;lock(false);window.erpPhase4?.toast?.(result.message||'Original request decision saved.');await refresh();
+      }catch(exc){message(error,exc.message);if(exc.status===409){stale=true;showReload();}}
+      finally{lock(false);}
     }));
   }
+  if(review)mountReview(review);
   if(!editor)return;
   const configNode=document.getElementById('deliveryApprovalEditorConfig');
   let config;

@@ -23,15 +23,15 @@ from .accounting import HoldingError, whole, holding_status
 from .models import (WarehouseStockHolding as Holding, WarehouseStockHoldingLine as Line,
                      WarehouseStockHoldingPosition as Position, WarehouseStockHoldingTransfer as TransferLink,
                      WarehouseHoldingAction as Action, WarehouseHoldingActionLine as ActionLine)
-from .queries import holding_totals_subquery, current_line_balances
+from .queries import holding_totals_subquery, current_line_balances, celiac_status_label
 from .reporting import holding_filter_values, apply_holding_filters, holding_order, holding_identity_statement
 from .services import create_holding, release_holding, cancel_holding, transfer_holding, exact_transfer_allowed, request_definitely_not_applied
-from . import booked
+from . import booked, celiac
 
 bp = Blueprint("warehouse_stock_holdings", __name__, url_prefix="/warehouse/holdings", template_folder="templates")
 view_required = permission_required("warehouse_stock_holdings", "view")
 STATES = ("ACTIVE", "PARTIALLY RELEASED", "PARTIALLY TRANSFERRED", "PARTIALLY COMPLETED",
-          "RELEASED", "TRANSFERRED OUT", "COMPLETED", "CANCELLED")
+          "PARTIALLY USED", "FULLY USED", "RELEASED", "TRANSFERRED OUT", "COMPLETED", "CANCELLED")
 
 
 def _rights():
@@ -83,17 +83,29 @@ def list_holdings():
         return jsonify(ok=False, message=str(exc)), 400
     q, status, warehouse_id = filters["q"], filters["status"], filters["warehouse_id"]
     sort, direction = filters["sort"], filters["direction"]
-    identity_page = paginate(holding_identity_statement(filters), request.args.get('page', 1), per_page=10)
+    identity_page = paginate(holding_identity_statement(filters, include_celiac=True), request.args.get('page', 1), per_page=10)
     ids = identity_page.items
-    totals = holding_totals_subquery(holding_ids=ids)
+    totals = holding_totals_subquery(holding_ids=ids, include_celiac=True)
     stmt = (select(Holding, totals.c.total_items, totals.c.original, totals.c.released,
-                   totals.c.transferred, totals.c.remaining, totals.c.effective_status)
+                   totals.c.transferred, totals.c.cancelled, totals.c.remaining, totals.c.effective_status,
+                   totals.c.used_qty, totals.c.pending_qty)
             .join(totals, totals.c.holding_id == Holding.id).where(Holding.id.in_(ids))
             .options(joinedload(Holding.warehouse), joinedload(Holding.creator))
             .order_by(*holding_order(totals, filters)))
     from SIERRA_HEALTHCARE.app.core.queue_sort import chronological
     stmt = chronological(stmt, Holding.created_at, Holding.id)
-    rows = list(db.session.execute(stmt).mappings()) if ids else []
+    rows = [dict(row) for row in db.session.execute(stmt).mappings()] if ids else []
+    for row in rows:
+        row['status_label'] = row['effective_status']
+        if row['WarehouseStockHolding'].purpose == 'CELIAC':
+            used, pending = int(row['used_qty']), int(row['pending_qty'])
+            row.update(held_qty=int(row['original']), used_qty=used, released_qty=int(row['released']) - used,
+                cancelled_qty=int(row['cancelled']), remaining_qty=int(row['remaining']),
+                pending_qty=pending, available_qty=int(row['remaining']) - pending)
+            try:
+                row['status_label'] = celiac_status_label(row)
+            except HoldingError:
+                row['status_label'] = 'REVIEW REQUIRED'
     page = Page(rows, identity_page.page, identity_page.per_page, identity_page.total)
     contexts = booked.holding_context_by_ids(current_user, [row["WarehouseStockHolding"].id for row in page.items])
     warehouses = list(db.session.scalars(select(Warehouse).order_by(Warehouse.warehouse_code)))
@@ -137,23 +149,44 @@ def holding_details_response(holding_id, rights):
                  .options(joinedload(Line.item), joinedload(Line.receipt),
                           joinedload(Line.original_location).joinedload(Location.warehouse))))
     positions = list(db.session.scalars(select(Position).join(Line, Line.id == Position.holding_line_id)
-                     .where(Line.holding_id == holding_id, Position.allocated_qty > 0).order_by(Position.id)
+                     .where(Line.holding_id == holding_id,
+                            or_(Position.allocated_qty > 0, holding.purpose == 'CELIAC')).order_by(Position.id)
                      .options(joinedload(Position.location).joinedload(Location.warehouse))))
     return_ids = {int(p.return_location_id) for p in positions if p.return_location_id}
     return_rows = {int(l.id): l for l in db.session.scalars(select(Location).where(Location.id.in_(return_ids))
                    .options(joinedload(Location.warehouse)))} if return_ids else {}
     in_place = holding.reservation_mode == 'IN_PLACE'
+    is_celiac = holding.purpose == 'CELIAC'
+    pending, staged, position_events = celiac.pool_detail_quantities(holding_id, positions) if is_celiac else ({}, {}, {})
     physical_ready = (all(p.physical_moved_at is None and p.movement_activity_id is None for p in positions)
                       if in_place else all(p.physical_moved_at is not None and p.movement_activity_id is not None for p in positions))
     by_line = {}
+    position_quantities_valid = True
     for pos in positions:
-        by_line.setdefault(pos.holding_line_id, []).append({"id": _sid(pos.id), "allocation_id": _sid(pos.inventory_allocation_id),
+        position = {"id": _sid(pos.id), "allocation_id": _sid(pos.inventory_allocation_id),
+            "inventory_id": _sid(pos.inventory_receipt_id), "holding_line_id": _sid(pos.holding_line_id),
             "location_id": _sid(pos.location_id), "location": location_display_name(pos.location), "quantity": str(pos.allocated_qty),
+            "pending_qty": str(pending.get(int(pos.id), 0)),
+            "release_available_qty": str(max(0, int(pos.allocated_qty) - pending.get(int(pos.id), 0))),
             "return_location_id": _sid(pos.return_location_id),
             "return_location": location_display_name(return_rows[pos.return_location_id]) if pos.return_location_id in return_rows else "",
-            "physical": pos.physical_moved_at is not None})
+            "physical": pos.physical_moved_at is not None}
+        if is_celiac:
+            event = position_events.get(int(pos.id), {})
+            used, all_released, cancelled = (int(event.get(key, 0)) for key in ('used_qty', 'all_released_qty', 'cancelled_qty'))
+            left, committed = int(pos.allocated_qty), int(pending.get(int(pos.id), 0))
+            position.update({key: str(value) for key, value in {
+                'held_qty': left + all_released + cancelled, 'used_qty': used,
+                'released_qty': all_released - used, 'cancelled_qty': cancelled,
+                'remaining_qty': left, 'pending_qty': committed, 'available_qty': left - committed}.items()})
+            try:
+                position['status_label'] = celiac_status_label(position)
+            except HoldingError:
+                position['status_label'] = 'REVIEW REQUIRED'
+                position_quantities_valid = False
+        by_line.setdefault(pos.holding_line_id, []).append(position)
     output, totals = [], {k: 0 for k in ("original", "released", "transferred", "cancelled", "remaining")}
-    valid = bool(lines)
+    valid = bool(lines) and position_quantities_valid
     for line in lines:
         bal = balances[line.id]
         values = {k: int(bal[k] or 0) for k in totals}
@@ -169,11 +202,24 @@ def holding_details_response(holding_id, rights):
                        "inventory_receipt_id": _sid(line.inventory_receipt_id),
                        "original_allocation_id": _sid(line.original_allocation_id),
                        "item_name": line.item.item_name, "nupco_code": line.item.nupco_code,
+                       "uom": getattr(line.item, 'uom', None) or getattr(line.item, 'unit', None) or 'PCS',
                        "batch": line.receipt.batch, "mfg_date": _date(line.receipt.mfg_date), "exp_date": _date(line.receipt.exp_date),
                        "original_location": location_display_name(line.original_location), "original_location_id": _sid(line.original_location_id),
-                       "positions": by_line.get(line.id, []) if values["remaining"] else [],
+                       "positions": by_line.get(line.id, []) if is_celiac or values["remaining"] else [],
                        "status": state, "legacy_cancellation": bool(bal["legacy_cancellation"]),
                        **{k: str(v) for k, v in values.items()}})
+        if is_celiac:
+            line_pending = sum(pending.get(int(p["id"]), 0) for p in by_line.get(line.id, []))
+            output[-1].update(held_qty=str(values['original']), used_qty=str(staged.get(int(line.id), 0)),
+                released_qty=str(values['released'] - staged.get(int(line.id), 0)), cancelled_qty=str(values['cancelled']),
+                remaining_qty=str(values['remaining']), pending_qty=str(line_pending),
+                available_qty=str(values['remaining'] - line_pending),
+                accepted_staged_qty=str(staged.get(int(line.id), 0)),
+                unused_released_qty=str(values['released'] - staged.get(int(line.id), 0)))
+            try:
+                output[-1]['status_label'] = celiac_status_label(output[-1])
+            except HoldingError:
+                valid, output[-1]['status_label'] = False, 'REVIEW REQUIRED'
     try:
         state = holding_status(**totals)
     except HoldingError:
@@ -192,13 +238,34 @@ def holding_details_response(holding_id, rights):
         rights["cancel"] = False
         rights["release"] = rights["release"] and bool(context.get("source_id"))
         rights["transfer"] = rights["transfer"] and bool(context.get("booking_active") and context.get("transfer_url"))
+    pool = {}
+    if is_celiac:
+        committed = sum(pending.values())
+        rights['transfer'] = False
+        rights['manage_celiac'] = bool((rights['release'] or rights['cancel']) and valid and totals['remaining'] > 0)
+        rights['release'] = rights['release'] and totals['remaining'] > committed
+        pool = {'pending_qty': str(committed), 'available_qty': str(max(0, totals['remaining'] - committed)),
+            'accepted_staged_qty': str(sum(staged.values())),
+            'unused_released_qty': str(totals['released'] - sum(staged.values())),
+            'held_qty': str(totals['original']), 'used_qty': str(sum(staged.values())),
+            'released_qty': str(totals['released'] - sum(staged.values())),
+            'cancelled_qty': str(totals['cancelled']), 'remaining_qty': str(totals['remaining']),
+            'can_cancel_all': bool(rights['cancel'] and committed == 0),
+            'cancel_blocked_reason': (f'{committed:,} units are committed to active Celiac responses. '
+                'Correct or cancel those response allocations through their authorized workflow before cancelling the entire remaining Holding.' if committed else ''),
+            'commitments': celiac.pending_commitments(current_user, positions) if committed else []}
+        try:
+            pool['status_label'] = celiac_status_label(pool)
+        except HoldingError:
+            valid, pool['status_label'] = False, 'REVIEW REQUIRED'
+            rights.update(release=False, cancel=False, manage_celiac=False)
     return jsonify(ok=True, holding={"id": _sid(holding.id), "holding_ref": holding.display_reference, "physical_ready": physical_ready,
-        "reservation_mode": holding.reservation_mode,
+        "reservation_mode": holding.reservation_mode, "purpose": holding.purpose,
         "warehouse": holding.warehouse.warehouse_code, "warehouse_id": _sid(holding.warehouse_id),
         "held_for": holding.held_for, "remarks": holding.remarks, "created_at": format_business_datetime(holding.created_at),
         "created_by": _user_name(holding.creator), "cancel_reason": holding.cancel_reason or "",
         "status": state, "rights": rights, "lines": output, "balanced": valid, **context,
-        **{k: str(v) for k, v in totals.items()}})
+        **{k: str(v) for k, v in totals.items()}, **pool})
 
 
 @bp.get("/<int:holding_id>/history")
@@ -237,19 +304,32 @@ def holding_history_response(holding_id):
     page = _page_rows(stmt)
     actions = [r["WarehouseHoldingAction"] for r in page.items]
     action_ids = [a.id for a in actions]
+    from SIERRA_HEALTHCARE.app.modules.inventory.models import StockActivity
     event_rows = list(db.session.execute(select(ActionLine, Item.item_code, InventoryReceipt.batch,
+        StockActivity.activity_metadata['movement_type'].astext.label('movement_type'),
+        StockActivity.activity_metadata['delivery_request_id'].astext.label('request_identity'),
         Location.rack, Location.level, Location.location_kind, Location.aisle_name, Location.holding_name, Warehouse.warehouse_code)
         .join(Line, Line.id == ActionLine.holding_line_id).join(Item, Item.id == Line.item_id)
         .join(InventoryReceipt, InventoryReceipt.id == ActionLine.inventory_receipt_id)
+        .outerjoin(StockActivity, StockActivity.id == ActionLine.movement_activity_id)
         .join(Location, Location.id == ActionLine.location_id).join(Warehouse, Warehouse.id == Location.warehouse_id)
         .where(ActionLine.action_id.in_(action_ids)).order_by(ActionLine.id)).mappings()) if action_ids else []
     destination_ids = {row["WarehouseHoldingActionLine"].destination_location_id for row in event_rows
                        if row["WarehouseHoldingActionLine"].destination_location_id}
     destination_labels = {location.id: location_display_name(location) for location in db.session.scalars(
         select(Location).where(Location.id.in_(destination_ids)).options(joinedload(Location.warehouse)))} if destination_ids else {}
+    accepted_ids = {int(row['request_identity']) for row in event_rows
+        if row['movement_type'] == 'CELIAC_ACCEPTED_HOLDING' and str(row['request_identity'] or '').isdigit()}
+    request_links = celiac.authorized_request_links(current_user, accepted_ids) if accepted_ids else {}
+    accepted_actions = set()
+    action_request_links = {}
     details_by_action = {}
     for r in event_rows:
         e = r["WarehouseHoldingActionLine"]
+        if r['movement_type'] == 'CELIAC_ACCEPTED_HOLDING':
+            accepted_actions.add(e.action_id)
+            if str(r['request_identity'] or '').isdigit() and int(r['request_identity']) in request_links:
+                action_request_links[e.action_id] = request_links[int(r['request_identity'])]
         details_by_action.setdefault(e.action_id, []).append({"id": _sid(e.id), "line_id": _sid(e.holding_line_id), "item": r["item_code"],
             "batch": r["batch"], "location": format_location_display(r["warehouse_code"], r["rack"], r["level"], location_kind=r["location_kind"], aisle_name=r.get("aisle_name"), holding_name=r.get("holding_name")),
             "destination_location": destination_labels.get(e.destination_location_id),
@@ -261,8 +341,11 @@ def holding_history_response(holding_id):
     for event in reconciliation_history([holding_id]):
         if event['action_id'] in action_ids:
             details_by_action.setdefault(event['action_id'], []).append(event)
-    rows = [{"id": _sid(a.id), "kind": a.kind, "date": format_business_datetime(a.created_at),
-             "actor": _user_name(a.actor), "reason": a.reason, "lines": details_by_action.get(a.id, [])} for a in actions]
+    rows = [{"id": _sid(a.id), "kind": a.kind,
+             "kind_label": 'Celiac Delivery Accepted' if a.id in accepted_actions else a.kind,
+             "date": format_business_datetime(a.created_at), "actor": _user_name(a.actor),
+             "reason": a.reason, "lines": details_by_action.get(a.id, []),
+             **action_request_links.get(a.id, {})} for a in actions]
     return jsonify(**_page_json(page, rows))
 
 
@@ -274,6 +357,36 @@ def lookup(kind):
     # The previous free-inventory picker is no longer an entry point for new
     # Warehouse Holdings. Historical actions and Operations Holding are separate.
     return jsonify(ok=False, message="Select an active booking to retrieve its actual allocated stock."), 410
+
+
+@bp.get('/celiac/stock')
+@login_required
+@view_required
+@permission_required('warehouse_holding_create', 'edit')
+def celiac_stock():
+    try:
+        result = celiac.available_sources(current_user, warehouse_id=request.args.get('warehouse_id'),
+            item_id=request.args.get('item_id'), required_qty=request.args.get('required_qty'),
+            query=request.args.get('q', ''), page=request.args.get('page', 1, type=int))
+        return jsonify(ok=True, **result)
+    except (HoldingError, ValueError) as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    except PermissionError as exc:
+        return jsonify(ok=False, message=str(exc)), 403
+
+
+@bp.get('/celiac/items')
+@login_required
+@view_required
+@permission_required('warehouse_holding_create', 'edit')
+def celiac_items():
+    try:
+        return jsonify(ok=True, **celiac.available_items(current_user, query=request.args.get('q', ''),
+            page=request.args.get('page', 1, type=int)))
+    except (HoldingError, ValueError) as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    except PermissionError as exc:
+        return jsonify(ok=False, message=str(exc)), 403
 
 
 def _booking_read(service, **values):
@@ -355,9 +468,10 @@ def _write(service, holding_id=None):
                     raise ValueError("Each return must identify its actual Holding position.")
                 lines.append({**line, "return_location_id": destinations.get(str(line.get("position_id"))) or line.get("return_location_id")})
             result = service(**common, holding_id=holding_id, reason=data.get("reason"), lines=lines)
-        elif service is create_holding:
+        elif service in (create_holding, celiac.create_celiac_holding):
             result = service(**common, warehouse_id=data.get("warehouse_id"), held_for=data.get("held_for"),
-                             remarks=data.get("remarks"), lines=data.get("lines"))
+                             remarks=data.get("remarks"), lines=data.get("lines"),
+                             **({'required_items': data.get('required_items')} if service is celiac.create_celiac_holding else {}))
         else:
             common.update(holding_id=holding_id, reason=data.get("reason"), return_locations=data.get("return_locations"))
             if service is not cancel_holding:
@@ -391,6 +505,14 @@ def new_holding():
         # arbitrary-stock Warehouse Holdings after this upgrade.
         return _write(create_holding)
     return _write(booked.create_booked_holding)
+
+
+@bp.post('/celiac/create')
+@login_required
+@view_required
+@permission_required('warehouse_holding_create', 'edit')
+def new_celiac_holding():
+    return _write(celiac.create_celiac_holding)
 
 
 @bp.post("/<int:holding_id>/release")

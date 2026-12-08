@@ -96,9 +96,9 @@ def _apply_line_filters(stmt, user, filters: dict):
 
     type_id = str(filters.get("po_type_id") or "").strip()
     if type_id == "none":
-        stmt = stmt.where(OperationsOrderLine.po_type_id.is_(None))
+        stmt = stmt.where(InvoiceLine.po_type_id_snapshot.is_(None))
     elif type_id:
-        stmt = stmt.where(OperationsOrderLine.po_type_id == int(type_id)) if type_id.isascii() and type_id.isdigit() and len(type_id) <= 19 and 0 < int(type_id) <= 9223372036854775807 else stmt.where(false())
+        stmt = stmt.where(InvoiceLine.po_type_id_snapshot == int(type_id)) if type_id.isascii() and type_id.isdigit() and len(type_id) <= 19 and 0 < int(type_id) <= 9223372036854775807 else stmt.where(false())
 
     quantity, quantity_operator, quantity_error = invoice_quantity_filter(filters)
     if quantity_error:
@@ -128,7 +128,7 @@ def invoice_line_list_statement(user, filters: dict):
         .outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
         .outerjoin(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .join(Item, Item.id == InvoiceLine.item_id)
-        .outerjoin(POType, POType.id == OperationsOrderLine.po_type_id)
+        .outerjoin(POType, POType.id == InvoiceLine.po_type_id_snapshot)
         .options(
             joinedload(InvoiceLine.invoice).joinedload(Invoice.created_by),
             joinedload(InvoiceLine.operations_order),
@@ -139,7 +139,7 @@ def invoice_line_list_statement(user, filters: dict):
     )
     stmt = _apply_line_filters(stmt, user, filters)
     columns = {"created": Invoice.created_at, "po": OperationsOrder.external_po_number,
-               "line": OperationsOrderLine.line_number, "po_type": POType.name,
+               "line": OperationsOrderLine.line_number, "po_type": InvoiceLine.po_type_name_snapshot,
                "invoice_number": Invoice.invoice_number, "invoice_qty": InvoiceLine.effective_qty,
                "item": Item.item_name, "paid": Invoice.paid, "receipt": Invoice.receipt}
     column = columns.get(str(filters.get("sort") or ""), Invoice.created_at)

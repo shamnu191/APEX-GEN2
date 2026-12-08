@@ -23,6 +23,11 @@
   const receivingWarehouse = document.getElementById('wrReceivingWarehouse');
   const warehouseSection = document.getElementById('wrWarehouseSection');
   let current = null;
+  let incomingArrivalOperation = null, incomingReceiptOperation = null;
+  const operationID=()=>crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  const isIncoming=()=>current?.kind==='intercompany';
+  const incomingUnit=line=>{const unit=line?.source_uom || line?.uom || (current?.verification?.items||[]).find(item=>String(item.source_item_id)===String(line?.source_item_id))?.source_uom;return typeof unit==='object'&&unit ? unit.display||unit.symbol||unit.name||unit.code||'units' : String(unit||'units');};
+  const receivingReadiness=document.getElementById('wrIntercompanyReadiness0293');
   const receiptPlacementDrafts = new Map();
   const money = v => Number(v || 0).toLocaleString('en-US');
   const whole = value => /^\d+$/.test(String(value ?? '').trim()) ? Number(value) : NaN;
@@ -35,6 +40,17 @@
     reload.hidden=false;reload.onclick=async()=>{reload.disabled=true;try{const result=await fetchJson(current.details_url);fill(result.shipment);showError('Latest Batch Details loaded. Review quantities and allocation before confirming receipt.');reload.hidden=true;}catch(err){showError(err.message);}finally{reload.disabled=false;}};
   }
 
+  function renderIncomingReadiness() {
+    if(!receivingReadiness)return;
+    receivingReadiness.hidden=!isIncoming();
+    if(!isIncoming()){receivingReadiness.replaceChildren();return;}
+    const verification=current.verification||{}, items=verification.items||[], counts=verification.counts||{};
+    const matched=counts.matched??verification.matched_items??items.filter(item=>item.status==='MATCHED').length,total=counts.total??verification.total_items??items.length;
+    const unresolved=items.filter(item=>item.status!=='MATCHED');
+    receivingReadiness.innerHTML='<div class="sa-panel"><div class="sa-heading"><h3>Sierra Life Shipment · Sierra Healthcare Warehouse</h3></div><div class="sa-counts"><span>Matched Items<strong>'+escapeHtml(matched)+' / '+escapeHtml(total)+'</strong></span><span>Receiving Readiness<strong>'+escapeHtml(verification.status_label||String(verification.status||'Verification Pending').replaceAll('_',' '))+'</strong></span></div>'+(current.arrival_block_reason||current.can_retry_arrival?'<div class="sa-warning">'+escapeHtml(current.arrival_block_reason||'Arrival authorization is pending. Retry the saved confirmation to complete synchronization.')+'</div>':'')+(unresolved.length?'<div class="sa-table-scroll"><table class="sa-verification" id="wrIncomingVerificationTable0293"><thead><tr><th class="sa-code">Item Code</th><th class="sa-item">Item Name</th><th class="sa-qty">Shipment Qty</th><th class="sa-state">Verification</th></tr></thead><tbody>'+unresolved.map(item=>'<tr id="wrIncomingVerification0293-'+escapeHtml(item.source_item_id)+'"><td>'+escapeHtml(item.item_code||item.code||'')+'</td><td>'+escapeHtml(item.item_name||item.name||'')+'</td><td class="sa-qty">'+money(item.quantity||item.shipment_qty)+'</td><td>'+escapeHtml(item.status_label||String(item.status||'Verification Pending').replaceAll('_',' '))+(item.message?'<small class="cell-secondary">'+escapeHtml(item.message)+'</small>':'')+'</td></tr>').join('')+'</tbody></table></div><p class="sa-muted">An authorized Item Master user can resolve these items from the original Sierra Life Shipment page.</p>':'')+'<div class="sa-actions"><button id="wrIncomingRefresh0293" type="button" class="btn btn-secondary sa-small">Refresh Readiness</button></div></div>';
+    receivingReadiness.querySelector('#wrIncomingRefresh0293').onclick=async event=>{event.target.disabled=true;try{const result=await fetchJson(current.details_url);fill(result.shipment);document.dispatchEvent(new CustomEvent('apex:incoming-shipment-updated',{detail:{shipment:result.shipment}}));}catch(err){showError(err.message);}finally{event.target.disabled=false;}};
+  }
+
   function renderArrivalManifest(lines=[]) {
     if (!arrivalManifest) return;
     arrivalManifest.innerHTML = lines.length ? lines.map(line => `<tr><td><strong class="mono table-clamp" title="${escapeHtml(line.po_ref||'—')}">${escapeHtml(line.po_ref||'—')}</strong></td><td><strong class="table-clamp" title="${escapeHtml(line.item_name||'—')}">${escapeHtml(line.item_name||'—')}</strong></td><td><span class="mono table-clamp" title="${escapeHtml(line.item_code||'—')}">${escapeHtml(line.item_code||'—')}</span></td><td class="quantity-cell"><strong>${money(line.shipment_qty)}</strong></td></tr>`).join('') : '<tr><td colspan="4"><div class="stock-empty-note">No Shipment Product lines were found.</div></td></tr>';
@@ -45,12 +61,13 @@
     return rows.map(r => `<article class="warehouse-history-card"><div><span>Receipt</span><strong class="mono">${escapeHtml(r.receipt_ref)}</strong></div><div><span>PO</span><strong class="mono">${escapeHtml(r.po_ref||'—')}</strong></div><div><span>Item</span><strong>${escapeHtml(r.item_name||'—')}</strong>${r.item_code?`<small class="cell-secondary mono">${escapeHtml(r.item_code)}</small>`:''}</div><div><span>Shipment Quantity</span><strong>${money(r.shipment_qty)}</strong></div>${r.batch?`<div><span>Batch</span><strong class="mono">${escapeHtml(r.batch)}</strong></div><div><span>MFG</span><strong>${escapeHtml(dateOnly(r.mfg_date))}</strong></div><div><span>EXP</span><strong>${escapeHtml(dateOnly(r.exp_date))}</strong></div>`:''}<div><span>Good</span><strong>${money(r.good_qty)}</strong></div><div><span>Damage</span><strong>${money(r.damage_qty)}</strong></div><div><span>Missing</span><strong>${money(r.missing_qty)}</strong></div><div><span>Received</span><strong>${escapeHtml(dateOnly(r.received_at))}</strong></div>${r.damage_ref?`<div><span>Damage Ref</span><strong class="mono">${escapeHtml(r.damage_ref)}</strong></div>`:''}${r.shortage_ref?`<div><span>Shortage Ref</span><strong class="mono">${escapeHtml(r.shortage_ref)}</strong></div>`:''}<div><span>SFDA at Receipt</span><strong>${escapeHtml(r.sfda_status_label||'Not Specified')}</strong></div></article>`).join('');
   }
   function batchCorrectionModal(line,batch){
+    if(isIncoming()&&!batch.correct_url){showError('Batch correction is not currently available for this handover. Refresh its details.');return;}
     let batchModal=document.getElementById('warehouseBatchCorrectionModal');
     if(!batchModal){batchModal=document.createElement('div');batchModal.id='warehouseBatchCorrectionModal';batchModal.className='erp-modal';batchModal.setAttribute('aria-hidden','true');batchModal.innerHTML=`<div class="erp-modal-backdrop" data-wbc-close></div><div class="erp-modal-card"><header class="erp-modal-header"><div><p class="eyebrow">Warehouse Receiving</p><h2>Correct Batch Details</h2></div><button class="modal-close-button" type="button" data-wbc-close>×</button></header><div class="erp-modal-body"><div class="modal-error" data-wbc-error hidden></div><div class="readonly-summary-grid"><div class="readonly-value"><span>Item</span><strong data-wbc-item></strong></div><div class="readonly-value"><span>Expected Quantity</span><strong data-wbc-qty></strong></div></div><div class="detail-grid"><label class="detail-field"><span>Batch Number *</span><input data-wbc-batch type="text" maxlength="128"></label><label class="detail-field"><span>MFG Date *</span><input data-wbc-mfg type="date"></label><label class="detail-field"><span>EXP Date *</span><input data-wbc-exp type="date"></label><label class="detail-field"><span>Batch Quantity</span><input data-wbc-expected readonly class="readonly-faded"></label></div><label class="form-field"><span>Reason for Correction *</span><textarea data-wbc-reason maxlength="1000"></textarea></label></div><footer class="erp-modal-footer"><div></div><div class="modal-footer-actions"><button class="btn btn-secondary" type="button" data-wbc-close>Cancel</button><button class="btn btn-primary" type="button" data-wbc-save>Save Correction</button></div></footer></div>`;document.body.append(batchModal);}
-    batchModal.querySelector('[data-wbc-item]').textContent=line.item_name||line.item_code||'Shipment Item';batchModal.querySelector('[data-wbc-qty]').textContent=`${money(batch.qty)} pcs`;batchModal.querySelector('[data-wbc-expected]').value=money(batch.qty);batchModal.querySelector('[data-wbc-batch]').value=batch.batch_number||'';batchModal.querySelector('[data-wbc-mfg]').value=batch.mfg_date||'';batchModal.querySelector('[data-wbc-exp]').value=batch.exp_date||'';batchModal.querySelector('[data-wbc-reason]').value='';const err=batchModal.querySelector('[data-wbc-error]');err.hidden=true;err.textContent='';batchModal.querySelectorAll('[data-wbc-close]').forEach(btn=>btn.onclick=()=>setModal(batchModal,false));batchModal.querySelector('[data-wbc-save]').onclick=async()=>{err.hidden=true;const payload={manifest_version:current.manifest_version,batch_number:batchModal.querySelector('[data-wbc-batch]').value.trim(),mfg_date:batchModal.querySelector('[data-wbc-mfg]').value,exp_date:batchModal.querySelector('[data-wbc-exp]').value,reason:batchModal.querySelector('[data-wbc-reason]').value.trim()};if(!payload.batch_number||!payload.mfg_date||!payload.exp_date||!payload.reason){err.textContent='Batch Number, MFG, EXP and Reason are required.';err.hidden=false;return;}const btn=batchModal.querySelector('[data-wbc-save]');btn.disabled=true;try{const data=await fetchJson(`/warehouse-receipts/${current.id}/batches/${batch.id}/correct`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});setModal(batchModal,false);toast(data.message||'Batch correction saved.');fill(data.shipment);}catch(e){err.textContent=e.message||'Unable to save Batch correction.';err.hidden=false;}finally{btn.disabled=false;}};setModal(batchModal,true);
+    batchModal.querySelector('[data-wbc-item]').textContent=line.item_name||line.item_code||'Shipment Item';batchModal.querySelector('[data-wbc-qty]').textContent=`${money(batch.qty)} ${isIncoming()?incomingUnit(line):'pcs'}`;batchModal.querySelector('[data-wbc-expected]').value=money(batch.qty);batchModal.querySelector('[data-wbc-batch]').value=batch.batch_number||'';batchModal.querySelector('[data-wbc-mfg]').value=batch.mfg_date||'';batchModal.querySelector('[data-wbc-exp]').value=batch.exp_date||'';batchModal.querySelector('[data-wbc-reason]').value='';const err=batchModal.querySelector('[data-wbc-error]');err.hidden=true;err.textContent='';batchModal.querySelectorAll('[data-wbc-close]').forEach(btn=>btn.onclick=()=>setModal(batchModal,false));batchModal.querySelector('[data-wbc-save]').onclick=async()=>{err.hidden=true;const payload={manifest_version:current.manifest_version,...(isIncoming()?{expected_route_version:current.routing_version}:{}),batch_number:batchModal.querySelector('[data-wbc-batch]').value.trim(),mfg_date:batchModal.querySelector('[data-wbc-mfg]').value,exp_date:batchModal.querySelector('[data-wbc-exp]').value,reason:batchModal.querySelector('[data-wbc-reason]').value.trim()};if(!payload.batch_number||!payload.mfg_date||!payload.exp_date||!payload.reason){err.textContent='Batch Number, MFG, EXP and Reason are required.';err.hidden=false;return;}const btn=batchModal.querySelector('[data-wbc-save]');btn.disabled=true;try{const data=await fetchJson(batch.correct_url||`/warehouse-receipts/${current.id}/batches/${batch.id}/correct`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});setModal(batchModal,false);toast(data.message||'Batch correction saved.');fill(data.shipment);}catch(e){err.textContent=e.message||'Unable to save Batch correction.';err.hidden=false;}finally{btn.disabled=false;}};setModal(batchModal,true);
   }
   function addWarehouseBatches(line){
-    openShipmentBatchEditor({title:'Add Batch Details',itemName:line.item_name,shipmentQty:Number(line.shipment_qty||0),batches:[],editable:true,onSave:async rows=>{try{const data=await fetchJson(line.batch_add_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batches:rows,manifest_version:current.manifest_version})});toast(data.message||'Batch Details saved.');fill(data.shipment);}catch(e){showError(e.message||'Unable to save Batch Details.');}}});
+    openShipmentBatchEditor({title:'Add Batch Details',itemName:line.item_name,shipmentQty:Number(line.shipment_qty||0),unit:isIncoming()?incomingUnit(line):'pcs',batches:[],editable:true,onSave:async rows=>{try{const data=await fetchJson(line.batch_add_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batches:rows,manifest_version:current.manifest_version,...(isIncoming()?{expected_route_version:current.routing_version}:{})})});toast(data.message||'Batch Details saved.');fill(data.shipment);}catch(e){showError(e.message||'Unable to save Batch Details.');}}});
   }
   function editReceiptPlacement(line, batch, row) {
     const warehouseId = receivingWarehouse?.value;
@@ -194,9 +211,9 @@
       if (canReceive) { receivableCount+=1; if (after!==0) allComplete=false; if (after<0 || good<0 || damage<0 || missing<0 || (damage>0 && (!reason || !reason.value.trim()))) invalid=true; }
       totalGood+=good; totalDamage+=damage; totalMissing+=missing; totalAccounted+=good+damage+missing;
     });
-    if(linesBox.querySelector('.wr-no-batch-line')) invalid=true;
+    if(!current?.allow_partial && linesBox.querySelector('.wr-no-batch-line')) invalid=true;
     setText('wrTotalGoodNow',money(totalGood)); setText('wrTotalDamageNow',money(totalDamage)); setText('wrTotalMissingNow',money(totalMissing)); setText('wrTotalAccountedNow',money(totalAccounted));
-    confirm.disabled=receivableCount===0 || !allComplete || invalid;
+    confirm.disabled=receivableCount===0 || (current?.allow_partial ? totalAccounted<=0 : !allComplete) || invalid;
   }
 
   function renderLines(lines=[]) {
@@ -204,14 +221,15 @@
     lines.forEach(line => {
       const batches=Array.isArray(line.batches)?line.batches:[];
       if(!batches.length){
-        const row=document.createElement('tr');row.className='wr-no-batch-line';row.innerHTML=`<td><strong class="mono">${escapeHtml(line.po_ref||'—')}</strong></td><td><strong>${escapeHtml(line.item_name||'—')}</strong><small class="cell-secondary table-subline mono">${escapeHtml(line.item_code||'')}</small></td><td colspan="7"><div class="stock-empty-note compact-stock-empty">No Shipment Batch exists. Add Batch Details once; Warehouse Receipt will then use those same canonical records.</div></td><td class="action-cell"><button class="btn btn-row-action" type="button" data-wr-add-batch>＋ Add Batch</button></td>`;row.querySelector('[data-wr-add-batch]')?.addEventListener('click',()=>addWarehouseBatches(line));linesBox.append(row);return;
+        const row=document.createElement('tr');row.className='wr-no-batch-line';row.innerHTML=`<td><strong class="mono">${escapeHtml(line.po_ref||'—')}</strong></td><td><strong>${escapeHtml(line.item_name||'—')}</strong><small class="cell-secondary table-subline mono">${escapeHtml(line.item_code||'')}</small></td><td colspan="7"><div class="stock-empty-note compact-stock-empty">No Shipment Batch exists. Add Batch Details once; Warehouse Receipt will then use those same canonical records.</div></td><td class="action-cell"><button class="btn btn-row-action" type="button" data-wr-add-batch>＋ Add Batch</button></td>`;if(isIncoming()){row.id='wrIncomingUnbatchedLine0293-'+line.id;row.querySelector('[data-wr-add-batch]').id='wrIncomingAddBatch0293-'+line.id;}row.querySelector('[data-wr-add-batch]')?.addEventListener('click',()=>addWarehouseBatches(line));linesBox.append(row);return;
       }
       batches.forEach(batch=>{
-        const receipt=(line.receipts||[]).find(r=>String(r.shipment_line_batch_id||'')===String(batch.id));
+        const receipt=(current?.allow_partial&&!batch.received)?null:(line.receipts||[]).find(r=>String(r.shipment_line_batch_id||'')===String(batch.id));
         const disabled=!line.can_receive || Boolean(batch.received);
-        const row=document.createElement('tr');row.className='wr-physical-line';row.dataset.lineId=line.id||'';row.dataset.batchId=batch.id||'';row.dataset.expected=batch.qty||0;row.dataset.canReceive=disabled?'0':'1';
+        const row=document.createElement('tr');row.className='wr-physical-line';row.dataset.lineId=line.id||'';row.dataset.batchId=batch.id||'';row.dataset.expected=(current?.allow_partial?batch.remaining_qty??batch.qty:batch.qty)||0;row.dataset.canReceive=disabled?'0':'1';
         row.innerHTML=`<td class="readonly-cell"><strong class="mono">${escapeHtml(line.po_ref||'—')}</strong></td><td class="readonly-cell warehouse-receipt-item-cell"><strong class="table-clamp" title="${escapeHtml(line.item_name||'—')}">${escapeHtml(line.item_name||'—')}</strong><small class="cell-secondary table-subline mono">${escapeHtml(line.item_code||'')}</small></td><td class="readonly-cell"><strong class="mono">${escapeHtml(batch.batch_number||'—')}</strong></td><td class="readonly-cell">${escapeHtml(dateOnly(batch.mfg_date)||'—')}</td><td class="readonly-cell">${escapeHtml(dateOnly(batch.exp_date)||'—')}</td><td class="readonly-cell numeric-cell"><strong>${money(batch.qty)}</strong></td><td><input class="wr-line-good numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.good_qty:0}" ${disabled?'disabled':''}></td><td><input class="wr-line-damage numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.damage_qty:0}" ${disabled?'disabled':''}></td><td><input class="wr-line-missing numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.missing_qty:0}" ${disabled?'disabled':''}></td><td class="action-cell wr-sticky-actions">${disabled?'<span class="cell-secondary">Locked</span>':'<div class="wr-action-buttons"><button class="btn btn-row-action" type="button" data-wr-edit-batch>Edit Batch</button><button class="btn btn-row-action" type="button" data-wr-allocate>Allocate Stock</button></div><small class="cell-secondary table-subline" data-wr-placement-summary></small>'}</td>`;
         const reasonRow=document.createElement('tr');reasonRow.className='wr-damage-reason-row';reasonRow.hidden=true;reasonRow.innerHTML=`<td colspan="10"><label class="wr-damage-reason-field"><span>Damage Reason <b>*</b></span><input class="wr-line-reason" type="text" maxlength="2000" placeholder="Describe the physical damage for this Batch" ${disabled?'disabled':''}></label></td>`;
+        if(isIncoming()){row.id='wrIncomingBatchRow0293-'+batch.id;reasonRow.id='wrIncomingBatchReasonRow0293-'+batch.id;for(const [selector,suffix] of [['.wr-line-good','good'],['.wr-line-damage','damage'],['.wr-line-missing','missing'],['[data-wr-edit-batch]','edit'],['[data-wr-allocate]','allocate']]){const control=row.querySelector(selector);if(control){control.id='wrIncomingBatch0293-'+batch.id+'-'+suffix;if(suffix==='edit'&&!batch.correct_url){control.disabled=true;control.title='Batch details are locked after receiving has started.';}control.setAttribute('aria-label',suffix+' for '+(line.item_name||line.item_code)+' batch '+batch.batch_number);}}const reasonInput=reasonRow.querySelector('.wr-line-reason');if(reasonInput)reasonInput.id='wrIncomingBatch0293-'+batch.id+'-reason';}
         row.querySelectorAll('input').forEach(input=>input.addEventListener('input',refresh));reasonRow.querySelector('.wr-line-reason')?.addEventListener('input',refresh);row.querySelector('[data-wr-edit-batch]')?.addEventListener('click',()=>batchCorrectionModal(line,batch));row.querySelector('[data-wr-allocate]')?.addEventListener('click',()=>editReceiptPlacement(line,batch,row));linesBox.append(row,reasonRow);
       });
     });
@@ -226,16 +244,18 @@
       missing_qty: row.querySelector('.wr-line-missing').value || '0',
       damage_remarks: row.nextElementSibling?.querySelector('.wr-line-reason')?.value || '',
       allocations: (receiptPlacementDrafts.get(String(row.dataset.batchId))||[]).map(({location_id,quantity})=>({location_id,quantity})),
-    })).filter(row => row.shipment_line_batch_id);
+    })).filter(row => row.shipment_line_batch_id && (!current?.allow_partial || BigInt(row.good_qty||0)+BigInt(row.damage_qty||0)+BigInt(row.missing_qty||0)>0n));
   }
   function fill(data){
     const staleReload=document.getElementById('wrReloadManifest');if(staleReload)staleReload.hidden=true;
-    const previousShipmentId=current?.id;
+    const previousShipmentId=[current?.kind||'shipment',current?.id].join(':');
     current=data;
-    if(String(previousShipmentId)!==String(data?.id)) receiptPlacementDrafts.clear();
-    const arrivalOnly=Boolean(current.can_confirm_arrival);
+    if(previousShipmentId!==[data?.kind||'shipment',data?.id].join(':')){receiptPlacementDrafts.clear();incomingArrivalOperation=null;incomingReceiptOperation=null;}
+    if(isIncoming()&&!current.arrival_request)incomingArrivalOperation=null;
+    const arrivalOnly=Boolean(current.can_confirm_arrival || isIncoming()&&current.arrival_pending);
+    renderIncomingReadiness();
     const poRefs=(current.po_refs||[]).join(' · ')||current.po_ref||'—';
-    const statusLabel=current.shipment_status_label||current.receiving_status_label;
+    const statusLabel=current.shipment_status_label||current.status_label||current.receiving_status_label;
     const sfdaBadge=document.getElementById('wrSfdaStatusBadge');
     const receiptSfdaBadge=document.getElementById('wrReceiptSfdaStatusBadge');
     const sfdaSelection=document.getElementById('wrSfdaSelection');
@@ -244,8 +264,8 @@
     if(receiptSfdaBadge){receiptSfdaBadge.textContent=current.receipt_sfda_status_label||'Not Recorded';receiptSfdaBadge.classList.toggle('active',current.receipt_sfda_status==='CLEARED');receiptSfdaBadge.classList.toggle('warning',current.receipt_sfda_status==='PENDING');}
     if(sfdaSelection)sfdaSelection.hidden=!current.sfda_selection_required;
     setText('wrModalShipmentRef',current.shipment_ref);
-    setText('wrShipmentRef',current.shipment_ref); setText('wrDispatchRef',current.dispatch_ref); setText('wrPoRefs',poRefs); setText('wrSupplier',current.supplier||'—'); setText('wrBlNumber',current.bl_number||'Not Recorded'); setText('wrContainerNumber',current.container_number||'—'); setText('wrShipmentQty',money(current.shipment_qty)); setText('wrWarehouseArrival',dateOnly(current.warehouse_arrival_date)); setText('wrShipmentStatus',statusLabel);
-    setText('wrArrivalShipmentRef',current.shipment_ref); setText('wrArrivalDispatchRef',current.dispatch_ref); setText('wrArrivalPoRefs',poRefs); setText('wrArrivalSupplier',current.supplier||'—'); setText('wrArrivalBlNumber',current.bl_number||'Not Recorded'); setText('wrArrivalContainerNumber',current.container_number||'—'); setText('wrArrivalShipmentQty',money(current.shipment_qty)); setText('wrArrivalShipmentStatus',statusLabel); setText('wrArrivalClearedPort',dateOnly(current.cleared_from_port_date));
+    setText('wrShipmentRef',current.shipment_ref); setText('wrDispatchRef',current.dispatch_ref); setText('wrPoRefs',poRefs); setText('wrSupplier',current.supplier||current.supplier_name||'—'); setText('wrBlNumber',current.bl_number||'Not Recorded'); setText('wrContainerNumber',current.container_number||'—'); setText('wrShipmentQty',money(current.shipment_qty)); setText('wrWarehouseArrival',dateOnly(current.warehouse_arrival_date||current.actual_warehouse_arrival_date)); setText('wrShipmentStatus',statusLabel);
+    setText('wrArrivalShipmentRef',current.shipment_ref); setText('wrArrivalDispatchRef',current.dispatch_ref); setText('wrArrivalPoRefs',poRefs); setText('wrArrivalSupplier',current.supplier||current.supplier_name||'—'); setText('wrArrivalBlNumber',current.bl_number||'Not Recorded'); setText('wrArrivalContainerNumber',current.container_number||'—'); setText('wrArrivalShipmentQty',money(current.shipment_qty)); setText('wrArrivalShipmentStatus',statusLabel); setText('wrArrivalClearedPort',dateOnly(current.cleared_from_port_date));
     setText('warehouseReceiptModalTitle',arrivalOnly?'Confirm Warehouse Arrival':(current.can_receive?'Receive Shipment':'Warehouse Receipt Details'));
     setText('wrModalEyebrow',arrivalOnly?'Warehouse · Arrival Confirmation':(current.fully_accounted?'Warehouse · Receipt History':'Warehouse · Physical Receipt'));
     if(receivingWarehouse){
@@ -255,7 +275,8 @@
       else if((current.warehouses||[]).length===1) receivingWarehouse.value=String(current.warehouses[0].id);
     }
     if(receivingWarehouse) receivingWarehouse.onchange=()=>{receiptPlacementDrafts.clear();linesBox.querySelectorAll('[data-wr-placement-summary]').forEach(el=>el.textContent='');refresh();};
-    if(warehouseSection) warehouseSection.hidden=arrivalOnly || current.fully_accounted;
+    if(warehouseSection) warehouseSection.hidden=(arrivalOnly&&!isIncoming()) || current.fully_accounted;
+    if(receivingWarehouse&&isIncoming()&&current.warehouse_id){receivingWarehouse.value=String(current.warehouse_id);receivingWarehouse.disabled=Boolean(current.arrival_locked||!current.arrival_pending);}else if(receivingWarehouse)receivingWarehouse.disabled=false;
     if(arrivalSummary) arrivalSummary.hidden=!arrivalOnly;
     if(receiptSummary) receiptSummary.hidden=arrivalOnly;
     if(closeButton) closeButton.textContent=arrivalOnly?'Close / Back':'Close';
@@ -263,8 +284,19 @@
     clearedPortDate.value=current.cleared_from_port_date||window.ApexBusinessDates.today();
     arrivalDate.min=current.cleared_from_port_date||'';
     if(!arrivalDate.value) arrivalDate.value=current.cleared_from_port_date||'';
-    arrivalSection.hidden=!current.can_confirm_arrival;
-    confirmArrival.hidden=!current.can_confirm_arrival;
+    arrivalSection.hidden=!arrivalOnly;
+    confirmArrival.hidden=!arrivalOnly;
+    confirmArrival.disabled=!(current.can_confirm_arrival || isIncoming()&&current.can_retry_arrival);
+    confirmArrival.textContent=isIncoming()&&current.can_retry_arrival?'Retry Arrival Confirmation':'Confirm Arrival';
+    arrivalDate.disabled=false;
+    if(isIncoming()){
+      arrivalDate.value=current.warehouse_arrival_date||current.actual_warehouse_arrival_date||arrivalDate.value;
+      if(current.can_retry_arrival && current.arrival_request){
+        incomingArrivalOperation=current.arrival_operation_id;
+        arrivalDate.value=current.arrival_request.arrival_date||arrivalDate.value;arrivalDate.disabled=true;
+        receivingWarehouse.value=String(current.arrival_request.warehouse_id||'');receivingWarehouse.disabled=true;
+      }
+    }
     renderArrivalManifest(current.lines||[]);
     const outstandingLines=(current.lines||[]).filter(line=>line.can_receive && Number(line.remaining_qty||0)>0);
     if(physicalSection) physicalSection.hidden=arrivalOnly || current.fully_accounted || outstandingLines.length===0;
@@ -286,32 +318,47 @@
     const button = row?.querySelector('.warehouse-receipt-trigger');
     if (button) window.setTimeout(() => open(button), 80);
   }
+  const autoOpenIncoming=new URLSearchParams(window.location.search).get('open_incoming');
+  if(/^[1-9][0-9]*$/.test(autoOpenIncoming||'')){
+    const row=document.querySelector('[data-intercompany-handover-row="'+CSS.escape(autoOpenIncoming)+'"]');
+    const trigger=row?.querySelector('.warehouse-receipt-trigger');
+    if(trigger)window.setTimeout(()=>open(trigger),80);
+  }
   modal.querySelectorAll('[data-wr-modal-close]').forEach(button => button.addEventListener('click',()=>{setModal(modal,false); current=null;arrivalDate.value='';}));
   confirmArrival.addEventListener('click',async()=>{
     showError('');
+    if(!(current?.can_confirm_arrival || isIncoming()&&current?.can_retry_arrival)){showError(current?.arrival_block_reason||'Warehouse arrival is not currently authorized. Refresh readiness.');return;}
     if(!arrivalDate.value){showError('Warehouse Arrival Date is required.');return;}
+    if(isIncoming()&&!receivingWarehouse?.value){showError('Select the actual receiving Warehouse before confirming arrival.');return;}
+    const incoming=isIncoming();
     confirmArrival.disabled=true;
     try{
-      const data=await fetchJson(current.arrival_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({warehouse_arrival_date:arrivalDate.value})});
+      const values={warehouse_arrival_date:arrivalDate.value};
+      if(incoming)Object.assign(values,{warehouse_id:receivingWarehouse.value,expected_route_version:current.routing_version,operation_id:incomingArrivalOperation||(incomingArrivalOperation=operationID())});
+      const data=await fetchJson(current.arrival_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});
+      if(incoming){
+        const updated=data.shipment?data:await fetchJson(current.details_url);
+        if(updated.shipment){fill(updated.shipment);document.dispatchEvent(new CustomEvent('apex:incoming-shipment-updated',{detail:{shipment:updated.shipment}}));}
+        toast(data.message||(data.pending?'Arrival authorization is pending. Refresh Readiness to check its acknowledgment.':'Warehouse arrival confirmed.'));
+        return;
+      }
       toast(data.message||'Warehouse arrival confirmed.');
-      setModal(modal,false);
-      current=null;
-      arrivalDate.value='';
-      window.location.reload();
-      return;
-    }catch(err){showError(err.message||'Unable to confirm Warehouse arrival.');}
-    finally{confirmArrival.disabled=false;}
+      setModal(modal,false);current=null;arrivalDate.value='';window.location.reload();
+    }catch(err){if(isIncoming()&&err.status>=400&&err.status<500){try{const latest=err.data?.shipment?err.data:await fetchJson(current.details_url);if(latest.shipment)fill(latest.shipment);}catch(_){/* Retain the original operation until authoritative readiness is available. */}}showError(err.message||'Unable to confirm Warehouse arrival.');}
+    finally{confirmArrival.disabled=!(current?.can_confirm_arrival || isIncoming()&&current?.can_retry_arrival);}
   });
   confirm.addEventListener('click',async()=>{
     showError(''); const rows=payload(); if(!rows.length){showError('No remaining Shipment Batch line is available for receipt.');return;}
-    if(confirm.disabled){showError('Every remaining Shipment Batch must be fully accounted before Confirm Receipt.');return;}
+    if(confirm.disabled){showError(current?.allow_partial?'Enter valid quantities for at least one remaining Shipment Batch.':'Every remaining Shipment Batch must be fully accounted before Confirm Receipt.');return;}
     const sfdaStatus=current.sfda_selection_required?(document.querySelector('input[name="wrSfdaStatus"]:checked')?.value||''):(current.sfda_status||'');
     if(current.sfda_selection_required&&!sfdaStatus){showError('SFDA Status is required before final Warehouse Receipt. Select SFDA Cleared or SFDA Pending.');return;}
     const warehouseId=receivingWarehouse?.value||''; if(!warehouseId){showError('Receiving Warehouse is required.');return;}
     confirm.disabled=true;
     try {
-      const data=await fetchJson(current.receive_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lines:rows,sfda_status:sfdaStatus,warehouse_id:warehouseId,manifest_version:current.manifest_version})});
-      toast(data.message||'Warehouse Receipt confirmed.'); window.location.reload();
+      const data=await fetchJson(current.receive_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lines:rows,sfda_status:sfdaStatus,warehouse_id:warehouseId,manifest_version:current.manifest_version,...(isIncoming()?{expected_route_version:current.routing_version,operation_id:incomingReceiptOperation||(incomingReceiptOperation=operationID())}:{})})});
+      toast(data.message||'Warehouse Receipt confirmed.');
+      if(isIncoming()){receiptPlacementDrafts.clear();incomingReceiptOperation=null;const updated=data.shipment?data:await fetchJson(current.details_url);if(updated.shipment){fill(updated.shipment);document.dispatchEvent(new CustomEvent('apex:incoming-shipment-updated',{detail:{shipment:updated.shipment}}));}return;}
+      window.location.reload();
     } catch(err) { showError(err.message||'Unable to confirm receipt.'); confirm.disabled=false; if(err.status===409)showManifestReload(); }
   });
 })();

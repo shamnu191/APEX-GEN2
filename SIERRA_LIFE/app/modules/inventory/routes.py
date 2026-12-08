@@ -1305,8 +1305,8 @@ def lookup_picker_items():
                 func.count().over().label("total_count"),
             )
             .join(Supplier, Supplier.id == Item.supplier_id)
-            .join(ItemType, ItemType.id == Item.item_type_id)
-            .where(Item.is_active.is_(True), Supplier.is_active.is_(True), ItemType.is_active.is_(True))
+            .outerjoin(ItemType, ItemType.id == Item.item_type_id)
+            .where(Item.is_active.is_(True), Supplier.is_active.is_(True), or_(Item.item_type_id.is_(None), ItemType.is_active.is_(True)))
         )
         if q:
             pattern = f"%{q}%"
@@ -1329,7 +1329,7 @@ def lookup_picker_items():
     results = [{
         "id": int(row.id), "item_id": int(row.id), "item_code": row.item_code, "item_name": row.item_name,
         "nupco_code": row.nupco_code, "supplier_id": int(row.supplier_id), "supplier_name": row.supplier_name,
-        "item_type_id": int(row.item_type_id), "item_type": row.item_type,
+        "item_type_id": int(row.item_type_id) if row.item_type_id is not None else None, "item_type": row.item_type,
     } for row in rows]
     start_index = ((page - 1) * per_page + 1) if total else 0
     end_index = min((page - 1) * per_page + len(results), total) if total else 0

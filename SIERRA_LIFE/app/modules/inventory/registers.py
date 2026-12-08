@@ -30,7 +30,7 @@ def summary_id_statement(filters):
         # arithmetic. The authoritative positive-balance test still follows.
         source_ids=(select(InventoryReceiptLocation.id).select_from(InventoryReceipt)
             .join(Item,Item.id==InventoryReceipt.item_id).join(Supplier,Supplier.id==Item.supplier_id)
-            .join(ItemType,ItemType.id==Item.item_type_id)
+            .outerjoin(ItemType,ItemType.id==Item.item_type_id)
             .join(InventoryReceiptLocation,InventoryReceiptLocation.receipt_id==InventoryReceipt.id)
             .join(Location,Location.id==InventoryReceiptLocation.location_id)
             .outerjoin(Warehouse,Warehouse.id==Location.warehouse_id)
@@ -40,7 +40,7 @@ def summary_id_statement(filters):
     return (select(Item.id.label('item_id')).select_from(InventoryReceipt)
         .join(Item,Item.id==InventoryReceipt.item_id)
         .join(Supplier,Supplier.id==Item.supplier_id)
-        .join(ItemType,ItemType.id==Item.item_type_id)
+        .outerjoin(ItemType,ItemType.id==Item.item_type_id)
         .join(balances,balances.c.receipt_id==InventoryReceipt.id)
         .join(Location,Location.id==balances.c.location_id)
         .outerjoin(Warehouse,Warehouse.id==Location.warehouse_id)

@@ -45,3 +45,23 @@ html[data-theme="dark"] .whh-status[data-status="ACTIVE"],html[data-theme="dark"
 .whh-selected-row>span{min-width:0;overflow-wrap:anywhere}
 .whh-detail-table th,.whh-detail-table td{border-color:var(--apex-border,var(--line))}
 @media(max-width:680px){.whh-steps{gap:3px;font-size:11px}.whh-steps li{padding:6px}.whh-fields,.whh-view-meta{grid-template-columns:1fr}.whh-fields>label:last-child{grid-column:auto}.whh-booking-search>input,.whh-stock-toolbar>input{flex-basis:100%}}
+
+/* 0290: Celiac pool quantities, retained batch history and logical releases. */
+.whh-modal[data-holding-purpose="CELIAC"] .whh-view-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:12px 0 16px}
+.whh-modal[data-holding-purpose="CELIAC"] .whh-view-totals>div{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border:1px solid var(--apex-border,var(--line));border-radius:8px;background:var(--apex-surface-muted,var(--surface-soft))}
+.whh-modal[data-holding-purpose="CELIAC"] .whh-view-totals span{font-size:11.5px;color:var(--apex-text-muted,var(--muted))}.whh-modal[data-holding-purpose="CELIAC"] .whh-view-totals strong{font-size:17px;font-variant-numeric:tabular-nums}
+.whh-celiac-details h3{margin:14px 0 8px;font-size:14px}.whh-celiac-items{min-width:950px;width:100%}.whh-celiac-items th:first-child,.whh-celiac-items td:first-child{min-width:240px}
+.whh-celiac-items th:not(:first-child),.whh-celiac-items td:not(:first-child){padding-left:8px;padding-right:8px;min-width:75px}
+.whh-celiac-batches{border:1px solid var(--apex-border,var(--line));border-radius:8px;margin:10px 0;overflow:hidden}
+.whh-celiac-batches>summary{padding:10px 12px;font-size:12.5px;font-weight:600;cursor:pointer;background:var(--apex-surface-muted,var(--surface-soft))}
+.whh-celiac-batches>.table-wrap{margin:0}.whh-celiac-batches .ar-section{margin:0;padding:8px}.whh-celiac-position-table{min-width:1150px;width:100%}
+.whh-celiac-commitments{margin:10px 0;padding:10px 12px;border:1px solid var(--apex-border,var(--line));border-radius:8px;font-size:12.5px;background:var(--apex-surface-muted,var(--surface-soft))}
+.whh-celiac-commitments p{margin:5px 0;line-height:1.45}.whh-celiac-action-choices{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 14px;align-items:center}
+.whh-celiac-action-choices>p,.whh-celiac-action-choices>.whh-celiac-commitments{flex-basis:100%;margin:2px 0}
+.whh-celiac-action-choices .btn[aria-pressed="true"]{outline:2px solid var(--apex-accent,var(--primary,#3478b8));outline-offset:2px}
+.whh-celiac-release{width:100%;min-width:850px}.whh-celiac-release th:first-child,.whh-celiac-release td:first-child{min-width:240px}
+.whh-celiac-release td:nth-child(n+4){text-align:right}.whh-celiac-release input{width:100px}.whh-celiac-release small{font-size:11px;white-space:normal}
+.whh-celiac-details [hidden],.whh-celiac-commitments[hidden],.whh-celiac-action-choices[hidden]{display:none!important}
+.whh-modal .whh-celiac-action-choices button:disabled{cursor:not-allowed}
+@media(max-width:680px){.whh-modal[data-holding-purpose="CELIAC"] .whh-view-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.whh-celiac-action-choices>.btn{white-space:normal;flex:1 1 180px}}
+body.apex-ref-ui #whhView table:is(.whh-celiac-items,.whh-celiac-position-table) th,body.apex-ref-ui #whhAction table.whh-celiac-release th{overflow-wrap:normal!important;word-break:normal!important;font-size:11px;padding-left:8px!important;padding-right:8px!important}

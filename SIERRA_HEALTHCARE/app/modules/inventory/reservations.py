@@ -43,7 +43,8 @@ def sales_reservations_statement(*,allocation_ids=None,item_ids=None):
         .outerjoin(InventoryStockRemoval,InventoryStockRemoval.inventory_receipt_id==InventoryReceipt.id)
         .where(P.inventory_allocation_id.in_(allocation_ids) if allocation_ids is not None else True,
                InventoryReceipt.item_id.in_(item_ids) if item_ids is not None else True,
-               active_offer_stock_predicate(),P.allocated_qty>P.issued_qty,InventoryStockRemoval.id.is_(None),
+               active_offer_stock_predicate(), O.celiac_holding_response.is_(False),
+               P.allocated_qty>P.issued_qty,InventoryStockRemoval.id.is_(None),
                InventoryReceipt.inventory_reset_run_id.is_(None)))
 
 

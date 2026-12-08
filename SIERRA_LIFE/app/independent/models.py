@@ -26,6 +26,8 @@ class IntercompanyOutbox(db.Model):
     acknowledged_at = db.Column(DateTime(timezone=True))
     attempts = db.Column(Integer, default=0, nullable=False)
     last_error = db.Column(Text)
+    # Durable shipment command acknowledgement; ordinary order events stay NULL.
+    result_payload = db.Column(JSONB)
 
 
 class IntercompanyInbox(db.Model):
@@ -37,6 +39,7 @@ class IntercompanyInbox(db.Model):
     revision = db.Column(BigInteger, nullable=False)
     payload_sha256 = db.Column(String(64), nullable=False)
     received_at = db.Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    result_payload = db.Column(JSONB)
     __table_args__ = (UniqueConstraint('source_instance', 'stream', 'revision'),)
 
 

@@ -94,6 +94,9 @@ def _update_existing(batch_id, actor_id, budget):
             expression = "s.payload->>'" + field + "'"
         db.session.execute(text('UPDATE operations_order_lines l SET ' + field + '=' + expression + base),
                            {'batch': batch_id, 'field': field})
+        if field == 'po_type_id':
+            db.session.execute(text('UPDATE operations_order_lines l SET type=' +
+                "s.payload->>'po_type'" + base), {'batch': batch_id, 'field': field})
         if field in {'supervisor_user_id', 'salesman_user_id'}:
             display_field = 'supervisor' if field == 'supervisor_user_id' else 'med_rep'
             db.session.execute(text('UPDATE operations_order_lines l SET ' + display_field +
@@ -162,7 +165,8 @@ def commit_smart_comparison(batch, *, actor, expected_version, correction_reason
     # before any line in a DOE/status batch; a later SHARE-to-UPDATE upgrade
     # could deadlock with another user's import waiting on the same line.
     locked_ids = _lock_target_lines(batch.id,
-        exclusive_parents=bool(intents or (batch.summary or {}).get('doe_changed_lines')))
+        exclusive_parents=bool(intents or (batch.summary or {}).get('doe_changed_lines')
+            or (batch.summary or {}).get('classification_changed_lines')))
     quantity_plans=[]
     quantity_stages=[]
     seen = 0
@@ -206,6 +210,9 @@ def commit_smart_comparison(batch, *, actor, expected_version, correction_reason
       count(*) FILTER (WHERE status='UNCHANGED') unchanged,
       count(*) FILTER (WHERE status='VALID' AND action='NEW_LINE' AND historical_invoiced_qty IS NOT NULL) openings
       FROM operations_opening_import_rows WHERE batch_id=:batch'''), {'batch': batch.id}).mappings().one()
+    from .routing_changes import apply_import_routing
+    routing_impact = apply_import_routing(batch, actor=actor, reason=correction_reason)
+    budget.check(database=True)
     _create_smart_parents(batch.id, actor.id, budget)
     budget.check(database=True)
     inserted = db.session.execute(text(line_insert_sql()), {'batch': batch.id}).rowcount
@@ -294,6 +301,10 @@ def commit_smart_comparison(batch, *, actor, expected_version, correction_reason
     now = utcnow()
     result = dict(batch.summary or {}, updated_lines=changed, imported_lines=int(inserted or 0),
         unchanged_lines=int(counts['unchanged']), applied_changes=int(applied or 0), openings_created=int(created_openings or 0), doe_changed_lines=doe_changed, failed_lines=0)
+    result.pop('classification_preview', None)
+    if routing_impact is not None:
+        result['classification_impact'] = {key: value for key, value in routing_impact.items()
+            if key != 'confirmation_token'}
     batch.state = 'COMMITTED'
     batch.summary = result
     batch.committed_by = actor.id

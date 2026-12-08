@@ -1,0 +1,86 @@
+/* Four-field Sierra Life Item Master; scoped to preserve the Healthcare editor. */
+body.aurora-ui .life-item-master,
+body.aurora-ui .life-item-master * { box-sizing: border-box; }
+body.aurora-ui .life-item-master [hidden] { display: none !important; }
+body.aurora-ui .life-item-master { min-width: 0; }
+body.aurora-ui .life-item-master .life-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+body.aurora-ui .life-item-master .panel-head { padding-top: 14px; padding-bottom: 14px; }
+body.aurora-ui .life-item-master .items-searchbar { gap: 8px; }
+body.aurora-ui .life-item-master .filter-select { background: var(--apex-input-bg,var(--surface)); color: var(--apex-text,var(--text)); border-color: var(--apex-border-strong,var(--line)); }
+body.aurora-ui .life-item-master .life-item-table-wrap { min-width: 0; max-width: 100%; }
+body.aurora-ui .life-item-master table.life-item-table { width: 100%; min-width: 0; table-layout: fixed; }
+body.aurora-ui .life-item-master .life-item-table .life-col-code { width: 13%; }
+body.aurora-ui .life-item-master .life-item-table .life-col-name { width: 40%; }
+body.aurora-ui .life-item-master .life-item-table .life-col-unit { width: 13%; }
+body.aurora-ui .life-item-master .life-item-table .life-col-supplier { width: 24%; }
+body.aurora-ui .life-item-master .life-item-table .life-col-action { width: 10%; }
+body.aurora-ui .life-item-master .life-item-table :is(th,td) { min-width: 0; padding: 9px 10px; white-space: normal; overflow-wrap: anywhere; vertical-align: middle; }
+body.aurora-ui .life-item-master .life-item-table :is(.cell-primary,.cell-secondary) { white-space: inherit; line-height: 1.45; max-width: 100%; }
+body.aurora-ui .life-item-master .life-item-table .action-cell { text-align: center; }
+body.aurora-ui .life-item-master .life-item-row-actions { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+body.aurora-ui .life-item-master .life-item-row-actions .btn { white-space: nowrap; padding: 6px 8px; min-height: 30px; font-size: 11px; }
+body.aurora-ui .life-item-master .life-unit-review { display: block; font-size: 10px; color: var(--apex-warning,#946719); margin-top: 3px; }
+body.aurora-ui .life-item-master.life-item-create { width: min(100%,960px); margin-inline: auto; }
+body.aurora-ui .life-item-master .life-item-editor { min-width: 0; }
+body.aurora-ui .life-item-master .life-item-fields { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,2fr); gap: 18px 20px; }
+body.aurora-ui .life-item-master .life-item-fields .field { min-width: 0; margin: 0; }
+body.aurora-ui .life-item-master .field { display: flex; flex-direction: column; gap: 6px; }
+body.aurora-ui .life-item-master .field > label { font-size: 11px; font-weight: 600; color: var(--apex-text-secondary,var(--muted)); }
+body.aurora-ui .life-item-master .field b { color: var(--danger,#bc4352); }
+body.aurora-ui .life-item-master .field :is(input:not([type=checkbox]),textarea) { width: 100%; min-width: 0; color: var(--apex-text,var(--text)); background: var(--apex-input-bg,var(--surface)); border: 1px solid var(--apex-border-strong,var(--line)); border-radius: 8px; font: inherit; padding: 9px 10px; }
+body.aurora-ui .life-item-master .field input:not([type=checkbox]) { min-height: 38px; }
+body.aurora-ui .life-item-master .field :is(input,textarea):focus { outline: 2px solid var(--apex-primary,#008f80); outline-offset: 1px; }
+body.aurora-ui .life-item-master .field input[readonly] { background: var(--apex-surface-muted,var(--surface-soft)); cursor: default; }
+body.aurora-ui .life-item-master .field .field-help-inline { color: var(--apex-text-muted,var(--muted)); font-size: 11px; line-height: 1.45; }
+body.aurora-ui .life-item-master .life-unit-field,
+body.aurora-ui .life-item-master .life-supplier-field { position: relative; }
+body.aurora-ui .life-item-master .life-lookup-control { position: relative; display: flex; }
+body.aurora-ui .life-item-master .life-lookup-control input { padding-inline-end: 39px; }
+body.aurora-ui .life-item-master [data-unit-search]::-webkit-search-cancel-button,
+body.aurora-ui .life-item-master [data-unit-search]::-webkit-search-decoration { -webkit-appearance: none; display: none; }
+body.aurora-ui .life-item-master .life-lookup-open { position: absolute; inset-inline-end: 3px; top: 3px; width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; background: transparent; }
+body.aurora-ui .life-item-master .lookup-commit-row { display: flex; gap: 6px; min-width: 0; }
+body.aurora-ui .life-item-master .lookup-commit-row input { flex: 1; width: 0; }
+body.aurora-ui .life-item-master .lookup-commit-row .btn { flex: 0 0 auto; }
+body.aurora-ui .life-unit-portal { position: relative; z-index: 20040; height: 0; }
+body.aurora-ui .life-item-master .life-unit-options { position: fixed; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--apex-border-strong,var(--line)); border-radius: 9px; background: var(--apex-surface-raised,var(--surface)); box-shadow: var(--apex-shadow-lg,0 8px 28px #0002); }
+body.aurora-ui .life-item-master .life-unit-option { display: flex; align-items: center; justify-content: space-between; gap: 7px; width: 100%; min-height: 34px; padding: 8px; border: 0; border-radius: 5px; background: transparent; color: var(--apex-text,var(--text)); font: inherit; font-size: 12px; text-align: left; white-space: normal; cursor: pointer; }
+body.aurora-ui .life-item-master .life-unit-option:hover,
+body.aurora-ui .life-item-master .life-unit-option.is-active,
+body.aurora-ui .life-item-master .life-unit-option[aria-selected=true] { background: var(--apex-primary-soft,var(--accent-soft)); }
+body.aurora-ui .life-item-master .life-unit-option-custom { position: sticky; bottom: 0; margin-top: 4px; border-top: 1px solid var(--apex-border,var(--line)); border-radius: 0; background: var(--apex-surface-raised,var(--surface)); color: var(--apex-primary,var(--primary)); font-weight: 650; }
+body.aurora-ui .life-item-master .life-unit-message { padding: 8px; color: var(--apex-text-muted,var(--muted)); font-size: 11px; line-height: 1.45; }
+body.aurora-ui .life-item-master .life-unit-kind { font-size: 10px; color: var(--apex-text-muted,var(--muted)); flex-shrink: 0; }
+body.aurora-ui .life-item-master .life-custom-unit { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+body.aurora-ui .life-item-master .life-custom-unit label { font-size: 11px; font-weight: 600; }
+body.aurora-ui .life-item-master .life-supplier-options { padding: 4px; max-height: 220px; overflow-y: auto; border: 1px solid var(--apex-border,var(--line)); border-radius: 8px; background: var(--apex-surface,var(--surface)); font-size: 12px; }
+body.aurora-ui .life-item-master .life-supplier-option { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 8px; background: transparent; color: var(--apex-text,var(--text)); border: 0; border-radius: 5px; font: inherit; text-align: left; cursor: pointer; }
+body.aurora-ui .life-item-master .life-supplier-option:hover,
+body.aurora-ui .life-item-master .life-supplier-option:focus-visible { background: var(--apex-primary-soft,var(--accent-soft)); }
+body.aurora-ui .life-item-master .life-supplier-option small { color: var(--apex-text-muted,var(--muted)); }
+body.aurora-ui #lifeItemDetailsModal .life-item-modal { display: flex; flex-direction: column; width: min(820px,calc(100vw - 32px)); max-width: calc(100vw - 32px); min-width: 0; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
+body.aurora-ui #lifeItemDetailsModal .life-item-modal-scroll { overflow-y: auto; overflow-x: hidden; min-height: 0; padding: 18px; }
+body.aurora-ui #lifeItemDetailsModal :is(.erp-modal-header,.erp-modal-footer,.modal-mode-bar) { flex: 0 0 auto; }
+body.aurora-ui #lifeItemDetailsModal .edit-switch { pointer-events: none; }
+body.aurora-ui #lifeItemDetailsModal .erp-modal-footer { gap: 10px; padding: 12px 18px; }
+body.aurora-ui #lifeItemDetailsModal .life-item-record-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--apex-border,var(--line)); color: var(--apex-text-muted,var(--muted)); font-size: 11px; }
+body.aurora-ui #lifeItemDetailsModal .life-item-record-meta time { margin-inline-start: 5px; }
+body.aurora-ui #lifeItemDetailsModal .life-item-correction { display: grid; gap: 12px; margin-top: 14px; }
+body.aurora-ui #lifeItemDetailsModal .life-item-active { display: inline-flex; align-items: center; gap: 7px; width: fit-content; font-size: 12px; }
+body.aurora-ui #lifeItemDetailsModal .life-item-active input { width: 16px; height: 16px; accent-color: var(--apex-primary,var(--primary)); }
+body.aurora-ui #lifeItemDetailsModal .life-item-removal { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--apex-border,var(--line)); margin-top: 14px; padding-top: 12px; }
+body.aurora-ui #lifeItemDetailsModal .life-item-removal small { font-size: 11px; color: var(--apex-text-muted,var(--muted)); }
+body.aurora-ui #lifeItemDetailsModal .life-item-removal button { color: var(--danger,#bc4352); }
+body.aurora-ui #lifeItemDetailsModal .removal-confirm-panel { display: grid; gap: 12px; margin-top: 12px; }
+body.aurora-ui .life-item-master .life-item-preview { table-layout: fixed; width: 100%; min-width: 0; }
+body.aurora-ui .life-item-master .life-item-preview :is(th,td) { padding: 9px; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  body.aurora-ui .life-item-master .life-item-fields { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  body.aurora-ui .life-item-master .life-item-table :is(th,td) { padding: 7px 5px; font-size: 11px; }
+  body.aurora-ui .life-item-master .life-item-table .life-col-action { width: 17%; }
+  body.aurora-ui .life-item-master .life-item-table .life-col-name { width: 32%; }
+  body.aurora-ui .life-item-master .life-item-table .life-col-unit { width: 14%; }
+  body.aurora-ui .life-item-master .life-item-row-actions .btn { white-space: normal; font-size: 10px; }
+  body.aurora-ui #lifeItemDetailsModal .life-item-modal { width: calc(100vw - 16px); max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+  body.aurora-ui #lifeItemDetailsModal .life-item-removal { align-items: flex-start; flex-wrap: wrap; }
+}

@@ -2,10 +2,10 @@
 {% extends 'layouts/base.html' %}
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Delivery Request Approval · {{ app_name }}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_request_approval.css') }}?v=0132">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_request_approval.css') }}?v=0132"><link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_previews_0202.css') }}?v=0202">{% endblock %}
 {% block content %}
 {% include 'delivery_requests/_workspace_identity.html' %}
-<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0290" defer></script>
 
 <section class="hero-strip phase4-hero" data-aurora-source-heading="delivery_requests.approval_list" hidden id="aurora-source-heading-delivery_requests-approval_list"><div><span class="phase-tag">SIERRA HEALTHCARE</span><div><h2>Delivery Request Approval</h2><p>Review original Delivery Requests before they enter the Warehouse queue.</p></div></div></section>
 <section class="panel delivery-approval-page delivery-request-queue" data-aurora-source-panel="delivery_requests.approval_list" hidden id="aurora-source-panel-delivery_requests-approval_list">
@@ -21,7 +21,7 @@
     <table class="erp-table commercial-table delivery-approval-table" data-layout-key="delivery_requests.approval_list" data-layout-module="Operations" data-layout-label="Delivery Request Approval" data-layout-permissions="delivery_request_approval" data-layout-workspaces="healthcare" data-layout-eligible="false" data-record-source="true">
       <thead><tr><th data-layout-column="drq_number" data-layout-min-width="70" data-layout-width="160" data-layout-required="true" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">DRQ Number</th><th data-layout-column="requester" data-layout-min-width="70" data-layout-width="150" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Requester</th><th data-layout-column="request_type" data-layout-min-width="70" data-layout-width="140" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Request Type</th><th data-layout-column="po_number" data-layout-min-width="70" data-layout-width="160" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">PO Number</th><th data-layout-column="request_date" data-layout-min-width="70" data-layout-width="130" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Request Date</th><th data-layout-column="status" data-layout-min-width="70" data-layout-width="190" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Status</th><th class="action-head" data-layout-column="action" data-layout-min-width="70" data-layout-width="110" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="true">Action</th></tr></thead>
       <tbody>{% for row in rows|default(request_page.items) %}{% set drq = row.request if row.request is defined else row %}
-        <tr>
+        <tr data-drq-request-id="{{ drq.id }}">
           <td data-layout-column="drq_number" class="reference-cell"><span class="reference-chip table-reference mono">{{ drq.request_ref }}</span></td>
           <td data-layout-column="requester"><span class="cell-primary">{{ drq.requested_by.username if drq.requested_by else '—' }}</span></td>
           <td data-layout-column="request_type"><span class="status-badge">{{ drq.request_type_label }}</span>{% if drq.is_celiac %}<span class="cell-secondary">{{ drq.box_size_label }} · {% if drq.number_of_breads is not none %}{{ '{:,}'.format(drq.number_of_breads) }} breads · {% endif %}{{ '{:,}'.format(drq.number_of_meals or 0) }} meals</span>{% endif %}</td>
@@ -38,4 +38,4 @@
 <script type="application/json" data-ar-config>{{ {'approvalPreview':true,'actionLabel':'View Full Details','kind':'requests','title':'Delivery Request Approval','subtitle':'Review original requests before warehouse preparation.','module':'Delivery Request Approval','backUrl':url_for('auth.module_hub',module_key='delivery_request_approval'),'queueTitle':'Requests awaiting review','table':'.delivery-approval-table','queue':['drq_number','po_number','requester'],'status':'status','facts':['request_type','request_date'],'sums':[],'total':request_page.total,'primaryFilters':['request_type','status'],'actor':current_user.id|string}|tojson }}</script>
 {% endblock %}
 
-{% block extra_scripts %}<script src="{{ url_for('static', filename='js/delivery_approval_preview.js') }}?v=0145" defer></script>{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/delivery_approval_preview.js') }}?v=0290" defer></script>{% endblock %}

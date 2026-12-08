@@ -247,8 +247,10 @@ def shipment_facets(user):
     from SIERRA_LIFE.app.modules.shipments.queries import upcoming_shipments_statement
     from SIERRA_LIFE.app.modules.shipments.models import Shipment
     from SIERRA_LIFE.app.modules.shipments.routes import SHIPMENT_FILTER_STATUSES
-    return render_facets(lambda a: upcoming_shipments_statement(a.get('q',''),status=a.get('status',''),transport=a.get('transport','')),
-        {'status': enum(*sorted(SHIPMENT_FILTER_STATUSES),clear_value='ALL'),'transport':Facet(Shipment.transport_mode)})
+    return render_facets(lambda a: upcoming_shipments_statement(a.get('q',''),status=a.get('status',''),transport=a.get('transport',''),
+            arrival_workspace=a.get('arrival_workspace',''),receiving_readiness=a.get('receiving_readiness','')),
+        {'status': enum(*sorted(SHIPMENT_FILTER_STATUSES),clear_value='ALL'),'transport':Facet(Shipment.transport_mode),
+         'arrival_workspace': enum('life','healthcare'), 'receiving_readiness': enum('pending','ready','routingpending')})
 
 
 def receiving_facets(user):
@@ -294,7 +296,7 @@ def inventory_summary_facets(user):
         filters.pop('sort', None); filters.pop('direction', None)
         balances = inventory_location_balance_subquery('facet_summary_positions')
         return select(R.id).select_from(R).join(Item, Item.id == R.item_id)\
-            .join(Supplier, Supplier.id == Item.supplier_id).join(ItemType, ItemType.id == Item.item_type_id)\
+            .join(Supplier, Supplier.id == Item.supplier_id).outerjoin(ItemType, ItemType.id == Item.item_type_id)\
             .join(balances, balances.c.receipt_id == R.id).join(Location, Location.id == balances.c.location_id)\
             .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id).where(*_inventory_summary_conditions(balances, **filters))
     return render_facets(builder, {'warehouse_id':Facet(Warehouse.id,Warehouse.warehouse_code),

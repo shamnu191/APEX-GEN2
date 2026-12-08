@@ -215,6 +215,9 @@ def _apply_column_filters(stmt, args):
         if key == "po_type" and raw == "none":
             stmt = stmt.where(column.is_(None))
             continue
+        if key == "po_type" and raw == "multiple":
+            stmt = stmt.where(multiple_po_predicate())
+            continue
         if key == "po_type":
             # Canonical BIGINT filter; reject forged/out-of-range values before SQL.
             if not (raw.isascii() and raw.isdigit() and len(raw) <= 19 and 0 < int(raw) <= 9223372036854775807):
@@ -240,6 +243,16 @@ def _apply_column_filters(stmt, args):
             else:
                 stmt = stmt.where(column == value)
     return stmt
+
+
+def multiple_po_predicate():
+    """Derived parent membership; never join child counts into register rows."""
+    from sqlalchemy.orm import aliased
+    line = aliased(OperationsOrderLine, name="mixed_po_type_lines")
+    parents = select(line.operations_order_id).where(line.is_active.is_(True),
+        line.line_type == "NORMAL", line.item_id.is_not(None))\
+        .group_by(line.operations_order_id).having(func.count(func.distinct(line.po_type_id)) > 1)
+    return OperationsOrder.id.in_(parents)
 
 
 def _apply_filters(stmt, args):
@@ -268,8 +281,15 @@ def _apply_filters(stmt, args):
     type_filter = str(args.get("po_type_id", "") or "").strip()
     if type_filter == "none":
         stmt = stmt.where(OperationsOrderLine.po_type_id.is_(None))
+    elif type_filter == "multiple":
+        stmt = stmt.where(multiple_po_predicate())
     elif type_filter:
         stmt = stmt.where(OperationsOrderLine.po_type_id == int(type_filter)) if type_filter.isascii() and type_filter.isdigit() and len(type_filter) <= 19 and 0 < int(type_filter) <= 9223372036854775807 else stmt.where(false())
+    asn_filter = str(args.get("marketplace_asn_po", "") or "").strip().lower()
+    if asn_filter in {"yes", "no"}:
+        stmt = stmt.where(OperationsOrder.marketplace_asn_po.is_(asn_filter == "yes"))
+    elif asn_filter:
+        stmt = stmt.where(false())
     from .date_ranges import date_window
     schedule_from,schedule_to=date_window(args,"schedule","Schedule Date")
     update_from = _parsed_date(args, "update_from")

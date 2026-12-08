@@ -16,6 +16,37 @@ from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder
 from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 from SIERRA_HEALTHCARE.app.modules.shipments.models import WarehouseReceipt
+from SIERRA_HEALTHCARE.app.modules.warehouse_receipts.intercompany_models import IncomingShipment, IncomingShipmentLine, IncomingShipmentBatch
+
+
+def incoming_source_match(warehouse_receipt_id, pattern):
+    """Qualified source references for an explicit search, without stock scans."""
+    return exists(select(1).select_from(WarehouseReceipt)
+        .join(IncomingShipmentBatch, IncomingShipmentBatch.id == WarehouseReceipt.incoming_batch_id)
+        .join(IncomingShipmentLine, IncomingShipmentLine.id == IncomingShipmentBatch.line_id)
+        .join(IncomingShipment, IncomingShipment.id == IncomingShipmentLine.handover_id)
+        .where(WarehouseReceipt.id == warehouse_receipt_id,
+            or_(IncomingShipmentLine.source_po_reference.ilike(pattern), IncomingShipment.source_reference.ilike(pattern),
+                IncomingShipment.dispatch_reference.ilike(pattern))).correlate_except(WarehouseReceipt, IncomingShipmentBatch, IncomingShipmentLine, IncomingShipment))
+
+
+def incoming_inventory_sources(receipt_ids):
+    """One bounded projection for list/detail labels; no manifest JSON is read."""
+    if not receipt_ids:
+        return {}
+    from SIERRA_HEALTHCARE.app.extensions import db
+    rows = db.session.execute(select(InventoryReceipt.id.label('inventory_id'), IncomingShipment.id.label('handover_id'),
+        IncomingShipment.source_instance, IncomingShipment.source_shipment_id, IncomingShipment.source_reference.label('shipment_ref'),
+        IncomingShipment.dispatch_reference.label('dispatch_ref'), IncomingShipmentLine.source_po_reference.label('po_ref'),
+        IncomingShipmentLine.source_purchase_order_id, IncomingShipmentLine.source_purchase_order_line_id,
+        IncomingShipmentLine.source_line_id, IncomingShipmentBatch.source_batch_id, IncomingShipmentBatch.id.label('destination_batch_id'))
+        .select_from(InventoryReceipt).join(WarehouseReceipt, WarehouseReceipt.id == InventoryReceipt.warehouse_receipt_id)
+        .join(IncomingShipmentBatch, IncomingShipmentBatch.id == WarehouseReceipt.incoming_batch_id)
+        .join(IncomingShipmentLine, IncomingShipmentLine.id == IncomingShipmentBatch.line_id)
+        .join(IncomingShipment, IncomingShipment.id == IncomingShipmentLine.handover_id)
+        .where(InventoryReceipt.id.in_(receipt_ids))).mappings()
+    return {row['inventory_id']: {key: str(value) if key.endswith('_id') and value is not None else value
+        for key, value in row.items()} for row in rows}
 
 
 def _with_relations(stmt):
@@ -105,6 +136,7 @@ def inventory_list_statement(search: str = "", *, sfda_status: str = "", flag_st
                 Item.item_name.ilike(pattern),
                 PurchaseOrder.po_ref.ilike(pattern),
                 WarehouseReceipt.receipt_ref.ilike(pattern),
+                incoming_source_match(InventoryReceipt.warehouse_receipt_id, pattern),
                 location_match,
             )
         )
@@ -129,7 +161,9 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
     stmt = (
         select(
             InventoryReceipt.purchase_order_id.label("purchase_order_id"),
-            PurchaseOrder.po_ref.label("po_ref"),
+            func.coalesce(PurchaseOrder.po_ref, IncomingShipmentLine.source_po_reference).label("po_ref"),
+            IncomingShipmentLine.source_purchase_order_id.label("source_purchase_order_id"),
+            IncomingShipment.source_instance.label("source_instance"),
             Item.id.label("item_id"),
             Item.item_code.label("item_code"),
             Item.nupco_code.label("nupco_code"),
@@ -161,6 +195,10 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
         .join(Item, Item.id == InventoryReceipt.item_id)
         .outerjoin(Supplier, Supplier.id == Item.supplier_id)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == InventoryReceipt.purchase_order_id)
+        .outerjoin(WarehouseReceipt, WarehouseReceipt.id == InventoryReceipt.warehouse_receipt_id)
+        .outerjoin(IncomingShipmentBatch, IncomingShipmentBatch.id == WarehouseReceipt.incoming_batch_id)
+        .outerjoin(IncomingShipmentLine, IncomingShipmentLine.id == IncomingShipmentBatch.line_id)
+        .outerjoin(IncomingShipment, IncomingShipment.id == IncomingShipmentLine.handover_id)
         .join(balances, balances.c.receipt_id == InventoryReceipt.id)
         .join(Location, Location.id == balances.c.location_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
@@ -191,6 +229,8 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
                 Item.item_name.ilike(pattern),
                 Item.nupco_code.ilike(pattern),
                 PurchaseOrder.po_ref.ilike(pattern),
+                IncomingShipmentLine.source_po_reference.ilike(pattern), IncomingShipment.source_reference.ilike(pattern),
+                IncomingShipment.dispatch_reference.ilike(pattern),
                 Location.main_location.ilike(pattern),
                 Warehouse.warehouse_code.ilike(pattern),
                 Location.rack.ilike(pattern),
@@ -201,6 +241,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
     return stmt.group_by(
         InventoryReceipt.purchase_order_id,
         PurchaseOrder.po_ref,
+        IncomingShipmentLine.source_po_reference, IncomingShipmentLine.source_purchase_order_id, IncomingShipment.source_instance,
         Item.id,
         Item.item_code,
         Item.nupco_code,
@@ -232,6 +273,8 @@ def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "",
         select(
             by_location.c.purchase_order_id,
             by_location.c.po_ref,
+            by_location.c.source_purchase_order_id,
+            by_location.c.source_instance,
             func.string_agg(func.distinct(by_location.c.inventory_references), "; ").label("inventory_references"),
             by_location.c.item_id,
             by_location.c.item_code,
@@ -254,6 +297,7 @@ def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "",
         )
         .group_by(
             by_location.c.purchase_order_id, by_location.c.po_ref,
+            by_location.c.source_purchase_order_id, by_location.c.source_instance,
             by_location.c.item_id, by_location.c.item_code, by_location.c.nupco_code,
             by_location.c.item_name, by_location.c.item_type, by_location.c.supplier_name,
             by_location.c.batch, by_location.c.mfg_date, by_location.c.exp_date,
@@ -715,6 +759,7 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
         PurchaseOrder, PurchaseOrderLine, PurchaseOrderDispatch, PurchaseOrderDispatchLine,
     )
     from SIERRA_HEALTHCARE.app.modules.shipments.models import Shipment, ShipmentLine, WarehouseReceipt
+    from SIERRA_HEALTHCARE.app.modules.warehouse_receipts.intercompany_models import IncomingShipment, IncomingShipmentLine, IncomingShipmentBatch
 
     batch_qty = (
         select(func.coalesce(func.sum(InboundReceiptBatch.quantity), 0))
@@ -788,6 +833,26 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             or_(direct_local_source, dispatched_local_source),
         ).correlate(InboundReceiptLine, InboundReceipt)
     )
+    incoming_received = exists(
+        select(WarehouseReceipt.id)
+        .join(IncomingShipmentBatch, IncomingShipmentBatch.id == WarehouseReceipt.incoming_batch_id)
+        .join(IncomingShipmentLine, IncomingShipmentLine.id == IncomingShipmentBatch.line_id)
+        .join(IncomingShipment, IncomingShipment.id == IncomingShipmentLine.handover_id)
+        .join(InventoryReceipt, InventoryReceipt.id == WarehouseReceipt.inventory_receipt_id)
+        .where(
+            WarehouseReceipt.id == InboundReceiptLine.warehouse_receipt_id,
+            IncomingShipment.id == InboundReceipt.incoming_handover_id,
+            IncomingShipment.status == 'ACTIVE',
+            IncomingShipment.physical_status.in_(('ARRIVED_AT_WAREHOUSE', 'RECEIVED_IN_WAREHOUSE')),
+            IncomingShipment.arrival_authorization.is_not(None),
+            IncomingShipmentLine.destination_item_id == InboundReceiptLine.item_id,
+            InventoryReceipt.item_id == InboundReceiptLine.item_id,
+            InventoryReceipt.warehouse_receipt_id == WarehouseReceipt.id,
+            WarehouseReceipt.purchase_order_id.is_(None), WarehouseReceipt.shipment_id.is_(None),
+            InventoryReceipt.purchase_order_id.is_(None), InventoryReceipt.shipment_id.is_(None),
+            InboundReceipt.shipment_id.is_(None), InboundReceiptLine.shipment_line_id.is_(None),
+        ).correlate(InboundReceiptLine, InboundReceipt)
+    )
 
     stmt = (
         select(InboundReceiptLine)
@@ -808,12 +873,18 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
                     batch_qty < InboundReceiptLine.good_qty, unallocated_batch
                 ),
             ),
-            or_(InboundReceipt.source_type == "DIRECT", Shipment.status == "RECEIVED_IN_WAREHOUSE", local_received),
+            or_(InboundReceipt.source_type == "DIRECT", Shipment.status == "RECEIVED_IN_WAREHOUSE", local_received, incoming_received),
         )
         .options(
             joinedload(InboundReceiptLine.item),
             joinedload(InboundReceiptLine.receipt),
+            joinedload(InboundReceiptLine.receipt).joinedload(InboundReceipt.incoming_handover)
+                .load_only(IncomingShipment.id, IncomingShipment.source_reference),
             joinedload(InboundReceiptLine.warehouse_receipt).joinedload(WarehouseReceipt.purchase_order),
+            joinedload(InboundReceiptLine.warehouse_receipt).joinedload(WarehouseReceipt.incoming_batch)
+                .load_only(IncomingShipmentBatch.id, IncomingShipmentBatch.line_id)
+                .joinedload(IncomingShipmentBatch.line)
+                .load_only(IncomingShipmentLine.id, IncomingShipmentLine.source_po_reference),
             joinedload(InboundReceiptLine.shipment_line).joinedload(ShipmentLine.purchase_order),
             joinedload(InboundReceiptLine.shipment_line).joinedload(ShipmentLine.shipment),
             selectinload(InboundReceiptLine.batches).joinedload(InboundReceiptBatch.inventory_receipt),
@@ -828,6 +899,7 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             InboundReceipt.receipt_ref.ilike(pattern),
             Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern),
             PurchaseOrder.po_ref.ilike(pattern), Shipment.shipment_ref.ilike(pattern),
+            incoming_source_match(InboundReceiptLine.warehouse_receipt_id, pattern),
             batch_search(pattern),
         ))
     return action_destination((stmt.order_by(InboundReceipt.created_at.desc(), InboundReceiptLine.id.desc())), 'inbound_receipt_line', InboundReceiptLine.id)

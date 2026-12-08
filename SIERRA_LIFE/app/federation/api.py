@@ -178,9 +178,18 @@ def operate(operation,payload):
         if not row:db.session.add(IntercompanyPeer(workspace=peer,instance_id=payload['source_instance']));db.session.commit()
         return {'ok':True}
     if operation=='events':
+        if payload.get('envelope', {}).get('protocol') == 'shipment-v1':
+            from apex_runtime.shipment_exchange import apply
+            return apply(payload['envelope'], payload['signature'])
         from SIERRA_LIFE.app.independent.integration import _apply
         result=_apply(payload['envelope'],payload['signature'])
         return {'status':result,'event_id':payload['envelope']['event_id']}
+    if operation=='shipment/read':
+        from apex_runtime.shipment_exchange import apply_read
+        try:
+            return apply_read(payload)
+        except PermissionError as exc:
+            raise RemoteError(str(exc), 403) from exc
     if operation=='queue/status':
         from SIERRA_LIFE.app.independent.models import IntercompanyOutbox
         rows=db.session.scalars(select(IntercompanyOutbox).where(IntercompanyOutbox.acknowledged_at.is_(None)).order_by(IntercompanyOutbox.id).limit(100))

@@ -150,7 +150,7 @@ def _require_cost_item_editor(actor_id, *labels):
             raise ItemValidationError("The selected Item is not available to your account.")
 
 
-def create_item(*, actor_id: int | None, supplier_id, item_type_id, product_image_path: str | None = None, **raw_values) -> Item:
+def create_item(*, actor_id: int | None, supplier_id, item_type_id, product_image_path: str | None = None, commit: bool = True, **raw_values) -> Item:
     values = normalize_item_values(**raw_values)
     _require_cost_item_editor(actor_id, values["item_name"])
     try:
@@ -176,11 +176,17 @@ def create_item(*, actor_id: int | None, supplier_id, item_type_id, product_imag
             metadata={"item_code": item.item_code, "nupco_code": item.nupco_code, "supplier_id": supplier.id, "item_type_id": item_type.id, "item_type": item_type.code, "has_product_image": bool(item.product_image_path)},
             actor_id=actor_id,
         )
-        db.session.commit(); return item
+        if commit:
+            db.session.commit()
+        return item
     except IntegrityError as exc:
-        db.session.rollback(); raise _friendly_integrity_error(exc) from None
+        if commit:
+            db.session.rollback()
+        raise _friendly_integrity_error(exc) from None
     except Exception:
-        db.session.rollback(); raise
+        if commit:
+            db.session.rollback()
+        raise
 
 
 def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, edit_reason=None, is_active: bool | None = None, product_image_path=_IMAGE_UNCHANGED, **raw_values) -> Item:

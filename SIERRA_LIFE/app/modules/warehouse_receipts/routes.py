@@ -251,6 +251,10 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         "remaining_qty": progress.remaining_qty,
         "shipment_status": shipment.status,
         "shipment_status_label": shipment.status_label,
+        "arrival_workspace": shipment.arrival_workspace,
+        "arrival_route_version": str(shipment.arrival_route_version or 0),
+        "arrival_pending": bool(shipment.status == SHIPMENT_CLEARED_PORT and shipment.arrival_workspace != "life"),
+        "arrival_block_reason": "Arrival Location is missing. An authorized Procurement user must select it on the Shipment page before Warehouse arrival." if shipment.arrival_workspace is None else "",
         "receiving_status": progress.status,
         "receiving_status_label": receiving_label,
         "warehouse_arrival_date": shipment.actual_warehouse_arrival_date.isoformat() if shipment.actual_warehouse_arrival_date else None,
@@ -263,7 +267,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         "receipt_sfda_status_label": receipt_sfda_label,
         "fully_accounted": fully_accounted,
         "sfda_selection_required": bool(not fully_accounted and shipment.sfda_status not in {SFDA_CLEARED, SFDA_PENDING} and any(row["can_receive"] for row in line_rows)),
-        "can_confirm_arrival": bool(can_receive and shipment.status == SHIPMENT_CLEARED_PORT),
+        "can_confirm_arrival": bool(can_receive and shipment.status == SHIPMENT_CLEARED_PORT and shipment.arrival_workspace == "life" and shipment.arrival_route_id),
         "can_receive": any(row["can_receive"] for row in line_rows),
         "next_action": "CONFIRM_ARRIVAL" if can_receive and shipment.status == SHIPMENT_CLEARED_PORT else "RECEIVE" if any(row["can_receive"] for row in line_rows) else "VIEW",
         "arrival_url": f"/warehouse-receipts/{shipment.id}/arrival",
@@ -344,6 +348,7 @@ def confirm_arrival(shipment_id: int):
             shipment_id=shipment_id,
             actor_id=current_user.id,
             warehouse_arrival_date=data.get("warehouse_arrival_date"),
+            expected_route_version=data.get("expected_route_version"),
         )
     except WarehouseReceiptValidationError as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400

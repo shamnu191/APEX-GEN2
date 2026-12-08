@@ -505,7 +505,9 @@ def _preview_column_context(block, definition, source_values):
         context['_preview_control_values'] = {'confirmed_qty': '1250', 'eta': '2027-01-15',
                                                'remarks': context['line']['remarks']}
     elif definition['key'] == 'items.list.itemlistpanel':
-        context.update(item={'is_active': True}, _preview_cell_values={'status': 'Active'})
+        context.update(item={'is_active': True, 'uom_correction_required': False,
+                             'uom_display': 'KG — Kilogram'},
+                       _preview_cell_values={'uom': 'KG — Kilogram'})
     elif definition['key'] == 'invoices.invoice_list':
         context['_preview_cell_values'] = {'status': 'Active'}
     if provider:

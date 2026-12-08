@@ -590,7 +590,7 @@ def expiry_dimension_payload(spec:dict,dimension:str):
     elif dimension=="supplier":
         stmt=select(Supplier.name.label("label"),func.sum(qty).label("value")).select_from(balances).join(InventoryReceipt,InventoryReceipt.id==balances.c.receipt_id).join(Item,Item.id==InventoryReceipt.item_id).join(Supplier,Supplier.id==Item.supplier_id).join(Location,Location.id==balances.c.location_id); groups=(Supplier.id,Supplier.name); title="Expiring Stock by Supplier"
     else:
-        stmt=select(ItemType.name.label("label"),func.sum(qty).label("value")).select_from(balances).join(InventoryReceipt,InventoryReceipt.id==balances.c.receipt_id).join(Item,Item.id==InventoryReceipt.item_id).join(ItemType,ItemType.id==Item.item_type_id).join(Location,Location.id==balances.c.location_id); groups=(ItemType.id,ItemType.name); title="Expiring Stock by Item Type"
+        stmt=select(ItemType.name.label("label"),func.sum(qty).label("value")).select_from(balances).join(InventoryReceipt,InventoryReceipt.id==balances.c.receipt_id).join(Item,Item.id==InventoryReceipt.item_id).outerjoin(ItemType,ItemType.id==Item.item_type_id).join(Location,Location.id==balances.c.location_id); groups=(ItemType.id,ItemType.name); title="Expiring Stock by Item Type"
     stmt=stmt.where(~removed,balances.c.remaining_qty>0)
     if start is not None:stmt=stmt.where(InventoryReceipt.exp_date>=start)
     if end is not None:stmt=stmt.where(InventoryReceipt.exp_date<=end)

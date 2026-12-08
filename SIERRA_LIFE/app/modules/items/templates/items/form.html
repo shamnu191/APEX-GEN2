@@ -1,47 +1,26 @@
 {% extends 'layouts/base.html' %}
+{% from 'items/_editor_fields.html' import unit_field, supplier_field %}
 {% block title %}{{ 'Edit Item' if item else 'Add Item' }} · {{ app_name }}{% endblock %}
 {% block page_heading %}{{ 'Edit Item' if item else 'Add Item' }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/life_item_master_0292.css') }}?v=0292">{% endblock %}
 {% block content %}
-<div class="form-page-grid">
-  <section class="panel form-panel">
-    <div class="panel-head">
-      <div><p class="eyebrow">Item Master</p><h2>{{ 'Update ' ~ item.item_ref if item else 'Create a new Item' }}</h2><p>Supplier contact information is maintained centrally in Supplier Master. Item Type is selected from Item Type Master.</p></div>
-      {% if item %}<span class="reference-chip mono">{{ item.item_ref }}</span>{% endif %}
+<section class="panel life-item-master life-item-create" id="lifeItemEditorPanel">
+  <div class="panel-head"><div><p class="eyebrow">Item Master</p><h2>{{ 'Update Item' if item else 'Add Item' }}</h2></div></div>
+  <form id="lifeItemCreateForm" method="post" class="erp-form life-item-editor" data-life-item-create>
+    {{ form.csrf_token }}
+    <div id="lifeItemCreateError" class="modal-error" role="alert" hidden></div>
+    <div class="life-item-fields">
+      <div class="field"><label for="lifeItemCode">Item Code <b>*</b></label>{{ form.item_code(id='lifeItemCode', maxlength=100, autocomplete='off', placeholder='Item Code') }}{% for error in form.item_code.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>
+      <div class="field life-item-name"><label for="lifeItemName">Item Name <b>*</b></label>{{ form.item_name(id='lifeItemName', maxlength=300, autocomplete='off', placeholder='Item Name') }}{% for error in form.item_name.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>
+      {{ unit_field('lifeItemUom', url_for('items.lookup_units'), form.uom_id.data, uom_selected_text|default(item.uom_display if item else '', true), form.custom_unit_name.data) }}
+      {{ supplier_field('lifeItemSupplier', supplier_lookup_url, form.supplier_id.data, supplier_record.name if supplier_record|default(none) else (item.supplier.name if item and item.supplier else '')) }}
     </div>
-    <form method="post" enctype="multipart/form-data" class="erp-form" data-item-image-form data-supplier-lookup-url="{{ supplier_lookup_url }}">
-      {{ form.csrf_token }}
-      {{ form.supplier_id(id='supplierId') }}
-      <div class="field-grid two-col">
-        <label class="field"><span>Item Code <b>*</b></span>{{ form.item_code(placeholder='e.g. ITEM001', autocomplete='off') }}{% for e in form.item_code.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
-        <label class="field"><span>NUPCO Code <b>*</b></span>{{ form.nupco_code(placeholder='Digits only, leading zeros preserved', inputmode='numeric', pattern='[0-9]+', autocomplete='off') }}{% for e in form.nupco_code.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
-        <label class="field field-wide"><span>Item Name <b>*</b></span>{{ form.item_name(placeholder='Full product / item name', autocomplete='off') }}{% for e in form.item_name.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
-        <label class="field"><span>Item Type <b>*</b></span>{{ form.item_type_id() }}{% for e in form.item_type_id.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
-        <div class="field supplier-master-selector">
-          <span>Supplier <b>*</b></span>
-          <div class="lookup-commit-row">
-            <input id="supplierSearchInput" type="search" autocomplete="off" placeholder="Search Supplier name..." value="{{ item.supplier.name if item and item.supplier else '' }}">
-            <button class="btn btn-secondary" id="supplierSearchButton" type="button">Search</button>
-          </div>
-          <div class="lookup-results supplier-master-results" id="supplierSearchResults" hidden></div>
-          <small class="field-help-inline" id="supplierSelectedContact">{% if item and item.supplier %}{{ item.supplier.email }}{% else %}Select an active Supplier from Supplier Master.{% endif %}</small>
-          {% for e in form.supplier_id.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
-        </div>
-        <div class="field field-wide item-image-field">
-          <span>Product Image <small class="field-help-inline">Optional · JPG/JPEG/PNG/WEBP · automatically optimized to PNG (max 500 KB)</small></span>
-          <div class="item-image-upload-row">
-            <label class="item-image-picker">{{ form.product_image(accept='image/jpeg,image/png,image/webp', data_item_image_input='add') }}<span>Choose Image</span></label>
-            <div class="item-image-preview" data-item-image-preview><div class="item-image-placeholder">No Product Image selected</div><img alt="Selected Product Image preview" hidden></div>
-          </div>
-          {% for e in form.product_image.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
-        </div>
-      </div>
-      <div class="form-actions"><a class="btn btn-ghost" href="{{ url_for('items.list_items') }}">Cancel</a>{{ form.submit(class_='btn btn-primary') }}</div>
-    </form>
-  </section>
-  <aside class="form-help-card"><span class="help-icon">ID</span><h3>Normalized master data</h3><p>Items keep BIGINT relationships to one Supplier and one Item Type. Supplier contact updates are maintained once in Supplier Master.</p><div class="reference-example mono">ITM-000001</div><ul><li>Centralized PostgreSQL</li><li>BIGINT master relationships</li><li>Server-side Supplier lookup</li><li>Audited create/edit actions</li></ul></aside>
-</div>
+    {% for error in form.uom_id.errors %}<small class="field-error">{{ error }}</small>{% endfor %}
+    {% for error in form.custom_unit_name.errors %}<small class="field-error">{{ error }}</small>{% endfor %}
+    {% for error in form.supplier_id.errors %}<small class="field-error">{{ error }}</small>{% endfor %}
+    <div class="form-actions"><a class="btn btn-ghost" id="lifeItemCancel" href="{{ url_for('items.list_items') }}">Cancel</a><button class="btn btn-primary" id="lifeItemSave" type="submit">Save Item</button></div>
+  </form>
+  {% if uom_choices|default([]) %}<script id="lifeItemUnitChoices" type="application/json">{{ uom_choices|tojson }}</script>{% endif %}
+</section>
 {% endblock %}
-{% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/item_product_image.js') }}?v=20260911-png500-v1" defer></script>
-<script src="{{ url_for('static', filename='js/item_supplier_lookup.js') }}?v=20260918-master-v1" defer></script>
-{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/life_item_master_0292.js') }}?v=0292" defer></script>{% endblock %}

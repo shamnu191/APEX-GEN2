@@ -1,0 +1,13 @@
+{% from 'delivery_requests/_item_identity.html' import po_identity %}
+  <section class="detail-section">
+    <div class="detail-section-heading"><span>01</span><div><strong>Requested Items</strong><small>Review PO identity, item and requested quantity within the permitted request scope.</small></div></div>
+    <div class="table-wrap"><table class="erp-table compact-table drq-approval-items" data-layout-key="delivery_requests.approval_items" data-layout-module="Delivery Requests" data-layout-label="Delivery Approval · Requested Item Lines" data-layout-permissions="delivery_request_approval" data-layout-workspaces="healthcare"><thead><tr><th data-layout-column="po_line">PO / Line</th><th data-layout-column="item_code_nupco" data-layout-wrap="true" data-layout-width="260">Item Code / NUPCO</th><th data-layout-column="requested_item" data-layout-wrap="true" data-layout-width="260">Requested Item</th><th data-layout-column="area">Area</th><th data-layout-column="hospital_delivery_information">Hospital / Delivery Information</th><th class="quantity-head" data-layout-column="requested_quantity">Requested Quantity</th></tr></thead>
+      <tbody>{% for line in delivery_request.lines %}<tr>
+        <td>{{ po_identity(line) }}</td><td><strong class="mono">{{ line.item.item_code }}</strong><span class="cell-secondary mono">{{ line.item.nupco_code or '—' }}</span></td><td><span class="cell-primary">{{ line.item.item_name }}</span></td>
+        <td>{{ delivery_request.celiac_area_name if delivery_request.is_celiac else (line.operations_entry.area if line.operations_entry and line.operations_entry.area else '—') }}</td>
+        <td>{{ delivery_request.hospital_name if delivery_request.is_celiac else (line.operations_entry.hospital if line.operations_entry and line.operations_entry.hospital else '—') }}{% if line.operations_entry and line.operations_entry.delivery_location %}<span class="cell-secondary">{{ line.operations_entry.delivery_location }}</span>{% endif %}</td>
+        <td class="quantity-cell">{{ '{:,}'.format(line.requested_qty) }}</td>
+      </tr>{% else %}<tr><td colspan="6"><div class="empty-state"><strong>{{ 'Celiac intake request' if delivery_request.is_celiac else 'No requested items' }}</strong><span>{{ 'Review the area, hospital, bread and meal counts, and replacement permission above. Warehouse selects the Celiac Tender PO and applicable items after original request approval.' if delivery_request.is_celiac else 'This request must contain valid items before approval.' }}</span></div></td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% if delivery_request.remarks %}<p class="controlled-request-note"><strong>Requester Remarks:</strong> {{ delivery_request.remarks }}</p>{% endif %}
+  </section>

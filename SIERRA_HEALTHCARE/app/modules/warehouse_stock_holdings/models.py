@@ -23,9 +23,13 @@ class WarehouseStockHolding(db.Model):
         CheckConstraint("btrim(held_for) <> '' AND btrim(remarks) <> ''", name="ck_whh_required_text"),
         CheckConstraint("status IN ('ACTIVE','PARTIALLY TRANSFERRED','TRANSFERRED OUT','CANCELLED')", name="ck_whh_status"),
         CheckConstraint("reservation_mode IN ('PHYSICAL','IN_PLACE','BOOKED')", name="ck_whh_reservation_mode"),
+        CheckConstraint("purpose IN ('GENERAL','CELIAC')", name="ck_whh_purpose"),
+        CheckConstraint("purpose <> 'CELIAC' OR reservation_mode = 'IN_PLACE'", name="ck_whh_celiac_in_place"),
         CheckConstraint("status <> 'CANCELLED' OR (cancel_reason IS NOT NULL AND btrim(cancel_reason) <> '')", name="ck_whh_cancel_reason"),
         Index("ix_whh_warehouse_status_date", "warehouse_id", "status", "created_at", "id"),
         Index("ix_whh_created", "created_at", "id"),
+        Index("ix_whh_celiac_pool", "warehouse_id", "status", "id",
+              postgresql_where=text("purpose = 'CELIAC' AND reservation_mode = 'IN_PLACE'")),
     )
     id = mapped_column(BigInteger, Identity(), primary_key=True)
     holding_ref = mapped_column(String(32), unique=True, nullable=False)
@@ -37,6 +41,7 @@ class WarehouseStockHolding(db.Model):
     # Persist the business workflow, never infer movement from the viewing role.
     # Historical records remain PHYSICAL until a reviewed reconciliation.
     reservation_mode = mapped_column(String(16), nullable=False, default="PHYSICAL", server_default="PHYSICAL")
+    purpose = mapped_column(String(16), nullable=False, default="GENERAL", server_default="GENERAL")
     created_by = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     created_at = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     cancelled_by = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))

@@ -24,7 +24,12 @@
   let existingPo = false;
   let loadedPo = null;
   const closedInput = document.getElementById('opsPoClosed');
-  const headerTypeChanged = () => existingPo && !salesRestricted && field('opsMultiPOType')!==String(loadedPo?.common?.po_type_id||'');
+  const poTypeInput = document.getElementById('opsMultiPOType');
+  const asnPoInput = document.getElementById('opsMarketplaceAsnPo');
+  const multipleMode = () => poTypeInput.value === 'multiple';
+  const headerTypeChanged = () => existingPo && !salesRestricted && !multipleMode() &&
+    (loadedPo?.po_type_mode === 'multiple' || loadedPo?.common?.po_type_mode === 'multiple' || poTypeInput.value !== String(loadedPo?.common?.po_type_id || ''));
+  const asnPoChanged = () => existingPo && !salesRestricted && asnPoInput.checked !== Boolean(loadedPo?.marketplace_asn_po ?? loadedPo?.common?.marketplace_asn_po);
   const headerCurrencyChanged = () => existingPo && !salesRestricted && field('opsMultiCurrency').toUpperCase()!==String(loadedPo?.common?.currency||'');
   const closureChanged = () => existingPo && closedInput.checked !== Boolean(loadedPo?.po_closed);
   let rowSerial = 0;
@@ -64,13 +69,106 @@
     try { data = JSON.parse(text); }
     catch (_) { throw new Error('The server returned an invalid response. Please try again.'); }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('The server returned an invalid response. Please try again.');
-    if (!response.ok || data.ok === false) { const error=new Error(data.error || data.message || `Request failed (HTTP ${response.status}).`);error.field=data.field;error.status=response.status;throw error; }
+    if (!response.ok || data.ok === false) { const error=new Error(data.error || data.message || `Request failed (HTTP ${response.status}).`);error.field=data.field;error.status=response.status;error.data=data;throw error; }
     return data;
   };
   const field = (id) => document.getElementById(id)?.value?.trim() || '';
   const rows = () => [...lineBody.querySelectorAll('[data-ops-multi-line]')];
   const existingRows = () => rows().filter((row) => row.dataset.existing === '1');
   const newRows = () => rows().filter((row) => row.dataset.existing !== '1');
+  // One master snapshot for the complete editor. IDs remain strings, including BIGINTs.
+  const poTypeOptions = [...poTypeInput.options].filter(option => option.value && option.value !== 'multiple');
+  const activePoTypes = new Map(poTypeOptions.map(option => [option.value, option.textContent.trim()]));
+  const marketplacePoTypeIds = new Set((cfg.marketplacePoTypeIds || []).map(String));
+  const poTypeChoices = '<option value="">Select PO Type</option>' + poTypeOptions.map(option => `<option value="${esc(option.value)}">${esc(option.textContent)}</option>`).join('');
+  const normalizedType = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const isMarketplaceType = value => marketplacePoTypeIds.has(String(value)) ||
+    (String(value || '') !== '' && String(value) === String(loadedPo?.common?.po_type_id || '') && Boolean(loadedPo?.has_marketplace_lines)) ||
+    normalizedType(activePoTypes.get(String(value)) || poTypeInput.querySelector(`option[value="${CSS.escape(String(value || ''))}"]`)?.textContent?.replace(/\s*\(Historical\)$/, '')) === 'marketplace';
+  const isProductLine = row => (row.querySelector('[data-line-type]')?.value || row._original?.line_type || 'NORMAL') !== 'PENALTY';
+  const linePoType = row => row.querySelector('[data-line-po-type]')?.value || '';
+  const isMarketplaceRow = row => isProductLine(row) && (isMarketplaceType(linePoType(row)) ||
+    (linePoType(row) === String(row._original?.po_type_id || '') && row._original?.po_type_is_marketplace === true) ||
+    normalizedType(row.querySelector('[data-line-po-type]')?.selectedOptions[0]?.textContent?.replace(/\s*\(Inactive\)$/, '')) === 'marketplace');
+  const effectiveLinePoType = row => multipleMode() ? linePoType(row) : poTypeInput.value;
+  const poTypeCell = (identity, existing, data = {}) => {
+    const value = String(data.po_type_id || ''), name = data.po_type || activePoTypes.get(value) || '';
+    const historical = value && !activePoTypes.has(value);
+    const savedOption = `<option value="${esc(value)}" selected${historical ? ' disabled data-historical="1"' : ''}>${esc(value ? `${name || 'Historical PO Type'}${historical ? ' (Inactive)' : ''}` : 'Select PO Type')}</option>`;
+    return `<td class="ops-po-line-type" data-po-type-column ${multipleMode() ? '' : 'hidden'}><select id="opsLinePoType-${esc(identity)}" data-line-po-type data-po-options-ready="${existing ? '0' : '1'}" data-po-type-name="${esc(name)}" aria-label="PO Type for PO Line ${esc(data.line_number || identity)}" aria-describedby="opsLinePoTypeError-${esc(identity)}" ${existing ? 'disabled' : ''}>${existing ? savedOption : poTypeChoices}</select><small id="opsLinePoTypeError-${esc(identity)}" class="ops-field-error" data-line-po-type-error hidden></small></td>`;
+  };
+  const setLinePoType = (row, value, name = '') => {
+    const select = row.querySelector('[data-line-po-type]');
+    if (!select) return;
+    const id = String(value || '');
+    const typeName = name || activePoTypes.get(id) || '';
+    if (select.dataset.poTypeName !== typeName) select.dataset.poTypeName = typeName;
+    // A locked stored line needs its saved label only. Hydrate the cached active
+    // choices once when Edit / More Details makes this particular row editable.
+    if (select.dataset.poOptionsReady !== '1') {
+      const historical = id && !activePoTypes.has(id);
+      const label = id ? `${typeName || 'Historical PO Type'}${historical ? ' (Inactive)' : ''}` : 'Select PO Type';
+      const saved = select.options[0];
+      if (select.options.length !== 1 || saved.value !== id || saved.textContent !== label || saved.disabled !== Boolean(historical)) {
+        const option = new Option(label, id, true, true); option.disabled = Boolean(historical);
+        if (historical) option.dataset.historical = '1'; select.replaceChildren(option);
+      }
+    } else {
+      select.querySelectorAll('[data-historical]').forEach(option => option.remove());
+      if (id && !activePoTypes.has(id)) {
+        const option = new Option(`${typeName || 'Historical PO Type'} (Inactive)`, id);
+        option.disabled = true; option.dataset.historical = '1'; select.add(option);
+      }
+    }
+    if (select.value !== id) select.value = id;
+    const label = `PO Type for PO Line ${row.dataset.lineNumber}`;
+    if (select.getAttribute('aria-label') !== label) select.setAttribute('aria-label', label);
+    select.removeAttribute('aria-invalid');
+    const error = row.querySelector('[data-line-po-type-error]'); if (!error.hidden) error.hidden = true;
+  };
+  const ensureLinePoTypeChoices = row => {
+    const select = row.querySelector('[data-line-po-type]');
+    if (!select || select.dataset.poOptionsReady === '1') return;
+    const value = select.value, name = select.dataset.poTypeName;
+    select.innerHTML = poTypeChoices; select.dataset.poOptionsReady = '1';
+    setLinePoType(row, value, name);
+  };
+  const syncClassificationControls = () => {
+    const multiple = multipleMode();
+    document.querySelectorAll('[data-po-type-column]').forEach(element => { if (element.hidden !== !multiple) element.hidden = !multiple; });
+    lineBody.closest('table').classList.toggle('has-multiple-types', multiple);
+    poTypeInput.disabled = existingPo && (salesRestricted || !cfg.canEditExisting);
+    const currentRows = rows();
+    for (const row of currentRows) {
+      const select = row.querySelector('[data-line-po-type]');
+      const disabled = !multiple || !isProductLine(row) || (row.dataset.existing === '1' && (row.dataset.editing !== '1' || salesRestricted || !cfg.canEditExisting));
+      if (!disabled) ensureLinePoTypeChoices(row);
+      if (select.disabled !== disabled) select.disabled = disabled;
+      const title = isProductLine(row) ? '' : 'Financial penalty classification remains unchanged.';
+      if (select.title !== title) select.title = title;
+    }
+    const marketplace = multiple ? currentRows.some(isMarketplaceRow) : isMarketplaceType(poTypeInput.value);
+    document.getElementById('opsMarketplaceAsnWrap').hidden = !marketplace;
+    document.getElementById('opsMarketplaceAsnHint').hidden = !marketplace;
+    if (!marketplace) asnPoInput.checked = false;
+    asnPoInput.disabled = existingPo && (salesRestricted || !cfg.canEditExisting);
+    document.getElementById('opsMarketplaceAsnHint').textContent = asnPoInput.checked ? 'Marketplace lines follow the ASN workflow.' : 'Marketplace lines follow the Marketplace workflow.';
+    document.getElementById('opsPoTypeHint').textContent = multiple ? 'Select the actual PO Type on each product line. Multiple is the PO summary.' : existingPo ? 'A Staff change applies to active product lines after review and Save Changes.' : 'New product lines use the selected PO Type.';
+  };
+  const validateLinePoType = (row, {existing = false} = {}) => {
+    if (!isProductLine(row)) return '';
+    const value = effectiveLinePoType(row);
+    const unchangedHistorical = existing && value === String(row._original?.po_type_id || '');
+    if ((multipleMode() && !value && !unchangedHistorical) || (value && !activePoTypes.has(value) && !unchangedHistorical)) {
+      const message = `Line ${row.querySelector('[data-line-number]')?.value || row.dataset.lineNumber}: select an active PO Type.`;
+      const select = row.querySelector('[data-line-po-type]');
+      select.setAttribute('aria-invalid', 'true');
+      const note = row.querySelector('[data-line-po-type-error]'); note.textContent = message; note.hidden = false;
+      if (multipleMode()) select.focus({preventScroll:true});
+      throw Object.assign(new Error(message), {field:'po_type_id'});
+    }
+    return value;
+  };
   const syncSave = () => saveButtons.forEach((button) => { button.disabled = saving || !poAccepted || rows().length === 0; button.textContent=salesRestricted ? 'Submit for Approval' : 'Save Changes'; });
   const syncEmpty = () => { if (emptyState) emptyState.hidden = rows().length > 0; syncSave(); };
 
@@ -314,6 +412,11 @@
     });
     row.querySelector('[data-line-price]')?.addEventListener('input', () => updatePrice(row));
     row.querySelectorAll('[data-line-vat]').forEach((radio) => radio.addEventListener('change', () => { updatePrice(row); markDirty(); }));
+    row.querySelector('[data-line-po-type]')?.addEventListener('change', event => {
+      event.target.removeAttribute('aria-invalid');
+      row.querySelector('[data-line-po-type-error]').hidden = true;
+      syncClassificationControls(); markDirty();
+    });
   };
 
   const priceCells = (id, existing, data = {}) => salesRestricted ? '' : `
@@ -377,6 +480,7 @@
         row.querySelector('[data-line-vat]').value='0';
         row.querySelector('[data-line-price-vat]').value='0.000';
       }
+      syncClassificationControls();
       markDirty();
     });
     row.querySelector('[data-penalty-po-level]')?.addEventListener('click', () => {
@@ -416,15 +520,18 @@
     tr.dataset.existing = '0';
     tr.dataset.lineNumber = number;
     tr.dataset.itemId = '';
+    tr.id = `opsEntryLine-new-${id}`;
     tr.innerHTML = `
       <td class="ops-entry-line-cell"><input class="mono" data-line-number value="${number}" maxlength="80" aria-label="PO Line Number" required><span class="ops-entry-row-badge is-new">New</span><button class="ops-entry-remove-link" type="button" data-line-remove>Remove</button></td>
-      ${productCell(false)}<td><input aria-label="Schedule date" type="date" data-line-schedule></td>
+      ${productCell(false)}${poTypeCell(`new-${id}`, false, {line_number:number})}<td><input aria-label="Schedule date" type="date" data-line-schedule></td>
       <td><input aria-label="Quantity" type="text" data-line-quantity inputmode="numeric"></td>
       <td class="ops-po-cancel-cell"><span class="muted">Save line first</span></td>`;
     lineBody.append(tr);
+    setLinePoType(tr, multipleMode() ? '' : poTypeInput.value, poTypeInput.selectedOptions[0]?.textContent);
     bindRow(tr); bindSpecial(tr);
     tr.querySelector('[data-line-more-details]').addEventListener('click', event => openLineModal(tr,event.currentTarget));
-    tr.querySelector('[data-line-remove]').addEventListener('click', () => { if (overlayRow === tr) closeItemOverlay(); tr.remove(); syncEmpty(); markDirty(); });
+    tr.querySelector('[data-line-remove]').addEventListener('click', () => { if (overlayRow === tr) closeItemOverlay(); tr.remove(); syncEmpty(); syncClassificationControls(); markDirty(); });
+    syncClassificationControls();
     syncEmpty();
     markDirty();
     tr.querySelector('[data-line-product]')?.focus();
@@ -447,10 +554,13 @@
     const button = row.querySelector('[data-line-enable-edit]');
     if (button) button.textContent = enabled ? 'Cancel Edit' : 'Edit';
     if (!enabled && row._original) applyExistingValues(row, row._original);
+    const poType = row.querySelector('[data-line-po-type]');
+    if (poType) {poType.disabled = !enabled || !multipleMode() || !isProductLine(row) || salesRestricted || !cfg.canEditExisting;if (!poType.disabled) ensureLinePoTypeChoices(row);}
   };
 
   const applyExistingValues = (row, data) => {
     applyClassifications(row,data);
+    setLinePoType(row, data.po_type_id, data.po_type);
     const facilityName=row.querySelector('[data-line-facility-name]');if(facilityName)facilityName.value=data.facility_name||'';
     row.dataset.itemId = String(data.item_id || '');
     row.querySelector('[data-product-display]').textContent=data.product_name||'PO-level penalty';
@@ -490,10 +600,11 @@
     tr.dataset.operationsEntryId = String(data.operations_entry_id);
     tr.dataset.lineNumber = String(data.line_number || '');
     tr.dataset.updatedAt = String(data.updated_at || '');
+    tr.id = `opsEntryLine-${data.operations_entry_id}`;
     tr._original = {...data};
     tr.innerHTML = `
       <td class="ops-entry-line-cell"><strong class="mono" data-line-number>${esc(data.line_number)}</strong><span class="ops-entry-row-badge" data-line-status>Existing</span><button class="btn btn-ghost btn-small" type="button" data-line-enable-edit>Edit</button></td>
-      ${productCell(true,data)}<td><input aria-label="Schedule date" type="date" data-line-schedule readonly></td>
+      ${productCell(true,data)}${poTypeCell(String(data.operations_entry_id), true, data)}<td><input aria-label="Schedule date" type="date" data-line-schedule readonly></td>
       <td><input aria-label="Quantity" type="text" data-line-quantity inputmode="numeric" readonly></td>
       <td class="ops-po-cancel-cell"><label><input type="checkbox" data-line-cancelled aria-label="Line ${esc(data.line_number)} cancelled" ${salesRestricted && !cfg.canEditExisting ? 'disabled' : ''}> Line Cancelled</label></td>`;
     lineBody.append(tr);
@@ -502,7 +613,7 @@
     applyExistingValues(tr, data);
     tr.querySelector('[data-line-cancelled]').addEventListener('change',()=>{showLineState(tr);markDirty();});
     tr.querySelector('[data-line-enable-edit]').hidden = salesRestricted && !cfg.canEditExisting;
-    tr.querySelector('[data-line-enable-edit]').addEventListener('click', async () => {if(tr.dataset.editing==='1' && !(await window.erpConfirm({title:'Discard line edits?',message:'Discard unsaved quick edits on this line only?',confirmText:'Discard',cancelText:'Keep Editing'})))return;setExistingEditable(tr,tr.dataset.editing!=='1');markDirty();});
+    tr.querySelector('[data-line-enable-edit]').addEventListener('click', async () => {if(tr.dataset.editing==='1' && !(await window.erpConfirm({title:'Discard line edits?',message:'Discard unsaved quick edits on this line only?',confirmText:'Discard',cancelText:'Keep Editing'})))return;setExistingEditable(tr,tr.dataset.editing!=='1');syncClassificationControls();markDirty();});
   };
 
   const clearRows = () => { closeItemOverlay(); lineBody.replaceChildren(); rowSerial = 0; nextNewLineNumber = 10; syncEmpty(); };
@@ -520,11 +631,11 @@
         el.add(opt);
       }
     });
-    for(const [id,key,label] of [['opsMultiFacilityType','facility_type_id','facility_type'],['opsMultiDeliveryMode','delivery_mode','delivery_mode']]){const el=document.getElementById(id);el?.querySelectorAll('[data-historical]').forEach(o=>o.remove());const value=common[key];if(el&&value!=null&&!Array.from(el.options).some(o=>o.value===String(value))){const option=new Option(`${common[label]||value} (Historical)`,String(value));option.dataset.historical='1';option.disabled=true;el.add(option);}}
+    for(const [id,key,label] of [['opsMultiPOType','po_type_id','po_type'],['opsMultiFacilityType','facility_type_id','facility_type'],['opsMultiDeliveryMode','delivery_mode','delivery_mode']]){const el=document.getElementById(id);el?.querySelectorAll('[data-historical]').forEach(o=>o.remove());const value=common[key];if(el&&value!=null&&!Array.from(el.options).some(o=>o.value===String(value))){const option=new Option(`${common[label]||common.type||value} (Historical)`,String(value));option.dataset.historical='1';option.disabled=true;el.add(option);}}
     Object.entries(mapping).forEach(([id,key]) => { const el=document.getElementById(id); if(el)el.value=common[key] == null ? '' : String(common[key]); });
   };
 
-  const loadPoResult = (data) => {
+  const loadPoResult = async (data) => {
     clearRows();
     existingPo = Boolean(data.exists);
     loadedPo = data;
@@ -535,8 +646,18 @@
     document.getElementById('opsPoClosure').hidden = !existingPo;
     document.getElementById('opsPoUpdateRemarks').value = '';
     fillCommon(data.common || {});
+    const actualTypeIds = new Set((data.lines || []).filter(line => line.line_type !== 'PENALTY').map(line => String(line.po_type_id || '')).filter(Boolean));
+    if (data.po_type_mode === 'multiple' || data.common?.po_type_mode === 'multiple' || actualTypeIds.size > 1) poTypeInput.value = 'multiple';
+    asnPoInput.checked = Boolean(data.marketplace_asn_po ?? data.common?.marketplace_asn_po);
     if (existingPo) {
-      (data.lines || []).forEach(addExistingLine);
+      // Initial stored-row setup only writes values and binds listeners; it
+      // reads no connected geometry. Let the removal notification finish before
+      // filling the same tbody, then attach the complete batch once. Without the
+      // microtask, subtree observers still receive every detached-row mutation.
+      const anchor = document.createComment('Sales PO line initialization');
+      lineBody.replaceWith(anchor);
+      try { await Promise.resolve(); (data.lines || []).forEach(addExistingLine); }
+      finally { anchor.replaceWith(lineBody); }
       const numeric = (data.lines || []).map((line) => Number(line.line_number)).filter(Number.isFinite);
       nextNewLineNumber = numeric.length ? (Math.floor(Math.max(...numeric) / 10) + 1) * 10 : 10;
       if (poState) { poState.textContent = `Existing PO Loaded · ${(data.lines || []).length} Line(s)`; poState.className = 'ops-entry-po-state is-ok'; }
@@ -545,6 +666,7 @@
     }
     poAccepted = true;
     if(!existingPo && !rows().length) addLine();
+    syncClassificationControls();
     setStep(2,{focus:false});
     document.getElementById('opsPoCommonDetails').open = !existingPo;
     poInput.readOnly = true;
@@ -565,7 +687,7 @@
       const url = new URL(cfg.poCheckUrl, location.origin);
       url.searchParams.set('po_number', po);url.searchParams.set('compact','1');
       const data = await api(url);
-      loadPoResult(data);
+      await loadPoResult(data);
       return true;
     } catch (error) {
       poAccepted = false;
@@ -595,6 +717,8 @@
     const lineNumber=(row.querySelector('[data-line-number]')?.value || lineNo || '').trim();
     if (!lineNumber || lineNumber.length > 80) throw new Error('Enter a PO Line Number of at most 80 characters.');
     const data = {line_number:lineNumber,item_id:itemId || null,schedule_date:schedule || null,quantity:quantityText};
+    const selectedPoType = validateLinePoType(row);
+    if (multipleMode()) data.po_type_id = selectedPoType || null;
     const facilityName=(row.querySelector('[data-line-facility-name]')?.value||'').trim()||field('opsMultiFacilityName')||null;
     if(facilityName && facilityName.length>200)throw new Error('Facility Name must be at most 200 characters.');
     data.facility_name=facilityName;
@@ -628,6 +752,10 @@
     if(salesRestricted && !cfg.canEditExisting) throw new Error('You may request new lines but cannot edit stored Sales Orders.');
     const original = row._original || {};
     const changes = {};
+    if (!salesRestricted && multipleMode() && options.includeClassification !== false && isProductLine(row)) {
+      const selectedPoType = validateLinePoType(row, {existing:true});
+      if (selectedPoType !== String(original.po_type_id || '')) changes.po_type_id = selectedPoType || null;
+    }
     if(cancelled!==Boolean(original.line_cancelled)) changes.line_cancelled=cancelled;
     const itemId = String(row.dataset.itemId || '');
     if (!itemId && original.line_type !== 'PENALTY') throw new Error(`Line ${row.dataset.lineNumber}: select a valid Product.`);
@@ -666,6 +794,7 @@
     if(original.details_loaded !== false)collectSpecial(row,changes,original);
     if (!Object.keys(changes).length) return null;
     const reason = field('opsPoUpdateRemarks');
+    if (Object.hasOwn(changes, 'po_type_id') && !reason) throw Object.assign(new Error(`Line ${row.dataset.lineNumber}: enter an update reason for the PO Type change.`), {field:'reason'});
     return {operations_entry_id:String(row.dataset.operationsEntryId),updated_at:row.dataset.updatedAt,changes,reason};
   };
 
@@ -676,6 +805,68 @@
     } catch (error) { showError(error.message); return false; }
     showError('');
     return rows().length > 0;
+  };
+
+  const workflowLabel = value => {
+    if (Array.isArray(value)) return value.map(workflowLabel).join(' + ') || 'Unchanged';
+    const labels = {asn:'ASN', rgr:'RGR', marketplace:'Marketplace', mp:'Marketplace', hospital:'Hospital', direct:'Direct', mixed:'Multiple workflows', review:'Review Required'};
+    return labels[String(value || '').toLowerCase()] || String(value || 'Unchanged');
+  };
+  const classificationDialog = document.getElementById('opsClassificationConfirm');
+  const showClassificationConfirmation = impact => new Promise(resolve => {
+    const affected = impact.affected_lines || [];
+    const eligible = impact.eligible_invoices || [];
+    const retained = impact.retained_invoices || [];
+    document.getElementById('opsClassificationConfirmSummary').textContent = `PO ${poInput.value}: review the affected lines and invoice workflows before saving.`;
+    const invoiceList = (items, kind, title) => items.length ? `<details id="opsClassification-${kind}" class="ops-classification-list"><summary>${esc(title)}</summary><ul>${items.map(invoice => `<li id="opsClassificationInvoice-${kind}-${esc(invoice.id)}"><strong>${esc(invoice.invoice_number)}</strong><span>${esc(workflowLabel(invoice.previous_workflow))} → ${esc(workflowLabel(invoice.new_workflow))}</span>${invoice.reason ? `<small>${esc(invoice.reason)}</small>` : ''}</li>`).join('')}</ul></details>` : '';
+    document.getElementById('opsClassificationImpact').innerHTML = `<dl class="ops-classification-summary"><div><dt>Previous Workflow</dt><dd>${esc(workflowLabel(impact.previous_workflow))}</dd></div><div><dt>Proposed Workflow</dt><dd>${esc(workflowLabel(impact.new_workflow))}</dd></div><div><dt>Existing Eligible Invoices</dt><dd>${esc(impact.eligible_count ?? eligible.length)}</dd></div><div><dt>Processed Invoices Retaining Workflow</dt><dd>${esc(impact.processed_count ?? retained.length)}</dd></div><div><dt>New Invoices</dt><dd>${esc(workflowLabel(impact.new_invoice_workflow))}</dd></div></dl>` +
+      (affected.length ? `<details id="opsClassificationAffectedLines" class="ops-classification-list" open><summary>Affected PO Lines (${affected.length})</summary><div class="ops-classification-table-wrap"><table><thead><tr><th>PO Line</th><th>Previous PO Type</th><th>Proposed PO Type</th><th>Workflow</th></tr></thead><tbody>${affected.map(line => `<tr id="opsClassificationLine-${esc(line.id)}"><th scope="row">${esc(line.po_line)}</th><td>${esc(line.previous_po_type || 'Not Assigned')}</td><td>${esc(line.new_po_type || 'Not Assigned')}</td><td>${esc(workflowLabel(line.previous_workflow))} → ${esc(workflowLabel(line.new_workflow))}</td></tr>`).join('')}</tbody></table></div></details>` : '') +
+      invoiceList(eligible, 'eligible', 'Invoices using the new workflow') + invoiceList(retained, 'retained', 'Processed invoices retaining their established workflow') +
+      (retained.length ? '<p class="ops-classification-retained">Processed invoice references, approvals and payment history remain attached to their established workflow.</p>' : '');
+    const cancelButtons = [...classificationDialog.querySelectorAll('[data-classification-cancel]')];
+    const saveButton = document.getElementById('opsClassificationConfirmSave');
+    const done = accepted => {
+      classificationDialog.close();
+      cancelButtons.forEach(button => button.removeEventListener('click', cancel));
+      saveButton.removeEventListener('click', accept);
+      classificationDialog.removeEventListener('cancel', escape);
+      resolve(accepted);
+    };
+    const cancel = () => done(false), accept = () => done(true), escape = event => { event.preventDefault(); done(false); };
+    cancelButtons.forEach(button => button.addEventListener('click', cancel));
+    saveButton.addEventListener('click', accept); classificationDialog.addEventListener('cancel', escape);
+    classificationDialog.showModal(); document.getElementById('opsClassificationConfirmCancel').focus();
+  });
+  const confirmClassificationPayload = async payload => {
+    const result = await api(cfg.classificationPreviewUrl, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+    const impact = result.classification_impact || result.impact || result;
+    const token = result.classification_confirmation_token || result.confirmation_token || impact.confirmation_token;
+    const required = Boolean(impact.confirmation_required ?? result.confirmation_required);
+    if (required && !(await showClassificationConfirmation(impact))) return false;
+    if (required && !token) throw new Error('The workflow review expired. Save again to refresh the affected records before confirming.');
+    if (token) payload.classification_confirmation_token = token;
+    return true;
+  };
+  const acceptClassificationState = (data, {keepDraft = false} = {}) => {
+    if (!loadedPo) return;
+    const lines = (loadedPo.lines || []).filter(line => line.line_type !== 'PENALTY');
+    const ids = [...new Set(lines.map(line => String(line.po_type_id || '')).filter(Boolean))];
+    const mode = data.po_type_mode || (ids.length > 1 ? 'multiple' : 'single');
+    const id = Object.hasOwn(data, 'po_type_id') ? String(data.po_type_id || '') : ids.length === 1 ? ids[0] : '';
+    const name = activePoTypes.get(id) || lines.find(line => String(line.po_type_id || '') === id)?.po_type || '';
+    loadedPo.common ||= {};
+    loadedPo.po_type_mode = loadedPo.common.po_type_mode = mode;
+    loadedPo.common.po_type_id = id || null; loadedPo.common.po_type = name;
+    if (Object.hasOwn(data, 'marketplace_asn_po')) loadedPo.marketplace_asn_po = loadedPo.common.marketplace_asn_po = Boolean(data.marketplace_asn_po);
+    if (data.order_updated_at) loadedPo.order_updated_at = data.order_updated_at;
+    if (!keepDraft) {
+      if (id && ![...poTypeInput.options].some(option => option.value === id)) {
+        const option = new Option(`${name || 'Historical PO Type'} (Historical)`, id); option.disabled = true; option.dataset.historical = '1'; poTypeInput.add(option);
+      }
+      poTypeInput.value = mode === 'multiple' ? 'multiple' : id;
+      asnPoInput.checked = Boolean(loadedPo.marketplace_asn_po ?? loadedPo.common.marketplace_asn_po);
+    }
+    syncClassificationControls();
   };
 
   // One editable dialog, reused for the selected canonical line. No new page or inline expansion.
@@ -731,19 +922,25 @@
     restoreInput(target,inputState(source));
     target.removeAttribute('id');target.removeAttribute('name');
     let key=source.dataset.existingExtra||source.dataset.lineClass;
-    if(!key)for(const [attr,name] of [['data-line-quantity','quantity'],['data-line-schedule','schedule_date'],['data-line-price','price_wo_vat'],['data-line-vat','vat_rate'],['data-line-hospital','hospital'],['data-line-delivery-location','delivery_location']])if(source.hasAttribute(attr))key=name;
+    if(!key)for(const [attr,name] of [['data-line-po-type','po_type_id'],['data-line-quantity','quantity'],['data-line-schedule','schedule_date'],['data-line-price','price_wo_vat'],['data-line-vat','vat_rate'],['data-line-hospital','hospital'],['data-line-delivery-location','delivery_location']])if(source.hasAttribute(attr))key=name;
     if(key)target.dataset.poModalField=key;
     const existing=session.row.dataset.existing==='1';
     const isComputed=source.hasAttribute('data-line-price-vat');
     const restrictedOpening=existing && source.hasAttribute('data-line-opening') && session.row._original?.opening_version!=null && !cfg.canCorrectOpening;
     const fixedType=existing && source.hasAttribute('data-line-type');
-    const readonly=isComputed||restrictedOpening||fixedType||source.dataset.existingExtra==='type'||(existing&&!cfg.canEditExisting);
+    const lockedPoType=source.hasAttribute('data-line-po-type') && (!isProductLine(session.row) || (existing && salesRestricted));
+    const readonly=isComputed||restrictedOpening||fixedType||lockedPoType||source.dataset.existingExtra==='type'||(existing&&!cfg.canEditExisting);
     target.readOnly=readonly;
-    target.disabled=fixedType || (source.hasAttribute('data-line-opening-ack')&&!cfg.canCorrectOpening) || (existing&&!cfg.canEditExisting);
+    target.disabled=fixedType || lockedPoType || (source.hasAttribute('data-line-opening-ack')&&!cfg.canCorrectOpening) || (existing&&!cfg.canEditExisting);
+    if (key === 'po_type_id') target.id = 'opsLineModalPoType';
     session.pairs.push({source,target,initial:inputState(target)});
   };
   const buildLineModal=session=>{
     const row=session.row,existing=row.dataset.existing==='1';modalFields.replaceChildren();session.pairs=[];
+    if (multipleMode() && isProductLine(row)) {
+      ensureLinePoTypeChoices(row);
+      const source=row.querySelector('[data-line-po-type]'), label=document.createElement('label');label.className='form-field';const title=document.createElement('span');title.textContent='PO Type';label.append(title);const select=source.cloneNode(true);label.append(select);modalFields.append(label);bindModalInput(source,select,session);
+    }
     for(const [selector,label,key] of [['[data-line-quantity]','Ordered Quantity','quantity'],['[data-line-schedule]','Schedule Date','schedule_date']]){
       const source=row.querySelector(selector),wrapper=document.createElement('label');wrapper.className='form-field';const title=document.createElement('span');title.textContent=label;wrapper.append(title);const clone=source.cloneNode(true);wrapper.append(clone);modalFields.append(wrapper);bindModalInput(source,clone,session);clone.dataset.poModalField=key;
     }
@@ -758,11 +955,11 @@
     modalFields.querySelector('[data-line-price]')?.addEventListener('input',refreshPrice);modalFields.querySelector('[data-line-vat]')?.addEventListener('change',refreshPrice);
     if(existing){
       const source=document.getElementById('opsPoUpdateRemarks');
-      if(source){const label=document.createElement('label');label.className='form-field is-wide';const title=document.createElement('span');title.textContent=salesRestricted?'Change Reason (required)':'Change Reason (optional)';const input=document.createElement('textarea');input.rows=2;input.maxLength=1000;input.dataset.poModalField='reason';label.append(title,input);modalFields.append(label);bindModalInput(source,input,session);input.dataset.poModalField='reason';}
+      if(source){const label=document.createElement('label');label.className='form-field is-wide';const title=document.createElement('span');title.textContent=salesRestricted?'Change Reason (required)':'Change Reason (required for PO Type changes)';const input=document.createElement('textarea');input.rows=2;input.maxLength=1000;input.dataset.poModalField='reason';label.append(title,input);modalFields.append(label);bindModalInput(source,input,session);input.dataset.poModalField='reason';}
     }
     const data=row._original||{};
     document.getElementById('opsLineEditorContext').textContent=`PO ${poInput.value} · Line ${row.dataset.lineNumber} · ${row.querySelector('[data-product-display]')?.textContent||''} · NUPCO ${row._selectedItem?.nupco_code||row.querySelector('[data-line-nupco]')?.value||'—'}`;
-    document.getElementById('opsLineEditorType').textContent=`PO Type: ${data.po_type || document.getElementById('opsMultiPOType')?.selectedOptions?.[0]?.textContent || 'Not assigned'} (PO-level)`;
+    document.getElementById('opsLineEditorType').textContent=`PO Type: ${multipleMode() ? row.querySelector('[data-line-po-type]')?.selectedOptions[0]?.textContent || 'Not assigned' : poTypeInput.selectedOptions[0]?.textContent || data.po_type || 'Not assigned'}`;
     document.getElementById('opsLineEditorCommitments').textContent=existing?`Invoiced: ${data.invoiced_qty??'—'} · Booked: ${data.booked??'—'} · On Hold: ${data.on_hold??'—'} · Remaining: ${data.remaining??'—'}${data.po_closed?' · PO closed':''}${data.line_cancelled?' · Line cancelled':''}`:'';
     document.getElementById('opsLineEditorNote').textContent=existing?(salesRestricted?'Changes are submitted for Staff approval; effective quantities remain unchanged until approved.':'Save Changes saves this line only. Other unsaved line edits and PO-level settings are kept.'):'These values are staged on the new line. Use the page Save Changes to create the PO/line.';
     modalSave.textContent=existing?(salesRestricted?'Submit for Approval':'Save Changes'):'Apply to New Line';
@@ -803,7 +1000,7 @@
     try{
       session.pairs.forEach(({source,target})=>restoreInput(source,inputState(target)));
       if(existing){row.dataset.editing='1';change=collectExistingEdit(row,{includeShared:false});if(change&&salesRestricted&&!change.reason)throw Object.assign(new Error('Enter a change reason for Staff approval.'),{field:'reason'});}
-      else {collectNewLine(row);if(session.penaltyPoLevel)row.querySelector('[data-penalty-po-level]')?.click();markDirty();await closeLineModal(true);showSuccess('Line details applied. Use Save Changes to create the PO/line.');return;}
+      else {collectNewLine(row);if(session.penaltyPoLevel)row.querySelector('[data-penalty-po-level]')?.click();syncClassificationControls();markDirty();await closeLineModal(true);showSuccess('Line details applied. Use Save Changes to create the PO/line.');return;}
     }catch(error){showModalError(error);return;}
     finally{if(existing || modalSession===session){saved.forEach(([el,state])=>restoreInput(el,state));row.dataset.editing=editing;}}
     if(!change){await closeLineModal(true);showSuccess('No changes to save.');return;}
@@ -811,15 +1008,18 @@
     lineDialog.querySelectorAll('[data-line-modal-cancel]').forEach(button=>button.disabled=true);
     modalFields.inert=true;document.getElementById('opsMultiProductSection').inert=true;syncSave();
     try{
-      const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({po_number:poInput.value.trim(),existing_lines:[change],new_lines:[],submission_token:submissionToken,editor_response:true})});
+      const payload={po_number:poInput.value.trim(),existing_lines:[change],new_lines:[],submission_token:submissionToken,editor_response:true};
+      const classificationChanged=Object.hasOwn(change.changes, 'po_type_id');
+      if(classificationChanged){Object.assign(payload,{po_type_mode:'multiple',marketplace_asn_po:Boolean(loadedPo.marketplace_asn_po ?? loadedPo.common?.marketplace_asn_po),order_updated_at:loadedPo.order_updated_at,classification_reason:change.reason});if(!(await confirmClassificationPayload(payload)))return;}
+      const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(data.mode==='pending_approval')setExistingEditable(row,false);
       else if(!data.editor_lines?.some(line=>String(line.operations_entry_id)===row.dataset.operationsEntryId))throw new Error('Save response did not include the refreshed PO Line. Reload this line before retrying; the save may already have completed.');
-      else acceptEditorRows(data);
+      else {acceptEditorRows(data);if(classificationChanged)acceptClassificationState(data,{keepDraft:true});else if(data.order_updated_at)loadedPo.order_updated_at=data.order_updated_at;}
       session.pending=false;await closeLineModal(true);showSuccess(data.mode==='pending_approval'?data.message:(data.mode==='unchanged'?data.message:'PO Line Updated Successfully'));
       submissionToken=typeof crypto.randomUUID==='function'?crypto.randomUUID():`${Date.now()}-${Math.random()}`;
-      dirty=newRows().length>0 || existingRows().some(el=>el.dataset.editing==='1') || closureChanged() || headerTypeChanged();
+      dirty=newRows().length>0 || existingRows().some(el=>el.dataset.editing==='1') || closureChanged() || headerTypeChanged() || asnPoChanged() || headerCurrencyChanged();
     }catch(error){showModalError(error);}
-    finally{session.pending=false;saving=false;modalFields.inert=false;document.getElementById('opsMultiProductSection').inert=false;lineDialog.querySelectorAll('[data-line-modal-cancel]').forEach(button=>button.disabled=false);modalSave.disabled=false;modalSave.textContent=salesRestricted?'Submit for Approval':'Save Changes';syncSave();}
+    finally{session.pending=false;saving=false;modalFields.inert=false;document.getElementById('opsMultiProductSection').inert=false;lineDialog.querySelectorAll('[data-line-modal-cancel]').forEach(button=>button.disabled=false);modalSave.disabled=false;modalSave.textContent=salesRestricted?'Submit for Approval':'Save Changes';syncClassificationControls();syncSave();}
   });
   lineDialog?.querySelectorAll('[data-line-modal-cancel]').forEach(button=>button.addEventListener('click',()=>closeLineModal()));
   lineDialog?.addEventListener('cancel',event=>{event.preventDefault();void closeLineModal();});
@@ -829,13 +1029,20 @@
   poInput?.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !poAccepted) { event.preventDefault(); validatePo(); } });
   changePoButton?.addEventListener('click', async () => {
     if (dirty && !(await window.erpConfirm({title:'Change PO?',message:'Changing the PO will clear unsaved Line changes.',confirmText:'Change PO',cancelText:'Keep Current PO'}))) return;
-    poAccepted = false; existingPo = false; clearRows(); fillCommon({});
+    poAccepted = false; existingPo = false; loadedPo = null; clearRows(); fillCommon({}); asnPoInput.checked = false; syncClassificationControls();
     setStep(1); poInput.readOnly = false; addPoButton.hidden = false; changePoButton.hidden = true; poInput.focus();
     if (orderContext) orderContext.hidden = true;
     if (poState) { poState.textContent=''; poState.className='ops-entry-po-state'; }
     showError(''); dirty = false;
   });
   addLineButton?.addEventListener('click', addLine);
+  poTypeInput.addEventListener('change', () => {
+    // Existing line classifications stay intact until a reviewed save succeeds.
+    // New lines retain the chosen single type when the user switches to Multiple.
+    if (!multipleMode()) newRows().forEach(row => setLinePoType(row, poTypeInput.value, poTypeInput.selectedOptions[0]?.textContent));
+    syncClassificationControls(); markDirty();
+  });
+  asnPoInput.addEventListener('change', () => { syncClassificationControls(); markDirty(); });
   document.querySelectorAll('#opsMultiOrderContext input,#opsMultiOrderContext select,#opsMultiAdditionalSection input,#opsMultiAdditionalSection textarea,#opsMultiAdditionalSection select').forEach((el) => el.addEventListener('input', markDirty));
 
   document.querySelector('[data-ops-section-next="2"]')?.addEventListener('click', async () => {
@@ -854,6 +1061,7 @@
   supervisorSelect?.addEventListener('change',()=>{const selected=salesmanSelect?.selectedOptions?.[0];if(selected?.value&&selected.dataset.supervisorId&&selected.dataset.supervisorId!==supervisorSelect.value)salesmanSelect.value='';markDirty();});
 
   const save = async () => {
+    if (saving) return;
     showError('');
     if (!poAccepted) return showError('Load or validate the PO Number first.');
     let existing_lines, new_lines;
@@ -861,18 +1069,21 @@
       existing_lines = existingRows().map(collectExistingEdit).filter(Boolean);
       new_lines = newRows().map(collectNewLine);
     } catch (error) { return showError(error.message); }
-    if (existingPo && !existing_lines.length && !new_lines.length && !closureChanged() && !headerTypeChanged() && !headerCurrencyChanged()) return showSuccess('No changes to save.');
+    if (existingPo && !existing_lines.length && !new_lines.length && !closureChanged() && !headerTypeChanged() && !asnPoChanged() && !headerCurrencyChanged()) return showSuccess('No changes to save.');
+    const classificationChanged = existingPo && (headerTypeChanged() || asnPoChanged() || existing_lines.some(line => Object.hasOwn(line.changes, 'po_type_id')));
+    if (classificationChanged && !field('opsPoUpdateRemarks')) return showError('Enter an update reason for the PO Type or ASN PO workflow change.');
     if(!salesRestricted && field('opsMultiCurrency') && !/^[A-Za-z]{3}$/.test(field('opsMultiCurrency')))return showError('PO Currency must be a three-letter currency code.');
     if(headerCurrencyChanged() && !field('opsPoUpdateRemarks'))return showError('Enter an update remark explaining the PO Currency change.');
     if (!existingPo && !new_lines.length) return showError('Add at least one Product line before saving.');
     const payload = {
-      po_number:poInput.value.trim(), po_date:field('opsMultiPoDate')||null, area:field('opsMultiArea')||null, po_type_id:field('opsMultiPOType')||null, facility_type_id:field('opsMultiFacilityType')||null, facility_name:field('opsMultiFacilityName')||null, delivery_mode:field('opsMultiDeliveryMode')||null,
+      po_number:poInput.value.trim(), po_date:field('opsMultiPoDate')||null, area:field('opsMultiArea')||null, po_type_mode:multipleMode()?'multiple':'single', po_type_id:multipleMode()?null:poTypeInput.value||null, marketplace_asn_po:asnPoInput.checked, facility_type_id:field('opsMultiFacilityType')||null, facility_name:field('opsMultiFacilityName')||null, delivery_mode:field('opsMultiDeliveryMode')||null,
       hospital:field('opsMultiHospital')||null, delivery_location:field('opsMultiDeliveryLocation')||null, hospital_internal_po:field('opsMultiHospitalInternalPo')||null,
       tender:field('opsMultiTender')||null, moh_code:field('opsMultiMohCode')||null, hospital_code:field('opsMultiHospitalCode')||null,
       supervisor_user_id:field('opsMultiSupervisorUser')||null, salesman_user_id:field('opsMultiSalesmanUser')||null,
       remarks:document.getElementById('opsMultiRemarks')?.value?.trim()||null,
       existing_lines, new_lines, submission_token:submissionToken, editor_response:true,
     };
+    if (existingPo) {payload.order_updated_at=loadedPo.order_updated_at;payload.classification_reason=field('opsPoUpdateRemarks');}
     if(headerTypeChanged())payload.po_type_change={value:field('opsMultiPOType')||null,versions:Object.fromEntries(existingRows().map(row=>[row.dataset.operationsEntryId,row.dataset.updatedAt]))};
     if(!salesRestricted && !existingPo)payload.currency=field('opsMultiCurrency').toUpperCase()||null;
     if(headerCurrencyChanged())payload.currency_change={value:field('opsMultiCurrency').toUpperCase()||null,updated_at:loadedPo.order_updated_at,reason:field('opsPoUpdateRemarks')};
@@ -881,15 +1092,17 @@
     if(salesRestricted){delete payload.salesman_user_id;delete payload.supervisor_user_id;}
     saving = true;
     document.getElementById('opsMultiProductSection').inert=true;
+    orderContext.inert=true; additionalSection.inert=true; document.getElementById('opsPoUpdateRemarks').readOnly=true;
     saveButtons.forEach((button)=>{button.disabled=true;button.dataset.originalText=button.textContent;button.textContent='Saving…';});
     try {
+      if (classificationChanged && !(await confirmClassificationPayload(payload))) return;
       const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(!existingPo){dirty=false;location.assign(data.redirect_url || cfg.backUrl);return;}
       if(data.mode==='pending_approval'){existingRows().forEach(row=>setExistingEditable(row,false));showSuccess(data.message);}
-      else {newRows().forEach(row=>row.remove());acceptEditorRows(data);loadedPo.po_closed=data.po_closed;loadedPo.closed_version=data.closed_version;loadedPo.order_updated_at=data.order_updated_at;loadedPo.common.currency=data.currency;loadedPo.common.po_type_id=field('opsMultiPOType')||null;showSuccess(data.message||'PO updated successfully.');}
+      else {newRows().forEach(row=>row.remove());acceptEditorRows(data);loadedPo.po_closed=data.po_closed;loadedPo.closed_version=data.closed_version;loadedPo.order_updated_at=data.order_updated_at;loadedPo.common.currency=data.currency;acceptClassificationState(data);showSuccess(data.message||'PO updated successfully.');}
       dirty=false;saving=false;syncSave();syncEmpty();
     } catch(error){saving=false;showError(error.message);syncSave();saveButtons.forEach((button)=>{button.textContent=button.dataset.originalText||'Save Entry';});}
-    finally{document.getElementById('opsMultiProductSection').inert=false;}
+    finally{saving=false;document.getElementById('opsMultiProductSection').inert=false;orderContext.inert=false;additionalSection.inert=false;document.getElementById('opsPoUpdateRemarks').readOnly=false;syncSave();}
   };
 
   saveButtons.forEach((button)=>button.addEventListener('click',save));

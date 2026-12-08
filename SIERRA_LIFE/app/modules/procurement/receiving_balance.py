@@ -61,7 +61,20 @@ def receipt_lineage_statement(*, line_ids=None, po_ids=None, trace=False):
         from SIERRA_LIFE.app.independent.ownership import customer_order_ids
         statement = statement.where(WarehouseReceipt.purchase_order_id.not_in(customer_order_ids()))
         customer = lineage(line_ids=line_ids, po_ids=po_ids, trace=trace)
-        combined = union_all(statement, customer).subquery("life_receipt_lineage")
+        from SIERRA_LIFE.app.modules.shipments.models import ShipmentReceiptAcknowledgement as Ack
+        native = (select(Ack.id.label("receipt_id"), Ack.purchase_order_id.label("po_id"),
+            Ack.purchase_order_line_id.label("line_id"), Ack.shipment_id.label("shipment_id"),
+            Ack.accounted_qty.label("accounted"), (Ack.good_qty + Ack.damage_qty).label("received"),
+            Ack.good_qty.label("good"), Ack.damage_qty.label("damage")))
+        if line_ids is not None:
+            native = native.where(Ack.purchase_order_line_id.in_(line_ids if isinstance(line_ids, SelectBase) else tuple(line_ids)))
+        if po_ids is not None:
+            native = native.where(Ack.purchase_order_id.in_(po_ids if isinstance(po_ids, SelectBase) else tuple(po_ids)))
+        if trace:
+            from SIERRA_LIFE.app.modules.shipments.models import Shipment
+            native = native.join(ShipmentLine, ShipmentLine.id == Ack.shipment_line_id).join(Shipment, Shipment.id == Ack.shipment_id).add_columns(
+                Shipment.dispatch_id.label("dispatch_id"), ShipmentLine.dispatch_line_id.label("dispatch_line_id"), Ack.occurred_at.label("occurred_at"))
+        combined = union_all(statement, customer, native).subquery("life_receipt_lineage")
         return select(combined)
     return statement
 

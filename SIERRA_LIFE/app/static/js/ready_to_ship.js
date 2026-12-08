@@ -266,7 +266,7 @@
       tableCell(row, line.po_ref, 'po', 'mono'); tableCell(row, line.line_number, 'line', 'mono');
       const item = tableCell(row, '', 'item'); const strong = document.createElement('strong'); strong.textContent = line.item_name || 'Item';
       const small = document.createElement('small'); small.className = 'cell-secondary'; small.textContent = [line.item_code, line.nupco_code].filter(Boolean).join(' · '); item.append(strong, small);
-      tableCell(row, format(line.quantity), 'quantity', 'number-cell'); tableCell(row, line.unit || 'PCS', 'unit');
+      tableCell(row, format(line.quantity), 'quantity', 'number-cell'); tableCell(row, line.unit || '—', 'unit');
       if (mode === 'stage') tableCell(row, line.ready_date || '—', 'ready_date');
       if (mode === 'dispatch') {
         tableCell(row, line.ready_ref || '—', 'ready_ref', 'mono');

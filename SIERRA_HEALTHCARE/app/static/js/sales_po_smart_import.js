@@ -24,6 +24,8 @@
   let batch = null, token = null, uploadKey = null, page = 1, busy = false, confirming = false;
   let uncertain = false, confirmationUncertain = false, cancelRequested = false, epoch = 0;
   let pollTimer = null, dialogVersion = null, historyPage = 1, historyBusy = false, committedResult = null;
+  let routingImpact = null;
+  const routingPages = {orders: 0, lines: 0, invoices: 0};
   const controllers = new Set();
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
   const count = value => /^-?\d+$/.test(String(value ?? '')) ? BigInt(String(value)).toLocaleString('en-US') : String(value ?? '0');
@@ -362,15 +364,61 @@
     document.body.append(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
     message('Changes Excel downloaded from this saved comparison. Review it before confirming the update.');
   }));
+  function routingRows(kind) {
+    if (kind === 'orders') return routingImpact?.orders || [];
+    if (kind === 'lines') return routingImpact?.affected_lines || [];
+    return [...(routingImpact?.eligible_invoices || []).map(row => ({...row, decision: 'Update workflow'})),
+      ...(routingImpact?.retained_invoices || []).map(row => ({...row, decision: 'Retain established workflow'}))];
+  }
+  function renderRoutingTable(kind) {
+    const rows = routingRows(kind), start = routingPages[kind] * 10;
+    const headings = kind === 'orders' ? ['PO Number', 'Previous Workflow', 'New Invoices'] :
+      kind === 'lines' ? ['PO / Line', 'Previous PO Type', 'Proposed PO Type', 'Workflow'] :
+      ['Invoice', 'Previous Workflow', 'Proposed Workflow', 'Result'];
+    const values = row => kind === 'orders' ? [row.po_number, row.previous_workflow, row.new_invoice_workflow] :
+      kind === 'lines' ? [`${row.po_number} / ${row.po_line}`, row.previous_po_type, row.new_po_type,
+        `${row.previous_workflow} → ${row.new_workflow}`] :
+      [row.invoice_number, row.previous_workflow, row.new_workflow, `${row.decision}. ${row.reason || ''}`];
+    const target = $(`poImportRouting-${kind}`);
+    target.innerHTML = `<div class="po-import-routing-table"><table><thead><tr>${headings.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.slice(start, start + 10).map(row => `<tr id="poImportRouting-${kind}-${esc(row.id)}">${values(row).map(v => `<td>${esc(v || '—')}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${headings.length}">No affected records.</td></tr>`}</tbody></table></div>` +
+      (rows.length > 10 ? `<nav class="po-import-routing-pager" aria-label="${esc(kind)} workflow review pages"><button type="button" class="btn btn-ghost" id="poImportRouting-${kind}-previous" data-routing-kind="${kind}" data-routing-direction="-1" ${start === 0 ? 'disabled' : ''}>Previous</button><span>${start + 1}–${Math.min(start + 10, rows.length)} of ${count(rows.length)}</span><button type="button" class="btn btn-ghost" id="poImportRouting-${kind}-next" data-routing-kind="${kind}" data-routing-direction="1" ${start + 10 >= rows.length ? 'disabled' : ''}>Next</button></nav>` : '');
+  }
+  function renderRoutingImpact() {
+    const target = $('poImportRoutingImpact');
+    target.hidden = !routingImpact?.changed;
+    if (target.hidden) { target.replaceChildren(); return; }
+    target.innerHTML = `<h3 id="poImportRoutingTitle">Invoice workflow changes</h3><dl class="po-import-confirm-summary"><div><dt>Eligible invoices</dt><dd>${esc(count(routingImpact.eligible_count))}</dd></div><div><dt>Processed invoices retained</dt><dd>${esc(count(routingImpact.processed_count))}</dd></div></dl><p>New invoices use the proposed PO line classifications. Processed invoices shown below retain their established workflow and evidence.</p>` +
+      [['orders', 'Sales POs'], ['lines', 'Changed PO Lines'], ['invoices', 'Affected Invoices']].map(([kind, label]) => `<details id="poImportRouting-${kind}-details"${kind === 'invoices' ? ' open' : ''}><summary id="poImportRouting-${kind}-heading">${label} (${count(routingRows(kind).length)})</summary><div id="poImportRouting-${kind}"></div></details>`).join('');
+    for (const kind of ['orders', 'lines', 'invoices']) renderRoutingTable(kind);
+  }
+  $('poImportRoutingImpact').addEventListener('click', event => {
+    const control = event.target.closest('button[data-routing-kind]');
+    if (!control || control.disabled) return;
+    const kind = control.dataset.routingKind;
+    if (!Object.hasOwn(routingPages, kind)) return;
+    routingPages[kind] = Math.max(0, Math.min(Math.ceil(routingRows(kind).length / 10) - 1,
+      routingPages[kind] + Number(control.dataset.routingDirection)));
+    renderRoutingTable(kind);
+  });
   $('poImportConfirm').addEventListener('click', () => {
     if ($('poImportConfirm').disabled || !batch) return;
+    task(async () => {
+    routingImpact = null;
+    for (const kind of Object.keys(routingPages)) routingPages[kind] = 0;
+    if (number(batch.summary?.classification_changed_lines) > 0) {
+      const data = await post(pathFor('/classification-preview'), {version: batch.version});
+      routingImpact = data.classification_impact;
+      renderBatch(data.batch);
+    }
     dialogVersion = batch.version; $('poImportConfirmFile').textContent = `${batch.reference} · ${batch.filename}`;
     const fields = [['changed_lines', 'Existing Lines to Update'], ['new_lines', 'New Lines to Insert'], ['unchanged_lines', 'Unchanged Lines'], ['invalid_rows', 'Invalid Lines'], ['conflict_rows', 'Conflict Lines']];
     $('poImportConfirmSummary').innerHTML = fields.map(([key, label]) => `<div><dt>${label}</dt><dd>${esc(count(batch.summary?.[key]))}</dd></div>`).join('');
     $('poImportConfirmRemaining').hidden = !hasRemainingTarget();
-    $('poImportReasonField').hidden=!batch.summary?.doe_correction_requires_reason && !['quantity','invoiced_qty','remaining'].some(key=>(batch.summary?.uploaded_fields||[]).includes(key));
+    $('poImportReasonField').hidden=!routingImpact?.changed && !batch.summary?.doe_correction_requires_reason && !['quantity','invoiced_qty','remaining'].some(key=>(batch.summary?.uploaded_fields||[]).includes(key));
     $('poImportReasonError').hidden=true;
+    renderRoutingImpact();
     dialog.showModal(); $('poImportConfirmBack').focus();
+    });
   });
   $('poImportConfirmBack').addEventListener('click', () => dialog.close());
   $('poImportConfirmApply').addEventListener('click', () => {

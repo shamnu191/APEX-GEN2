@@ -199,6 +199,7 @@ for ep in ("item_types.create_item_type_route", "item_types.update_item_type_rou
     _policy(ep, edit=("item_types",))
 _policy("items.lookup_suppliers", get_edit=("items",))
 _policy("items.lookup_item_types", get_edit=("items",))
+_policy("items.lookup_units", get_edit=("items",))
 _policy("items.import_preview", get_edit=("items",))
 
 # Inventory, Direct Entry and Pending Allocation are distinct page permissions.
@@ -374,6 +375,13 @@ for ep in ("shipments.upcoming_shipments", "shipments.shipment_details", "shipme
     _policy(ep, view=("procurement_upcoming_shipments",))
 for ep in ("shipments.update_shipment_route", "shipments.update_shipment_eta_route", "shipments.progress_shipment_status_route", "shipments.shipment_comments_add", "shipments.shipment_comments_edit", "shipments.shipment_comments_remove"):
     _policy(ep, edit=("procurement_upcoming_shipments",))
+_policy("shipments.arrival_change", edit=("procurement_upcoming_shipments",))
+for ep in ("shipments.arrival_search", "shipments.arrival_options"):
+    _policy(ep, view=("procurement_upcoming_shipments",))
+# These are source-scoped signed proxies. Destination Item Master Edit is
+# independently enforced in Healthcare; Life Shipments access grants none.
+for ep in ("shipments.arrival_verify", "shipments.arrival_retry", "shipments.arrival_map", "shipments.arrival_create"):
+    _ENDPOINT_POLICIES[ep] = {"POST": (("procurement_upcoming_shipments", "view"),)}
 
 # Operations Sales Orders. Export is a View capability; creation/update require Edit.
 for ep in ("operations.order_tracking", "operations.full_view", "operations.filter_options_route", "operations.line_details", "operations.export_excel"):

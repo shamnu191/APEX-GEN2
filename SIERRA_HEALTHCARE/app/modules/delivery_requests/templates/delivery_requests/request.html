@@ -1,7 +1,7 @@
 {% extends 'layouts/base.html' %}
 {% set show_request_stock = request_stock_visible(current_user) %}
 {% block title %}Request for Delivery · Operations · {{ app_name }}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_coverage.css') }}?v=0202"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_request_approval.css') }}?v=0136"><link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}?v=0136">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_coverage.css') }}?v=0202"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_request_approval.css') }}?v=0136"><link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}?v=0136"><link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_request_review_0292.css') }}?v=0292">{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_comparison_0195.css') }}?v=0195">
 {% include 'delivery_requests/_workspace_identity.html' %}
@@ -122,11 +122,11 @@
     </div>
   </form>
 </section>
-{% if direct %}<dialog id="deliveryRequestReview" class="group-picker-dialog"><div class="panel-head"><h3>Review Delivery Request</h3><button type="button" class="btn btn-ghost" id="deliveryReviewBack">Back to Edit</button></div><p id="deliveryReviewContext"></p><div id="deliveryReviewItems" class="table-wrap"></div><p id="deliveryReviewDetails" class="aw-preserve"></p><p>The request will go to first-stage approval before Warehouse processing.</p><button type="button" class="btn btn-primary" id="deliveryReviewConfirm">Submit for Approval</button></dialog>{% endif %}
+{% if direct %}<dialog id="deliveryRequestReview" class="group-picker-dialog" aria-labelledby="deliveryReviewTitle"><div class="panel-head" id="deliveryReviewHeader"><h3 id="deliveryReviewTitle">Review Delivery Request</h3><button type="button" class="btn btn-ghost" id="deliveryReviewBack">Back to Edit</button></div><div id="deliveryReviewBody"><p id="deliveryReviewContext"></p><div id="deliveryReviewItems" class="table-wrap"></div><p id="deliveryReviewDetails" class="aw-preserve"></p><p id="deliveryReviewNotice">The request will go to first-stage approval before Warehouse processing.</p></div><div id="deliveryReviewActions"><button type="button" class="btn btn-primary" id="deliveryReviewConfirm">Submit for Approval</button></div></dialog>{% endif %}
 {% endblock %}
 {% block extra_scripts %}
 {% if show_request_stock %}<script src="{{ url_for('static',filename='js/delivery_coverage.js') }}?v=0202" defer></script>{% endif %}
 <script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0195" defer></script>
 <script>window.DELIVERY_REQUEST_PO_FIRST_CONFIG={{ {'stockVisible':show_request_stock,'poLookupUrl':url_for('delivery_requests.lookup_operations_pos'),'lineLookupUrl':url_for('delivery_requests.lookup_operations_po_lines'),'initial':direct_po|default(none),'restore':form_values|default({})}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0256" defer></script>
+<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0292" defer></script>
 {% endblock %}

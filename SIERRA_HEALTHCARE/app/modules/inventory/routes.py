@@ -171,6 +171,9 @@ def _storage_summary(current_locations: list[dict]) -> tuple[str, str]:
 
 
 def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dict | None = None) -> dict:
+    from .queries import incoming_inventory_sources
+    incoming = (incoming_inventory_sources([receipt.id]).get(receipt.id)
+        if receipt.purchase_order_id is None and receipt.warehouse_receipt_id is not None else None)
     snapshot = snapshot or load_current_inventory_snapshot([receipt.id], operational=True).get(receipt.id, {})
     current_locations = [] if snapshot.get("stock_removed") else list(snapshot.get("locations") or [])
     summary, tooltip = _storage_summary(current_locations)
@@ -245,11 +248,13 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
         "created_at": format_business_date(receipt.created_at),
         "updated_at": format_business_date(receipt.updated_at),
         "created_by": receipt.creator.username if receipt.creator else "System / former user",
-        "po_ref": receipt.purchase_order.po_ref if receipt.purchase_order else None,
+        "po_ref": receipt.purchase_order.po_ref if receipt.purchase_order else incoming['po_ref'] if incoming else None,
         "movement_history_url": url_for("inventory.movement_history", inventory_id=receipt.id),
         "relocate_url": url_for("inventory.relocate_inventory_api") if can_edit and not receipt.stock_removed else None,
-        "shipment_ref": receipt.shipment.shipment_ref if receipt.shipment else None,
-        "dispatch_ref": receipt.dispatch.dispatch_ref if receipt.dispatch else None,
+        "shipment_ref": receipt.shipment.shipment_ref if receipt.shipment else incoming['shipment_ref'] if incoming else None,
+        "dispatch_ref": receipt.dispatch.dispatch_ref if receipt.dispatch else incoming['dispatch_ref'] if incoming else None,
+        "source_workspace": "life" if incoming else "healthcare",
+        "incoming_source": incoming,
         "warehouse_receipt_ref": receipt.warehouse_receipt.receipt_ref if receipt.warehouse_receipt else None,
         "damage_report_ref": (receipt.warehouse_receipt.damage_report.damage_ref if receipt.warehouse_receipt and receipt.warehouse_receipt.damage_report else None),
         "damage_qty": (int(receipt.warehouse_receipt.damage_report.damage_qty) if receipt.warehouse_receipt and receipt.warehouse_receipt.damage_report else 0),
@@ -440,8 +445,12 @@ def list_inventory():
         stmt = stmt.where(InventoryReceipt.id == open_id)
         page = 1
     inventory_page = paginate(stmt, page=page)
+    from .queries import incoming_inventory_sources
+    incoming = incoming_inventory_sources([receipt.id for receipt in inventory_page.items
+        if receipt.purchase_order_id is None and receipt.warehouse_receipt_id is not None])
     snapshots = load_current_inventory_snapshot([receipt.id for receipt in inventory_page.items], operational=True)
     for receipt in inventory_page.items:
+        receipt.incoming_source = incoming.get(receipt.id)
         snapshot = snapshots.get(receipt.id, {
             "received_qty": int(receipt.received_qty or 0),
             "transferred_out_qty": 0,
