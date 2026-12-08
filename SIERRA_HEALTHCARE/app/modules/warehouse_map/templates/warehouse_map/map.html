@@ -2,7 +2,7 @@
 {% block title %}3D Warehouse Map · {{ app_name }}{% endblock %}
 {% block page_heading %}3D Warehouse Map{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=0283">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=0287">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_management_areas.css') }}?v=20261022-areas-v1">
 <script type="importmap">
 {
@@ -80,7 +80,6 @@
       <button class="warehouse-view-btn" type="button" id="warehouseCameraRight" data-camera-view="right">Right</button>
       <button class="warehouse-view-btn" type="button" id="warehouseCameraTop" data-camera-view="top">Top</button>
       <button class="warehouse-view-btn warehouse-reset-btn" type="button" id="warehouseCameraReset" data-camera-reset>Reset</button>
-      <button class="warehouse-view-btn warehouse-full-view-btn" type="button" id="warehouseFullView" data-warehouse-full-view aria-pressed="false" title="Open focused 3D Full View"><span class="warehouse-full-view-icon" aria-hidden="true">{{ nav_icon('expand') }}</span><span data-full-view-label>Full View</span></button>
       <button class="warehouse-view-btn warehouse-visual-toggle is-active" type="button" id="warehouseLights" data-warehouse-lights-toggle aria-pressed="true" title="Toggle warehouse lighting">
         <span class="warehouse-toggle-indicator warehouse-toggle-indicator-light" aria-hidden="true"></span><span data-toggle-label>Lights ON</span>
       </button>
@@ -142,7 +141,7 @@
         <button id="warehouseSnapshot" type="button" title="Download current warehouse view" aria-label="Snapshot download">▣</button>
         <button id="warehouseMiniMapToggle" type="button" aria-pressed="true" title="Show or hide mini map" aria-label="Mini map">▤</button>
         <button id="warehouseHelpToggle" type="button" aria-pressed="true" title="Show navigation help" aria-label="Navigation help">?</button>
-        <button id="warehouseBrowserFullscreen" type="button" aria-pressed="false" title="Browser fullscreen" aria-label="Browser fullscreen">⛶</button>
+        <button id="warehouseBrowserFullscreen" class="warehouse-full-view-btn" type="button" data-warehouse-full-view aria-pressed="false" title="Full View" aria-label="Full View" aria-controls="warehouseMapApp"><svg class="warehouse-full-view-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="warehouse-full-view-expand" d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5"/><path class="warehouse-full-view-minimize" d="M3 8h5V3m8 0v5h5M8 21v-5H3m18 0h-5v5"/></svg><span class="warehouse-full-view-label" data-full-view-label>Full View</span></button>
       </div>
       <div class="warehouse-map-loading" id="warehouseMapLoading">
         <span class="warehouse-map-spinner" aria-hidden="true"></span>
@@ -263,5 +262,5 @@
 {% endblock %}
 {% block extra_scripts %}
 <script src="{{ url_for('static', filename='js/warehouse_management_areas.js') }}?v=0283"></script>
-<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=0283"></script>
+<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=0287"></script>
 {% endblock %}

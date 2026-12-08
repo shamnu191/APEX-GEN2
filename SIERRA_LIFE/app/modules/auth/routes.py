@@ -479,6 +479,10 @@ def module_hub(module_key):
     if not module:
         from flask import abort
         abort(403)
+    if module["landing_endpoint"] != "auth.module_hub":
+        # Keep existing bookmarks and saved main-module shortcuts usable.
+        # Authorization is resolved above and remains enforced by the viewer.
+        return redirect(workspace_url_for(module["landing_endpoint"], **module["landing_kwargs"]))
     return render_template("auth/module_hub.html", module=module)
 
 

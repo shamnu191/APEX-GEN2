@@ -12,7 +12,7 @@
       {% for module in section.modules %}
         <div class="apex-sidebar-module{% if module.active %} is-active{% endif %}">
           <div class="apex-sidebar-module-row">
-            <a class="nav-item nav-main{% if module.active %} active{% endif %}" href="{{ workspace_url_for('auth.module_hub', module_key=module.key) }}" title="{{ module.name }}" data-tooltip="{{ module.name }}"{% if module.active %} aria-current="page"{% endif %}>
+            <a class="nav-item nav-main{% if module.active %} active{% endif %}" href="{{ workspace_url_for(module.landing_endpoint, **module.landing_kwargs) }}" title="{{ module.name }}" data-tooltip="{{ module.name }}"{% if module.active %} aria-current="page"{% endif %}>
               <span class="nav-icon">{{ nav_icon(module.icon) }}</span><span class="nav-label">{{ module.name }}</span>
             </a>
             {% if current_user.sidebar_structure_mode == 'EXPANDABLE' %}

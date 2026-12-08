@@ -1,33 +1,11 @@
-# APEX GEN2 0286 — DigitalOcean configuration
+# APEX GEN2 0287 — DigitalOcean configuration
 
-## DigitalOcean deployment package review
-
-Prepared from the supplied complete Build 0286, without changes to application
-code, dependencies, migration files, deployment settings or warehouse assets.
-The packaged integrity verifier passed for all 570 manifest files and all five
-migration histories. All 564 retained manifest files from the previous 0283
-DigitalOcean package have identical checksums. Static Python, Jinja and
-JavaScript syntax checks passed.
-
-If the live system is at the 0283 heads, Healthcare has three pending revisions
-(0284 reference status, 0285 retained invoice deletion, and 0286 empty-reference
-normalization); Sierra Life has none. If the live system is at 0285, only the
-0286 Healthcare revision is pending. The live gate determines the actual
-pending sequence. These invoice migrations include data updates and table
-locks; schedule a quiet deployment window, take independent database backups
-and rehearse the upgrade on restored copies. Strict schema-head readiness
-remains in place, so uninterrupted service is not guaranteed.
-
-Full pre-deploy gate execution, Docker build, browser validation and live
-PostgreSQL migration rehearsal were not completed in this preparation
-environment. No production connection or deployment was attempted.
-
-## Existing DigitalOcean installation — Build 0286 quick check
+## Existing DigitalOcean installation — Build 0287 quick check
 
 The deployment ZIP contains the full application directly at its root. Use the
 existing GitHub repository and App Platform service, not either workspace as a
 separate application. Preserve the existing live environment and encrypted keys.
-The complete 0286 source includes the following migration heads; do not rename or
+The complete 0287 source includes the following migration heads; do not rename or
 rewrite these revisions to match the application build number:
 
 - Healthcare (cloud): `20261208_0286_reference_empty` (`defaultdb`).
@@ -47,6 +25,27 @@ Take independent backups and verify migration status before publishing to the
 production branch. The review-only `deploy/app.yaml.example` is not a replacement
 for the existing live app specification. No cloud deployment or live database
 connection was performed during ZIP preparation. The existing migration histories and data-preserving upgrade path are retained.
+
+### Upgrade from deployed Build 0286
+
+Build 0287 changes only 3D Warehouse navigation and its reversible Full View
+presentation. It reuses the authorized viewer routes, existing renderer and
+loaded inventory in each workspace. No schema revision, dependency, service,
+background task or environment variable is added. Keep the existing deployment
+job and database histories; the gate reports no pending revisions when both
+databases already have the heads above. Earlier invoice, navigation and
+performance improvements remain included.
+
+**0287 deployment availability:** When both live databases already match the
+0286 heads, this release requires no schema migration and avoids the specific
+old-instance/new-schema mismatch caused by advancing a migration head. The
+existing strict readiness checks and PRE_DEPLOY job remain enabled. Rolling
+deployment still depends on healthy instances, database availability and
+successful startup; zero downtime is not guaranteed. Preserve all existing
+production settings. Static package checks verified all 570 retained migration
+files against their manifests and Build 0286, all five Alembic histories, and
+Python, Jinja and JavaScript syntax. Live migration, runtime and browser
+validation remain required separately.
 
 ### Upgrade from deployed Build 0285
 

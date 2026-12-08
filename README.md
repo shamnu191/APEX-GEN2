@@ -1,4 +1,23 @@
-# APEX GEN2 0286
+# APEX GEN2 0287
+
+## Build 0287 — direct 3D Warehouse access and immersive Full View
+
+This complete application continues build 0286. The 3D Warehouse module opens
+its existing authorized live viewer directly from the launcher and applicable
+module links. Saved Quick Modules keep their stable viewer identities.
+
+The existing viewer control toggles Full View and Exit Full View. Full View
+shows the interactive warehouse and its existing location/inventory details
+panel across the viewport, hiding external ERP headings and navigation. The
+same control or Escape restores the normal layout. The renderer, camera,
+selected warehouse/location/item, display options and loaded inventory remain
+in place; switching does not reload the page or request inventory again.
+
+Warehouse geometry, rack names, stock appearance, quantities and permissions
+are preserved. The invoice and compact-navigation improvements from 0286 remain.
+No database migration, dependency, worker, service or environment change is
+introduced. Healthcare stays at `20261208_0286_reference_empty` and Sierra Life
+at `life_0015_stock_indexes` in their existing independent histories.
 
 ## Build 0286 — consistent invoice actions and compact module navigation
 

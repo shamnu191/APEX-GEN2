@@ -61,11 +61,17 @@ def page_navigation(modules):
     if not choice:
         return None
     module, link = choice
+    label = module["name"]
     try:
         list_url = workspace_url_for(link["endpoint"])
-        back_url = workspace_url_for("auth.module_hub", **module["landing_kwargs"])
+        if module["landing_endpoint"] != "auth.module_hub" and endpoint == module["landing_endpoint"]:
+            # A direct-entry module has no intermediate hub to return to.
+            back_url = workspace_url_for("auth.modules_page")
+            label = "Modules"
+        else:
+            back_url = workspace_url_for(module["landing_endpoint"], **module["landing_kwargs"])
     except BuildError:
         return None
     return {"kind": "main" if is_main else "detail", "list_url": list_url,
-            "back_url": back_url, "label": module["name"], "module_key": module["key"],
+            "back_url": back_url, "label": label, "module_key": module["key"],
             "workspace": current_workspace(), "endpoint": endpoint}

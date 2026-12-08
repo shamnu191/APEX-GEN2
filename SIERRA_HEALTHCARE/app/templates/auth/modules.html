@@ -8,10 +8,10 @@
   {% if all_navigation_modules %}
   <div class="aurora-submodule-grid" id="modulesGrid">
     {% for module in all_navigation_modules %}
-    <a class="aurora-submodule-card aurora-main-module-card" style="--aurora-card-index:{{ [loop.index0, 10]|min }}" href="{{ workspace_url_for('auth.module_hub', module_key=module.key) }}" data-module-card data-search="{{ (module.name ~ ' ' ~ module.description)|lower }}" aria-label="Open {{ module.name }} submodules">
+    <a class="aurora-submodule-card aurora-main-module-card" style="--aurora-card-index:{{ [loop.index0, 10]|min }}" href="{{ workspace_url_for(module.landing_endpoint, **module.landing_kwargs) }}" data-module-card data-search="{{ (module.name ~ ' ' ~ module.description)|lower }}" aria-label="Open {{ module.name }}{% if module.landing_endpoint == 'auth.module_hub' %} submodules{% endif %}">
       <span class="aurora-submodule-icon">{{ aurora_icon(module.key) }}</span>
       <span class="aurora-submodule-copy"><strong>{{ module.name }}</strong><small>{{ module.description }}</small></span>
-      <span class="aurora-submodule-open">{{ module.links|length }} {{ 'page' if module.links|length == 1 else 'pages' }}<span aria-hidden="true">↗</span></span>
+      <span class="aurora-submodule-open">{% if module.landing_endpoint == 'auth.module_hub' %}{{ module.links|length }} {{ 'page' if module.links|length == 1 else 'pages' }}{% else %}Open{% endif %}<span aria-hidden="true">↗</span></span>
     </a>
     {% endfor %}
   </div>

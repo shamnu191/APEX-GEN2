@@ -1,6 +1,13 @@
-# Local setup and update — APEX GEN2 0286
+# Local setup and update — APEX GEN2 0287
 
 Use this complete application in a clean folder. Preserve your existing local configuration and user uploads. Apply pending migrations using the existing independent database histories. No production deployment is included.
+
+Build 0287 opens 3D Warehouse directly from the Module Launcher and adds an
+immersive, reversible Full View through the existing viewer control. The live
+scene and right-side details remain interactive, with camera and selection
+preserved. Click Exit Full View or press Escape to restore normal ERP controls.
+Both workspaces retain their existing warehouse design and permissions.
+No migration or configuration change is added beyond the 0286 requirements below.
 
 Build 0286 keeps the same invoice Next Action across All Invoices and categories,
 initializes existing reference statuses, and leaves empty reference/status/date

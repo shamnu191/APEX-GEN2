@@ -75,6 +75,9 @@ class ModuleDefinition:
     enabled: bool = True
     widget_eligible: bool = True
     widget_types: tuple[str, ...] = ("SHORTCUT",)
+    # A module with its own viewer can enter that existing authorized page
+    # directly while retaining its stable main/submodule preference identities.
+    direct_endpoint: str = ""
 
 
 def _link(label: str, icon: str, permission_key: str | None, endpoint: str, **kwargs) -> NavigationLink:
@@ -235,6 +238,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         launcher_order=70, sidebar_section="Warehouse", sidebar_section_icon="warehouse", sidebar_order=30,
         links=(_link("3D Warehouse Map", "cube", "warehouse_3d", "warehouse_map.warehouse_map", active_prefixes=("warehouse_map.",), key='warehouse_map.warehouse_map'),),
         active_prefixes=("warehouse_map.",),
+        direct_endpoint="warehouse_map.warehouse_map",
     ),
 )
 
@@ -464,6 +468,11 @@ def _build_effective_module_catalog(user, current_endpoint: str | None = None, *
         row = modules[m.key]
         if not row["links"]:
             continue
+        direct = next((link for link in row["links"] if link["endpoint"] == m.direct_endpoint), None) if m.direct_endpoint else None
+        if direct:
+            row["landing_endpoint"] = direct["endpoint"]
+            row["landing_kwargs"] = {}
+            row["fragment"] = direct.get("fragment", "")
         row["active"] = (endpoint == "auth.module_hub" and has_request_context() and (request.view_args or {}).get("module_key") == row["key"]) or any(child["active"] for child in row["links"])
         row["links"] = tuple(row["links"])
         result.append(row)
@@ -525,8 +534,8 @@ def quick_destination_groups(user, current_endpoint: str | None = None) -> tuple
     for module in launcher_modules(user, current_endpoint):
         destinations = [{
             "key": module["key"], "name": module["name"], "icon": module["icon"],
-            "description": module["description"], "landing_endpoint": "auth.module_hub",
-            "landing_kwargs": dict(module["landing_kwargs"]), "fragment": "",
+            "description": module["description"], "landing_endpoint": module["landing_endpoint"],
+            "landing_kwargs": dict(module["landing_kwargs"]), "fragment": module.get("fragment", ""),
             "active": bool(module["active"]), "kind": "module",
             "parent_key": module["key"], "parent_name": module["name"],
         }]

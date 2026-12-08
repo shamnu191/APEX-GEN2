@@ -52,7 +52,7 @@ def install_asset_cache(app):
     @app.after_request
     def private_operational_responses(response):
         # Public build identity only; never database names, credentials or user data.
-        response.headers["X-APEX-Release"] = "0286"
+        response.headers["X-APEX-Release"] = "0287"
         response.headers["X-APEX-Asset-Revision"] = app.extensions["apex_asset_manifest"]["version"]
         # This includes login/redirect/error pages and downloads. Private data is
         # only persisted by the explicit, opt-in IndexedDB lookup allowlist.

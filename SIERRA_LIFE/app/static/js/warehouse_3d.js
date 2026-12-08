@@ -68,6 +68,111 @@
   const peopleToggle = document.querySelector('[data-warehouse-people-toggle]');
   const fullViewButton = document.querySelector('[data-warehouse-full-view]');
   const fullViewLabel = fullViewButton?.querySelector('[data-full-view-label]') || null;
+
+  // One page-level viewport controller keeps the same live scene, selection and
+  // renderer. Native fullscreen is optional; the viewport layout also works when
+  // browser fullscreen is unavailable or declined.
+  const fullViewHost = document.getElementById('apexErpContainer') || root;
+  let fullViewActive = false, nativeFullView = false, fullViewRequestPending = false, nativeExitPending = false;
+  let fullViewPlaceholder = null, fullViewDialogPlaceholder = null, fullViewScroll = null;
+  function applyFullViewShell(enabled) {
+    if (fullViewActive === enabled) return;
+    const main = document.getElementById('apexMainContent');
+    const inspector = root.querySelector('.warehouse-map-inspector');
+    const inspectorScroll = inspector?.scrollTop || 0;
+    const focused = document.activeElement;
+    if (enabled) {
+      fullViewScroll = {top:main?.scrollTop || 0, left:main?.scrollLeft || 0};
+      if (fullViewHost !== root && root.parentElement !== fullViewHost) {
+        fullViewPlaceholder = document.createComment('warehouse-full-view-origin');
+        root.before(fullViewPlaceholder);
+        fullViewHost.append(root);
+      }
+      // Relocation remains the existing authorized action in either mode. Its
+      // dialog must stay within the native fullscreen subtree when opened.
+      if (relocationModal && !root.contains(relocationModal)) {
+        fullViewDialogPlaceholder = document.createComment('warehouse-relocation-origin');
+        relocationModal.before(fullViewDialogPlaceholder);
+        root.append(relocationModal);
+      }
+    } else {
+      fullViewDialogPlaceholder?.replaceWith(relocationModal);
+      fullViewDialogPlaceholder = null;
+      fullViewPlaceholder?.replaceWith(root);
+      fullViewPlaceholder = null;
+    }
+    fullViewActive = enabled;
+    document.body.classList.toggle('warehouse-3d-fullview', enabled);
+    root.classList.toggle('is-full-view', enabled);
+    if (enabled) fullViewHost.dataset.erpFullView = 'true';
+    else delete fullViewHost.dataset.erpFullView;
+    fullViewButton?.setAttribute('aria-pressed', String(enabled));
+    fullViewButton?.classList.toggle('is-active', enabled);
+    const label = enabled ? 'Exit Full View' : 'Full View';
+    if (fullViewButton) {
+      fullViewButton.title = label;
+      fullViewButton.setAttribute('aria-label', label);
+    }
+    if (fullViewLabel) fullViewLabel.textContent = label;
+    if (!enabled && main && fullViewScroll) {
+      main.scrollTop = fullViewScroll.top;
+      main.scrollLeft = fullViewScroll.left;
+      fullViewScroll = null;
+    }
+    if (inspector) inspector.scrollTop = inspectorScroll;
+    if (focused && (root.contains(focused) || relocationModal?.contains(focused))) {
+      focused.focus?.({preventScroll:true});
+    }
+    root.dispatchEvent(new Event('apex:warehouse-viewport-change'));
+  }
+  function exitNativeFullView() {
+    if (nativeExitPending || document.fullscreenElement !== fullViewHost || !document.exitFullscreen) return;
+    nativeExitPending = true;
+    try {
+      Promise.resolve(document.exitFullscreen()).catch(() => { nativeExitPending = false; });
+    } catch (_) { nativeExitPending = false; }
+  }
+  function setFullView(enabled) {
+    applyFullViewShell(Boolean(enabled));
+    if (enabled && !document.fullscreenElement && !fullViewRequestPending && !nativeExitPending && fullViewHost.requestFullscreen) {
+      fullViewRequestPending = true;
+      try {
+        Promise.resolve(fullViewHost.requestFullscreen()).catch(() => {
+          // The same immersive viewport remains available without native mode.
+        }).finally(() => { fullViewRequestPending = false; });
+      } catch (_) { fullViewRequestPending = false; }
+    } else if (!enabled && document.fullscreenElement === fullViewHost) {
+      exitNativeFullView();
+    }
+  }
+  fullViewButton?.addEventListener('click', () => setFullView(!fullViewActive));
+  document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement === fullViewHost) {
+      nativeFullView = true;
+      // A fast second click may have exited the viewport while the browser's
+      // initial request was pending. Complete that requested exit as well.
+      if (!fullViewActive) exitNativeFullView();
+    } else if (nativeFullView || nativeExitPending) {
+      const requestedExit = nativeExitPending;
+      nativeFullView = false;
+      nativeExitPending = false;
+      // Native controls close the viewport. A pending exit initiated by our
+      // button must not override a subsequent click to re-enter Full View;
+      // that newest intent remains in the usable viewport fallback.
+      if (!requestedExit) applyFullViewShell(false);
+    }
+    root.dispatchEvent(new Event('apex:warehouse-viewport-change'));
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !fullViewActive || event.defaultPrevented) return;
+    if (relocationModal?.classList.contains('open') || document.getElementById('warehouseAreaDialog')?.open) return;
+    // Handle Full View before the normal viewer's Escape-to-clear-selection
+    // behavior, so returning to ERP retains the current shelf and camera.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    setFullView(false);
+  }, true);
+  window.addEventListener('pagehide', () => applyFullViewShell(false));
   const WAREHOUSE_LIGHTS_SESSION_KEY = 'erpWarehouseLightsV1';
   const WAREHOUSE_PEOPLE_SESSION_KEY = 'erpWarehousePeopleV1';
   const readSessionToggle = (key, fallback = true) => {
@@ -504,7 +609,6 @@
     let relocationState = null;
     let relocationBusy = false;
     let smartFocusRowKey = null;
-    let fullViewActive = false;
 
     const wallState = {
       mode:'fixed',
@@ -529,27 +633,7 @@
     observer.observe(stage);
     resize();
 
-    const setFullView = active => {
-      fullViewActive = Boolean(active);
-      document.body.classList.toggle('warehouse-3d-fullview', fullViewActive);
-      root.classList.toggle('is-full-view', fullViewActive);
-      if (fullViewButton) {
-        fullViewButton.classList.toggle('is-active', fullViewActive);
-        fullViewButton.setAttribute('aria-pressed', fullViewActive ? 'true' : 'false');
-        fullViewButton.title = fullViewActive ? 'Exit focused 3D Full View' : 'Open focused 3D Full View';
-      }
-      if (fullViewLabel) fullViewLabel.textContent = fullViewActive ? 'Exit Full View' : 'Full View';
-      // Application-level Full View never reloads the page or resets current
-      // Warehouse/search/selection state. ResizeObserver handles the canvas; this
-      // explicit pass makes the transition immediate on browsers that batch it.
-      requestAnimationFrame(resize);
-    };
-    fullViewButton?.addEventListener('click', () => setFullView(!fullViewActive));
-    document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || !fullViewActive || event.defaultPrevented) return;
-      if (relocationModal?.classList.contains('open')) return;
-      setFullView(false);
-    });
+    root.addEventListener('apex:warehouse-viewport-change', () => { if (!pageDisposed) resize(); });
 
     const rackRowKey = mesh => String(mesh?.userData?.rowKey || mesh?.parent?.userData?.rowKey || mesh?.userData?.rackCode || '');
     const restoreRackRowVisibility = () => {
