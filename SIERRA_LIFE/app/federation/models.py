@@ -28,3 +28,6 @@ class FederationLoginSession(db.Model):
     auth_version=db.Column(db.BigInteger,nullable=False)
     expires_at=db.Column(db.DateTime(timezone=True),nullable=False)
     revoked_at=db.Column(db.DateTime(timezone=True))
+
+# Register workspace-local access definitions/grants with the existing metadata.
+from SIERRA_LIFE.app.core import access_models as access_models  # noqa: F401

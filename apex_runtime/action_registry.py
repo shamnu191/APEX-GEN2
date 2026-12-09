@@ -108,8 +108,8 @@ class Context:
     def endpoint_allowed(self, endpoint):
         if isinstance(endpoint, tuple):
             return any(self.endpoint_allowed(candidate) for candidate in endpoint)
-        rules = self.module('core.permissions').endpoint_policy(endpoint, 'GET')
-        return rules is None or self.security.has_any_permission(self.user, rules)
+        from apex_runtime.submodule_access import endpoint_access
+        return endpoint_access(self.user, self.workspace, endpoint, method='GET')
 
     def resolve_endpoint(self, endpoint):
         if isinstance(endpoint, tuple):
@@ -129,15 +129,16 @@ class Context:
             try:
                 if not self.endpoint_allowed(provider.endpoint) or not self.endpoint_allowed(provider.record_endpoint):
                     self.plans[provider.id] = None
-                elif provider.domain == 'factory' and self.workspace == 'life':
-                    # The canonical Life classifier distinguishes purchasing
-                    # from Factory customer demand while the SQL is built.
-                    # Execution still requires the separate positive ownership
-                    # fence in execute(); this is never a purchasing bypass.
-                    with self.module('independent.ownership').factory_projection_query():
-                        self.plans[provider.id] = provider.query(self)
                 else:
-                    self.plans[provider.id] = provider.query(self)
+                    from apex_runtime.submodule_access import endpoint_context
+                    with endpoint_context(self.workspace, self.resolve_endpoint(provider.endpoint)):
+                        if provider.domain == 'factory' and self.workspace == 'life':
+                            # Retain the separate positive Factory ownership
+                            # fence while building its canonical source query.
+                            with self.module('independent.ownership').factory_projection_query():
+                                self.plans[provider.id] = provider.query(self)
+                        else:
+                            self.plans[provider.id] = provider.query(self)
             finally:
                 self.building -= 1
         return self.plans[provider.id]

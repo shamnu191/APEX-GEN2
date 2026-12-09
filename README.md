@@ -1,4 +1,70 @@
-# APEX GEN2 0293
+# APEX GEN2 0296
+
+## Build 0296 — continuous invoice entry and bilingual invoice PDF
+
+Sierra Healthcare Invoice Creation opens with **Create Invoice**, followed by
+**Create Against Active Booking**. Both retain the existing authoritative
+creation and booking services. The optional **E-Inv Number** is an external
+reference of 1–21 digits stored as text, including leading zeros; it does not
+replace NUPCO references or prove electronic-invoice issuance.
+
+After a successful commit, the creation screen resets the invoice-specific
+fields in the current mode and presents the actual last-created invoice's View
+and Download actions. Failed submissions retain the draft; the existing action
+receipts protect retries from duplicate creation.
+
+The requested A4 bilingual PDF uses the fixed Alasgmary Trading Company seller
+profile and the saved invoice's facility, city, item and financial information.
+Arabic fonts and rendering resources are included. Missing city, batch or
+fiscal data is not fabricated; an unverified fiscal document is identified as
+an invoice preview. Existing record scopes, invoice View/Edit permissions,
+financial calculations and inventory workflows remain authoritative.
+
+Apply Healthcare revision `20261209_0296_e_inv_number` through its existing
+local or cloud Alembic history before running this build. Sierra Life remains
+at `life_0018_user_access`; no Life business functionality or schema is changed.
+Install the pinned dependencies using the existing setup/update process.
+
+## Build 0295 — unified workspace User Access
+
+The existing User Access screen now presents installed submodules in one compact
+matrix, with independent View and Edit columns for Healthcare and Life. Main
+modules are headings; unavailable workspace cells stay blank. Edit includes the
+submodule's ordinary activities while existing record scopes, business rules and
+cross-module checks remain enforced. Search, workspace filters, counts and
+confirmed workspace bulk actions preserve unsaved selections. New ordinary
+accounts receive no business grants unless explicitly selected.
+
+Workspace access follows actual submodule grants. The old Factory Account flag
+is derived compatibility metadata only. Existing mixed activity rights retain
+their exact legacy snapshot and a review indicator until an administrator
+explicitly chooses a new level. Protected Administrator and existing Sales,
+staff-record and Factory supplier scopes remain separate.
+
+Healthcare changes commit locally; Life changes use the existing signed,
+versioned outbox/inbox and show Pending until acknowledged. Pending revocations
+deny stale Life access on the next protected request. Retry reuses the same
+operation. User identities, credentials and historical business data remain
+unchanged. Apply Healthcare `20261209_0295_user_access` and Life
+`life_0018_user_access` through the existing local/PRE_DEPLOY process before
+starting the updated application. No new database, dependency or setting is
+required.
+
+## Build 0294 — explicit Celiac shortage decisions
+
+Celiac Stock Preparation now provides a compact Unable to Supply action beside
+Allocate Qty for each requested line with outstanding coverage. A single reason
+popup handles confirmation, editing and undo. Unprepared lines remain Awaiting
+Allocation; partial shortages preserve all prepared stock. Allocation changes
+invalidate obsolete shortage confirmations, and final submission identifies any
+selected lines that still need stock or an explicit shortage decision.
+
+The existing preparation JSON, revision checks and audit history retain each
+line-specific decision. No database migration is required for this build. The
+approved Summary PDF includes actual allocations and confirmed shortage reasons;
+a submitted response keeps its decision snapshot while a later draft is edited.
+Both workspace migration histories, Celiac Holding, acceptance and deployment
+configuration remain in place.
 
 ## Build 0293 — shipment destinations and verified intercompany receiving
 

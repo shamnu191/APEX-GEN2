@@ -654,13 +654,15 @@ def _own_password_form(*, forced=False):
                     db.session.commit()
                     bind_central_credential(user, token)
                     flash("Password changed successfully.", "success")
-                    if forced or session.get("workspace_choice_pending"):
+                    from SIERRA_HEALTHCARE.app.core.workspaces import access_state
+                    access = access_state(user)
+                    if (forced or session.get("workspace_choice_pending")) and (access['healthcare'] or access['life']):
                         session["workspace_choice_pending"] = True
                         return redirect(url_for("auth.choose_workspace"))
-                    from SIERRA_HEALTHCARE.app.core.workspaces import workspace_entitled
-                    if not workspace_entitled(user, "healthcare"):
+                    if not access['healthcare'] and access['life']:
                         from SIERRA_HEALTHCARE.app.federation.transport import origin
                         return redirect(origin("life") + "/auth/start?next=/my-profile")
+                    session.pop("workspace_choice_pending", None)
                     return redirect(workspace_url_for("auth.my_profile"))
             db.session.rollback()
         except Exception as exc:

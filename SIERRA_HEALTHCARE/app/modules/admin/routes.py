@@ -15,8 +15,7 @@ from zoneinfo import ZoneInfo
 from SIERRA_HEALTHCARE.app.core.database import alembic_revision, database_status
 from SIERRA_HEALTHCARE.app.core.excel import excel_report_filename, xlsx_response_bytes
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
-from SIERRA_HEALTHCARE.app.core.models import AuditEvent, SalesProfile, User, UserModulePermission
-from SIERRA_HEALTHCARE.app.core.permissions import PERMISSION_BY_KEY, PERMISSION_GROUPS, PERMISSION_KEYS
+from SIERRA_HEALTHCARE.app.core.models import AuditEvent, SalesProfile, User
 from SIERRA_HEALTHCARE.app.core.pagination import paginate
 from SIERRA_HEALTHCARE.app.core.security import admin_required, generate_temporary_password, permission_required, verify_current_password
 from SIERRA_HEALTHCARE.app.core.timezone import format_business_datetime, utcnow
@@ -26,10 +25,11 @@ from SIERRA_HEALTHCARE.app.modules.email_connections.services import (PasswordRe
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import backfill_unambiguous_sales_assignments
 from SIERRA_HEALTHCARE.app.modules.admin.sales_accounts import configure_sales_account
-from SIERRA_HEALTHCARE.app.modules.admin.account_access import configure_account_access, stored_permission_snapshot
+from SIERRA_HEALTHCARE.app.modules.admin.account_access import configure_account_access
 from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch
 from SIERRA_HEALTHCARE.app.modules.shipments.models import Shipment, WarehouseReceipt
 from SIERRA_HEALTHCARE.app.extensions import db
+from apex_runtime.user_access import AccessError, initial_snapshot as initial_access_snapshot, snapshot as access_snapshot, summaries as access_summaries, stage_create, stage_update, complete_update, retry_update
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -191,68 +191,63 @@ def _username_error(username: str, *, exclude_user_id: int | None = None) -> str
     return None
 
 
-def _normalized_permission_payload(payload) -> dict[str, tuple[bool, bool]]:
+def _matrix_payload(data):
+    payload = data.get("access_matrix")
     if not isinstance(payload, dict):
-        return {}
-    result: dict[str, tuple[bool, bool]] = {}
-    for key, raw in payload.items():
-        if key not in PERMISSION_KEYS or not isinstance(raw, dict):
-            continue
-        can_edit = bool(raw.get("edit"))
-        can_view = bool(raw.get("view")) or can_edit
-        if can_view or can_edit:
-            result[key] = (can_view, can_edit)
-    return result
+        raise ValueError("Open the unified User Access matrix before saving account permissions.")
+    changes = payload.get('changes')
+    if data.get('is_admin') is True and isinstance(changes, dict) and any(changes.values()):
+        raise ValueError('Save or discard the unsaved submodule selections before enabling Administrator. Saved ordinary grants will remain preserved.')
+    return payload
 
 
-def _sales_permission_defaults(permissions: dict[str, tuple[bool, bool]]) -> dict[str, tuple[bool, bool]]:
-    """Keep Request-for-Delivery/status access available for Sales Sales Orders users.
-
-    This does not grant Sales Orders itself. It only couples the newer
-    Operations Delivery Request capability to an already-selected Sales Orders
-    View permission for Sales accounts.
-    """
-    normalized = dict(permissions)
-    order_view, order_edit = normalized.get("operations_order_tracking", (False, False))
-    if order_view or order_edit:
-        normalized["operations_delivery_request"] = (True, True)
-    return normalized
-
-
-def _permission_snapshot(user: User) -> dict[str, tuple[bool, bool]]:
-    if user.is_admin:
-        return {key: (True, True) for key in PERMISSION_KEYS}
-    return {
-        row.permission_key: (bool(row.can_view or row.can_edit), bool(row.can_edit))
-        for row in user.module_permissions
-        if row.permission_key in PERMISSION_KEYS
-    }
+def _matrix_save_message(matrix):
+    states = matrix.get('workspaces', {})
+    notices = []
+    for key, name in (('healthcare', 'Sierra Healthcare'), ('life', 'Sierra Life')):
+        status = states.get(key, {}).get('status')
+        if status == 'PENDING':
+            notices.append(name + ' access is pending synchronization.')
+        elif status == 'FAILED':
+            notices.append(name + ' access needs attention; review its status below.')
+        elif status == 'UNAVAILABLE':
+            notices.append(name + ' permissions could not be verified; review its status below.')
+    if notices:
+        return 'Account changes saved. ' + ' '.join(notices)
+    return 'Account and workspace access saved successfully.'
 
 
-def _sync_permissions(user: User, desired: dict[str, tuple[bool, bool]]) -> list[dict]:
-    existing = {row.permission_key: row for row in user.module_permissions if row.permission_key in PERMISSION_KEYS}
-    changes: list[dict] = []
-    for key in PERMISSION_KEYS:
-        old_row = existing.get(key)
-        old = (bool(old_row.can_view or old_row.can_edit), bool(old_row.can_edit)) if old_row else (False, False)
-        new = desired.get(key, (False, False))
-        new = (bool(new[0] or new[1]), bool(new[1]))
-        if old != new:
-            changes.append({
-                "permission_key": key,
-                "label": PERMISSION_BY_KEY[key].label,
-                "view": {"old": old[0], "new": new[0]},
-                "edit": {"old": old[1], "new": new[1]},
-            })
-        if new[0] or new[1]:
-            if old_row is None:
-                user.module_permissions.append(UserModulePermission(permission_key=key, can_view=new[0], can_edit=new[1]))
-            else:
-                old_row.can_view = new[0]
-                old_row.can_edit = new[1]
-        elif old_row is not None:
-            db.session.delete(old_row)
-    return changes
+@bp.get('/users/access-matrix/new')
+@login_required
+@admin_required
+def new_user_access_matrix():
+    return jsonify(ok=True, access_matrix=access_snapshot(None, current_user))
+
+
+@bp.get('/users/<int:user_id>/access-matrix')
+@login_required
+@admin_required
+def user_access_matrix(user_id):
+    user = db.session.get(User, user_id)
+    if user is None:
+        abort(404)
+    return jsonify(ok=True, access_matrix=access_snapshot(user, current_user))
+
+
+@bp.post('/users/<int:user_id>/access-matrix/retry')
+@login_required
+@admin_required
+def retry_user_access_matrix(user_id):
+    user = db.session.get(User, user_id)
+    if user is None:
+        abort(404)
+    payload = request.get_json(silent=True) or {}
+    try:
+        matrix = retry_update(user, current_user, operation_id=payload.get('operation_id'))
+        return jsonify(ok=True, access_matrix=matrix, message=_matrix_save_message(matrix))
+    except AccessError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), exc.status_code
 
 
 @bp.get("/users")
@@ -269,11 +264,9 @@ def users():
         # The registered reset work includes eligible blocked and Sales users;
         # the ordinary initial Staff tab must not hide part of that work set.
         pass
-    elif tab == "staff":
-        stmt = stmt.where(or_(User.staff_access.is_(True), User.is_factory_account.is_(True), User.is_admin.is_(True)))
     elif tab == "sales":
         stmt = stmt.where(SalesProfile.id.is_not(None))
-    else:
+    elif tab == "active":
         stmt = stmt.where(User.is_active.is_(True), User.access_status == "ACTIVE")
     if q:
         pattern = f"%{q}%"
@@ -281,15 +274,7 @@ def users():
     from apex_runtime.action_registry import destination
     stmt = destination(stmt, "managed_user", User.id, current_user)
     user_page = paginate(stmt, page=page_number)
-    summaries = {}
-    permission_snapshots = {}
-    for user in user_page.items:
-        snapshot = _permission_snapshot(user)
-        permission_snapshots[user.id] = snapshot
-        if user.is_admin:
-            summaries[user.id] = {"full": True, "view": len(PERMISSION_KEYS), "edit": len(PERMISSION_KEYS)}
-        else:
-            summaries[user.id] = {"full": False, "view": sum(1 for value in snapshot.values() if value[0]), "edit": sum(1 for value in snapshot.values() if value[1])}
+    summaries = access_summaries(user_page.items, current_user)
     supervisors = list(db.session.execute(
         select(SalesProfile).join(User, User.id == SalesProfile.user_id).options(selectinload(SalesProfile.user)).where(
             SalesProfile.sales_role == "SUPERVISOR", SalesProfile.active.is_(True), User.is_active.is_(True), User.access_status == "ACTIVE"
@@ -317,8 +302,8 @@ def users():
             ).all()
         }
     return render_template(
-        "admin/users.html", user_page=user_page, q=q, tab=tab, summaries=summaries, permission_snapshots=permission_snapshots,
-        permission_groups=PERMISSION_GROUPS, supervisors=supervisors,
+        "admin/users.html", user_page=user_page, q=q, tab=tab, summaries=summaries,
+        access_matrix=initial_access_snapshot(), supervisors=supervisors,
         active_staff=int(active_staff or 0), active_sales=int(active_sales or 0), blocked_users=int(blocked_users or 0),
         total_enabled=int(db.session.scalar(select(func.count(User.id)).where(User.is_active.is_(True), User.access_status == "ACTIVE")) or 0),
         pending_reset_user_ids=pending_reset_user_ids, email_connection_statuses=email_connection_statuses,
@@ -339,7 +324,6 @@ def create_user():
         ensure_user_email_unique(email)
     except ValueError as exc:
         return jsonify(ok=False, message=str(exc)), 400
-    permissions = _normalized_permission_payload(data.get("permissions"))
     temporary_password = generate_temporary_password()
     try:
         user = User(
@@ -355,22 +339,18 @@ def create_user():
         db.session.add(user)
         db.session.flush()
         configure_sales_account(user, data, actor_id=current_user.id)
-        permissions = configure_account_access(user, data, permissions, actor=current_user, creating=True)
-        permission_changes = _sync_permissions(user, permissions)
+        configure_account_access(user, data, {}, actor=current_user, creating=True)
+        access_result = stage_create(user, current_user, _matrix_payload(data))
         add_audit_event(
             module="admin_users", action="staff_login_created",
             summary=f"User {username} created by {current_user.username}.",
             entity_type="user", entity_id=user.id, reference=username,
-            metadata={"active": True, "permission_count": len(permissions)},
+            metadata={"active": True, "workspace_permissions": True},
         )
-        if permission_changes:
-            add_audit_event(
-                module="admin_users", action="permissions_assigned",
-                summary=f"Initial module permissions assigned to user {username}.",
-                entity_type="user", entity_id=user.id, reference=username,
-                metadata={"changes": permission_changes},
-            )
         db.session.commit()
+    except AccessError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), exc.status_code
     except PermissionError as exc:
         db.session.rollback()
         return jsonify(ok=False, message=str(exc)), 403
@@ -384,10 +364,12 @@ def create_user():
         db.session.rollback()
         current_app.logger.exception("User creation failed")
         return jsonify(ok=False, message="Unable to create User. No account or permissions were saved."), 500
+    matrix = complete_update(access_result, current_user)
     return jsonify(
         ok=True,
+        access_matrix=matrix, details_url=url_for("admin.user_details", user_id=user.id),
         message=f"User {username} created successfully.",
-        user_id=int(user.id), username=user.username,
+        user_id=str(user.id), username=user.username,
         temporary_password=temporary_password,
         show_once=True,
     )
@@ -428,7 +410,6 @@ def create_sales_user():
         )).scalar_one_or_none()
         if supervisor is None:
             return jsonify(ok=False, message="Select an active Sales Supervisor."), 400
-    permissions = _sales_permission_defaults(_normalized_permission_payload(data.get("permissions")))
     temporary_password = generate_temporary_password()
     try:
         enabled = access_status == "ACTIVE"
@@ -438,13 +419,14 @@ def create_sales_user():
         profile = SalesProfile(user_id=user.id, display_name=display_name, sales_role=role, supervisor_user_id=supervisor_user_id, active=enabled)
         db.session.add(profile)
         user.sales_profile = profile
-        permissions = configure_account_access(user, data, permissions, actor=current_user, creating=True)
-        permission_changes = _sync_permissions(user, permissions)
+        configure_account_access(user, data, {}, actor=current_user, creating=True)
+        access_result = stage_create(user, current_user, _matrix_payload(data))
         backfill = backfill_unambiguous_sales_assignments()
         add_audit_event(module="admin_users", action="sales_login_created", summary=f"Sales Login {username} ({display_name}) created by {current_user.username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"account_type":"Sales","sales_role":role,"supervisor_user_id":supervisor_user_id,"status":access_status,"backfill":backfill})
-        if permission_changes:
-            add_audit_event(module="admin_users", action="permissions_assigned", summary=f"Initial module permissions assigned to Sales Login {username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"changes":permission_changes})
         db.session.commit()
+    except AccessError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), exc.status_code
     except PermissionError as exc:
         db.session.rollback()
         return jsonify(ok=False, message=str(exc)), 403
@@ -454,7 +436,8 @@ def create_sales_user():
         db.session.rollback(); return jsonify(ok=False, message="Username or email already exists."), 409
     except Exception:
         db.session.rollback(); current_app.logger.exception("Sales Login creation failed"); return jsonify(ok=False, message="Unable to create Sales Login. Nothing was saved."), 500
-    return jsonify(ok=True, message=f"Sales Login {username} created successfully.", user_id=int(user.id), username=user.username, temporary_password=temporary_password, show_once=True)
+    matrix = complete_update(access_result, current_user)
+    return jsonify(ok=True, access_matrix=matrix, details_url=url_for("admin.user_details", user_id=user.id), message=f"Sales Login {username} created successfully.", user_id=str(user.id), username=user.username, temporary_password=temporary_password, show_once=True)
 
 
 @bp.get("/users/<int:user_id>")
@@ -469,7 +452,6 @@ def user_details(user_id: int):
     ).scalar_one_or_none()
     if user is None:
         abort(404)
-    snapshot = stored_permission_snapshot(user)
     supervisors = list(db.session.execute(
         select(SalesProfile).join(User, User.id == SalesProfile.user_id).options(selectinload(SalesProfile.user)).where(
             SalesProfile.sales_role == "SUPERVISOR", SalesProfile.active.is_(True), User.is_active.is_(True),
@@ -500,7 +482,7 @@ def user_details(user_id: int):
         select(UserEmailConnection).where(UserEmailConnection.user_id == user.id)
     ).scalar_one_or_none()
     return render_template(
-        "admin/user_details.html", managed_user=user, permission_groups=PERMISSION_GROUPS, permission_snapshot=snapshot, supervisors=supervisors,
+        "admin/user_details.html", managed_user=user, access_matrix=access_snapshot(user, current_user), supervisors=supervisors,
         pending_reset=pending_reset, email_connection=email_connection,
     )
 
@@ -531,7 +513,6 @@ def update_user(user_id: int):
             ensure_user_email_unique(email, exclude_user_id=user.id)
     except ValueError as exc:
         return jsonify(ok=False, message=str(exc)), 400
-    desired = (_normalized_permission_payload(data["permissions"]) if "permissions" in data else stored_permission_snapshot(user))
     active = bool(user.is_active)  # Block/unblock is handled only by the dedicated audited actions.
     old_username = user.username
     old_email = str(user.email or "").strip().casefold()
@@ -539,6 +520,7 @@ def update_user(user_id: int):
     old_role = user.sales_profile.sales_role if user.sales_profile else None
     old_supervisor = user.sales_profile.supervisor_user_id if user.sales_profile else None
     try:
+        access_result = stage_update(user, current_user, _matrix_payload(data))
         user.username = username
         user.email = email
         if old_email and old_email != email.casefold():
@@ -561,8 +543,7 @@ def update_user(user_id: int):
             user.access_status = "ACTIVE" if active else "BLOCKED"
         user.updated_at = utcnow()
         configure_sales_account(user, data, actor_id=current_user.id)
-        desired = configure_account_access(user, data, desired, actor=current_user)
-        changes = _sync_permissions(user, desired)
+        configure_account_access(user, data, {}, actor=current_user)
         if old_active and not active:
             user.auth_version = int(user.auth_version or 1) + 1
             add_audit_event(
@@ -575,13 +556,6 @@ def update_user(user_id: int):
                 module="admin_users", action="user_reactivated",
                 summary=f"User {username} reactivated by {current_user.username}.",
                 entity_type="user", entity_id=user.id, reference=username,
-            )
-        if changes:
-            add_audit_event(
-                module="admin_users", action="permissions_updated",
-                summary=f"Module permissions updated for user {username}.",
-                entity_type="user", entity_id=user.id, reference=username,
-                metadata={"changes": changes},
             )
         if old_username != username:
             add_audit_event(
@@ -611,6 +585,9 @@ def update_user(user_id: int):
                 add_audit_event(module="admin_users", action="reporting_supervisor_changed", summary=f"Reporting Supervisor changed for {username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"old_supervisor_user_id":old_supervisor,"new_supervisor_user_id":user.sales_profile.supervisor_user_id,"account_type":"Sales"})
             backfill_unambiguous_sales_assignments()
         db.session.commit()
+    except AccessError as exc:
+        db.session.rollback()
+        return jsonify(ok=False, message=str(exc)), exc.status_code
     except PermissionError as exc:
         db.session.rollback()
         return jsonify(ok=False, message=str(exc)), 403
@@ -624,7 +601,19 @@ def update_user(user_id: int):
         db.session.rollback()
         current_app.logger.exception("User update failed for user_id=%s", user_id)
         return jsonify(ok=False, message="Unable to save User changes. Nothing was updated."), 500
-    return jsonify(ok=True, message=f"User {username} updated successfully.")
+    matrix = complete_update(access_result, current_user)
+    profile = user.sales_profile
+    account = {
+        'id': str(user.id), 'username': user.username, 'email': user.email,
+        'is_admin': bool(user.is_admin), 'staff_access': bool(user.staff_access),
+        'access_status': user.access_status, 'has_sales_profile': profile is not None,
+        'sales_enabled': bool(profile and profile.enabled),
+        'display_name': profile.display_name if profile else user.username,
+        'sales_role': profile.sales_role if profile else 'SUPERVISOR',
+        'role_label': profile.role_label if profile else None,
+        'supervisor_user_id': str(profile.supervisor_user_id) if profile and profile.supervisor_user_id else None,
+    }
+    return jsonify(ok=True, message=_matrix_save_message(matrix), access_matrix=matrix, account=account)
 
 
 @bp.post("/users/<int:user_id>/reset-password")

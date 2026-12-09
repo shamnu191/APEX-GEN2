@@ -418,9 +418,13 @@ def create_invoice():
     payload = request.get_json(silent=True) or {}
     try:
         from .manual import create
+        from SIERRA_HEALTHCARE.app.core.timezone import business_today
         result = create(current_user, payload)
         db.session.commit()
-        return jsonify(ok=True, **result, redirect=url_for("invoices.invoice_details", invoice_id=int(result['invoice_id'])))
+        detail_url = url_for('invoices.invoice_details', invoice_id=int(result['invoice_id']))
+        return jsonify(ok=True, **result, detail_url=detail_url,
+            pdf_url=url_for('invoices.invoice_pdf', invoice_id=int(result['invoice_id'])),
+            invoice_date_default=business_today().isoformat(), redirect=detail_url), 200, {'Cache-Control': 'private, no-store'}
     except InvoiceValidationError as exc:
         db.session.rollback()
         return jsonify(ok=False, error=str(exc), errors=exc.errors), 400

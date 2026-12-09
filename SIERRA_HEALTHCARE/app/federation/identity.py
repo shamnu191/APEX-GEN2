@@ -24,7 +24,7 @@ def state(value):
     active=bool(value.is_active and value.access_status=='ACTIVE')
     return {'active':active,'admin':bool(active and value.is_admin),
             'healthcare':bool(active and value.healthcare_access),
-            'life':bool(active and value.is_factory_account)}
+            'life':bool(active and getattr(value,'life_access',False))}
 
 
 def load_life_user(user_id):
@@ -38,12 +38,15 @@ def load_life_user(user_id):
     from .sessions import persist_browser_session
     persist_browser_session()
     p=principal(result['user'])
-    if not state(p)['life'] or p.must_change_password: return None
+    if p.must_change_password: return None
     from SIERRA_HEALTHCARE.app.independent.identity import local_actor
     actor=local_actor(db.session,p)
-    if db.session.new or db.session.is_modified(actor,include_collections=False):db.session.commit()
+    legacy_changed=db.session.info.pop('access_legacy_changed',False)
+    if db.session.new or legacy_changed or db.session.is_modified(actor,include_collections=False):db.session.commit()
     if str(actor.id)!=str(user_id): return None
     g.shared_identity=p;g.shared_identity_access=state(p);g.life_actor_id=actor.id
+    from apex_runtime.user_access import local_life_authorized
+    g.shared_identity_access['life']=local_life_authorized(actor,p)
     g.business_database='life'
     # Preserve existing business Admin decisions without enabling administration UI.
     if p.is_admin:
@@ -62,6 +65,9 @@ def canonical_access_state(actor):
     if has_request_context() and hasattr(g,key):return getattr(g,key)
     p=remote_identities([identity]).get(identity)
     value=state(p) if p else {'active':False,'admin':False,'healthcare':False,'life':False}
+    if p:
+        from apex_runtime.user_access import local_life_authorized
+        value['life']=local_life_authorized(actor,p)
     if has_request_context():setattr(g,key,value)
     return value
 

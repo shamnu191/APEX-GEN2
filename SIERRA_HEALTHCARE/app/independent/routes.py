@@ -29,11 +29,11 @@ def life_permissions():
     central()
     if request.args.get('manage')=='healthcare':return redirect(url_for('admin.users'))
     q=request.args.get('actor_q','').strip()[:100]
-    query=select(User).where(User.is_active.is_(True),User.access_status=='ACTIVE',or_(User.is_factory_account.is_(True),User.is_admin.is_(True)))
+    query=select(User).where(User.is_active.is_(True),User.access_status=='ACTIVE')
     if q:query=query.where(User.username.ilike('%'+q.replace('%','\\%').replace('_','\\_')+'%'))
     actors=list(db.session.scalars(query.order_by(User.username).limit(200)))
     selected=db.session.get(User,request.args.get('identity_id',type=int)) if request.args.get('identity_id') else None
-    if selected and (not selected.is_active or selected.access_status!='ACTIVE' or not (selected.is_factory_account or selected.is_admin)):selected=None
+    if selected and (not selected.is_active or selected.access_status!='ACTIVE'):selected=None
     if selected is None and actors:selected=actors[0]
     if selected and selected.id not in [u.id for u in actors]:actors.insert(0,selected)
     snapshot={};token=None;error=None;scopes={}
@@ -41,11 +41,10 @@ def life_permissions():
         if selected:
             snapshot=remote_call('control/permissions/read',{'admin_id':current_user.id,'identity_id':selected.id})
             scopes=remote_call('control/scopes/read',{'admin_id':current_user.id,'identity_id':selected.id,'q':request.args.get('supplier_q','')})
-            token=permission_signer().dumps({'admin':current_user.id,'identity':selected.id,'instance':snapshot['instance'],'expected':snapshot['grants'],'keys':snapshot['keys'],'scope':{'mode':scopes['mode'],'selected':scopes['selected']}})
+            token=permission_signer().dumps({'admin':current_user.id,'identity':selected.id,'instance':snapshot['instance'],'scope':{'mode':scopes['mode'],'selected':scopes['selected']}})
     except RemoteError as exc:error=str(exc)
     return render_template('independent/life_permissions.html',config={'ready':not error,'error':error},
-        actors=actors,actor_q=q,selected_actor=selected,grants=snapshot.get('grants',{}),permission_token=token,
-        permission_keys=snapshot.get('keys',[]),permission_labels=snapshot.get('labels',{}),
+        actors=actors,actor_q=q,selected_actor=selected,permission_token=token,
         scopes=scopes,current_role=snapshot.get('role','MODULE_ONLY'),supervisor_identity=snapshot.get('supervisor_identity'))
 
 @bp.post('/permissions/save')
@@ -53,20 +52,7 @@ def life_permissions():
 @admin_required
 def save_life_permissions():
     central()
-    try:
-        reviewed=permission_signer().loads(request.form.get('permission_token',''),max_age=1800)
-        if reviewed['admin']!=current_user.id:abort(403)
-        view=set(request.form.getlist('view'));edit=set(request.form.getlist('edit'))
-        if (view|edit)-set(reviewed['keys']):abort(400)
-        result=remote_call('control/permissions/write',{'admin_id':current_user.id,'identity_id':reviewed['identity'],
-            'instance':reviewed['instance'],'expected':reviewed['expected'],
-            'grants':{k:[k in view or k in edit,k in edit] for k in reviewed['keys']}})
-        db.session.add(AuditEvent(module='admin',action='remote_life_permissions',actor_id=current_user.id,
-            summary='Sierra Life acknowledged the reviewed permission update.',event_metadata={'identity_id':reviewed['identity'],'destination_instance':reviewed['instance']}));db.session.commit()
-        flash('Sierra Life permissions saved. Healthcare permissions were not changed.','success')
-        return redirect(url_for('independent.life_permissions',identity_id=reviewed['identity']))
-    except (BadSignature,KeyError,TypeError):abort(400,description='This permission form expired or is invalid. Reload it.')
-    except RemoteError as exc:abort(exc.status,description=str(exc))
+    abort(409, description='Use the unified User Access matrix to change workspace permissions. The former activity-permission form is no longer accepted.')
 
 @bp.post('/roles')
 @login_required

@@ -205,5 +205,9 @@
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261208_0286_reference_empty.py": "fb628d1439e72d5dbbb1964499ba14c4322013a2ec3e4c49ea58cc345cbcfde9",
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261208_0288_po_routing.py": "6b05b266b0c9f5afbdabc251afd03c194632fd12189795d1ff4e3d10c5919364",
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261208_0289_celiac_response.py": "ef7d84ba2dc25fe4cd806b6471bb9be6a1d0908982c9fec5e6f9d30ddae07ef9",
-  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261208_0293_arrival_routing.py": "05047d8fc7645f8d2929e688b48d4a1496ab6737ab2cd8e4e695835d66f6d9ee"
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261208_0293_arrival_routing.py": "05047d8fc7645f8d2929e688b48d4a1496ab6737ab2cd8e4e695835d66f6d9ee",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261209_0295_user_access.py": "e3ac05e47d1e8cd56008e9e7f190b1c8b77b5d823d0a1a37a5b018d3e97e93be",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261209_0296_e_inv_number.py": "8080f9a618dccefd9bd6d4c6b35868126942315936c675701cfb414f35a4ca8b",
+  "apex_runtime/access_migration_0295.py": "98e32614a2a301b2837094c65157b0730c29ce03876a5477a1034bc084b1c577",
+  "apex_runtime/catalog_data/access_0295.json": "86dfd8168a4daca3bb07cf1d1c6807df9ca8f315d7de5e481deb00bebd7513c8"
 }

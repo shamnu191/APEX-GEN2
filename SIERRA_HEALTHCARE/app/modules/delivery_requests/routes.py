@@ -1799,6 +1799,7 @@ def _celiac_preparation_urls(request_id):
         'data': url_for('delivery_requests.celiac_preparation_data', request_id=request_id),
         'selection': url_for('delivery_requests.celiac_preparation_selection', request_id=request_id),
         'timing': url_for('delivery_requests.celiac_preparation_timing', request_id=request_id),
+        'shortage': url_for('delivery_requests.celiac_preparation_shortage', request_id=request_id),
         'items': url_for('delivery_requests.celiac_preparation_items', request_id=request_id),
         'batches': url_for('delivery_requests.celiac_preparation_batches', request_id=request_id),
         'allocations': url_for('delivery_requests.celiac_preparation_add', request_id=request_id),
@@ -1853,6 +1854,14 @@ def celiac_preparation_timing(request_id):
     _warehouse_edit_required()
     from .celiac_preparation import save_timing
     return _celiac_mutation(request_id, save_timing)
+
+
+@bp.post('/<int:request_id>/celiac-preparation/shortage')
+@login_required
+def celiac_preparation_shortage(request_id):
+    _warehouse_edit_required()
+    from .celiac_preparation import save_shortage
+    return _celiac_mutation(request_id, save_shortage)
 
 
 @bp.get('/<int:request_id>/celiac-preparation/items')

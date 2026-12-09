@@ -131,11 +131,12 @@ def commit_smart_comparison(batch, *, actor, expected_version):
     # A current user row remains protected through the final transaction.
     db.session.execute(select(User).where(User.id == actor.id).with_for_update(read=True)
         .execution_options(populate_existing=True)).scalar_one()
-    db.session.execute(select(UserModulePermission).where(UserModulePermission.user_id == actor.id)
-        .order_by(UserModulePermission.id).with_for_update(read=True)
+    from SIERRA_LIFE.app.core.access_models import UserSubmoduleGrant
+    from apex_runtime.user_access import invalidate_user
+    db.session.execute(select(UserSubmoduleGrant).where(UserSubmoduleGrant.user_id == actor.id)
+        .order_by(UserSubmoduleGrant.id).with_for_update(of=UserSubmoduleGrant, read=True)
         .execution_options(populate_existing=True)).scalars().all()
-    if has_request_context():
-        g.pop(f'user_permission_map_{actor.id}', None)
+    invalidate_user(actor.id)
     require_import_actor(actor)
     locked_ids = _lock_target_lines(batch.id)
     seen = 0

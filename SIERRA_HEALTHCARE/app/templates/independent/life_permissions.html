@@ -1,5 +1,5 @@
 {% extends 'layouts/base.html' %}
-{% block title %}Sierra Life User Permissions · Admin Control{% endblock %}
+{% block title %}Sierra Life Record Scope · Admin Control{% endblock %}
 {% block extra_head %}<style>
 #lifePermissionsPage .life-user-toolbar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:end}
 #lifePermissionsPage .life-user-toolbar form{display:flex;gap:10px;align-items:end;min-width:0}
@@ -15,13 +15,12 @@
 {% block content %}
 <div id="lifePermissionsPage">
 <section class="hero-strip"><div><span class="phase-tag">ADMIN</span><div>
-  <h2>Sierra Life User Permissions</h2><p>Manage both applications from Healthcare Admin. Sierra Life has no administration screens.</p>
-</div></div><div class="toolbar-actions"><a class="btn btn-secondary" href="{{ url_for('independent.integration_status') }}">Intercompany Delivery</a><a class="btn btn-secondary" href="{{ url_for('admin.users', workspace='healthcare') }}">Shared Login Accounts</a></div></section>
+  <h2>Sierra Life Record Scope</h2><p>Manage the existing Life business role and Factory supplier restrictions for the same shared login.</p>
+</div></div><div class="toolbar-actions"><a class="btn btn-secondary" href="{{ url_for('independent.integration_status') }}">Intercompany Delivery</a><a id="lifeScopeBackToAccess" class="btn btn-secondary" href="{{ url_for('admin.user_details', user_id=selected_actor.id) if selected_actor else url_for('admin.users', workspace='healthcare') }}">Back to User Access</a></div></section>
 <section class="panel" style="padding:20px;margin-bottom:16px"><div class="toolbar-actions"><a class="btn btn-secondary" href="{{ url_for('independent.life_modules') }}">Life Module Control</a><a class="btn btn-secondary" href="{{ url_for('independent.life_tables') }}">Life Table Layout Manager</a></div>
-  <p><strong>Administrator business access requires Factory Account entitlement.</strong> Both applications include their own complete business modules. These settings affect Sierra Life only.</p>
-  <p>Enable Factory Account in Shared Login Accounts to make a non-Admin user eligible for Sierra Life.</p>
+  <p>Submodule View and Edit permissions are managed in the unified User Access matrix. These controls change record scope only.</p>
   {% if not config.ready %}<p role="alert" class="form-error">{{ config.error }}</p>{% endif %}
-  <form method="get"><label>Manage Access For <select name="manage" onchange="this.form.submit()"><option value="life" selected>Sierra Life</option><option value="healthcare">Sierra Healthcare</option></select></label></form><div class="life-user-toolbar"><form method="get" action="{{ url_for('independent.life_permissions', workspace='healthcare') }}">
+  <div class="life-user-toolbar"><form method="get" action="{{ url_for('independent.life_permissions', workspace='healthcare') }}">
     <input type="hidden" name="workspace" value="healthcare">
     <label>Find a user<input name="actor_q" value="{{ actor_q }}" placeholder="Search username" maxlength="100"></label><button class="btn btn-secondary">Find User</button>
   </form>
@@ -32,26 +31,7 @@
   </form>{% else %}<p>No eligible accounts match this search.</p>{% endif %}</div><p><small>Up to 200 matching active accounts are shown.</small></p>
 </section>
 {% if config.ready and selected_actor %}
-<section class="panel" style="padding:20px" id="life-permissions">
-  <h3>{{ selected_actor.username }}</h3>
-  {% if selected_actor.is_admin %}
-    <p class="status-badge active">Shared Administrator · Full access to enabled modules</p>
-    <p>This account needs no separate View/Edit grants. Factory Account entitlement and normal workflow validation still apply.</p>
-  {% else %}
-  <p>View allows reading. Edit also allows viewing. All business modules are installed; access is enforced by these permissions.</p>
-  <form method="post" action="{{ url_for('independent.save_life_permissions', workspace='healthcare') }}" id="lifePermissionForm">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="permission_token" value="{{ permission_token }}">
-    <div class="table-wrap life-permission-table"><table class="table erp-table"><thead><tr><th>Module / Action</th><th style="width:100px;text-align:center">View</th><th style="width:100px;text-align:center">Edit</th></tr></thead><tbody>
-      {% for key in permission_keys %}{% set value=grants.get(key,[false,false]) %}<tr>
-        <td>{{ permission_labels.get(key,key|replace('_',' ')|title) }}</td>
-        <td style="text-align:center"><input style="width:18px;height:18px" type="checkbox" name="view" value="{{ key }}" aria-label="View {{ permission_labels.get(key,key|replace('_',' ')|title) }}"{% if value[0] or value[1] %} checked{% endif %}></td>
-        <td style="text-align:center"><input style="width:18px;height:18px" type="checkbox" name="edit" value="{{ key }}" aria-label="Edit {{ permission_labels.get(key,key|replace('_',' ')|title) }}"{% if value[1] %} checked{% endif %}></td>
-      </tr>{% endfor %}
-    </tbody></table></div>
-    <div class="form-actions"><button class="btn btn-primary" type="submit">Save Sierra Life Permissions</button></div>
-  </form>
-  {% endif %}
-</section>
+<section class="panel" style="padding:16px 20px" id="life-record-scope-user"><h3>{{ selected_actor.username }}</h3>{% if selected_actor.is_admin %}<p>Protected shared Administrator access remains in effect. Ordinary submodule grants do not promote a user to Administrator.</p>{% endif %}</section>
 {% if not selected_actor.is_admin %}<section class="panel" id="life-roles" style="padding:20px;margin-top:20px"><h3>Sierra Life Business Role</h3>
   <p>Business roles control record scope within Sierra Life. Module permissions are still required. This does not change the shared Administrator or Healthcare roles.</p>
   <form method="post" action="{{ url_for('independent.life_roles', workspace='healthcare') }}" class="life-role-form">

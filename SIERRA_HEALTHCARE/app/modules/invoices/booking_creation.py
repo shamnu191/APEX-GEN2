@@ -353,6 +353,7 @@ def _prepare(user,payload,*,lock=False):
     with financial_invoiceability():
         review=manual._review_selection(user,number,when,rows,manual._direct_metadata(value),lock=lock)
     evidence={**review,'booking_source':_public_source(source),'booking':booking,
+        'e_inv_number':manual.normalize_e_inv_number(value.get('e_inv_number')),
         'booking_ref':booking['booking_ref'],'source_ref':booking['source_ref'],
         'asn_number':booking['asn_number'],'delivery_request_ref':booking['delivery_request_ref'],
         'destination':booking['destination'],'booking_eligible_qty':booking['eligible_qty']}
@@ -379,12 +380,14 @@ def preview(user,payload,*,include_money=True):
 def create(user,payload):
     authorize(user,'invoices',edit=True)
     source=_source(payload)
+    e_inv_number=manual.normalize_e_inv_number(payload.get('e_inv_number'))
     # The action receipt contains identities only; a replay neither creates new
     # financial quantities nor tries to re-invoice an already consumed booking.
     action=None
     if payload.get('request_key') is not None:
         try:
             canonical={key:value for key,value in payload.items() if key!='review_token'}
+            canonical['e_inv_number']=e_inv_number
             action,replay=begin_action(user,'invoice_booking_create',canonical)
         except ValueError as exc:raise InvoiceValidationError(str(exc)) from None
         if replay:
@@ -397,7 +400,7 @@ def create(user,payload):
     source,booking,allocations,value,number,norm,when,rows,evidence=_prepare(user,payload,lock=True)
     manual.validate_review_token(user,'booking-create',evidence,payload.get('review_token'))
     if invoice_number_exists(number):raise InvoiceValidationError('Invoice Number already exists.')
-    group={'invoice_number':number,'invoice_date':when,'currency':'SAR','lines':rows}
+    group={'invoice_number':number,'e_inv_number':e_inv_number,'invoice_date':when,'currency':'SAR','lines':rows}
     metadata=manual._direct_metadata(value)
     if metadata:group.update(metadata)
     with financial_invoiceability():
@@ -427,6 +430,7 @@ def create(user,payload):
             'delivery_request_offer_line_id':str(row.delivery_request_offer_line_id) if row.delivery_request_offer_line_id else None,
             'invoice_line_id':str(row.invoice_line_id),'quantity':str(row.quantity)} for row in associations]})
     result={'invoice_id':str(invoice.id),'invoice_number':invoice.invoice_number,
+        'e_inv_number':invoice.e_inv_number,
         'booking_source':_public_source(source),'booking_ref':booking['booking_ref']}
     if action is not None:action.result=result
     return result

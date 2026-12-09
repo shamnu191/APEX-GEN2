@@ -84,8 +84,8 @@ def catalog(user, current_endpoint=None, *, modules=None):
                 continue
             if not any("GET" in rule.methods for rule in current_app.url_map.iter_rules(endpoint)):
                 continue
-            rules = endpoint_policy(endpoint, "GET")
-            if rules and not has_any_permission(user, rules):
+            from apex_runtime.submodule_access import endpoint_access
+            if not endpoint_access(user, current_workspace(), endpoint, method="GET"):
                 continue
             try:
                 url = workspace_url_for(endpoint, _anchor=link.get("fragment") or None)

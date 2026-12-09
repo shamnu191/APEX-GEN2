@@ -10,6 +10,16 @@ FACTORY_PERMISSION_KEYS=frozenset(('factory_order_requests','factory_confirmed_o
 SHARED_PERMISSION_KEYS=frozenset(('tasks_team','__authenticated_self_service__'))
 SHARED_ADMIN_ENDPOINTS=frozenset()
 PROPOSAL_READ_ENDPOINTS=frozenset(('factory_proposals.order_proposals','factory_proposals.proposal_details'))
+PERSONAL_ENDPOINTS=frozenset(('auth.my_profile','auth.update_preferences','auth.update_navigation_preference',
+    'auth.update_launcher_customization','auth.notification_preferences_page','auth.update_notification_preferences',
+    'auth.update_delivery_request_alert','auth.quick_modules_state','auth.save_quick_module_shortcuts',
+    'auth.save_quick_module_position','auth.quick_modules_page','auth.update_quick_modules','auth.sidebar_preference',
+    'auth.side_card_customization','auth.save_side_card_customization'))
+
+
+def personal_endpoint(endpoint):
+    return endpoint in PERSONAL_ENDPOINTS or endpoint.startswith(('tasks.','notifications.','email_connections.'))
+
 
 
 def access_state(user):
@@ -23,20 +33,15 @@ def access_state(user):
         return projection_cache['workspace_access']
     key='workspace_access_'+str(user.id)
     if has_request_context() and hasattr(g,key):return getattr(g,key)
-    from SIERRA_HEALTHCARE.app.core.models import User,SalesProfile
-    row=db.session.execute(select(User.is_active,User.access_status,User.is_admin,User.staff_access,User.is_factory_account,SalesProfile.enabled,SalesProfile.active)
-        .outerjoin(SalesProfile,SalesProfile.user_id==User.id).where(User.id==user.id)).one_or_none()
-    active=bool(row and row.is_active and row.access_status=='ACTIVE')
-    result={'active':active,'admin':bool(active and row.is_admin),
-        HEALTHCARE:bool(active and (row.is_admin or row.staff_access or (row.enabled and row.active))),
-        LIFE:bool(active and row.is_factory_account)}
+    from apex_runtime.user_access import central_access_state
+    result=central_access_state(user)
     if has_request_context():setattr(g,key,result)
     if projection_cache is not None:projection_cache['workspace_access']=result
     return result
 
 def invalidate_access_state(user_id):
-    if has_request_context():
-        for p in ('workspace_access_','user_permission_map_'):g.pop(p+str(user_id),None)
+    from apex_runtime.user_access import invalidate_user
+    invalidate_user(user_id)
 
 def workspace_entitled(user,key):return key in WORKSPACES and bool(access_state(user).get(key))
 can_access_workspace=workspace_entitled
@@ -76,6 +81,10 @@ def enforce_workspace_access():
     from SIERRA_HEALTHCARE.app.independent.http import bind_life_request,forbidden_life_endpoint
     if WORKSPACE==LIFE and forbidden_life_endpoint(endpoint):abort(404)
     if not current_user.is_authenticated:return
+    if personal_endpoint(endpoint):
+        if not access_state(current_user).get('active'):abort(403)
+        g.workspace=WORKSPACE
+        return bind_life_request()
     if WORKSPACE == HEALTHCARE and session.get('workspace_choice_pending') and endpoint not in {
             'auth.login', 'auth.logout', 'auth.choose_workspace', 'auth.enter_workspace',
             'auth.change_password', 'auth.self_password', 'auth.admin_self_password',

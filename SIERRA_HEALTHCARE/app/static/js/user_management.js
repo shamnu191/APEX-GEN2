@@ -1,56 +1,201 @@
 (() => {
-  const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';
-  const headers=()=>({'Content-Type':'application/json','Accept':'application/json','X-CSRFToken':csrf,'X-APEX-Workspace':document.body.dataset.workspace||'healthcare'});
-  const copyText=async(value)=>{if(navigator.clipboard?.writeText){try{await navigator.clipboard.writeText(value);return true;}catch(_){}}const area=document.createElement('textarea');area.value=value;area.setAttribute('readonly','');area.style.position='fixed';area.style.opacity='0';document.body.appendChild(area);area.select();let ok=false;try{ok=document.execCommand('copy');}catch(_){ok=false;}area.remove();return ok;};
-  const setModal=(modal,open)=>{if(!modal)return;modal.classList.toggle('open',open);modal.setAttribute('aria-hidden',open?'false':'true');document.body.classList.toggle('modal-open',Boolean(document.querySelector('.erp-modal.open')));};
-  const showError=(el,message)=>{if(!el)return;el.textContent=message||'';el.hidden=!message;};
-  const collectPermissions=(root)=>{const result={};root?.querySelectorAll('[data-permission-key]').forEach(row=>{const key=row.dataset.permissionKey,view=!!row.querySelector('[data-capability="view"]')?.checked,edit=!!row.querySelector('[data-capability="edit"]')?.checked;if(view||edit)result[key]={view:view||edit,edit};});return result;};
-  const syncRow=(row,editing=true)=>{const view=row.querySelector('[data-capability="view"]'),edit=row.querySelector('[data-capability="edit"]');if(!view||!edit)return;if (edit.checked) view.checked = true;
-    view.disabled = !editing || edit.checked;
-    edit.disabled = !editing;};
-  const bindMatrix=(root,editing=true)=>{const isEditing=()=>typeof editing==='function'?!!editing():!!editing;root?.querySelectorAll('[data-permission-key]').forEach(row=>{const view=row.querySelector('[data-capability="view"]'),edit=row.querySelector('[data-capability="edit"]');edit?.addEventListener('change',()=>syncRow(row,isEditing()));view?.addEventListener('change',()=>{if(edit?.checked)view.checked=true;});syncRow(row,isEditing());});};
-  const bulk=(root,mode,editing=true)=>{root?.querySelectorAll('[data-permission-key]').forEach(row=>{const view=row.querySelector('[data-capability="view"]'),edit=row.querySelector('[data-capability="edit"]');if(mode==='view')view.checked=true;else if(mode==='edit'){edit.checked=true;view.checked=true;}else{edit.checked=false;view.checked=false;}syncRow(row,editing);});};
-  document.querySelectorAll('[data-permission-all]').forEach(btn=>btn.addEventListener('click',()=>{const root=(btn.closest('.erp-modal')||btn.closest('.user-detail-panel'))?.querySelector('.permission-matrix');bulk(root,btn.dataset.permissionAll,true);}));
+  'use strict';
+  const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+  const headers = () => ({'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRFToken': csrf, 'X-APEX-Workspace': document.body.dataset.workspace || 'healthcare'});
+  const copyText = async value => {
+    if (navigator.clipboard?.writeText) { try { await navigator.clipboard.writeText(value); return true; } catch (_) {} }
+    const area = document.createElement('textarea'); area.value = value; area.setAttribute('readonly', ''); area.style.position = 'fixed'; area.style.opacity = '0'; document.body.appendChild(area); area.select();
+    let copied = false; try { copied = document.execCommand('copy'); } catch (_) {} area.remove(); return copied;
+  };
+  const setModal = (modal, open) => { if (!modal) return; modal.classList.toggle('open', open); modal.setAttribute('aria-hidden', open ? 'false' : 'true'); document.body.classList.toggle('modal-open', Boolean(document.querySelector('.erp-modal.open'))); };
+  const showError = (element, message) => { if (!element) return; element.textContent = message || ''; element.hidden = !message; };
+  const send = async (url, payload, method = 'POST') => {
+    const response = await fetch(url, {method, credentials: 'same-origin', headers: headers(), ...(method === 'GET' ? {} : {body: JSON.stringify(payload || {})})});
+    let data; try { data = await response.json(); } catch (_) { throw new Error('The request could not be completed. Your current selections are preserved.'); }
+    if (!response.ok || data.ok === false) throw new Error(data.message || data.error || 'Unable to save access. Your current selections are preserved.');
+    return data;
+  };
+  const accessSnapshot = data => data.access_matrix || data;
+  const statusText = snapshot => ['healthcare', 'life'].map(workspace => {
+    const state = snapshot?.workspaces?.[workspace]; if (!state) return '';
+    const name = workspace === 'healthcare' ? 'Sierra Healthcare' : 'Sierra Life';
+    return `${name}: ${state.error || state.message || String(state.status || 'Saved').replaceAll('_', ' ')}`;
+  }).filter(Boolean).join('\n');
+  const busyControls = new WeakMap();
+  const lockControls = (container, locked) => {
+    if (locked) {
+      const records = Array.from(container.querySelectorAll('input,select,textarea,button')).map(element => [element, element.disabled]);
+      busyControls.set(container, records); records.forEach(([element]) => { element.disabled = true; });
+    } else {
+      (busyControls.get(container) || []).forEach(([element, disabled]) => { element.disabled = disabled; }); busyControls.delete(container);
+    }
+  };
+  const bindRefresh = (container, matrix, error, status, onSnapshot) => {
+    if (!matrix) return;
+    const save = container.querySelector('[data-create-submit],#saveUserChanges');
+    const setRefreshBusy = busy => {
+      matrix.setBusy(busy);
+      if (save) save.disabled = busy || (container.dataset.createUrl && (!matrix.snapshot.review_token || !matrix.editing));
+    };
+    matrix.root.addEventListener('uam:refresh', async () => {
+      if (!container.dataset.accessRefreshUrl) return;
+      showError(error, ''); setRefreshBusy(true);
+      try { const data = await send(container.dataset.accessRefreshUrl, null, 'GET'); matrix.applySnapshot(accessSnapshot(data)); onSnapshot?.(); if (status) status.textContent = 'Saved permissions reloaded.'; }
+      catch (failure) { showError(error, failure.message); }
+      finally { setRefreshBusy(false); }
+    });
+    matrix.root.addEventListener('uam:retry', async event => {
+      if (!container.dataset.accessRetryUrl) return;
+      showError(error, ''); setRefreshBusy(true);
+      try {
+        const data = await send(container.dataset.accessRetryUrl, {operation_id: event.detail.operationId || null});
+        matrix.applySnapshot(accessSnapshot(data)); onSnapshot?.(); if (status) status.textContent = data.message || statusText(accessSnapshot(data));
+      } catch (failure) { showError(error, failure.message); }
+      finally { setRefreshBusy(false); }
+    });
+  };
+  const bindAdministrator = (checkbox, matrix, error) => {
+    const sync = () => matrix?.setRoleProtected(!!checkbox?.checked);
+    checkbox?.addEventListener('change', () => {
+      if (matrix?.state('life').status === 'PENDING' && checkbox.checked !== !!matrix.snapshot.protected_admin) {
+        checkbox.checked = !!matrix.snapshot.protected_admin;
+        showError(error, 'Retry the pending Sierra Life access update before changing Administrator. Other account fields and Healthcare submodule access can still be saved.');
+        sync();
+      } else if (checkbox.checked && matrix?.isDirty()) {
+        checkbox.checked = false;
+        matrix.confirm('Enable Administrator', 'There are unsaved submodule selections. Discard those selections and enable Administrator, or cancel to save them separately first. Existing saved ordinary grants remain preserved.', () => {
+          matrix.reset(); checkbox.checked = true; matrix.invalidateOperation(); sync();
+        }, 'Discard & Enable Administrator');
+      } else sync();
+    });
+    sync(); return sync;
+  };
+  const openCreateEditor = async (modal, matrix, error, opener, submit, afterLoad, focus) => {
+    const label = opener.textContent;
+    opener.disabled = true; opener.textContent = 'Loading User Access…'; submit.disabled = true;
+    matrix.setEditing(false); matrix.setBusy(true);
+    try {
+      const data = await send(modal.dataset.accessRefreshUrl, null, 'GET');
+      matrix.applySnapshot(accessSnapshot(data)); matrix.setEditing(true); afterLoad();
+      submit.disabled = !matrix.snapshot.review_token;
+    } catch (failure) { showError(error, failure.message); }
+    finally {
+      matrix.setBusy(false); opener.disabled = false; opener.textContent = label;
+      setModal(modal, true); focus.focus();
+    }
+  };
+  const passwordModal = document.getElementById('passwordOnceModal');
+  let createdDetailsUrl = '';
+  const showPasswordResult = data => {
+    document.getElementById('createdUsername').textContent = data.username || '—';
+    document.getElementById('createdTemporaryPassword').textContent = data.temporary_password || '—';
+    const status = document.getElementById('createdAccessStatus');
+    if (status) { status.textContent = statusText(data.access_matrix); status.hidden = !status.textContent; }
+    createdDetailsUrl = data.details_url || ''; setModal(passwordModal, true);
+  };
+  document.getElementById('copyTemporaryPassword')?.addEventListener('click', async () => { const button = document.getElementById('copyTemporaryPassword'); button.textContent = await copyText(document.getElementById('createdTemporaryPassword').textContent) ? 'Copied' : 'Select & Copy'; });
+  document.getElementById('finishUserCreation')?.addEventListener('click', () => { if (createdDetailsUrl) location.assign(createdDetailsUrl); else location.reload(); });
 
-  const passwordModal=document.getElementById('passwordOnceModal');
-  const showPasswordResult=(data)=>{document.getElementById('createdUsername').textContent=data.username||'—';document.getElementById('createdTemporaryPassword').textContent=data.temporary_password||'—';setModal(passwordModal,true);};
-  document.getElementById('copyTemporaryPassword')?.addEventListener('click',async()=>{const b=document.getElementById('copyTemporaryPassword');b.textContent=(await copyText(document.getElementById('createdTemporaryPassword').textContent))?'Copied':'Select & Copy';});
-  document.getElementById('finishUserCreation')?.addEventListener('click',()=>location.reload());
-
-  // Existing Staff Login creation.
-  const staffModal=document.getElementById('addUserModal'),staffMatrix=document.getElementById('createPermissionMatrix');
-  if(staffModal){
-    bindMatrix(staffMatrix,true);const error=document.getElementById('addUserError'),username=document.getElementById('newUsername'),email=document.getElementById('newUserEmail');
-    document.getElementById('openAddUser')?.addEventListener('click',()=>{showError(error,'');username.value='';if(email)email.value='';document.getElementById('newAdministrator').checked=false;document.getElementById('newFactoryAccount').checked=false;document.getElementById('newStaffAccess').value='1';if(document.getElementById('newStaffSalesEnabled')){document.getElementById('newStaffSalesEnabled').checked=false;syncStaffSales();}bulk(staffMatrix,'clear',true);setModal(staffModal,true);username.focus();});
-    staffModal.querySelectorAll('[data-user-modal-close]').forEach(el=>el.addEventListener('click',()=>setModal(staffModal,false)));
-    document.getElementById('createUserButton')?.addEventListener('click',async()=>{const button=document.getElementById('createUserButton');showError(error,'');const emailValue=email?.value.trim()||'';if(!emailValue){showError(error,'Email is required.');email?.focus();return;}button.disabled=true;try{const r=await fetch('/admin/users',{method:'POST',credentials:'same-origin',headers:headers(),body:JSON.stringify({username:username.value.trim(),email:emailValue,permissions:collectPermissions(staffMatrix),enable_sales_account:!!document.getElementById('newStaffSalesEnabled')?.checked,is_admin:!!document.getElementById('newAdministrator')?.checked,is_factory_account:!!document.getElementById('newFactoryAccount')?.checked,staff_access:document.getElementById('newStaffAccess')?.value!=='0',full_name:document.getElementById('newStaffSalesName')?.value.trim(),sales_role:document.getElementById('newStaffSalesRole')?.value,supervisor_user_id:document.getElementById('newStaffSalesSupervisor')?.value||null})});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.message||'Unable to create Staff Login.');setModal(staffModal,false);showPasswordResult(data);}catch(e){showError(error,e.message);}finally{button.disabled=false;}});
+  const staffModal = document.getElementById('addUserModal'), staffMatrix = window.ApexAccessMatrix?.get('createPermissionMatrix');
+  const staffSalesEnabled = document.getElementById('newStaffSalesEnabled'), staffSalesRole = document.getElementById('newStaffSalesRole');
+  const syncStaffSales = () => { const fields = document.getElementById('newStaffSalesFields'), supervisor = document.getElementById('newStaffSalesSupervisorField'); if (fields) fields.hidden = !staffSalesEnabled?.checked; if (supervisor) supervisor.hidden = !staffSalesEnabled?.checked || staffSalesRole?.value !== 'SALESMAN'; };
+  staffSalesEnabled?.addEventListener('change', syncStaffSales); staffSalesRole?.addEventListener('change', syncStaffSales); syncStaffSales();
+  if (staffModal && staffMatrix) {
+    const error = document.getElementById('addUserError'), username = document.getElementById('newUsername'), email = document.getElementById('newUserEmail');
+    const syncAdministrator = bindAdministrator(document.getElementById('newAdministrator'), staffMatrix, error);
+    bindRefresh(staffModal, staffMatrix, error, null, () => { staffMatrix.setEditing(true); syncAdministrator(); });
+    staffModal.addEventListener('input', event => { if (!event.target.closest('[data-access-matrix]')) staffMatrix.invalidateOperation(); });
+    staffModal.addEventListener('change', event => { if (!event.target.closest('[data-access-matrix]')) staffMatrix.invalidateOperation(); });
+    document.getElementById('openAddUser')?.addEventListener('click', async event => {
+      showError(error, ''); username.value = ''; email.value = ''; document.getElementById('newAdministrator').checked = false; document.getElementById('newStaffAccess').value = '1';
+      staffSalesEnabled.checked = false; document.getElementById('newStaffSalesName').value = ''; staffSalesRole.value = 'SUPERVISOR'; document.getElementById('newStaffSalesSupervisor').value = '';
+      syncStaffSales(); staffMatrix.reset(); syncAdministrator();
+      await openCreateEditor(staffModal, staffMatrix, error, event.currentTarget, document.getElementById('createUserButton'), syncAdministrator, username);
+    });
+    staffModal.querySelectorAll('[data-user-modal-close]').forEach(element => element.addEventListener('click', () => setModal(staffModal, false)));
+    document.getElementById('createUserButton')?.addEventListener('click', async () => {
+      if (!staffMatrix.snapshot.review_token || !staffMatrix.editing) { showError(error, 'Refresh Saved Access before creating the user.'); return; }
+      showError(error, ''); const emailValue = email.value.trim(); if (!emailValue) { showError(error, 'Email is required.'); email.focus(); return; }
+      const payload = {username: username.value.trim(), email: emailValue, access_matrix: staffMatrix.payload(), enable_sales_account: !!staffSalesEnabled.checked, is_admin: !!document.getElementById('newAdministrator').checked, staff_access: document.getElementById('newStaffAccess').value !== '0', full_name: document.getElementById('newStaffSalesName').value.trim(), sales_role: staffSalesRole.value, supervisor_user_id: staffSalesRole.value === 'SALESMAN' ? document.getElementById('newStaffSalesSupervisor').value || null : null};
+      lockControls(staffModal, true); staffMatrix.setBusy(true);
+      try { const data = await send(staffModal.dataset.createUrl, payload); setModal(staffModal, false); staffMatrix.invalidateOperation(); showPasswordResult(data); }
+      catch (failure) { showError(error, failure.message); }
+      finally { lockControls(staffModal, false); staffMatrix.setBusy(false); }
+    });
+  }
+  const salesModal = document.getElementById('addSalesUserModal'), salesMatrix = window.ApexAccessMatrix?.get('salesPermissionMatrix');
+  if (salesModal && salesMatrix) {
+    const error = document.getElementById('addSalesUserError'), role = document.getElementById('newSalesRole'), supervisorField = document.getElementById('newSalesSupervisorField'), supervisor = document.getElementById('newSalesSupervisor');
+    const syncAdministrator = bindAdministrator(document.getElementById('newSalesAdministrator'), salesMatrix, error);
+    const syncRole = () => { const salesman = role.value === 'SALESMAN'; supervisorField.hidden = !salesman; if (!salesman) supervisor.value = ''; };
+    role.addEventListener('change', syncRole); syncRole(); bindRefresh(salesModal, salesMatrix, error, null, () => { salesMatrix.setEditing(true); syncAdministrator(); });
+    salesModal.addEventListener('input', event => { if (!event.target.closest('[data-access-matrix]')) salesMatrix.invalidateOperation(); });
+    salesModal.addEventListener('change', event => { if (!event.target.closest('[data-access-matrix]')) salesMatrix.invalidateOperation(); });
+    document.getElementById('openAddSalesUser')?.addEventListener('click', async event => {
+      showError(error, ''); ['newSalesFullName', 'newSalesUsername', 'newSalesEmail'].forEach(id => { document.getElementById(id).value = ''; });
+      role.value = 'SUPERVISOR'; document.getElementById('newSalesStatus').value = 'ACTIVE'; document.getElementById('newSalesAdministrator').checked = false; supervisor.value = ''; syncRole(); salesMatrix.reset(); syncAdministrator();
+      await openCreateEditor(salesModal, salesMatrix, error, event.currentTarget, document.getElementById('createSalesUserButton'), syncAdministrator, document.getElementById('newSalesFullName'));
+    });
+    salesModal.querySelectorAll('[data-sales-modal-close]').forEach(element => element.addEventListener('click', () => setModal(salesModal, false)));
+    document.getElementById('createSalesUserButton')?.addEventListener('click', async () => {
+      if (!salesMatrix.snapshot.review_token || !salesMatrix.editing) { showError(error, 'Refresh Saved Access before creating the user.'); return; }
+      showError(error, ''); const email = document.getElementById('newSalesEmail').value.trim(); if (!email) { showError(error, 'Email is required.'); document.getElementById('newSalesEmail').focus(); return; }
+      const payload = {full_name: document.getElementById('newSalesFullName').value.trim(), username: document.getElementById('newSalesUsername').value.trim(), email, sales_role: role.value, status: document.getElementById('newSalesStatus').value, is_admin: !!document.getElementById('newSalesAdministrator').checked, supervisor_user_id: role.value === 'SALESMAN' ? supervisor.value : null, access_matrix: salesMatrix.payload()};
+      lockControls(salesModal, true); salesMatrix.setBusy(true);
+      try { const data = await send(salesModal.dataset.createUrl, payload); setModal(salesModal, false); salesMatrix.invalidateOperation(); showPasswordResult(data); }
+      catch (failure) { showError(error, failure.message); }
+      finally { lockControls(salesModal, false); salesMatrix.setBusy(false); }
+    });
   }
 
-  const staffSalesEnabled=document.getElementById('newStaffSalesEnabled'),staffSalesRole=document.getElementById('newStaffSalesRole');
-  const syncStaffSales=()=>{const fields=document.getElementById('newStaffSalesFields'),parent=document.getElementById('newStaffSalesSupervisorField');if(fields)fields.hidden=!staffSalesEnabled?.checked;if(parent)parent.hidden=!staffSalesEnabled?.checked||staffSalesRole?.value!=='SALESMAN';};
-  staffSalesEnabled?.addEventListener('change',syncStaffSales);staffSalesRole?.addEventListener('change',syncStaffSales);syncStaffSales();
+  const panel = document.getElementById('userDetailPanel');
+  if (panel && panel.dataset.protected !== '1') {
+    const matrix = window.ApexAccessMatrix?.get('detailPermissionMatrix'), error = document.getElementById('userDetailError'), saveState = document.getElementById('userSaveState'), username = document.getElementById('managedUsername'), email = document.getElementById('managedEmail'), fullName = document.getElementById('managedFullName'), role = document.getElementById('managedSalesRole'), supervisor = document.getElementById('managedSupervisor'), supervisorField = document.getElementById('managedSupervisorField'), actions = document.getElementById('userDetailActions');
+    const salesEnabled = document.getElementById('managedSalesEnabled'), administrator = document.getElementById('managedAdministrator'), staffAccess = document.getElementById('managedStaffAccess');
+    const syncAdministrator = bindAdministrator(administrator, matrix, error);
+    const accountFields = [username, email, fullName, role, supervisor, salesEnabled, administrator, staffAccess].filter(Boolean);
+    const capture = () => ({administrator: !!administrator.checked, staffAccess: staffAccess.value, salesEnabled: !!salesEnabled.checked, username: username.value, email: email.value, fullName: fullName.value, role: role.value, supervisor: supervisor.value});
+    let initial = capture(), editing = false;
+    const syncRole = () => {
+      const enabled = !!salesEnabled.checked;
+      document.getElementById('managedSalesNameField').hidden = !enabled; document.getElementById('managedSalesRoleField').hidden = !enabled;
+      supervisorField.hidden = !enabled || role.value !== 'SALESMAN'; if (enabled && role.value === 'SUPERVISOR' && editing) supervisor.value = '';
+    };
+    const setEditing = on => {
+      editing = !!on; accountFields.forEach(field => { field.disabled = !editing; }); administrator.disabled = !editing || panel.dataset.selfAdmin === '1';
+      actions.hidden = !editing; document.getElementById('enableUserEdit').hidden = editing; matrix?.setEditing(editing); syncRole();
+    };
+    role.addEventListener('change', syncRole); salesEnabled.addEventListener('change', syncRole);
+    accountFields.forEach(field => { field.addEventListener('input', () => matrix?.invalidateOperation()); field.addEventListener('change', () => matrix?.invalidateOperation()); });
+    bindRefresh(panel, matrix, error, saveState);
+    document.getElementById('enableUserEdit')?.addEventListener('click', () => { showError(error, ''); setEditing(true); });
+    document.getElementById('cancelUserEdit')?.addEventListener('click', () => {
+      username.value = initial.username; email.value = initial.email; administrator.checked = initial.administrator; staffAccess.value = initial.staffAccess; salesEnabled.checked = initial.salesEnabled; fullName.value = initial.fullName; role.value = initial.role; supervisor.value = initial.supervisor;
+      matrix?.reset(); syncAdministrator(); setEditing(false); showError(error, ''); saveState.textContent = '';
+    });
+    document.getElementById('saveUserChanges')?.addEventListener('click', async () => {
+      if (!matrix) { showError(error, 'Refresh User Access before saving permissions.'); return; }
+      showError(error, '');
+      const payload = {username: username.value.trim(), email: email.value.trim() || null, is_admin: !!administrator.checked, staff_access: staffAccess.value !== '0', enable_sales_account: !!salesEnabled.checked, access_matrix: matrix.payload(), full_name: fullName.value.trim(), sales_role: role.value, supervisor_user_id: role.value === 'SALESMAN' ? supervisor.value : null};
+      let saved = false; lockControls(panel, true); matrix.setBusy(true);
+      try {
+        const data = await send(panel.dataset.updateUrl, payload);
+        const account = data.account;
+        if (account) {
+          username.value = account.username; email.value = account.email || ''; administrator.checked = account.is_admin; staffAccess.value = account.staff_access ? '1' : '0';
+          salesEnabled.checked = account.sales_enabled; fullName.value = account.display_name; role.value = account.sales_role; supervisor.value = account.supervisor_user_id || '';
+          const type = account.is_admin ? 'Administrator' : account.sales_enabled ? (account.staff_access ? 'Staff + Sales' : 'Sales') : 'Staff';
+          document.getElementById('managedAccountType').textContent = type;
+          document.getElementById('managedRoleSummary').textContent = account.is_admin ? 'Administrator · Full access within authorized workspaces.' : account.has_sales_profile ? `${account.staff_access ? 'Staff + ' : ''}${account.role_label} · Sales ${account.sales_enabled ? 'Enabled' : 'Disabled'}` : 'Staff Login';
+        }
+        matrix.applySnapshot(accessSnapshot(data)); syncAdministrator(); initial = capture(); saved = true;
+        saveState.textContent = data.message || statusText(data.access_matrix);
+        const heading = document.querySelector('.user-admin-hero h2'); if (heading) heading.textContent = salesEnabled.checked ? fullName.value.trim() || username.value : username.value;
+        ['resetUserPassword', 'blockUserAccess', 'removeUserAccess', 'unblockUserAccess'].forEach(id => { const control = document.getElementById(id); if (control) control.hidden = administrator.checked; });
+      } catch (failure) { showError(error, failure.message); }
+      finally { lockControls(panel, false); matrix.setBusy(false); if (saved) setEditing(false); }
+    });
 
-  // Sales Login creation using the same User authentication account.
-  const salesModal=document.getElementById('addSalesUserModal'),salesMatrix=document.getElementById('salesPermissionMatrix');
-  if(salesModal){
-    bindMatrix(salesMatrix,true);const error=document.getElementById('addSalesUserError'),role=document.getElementById('newSalesRole'),supervisorField=document.getElementById('newSalesSupervisorField'),supervisor=document.getElementById('newSalesSupervisor');
-    const syncRole=()=>{const salesman=role.value==='SALESMAN';supervisorField.hidden=!salesman;if(!salesman)supervisor.value='';};role.addEventListener('change',syncRole);syncRole();
-    document.getElementById('openAddSalesUser')?.addEventListener('click',()=>{showError(error,'');document.getElementById('newSalesFullName').value='';document.getElementById('newSalesUsername').value='';document.getElementById('newSalesEmail').value='';role.value='SUPERVISOR';document.getElementById('newSalesStatus').value='ACTIVE';document.getElementById('newSalesAdministrator').checked=false;document.getElementById('newSalesFactoryAccount').checked=false;supervisor.value='';syncRole();bulk(salesMatrix,'clear',true);['operations_order_tracking','operations_booked_qty'].forEach(key=>{const row=salesMatrix.querySelector(`[data-permission-key="${key}"]`);if(row){row.querySelector('[data-capability="view"]').checked=true;syncRow(row,true);}});setModal(salesModal,true);document.getElementById('newSalesFullName').focus();});
-    salesModal.querySelectorAll('[data-sales-modal-close]').forEach(el=>el.addEventListener('click',()=>setModal(salesModal,false)));
-    document.getElementById('createSalesUserButton')?.addEventListener('click',async()=>{const button=document.getElementById('createSalesUserButton');showError(error,'');const salesEmail=document.getElementById('newSalesEmail').value.trim();if(!salesEmail){showError(error,'Email is required.');document.getElementById('newSalesEmail').focus();return;}button.disabled=true;try{const payload={full_name:document.getElementById('newSalesFullName').value.trim(),username:document.getElementById('newSalesUsername').value.trim(),email:salesEmail,sales_role:role.value,status:document.getElementById('newSalesStatus').value,is_admin:!!document.getElementById('newSalesAdministrator')?.checked,is_factory_account:!!document.getElementById('newSalesFactoryAccount')?.checked,supervisor_user_id:role.value==='SALESMAN'?supervisor.value:null,permissions:collectPermissions(salesMatrix)};const r=await fetch('/admin/users/sales',{method:'POST',credentials:'same-origin',headers:headers(),body:JSON.stringify(payload)});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.message||'Unable to create Sales Login.');setModal(salesModal,false);showPasswordResult(data);}catch(e){showError(error,e.message);}finally{button.disabled=false;}});
-  }
-
-  // User details / hierarchy / permission editing.
-  const panel=document.getElementById('userDetailPanel');
-  if(panel && panel.dataset.protected!=='1'){
-    const matrix=document.getElementById('detailPermissionMatrix'),error=document.getElementById('userDetailError'),saveState=document.getElementById('userSaveState'),username=document.getElementById('managedUsername'),email=document.getElementById('managedEmail'),fullName=document.getElementById('managedFullName'),role=document.getElementById('managedSalesRole'),supervisor=document.getElementById('managedSupervisor'),supervisorField=document.getElementById('managedSupervisorField'),actions=document.getElementById('userDetailActions'),bulkBar=document.getElementById('detailPermissionBulk');
-    const salesEnabled=document.getElementById('managedSalesEnabled'),administrator=document.getElementById('managedAdministrator'),factoryAccount=document.getElementById('managedFactoryAccount'),staffAccess=document.getElementById('managedStaffAccess');
-    const initial={administrator:!!administrator?.checked,factoryAccount:!!factoryAccount?.checked,staffAccess:staffAccess?.value,salesEnabled:!!salesEnabled?.checked,username:username.value,email:email?.value||'',fullName:fullName?.value||'',role:role?.value||'',supervisor:supervisor?.value||'',permissions:collectPermissions(matrix)};let editing=false;
-    const syncRole=()=>{if(!role||!supervisorField)return;const enabled=!!salesEnabled?.checked;document.getElementById('managedSalesNameField').hidden=!enabled;document.getElementById('managedSalesRoleField').hidden=!enabled;const salesman=enabled&&role.value==='SALESMAN';supervisorField.hidden=!salesman;if(enabled&&role.value==='SUPERVISOR'&&editing)supervisor.value='';};
-    const setEditing=(on)=>{editing=on;username.disabled=!on;if(administrator)administrator.disabled=!on||panel.dataset.selfAdmin==='1';if(factoryAccount)factoryAccount.disabled=!on;if(staffAccess)staffAccess.disabled=!on;if(salesEnabled)salesEnabled.disabled=!on;if(email)email.disabled=!on;if(fullName)fullName.disabled=!on;if(role)role.disabled=!on;if(supervisor)supervisor.disabled=!on;actions.hidden=!on;bulkBar.hidden=!on;document.getElementById('enableUserEdit').hidden=on;matrix.querySelectorAll('[data-permission-key]').forEach(row=>syncRow(row,on));syncRole();};
-    bindMatrix(matrix,()=>editing);role?.addEventListener('change',syncRole);salesEnabled?.addEventListener('change',syncRole);document.getElementById('enableUserEdit')?.addEventListener('click',()=>setEditing(true));
-    document.getElementById('cancelUserEdit')?.addEventListener('click',()=>{username.value=initial.username;if(administrator)administrator.checked=initial.administrator;if(factoryAccount)factoryAccount.checked=initial.factoryAccount;if(staffAccess)staffAccess.value=initial.staffAccess;if(salesEnabled)salesEnabled.checked=initial.salesEnabled;if(email)email.value=initial.email;if(fullName)fullName.value=initial.fullName;if(role)role.value=initial.role;if(supervisor)supervisor.value=initial.supervisor;matrix.querySelectorAll('[data-permission-key]').forEach(row=>{const p=initial.permissions[row.dataset.permissionKey]||{view:false,edit:false};row.querySelector('[data-capability="view"]').checked=p.view;row.querySelector('[data-capability="edit"]').checked=p.edit;});setEditing(false);showError(error,'');saveState.textContent='';});
-    document.getElementById('saveUserChanges')?.addEventListener('click',async()=>{const b=document.getElementById('saveUserChanges');showError(error,'');b.disabled=true;try{const payload={username:username.value.trim(),email:email?.value.trim()||null,is_active:true,is_admin:!!administrator?.checked,is_factory_account:!!factoryAccount?.checked,staff_access:staffAccess?.value!=='0',enable_sales_account:!!salesEnabled?.checked,permissions:collectPermissions(matrix)};if(fullName){payload.full_name=fullName.value.trim();payload.sales_role=role.value;payload.supervisor_user_id=role.value==='SALESMAN'?supervisor.value:null;}const r=await fetch(panel.dataset.updateUrl,{method:'POST',credentials:'same-origin',headers:headers(),body:JSON.stringify(payload)});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.message||'Unable to save User.');saveState.textContent=data.message||'Saved.';setTimeout(()=>location.reload(),350);}catch(e){showError(error,e.message);}finally{b.disabled=false;}});
     const resetConfirmModal=document.getElementById('confirmResetPasswordModal');
     const resetReason=document.getElementById('resetPasswordReason'),resetAdminPassword=document.getElementById('resetPasswordAdminPassword'),resetConfirmError=document.getElementById('resetPasswordConfirmError');
     const resetConfirmMessage=(text)=>{if(!resetConfirmError)return;resetConfirmError.hidden=!text;resetConfirmError.textContent=text||'';};

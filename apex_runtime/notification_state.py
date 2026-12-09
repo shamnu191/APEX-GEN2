@@ -70,8 +70,9 @@ def _active(user):
 
 
 def _clear_authorization(user):
-    for prefix in ('user_permission_map_', 'workspace_access_', 'sales_profile_'):
-        g.pop(prefix + str(user.id), None)
+    from .user_access import invalidate_user
+    invalidate_user(user.id)
+    g.pop('sales_profile_' + str(user.id), None)
 
 
 def _visible_catalog(user, workspace):

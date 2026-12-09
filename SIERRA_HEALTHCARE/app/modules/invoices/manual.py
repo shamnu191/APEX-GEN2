@@ -31,7 +31,7 @@ from .services import (
     InvoiceValidationError, _can_access_line_with_scope, _load_locked_lines,
     canonical_financial_snapshot, clean_text, normalize_invoice_number,
     parse_positive_qty, save_invoice_groups,
-    invoice_number_exists, validate_invoice_total,
+    invoice_number_exists, validate_invoice_total, normalize_e_inv_number,
     direct_financial_snapshot, invoice_line_amounts, canonical_invoice_currency,
 )
 
@@ -278,6 +278,7 @@ def order_lines(user, order_id, *, include_money=True, booking_header_id=None,
 def _normalize(payload):
     if not isinstance(payload, dict): raise InvoiceValidationError('Provide valid invoice information.')
     number, norm = normalize_invoice_number(payload.get('invoice_number'))
+    normalize_e_inv_number(payload.get('e_inv_number'))
     direct = _direct_metadata(payload)
     no_po = bool(direct and not direct['operations_order_id'])
     try: when = actual(payload.get('invoice_date'), 'Invoice Date')
@@ -483,6 +484,7 @@ def _preview(user, payload, *, include_money=True):
     number, norm, when, rows = _normalize(payload)
     if invoice_number_exists(number): raise InvoiceValidationError('Invoice Number already exists.')
     evidence = _review_selection(user, number, when, rows, _direct_metadata(payload))
+    evidence['e_inv_number'] = normalize_e_inv_number(payload.get('e_inv_number'))
     public = evidence
     if not include_money:
         public = {key: (None if key in ('net_amount', 'vat_amount', 'total_amount') else value)
@@ -503,13 +505,14 @@ def create(user, payload):
 def _create(user, payload):
     authorize(user, 'invoices', edit=True)
     number, norm, when, rows = _normalize(payload)
+    e_inv_number = normalize_e_inv_number(payload.get('e_inv_number'))
     metadata = _direct_metadata(payload)
     action = None
     if payload.get('request_key') is not None:
         try:
             action, replay = begin_action(user, 'invoice_manual_create', {
                 'request_key': payload['request_key'], 'invoice_number': number,
-                'invoice_date': when.isoformat(), 'lines': rows,
+                'invoice_date': when.isoformat(), 'e_inv_number': e_inv_number, 'lines': rows,
                 'direct_customer': metadata,
                 'booking_header_id': current_source_context().booking_header_id})
         except ValueError as exc: raise InvoiceValidationError(str(exc)) from None
@@ -520,9 +523,11 @@ def _create(user, payload):
     key = int.from_bytes(sha256(('invoice-number:' + norm).encode()).digest()[:8], 'big', signed=True)
     db.session.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': key})
     evidence = _review_selection(user, number, when, rows, metadata, lock=True)
+    evidence['e_inv_number'] = e_inv_number
     if metadata or payload.get('review_token') is not None:
         validate_review_token(user, 'create', evidence, payload.get('review_token'))
-    group = {'invoice_number': number, 'invoice_date': when, 'currency': 'SAR', 'lines': rows}
+    group = {'invoice_number': number, 'e_inv_number': e_inv_number,
+        'invoice_date': when, 'currency': 'SAR', 'lines': rows}
     if metadata: group.update(metadata)
     invoice = save_invoice_groups(groups=[group], actor_user=user, bulk=False)[0]
     if metadata and metadata['operations_order_id']:
@@ -540,6 +545,7 @@ def _create(user, payload):
     if current_source_context().booking_header_id:
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import apply_booking_invoice_allocations
         apply_booking_invoice_allocations(user, current_source_context().booking_header_id, invoice)
-    result = {'invoice_id': str(invoice.id), 'invoice_number': invoice.invoice_number}
+    result = {'invoice_id': str(invoice.id), 'invoice_number': invoice.invoice_number,
+        'e_inv_number': invoice.e_inv_number}
     if action is not None: action.result = result
     return result

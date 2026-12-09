@@ -26,7 +26,10 @@ class ChangeConflict(OperationsValidationError):
 
 def can_propose(actor):
     scope = scope_for_user(actor)
+    from SIERRA_LIFE.app.federation import WORKSPACE
+    from apex_runtime.submodule_access import endpoint_access
     return bool(actor.is_active and actor.access_status == 'ACTIVE'
+        and endpoint_access(actor, WORKSPACE, 'operations.propose_line_change', method='POST')
         and module_permissions(actor, 'operations_order_tracking').view
         and scope.restricted and scope.sales_role in {'SALESMAN', 'SUPERVISOR'})
 

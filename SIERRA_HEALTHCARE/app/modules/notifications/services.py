@@ -69,57 +69,17 @@ def eligible_user_ids_for_permission(permission_key: str, *, capability: str = "
     excluded = {int(value) for value in exclude_user_ids if value is not None}
     from SIERRA_HEALTHCARE.app.core.security import administrator_user_condition
     administrator = administrator_user_condition()
-    permission_predicate = UserModulePermission.can_edit.is_(True) if capability == "edit" else or_(
-        UserModulePermission.can_view.is_(True), UserModulePermission.can_edit.is_(True)
-    )
-    stmt = (
-        select(User.id)
-        .outerjoin(
-            UserModulePermission,
-            and_(UserModulePermission.user_id == User.id, UserModulePermission.permission_key == str(permission_key)),
-        )
-        .where(
-            User.is_active.is_(True),
-            User.access_status == ACTIVE_ACCESS,
-            or_(administrator, permission_predicate),
-        )
-        .distinct()
-        .order_by(User.id.asc())
-    )
     from SIERRA_HEALTHCARE.app.federation import WORKSPACE
-    life_delivery = WORKSPACE == "life" and (
-        str(permission_key) in {"warehouse_delivery_requests", "operations_delivery_request"}
-        or str(permission_key).startswith("delivery_request_approval")
-    )
-    if life_delivery:
-        # Life page grants are independent of Healthcare Staff/Sales roles.
-        stmt = stmt.where(User.is_factory_account.is_(True))
-    elif str(permission_key) in {"factory_order_requests", "factory_confirmed_orders"}:
-        stmt = stmt.where(User.is_factory_account.is_(True))
-    elif str(permission_key) != "tasks_team":
-        # A stale Healthcare permission row is not a workspace entitlement.
-        # Explicit Sales access remains additive to normal Staff access.
-        sales = select(SalesProfile.id).where(SalesProfile.user_id == User.id,
-            SalesProfile.active.is_(True), SalesProfile.enabled.is_(True)).exists()
-        stmt = stmt.where(or_(administrator, User.staff_access.is_(True), sales))
+    from apex_runtime.submodule_access import activity_user_condition, filter_life_recipients
+    permission_predicate = activity_user_condition(WORKSPACE, str(permission_key), capability)
+    stmt = select(User.id).where(User.is_active.is_(True), User.access_status == ACTIVE_ACCESS,
+        or_(administrator, permission_predicate)).order_by(User.id.asc())
     if excluded:
         stmt = stmt.where(User.id.notin_(tuple(sorted(excluded))))
-    candidates = tuple(int(value) for value in db.session.execute(stmt).scalars())
-    if not life_delivery or not candidates:
-        return candidates
-    # Reject centrally revoked/inactive identities even if a local cached actor
-    # has not signed in since the change. Only bounded identity metadata crosses.
-    from SIERRA_HEALTHCARE.app.independent.models import LifeIdentity
-    from SIERRA_HEALTHCARE.app.federation.identity import remote_identities
-    pairs = list(db.session.execute(select(LifeIdentity.user_id, LifeIdentity.healthcare_identity_id)
-        .where(LifeIdentity.user_id.in_(candidates))))
-    identities = sorted({int(row.healthcare_identity_id) for row in pairs})
-    active = set()
-    for offset in range(0, len(identities), 1000):
-        for key, principal in remote_identities(identities[offset:offset + 1000]).items():
-            if principal.is_active and principal.access_status == "ACTIVE" and principal.is_factory_account:
-                active.add(key)
-    return tuple(sorted(int(row.user_id) for row in pairs if row.healthcare_identity_id in active))
+    candidates = tuple(int(value) for value in db.session.scalars(stmt))
+    if WORKSPACE == 'life':
+        return filter_life_recipients(candidates, (str(permission_key),), capability=capability)
+    return candidates
 
 
 def eligible_explicit_user_ids(

@@ -2,7 +2,7 @@
 {% block title %}Celiac Stock Response · {{ app_name }}{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/stock_response_0260.css') }}?v=0289">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/celiac_stock_response_0289.css') }}?v=0289">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/celiac_stock_response_0289.css') }}?v=0294">
 {% endblock %}
 {% block content %}
 <div class="sr260 csr289" id="celiacStockResponsePage" aria-busy="true">
@@ -17,9 +17,22 @@
     <div id="csrPopupBody" class="csr-dialog-body"></div>
     <footer class="csr-dialog-footer"><div id="csrCounter" aria-live="polite" aria-atomic="true"></div><p id="csrCounterWarning" class="sr-coverage-error" role="status" hidden></p><div class="csr-dialog-actions"><span class="sr-help">Only quantities confirmed with Add to Response are prepared.</span><button id="csrDone" type="button" class="sr-button sr-button-primary" data-action="done">Done</button></div></footer>
   </dialog>
+  <dialog id="csrShortageDialog" class="csr-dialog csr-shortage-dialog" aria-labelledby="csrShortageTitle" aria-describedby="csrShortageHelp">
+    <div class="csr-dialog-head"><h2 id="csrShortageTitle">Unable to Supply</h2><button id="csrShortageClose" type="button" class="sr-button sr-button-quiet" data-action="cancel-shortage" aria-label="Close Unable to Supply popup">✕</button></div>
+    <div class="csr-dialog-body">
+      <div id="csrShortageError" class="sr-message" role="alert" tabindex="-1" hidden></div>
+      <div class="csr-shortage-target"><span>PO Line <strong id="csrShortagePoLine" class="sr-mono"></strong></span><strong id="csrShortageItem"></strong></div>
+      <input id="csrShortageLineId" type="hidden" value="">
+      <dl class="csr-shortage-metrics"><div><dt>Required Qty</dt><dd id="csrShortageRequired"></dd></div><div><dt>Covered Qty</dt><dd id="csrShortageCovered"></dd></div><div><dt>Remaining Qty</dt><dd id="csrShortageRemaining"></dd></div></dl>
+      <p id="csrShortageHelp" class="sr-help">Confirm only the remaining original-item coverage as unavailable. Prepared stock stays allocated.</p>
+      <label class="sr-field" for="csrShortageReason"><span>Unable to Supply Reason <span aria-hidden="true">*</span></span><textarea id="csrShortageReason" rows="3" maxlength="2000" required aria-describedby="csrShortageHelp" placeholder="Enter the reason for this shortage"></textarea></label>
+    </div>
+    <footer class="csr-dialog-footer csr-shortage-footer"><button id="csrShortageUndo" type="button" class="sr-button csr-shortage-button" data-action="undo-shortage" hidden>Undo Unable to Supply</button><div class="csr-shortage-footer-actions"><button id="csrShortageCancel" type="button" class="sr-button sr-button-secondary" data-action="cancel-shortage">Cancel</button><button id="csrShortageConfirm" type="button" class="sr-button sr-button-primary" data-action="confirm-shortage">Confirm</button></div></footer>
+  </dialog>
+  <p id="csrPreparationStatus" class="sr-visually-hidden" role="status" aria-live="polite"></p>
 </div>
 <script type="application/json" id="celiacStockResponseConfig">{{ response_config|tojson }}</script>
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/celiac_stock_response_0289.js') }}?v=0289" defer></script>
+<script src="{{ url_for('static', filename='js/celiac_stock_response_0289.js') }}?v=0294" defer></script>
 {% endblock %}

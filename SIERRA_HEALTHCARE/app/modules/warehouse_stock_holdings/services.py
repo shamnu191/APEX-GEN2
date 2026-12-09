@@ -34,12 +34,9 @@ from .queries import current_line_balances
 
 def exact_transfer_allowed(user):
     """Do not let the legacy Transfer Return alias grant Transfer OUT."""
-    if not getattr(user, "is_active", False):
-        return False
-    if getattr(user, "is_admin", False):
-        return True
-    return bool(db.session.scalar(select(UserModulePermission.can_edit).where(
-        UserModulePermission.user_id == user.id, UserModulePermission.permission_key == "transfer_out")))
+    from SIERRA_HEALTHCARE.app.federation import WORKSPACE
+    from apex_runtime.submodule_access import exact_activity_permissions
+    return exact_activity_permissions(user, WORKSPACE, 'transfer_out')['edit']
 
 
 def _authorize(actor_id, kind, *, permission_scope="warehouse", holding_id=None):

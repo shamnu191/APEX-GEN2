@@ -303,6 +303,9 @@ def create_app(config_class=Config):
             return None
         if current_user.must_change_password:
             return redirect(url_for("auth.change_password"))
+        from apex_runtime.submodule_access import endpoint_access
+        if not endpoint_access(current_user, "healthcare", endpoint, method=request.method):
+            abort(403)
         rules = endpoint_policy(endpoint, request.method)
         if rules is not None and rules and not has_any_permission(current_user, rules):
             abort(403)

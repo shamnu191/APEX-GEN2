@@ -33,11 +33,9 @@ def token_digest(value):
 
 
 def account_entitled(user):
-    if not user or not user.is_active or user.access_status != 'ACTIVE':
-        return False
-    profile = user.sales_profile
-    return bool(user.is_admin or user.staff_access or user.is_factory_account
-                or (profile and profile.enabled and profile.active))
+    # Authentication and self-service remain available without business grants.
+    # Workspace/submodule guards derive business access independently.
+    return bool(user and user.is_active and user.access_status == 'ACTIVE')
 
 
 def credential_valid(record, user, now=None):

@@ -23,6 +23,18 @@ def can_manage(user):
 
 
 def can_read(user, definition):
+    from apex_runtime.submodule_access import table_source_endpoint, endpoint_access, endpoint_context
+    endpoint = table_source_endpoint(definition.get('key'), user, current_workspace())
+    if endpoint:
+        workspace = current_workspace()
+        if not endpoint_access(user, workspace, endpoint):
+            return False
+        with endpoint_context(workspace, endpoint):
+            return _can_read(user, definition)
+    return _can_read(user, definition)
+
+
+def _can_read(user, definition):
     # Admin authority applies within an entitled workspace, never before it.
     if not workspace_can_read_table(user, definition.get('key')): return False
     if definition.get('key') in {'operations.opening_reconciliation', 'operations.opening_invoice_matches',

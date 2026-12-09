@@ -19,3 +19,8 @@ gunicorn==26.0.0; platform_system != "Windows"
 
 # Official Healthcare PDF page composition; preserves embedded artwork.
 pypdf==5.9.0
+
+# Portable bilingual invoice text and exact currency wording.
+arabic-reshaper==3.0.0
+python-bidi==0.6.7
+num2words==0.5.14

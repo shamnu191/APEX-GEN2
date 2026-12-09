@@ -30,27 +30,36 @@ class GateError(RuntimeError):
     """An actionable, credential-free deployment failure."""
 
 
-def _validate_packaged_catalog():
-    # Required by Life 0016 and runtime custom-unit validation. Check before
-    # any database operation, including the Healthcare migration, and during
-    # the Docker image's existing --source-only gate. Keep the reviewed digest
-    # identical to the immutable life_0016_item_units revision.
+def _validate_packaged_reference_data():
+    # This immutable input is also verified by life_0016_item_units. Check it
+    # offline so a packaging exclusion is reported during the Docker build,
+    # before starting any database migration or application process.
     relative = "SIERRA_LIFE/app/data/uom_catalog_0292.json"
+    path = ROOT / relative
+    if not path.is_file():
+        raise GateError(f"Missing required Life reference catalog: {relative}. Use the intact complete release and retain its packaging exceptions.")
     expected = "3fdced06443edf03719b0a48a83d4e4262fee2a0cdfd21ffd4499f43b903ac23"
-    try:
-        payload = (ROOT / relative).read_bytes()
-    except OSError:
-        raise GateError(f"Required packaged Life UOM catalog missing or unreadable: {relative}. Check Git and Docker ignore rules before migrating.") from None
-    if hashlib.sha256(payload).hexdigest() != expected:
-        raise GateError(f"Required packaged Life UOM catalog failed its reviewed SHA256 check: {relative}.")
-    try:
-        rows = json.loads(payload)["units"]
-        codes = {row["code"] for row in rows}
-    except (ValueError, TypeError, KeyError):
-        raise GateError(f"Invalid packaged Life UOM catalog: {relative}.") from None
-    if len(rows) != 2144 or len(codes) != 2144:
-        raise GateError(f"Unexpected count or duplicate codes in packaged Life UOM catalog: {relative}.")
-    return {"path": relative, "sha256": expected, "units": len(rows)}
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise GateError(f"Modified Life reference catalog: {relative}. Use the intact complete release.")
+
+
+def _validate_invoice_pdf_assets():
+    # Bilingual PDF resources are immutable release inputs. Check them before
+    # either database can be changed, including in buildpack deployments.
+    directory = ROOT / "SIERRA_HEALTHCARE/app/resources/invoice/fonts"
+    expected = {
+        "LICENSE.txt": "0d212e1431ce43cc4c1aa287a0681ccf4bc1efe69d1678e6d8abd4d17ac6650f",
+        "NotoNaskhArabic-Bold.ttf": "b5cbcb561b4b540ff11d7b6934577dbbbbb9e1d152d47f6f31f19176d58ff39c",
+        "NotoNaskhArabic-Regular.ttf": "8c67eaa2f0086872628fc3f7f760386f83c8be5c5e9a1ba3a38891237b2ac7cb",
+        "NotoSans-Bold.ttf": "e83493c945848ecd4a9ad0f6d19164541a0d3e23a9c952304a00a46e00272ac5",
+        "NotoSans-Regular.ttf": "89c3c497f618fdaa0b2d1e98fef93582f28c71debd2c4a8cdf41f190ced2909d",
+    }
+    for filename, digest in expected.items():
+        path = directory / filename
+        if not path.is_file():
+            raise GateError(f"Missing required invoice PDF asset: {path.relative_to(ROOT)}. Retain the bundled font resources.")
+        if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise GateError(f"Modified invoice PDF asset: {path.relative_to(ROOT)}. Use the intact complete release.")
 
 
 def _cli(workspace, command, *arguments, json_result=True):
@@ -154,13 +163,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     load_dotenv(ROOT / ".env", override=False)
     try:
-        catalog = _validate_packaged_catalog()
+        _validate_packaged_reference_data()
+        _validate_invoice_pdf_assets()
         from apex_runtime.configuration import production, boolean_setting, validate_targets
         from apex_runtime.database import digest, validate_source_integrity
 
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
         if args.source_only:
-            print(json.dumps({"build": "0293", "sources": sources, "life_uom_catalog": catalog}, indent=2))
+            print(json.dumps({"build": "0296", "sources": sources}, indent=2))
             return 0
         validate_targets()
         if args.migrate and not boolean_setting("APEX_AUTO_MIGRATE", False):
@@ -195,8 +205,8 @@ def main(argv=None):
         if not args.audit:
             _require_ready(reports)
         reconciliation = {workspace: _reconcile_notifications(workspace) for workspace in WORKSPACES} if args.migrate else None
-        result = {"build": "0293", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
-                  "sources": sources, "life_uom_catalog": catalog, "databases": reports}
+        result = {"build": "0296", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
+                  "sources": sources, "databases": reports}
         if reconciliation is not None:
             result['notification_reconciliation'] = reconciliation
         print(json.dumps(result, indent=2))

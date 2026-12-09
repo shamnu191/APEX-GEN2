@@ -22,12 +22,11 @@
 **/*.key
 **/instance
 **/data
+# Immutable Life reference data is required by its migration and Item Master.
+!SIERRA_LIFE/app/data
+SIERRA_LIFE/app/data/**
+!SIERRA_LIFE/app/data/uom_catalog_0292.json
 **/backups
 **/IMPLEMENTATION_REPORT_*
 **/VERIFIED_RESULTS_*
 **/RELEASE_MANIFEST_*
-
-# Include the reviewed catalog while excluding all other data files.
-!SIERRA_LIFE/app/data
-SIERRA_LIFE/app/data/*
-!SIERRA_LIFE/app/data/uom_catalog_0292.json

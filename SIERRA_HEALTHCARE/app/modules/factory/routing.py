@@ -94,17 +94,15 @@ def factory_recipient_ids(supplier_id, *, permission_key=FACTORY_PERMISSION, per
     keys = tuple(permission_keys) if permission_keys is not None else (permission_key,)
     if not keys or any(key not in (FACTORY_PERMISSION, CONFIRMED_PERMISSION) for key in keys):
         return ()
-    permitted = exists(select(UserModulePermission.id).where(
-        UserModulePermission.user_id == User.id,
-        UserModulePermission.permission_key.in_(keys),
-        or_(UserModulePermission.can_view.is_(True), UserModulePermission.can_edit.is_(True)),
-    ).correlate_except(UserModulePermission))
+    from apex_runtime.submodule_access import activity_user_condition
+    permitted = or_(*(activity_user_condition('healthcare', key, 'view') for key in keys))
     statement = select(User.id).where(
         User.is_active.is_(True), User.access_status == "ACTIVE",
-        User.is_factory_account.is_(True),
         _active_sierra_scope(int(supplier_id)),
         or_(administrator_user_condition(), and_(permitted, _membership_scope(User.id, int(supplier_id)))),
     ).order_by(User.id)
+    # Native Factory pages live in Life. Its signed order events own ordinary
+    # Factory notifications; a stale Healthcare activity key grants nothing.
     return tuple(int(value) for value in db.session.scalars(statement))
 
 

@@ -83,6 +83,78 @@ def _selection(prep):
     return list((prep.state or {}).get('selection') or []) if prep is not None else []
 
 
+def shortage_decision(selection, covered_qty):
+    """Read one explicit shortage without inventing a decision for unprepared stock.
+
+    The existing preparation record and requested-line identity own this data.
+    Older saved nonblank reasons remain legitimate draft decisions; a missing or
+    empty historical reason never confirms a shortage. New snapshots are valid
+    only for the exact requested coverage and stock coverage that were confirmed.
+    """
+    try:
+        required = _quantity(selection.get('qty_to_cover'), 'Qty to Cover')
+        covered = _quantity(covered_qty, 'Covered Qty', zero=True)
+    except (ValueError, TypeError, AttributeError):
+        return None
+    remaining = required - covered
+    if remaining <= 0:
+        return None
+    if 'shortage' not in selection:
+        reason = selection.get('unable_reason')
+        if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 2000:
+            return None
+        return {'required_qty': str(required), 'covered_qty': str(covered),
+            'quantity': str(remaining), 'reason': reason.strip(),
+            'confirmed_by_user_id': None, 'confirmed_at': None, 'legacy': True}
+    saved = selection.get('shortage')
+    if not isinstance(saved, dict):
+        return None
+    reason = saved.get('reason')
+    if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 2000:
+        return None
+    try:
+        unchanged = (_quantity(saved.get('required_qty'), 'Confirmed required quantity') == required
+            and _quantity(saved.get('covered_qty'), 'Confirmed coverage', zero=True) == covered
+            and _quantity(saved.get('quantity'), 'Confirmed shortage') == remaining)
+    except (ValueError, TypeError):
+        return None
+    if not unchanged:
+        return None
+    return {**saved, 'required_qty': str(required), 'covered_qty': str(covered),
+        'quantity': str(remaining), 'reason': reason.strip(), 'legacy': bool(saved.get('legacy', False))}
+
+
+def _preparation_state(selected, covered):
+    required = int(selected['qty_to_cover'])
+    decision = shortage_decision(selected, covered)
+    if covered >= required:
+        state = 'FULLY_ALLOCATED'
+    elif decision is not None:
+        state = 'PARTIAL_SUPPLY' if covered else 'UNABLE_TO_SUPPLY'
+    else:
+        state = 'PARTIALLY_ALLOCATED' if covered else 'AWAITING_ALLOCATION'
+    return {'required_qty': str(required), 'remaining_qty': str(max(0, required - covered)),
+        'preparation_state': state, 'unable_confirmed': decision is not None,
+        'unable_qty': decision['quantity'] if decision else '0',
+        'unable_reason': decision['reason'] if decision else ''}
+
+
+def _clear_shortage(prep, request_line_id):
+    """A changed allocation invalidates only its own confirmed shortage snapshot."""
+    rid = int(request_line_id)
+    values = []
+    previous = None
+    for selected in _selection(prep):
+        if int(selected['request_line_id']) == rid:
+            if selected.get('shortage') is not None or str(selected.get('unable_reason') or '').strip():
+                previous = {'request_line_id': str(rid), 'shortage': selected.get('shortage'),
+                    'unable_reason': selected.get('unable_reason') or ''}
+            selected = {**selected, 'shortage': None, 'unable_reason': ''}
+        values.append(selected)
+    prep.state = {**(prep.state or {}), 'selection': values}
+    return previous
+
+
 def _summary(prep, lines):
     claims = _claims(prep)
     requested = {int(line.id): line for line in lines}
@@ -105,7 +177,7 @@ def _summary(prep, lines):
         rid = int(selection['request_line_id'])
         total = totals[rid]
         total_rows.append({'request_line_id': str(rid), 'actual_qty': str(total['actual']),
-            'covered_qty': str(total['covered']), 'remaining_qty': str(max(0, int(selection['qty_to_cover']) - total['covered']))})
+            'covered_qty': str(total['covered']), **_preparation_state(selection, total['covered'])})
     return list(groups.values()), total_rows
 
 
@@ -118,12 +190,17 @@ def data(request_id, actor, *, po_id=None, _row=None):
         raise _error('This request uses its existing Warehouse response workflow.', status=409)
     prep = _prep(row)
     allocations, totals = _summary(prep, row.lines)
+    by_line = {value['request_line_id']: value for value in totals}
+    selections = [{**selected, **{key: value for key, value in by_line[str(selected['request_line_id'])].items()
+        if key not in {'request_line_id', 'actual_qty', 'covered_qty'}}} for selected in _selection(prep)]
+    shortages = [{**value, 'quantity': value['unable_qty'], 'reason': value['unable_reason']}
+        for value in totals if value['unable_confirmed']]
     state = prep.state if prep else {}
     result.update(celiac_holding_workflow=True, preparation={
         'id': str(prep.id) if prep else None, 'version': int(prep.version) if prep else 0,
-        'status': prep.status if prep else 'PREPARING', 'selection': _selection(prep),
+        'status': prep.status if prep else 'PREPARING', 'selection': selections,
         'timing': state.get('timing'), 'remarks': state.get('remarks', ''),
-        'allocations': allocations, 'totals': totals})
+        'allocations': allocations, 'totals': totals, 'shortages': shortages})
     return result
 
 
@@ -222,6 +299,7 @@ def save_selection(request_id, actor, payload):
             _defer_prepared_line_check=True)
     actual = {f'request:{line.id}': line for line in row.lines}
     actual.update({f'po:{line.operations_entry_id}': line for line in row.lines})
+    previous_choices = {int(value['request_line_id']): value for value in _selection(prep)}
     normalized, used = [], set()
     for value in selected:
         key = value.get('key') or f"request:{value.get('request_line_id')}"
@@ -240,11 +318,9 @@ def save_selection(request_id, actor, payload):
             raise _error('Choose a valid line replacement permission.')
         if replacement and not row.effective_replacement_allowed:
             raise _error('The requester did not permit replacement stock.', status=403)
-        reason = value.get('unable_reason') or ''
-        if not isinstance(reason, str) or len(reason.strip()) > 2000:
-            raise _error('Unable to Supply requires text of up to 2,000 characters.')
         normalized.append({'key': f'request:{line.id}', 'request_line_id': str(line.id),
-            'qty_to_cover': str(qty), 'replacement_allowed': replacement, 'unable_reason': reason.strip()})
+            'qty_to_cover': str(qty), 'replacement_allowed': replacement,
+            'shortage': None, 'unable_reason': ''})
     by_id = {int(value['request_line_id']): value for value in normalized}
     totals = defaultdict(int)
     for claim in _claims(prep, lock=True):
@@ -256,10 +332,21 @@ def save_selection(request_id, actor, payload):
         totals[int(claim.request_line_id)] += int(claim.covered_qty)
     if any(total > int(by_id[rid]['qty_to_cover']) for rid, total in totals.items()):
         raise _error('Prepared coverage exceeds the new Qty to Cover. Edit or remove the affected allocations first.', status=409)
+    cleared_shortages = []
+    for rid, previous in previous_choices.items():
+        decision = shortage_decision(previous, totals[rid])
+        current = by_id.get(rid)
+        if decision and current is not None and int(previous['qty_to_cover']) == int(current['qty_to_cover']):
+            current['shortage'] = decision
+            current['unable_reason'] = decision['reason']
+        elif previous.get('shortage') is not None or str(previous.get('unable_reason') or '').strip():
+            cleared_shortages.append({'request_line_id': str(rid), 'shortage': previous.get('shortage'),
+                'unable_reason': previous.get('unable_reason') or ''})
     for line in row.lines:
         line.warehouse_replacement_allowed = bool(by_id.get(int(line.id), {}).get('replacement_allowed', False))
     prep.state = {**(prep.state or {}), 'selection': normalized}
-    _finish(row, prep, actor, metadata={'selection': normalized, 'physical_movement': False})
+    _finish(row, prep, actor, metadata={'selection': normalized, 'cleared_shortages': cleared_shortages,
+        'physical_movement': False})
     return data(request_id, actor, _row=row)
 
 
@@ -274,6 +361,40 @@ def save_timing(request_id, actor, payload):
         prep.state = {**(prep.state or {}), 'timing': raw,
             'remarks': _remarks(payload.get('remarks', (prep.state or {}).get('remarks')))}
         _finish(row, prep, actor, metadata={'delivery_timing': raw})
+    return data(request_id, actor, _row=row)
+
+
+def save_shortage(request_id, actor, payload):
+    """Confirm, edit or undo one exact outstanding coverage decision atomically."""
+    row, prep, replay = _begin(request_id, actor, payload, 'shortage')
+    if replay:
+        return data(request_id, actor, _row=row)
+    line, selected = _selected_line(row, prep, payload.get('request_line_id'))
+    action = payload.get('action')
+    if not isinstance(action, str) or action not in {'confirm', 'undo'}:
+        raise _error('Choose Confirm or Undo Unable to Supply for this requested line.')
+    covered = sum(int(claim.covered_qty) for claim in _claims(prep, lock=True)
+        if int(claim.request_line_id) == int(line.id))
+    required = int(selected['qty_to_cover'])
+    remaining = required - covered
+    previous = shortage_decision(selected, covered)
+    decision = None
+    if action == 'confirm':
+        reason = payload.get('reason')
+        if not isinstance(reason, str) or not reason.strip() or len(reason.strip()) > 2000:
+            raise _error('Enter an Unable to Supply reason of 1 to 2,000 characters.')
+        if remaining <= 0:
+            raise _error('This requested line is fully allocated and has no remaining quantity to mark Unable to Supply.', status=409)
+        decision = {'required_qty': str(required), 'covered_qty': str(covered),
+            'quantity': str(remaining), 'reason': reason.strip(),
+            'confirmed_by_user_id': str(actor.id), 'confirmed_at': utcnow().isoformat()}
+    values = [{**value, 'shortage': decision, 'unable_reason': decision['reason'] if decision else ''}
+        if int(value['request_line_id']) == int(line.id) else value for value in _selection(prep)]
+    prep.state = {**(prep.state or {}), 'selection': values}
+    _finish(row, prep, actor, metadata={'request_line_id': line.id,
+        'operations_line_id': line.operations_entry_id, 'shortage_action': action,
+        'previous_shortage': previous, 'shortage': decision, 'physical_movement': False,
+        'stock_allocations_preserved': True, 'underlying_pool_released': False})
     return data(request_id, actor, _row=row)
 
 
@@ -444,6 +565,7 @@ def add_allocation(request_id, actor, payload):
     row, prep, replay = _begin(request_id, actor, payload, 'add_allocation')
     if not replay:
         metadata = _add(row, prep, actor, payload)
+        metadata['cleared_shortage'] = _clear_shortage(prep, metadata['request_line_id'])
         _finish(row, prep, actor, metadata=metadata)
     return data(request_id, actor, _row=row)
 
@@ -468,8 +590,10 @@ def remove_allocation(request_id, actor, group_id, payload):
     if not replay:
         reason = str(payload.get('reason') or 'Removed from prepared Warehouse response.').strip()[:2000]
         removed = _release_group(prep, group_id, actor, reason)
+        cleared = [_clear_shortage(prep, rid) for rid in sorted({int(claim.request_line_id) for claim in removed})]
         _finish(row, prep, actor, metadata={'addition_id': int(group_id), 'claim_ids': [claim.id for claim in removed],
-            'reason': reason, 'underlying_pool_released': False, 'physical_movement': False})
+            'reason': reason, 'cleared_shortages': [value for value in cleared if value],
+            'underlying_pool_released': False, 'physical_movement': False})
     return data(request_id, actor, _row=row)
 
 
@@ -484,6 +608,8 @@ def update_allocation(request_id, actor, group_id, payload):
             raise _error('An allocation edit must retain its actual Item. Remove it and add another Item explicitly.')
         metadata = _add(row, prep, actor, payload)
         metadata.update(previous_addition_id=int(group_id), released_claim_ids=[claim.id for claim in previous])
+        if sum(int(claim.covered_qty) for claim in previous) != int(metadata['covered_qty']):
+            metadata['cleared_shortage'] = _clear_shortage(prep, metadata['request_line_id'])
         _finish(row, prep, actor, metadata=metadata)
     return data(request_id, actor, _row=row)
 
@@ -590,7 +716,7 @@ def canonical_response(row, prep, actor, *, submission_key=None, final=False, re
     by_line = defaultdict(list)
     for claim in claims:
         by_line[int(claim.request_line_id)].append(claim)
-    plans = []
+    plans, unresolved = [], []
     global_remarks = _remarks(remarks if remarks is not None else (prep.state or {}).get('remarks'))
     shortage_remarks = []
     for selected in _selection(prep):
@@ -599,14 +725,20 @@ def canonical_response(row, prep, actor, *, submission_key=None, final=False, re
         if line is None:
             raise _error('A selected requested line no longer belongs to this request.', status=409)
         allocated = by_line[rid]
+        coverage = sum(int(claim.covered_qty) for claim in allocated)
+        target = int(selected['qty_to_cover'])
+        decision = shortage_decision(selected, coverage)
+        if coverage > target:
+            raise _error('Prepared coverage exceeds the selected Qty to Cover.', status=409)
+        if final and coverage < target and decision is None:
+            label = f'PO Line {line.operations_entry.line_number}' if line.operations_entry else f'Requested line {line.id}'
+            unresolved.append((rid, f'{label} · {line.item.item_name} ({target - coverage:,} remaining)'))
         originals = [{'key': f'request:{rid}', 'qty_to_cover': selected['qty_to_cover'],
-            'covered_qty': str(sum(int(claim.covered_qty) for claim in allocated))}]
+            'covered_qty': str(coverage)}]
         if not allocated:
-            reason = selected.get('unable_reason', '').strip()
-            if final and not reason:
-                raise _error(f'{line.item.item_name}: add stock or record an Unable to Supply reason before submitting.')
-            plans.append({'method': 'unable', 'originals': originals, 'stocks': [],
-                'reason': reason or 'No stock has been added to this prepared response.'})
+            if decision is not None:
+                plans.append({'method': 'unable', 'originals': originals, 'stocks': [],
+                    'reason': decision['reason']})
             continue
         physical = defaultdict(int)
         identity = {}
@@ -617,15 +749,9 @@ def canonical_response(row, prep, actor, *, submission_key=None, final=False, re
         stocks = [{'allocation_id': str(aid), 'item_id': str(identity[aid].item_id),
             'quantity': str(qty), 'inventory_id': str(identity[aid].inventory_receipt_id),
             'location_id': str(identity[aid].location_id)} for aid, qty in sorted(physical.items())]
-        coverage = sum(int(claim.covered_qty) for claim in allocated)
-        target = int(selected['qty_to_cover'])
-        shortage_reason = str(selected.get('unable_reason') or '').strip()
-        if coverage < target:
-            if final and not (shortage_reason or global_remarks):
-                raise _error(f'{line.item.item_name}: explain the remaining shortage before submitting partial supply.')
-            if shortage_reason:
-                label = f'PO Line {line.operations_entry.line_number}' if line.operations_entry else line.item.item_name
-                shortage_remarks.append(f'{label} · {line.item.item_name}: coverage {coverage:,} of {target:,}; remaining {target - coverage:,}. {shortage_reason}')
+        if decision is not None:
+            label = f'PO Line {line.operations_entry.line_number}' if line.operations_entry else line.item.item_name
+            shortage_remarks.append(f'{label} · {line.item.item_name}: coverage {coverage:,} of {target:,}; remaining {target - coverage:,}. {decision["reason"]}')
         actual_items = {int(claim.item_id) for claim in allocated}
         has_original = int(line.item_id) in actual_items
         has_replacement = bool(actual_items - {int(line.item_id)})
@@ -633,6 +759,12 @@ def canonical_response(row, prep, actor, *, submission_key=None, final=False, re
             raise _error('Original Only lines cannot include replacement stock.', status=403)
         method = 'mixed' if has_original and has_replacement else 'alternative' if has_replacement else 'original'
         plans.append({'method': method, 'originals': originals, 'stocks': stocks})
+    if unresolved:
+        error = _error('Prepare stock or use Unable to Supply to confirm the remaining shortage for: '
+            + '; '.join(label for _rid, label in unresolved) + '.')
+        error.line_errors = [{'request_line_id': str(rid), 'kind': 'unable_confirmation',
+            'error': f'{label}: allocate stock or confirm Unable to Supply.'} for rid, label in unresolved]
+        raise error
     context, _, _ = _context_lines(row, actor)
     offer = current_cycle_offer(row)
     combined_remarks = '\n'.join(value for value in [global_remarks, *shortage_remarks] if value)
@@ -642,7 +774,17 @@ def canonical_response(row, prep, actor, *, submission_key=None, final=False, re
         'version': int(offer.version) if offer else 0, 'workflow_cycle': int(row.workflow_cycle),
         'delivery_timing': (prep.state or {})['timing'],
         'warehouse_reply_remarks': combined_remarks}
-    canonical = _canonical_payload(payload, row, context, list(row.lines))
+    if plans:
+        prepared_keys = {original['key'] for plan in plans for original in plan['originals']}
+        # An unsubmitted summary may contain awaiting lines. They are not
+        # synthetic Unable-to-Supply decisions and never enter the offer compiler.
+        canonical_context = context if final else [value for value in context if value['key'] in prepared_keys]
+        canonical = _canonical_payload(payload, row, canonical_context, list(row.lines))
+    else:
+        canonical = {'workflow': 'STOCK_RESPONSE_V2', 'submission_key': submission_key,
+            'version': payload['version'], 'workflow_cycle': payload['workflow_cycle'],
+            'delivery_confirmation': payload['delivery_timing'], 'warehouse_reply_remarks': combined_remarks,
+            'original_stock': [], 'groups': [], 'unable': [], 'preparation': []}
     return canonical, payload, context
 
 
@@ -694,18 +836,27 @@ def submit(request_id, actor, payload):
             raise _error('The previously submitted response could not be found.', status=409)
         offer._submission_replayed = True
         return offer
+    remarks = _remarks(payload.get('remarks') if payload.get('remarks') is not None else (prep.state or {}).get('remarks'))
     canonical, _payload, _context = canonical_response(row, prep, actor,
-        submission_key=str(payload['operation_key']), final=True, remarks=payload.get('remarks'))
+        submission_key=str(payload['operation_key']), final=True, remarks=remarks)
     # The new reservation bridge is a server-owned ORM record, never a client flag.
     from .offer_services import create_warehouse_offer
     offer = create_warehouse_offer(request_id=row.id, payload=canonical, actor_id=actor.id, _celiac_preparation=prep)
     claims = _link_offer(prep, offer)
-    prep.state = {**(prep.state or {}), 'remarks': _remarks(payload.get('remarks', (prep.state or {}).get('remarks')))}
+    coverage = defaultdict(int)
+    for claim in claims:
+        coverage[int(claim.request_line_id)] += int(claim.covered_qty)
+    submitted = {'offer_id': str(offer.id), 'offer_version': int(offer.version), 'remarks': remarks,
+        'shortages': [{'request_line_id': selected['request_line_id'], **decision}
+            for selected in _selection(prep)
+            if (decision := shortage_decision(selected, coverage[int(selected['request_line_id'])])) is not None]}
+    prep.state = {**(prep.state or {}), 'remarks': remarks, 'submitted_response': submitted}
     _finish(row, prep, actor, metadata={'offer_id': offer.id, 'offer_version': offer.version,
         'allocations': [{'claim_id': claim.id, 'offer_allocation_id': claim.offer_allocation_id,
             'holding_position_id': claim.holding_position_id, 'request_line_id': claim.request_line_id,
             'quantity': claim.quantity, 'covered_qty': claim.covered_qty} for claim in claims],
-        'physical_movement': False, 'explicit_acceptance_required': bool(claims)})
+            'physical_movement': False, 'explicit_acceptance_required': bool(claims),
+            'submitted_response': submitted})
     return offer
 
 
@@ -752,8 +903,32 @@ def summary_pdf(request_id, actor, payload):
             .where(InventoryReceiptLocation.id.in_(source_ids)).options(
                 joinedload(InventoryReceiptLocation.receipt).joinedload(InventoryReceipt.item),
                 joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse))).unique()}
-        comparisons, _ = draft_pdf_comparisons(list(row.lines), canonical, sources, items_by_id, is_private=False)
-        comparisons = _preparation_groups(comparisons, original_payload['plans'], context)
+        prepared_ids = {int(original['key'].split(':', 1)[1])
+            for plan in original_payload['plans'] for original in plan['originals']}
+        prepared_lines = [line for line in row.lines if int(line.id) in prepared_ids]
+        if prepared_lines:
+            comparisons, _ = draft_pdf_comparisons(prepared_lines, canonical, sources, items_by_id, is_private=False)
+            comparisons = _preparation_groups(comparisons, original_payload['plans'],
+                [value for value in context if int(value['request_line_id']) in prepared_ids])
+        else:
+            comparisons = []
+        choices = {int(selected['request_line_id']): selected for selected in _selection(prep)}
+        coverage = defaultdict(int, {int(original['key'].split(':', 1)[1]): int(original['covered_qty'])
+            for plan in original_payload['plans'] for original in plan['originals']})
+        for group in comparisons:
+            rid = int(group['originals'][0]['line'].id)
+            decision = shortage_decision(choices[rid], coverage[rid])
+            if decision is not None:
+                group.update(shortage_qty=int(decision['quantity']),
+                    status='Partial Supply' if coverage[rid] else 'Unable to Supply', remarks=decision['reason'])
+        for line in row.lines:
+            if int(line.id) in prepared_ids:
+                continue
+            comparisons.append({'originals': [{'line': line, 'covered': None, 'original_stock_covered': 0,
+                'substitution_proposed': 0, 'unsatisfied': response_requested_quantity(line)}],
+                'items': [], 'collective': False, 'partial_scope': False,
+                'status': 'Awaiting Allocation' if int(line.id) in choices else 'Not selected',
+                'remarks': '', 'warning': '', 'status_class': ''})
         entries = [line.operations_entry for line in row.lines if line.operations_entry is not None]
         contexts = context_for_entries(entry.id for entry in entries)
         for value in contexts:
@@ -764,7 +939,9 @@ def summary_pdf(request_id, actor, payload):
         content = render_delivery_response_pdf(request_ref=row.request_ref, po_ref=po_ref,
             requester=getattr(row.requested_by, 'username', '—'), request_date=row.created_at,
             request_type=row.request_type_label, request_type_code=row.request_type, status=row.status_label,
-            response_ref=None, response_date=None, remarks=canonical.get('warehouse_reply_remarks'), comparisons=comparisons,
+            response_ref=None, response_date=None,
+            remarks=_remarks(payload.get('remarks') if payload.get('remarks') is not None else (prep.state or {}).get('remarks')),
+            comparisons=comparisons, explicit_shortage_decisions=True,
             draft=True, preparation=True, revision=int(current.version if current else 0) + 1,
             po_context_rows=contexts, delivery_timing=timing, requester_remarks=row.remarks,
             hospital=row.hospital_name, delivery_location=row.delivery_location, celiac_area=row.celiac_area_name,

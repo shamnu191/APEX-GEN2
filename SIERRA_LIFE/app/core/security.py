@@ -62,56 +62,30 @@ def _permission_map(user) -> dict[str, ModulePermissions]:
 
 
 def module_permissions(user, module_name: str) -> ModulePermissions:
-    """Resolve current DB-backed View/Edit access for one stable page key.
+    """Live workspace-local row grants projected onto existing activity guards.
 
-    Admins bypass stored rows. Normal users are resolved from PostgreSQL on every
-    request (cached only in Flask ``g`` for that request), so permission changes
-    become effective on the next request without a server restart or login cycle.
-    Legacy coarse module names aggregate their registered child page permissions
-    so existing route decorators remain compatible while endpoint policy provides
-    the authoritative page/action check.
+    The canonical submodule row is independent even where legacy pages reused
+    one activity key. Existing decorators/services continue enforcing their
+    exact activity, role, ownership and cross-module requirements.
     """
     if not getattr(user, "is_authenticated", False) or not getattr(user, "is_active", False):
         return ModulePermissions()
-
-    from SIERRA_LIFE.app.independent.database import target
-    if target() == "life":
-        if module_name.startswith("admin_") or module_name == "admin":
-            return ModulePermissions()
-        from SIERRA_LIFE.app.independent.identity import canonical_access_state
-        identity_access = canonical_access_state(user)
-        if not identity_access["life"]:
-            return ModulePermissions()
-        # The shared Administrator manages both workspaces. Ordinary Healthcare
-        # grants remain independent; module activation is checked separately.
-        if identity_access["admin"]:
-            return ModulePermissions(view=True, edit=True)
-        permission_map = _permission_map(user)
-        keys = LEGACY_PERMISSION_ALIASES.get(module_name, (module_name,))
-        values = [permission_map.get(key, ModulePermissions()) for key in keys]
-        return ModulePermissions(view=any(v.view or v.edit for v in values), edit=any(v.edit for v in values))
-
-    from SIERRA_LIFE.app.core.workspaces import access_state, permission_workspace, workspace_entitled
-    workspace = permission_workspace(module_name)
-    if workspace is not None and not workspace_entitled(user, workspace):
+    from SIERRA_LIFE.app.core.workspaces import access_state
+    from SIERRA_LIFE.app.federation import WORKSPACE
+    state = access_state(user)
+    if not state.get("active") or not state.get(WORKSPACE):
         return ModulePermissions()
-
+    if WORKSPACE == "life" and (module_name.startswith("admin_") or module_name == "admin"):
+        return ModulePermissions()
+    if state.get("admin"):
+        return ModulePermissions(view=True, edit=True)
     resolver = current_app.config.get("PERMISSION_RESOLVER")
     if callable(resolver):
         resolved = resolver(user, module_name)
         if resolved is not None:
             return _coerce_permissions(resolved)
-
-    if access_state(user)["admin"]:
-        return ModulePermissions(view=True, edit=True)
-
-    permission_map = _permission_map(user)
-    keys = LEGACY_PERMISSION_ALIASES.get(module_name, (module_name,))
-    values = [permission_map.get(key, ModulePermissions()) for key in keys]
-    return ModulePermissions(
-        view=any(value.view or value.edit for value in values),
-        edit=any(value.edit for value in values),
-    ).normalized()
+    from apex_runtime.submodule_access import activity_permissions
+    return _coerce_permissions(activity_permissions(user, WORKSPACE, module_name))
 
 
 def permission_required(module_name: str, capability: str):
@@ -170,8 +144,8 @@ def administrator_user_condition():
         return User.is_admin.is_(True)
     from SIERRA_LIFE.app.independent.identity import shared_administrator_identity_ids
     from SIERRA_LIFE.app.independent.models import LifeIdentity
-    return or_(User.is_admin.is_(True), User.id.in_(select(LifeIdentity.user_id).where(
-        LifeIdentity.healthcare_identity_id.in_(shared_administrator_identity_ids()))))
+    return User.id.in_(select(LifeIdentity.user_id).where(
+        LifeIdentity.healthcare_identity_id.in_(shared_administrator_identity_ids())))
 
 
 def verify_current_password(user, password: str | None) -> bool:

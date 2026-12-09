@@ -301,7 +301,10 @@ def _candidate_endpoint(user, link: NavigationLink, *, workspace=None) -> str | 
             from SIERRA_LIFE.app.independent.identity import identity_life_grants
             visible = identity_life_grants(user).get(permission_key, False)
         else:
-            visible = module_permissions(user, permission_key).view
+            from apex_runtime.submodule_access import submodule_permissions, endpoint_access
+            row_key = link.key or endpoint
+            visible = (submodule_permissions(user, workspace, row_key)['view']
+                       and endpoint_access(user, workspace, endpoint, method='GET'))
         if visible:
             return endpoint
     return None

@@ -17,13 +17,12 @@ __pycache__/
 *.key
 instance/
 data/
+# Keep the reviewed reference catalog while ignoring all other runtime data.
+!/SIERRA_LIFE/app/data/
+/SIERRA_LIFE/app/data/*
+!/SIERRA_LIFE/app/data/uom_catalog_0292.json
 backups/
 node_modules/
 *-schema-review*.json
 factory-review*.json
 home-*-schema*.json
-
-# Bundled, immutable Sierra Life reference data (not local runtime data).
-!/SIERRA_LIFE/app/data/
-/SIERRA_LIFE/app/data/*
-!/SIERRA_LIFE/app/data/uom_catalog_0292.json

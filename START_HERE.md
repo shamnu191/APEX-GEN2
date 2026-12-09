@@ -1,8 +1,52 @@
-# Local setup and update — APEX GEN2 0293
+# Local setup and update — APEX GEN2 0296
 
 Use this complete application in a clean folder. Preserve the existing local
 configuration and user uploads. Apply only pending revisions through the
 existing independent database histories.
+
+## Build 0296 — continuous invoice entry and bilingual invoice PDF
+
+Sierra Healthcare Invoice Creation opens with **Create Invoice**, followed by
+**Create Against Active Booking**. Both retain the existing authoritative
+creation and booking services. The optional **E-Inv Number** is an external
+reference of 1–21 digits stored as text, including leading zeros; it does not
+replace NUPCO references or prove electronic-invoice issuance.
+
+After a successful commit, the creation screen resets the invoice-specific
+fields in the current mode and presents the actual last-created invoice's View
+and Download actions. Failed submissions retain the draft; the existing action
+receipts protect retries from duplicate creation.
+
+The requested A4 bilingual PDF uses the fixed Alasgmary Trading Company seller
+profile and the saved invoice's facility, city, item and financial information.
+Arabic fonts and rendering resources are included. Missing city, batch or
+fiscal data is not fabricated; an unverified fiscal document is identified as
+an invoice preview. Existing record scopes, invoice View/Edit permissions,
+financial calculations and inventory workflows remain authoritative.
+
+Apply Healthcare revision `20261209_0296_e_inv_number` through its existing
+local or cloud Alembic history before running this build. Sierra Life remains
+at `life_0018_user_access`; no Life business functionality or schema is changed.
+Install the pinned dependencies using the existing setup/update process.
+
+Build 0295 replaces ordinary permission activity rows and the Factory Account
+toggle with one workspace-specific submodule matrix in User Access. View is
+read-only; Edit includes the submodule's ordinary activities. Existing mixed
+rights remain marked for review until explicitly changed. Save Access reports
+Healthcare and Life results independently; use Retry for a pending Life update.
+Account roles and record scopes remain separately protected.
+
+For installations older than 0295, the existing migration process also applies
+the pending Healthcare revision `20261209_0295_user_access` and Life revision
+`life_0018_user_access`. They retain existing login identities and activity
+history while adding permanent local submodule grants and versioned access
+synchronization. Do not reset or recreate either database.
+
+Build 0294 corrects Celiac Unable to Supply preparation. Use the line action to
+confirm a full or partial shortage, edit its reason, or undo it. Existing stock
+allocations remain intact. Existing database structures store the new decision
+metadata; no new migration is introduced. Continue running the existing migration
+gate so installations behind the bundled Healthcare and Life heads are updated.
 
 Build 0293 adds explicit Shipment Arrival Location during Sierra Life port
 clearance and a dedicated destination correction before arrival. Healthcare
@@ -57,8 +101,8 @@ Stop the local APEX process. From the extracted `APEX_GEN2` folder in Windows Co
 .venv\Scripts\python.exe -m apex_runtime.migration_integrity
 .venv\Scripts\python.exe tools\database.py healthcare status
 .venv\Scripts\python.exe tools\database.py life status
-.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0292-preview.json
-.venv\Scripts\python.exe tools\database.py life preview --file life-0016-preview.json
+.venv\Scripts\python.exe tools\database.py healthcare preview --file healthcare-0296-preview.json
+.venv\Scripts\python.exe tools\database.py life preview --file life-0018-preview.json
 ```
 
 Review each local database identity, pending revisions and its returned `sha256`.
@@ -70,7 +114,8 @@ tables. Existing
 confirmed physical records, invoice values, identities and audit history remain
 unchanged. Planned assignments do not count as delivered quantities. Rehearse
 pending revisions on restored copies before applying them to important databases.
-Life head is `life_0016_item_units`. Keep the existing Healthcare
+Life head is `life_0018_user_access`; Healthcare head is
+`20261209_0296_e_inv_number`. Keep the existing Healthcare
 local/cloud migration profile; never switch an applied lineage. No extra database,
 container or background worker is required.
 
@@ -79,8 +124,8 @@ If preceding Healthcare revisions are pending, Build 0259 corrects only proven D
 Replace each confirmation placeholder with that workspace preview’s exact hash:
 
 ```bat
-.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0292-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
-.venv\Scripts\python.exe tools\database.py life apply --file life-0016-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
+.venv\Scripts\python.exe tools\database.py healthcare apply --file healthcare-0296-preview.json --confirm HEALTHCARE_PREVIEW_SHA256 --expected-database defaultdb
+.venv\Scripts\python.exe tools\database.py life apply --file life-0018-preview.json --confirm LIFE_PREVIEW_SHA256 --expected-database apex_sierra_life
 .venv\Scripts\python.exe tools\database.py healthcare verify
 .venv\Scripts\python.exe tools\database.py life verify
 .venv\Scripts\python.exe tools\reconcile_notifications.py healthcare

@@ -109,6 +109,24 @@ def normalize_invoice_number(value) -> tuple[str, str]:
     return display, display.upper()
 
 
+def normalize_e_inv_number(value) -> str | None:
+    """Keep the external reference as exact digits, including leading zeros.
+
+    JSON numbers cannot reliably carry 21 digits. Callers must supply text so a
+    rounded/scientific numeric value can never become an apparently valid ref.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise InvoiceValidationError('E-Inv Number must be entered as text containing 1 to 21 digits.')
+    value = value.strip()
+    if not value:
+        return None
+    if not value.isascii() or not value.isdigit() or len(value) > 21:
+        raise InvoiceValidationError('E-Inv Number must contain 1 to 21 digits, or remain blank.')
+    return value
+
+
 def parse_bool(value, *, default: bool = False) -> bool:
     if value is None or value == "":
         return default
@@ -400,6 +418,7 @@ def _header_from_payload(payload: dict) -> dict:
     return {
         "invoice_number": number,
         "invoice_number_norm": norm,
+        "e_inv_number": normalize_e_inv_number(payload.get('e_inv_number')),
         "invoice_date": optional_date(payload.get("invoice_date"), "Invoice Date") or business_today(),
         "currency": clean_text(payload.get("currency") or "SAR", max_length=3).upper(),
         "gr_status": "REVIEW" if parse_bool(payload.get("receipt"), default=False) else "NO",
@@ -663,7 +682,8 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
             entity_id=invoice.id,
             reference=invoice.invoice_number,
             summary=f"Invoice {invoice.invoice_number} created with {len(rows)} line(s).",
-            metadata={"line_count": len(rows), "total_value": f"{total.quantize(MONEY_QUANTUM):.3f}", "bulk": bool(bulk),
+            metadata={"line_count": len(rows), "e_inv_number": invoice.e_inv_number,
+                      "total_value": f"{total.quantize(MONEY_QUANTUM):.3f}", "bulk": bool(bulk),
                       "invoice_classification": "NEW",
                       "opening_classifications": [{"operations_line_id": row["operations_line_id"],
                           "mode": row["invoice_mode"], "invoice_qty": row["invoice_qty"],
@@ -688,7 +708,8 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
             from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
             db.session.add(InvoicePayment(payment_ref=next_serial_reference('IPY'), invoice_id=invoice.id, status='PAID',
                 payment_date=invoice.payment_date, actor_user_id=actor_user.id, actor_name=actor_user.username))
-        record_history(invoice, actor_user, 'INVOICE_CREATED', {}, {'invoice_number':invoice.invoice_number,'line_count':len(rows),
+        record_history(invoice, actor_user, 'INVOICE_CREATED', {}, {'invoice_number':invoice.invoice_number,
+            'e_inv_number':invoice.e_inv_number,'line_count':len(rows),
             'delivery_classifications': [{'operations_line_id':str(row['operations_line_id']),
                 'classification':'NEW'} for row in rows]})
         created.append(invoice)
@@ -734,6 +755,7 @@ def _save_direct_customer_group(group, actor_user):
         raise InvoiceValidationError(f'Invoice number already exists: {number}.')
     items, finances = _direct_selection(actor_user, rows, lock=True)
     invoice = Invoice(invoice_number=number, invoice_number_norm=norm, invoice_date=when,
+        e_inv_number=normalize_e_inv_number(group.get('e_inv_number')),
         currency='SAR', customer_name=metadata['customer_name'], city=metadata['city'],
         customer_reference=metadata['customer_reference'], status='ACTIVE', gr_status='NO', paid=False,
         created_by_user_id=actor_user.id, updated_by_user_id=actor_user.id)
@@ -756,7 +778,7 @@ def _save_direct_customer_group(group, actor_user):
             sales_rep_name_snapshot=optional_text(actor_user.username, max_length=200))
         db.session.add(line); issued.append(line)
     db.session.flush()
-    details = {'invoice_number': number, 'operation_type': 'direct_customers',
+    details = {'invoice_number': number, 'e_inv_number': invoice.e_inv_number, 'operation_type': 'direct_customers',
         'customer_name': invoice.customer_name, 'city': invoice.city, 'customer_reference': invoice.customer_reference,
         'line_count': len(rows), 'currency': 'SAR', 'total_qty': str(invoice.total_qty),
         'lines': [{'invoice_line_id': str(line.id), 'line_ref': line.line_ref,

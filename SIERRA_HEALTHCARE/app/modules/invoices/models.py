@@ -44,6 +44,7 @@ class Invoice(db.Model):
             "AND deletion_reference IS NOT NULL AND deletion_request_key IS NOT NULL)",
             name="ck_invoices_deletion_audit"),
         CheckConstraint("invoice_number_norm = upper(btrim(invoice_number))", name="ck_invoices_number_norm"),
+        CheckConstraint("e_inv_number IS NULL OR e_inv_number ~ '^[0-9]{1,21}$'", name="ck_invoices_e_inv_number"),
         CheckConstraint("status IN ('ACTIVE','CANCELLED')", name="ck_invoices_status"),
         Index("ix_invoices_created_id", "created_at", "id"),
         Index("ix_invoices_status_created", "status", "created_at", "id"),
@@ -66,6 +67,8 @@ class Invoice(db.Model):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     invoice_number: Mapped[str] = mapped_column(String(160), nullable=False)
     invoice_number_norm: Mapped[str] = mapped_column(String(160), nullable=False)
+    # External electronic reference only; no fiscal/QR validity is inferred.
+    e_inv_number: Mapped[str | None] = mapped_column(String(21), nullable=True)
     receipt: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     asn_number: Mapped[str | None] = mapped_column(Text, nullable=True)
     gr_number: Mapped[str | None] = mapped_column(Text, nullable=True)

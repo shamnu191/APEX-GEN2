@@ -107,7 +107,8 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
                                   request_type, status, response_ref, response_date,
                                   remarks, comparisons, draft=False, revision=None, requester_remarks=None, hospital=None, include_internal_details=False,
                                   celiac_area=None, number_of_meals=None, number_of_breads=None, replacement_allowed=None, delivery_location=None, box_size=None,
-                                  request_type_code=None, po_context_rows=None, delivery_timing=None, preparation=False):
+                                  request_type_code=None, po_context_rows=None, delivery_timing=None, preparation=False,
+                                  explicit_shortage_decisions=False):
     """Render group-aware original requirements and exact selected batches.
 
     Every physical item is listed once, and its selected batch quantities must
@@ -255,7 +256,21 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
             rows.append(['Total Selected Quantity', '', '', _qty(sum(int(b['selected_qty']) for b in details))])
             story.append(_table(['Batch Number', 'MFG', 'EXP', 'Quantity'], rows,
                                 [208,104,104,103], styles, num_cols={3}))
-    decisions = [(index, group.get('status') or '—', group.get('remarks') or '') for index, group in enumerate(comparisons, 1)]
+    decisions = []
+    for index, group in enumerate(comparisons, 1):
+        if explicit_shortage_decisions:
+            saved_decisions = group.get('shortage_decisions')
+            if saved_decisions is not None:
+                decisions.extend((index, decision['status'], decision['note']) for decision in saved_decisions)
+                continue
+            # Celiac preparation distinguishes an outstanding allocation from
+            # a confirmed Warehouse decision. A blank note is never a shortage.
+            if not int(group.get('shortage_qty') or 0) or not str(group.get('remarks') or '').strip():
+                continue
+            note = f"Confirmed unavailable coverage: {_qty(group['shortage_qty'])}. {str(group['remarks']).strip()}"
+        else:
+            note = group.get('remarks') or ''
+        decisions.append((index, group.get('status') or '—', note))
     if decisions:
         _add_section(story, 'Response decisions and remarks', styles, min_height=90)
         story.append(_table(['Original / Group', 'Response Status', 'Relevant Remarks'],
@@ -280,6 +295,45 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
     return buf.getvalue()
 
 
+def _submitted_celiac_shortages(request_row, offer, comparisons):
+    """Read the immutable submitted decision, never a subsequently edited draft.
+
+    One bounded JSON projection supplies all visible requested lines. Historical
+    responses without the explicit snapshot keep their established PDF behavior.
+    """
+    if not getattr(offer, 'celiac_holding_response', False):
+        return None
+    from sqlalchemy import select
+    from SIERRA_HEALTHCARE.app.extensions import db
+    from .models import CeliacResponsePreparation
+    snapshot = db.session.scalar(select(CeliacResponsePreparation.state['submitted_response']).where(
+        CeliacResponsePreparation.delivery_request_id == request_row.id,
+        CeliacResponsePreparation.workflow_cycle == offer.workflow_cycle,
+        CeliacResponsePreparation.offer_id == offer.id))
+    submitted_version = snapshot.get('offer_version') if isinstance(snapshot, dict) else None
+    # Requester approval, rejection and a request for changes advance the offer
+    # version without replacing its submitted proposal. A later Warehouse
+    # submission replaces this snapshot in the same transaction as the proposal.
+    if (not isinstance(snapshot, dict) or str(snapshot.get('offer_id')) != str(offer.id)
+            or type(submitted_version) is not int
+            or not 1 <= submitted_version <= int(offer.version)):
+        return None
+    shortages = {str(value['request_line_id']): value for value in snapshot.get('shortages', [])}
+    for group in comparisons:
+        decisions = []
+        for original in group['originals']:
+            line = original['line']
+            decision = shortages.get(str(line.id))
+            if not decision or not str(decision.get('reason') or '').strip() or int(decision.get('quantity') or 0) <= 0:
+                continue
+            label = f"PO Line {_clean(getattr(line.operations_entry, 'line_number', None))} · {line.item.item_name}"
+            note = f"{label}\nConfirmed unavailable coverage: {_qty(decision['quantity'])}. {decision['reason']}"
+            decisions.append({'status': 'Partial Supply' if int(decision['covered_qty']) else 'Unable to Supply',
+                              'note': note})
+        group['shortage_decisions'] = decisions
+    return snapshot
+
+
 def build_delivery_request_summary_pdf(view, suggestions=()):
     request_row = view.request
     is_celiac = getattr(request_row, 'request_type', None) == 'CELIAC'
@@ -291,6 +345,7 @@ def build_delivery_request_summary_pdf(view, suggestions=()):
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.comparison import proposal_comparison, requester_comparison
     offer_by_line = {int(row.delivery_request_line_id):row for row in offer.lines}
     comparisons = requester_comparison(proposal_comparison(lines, offer_by_line, suggestions))
+    submitted = _submitted_celiac_shortages(request_row, offer, comparisons) if is_celiac else None
     po_refs=[]
     for line in lines:
         op = line.operations_entry
@@ -306,7 +361,8 @@ def build_delivery_request_summary_pdf(view, suggestions=()):
         request_type=request_row.request_type_label,status=request_row.status_label,
         request_type_code=getattr(request_row, 'request_type', None),
         response_ref=offer.offer_ref,response_date=offer.response_at,
-        remarks=offer.warehouse_reply_remarks or '',comparisons=comparisons,
+        remarks=submitted.get('remarks', '') if submitted is not None else offer.warehouse_reply_remarks or '',
+        comparisons=comparisons, explicit_shortage_decisions=submitted is not None,
         revision=int(offer.version),
         requester_remarks=request_row.remarks,
         hospital=(getattr(request_row, 'hospital_name', None) if is_celiac else

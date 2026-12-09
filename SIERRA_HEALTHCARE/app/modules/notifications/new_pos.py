@@ -92,10 +92,8 @@ def _recipient_rows(event_ids, now):
              OperationsOrderLine.supervisor_user_id == User.id))
     line_scope = or_(User.is_admin.is_(True), User.staff_access.is_(True),
                      and_(assignment, ~delivery_cost_operations_line_predicate()))
-    permission = exists(select(UserModulePermission.id).where(
-        UserModulePermission.user_id == User.id,
-        UserModulePermission.permission_key == 'operations_order_tracking',
-        or_(UserModulePermission.can_view.is_(True), UserModulePermission.can_edit.is_(True))))
+    from apex_runtime.submodule_access import activity_user_condition
+    permission = activity_user_condition('healthcare', 'operations_order_tracking', 'view')
     system_disabled = exists(select(UserNotificationPreference.id).where(
         UserNotificationPreference.user_id == User.id,
         UserNotificationPreference.module_key == 'OPERATIONS',

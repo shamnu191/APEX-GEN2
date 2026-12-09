@@ -495,6 +495,11 @@ def dispatch_pending(limit=50, *, fail_after_apply=False):
             results['failed'] += 1
             continue
         for identifier, event_id, protocol in ids:
+            if protocol == 'access-v1':
+                from apex_runtime.access_exchange import deliver_event
+                acknowledgement = deliver_event(event_id, fail_after_apply=fail_after_apply)
+                results['failed' if acknowledgement['pending'] else 'delivered'] += 1
+                continue
             if protocol == 'shipment-v1':
                 from apex_runtime.shipment_exchange import deliver_event
                 acknowledgement = deliver_event(event_id, fail_after_apply=fail_after_apply)

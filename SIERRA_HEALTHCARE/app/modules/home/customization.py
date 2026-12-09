@@ -356,6 +356,10 @@ def financial_values_allowed(user, perms: dict[str, bool] | None = None) -> bool
 
 
 def widget_authorized(user, definition: WidgetDefinition, perms: dict[str, bool] | None = None) -> bool:
+    from apex_runtime.home_access import widget_source_allowed
+    from SIERRA_HEALTHCARE.app.core.workspaces import current_workspace
+    if not widget_source_allowed(user, current_workspace(), definition.key):
+        return False
     if definition.navigation_key:
         current = widget_registry(user).get(definition.key)
         return bool(current and current.navigation_key == definition.navigation_key

@@ -221,16 +221,13 @@ def _recipient_ids(session, db, roots, workspace):
         # Candidate recipients are narrowed by the existing grant rows before
         # building any source query. Each canonical provider still applies its
         # complete Edit/View, Sales, supplier and department rules afterwards.
-        policy = module('core.permissions', workspace)
         keys = {key for p in _catalog(workspace).values() if provider_root(p)[0] in other_roots
             for key in p.permission_keys}
-        expanded = {alias for key in keys for alias in policy.LEGACY_PERMISSION_ALIASES.get(key, (key,))}
-        Permission = module('core.models', workspace).UserModulePermission
-        granted = select(Permission.user_id).where(Permission.permission_key.in_(expanded),
-            or_(Permission.can_view.is_(True), Permission.can_edit.is_(True)))
+        from .submodule_access import activity_user_condition
+        granted = [activity_user_condition(workspace, key, 'view') for key in sorted(keys)]
         administrators = module('core.security', workspace).administrator_user_condition()
         users.update(session.scalars(select(User.id).where(User.is_active.is_(True),
-            User.access_status=='ACTIVE', or_(administrators, User.id.in_(granted)))))
+            User.access_status=='ACTIVE', or_(administrators, *granted))))
     for root, ids in roots.items():
         provider_ids=[p.id for p in _catalog(workspace).values() if provider_root(p)[0]==root]
         users.update(session.scalars(select(N.recipient_user_id).where(N.action_provider.in_(provider_ids),

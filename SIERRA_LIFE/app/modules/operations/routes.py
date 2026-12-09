@@ -58,6 +58,15 @@ from SIERRA_LIFE.app.modules.operations.sales_assignment_policy import assignmen
 
 bp = Blueprint("operations", __name__, url_prefix="/operations", template_folder="templates")
 PERMISSION_KEY = "operations_order_tracking"
+
+
+@bp.context_processor
+def sales_order_access_context():
+    from SIERRA_LIFE.app.federation import WORKSPACE
+    from apex_runtime.submodule_access import endpoint_access
+    return {'sales_order_request_allowed': endpoint_access(current_user, WORKSPACE,
+        'operations.create_order_tracking_entry', method='POST')}
+
 operations_view_required = permission_required(PERMISSION_KEY, "view")
 operations_edit_required = permission_required(PERMISSION_KEY, "edit")
 

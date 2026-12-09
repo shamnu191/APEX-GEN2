@@ -8,7 +8,7 @@ from sqlalchemy.orm import selectinload
 from SIERRA_HEALTHCARE.app.core.models import User, UserModulePermission, AuditEvent, SalesProfile
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.extensions import csrf, db
-from SIERRA_HEALTHCARE.app.independent.database import target, local_status, new_session
+from SIERRA_HEALTHCARE.app.independent.database import target, local_status, new_session, database_identity
 from .models import FederationAuthCode, FederationLoginSession
 from .transport import authenticate_request, response_mac, encoded, RemoteError
 
@@ -16,15 +16,21 @@ bp=Blueprint('federation_api',__name__,url_prefix='/_integration/v1')
 
 def digest(value):return hashlib.sha256(value.encode()).hexdigest()
 
-def identity_data(user):
+def identity_data(user, access=None):
+    from apex_runtime.user_access import central_access_state
+    from sqlalchemy.orm import object_session
+    access = access or central_access_state(user, bootstrap=False, session=object_session(user))
     profile=user.sales_profile
     return {'id':user.id,'username':user.username,
         'display_name':str(profile.display_name if profile and profile.display_name else user.username),
         'email':user.email,'is_active':bool(user.is_active),
         'access_status':user.access_status,'is_admin':bool(user.is_admin),'staff_access':bool(user.staff_access),
-        'is_factory_account':bool(user.is_factory_account),'auth_version':int(user.auth_version or 1),
+        'is_factory_account':bool(access['life']),'auth_version':int(user.auth_version or 1),
+        'life_access':bool(access['life']),'life_access_revision':access['life_access_revision'],
+        'life_access_initialized':access['life_access_initialized'],'life_legacy_entitled':access['life_legacy_entitled'],
+        'life_access_status':access['life_access_status'],
         'must_change_password':bool(user.must_change_password),'appearance_theme':user.appearance_theme,
-        'healthcare_access':bool(user.is_admin or user.staff_access or (profile and profile.active and profile.enabled))}
+        'healthcare_access':bool(access['healthcare'])}
 
 def require_central_admin(payload):
     if target()!='life':raise RemoteError('Administrative target must be Sierra Life.',400)
@@ -36,13 +42,21 @@ def require_central_admin(payload):
     if not user:raise RemoteError('The selected central identity does not exist.',400)
     return admin,user
 
-def grants_snapshot(identity):
+def grants_snapshot(identity, principal=None):
+    """Compatibility read for record-scope tools, using current row grants."""
     from SIERRA_HEALTHCARE.app.independent.models import LifeIdentity
-    from SIERRA_HEALTHCARE.app.independent.registry import permission_keys
-    rows=db.session.execute(select(UserModulePermission.permission_key,UserModulePermission.can_view,UserModulePermission.can_edit)
-        .join(LifeIdentity,LifeIdentity.user_id==UserModulePermission.user_id)
-        .where(LifeIdentity.healthcare_identity_id==identity,UserModulePermission.permission_key.in_(permission_keys())))
-    return {r.permission_key:[bool(r.can_view),bool(r.can_edit)] for r in rows}
+    from apex_runtime.user_access import local_grants
+    from apex_runtime.submodule_access import rows, effective_capabilities
+    local_id=db.session.scalar(select(LifeIdentity.user_id).where(LifeIdentity.healthcare_identity_id==identity))
+    actor=db.session.get(User,local_id) if local_id else None
+    if actor is None:return {}
+    grants=local_grants(actor,principal=principal); result={}
+    for definition in rows('life'):
+        for key,capability in effective_capabilities(definition,grants.get(definition['key'])).items():
+            value=result.setdefault(key,[False,False])
+            value[0]=bool(value[0] or capability.get('view') or capability.get('edit'))
+            value[1]=bool(value[1] or capability.get('edit'))
+    return result
 
 def permissions_read(payload):
     admin,user=require_central_admin(payload)
@@ -55,36 +69,14 @@ def permissions_read(payload):
     profile=actor.sales_profile if actor else None
     role='ADMIN' if actor and actor.is_admin else 'STAFF' if actor and actor.staff_access else profile.sales_role if profile and profile.enabled and profile.active else 'MODULE_ONLY'
     supervisor=db.session.scalar(select(LifeIdentity.healthcare_identity_id).where(LifeIdentity.user_id==profile.supervisor_user_id)) if profile and profile.supervisor_user_id else None
-    return {'instance':local_status()['instance'],'keys':permission_keys(), 'grants':grants_snapshot(user.id),
+    return {'instance':local_status()['instance'],'keys':permission_keys(), 'grants':grants_snapshot(user.id,user),
         'labels':{p.key:p.group.title()+' · '+p.label for p in PERMISSION_REGISTRY if p.key in permission_keys()},
         'role':role,'supervisor_identity':supervisor,'shared_admin':bool(user.is_admin)}
 
 def permissions_write(payload):
-    admin,user=require_central_admin(payload)
-    from SIERRA_HEALTHCARE.app.independent.identity import local_actor,grant
-    from SIERRA_HEALTHCARE.app.independent.registry import permission_keys
-    if not user.is_active or user.access_status!='ACTIVE' or not user.is_factory_account or user.is_admin:
-        raise RemoteError('Select an active non-Administrator Factory Account.',400)
-    keys=permission_keys();values=payload.get('grants',{})
-    if not isinstance(values,dict) or set(values)-set(keys):raise RemoteError('Unknown Life permission.',400)
-    if any(not isinstance(v,list) or len(v)!=2 or any(type(x) is not bool for x in v) for v in values.values()):
-        raise RemoteError('Invalid permission capabilities.',400)
-    if payload.get('instance')!=local_status()['instance']:raise RemoteError('Destination database changed.',409)
-    db.session.execute(text('select pg_advisory_xact_lock(hashtext(:key))'),{'key':f'life-permissions:{user.id}'})
-    actor=local_actor(db.session,user);db.session.flush()
-    db.session.scalar(select(User).where(User.id==actor.id).with_for_update())
-    old=grants_snapshot(user.id)
-    if old!=payload.get('expected'):raise RemoteError('Permissions changed after review. Reload before saving.',409)
-    changes={}
-    for k in keys:
-        v=values.get(k,[False,False]);v=[v[0] or v[1],v[1]]
-        if old.get(k,[False,False])!=v:
-            grant(db.session,actor,k,*v);changes[k]={'before':old.get(k,[False,False]),'after':v}
-    audit_actor=local_actor(db.session,admin)
-    db.session.add(AuditEvent(module='admin',action='central_life_permissions',actor_id=audit_actor.id,
-        summary='Healthcare Admin updated independent Life permissions through authenticated API.',
-        event_metadata={'central_admin':admin.id,'identity_id':user.id,'changes':changes}))
-    db.session.commit();return {'ok':True}
+    require_central_admin(payload)
+    raise RemoteError('Use the unified User Access matrix to save workspace submodule permissions.',409)
+
 
 def roles_write(payload):
     admin,user=require_central_admin(payload)
@@ -92,7 +84,7 @@ def roles_write(payload):
     from SIERRA_HEALTHCARE.app.independent.models import LifeIdentity
     role=payload.get('role');sup=int(payload.get('supervisor_identity') or 0)
     if role not in {'MODULE_ONLY','STAFF','ADMIN','SUPERVISOR','SALESMAN'}:raise RemoteError('Invalid Life business role.',400)
-    if user.is_admin or not user.is_factory_account or not user.is_active or user.access_status!='ACTIVE':raise RemoteError('Select an active non-Administrator Factory Account.',400)
+    if user.is_admin:raise RemoteError('The shared Administrator role is protected.',400)
     actor=local_actor(db.session,user);db.session.flush()
     db.session.scalar(select(User).where(User.id==actor.id).with_for_update())
     profile=actor.sales_profile;supervisor_id=None
@@ -142,7 +134,7 @@ def scopes_write(payload):
     from SIERRA_HEALTHCARE.app.modules.factory.models import FactorySupplierAccess
     from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
     from .models import LifeFactoryAccessPolicy
-    if user.is_admin or not user.is_factory_account:raise RemoteError('Select a non-Administrator Factory Account.',400)
+    if user.is_admin:raise RemoteError('The shared Administrator role is protected.',400)
     if payload.get('instance')!=local_status()['instance']:raise RemoteError('Destination changed. Reload the page.',409)
     mode=payload.get('mode');ids=payload.get('supplier_ids',[])
     if mode not in {'RESTRICTED','ALL'} or not isinstance(ids,list) or len(ids)>500 or any(type(x) is not int for x in ids):raise RemoteError('Invalid Factory scope.',400)
@@ -178,6 +170,9 @@ def operate(operation,payload):
         if not row:db.session.add(IntercompanyPeer(workspace=peer,instance_id=payload['source_instance']));db.session.commit()
         return {'ok':True}
     if operation=='events':
+        if payload.get('envelope', {}).get('protocol') == 'access-v1':
+            from apex_runtime.access_exchange import apply
+            return apply(payload['envelope'],payload['signature'])
         if payload.get('envelope', {}).get('protocol') == 'shipment-v1':
             from apex_runtime.shipment_exchange import apply
             return apply(payload['envelope'], payload['signature'])
@@ -201,9 +196,12 @@ def operate(operation,payload):
         if operation=='identity/users':
             ids=payload.get('ids',[])
             if not isinstance(ids,list) or len(ids)>1000 or any(type(x) is not int or x<=0 for x in ids):raise RemoteError('Invalid bounded identity lookup.',400)
-            return {'instance':local_status()['instance'],'users':[identity_data(u) for u in db.session.scalars(select(User).options(selectinload(User.sales_profile)).where(User.id.in_(ids)))]}
+            users=list(db.session.scalars(select(User).options(selectinload(User.sales_profile)).where(User.id.in_(ids))))
+            from apex_runtime.user_access import central_access_states
+            access=central_access_states(users)
+            return {'instance':database_identity(db.session.connection(),'healthcare'),'users':[identity_data(u,access.get(u.id)) for u in users]}
         if operation=='identity/admins':
-            ids=list(db.session.scalars(select(User.id).where(User.is_admin.is_(True),User.is_active.is_(True),User.access_status=='ACTIVE',User.is_factory_account.is_(True)).order_by(User.id).limit(10001)))
+            ids=list(db.session.scalars(select(User.id).where(User.is_admin.is_(True),User.is_active.is_(True),User.access_status=='ACTIVE').order_by(User.id).limit(10001)))
             if len(ids)>10000:raise RemoteError('Administrator lookup limit exceeded.',409)
             return {'ids':ids}
         if operation=='identity/session/exchange':
@@ -224,7 +222,8 @@ def operate(operation,payload):
                     or not secrets.compare_digest(code.challenge,digest(verifier))
                     or not user or int(raw_code.split('.',1)[0])!=int(user.auth_version or 1)):
                 raise RemoteError('The login code is invalid or expired. Sign in again.',401)
-            if not user.is_active or user.access_status!='ACTIVE' or not user.is_factory_account or user.must_change_password:
+            from apex_runtime.user_access import central_access_state
+            if not user.is_active or user.access_status!='ACTIVE' or not central_access_state(user,bootstrap=False)['life'] or user.must_change_password:
                 raise RemoteError('Sierra Life access is unavailable.',403)
             code.consumed_at=utcnow()
             token=issue_credential(db.session,user,reuse_token=payload.get('token'))
@@ -253,7 +252,7 @@ def operate(operation,payload):
                     if row:row.revoked_at=utcnow();store.commit()
                     return {'ok':True}
                 user=store.get(User,row.user_id) if row else None
-                active=bool(credential_valid(row,user) and user.is_factory_account and not user.must_change_password)
+                active=bool(credential_valid(row,user) and not user.must_change_password)
                 if active and row.expires_at<utcnow()+RENEW_BELOW:
                     renew_credential(token,user,store=store)
                 return {'active':active,'user':identity_data(user) if active else None}
@@ -262,7 +261,8 @@ def operate(operation,payload):
             hashed=token_digest(payload.get('token'))
             record=db.session.get(FederationLoginSession,hashed) if hashed else None
             user=db.session.get(User,record.user_id) if record else None
-            valid=bool(credential_valid(record,user) and user.is_factory_account and not user.must_change_password)
+            from apex_runtime.user_access import central_access_state
+            valid=bool(credential_valid(record,user) and central_access_state(user,bootstrap=False)['life'] and not user.must_change_password)
             value=payload.get('password','')
             return {'valid':bool(valid and isinstance(value,str) and 0<len(value)<=256 and user.check_password(value))}
         if operation=='settings/sender':
@@ -270,6 +270,12 @@ def operate(operation,payload):
             row=db.session.get(ERPEmailSender,1)
             return {'sender':{k:getattr(row,k) for k in ('enabled','provider','sender_email','display_name','verification_note')}|{'verified_at':row.verified_at.isoformat() if row.verified_at else None} if row else None}
     if here=='life':
+        if operation in {'control/access/read','control/access/catalog'}:
+            from apex_runtime.user_access import read_life_access
+            return read_life_access(payload,catalog_only=operation.endswith('/catalog'))
+        if operation=='control/access/entitlements':
+            from apex_runtime.user_access import life_entitlements
+            return life_entitlements(payload)
         if operation in {'control/navigation/read','control/navigation/write','control/tables/catalog','control/tables/read','control/tables/write'}:
             from .settings import operate_settings
             return operate_settings(operation,payload)
@@ -298,8 +304,10 @@ def service(operation):
         nonce,payload=authenticate_request();result=operate(operation,payload)
     except RemoteError as exc:
         db.session.rollback();result={'error':str(exc)};status=exc.status
+    except PermissionError as exc:
+        db.session.rollback();result={'error':str(exc)[:400]};status=403
     except (ValueError,KeyError,TypeError) as exc:
-        db.session.rollback();result={'error':str(exc)[:400]};status=400
+        db.session.rollback();result={'error':str(exc)[:400]};status=getattr(exc,'status_code',400)
     except Exception:
         db.session.rollback();current_app.logger.exception('Integration operation failed: %s',operation)
         result={'error':'The integration operation failed; inspect the destination application log and retry.'};status=503

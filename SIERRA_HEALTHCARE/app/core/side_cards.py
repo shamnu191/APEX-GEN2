@@ -38,16 +38,16 @@ CATALOG = {
 INVOICE_KEYS = frozenset('invoices.' + key for key in (
     'list_invoices', 'bags_tender', 'direct_purchase', 'formula_tender',
     'celiac_tender', 'low_protein_tender', 'gluten_free_tender', 'marketplace', 'hospital_po', 'direct_customers', 'cancelled'))
-INVOICE_FIELDS = ('invoice_number operation_type invoice_date gr_status po_number facility_name area item_count '
+INVOICE_FIELDS = ('invoice_number e_inv_number operation_type invoice_date gr_status po_number facility_name area item_count '
                   'total_quantity invoice_value asn_proforma_number asn_delivery_date rgr_number '
                   'marketplace_reference gr_number nupco_invoice_number payment_status next_action pending_days transfer_out_reference physical_delivery_status '
                   'customer_name city customer_reference')
 for _invoice_key in INVOICE_KEYS:
     CATALOG[_invoice_key] = ('invoice_number', ['operation_type', 'invoice_date', 'next_action'], INVOICE_FIELDS)
-DIRECT_INVOICE_FIELDS = ('invoice_number operation_type invoice_date customer_name city customer_reference po_number '
+DIRECT_INVOICE_FIELDS = ('invoice_number e_inv_number operation_type invoice_date customer_name city customer_reference po_number '
     'item_count total_quantity invoice_value gr_status payment_status next_action pending_days transfer_out_reference physical_delivery_status')
 CATALOG['invoices.direct_customers'] = ('invoice_number', ['customer_name', 'city', 'next_action'], DIRECT_INVOICE_FIELDS)
-CANCELLED_INVOICE_FIELDS = ('invoice_number operation_type invoice_date customer_name city customer_reference po_number '
+CANCELLED_INVOICE_FIELDS = ('invoice_number e_inv_number operation_type invoice_date customer_name city customer_reference po_number '
     'pre_cancellation_qty pre_cancellation_value record_status cancelled_at cancelled_by cancel_reason deleted_at deleted_by deletion_reason transfer_out_reference next_action')
 CATALOG['invoices.cancelled'] = ('invoice_number', ['operation_type', 'cancelled_at', 'next_action'], CANCELLED_INVOICE_FIELDS)
 INVOICE_FIELD_ALIASES = {'reference': 'invoice_number', 'po': 'po_number', 'created_date': 'invoice_date',
@@ -59,7 +59,7 @@ SALES_KEY = "operations.order_tracking"
 SALES_FIELD_ALIASES = {"location": "facility_name", "delivery_type": "delivery_mode", "line_count": "item_count", "po_number": "reference"}
 LABELS.update({"item_count":"Line Count", "invoiced_qty":"Effective Invoiced Qty", "po_value":"PO Value", "stock_availability":"Stock Availability", "facility_type":"Facility Type", "hospital":"Customer / Destination"})
 LABELS["marketplace_asn_po"] = "ASN PO"
-LABELS.update({'invoice_number': 'Invoice Number', 'operation_type': 'Operation Type', 'invoice_date': 'Invoice Date',
+LABELS.update({'invoice_number': 'Invoice Number', 'e_inv_number': 'E-Inv Number', 'operation_type': 'Operation Type', 'invoice_date': 'Invoice Date',
                'gr_status': 'GR Status', 'total_quantity': 'Total Quantity', 'invoice_value': 'Invoice Value',
                'asn_proforma_number': 'ASN / Proforma Number', 'asn_delivery_date': 'ASN Delivery Date',
                'rgr_number': 'RGR Number', 'marketplace_reference': 'Marketplace Reference',

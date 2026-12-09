@@ -1,0 +1,3095 @@
+{
+  "healthcare": [
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "delivery_requests.approval_"
+      ],
+      "edit_keys": [
+        "delivery_request_approval",
+        "delivery_request_approval_approve",
+        "delivery_request_approval_reject",
+        "delivery_request_approval_return",
+        "delivery_request_approval_edit"
+      ],
+      "endpoint": "delivery_requests.approval_list",
+      "key": "delivery_requests.approval_list",
+      "label": "Delivery Request Approval",
+      "legacy_edit_keys": [
+        "delivery_request_approval",
+        "delivery_request_approval_history",
+        "delivery_request_approval_approve",
+        "delivery_request_approval_reject",
+        "delivery_request_approval_return",
+        "delivery_request_approval_edit"
+      ],
+      "legacy_view_keys": [
+        "delivery_request_approval",
+        "delivery_request_approval_history",
+        "delivery_request_approval_approve",
+        "delivery_request_approval_reject",
+        "delivery_request_approval_return",
+        "delivery_request_approval_edit"
+      ],
+      "module_key": "delivery_request_approval",
+      "module_label": "Delivery Request Approval",
+      "module_order": 15,
+      "navigation_key": "delivery_requests.approval_list",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "delivery_request_approval",
+        "delivery_request_approval_history"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "tasks."
+      ],
+      "edit_keys": [
+        "tasks_team"
+      ],
+      "endpoint": "tasks.list_tasks",
+      "key": "tasks.list_tasks",
+      "label": "Tasks",
+      "legacy_edit_keys": [
+        "tasks_team"
+      ],
+      "legacy_view_keys": [
+        "tasks_team"
+      ],
+      "module_key": "tasks",
+      "module_label": "Tasks",
+      "module_order": 90,
+      "navigation_key": "tasks.list_tasks",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "tasks_team"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "admin.dashboard"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "admin_audit"
+      ],
+      "endpoint": "admin.dashboard",
+      "key": "admin.dashboard",
+      "label": "Dashboard / Audit",
+      "legacy_edit_keys": [
+        "admin_audit"
+      ],
+      "legacy_view_keys": [
+        "admin_audit"
+      ],
+      "module_key": "admin",
+      "module_label": "Admin Control",
+      "module_order": 120,
+      "navigation_key": "admin.dashboard",
+      "order": 20,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "admin_audit"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "admin.stock_activity"
+      ],
+      "edit_keys": [
+        "admin_stock_activity"
+      ],
+      "endpoint": "admin.stock_activity",
+      "key": "admin.stock_activity",
+      "label": "Stock Activity",
+      "legacy_edit_keys": [
+        "admin_stock_activity"
+      ],
+      "legacy_view_keys": [
+        "admin_stock_activity"
+      ],
+      "module_key": "admin",
+      "module_label": "Admin Control",
+      "module_order": 120,
+      "navigation_key": "admin.stock_activity",
+      "order": 40,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "admin_stock_activity"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "celiac_denominations."
+      ],
+      "edit_keys": [
+        "celiac_denominations"
+      ],
+      "endpoint": "celiac_denominations.index",
+      "key": "celiac_denominations.index",
+      "label": "Item Celiac Denomination",
+      "legacy_edit_keys": [
+        "celiac_denominations"
+      ],
+      "legacy_view_keys": [
+        "celiac_denominations"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "celiac_denominations.index",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "celiac_denominations"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "minimum_stock."
+      ],
+      "edit_keys": [
+        "minimum_stock"
+      ],
+      "endpoint": "minimum_stock.list_levels",
+      "key": "minimum_stock.list_levels",
+      "label": "Minimum Stock Levels",
+      "legacy_edit_keys": [
+        "minimum_stock"
+      ],
+      "legacy_view_keys": [
+        "minimum_stock"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "minimum_stock.list_levels",
+      "order": 10,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "minimum_stock"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "items."
+      ],
+      "edit_keys": [
+        "items"
+      ],
+      "endpoint": "items.list_items",
+      "key": "items.list_items",
+      "label": "Item Master",
+      "legacy_edit_keys": [
+        "items"
+      ],
+      "legacy_view_keys": [
+        "items"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "items.list_items",
+      "order": 20,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "items"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "suppliers."
+      ],
+      "edit_keys": [
+        "suppliers"
+      ],
+      "endpoint": "suppliers.list_suppliers",
+      "key": "suppliers.list_suppliers",
+      "label": "Supplier Master",
+      "legacy_edit_keys": [
+        "suppliers"
+      ],
+      "legacy_view_keys": [
+        "suppliers"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "suppliers.list_suppliers",
+      "order": 30,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "suppliers"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "po_types."
+      ],
+      "edit_keys": [
+        "po_types",
+        "po_types_create",
+        "po_types_edit",
+        "po_types_status"
+      ],
+      "endpoint": "po_types.list_types",
+      "key": "po_types.list_types",
+      "label": "PO Type",
+      "legacy_edit_keys": [
+        "po_types",
+        "po_types_create",
+        "po_types_edit",
+        "po_types_status"
+      ],
+      "legacy_view_keys": [
+        "po_types",
+        "po_types_create",
+        "po_types_edit",
+        "po_types_status"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "po_types.list_types",
+      "order": 40,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "po_types"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "facility_types."
+      ],
+      "edit_keys": [
+        "facility_types",
+        "facility_types_create",
+        "facility_types_edit",
+        "facility_types_status"
+      ],
+      "endpoint": "facility_types.list_types",
+      "key": "facility_types.list_types",
+      "label": "Facility Types",
+      "legacy_edit_keys": [
+        "facility_types",
+        "facility_types_create",
+        "facility_types_edit",
+        "facility_types_status"
+      ],
+      "legacy_view_keys": [
+        "facility_types",
+        "facility_types_create",
+        "facility_types_edit",
+        "facility_types_status"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "facility_types.list_types",
+      "order": 50,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "facility_types"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "item_types."
+      ],
+      "edit_keys": [
+        "item_types"
+      ],
+      "endpoint": "item_types.list_item_types",
+      "key": "item_types.list_item_types",
+      "label": "Item Type Master",
+      "legacy_edit_keys": [
+        "item_types"
+      ],
+      "legacy_view_keys": [
+        "item_types"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "item_types.list_item_types",
+      "order": 60,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "item_types"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "hospitals."
+      ],
+      "edit_keys": [
+        "hospital_list"
+      ],
+      "endpoint": "hospitals.list_hospitals",
+      "key": "hospitals.list_hospitals",
+      "label": "Hospital List",
+      "legacy_edit_keys": [
+        "hospital_list"
+      ],
+      "legacy_view_keys": [
+        "hospital_list"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "hospitals.list_hospitals",
+      "order": 70,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "hospital_list"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "hospital_codes."
+      ],
+      "edit_keys": [
+        "hospital_codes",
+        "hospital_codes_import"
+      ],
+      "endpoint": "hospital_codes.list_codes",
+      "key": "hospital_codes.list_codes",
+      "label": "Hospital Codes",
+      "legacy_edit_keys": [
+        "hospital_codes",
+        "hospital_codes_export",
+        "hospital_codes_import"
+      ],
+      "legacy_view_keys": [
+        "hospital_codes",
+        "hospital_codes_export",
+        "hospital_codes_import"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "hospital_codes.list_codes",
+      "order": 80,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "hospital_codes",
+        "hospital_codes_export"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "warehouses."
+      ],
+      "edit_keys": [
+        "warehouses"
+      ],
+      "endpoint": "warehouses.list_warehouses",
+      "key": "warehouses.list_warehouses",
+      "label": "Warehouse Master",
+      "legacy_edit_keys": [
+        "warehouses"
+      ],
+      "legacy_view_keys": [
+        "warehouses"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "warehouses.list_warehouses",
+      "order": 90,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "warehouses"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "locations."
+      ],
+      "edit_keys": [
+        "locations"
+      ],
+      "endpoint": "locations.list_locations",
+      "key": "locations.list_locations",
+      "label": "Location Master",
+      "legacy_edit_keys": [
+        "locations"
+      ],
+      "legacy_view_keys": [
+        "locations"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "locations.list_locations",
+      "order": 100,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "locations"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.list_inventory",
+        "inventory.inventory_details"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "inventory"
+      ],
+      "endpoint": "inventory.list_inventory",
+      "key": "inventory.list_inventory",
+      "label": "Inventory",
+      "legacy_edit_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "legacy_view_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.list_inventory",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.inventory_summary",
+        "inventory.inventory_summary_details",
+        "inventory.export_inventory_summary"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [],
+      "endpoint": "inventory.inventory_summary",
+      "key": "inventory.inventory_summary",
+      "label": "Inventory Summary",
+      "legacy_edit_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "legacy_view_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.inventory_summary",
+      "order": 10,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "expired_return."
+      ],
+      "edit_keys": [
+        "inventory_expired_return",
+        "inventory_expired_return_create",
+        "inventory_expired_return_confirm"
+      ],
+      "endpoint": "expired_return.index",
+      "key": "expired_return.index",
+      "label": "Expired Return",
+      "legacy_edit_keys": [
+        "inventory_expired_return",
+        "inventory_expired_return_create",
+        "inventory_expired_return_confirm"
+      ],
+      "legacy_view_keys": [
+        "inventory_expired_return",
+        "inventory_expired_return_create",
+        "inventory_expired_return_confirm"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "expired_return.index",
+      "order": 20,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory_expired_return"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "expired_stock."
+      ],
+      "edit_keys": [
+        "inventory_expired_stock",
+        "inventory_expired_clearance"
+      ],
+      "endpoint": "expired_stock.index",
+      "key": "expired_stock.index",
+      "label": "Expired Stock",
+      "legacy_edit_keys": [
+        "inventory_expired_stock",
+        "inventory_expired_clearance"
+      ],
+      "legacy_view_keys": [
+        "inventory_expired_stock",
+        "inventory_expired_clearance"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "expired_stock.index",
+      "order": 30,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory_expired_stock"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "item_commitments."
+      ],
+      "edit_keys": [],
+      "endpoint": "item_commitments.index",
+      "key": "item_commitments.index",
+      "label": "Item Booked/Hold Report",
+      "legacy_edit_keys": [
+        "inventory_booked_hold_report"
+      ],
+      "legacy_view_keys": [
+        "inventory_booked_hold_report"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "item_commitments.index",
+      "order": 40,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory_booked_hold_report"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.item_analysis",
+        "inventory.item_analysis_details",
+        "inventory.export_item_analysis"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [],
+      "endpoint": "inventory.item_analysis",
+      "key": "inventory.item_analysis",
+      "label": "Item Analysis",
+      "legacy_edit_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "legacy_view_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.item_analysis",
+      "order": 50,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.movement_history",
+        "inventory.movement_history_details",
+        "inventory.export_movement_history"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [],
+      "endpoint": "inventory.movement_history",
+      "key": "inventory.movement_history",
+      "label": "Movement History",
+      "legacy_edit_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "legacy_view_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.movement_history",
+      "order": 60,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "inventory_entry_list."
+      ],
+      "edit_keys": [],
+      "endpoint": "inventory_entry_list.index",
+      "key": "inventory_entry_list.index",
+      "label": "Entry List",
+      "legacy_edit_keys": [
+        "inventory_entry_list"
+      ],
+      "legacy_view_keys": [
+        "inventory_entry_list"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory_entry_list.index",
+      "order": 70,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory_entry_list"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.add_receipt"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "direct_stock_entry"
+      ],
+      "endpoint": "inventory.add_receipt",
+      "key": "inventory.add_receipt",
+      "label": "Direct Inventory Entry",
+      "legacy_edit_keys": [
+        "direct_stock_entry"
+      ],
+      "legacy_view_keys": [
+        "direct_stock_entry"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.add_receipt",
+      "order": 80,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "direct_stock_entry"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.allocate_pending_batch",
+        "inventory.allocate_pending_line",
+        "inventory.allocate_direct_batch_route"
+      ],
+      "active_prefixes": [
+        "inventory.pending_allocation"
+      ],
+      "edit_keys": [
+        "pending_allocation"
+      ],
+      "endpoint": "inventory.pending_allocation",
+      "key": "inventory.pending_allocation",
+      "label": "Pending Allocation",
+      "legacy_edit_keys": [
+        "pending_allocation"
+      ],
+      "legacy_view_keys": [
+        "pending_allocation"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.pending_allocation",
+      "order": 90,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "pending_allocation"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "warehouse_receipts.",
+        "local_factory_receiving."
+      ],
+      "edit_keys": [
+        "warehouse_receipt"
+      ],
+      "endpoint": "warehouse_receipts.list_receipts",
+      "key": "warehouse_receipts.list_receipts",
+      "label": "Warehouse Receipt",
+      "legacy_edit_keys": [
+        "warehouse_receipt"
+      ],
+      "legacy_view_keys": [
+        "warehouse_receipt"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "warehouse_receipts.list_receipts",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "warehouse_receipt"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "delivery_requests.list_requests",
+        "delivery_requests.request_details",
+        "delivery_requests.prepare_offer"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "warehouse_delivery_requests"
+      ],
+      "endpoint": "delivery_requests.list_requests",
+      "key": "delivery_requests.list_requests",
+      "label": "Delivery Requests",
+      "legacy_edit_keys": [
+        "warehouse_delivery_requests"
+      ],
+      "legacy_view_keys": [
+        "warehouse_delivery_requests"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "delivery_requests.list_requests",
+      "order": 10,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "warehouse_delivery_requests"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "damage_reports."
+      ],
+      "edit_keys": [],
+      "endpoint": "damage_reports.list_reports",
+      "key": "damage_reports.list_reports",
+      "label": "Damage Reports",
+      "legacy_edit_keys": [
+        "damage_reports"
+      ],
+      "legacy_view_keys": [
+        "damage_reports"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "damage_reports.list_reports",
+      "order": 20,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "damage_reports"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "shortage_reports."
+      ],
+      "edit_keys": [],
+      "endpoint": "shortage_reports.list_reports",
+      "key": "shortage_reports.list_reports",
+      "label": "Shortage Report",
+      "legacy_edit_keys": [
+        "shortage_reports"
+      ],
+      "legacy_view_keys": [
+        "shortage_reports"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "shortage_reports.list_reports",
+      "order": 30,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "shortage_reports"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "warehouse_stock_holdings."
+      ],
+      "edit_keys": [
+        "warehouse_stock_holdings",
+        "warehouse_holding_create",
+        "warehouse_holding_release",
+        "warehouse_holding_cancel",
+        "warehouse_holding_transfer"
+      ],
+      "endpoint": "warehouse_stock_holdings.list_holdings",
+      "key": "healthcare:warehouse_stock_holdings.list_holdings",
+      "label": "Celiac Holding",
+      "legacy_edit_keys": [
+        "warehouse_stock_holdings",
+        "warehouse_holding_create",
+        "warehouse_holding_release",
+        "warehouse_holding_cancel",
+        "warehouse_holding_transfer"
+      ],
+      "legacy_view_keys": [
+        "warehouse_stock_holdings",
+        "warehouse_holding_create",
+        "warehouse_holding_release",
+        "warehouse_holding_cancel",
+        "warehouse_holding_transfer"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "warehouse_stock_holdings.list_holdings",
+      "order": 40,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "warehouse_stock_holdings"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "transfer_out.",
+        "customer_delivery."
+      ],
+      "edit_keys": [
+        "transfer_out",
+        "transfer_return",
+        "customer_delivery"
+      ],
+      "endpoint": "transfer_out.list_transfers",
+      "key": "transfer_out.list_transfers",
+      "label": "Transfer Out",
+      "legacy_edit_keys": [
+        "transfer_out",
+        "transfer_return",
+        "customer_delivery"
+      ],
+      "legacy_view_keys": [
+        "transfer_out",
+        "transfer_return",
+        "customer_delivery"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "transfer_out.list_transfers",
+      "order": 50,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "transfer_out",
+        "transfer_return",
+        "customer_delivery"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.request_cancellation_page",
+        "procurement.my_order_details"
+      ],
+      "active_prefixes": [
+        "procurement.my_orders",
+        "procurement_update."
+      ],
+      "edit_keys": [
+        "procurement_my_orders"
+      ],
+      "endpoint": "procurement.my_orders",
+      "key": "procurement.my_orders",
+      "label": "Order Request",
+      "legacy_edit_keys": [
+        "procurement_my_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_my_orders"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.my_orders",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_my_orders"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.new_order_request",
+        "procurement.prepare_order_preview"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "procurement_create_po"
+      ],
+      "endpoint": "procurement.new_order_request",
+      "key": "procurement.new_order_request",
+      "label": "Create PO",
+      "legacy_edit_keys": [
+        "procurement_create_po"
+      ],
+      "legacy_view_keys": [
+        "procurement_create_po"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.new_order_request",
+      "order": 10,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_create_po"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.pending_orders",
+        "procurement.po_email",
+        "procurement.email_preview"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "procurement_pending_orders"
+      ],
+      "endpoint": "procurement.pending_orders",
+      "key": "procurement.pending_orders",
+      "label": "Pending Orders",
+      "legacy_edit_keys": [
+        "procurement_pending_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_pending_orders"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.pending_orders",
+      "order": 20,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_pending_orders"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.open_orders"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "procurement_open_orders"
+      ],
+      "endpoint": "procurement.open_orders",
+      "key": "procurement.open_orders",
+      "label": "Open Orders",
+      "legacy_edit_keys": [
+        "procurement_open_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_open_orders"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.open_orders",
+      "order": 30,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_open_orders"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.multi_po_dispatch_page"
+      ],
+      "active_prefixes": [
+        "ready_to_ship."
+      ],
+      "edit_keys": [
+        "procurement_ready_to_ship",
+        "procurement_ready_stage",
+        "procurement_ready_release",
+        "procurement_ready_dispatch",
+        "procurement_ready_multi_dispatch"
+      ],
+      "endpoint": "ready_to_ship.list_ready",
+      "key": "ready_to_ship.list_ready",
+      "label": "Ready to Ship",
+      "legacy_edit_keys": [
+        "procurement_ready_to_ship",
+        "procurement_ready_history",
+        "procurement_ready_stage",
+        "procurement_ready_release",
+        "procurement_ready_dispatch",
+        "procurement_ready_multi_dispatch"
+      ],
+      "legacy_view_keys": [
+        "procurement_ready_to_ship",
+        "procurement_ready_history",
+        "procurement_ready_stage",
+        "procurement_ready_release",
+        "procurement_ready_dispatch",
+        "procurement_ready_multi_dispatch"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "ready_to_ship.list_ready",
+      "order": 40,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_ready_to_ship",
+        "procurement_ready_history"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.shortfall_orders"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "procurement_shortfall_orders"
+      ],
+      "endpoint": "procurement.shortfall_orders",
+      "key": "procurement.shortfall_orders",
+      "label": "Shortfall Orders",
+      "legacy_edit_keys": [
+        "procurement_shortfall_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_shortfall_orders"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.shortfall_orders",
+      "order": 50,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_shortfall_orders"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "shipments."
+      ],
+      "edit_keys": [
+        "procurement_upcoming_shipments"
+      ],
+      "endpoint": "shipments.upcoming_shipments",
+      "key": "shipments.upcoming_shipments",
+      "label": "Shipments",
+      "legacy_edit_keys": [
+        "procurement_upcoming_shipments"
+      ],
+      "legacy_view_keys": [
+        "procurement_upcoming_shipments"
+      ],
+      "module_key": "shipments",
+      "module_label": "Shipments",
+      "module_order": 40,
+      "navigation_key": "shipments.upcoming_shipments",
+      "order": 60,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_upcoming_shipments"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.purchase_orders"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "procurement_purchase_orders"
+      ],
+      "endpoint": "procurement.purchase_orders",
+      "key": "procurement.purchase_orders",
+      "label": "Purchase Orders",
+      "legacy_edit_keys": [
+        "procurement_purchase_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_purchase_orders"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.purchase_orders",
+      "order": 70,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_purchase_orders"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "delivery_requests.request_page",
+        "delivery_requests.create_request"
+      ],
+      "active_prefixes": [
+        "operations.order_tracking",
+        "operations.full_view",
+        "operations.line_details"
+      ],
+      "edit_keys": [
+        "operations_order_tracking",
+        "sales_doe_post",
+        "sales_doe_reverse",
+        "sales_penalty_manage"
+      ],
+      "endpoint": "operations.order_tracking",
+      "key": "operations.order_tracking",
+      "label": "Sales Orders",
+      "legacy_edit_keys": [
+        "operations_order_tracking",
+        "sales_doe_post",
+        "sales_doe_reverse",
+        "sales_penalty_manage"
+      ],
+      "legacy_view_keys": [
+        "operations_order_tracking",
+        "sales_doe_post",
+        "sales_doe_reverse",
+        "sales_penalty_manage"
+      ],
+      "module_key": "operations",
+      "module_label": "Operations",
+      "module_order": 10,
+      "navigation_key": "operations.order_tracking",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "operations_order_tracking"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "asn_booking."
+      ],
+      "edit_keys": [
+        "operations_asn",
+        "asn_create",
+        "asn_upload",
+        "asn_allocate",
+        "asn_status",
+        "asn_date",
+        "asn_cancel",
+        "asn_deliver"
+      ],
+      "endpoint": "asn_booking.index",
+      "key": "asn_booking.index",
+      "label": "ASN Booking",
+      "legacy_edit_keys": [
+        "operations_asn",
+        "asn_create",
+        "asn_upload",
+        "asn_allocate",
+        "asn_status",
+        "asn_date",
+        "asn_cancel",
+        "asn_deliver"
+      ],
+      "legacy_view_keys": [
+        "operations_asn",
+        "asn_create",
+        "asn_upload",
+        "asn_allocate",
+        "asn_status",
+        "asn_date",
+        "asn_cancel",
+        "asn_deliver"
+      ],
+      "module_key": "operations",
+      "module_label": "Operations",
+      "module_order": 10,
+      "navigation_key": "asn_booking.index",
+      "order": 10,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "operations_asn"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "operations_stock_holdings."
+      ],
+      "edit_keys": [
+        "operations_stock_holdings",
+        "operations_holding_create",
+        "operations_holding_release",
+        "operations_holding_cancel",
+        "operations_holding_transfer",
+        "operations_holding_reconcile"
+      ],
+      "endpoint": "operations_stock_holdings.list_holdings",
+      "key": "operations_stock_holdings.list_holdings",
+      "label": "Stock Holding",
+      "legacy_edit_keys": [
+        "operations_stock_holdings",
+        "operations_holding_create",
+        "operations_holding_release",
+        "operations_holding_cancel",
+        "operations_holding_transfer",
+        "operations_holding_reconcile"
+      ],
+      "legacy_view_keys": [
+        "operations_stock_holdings",
+        "operations_holding_create",
+        "operations_holding_release",
+        "operations_holding_cancel",
+        "operations_holding_transfer",
+        "operations_holding_reconcile"
+      ],
+      "module_key": "operations",
+      "module_label": "Operations",
+      "module_order": 10,
+      "navigation_key": "operations_stock_holdings.list_holdings",
+      "order": 20,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "operations_stock_holdings"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "auto_allocation."
+      ],
+      "edit_keys": [
+        "operations_booked_qty"
+      ],
+      "endpoint": "auto_allocation.hub",
+      "key": "auto_allocation.hub",
+      "label": "Auto Allocation",
+      "legacy_edit_keys": [
+        "operations_booked_qty"
+      ],
+      "legacy_view_keys": [
+        "operations_booked_qty"
+      ],
+      "module_key": "operations",
+      "module_label": "Operations",
+      "module_order": 10,
+      "navigation_key": "auto_allocation.hub",
+      "order": 30,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "operations_booked_qty"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "operations.booked_qty",
+        "operations.lookup_bookable_lines",
+        "operations.create_bookings_bulk_route",
+        "operations.create_booking_route",
+        "operations.cancel_booking_route",
+        "operations.confirm_booking_delivery"
+      ],
+      "active_prefixes": [
+        "operations.booking_"
+      ],
+      "edit_keys": [
+        "operations_booked_qty"
+      ],
+      "endpoint": "operations.booked_qty",
+      "key": "operations.booked_qty",
+      "label": "Delivery Schedule",
+      "legacy_edit_keys": [
+        "operations_booked_qty"
+      ],
+      "legacy_view_keys": [
+        "operations_booked_qty"
+      ],
+      "module_key": "operations",
+      "module_label": "Operations",
+      "module_order": 10,
+      "navigation_key": "operations.booked_qty",
+      "order": 40,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "operations_booked_qty"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "delivery_requests.operations_requests",
+        "delivery_requests.operations_request_details",
+        "delivery_requests.requester_edit"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "operations_delivery_request"
+      ],
+      "endpoint": "delivery_requests.operations_requests",
+      "key": "delivery_requests.operations_requests",
+      "label": "My Delivery Requests",
+      "legacy_edit_keys": [
+        "operations_delivery_request"
+      ],
+      "legacy_view_keys": [
+        "operations_delivery_request"
+      ],
+      "module_key": "operations",
+      "module_label": "Operations",
+      "module_order": 10,
+      "navigation_key": "delivery_requests.operations_requests",
+      "order": 50,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "operations_delivery_request"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "delivery_notes."
+      ],
+      "edit_keys": [
+        "delivery_notes",
+        "delivery_notes_reconcile"
+      ],
+      "endpoint": "delivery_notes.list_notes",
+      "key": "delivery_notes.list_notes",
+      "label": "Delivery Notes",
+      "legacy_edit_keys": [
+        "delivery_notes",
+        "delivery_notes_export",
+        "delivery_notes_reconcile"
+      ],
+      "legacy_view_keys": [
+        "delivery_notes",
+        "delivery_notes_export",
+        "delivery_notes_reconcile"
+      ],
+      "module_key": "operations",
+      "module_label": "Operations",
+      "module_order": 10,
+      "navigation_key": "delivery_notes.list_notes",
+      "order": 60,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "delivery_notes",
+        "delivery_notes_export"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "request_report."
+      ],
+      "edit_keys": [],
+      "endpoint": "request_report.index",
+      "key": "request_report.index",
+      "label": "Request Report",
+      "legacy_edit_keys": [
+        "operations_request_report"
+      ],
+      "legacy_view_keys": [
+        "operations_request_report"
+      ],
+      "module_key": "operations",
+      "module_label": "Operations",
+      "module_order": 10,
+      "navigation_key": "request_report.index",
+      "order": 70,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "operations_request_report"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "invoices."
+      ],
+      "edit_keys": [
+        "invoices",
+        "invoices_gr",
+        "invoices_workflow",
+        "invoices_payment",
+        "invoices_remarks",
+        "invoices_cancel_partial",
+        "invoices_cancel_full",
+        "invoices_reconcile"
+      ],
+      "endpoint": "invoices.list_invoices",
+      "key": "invoices.list_invoices",
+      "label": "Invoices",
+      "legacy_edit_keys": [
+        "invoices",
+        "invoices_export",
+        "invoices_gr",
+        "invoices_workflow",
+        "invoices_payment",
+        "invoices_remarks",
+        "invoices_cancel_partial",
+        "invoices_cancel_full",
+        "invoices_reconcile"
+      ],
+      "legacy_view_keys": [
+        "invoices",
+        "invoices_export",
+        "invoices_gr",
+        "invoices_workflow",
+        "invoices_payment",
+        "invoices_remarks",
+        "invoices_cancel_partial",
+        "invoices_cancel_full",
+        "invoices_reconcile"
+      ],
+      "module_key": "invoices",
+      "module_label": "Invoicing",
+      "module_order": 30,
+      "navigation_key": "invoices.list_invoices",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "invoices",
+        "invoices_export"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.procurement_analytics",
+        "procurement.procurement_analytics_excel"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [],
+      "endpoint": "procurement.procurement_analytics",
+      "key": "procurement.procurement_analytics",
+      "label": "Procurement Analytics",
+      "legacy_edit_keys": [
+        "procurement_my_orders",
+        "procurement_create_po",
+        "procurement_pending_orders",
+        "procurement_open_orders",
+        "procurement_shortfall_orders",
+        "procurement_upcoming_shipments",
+        "procurement_purchase_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_my_orders",
+        "procurement_create_po",
+        "procurement_pending_orders",
+        "procurement_open_orders",
+        "procurement_shortfall_orders",
+        "procurement_upcoming_shipments",
+        "procurement_purchase_orders"
+      ],
+      "module_key": "analytics",
+      "module_label": "Analytics",
+      "module_order": 80,
+      "navigation_key": "procurement.procurement_analytics",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "warehouse_map."
+      ],
+      "edit_keys": [
+        "warehouse_3d"
+      ],
+      "endpoint": "warehouse_map.warehouse_map",
+      "key": "warehouse_map.warehouse_map",
+      "label": "3D Warehouse",
+      "legacy_edit_keys": [
+        "warehouse_3d"
+      ],
+      "legacy_view_keys": [
+        "warehouse_3d"
+      ],
+      "module_key": "warehouse_3d",
+      "module_label": "3D Warehouse",
+      "module_order": 70,
+      "navigation_key": "warehouse_map.warehouse_map",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "warehouse_3d"
+      ],
+      "workspaces": [
+        "healthcare"
+      ]
+    }
+  ],
+  "life": [
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "delivery_requests.approval_"
+      ],
+      "edit_keys": [
+        "delivery_request_approval",
+        "delivery_request_approval_approve",
+        "delivery_request_approval_reject",
+        "delivery_request_approval_return",
+        "delivery_request_approval_edit"
+      ],
+      "endpoint": "delivery_requests.approval_list",
+      "key": "delivery_requests.approval_list",
+      "label": "Delivery Request Approval",
+      "legacy_edit_keys": [
+        "delivery_request_approval",
+        "delivery_request_approval_history",
+        "delivery_request_approval_approve",
+        "delivery_request_approval_reject",
+        "delivery_request_approval_return",
+        "delivery_request_approval_edit"
+      ],
+      "legacy_view_keys": [
+        "delivery_request_approval",
+        "delivery_request_approval_history",
+        "delivery_request_approval_approve",
+        "delivery_request_approval_reject",
+        "delivery_request_approval_return",
+        "delivery_request_approval_edit"
+      ],
+      "module_key": "delivery_request_approval",
+      "module_label": "Delivery Request Approval",
+      "module_order": 15,
+      "navigation_key": "delivery_requests.approval_list",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "delivery_request_approval",
+        "delivery_request_approval_history"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "factory.order_requests",
+        "factory.order_details"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "factory_order_requests"
+      ],
+      "endpoint": "factory.order_requests",
+      "key": "factory.order_requests",
+      "label": "Order Request",
+      "legacy_edit_keys": [
+        "factory_order_requests"
+      ],
+      "legacy_view_keys": [
+        "factory_order_requests"
+      ],
+      "module_key": "factory",
+      "module_label": "Factory",
+      "module_order": 25,
+      "navigation_key": "factory.order_requests",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "factory_order_requests"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "factory.confirmed_orders",
+        "factory.confirmed_order_details"
+      ],
+      "active_prefixes": [
+        "factory_dispatch."
+      ],
+      "edit_keys": [
+        "factory_confirmed_orders"
+      ],
+      "endpoint": "factory.confirmed_orders",
+      "key": "factory.confirmed_orders",
+      "label": "Confirmed Orders",
+      "legacy_edit_keys": [
+        "factory_confirmed_orders"
+      ],
+      "legacy_view_keys": [
+        "factory_confirmed_orders"
+      ],
+      "module_key": "factory",
+      "module_label": "Factory",
+      "module_order": 25,
+      "navigation_key": "factory.confirmed_orders",
+      "order": 10,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "factory_confirmed_orders"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "tasks."
+      ],
+      "edit_keys": [
+        "tasks_team"
+      ],
+      "endpoint": "tasks.list_tasks",
+      "key": "tasks.list_tasks",
+      "label": "Tasks",
+      "legacy_edit_keys": [
+        "tasks_team"
+      ],
+      "legacy_view_keys": [
+        "tasks_team"
+      ],
+      "module_key": "tasks",
+      "module_label": "Tasks",
+      "module_order": 90,
+      "navigation_key": "tasks.list_tasks",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "tasks_team"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "minimum_stock."
+      ],
+      "edit_keys": [
+        "minimum_stock"
+      ],
+      "endpoint": "minimum_stock.list_levels",
+      "key": "minimum_stock.list_levels",
+      "label": "Minimum Stock Levels",
+      "legacy_edit_keys": [
+        "minimum_stock"
+      ],
+      "legacy_view_keys": [
+        "minimum_stock"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "minimum_stock.list_levels",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "minimum_stock"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "items."
+      ],
+      "edit_keys": [
+        "items"
+      ],
+      "endpoint": "items.list_items",
+      "key": "items.list_items",
+      "label": "Item Master",
+      "legacy_edit_keys": [
+        "items"
+      ],
+      "legacy_view_keys": [
+        "items"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "items.list_items",
+      "order": 10,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "items"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "suppliers."
+      ],
+      "edit_keys": [
+        "suppliers"
+      ],
+      "endpoint": "suppliers.list_suppliers",
+      "key": "suppliers.list_suppliers",
+      "label": "Supplier Master",
+      "legacy_edit_keys": [
+        "suppliers"
+      ],
+      "legacy_view_keys": [
+        "suppliers"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "suppliers.list_suppliers",
+      "order": 20,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "suppliers"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "po_types."
+      ],
+      "edit_keys": [
+        "po_types",
+        "po_types_create",
+        "po_types_edit",
+        "po_types_status"
+      ],
+      "endpoint": "po_types.list_types",
+      "key": "po_types.list_types",
+      "label": "PO Type",
+      "legacy_edit_keys": [
+        "po_types",
+        "po_types_create",
+        "po_types_edit",
+        "po_types_status"
+      ],
+      "legacy_view_keys": [
+        "po_types",
+        "po_types_create",
+        "po_types_edit",
+        "po_types_status"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "po_types.list_types",
+      "order": 30,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "po_types"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "item_types."
+      ],
+      "edit_keys": [
+        "item_types"
+      ],
+      "endpoint": "item_types.list_item_types",
+      "key": "item_types.list_item_types",
+      "label": "Item Type Master",
+      "legacy_edit_keys": [
+        "item_types"
+      ],
+      "legacy_view_keys": [
+        "item_types"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "item_types.list_item_types",
+      "order": 40,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "item_types"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "hospitals."
+      ],
+      "edit_keys": [
+        "hospital_list"
+      ],
+      "endpoint": "hospitals.list_hospitals",
+      "key": "hospitals.list_hospitals",
+      "label": "Hospital List",
+      "legacy_edit_keys": [
+        "hospital_list"
+      ],
+      "legacy_view_keys": [
+        "hospital_list"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "hospitals.list_hospitals",
+      "order": 50,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "hospital_list"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "hospital_codes."
+      ],
+      "edit_keys": [
+        "hospital_codes",
+        "hospital_codes_import"
+      ],
+      "endpoint": "hospital_codes.list_codes",
+      "key": "hospital_codes.list_codes",
+      "label": "Hospital Codes",
+      "legacy_edit_keys": [
+        "hospital_codes",
+        "hospital_codes_export",
+        "hospital_codes_import"
+      ],
+      "legacy_view_keys": [
+        "hospital_codes",
+        "hospital_codes_export",
+        "hospital_codes_import"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "hospital_codes.list_codes",
+      "order": 60,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "hospital_codes",
+        "hospital_codes_export"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "warehouses."
+      ],
+      "edit_keys": [
+        "warehouses"
+      ],
+      "endpoint": "warehouses.list_warehouses",
+      "key": "warehouses.list_warehouses",
+      "label": "Warehouse Master",
+      "legacy_edit_keys": [
+        "warehouses"
+      ],
+      "legacy_view_keys": [
+        "warehouses"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "warehouses.list_warehouses",
+      "order": 70,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "warehouses"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "locations."
+      ],
+      "edit_keys": [
+        "locations"
+      ],
+      "endpoint": "locations.list_locations",
+      "key": "locations.list_locations",
+      "label": "Location Master",
+      "legacy_edit_keys": [
+        "locations"
+      ],
+      "legacy_view_keys": [
+        "locations"
+      ],
+      "module_key": "master_data",
+      "module_label": "Master Data",
+      "module_order": 110,
+      "navigation_key": "locations.list_locations",
+      "order": 80,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "locations"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.list_inventory",
+        "inventory.inventory_details"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "inventory"
+      ],
+      "endpoint": "inventory.list_inventory",
+      "key": "inventory.list_inventory",
+      "label": "Inventory",
+      "legacy_edit_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "legacy_view_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.list_inventory",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.inventory_summary",
+        "inventory.inventory_summary_details",
+        "inventory.export_inventory_summary"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [],
+      "endpoint": "inventory.inventory_summary",
+      "key": "inventory.inventory_summary",
+      "label": "Inventory Summary",
+      "legacy_edit_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "legacy_view_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.inventory_summary",
+      "order": 10,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.item_analysis",
+        "inventory.item_analysis_details",
+        "inventory.export_item_analysis"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [],
+      "endpoint": "inventory.item_analysis",
+      "key": "inventory.item_analysis",
+      "label": "Item Analysis",
+      "legacy_edit_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "legacy_view_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.item_analysis",
+      "order": 20,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.movement_history",
+        "inventory.movement_history_details",
+        "inventory.export_movement_history"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [],
+      "endpoint": "inventory.movement_history",
+      "key": "inventory.movement_history",
+      "label": "Movement History",
+      "legacy_edit_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "legacy_view_keys": [
+        "inventory",
+        "direct_stock_entry",
+        "pending_allocation"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.movement_history",
+      "order": 30,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "inventory"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.add_receipt"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "direct_stock_entry"
+      ],
+      "endpoint": "inventory.add_receipt",
+      "key": "inventory.add_receipt",
+      "label": "Direct Inventory Entry",
+      "legacy_edit_keys": [
+        "direct_stock_entry"
+      ],
+      "legacy_view_keys": [
+        "direct_stock_entry"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.add_receipt",
+      "order": 40,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "direct_stock_entry"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "inventory.allocate_pending_batch",
+        "inventory.allocate_pending_line",
+        "inventory.allocate_direct_batch_route"
+      ],
+      "active_prefixes": [
+        "inventory.pending_allocation"
+      ],
+      "edit_keys": [
+        "pending_allocation"
+      ],
+      "endpoint": "inventory.pending_allocation",
+      "key": "inventory.pending_allocation",
+      "label": "Pending Allocation",
+      "legacy_edit_keys": [
+        "pending_allocation"
+      ],
+      "legacy_view_keys": [
+        "pending_allocation"
+      ],
+      "module_key": "inventory",
+      "module_label": "Inventory",
+      "module_order": 60,
+      "navigation_key": "inventory.pending_allocation",
+      "order": 50,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "pending_allocation"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "warehouse_receipts.",
+        "local_factory_receiving."
+      ],
+      "edit_keys": [
+        "warehouse_receipt"
+      ],
+      "endpoint": "warehouse_receipts.list_receipts",
+      "key": "warehouse_receipts.list_receipts",
+      "label": "Warehouse Receipt",
+      "legacy_edit_keys": [
+        "warehouse_receipt"
+      ],
+      "legacy_view_keys": [
+        "warehouse_receipt"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "warehouse_receipts.list_receipts",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "warehouse_receipt"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "delivery_requests.list_requests",
+        "delivery_requests.request_details",
+        "delivery_requests.prepare_offer"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "warehouse_delivery_requests"
+      ],
+      "endpoint": "delivery_requests.list_requests",
+      "key": "delivery_requests.list_requests",
+      "label": "Delivery Requests",
+      "legacy_edit_keys": [
+        "warehouse_delivery_requests"
+      ],
+      "legacy_view_keys": [
+        "warehouse_delivery_requests"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "delivery_requests.list_requests",
+      "order": 10,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "warehouse_delivery_requests"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "damage_reports."
+      ],
+      "edit_keys": [],
+      "endpoint": "damage_reports.list_reports",
+      "key": "damage_reports.list_reports",
+      "label": "Damage Reports",
+      "legacy_edit_keys": [
+        "damage_reports"
+      ],
+      "legacy_view_keys": [
+        "damage_reports"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "damage_reports.list_reports",
+      "order": 20,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "damage_reports"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "shortage_reports."
+      ],
+      "edit_keys": [],
+      "endpoint": "shortage_reports.list_reports",
+      "key": "shortage_reports.list_reports",
+      "label": "Shortage Report",
+      "legacy_edit_keys": [
+        "shortage_reports"
+      ],
+      "legacy_view_keys": [
+        "shortage_reports"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "shortage_reports.list_reports",
+      "order": 30,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "shortage_reports"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "warehouse_stock_holdings."
+      ],
+      "edit_keys": [
+        "warehouse_stock_holdings",
+        "warehouse_holding_create",
+        "warehouse_holding_release",
+        "warehouse_holding_cancel",
+        "warehouse_holding_transfer"
+      ],
+      "endpoint": "warehouse_stock_holdings.list_holdings",
+      "key": "life:warehouse_stock_holdings.list_holdings",
+      "label": "Holded Stock by Warehouse",
+      "legacy_edit_keys": [
+        "warehouse_stock_holdings",
+        "warehouse_holding_create",
+        "warehouse_holding_release",
+        "warehouse_holding_cancel",
+        "warehouse_holding_transfer"
+      ],
+      "legacy_view_keys": [
+        "warehouse_stock_holdings",
+        "warehouse_holding_create",
+        "warehouse_holding_release",
+        "warehouse_holding_cancel",
+        "warehouse_holding_transfer"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "warehouse_stock_holdings.list_holdings",
+      "order": 40,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "warehouse_stock_holdings"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "transfer_out."
+      ],
+      "edit_keys": [
+        "transfer_out",
+        "transfer_return"
+      ],
+      "endpoint": "transfer_out.list_transfers",
+      "key": "transfer_out.list_transfers",
+      "label": "Transfer Out",
+      "legacy_edit_keys": [
+        "transfer_out",
+        "transfer_return"
+      ],
+      "legacy_view_keys": [
+        "transfer_out",
+        "transfer_return"
+      ],
+      "module_key": "warehouse",
+      "module_label": "Warehouse",
+      "module_order": 50,
+      "navigation_key": "transfer_out.list_transfers",
+      "order": 50,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "transfer_out",
+        "transfer_return"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.request_cancellation_page",
+        "procurement.my_order_details"
+      ],
+      "active_prefixes": [
+        "procurement.my_orders",
+        "procurement_update."
+      ],
+      "edit_keys": [
+        "procurement_my_orders"
+      ],
+      "endpoint": "procurement.my_orders",
+      "key": "procurement.my_orders",
+      "label": "Order Request",
+      "legacy_edit_keys": [
+        "procurement_my_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_my_orders"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.my_orders",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_my_orders"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.new_order_request",
+        "procurement.prepare_order_preview"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "procurement_create_po"
+      ],
+      "endpoint": "procurement.new_order_request",
+      "key": "procurement.new_order_request",
+      "label": "Create PO",
+      "legacy_edit_keys": [
+        "procurement_create_po"
+      ],
+      "legacy_view_keys": [
+        "procurement_create_po"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.new_order_request",
+      "order": 10,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_create_po"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.pending_orders",
+        "procurement.po_email",
+        "procurement.email_preview"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "procurement_pending_orders"
+      ],
+      "endpoint": "procurement.pending_orders",
+      "key": "procurement.pending_orders",
+      "label": "Pending Orders",
+      "legacy_edit_keys": [
+        "procurement_pending_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_pending_orders"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.pending_orders",
+      "order": 20,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_pending_orders"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.open_orders"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "procurement_open_orders"
+      ],
+      "endpoint": "procurement.open_orders",
+      "key": "procurement.open_orders",
+      "label": "Open Orders",
+      "legacy_edit_keys": [
+        "procurement_open_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_open_orders"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.open_orders",
+      "order": 30,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_open_orders"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.multi_po_dispatch_page"
+      ],
+      "active_prefixes": [
+        "ready_to_ship."
+      ],
+      "edit_keys": [
+        "procurement_ready_to_ship",
+        "procurement_ready_stage",
+        "procurement_ready_release",
+        "procurement_ready_dispatch",
+        "procurement_ready_multi_dispatch"
+      ],
+      "endpoint": "ready_to_ship.list_ready",
+      "key": "ready_to_ship.list_ready",
+      "label": "Ready to Ship",
+      "legacy_edit_keys": [
+        "procurement_ready_to_ship",
+        "procurement_ready_history",
+        "procurement_ready_stage",
+        "procurement_ready_release",
+        "procurement_ready_dispatch",
+        "procurement_ready_multi_dispatch"
+      ],
+      "legacy_view_keys": [
+        "procurement_ready_to_ship",
+        "procurement_ready_history",
+        "procurement_ready_stage",
+        "procurement_ready_release",
+        "procurement_ready_dispatch",
+        "procurement_ready_multi_dispatch"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "ready_to_ship.list_ready",
+      "order": 40,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_ready_to_ship",
+        "procurement_ready_history"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.shortfall_orders"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "procurement_shortfall_orders"
+      ],
+      "endpoint": "procurement.shortfall_orders",
+      "key": "procurement.shortfall_orders",
+      "label": "Shortfall Orders",
+      "legacy_edit_keys": [
+        "procurement_shortfall_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_shortfall_orders"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.shortfall_orders",
+      "order": 50,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_shortfall_orders"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "shipments."
+      ],
+      "edit_keys": [
+        "procurement_upcoming_shipments"
+      ],
+      "endpoint": "shipments.upcoming_shipments",
+      "key": "shipments.upcoming_shipments",
+      "label": "Shipments",
+      "legacy_edit_keys": [
+        "procurement_upcoming_shipments"
+      ],
+      "legacy_view_keys": [
+        "procurement_upcoming_shipments"
+      ],
+      "module_key": "shipments",
+      "module_label": "Shipments",
+      "module_order": 40,
+      "navigation_key": "shipments.upcoming_shipments",
+      "order": 60,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_upcoming_shipments"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.purchase_orders"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "procurement_purchase_orders"
+      ],
+      "endpoint": "procurement.purchase_orders",
+      "key": "procurement.purchase_orders",
+      "label": "Purchase Orders",
+      "legacy_edit_keys": [
+        "procurement_purchase_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_purchase_orders"
+      ],
+      "module_key": "procurement",
+      "module_label": "Procurement",
+      "module_order": 20,
+      "navigation_key": "procurement.purchase_orders",
+      "order": 70,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement_purchase_orders"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "delivery_requests.request_page",
+        "delivery_requests.create_request"
+      ],
+      "active_prefixes": [
+        "operations.order_tracking",
+        "operations.full_view",
+        "operations.line_details"
+      ],
+      "edit_keys": [
+        "operations_order_tracking"
+      ],
+      "endpoint": "operations.order_tracking",
+      "key": "operations.order_tracking",
+      "label": "Sales Orders",
+      "legacy_edit_keys": [
+        "operations_order_tracking"
+      ],
+      "legacy_view_keys": [
+        "operations_order_tracking"
+      ],
+      "module_key": "operations",
+      "module_label": "Operations",
+      "module_order": 10,
+      "navigation_key": "operations.order_tracking",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "operations_order_tracking"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "operations.booked_qty",
+        "operations.lookup_bookable_lines",
+        "operations.create_bookings_bulk_route",
+        "operations.create_booking_route",
+        "operations.cancel_booking_route",
+        "operations.confirm_booking_delivery"
+      ],
+      "active_prefixes": [
+        "operations.booking_"
+      ],
+      "edit_keys": [
+        "operations_booked_qty"
+      ],
+      "endpoint": "operations.booked_qty",
+      "key": "operations.booked_qty",
+      "label": "Delivery Schedule",
+      "legacy_edit_keys": [
+        "operations_booked_qty"
+      ],
+      "legacy_view_keys": [
+        "operations_booked_qty"
+      ],
+      "module_key": "operations",
+      "module_label": "Operations",
+      "module_order": 10,
+      "navigation_key": "operations.booked_qty",
+      "order": 10,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "operations_booked_qty"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "delivery_requests.operations_requests",
+        "delivery_requests.operations_request_details",
+        "delivery_requests.requester_edit"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "operations_delivery_request"
+      ],
+      "endpoint": "delivery_requests.operations_requests",
+      "key": "delivery_requests.operations_requests",
+      "label": "My Delivery Requests",
+      "legacy_edit_keys": [
+        "operations_delivery_request"
+      ],
+      "legacy_view_keys": [
+        "operations_delivery_request"
+      ],
+      "module_key": "operations",
+      "module_label": "Operations",
+      "module_order": 10,
+      "navigation_key": "delivery_requests.operations_requests",
+      "order": 20,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "operations_delivery_request"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "invoices.list_invoices",
+        "invoices.full_view",
+        "invoices.invoice_details",
+        "invoices.invoice_quick_view",
+        "invoices.export_invoices"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [
+        "invoices"
+      ],
+      "endpoint": "invoices.list_invoices",
+      "key": "invoices.list_invoices",
+      "label": "Invoices",
+      "legacy_edit_keys": [
+        "invoices"
+      ],
+      "legacy_view_keys": [
+        "invoices"
+      ],
+      "module_key": "invoices",
+      "module_label": "Invoices",
+      "module_order": 30,
+      "navigation_key": "invoices.list_invoices",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "invoices"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [
+        "procurement.procurement_analytics",
+        "procurement.procurement_analytics_excel"
+      ],
+      "active_prefixes": [],
+      "edit_keys": [],
+      "endpoint": "procurement.procurement_analytics",
+      "key": "procurement.procurement_analytics",
+      "label": "Procurement Analytics",
+      "legacy_edit_keys": [
+        "procurement_my_orders",
+        "procurement_create_po",
+        "procurement_pending_orders",
+        "procurement_open_orders",
+        "procurement_shortfall_orders",
+        "procurement_upcoming_shipments",
+        "procurement_purchase_orders"
+      ],
+      "legacy_view_keys": [
+        "procurement_my_orders",
+        "procurement_create_po",
+        "procurement_pending_orders",
+        "procurement_open_orders",
+        "procurement_shortfall_orders",
+        "procurement_upcoming_shipments",
+        "procurement_purchase_orders"
+      ],
+      "module_key": "analytics",
+      "module_label": "Analytics",
+      "module_order": 80,
+      "navigation_key": "procurement.procurement_analytics",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "procurement"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    },
+    {
+      "active_endpoints": [],
+      "active_prefixes": [
+        "warehouse_map."
+      ],
+      "edit_keys": [
+        "warehouse_3d"
+      ],
+      "endpoint": "warehouse_map.warehouse_map",
+      "key": "warehouse_map.warehouse_map",
+      "label": "3D Warehouse",
+      "legacy_edit_keys": [
+        "warehouse_3d"
+      ],
+      "legacy_view_keys": [
+        "warehouse_3d"
+      ],
+      "module_key": "warehouse_3d",
+      "module_label": "3D Warehouse",
+      "module_order": 70,
+      "navigation_key": "warehouse_map.warehouse_map",
+      "order": 0,
+      "protected": false,
+      "self_service": false,
+      "view_keys": [
+        "warehouse_3d"
+      ],
+      "workspaces": [
+        "life"
+      ]
+    }
+  ]
+}

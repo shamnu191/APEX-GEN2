@@ -376,7 +376,7 @@ def _base_register(user, *, invoice_ids=None, include_delivery=True, include_tra
     marketplace_document_override=or_(marketplace_override,and_(historical_import,
         InvoiceWorkflow.marketplace_reference.is_not(None),MarketplaceSubmission.external_reference.is_not(None),
         InvoiceWorkflow.marketplace_reference!=MarketplaceSubmission.external_reference))
-    base=(select(Invoice.id.label('id'),Invoice.invoice_number,Invoice.invoice_date,Invoice.currency,Invoice.created_at,
+    base=(select(Invoice.id.label('id'),Invoice.invoice_number,Invoice.e_inv_number,Invoice.invoice_date,Invoice.currency,Invoice.created_at,
         Invoice.gr_status,Invoice.gr_received_at,or_(Invoice.paid,func.coalesce(InvoiceWorkflow.payment_status=='PAID',False)).label('paid'),
         case((historical_import,Invoice.payment_date),
             else_=func.coalesce(Invoice.payment_date,paid_record.payment_date)).label('payment_date'),Invoice.status,
@@ -497,7 +497,7 @@ def _filters_query(register,filters,*,include_queue=True):
                 OperationsOrderLine.line_number.ilike(pattern),InvoiceLine.sales_rep_name_snapshot.ilike(pattern),InvoiceLine.tender_snapshot.ilike(pattern),InvoiceLine.hospital_store_snapshot.ilike(pattern)))
             .limit(1).offset(0).exists())
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_transfer_reference_predicate
-        stmt=stmt.where(or_(item_match,invoice_transfer_reference_predicate(register.c.id,pattern),*[getattr(register.c,key).ilike(pattern) for key in ('invoice_number','po_number','facility','area','asn_number',
+        stmt=stmt.where(or_(item_match,invoice_transfer_reference_predicate(register.c.id,pattern),*[getattr(register.c,key).ilike(pattern) for key in ('invoice_number','e_inv_number','po_number','facility','area','asn_number',
             'proforma_number','rgr_number','marketplace_reference','gr_number','nupco_gr_number','nupco_invoice_number','sus_number','customer_name','city','customer_reference')]))
     for key in ('area','facility','po_number'):
         value=str(filters.get(key) or '').strip()[:200]
@@ -591,7 +591,7 @@ def _card(row,*,money=True):
     pending=row.get('action_pending_since')
     days=max(0,(business_today()-to_business_tz(pending).date()).days) if pending else None
     status=row['workflow_status']
-    card={key:row.get(key) for key in ('invoice_number','po_number','facility','area','customer_name','city','customer_reference','item_count','total_qty','gr_status',
+    card={key:row.get(key) for key in ('invoice_number','e_inv_number','po_number','facility','area','customer_name','city','customer_reference','item_count','total_qty','gr_status',
         'payment_status','asn_number','rgr_number','marketplace_reference','gr_number','nupco_gr_number','nupco_invoice_number','review_required')}
     card.update(id=str(row['id']),version=int(row['workflow_version']),total_qty=int(row['total_qty']),total_qty_exact=str(row['total_qty']),original_qty_exact=str(row['original_qty']),invoice_date=_iso(row['invoice_date']),invoice_date_display=_date_display(row['invoice_date']),
         pre_cancellation_qty_exact=str(row['pre_cancellation_qty']),pre_cancellation_qty=int(row['pre_cancellation_qty']),
@@ -2151,7 +2151,7 @@ def export_data(user,filters):
         ('Deleted By User ID','deleted_by_user_id','raw'),('Deletion Reason','deletion_reason','raw'),('Deletion Reference','deletion_reference','raw'),
         ('Invoice Quantity Including Cancellations','pre_cancellation_qty','raw'),
         ('Effective Invoice Workflow','workflow_families','families'),('Marketplace ASN PO','marketplace_asn_po','raw')]
-    append(register,['Invoice Number','Invoice Date','Operation Type','Facility','Area','PO Number','ASN / Proforma Number','ASN Delivery Date','GR Status',
+    append(register,['Invoice Number','E-Inv Number','Invoice Date','Operation Type','Facility','Area','PO Number','ASN / Proforma Number','ASN Delivery Date','GR Status',
         'RGR Number','RGR Added Date','Marketplace Reference','GR Number','NUPCO GR Number','NUPCO GR Added Date','NUPCO Invoice Number','NUPCO Invoice Added Date',
         'Issued Invoice Value Incl VAT','Effective Invoice Value Incl VAT','Currency','Payment Status','Payment Date','Current Workflow Status','Pending Days','Cancellation Status','Remarks']+[field[0] for field in extra_fields]+['Invoice Value Including Cancellations Incl VAT','Invoice ID'])
     append(items,['Invoice Number','Line Reference','PO Line','Item Code','Item Name','Original Qty','Effective Qty','Unit Price Excl VAT','VAT (%)','Issued Value Incl VAT','Effective Value Incl VAT','Issued Unit Price Incl VAT','Financial Review','Invoice ID','Invoice Line ID','Actual PO Type','PO Type ID','Effective Workflow','Marketplace ASN PO'])
@@ -2170,7 +2170,7 @@ def export_data(user,filters):
             append(remarks_sheet,[byid[int(rm.invoice_id)]['invoice_number'],rm.remark_ref,'Legacy author unconfirmed' if rm.legacy else rm.actor_name,_time_display(rm.created_at) or 'Date not recorded',rm.text,rm.legacy,str(rm.invoice_id)])
         for row in rows:
             c=_card(row,money=money)
-            append(register,[c['invoice_number'],c['invoice_date_display'],c['operation_label'],c['facility'],c['area'],c['po_number'],c['asn_proforma_number'],_date_display(row['asn_delivery_date']),c['gr_status_label'],
+            append(register,[c['invoice_number'],c['e_inv_number'],c['invoice_date_display'],c['operation_label'],c['facility'],c['area'],c['po_number'],c['asn_proforma_number'],_date_display(row['asn_delivery_date']),c['gr_status_label'],
                 row['rgr_number'],_date_display(row['rgr_added_at']),row['marketplace_reference'],row['gr_number'],row['nupco_gr_number'],_date_display(row['nupco_gr_added_at']),row['nupco_invoice_number'],_date_display(row['nupco_invoice_added_at']),
                 Decimal(c['issued_value']) if money else None,Decimal(c['invoice_value']) if money else None,c['currency'],c['payment_status'],_date_display(row['payment_date']),c['workflow_label'],c['pending_days'],c['cancellation_status'],'\n\n'.join(remarks[int(row['id'])])]
                 +[(_date_display(row[key]) if kind=='date' else _time_display(row[key]) if kind=='time' else REFERENCE_LABELS.get(row[key],row[key]) if kind=='reference' else ' + '.join(reference_rules.FAMILY_LABELS.get(f,f) for f in reference_rules.families_for(row)) if kind=='families' else c.get(key) if key=='hospital_portal_status' else row[key]) for label,key,kind in extra_fields]+[row['pre_cancellation_value'] if money else None,str(row['id'])])

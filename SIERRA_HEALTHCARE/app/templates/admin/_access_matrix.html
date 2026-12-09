@@ -1,0 +1,57 @@
+{% macro render_access_matrix(matrix_id, snapshot, disabled=false) %}
+<section class="uam295" id="{{ matrix_id }}" data-access-matrix data-editing="{{ '0' if disabled else '1' }}">
+  <script type="application/json" id="{{ matrix_id }}-snapshot">{{ snapshot|tojson }}</script>
+  <div class="uam-heading">
+    <div><p class="eyebrow">SUBMODULE ACCESS</p><h3>Workspace Permissions</h3><p>Edit includes View and the submodule's ordinary activities. Existing record restrictions still apply.</p></div>
+    <button class="btn btn-ghost btn-small" id="{{ matrix_id }}-refresh" type="button" data-access-refresh>Refresh Saved Access</button>
+  </div>
+  <p class="uam-admin-note" id="{{ matrix_id }}-admin-note" data-access-admin-note {% if not snapshot.protected_admin %}hidden{% endif %}>Protected Administrator access remains in effect. The selections below retain separately assigned submodule access.</p>
+  {% set review=namespace(required=false) %}
+  <div class="uam-workspace-summary" id="{{ matrix_id }}-summary">
+    {% for workspace, label in [('healthcare','Sierra Healthcare'),('life','Sierra Life')] %}
+    {% set state=snapshot.workspaces.get(workspace,{}) %}{% set count=namespace(value=0) %}
+    {% for key, access in state.get('levels',{}).items() %}{% if access.get('level','none') != 'none' %}{% set count.value=count.value+1 %}{% endif %}{% if access.get('mixed') %}{% set review.required=true %}{% endif %}{% endfor %}
+    <div class="uam-workspace-summary-item" data-workspace-summary="{{ workspace }}">
+      <strong>{{ label }}</strong><span id="{{ matrix_id }}-{{ workspace }}-count" data-access-count="{{ workspace }}">{{ count.value }} submodules enabled</span>
+      <span class="uam-sync-status{% if state.get('status') == 'PENDING' %} is-pending{% endif %}{% if state.get('error') or state.get('status') in ['FAILED','UNAVAILABLE'] %} is-error{% endif %}" id="{{ matrix_id }}-{{ workspace }}-status" data-access-status="{{ workspace }}" role="status">{{ state.get('error') or state.get('message') or state.get('status','')|replace('_',' ')|title }}</span>
+      <button type="button" class="btn btn-ghost btn-small" id="{{ matrix_id }}-{{ workspace }}-retry" data-access-retry="{{ workspace }}" {% if not state.get('retryable') %}hidden{% endif %}>Retry Synchronization</button>
+    </div>{% endfor %}
+  </div>
+  <div class="uam-filters">
+    <label class="form-field uam-search"><span>Find Submodule</span><input id="{{ matrix_id }}-search" data-access-search type="search" placeholder="Search main module or submodule" autocomplete="off"></label>
+    <label class="form-field"><span>Workspace</span><select id="{{ matrix_id }}-workspace-filter" data-access-workspace-filter><option value="all">Both workspaces</option><option value="healthcare">Sierra Healthcare</option><option value="life">Sierra Life</option></select></label>
+    <label class="form-field"><span>Show</span><select id="{{ matrix_id }}-grant-filter" data-access-grant-filter><option value="all">All submodules</option><option value="granted">Granted permissions</option><option value="none">No access</option><option value="review">Legacy review</option></select></label>
+  </div>
+  <div class="uam-bulk" id="{{ matrix_id }}-bulk" data-access-bulk-bar {% if disabled %}hidden{% endif %}>
+    {% for workspace, label in [('healthcare','Healthcare'),('life','Life')] %}
+    <div><span>{{ label }}</span>{% for mode, text in [('view','View All'),('edit','Edit All'),('clear','Clear All')] %}<button type="button" class="btn btn-ghost btn-small" id="{{ matrix_id }}-{{ workspace }}-{{ mode }}-all" data-access-bulk="{{ mode }}" data-workspace="{{ workspace }}" {% if disabled or not snapshot.get('can_edit',true) or not snapshot.workspaces.get(workspace,{}).get('writable',true) %}disabled{% endif %}>{{ text }}</button>{% endfor %}</div>
+    {% endfor %}
+  </div>
+  <div class="uam-table-wrap" id="{{ matrix_id }}-table-wrap">
+    <table class="erp-table uam-table" id="{{ matrix_id }}-table">
+      <colgroup><col class="uam-name-col"><col class="uam-permission-col"><col class="uam-permission-col"><col class="uam-permission-col"><col class="uam-permission-col"></colgroup>
+      <thead><tr><th rowspan="2" scope="col">Submodule</th><th colspan="2" scope="colgroup">Sierra Healthcare</th><th colspan="2" class="uam-life-boundary" scope="colgroup">Sierra Life</th></tr><tr><th scope="col">View</th><th scope="col">Edit</th><th class="uam-life-boundary" scope="col">View</th><th scope="col">Edit</th></tr></thead>
+      <tbody>
+      {% for group in snapshot.catalog %}
+        <tr class="uam-group" id="{{ matrix_id }}-group-{{ group.key }}" data-access-group="{{ group.key }}"><th colspan="5" scope="rowgroup">{{ group.label }}</th></tr>
+        {% for row in group.rows %}
+        <tr id="{{ matrix_id }}-row-{{ row.key }}" data-access-row="{{ row.key }}" data-access-group-key="{{ group.key }}" data-access-search-text="{{ (group.label ~ ' ' ~ row.label)|lower }}">
+          <th scope="row"><span class="uam-submodule-name">{{ row.label }}</span><span class="uam-review-flags">{% for workspace, label in [('healthcare','Healthcare'),('life','Life')] %}{% set access=snapshot.workspaces.get(workspace,{}).get('levels',{}).get(row.key,{}) %}<span class="uam-review-flag" id="{{ matrix_id }}-{{ workspace }}-review-{{ row.key }}" data-access-review="{{ workspace }}" title="Existing activity permissions remain unchanged until you choose View, Edit or No access." {% if not access.get('mixed') %}hidden{% endif %}>{{ label }} review</span>{% endfor %}</span></th>
+          {% for workspace, label in [('healthcare','Sierra Healthcare'),('life','Sierra Life')] %}
+          {% set definition=row.get(workspace) %}{% set state=snapshot.workspaces.get(workspace,{}) %}{% set access=state.get('levels',{}).get(row.key,{}) %}
+          {% for capability in ['view','edit'] %}
+          <td class="uam-permission-cell{% if workspace == 'life' and capability == 'view' %} uam-life-boundary{% endif %}">{% if definition %}<label class="uam-checkbox"><input id="{{ matrix_id }}-{{ workspace }}-{{ capability }}-{{ row.key }}" type="checkbox" data-access-workspace="{{ workspace }}" data-capability="{{ capability }}" data-definition-id="{{ definition.id }}" aria-label="{{ label }} {{ capability|title }} — {{ row.label }}" {% if access.get(capability) %}checked{% endif %} {% if disabled or not snapshot.get('can_edit',true) or not state.get('writable',true) or (capability == 'view' and access.get('edit')) %}disabled{% endif %}><span class="sr-only">{{ capability|title }}</span></label>{% endif %}</td>
+          {% endfor %}{% endfor %}
+        </tr>
+        {% endfor %}
+      {% endfor %}
+      <tr class="uam-empty" id="{{ matrix_id }}-no-results" data-access-no-results hidden><td colspan="5">No submodules match these filters. Your selections are preserved.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="uam-legacy-help" id="{{ matrix_id }}-legacy-help" data-access-legacy-help {% if not review.required %}hidden{% endif %}>Review marks identify existing mixed activity permissions. They remain unchanged until you explicitly choose a new level for that workspace.</p>
+  <dialog class="uam-confirm-dialog" id="{{ matrix_id }}-confirm-dialog" aria-labelledby="{{ matrix_id }}-confirm-title">
+    <form id="{{ matrix_id }}-confirm-form" method="dialog"><header><h3 id="{{ matrix_id }}-confirm-title" data-access-confirm-title>Confirm Permission Change</h3></header><p id="{{ matrix_id }}-confirm-message" data-access-confirm-message></p><footer><button id="{{ matrix_id }}-confirm-cancel" class="btn btn-ghost btn-small" value="cancel">Cancel</button><button id="{{ matrix_id }}-confirm-apply" class="btn btn-primary btn-small" value="confirm" data-access-confirm>Apply Changes</button></footer></form>
+  </dialog>
+</section>
+{% endmacro %}

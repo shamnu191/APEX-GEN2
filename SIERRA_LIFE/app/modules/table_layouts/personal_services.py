@@ -87,6 +87,15 @@ def require_active_user(user):
 
 
 def permitted_definition(table_key, user):
+    from apex_runtime.submodule_access import table_source_endpoint, endpoint_context
+    endpoint = table_source_endpoint(table_key, user, current_workspace())
+    if endpoint:
+        with endpoint_context(current_workspace(), endpoint):
+            return _permitted_definition(table_key, user)
+    return _permitted_definition(table_key, user)
+
+
+def _permitted_definition(table_key, user):
     require_active_user(user)
     raw = TABLE_REGISTRY.get(table_key)
     if raw is None:

@@ -14,8 +14,10 @@
     <button class="apex-tab" type="button" data-invoice-drawer-tab="lines">Invoice Lines ({{ lines|length }})</button>
   </div>
   <section data-invoice-drawer-panel="overview">
+    {% if not money_hidden %}<a id="invoiceQuickDownload-{{ invoice.id }}" class="btn btn-secondary" href="{{ url_for('invoices.invoice_pdf',invoice_id=invoice.id) }}" target="_blank" rel="noopener">Download Invoice</a>{% endif %}
     <div class="invoice-drawer-grid">
       <div><span>Invoice Number</span><strong class="mono">{{ invoice.invoice_number }}</strong></div>
+      <div id="invoiceQuickEInv-{{ invoice.id }}"><span>E-Inv Number</span><strong class="mono">{{ invoice.e_inv_number or '—' }}</strong></div>
       <div><span>Total Lines</span><strong>{{ lines|length }}</strong></div>
       <div><span>Total Quantity</span><strong>{{ '{:,}'.format(total_qty) }}</strong></div>
       {% if not money_hidden %}<div><span>Total Value</span><strong>{{ '{:,.3f}'.format(total_value) }}</strong></div>{% endif %}

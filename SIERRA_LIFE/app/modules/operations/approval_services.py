@@ -31,7 +31,11 @@ def approval_statement(user):
 def submit_sales_order(payload, actor):
     if not isinstance(payload,dict):raise OperationsValidationError('Invalid Sales Order submission.')
     scope=scope_for_user(actor)
-    if not scope.restricted or scope.sales_role not in {'SALESMAN','SUPERVISOR'} or not module_permissions(actor,'operations_order_tracking').view:
+    from SIERRA_LIFE.app.federation import WORKSPACE
+    from apex_runtime.submodule_access import endpoint_access
+    if (not scope.restricted or scope.sales_role not in {'SALESMAN','SUPERVISOR'}
+            or not module_permissions(actor,'operations_order_tracking').view
+            or not endpoint_access(actor, WORKSPACE, 'operations.create_order_tracking_entry', method='POST')):
         raise OperationsValidationError('Your account cannot submit a Sales Order approval request.')
     if sales_profile_for_user(actor) is None:
         raise OperationsValidationError('Your account has no active Sales Profile. Ask an Admin to link your Sales Profile before submitting.')

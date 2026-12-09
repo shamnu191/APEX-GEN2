@@ -20,13 +20,17 @@ LOCAL_TREES = (
     "SIERRA_HEALTHCARE/migrations_life",
 )
 CLOUD_TREE = "SIERRA_HEALTHCARE/migrations_cloud"
+SHARED_INPUTS = (
+    "apex_runtime/access_migration_0295.py",
+    "apex_runtime/catalog_data/access_0295.json",
+)
 
 
 def _files(root, directories):
     return {
         path.relative_to(root).as_posix()
         for directory in directories
-        for path in (root / directory).rglob("*")
+        for path in ((root / directory,) if (root / directory).is_file() else (root / directory).rglob("*"))
         if path.is_file() and "__pycache__" not in path.parts
         and path.suffix not in {".pyc", ".pyo"}
     }
@@ -118,7 +122,7 @@ def graph(directory):
 
 def verify_sources(root=ROOT):
     root = Path(root)
-    count = verify_manifest(root, "MIGRATION_FILES_SHA256.json", LOCAL_TREES)
+    count = verify_manifest(root, "MIGRATION_FILES_SHA256.json", LOCAL_TREES + SHARED_INPUTS)
     profiles = {
         "healthcare_local": graph(root / LOCAL_TREES[0]),
         "life_retained_history": graph(root / LOCAL_TREES[1]),
@@ -127,7 +131,7 @@ def verify_sources(root=ROOT):
     }
     cloud_manifest = root / "MIGRATION_CLOUD_FILES_SHA256.json"
     if cloud_manifest.exists() or (root / CLOUD_TREE).exists():
-        count += verify_manifest(root, cloud_manifest.name, (CLOUD_TREE,))
+        count += verify_manifest(root, cloud_manifest.name, (CLOUD_TREE,) + SHARED_INPUTS)
         profiles["healthcare_cloud"] = graph(root / CLOUD_TREE)
     return {"source_integrity": "verified", "verified_file_count": count, "histories": profiles}
 

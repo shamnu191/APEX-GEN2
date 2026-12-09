@@ -35,7 +35,7 @@ from .operations_services import (
 from .services import (
     InvoiceValidationError, _load_locked_lines, canonical_financial_snapshot,
     direct_financial_snapshot, invoice_line_amounts, optional_text, validate_invoice_total,
-    normalize_invoice_number, invoice_number_exists,
+    normalize_invoice_number, invoice_number_exists, normalize_e_inv_number,
 )
 
 MONEY = Decimal('0.001')
@@ -219,10 +219,13 @@ def _normalize(payload, *, direct=None):
     number_supplied = 'invoice_number' in payload
     revised_number, revised_norm = (normalize_invoice_number(payload['invoice_number'])
         if number_supplied else (None, None))
+    e_inv_supplied = 'e_inv_number' in payload
+    revised_e_inv_number = normalize_e_inv_number(payload.get('e_inv_number')) if e_inv_supplied else None
     return {'version': version, 'reason': reason, 'rows': rows, 'order_id': order_id,
         'order_supplied': order_supplied, 'reconciliation': reconciliation,
         'number_supplied': number_supplied, 'revised_number': revised_number,
-        'revised_number_norm': revised_norm}
+        'revised_number_norm': revised_norm, 'e_inv_supplied': e_inv_supplied,
+        'revised_e_inv_number': revised_e_inv_number}
 
 
 def _historical_matches(lines, *, lock=False):
@@ -297,7 +300,7 @@ def _invoice_metadata(invoice, lines, row):
     current = _current_lines(lines)
     orders = {line.operations_order_id for line in current if line.operations_order_id is not None}
     po_numbers = sorted({line.operations_order.external_po_number for line in current if line.operations_order is not None})
-    return {'id': str(invoice.id), 'invoice_number': invoice.invoice_number,
+    return {'id': str(invoice.id), 'invoice_number': invoice.invoice_number, 'e_inv_number': invoice.e_inv_number,
         'invoice_date': invoice.invoice_date.isoformat(), 'version': invoice.workflow_version,
         'operation_type': row['operation_type'], 'customer_name': invoice.customer_name,
         'city': invoice.city, 'customer_reference': invoice.customer_reference, 'currency': invoice.currency,
@@ -479,6 +482,9 @@ def _prepare(user, invoice_id, payload, *, lock=False):
     normalized['revised_number_norm'] = (normalized['revised_number_norm'] if normalized['number_supplied']
         else invoice.invoice_number_norm)
     normalized['number_changed'] = normalized['revised_number'] != invoice.invoice_number
+    normalized['revised_e_inv_number'] = (normalized['revised_e_inv_number'] if normalized['e_inv_supplied']
+        else invoice.e_inv_number)
+    normalized['e_inv_changed'] = normalized['revised_e_inv_number'] != invoice.e_inv_number
     if invoice_number_exists(normalized['revised_number'], exclude_invoice_id=invoice.id):
         raise InvoiceValidationError('Invoice Number already belongs to another invoice. Enter an available number.')
     sources = {source.id: source for source in db.session.scalars(select(OperationsOrderLine)
@@ -651,13 +657,14 @@ def _prepare(user, invoice_id, payload, *, lock=False):
                 'replaced': line.id in replaced_ids, 'matched_qty': 0, 'opening_match': None})
     line_changes = any(entry['replaces'] or not entry['existing'] or entry['qty'] != entry['previous_qty'] for entry in prepared)
     reconciliation_changes = bool(normalized['reconciliation'] and normalized['reconciliation'].get('groups'))
-    if not line_changes and not reconciliation_changes and not normalized['number_changed']:
+    if not line_changes and not reconciliation_changes and not normalized['number_changed'] and not normalized['e_inv_changed']:
         raise InvoiceValidationError('No invoice details have changed.')
-    normalized['number_only'] = bool(normalized['number_changed'] and not line_changes and not reconciliation_changes)
+    normalized['header_only'] = bool(not line_changes and not reconciliation_changes)
+    normalized['number_only'] = bool(normalized['header_only'] and normalized['number_changed'] and not normalized['e_inv_changed'])
     validate_invoice_total(entry['finance']['total_value'] for entry in prepared)
     # Renumbering cannot claim additional booked coverage merely because an
     # existing financial line has unused capacity. Its relationships stay exact.
-    booking_plan = ({'extensions': [], 'changes': []} if normalized['number_only']
+    booking_plan = ({'extensions': [], 'changes': []} if normalized['header_only']
         else validate_booking_amendment(invoice, prepared))
     plan = validate_invoice_amendment(user, invoice, lines, positive,
         normalized['reconciliation'], lock=lock)
@@ -733,6 +740,10 @@ def _review(invoice, lines, row, prepared, normalized, plan):
     return {'invoice_id': str(invoice.id), 'invoice_number': invoice.invoice_number,
         'previous_invoice_number': invoice.invoice_number,
         'revised_invoice_number': normalized['revised_number'],
+        'e_inv_number': normalized['revised_e_inv_number'],
+        'previous_e_inv_number': invoice.e_inv_number,
+        'revised_e_inv_number': normalized['revised_e_inv_number'],
+        'header_only': normalized['header_only'],
         'number_only': normalized['number_only'],
         'invoice_date': invoice.invoice_date.isoformat(), 'version': invoice.workflow_version,
         'previous_po_numbers': before_pos, 'revised_po_numbers': after_pos,
@@ -875,6 +886,8 @@ def confirm(user, invoice_id, payload, *, listing_filters=None, visible_ids=None
         'lines': normalized['rows'], 'reconciliation': normalized['reconciliation']}
     if normalized['number_supplied']:
         replay_payload['invoice_number'] = normalized['revised_number']
+    if normalized['e_inv_supplied']:
+        replay_payload['e_inv_number'] = normalized['revised_e_inv_number']
     displayed = set()
     if listing_filters is not None:
         if not isinstance(visible_ids, list) or len(visible_ids) > 500:
@@ -888,6 +901,7 @@ def confirm(user, invoice_id, payload, *, listing_filters=None, visible_ids=None
         current_invoice, _ = _load_invoice(user, invoice_id)
         result = dict(action.result)
         result['invoice_number'] = current_invoice.invoice_number
+        result['e_inv_number'] = current_invoice.e_inv_number
         result['version'] = current_invoice.workflow_version
         if listing_filters is not None:
             from .operations_services import listing_state
@@ -920,6 +934,9 @@ def confirm(user, invoice_id, payload, *, listing_filters=None, visible_ids=None
             aggregate_before = listing_aggregate_state(user, affected_ids, listing_filters)
     previous = _snapshot(lines)
     previous_number = invoice.invoice_number
+    previous_e_inv_number = invoice.e_inv_number
+    if normalized['e_inv_changed']:
+        invoice.e_inv_number = normalized['revised_e_inv_number']
     if normalized['number_changed']:
         invoice.invoice_number = normalized['revised_number']
         invoice.invoice_number_norm = normalized['revised_number_norm']
@@ -932,7 +949,7 @@ def confirm(user, invoice_id, payload, *, listing_filters=None, visible_ids=None
     for entry in prepared:
         line = entry['existing']
         if line is not None:
-            if not normalized['number_only']:
+            if not normalized['header_only']:
                 line.amendment_qty_delta = entry['qty'] + int(line.cancelled_qty) - int(line.invoice_qty)
             if entry['qty']:
                 line_id_map[entry['key']] = line.id
@@ -945,19 +962,21 @@ def confirm(user, invoice_id, payload, *, listing_filters=None, visible_ids=None
         line_id_map[entry['key']] = line.id
         _copy_source_credits(entry['replaces'], line, entry, user, normalized['reason'])
     db.session.flush()
-    booking_correction = (None if normalized['number_only'] else
+    booking_correction = (None if normalized['header_only'] else
         apply_booking_amendment(user, invoice, plan.get('booking_amendment'), line_id_map, normalized['reason']))
-    correction = (None if normalized['number_only'] else
+    correction = (None if normalized['header_only'] else
         apply_invoice_amendment_reconciliation(user, plan, line_id_map, normalized['reason']))
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_booking_coverage_evidence
     booking_after = invoice_booking_coverage_evidence(invoice.id)
     all_lines = lines + added
     history = record_history(invoice, user, 'INVOICE_AMENDED',
         {'invoice_id': str(invoice.id), 'invoice_number': previous_number,
+            'e_inv_number': previous_e_inv_number,
             'lines': previous, 'totals': review['previous_totals'], 'po_numbers': review['previous_po_numbers'],
             'version': normalized['version'], 'booking_connections': plan.get('booking_before', [])},
         {'invoice_id': str(invoice.id), 'invoice_number': invoice.invoice_number,
-            'number_only': normalized['number_only'],
+            'e_inv_number': invoice.e_inv_number,
+            'number_only': normalized['number_only'], 'header_only': normalized['header_only'],
             'lines': _snapshot(all_lines), 'totals': {key: review[key] for key in ('total_qty', 'net_amount', 'vat_amount', 'total_amount')},
             'po_numbers': review['revised_po_numbers'], 'changes': review['lines'],
             'added_invoice_line_ids': [str(line.id) for line in added],
@@ -979,6 +998,7 @@ def confirm(user, invoice_id, payload, *, listing_filters=None, visible_ids=None
     _advance(invoice, workflow, user, row['workflow_status'])
     db.session.flush()
     result = {'invoice_id': str(invoice.id), 'invoice_number': invoice.invoice_number,
+        'e_inv_number': invoice.e_inv_number,
         'version': invoice.workflow_version, 'amendment_id': str(history.id),
         'amendment_reference': history.history_ref,
         'line_id_map': {key: str(value) for key, value in line_id_map.items()}}

@@ -60,11 +60,9 @@ def details(supplier_id):
 @admin_required
 def lookup_users():
     q=str(request.args.get("q","")).strip()[:100]
-    eligible=exists(select(UserModulePermission.id).where(UserModulePermission.user_id==User.id,
-        UserModulePermission.permission_key.in_((FACTORY_PERMISSION,CONFIRMED_PERMISSION)),
-        or_(UserModulePermission.can_view.is_(True),UserModulePermission.can_edit.is_(True))))
-    stmt=select(User.id,User.username).where(User.is_active.is_(True),User.access_status=="ACTIVE",
-        User.is_factory_account.is_(True),eligible)
+    from apex_runtime.submodule_access import activity_user_condition
+    eligible=or_(*(activity_user_condition('healthcare', key, 'view') for key in (FACTORY_PERMISSION, CONFIRMED_PERMISSION)))
+    stmt=select(User.id,User.username).where(User.is_active.is_(True),User.access_status=="ACTIVE",eligible)
     if q:
         needle=q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")
         stmt=stmt.where(User.username.ilike(f"%{needle}%",escape="\\"))

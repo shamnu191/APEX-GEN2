@@ -11,7 +11,7 @@
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
   const sources = new Map(), prepared = new Map(), original = new Map(), finances = new Map();
   const standardAdded = $('invoiceAddedTable').cloneNode(true), standardReview = $('invoiceReviewTable').cloneNode(true);
-  let order = null, invoice = null, step = amending ? 2 : 0;
+  let order = null, invoice = null, step = amending ? 2 : 1;
   let creationMethod = null, selectedBooking = null, bookingPage = 1, bookingPerPage = 10;
   let bookingController = null, bookingEpoch = 0, bookingLoading = false, bookingSearchTimer = null;
   let busy = false, searching = false, loading = false, committed = false;
@@ -19,6 +19,7 @@
   let requestKey = null, submittedValues = null, checkEpoch = 0, checkController = null;
   let sourceController = null, sourceEpoch = 0, searchTimer = null, sourcePage = 1, sourcePerPage = 10;
   let currentType = $('invoiceOperationType')?.value || '', tablesDirect = false;
+  let normalCreationType = currentType, lastPdfBusy = false;
   let connections=null,bookingConnections=[],reconciliationChanges=null,canManualPrice=false,amendmentViewContext=null,amendmentDirty=false,amendmentPoTouched=false;
   const whole = value => /^\d{1,19}$/.test(String(value)) ? BigInt(value) : null;
   const quantityText = value => typeof value === 'bigint' ? value.toLocaleString('en-US') : exactText(value);
@@ -68,7 +69,8 @@
   function invalidateReview() { review = reviewedPayload = reviewToken = null; $('invoiceSave').disabled = true;if(amending&&invoice){amendmentDirty=true;if(embedded)window.parent.postMessage({type:'apex:invoice-amendment-dirty',invoice_id:String(invoice.id),dirty:true},location.origin);} }
   function changeStep(next, focus = true) {
     step = next;
-    page.querySelectorAll('[data-invoice-step]').forEach(section => { section.hidden = Number(section.dataset.invoiceStep) !== next; });
+    if (!amending) $('invoiceDetailsMethodBack').hidden = !bookingMode() || next === -1;
+    page.querySelectorAll('[data-invoice-step]').forEach(section => { section.hidden = Number(section.dataset.invoiceStep) !== next && !(bookingMode() && next === -1 && section.id === 'invoiceInformation'); });
     $('invoiceStepper').hidden = next <= 0;
     for (const n of [1, 2, 3]) {
       const indicator = $('invoiceStepIndicator' + n); if (!indicator) continue;
@@ -113,9 +115,14 @@
       $('invoiceBookingSearchButton').disabled = busy || bookingLoading;
       $('invoiceBookingRows').querySelectorAll('button').forEach(control => { control.disabled = busy || bookingLoading; });
       $('invoiceBookingPagination').querySelectorAll('button,input').forEach(control => { control.disabled = busy || bookingLoading || control.dataset.unavailable === '1'; });
-      $('invoiceDetailsContinue').disabled = busy || loading || (bookingMode() && !selectedBooking);
+      $('invoiceDetailsContinue').disabled = busy || loading || (bookingMode() && !selectedBooking) || (!bookingMode() && !direct() && !order);
+      $('invoiceLastDownload').disabled = busy || lastPdfBusy;
       $('invoiceChooseBookingMethod').setAttribute('aria-pressed', String(creationMethod === 'booking'));
       $('invoiceChooseDirectMethod').setAttribute('aria-pressed', String(creationMethod === 'direct'));
+      $('invoiceHeaderContext').hidden = direct() || bookingMode() || !order;
+      const chosen = [...prepared].filter(([,qty]) => qty > 0n).map(([id]) => sources.get(id)).filter(Boolean);
+      $('invoiceHeaderFacility').textContent = [...new Set(chosen.map(source => source.facility_name || source.customer_name).filter(Boolean))].join(' / ') || '—';
+      $('invoiceHeaderCity').textContent = [...new Set(chosen.map(source => source.city).filter(Boolean))].join(' / ') || '—';
     }
     for (const [id, source] of sources) {
       const selected = prepared.get(id) || 0n, left = source.limit > selected ? source.limit - selected : 0n;
@@ -417,7 +424,7 @@
       ['po', 'PO Number', selectedBooking.po_number || 'No PO'],
       ['customer', 'Customer / Facility', selectedBooking.customer_name || selectedBooking.facility_name],
       ['destination', 'Destination', selectedBooking.destination],
-      ['city', 'City / Area', selectedBooking.city || selectedBooking.area],
+      ['city', 'City', selectedBooking.city],
       ['date', 'Delivery Date', selectedBooking.delivery_date ? humanDate(selectedBooking.delivery_date) : null],
       ['type', 'Invoice Type', direct() ? 'Direct Customers' : selectedBooking.po_type || selectedBooking.operation_label],
       ['currency', 'Currency', 'SAR']
@@ -473,7 +480,9 @@
     if (busy || !['booking', 'direct'].includes(method)) return;
     if (creationMethod && creationMethod !== method && prepared.size && !window.confirm('Changing the creation method will clear the selected invoice items. Continue?')) return;
     if (creationMethod !== method) { abortSources(); abortBookings(); selectedBooking = null; order = null; clearSources(); }
-    creationMethod = method; refreshMode();
+    creationMethod = method;
+    if (!selectedBooking) { currentType = method === 'direct' ? normalCreationType : ''; $('invoiceOperationType').value = currentType; }
+    refreshMode();
     if (method === 'booking') {
       if (!$('invoiceBookingSearch').value && page.dataset.suggestedBookingRef) $('invoiceBookingSearch').value = page.dataset.suggestedBookingRef;
       changeStep(-1); void fetchBookings(bookingPage);
@@ -525,16 +534,19 @@
     for (const id of ['invoiceCustomerName','invoiceCity']) if ($(id)) $(id).required = direct();
     $('invoicePoSearchLabel').textContent = direct() ? 'PO Number · Optional' : 'PO Number';
     $('invoiceItemSearch').placeholder = noPo() ? 'Item name, item code or NUPCO code' : 'Item name, code, NUPCO or PO line';
-    $('invoiceSourceControls').hidden = bookingMode(); $('invoicePoSearchArea').hidden = bookingMode(); $('invoiceLineResults').hidden = bookingMode();
+    $('invoiceSourceControls').hidden = bookingMode(); $('invoicePoSearchArea').hidden = bookingMode() || (!amending && direct()); $('invoiceLineResults').hidden = bookingMode();
     $('invoiceItemsSubtitle').textContent = amending ? invoice.invoice_number + (order ? ' · PO ' + order.po_number : invoice.po_number && !amendmentPoTouched ? ' · PO ' + invoice.po_number : ' · No PO') : bookingMode() ? 'The booked items and eligible quantities are already selected. Enter each Unit Price and confirm the applicable VAT.' : noPo() ? 'Add products from Item Master, with their quantities and prices.' : 'Select a Sales PO, enter a quantity and click + Add for each item.';
     if (!amending) {
       $('invoiceSelectedBooking').hidden = !bookingMode() || !selectedBooking;
-      $('invoiceDirectPoSearch').closest('.invoice-direct-po').hidden = bookingMode();
+      $('invoiceDirectPoSearchArea').hidden = bookingMode() || !direct();
       for (const [id, key] of [['invoiceCustomerName','customer_name'],['invoiceCity','city'],['invoiceCustomerReference','customer_reference']]) $(id).readOnly = bookingMode() && Boolean(selectedBooking?.[key]);
       $('invoiceBookingPriceEntry').hidden = !bookingMode() || !selectedBooking || Boolean(order);
       $('invoiceItemsTitle').textContent = bookingMode() ? 'Enter Unit Prices' : 'Add Items';
       $('invoiceDetailsContinue').textContent = bookingWithPo() ? 'Continue to Summary →' : bookingMode() ? 'Continue to Unit Prices →' : 'Continue to Add Items →';
-      $('invoiceDetailsMethodBack').textContent = bookingMode() ? '← Change Booking' : '← Creation Methods';
+      $('invoiceDetailsMethodBack').hidden = !bookingMode() || step === -1;
+      $('invoiceDetailsMethodBack').textContent = 'Change Booking';
+      $('invoiceHeaderPoPicker').hidden = false;
+      $('invoiceBookingSearchArea').hidden = !bookingMode();
       $('invoiceStepIndicator2').hidden = bookingWithPo();
       $('invoiceStepItemsLabel').textContent = bookingMode() ? 'Unit Prices' : 'Add Items';
       $('invoiceStepReviewNumber').textContent = bookingWithPo() ? '2' : '3';
@@ -571,13 +583,23 @@
     finally { if (epoch === checkEpoch) { checkController = null; control.disabled = busy; control.textContent = 'Check'; } }
   }
   function validateDetails() {
-    if (amending) { const number=$('invoiceNumber'); number.setCustomValidity(number.value.trim()?'':'Enter a Revised Invoice Number.');if(!number.reportValidity())return false;if($('invoiceNumberCheckResult').dataset.state==='exists'){showError('This Invoice Number belongs to another invoice. Enter an available Revised Invoice Number.');number.focus();return false;}return true; }
-    if (!creationMethod || (bookingMode() && !selectedBooking)) { showError('Choose an invoice creation method and its applicable source before continuing.'); return false; }
-    const number = $('invoiceNumber'), date = $('invoiceDate');
-    number.setCustomValidity(number.value.trim() ? '' : 'Enter an Invoice Number.');
-    if (!number.reportValidity() || !date.reportValidity()) return false;
-    if ($('invoiceNumberCheckResult').dataset.state === 'exists') { showError('This Invoice Number already exists. Enter a unique Invoice Number.'); number.focus(); return false; }
-    if (direct()) for (const [id, label] of [['invoiceCustomerName','Customer Name'],['invoiceCity','City']]) { const input = $(id); input.setCustomValidity(input.value.trim() ? '' : 'Enter ' + label + '.'); if (!input.reportValidity()) return false; }
+    const reveal = input => { if (!amending && step !== 1 && step !== -1) changeStep(1, false); input.reportValidity(); return false; };
+    const number = $('invoiceNumber'), electronic = $('invoiceEInvNumber');
+    number.setCustomValidity(number.value.trim() ? '' : (amending ? 'Enter a Revised Invoice Number.' : 'Enter an Invoice Number.'));
+    if (!number.checkValidity()) return reveal(number);
+    const reference = electronic.value.trim();
+    electronic.setCustomValidity(!reference || /^[0-9]{1,21}$/.test(reference) ? '' : 'E-Inv Number must contain 1 to 21 digits, or remain blank.');
+    if (!electronic.checkValidity()) return reveal(electronic);
+    if ($('invoiceNumberCheckResult').dataset.state === 'exists') {
+      if (!amending && step !== 1) changeStep(1, false);
+      showError(amending ? 'This Invoice Number belongs to another invoice. Enter an available Revised Invoice Number.' : 'This Invoice Number already exists. Enter a unique Invoice Number.'); number.focus(); return false;
+    }
+    if (amending) return true;
+    if (!creationMethod || (bookingMode() && !selectedBooking)) { changeStep(bookingMode() ? -1 : 1, false); showError('Select the applicable booking before continuing.'); return false; }
+    if (!$('invoiceDate').checkValidity()) return reveal($('invoiceDate'));
+    if (direct()) for (const [id, label] of [['invoiceCustomerName','Customer Name'],['invoiceCity','City']]) {
+      const input = $(id); input.setCustomValidity(input.value.trim() ? '' : 'Enter ' + label + '.'); if (!input.checkValidity()) return reveal(input);
+    }
     return true;
   }
   function payload() {
@@ -599,8 +621,8 @@
       if (source.source_fingerprint) line.source_fingerprint = source.source_fingerprint;
       if (amending && source.invoice_line_id) line.invoice_line_id = String(source.invoice_line_id); lines.push(line);
     }
-    if (amending) { const reason = $('invoiceAmendReason').value.trim(); if (!reason) { $('invoiceAmendReason').focus(); throw new Error('Enter an Amendment Reason before continuing.'); } return {expected_version:invoice.version,invoice_number:$('invoiceNumber').value.trim(),reason,...(amendmentPoTouched?{operations_order_id:order?.operations_order_id||null}:{}),lines,...(reconciliationChanges?{reconciliation:reconciliationChanges}:{}),...(amendmentViewContext||{})}; }
-    return {invoice_number:$('invoiceNumber').value.trim(), invoice_date:$('invoiceDate').value,
+    if (amending) { const reason = $('invoiceAmendReason').value.trim(); if (!reason) { $('invoiceAmendReason').focus(); throw new Error('Enter an Amendment Reason before continuing.'); } return {expected_version:invoice.version,invoice_number:$('invoiceNumber').value.trim(),e_inv_number:$('invoiceEInvNumber').value.trim(),reason,...(amendmentPoTouched?{operations_order_id:order?.operations_order_id||null}:{}),lines,...(reconciliationChanges?{reconciliation:reconciliationChanges}:{}),...(amendmentViewContext||{})}; }
+    return {invoice_number:$('invoiceNumber').value.trim(), e_inv_number:$('invoiceEInvNumber').value.trim(), invoice_date:$('invoiceDate').value,
       ...(direct() ? {operation_type:'direct_customers',customer_name:$('invoiceCustomerName').value.trim(),city:$('invoiceCity').value.trim(),customer_reference:$('invoiceCustomerReference').value.trim(),operations_order_id:order?.operations_order_id || null} : {}),
       ...(bookingMode() ? {booking_source:bookingIdentity(selectedBooking)} : {}), lines};
   }
@@ -617,9 +639,10 @@
     const totals = value.totals || value;
     const booking = value.booking || selectedBooking || {};
     const bookingFacts = bookingMode() ? [['Booking Reference', booking.booking_ref], ...(booking.asn_number ? [['ASN Number', booking.asn_number]] : []), ...(booking.delivery_request_ref ? [['Delivery Request', booking.delivery_request_ref]] : []), ...(booking.source_ref && ![booking.booking_ref, booking.asn_number, booking.delivery_request_ref].includes(booking.source_ref) ? [['Source Reference', booking.source_ref]] : []), ['Destination', booking.destination]] : [];
-    const pairs = [['Invoice Number', value.invoice_number || invoice?.invoice_number], ['Invoice Date', humanDate], ...bookingFacts, ...(direct() ? [['Invoice Type','Direct Customers'],['Customer Name',value.customer_name || invoice?.customer_name || $('invoiceCustomerName')?.value],['City',value.city || invoice?.city || $('invoiceCity')?.value],['Reference',value.customer_reference || invoice?.customer_reference || $('invoiceCustomerReference')?.value]] : [['Customer / Facility',value.facility_name || value.facility || booking.customer_name || booking.facility_name],['City / Area',value.city || value.area || booking.city || booking.area],['Invoice Type',value.po_type || value.operation_label || booking.po_type || booking.operation_label]]), ...(!bookingMode() || order ? [['PO Number',value.po_number || order?.po_number || (direct() ? 'No PO' : '—')]] : []),['Currency',value.currency || 'SAR'],['Selected Items',value.line_count ?? value.lines.filter(row => (whole(row.revised_qty ?? row.invoice_qty) || 0n) > 0n).length]];
-    if(amending){pairs.splice(0,1,['Previous Invoice Number',value.previous_invoice_number||invoice.invoice_number],['Revised Invoice Number',value.revised_invoice_number||value.invoice_number||$('invoiceNumber').value.trim()]);const index=pairs.findIndex(([label])=>label==='PO Number');if(index>=0)pairs.splice(index,1,['Previous PO Number',value.previous_po_number||invoice.po_number||'No PO'],['Revised PO Number',value.revised_po_number||order?.po_number||'No PO']);}
-    pairs.forEach(([label, content], index) => { const div = el('div'); div.id = 'invoiceReviewFact-' + index; div.append(el('dt', '', label), el('dd', '', content || '—')); facts.append(div); });
+    const pairs = [['Invoice Number', value.invoice_number || invoice?.invoice_number], ['E-Inv Number', value.e_inv_number ?? $('invoiceEInvNumber').value.trim()], ['Invoice Date', humanDate], ...bookingFacts, ...(direct() ? [['Invoice Type','Direct Customers'],['Customer Name',value.customer_name || invoice?.customer_name || $('invoiceCustomerName')?.value],['City',value.city || invoice?.city || $('invoiceCity')?.value],['Reference',value.customer_reference || invoice?.customer_reference || $('invoiceCustomerReference')?.value]] : [['Customer / Facility',value.facility_name || value.facility || booking.customer_name || booking.facility_name],['City',value.city || booking.city],['Invoice Type',value.po_type || value.operation_label || booking.po_type || booking.operation_label]]), ...(!bookingMode() || order ? [['PO Number',value.po_number || order?.po_number || (direct() ? 'No PO' : '—')]] : []),['Currency',value.currency || 'SAR'],['Selected Items',value.line_count ?? value.lines.filter(row => (whole(row.revised_qty ?? row.invoice_qty) || 0n) > 0n).length]];
+    if(amending){pairs.splice(0,1,['Previous Invoice Number',value.previous_invoice_number||invoice.invoice_number],['Revised Invoice Number',value.revised_invoice_number||value.invoice_number||$('invoiceNumber').value.trim()]);const electronicIndex=pairs.findIndex(([label])=>label==='E-Inv Number');if(electronicIndex>=0)pairs.splice(electronicIndex,1,['Previous E-Inv Number',value.previous_e_inv_number??invoice.e_inv_number],['Revised E-Inv Number',value.revised_e_inv_number??$('invoiceEInvNumber').value.trim()]);const index=pairs.findIndex(([label])=>label==='PO Number');if(index>=0)pairs.splice(index,1,['Previous PO Number',value.previous_po_number||invoice.po_number||'No PO'],['Revised PO Number',value.revised_po_number||order?.po_number||'No PO']);}
+    const electronicFactIds = {'E-Inv Number':'invoiceReviewEInvNumber','Previous E-Inv Number':'invoiceReviewPreviousEInvNumber','Revised E-Inv Number':'invoiceReviewRevisedEInvNumber'}; let factIndex = 0;
+    pairs.forEach(([label, content]) => { const div = el('div'); div.id = electronicFactIds[label] || 'invoiceReviewFact-' + factIndex++; div.append(el('dt', '', label), el('dd', '', content || '—')); facts.append(div); });
     selectTables(); const body = $(directTables() ? 'invoiceDirectReviewRows' : 'invoiceReviewRows'); body.replaceChildren();
     value.lines.forEach(line => {
       const id = sourceKey(line), source = sources.get(id) || {}, tr = el('tr'); tr.id = 'invoiceReviewLine-' + id;
@@ -688,7 +711,7 @@
   async function prepareReview() {
     if (busy || loading) return;
     showError(''); notice('');
-    if (!validateDetails()) { if (!amending) changeStep(1, false); return; }
+    if (!validateDetails()) return;
     let values; try { values = payload(); } catch (error) { showError(error.message, true); return; }
     setBusy(true); $('invoiceItemsContinue').textContent = 'Preparing Summary…'; invalidateReview();
     try {
@@ -699,6 +722,59 @@
       changeStep(3);
     } catch (error) { invalidateReview(); showError(error.message, true); }
     finally { setBusy(false); $('invoiceItemsContinue').textContent = 'Continue to Summary →'; }
+  }
+  function savedLink(raw) {
+    if (!raw) return null;
+    const url = new URL(raw, location.origin);
+    if (url.origin !== location.origin || !['http:', 'https:'].includes(url.protocol)) return null;
+    return url.pathname + url.search;
+  }
+  function readyForNextInvoice(result) {
+    const identifier = String(result.invoice_id || ''), number = String(result.invoice_number || '');
+    const detail = savedLink(result.detail_url || result.view_url || result.redirect), pdf = savedLink(result.pdf_url || result.download_url);
+    if (!/^[1-9][0-9]*$/.test(identifier) || !number || !detail || !pdf) throw new Error('The invoice was saved, but its confirmation was incomplete. Retry this same confirmation to retrieve the saved invoice.');
+    abortSources(); abortBookings(); clearNumberCheck();
+    order = selectedBooking = null; currentType = bookingMode() ? '' : normalCreationType;
+    $('invoiceOperationType').value = currentType;
+    clearSources(); editingId = null; editValue = editPrice = editVat = '';
+    requestKey = submittedValues = null;
+    for (const id of ['invoiceNumber','invoiceEInvNumber','invoiceCustomerName','invoiceCity','invoiceCustomerReference','invoicePoSearch','invoiceDirectPoSearch','invoiceItemSearch','invoiceBookingSearch']) {
+      const control = $(id); if (control) { control.value = ''; control.setCustomValidity(''); }
+    }
+    for (const id of ['invoicePoResults','invoiceDirectPoResults']) { $(id).replaceChildren(); $(id).hidden = true; }
+    for (const id of ['invoiceReviewFacts','invoiceReviewRows','invoiceDirectReviewRows','invoiceFinancialSummary','invoiceSelectedBookingFacts','invoiceBookingPriceRows']) $(id)?.replaceChildren();
+    const defaultDate = result.invoice_date_default || result.next_invoice_date || page.dataset.invoiceDateDefault;
+    if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(defaultDate || '')) { $('invoiceDate').value = defaultDate; page.dataset.invoiceDateDefault = defaultDate; $('invoiceDate').dispatchEvent(new Event('change', {bubbles:true})); }
+    bookingPage = 1; $('invoiceBookingPagination').replaceChildren(); $('invoiceBookingPagination').hidden = true;
+    $('invoiceBookingRows').replaceChildren();
+    const empty = el('tr'), hint = el('td', 'invoice-booking-empty', 'Search active bookings to select the next invoice.'); hint.colSpan = 6; empty.append(hint); $('invoiceBookingRows').append(empty);
+    delete page.dataset.suggestedBookingRef;
+    refreshMode(); changeStep(bookingMode() ? -1 : 1, false);
+    const panel = $('invoiceLastCreated'); panel.dataset.invoiceId = identifier;
+    $('invoiceLastCreatedMessage').textContent = 'Invoice ' + number + ' created successfully.';
+    $('invoiceLastView').href = detail;
+    $('invoiceLastDownload').dataset.invoicePdf = pdf; $('invoiceLastDownload').dataset.invoiceNumber = number;
+    $('invoiceLastDownloadError').hidden = true; $('invoiceLastDownloadError').textContent = '';
+    panel.hidden = false; committed = false;
+    setBusy(false); $('invoiceSave').textContent = 'Confirm & Create Invoice';
+    $('invoiceNumber').focus({preventScroll:false});
+  }
+  async function downloadLastInvoice() {
+    const button = $('invoiceLastDownload'), error = $('invoiceLastDownloadError'), path = savedLink(button.dataset.invoicePdf), invoiceNumber = button.dataset.invoiceNumber;
+    if (lastPdfBusy || !path) return;
+    lastPdfBusy = true; button.disabled = true; button.textContent = 'Preparing PDF…'; error.hidden = true;
+    try {
+      const response = await fetch(path, {credentials:'same-origin',cache:'no-store',erpSkipLoading:true,headers:{Accept:'application/pdf'}});
+      const type = response.headers.get('content-type') || '';
+      if (!response.ok || !type.includes('application/pdf')) { const result = type.includes('application/json') ? await response.json() : {}; throw new Error(result.error || result.message || 'The invoice PDF could not be downloaded. Your next invoice draft is preserved.'); }
+      const disposition = response.headers.get('content-disposition') || '', encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition), quoted = /filename="([^"]+)"/i.exec(disposition);
+      let filename = invoiceNumber + '.pdf';
+      if (encoded) { try { filename = decodeURIComponent(encoded[1]); } catch (_) {} } else if (quoted) filename = quoted[1];
+      filename = filename.replace(/[\\/\x00-\x1f]/g, '_');
+      const blob = await response.blob(), url = URL.createObjectURL(blob), link = document.createElement('a');
+      link.href = url; link.download = filename; link.hidden = true; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (failure) { error.textContent = failure.message; error.hidden = false; }
+    finally { lastPdfBusy = false; button.disabled = busy; button.textContent = 'Download Invoice'; }
   }
   async function confirm() {
     if (busy || loading || step !== 3 || !review || !reviewedPayload) return;
@@ -712,6 +788,7 @@
     try {
       const result = await json(page.dataset.saveUrl, {method:'POST', body:JSON.stringify(data)});
       if(embedded){committed=true;amendmentDirty=false;window.parent.postMessage({type:'apex:invoice-amended',invoice_id:String(invoice.id),result},location.origin);return;}
+      if (!amending) { readyForNextInvoice(result); return; }
       const url = result.redirect ? new URL(result.redirect, location.origin) : null;
       if (!url || url.origin !== location.origin) throw new Error('The invoice was saved but its detail link was unavailable. Use Back to Invoices to locate it before retrying.');
       committed = true; location.assign(url.pathname + url.search);
@@ -721,7 +798,7 @@
     loading = true; setBusy(true);
     try {
       const data = await json(page.dataset.optionsUrl); if (!data.invoice || !Array.isArray(data.results)) throw new Error('The invoice items could not be loaded.');
-      invoice = data.invoice;$('invoiceExistingNumber').textContent=invoice.invoice_number;$('invoiceNumber').value=invoice.invoice_number;clearNumberCheck(); order = invoice.operations_order_id ? {operations_order_id:String(invoice.operations_order_id),po_number:invoice.po_number} : null;canManualPrice=data.can_manual_price===true;connections=data.connections||data.reconciliation_context||null;bookingConnections=Array.isArray(data.booking_connections)?data.booking_connections.filter(row=>(whole(row.effective_qty)||0n)>0n):[];
+      invoice = data.invoice;$('invoiceExistingNumber').textContent=invoice.invoice_number;$('invoiceNumber').value=invoice.invoice_number;$('invoiceEInvNumber').value=invoice.e_inv_number||'';clearNumberCheck(); order = invoice.operations_order_id ? {operations_order_id:String(invoice.operations_order_id),po_number:invoice.po_number} : null;canManualPrice=data.can_manual_price===true;connections=data.connections||data.reconciliation_context||null;bookingConnections=Array.isArray(data.booking_connections)?data.booking_connections.filter(row=>(whole(row.effective_qty)||0n)>0n):[];
       (data.existing_lines||data.results).forEach(raw=>registerSource(raw,true));refreshMode();for(const id of ['invoicePoSearch','invoiceDirectPoSearch'])if($(id))$(id).value=order?.po_number||'';if((noPo()&&!moneyVisible)||(!order&&!noPo()))renderAdded();else renderSource(data,false);renderConnections();notice(data.message||'Revise the Invoice Number, Sales PO, items or quantities, then review the changes.');
     } catch (error) { showError(error.message, true); }
     finally { loading = false; setBusy(false); }
@@ -730,6 +807,7 @@
   page.addEventListener('submit', event => { event.preventDefault(); });
   $('invoiceNumberCheck').addEventListener('click',checkNumber);
   $('invoiceNumber').addEventListener('input',()=>{$('invoiceNumber').setCustomValidity('');clearNumberCheck();invalidateReview();});
+  $('invoiceEInvNumber').addEventListener('input', () => { $('invoiceEInvNumber').setCustomValidity(''); invalidateReview(); });
   $('invoiceItemsContinue').addEventListener('click', prepareReview);
   $('invoiceReviewBack').addEventListener('click', () => { if (!busy) { changeStep(bookingWithPo() ? 1 : 2); invalidateReview(); } });
   $('invoiceSave').addEventListener('click', confirm);
@@ -738,11 +816,12 @@
   if (!amending) {
     $('invoiceChooseBookingMethod').addEventListener('click', () => chooseMethod('booking'));
     $('invoiceChooseDirectMethod').addEventListener('click', () => chooseMethod('direct'));
-    $('invoiceBookingMethodBack').addEventListener('click', () => { if (!busy) { abortBookings(); changeStep(0); updateControls(); } });
+    $('invoiceBookingMethodBack').addEventListener('click', () => chooseMethod('direct'));
+    $('invoiceLastDownload').addEventListener('click', downloadLastInvoice);
     $('invoiceDetailsMethodBack').addEventListener('click', () => { if (!busy) { invalidateReview(); if (bookingMode()) { changeStep(-1); void fetchBookings(bookingPage); } else changeStep(0); } });
-    $('invoiceBookingSearchButton').addEventListener('click', () => { clearTimeout(bookingSearchTimer); void fetchBookings(1); });
-    $('invoiceBookingSearch').addEventListener('input', () => { abortBookings(); updateControls(); bookingSearchTimer = setTimeout(() => { void fetchBookings(1); }, 300); });
-    $('invoiceBookingSearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); clearTimeout(bookingSearchTimer); void fetchBookings(1); } });
+    $('invoiceBookingSearchButton').addEventListener('click', () => { if (busy) return; clearTimeout(bookingSearchTimer); if (step !== -1) changeStep(-1, false); void fetchBookings(1); });
+    $('invoiceBookingSearch').addEventListener('input', () => { if (step !== -1) changeStep(-1, false); abortBookings(); updateControls(); bookingSearchTimer = setTimeout(() => { void fetchBookings(1); }, 300); });
+    $('invoiceBookingSearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); clearTimeout(bookingSearchTimer); if (step !== -1) changeStep(-1, false); void fetchBookings(1); } });
     $('invoiceDetailsContinue').addEventListener('click', () => { showError(''); if (validateDetails()) { if (bookingWithPo()) { void prepareReview(); return; } changeStep(2); if (bookingMode()) { renderBookingPrices(); updateControls(); } else if (noPo() && !sources.size) void fetchSources(1); } });
     $('invoiceItemsBack').addEventListener('click', () => { if (!busy) { invalidateReview(); changeStep(1); } });
     $('invoiceDate').addEventListener('change', invalidateReview);
@@ -751,17 +830,18 @@
       if (bookingMode()) return;
       const previous = currentType, next = $('invoiceOperationType').value;
       if ((prepared.size || [...sources.values()].some(source => source.qtyDraft)) && !window.confirm('Changing the Invoice Type will remove the items entered for this invoice. Continue?')) { $('invoiceOperationType').value = previous; return; }
-      abortSources(); currentType = next; order = null; clearSources(); refreshMode();
+      abortSources(); currentType = normalCreationType = next; order = null; clearSources(); refreshMode();
     });
   } else $('invoiceAmendReason').addEventListener('input', invalidateReview);
   $('invoicePoSearchButton').addEventListener('click',()=>search(false));$('invoiceDirectPoSearchButton')?.addEventListener('click',()=>search(true));
   for(const [id,details]of [['invoicePoSearch',false],['invoiceDirectPoSearch',true]])$(id)?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();void search(details);}});
-  $('invoiceChangePo')?.addEventListener('click',()=>{if(busy)return;$('invoiceSourceControls').hidden=false;$('invoicePoSearchArea').hidden=false;$('invoicePoSearch').value=order?.po_number||'';$('invoicePoSearch').focus();});
+  $('invoiceChangePo')?.addEventListener('click',()=>{if(busy)return;if(!amending)changeStep(1,false);$('invoiceSourceControls').hidden=false;const input=$(!amending&&direct()?'invoiceDirectPoSearch':'invoicePoSearch');$('invoicePoSearchArea').hidden=!amending&&direct();input.value=order?.po_number||'';input.focus();});
   $('invoiceClearPo').addEventListener('click',clearOrder);$('invoiceDirectClearPo')?.addEventListener('click',clearOrder);
   $('invoiceRestorePreviousPo')?.addEventListener('click',async()=>{if(busy||!window.confirm('Restore the previous Sales PO and issued invoice items? Proposed item and connection changes will be cleared.'))return;abortSources();clearProposedSources();amendmentPoTouched=false;order=invoice.operations_order_id?{operations_order_id:String(invoice.operations_order_id),po_number:invoice.po_number}:null;for(const [key,qty]of original)if(qty>0n)prepared.set(key,qty);for(const id of ['invoicePoSearch','invoiceDirectPoSearch'])if($(id))$(id).value=order?.po_number||'';refreshMode();renderAdded();if(order||(noPo()&&moneyVisible))await fetchSources(1);});
   $('invoiceAmendReconciliation')?.addEventListener('click',()=>{if(!connections)return;if(editingId){showError('Save or cancel the current item edit before reviewing connections.');return;}window.ApexInvoiceConnections?.editAmendment(connections,{invoice_number:invoice.invoice_number,reason:$('invoiceAmendReason').value,changes:reconciliationChanges,targets:amendmentTargetOptions,onApply:(changes,reason)=>{reconciliationChanges=changes;$('invoiceAmendReason').value=reason;invalidateReview();renderConnections();}});});
   if(embedded){window.addEventListener('message',event=>{if(event.origin!==location.origin||event.source!==window.parent||event.data?.type!=='apex:invoice-amendment-context'||String(event.data.invoice_id)!==String(page.dataset.invoiceId))return;amendmentViewContext={sublist:event.data.sublist||'all',view_filters:event.data.view_filters||{},visible_ids:event.data.visible_ids||[]};});window.parent.postMessage({type:'apex:invoice-amendment-ready',invoice_id:String(page.dataset.invoiceId)},location.origin);}
   window.addEventListener('pagehide', () => { checkController?.abort(); abortSources(); abortBookings(); });
   window.addEventListener('pageshow', event => { if (event.persisted && !committed) { invalidateReview(); if (step === 3) changeStep(bookingWithPo() ? 1 : 2); notice('Review the current invoice quantities again before confirming.'); } });
-  changeStep(step, false); if (!amending) refreshMode(); updateControls(); if (amending) void initializeAmendment();
+  if (!amending) { $('invoiceHeaderPoPicker').append($('invoicePoSearchArea'), $('invoiceDirectPoSearchArea'), $('invoiceBookingSearchArea')); $('invoiceSourceControls').classList.add('invoice-items-search-only'); $('invoiceInformation').after($('invoiceBookingSelection')); creationMethod = page.dataset.suggestedBookingRef ? 'booking' : 'direct'; }
+  changeStep(step, false); if (!amending) { refreshMode(); if (creationMethod === 'booking') { chooseMethod('booking'); } } updateControls(); if (amending) void initializeAmendment();
 })();
