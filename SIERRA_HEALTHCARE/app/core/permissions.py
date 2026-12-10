@@ -512,7 +512,7 @@ for ep in ("delivery_notes.download_pdf", "delivery_notes.export_notes"):
     _policy(ep, view=("delivery_notes", "delivery_notes_export"))
 for ep in ("customer_delivery.prepare", "customer_delivery.sources", "customer_delivery.stock", "customer_delivery.details"):
     _policy(ep, view=("customer_delivery",))
-for ep in ("customer_delivery.source_data", "customer_delivery.summary_pdf"):
+for ep in ("customer_delivery.source_data", "customer_delivery.document_data", "customer_delivery.summary_pdf"):
     _ENDPOINT_POLICIES[ep] = {"POST": (("customer_delivery", "view"),)}
 _policy("customer_delivery.confirm", edit=("customer_delivery", "transfer_out"))
 _policy("customer_delivery.coverage_adjustment", edit=("delivery_notes_reconcile",))

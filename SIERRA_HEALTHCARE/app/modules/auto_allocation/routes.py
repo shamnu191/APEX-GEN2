@@ -29,7 +29,7 @@ edit = permission_required("operations_booked_qty", "edit")
 def healthcare_only():
     if current_workspace() != "healthcare":
         abort(404)
-    limit = 3 * 1024 * 1024 if request.path.endswith(("/api/excel/upload", "/api/direct/upload")) else 2 * 1024 * 1024
+    limit = 3 * 1024 * 1024 if request.path.endswith(("/api/excel/upload", "/api/direct/upload", "/api/workspace/excel/validate")) else 2 * 1024 * 1024
     if request.content_length and request.content_length > limit:
         abort(413)
 
@@ -102,37 +102,45 @@ def config(mode, draft_id=None):
 @login_required
 @view
 def hub():
-    return render_template("auto_allocation/hub.html", page_navigation=None,
-                           can_edit=module_permissions(current_user, "operations_booked_qty").edit)
+    from .workspace_routes import config as workspace_config
+    return render_template("auto_allocation/planner.html", page_navigation=None, aa=workspace_config())
 
 
 @bp.get("/create")
 @login_required
 @edit
 def create():
-    return render_template("auto_allocation/workspace.html", page_navigation=None, aa=config("create"),
-        po_types=list(db.session.scalars(select(POType).where(POType.is_active.is_(True)).order_by(POType.name))),
-        item_types=list(db.session.scalars(select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.name))))
+    from .workspace_routes import config as workspace_config
+    return render_template("auto_allocation/planner.html", page_navigation=None, aa=workspace_config())
 
 
 @bp.get("/review")
 @login_required
 @edit
 def review():
-    return render_template("auto_allocation/workspace.html", page_navigation=None, aa=config("review"), po_types=[], item_types=[])
+    from .workspace_routes import config as workspace_config
+    return render_template("auto_allocation/planner.html", page_navigation=None, aa=workspace_config())
 
 
 @bp.get("/drafts")
 @login_required
 @view
 def drafts():
-    return render_template("auto_allocation/drafts.html", page_navigation=None, aa=config("drafts"))
+    from .workspace_routes import config as workspace_config
+    return render_template("auto_allocation/planner.html", page_navigation=None, aa=workspace_config('saved'))
 
 
 @bp.get("/drafts/<int:draft_id>")
 @login_required
 @view
 def draft_view(draft_id):
+    stored = db.session.scalar(select(AutoAllocationDraft.filter_context).where(AutoAllocationDraft.id == draft_id,
+        AutoAllocationDraft.created_by == current_user.id))
+    if (stored or {}).get('workspace_version') == 298:
+        from .workspace_routes import config as workspace_config
+        from .workspace_services import _get
+        _get(current_user,draft_id)
+        return render_template("auto_allocation/planner.html", page_navigation=None, aa=workspace_config('saved',draft_id))
     draft = services.get_draft(current_user, draft_id)
     return render_template("auto_allocation/workspace.html", page_navigation=None, aa=config("view", draft_id), po_types=[], item_types=[])
 
@@ -141,6 +149,10 @@ def draft_view(draft_id):
 @login_required
 @edit
 def draft_continue(draft_id):
+    stored = db.session.scalar(select(AutoAllocationDraft.filter_context).where(AutoAllocationDraft.id == draft_id,
+        AutoAllocationDraft.created_by == current_user.id))
+    if (stored or {}).get('workspace_version') == 298:
+        return draft_view(draft_id)
     draft = services.get_draft(current_user, draft_id)
     if draft.status != "DRAFT" or any(line.booking_id is not None for line in draft.lines):
         raise rules.AllocationError("This allocation has booking history. Open View or refresh Drafts to verify its completion.")
@@ -276,6 +288,7 @@ def draft_list():
         AutoAllocationDraftLine.draft_id == AutoAllocationDraft.id,
         AutoAllocationDraftLine.validation_state.in_(("Insufficient Stock", "Below 25% Coverage", "Below Selected Coverage Threshold", "Below Minimum Coverage", "No eligible available stock"))))
     stmt = select(AutoAllocationDraft).where(AutoAllocationDraft.created_by == current_user.id,
+                                            AutoAllocationDraft.filter_context['workspace_version'].astext.is_(None),
                                             AutoAllocationDraft.status == ("BOOKED" if scope == "history" else "DRAFT"))
     if q:
         from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine, OperationsOrder
@@ -490,3 +503,5 @@ from .excel_booking import register_excel
 register_excel(bp, config)
 from .direct_routes import register_direct
 register_direct(bp)
+from .workspace_routes import register_workspace
+register_workspace(bp)

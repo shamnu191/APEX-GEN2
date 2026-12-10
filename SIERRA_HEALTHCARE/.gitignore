@@ -7,6 +7,9 @@ __pycache__/
 htmlcov/
 instance/
 *.xlsx
+# Approved application download assets are source files, not user exports.
+!/app/modules/invoices/assets/APEX_GEN2_Invoice_Upload_Template_Updated.xlsx
+!/app/modules/operations/assets/Sales_PO_38_Column_Template.xlsx
 
 # Generated release evidence belongs outside the application package.
 /dist/

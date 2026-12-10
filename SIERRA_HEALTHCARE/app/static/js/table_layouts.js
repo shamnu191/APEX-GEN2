@@ -321,6 +321,8 @@
   function applyLayout(table, layout={}, def=null) {
     if(def)definitions.set(table.dataset.layoutKey,def);
     const saved=bindKeys(table), settings=clone(layout.columns||{});
+    const poEditor=table.matches('.ops-po-editor-grid[data-layout-key="operations.order_entry_lines"]');
+    const editorMinimum=poEditor?table.style.getPropertyValue('--ops-editor-min-width'):'';
     renderings.set(table,{layout,def});
     if(definition(table)?.default_sizing==='source'){
       if(!saved.sourceBaseline)saved.sourceBaseline={style:table.getAttribute('style'),classes:new Set(table.classList),tableMinimum:getComputedStyle(table).minWidth,
@@ -335,6 +337,7 @@
           reorder(table,{},false);
           const baseline=saved.sourceBaseline;
           if(baseline.style===null)table.removeAttribute('style');else table.setAttribute('style',baseline.style);
+          if(poEditor && editorMinimum)table.style.setProperty('--ops-editor-min-width',editorMinimum);
           for(const name of ['apex-shared-layout','apex-personal-layout','apex-layout-configured'])if(!baseline.classes.has(name))table.classList.remove(name);
           for(const [node,style] of baseline.nodes){
             if(style===null)node.removeAttribute('style');else node.setAttribute('style',style);
@@ -352,7 +355,8 @@
         // that surplus while preserving authored minima and nowrap content.
         const sourceMinimum=saved.sourceBaseline.tableMinimum;
         table.style.setProperty('width','100%','important');
-        if(/^(?:\d+(?:\.\d+)?px|\d+(?:\.\d+)?%)$/.test(sourceMinimum))table.style.setProperty('min-width','max(100%, '+sourceMinimum+')','important');
+        if(poEditor)table.style.setProperty('min-width','max(100%, var(--ops-editor-min-width, 790px))','important');
+        else if(/^(?:\d+(?:\.\d+)?px|\d+(?:\.\d+)?%)$/.test(sourceMinimum))table.style.setProperty('min-width','max(100%, '+sourceMinimum+')','important');
         observeContainer(table);
         saved.sourceBaseline.widths=new Map(headers(table).map(head=>[keyOf(head),head.getBoundingClientRect().width]));
         saved.sourceBaseline.minima=new Map(headers(table).map(head=>[keyOf(head),parseFloat(getComputedStyle(head).minWidth)||0]));
@@ -411,6 +415,7 @@
       if(visibilityRequested && typeof chosen==='boolean'){
         cell.style.setProperty('display',c.required || protectedKeys.has(key) || chosen?'table-cell':'none','important');
       }
+      if(poEditor && cell.hasAttribute('data-class-column')){if(cell.hidden)cell.style.setProperty('display','none','important');else cell.style.removeProperty('display');}
       if(restrictedKeys.has(key))cell.style.setProperty('display','none','important');
       cell.classList.toggle('apex-layout-wrap-allowed',!!c.wrap_allowed);
       cell.classList.toggle('apex-layout-atomic',!c.wrap_allowed);
@@ -432,6 +437,7 @@
       const chosen=pageChoice.has(key)?pageChoice.get(key):spec.visible;
       if(preview || pageChoice.has(key) || typeof own.visible==='boolean' || columnDef(table,key).default_visible===false)col.style.display=columnDef(table,key).required||protectedKeys.has(key)||chosen!==false?'':'none';
       else col.style.removeProperty('display');
+      if(poEditor && col.hasAttribute('data-class-column')){if(col.hidden)col.style.setProperty('display','none','important');else col.style.removeProperty('display');}
       if(restrictedKeys.has(key))col.style.display='none';
     });
     table.classList.toggle('apex-personal-layout',!!layout.has_personal);
@@ -820,6 +826,7 @@
   });
   observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-invoice-view','hidden','open','aria-hidden','class','style']});
   document.addEventListener('apex:invoice-results-updated',schedule);
+  document.addEventListener('apex:po-editor-columns-updated',schedule);
   // Existing page column choosers remain usable. Their explicit choices take
   // precedence for this page only; My Profile still owns the central layout.
   // Preserve each chooser's established export/persistence behavior unchanged.

@@ -11,6 +11,7 @@ import json
 from types import SimpleNamespace
 
 from sqlalchemy import select, func, or_, and_
+from .document_lookup import bounded_document_read
 
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
@@ -1162,45 +1163,18 @@ def confirm(user, payload, *, capture_before=None):
 
 
 def invoice_candidates(user, query='', page=1, per_page=10, *, source_item_ids=None, include_invoice_ids=()):
-    from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _base_register
+    # Compatibility arguments may identify the current editor; none broaden or
+    # filter the exact-number lookup or trigger physical/PO matching.
+    from .document_lookup import document_candidates
     authorize(user, 'invoices')
-    page = max(1, integer(page, 'Page'))
-    per_page = min(100, max(1, integer(per_page, 'Page size')))
-    register = _base_register(user)
-    statement = select(register).where(register.c.status == 'ACTIVE', register.c.total_qty > 0)
-    query = str(query or '').strip()[:300]
-    if query:
-        from SIERRA_HEALTHCARE.app.modules.items.models import Item
-        pattern = '%' + query + '%'
-        item_invoices = select(InvoiceLine.invoice_id).join(Item, Item.id == InvoiceLine.item_id).where(
-            InvoiceLine.effective_qty > 0, or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern)))
-        statement = statement.where(or_(register.c.invoice_number.ilike(pattern), register.c.facility.ilike(pattern), register.c.po_number.ilike(pattern), register.c.id.in_(item_invoices)))
-    if source_item_ids is not None:
-        from .queries import invoice_coverage_subquery
-        matching = select(InvoiceLine.id).where(InvoiceLine.item_id.in_(list(source_item_ids)), InvoiceLine.effective_qty > 0)
-        delivered = invoice_coverage_subquery('dn_picker_coverage', line_ids=matching)
-        eligible = select(InvoiceLine.invoice_id).outerjoin(delivered, delivered.c.invoice_line_id == InvoiceLine.id).where(
-            InvoiceLine.item_id.in_(list(source_item_ids)), InvoiceLine.effective_qty > func.coalesce(delivered.c.covered_qty, 0))
-        statement = statement.where(or_(register.c.id.in_(eligible), register.c.id.in_(list(include_invoice_ids))))
-    total = int(db.session.scalar(select(func.count()).select_from(statement.subquery())) or 0)
-    results = []
-    for row in db.session.execute(statement.order_by(register.c.id.desc()).offset((page - 1) * per_page).limit(per_page)).mappings():
-        count = int(row.get('transfer_count') or 0)
-        reference = row.get('transfer_first_reference') or row.get('first_reference')
-        refs = row.get('transfer_references') or []
-        if not reference and refs:
-            reference = refs[0]
-        result = {'id': str(row['id']), 'invoice_number': row['invoice_number'], 'gr_status': row['gr_status'],
-            'transfer_reference': (str(reference) + (f' (+{count-1})' if count > 1 else '')) if reference else 'Pending Transfer Out'}
-        results.append(result)
-    return {'results': results, 'pagination': {'page': page, 'per_page': per_page, 'total': total, 'pages': max(1, (total + per_page - 1) // per_page)}}
+    return document_candidates(user, 'INVOICE', query)
 
 
+@bounded_document_read
 def invoice_lines(user, invoice_id, scope=None, scope_id=None, connection_key=None):
     from .queries import invoice_coverage_by_line_ids
-    from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import _load_invoice
-    authorize(user, 'invoices')
-    invoice, rows = _load_invoice(user, int(invoice_id), active=True)
+    from .document_lookup import connected_invoice
+    invoice, rows = connected_invoice(user, integer(invoice_id, 'Invoice ID'))
     covered = invoice_coverage_by_line_ids(row.id for row in rows)
     credits=defaultdict(int)
     if scope and scope_id and connection_key:
@@ -1214,7 +1188,7 @@ def invoice_lines(user, invoice_id, scope=None, scope_id=None, connection_key=No
     for row in rows:
         if row.effective_qty <= 0:
             continue
-        order = db.session.get(OperationsOrder, row.operations_order_id) if row.operations_order_id else None
+        order = row.operations_line.order if row.operations_order_line_id else None
         result.append({'invoice_line_id': str(row.id), 'invoice_id': str(invoice.id), 'invoice_number': invoice.invoice_number,
             'operations_order_id': str(row.operations_order_id) if row.operations_order_id else None,
             'operations_line_id': str(row.operations_order_line_id) if row.operations_order_line_id else None,

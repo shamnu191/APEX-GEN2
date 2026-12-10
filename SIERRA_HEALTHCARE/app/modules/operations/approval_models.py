@@ -46,6 +46,7 @@ class SalesOrderApprovalLine(db.Model):
     approval_id = db.Column(BigInteger,ForeignKey('sales_order_approvals.id',ondelete='RESTRICT'),nullable=False,index=True)
     position = db.Column(Integer,nullable=False)
     requested_line_number = db.Column(String(80))
+    area = db.Column(String(180))
     po_type_id = db.Column(BigInteger,ForeignKey('po_types.id',name='fk_sales_approval_lines_po_type',ondelete='RESTRICT'))
     po_type = db.relationship('POType')
     delivery_mode = db.Column(String(32))

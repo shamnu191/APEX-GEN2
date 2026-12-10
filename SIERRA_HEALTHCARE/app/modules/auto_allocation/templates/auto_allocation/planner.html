@@ -1,0 +1,26 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Auto Allocation | APEX GEN2{% endblock %}
+{% block content %}
+<section class="aa298 internal-detail-page" id="aa298Workspace" aria-labelledby="aa298Title">
+  <header class="aa-heading">
+    <div class="aa-heading-main"><span class="aa-heading-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5M3 18l9 5 9-5"/></svg></span><div><h1 id="aa298Title">Auto Allocation</h1><p id="aa298Subtitle">Select your demand. Set the priority. Review every allocation.</p></div></div>
+    <div class="aa-heading-actions"><a class="aa-btn aa-small" id="aa298BackModules" href="{{ url_for('auth.module_hub', module_key='operations') }}">← Back to Modules</a><button class="aa-text-button" id="aa298HowRules" type="button" data-action="help">How the rules work</button></div>
+  </header>
+  <nav class="aa-nav" id="aa298Navigation" aria-label="Auto Allocation navigation">
+    <button type="button" class="aa-nav-button" id="aa298NavNew" data-action="nav" data-view="new">New Allocation</button>
+    <button type="button" class="aa-nav-button" id="aa298NavSaved" data-action="nav" data-view="saved">Saved Allocations <span class="aa-count" id="aa298SavedCount" hidden></span></button>
+    <span class="aa-nav-spacer"></span><span class="aa-nav-label">Booking destinations</span>
+    {% if aa.schedule_url %}<a class="aa-nav-button" id="aa298ScheduleLink" href="{{ aa.schedule_url }}">Delivery Schedule</a>{% endif %}
+    {% if aa.asn_url %}<a class="aa-nav-button" id="aa298AsnLink" href="{{ aa.asn_url }}">ASN Booking</a>{% endif %}
+  </nav>
+  <div class="aa-message" id="aa298Message" role="status" aria-live="polite" hidden></div>
+  <div class="aa-loading" id="aa298Loading" role="status" hidden><span class="aa-spinner" aria-hidden="true"></span><span id="aa298LoadingText">Loading allocation data…</span></div>
+  <div id="aa298View" aria-busy="true"><section class="aa-card"><div class="aa-empty"><span class="aa-spinner" aria-hidden="true"></span><h2>Opening Auto Allocation</h2><p>Loading your available actions.</p></div></section></div>
+  <noscript><p class="aa-notice">Enable JavaScript to prepare allocations and confirm bookings.</p></noscript>
+</section>
+<dialog class="aa298 aa-dialog" id="aa298Dialog" aria-labelledby="aa298DialogTitle"><div id="aa298DialogContent"></div></dialog>
+<div class="aa298 aa-toast-wrap" id="aa298Toasts" aria-live="polite"></div>
+<script type="application/json" id="aa298Config">{{ aa|tojson }}</script>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/auto_allocation_0298.css') }}?v=0300">
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/auto_allocation_0298.js') }}?v=0302" defer></script>{% endblock %}

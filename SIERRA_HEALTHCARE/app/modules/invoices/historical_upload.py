@@ -41,18 +41,19 @@ def latest_history_statement(invoice_ids=None):
 def preview_context(invoices, workflows, user):
     from .operations_services import permissions
     identities = sorted({int(invoice.id) for invoice in invoices})
-    context = {'workflows': workflows, 'history': {}, 'marketplace': {},
+    context = {'workflows': workflows, 'history': {}, 'marketplace': {}, 'marketplace_submission_ids': {},
         'permissions': permissions(user)}
     for batch in chunks(identities):
         latest = latest_history_statement(batch).subquery()
         for identity, values in db.session.execute(select(InvoiceHistory.invoice_id,
                 InvoiceHistory.new_values).join(latest, latest.c.history_id == InvoiceHistory.id)):
             context['history'][int(identity)] = values
-        for identity, reference in db.session.execute(select(InvoiceMarketplaceLink.invoice_id,
-                MarketplaceSubmission.external_reference).join(MarketplaceSubmission,
+        for identity, reference, submission_id in db.session.execute(select(InvoiceMarketplaceLink.invoice_id,
+                MarketplaceSubmission.external_reference, MarketplaceSubmission.id).join(MarketplaceSubmission,
                     MarketplaceSubmission.id == InvoiceMarketplaceLink.submission_id)
                 .where(InvoiceMarketplaceLink.invoice_id.in_(batch))):
             context['marketplace'][int(identity)] = reference
+            context['marketplace_submission_ids'][int(identity)] = str(submission_id)
     return context
 
 
@@ -73,18 +74,33 @@ def _before(invoice, context):
             for key in FIELDS - {'asn_number', 'gr_number', 'gr_status', 'payment_date'} - RAW_FIELDS:
                 values[key] = getattr(workflow, key, None)
         values['payment_status'] = 'PAID' if invoice.paid else values.get('payment_status') or 'PENDING'
-        if 'marketplace_reference' not in (history.get('manual_overrides') or {}):
+        overrides = history.get('manual_overrides') or {}
+        binding = (overrides.get('marketplace_reference') or {}).get('canonical_submission_id')
+        linked_id = context.get('marketplace_submission_ids', {}).get(identity)
+        if 'marketplace_reference' not in overrides or binding and str(binding) == linked_id:
             values['marketplace_reference'] = values.get('marketplace_reference') or context['marketplace'].get(identity) or (history.get('values') or {}).get('marketplace_reference')
         values['unmapped_workflow_reference'] = (history.get('values') or {}).get('unmapped_workflow_reference')
     return {key: _iso(value) for key, value in values.items() if value not in (None, '')}, history
 
 
-def record_manual_update(invoice, workflow, user, previous, changed, *, reason=None):
+def record_manual_update(invoice, workflow, user, previous, changed, *, reason=None,
+        canonical_marketplace_submission_id=None):
     """Keep shared edits authoritative without rewriting archived source rows."""
     from .consolidation import REFERENCE_KEYS, evidence_counts, unique
     from .operations_services import record_history
     context = preview_context([invoice], {int(invoice.id): workflow}, user)
     current, saved = _before(invoice, context)
+    changed = dict(changed)
+    if canonical_marketplace_submission_id is not None:
+        # A current action can bind imported evidence to an actual submission.
+        # Keep the manual override's replay protection while recording which
+        # canonical link now supplies its reference and approval decision.
+        binding = str(canonical_marketplace_submission_id)
+        if (context['marketplace_submission_ids'].get(int(invoice.id)) != binding
+                or not context['marketplace'].get(int(invoice.id))):
+            from .services import InvoiceValidationError
+            raise InvoiceValidationError('The Marketplace submission changed. Refresh the invoice before saving.')
+        changed['marketplace_reference'] = context['marketplace'][int(invoice.id)]
     current.update({key: _iso(value) for key, value in changed.items()})
     snapshot = dict(saved)
     components = dict(saved.get('reference_components') or {})
@@ -125,6 +141,8 @@ def record_manual_update(invoice, workflow, user, previous, changed, *, reason=N
             'parent_only':not bool(rows),
             'source_values': unique([*(prior.get('source_values') or []), previous.get(key),
                 *((saved.get('reference_components') or {}).get(key) or []), *original])}
+        if key == 'marketplace_reference' and canonical_marketplace_submission_id is not None:
+            overrides[key]['canonical_submission_id'] = str(canonical_marketplace_submission_id)
     legacy = dict(saved.get('legacy_status_values') or {})
     for key in changed:
         legacy.pop(key, None)

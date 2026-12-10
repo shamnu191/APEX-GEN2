@@ -28,7 +28,7 @@
   const asnPoInput = document.getElementById('opsMarketplaceAsnPo');
   const multipleMode = () => poTypeInput.value === 'multiple';
   const headerTypeChanged = () => existingPo && !salesRestricted && !multipleMode() &&
-    (loadedPo?.po_type_mode === 'multiple' || loadedPo?.common?.po_type_mode === 'multiple' || poTypeInput.value !== String(loadedPo?.common?.po_type_id || ''));
+    existingRows().some(row => isProductLine(row) && row._original?.item_id && poTypeInput.value !== String(row._original?.po_type_id || ''));
   const asnPoChanged = () => existingPo && !salesRestricted && asnPoInput.checked !== Boolean(loadedPo?.marketplace_asn_po ?? loadedPo?.common?.marketplace_asn_po);
   const headerCurrencyChanged = () => existingPo && !salesRestricted && field('opsMultiCurrency').toUpperCase()!==String(loadedPo?.common?.currency||'');
   const closureChanged = () => existingPo && closedInput.checked !== Boolean(loadedPo?.po_closed);
@@ -81,6 +81,61 @@
   const activePoTypes = new Map(poTypeOptions.map(option => [option.value, option.textContent.trim()]));
   const marketplacePoTypeIds = new Set((cfg.marketplacePoTypeIds || []).map(String));
   const poTypeChoices = '<option value="">Select PO Type</option>' + poTypeOptions.map(option => `<option value="${esc(option.value)}">${esc(option.textContent)}</option>`).join('');
+  const classDefs = [
+    {key:'area',label:'Area',header:'opsMultiArea',mode:'opsMultiAreaMode',max:180,list:'opsAreaChoices'},
+    {key:'po_type_id',label:'PO Type',header:'opsMultiPOType',column:'po_type'},
+    {key:'facility_name',label:'Facility Name',header:'opsMultiFacilityName',mode:'opsMultiFacilityNameMode',max:200,list:'opsFacilityNameChoices'},
+    {key:'facility_type_id',label:'Facility Type',header:'opsMultiFacilityType',column:'facility_type',name:'facility_type'},
+    {key:'delivery_mode',label:'Delivery Mode',header:'opsMultiDeliveryMode'},
+  ].map(def => ({...def, column:def.column || def.key, control:document.getElementById(def.header), modeControl:document.getElementById(def.mode || def.header)}));
+  for (const def of classDefs) if (!def.mode) {
+    def.options = new Map([...def.control.options].filter(o=>o.value && o.value!=='multiple').map(o=>[o.value,o.textContent.trim()]));
+    def.choices = '<option value="">— Not Assigned —</option>' + [...def.options].map(([value,label])=>`<option value="${esc(value)}">${esc(label)}</option>`).join('');
+  }
+  const classIsMultiple = def => def.modeControl.value === 'multiple';
+  const commonClassValue = def => classIsMultiple(def) ? '' : def.control.value.trim();
+  const classInput = (row,def) => row.querySelector(def.key==='po_type_id' ? '[data-line-po-type]' : `[data-line-class="${def.key}"]`);
+  const canEditClass = (row,def) => row.dataset.existing !== '1' || (row.dataset.editing==='1' && cfg.canEditExisting && !(salesRestricted && ['area','po_type_id'].includes(def.key)));
+  const classValue = (row,def) => classIsMultiple(def) ? classInput(row,def).value.trim() : commonClassValue(def);
+  const headerClassPayload = () => Object.fromEntries(classDefs.filter(def=>def.key!=='po_type_id').map(def=>[def.key,commonClassValue(def)||null]));
+  const applicableStored = row => row._original?.line_type !== 'PENALTY' && Boolean(row._original?.item_id);
+  // A common-value change is a reviewed bulk edit, not an implicit rewrite when the PO opens.
+  const sharedClassChanges = () => {
+    if (!existingPo || !cfg.canEditExisting) return [];
+    return classDefs.filter(def=>def.key!=='po_type_id' && !classIsMultiple(def) && !(salesRestricted && def.key==='area')).flatMap(def=>{
+      const value=commonClassValue(def);
+      const affected=existingRows().filter(row=>applicableStored(row) && value!==String(row._original?.[def.key]??''));
+      return affected.length ? [{def,value,affected}] : [];
+    });
+  };
+  const mergeSharedClassChanges = (edits,changes) => {
+    const byId=new Map(edits.map(edit=>[edit.operations_entry_id,edit]));
+    for(const {def,value,affected} of changes) for(const row of affected){
+      const id=row.dataset.operationsEntryId;
+      if(!byId.has(id))byId.set(id,{operations_entry_id:id,updated_at:row.dataset.updatedAt,changes:{},reason:field('opsPoUpdateRemarks')});
+      byId.get(id).changes[def.key]=value||null;
+    }
+    return [...byId.values()];
+  };
+  const textChoices = {area:new Set(),facility_name:new Set()};
+  const seedTextChoices = lines => {
+    for(const def of classDefs.filter(def=>def.list)){
+      for(const line of lines||[]) if(line[def.key])textChoices[def.key].add(String(line[def.key]));
+      document.getElementById(def.list).replaceChildren(...[...textChoices[def.key]].sort((a,b)=>a.localeCompare(b)).map(v=>new Option(v,v)));
+    }
+  };
+  let classificationOptionsRequest;
+  const loadClassificationOptions = () => {
+    if(classificationOptionsRequest || !cfg.classificationOptionsUrl)return;
+    const url=new URL(cfg.classificationOptionsUrl,location.origin);url.searchParams.set('editor_classifications','1');
+    classificationOptionsRequest=api(url).then(data=>{
+      for(const key of Object.keys(textChoices))for(const value of data.options?.[key]||[])textChoices[key].add(String(value));
+      seedTextChoices(loadedPo?.lines||[]);
+    }).catch(()=>{classificationOptionsRequest=null;});
+  };
+  // Populate shared suggestions only on demand; no individual dropdown request.
+  document.addEventListener('focusin',event=>{if(event.target.matches?.('input[list="opsAreaChoices"],input[list="opsFacilityNameChoices"]'))loadClassificationOptions();});
+
   const normalizedType = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
   const isMarketplaceType = value => marketplacePoTypeIds.has(String(value)) ||
     (String(value || '') !== '' && String(value) === String(loadedPo?.common?.po_type_id || '') && Boolean(loadedPo?.has_marketplace_lines)) ||
@@ -95,7 +150,7 @@
     const value = String(data.po_type_id || ''), name = data.po_type || activePoTypes.get(value) || '';
     const historical = value && !activePoTypes.has(value);
     const savedOption = `<option value="${esc(value)}" selected${historical ? ' disabled data-historical="1"' : ''}>${esc(value ? `${name || 'Historical PO Type'}${historical ? ' (Inactive)' : ''}` : 'Select PO Type')}</option>`;
-    return `<td class="ops-po-line-type" data-po-type-column ${multipleMode() ? '' : 'hidden'}><select id="opsLinePoType-${esc(identity)}" data-line-po-type data-po-options-ready="${existing ? '0' : '1'}" data-po-type-name="${esc(name)}" aria-label="PO Type for PO Line ${esc(data.line_number || identity)}" aria-describedby="opsLinePoTypeError-${esc(identity)}" ${existing ? 'disabled' : ''}>${existing ? savedOption : poTypeChoices}</select><small id="opsLinePoTypeError-${esc(identity)}" class="ops-field-error" data-line-po-type-error hidden></small></td>`;
+    return `<td class="ops-po-line-type" data-layout-column="po_type" data-class-column="po_type_id" data-po-type-column ${multipleMode() ? '' : 'hidden'}><select id="opsLinePoType-${esc(identity)}" data-line-po-type data-po-options-ready="${existing ? '0' : '1'}" data-po-type-name="${esc(name)}" aria-label="PO Type for PO Line ${esc(data.line_number || identity)}" aria-describedby="opsLinePoTypeError-${esc(identity)}" ${existing ? 'disabled' : ''}>${existing ? savedOption : poTypeChoices}</select><small id="opsLinePoTypeError-${esc(identity)}" class="ops-field-error" data-line-po-type-error hidden></small></td>`;
   };
   const setLinePoType = (row, value, name = '') => {
     const select = row.querySelector('[data-line-po-type]');
@@ -134,26 +189,43 @@
     setLinePoType(row, value, name);
   };
   const syncClassificationControls = () => {
-    const multiple = multipleMode();
-    document.querySelectorAll('[data-po-type-column]').forEach(element => { if (element.hidden !== !multiple) element.hidden = !multiple; });
-    lineBody.closest('table').classList.toggle('has-multiple-types', multiple);
-    poTypeInput.disabled = existingPo && (salesRestricted || !cfg.canEditExisting);
     const currentRows = rows();
-    for (const row of currentRows) {
-      const select = row.querySelector('[data-line-po-type]');
-      const disabled = !multiple || !isProductLine(row) || (row.dataset.existing === '1' && (row.dataset.editing !== '1' || salesRestricted || !cfg.canEditExisting));
-      if (!disabled) ensureLinePoTypeChoices(row);
-      if (select.disabled !== disabled) select.disabled = disabled;
-      const title = isProductLine(row) ? '' : 'Financial penalty classification remains unchanged.';
-      if (select.title !== title) select.title = title;
+    let columnsChanged=false;
+    for(const def of classDefs){
+      const multiple=classIsMultiple(def);
+      // Hide the text value itself when Multiple is selected; the mode remains accessible.
+      if(def.mode && def.control.hidden!==multiple)def.control.hidden=multiple;
+      const selector=`[data-class-column="${def.key}"]`;
+      document.querySelectorAll(selector).forEach(element=>{if(element.hidden!==!multiple){element.hidden=!multiple;columnsChanged=true;}});
+      for(const row of currentRows){
+        const input=classInput(row,def);if(!input)continue;
+        if(row.dataset.existing!=='1' && !multiple){
+          if(def.key==='po_type_id')setLinePoType(row,commonClassValue(def),def.control.selectedOptions[0]?.textContent);
+          else setLineClassValue(row,def,commonClassValue(def));
+        }
+        const enabled=multiple && (def.key!=='po_type_id' || isProductLine(row)) && canEditClass(row,def);
+        if(enabled && def.key==='po_type_id')ensureLinePoTypeChoices(row);
+        if(enabled && def.key!=='po_type_id' && !def.mode)ensureLineClassChoices(row,def);
+        if(input.tagName==='SELECT')input.disabled=!enabled;
+        else input.readOnly=!enabled;
+        if(def.mode && input.title!==input.value)input.title=input.value;
+      }
     }
-    const marketplace = multiple ? currentRows.some(isMarketplaceRow) : isMarketplaceType(poTypeInput.value);
+    const table=lineBody.closest('table') || productSection.querySelector('table');
+    const extras=classDefs.filter(classIsMultiple).reduce((sum,def)=>sum+({area:86,po_type_id:112,facility_name:140,facility_type_id:104,delivery_mode:102}[def.key]),0);
+    const minimum=`${(salesRestricted?555:790)+extras}px`;
+    if(table.style.getPropertyValue('--ops-editor-min-width')!==minimum){table.style.setProperty('--ops-editor-min-width',minimum);columnsChanged=true;}
+    if(columnsChanged)document.dispatchEvent(new CustomEvent('apex:po-editor-columns-updated'));
+    // Sales Accounts may stage new lines; existing PO Type edits are still Staff-only.
+    poTypeInput.disabled = existingPo && (salesRestricted || !cfg.canEditExisting);
+    const marketplace = multipleMode() ? currentRows.some(isMarketplaceRow) : isMarketplaceType(poTypeInput.value);
     document.getElementById('opsMarketplaceAsnWrap').hidden = !marketplace;
     document.getElementById('opsMarketplaceAsnHint').hidden = !marketplace;
-    if (!marketplace) asnPoInput.checked = false;
+    if (existingPo && salesRestricted) asnPoInput.checked=Boolean(loadedPo?.marketplace_asn_po ?? loadedPo?.common?.marketplace_asn_po);
+    else if (!marketplace) asnPoInput.checked = false;
     asnPoInput.disabled = existingPo && (salesRestricted || !cfg.canEditExisting);
     document.getElementById('opsMarketplaceAsnHint').textContent = asnPoInput.checked ? 'Marketplace lines follow the ASN workflow.' : 'Marketplace lines follow the Marketplace workflow.';
-    document.getElementById('opsPoTypeHint').textContent = multiple ? 'Select the actual PO Type on each product line. Multiple is the PO summary.' : existingPo ? 'A Staff change applies to active product lines after review and Save Changes.' : 'New product lines use the selected PO Type.';
+    document.getElementById('opsPoTypeHint').textContent = multipleMode() ? 'Select the actual PO Type on each product line.' : existingPo ? 'Common type; changes to existing lines require review.' : 'New product lines use the selected PO Type.';
   };
   const validateLinePoType = (row, {existing = false} = {}) => {
     if (!isProductLine(row)) return '';
@@ -178,6 +250,7 @@
     step1.hidden = false;
     productSection.hidden = !poAccepted;
     additionalSection.hidden = !poAccepted;
+    document.getElementById('opsPoSaveBar').hidden=!poAccepted;
     if (focus && poAccepted) productSection.scrollIntoView({block:'nearest'});
   };
 
@@ -410,6 +483,7 @@
     row.querySelectorAll('input,textarea,select').forEach((input) => {
       if (!input.matches('[data-line-nupco],[data-line-product]')) input.addEventListener('input', markDirty);
     });
+    row.querySelectorAll('input[data-line-class]').forEach(input=>input.addEventListener('input',()=>{input.title=input.value;}));
     row.querySelector('[data-line-price]')?.addEventListener('input', () => updatePrice(row));
     row.querySelectorAll('[data-line-vat]').forEach((radio) => radio.addEventListener('change', () => { updatePrice(row); markDirty(); }));
     row.querySelector('[data-line-po-type]')?.addEventListener('change', event => {
@@ -419,10 +493,10 @@
     });
   };
 
-  const priceCells = (id, existing, data = {}) => salesRestricted ? '' : `
-      <label class="form-field"><span>Unit Price W/O VAT</span><input aria-label="Price without VAT" type="number" data-line-price step="0.001" inputmode="decimal" placeholder="0.000" value="${esc(data.price_wo_vat ?? '')}" ${existing ? 'readonly' : ''}></label>
-      <label class="form-field"><span>VAT</span><select aria-label="VAT" data-line-vat ${existing ? 'disabled' : ''}><option value="" ${existing && data.vat_rate == null ? 'selected' : ''}>—</option><option value="15" ${(data.vat_rate == null ? !existing : Number(data.vat_rate) === 15) ? 'selected' : ''}>15%</option><option value="0" ${data.vat_rate != null && Number(data.vat_rate) === 0 ? 'selected' : ''}>0%</option></select></label>`;
-  const priceWithVatCell = (existing, data = {}) => salesRestricted ? '' : `<label class="form-field"><span>Unit Price W/ VAT (calculated)</span><input aria-label="Price with VAT" type="text" data-line-price-vat readonly class="readonly-faded" value="${esc(data.price_w_vat ?? '')}" placeholder="Calculated" tabindex="-1"></label>`;
+  const priceCells = (existing, data = {}) => salesRestricted ? '' : `
+      <td data-layout-column="price_w_o_vat"><input aria-label="Unit Price Without VAT" type="number" data-line-price step="0.001" inputmode="decimal" placeholder="0.000" value="${esc(data.price_wo_vat ?? '')}" ${existing ? 'readonly' : ''}></td>
+      <td data-layout-column="vat"><select aria-label="VAT %" data-line-vat ${existing ? 'disabled' : ''}><option value="" ${existing && data.vat_rate == null ? 'selected' : ''}>—</option><option value="15" ${(data.vat_rate == null ? !existing : Number(data.vat_rate) === 15) ? 'selected' : ''}>15%</option><option value="0" ${data.vat_rate != null && Number(data.vat_rate) === 0 ? 'selected' : ''}>0%</option></select></td>
+      <td data-layout-column="price_w_vat"><input aria-label="Unit Price With VAT (calculated)" type="text" data-line-price-vat readonly class="readonly-faded" value="${esc(data.price_w_vat ?? '')}" placeholder="Calculated" tabindex="-1"></td>`;
   const openingCell = (existing, data={}) => salesRestricted ? '' : `<label class="form-field"><span>Historical Opening Remaining</span><input aria-label="Historical opening remaining" data-line-opening type="text" inputmode="numeric" placeholder="No opening" value="${esc(data.imported_remaining_qty ?? '')}" ${existing ? 'readonly' : ''}></label>`;
   const specialDetails = (existing, data={}) => salesRestricted ? '' : `
       <label class="form-field"><span>Line type</span><select data-line-type ${existing ? 'disabled' : ''}><option value="NORMAL" ${data.line_type !== 'PENALTY' ? 'selected' : ''}>Normal</option><option value="PENALTY" ${data.line_type === 'PENALTY' ? 'selected' : ''}>Penalty</option></select></label>
@@ -431,22 +505,45 @@
       ${existing ? '' : '<button type="button" class="btn btn-ghost btn-small" data-penalty-po-level>PO-level: no item</button>'}</div>
       <label class="ops-po-opening-ack"><input type="checkbox" data-line-opening-ack ${existing ? 'disabled' : ''}> Reviewed existing bookings / holds for opening correction</label>
       <small class="ops-po-detail-note">Historical Opening is a saved opening balance. Blank leaves it unchanged; zero and negative values are valid. Penalties keep zero quantity and VAT.</small>`;
-  const classificationFields = (existing, data={}) => {
-    const facility=data.facility_type_id==null?'':String(data.facility_type_id);
-    const mode=data.delivery_mode||'';
-    const source=[...document.getElementById('opsMultiFacilityType').options].filter(o=>o.value);
-    const known=source.some(o=>o.value===facility);
-    const choices=source.map(o=>`<option value="${esc(o.value)}" ${existing&&facility===o.value?'selected':''}>${esc(o.textContent)}</option>`).join('');
-    return `<label class="form-field"><span>Delivery Mode</span><select data-line-class="delivery_mode" ${existing?'disabled':''}>${existing?'':'<option value="__default__">Use PO defaults</option>'}<option value="" ${existing&&!mode?'selected':''}>— Not Assigned —</option>${['NUPCO WH','HOSPITAL WH'].map(v=>`<option value="${v}" ${existing&&mode===v?'selected':''}>${v}</option>`).join('')}${existing&&mode&&!['NUPCO WH','HOSPITAL WH'].includes(mode)?`<option value="${esc(mode)}" selected disabled data-historical>${esc(mode)} (Historical)</option>`:''}</select></label>
-      <label class="form-field"><span>Facility Name</span><input type="text" data-line-facility-name maxlength="200" value="${existing?esc(data.facility_name||''):''}" ${existing?'readonly':''} placeholder="Facility Name"></label>
-      <label class="form-field"><span>Facility Type</span><input type="search" data-facility-search="near" placeholder="Search Facility Types" aria-label="Search Facility Types"><select data-line-class="facility_type_id" ${existing?'disabled':''}>${existing?'':'<option value="__default__">Use PO defaults</option>'}<option value="" ${existing&&!facility?'selected':''}>— Not Assigned —</option>${choices}${existing&&facility&&!known?`<option value="${esc(facility)}" selected disabled data-historical>${esc(data.facility_type||'Historical Facility Type')} (Inactive)</option>`:''}</select></label>`;
+  const classCell = (def,existing,data,identity) => {
+    if(def.key==='po_type_id')return poTypeCell(identity,existing,data);
+    const value=String(data[def.key]??''), attrs=`data-line-class="${def.key}" id="opsLineClass-${def.column}-${esc(identity)}" aria-label="${esc(def.label)} for PO Line ${esc(data.line_number||identity)}"`;
+    let control;
+    if(def.mode)control=`<input type="text" ${attrs} maxlength="${def.max}" list="${def.list}" autocomplete="off" value="${esc(value)}" title="${esc(value)}" ${existing?'readonly':''}>`;
+    else {
+      const label=def.options.get(value)||data[def.name]||value||'— Not Assigned —';
+      control=`<select ${attrs} data-class-ready="${existing?'0':'1'}" data-class-name="${esc(label)}" ${existing?'disabled':''}>${existing?`<option value="${esc(value)}" selected>${esc(label)}</option>`:def.choices}</select>`;
+    }
+    return `<td data-layout-column="${def.column}" data-class-column="${def.key}" ${classIsMultiple(def)?'':'hidden'}>${control}</td>`;
   };
-  const applyClassifications=(row,data)=>row.querySelectorAll('[data-line-class]').forEach(el=>{
-    const key=el.dataset.lineClass,value=data[key]==null?'':String(data[key]);
-    el.querySelectorAll('[data-historical]').forEach(o=>o.remove());
-    if(value&&![...el.options].some(o=>o.value===value)){const option=document.createElement('option');option.value=value;option.textContent=key==='facility_type_id'?`${data.facility_type||'Historical Facility Type'} (Inactive)`:`${value} (Historical)`;option.disabled=true;option.dataset.historical='1';el.append(option);}el.value=value;
-  });
-  const productCell = (existing, data={}) => `<td class="remote-field ops-po-product">
+  const setLineClassValue=(row,def,value,label='')=>{
+    const input=classInput(row,def);if(!input)return;
+    value=String(value??'');
+    if(def.mode){if(input.value!==value)input.value=value;if(input.title!==value)input.title=value;return;}
+    const name=def.options.get(value)||label||(value||'— Not Assigned —');
+    if(input.dataset.classReady!=='1'){
+      const option=input.options[0];
+      if(input.options.length!==1 || option.value!==value || option.textContent!==name)input.replaceChildren(new Option(name,value));
+    }else{
+      // A preserved inactive historical value remains readable but is never a new option.
+      const historical=[...input.querySelectorAll('[data-historical]')];
+      historical.filter(o=>o.value!==value).forEach(o=>o.remove());
+      if(value&&!def.options.has(value)&&![...input.options].some(o=>o.value===value)){
+        const option=new Option(`${name} (Historical)`,value);option.disabled=true;option.dataset.historical='1';input.add(option);
+      }
+    }
+    if(input.dataset.className!==name)input.dataset.className=name;if(input.value!==value)input.value=value;
+  };
+  const ensureLineClassChoices=(row,def)=>{
+    const input=classInput(row,def);if(input.dataset.classReady==='1')return;
+    const value=input.value,label=input.dataset.className;
+    input.innerHTML=def.choices;input.dataset.classReady='1';setLineClassValue(row,def,value,label);
+  };
+  const applyClassifications=(row,data)=>{
+    for(const def of classDefs)if(def.key!=='po_type_id')setLineClassValue(row,def,data[def.key],data[def.name]);
+  };
+  const classificationCells=(existing,data,identity)=>classDefs.map(def=>classCell(def,existing,data,identity)).join('');
+  const productCell = (existing, data={}) => `<td class="remote-field ops-po-product" data-layout-column="product_nupco">
       <strong class="ops-po-product-name" data-product-display>${esc(data.product_name || 'Select a product')}</strong>
       <small class="ops-po-product-codes" data-product-codes>${esc([data.item_code,data.nupco_code].filter(Boolean).join(' · '))}</small>
       <div class="ops-po-lookup-fields" ${existing ? 'hidden' : ''}>
@@ -454,11 +551,10 @@
         <div class="ops-entry-item-search"><input type="search" data-line-nupco autocomplete="off" ${existing ? 'readonly' : ''}><button class="btn btn-ghost btn-small" type="button" data-item-search-button="nupco" ${existing ? 'disabled' : ''}>Find code</button></div>
         <small class="ops-entry-cell-meta" data-line-item-meta></small>
       </div>
-      <button type="button" class="btn btn-secondary btn-small ops-po-more" data-line-more-details>More Details</button><div data-line-secondary hidden><div class="ops-po-detail-grid">
-        ${priceCells(0,existing,data)}${openingCell(existing,data)}${priceWithVatCell(existing,data)}
+      <div data-line-secondary hidden><div class="ops-po-detail-grid">
+        ${openingCell(existing,data)}
         ${existing ? `<label class="form-field"><span>Delivery Type</span><input type="text" data-line-hospital maxlength="300" readonly></label><label class="form-field"><span>Delivery Location</span><input type="text" data-line-delivery-location maxlength="300" readonly></label>` : ''}
-        ${existing ? (salesRestricted ? ['remarks','tender','hospital_internal_po','moh_code','hospital_code'] : ['area','remarks','tender','hospital_internal_po','moh_code','hospital_code']).map(key=>`<label class="form-field"><span>${esc(key.replaceAll('_',' '))}</span><input data-existing-extra="${key}" value="${esc(data[key]||'')}" readonly></label>`).join('') : ''}
-        ${classificationFields(existing,data)}
+        ${existing ? ['remarks','tender','hospital_internal_po','moh_code','hospital_code'].map(key=>`<label class="form-field"><span>${esc(key.replaceAll('_',' '))}</span><input data-existing-extra="${key}" value="${esc(data[key]||'')}" readonly></label>`).join('') : ''}
         ${specialDetails(existing,data)}
         ${existing ? `<small class="ops-po-detail-note">Hold ${esc(data.on_hold||0)} · Booked ${esc(data.booked||0)} · Delivered ${esc(data.delivered||0)}</small>` : ''}
       </div></div></td>`;
@@ -522,10 +618,11 @@
     tr.dataset.itemId = '';
     tr.id = `opsEntryLine-new-${id}`;
     tr.innerHTML = `
-      <td class="ops-entry-line-cell"><input class="mono" data-line-number value="${number}" maxlength="80" aria-label="PO Line Number" required><span class="ops-entry-row-badge is-new">New</span><button class="ops-entry-remove-link" type="button" data-line-remove>Remove</button></td>
-      ${productCell(false)}${poTypeCell(`new-${id}`, false, {line_number:number})}<td><input aria-label="Schedule date" type="date" data-line-schedule></td>
-      <td><input aria-label="Quantity" type="text" data-line-quantity inputmode="numeric"></td>
-      <td class="ops-po-cancel-cell"><span class="muted">Save line first</span></td>`;
+      <td class="ops-entry-line-cell" data-layout-column="po_line"><input class="mono" data-line-number value="${number}" maxlength="80" aria-label="PO Line Number" required></td>
+      ${productCell(false)}${classificationCells(false,{line_number:number},`new-${id}`)}<td data-layout-column="schedule_date"><input aria-label="Schedule date" type="date" data-line-schedule></td>
+      <td data-layout-column="ordered_qty"><input aria-label="Ordered Quantity" type="text" data-line-quantity inputmode="numeric"></td>
+      ${priceCells(false)}<td class="ops-po-cancel-cell" data-layout-column="line_status"><span class="ops-entry-row-badge is-new">New</span></td>
+      <td class="ops-po-action-cell" data-layout-column="action"><button type="button" class="btn btn-secondary btn-small ops-po-more" data-line-more-details>More Details</button><button class="ops-entry-remove-link" type="button" data-line-remove>Remove</button></td>`;
     lineBody.append(tr);
     setLinePoType(tr, multipleMode() ? '' : poTypeInput.value, poTypeInput.selectedOptions[0]?.textContent);
     bindRow(tr); bindSpecial(tr);
@@ -544,7 +641,8 @@
     row.querySelectorAll('[data-existing-extra]').forEach(el=>{el.readOnly=!enabled;if(!enabled)el.value=row._original?.[el.dataset.existingExtra]||'';});
     row.querySelectorAll('[data-line-nupco],[data-line-product],[data-line-schedule],[data-line-quantity],[data-line-price],[data-line-hospital],[data-line-delivery-location],[data-line-facility-name]').forEach((el) => { el.readOnly = !enabled; });
     row.querySelectorAll('[data-item-search-button]').forEach((el) => { el.disabled = !enabled; });
-    row.querySelectorAll('[data-line-vat],[data-line-class]').forEach((el) => { el.disabled = !enabled; });
+    row.querySelectorAll('[data-line-vat]').forEach((el) => { el.disabled = !enabled; });
+    for(const def of classDefs){const input=classInput(row,def);if(!input||def.key==='po_type_id')continue;const allowed=enabled&&classIsMultiple(def)&&canEditClass(row,def);if(input.tagName==='SELECT'){input.disabled=!allowed;if(allowed)ensureLineClassChoices(row,def);}else input.readOnly=!allowed;}
     row.querySelectorAll('[data-line-penalty-value],[data-line-penalty-description],[data-line-opening-reason]').forEach(el=>el.readOnly=!enabled);
     const opening=row.querySelector('[data-line-opening]'); if(opening)opening.readOnly=!enabled || (row._original?.opening_version!=null && !cfg.canCorrectOpening);
     const ack=row.querySelector('[data-line-opening-ack]'); if(ack)ack.disabled=!enabled || !cfg.canCorrectOpening;
@@ -561,7 +659,6 @@
   const applyExistingValues = (row, data) => {
     applyClassifications(row,data);
     setLinePoType(row, data.po_type_id, data.po_type);
-    const facilityName=row.querySelector('[data-line-facility-name]');if(facilityName)facilityName.value=data.facility_name||'';
     row.dataset.itemId = String(data.item_id || '');
     row.querySelector('[data-product-display]').textContent=data.product_name||'PO-level penalty';
     row.querySelector('[data-product-codes]').textContent=[data.item_code,data.nupco_code].filter(Boolean).join(' · ');
@@ -603,10 +700,11 @@
     tr.id = `opsEntryLine-${data.operations_entry_id}`;
     tr._original = {...data};
     tr.innerHTML = `
-      <td class="ops-entry-line-cell"><strong class="mono" data-line-number>${esc(data.line_number)}</strong><span class="ops-entry-row-badge" data-line-status>Existing</span><button class="btn btn-ghost btn-small" type="button" data-line-enable-edit>Edit</button></td>
-      ${productCell(true,data)}${poTypeCell(String(data.operations_entry_id), true, data)}<td><input aria-label="Schedule date" type="date" data-line-schedule readonly></td>
-      <td><input aria-label="Quantity" type="text" data-line-quantity inputmode="numeric" readonly></td>
-      <td class="ops-po-cancel-cell"><label><input type="checkbox" data-line-cancelled aria-label="Line ${esc(data.line_number)} cancelled" ${salesRestricted && !cfg.canEditExisting ? 'disabled' : ''}> Line Cancelled</label></td>`;
+      <td class="ops-entry-line-cell" data-layout-column="po_line"><strong class="mono" data-line-number>${esc(data.line_number)}</strong></td>
+      ${productCell(true,data)}${classificationCells(true,data,String(data.operations_entry_id))}<td data-layout-column="schedule_date"><input aria-label="Schedule date" type="date" data-line-schedule readonly></td>
+      <td data-layout-column="ordered_qty"><input aria-label="Ordered Quantity" type="text" data-line-quantity inputmode="numeric" readonly></td>
+      ${priceCells(true,data)}<td class="ops-po-cancel-cell" data-layout-column="line_status"><span class="ops-entry-row-badge" data-line-status>Existing</span><label title="Cancel this PO Line"><input type="checkbox" data-line-cancelled aria-label="Line ${esc(data.line_number)} cancelled" ${salesRestricted && !cfg.canEditExisting ? 'disabled' : ''}> Cancelled</label></td>
+      <td class="ops-po-action-cell" data-layout-column="action"><button class="btn btn-ghost btn-small" type="button" data-line-enable-edit>Edit</button><button type="button" class="btn btn-secondary btn-small ops-po-more" data-line-more-details>More Details</button></td>`;
     lineBody.append(tr);
     bindRow(tr); bindSpecial(tr);
     tr.querySelector('[data-line-more-details]').addEventListener('click', event => openLineModal(tr,event.currentTarget));
@@ -618,9 +716,24 @@
 
   const clearRows = () => { closeItemOverlay(); lineBody.replaceChildren(); rowSerial = 0; nextNewLineNumber = 10; syncEmpty(); };
 
+  const applyHeaderClassValues=(lines,common={})=>{
+    const applicable=(lines||[]).filter(line=>line.line_type!=='PENALTY'&&line.item_id);
+    for(const def of classDefs){
+      const values=[...new Set(applicable.map(line=>String(line[def.key]??'')))];
+      const multiple=values.length>1, value=values.length===1?values[0]:String(common[def.key]??'');
+      if(def.mode){def.modeControl.value=multiple?'multiple':'single';def.control.value=multiple?'':value;}
+      else {
+        if(!multiple && value && ![...def.control.options].some(o=>o.value===value)){
+          const name=applicable.find(line=>String(line[def.key]??'')===value)?.[def.name||'po_type']||def.options.get(value)||value;
+          const option=new Option(`${name} (Historical)`,value);option.disabled=true;option.dataset.historical='1';def.control.add(option);
+        }
+        def.control.value=multiple?'multiple':value;
+      }
+    }
+  };
   const fillCommon = (common = {}) => {
     const mapping = {
-      opsMultiPoDate:'po_date', opsMultiCurrency:'currency', opsMultiArea:'area', opsMultiPOType:'po_type_id', opsMultiFacilityName:'facility_name', opsMultiFacilityType:'facility_type_id', opsMultiDeliveryMode:'delivery_mode', opsMultiHospital:'hospital', opsMultiDeliveryLocation:'delivery_location', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
+      opsMultiCurrency:'currency', opsMultiHospitalInternalPo:'hospital_internal_po', opsMultiTender:'tender',
       opsMultiMohCode:'moh_code', opsMultiHospitalCode:'hospital_code', opsMultiRemarks:'remarks', opsMultiSupervisorUser:'supervisor_user_id', opsMultiSalesmanUser:'salesman_user_id',
     };
     [['opsMultiSupervisorUser','supervisor_user_id','supervisor'],['opsMultiSalesmanUser','salesman_user_id','med_rep']].forEach(([id,key,label])=>{
@@ -633,6 +746,7 @@
     });
     for(const [id,key,label] of [['opsMultiPOType','po_type_id','po_type'],['opsMultiFacilityType','facility_type_id','facility_type'],['opsMultiDeliveryMode','delivery_mode','delivery_mode']]){const el=document.getElementById(id);el?.querySelectorAll('[data-historical]').forEach(o=>o.remove());const value=common[key];if(el&&value!=null&&!Array.from(el.options).some(o=>o.value===String(value))){const option=new Option(`${common[label]||common.type||value} (Historical)`,String(value));option.dataset.historical='1';option.disabled=true;el.add(option);}}
     Object.entries(mapping).forEach(([id,key]) => { const el=document.getElementById(id); if(el)el.value=common[key] == null ? '' : String(common[key]); });
+    applyHeaderClassValues([],common);
   };
 
   const loadPoResult = async (data) => {
@@ -646,8 +760,8 @@
     document.getElementById('opsPoClosure').hidden = !existingPo;
     document.getElementById('opsPoUpdateRemarks').value = '';
     fillCommon(data.common || {});
-    const actualTypeIds = new Set((data.lines || []).filter(line => line.line_type !== 'PENALTY').map(line => String(line.po_type_id || '')).filter(Boolean));
-    if (data.po_type_mode === 'multiple' || data.common?.po_type_mode === 'multiple' || actualTypeIds.size > 1) poTypeInput.value = 'multiple';
+    applyHeaderClassValues(data.lines||[],data.common||{});
+    seedTextChoices(data.lines||[]);
     asnPoInput.checked = Boolean(data.marketplace_asn_po ?? data.common?.marketplace_asn_po);
     if (existingPo) {
       // Initial stored-row setup only writes values and binds listeners; it
@@ -668,7 +782,7 @@
     if(!existingPo && !rows().length) addLine();
     syncClassificationControls();
     setStep(2,{focus:false});
-    document.getElementById('opsPoCommonDetails').open = !existingPo;
+    document.getElementById('opsPoCommonDetails').open = true;
     poInput.readOnly = true;
     addPoButton.hidden = true;
     changePoButton.hidden = false;
@@ -678,10 +792,11 @@
   };
 
   const validatePo = async () => {
+    if(poAccepted || addPoButton.disabled)return false;
     showError('');
     const po = poInput.value.trim();
     if (!po) { showError('PO Number is required.'); return false; }
-    addPoButton.disabled = true;
+    addPoButton.disabled = true;poInput.readOnly=true;
     if (poState) { poState.textContent = 'Checking PostgreSQL…'; poState.className = 'ops-entry-po-state'; }
     try {
       const url = new URL(cfg.poCheckUrl, location.origin);
@@ -694,7 +809,7 @@
       showError(error.message);
       if (poState) { poState.textContent = ''; poState.className = 'ops-entry-po-state'; }
       return false;
-    } finally { addPoButton.disabled = false; }
+    } finally { addPoButton.disabled = false;poInput.readOnly=poAccepted; }
   };
 
   function wholeQuantity(raw, label='Quantity') {
@@ -719,10 +834,11 @@
     const data = {line_number:lineNumber,item_id:itemId || null,schedule_date:schedule || null,quantity:quantityText};
     const selectedPoType = validateLinePoType(row);
     if (multipleMode()) data.po_type_id = selectedPoType || null;
-    const facilityName=(row.querySelector('[data-line-facility-name]')?.value||'').trim()||field('opsMultiFacilityName')||null;
-    if(facilityName && facilityName.length>200)throw new Error('Facility Name must be at most 200 characters.');
-    data.facility_name=facilityName;
-    row.querySelectorAll('[data-line-class]').forEach(el=>{if(el.value!=='__default__')data[el.dataset.lineClass]=el.value||null;});
+    for(const def of classDefs.filter(def=>def.key!=='po_type_id')){
+      const value=classValue(row,def);
+      if(def.max && value.length>def.max)throw new Error(`Line ${lineNo}: ${def.label} must be at most ${def.max} characters.`);
+      data[def.key]=value||null;
+    }
     if (!salesRestricted) {
       const price = row.querySelector('[data-line-price]').value.trim();
       if ((!price && Number(quantityText) > 0) || (price && !/^-?\d+(?:\.\d{1,3})?$/.test(price))) throw new Error(`Line ${lineNo}: Price W/O VAT is required for positive quantities and may use up to 3 decimal places.`);
@@ -769,15 +885,17 @@
       if (value.length > 300) throw new Error(`Line ${row.dataset.lineNumber}: Delivery fields must be at most 300 characters.`);
       if (value !== String(original[key] || '')) changes[key] = value || null;
     }
-    const facilityName=(row.querySelector('[data-line-facility-name]')?.value||'').trim();
-    if(facilityName.length>200)throw new Error('Facility Name must be at most 200 characters.');
-    if(facilityName!==String(original.facility_name||''))changes.facility_name=facilityName||null;
-    row.querySelectorAll('[data-line-class]').forEach(el=>{const key=el.dataset.lineClass;if(el.value!==String(original[key]??''))changes[key]=el.value||null;});
+    for(const def of classDefs.filter(def=>def.key!=='po_type_id')){
+      if(!classIsMultiple(def)||!canEditClass(row,def))continue;
+      const value=classInput(row,def).value.trim();
+      if(def.max&&value.length>def.max)throw new Error(`Line ${row.dataset.lineNumber}: ${def.label} must be at most ${def.max} characters.`);
+      if(value!==String(original[def.key]??''))changes[def.key]=value||null;
+    }
     const rawQty=row.querySelector('[data-line-quantity]').value;
     // A legacy NULL quantity left untouched is not a request to change it to zero.
     const quantityText=(rawQty==='' && (original.quantity==='' || original.quantity==null)) ? '' : wholeQuantity(rawQty, `Line ${row.dataset.lineNumber} Quantity`);
     if(quantityText!=='' && (original.quantity==='' || original.quantity==null || quantityText!==wholeQuantity(original.quantity)))changes.quantity=quantityText;
-    if (!salesRestricted && original.details_loaded !== false) {
+    if (!salesRestricted) {
       const price = row.querySelector('[data-line-price]').value.trim();
       const vat = row.querySelector('[data-line-vat]')?.value || '';
       Object.assign(changes,collectExistingPricing(price,vat,quantityText,original,row.dataset.lineNumber));
@@ -863,7 +981,7 @@
       if (id && ![...poTypeInput.options].some(option => option.value === id)) {
         const option = new Option(`${name || 'Historical PO Type'} (Historical)`, id); option.disabled = true; option.dataset.historical = '1'; poTypeInput.add(option);
       }
-      poTypeInput.value = mode === 'multiple' ? 'multiple' : id;
+      applyHeaderClassValues(loadedPo.lines||[],loadedPo.common||{});
       asnPoInput.checked = Boolean(loadedPo.marketplace_asn_po ?? loadedPo.common.marketplace_asn_po);
     }
     syncClassificationControls();
@@ -937,12 +1055,15 @@
   };
   const buildLineModal=session=>{
     const row=session.row,existing=row.dataset.existing==='1';modalFields.replaceChildren();session.pairs=[];
-    if (multipleMode() && isProductLine(row)) {
-      ensureLinePoTypeChoices(row);
-      const source=row.querySelector('[data-line-po-type]'), label=document.createElement('label');label.className='form-field';const title=document.createElement('span');title.textContent='PO Type';label.append(title);const select=source.cloneNode(true);label.append(select);modalFields.append(label);bindModalInput(source,select,session);
-    }
     for(const [selector,label,key] of [['[data-line-quantity]','Ordered Quantity','quantity'],['[data-line-schedule]','Schedule Date','schedule_date']]){
       const source=row.querySelector(selector),wrapper=document.createElement('label');wrapper.className='form-field';const title=document.createElement('span');title.textContent=label;wrapper.append(title);const clone=source.cloneNode(true);wrapper.append(clone);modalFields.append(wrapper);bindModalInput(source,clone,session);clone.dataset.poModalField=key;
+    }
+    // New penalty lines still need the existing zero price/VAT rule when applied from More Details.
+    // Keep those values in a hidden staging group, never an alternative pricing editor.
+    if(!existing && !salesRestricted){
+      const hidden=document.createElement('div');hidden.hidden=true;
+      for(const attr of ['price','vat','price-vat']){const source=row.querySelector(`[data-line-${attr}]`),target=source.cloneNode(true);hidden.append(target);bindModalInput(source,target,session);}
+      modalFields.append(hidden);
     }
     const secondary=row.querySelector('.ops-po-detail-grid');
     if(secondary){const clone=secondary.cloneNode(true);const originalInputs=[...secondary.querySelectorAll('input,select,textarea')],newInputs=[...clone.querySelectorAll('input,select,textarea')];originalInputs.forEach((input,index)=>bindModalInput(input,newInputs[index],session));while(clone.firstChild)modalFields.append(clone.firstChild);}
@@ -1017,7 +1138,7 @@
       else {acceptEditorRows(data);if(classificationChanged)acceptClassificationState(data,{keepDraft:true});else if(data.order_updated_at)loadedPo.order_updated_at=data.order_updated_at;}
       session.pending=false;await closeLineModal(true);showSuccess(data.mode==='pending_approval'?data.message:(data.mode==='unchanged'?data.message:'PO Line Updated Successfully'));
       submissionToken=typeof crypto.randomUUID==='function'?crypto.randomUUID():`${Date.now()}-${Math.random()}`;
-      dirty=newRows().length>0 || existingRows().some(el=>el.dataset.editing==='1') || closureChanged() || headerTypeChanged() || asnPoChanged() || headerCurrencyChanged();
+      dirty=newRows().length>0 || existingRows().some(el=>el.dataset.editing==='1') || closureChanged() || headerTypeChanged() || asnPoChanged() || headerCurrencyChanged() || sharedClassChanges().length>0;
     }catch(error){showModalError(error);}
     finally{session.pending=false;saving=false;modalFields.inert=false;document.getElementById('opsMultiProductSection').inert=false;lineDialog.querySelectorAll('[data-line-modal-cancel]').forEach(button=>button.disabled=false);modalSave.disabled=false;modalSave.textContent=salesRestricted?'Submit for Approval':'Save Changes';syncClassificationControls();syncSave();}
   });
@@ -1036,12 +1157,10 @@
     showError(''); dirty = false;
   });
   addLineButton?.addEventListener('click', addLine);
-  poTypeInput.addEventListener('change', () => {
-    // Existing line classifications stay intact until a reviewed save succeeds.
-    // New lines retain the chosen single type when the user switches to Multiple.
-    if (!multipleMode()) newRows().forEach(row => setLinePoType(row, poTypeInput.value, poTypeInput.selectedOptions[0]?.textContent));
-    syncClassificationControls(); markDirty();
-  });
+  for(const def of classDefs){
+    def.modeControl.addEventListener('change',()=>{syncClassificationControls();markDirty();});
+    if(def.mode)def.control.addEventListener('change',()=>{syncClassificationControls();markDirty();});
+  }
   asnPoInput.addEventListener('change', () => { syncClassificationControls(); markDirty(); });
   document.querySelectorAll('#opsMultiOrderContext input,#opsMultiOrderContext select,#opsMultiAdditionalSection input,#opsMultiAdditionalSection textarea,#opsMultiAdditionalSection select').forEach((el) => el.addEventListener('input', markDirty));
 
@@ -1065,8 +1184,9 @@
     showError('');
     if (!poAccepted) return showError('Load or validate the PO Number first.');
     let existing_lines, new_lines;
+    const sharedChanges=sharedClassChanges();
     try {
-      existing_lines = existingRows().map(collectExistingEdit).filter(Boolean);
+      existing_lines = mergeSharedClassChanges(existingRows().map(row=>collectExistingEdit(row)).filter(Boolean),sharedChanges);
       new_lines = newRows().map(collectNewLine);
     } catch (error) { return showError(error.message); }
     if (existingPo && !existing_lines.length && !new_lines.length && !closureChanged() && !headerTypeChanged() && !asnPoChanged() && !headerCurrencyChanged()) return showSuccess('No changes to save.');
@@ -1076,8 +1196,8 @@
     if(headerCurrencyChanged() && !field('opsPoUpdateRemarks'))return showError('Enter an update remark explaining the PO Currency change.');
     if (!existingPo && !new_lines.length) return showError('Add at least one Product line before saving.');
     const payload = {
-      po_number:poInput.value.trim(), po_date:field('opsMultiPoDate')||null, area:field('opsMultiArea')||null, po_type_mode:multipleMode()?'multiple':'single', po_type_id:multipleMode()?null:poTypeInput.value||null, marketplace_asn_po:asnPoInput.checked, facility_type_id:field('opsMultiFacilityType')||null, facility_name:field('opsMultiFacilityName')||null, delivery_mode:field('opsMultiDeliveryMode')||null,
-      hospital:field('opsMultiHospital')||null, delivery_location:field('opsMultiDeliveryLocation')||null, hospital_internal_po:field('opsMultiHospitalInternalPo')||null,
+      po_number:poInput.value.trim(), po_date:loadedPo?.common?.po_date||null, ...headerClassPayload(), po_type_mode:multipleMode()?'multiple':'single', po_type_id:multipleMode()?null:poTypeInput.value||null, marketplace_asn_po:asnPoInput.checked,
+      hospital:loadedPo?.common?.hospital||null, delivery_location:loadedPo?.common?.delivery_location||null, hospital_internal_po:field('opsMultiHospitalInternalPo')||null,
       tender:field('opsMultiTender')||null, moh_code:field('opsMultiMohCode')||null, hospital_code:field('opsMultiHospitalCode')||null,
       supervisor_user_id:field('opsMultiSupervisorUser')||null, salesman_user_id:field('opsMultiSalesmanUser')||null,
       remarks:document.getElementById('opsMultiRemarks')?.value?.trim()||null,
@@ -1095,11 +1215,18 @@
     orderContext.inert=true; additionalSection.inert=true; document.getElementById('opsPoUpdateRemarks').readOnly=true;
     saveButtons.forEach((button)=>{button.disabled=true;button.dataset.originalText=button.textContent;button.textContent='Saving…';});
     try {
+      const typeCollapse=headerTypeChanged() && new Set(existingRows().filter(applicableStored).map(row=>String(row._original?.po_type_id??''))).size>1;
+      if(sharedChanges.length || typeCollapse){
+        const reviewedChanges=typeCollapse?[...sharedChanges,{def:{label:'PO Type'},value:poTypeInput.selectedOptions[0]?.textContent||'',affected:existingRows().filter(applicableStored)}]:sharedChanges;
+        const message=reviewedChanges.map(({def,affected,value})=>`${def.label}: ${value||'Not Assigned'} (${affected.length} existing line(s))`).join('; ');
+        if(!(await window.erpConfirm({title:'Apply common PO classifications?',message:`${message}. ${salesRestricted?'Submit these changes for Staff approval?':'Apply these values to the affected existing lines?'} Existing bookings and invoices retain their own saved records.`,confirmText:salesRestricted?'Submit changes':'Apply & Save',cancelText:'Keep Editing'})))return;
+      }
       if (classificationChanged && !(await confirmClassificationPayload(payload))) return;
       const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(!existingPo){dirty=false;location.assign(data.redirect_url || cfg.backUrl);return;}
-      if(data.mode==='pending_approval'){existingRows().forEach(row=>setExistingEditable(row,false));showSuccess(data.message);}
+      if(data.mode==='pending_approval'){existingRows().forEach(row=>setExistingEditable(row,false));applyHeaderClassValues(loadedPo.lines||[],loadedPo.common||{});syncClassificationControls();showSuccess(data.message);}
       else {newRows().forEach(row=>row.remove());acceptEditorRows(data);loadedPo.po_closed=data.po_closed;loadedPo.closed_version=data.closed_version;loadedPo.order_updated_at=data.order_updated_at;loadedPo.common.currency=data.currency;acceptClassificationState(data);showSuccess(data.message||'PO updated successfully.');}
+      submissionToken=typeof crypto.randomUUID==='function'?crypto.randomUUID():`${Date.now()}-${Math.random()}`;
       dirty=false;saving=false;syncSave();syncEmpty();
     } catch(error){saving=false;showError(error.message);syncSave();saveButtons.forEach((button)=>{button.textContent=button.dataset.originalText||'Save Entry';});}
     finally{saving=false;document.getElementById('opsMultiProductSection').inert=false;orderContext.inert=false;additionalSection.inert=false;document.getElementById('opsPoUpdateRemarks').readOnly=false;syncSave();}

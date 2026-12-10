@@ -591,7 +591,7 @@
     return '<span class="iv-readonly" data-status-display'+(isEditable()?' hidden':'')+'>'+esc(display)+'</span><span data-status-editor'+(!isEditable()?' hidden':'')+'>'+html+(field.lock_reason?'<span class="iv-lock-reason">'+esc(field.lock_reason)+'</span>':'')+'</span>';
   }
   function relatedChoices(invoice) {
-    const w=invoice.workflow||{};if(w.historical_evidence||!canEditStatus()||!allowed('workflow')||directInvoice(invoice))return '';
+    const w=invoice.workflow||{};if(!canEditStatus()||!allowed('workflow')||directInvoice(invoice))return '';
     let html='';
     if((w.families||[w.family]).some(family=>family==='marketplace'||family==='mp')){
       const entries=w.marketplace_submissions||[];
@@ -826,12 +826,14 @@
       const downstream=(stage.dependent_fields||[]).filter(key=>workflowEvidence(values,key));
       const immutable=stage.immutable_reason||'';
       const paymentProtected=stage.payment_protected===true;
-      const prerequisite=w.historical_evidence?'':stage.requires_gr&&invoice.gr_status!=='GR'?'GR must be received in the top invoice area first.':rejected.length?'Correct and resubmit '+rejected.map(workflowFieldLabel).join(', ')+' first.':missing.length?'Required first: '+missing.map(workflowFieldLabel).join(', ')+'.':'';
+      const prerequisite=stage.requires_gr&&invoice.gr_status!=='GR'?'GR must be received in the top invoice area first.':rejected.length?'Correct and resubmit '+rejected.map(workflowFieldLabel).join(', ')+' first.':missing.length?'Required first: '+missing.map(workflowFieldLabel).join(', ')+'.':'';
       const dependent=paymentProtected?'Recorded payment must be corrected through the authorized financial process first.':downstream.length?'Remove dependent data first: '+downstream.map(workflowFieldLabel).join(', ')+'.':'';
       const graphAvailable=Array.isArray(stage.required_fields)&&Array.isArray(stage.dependent_fields);
-      const referenceReason=immutable||dependent||(!hasReference&&!savedReference?prerequisite:'')||(!graphAvailable&&stage.editable===false?stage.blocked_reason||'This reference cannot be edited.':'');
+      // A retained downstream reference protects an existing earlier reference,
+      // but does not prevent backfilling an absent one through its normal rules.
+      const referenceReason=immutable||(savedReference?dependent:'')||prerequisite||(!graphAvailable&&stage.editable===false?stage.blocked_reason||'This reference cannot be edited.':'');
       const statusReason=immutable||!hasReference&&'Enter the reference before changing its status.'||prerequisite||(!graphAvailable&&stage.status_editable===false?stage.status_reason||'This status cannot be changed.':'');
-      const removalReason=immutable||dependent||!hasReference&&'No reference to remove.'||(!graphAvailable&&stage.removable===false?stage.remove_reason||'This reference cannot be removed.':'');
+      const removalReason=immutable||(savedReference?dependent:'')||!hasReference&&'No reference to remove.'||(!graphAvailable&&stage.removable===false?stage.remove_reason||'This reference cannot be removed.':'');
       const reference=$('invoiceField_'+stage.reference_key),status=$('invoiceField_'+stage.status_key),remove=$('invoiceRemoveReference_'+stage.key);
       if(reference){reference.disabled=!editable||Boolean(referenceReason);reference.title=referenceReason;reference.setAttribute('aria-describedby','invoiceReferenceLock_'+stage.key);}
       if(status){status.disabled=!editable||Boolean(statusReason);status.title=statusReason||dependent;for(const option of status.options)option.disabled=option.value!=='APPROVED'&&Boolean(dependent||stage.external_approval_evidence);}
@@ -847,11 +849,12 @@
       const node=$(control),reference=$('invoiceField_'+key);if(node)node.disabled=!editable||Boolean(reference?.disabled);
     }
     if(Array.isArray(w.payment_required_fields)){
-      const missing=!w.historical_evidence&&w.payment_required_fields.some(key=>!workflowEvidence(values,key));
-      const rejected=!w.historical_evidence&&(w.payment_previous_status_keys||[]).some(key=>values[key]==='REJECTED');
-      const approval=!w.historical_evidence&&w.payment_requires_hospital_approval&&values.hospital_approval_status!=='APPROVED';
+      const missing=w.payment_required_fields.some(key=>!workflowEvidence(values,key));
+      const rejected=(w.payment_previous_status_keys||[]).some(key=>values[key]==='REJECTED');
+      const approval=w.payment_requires_hospital_approval&&values.hospital_approval_status!=='APPROVED';
       const reason=missing?'Complete the required invoice references first.':rejected?'Correct the rejected reference first.':approval?'Hospital Upload approval is required first.':'';
-      section.querySelectorAll('[data-workflow-field^="payment"]').forEach(node=>{const field=(w.fields||[]).find(item=>item.key===node.dataset.workflowField);node.disabled=!isEditable()||state.busy||!allowed('payment')||Boolean(reason)||Boolean(field?.immutable_reason);node.title=reason||field?.immutable_reason||'';});
+      const retainedPayment=['PARTIAL','PAID'].includes(w.values?.payment_status)&&values.payment_status===w.values.payment_status;
+      section.querySelectorAll('[data-workflow-field^="payment"]').forEach(node=>{const field=(w.fields||[]).find(item=>item.key===node.dataset.workflowField),progressionReason=retainedPayment&&node.dataset.workflowField!=='payment_status'?'':reason;node.disabled=!isEditable()||state.busy||!allowed('payment')||Boolean(progressionReason)||Boolean(field?.immutable_reason);node.title=progressionReason||field?.immutable_reason||'';});
       const payment=$('invoiceField_payment_status');if(payment)for(const option of payment.options)option.disabled=Boolean(w.payment_protected)&&(option.value==='PENDING'||(w.values?.payment_status==='PAID'&&option.value==='PARTIAL'));
       const paymentDate=$('invoiceField_payment_date');if(paymentDate){paymentDate.required=Boolean(w.payment_protected&&w.values?.payment_date);if(!workflowEvidence(values,'payment_status')){paymentDate.disabled=true;paymentDate.title=reason||'Select received payment before recording its date.';}else if(w.values?.payment_date&&!allowed('reconcile')){paymentDate.disabled=true;paymentDate.title='Reconciliation permission is required to correct a recorded payment date.';}}
       section.querySelectorAll('[data-workflow-field^="payment"]').forEach(node=>{const note=$('invoicePaymentLock_'+node.dataset.workflowField);if(note){note.textContent=node.title;note.hidden=!isEditable()||!note.textContent;}});
@@ -1030,7 +1033,7 @@
     state.busy=true;markDirty();if(control)control.disabled=true;
     try{
       const invoice=selected?state.invoice:(await request(apiUrl('detail_template',id))).invoice;
-      const lowering=invoice.workflow?.historical_evidence&&({NO:0,POD:1,GR:2}[value]<{NO:0,POD:1,GR:2}[invoice.gr_status]);let reason='';
+      const lowering=({NO:0,POD:1,GR:2}[value]<{NO:0,POD:1,GR:2}[invoice.gr_status]);let reason='';
       if(lowering){
         if(({...(config.permissions||{}),...(invoice.permissions||{})}).reconcile!==true)throw new Error('Your access does not allow correcting a recorded receipt status.');
         reason=await receiptCorrectionReason(invoice,value);

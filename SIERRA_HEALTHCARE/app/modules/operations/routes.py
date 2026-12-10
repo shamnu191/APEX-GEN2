@@ -304,6 +304,7 @@ def _entry_existing_line_payload(line: OperationsOrderLine, *, snapshot=None, co
         "po_type": line.po_type.name if line.po_type else None,
         "po_type_active": bool(line.po_type.is_active) if line.po_type else None,
         "po_type_is_marketplace": is_marketplace_type(line.po_type),
+        "area": line.area,
         "facility_name": line.facility_name,
         "facility_type_id": str(line.facility_type_id) if line.facility_type_id else None,
         "facility_type": line.facility_type.name if line.facility_type else None,
@@ -329,6 +330,12 @@ def _entry_existing_line_payload(line: OperationsOrderLine, *, snapshot=None, co
         "po_number": line.order.external_po_number,
         "updated_at": line.updated_at.isoformat() if line.updated_at else "",
     }
+    if not _sales_order_view():
+        payload.update({
+            "price_wo_vat": str(line.price_wo_vat) if line.price_wo_vat is not None else "",
+            "vat_rate": int(line.vat_rate) if line.vat_rate is not None else None,
+            "price_w_vat": str(line.price_w_vat) if line.price_w_vat is not None else "",
+        })
     if compact:
         payload["details_loaded"] = False
         return payload
@@ -341,9 +348,6 @@ def _entry_existing_line_payload(line: OperationsOrderLine, *, snapshot=None, co
             "opening_version": getattr(line,'manual_opening_version',None),
             "adjustment_value": str(line.adjustment_value) if line.adjustment_value is not None else "",
             "adjustment_description": line.adjustment_description or "",
-            "price_wo_vat": str(line.price_wo_vat) if line.price_wo_vat is not None else "",
-            "vat_rate": int(line.vat_rate) if line.vat_rate is not None else None,
-            "price_w_vat": str(line.price_w_vat) if line.price_w_vat is not None else "",
         })
     return payload
 
@@ -709,6 +713,29 @@ def create_order_tracking_entry():
 @login_required
 @operations_view_required
 def filter_options_route():
+    if request.args.get("editor_classifications") == "1":
+        from sqlalchemy import literal, union_all
+        from .sales_scope import operations_line_scope_predicate
+        from SIERRA_HEALTHCARE.app.core.delivery_cost_access import operations_cost_visibility_predicate
+        from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
+        scope_predicate = operations_line_scope_predicate(current_user)
+        cost_predicate = operations_cost_visibility_predicate(current_user)
+        parts = []
+        for key, column in (("area", OperationsOrderLine.area), ("facility_name", OperationsOrderLine.facility_name)):
+            values = (select(column.label("value")).select_from(OperationsOrderLine)
+                .join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
+                .outerjoin(Item, Item.id == OperationsOrderLine.item_id)
+                .outerjoin(POType, POType.id == OperationsOrderLine.po_type_id)
+                .where(OperationsOrderLine.is_active.is_(True), column.is_not(None), func.btrim(column) != "", cost_predicate)
+                .distinct().order_by(column).limit(300))
+            scoped = (values.where(scope_predicate) if scope_predicate is not None else values).subquery()
+            parts.append(select(literal(key).label("kind"), scoped.c.value))
+        result = {"area": [], "facility_name": []}
+        for key, value in db.session.execute(union_all(*parts)):
+            result[key].append(value)
+        response = jsonify(ok=True, options=result)
+        response.headers["Cache-Control"] = "no-store, private"
+        return response
     from SIERRA_HEALTHCARE.app.core.facets import sales_facets
     return sales_facets(current_user)
 

@@ -305,7 +305,29 @@ def create_booking(*, operations_entry_id, booked_qty, remarks, delivery_date=No
         raise BookingValidationError("The booking could not be created because the Operations quantity changed. Refresh and try again.") from None
 
 
-def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id: int, booking_ref: str | None = None, allow_mixed_po: bool = False, asn_action: str | None = None) -> list[OperationsBooking]:
+_ALLOCATION_WORKSPACE_ASN = object()
+
+
+def _allocation_workspace_actor(actor_id, capability):
+    """Internal capability for the reviewed Auto Allocation ASN confirmation.
+
+    It cannot be supplied by JSON or ordinary ASN editors. The workspace owns
+    its locked proposal validation; this service still owns every stock write.
+    """
+    if capability is not _ALLOCATION_WORKSPACE_ASN:
+        raise BookingValidationError('Invalid allocation confirmation authority.')
+    actor = db.session.get(User, int(actor_id))
+    from apex_runtime.submodule_access import submodule_permissions
+    from SIERRA_HEALTHCARE.app.modules.asn_booking.access import require_action
+    if actor is None or not all(submodule_permissions(actor,'healthcare',key)['edit'] for key in (
+        'auto_allocation.hub','operations.booked_qty')):
+        raise PermissionError('Booking edit permission is required to confirm this allocation.')
+    require_action(actor, 'create')
+    require_action(actor, 'allocate')
+    return actor
+
+
+def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id: int, booking_ref: str | None = None, allow_mixed_po: bool = False, asn_action: str | None = None, existing_asn_id=None, _allocation_workspace=None) -> list[OperationsBooking]:
     """Create one Booking Header and several exact Booking line rows atomically.
 
     One user submission gets one human BK reference. Existing OperationsBooking
@@ -314,6 +336,11 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
     every requested quantity is validated before the header or line quantities
     are mutated.
     """
+    workspace_actor = None
+    if _allocation_workspace is not None or existing_asn_id is not None:
+        workspace_actor = _allocation_workspace_actor(actor_id, _allocation_workspace)
+        if asn_action is not None:
+            raise BookingValidationError('Allocation confirmation must retain ordinary Sales PO access checks.')
     # 0159 optional caller-supplied reference for Healthcare Auto Allocation.
     # Manual Booking keeps its established generated BK reference unchanged.
     if booking_ref is not None:
@@ -363,7 +390,13 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
 
     ids = sorted(seen)
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import _lock_po_lines
-    _lock_po_lines(ids)
+    context_ids = set(ids)
+    if existing_asn_id is not None:
+        from SIERRA_HEALTHCARE.app.modules.invoices.booking_locks import lock_booking_sources
+        lock_booking_sources((('booking', int(existing_asn_id)),))
+        context_ids.update(db.session.scalars(select(OperationsBooking.operations_entry_id)
+            .where(OperationsBooking.booking_header_id == int(existing_asn_id))))
+    _lock_po_lines(sorted(context_ids))
     locked_lines = db.session.execute(
         select(OperationsOrderLine)
         .where(OperationsOrderLine.id.in_(ids))
@@ -440,6 +473,27 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
         if inactive is not None:
             raise BookingValidationError(f"Replacement Item {inactive.item_name} is inactive.")
 
+    existing_header = None
+    if existing_asn_id is not None:
+        from SIERRA_HEALTHCARE.app.modules.asn_booking import services as asn_services
+        from .stock_lifecycle import lifecycle
+        asn = asn_services.get_header(workspace_actor, existing_asn_id, manage=True, lock=True)
+        lifecycle.guard_asn(asn)
+        if asn.status not in ('New', 'Approved'):
+            raise BookingValidationError('Only an existing New or Approved ASN can receive a confirmed allocation line.')
+        children = asn_services.visible_bookings(workspace_actor, asn.id, fresh=True)
+        if not children or any(child.status != 'AWAITING_DELIVERY' or child.transfer_out_id for child in children):
+            raise BookingValidationError('The existing ASN has issued or closed lines and cannot accept new allocation lines.')
+        dates = {child.delivery_date for child in children}
+        if len(dates) != 1 or any(row['delivery_date'] not in dates for row in parsed):
+            raise BookingValidationError('The existing ASN delivery date must be preserved for every appended line.')
+        if {child.operations_entry_id for child in children}.intersection(ids):
+            raise BookingValidationError('This PO line already belongs to that ASN. Manage its existing booking through ASN Booking.')
+        existing_header = db.session.scalar(select(OperationsBookingHeader).where(OperationsBookingHeader.id == asn.id)
+            .with_for_update().execution_options(populate_existing=True))
+        if booking_ref is not None and booking_ref != existing_header.booking_ref:
+            raise BookingValidationError('The existing ASN booking reference cannot be replaced.')
+
     # Acquire every draft Inventory source in one deterministic lock order before
     # any booking/allocation mutation. This prevents cross-line lock inversion and
     # lets the existing allocation service revalidate canonical Available stock.
@@ -460,7 +514,8 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
 
     first_line = by_id[parsed[0]["operations_entry_id"]]
     now = utcnow()
-    header = _create_booking_header(line=first_line, remarks=remarks_clean, actor_id=actor_id, now=now, booking_ref=booking_ref)
+    header = existing_header or _create_booking_header(line=first_line, remarks=remarks_clean, actor_id=actor_id, now=now, booking_ref=booking_ref)
+    if existing_header is not None:header.updated_at = now
     created: list[OperationsBooking] = []
     for row in parsed:
         line = by_id[row["operations_entry_id"]]
@@ -494,6 +549,7 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
                 booking_id=int(booking.id),
                 lines=[{"allocation_id": source_id, "quantity": qty} for source_id, qty in row["allocation_lines"]],
                 actor_id=actor_id,
+                _allocation_workspace=_allocation_workspace,
             )
         context = _line_context(line)
         add_audit_event(
@@ -523,8 +579,8 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
         created.append(booking)
     add_audit_event(
         module="operations",
-        action="operations_booking_group_created",
-        summary=f"{header.booking_ref} created with {len(created)} Booking line(s) for PO {po_clean}.",
+        action="operations_booking_group_appended" if existing_header is not None else "operations_booking_group_created",
+        summary=f"{header.booking_ref}: {'appended' if existing_header is not None else 'created'} {len(created)} Booking line(s) for PO {po_clean}.",
         entity_type="operations_booking_header",
         entity_id=header.id,
         reference=header.booking_ref,
@@ -537,7 +593,7 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
             exclude_user_ids=(actor_id,),
             message=f"Booking {header.booking_ref} has been created for PO {po_clean} with {len(created)} line(s).",
             source_type="BOOKING", source_id=created[0].id, target_action="BOOKING_DETAIL",
-            event_key=f"booking-created:{header.id}", reference=header.booking_ref,
+            event_key=f"booking-appended:{header.id}:{created[0].id}" if existing_header is not None else f"booking-created:{header.id}", reference=header.booking_ref,
         )
     return created
 
@@ -698,6 +754,7 @@ def allocate_booking_stock(
     replacement_item_id=None,
     replacement_allocation_id=None,
     allow_partial: bool = False,
+    _allocation_workspace=None,
 ) -> OperationsBatchAllocation:
     _lock_booking_po_context(booking_id)
     booking = db.session.execute(
@@ -707,7 +764,17 @@ def allocate_booking_stock(
         raise BookingValidationError("Booking not found.")
     from .stock_lifecycle import lifecycle
     lifecycle.guard_booking(booking)
-    if not allow_partial:
+    if _allocation_workspace is not None:
+        actor = _allocation_workspace_actor(actor_id, _allocation_workspace)
+        if allow_partial or replacement_allocation_id not in (None, ''):
+            raise BookingValidationError('Allocation confirmation requires one complete new stock allocation.')
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+        asn = db.session.get(ASNBooking, booking.booking_header_id)
+        if asn is not None:
+            lifecycle.guard_asn(asn)
+            if asn.status not in ('New', 'Approved'):
+                raise BookingValidationError('The allocation ASN is no longer New or Approved.')
+    elif not allow_partial:
         from SIERRA_HEALTHCARE.app.modules.asn_booking.services import guard_booking_action
         guard_booking_action(booking, db.session.get(User, actor_id), 'allocate')
     if allow_partial:

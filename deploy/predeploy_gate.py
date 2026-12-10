@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 from dotenv import load_dotenv
 
@@ -60,6 +61,25 @@ def _validate_invoice_pdf_assets():
             raise GateError(f"Missing required invoice PDF asset: {path.relative_to(ROOT)}. Retain the bundled font resources.")
         if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
             raise GateError(f"Modified invoice PDF asset: {path.relative_to(ROOT)}. Use the intact complete release.")
+
+
+def _validate_excel_template_assets():
+    # These approved workbook downloads must be present in the Git checkout
+    # and Docker image. Do not pin hashes: future reviewed templates may change.
+    templates = (
+        "SIERRA_HEALTHCARE/app/modules/invoices/assets/APEX_GEN2_Invoice_Upload_Template_Updated.xlsx",
+        "SIERRA_HEALTHCARE/app/modules/operations/assets/Sales_PO_38_Column_Template.xlsx",
+    )
+    for relative in templates:
+        path = ROOT / relative
+        if not path.is_file():
+            raise GateError(f"Missing required Excel template: {relative}. Retain the Git packaging exceptions.")
+        try:
+            with zipfile.ZipFile(path) as workbook:
+                if not {"[Content_Types].xml", "xl/workbook.xml"}.issubset(workbook.namelist()) or workbook.testzip() is not None:
+                    raise ValueError("Incomplete workbook")
+        except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
+            raise GateError(f"Invalid packaged Excel template: {relative}. Use the intact complete release.") from exc
 
 
 def _cli(workspace, command, *arguments, json_result=True):
@@ -165,12 +185,13 @@ def main(argv=None):
     try:
         _validate_packaged_reference_data()
         _validate_invoice_pdf_assets()
+        _validate_excel_template_assets()
         from apex_runtime.configuration import production, boolean_setting, validate_targets
         from apex_runtime.database import digest, validate_source_integrity
 
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
         if args.source_only:
-            print(json.dumps({"build": "0296", "sources": sources}, indent=2))
+            print(json.dumps({"build": "0302", "sources": sources}, indent=2))
             return 0
         validate_targets()
         if args.migrate and not boolean_setting("APEX_AUTO_MIGRATE", False):
@@ -205,7 +226,7 @@ def main(argv=None):
         if not args.audit:
             _require_ready(reports)
         reconciliation = {workspace: _reconcile_notifications(workspace) for workspace in WORKSPACES} if args.migrate else None
-        result = {"build": "0296", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
+        result = {"build": "0302", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
                   "sources": sources, "databases": reports}
         if reconciliation is not None:
             result['notification_reconciliation'] = reconciliation

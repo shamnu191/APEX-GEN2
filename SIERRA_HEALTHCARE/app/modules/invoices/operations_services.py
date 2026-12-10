@@ -369,9 +369,14 @@ def _base_register(user, *, invoice_ids=None, include_delivery=True, include_tra
     historical = (select(InvoiceHistory.new_values).where(InvoiceHistory.invoice_id==Invoice.id,
         InvoiceHistory.action.in_(historical_import_actions)).order_by(InvoiceHistory.created_at.desc(),InvoiceHistory.id.desc())
         .limit(1).correlate(Invoice).lateral('invoice_historical_document_evidence'))
-    historical_import = and_(lines.c.historical_classification,
-        historical.c.new_values['classification'].astext=='HISTORICAL')
-    marketplace_override=and_(historical_import,func.coalesce(
+    # Imported document evidence is independent of the current physical
+    # obligation. A subsequent NEW line or quantity increase must not erase
+    # existing references/payment history or change their recorded provenance.
+    historical_import = historical.c.new_values['classification'].astext=='HISTORICAL'
+    marketplace_canonical_binding=func.coalesce(
+        historical.c.new_values['manual_overrides']['marketplace_reference']['canonical_submission_id'].astext
+        ==cast(InvoiceMarketplaceLink.submission_id,Text()),False)
+    marketplace_override=and_(historical_import,~marketplace_canonical_binding,func.coalesce(
         historical.c.new_values['manual_overrides'].op('?')('marketplace_reference'),False))
     marketplace_document_override=or_(marketplace_override,and_(historical_import,
         InvoiceWorkflow.marketplace_reference.is_not(None),MarketplaceSubmission.external_reference.is_not(None),
@@ -848,12 +853,13 @@ def _locks(row,values,*,allow_reference_review=False):
         if stage['key']=='asn':
             if not values.get('asn_number'):locks['asn_delivery_date']='Record ASN Number first.'
             elif not stage['editable']:locks['asn_delivery_date']=stage['blocked_reason']
-    if not row.get('historical_document_import'):
-        families=reference_rules.families_for(row)
-        if any(f in families for f in ('asn','rgr','marketplace')) and (not values.get('nupco_invoice_number') or values.get('nupco_invoice_status')=='REJECTED'):
-            locks['payment_status']='Record a valid final NUPCO Invoice submission first.'
-        if 'hospital' in families and values.get('hospital_approval_status')!='APPROVED':locks['payment_status']='Hospital approval is required before payment.'
-        if 'payment_status' in locks:locks['payment_date']=locks['payment_status']
+    payment_reason=reference_rules.payment_prerequisite_reason({**dict(row),**values})
+    if payment_reason:
+        locks['payment_status']=payment_reason
+        # Correcting an actual received-payment date does not create another
+        # payment stage or require inventing missing historical references.
+        if values.get('payment_status') not in ('PARTIAL','PAID'):
+            locks['payment_date']=payment_reason
     return locks
 
 
@@ -1100,8 +1106,6 @@ def detail_data(user,invoice_id,sublist='all'):
     outcome['workflow']['payment_requires_hospital_approval']='hospital' in reference_rules.families_for(row)
     outcome['workflow']['payment_protected']=bool(row['paid'] or values.get('payment_status') in ('PARTIAL','PAID') or any(p.status in ('PARTIAL','PAID') for p in payment_records))
     outcome['workflow']['historical_evidence']=bool(row.get('historical_document_import'))
-    if row.get('historical_document_import'):
-        outcome['workflow'].update(asn_options=[],marketplace_submissions=[],final_submissions=[])
     from .deletion import processing_reason,needs_reconciliation_permission
     deletion_reason=processing_reason(invoice,workflow,
         paid_evidence=any(p.status in ('PAID','PARTIAL') or (p.amount is not None and p.amount>0) for p in payment_records),
@@ -1151,20 +1155,27 @@ def update_gr(user,invoice_id,payload):
     status=payload.get('gr_status')
     if status not in ('NO','POD','GR'):raise InvoiceValidationError('Choose No, POD or GR.')
     workflow=ensure_workflow(invoice,user);row=register_row(user,invoice_id,include_delivery=False);before_status=row['workflow_status']
-    if row.get('historical_document_import'):
-        if invoice.gr_status==status:return invoice
-        return _apply_historical_followup(user,invoice,lines,row,{'gr_status':status},
-            reason=text_value(payload.get('reason'),'Reason',2000))
     if row['operation_type']=='direct_customers' and status not in ('NO','POD'):
         raise InvoiceValidationError('Direct Customers Document Status must be No or POD.')
     if invoice.gr_status==status:return invoice
+    reason=text_value(payload.get('reason'),'Reason',2000)
+    previous_values=_references(row,workflow)
     if invoice.gr_status=='GR' and status!='GR':
-        dependent=any((invoice.gr_number,workflow.proforma_number,workflow.rgr_number,workflow.nupco_gr_number,workflow.nupco_invoice_number,workflow.marketplace_reference,
-            workflow.hospital_portal_status=='UPLOADED',invoice.paid,workflow.payment_status in ('PARTIAL','PAID'))) or db.session.scalar(select(InvoiceMarketplaceLink.id).where(InvoiceMarketplaceLink.invoice_id==invoice_id))
+        dependent=any(previous_values.get(stage['reference_key']) for stage in reference_rules.stage_definitions(row) if stage['requires_gr'])
+        dependent=dependent or invoice.paid or workflow.payment_status in ('PARTIAL','PAID')
+        if not dependent:
+            dependent=db.session.scalar(select(InvoicePayment.id).where(InvoicePayment.invoice_id==invoice_id,
+                InvoicePayment.status.in_(('PARTIAL','PAID'))).limit(1))
         if dependent:raise InvoiceValidationError('GR cannot be removed while dependent submission, receipt or payment records exist. Reconcile the downstream records first.')
+    if {'NO':0,'POD':1,'GR':2}.get(status,0)<{'NO':0,'POD':1,'GR':2}.get(invoice.gr_status,0):
+        require_permission(user,'reconcile')
+        if not reason:raise InvoiceValidationError('Enter the reason for correcting the recorded invoice receipt status.')
     before={'gr_status':invoice.gr_status,'gr_received_at':invoice.gr_received_at}
     invoice.gr_status=status;invoice.receipt=status in ('POD','GR');invoice.gr_received_at=utcnow()
-    record_history(invoice,user,'GR_STATUS_CHANGED',before,{'gr_status':status,'gr_received_at':invoice.gr_received_at},text_value(payload.get('reason'),'Reason',2000))
+    record_history(invoice,user,'GR_STATUS_CHANGED',before,{'gr_status':status,'gr_received_at':invoice.gr_received_at},reason)
+    if row.get('historical_document_import'):
+        from . import historical_upload
+        historical_upload.record_manual_update(invoice,workflow,user,previous_values,{'gr_status':status},reason=reason)
     _advance(invoice,workflow,user,before_status)
     return invoice
 
@@ -1434,7 +1445,11 @@ def _marketplace_preview_context(user, values, row, po_ids, *, invoice=None, pro
 
 def _prepare_workflow(user, *, operation_type, values, invoice=None, po_ids=(), invoice_date=None,
         imported=True, reason=None, prospective_invoices=(), preview_context=None, operation_types=(), workflow_families=()):
-    """Pure preparation shared by manual updates and universal Excel imports."""
+    """Read-only current-workflow preparation for universal Excel imports.
+
+    Historical workbooks preserve their source evidence in historical_upload;
+    interactive follow-up uses reference_updates for every invoice provenance.
+    """
     errors=[];warnings=[];permission_errors=[]
     if operation_type not in OPERATION_BY_KEY:
         return {'values':{},'errors':['The canonical Sales PO type requires review.'],'warnings':[],'changed':False}
@@ -1450,7 +1465,8 @@ def _prepare_workflow(user, *, operation_type, values, invoice=None, po_ids=(), 
     prospective=next((p for p in prospective_invoices if (p.get('invoice_id')==int(invoice.id) if invoice is not None else p.get('values')==values)),{})
     selected_families=workflow_families or row.get('workflow_families') or prospective.get('workflow_families')
     selected_types=operation_types or row.get('operation_types') or prospective.get('operation_types') or ()
-    route_facts={'operation_type':operation_type,'operation_types':selected_types}
+    route_facts={'operation_type':operation_type,'operation_types':selected_types,
+        'marketplace_asn_po':bool(row.get('marketplace_asn_po') or prospective.get('marketplace_asn_po'))}
     if selected_families is not None:route_facts['workflow_families']=selected_families
     families=set(reference_rules.families_for(route_facts));family=routing_family(route_facts)
     if invoice is not None and row['operation_type']!=operation_type and operation_type!='mixed':errors.append('The uploaded workflow type conflicts with the actual canonical invoice PO type.')
@@ -1547,6 +1563,16 @@ def _prepare_workflow(user, *, operation_type, values, invoice=None, po_ids=(), 
     facts.update(operation_type=operation_type,operation_types=selected_types,workflow_families=sorted(families),po_count=len(po_ids),paid=merged.get('payment_status')=='PAID',
         invoice_date=invoice_date or (invoice.invoice_date if invoice is not None else None),
         financial_review=bool(row.get('financial_review',False)))
+    changed_inputs={key for key in incoming if (merged.get(key) or None)!=(before.get(key) or None)}
+    if reference_rules.asn_delivery_date_requires_number(facts,changed_inputs):
+        errors.append('ASN Delivery Date requires an ASN Number.')
+    # Reuse the active reference graph when a workbook introduces a new stage.
+    # An unrelated stored ASN date is never an RGR prerequisite, and a mixed
+    # invoice's independent Proforma stage does not adopt ASN requirements.
+    for stage in reference_rules.stage_definitions(facts):
+        if stage['reference_key'] in changed_inputs and merged.get(stage['reference_key']):
+            prerequisite=reference_rules.stage_prerequisite_reason(facts,merged,stage)
+            if prerequisite:errors.append(prerequisite)
     if not facts.get('currency') and po_ids:
         currencies=({getattr(po,'currency',None) for po in db.session.scalars(select(OperationsOrder).where(OperationsOrder.id.in_(po_ids)))}
             if preview_context is None else {preview_context['currencies'].get(po_id) for po_id in po_ids})
@@ -1742,8 +1768,6 @@ def _apply_workflow_values(user,invoice_id,*,operation_type,values,expected_vers
     if not imported:
         from .reference_updates import apply_manual_update
         return apply_manual_update(user,invoice,lines,row,values,reason=reason)
-    if row.get('historical_document_import') and not imported:
-        return _apply_historical_followup(user,invoice,lines,row,values,reason=reason)
     plan=_prepare_workflow(user,operation_type=operation_type,values=values,invoice=invoice,
         po_ids={line.operations_order_id for line in lines if line.operations_order_id is not None},invoice_date=invoice.invoice_date,imported=imported,reason=reason)
     if plan.get('permission_errors'):raise PermissionError(' '.join(plan['permission_errors']))
@@ -1824,84 +1848,6 @@ def _apply_workflow_values(user,invoice_id,*,operation_type,values,expected_vers
     if updated['reference_conflict']:raise InvoiceValidationError(' '.join(message for condition,message in _workflow_conflict_rules(dict(updated)) if condition))
     record_history(invoice,user,'WORKFLOW_IMPORTED' if imported else 'WORKFLOW_UPDATED',before,after,reason)
     _advance(invoice,workflow,user,before_status)
-    return invoice
-
-
-def _apply_historical_followup(user,invoice,lines,row,values,*,reason=None):
-    """Edit one historical invoice without reconstructing operational records.
-
-    The caller already holds the normal invoice/source locks and version check.
-    Payment status is document evidence; existing cash/payment records remain
-    intact and a status correction never fabricates an accounting amount.
-    """
-    from . import historical_upload
-    if not isinstance(values,dict):raise InvoiceValidationError('Submit valid invoice follow-up values.')
-    if invoice.status=='CANCELLED' or not any(line.effective_qty>0 for line in lines):
-        raise InvoiceValidationError('Fully cancelled invoices are read-only.')
-    if row.get('financial_review'):
-        raise InvoiceValidationError('Review the existing issued financial snapshot before changing invoice follow-up.')
-    workflow=ensure_workflow(invoice,user)
-    before=_references(row,workflow)
-    allowed=historical_upload.FIELDS-{'unmapped_workflow_reference'}
-    submitted=dict(values)
-    # Selecting a live record is a different operation. Retain existing links
-    # when an unchanged UI value is echoed, but never resolve joined text.
-    for key in ('asn_booking_id','marketplace_submission_id','final_submission_id'):
-        if key in submitted:
-            old=before.get(key) if key=='asn_booking_id' else row.get(key)
-            if str(submitted.pop(key) or '')!=str(old or ''):
-                raise InvoiceValidationError('Historical document references are saved as evidence; existing operational links cannot be reassigned here.')
-    unsupported=set(submitted)-allowed
-    if unsupported:
-        raise InvoiceValidationError('Unsupported invoice follow-up field: '+', '.join(sorted(unsupported))+'.')
-    normalized={}
-    for key,value in submitted.items():
-        if key in historical_upload.DATE_FIELDS:
-            normalized[key]=_iso(_parse_date(value,key.replace('_',' ').title()))
-        elif key in historical_upload.STATUS_FIELDS:
-            code=str(value or '').strip().upper()
-            if key=='payment_status':code={'YES':'PAID','NO':'PENDING'}.get(code,code)
-            if key=='hospital_approval_status':code={'SUBMITTED':'PENDING','':'PENDING'}.get(code,code)
-            choices={'gr_status':{'NO','POD','GR'},'payment_status':{'PENDING','PARTIAL','PAID'},
-                'hospital_approval_status':{'PENDING','APPROVED','REJECTED'}}[key]
-            if code not in choices:raise InvoiceValidationError('Choose a valid invoice receipt, payment or hospital approval status.')
-            if key=='payment_status' and before.get(key)=='PARTIAL' and code=='PENDING':code='PARTIAL'
-            normalized[key]=code
-        else:
-            normalized[key]=before.get(key) if str(value or '')==str(before.get(key) or '') else text_value(
-                value,key.replace('_',' ').title(),max(1024*1024,len(str(before.get(key) or ''))+32767))
-    if 'gr_number' in normalized or 'nupco_gr_number' in normalized:
-        if all(key in normalized for key in ('gr_number','nupco_gr_number')) and normalized['gr_number']!=normalized['nupco_gr_number']:
-            raise InvoiceValidationError('NUPCO GR Number must have one shared invoice-level value.')
-        merged_gr=normalized.get('nupco_gr_number',normalized.get('gr_number'))
-        normalized['gr_number']=normalized['nupco_gr_number']=merged_gr
-    changed={key:value for key,value in normalized.items() if (before.get(key) or None)!=(value or None)}
-    if not changed:raise InvoiceValidationError('No status changes to save.')
-    if before.get('payment_status')=='PAID' and normalized.get('payment_status','PAID')!='PAID':
-        raise InvoiceValidationError('Received full payment cannot be erased through status updates; financial reconciliation is required.')
-    for key,value in changed.items():
-        require_permission(user,'gr' if key=='gr_status' else 'payment' if key.startswith('payment') else 'workflow')
-        old=before.get(key)
-        if old and key not in ('payment_status','gr_status'):
-            downstream=bool(row.get('paid') or row.get('nupco_invoice_number') or row.get('nupco_gr_number'))
-            _correction(user,old,value,key.replace('_',' ').title(),reason,
-                downstream and key!='nupco_invoice_number')
-        if key=='gr_status' and {'NO':0,'POD':1,'GR':2}.get(value,0)<{'NO':0,'POD':1,'GR':2}.get(old,0):
-            require_permission(user,'reconcile')
-            if not reason:raise InvoiceValidationError('Enter the reason for correcting the recorded invoice receipt status.')
-    for key,value in changed.items():
-        if key in historical_upload.DATE_FIELDS:value=_parse_date(value,key.replace('_',' ').title())
-        target=invoice if key in ('asn_number','gr_number','gr_status','payment_date') else workflow
-        setattr(target,key,value)
-    invoice.receipt=invoice.gr_status in ('GR','POD')
-    invoice.paid=workflow.payment_status=='PAID'
-    if 'nupco_invoice_number' in changed:invoice.sus_number=workflow.nupco_invoice_number
-    if 'hospital_portal_reference' in changed:
-        workflow.hospital_portal_status='UPLOADED' if workflow.hospital_portal_reference else 'PENDING'
-    if 'gr_status' in changed:invoice.gr_received_at=utcnow()
-    db.session.flush()
-    historical_upload.record_manual_update(invoice,workflow,user,before,changed,reason=reason)
-    _advance(invoice,workflow,user,row['workflow_status'])
     return invoice
 
 

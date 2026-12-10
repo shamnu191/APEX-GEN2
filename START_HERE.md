@@ -1,8 +1,27 @@
-# Local setup and update — APEX GEN2 0296
+# Local setup and update — APEX GEN2 0301
 
 Use this complete application in a clean folder. Preserve the existing local
 configuration and user uploads. Apply only pending revisions through the
 existing independent database histories.
+
+## Build 0301 — Sales PO entry
+
+Apply Healthcare revision `20261210_0301_approval_area` to preserve per-line
+Area on Sales approval requests. The existing Sierra Life head is unchanged.
+
+## Build 0297 — invoice workflow correction
+
+Historical and newly created invoices now use the same current-action reference,
+status, receipt and payment rules. Celiac, Low Protein and Gluten Free tenders
+retain their own PO Types and share the RGR workflow. Legacy ASN dates do not
+block their Proforma ASN updates. Actual ASN and mixed-invoice dependencies
+remain enforced.
+
+Historical physical exemptions and existing document/payment evidence remain
+separate. No retrospective stock movement or manual invoice resave is needed.
+This build adds no migration or dependency. Keep the existing migration gate;
+Healthcare head remains `20261209_0296_e_inv_number` and Life head remains
+`life_0018_user_access`.
 
 ## Build 0296 — continuous invoice entry and bilingual invoice PDF
 
@@ -115,7 +134,7 @@ confirmed physical records, invoice values, identities and audit history remain
 unchanged. Planned assignments do not count as delivered quantities. Rehearse
 pending revisions on restored copies before applying them to important databases.
 Life head is `life_0018_user_access`; Healthcare head is
-`20261209_0296_e_inv_number`. Keep the existing Healthcare
+`20261210_0301_approval_area`. Keep the existing Healthcare
 local/cloud migration profile; never switch an applied lineage. No extra database,
 container or background worker is required.
 

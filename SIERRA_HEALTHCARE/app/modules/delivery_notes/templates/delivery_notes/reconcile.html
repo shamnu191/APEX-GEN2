@@ -26,7 +26,7 @@
 <div id="dnDocumentSearchSection"{% if converting %} hidden{% endif %}>
   {% if converting %}<section id="dnConnectedPoSection" class="dn-compact-section" hidden><h3>Delivery Note POs</h3><p class="dn-help">Choose an existing connected PO, or search for another eligible PO below.</p><div id="dnConnectedPoChoices" class="dn-inline-summary"></div></section>{% endif %}
   <div class="dn-search-pair">
-    <label class="form-field" for="dnTargetSearch"><span>{{ 'Invoice Number' if config.mode == 'INVOICE' else 'Sales PO Number' }}</span><div class="dn-inline"><input id="dnTargetSearch" type="search" maxlength="200" placeholder="{{ 'Search Invoice, PO, item or code' if config.mode == 'INVOICE' else 'Search PO, item, code or facility' }}"><button id="dnSearchTargets" class="btn btn-secondary" type="button">Search</button></div></label>
+    <label class="form-field" for="dnTargetSearch"><span>{{ 'Invoice Number' if config.mode == 'INVOICE' else 'Sales PO Number' }}</span><div class="dn-inline"><input id="dnTargetSearch" type="search" maxlength="{{ 160 if config.mode == 'INVOICE' else 200 }}" placeholder="{{ 'Enter exact Invoice Number' if config.mode == 'INVOICE' else 'Search PO, item, code or facility' }}" autocomplete="off"><button id="dnSearchTargets" class="btn btn-secondary" type="button"{% if config.mode == 'INVOICE' %} disabled{% endif %}>{{ 'Check Invoice' if config.mode == 'INVOICE' else 'Search' }}</button></div></label>
     {% if config.mode != 'INVOICE' %}<label id="dnLineSearchField" class="form-field" for="dnTargetItemSearch"><span>Search Item</span><div class="dn-inline"><input id="dnTargetItemSearch" type="search" maxlength="200" placeholder="Item Name, Code, NUPCO Code or PO Line" disabled><button id="dnSearchTargetItems" class="btn btn-secondary" type="button" disabled>Search Items</button></div></label>{% endif %}
   </div>
   <div id="dnTargetResults" class="table-wrap dn-search-results"></div><div id="dnTargetPagination"></div>
@@ -75,4 +75,4 @@
   </form>
 </div>
 {% endblock %}
-{% block extra_scripts %}<script id="dnConfig" type="application/json">{{ config|tojson }}</script><script src="{{ url_for('static',filename='js/delivery_notes_common_0264.js') }}?v=0273" defer></script><script src="{{ url_for('static',filename='js/delivery_notes_reconcile_0264.js') }}?v=0273" defer></script>{% endblock %}
+{% block extra_scripts %}<script id="dnConfig" type="application/json">{{ config|tojson }}</script><script src="{{ url_for('static',filename='js/delivery_notes_common_0264.js') }}?v=0273" defer></script><script src="{{ url_for('static',filename='js/delivery_document_lookup_0298.js') }}?v=0298" defer></script><script src="{{ url_for('static',filename='js/delivery_notes_reconcile_0264.js') }}?v=0298" defer></script>{% endblock %}

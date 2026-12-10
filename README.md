@@ -1,4 +1,109 @@
-# APEX GEN2 0296
+# APEX GEN2 0301
+
+## Build 0301 — Sales PO entry and dynamic line columns
+
+Load or check the PO number first. Step 1 uses common or independent Multiple
+values for Area, PO Type, Facility Name, Facility Type and Delivery Mode. Step 2
+shows only applicable classification columns and authorized inline unit price
+and VAT controls. Existing product lines derive their own classification modes;
+review common-value changes before saving. Historic PO date, delivery type and
+location remain available to existing secondary-data paths. PO Currency stays
+in Additional Information. Sales requests retain Staff approval and capture
+per-line Area. Apply the new Healthcare revision `20261210_0301_approval_area`
+through the existing migration gate. Sierra Life migration history is unchanged.
+
+## Build 0300 — single Schedule Date range calendar
+
+Choose POs again supports an inclusive start and end date using one Schedule
+Date range calendar. Selecting one day sets both bounds to that day; clearing
+the calendar removes both. Existing overdue filtering, including the end-date
+limit, remains unchanged. Both bounds are applied during demand filtering,
+PO detail, stock summary and calculation, and are retained in saved plans and
+Excel settings. Older lower-bound-only plans retain their original scope. The
+0299 displayed PO Coverage correction and all allocation/booking logic are
+unchanged. No schema migration or dependency is required.
+
+## Build 0299 — Auto Allocation schedule filter and reported PO coverage
+
+New Choose POs allocations use one Schedule Date (the existing inclusive
+lower bound) with Include Overdue Schedules. The removed upper-bound field
+is not sent by the new workspace. Previously saved ranges remain effective
+only for those plans' server-side recalculation and confirmation; their
+original filter evidence is retained. New plan requests ignore the old upper
+bound. PO Coverage displays current allocated quantity divided by the
+operational open quantity shown on the row, multiplied by 100, or 0% when
+allocation or open quantity is zero. Saved pending rows use live open qty;
+confirmed history uses its recorded open qty. Review, saved details and full
+Excel use the same reporting calculation; Excel coverage is numeric percentage
+points. The PO Coverage Target rule, FEFO, item limits, area priorities and
+booking/accounting logic are unchanged. No new migration is required.
+
+## Build 0298 — Auto Allocation workspace and exact delivery document lookup
+
+Healthcare Auto Allocation now follows the supplied Aurora workflow. Choose
+POs starts with authorized line-level filters and item selection, then the
+matching POs, allocation rules, item limits and area priority. Excel Upload is
+an independent exact-quantity workflow using the five-column template. It
+validates the complete upload against permanent PO Line and Item identities
+before allocation. Both methods use actual eligible stock, shelf life and FEFO.
+
+Choose POs uses two passes. The first takes the maximum of the coverage target,
+distribution target and applicable small-line target, capped by open demand,
+then follows area priority and due date. The second follows the earliest due
+date across all areas. Excel uses only its validated quantities, shelf life
+and FEFO, with earlier-due lines competing for limited stock. It does not apply
+the Choose POs coverage, distribution, small-line or area rules.
+
+Review keeps each PO Line together with expandable batches, page controls and
+the stock summary below. Removal and restoration retain audit evidence.
+Allocation reports cover the complete plan, including confirmed history,
+independently of the visible page and filters. Guarantee Letters use the
+existing approved wording and artwork; planned letters are explicitly marked
+as drafts until a canonical booking exists.
+
+Saving a named allocation stores a pending plan and its input snapshots. It
+does not reserve stock or create a booking. Saved Allocations lets authorized
+users choose a future delivery date and, where applicable, an actual New or
+Approved ASN. Confirm revalidates the current PO, stock, shelf life, access and
+ASN before using the canonical booking and reservation services. A confirmed
+line leaves the pending table and remains available in history and exports.
+Pending deletion preserves confirmed records and legitimate legacy stock
+reservations. Existing saved and legacy allocations remain accessible.
+
+Invoice and Delivery Note connection dialogs now check an exact document
+number only after Check or Enter. Opening or typing does not load a document
+register. The result contains the authorized header; Connect loads only the
+selected document's details. Lookup does not compare the document's PO with
+the originating booking's PO. Stock preparation and final confirmation retain
+their existing physical, item, quantity, coverage, return and access checks.
+Bounded reads, cancellation and retry handling protect the lookup workflow.
+
+This build retains the single login and separate Healthcare and Life
+PostgreSQL databases, sessions and migration histories. No new schema
+migration or dependency is required. Healthcare remains at
+`20261209_0296_e_inv_number`; Life remains at `life_0018_user_access`. Use the
+existing reviewed local update or DigitalOcean PRE_DEPLOY process. Application
+startup does not apply migrations. All Build 0297 invoice corrections and
+Build 0296 bilingual PDF resources remain included.
+
+## Build 0297 — consistent historical and current invoice follow-up
+
+Celiac, Low Protein and Gluten Free tenders share the existing RGR reference
+workflow while retaining their commercial PO Type. Proforma ASN updates no
+longer validate unrelated legacy ASN dates. Regular ASN Number and Delivery
+Date requirements remain applicable to the actual ASN workflow, including
+Marketplace ASN routing and the ASN portion of mixed invoices.
+
+Historical and new invoices use the same rules for current reference, status,
+receipt and payment actions. Existing imported references, recorded payments
+and unknown historical dates remain preserved. Historical Exempt continues to
+describe physical delivery accounting. Later quantity increases retain their
+applicable delivery obligations without erasing earlier document evidence.
+
+The correction applies through the existing projections and services. No data
+rewrite, manual resave or new migration is required. Healthcare remains at
+`20261209_0296_e_inv_number`; Life remains at `life_0018_user_access`. Retain
+the existing local/PRE_DEPLOY process and all bundled PDF and deployment assets.
 
 ## Build 0296 — continuous invoice entry and bilingual invoice PDF
 

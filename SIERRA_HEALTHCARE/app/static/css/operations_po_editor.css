@@ -91,3 +91,34 @@
 .ops-classification-list li small{grid-column:1/-1;color:var(--apex-text-muted,#647b96)}
 .ops-classification-retained{font-size:12px;color:var(--apex-text-muted,#647b96);line-height:1.5}
 @media(max-width:600px){.ops-classification-summary{grid-template-columns:1fr}.ops-classification-list li{grid-template-columns:1fr}}
+
+/* 0301: one compact header and independent, source-owned classification columns. */
+.operations-entry-page #opsPoCommonDetails>.ops-entry-common-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;gap:10px 14px}
+.operations-entry-page #opsPoCommonDetails .form-field{min-width:0;margin:0;display:flex;flex-direction:column;gap:4px}
+.operations-entry-page #opsPoCommonDetails .form-field>label,.operations-entry-page #opsPoCommonDetails .form-field>span{font-size:12px;font-weight:600;margin:0}
+.operations-entry-page #opsPoCommonDetails .form-field input:not([type=checkbox]),.operations-entry-page #opsPoCommonDetails .form-field select{box-sizing:border-box;width:100%;min-width:0;min-height:32px;font-size:12px}
+.operations-entry-page .ops-po-editor-grid{min-width:var(--ops-editor-min-width,790px);width:100%}
+.operations-entry-page .ops-po-editor-grid .col-line{width:65px}
+.operations-entry-page .ops-po-editor-grid .col-product{width:auto}
+.operations-entry-page .ops-po-editor-grid .col-area{width:86px}
+.operations-entry-page .ops-po-editor-grid .col-po-type{width:112px}
+.operations-entry-page .ops-po-editor-grid .col-facility-name{width:140px}
+.operations-entry-page .ops-po-editor-grid .col-facility-type{width:104px}
+.operations-entry-page .ops-po-editor-grid .col-delivery-mode{width:102px}
+.operations-entry-page .ops-po-editor-grid .col-date{width:112px}
+.operations-entry-page .ops-po-editor-grid .col-qty{width:76px}
+.operations-entry-page .ops-po-editor-grid .col-price{width:84px}
+.operations-entry-page .ops-po-editor-grid .col-vat{width:52px}
+.operations-entry-page .ops-po-editor-grid .col-cancel{width:82px}
+.operations-entry-page .ops-po-editor-grid .col-action{width:82px}
+.operations-entry-page .ops-po-editor-grid col[hidden]{display:none!important;width:0!important;min-width:0!important;max-width:0!important;visibility:collapse}
+.operations-entry-page .ops-po-editor-grid th,.operations-entry-page .ops-po-editor-grid td{padding:6px 4px;vertical-align:top;white-space:normal;overflow-wrap:anywhere}
+.operations-entry-page .ops-po-editor-grid input:not([type=checkbox]),.operations-entry-page .ops-po-editor-grid select{font-size:11px;height:30px;padding:3px 4px;min-width:0}
+.operations-entry-page .ops-po-editor-grid .ops-po-product-name{font-size:12px;line-height:1.3;white-space:normal;overflow-wrap:anywhere}
+.operations-entry-page .ops-po-editor-grid .ops-entry-item-search{gap:3px;margin:3px 0}
+.operations-entry-page .ops-po-editor-grid .ops-entry-item-search button,.operations-entry-page .ops-po-action-cell button{font-size:10px;padding:3px 4px;min-height:25px;white-space:normal;line-height:1.2;max-width:100%}
+.operations-entry-page .ops-po-action-cell button{display:block;width:100%;margin:0 0 3px}
+.operations-entry-page .ops-po-cancel-cell label{font-size:10px;min-height:24px;gap:3px;flex-wrap:wrap}
+@media(max-width:1000px){.operations-entry-page #opsPoCommonDetails>.ops-entry-common-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:650px){.operations-entry-page #opsPoCommonDetails>.ops-entry-common-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:420px){.operations-entry-page #opsPoCommonDetails>.ops-entry-common-grid{grid-template-columns:minmax(0,1fr)}}

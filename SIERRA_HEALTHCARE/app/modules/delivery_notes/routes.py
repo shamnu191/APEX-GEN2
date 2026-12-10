@@ -12,6 +12,7 @@ from SIERRA_HEALTHCARE.app.core.timezone import business_today
 from SIERRA_HEALTHCARE.app.core.workflow_actions import authorize
 from SIERRA_HEALTHCARE.app.modules.invoices.services import InvoiceValidationError
 from . import services,queries
+from SIERRA_HEALTHCARE.app.modules.customer_delivery.document_lookup import DocumentLookupTimeout
 
 bp=Blueprint('delivery_notes',__name__,url_prefix='/delivery-notes',template_folder='templates')
 view_required=permission_required('delivery_notes','view')
@@ -44,6 +45,8 @@ def api(handler):
     @wraps(handler)
     def wrapped(*args,**kwargs):
         try:return handler(*args,**kwargs)
+        except DocumentLookupTimeout as exc:
+            db.session.rollback();return jsonify(ok=False,error=str(exc),retryable=True),504
         except PermissionError as exc:
             db.session.rollback();return jsonify(ok=False,error=str(exc)),403
         except PreferenceConflict as exc:
@@ -214,7 +217,7 @@ def lookup_invoices():
     authorize(current_user,'invoices')
     ids=[services.integer(value,'Delivery Note ID') for value in request.args.get('note_ids','').split(',') if value]
     if len(ids)>100: raise services.DeliveryNoteError('Select at most 100 Delivery Notes.')
-    return jsonify(ok=True,**queries.invoice_candidates(current_user,request.args.get('q',''),request.args.get('page',1),request.args.get('per_page',10),
+    return jsonify(queries.invoice_candidates(current_user,request.args.get('q',''),request.args.get('page',1),request.args.get('per_page',10),
         method=request.args.get('method'),note_ids=ids,connection_key=request.args.get('connection_key')))
 
 

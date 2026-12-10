@@ -1,7 +1,7 @@
 """Transactional invoice-level reference corrections using canonical identities."""
 from __future__ import annotations
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, null, select
 
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.timezone import business_today, utcnow
@@ -32,7 +32,7 @@ def _unlink_marketplace(user, invoice, link, reason):
         {'marketplace_link_id': None}, reason)
 
 
-def _sync_marketplace(user, invoice, lines, workflow, row, merged, incoming, reason, *, historical=False):
+def _sync_marketplace(user, invoice, lines, workflow, row, merged, incoming, reason, *, action_fields=()):
     """Change only this invoice's links; share approval through the real master."""
     from . import operations_services as ops
     link = db.session.scalar(select(InvoiceMarketplaceLink).where(InvoiceMarketplaceLink.invoice_id == invoice.id))
@@ -55,12 +55,17 @@ def _sync_marketplace(user, invoice, lines, workflow, row, merged, incoming, rea
         if 'marketplace_status' in incoming and merged['marketplace_status'] is not None:
             raise InvoiceValidationError('Enter the Marketplace Reference before choosing its status.')
     else:
-        if invoice.gr_status != 'GR' and not (historical and current is not None and reference == current.external_reference):raise InvoiceValidationError('GR must be received before Marketplace submission.')
+        submission_action = bool({'marketplace_reference', 'marketplace_status', 'marketplace_submission_id'}.intersection(action_fields))
+        if invoice.gr_status != 'GR' and (current is None or submission_action):
+            raise InvoiceValidationError('GR must be received before Marketplace submission.')
         po_ids = {line.operations_order_id for line in lines if line.effective_qty > 0}
         if None in po_ids or len(po_ids) != 1:
             raise InvoiceValidationError('Marketplace submission requires one canonical Sales PO; use authorized reconciliation for mixed PO sources.')
         po_id = next(iter(po_ids))
         if current is None:
+            recorded_manual = row.get('marketplace_manual_status') if not reference_changed else None
+            recorded_manual = recorded_manual if recorded_manual in rules.STATUS_CHOICES else 'SUBMITTED'
+            created = False
             if selected:
                 candidate = db.session.scalar(select(MarketplaceSubmission).where(MarketplaceSubmission.id == ops.integer(selected, 'Marketplace Submission ID'), MarketplaceSubmission.operations_order_id == po_id).with_for_update())
                 if candidate is None or candidate.external_reference != reference:
@@ -75,12 +80,22 @@ def _sync_marketplace(user, invoice, lines, workflow, row, merged, incoming, rea
                     if len(slots) >= 4:raise InvoiceValidationError('This PO already has four distinct Marketplace submissions; join an eligible existing submission.')
                     current = MarketplaceSubmission(submission_ref=next_serial_reference('MPS'), operations_order_id=po_id,
                         slot=next(slot for slot in range(1, 5) if slot not in slots), external_reference=reference,
-                        status='SUBMITTED', manual_status='SUBMITTED', created_by_user_id=user.id, updated_by_user_id=user.id)
+                        status=recorded_manual, manual_status=recorded_manual,
+                        # Binding an existing imported document does not make
+                        # an unknown original submission date become today.
+                        submitted_at=workflow.marketplace_added_at if workflow.marketplace_added_at is not None
+                            else null() if row.get('marketplace_reference') and not reference_changed else utcnow(),
+                        created_by_user_id=user.id, updated_by_user_id=user.id)
                     db.session.add(current); db.session.flush()
+                    created = True
+            if (not created and recorded_manual in ('APPROVED', 'REJECTED')
+                    and recorded_manual != current.manual_status and 'marketplace_status' not in incoming):
+                raise InvoiceValidationError('The recorded Marketplace approval decision conflicts with the shared submission. Reconcile the decisions before linking it.')
             remember(current)
             link = InvoiceMarketplaceLink(link_ref=next_serial_reference('MPI'), submission_id=current.id, invoice_id=invoice.id, created_by_user_id=user.id)
             db.session.add(link); db.session.flush(); affected.add(invoice.id)
-            ops.record_history(invoice, user, 'MARKETPLACE_LINKED', {}, {'marketplace_link_id': str(link.id),
+            ops.record_history(invoice, user, 'MARKETPLACE_LINKED',
+                {'reference': row.get('marketplace_reference'), 'manual_status': row.get('marketplace_manual_status')}, {'marketplace_link_id': str(link.id),
                 'marketplace_submission_id': str(current.id), 'marketplace_reference': reference}, reason)
         elif selected and int(selected) != current.id:
             raise InvoiceValidationError('Remove the previous eligible Marketplace reference before changing its canonical submission.')
@@ -120,7 +135,7 @@ def _sync_marketplace(user, invoice, lines, workflow, row, merged, incoming, rea
                 if other.id != invoice.id:
                     other.workflow_version += 1; other.updated_by_user_id = user.id
     db.session.flush()
-    return affected
+    return current.id if current is not None else None
 
 
 def apply_manual_update(user, invoice, lines, row, values, *, reason=None):
@@ -159,7 +174,7 @@ def apply_manual_update(user, invoice, lines, row, values, *, reason=None):
         elif key in ('asn_delivery_date', 'payment_date'):normalized = ops._iso(ops._parse_date(value, key.replace('_', ' ').title()))
         elif key in ('asn_booking_id', 'marketplace_submission_id', 'final_submission_id'):
             normalized = None if ops._blank(value) else str(ops.integer(value, key.replace('_', ' ').title()))
-        else:normalized = ops.text_value(value, key.replace('_', ' ').title(), max(160, len(str(before.get(key) or '')), 1024*1024 if historical else 160))
+        else:normalized = ops.text_value(value, key.replace('_', ' ').title(), max(160, len(str(before.get(key) or ''))))
         merged[key] = normalized
     if 'gr_number' in incoming or 'nupco_gr_number' in incoming:
         if all(k in incoming for k in ('gr_number','nupco_gr_number')) and merged['gr_number'] != merged['nupco_gr_number']:
@@ -182,8 +197,6 @@ def apply_manual_update(user, invoice, lines, row, values, *, reason=None):
             .where(ASNBooking.id == int(merged['asn_booking_id']), OperationsBookingHeader.operations_order_id.in_(po_ids)))
         if booking is None or merged.get('asn_number') != booking.asn_number:
             raise InvoiceValidationError('The selected ASN Booking must match this invoice’s canonical PO and ASN Number.')
-    if merged.get('asn_delivery_date') and not merged.get('asn_number'):
-        raise InvoiceValidationError('ASN Delivery Date requires an ASN Number.')
     # A blank control on an existing reference is not an independent decision.
     # Ignore it; new references still acquire Submitted below. This also avoids
     # converting a displayed downstream approval into a permanent manual one.
@@ -206,6 +219,11 @@ def apply_manual_update(user, invoice, lines, row, values, *, reason=None):
         stored = row.get('marketplace_manual_status') if stage['key']=='marketplace' else row.get(key)
         stored = ('SUBMITTED' if stored in (None,'PENDING') else stored) if merged.get(stage['reference_key']) else None
         if key in incoming and merged[key] != stored:changed[key] = merged[key]
+    # ASN dates belong only to the effective ASN family. Validate an actual
+    # ASN action or its shared downstream progression, not an unrelated saved
+    # legacy date while the user updates the independent RGR portion.
+    if rules.asn_delivery_date_requires_number({**dict(row), **merged}, changed):
+        raise InvoiceValidationError('ASN Delivery Date requires an ASN Number.')
     for key, new in changed.items():
         ops.require_permission(user, 'payment' if key.startswith('payment') else 'workflow')
         old = before.get(key)
@@ -225,21 +243,20 @@ def apply_manual_update(user, invoice, lines, row, values, *, reason=None):
             merged[status] = None
         elif merged.get(status) is None:
             merged[status] = 'SUBMITTED'
-        if not historical and merged.get(ref):
-            if stage['requires_gr'] and row['gr_status'] != 'GR':raise InvoiceValidationError('Receive GR in the top invoice area before ' + stage['label'] + '.')
-            if any(not merged.get(k) for k in stage['required_fields']):raise InvoiceValidationError('Complete the required preceding references before ' + stage['label'] + '.')
-            if any(merged.get(k) == 'REJECTED' for k in stage['previous_status_keys']):raise InvoiceValidationError('Correct and resubmit the rejected preceding reference before ' + stage['label'] + '.')
+        if merged.get(ref) and (ref in changed or status in changed):
+            prerequisite = rules.stage_prerequisite_reason(row, merged, stage)
+            if prerequisite:raise InvoiceValidationError(stage['label'] + ': ' + prerequisite)
     if new_payment in ('PAID','PARTIAL'):
-        if not historical:
-            if any(f in families for f in ('asn','rgr','marketplace')) and (not merged.get('nupco_invoice_number') or merged.get('nupco_invoice_status')=='REJECTED'):
-                raise InvoiceValidationError('Payment requires a valid final NUPCO Invoice submission.')
-            if 'hospital' in families and merged.get('hospital_approval_status') != 'APPROVED':raise InvoiceValidationError('Hospital approval is required before payment.')
+        if new_payment != old_payment:
+            prerequisite = rules.payment_prerequisite_reason({**dict(row), **merged})
+            if prerequisite:raise InvoiceValidationError(prerequisite)
         if new_payment != old_payment and not merged.get('payment_date'):
             merged['payment_date'] = business_today().isoformat(); incoming['payment_date'] = merged['payment_date']; changed['payment_date'] = merged['payment_date']
         if paid_evidence and 'payment_date' in changed and not merged.get('payment_date'):
             raise InvoiceValidationError('Recorded payment dates cannot be erased through reference corrections.')
         if 'payment_date' in changed and before.get('payment_date'):ops.require_permission(user,'reconcile')
-    elif merged.get('payment_date'):raise InvoiceValidationError('Payment Date requires actual received payment.')
+    elif merged.get('payment_date') and {'payment_date', 'payment_status'}.intersection(changed):
+        raise InvoiceValidationError('Payment Date requires actual received payment.')
     if not changed:raise InvoiceValidationError('No status changes to save.')
     before_dates = {key: getattr(workflow, date_key) for key, (_,date_key) in ops.REFERENCE_DATE_FIELDS.items()}
     before_hospital_metadata = {'approval_reference': workflow.hospital_approval_reference,
@@ -270,16 +287,13 @@ def apply_manual_update(user, invoice, lines, row, values, *, reason=None):
             workflow.hospital_approval_added_at = None
             workflow.hospital_approval_reference = None
         elif 'hospital_approval_status' in changed:workflow.hospital_approval_added_at = utcnow() if workflow.hospital_approval_status != 'PENDING' else None
-    if historical:
-        canonical_marketplace=bool('marketplace' in families and row.get('marketplace_submission_id') and not row.get('marketplace_reference_overridden') and 'marketplace_reference' not in changed)
-        if canonical_marketplace:
-            _sync_marketplace(user,invoice,lines,workflow,row,merged,incoming,reason,historical=True)
-        else:
-            if 'marketplace_reference' in incoming:workflow.marketplace_reference = merged.get('marketplace_reference')
-            if 'marketplace_status' in incoming or 'marketplace_reference' in changed:
-                workflow.marketplace_manual_status = (merged.get('marketplace_status') or 'SUBMITTED') if merged.get('marketplace_reference') else None
-    elif 'marketplace' in families:
-        _sync_marketplace(user,invoice,lines,workflow,row,merged,incoming,reason)
+    marketplace_action = 'marketplace' in families and (
+        bool({'marketplace_reference', 'marketplace_status', 'marketplace_submission_id'}.intersection(changed))
+        or any(key in changed and merged.get(key) for key in ('gr_number', 'nupco_gr_number', 'nupco_invoice_number', 'final_submission_id'))
+        or bool(row.get('marketplace_submission_id') and {'gr_number', 'nupco_gr_number'}.intersection(changed)))
+    canonical_marketplace_id = None
+    if marketplace_action:
+        canonical_marketplace_id = _sync_marketplace(user,invoice,lines,workflow,row,merged,incoming,reason,action_fields=changed)
     if 'nupco_invoice_number' in changed:
         final_link = db.session.scalar(select(InvoiceFinalSubmissionLink).where(InvoiceFinalSubmissionLink.invoice_id==invoice.id))
         if final_link:
@@ -287,7 +301,8 @@ def apply_manual_update(user, invoice, lines, row, values, *, reason=None):
             db.session.delete(final_link)
         invoice.sus_number=workflow.nupco_invoice_number
     db.session.flush()
-    if not historical and 'marketplace' in families and workflow.nupco_invoice_number:
+    if ('marketplace' in families and workflow.nupco_invoice_number
+            and {'nupco_invoice_number', 'final_submission_id'}.intersection(changed)):
         ops._final_submission(user,invoice,lines,workflow,merged,reason)
     if 'payment_reference' in incoming:workflow.payment_reference=merged.get('payment_reference')
     if new_payment != old_payment:
@@ -302,10 +317,14 @@ def apply_manual_update(user, invoice, lines, row, values, *, reason=None):
     if historical:
         from . import historical_upload
         legacy_changes={key:value for key,value in changed.items() if key in historical_upload.FIELDS}
-        if legacy_changes:historical_upload.record_manual_update(invoice,workflow,user,before,legacy_changes,reason=reason)
+        if legacy_changes or canonical_marketplace_id:
+            historical_upload.record_manual_update(invoice,workflow,user,before,legacy_changes,reason=reason,
+                canonical_marketplace_submission_id=canonical_marketplace_id)
     after_row=ops.register_row(user,invoice.id,include_delivery=False);after=ops._references(after_row,workflow)
-    if not historical and after_row['reference_conflict']:
-        raise InvoiceValidationError(' '.join(message for condition,message in rules.conflict_rules(dict(after_row)) if condition))
+    before_conflicts = {message for condition, message in rules.conflict_rules(dict(row)) if condition}
+    new_conflicts = [message for condition, message in rules.conflict_rules(dict(after_row))
+                    if condition and message not in before_conflicts]
+    if new_conflicts:raise InvoiceValidationError(' '.join(new_conflicts))
     before_stages={stage['status_key']:stage for stage in rules.stage_metadata(row,before,{})}
     after_stages={stage['status_key']:stage for stage in rules.stage_metadata(after_row,after,{})}
     for key,value in changed.items():

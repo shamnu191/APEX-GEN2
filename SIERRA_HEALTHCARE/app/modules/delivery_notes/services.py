@@ -64,13 +64,17 @@ def authorize_notes(user, *, edit=False, reconcile=False, export=False):
         raise PermissionError('Delivery Note export permission is required.')
 
 
-def visible_statement(user):
+def visible_statement(user, *, note_ids=None):
     """Whole-document scope, including preserved zero-quantity history."""
     stmt = select(DeliveryNote)
+    ids = tuple(sorted({int(identity) for identity in note_ids})) if note_ids is not None else None
+    def selected(statement, column):
+        return statement.where(column.in_(ids)) if ids is not None else statement
+    stmt = selected(stmt, DeliveryNote.id)
     scope = scope_for_user(user)
     cost = item_cost_visibility_predicate(user)
     disallowed_cost = select(DeliveryNoteLine.delivery_note_id).join(Item, Item.id == DeliveryNoteLine.item_id).where(~func.coalesce(cost, False))
-    stmt = stmt.where(DeliveryNote.id.not_in(disallowed_cost))
+    stmt = stmt.where(DeliveryNote.id.not_in(selected(disallowed_cost, DeliveryNoteLine.delivery_note_id)))
     from .models import DeliveryNotePOLink,DeliveryNotePOLinkCoverage
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.models import DeliveryPhysical,DeliveryReconciliationPhysical,DeliveryReconciliationCoverage
     from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOutLine
@@ -86,14 +90,16 @@ def visible_statement(user):
             .join(DeliveryReconciliationCoverage,DeliveryReconciliationCoverage.reconciliation_id == DeliveryReconciliationPhysical.reconciliation_id)\
             .join(InvoiceLine,InvoiceLine.id == DeliveryReconciliationCoverage.invoice_line_id).join(Item,Item.id == InvoiceLine.item_id)\
             .where(DeliveryPhysical.delivery_note_id.is_not(None),~cost)
-        stmt=stmt.where(DeliveryNote.id.not_in(hidden_physical),DeliveryNote.id.not_in(hidden_po),DeliveryNote.id.not_in(hidden_invoice))
+        stmt=stmt.where(DeliveryNote.id.not_in(selected(hidden_physical, DeliveryPhysical.delivery_note_id)),
+            DeliveryNote.id.not_in(selected(hidden_po, DeliveryNotePOLink.delivery_note_id)),
+            DeliveryNote.id.not_in(selected(hidden_invoice, DeliveryPhysical.delivery_note_id)))
     if scope.restricted:
         from SIERRA_HEALTHCARE.app.modules.invoices.access import invoice_line_scope_predicate
         owned = DeliveryNote.created_by.in_([user.id, *scope.direct_report_ids])
         line_scope = operations_line_scope_predicate(user)
         disallowed = select(DeliveryNoteLine.delivery_note_id).join(OperationsOrderLine, OperationsOrderLine.id == DeliveryNoteLine.operations_order_line_id).where(~func.coalesce(line_scope, False))
         stmt = stmt.where(or_(and_(DeliveryNote.po_mode == 'WITHOUT_PO', owned),
-            and_(DeliveryNote.po_mode == 'WITH_PO', DeliveryNote.id.not_in(disallowed))))
+            and_(DeliveryNote.po_mode == 'WITH_PO', DeliveryNote.id.not_in(selected(disallowed, DeliveryNoteLine.delivery_note_id)))))
         outside_linked_po=select(DeliveryNotePOLink.delivery_note_id).join(DeliveryNotePOLinkCoverage,DeliveryNotePOLinkCoverage.link_id == DeliveryNotePOLink.id)\
             .join(OperationsOrderLine,OperationsOrderLine.id == DeliveryNotePOLinkCoverage.operations_order_line_id).where(~func.coalesce(line_scope,False))
         outside_invoice=select(DeliveryPhysical.delivery_note_id).join(DeliveryReconciliationPhysical,DeliveryReconciliationPhysical.delivery_physical_id == DeliveryPhysical.id)\
@@ -101,7 +107,8 @@ def visible_statement(user):
             .join(InvoiceLine,InvoiceLine.id == DeliveryReconciliationCoverage.invoice_line_id)\
             .join(Item,Item.id == InvoiceLine.item_id).outerjoin(OperationsOrderLine,OperationsOrderLine.id == InvoiceLine.operations_order_line_id)\
             .where(DeliveryPhysical.delivery_note_id.is_not(None),~func.coalesce(invoice_line_scope_predicate(user),False))
-        stmt=stmt.where(DeliveryNote.id.not_in(outside_linked_po),DeliveryNote.id.not_in(outside_invoice))
+        stmt=stmt.where(DeliveryNote.id.not_in(selected(outside_linked_po, DeliveryNotePOLink.delivery_note_id)),
+            DeliveryNote.id.not_in(selected(outside_invoice, DeliveryPhysical.delivery_note_id)))
     return stmt
 
 
@@ -120,7 +127,7 @@ def load_note(user, note_id, lock=False):
                 list(db.session.scalars(select(OperationsOrderLine.id).where(OperationsOrderLine.id.in_(source_ids))
                     .order_by(OperationsOrderLine.id).with_for_update(of=OperationsOrderLine)))
         db.session.execute(select(DeliveryNote.id).where(DeliveryNote.id == note_id).with_for_update())
-    note = db.session.scalar(visible_statement(user).where(DeliveryNote.id == note_id)
+    note = db.session.scalar(visible_statement(user, note_ids=[note_id])
         .options(joinedload(DeliveryNote.order)).execution_options(populate_existing=True))
     if note is None:
         raise PermissionError('Delivery Note was not found in your authorized workspace and scope.')

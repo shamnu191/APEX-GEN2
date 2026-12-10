@@ -285,13 +285,15 @@ _FAMILY_OWNERS = {
 _LEGACY_VIEW_ACTIONS = frozenset(('operations.propose_line_change',))
 _EDIT_FORMS = frozenset(('operations.order_tracking_add_entry',))
 _READ_POSTS = frozenset((
-    'customer_delivery.source_data', 'customer_delivery.summary_pdf',
+    'customer_delivery.source_data', 'customer_delivery.document_data', 'customer_delivery.summary_pdf',
     'inventory.save_item_analysis_preferences', 'asn_booking.save_preferences',
     'delivery_notes.card_preferences', 'invoices.api_preferences',
     'notifications.new_purchase_order_viewed',
     'delivery_requests.warehouse_draft_summary_pdf', 'delivery_requests.preparation_summary_pdf',
     'delivery_requests.celiac_preparation_pdf', 'auto_allocation.export_current_page',
     'auto_allocation.search_workspace', 'auto_allocation.line_diagnostics',
+    'auto_allocation.workspace_demand', 'auto_allocation.workspace_po_lines',
+    'auto_allocation.workspace_stock_summary', 'auto_allocation.workspace_excel_errors',
 ))
 
 

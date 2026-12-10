@@ -1,4 +1,5 @@
 """Authorized, server-paged delivery documents and independent progress views."""
+from SIERRA_HEALTHCARE.app.modules.customer_delivery.document_lookup import bounded_document_read
 from collections import defaultdict
 from math import ceil
 from sqlalchemy import and_, case, exists, func, or_, select
@@ -368,23 +369,14 @@ def _original_item_ids(user, method, note_ids, *, planned=False, planned_only=Fa
 
 def invoice_candidates(user, query='', page=1, per_page=10, *, method=None, note_ids=(), connection_key=None):
     authorize_notes(user,reconcile=True)
-    from SIERRA_HEALTHCARE.app.modules.customer_delivery import reconciliation
-    source_items = None; include = set()
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.document_lookup import document_candidates
     if method not in (None, '', 'ORIGINAL', 'REPLACEMENT'): raise DeliveryNoteError('Choose Original or Replacement.')
-    if note_ids:
-        physical = physical_sources(user, note_ids)
-        if method == 'ORIGINAL': source_items = {int(row['item_id']) for row in physical if int(row['available_qty']) > 0 and row['method'] != 'REPLACEMENT'}
-        if connection_key:
-            if len(note_ids) != 1: raise DeliveryNoteError('Open the actual Delivery Note connection to correct it.')
-            state = reconciliation.context(user, 'DELIVERY_NOTE', note_ids[0])
-            group = next((group for group in state['groups'] if group['connection_key'] == connection_key), None)
-            if group is None: raise DeliveryNoteError('The connection is no longer active.')
-            include = {int(row['invoice_id']) for row in group['targets']}
-            if method == 'ORIGINAL': source_items.update(int(row['item_id']) for row in group['sources'])
-    result = reconciliation.invoice_candidates(user, query, page, per_page, source_item_ids=source_items, include_invoice_ids=include)
-    return {**result, **result['pagination']}
+    # The selected note/method is checked when assigning coverage. Identity
+    # lookup never loads physical sources or searches by their PO/items.
+    return document_candidates(user, 'INVOICE', query)
 
 
+@bounded_document_read
 def invoice_lines(user, invoice_id, *, note_id=None, connection_key=None, query='', page=1, per_page=10, method=None, note_ids=()):
     authorize_notes(user,reconcile=True)
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.reconciliation import invoice_lines as common_lines

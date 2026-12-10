@@ -62,8 +62,14 @@ def families_for(values):
         return [family for family in FAMILY_TYPES if family in explicit]
     operation = values.get('operation_type')
     types = values.get('operation_types') or ()
-    return [family for family, candidates in FAMILY_TYPES.items()
-            if operation in candidates or operation == 'mixed' and any(key in candidates for key in types)]
+    families = [family for family, candidates in FAMILY_TYPES.items()
+                if operation in candidates or operation == 'mixed' and any(key in candidates for key in types)]
+    # Issued line-family snapshots above remain authoritative. Before those are
+    # available, a saved Marketplace ASN route still belongs to ASN processing.
+    if 'marketplace' in families and values.get('marketplace_asn_po'):
+        families = [family for family in families if family != 'marketplace']
+        if 'asn' not in families:families.append('asn')
+    return [family for family in FAMILY_TYPES if family in families]
 
 
 def operators(values, sql=False):
@@ -90,6 +96,11 @@ def family_conditions(values, sql=False):
         elif sql:
             included = cast(v('operation_types'), ARRAY(Text())).overlap(list(types))
             result[family] = either(v('operation_type').in_(types), both(v('operation_type') == 'mixed', func.coalesce(included, False)))
+            if family in ('asn', 'marketplace'):
+                marketplace = either(v('operation_type') == 'marketplace', both(v('operation_type') == 'mixed',
+                    func.coalesce(cast(v('operation_types'), ARRAY(Text())).any('marketplace'), False)))
+                routed_asn = both(marketplace, v('marketplace_asn_po', False))
+                result[family] = either(result[family], routed_asn) if family == 'asn' else both(result[family], negate(routed_asn))
         else:
             result[family] = family in families_for(values)
     return result
@@ -106,14 +117,17 @@ def effective_statuses(values, sql=False):
     evidence = {'asn': gr, 'proforma': has('rgr_number'), 'rgr': gr,
                 'nupco_gr': has('nupco_invoice_number'), 'nupco_invoice': paid,
                 'marketplace': either(gr, v('marketplace_approval_evidence', False))}
-    refs = {'asn': has('asn_number'), 'proforma': has('proforma_number'), 'rgr': has('rgr_number'),
-            'nupco_gr': gr, 'nupco_invoice': has('nupco_invoice_number'), 'marketplace': has('marketplace_reference')}
+    nupco = either(f['asn'], f['rgr'], f['marketplace'])
+    refs = {'asn': both(f['asn'], has('asn_number')), 'proforma': both(f['rgr'], has('proforma_number')),
+            'rgr': both(f['rgr'], has('rgr_number')), 'nupco_gr': both(nupco, gr),
+            'nupco_invoice': both(nupco, has('nupco_invoice_number')),
+            'marketplace': both(f['marketplace'], has('marketplace_reference'))}
     statuses = {}
     for key, present in refs.items():
         manual = v('marketplace_manual_status' if key == 'marketplace' else key + '_status', 'SUBMITTED')
         statuses[key] = choose([(negate(present), None), (manual == 'REJECTED', 'REJECTED'),
             (either(manual == 'APPROVED', evidence[key]), 'APPROVED')], 'SUBMITTED')
-    statuses['hospital'] = choose([(negate(has('hospital_portal_reference')), None),
+    statuses['hospital'] = choose([(negate(both(f['hospital'], has('hospital_portal_reference'))), None),
         (v('hospital_approval_status', 'PENDING') == 'APPROVED', 'APPROVED'),
         (v('hospital_approval_status', 'PENDING') == 'REJECTED', 'REJECTED')], 'SUBMITTED')
     return statuses
@@ -152,8 +166,10 @@ def conflict_rules(values, sql=False):
     result = [(both(negate(historical), condition), text) for condition, text in rules]
     # Historical gaps are allowed; a real rejected reference is still evidence
     # and cannot be silently approved by a later reference or received payment.
+    applicable = {'asn': f['asn'], 'proforma': f['rgr'], 'rgr': f['rgr'],
+                  'marketplace': f['marketplace'], 'nupco_gr': either(f['asn'], f['rgr'], f['marketplace'])}
     for key, present in downstream.items():
-        result.append((both(s[key] == 'REJECTED', either(present, received)), 'A rejected reference has dependent downstream evidence. Correct its rejection or dependent references.'))
+        result.append((both(applicable[key], s[key] == 'REJECTED', either(present, received)), 'A rejected reference has dependent downstream evidence. Correct its rejection or dependent references.'))
     result.append((both(received, either(s['nupco_invoice'] == 'REJECTED', s['hospital'] == 'REJECTED')), 'Recorded payment conflicts with an explicitly rejected final submission.'))
     # Nullable empty-stage statuses must not leak SQL UNKNOWN into the
     # materialized boolean review/conflict fields.
@@ -240,7 +256,8 @@ def projection(values, sql=False):
     reference = choose([(review, 'review'), (either(*[value == 'REJECTED' for value in s.values()]), 'rejected'),
         (uploaded, 'approved'), (both(f['direct'], negate(non_direct), v('gr_status', 'NO') == 'POD'), 'pod_received'),
         (both(f['direct'], negate(non_direct)), 'pod_pending'),
-        (either(has('asn_number'), has('proforma_number'), has('rgr_number'), has('marketplace_reference'), has('hospital_portal_reference')), 'submitted')], 'pending')
+        (either(both(f['asn'], has('asn_number')), both(f['rgr'], either(has('proforma_number'), has('rgr_number'))),
+            both(f['marketplace'], has('marketplace_reference')), both(f['hospital'], has('hospital_portal_reference'))), 'submitted')], 'pending')
     display = {'next_action_family':family_name, 'next_action_multiple':multi_family_count > 1} if sql else {
         'next_action_key':status, 'next_action_label':label, 'next_action_tone':tone}
     return {'workflow_status': status, **display,
@@ -316,22 +333,58 @@ def stage_definitions(values):
     return definitions
 
 
+def stage_prerequisite_reason(row, values, definition):
+    """Current manual progression rules, independent of delivery provenance.
+
+    Callers apply this to an action on this stage. Merely retaining a previously
+    imported downstream reference does not re-validate its missing history.
+    """
+    if definition['requires_gr'] and row.get('gr_status') != 'GR':
+        return 'GR must be received in the top invoice area first.'
+    missing = [field.replace('_', ' ').title() for field in definition['required_fields'] if not values.get(field)]
+    if missing:return 'Required first: ' + ', '.join(missing) + '.'
+    if any(values.get(field) == 'REJECTED' for field in definition['previous_status_keys']):
+        return 'Correct the rejected preceding reference first.'
+    return ''
+
+
+def asn_delivery_date_requires_number(values, changed_fields):
+    """Validate ASN date dependencies only for an applicable current action.
+
+    Unchanged imported dates are retained as evidence. Clearing an eligible
+    downstream reference does not advance its ASN requirements.
+    """
+    if ('asn' not in families_for(values) or not values.get('asn_delivery_date')
+            or values.get('asn_number')):
+        return False
+    changed = set(changed_fields)
+    asn_action = bool({'asn_number', 'asn_delivery_date', 'asn_booking_id'}.intersection(changed))
+    shared_progress = any(key in changed and values.get(key) for key in
+        ('gr_number', 'nupco_gr_number', 'nupco_invoice_number', 'nupco_gr_status', 'nupco_invoice_status'))
+    return asn_action or shared_progress
+
+
+def payment_prerequisite_reason(values):
+    """Prerequisites for a newly recorded payment, not existing payment data."""
+    families = families_for(values)
+    if any(family in families for family in ('asn', 'rgr', 'marketplace')):
+        if not values.get('nupco_invoice_number') or values.get('nupco_invoice_status') == 'REJECTED':
+            return 'Payment requires a valid final NUPCO Invoice submission.'
+    if 'hospital' in families:
+        if not values.get('hospital_portal_reference') or values.get('hospital_approval_status') != 'APPROVED':
+            return 'Hospital approval is required before payment.'
+    return ''
+
+
 def stage_metadata(row, values, dates, *, editable=True, workflow_allowed=True):
     statuses = effective_statuses({**dict(row), **values}); result = []
-    historical = bool(row.get('historical_document_import'))
     paid = bool(row.get('paid') or values.get('payment_status') in ('PARTIAL', 'PAID') or row.get('payment_evidence'))
     for definition in stage_definitions(row):
         entry = dict(definition); key = entry['key']; reference = entry['reference_key']
         manual = row.get('marketplace_manual_status', 'SUBMITTED') if key == 'marketplace' else row.get(entry['status_key'], 'SUBMITTED')
         if key == 'hospital': manual = {'PENDING': 'SUBMITTED', None: 'SUBMITTED'}.get(manual, manual)
         manual = (manual or 'SUBMITTED') if values.get(reference) else None
-        missing = [field.replace('_', ' ').title() for field in entry['required_fields'] if not values.get(field)]
-        rejected = [field.replace('_', ' ').title() for field in entry['previous_status_keys'] if values.get(field) == 'REJECTED']
-        prerequisite = ''
-        if not historical:
-            if entry['requires_gr'] and row.get('gr_status') != 'GR': prerequisite = 'GR must be received in the top invoice area first.'
-            elif missing: prerequisite = 'Required first: ' + ', '.join(missing) + '.'
-            elif rejected: prerequisite = 'Correct the rejected preceding reference first.'
+        prerequisite = stage_prerequisite_reason(row, values, entry)
         dependent = [field for field in entry['dependent_fields'] if (paid if field == 'payment_status' else bool(values.get(field)))]
         downstream = 'Recorded payment requires the authorized financial correction process.' if paid else ('Remove subsequent dependent references first.' if dependent else '')
         base = '' if editable and workflow_allowed else 'You do not have permission to edit this invoice workflow.'
@@ -341,14 +394,14 @@ def stage_metadata(row, values, dates, *, editable=True, workflow_allowed=True):
         # A derived status can be explicitly approved to retain independent
         # evidence; downgrades with dependents are rejected by the server.
         entry.update(status=effective, manual_status=manual, approval_source=source, added_at=dates.get(entry['date_key'], '') if values.get(reference) else '',
-            editable=not bool(base or prerequisite or (downstream if values.get(reference) or not historical else '')), removable=bool(values.get(reference)) and not bool(base or downstream),
+            editable=not bool(base or prerequisite or (downstream if values.get(reference) else '')), removable=bool(values.get(reference)) and not bool(base or downstream),
             status_editable=not bool(status_reason), blocked_reason=base or prerequisite or downstream,
-            remove_reason=base or downstream, status_reason=status_reason, immutable_reason=base or ('Recorded payment requires the authorized financial correction process.' if paid else ''),
+            remove_reason=base or downstream, status_reason=status_reason, immutable_reason=base or ('Recorded payment requires the authorized financial correction process.' if paid and values.get(reference) else ''),
             status_downgrade_locked=bool(downstream), shared_approval=bool(key == 'marketplace' and row.get('marketplace_approval_evidence')))
         entry['clear_with']=['asn_delivery_date','asn_booking_id'] if key=='asn' else ['marketplace_submission_id'] if key=='marketplace' else ['final_submission_id'] if key=='nupco_invoice' else []
         entry['external_approval_evidence']=bool(key=='marketplace' and row.get('marketplace_external_approval_evidence'))
         entry['payment_protected']=paid
-        if key in ('marketplace','nupco_invoice') and 'marketplace' in families_for(row) and not historical:
+        if key in ('marketplace','nupco_invoice') and 'marketplace' in families_for(row):
             canonical=''
             if row.get('po_count')!=1:canonical='A single reviewed canonical Marketplace PO is required.'
             elif row.get('financial_review') or row.get('external_reconciliation_required'):canonical='Complete the existing financial reconciliation before Marketplace progression.'

@@ -11,6 +11,7 @@ from SIERRA_HEALTHCARE.app.core.security import permission_required,module_permi
 from SIERRA_HEALTHCARE.app.core.timezone import business_today
 from SIERRA_HEALTHCARE.app.modules.invoices.services import InvoiceValidationError
 from . import services
+from .document_lookup import DocumentLookupTimeout
 
 bp=Blueprint('customer_delivery',__name__,url_prefix='/customer-deliveries',template_folder='templates')
 view_required=permission_required('customer_delivery','view')
@@ -21,6 +22,8 @@ def api(handler):
     @wraps(handler)
     def wrapped(*args,**kwargs):
         try:return handler(*args,**kwargs)
+        except DocumentLookupTimeout as exc:
+            db.session.rollback();return jsonify(ok=False,error=str(exc),retryable=True),504
         except PermissionError as exc:
             db.session.rollback();return jsonify(ok=False,error=str(exc)),403
         except (InvoiceValidationError,ValueError) as exc:
@@ -64,7 +67,7 @@ def prepare():
         'create_invoice_url':url_for('invoices.add_invoice',**{k:v for k,v in context.items() if k in ('booking_header_id','request_id')}) if module_permissions(current_user,'invoices').edit else False,
         'create_delivery_note_url':url_for('delivery_notes.add_note',**{k:v for k,v in context.items() if k in ('booking_header_id','request_id')}) if module_permissions(current_user,'delivery_notes').edit else False,
         'urls':{'data':url_for('customer_delivery.source_data'),'source_data':url_for('customer_delivery.source_data'),
-            'sources':url_for('customer_delivery.sources'),'stock':url_for('customer_delivery.stock'),
+            'sources':url_for('customer_delivery.sources'),'document_data':url_for('customer_delivery.document_data'),'stock':url_for('customer_delivery.stock'),
             'summary_pdf':url_for('customer_delivery.summary_pdf'),'send':url_for('customer_delivery.confirm'),
             'details':url_for('transfer_out.list_transfers')}}
     return render_template('customer_delivery/prepare.html',response_config=config)
@@ -75,6 +78,13 @@ def prepare():
 @view_required
 @api
 def sources():return jsonify(services.source_candidates(current_user,request.args))
+
+
+@bp.post('/api/document-data')
+@login_required
+@view_required
+@api
+def document_data():return jsonify(services.document_data(current_user,payload()))
 
 
 @bp.post('/api/source-data')
@@ -175,7 +185,7 @@ def connection_context():
 @api
 def connection_invoice_candidates():
     from .reconciliation import invoice_candidates
-    return jsonify(ok=True,**invoice_candidates(current_user,request.args.get('q',''),request.args.get('page',1),request.args.get('per_page',10)))
+    return jsonify(invoice_candidates(current_user,request.args.get('q',''),request.args.get('page',1),request.args.get('per_page',10)))
 
 
 @bp.get('/connections/invoices/<int:invoice_id>/lines')

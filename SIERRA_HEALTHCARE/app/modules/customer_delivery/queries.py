@@ -570,10 +570,14 @@ def note_physical_rows(user,note_ids):
     from SIERRA_HEALTHCARE.app.modules.items.models import Item
     from SIERRA_HEALTHCARE.app.modules.locations.models import Location
     ids=sorted({int(i) for i in note_ids})
+    if not ids:return []
     for identity in ids:load_note(user,identity)
     physical=physical_quantities_subquery('note_physical_rows_net',transfer_line_ids=select(DeliveryPhysical.transfer_out_line_id).where(DeliveryPhysical.delivery_note_id.in_(ids)))
+    selected_physical=select(DeliveryPhysical.id).where(DeliveryPhysical.delivery_note_id.in_(ids))
     used=select(DeliveryReconciliationPhysical.delivery_physical_id,func.sum(DeliveryReconciliationPhysical.physical_qty).label('qty'))\
-        .where(DeliveryReconciliationPhysical.reconciliation_id.in_(active_reconciliation_ids())).group_by(DeliveryReconciliationPhysical.delivery_physical_id).subquery('note_physical_assigned')
+        .where(DeliveryReconciliationPhysical.delivery_physical_id.in_(selected_physical),
+            DeliveryReconciliationPhysical.reconciliation_id.in_(active_reconciliation_ids()))\
+        .group_by(DeliveryReconciliationPhysical.delivery_physical_id).subquery('note_physical_assigned')
     q=select(physical,DeliveryPhysical.physical_ref,DeliveryArrangement.method,DeliveryArrangement.id.label('arrangement_id'),
         DeliveryNote.note_ref,TransferOut.transfer_ref,TransferOut.transfer_date,Item.item_name,Item.item_code,Item.nupco_code,
         InventoryReceipt.batch,InventoryReceipt.mfg_date,InventoryReceipt.exp_date,TransferOutLine.location_id,

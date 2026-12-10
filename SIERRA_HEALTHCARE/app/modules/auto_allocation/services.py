@@ -349,6 +349,8 @@ def get_draft(user, draft_id, *, lock=False):
     draft = db.session.scalar(stmt)
     if draft is None:
         raise rules.AllocationError("Draft not found or not available to your account.")
+    if (draft.filter_context or {}).get('workspace_version') == 298:
+        raise rules.AllocationError('Open this allocation through the current Saved Allocations workspace.')
     return draft
 
 
@@ -363,6 +365,8 @@ def _find_or_new(user, key, version=None):
     draft = db.session.scalar(select(AutoAllocationDraft).where(AutoAllocationDraft.submission_key == key)
                               .with_for_update().execution_options(populate_existing=True))
     if draft:
+        if (draft.filter_context or {}).get('workspace_version') == 298:
+            raise rules.AllocationError('This allocation uses pending per-line confirmation. Open it through Saved Allocations.')
         if draft.created_by != user.id or draft.status == "DELETED":
             raise rules.AllocationError("This draft is no longer available.")
         if draft.status != "BOOKED" and str(draft.version) != str(version):
@@ -699,6 +703,7 @@ def reconcile_linked_drafts(user, *, after_id=0):
         AutoAllocationDraftLine.draft_id == AutoAllocationDraft.id,
         AutoAllocationDraftLine.booking_id.is_not(None)))
     statement = (select(AutoAllocationDraft).where(AutoAllocationDraft.created_by == user.id,
+        AutoAllocationDraft.filter_context['workspace_version'].astext.is_(None),
         AutoAllocationDraft.status == "DRAFT", AutoAllocationDraft.id > after_id, candidate)
         .order_by(AutoAllocationDraft.id).limit(rules.PAGE_SIZE)
         .with_for_update(of=AutoAllocationDraft, skip_locked=True)

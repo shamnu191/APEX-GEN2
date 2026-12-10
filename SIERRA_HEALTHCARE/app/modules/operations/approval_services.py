@@ -81,7 +81,7 @@ def submit_sales_order(payload, actor):
         selected_type = assigned_type(line.get('po_type_id') if mode == 'multiple' else po_type_id,
             masters,required=mode == 'multiple',label=f'PO Line {number}')
         from .services import _classification_values
-        prepared.append({**_classification_values({**payload, **line}), 'item_id':iid,'quantity':qty,'requested_line_number':number,
+        prepared.append({**_classification_values({**payload, **line}), 'area':clean_text(line.get('area',payload.get('area')),max_length=180), 'item_id':iid,'quantity':qty,'requested_line_number':number,
             'po_type_id': selected_type.id if selected_type else None,
             'schedule_date':parse_date(line.get('schedule_date'),f'Line {n} Schedule Date')})
     ids={r['item_id'] for r in prepared}
@@ -157,7 +157,7 @@ def review_sales_order(request_id,payload,actor):
             price=parse_price(value.get('price_wo_vat'),'Unit Price')
             if price is None:raise OperationsValidationError(f'Line {line.position}: Admin must enter the required unit price.')
             vat=parse_vat_rate(value.get('vat_rate'))
-            new_lines.append({'delivery_mode':line.delivery_mode,'facility_name':line.facility_name,'facility_type_id':line.facility_type_id,'line_number':line.requested_line_number,'item_id':line.item_id,'quantity':line.quantity,'schedule_date':line.schedule_date.isoformat() if line.schedule_date else '',
+            new_lines.append({'area':line.area,'delivery_mode':line.delivery_mode,'facility_name':line.facility_name,'facility_type_id':line.facility_type_id,'line_number':line.requested_line_number,'item_id':line.item_id,'quantity':line.quantity,'schedule_date':line.schedule_date.isoformat() if line.schedule_date else '',
                 'po_type_id':line.po_type_id if line.po_type_id is not None else req.po_type_id,
                 'price_wo_vat':str(price),'vat_rate':vat})
             line.price_wo_vat=price;line.vat_rate=vat

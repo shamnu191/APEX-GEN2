@@ -18,11 +18,12 @@
 </dialog>
 <dialog id="deliveryInvoicePicker" class="iv-dialog dc-picker" aria-labelledby="deliveryInvoicePickerTitle">
   <header class="iv-dialog-head"><h2 id="deliveryInvoicePickerTitle">Connect Invoice</h2><button id="deliveryInvoicePickerClose" type="button" class="btn btn-secondary">Close</button></header>
-  <div class="iv-dialog-body"><label class="dc-search" for="deliveryInvoiceSearch"><span>Search Invoice</span><input id="deliveryInvoiceSearch" type="search" maxlength="200" placeholder="Invoice number, customer or PO" autocomplete="off"></label><div id="deliveryInvoicePickerError" class="iv-error" role="alert" hidden></div>
-    <div class="table-wrap"><table id="deliveryInvoicePickerTable" class="erp-table iv-table" data-layout-eligible="false"><thead><tr><th id="deliveryInvoicePickerHead-number" scope="col">Invoice Number</th><th id="deliveryInvoicePickerHead-gr" scope="col">GR Status</th><th id="deliveryInvoicePickerHead-transfer" scope="col">Transfer Out Reference</th></tr></thead><tbody id="deliveryInvoicePickerRows"></tbody></table></div><div id="deliveryInvoicePickerPagination" class="dc-pagination"></div>
+  <div class="iv-dialog-body"><label class="dc-search" for="deliveryInvoiceSearch"><span>Invoice Number</span><input id="deliveryInvoiceSearch" type="search" maxlength="160" placeholder="Enter exact Invoice Number" autocomplete="off"></label><button id="deliveryInvoiceCheck" type="button" class="btn btn-secondary" disabled>Check Invoice</button><div id="deliveryInvoicePickerError" class="iv-error" role="alert" hidden></div>
+    <div class="table-wrap"><table id="deliveryInvoicePickerTable" class="erp-table iv-table" data-layout-eligible="false"><thead><tr><th id="deliveryInvoicePickerHead-number" scope="col">Invoice Number</th><th id="deliveryInvoicePickerHead-gr" scope="col">GR Status</th><th id="deliveryInvoicePickerHead-action" scope="col">Action</th></tr></thead><tbody id="deliveryInvoicePickerRows"></tbody></table></div><div id="deliveryInvoicePickerPagination" class="dc-pagination"></div>
     <section id="deliveryInvoiceLineSection" hidden><h3 id="deliveryInvoiceLineTitle">Invoice Lines</h3><div id="deliveryInvoiceLineRows" class="table-wrap"></div></section>
   </div>
 </dialog>
 <script id="deliveryConnectionsConfig" type="application/json">{{ {'context':url_for('customer_delivery.connection_context'),'candidates':url_for('customer_delivery.connection_invoice_candidates'),'lines':url_for('customer_delivery.connection_invoice_lines',invoice_id=0),'preview':url_for('customer_delivery.connection_preview'),'confirm':url_for('customer_delivery.connection_confirm')}|tojson }}</script>
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_connections_0267.css') }}">
-<script src="{{ url_for('static',filename='js/delivery_connections_0267.js') }}" defer></script>
+<script src="{{ url_for('static',filename='js/delivery_document_lookup_0298.js') }}?v=0298" defer></script>
+<script src="{{ url_for('static',filename='js/delivery_connections_0267.js') }}?v=0298" defer></script>
