@@ -3,7 +3,7 @@
 Selections and business data are never stored here. Existing card and table
 profiles keep their own identities and version guards.
 """
-from SIERRA_HEALTHCARE.app.core.presentation_preferences import read, save
+from SIERRA_HEALTHCARE.app.core.presentation_preferences import PreferenceConflict, preference_key, read, save
 
 
 FILTERS = frozenset((
@@ -12,6 +12,44 @@ FILTERS = frozenset((
     'gr_status', 'workflow_status', 'payment_status', 'cancellation_status', 'delivery_status', 'sort',
 ))
 PANELS = frozenset(('invoiceSummaryPanel', 'invoiceFiltersPanel', 'invoiceCardsPanel'))
+
+
+def _semantic(value):
+    """Compare effective settings without changing their saved representation."""
+    result = dict(value)
+    filters = dict(result.get('filters') or {})
+    filters.setdefault('sort', 'newest')
+    result['filters'] = filters
+    result['open_panels'] = frozenset(result.get('open_panels') or ())
+    return result
+
+
+def _save_changed(user, identity, sublist, value, expected_version):
+    """An identical retry is a read; real changes retain the existing writer.
+
+    Use the same User-before-layout lock order as all preference writers. A
+    concurrent change must still return the ordinary version conflict, even
+    when the submitted settings happen to equal an older client snapshot.
+    """
+    from sqlalchemy import select
+    from SIERRA_HEALTHCARE.app.extensions import db
+    from SIERRA_HEALTHCARE.app.core.models import User
+    from SIERRA_HEALTHCARE.app.modules.home.models import UserDashboardLayout
+    if type(expected_version) is not int or expected_version < 0:
+        raise ValueError('A valid preference version is required. Reload this page.')
+    db.session.execute(select(User.id).where(User.id == user.id).with_for_update())
+    owner = db.session.execute(select(UserDashboardLayout).where(
+        UserDashboardLayout.user_id == user.id).with_for_update().execution_options(populate_existing=True)).scalar_one_or_none()
+    previous = ((owner.ui_preferences or {}).get(preference_key('invoice_views', identity)) or {}) if owner else {}
+    if int(previous.get('version', 0)) != expected_version:
+        raise PreferenceConflict('These preferences changed in another tab or device. Reload to use the latest settings.')
+    try:
+        prior_value = _values({key: item for key, item in previous.items() if key != 'schema_version'}, sublist)
+    except (ValueError, TypeError):
+        prior_value = _values({}, sublist)
+    if _semantic(prior_value) == _semantic(value):
+        return previous
+    return save(user, 'invoice_views', identity, value, expected_version)
 
 
 def _values(value, sublist):
@@ -52,7 +90,7 @@ def configuration(user, sublist, payload=None):
     identity = 'invoices.' + sublist
     if payload is not None:
         value = _values(payload, sublist)
-        stored = save(user, 'invoice_views', identity, value, payload.get('version'))
+        stored = _save_changed(user, identity, sublist, value, payload.get('version'))
     else:
         stored = read(user, 'invoice_views', identity)
         try:

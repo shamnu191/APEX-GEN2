@@ -1,9 +1,22 @@
-<section class="panel profile-section-card" aria-labelledby="browserCacheHeading">
-  <div class="profile-section-head"><div><p class="eyebrow">THIS BROWSER</p><h3 id="browserCacheHeading">Browser Cache Preferences</h3><p>Keep a small set of authorized Item, Warehouse and receiving Location names and codes on a trusted device to speed up repeat lookups.</p></div></div>
+<section class="panel profile-section-card" id="browserCachePreferences" aria-labelledby="browserCacheHeading" data-business-cache-control="preferences">
+  <div class="profile-section-head"><div><p class="eyebrow">THIS BROWSER</p><h3 id="browserCacheHeading">Business Data Cache</h3><p>Reuse previously viewed, authorized ERP records on this trusted device. APEX checks for current permissions and changes before using saved data.</p></div></div>
   <div class="profile-preference-block">
     <label class="browser-cache-trusted"><input type="checkbox" id="browserCacheTrusted" disabled> <strong>Enable on this trusted device</strong></label>
-    <p class="cell-secondary">Leave this off on shared computers. Lookups are checked against your current session and permissions before use. Quantities, prices, transactions, documents and sign-in credentials are not stored in this cache.</p>
+    <p class="cell-secondary">Leave this off on shared computers. Saved quantities, references and statuses are read-only display snapshots. Transactions always validate current PostgreSQL records online.</p>
+    <div class="form-group">
+      <label for="browserCacheCapacity">Maximum local cache size</label>
+      <select id="browserCacheCapacity" name="browser_cache_capacity_mb" disabled>
+        <option value="10">10 MB</option>
+        <option value="25">25 MB</option>
+        <option value="50" selected>50 MB — recommended</option>
+        <option value="100">100 MB</option>
+        <option value="250">250 MB</option>
+        <option value="500">500 MB</option>
+      </select>
+      <p class="cell-secondary">This is a maximum, not reserved space. Records are saved as you view them. Older, less-used data is removed when the limit or browser quota is reached.</p>
+    </div>
+    <p id="browserCacheUsage" role="status" aria-live="polite">0.00 MB used / 50 MB maximum</p>
     <p id="browserCacheStatus" role="status" aria-live="polite">Checking the current session and permissions…</p>
-    <div class="profile-account-actions"><div><strong>Clear saved lookup data</strong><span>Signing out also clears private lookup data. Your personal table layouts stay saved in APEX.</span></div><button type="button" class="btn btn-secondary" id="browserCacheClear">Clear Saved Lookup Data</button></div>
+    <div class="profile-account-actions"><div><strong>Clear saved business data</strong><span>Signing out clears private cached data. Your table layouts and other APEX preferences remain unchanged.</span></div><button type="button" class="btn btn-secondary" id="browserCacheClear">Clear Saved Business Data</button></div>
   </div>
 </section>

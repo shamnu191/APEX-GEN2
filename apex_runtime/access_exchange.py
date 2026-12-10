@@ -16,14 +16,15 @@ from flask import current_app, has_request_context
 from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
-from apex_runtime.shipment_exchange import _modules, _paired
+from apex_runtime.shipment_exchange import _modules
 
 PROTOCOL = 'access-v1'
 
 
 def enqueue(session, payload, *, identity_id, operation_key):
     here, package, db, models, integration = _modules()
-    workspace, destination, instance, peer = _paired(session)
+    from apex_runtime.user_access import _access_pair
+    workspace, destination, instance, peer = _access_pair(session)
     if here != 'healthcare' or destination != 'life':
         raise ValueError('User access updates originate in the shared User Access screen.')
     identity_id = int(identity_id)
@@ -58,7 +59,8 @@ def apply(envelope, signature):
     if (workspace != 'life' or not isinstance(envelope, dict) or not isinstance(signature, str)
             or not hmac.compare_digest(integration.sign(envelope), signature)):
         raise ValueError('The access update signature or destination is invalid.')
-    here, other, instance, peer = _paired(session)
+    from apex_runtime.user_access import _access_pair
+    here, other, instance, peer = _access_pair(session)
     if (envelope.get('schema') != 2 or envelope.get('protocol') != PROTOCOL
             or envelope.get('operation') != 'access.update' or envelope.get('source') != 'healthcare'
             or envelope.get('destination') != 'life' or envelope.get('source_instance') != peer
@@ -108,41 +110,92 @@ def _deliver_one(event_id, *, fail_after_apply=False):
     workspace, package, db, models, integration = _modules()
     if workspace != 'healthcare':
         raise ValueError('The shared identity database owns outgoing access changes.')
+    event_id = str(event_id)
     session = db.session()
-    row = session.scalar(select(models.IntercompanyOutbox).where(models.IntercompanyOutbox.event_id == str(event_id))
-        .with_for_update(skip_locked=True))
+    from apex_runtime.user_access import AccessError, _sync_error
+    now = import_module(package + '.core.timezone').utcnow
+
+    # The envelope is immutable. Concurrent deliveries are safe: the destination
+    # serializes the identity stream and returns the durable inbox receipt. Never
+    # hold a source DB connection or row lock while Life calls back to Healthcare.
+    row = session.scalar(select(models.IntercompanyOutbox).where(models.IntercompanyOutbox.event_id == event_id))
     if row is None:
-        session.rollback(); return {'pending': True, 'event_id': str(event_id), 'result': None}
+        session.rollback()
+        return {'pending': True, 'event_id': event_id, 'result': None,
+                'error': 'The saved access operation is missing; review the access outbox.'}
     if row.payload.get('protocol') != PROTOCOL:
-        raise ValueError('This operation is not a workspace access update.')
+        session.rollback()
+        raise AccessError('This operation is not a workspace access update.', 409)
     if row.acknowledged_at:
         result = row.result_payload
-        session.rollback(); return {'pending': False, 'event_id': row.event_id, 'result': result}
+        session.rollback()
+        return {'pending': False, 'event_id': event_id, 'result': result}
+    envelope = json.loads(integration.canonical(row.payload))
+    signature = row.signature
+    identity_id = int(envelope['aggregate'])
+    session.rollback()
+    db.session.remove()
     try:
         remote = import_module(package + '.federation.transport').remote_call
-        value = remote('events', {'envelope': row.payload, 'signature': row.signature})
-        if (value.get('event_id') != row.event_id or value.get('status') not in {'delivered', 'duplicate'}
-                or not isinstance(value.get('result'), dict)):
-            raise RuntimeError('Sierra Life did not return an authenticated access acknowledgement.')
+        value = remote('events', {'envelope': envelope, 'signature': signature})
+        if (not isinstance(value, dict) or value.get('event_id') != event_id
+                or value.get('status') not in {'delivered', 'duplicate'}
+                or not isinstance(value.get('result'), dict)
+                or type(value['result'].get('ok')) is not bool):
+            raise AccessError('Sierra Life did not return a valid signed access acknowledgement. Retry the original operation.', 409)
         if fail_after_apply:
-            raise RuntimeError('Simulated acknowledgement loss after destination commit.')
+            raise AccessError('Sierra Life may have applied the change, but its acknowledgement was interrupted. Retry the same operation.', 409)
+        session = db.session()
+        # Match the lock order of the central editor. A concurrent delivery may
+        # have acknowledged this same event while the signed call was running.
+        core = import_module(package + '.core.models')
+        session.scalar(select(core.User.id).where(core.User.id == identity_id).with_for_update())
+        row = session.scalar(select(models.IntercompanyOutbox).where(models.IntercompanyOutbox.event_id == event_id)
+            .with_for_update().execution_options(populate_existing=True))
+        if row is None:
+            raise AccessError('The original access operation disappeared before acknowledgement. Review the access outbox.', 409)
+        if row.acknowledged_at:
+            result = row.result_payload
+            session.rollback()
+            return {'pending': False, 'event_id': event_id, 'result': result}
+        if row.payload != envelope or row.signature != signature:
+            raise AccessError('The original access operation changed unexpectedly. Review the access outbox.', 409)
         from apex_runtime.user_access import apply_life_ack
-        with session.begin_nested():
-            apply_life_ack(row, value['result'])
+        # Both the local revision fence and outbox acknowledgement commit in
+        # the same transaction. An interrupted commit is safe to replay.
+        apply_life_ack(row, value['result'])
         row.result_payload = value['result']; row.attempts += 1
-        row.acknowledged_at = import_module(package + '.core.timezone').utcnow(); row.last_error = None
+        row.acknowledged_at = now(); row.last_error = None if value['result']['ok'] else str(value['result'].get('error') or 'Life rejected this access change.')[:400]
         session.commit()
-        return {'pending': False, 'event_id': str(event_id), 'result': value['result']}
+        return {'pending': False, 'event_id': event_id, 'result': value['result']}
     except Exception as exc:
-        session.rollback()
-        row = session.scalar(select(models.IntercompanyOutbox).where(models.IntercompanyOutbox.event_id == str(event_id)).with_for_update())
-        if row and not row.acknowledged_at:
-            row.attempts += 1
-            row.last_error = str(exc)[:400] if isinstance(exc, (ValueError, RuntimeError)) else 'Access synchronization is pending; retry the same operation.'
-            session.commit()
+        message = _sync_error(exc)
         current_app.logger.warning('Access synchronization pending: event=%s error_type=%s', event_id, type(exc).__name__)
-        return {'pending': True, 'event_id': str(event_id), 'result': None,
-            'error': 'Sierra Life access synchronization is pending. Retry when its connection is available.'}
+        # Even recording an error can fail (e.g. connection outage). The already
+        # committed pending event remains recoverable; never replace its ID or
+        # report the central save as rolled back.
+        try:
+            db.session.rollback()
+            db.session.remove()
+            session = db.session()
+            row = session.scalar(select(models.IntercompanyOutbox).where(models.IntercompanyOutbox.event_id == event_id)
+                .with_for_update().execution_options(populate_existing=True))
+            if row and row.acknowledged_at:
+                result = row.result_payload
+                session.rollback()
+                return {'pending': False, 'event_id': event_id, 'result': result}
+            if row:
+                row.attempts += 1
+                row.last_error = message[:400]
+                session.commit()
+            else:
+                session.rollback()
+        except Exception as record_error:
+            current_app.logger.warning('Access delivery error could not be recorded: event=%s error_type=%s', event_id, type(record_error).__name__)
+            db.session.rollback()
+        finally:
+            db.session.remove()
+        return {'pending': True, 'event_id': event_id, 'result': None, 'error': message}
 
 
 def deliver_event(event_id, *, fail_after_apply=False):
@@ -164,7 +217,12 @@ def deliver_event(event_id, *, fail_after_apply=False):
                 if result['pending'] or identifier == str(event_id):
                     return result
             return _deliver_one(str(event_id), fail_after_apply=fail_after_apply)
-    if has_request_context():
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            return pool.submit(run).result()
-    return run()
+    try:
+        if has_request_context():
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                return pool.submit(run).result()
+        return run()
+    except Exception as exc:
+        from apex_runtime.user_access import _sync_error
+        current_app.logger.warning('Access operation could not be delivered: event=%s error_type=%s', event_id, type(exc).__name__)
+        return {'pending': True, 'event_id': str(event_id), 'result': None, 'error': _sync_error(exc)}

@@ -39,6 +39,8 @@ def bootstrap(sublist='all',full_view=False,detail_id=None):
         'operations':[dict(op,url=url_for('invoices.'+key)) for key,op in service.OPERATION_BY_KEY.items() if key!='mixed']+
             [{'key':'cancelled','label':'Cancelled Invoices','workflow':'cancelled','url':url_for('invoices.cancelled')}],
         'permissions':service.permissions(current_user),'filters':filters(),
+        'main_stage_for_detail':service.reference_rules.MAIN_STAGE_FOR_DETAIL,
+        'main_stage_options':service.next_action_options('all'),
         'urls':{'list':url_for('invoices.api_list'),'preferences':url_for('invoices.api_preferences'),
             'summary':url_for('invoices.api_summary'),'filter_options':url_for('invoices.api_filter_options'),
             'history_template':url_for('invoices.api_history',invoice_id=0).replace('/0/','/{id}/'),
@@ -51,6 +53,8 @@ def bootstrap(sublist='all',full_view=False,detail_id=None):
             'export':url_for('invoices.export_invoices'),'detail_template':url_for('invoices.api_detail',invoice_id=0).replace('/0/','/{id}/'),
             **{key+'_template':url_for('invoices.api_'+key,invoice_id=0).replace('/0/','/{id}/') for key in ('gr','workflow','remarks','cancellations','delete','review')},
             'remark_remove_template':url_for('invoices.api_remark_remove',invoice_id=0,remark_id=1).replace('/0/','/{id}/').replace('/1/remove','/{remark_id}/remove'),
+            'remark_edit_template':url_for('invoices.api_remark_edit',invoice_id=0,remark_id=1).replace('/0/','/{id}/').replace('/1/edit','/{remark_id}/edit'),
+            'remarks_read_template':url_for('invoices.api_remarks_read',invoice_id=0).replace('/0/','/{id}/'),
             'add':url_for('invoices.add_invoice'),'bulk':url_for('invoices.bulk_entry'),'all':url_for('invoices.list_invoices')}}
 
 
@@ -90,6 +94,7 @@ def register_routes(bp):
             # This expires with this request's transaction; it changes neither
             # database settings nor worker, pool or timeout configuration.
             db.session.execute(text('SET LOCAL jit = off'))
+            if kind == 'remarks':db.session.execute(text("SET LOCAL statement_timeout = '8s'"))
             data=load()
         except InvoiceValidationError as exc:
             db.session.rollback();data={'ok':False,'error':str(exc)};status=400
@@ -256,16 +261,56 @@ def register_routes(bp):
     @view
     def api_workflow(invoice_id):return mutation(service.update_workflow,invoice_id)
 
+    def remark_mutation(handler,invoice_id,remark_id=None):
+        # Independent text edits need no register, delivery, stock, financial or
+        # workflow projection. Keep the entire edit + linked audit atomic.
+        payload=request.get_json(silent=True)
+        if not isinstance(payload,dict):return fail(InvoiceValidationError('A valid JSON form is required.'),400)
+        try:
+            db.session.execute(text("SET LOCAL statement_timeout = '8s'"))
+            db.session.execute(text("SET LOCAL lock_timeout = '4s'"))
+            invoice=(handler(current_user,invoice_id,payload) if remark_id is None else
+                handler(current_user,invoice_id,remark_id,payload))
+            db.session.flush()
+            from .remarks import read
+            result=read(current_user,invoice_id,invoice=invoice)
+            result['message']='Remarks saved.'
+            db.session.commit()
+            return jsonify(result)
+        except PermissionError as exc:return fail(exc,403)
+        except InvoiceValidationError as exc:return fail(exc,400)
+        except IntegrityError:return fail(InvoiceValidationError('This remark changed concurrently. Refresh Remarks and retry.'),409)
+        except SQLAlchemyError as exc:
+            code=getattr(getattr(exc,'orig',None),'sqlstate',None)
+            current_app.logger.warning('invoice_remark_save_failed sqlstate=%s',code or 'unknown')
+            message=('Another transaction is updating this invoice. Your remark draft is preserved; retry when it finishes.'
+                if code in {'55P03','57014','40001','40P01'} else
+                'The database could not complete this remark save. Your draft is preserved; retry or contact your Administrator if this continues.')
+            return fail(InvoiceValidationError(message),503)
+
+    @bp.get('/<int:invoice_id>/api/remarks')
+    @login_required
+    @view
+    def api_remarks_read(invoice_id):
+        from .remarks import read
+        return read_response('remarks',lambda:read(current_user,invoice_id))
+
     @bp.post('/<int:invoice_id>/remarks')
     @login_required
     @view
-    def api_remarks(invoice_id):return mutation(service.add_remark,invoice_id)
+    def api_remarks(invoice_id):return remark_mutation(service.add_remark,invoice_id)
+
+    @bp.post('/<int:invoice_id>/remarks/<int:remark_id>/edit')
+    @login_required
+    @view
+    def api_remark_edit(invoice_id,remark_id):
+        return remark_mutation(service.edit_remark,invoice_id,remark_id)
 
     @bp.post('/<int:invoice_id>/remarks/<int:remark_id>/remove')
     @login_required
     @view
     def api_remark_remove(invoice_id,remark_id):
-        return mutation(lambda user,identity,payload:service.remove_remark(user,identity,remark_id,payload),invoice_id)
+        return remark_mutation(service.remove_remark,invoice_id,remark_id)
 
     @bp.post('/<int:invoice_id>/cancellations')
     @login_required

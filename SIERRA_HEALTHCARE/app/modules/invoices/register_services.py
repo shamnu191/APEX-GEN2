@@ -200,14 +200,15 @@ def filter_options_data(user,filters):
     if kind not in ('','area','facility','areas','facilities'):
         raise rules.InvoiceValidationError('Choose a valid invoice filter field.')
     query=str(filters.get('option_q') or '').strip()[:200]
-    candidates=queries.candidate_ids(user,{'sublist':sublist}).cte('invoice_option_candidates')
+    cheap={key:filters.get(key) for key in ('operation_type','date_from','date_to') if filters.get(key)}
+    candidates=queries.candidate_ids(user,{'sublist':sublist,**cheap}).cte('invoice_option_candidates')
     relevant=(select(InvoiceLine.invoice_id,OperationsOrderLine.area.label('area'),
         func.nullif(func.btrim(Invoice.customer_name),'').label('parent_customer'),
         func.coalesce(InvoiceLine.hospital_store_snapshot,OperationsOrderLine.facility_name,OperationsOrderLine.hospital).label('facility'))
         .join(Invoice,Invoice.id==InvoiceLine.invoice_id)
         .outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id)
         .where(InvoiceLine.invoice_id.in_(select(candidates.c.id)),or_(Invoice.status=='CANCELLED',InvoiceLine.effective_qty>0)).subquery('invoice_option_sources'))
-    options={};more={}
+    options={};more={};selected_valid={}
     for key in ('areas','facilities'):
         singular='area' if key=='areas' else 'facility'
         if kind and kind not in (key,singular):continue
@@ -219,12 +220,19 @@ def filter_options_data(user,filters):
             parent_values=parent_values.where(~select(relevant.c.invoice_id).where(
                 relevant.c.invoice_id==Invoice.id,relevant.c.area.is_not(None)).correlate(Invoice).exists())
         else:source_values=source_values.where(relevant.c.parent_customer.is_(None))
+        if key=='facilities' and str(filters.get('area') or '').strip():
+            area='%'+str(filters['area']).strip()[:200]+'%'
+            source_values=source_values.where(relevant.c.area.ilike(area))
+            parent_values=parent_values.where(Invoice.city.ilike(area))
         values=source_values.union(parent_values).subquery('invoice_'+key+'_values')
         stmt=select(values.c.value).where(values.c.value.is_not(None),values.c.value!='')
+        selected=str(filters.get(singular) or '').strip()[:200]
+        if selected:selected_valid[singular]=db.session.scalar(stmt.where(values.c.value==selected).limit(1)) is not None
         if query:stmt=stmt.where(values.c.value.ilike('%'+query+'%'))
         found=list(db.session.scalars(stmt.order_by(func.lower(values.c.value),values.c.value).limit(51)))
         options[key]=found[:50];more[key]=len(found)>50
     next_actions=rules.next_action_options(sublist)
     options.update(workflow_statuses=next_actions,next_actions=next_actions,
+        main_stage_for_detail=rules.reference_rules.MAIN_STAGE_FOR_DETAIL,
         operations=list(rules.OPERATION_BY_KEY.values()))
-    return {'ok':True,'filter_options':options,'more':more}
+    return {'ok':True,'filter_options':options,'more':more,'selected_valid':selected_valid}

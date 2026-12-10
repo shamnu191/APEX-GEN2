@@ -90,6 +90,8 @@ def cache_context(user):
                "enabled": bool(current_app.config.get("BROWSER_CACHE_ENABLED", True)),
                "allowed_datasets": allowed, "max_queries": 60, "max_entries": 1200,
                "max_bytes": 1048576, "max_age_seconds": CURSOR_MAX_AGE}
+    from apex_runtime.business_cache import augment_context
+    context = augment_context(context, 'SIERRA_LIFE', 'life')
     g.apex_lookup_context = context
     return context
 

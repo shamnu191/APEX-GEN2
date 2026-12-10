@@ -1,4 +1,4 @@
-/* Canonical, invoice-by-invoice Operations workspace. No business data in browser storage. */
+/* Canonical invoice workspace; authorized display snapshots use the central cache. */
 (() => {
   'use strict';
   const root = document.getElementById('invoiceWorkspace');
@@ -30,7 +30,8 @@
     listLoading:false, registerLoaded:false, registerNeedsRefresh:false, summaryKey:null, summaryLoaded:false, summaryRequest:0,
     filterOptionsKey:null, filterOptionsLoaded:false, filterOptionsRequest:0, secondaryRunning:false, secondaryAgain:false};
   let listController, detailController, summaryController, filterOptionsController, searchTimer, optionTimer, toastTimer, viewSaveTimer, resizeQueued = false, savingViews=false;
-  const detailSections=new Map();
+  const detailSections=new Map(),dependentSelections=new Map(),filterChoices=new Map();
+  let committedFilters=null,remarkWatchController=null;
   const viewCache=new Map(),viewVersions=new Map(),viewSaved=new Map(),pendingViewSaves=new Map();
   const workflowBaseline=new Map(),reviewBaseline=new Map();
   const manualStatusDraft=new Map();
@@ -114,22 +115,32 @@
     const shell=document.createElement('div');shell.innerHTML=markup;shell.querySelector('.apex-preview-label').textContent='Preparing Invoicing Data…';return shell.innerHTML;
   }
   function query() {
-    const q=new URLSearchParams(new FormData(filters));
+    const q=new URLSearchParams(committedFilters||new FormData(filters));
     for(const [k,v] of [...q]) if(!String(v).trim()) q.delete(k);
     q.set('sublist',state.sublist);q.set('queue',state.queue);q.set('page',String(state.page));q.set('per_page',String(state.perPage));q.set('view',state.full?'full':'split');
     if(state.actionRequired)q.set('action_required',state.actionRequired);else q.delete('action_required');
     return q;
   }
   function viewSettings() {
-    return {filters:Object.fromEntries([...filters.elements].filter(el=>el.name&&el.name!=='action_required'&&el.value&&!el.disabled).map(el=>[el.name,el.value])),
+    return {filters:Object.fromEntries(new URLSearchParams(committedFilters||new FormData(filters))),
       page:state.page,per_page:state.perPage,queue:state.queue,full:state.full,
       open_panels:[...root.querySelectorAll('[data-iv-toggle][aria-expanded="true"]')].map(el=>el.dataset.ivToggle)};
+  }
+  function viewPreferenceSignature(settings={}) {
+    // PostgreSQL removes empty filter values and JSON object key order is not
+    // presentation state. Opening an unchanged view must not write a new
+    // preference version or invalidate its authorized business-data cache.
+    const values={...(settings.filters||{})};
+    if(!values.sort)values.sort='newest';
+    const normalized=Object.fromEntries(Object.entries(values).filter(([,value])=>value!=='').sort(([a],[b])=>a.localeCompare(b)));
+    return JSON.stringify({filters:normalized,page:Number(settings.page)||1,per_page:Number(settings.per_page)||10,
+      queue:settings.queue||'all',full:settings.full===true,open_panels:[...new Set(settings.open_panels||[])].sort()});
   }
   function rememberView(persist=true) {
     if(state.detailPage)return;
     const settings=viewSettings();
     viewCache.set(state.sublist,{settings,selected:state.selected,left:$('invoiceRecords').scrollTop,right:$('invoiceDetail').scrollTop,offset:state.offset});
-    if(persist&&config.urls.view_preferences&&viewVersions.has(state.sublist)&&JSON.stringify(settings)!==viewSaved.get(state.sublist)){
+    if(persist&&config.urls.view_preferences&&viewVersions.has(state.sublist)&&viewPreferenceSignature(settings)!==viewSaved.get(state.sublist)){
       pendingViewSaves.set(state.sublist,settings);clearTimeout(viewSaveTimer);void flushViewPreferences();
     }
   }
@@ -140,7 +151,7 @@
         const [key,settings]=pendingViewSaves.entries().next().value;pendingViewSaves.delete(key);
         try{
           const data=await request(config.urls.view_preferences+'?sublist='+encodeURIComponent(key),{method:'POST',keepalive:true,body:JSON.stringify({...settings,version:viewVersions.get(key)||0})});
-          viewVersions.set(key,data.preferences.version);viewSaved.set(key,JSON.stringify(settings));
+          viewVersions.set(key,data.preferences.version);viewSaved.set(key,viewPreferenceSignature(settings));
         }catch(error){
           if(error.status===409){
             try{const data=await request(config.urls.view_preferences+'?sublist='+encodeURIComponent(key));viewVersions.set(key,data.preferences.version);}catch(_){/* Current inputs remain usable. */}
@@ -156,7 +167,7 @@
     if(!config.urls.view_preferences)return defaults;
     try{
       const data=await request(config.urls.view_preferences+'?sublist='+encodeURIComponent(key)),{version,...settings}=data.preferences;
-      viewVersions.set(key,version);viewSaved.set(key,JSON.stringify(settings));return settings;
+      viewVersions.set(key,version);viewSaved.set(key,viewPreferenceSignature(settings));return settings;
     }catch(error){toast('Saved view settings could not be loaded. '+error.message);return defaults;}
   }
   function applyViewSettings(settings={}) {
@@ -164,10 +175,17 @@
     for(const field of filters.elements){
       if(!field.name)continue;
       if(field.name==='action_required'){field.value=state.actionRequired;continue;}
-      const value=settings.filters?.[field.name]??(field.name==='sort'?'newest':'');
-      if(field.tagName==='SELECT'&&value&&![...field.options].some(o=>o.value===value))field.append(new Option(value,value));
+      let value=settings.filters?.[field.name]??(field.name==='sort'?'newest':'');
+      let display=value;
+      if(field.name==='workflow_status'){
+        value=config.main_stage_for_detail?.[String(value).toLowerCase()]||value;
+        const stage=(config.main_stage_options||[]).find(stage=>stage.key===value);
+        if(stage)display=stage.label;else if(value)value='';
+      }
+      if(field.tagName==='SELECT'&&value&&![...field.options].some(o=>o.value===value))field.append(new Option(display,value));
       field.value=value;
     }
+    commitFilters();
     state.page=Number(settings.page)||1;state.perPage=Number(settings.per_page)||10;
     state.queue=settings.queue||'all';state.full=settings.full===true;
     for(const button of root.querySelectorAll('[data-iv-toggle]')){
@@ -175,6 +193,7 @@
       button.setAttribute('aria-expanded',String(open));$(button.dataset.ivToggle).hidden=!open;
     }
   }
+  function commitFilters(){committedFilters=new URLSearchParams(new FormData(filters));}
   async function switchView(key,{selected=null}={}) {
     if(state.viewLoading)return;
     if(key!=='all'&&!operations.some(op=>op.key===key))return;
@@ -291,7 +310,7 @@
     for(const key of ['page','per_page','selected','view','sort'])params.delete(key);
     params.sort();return params;
   }
-  const filterOptionsQuery=()=>new URLSearchParams({sublist:state.sublist});
+  const filterOptionsQuery=()=>{const params=new URLSearchParams({sublist:state.sublist});for(const key of ['area','facility','operation_type','date_from','date_to']){const value=filters.elements[key]?.value;if(value)params.set(key,value);}return params;};
   function secondaryStatus(host,message,{retry=null,busy=false}={}) {
     host.replaceChildren();host.setAttribute('aria-busy',String(busy));
     const line=document.createElement('div');line.className='iv-secondary-status'+(retry?' iv-secondary-error':'');
@@ -343,9 +362,18 @@
       const result=await request(config.urls.filter_options+'?'+params.toString(),{signal:filterOptionsController.signal});
       if(serial!==state.filterOptionsRequest||key!==state.filterOptionsKey)return;
       const options=result.filter_options;
+      for(const [key,valid] of Object.entries(result.selected_valid||{})){
+        const field=filters.elements[key];
+        if(valid===false&&field&&dependentSelections.get(key)===field.value){field.value='';dependentSelections.delete(key);}
+      }
       if(!options||typeof options!=='object')throw new Error('Filter choices could not be loaded. You can still search or enter an exact area or facility.');
-      for(const [field,target,prompt] of [['areas','invoiceAreaFilter','All areas'],['facilities','invoiceFacilityFilter','All facilities'],['workflow_statuses','invoiceWorkflowFilter','All next actions']]){
-        if(Array.isArray(options[field]))fillFilter($(target),options[field],prompt);
+      const priorStage=$('invoiceWorkflowFilter').value;
+      if(options.main_stage_for_detail?.[priorStage]){const value=options.main_stage_for_detail[priorStage];$('invoiceWorkflowFilter').replaceChildren(new Option(value,value,true,true));}
+      for(const [field,target,prompt] of [['areas','invoiceAreaFilter','All areas'],['facilities','invoiceFacilityFilter','All facilities'],['workflow_statuses','invoiceWorkflowFilter','All']]){
+        if(Array.isArray(options[field])){
+          const node=$(target);fillFilter(node,options[field],prompt);
+          if(node.tagName==='INPUT'){const values=new Set(options[field].map(String));filterChoices.set(node.name,values);if(values.has(node.value))dependentSelections.set(node.name,node.value);}
+        }
       }
       if(!kind)state.filterOptionsLoaded=true;
       const more=Object.values(result.more||{}).some(Boolean);
@@ -440,13 +468,23 @@
     try {
       const params=query();if(state.selected)params.set('selected',state.selected);
       const leftScroll=$('invoiceRecords').scrollTop;
-      const data=await request(config.urls.list+'?'+params.toString(),{signal:listController.signal});
+      const url=config.urls.list+'?'+params.toString();let viewScope=query().toString();
+      const paint=data=>{
+        if(serial!==state.listRequest||viewScope!==query().toString()||!Array.isArray(data.items)||!data.pagination)return;
+        state.items=data.items;state.pagination=data.pagination;state.page=state.pagination.page;state.perPage=state.pagination.per_page;state.registerLoaded=true;
+        if(!state.preferences){state.preferences=normalizePrefs(data.preferences);state.cardDraft=structuredClone(state.preferences);renderCardEditor();}
+        renderNavigation(data.counts_by_operation);renderRecords();renderPagination();renderFull();loaded=true;
+        $('invoiceListTitle').textContent=state.summaries.find(summary=>summary.key===state.queue)?.label||label();
+        syncLocation();setView();fitPanels();$('invoiceRecords').scrollTop=leftScroll;viewScope=query().toString();
+      };
+      // The shared engine verifies live authorization before exposing IndexedDB data.
+      // Only this exact committed query may paint; draft filter edits never load the register.
+      const data=window.ApexBrowserCache?.read
+        ?await window.ApexBrowserCache.read(url,{credentials:'same-origin',signal:listController.signal,onCached:paint,headers:{Accept:'application/json'}})
+        :await request(url,{signal:listController.signal});
       if(serial!==state.listRequest)return;
-      state.items=data.items||[];state.pagination=data.pagination;state.page=state.pagination.page;state.perPage=state.pagination.per_page;state.registerLoaded=true;
-      if(!state.preferences){state.preferences=normalizePrefs(data.preferences);state.cardDraft=structuredClone(state.preferences);renderCardEditor();}
-      renderNavigation(data.counts_by_operation);renderRecords();renderPagination();renderFull();loaded=true;
-      $('invoiceListTitle').textContent=state.summaries.find(summary=>summary.key===state.queue)?.label||label();
-      syncLocation();setView();fitPanels();$('invoiceRecords').scrollTop=leftScroll;
+      if(data.ok===false)throw new Error(data.error||data.message||'Invoice data could not be loaded.');
+      paint(data);
       if(reconcileSelected&&state.selected&&data.selected_in_view===false){
         if(hasDraft()){state.outsideView=true;showOutsideViewNote();}
         else emptyDetail();
@@ -564,6 +602,7 @@
     $('invoiceFullTable').replaceChildren(table);document.dispatchEvent(new Event('apex:results-updated'));
   }
   function clearDetailSections() {
+    remarkWatchController?.abort();remarkWatchController=null;
     for(const entry of detailSections.values())entry.controller.abort();
     detailSections.clear();
   }
@@ -574,7 +613,20 @@
     id=String(id);if(state.busy||ask&&!clearForNavigation())return;
     const serial=++state.detailRequest;detailController?.abort();clearDetailSections();detailController=new AbortController();state.selected=id;state.invoice=null;state.outsideView=false;state.workflowEditing=false;
     $('invoiceDetail').dataset.previewRecord=id;$('invoiceDetail').setAttribute('aria-busy','true');$('invoiceDetail').innerHTML=skeleton();renderRecords();syncLocation();
-    try {const data=await request(apiUrl('detail_template',id),{signal:detailController.signal});if(serial!==state.detailRequest)return;state.invoice=data.invoice;renderDetail();$('invoiceDetail').scrollTop=0;}
+    try {
+      let painted=false;
+      const paint=(data,cached=false)=>{
+        if(serial!==state.detailRequest||state.selected!==id||!data.invoice||String(data.invoice.id)!==id)return;
+        const draft=painted&&hasDraft()?snapshotDraft():null,scroll=painted?$('invoiceDetail').scrollTop:0;
+        state.invoice=data.invoice;renderDetail({watch:!cached});restoreDraft(draft);$('invoiceDetail').scrollTop=scroll;if(draft)restoreFocus(draft);painted=true;
+      };
+      const url=apiUrl('detail_template',id),data=window.ApexBrowserCache?.read
+        ?await window.ApexBrowserCache.read(url,{credentials:'same-origin',signal:detailController.signal,headers:{Accept:'application/json'},onCached:data=>paint(data,true)})
+        :await request(url,{signal:detailController.signal});
+      if(serial!==state.detailRequest)return;
+      if(data.ok===false)throw new Error(data.error||data.message||'Invoice details could not be loaded.');
+      paint(data);
+    }
     catch(error){if(error.name!=='AbortError'&&serial===state.detailRequest)$('invoiceDetail').innerHTML='<div class="iv-error" role="alert">'+esc(error.message)+'</div><button type="button" class="btn btn-secondary" data-iv-detail-retry>Retry</button>';}
     finally{if(serial===state.detailRequest)$('invoiceDetail').setAttribute('aria-busy','false');}
   }
@@ -663,12 +715,13 @@
   function remarksHTML(invoice) {
     const entries=invoice.remarks||[];
     const add=permissions().remarks&&!invoice.is_deleted?'<button type="button" class="btn btn-secondary" id="invoiceAddRemark">+ Add Remarks</button>':'';
-    if(!entries.length)return add?'<div class="iv-remark-actions" id="invoiceRemarkActions">'+add+'</div>':'';
-    return '<section class="iv-remarks" id="invoiceRemarks"><div class="iv-section-head"><span>Remarks</span></div><div class="iv-saved-remarks">'+entries.map(entry=>
+    return '<section class="iv-remarks" id="invoiceRemarks" data-remark-invoice-id="'+esc(invoice.id)+'"><div class="iv-section-head"><span>Remarks</span><button type="button" class="btn btn-ghost btn-small" id="invoiceRefreshRemarks">Refresh Remarks</button></div><div class="iv-saved-remarks">'+(entries.length?entries.map(entry=>
       '<article class="iv-remark" id="invoiceRemark_'+esc(entry.id)+'" data-remark-id="'+esc(entry.id)+'"><div class="iv-remark-head"><strong>'+esc(entry.actor_name)+'</strong><time datetime="'+esc(entry.created_at)+'">'+esc(entry.created_display)+'</time>'+
-      (entry.can_remove&&!invoice.is_deleted?'<button type="button" class="iv-remove-remark" id="invoiceRemoveRemark_'+esc(entry.id)+'" data-remove-remark-id="'+esc(entry.id)+'" aria-label="Remove your remark" title="Remove your remark"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6h18M9 6V4h6v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button>':'')+
-      '</div><p>'+esc(entry.text)+'</p></article>').join('')+'</div>'+(add?'<div class="iv-remark-actions" id="invoiceRemarkActions">'+add+'</div>':'')+'</section>';
+      (entry.can_edit&&!invoice.is_deleted?'<button type="button" class="btn btn-ghost btn-small" id="invoiceEditRemark_'+esc(entry.id)+'" data-edit-remark-id="'+esc(entry.id)+'">Edit</button>':'')+
+      (entry.can_remove&&!invoice.is_deleted?'<button type="button" class="btn btn-ghost btn-small iv-remove-remark" id="invoiceRemoveRemark_'+esc(entry.id)+'" data-remove-remark-id="'+esc(entry.id)+'">Delete</button>':'')+
+      '</div><p>'+esc(entry.text)+'</p>'+(entry.edited_at?'<small class="cell-secondary">Edited '+esc(entry.edited_display)+' by '+esc(entry.edited_by_name)+'</small>':'')+'</article>').join(''):'<p class="cell-secondary">No remarks recorded.</p>')+'</div>'+(add?'<div class="iv-remark-actions" id="invoiceRemarkActions">'+add+'</div>':'')+'</section>';
   }
+
   function invoiceActions(invoice) {
     const p=permissions(),cancelled=invoice.fully_cancelled;
     const amendPath=config.urls.amend_template?apiUrl('amend_template',invoice.id):invoice.amend_url;
@@ -904,7 +957,7 @@
   function fullDetailControl(invoice) {
     return '<a id="invoiceReturnToRegister" class="btn btn-secondary iv-detail-full-view" data-invoice-return-register href="'+esc(registerURL())+'"'+(!state.detailPage?' hidden':'')+'>← Back to Invoices</a><a id="invoiceOpenFullDetail" class="btn btn-secondary iv-detail-full-view" data-invoice-full-detail="'+esc(invoice.id)+'" href="'+esc(fullDetailURL(invoice.id))+'" aria-label="Open full view of invoice '+esc(invoice.invoice_number)+'"'+(state.detailPage?' hidden':'')+'><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"/></svg><span>Full View</span></a>';
   }
-  function renderDetail() {
+  function renderDetail({watch=true}={}) {
     const r=state.invoice;if(!r)return;const p=permissions(),info=r.info||{},isDirect=directInvoice(r);
     const originalRows=r.lines.filter(line=>!line.created_amendment_id),revisedRows=r.lines.filter(line=>BigInt(quantity(line,'pre_cancellation_qty'))>0n),currentRows=r.lines.filter(line=>BigInt(quantity(line,'effective_qty'))>0n);
     const itemRows=r.fully_cancelled?originalRows:currentRows,showRevised=r.fully_cancelled&&(revisedRows.some(line=>line.created_amendment_id)||originalRows.some(line=>quantity(line,'pre_cancellation_qty')!==quantity(line,'original_qty')));
@@ -926,6 +979,7 @@
     renderTransferNavigation(r);
     renderPhysicalDelivery(r);
     captureWorkflowBaseline();
+    if(watch)watchRemarks();
     reviewBaseline.clear();$('invoiceDetail').querySelectorAll('#invoiceReviewForm [name]').forEach(el=>reviewBaseline.set(el.name,el.value));
     setWorkflowEditing(state.workflowEditing);mountLifecycle(r);window.ApexBusinessDates?.mount($('invoiceDetail'));document.dispatchEvent(new Event('apex:results-updated'));markDirty();correctionVisibility();fitPanels();
   }
@@ -1162,9 +1216,8 @@
   $('invoiceExport').hidden=!allowed('export');
   renderNavigation();
   for(const field of filters.elements){if(field.name&&initial.has(field.name))field.value=initial.get(field.name);}
-  filters.addEventListener('submit',event=>{event.preventDefault();clearTimeout(searchTimer);if(!clearForNavigation())return;state.page=1;emptyDetail();loadList();});
-  filters.elements.q.addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{if(state.busy||hasDraft())return;state.page=1;emptyDetail();loadList();},350);});
-  filters.addEventListener('change',event=>{if(event.target.matches('select,[data-invoice-option]')&&!state.busy&&!hasDraft()){clearTimeout(optionTimer);state.page=1;emptyDetail();loadList();}});
+  filters.addEventListener('submit',event=>{event.preventDefault();clearTimeout(searchTimer);if(!clearForNavigation())return;commitFilters();state.page=1;emptyDetail();loadList();});
+  filters.addEventListener('change',event=>{if(event.target.matches('select,[data-invoice-option],[data-business-date]')&&!state.busy){const field=event.target;if(filterChoices.get(field.name)?.has(field.value))dependentSelections.set(field.name,field.value);else if(field.matches('[data-invoice-option]'))dependentSelections.delete(field.name);clearTimeout(optionTimer);state.filterOptionsKey=filterOptionsQuery().toString();invalidateFilterOptions();void loadFilterOptions({force:true});}});
   filters.addEventListener('focusin',event=>{if(event.target.matches('[data-invoice-option]')&&!state.listLoading)void loadFilterOptions({kind:event.target.dataset.invoiceOption,term:event.target.value});});
   filters.addEventListener('input',event=>{
     if(!event.target.matches('[data-invoice-option]'))return;
@@ -1211,6 +1264,8 @@
     if(event.target.closest('#invoiceOpenCancellation')){openCancellation();return;}
     if(event.target.closest('#invoiceOpenDeletion')){openCancellation({deleteOnly:true});return;}
     if(event.target.closest('#invoiceAddRemark')){openRemarkDialog();return;}
+    const remarkEdit=event.target.closest('[data-edit-remark-id]');if(remarkEdit){openRemarkDialog(remarkEdit.dataset.editRemarkId);return;}
+    if(event.target.id==='invoiceRefreshRemarks'){void refreshRemarks();return;}
     const remarkRemoval=event.target.closest('[data-remove-remark-id]');if(remarkRemoval){openRemarkRemoval(remarkRemoval.dataset.removeRemarkId);return;}
     const link=event.target.closest('a');if(link&&(state.busy||hasDraft())&&!clearForNavigation())event.preventDefault();
   });
@@ -1258,7 +1313,7 @@
   $('invoiceViewSwitch').addEventListener('click',()=>{if(state.busy||state.viewLoading)return;state.full=!state.full;setView();syncLocation();scheduleFit();rememberView();if(state.full){$('invoiceFullTable').innerHTML=skeleton();void loadList();}else renderFull();});
   $('invoiceClearFilters').addEventListener('click',()=>{
     if(!clearForNavigation())return;
-    filters.reset();state.actionRequired='';
+    filters.reset();commitFilters();state.actionRequired='';
     const actionField=filters.elements.namedItem('action_required');if(actionField)actionField.value='';
     state.queue='all';state.page=1;emptyDetail();
     document.dispatchEvent(new Event('apex:action-filter-changed'));loadList();
@@ -1294,12 +1349,56 @@
       catch(error){errorAt('invoicePageError',error.message);}
     }
   });
-  let remarkOpener=null,removalOpener=null,removeRemarkId=null;
-  function openRemarkDialog() {
+  let remarkOpener=null,removalOpener=null,removeRemarkId=null,editRemarkId=null,editRemarkVersion=null;
+  function openRemarkDialog(id=null) {
     if(state.busy||!state.invoice||state.invoice.is_deleted||!allowed('remarks'))return;
+    const row=id?state.invoice.remarks.find(entry=>String(entry.id)===String(id)):null;
+    if(id&&!row?.can_edit)return;
+    editRemarkId=row?String(row.id):null;editRemarkVersion=row?.edit_version||null;
     remarkOpener=document.activeElement;$('invoiceRemarkReference').textContent=state.invoice.invoice_number;
-    $('invoiceRemarkForm').reset();errorAt('invoiceRemarkError','');state.remarkDirty=false;markDirty();
+    $('invoiceRemarkForm').reset();$('invoiceRemarkTitle').textContent=row?'Edit Invoice Remark':'Add Invoice Remarks';
+    $('invoiceSaveRemark').textContent=row?'Save Changes':'Save Remarks';$('invoiceNewRemark').value=row?.text||'';
+    errorAt('invoiceRemarkError','');state.remarkDirty=false;markDirty();
     $('invoiceRemarkDialog').showModal();$('invoiceNewRemark').focus();
+  }
+  function applyRemarks(result) {
+    if(!state.invoice||String(result.invoice_id)!==String(state.invoice.id))return;
+    const right=$('invoiceDetail').scrollTop,left=$('invoiceRecords').scrollTop;
+    state.invoice.remarks=result.remarks||[];replaceStatusPart('invoiceRemarks',remarksHTML(state.invoice));
+    const row=state.items.find(item=>String(item.id)===String(result.invoice_id));
+    if(row)row.remarks=result.remarks_text||'';
+    const card=$('invoiceCard_'+result.invoice_id)?.querySelector('[data-card-field="remarks"]');
+    if(card){card.textContent=result.remarks_text||'—';card.title=result.remarks_text||'';}
+    const cell=$('invoiceFullTable').querySelector('tr[data-record-id="'+result.invoice_id+'"] [data-layout-column="remarks"]');
+    if(cell){cell.textContent=result.remarks_text||'—';cell.title=result.remarks_text||'';}
+    detailSections.delete('history');state.invoice.history_deferred=true;
+    $('invoiceDetail').scrollTop=right;$('invoiceRecords').scrollTop=left;
+  }
+  function watchRemarks(){
+    remarkWatchController?.abort();
+    if(!state.invoice||!window.ApexBrowserCache?.read)return;
+    const id=String(state.invoice.id),controller=new AbortController();remarkWatchController=controller;
+    window.ApexBrowserCache.read(apiUrl('remarks_read_template',id),{credentials:'same-origin',signal:controller.signal,watch:true,
+      onUpdated:result=>{if(!controller.signal.aborted&&String(state.selected)===id&&!state.busy)applyRemarks(result);}}).catch(()=>{});
+  }
+  async function refreshRemarks() {
+    if(!state.invoice||state.busy)return;
+    const id=String(state.invoice.id),button=$('invoiceRefreshRemarks');if(button)button.disabled=true;
+    try{const result=await request(apiUrl('remarks_read_template',id));if(String(state.selected)===id)applyRemarks(result);}
+    catch(error){toast(error.message);}finally{if(button?.isConnected)button.disabled=false;}
+  }
+  async function mutateRemark(name,payload,{id=null,closeRemoval=false}={}) {
+    if(state.busy||!state.invoice)return;state.busy=true;markDirty();
+    const invoiceId=String(state.invoice.id),buttons=[...document.querySelectorAll('#invoiceRemarkForm button,#invoiceRemoveRemarkForm button')];
+    const previous=buttons.map(button=>button.disabled);buttons.forEach(button=>button.disabled=true);
+    try{
+      const result=await request(apiUrl(name,invoiceId,id?{remark_id:id}:{}),{method:'POST',body:JSON.stringify(payload)});
+      if(String(state.selected)===invoiceId)applyRemarks(result);
+      if(closeRemoval)$('invoiceRemoveRemarkDialog').close();else $('invoiceRemarkDialog').close();
+      state.remarkDirty=false;toast(result.message||'Remarks saved.');
+      window.ApexBrowserCache?.invalidate?.('invoices.remarks');
+      document.dispatchEvent(new CustomEvent('apex:business-record-updated',{detail:{dataset:'invoices.remarks',invoice_id:invoiceId,record:result}}));
+    }finally{state.busy=false;markDirty();buttons.forEach((button,index)=>{if(button.isConnected)button.disabled=previous[index];});}
   }
   function openRemarkRemoval(id) {
     if(state.busy||!state.invoice||state.invoice.is_deleted)return;
@@ -1308,17 +1407,19 @@
     $('invoiceRemoveRemarkReference').textContent=state.invoice.invoice_number;
     errorAt('invoiceRemoveRemarkError','');$('invoiceRemoveRemarkDialog').showModal();
   }
-  $('invoiceNewRemark').addEventListener('input',()=>{state.remarkDirty=Boolean($('invoiceNewRemark').value);markDirty();});
+  $('invoiceNewRemark').addEventListener('input',()=>{state.remarkDirty=true;markDirty();});
   $('invoiceRemarkForm').addEventListener('submit',async event=>{
     event.preventDefault();event.stopPropagation();if(state.busy||!state.invoice)return;
     const text=$('invoiceNewRemark').value.trim();errorAt('invoiceRemarkError','');
     if(!text){errorAt('invoiceRemarkError','Enter a meaningful remark before saving.');$('invoiceNewRemark').focus();return;}
-    try{await mutate('remarks_template',{text},{keepRemarks:false,closeRemarks:true});}catch(error){errorAt('invoiceRemarkError',error.message);}
+    try{await mutateRemark(editRemarkId?'remark_edit_template':'remarks_template',
+      editRemarkId?{text,expected_version:editRemarkVersion}:{text},{id:editRemarkId});}
+    catch(error){errorAt('invoiceRemarkError',error.message);}
   });
   $('invoiceRemoveRemarkForm').addEventListener('submit',async event=>{
     event.preventDefault();event.stopPropagation();if(state.busy||!removeRemarkId||!state.invoice)return;
     errorAt('invoiceRemoveRemarkError','');
-    try{await mutate('remark_remove_template',{sublist:state.sublist},{pathValues:{remark_id:removeRemarkId},closeRemoval:true});}
+    try{await mutateRemark('remark_remove_template',{}, {id:removeRemarkId,closeRemoval:true});}
     catch(error){errorAt('invoiceRemoveRemarkError',error.message);}
   });
   for(const [id,attribute] of [['invoiceRemarkDialog','data-iv-remark-close'],['invoiceRemoveRemarkDialog','data-iv-remark-remove-close']]){
@@ -1326,7 +1427,7 @@
     dialog.addEventListener('cancel',event=>{if(state.busy)event.preventDefault();});
   }
   $('invoiceRemarkDialog').addEventListener('close',()=>{
-    $('invoiceRemarkForm').reset();state.remarkDirty=false;markDirty();
+    $('invoiceRemarkForm').reset();editRemarkId=editRemarkVersion=null;state.remarkDirty=false;markDirty();
     (remarkOpener?.isConnected?remarkOpener:$('invoiceAddRemark'))?.focus({preventScroll:true});
   });
   $('invoiceRemoveRemarkDialog').addEventListener('close',()=>{

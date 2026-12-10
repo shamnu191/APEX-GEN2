@@ -14,7 +14,7 @@
   </section>
   <div id="invoiceExcelError" class="opening-message is-error" role="alert" hidden></div>
   <section id="invoiceExcelUploadPanel" class="panel po-import-upload">
-    <div class="panel-head"><div><h2 id="invoiceExcelTitle">Upload and compare</h2><p>Invoice records change only after you select Confirm Import.</p></div><a id="invoiceExcelTemplate" class="btn btn-secondary" data-excel-download href="{{ url_for('invoices.excel_template') }}">Download 14-Column Template</a></div>
+    <div class="panel-head"><div><h2 id="invoiceExcelTitle">Upload and compare</h2><p>Invoice records change only after you select Confirm Import.</p></div><a id="invoiceExcelTemplate" class="btn btn-secondary" data-excel-download href="{{ url_for('invoices.excel_template') }}">Download Invoice Template</a></div>
     <form id="invoiceExcelUploadForm" class="opening-toolbar" enctype="multipart/form-data" novalidate>
       <label class="form-field" for="invoiceExcelFile"><span>Invoice workbook (.xlsx)</span><input id="invoiceExcelFile" name="file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required></label>
       <label class="form-field" for="invoiceExcelClassification"><span>Invoice Classification *</span><select id="invoiceExcelClassification" name="invoice_classification" required aria-describedby="invoiceExcelClassificationHelp"><option value="" selected disabled>Choose Invoice Classification</option><option value="HISTORICAL">Historical Invoices (Old)</option><option value="NEW">New Invoices</option></select></label>
@@ -22,10 +22,11 @@
       <span id="invoiceExcelCapacity" class="cell-secondary">Up to 100,000 nonempty rows · 50 MB</span>
     </form>
     <p id="invoiceExcelClassificationHelp" class="po-import-columns-rule">Choose one classification for this workbook. Historical invoices require the actual Invoice Date and are exempt from mandatory Transfer Out reconciliation. Existing invoice classifications remain unchanged.</p>
-    <p id="invoiceExcelRequiredHeaders" class="po-import-columns-rule"><strong>Required headers:</strong> <code>PO Number</code>, <code>PO Line</code>, <code>Invoice Number</code>, <code>Invoice Qty</code>. The approved template and its column mappings are unchanged.</p>
+    <p id="invoiceExcelRequiredHeaders" class="po-import-columns-rule"><strong>Required headers:</strong> <code>PO Number</code>, <code>PO Line</code>, <code>Invoice Number</code>, <code>Invoice Qty</code>. Remarks is optional. For remarks-only updates, use Invoice Number and Remarks; leave quantity and workflow fields blank.</p>
     <details id="invoiceExcelInstructions" class="po-import-rules"><summary id="invoiceExcelInstructionsToggle">Dates, references, financial treatment and safe updates</summary>
       <p>Items, PO type, facility, Sales Representative, prices, VAT and currency come from the actual Sales PO. Enter identifiers as Text to preserve leading zeros. Dates accept DD-MM-YYYY, DD-MM-YY or actual Excel dates. The template’s empty formatted rows are ignored.</p>
       <p>GR Received accepts No, POD or GR; Payment Status accepts Yes or No; Hospital Approval accepts Submitted, Approved or Rejected. Column G resolves to ASN, Marketplace, RGR or Hospital Upload Reference according to the PO type. Blank optional fields preserve existing information.</p>
+      <p id="invoiceExcelRemarksRule">Each different Remarks value creates an independent invoice remark. Repeated normalized text is ignored, including previously edited or deleted remarks. Blank Remarks never clear or delete anything. Remarks are edited or deleted from Invoice View by their original author.</p>
       <p id="invoiceExcelHistoricalRules"><strong>Historical Invoices (Old):</strong> repeated external document references and incomplete document-processing history are accepted. A missing ASN Delivery Date uses Invoice Date. A missing Proforma Number uses the actual RGR Number when one is provided; RGR is never populated from Proforma. Automatically populated fields are identified in the preview. Supplied legacy status values are retained with the historical import information.</p>
       <p id="invoiceExcelNewRules"><strong>New Invoices:</strong> existing document, reference and workflow requirements remain applicable. Historical date and Proforma fallbacks do not apply.</p>
       <p id="invoiceExcelInvoiceableRule"><strong>Invoiceable Qty = Ordered Qty − Effective Invoiced Qty.</strong> Bookings, stock holds and DOE do not reduce financial invoiceability. The complete workbook is checked against the combined additional quantity for each PO line.</p>
@@ -72,6 +73,7 @@
 <th id="invoiceExcelPreviewColumn-payment_date" data-layout-column="payment_date" data-layout-min-width="90" data-layout-width="115" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Payment Date</th>
 <th id="invoiceExcelPreviewColumn-invoice_date" data-layout-column="invoice_date" data-layout-min-width="90" data-layout-width="115" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Invoice Date</th>
 <th id="invoiceExcelPreviewColumn-currency" data-layout-column="currency" data-layout-min-width="75" data-layout-width="75" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Currency</th>
+<th id="invoiceExcelPreviewColumn-remarks" data-layout-column="remarks" data-layout-min-width="120" data-layout-width="240" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Remarks</th>
 <th id="invoiceExcelPreviewColumn-import_action" data-layout-column="import_action" data-layout-min-width="90" data-layout-width="160" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Import Action</th>
 <th id="invoiceExcelPreviewColumn-status_error" data-layout-column="status_error" data-layout-min-width="90" data-layout-width="280" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Validation</th>
 <th id="invoiceExcelPreviewColumn-items" data-layout-column="items" data-layout-min-width="90" data-layout-width="155" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Items / Quantity Check</th>
@@ -108,5 +110,5 @@
 {% endblock %}
 {% block extra_scripts %}
 <script id="invoiceExcelConfig" type="application/json">{{ {"userId":current_user.id|string,"previewUrl":url_for("invoices.excel_preview"),"pageUrl":url_for("invoices.excel_preview_page"),"saveUrl":url_for("invoices.excel_save"),"errorsUrl":url_for("invoices.excel_errors"),"statusUrl":url_for("invoices.excel_confirmation_status")} | tojson }}</script>
-<script src="{{ url_for('static',filename='js/invoice_upload.js') }}?v=0278" defer></script>
+<script src="{{ url_for('static',filename='js/invoice_upload.js') }}?v=0304" defer></script>
 {% endblock %}

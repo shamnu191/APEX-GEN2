@@ -167,6 +167,22 @@ def _remote(operation, payload):
     return import_module(package + '.federation.transport').remote_call(operation, payload)
 
 
+def _access_pair(store):
+    from apex_runtime.shipment_exchange import _paired
+    try:
+        return _paired(store)
+    except RuntimeError as exc:
+        raise AccessError('The Healthcare and Sierra Life databases are not correctly paired. '
+            'Verify the configured database identities and existing reviewed intercompany pairing before saving Life access.', 409) from exc
+
+
+def _verified_catalog(workspace, token_ids=None):
+    # Old pending operations may predate persisted catalog metadata. A code-owned
+    # catalog is safe for displaying a locked pending draft, never for granting it.
+    from apex_runtime.submodule_access import rows
+    return [dict(row, id=(token_ids or {}).get(row['key'])) for row in rows(workspace)]
+
+
 def _local_snapshot(user, *, principal=None):
     from apex_runtime.submodule_access import describe_grant
     workspace, package, db, models, core = _parts()
@@ -267,11 +283,14 @@ def initial_snapshot():
         'review_token': None, 'target_user_id': None, 'can_edit': False, 'protected_admin': False}
 
 
-def snapshot(user, actor):
+def snapshot(user, actor, *, refresh_remote=True):
     """Fetch one batched local/remote view for this editor, never per checkbox."""
     actor = _require_admin(actor)
     workspace, package, db, models, core = _parts()
     from apex_runtime.submodule_access import matrix_catalog
+    actor_id = int(actor.id)
+    user_id = int(user.id) if user else None
+    protected = bool(user and user.is_admin)
     local = _local_snapshot(user)
     hc_state = _state(db.session, user.id, 'healthcare') if user else None
     healthcare = {**_empty_workspace(local['catalog'], protected=local['protected_admin']),
@@ -280,19 +299,32 @@ def snapshot(user, actor):
     cached = dict(life_state.remote_snapshot or {}) if life_state else {}
     life_catalog = cached.get('catalog', [])
     remote = None; error = None
-    if not life_state or life_state.status not in {'PENDING'}:
+    if refresh_remote and (not life_state or life_state.status != 'PENDING'):
         try:
-            remote = _remote('control/access/read' if user else 'control/access/catalog',
-                {'admin_id': int(actor.id), **({'identity_id': int(user.id)} if user else {})})
+            _, _, instance, peer = _access_pair(db.session)
+            # No source connection/transaction may be held while Life makes its
+            # signed callback to Healthcare (small production connection pools).
+            _release_control_read(db)
+            remote = _remote('control/access/read' if user_id else 'control/access/catalog',
+                {'admin_id': actor_id, **({'identity_id': user_id} if user_id else {})})
+            if remote.get('instance') != peer or remote.get('peer_instance') != instance:
+                raise AccessError('Sierra Life database pairing differs from Healthcare. Review the existing pairing before saving access.', 409)
             life_catalog = remote['catalog']
-            if user:
-                _cache_remote_snapshot(user.id, remote)
-                life_state = _state(db.session, user.id, 'life')
+            if user_id:
+                _cache_remote_snapshot(user_id, remote)
+                life_state = _state(db.session, user_id, 'life')
                 cached = dict(life_state.remote_snapshot or {}) if life_state else remote
                 remote = cached
         except Exception as exc:
-            error = str(exc) if isinstance(exc, RuntimeError) else 'Sierra Life permission verification is unavailable. Retry when its connection is restored.'
-            current_app.logger.warning('Access editor Life read unavailable: user=%s error_type=%s', getattr(user, 'id', None), type(exc).__name__)
+            error = _sync_error(exc, 'verify')
+            current_app.logger.warning('Access editor Life read unavailable: user=%s error_type=%s', user_id, type(exc).__name__)
+            db.session.rollback()
+            life_state = _state(db.session, user_id, 'life') if user_id else None
+            remote = None
+    elif not refresh_remote and (not life_state or not cached.get('catalog_digest')):
+        error = 'Reload Saved Access to verify Sierra Life permissions.'
+    if not life_catalog:
+        life_catalog = _verified_catalog('life')
     if remote is None:
         remote = cached
     life = {**_empty_workspace(life_catalog, error=error, protected=bool(remote.get('protected_admin'))),
@@ -300,32 +332,42 @@ def snapshot(user, actor):
         'levels': remote.get('levels', _empty_workspace(life_catalog)['levels'])}
     if life_state and life_state.status in {'PENDING', 'FAILED'}:
         life.update(status=life_state.status, error=life_state.last_error or error,
-            writable=life_state.status == 'FAILED' and not error and not remote.get('protected_admin'),
+            writable=life_state.status == 'FAILED' and refresh_remote and not error and not remote.get('protected_admin'),
             retryable=life_state.status == 'PENDING')
         if life_state.pending_outbox_id:
             outbox = import_module(package + '.independent.models').IntercompanyOutbox
             pending = db.session.get(outbox, life_state.pending_outbox_id)
             life['pending_operation_id'] = pending.event_id if pending else None
-            if pending and life_state.status == 'PENDING':
-                life['error'] = life['error'] or pending.last_error
-                from apex_runtime.submodule_access import describe_grant
-                by_key = {row['key']: row for row in life_catalog}
-                life['levels'] = dict(life['levels'])
-                for key, level in pending.payload.get('payload', {}).get('changes', {}).items():
-                    if key in by_key:
-                        life['levels'][key] = describe_grant(by_key[key], {'mode': level.upper()}, 'life')
-    protected = bool(user and user.is_admin)
+            if pending:
+                requested = dict(pending.payload.get('payload', {}).get('changes', {}))
+                if life_state.status == 'PENDING':
+                    life['error'] = pending.last_error or 'Sierra Life synchronization is pending. Retry this saved operation.'
+                    from apex_runtime.submodule_access import describe_grant
+                    by_key = {row['key']: row for row in life_catalog}
+                    life['levels'] = dict(life['levels'])
+                    for key, level in requested.items():
+                        if key in by_key:
+                            life['levels'][key] = describe_grant(by_key[key], {'mode': level.upper()}, 'life')
+                else:
+                    # A signed business rejection is terminal for this event.
+                    # Keep its intended changes separate from actual saved grants.
+                    life['rejected_changes'] = requested
+                    life['error'] = (life['error'] or 'Sierra Life rejected the change.') + ' Review the actual saved permissions before submitting a corrected change.'
+            elif life_state.status == 'PENDING':
+                life['retryable'] = False
+                life['error'] = 'The pending access operation is missing. An administrator must review the access outbox; no new Life access has been enabled.'
     if protected:
         healthcare['writable'] = life['writable'] = False
-    token = {'admin': str(actor.id), 'user': str(user.id) if user else None,
+    token = {'admin': str(actor_id), 'user': str(user_id) if user_id else None,
         'healthcare': {'version': healthcare['version'], 'catalog': local['catalog_digest']},
         'life': {'version': life['version'], 'applied_version': int(life_state.applied_revision) if life_state else 0,
             'remote_version': int(remote.get('version', 0)), 'catalog': remote.get('catalog_digest'),
             'instance': remote.get('instance'), 'writable': bool(life['writable']),
-            'keys': [row['key'] for row in life_catalog]}}
+            'keys': [row['key'] for row in life_catalog],
+            'definition_ids': {row['key']: row.get('id') for row in life_catalog}}}
     return {'catalog': matrix_catalog({'healthcare': local['catalog'], 'life': life_catalog}),
         'workspaces': {'healthcare': healthcare, 'life': life}, 'review_token': _signer().dumps(token),
-        'target_user_id': str(user.id) if user else None, 'can_edit': not protected,
+        'target_user_id': str(user_id) if user_id else None, 'can_edit': not protected,
         'protected_admin': protected}
 
 
@@ -395,6 +437,46 @@ def _operation_key(value):
         raise AccessError('A stable Save Access operation identity is required.') from None
 
 
+def _fingerprint(user_id, payload, *, creating):
+    return _digest({'user': str(user_id), 'creating': creating, 'changes': _changes(payload),
+        'reason': str(payload.get('change_reason') or '').strip(), 'review_token': payload.get('review_token')})
+
+
+def committed_create_operation(actor, payload, username, email):
+    if not isinstance(payload, dict) or not payload.get('operation_key'):
+        return None
+    actor = _require_admin(actor)
+    workspace, package, db, models, core = _parts()
+    key = _operation_key(payload['operation_key'])
+    prior = db.session.scalar(select(models.UserAccessOperation).where(models.UserAccessOperation.actor_id == actor.id,
+        models.UserAccessOperation.operation_key == key))
+    if prior is None:
+        return None
+    user = db.session.get(core.User, prior.target_user_id)
+    if (not user or prior.payload_sha256 != _fingerprint(prior.target_user_id, payload, creating=True)
+            or user.username != username or str(user.email or '').casefold() != str(email or '').strip().casefold()):
+        raise AccessError('This create operation was already used with different account information. Reload User Access.', 409)
+    result = {**dict(prior.result), 'operation_id': str(prior.id), 'replayed': True}
+    db.session.rollback()
+    return result
+
+
+def recover_commit(result):
+    """Resolve an ambiguous commit using the durable operation in Healthcare only."""
+    if not result or not result.get('operation_id'):
+        return False
+    workspace, package, db, models, core = _parts()
+    try:
+        db.session.rollback()
+        with import_module(package + '.independent.database').new_session(workspace) as store:
+            operation = store.get(models.UserAccessOperation, int(result['operation_id']))
+            return bool(operation and str(operation.target_user_id) == result['target_user_id']
+                and operation.result.get('event_id') == result.get('event_id'))
+    except Exception:
+        current_app.logger.exception('Access commit verification failed: operation=%s', result['operation_id'])
+        return False
+
+
 def _stage(user, actor, payload, *, creating=False):
     actor = _require_admin(actor)
     workspace, package, db, models, core = _parts()
@@ -405,8 +487,7 @@ def _stage(user, actor, payload, *, creating=False):
     reason = str(payload.get('change_reason') or '').strip()
     if len(reason) > 2000:
         raise AccessError('The access change reason must be 2,000 characters or fewer.')
-    fingerprint = _digest({'user': str(user.id), 'creating': creating, 'changes': changes, 'reason': reason,
-        'review_token': payload.get('review_token')})
+    fingerprint = _fingerprint(user.id, payload, creating=creating)
     db.session.execute(text('select pg_advisory_xact_lock(hashtext(:key))'),
         {'key': 'user-access-save:' + str(actor.id) + ':' + key})
     prior = db.session.scalar(select(models.UserAccessOperation).where(models.UserAccessOperation.actor_id == actor.id,
@@ -414,7 +495,7 @@ def _stage(user, actor, payload, *, creating=False):
     if prior:
         if prior.target_user_id != user.id or prior.payload_sha256 != fingerprint:
             raise AccessError('This Save Access operation was already used with different changes.', 409)
-        return {**dict(prior.result), 'operation_id': str(prior.id)}
+        return {**dict(prior.result), 'operation_id': str(prior.id), 'replayed': True}
     token = _review(user, actor, payload, creating=creating)
     # The existing account route owns the identity row; serialize access saves
     # on that same local identity before reading either workspace control row.
@@ -436,6 +517,12 @@ def _stage(user, actor, payload, *, creating=False):
             raise AccessError('A Sierra Life access update is still pending. Retry that operation first.', 409)
         if int(token['life']['version']) != (int(life.revision) if life else 0):
             raise AccessError('Sierra Life permissions changed after review. Reload before saving.', 409)
+        _, _, _, peer = _access_pair(db.session)
+        if peer != token['life']['instance']:
+            raise AccessError('The paired Sierra Life database changed after review. Reload Saved Access.', 409)
+        signing_key = current_app.config.get('INTERCOMPANY_SIGNING_KEY') or ''
+        if len(signing_key) < 32:
+            raise AccessError('The intercompany signing key is not configured. Configure the existing shared signing key before saving Life access.', 409)
     hc_changes = _write_grants(db.session, user, changes['healthcare'], actor) if changes['healthcare'] else []
     if changes['healthcare']:
         hc.revision += 1; hc.applied_revision = hc.revision; hc.status = 'READY'; hc.updated_by = actor.id
@@ -445,6 +532,10 @@ def _stage(user, actor, payload, *, creating=False):
         legacy = _central_legacy(user, life) if not creating else False
         cached = dict(life.remote_snapshot or {})
         cached['legacy_identity_entitled'] = legacy
+        if not cached.get('catalog'):
+            cached.update(catalog=_verified_catalog('life', token['life'].get('definition_ids')),
+                catalog_digest=token['life']['catalog'], instance=token['life']['instance'],
+                version=int(token['life'].get('remote_version', 0)))
         life.remote_snapshot = cached
         life.revision += 1; life.status = 'PENDING'; life.last_error = None; life.updated_by = actor.id
         command = {'admin_id': int(actor.id), 'identity_id': int(user.id), 'revision': int(life.revision),
@@ -477,6 +568,35 @@ def stage_create(user, actor, payload):
     return _stage(user, actor, payload, creating=True)
 
 
+def _sync_error(exc, phase='synchronize'):
+    # Only explicit service messages are exposed. SQL/driver exceptions may
+    # include connection details, statement parameters, and user information.
+    if isinstance(exc, AccessError):
+        return str(exc)[:500]
+    from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeout
+    if isinstance(exc, PoolTimeout):
+        return 'Database connections are busy. Retry the same saved access operation when capacity is available.'
+    if isinstance(exc, DBAPIError):
+        code = getattr(exc.orig, 'sqlstate', None) or getattr(exc.orig, 'pgcode', None)
+        if code in {'42P01', '42703', '42704'}:
+            return 'Required User Access database objects are missing. Verify and apply the Healthcare and Sierra Life migrations using the existing PRE_DEPLOY process.'
+        if code in {'40001', '40P01', '55P03', '57014'}:
+            return 'The database operation was interrupted by a concurrent change or timeout. Retry the same saved operation.'
+    if phase == 'stage':
+        return 'The Healthcare database could not complete the access transaction. Review its database connection, required migrations and server log.'
+    if type(exc).__name__ == 'RemoteError':
+        message = str(exc)
+        if 'authenticated response' in message:
+            return 'Sierra Life did not return a signed response. Verify both applications are running the required migrations and share the configured integration key; retry the saved operation.'
+        if 'unavailable' in message.lower():
+            return 'Sierra Life is unavailable. Check its database/application connection and retry the same saved operation.'
+        # This is an authenticated remote error (or an explicit transport check).
+        if '://' not in message and '\n' not in message:
+            return message[:400]
+    return ('Sierra Life permission verification could not complete. Check the application logs and required migrations, then reload Saved Access.' if phase == 'verify' else
+            'Sierra Life synchronization could not be verified. Check the application logs and required migrations, then retry the same saved operation.')
+
+
 def _release_control_read(db):
     # complete_update is called only after the account transaction commits;
     # retries are control-only requests. Do not hold an idle source connection
@@ -497,10 +617,18 @@ def complete_update(result, actor):
     if event:
         _release_control_read(db)
         from apex_runtime.access_exchange import deliver_event
-        deliver_event(event)
+        delivery = deliver_event(event)
+    else:
+        delivery = {}
     user = db.session.get(core.User, target_id)
     actor = db.session.get(core.User, actor_id)
-    return snapshot(user, actor)
+    # The acknowledgement already contains the authoritative Life snapshot.
+    # Do not call Life again after a successful commit just to build the response.
+    rejected = delivery.get('result') is not None and not delivery['result'].get('ok')
+    matrix = snapshot(user, actor, refresh_remote=bool(rejected or not event))
+    if delivery.get('pending') and matrix['workspaces']['life']['status'] == 'PENDING' and delivery.get('error'):
+        matrix['workspaces']['life']['error'] = delivery['error']
+    return matrix
 
 
 def retry_update(user, actor, operation_id=None):
@@ -516,14 +644,20 @@ def retry_update(user, actor, operation_id=None):
     target_id, actor_id, event_id = int(user.id), int(actor.id), str(row.event_id)
     _release_control_read(db)
     from apex_runtime.access_exchange import deliver_event
-    deliver_event(event_id)
-    return snapshot(db.session.get(core.User, target_id), db.session.get(core.User, actor_id))
+    delivery = deliver_event(event_id)
+    rejected = delivery.get('result') is not None and not delivery['result'].get('ok')
+    matrix = snapshot(db.session.get(core.User, target_id), db.session.get(core.User, actor_id), refresh_remote=bool(rejected))
+    if delivery.get('pending') and matrix['workspaces']['life']['status'] == 'PENDING' and delivery.get('error'):
+        matrix['workspaces']['life']['error'] = delivery['error']
+    return matrix
 
 
 def read_life_access(payload, *, catalog_only=False):
     workspace, package, db, models, core = _parts()
     if workspace != 'life':
         raise AccessError('The requested permission snapshot belongs to Sierra Life.', 400)
+    _, _, _, peer = _access_pair(db.session)
+    _release_control_read(db)
     from_module = import_module(package + '.federation.identity')
     admin_id = int(payload.get('admin_id') or 0); identity_id = int(payload.get('identity_id') or admin_id)
     principals = from_module.remote_identities([admin_id, identity_id])
@@ -534,6 +668,7 @@ def read_life_access(payload, *, catalog_only=False):
         raise AccessError('The shared user identity was not found.')
     if catalog_only:
         value = _local_snapshot(None); value['protected_admin'] = False
+        value['peer_instance'] = peer
         return value
     identity_models = import_module(package + '.independent.models')
     local_id = db.session.scalar(select(identity_models.LifeIdentity.user_id).where(identity_models.LifeIdentity.healthcare_identity_id == identity_id))
@@ -542,6 +677,7 @@ def read_life_access(payload, *, catalog_only=False):
         db.session.commit()
     value = _local_snapshot(user, principal=principal)
     value['legacy_identity_entitled'] = bool(getattr(principal, 'life_legacy_entitled', principal.is_factory_account))
+    value['peer_instance'] = peer
     return value
 
 
@@ -595,6 +731,14 @@ def apply_life_command(payload, *, identity_id, event_id, source_instance):
     if payload.get('catalog_digest') != _catalog_digest(catalog):
         raise AccessError('The Sierra Life submodule catalog changed. Review permissions again.', 409)
     changes = _changes({'changes': {'life': payload.get('changes')}})['life']
+    mapping = import_module(package + '.independent.models').LifeIdentity
+    for identity in (principal, admin):
+        if not identity.email:
+            continue
+        mapped = db.session.scalar(select(mapping.user_id).where(mapping.healthcare_identity_id == identity.id))
+        email_owner = db.session.scalar(select(core.User.id).where(core.User.email == identity.email))
+        if email_owner is not None and email_owner != mapped:
+            raise AccessError('A Sierra Life local identity already owns this shared email but is not mapped to the same User ID. Review the existing Life identity mapping; no account was merged or overwritten.', 409)
     local_actor = import_module(package + '.independent.identity').local_actor
     actor = local_actor(db.session, principal); administrator = local_actor(db.session, admin); db.session.flush()
     db.session.scalar(select(core.User.id).where(core.User.id == actor.id).with_for_update())
@@ -627,15 +771,26 @@ def apply_life_ack(outbox, result):
     state = _state(db.session, identity_id, 'life', lock=True)
     if not state or state.pending_outbox_id != outbox.id or state.revision != int(command['revision']):
         raise AccessError('The Life acknowledgement does not match the pending access revision.', 409)
-    if result.get('ok'):
-        if int(result.get('version', -1)) != int(state.revision):
-            raise AccessError('The Life acknowledgement contains another permission revision.', 409)
+    if result.get('ok') is True:
+        if (type(result.get('version')) is not int or result['version'] != int(state.revision)
+                or result.get('instance') != command['destination_instance']
+                or result.get('catalog_digest') != command['catalog_digest']
+                or not isinstance(result.get('levels'), dict)
+                or not isinstance(result.get('catalog'), list)
+                or _catalog_digest(result['catalog']) != command['catalog_digest']
+                or not str(result.get('local_user_id') or '').isdecimal()
+                or not isinstance(result.get('entitled'), bool)
+                or any(result['levels'].get(key, {}).get('level') != level for key, level in command['changes'].items())):
+            raise AccessError('The Sierra Life acknowledgement does not match the reviewed permissions, database or revision. Retry the original operation.', 409)
         state.remote_snapshot = {**result, 'legacy_identity_entitled': bool(command.get('legacy_identity_entitled'))}
         state.applied_revision = state.revision; state.status = 'READY'; state.last_error = None
+        state.pending_outbox_id = None
         user = db.session.get(core.User, identity_id)
         user.is_factory_account = bool(result.get('entitled'))  # Compatibility metadata only.
-    else:
+    elif result.get('ok') is False:
         state.status = 'FAILED'; state.last_error = str(result.get('error') or 'Sierra Life rejected this access update.')[:2000]
+    else:
+        raise AccessError('The Sierra Life acknowledgement has no valid result. Retry the original operation.', 409)
     db.session.add(core.AuditEvent(module='admin', action='life_access_acknowledged', actor_id=command['admin_id'],
         entity_type='user', entity_id=identity_id, summary='Received the authoritative Life access synchronization result.',
         event_metadata={'revision': state.revision, 'outbox_id': outbox.id, 'workspace': 'life', 'status': state.status,
@@ -659,7 +814,7 @@ def _cache_remote_snapshot(user_id, remote):
         legacy = _central_legacy(user, state)
         if int(remote.get('version', 0)) < int(state.applied_revision):
             store.rollback(); return
-        state.remote_snapshot = {**remote, 'legacy_identity_entitled': legacy}
+        state.remote_snapshot = {**(state.remote_snapshot or {}), **remote, 'legacy_identity_entitled': legacy}
         if state.status != 'FAILED':
             state.revision = state.applied_revision = int(remote.get('version', 0))
             state.status = 'READY'; state.last_error = None

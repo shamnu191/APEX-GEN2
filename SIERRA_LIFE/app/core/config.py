@@ -57,7 +57,7 @@ class Config:
     # user explicitly opts in on a trusted browser. PostgreSQL remains live.
     BROWSER_CACHE_ENABLED = _bool("BROWSER_CACHE_ENABLED", True)
     BROWSER_CACHE_DEPLOYMENT_ID = os.getenv("BROWSER_CACHE_DEPLOYMENT_ID", "").strip()
-    BROWSER_CACHE_SCHEMA_VERSION = "0125.1"
+    BROWSER_CACHE_SCHEMA_VERSION = "0304.1"
     # Optional local storage root for optimized Item Product Images.  PostgreSQL
     # stores only a relative storage reference so this can later be replaced by
     # an object-storage adapter without changing the Item schema.

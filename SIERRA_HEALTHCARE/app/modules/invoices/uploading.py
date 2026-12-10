@@ -38,6 +38,7 @@ COLUMNS = (
     ('invoice_date', 'Invoice Date', False, 'date'),
     ('asn_delivery_date', 'ASN Delivery Date', False, 'date'),
     ('hospital_approval_status', 'Hospital Approval Status', False, 'hospital'),
+    ('remarks', 'Remarks', False, 'remark'),
 )
 LABELS = {key: label for key, label, _, _ in COLUMNS}
 ALIASES = {normalized_header(label): key for key, label, _, _ in COLUMNS}
@@ -98,12 +99,12 @@ def parse_invoice_workbook(data):
                         issues.append(error_record(row_no, str(cell.value), cell.value, 'Duplicate or ambiguous column header.'))
                     candidate[field] = index
                 else:
-                    issues.append(error_record(row_no, str(cell.value), cell.value, 'Unsupported input column. Download the approved 14-column Invoice template.'))
-            if REQUIRED.issubset(candidate):
+                    issues.append(error_record(row_no, str(cell.value), cell.value, 'Unsupported input column. Download the current Invoice template with optional Remarks.'))
+            if REQUIRED.issubset(candidate) or {'invoice_number', 'remarks'}.issubset(candidate):
                 header_row, mapped, header_errors = row_no, candidate, issues
                 break
         if header_row is None:
-            raise InvoiceValidationError('Required headers: PO Number, PO Line, Invoice Number and Invoice Qty. Download the approved universal template.')
+            raise InvoiceValidationError('Required headers: PO Number, PO Line, Invoice Number and Invoice Qty; remarks-only updates may contain Invoice Number and Remarks.')
         if header_errors:
             raise InvoiceValidationError('Invalid workbook headers.', errors=header_errors)
         rows, indices = [], set(mapped.values())
@@ -121,7 +122,7 @@ def parse_invoice_workbook(data):
                 try:
                     raw = literal(cell, LABELS[field]) if cell is not None else None
                     if raw is None or (isinstance(raw, str) and not raw.strip()):
-                        if field in REQUIRED:
+                        if field == 'invoice_number':
                             raise ValueError(f'{LABELS[field]} is required.')
                         continue
                     kind = KIND[field]
@@ -133,6 +134,9 @@ def parse_invoice_workbook(data):
                         if qty > 2147483647:
                             raise ValueError('Invoice Qty exceeds the supported whole-number range.')
                         row[field] = qty
+                    elif kind == 'remark':
+                        from .remarks import clean_text
+                        row[field] = clean_text(str(raw))
                     elif kind == 'date':
                         row[field] = excel_date(cell, LABELS[field]).isoformat()
                     elif kind in CHOICES:
@@ -171,6 +175,11 @@ def parse_invoice_workbook(data):
                         error['historical_invalid_paid_date'] = True
                         row['_entered_values'][field] = str(getattr(cell, 'value', ''))
                     row['_errors'].append(error)
+            row['_remarks_only'] = not any(row.get(key) not in (None, '') for key in LABELS if key not in ('invoice_number', 'remarks'))
+            if not row['_remarks_only']:
+                for field in sorted(REQUIRED):
+                    if row.get(field) in (None, '') and not any(e.get('column') == LABELS[field] for e in row['_errors']):
+                        row['_errors'].append(error_record(row_no, LABELS[field], '', LABELS[field] + ' is required for invoice line updates.'))
             if not row['_errors']:
                 row.pop('_errors')
             if not row['_numeric_identity']:

@@ -515,7 +515,7 @@ def _workflow_error_field(message):
     return 'Workflow'
 
 
-def build_preview(raw_rows, user, *, options=None, include_money=True, lock=False):
+def _build_business_preview(raw_rows, user, *, options=None, include_money=True, lock=False):
     from .operations_services import OPERATION_BY_KEY, permissions, import_preview_context, preview_import_workflow
     from .line_workflows import canonical_operation, line_family
     from . import historical_upload
@@ -931,7 +931,7 @@ def public_preview(result, *, row_offset=0, row_limit=10, error_limit=200):
     return public
 
 
-def apply_preview(result, user, *, upload_reference):
+def _apply_business_preview(result, user, *, upload_reference):
     """Stage the freshly locked/revalidated plan; caller commits exactly once."""
     from .operations_services import record_history, apply_import_workflow
     if not result['ok']:
@@ -1093,3 +1093,21 @@ def apply_preview(result, user, *, upload_reference):
     return {'invoice_count': len(groups), 'line_count': result['line_count'], 'invoice_ids': touched,
         'summary': result['summary'], 'upload_reference': upload_reference, 'upload_id': str(audit.id),
         'invoice_classification': plan['options']['invoice_classification']}
+
+
+
+def build_preview(raw_rows, user, *, options=None, include_money=True, lock=False):
+    """Extend the canonical workbook with independent, invoice-level remarks.
+
+    Remarks-only rows avoid PO, inventory, financial and workflow projections.
+    Existing line imports retain their original complete validation path.
+    """
+    from . import remark_upload
+    return remark_upload.build_preview(raw_rows, user, options=options,
+        include_money=include_money, lock=lock, business_preview=_build_business_preview)
+
+
+def apply_preview(result, user, *, upload_reference):
+    from . import remark_upload
+    return remark_upload.apply_preview(result, user, upload_reference=upload_reference,
+        business_apply=_apply_business_preview)

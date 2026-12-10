@@ -23,6 +23,8 @@ CLOUD_TREE = "SIERRA_HEALTHCARE/migrations_cloud"
 SHARED_INPUTS = (
     "apex_runtime/access_migration_0295.py",
     "apex_runtime/catalog_data/access_0295.json",
+    "apex_runtime/business_cache_migration_0304.py",
+    "apex_runtime/catalog_data/business_cache_sources_0304.json",
 )
 
 

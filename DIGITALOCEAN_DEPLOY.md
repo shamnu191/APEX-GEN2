@@ -1,15 +1,15 @@
-# APEX GEN2 0302 — DigitalOcean configuration
+# APEX GEN2 0304 — DigitalOcean configuration
 
-## Existing DigitalOcean installation — Build 0302 quick check
+## Existing DigitalOcean installation — Build 0304 quick check
 
 The deployment ZIP contains the full application directly at its root. Use the
 existing GitHub repository and App Platform service, not either workspace as a
 separate application. Preserve the existing live environment and encrypted keys.
-The complete 0302 source includes the following migration heads; do not rename or
+The complete 0304 source includes the following migration heads; do not rename or
 rewrite these revisions to match the application build number:
 
-- Healthcare (cloud): `20261210_0301_approval_area` (`defaultdb`).
-- Sierra Life: `life_0018_user_access` (`apex_sierra_life`).
+- Healthcare (cloud): `20261210_0304_business_cache` (`defaultdb`).
+- Sierra Life: `life_0019_business_cache` (`apex_sierra_life`).
 
 For the existing approved PRE_DEPLOY job `apex-db-migrations`, retain
 `python -m deploy.predeploy_gate --migrate` and the job-only
@@ -26,20 +26,19 @@ production branch. The review-only `deploy/app.yaml.example` is not a replacemen
 for the existing live app specification. No cloud deployment or live database
 connection was performed during ZIP preparation. The existing migration histories and data-preserving upgrade path are retained.
 
-### Upgrade to Build 0302
+### Upgrade from Build 0302 or 0303 to Build 0304
 
-Build 0302 retains the Healthcare 0301 approval-area revision and Life 0018.
-There is no new migration in 0302 relative to 0301. The Healthcare migration
-adds a nullable per-line Area and copies existing header Area evidence; it
-uses a five-second lock-acquisition timeout. Use a quiet deployment window.
+Healthcare applies `20261210_0304_invoice_remarks` and `20261210_0304_business_cache`. Life applies `life_0019_business_cache`. The existing PRE_DEPLOY gate validates the immutable migration files and the real cache schema contract. It verifies BIGINT keys/FKs, unique/check constraints, source revision/change indexes, per-source statement triggers and the initially deferred commit-flush constraint. Keep both environment URLs and migration profiles exactly as already deployed.
 
-The Healthcare Git ignore rules now explicitly retain the two approved Excel
-download assets (Invoice Upload and Sales PO 38 Column). The pre-deploy gate
-checks their presence and workbook ZIP integrity before accessing databases.
-The UOM catalog and bilingual PDF font/license protections remain enabled.
-The application code, dependencies and root Docker settings are unchanged.
+The additive cache infrastructure does not copy authoritative business data. `browser_cache_sources`, `browser_cache_changes` and `browser_cache_pending` contain local revision/identity metadata; pending rows disappear within the committing transaction. Do not disable the triggers or force `apex_bc_flush_0304` IMMEDIATE in application traffic. Use a quiet migration window for trigger installation and the remarks fingerprint backfill. Existing service/database roles must retain the access supplied by the reviewed migration process.
 
-### Earlier Build 0297 — consistent invoice follow-up
+No Redis instance, additional authoritative database, browser service worker, new runtime dependency or new worker is required. `BROWSER_CACHE_ENABLED` remains the optional global switch; trusted-device enablement and the 50 MB default capacity are controlled in My Profile. `BROWSER_CACHE_DEPLOYMENT_ID` can remain unset when the existing origin/database identity is stable. Preserve signing keys, proxy configuration, PostgreSQL TLS and existing database timeouts.
+
+MDOR package verification: the previous Excel template Git exceptions and offline workbook checks have been restored; the build gate also validates the reviewed 0304 cache registry hash. Both cache catalogs are included in the root Docker build context. UOM and invoice font checks are retained. Build 0302 and 0303 have the same predecessor heads for this upgrade; a fully migrated 0302 or 0303 needs two Healthcare and one Life revision. The new cache is on the user's trusted device (IndexedDB), not a per-user server RAM allocation. Keep existing settings; no Redis or additional service is required. Strict schema readiness checks remain in effect, so a rolling deployment may still briefly return HTTP 503. The new trigger installation and remark backfill have a 5-second lock timeout; schedule a quiet window and do not disable migrations or bypass schema validation. On subsequent releases, review and update the registry hash if the reviewed registry changes.
+
+The supplied Build 0304 release documentation reports that both full local histories and the full Healthcare cloud history were applied in isolated PostgreSQL 16.2 verification. This MDOR packaging pass independently verified the migration manifests and graphs, syntax and packaged assets, but did not repeat that database rehearsal or run a Docker build. Actual production pairing, data volume, network latency and deployed migration state must still be checked through the existing read-only status and PRE_DEPLOY jobs. No deployment or live DigitalOcean database mutation was performed while preparing this ZIP.
+
+### Upgrade to Build 0297 — consistent invoice follow-up
 
 Build 0297 corrects workflow applicability and current manual actions for
 historical and new Healthcare invoices. It adds no database revision,
@@ -48,18 +47,17 @@ payment evidence, physical exemptions and delivery obligations remain intact.
 The DigitalOcean font/license and Life UOM integrity checks from 0296 remain
 included. Continue using the same PRE_DEPLOY command and database histories.
 
-If both deployed databases are fully migrated, the expected forward counts are:
+For the historical upgrade to 0297 only, the expected forward counts were:
 
 | Last completed build | Healthcare | Sierra Life |
 | --- | ---: | ---: |
-| 0286 / 0287 | 6 | 3 |
-| 0288 | 5 | 3 |
-| 0289 / 0290 / 0291 | 4 | 3 |
-| 0292 | 4 | 2 |
-| 0293 / 0294 | 3 | 1 |
-| 0295 | 2 | 0 |
-| 0296 / 0297 / 0298 / 0299 / 0300 | 1 | 0 |
-| 0301 | 0 | 0 |
+| 0286 / 0287 | 5 | 3 |
+| 0288 | 4 | 3 |
+| 0289 / 0290 / 0291 | 3 | 3 |
+| 0292 | 3 | 2 |
+| 0293 / 0294 | 2 | 1 |
+| 0295 | 1 | 0 |
+| 0296 / 0297 | 0 | 0 |
 
 The actual database status, not the build label, determines outstanding revisions.
 If an earlier deployment stopped between workspaces, verify both statuses before
@@ -189,7 +187,7 @@ dependency is introduced. Sierra Life has no new migration or functional change.
 Build 0287 changes only 3D Warehouse navigation and its reversible Full View
 presentation. It reuses the authorized viewer routes, existing renderer and
 loaded inventory in each workspace. No schema revision, dependency, service,
-background task or environment variable was added by 0287. To reach this 0302
+background task or environment variable was added by 0287. To reach this 0296
 release from 0286, apply all pending Healthcare and Life revisions through the
 existing gate as described above. Keep the existing deployment job and database histories.
 Earlier invoice, navigation and performance improvements remain included.

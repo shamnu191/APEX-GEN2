@@ -1,4 +1,19 @@
-# APEX GEN2 0301
+# APEX GEN2 0304
+
+
+## Build 0304 — business cache, smart filters, allocation and invoice remarks
+
+Build 0304 continues the complete 0303 application. Both independent PostgreSQL workspaces now share one approved browser business-data cache engine. Trusted devices progressively retain requested records in IndexedDB, default 50 MB with 10/25/50/100/250/500 MB maxima. Current authorization, signed query receipts, database-local revisions and bounded changes protect reuse. PostgreSQL remains the authority for every transaction.
+
+Auto Allocation starts with lightweight controls only. Search/Enter commits Schedule Date, overdue, Area, Facility, Tender Type, multiple Item Types, Item and PO text filters. Saved Allocations load only when selected. Existing FEFO, positive-only saving, PO Coverage Target and reporting remain intact.
+
+Invoice main filters group the requested pending stages while detailed statuses remain visible. Invoice Update Excel accepts optional independent Remarks, including remarks-only workbooks, with permanent per-invoice normalized deduplication that survives edits/deletion. Authorized authors can edit and delete remarks in Invoice View; only the Remarks section refreshes.
+
+Apply Healthcare `20261210_0304_invoice_remarks` then `20261210_0304_business_cache`, and Life `life_0019_business_cache`, through the existing reviewed local/DigitalOcean migration process. Do not reset, merge or stamp database histories. No new runtime dependency, database, service or background worker is required.
+
+See [release details](docs/RELEASE_0304.md), [cache architecture and complete submodule coverage](docs/BUSINESS_DATA_CACHE_0304.md), [measured performance](docs/PERFORMANCE_0304.md), [local update instructions](START_HERE.md) and [DigitalOcean deployment](DIGITALOCEAN_DEPLOY.md).
+
+Build 0303's independent User Access synchronization/error handling, Build 0302's positive-allocation protection, Build 0301's dynamic Sales PO editor and Build 0300's single Schedule Date range control remain included.
 
 ## Build 0301 — Sales PO entry and dynamic line columns
 

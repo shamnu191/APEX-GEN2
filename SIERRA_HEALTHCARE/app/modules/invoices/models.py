@@ -401,13 +401,35 @@ class InvoiceRemark(db.Model):
     removed_by_user_id = db.Column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     removed_by_name = db.Column(String(200))
     removal_history_id = db.Column(BigInteger, ForeignKey("invoice_history.id", ondelete="RESTRICT"))
+    edited_at = db.Column(DateTime(timezone=True))
+    edited_by_user_id = db.Column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    edited_by_name = db.Column(String(200))
+    edit_version = db.Column(BigInteger, nullable=False, default=1, server_default="1")
+    source_kind = db.Column(String(16), nullable=False, default="MANUAL", server_default="MANUAL")
+    import_batch_id = db.Column(BigInteger, ForeignKey("audit_events.id", ondelete="RESTRICT"))
     __table_args__ = (
+        CheckConstraint("edit_version > 0", name="ck_invoice_remark_edit_version"),
+        CheckConstraint("source_kind IN ('MANUAL','EXCEL','LEGACY')", name="ck_invoice_remark_source"),
         CheckConstraint("length(btrim(text)) > 0", name="ck_invoice_remark_text"),
         CheckConstraint("(removed_at IS NULL AND removed_by_user_id IS NULL AND removed_by_name IS NULL AND removal_history_id IS NULL) OR "
             "(removed_at IS NOT NULL AND removed_by_name IS NOT NULL AND length(btrim(removed_by_name)) > 0 AND removal_history_id IS NOT NULL)", name="ck_invoice_remark_removal_audit"),
         UniqueConstraint("removal_history_id", name="uq_invoice_remark_removal_history"),
         Index("ix_invoice_remark_invoice_date", "invoice_id", "created_at", "id"),
         Index("ix_invoice_remark_active_date", "invoice_id", "created_at", "id", postgresql_where=removed_at.is_(None)),
+    )
+
+
+class InvoiceRemarkTextKey(db.Model):
+    """Retain every accepted normalized text identity, including removed text."""
+    __tablename__ = "invoice_remark_text_keys"
+    id = db.Column(BigInteger, Identity(), primary_key=True)
+    invoice_id = db.Column(BigInteger, ForeignKey("invoices.id", ondelete="RESTRICT"), nullable=False)
+    remark_id = db.Column(BigInteger, ForeignKey("invoice_remarks.id", ondelete="RESTRICT"), nullable=False)
+    text_hash = db.Column(String(64), nullable=False)
+    created_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow, server_default=func.now())
+    __table_args__ = (
+        UniqueConstraint("invoice_id", "text_hash", name="uq_invoice_remark_text_key"),
+        Index("ix_invoice_remark_key_remark", "remark_id"),
     )
 
 

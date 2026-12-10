@@ -32,7 +32,7 @@ MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024
 MAX_CACHE_BYTES = 768 * 1024 * 1024
 SEARCH_FIELDS = ('po_number', 'line_number', 'invoice_number', 'item_name',
     'item_code', 'nupco_code', 'po_type', 'facility_name', 'sales_rep', 'invoice_date',
-    'payment_status_entered', 'payment_status_display', 'gr_status', 'invoice_line_reference')
+    'payment_status_entered', 'payment_status_display', 'gr_status', 'invoice_line_reference', 'remarks')
 STATUSES = {'', 'new', 'updated', 'unchanged', 'duplicate', 'invalid', 'opening'}
 
 
@@ -68,7 +68,8 @@ def invoice_summaries(result):
     display_by_row = {row['excel_row']: row for row in result['rows']}
     for group in (result.get('_plan') or {}).get('groups', {}).values():
         invoice = group.get('invoice')
-        displays = [display_by_row[number] for number in group['rows']]
+        summary_rows = list(dict.fromkeys([*group['rows'], *group.get('remark_rows', [])]))
+        displays = [display_by_row[number] for number in summary_rows]
         values = (group.get('workflow_preview') or {}).get('values') or {}
         types = group.get('operation_types') or []
         label = group.get('invoice_po_type') or ('Multiple' if len(types) > 1 else
@@ -100,7 +101,7 @@ def invoice_summaries(result):
                 elif totals[key] is not None:
                     totals[key] += Decimal(finance[key])
         action_key = ('conflict' if errors else 'new_invoice' if invoice is None else
-            'update' if group.get('changed') or any(row['saved'] is None for row in group['line_rows']) else 'unchanged')
+            'update' if group.get('changed') or group.get('remarks_changed') or any(row['saved'] is None for row in group['line_rows']) else 'unchanged')
         summary = dict(invoice_key=group['norm'], invoice_id=str(invoice.id) if invoice else None,
             invoice_number=group['number'], invoice_date=group.get('invoice_date'), currency=group.get('currency'),
             po_type=label, operation_label=label, operation_type=group.get('operation_type'), operation_types=types,
@@ -113,15 +114,40 @@ def invoice_summaries(result):
             payment_date=values.get('payment_date'), asn_delivery_date=values.get('asn_delivery_date'),
             nupco_gr_number=values.get('nupco_gr_number') or values.get('gr_number'),
             nupco_invoice_number=values.get('nupco_invoice_number'), references=_json(values),
-            action_key=action_key,
+            remarks='\n'.join(dict.fromkeys(str(row.get('remarks') or '') for row in displays if row.get('remarks')))[:12000],
+            new_remarks=group.get('remarks_count', 0), action_key=action_key,
             action={'conflict':'Conflict — review', 'new_invoice':'New invoice', 'update':'Update invoice follow-up', 'unchanged':'Unchanged'}[action_key],
             errors=errors, warnings=warnings, repeated_line=any(row.get('repeated_line') for row in displays),
-            excel_rows=group['rows'][:30], excel_row_count=len(group['rows']),
+            excel_rows=summary_rows[:30], excel_row_count=len(summary_rows),
             invoice_classification=result.get('invoice_classification'),
             _operations_line_ids=sorted(source_ids))
         if not result.get('money_hidden'):
             summary.update(_json(totals))
         yield summary
+    ordinary = (result.get('_plan') or {}).get('groups', {})
+    notes = (result.get('_plan') or {}).get('remark_groups', {})
+    extras = defaultdict(list)
+    for row in result['rows']:
+        key = _invoice_key(row)
+        if row.get('invoice_number') and key not in ordinary:
+            extras[key].append(row)
+    for key, displays in extras.items():
+        plan = notes.get(key, {}); invoice = plan.get('invoice')
+        errors = list(dict.fromkeys(message for row in displays for message in row.get('errors', [])))
+        action = 'conflict' if errors else 'update' if plan.get('new_count') else 'unchanged'
+        yield dict(invoice_key=key, invoice_id=str(invoice.id) if invoice else None,
+            invoice_number=plan.get('number') or displays[0].get('invoice_number'),
+            invoice_date=str(invoice.invoice_date) if invoice and invoice.invoice_date else None,
+            currency=invoice.currency if invoice else None, operation_label='Invoice remarks', po_type='Invoice remarks',
+            operation_types=[], invoice_qty=None, effective_qty=None, uploaded_qty=0, item_count=0,
+            uploaded_row_count=len(displays), gr_status_label='Unchanged', payment_status_label='Unchanged',
+            references={}, remarks_only=True,
+            remarks='\n'.join(dict.fromkeys(str(row.get('remarks') or '') for row in displays if row.get('remarks')))[:12000],
+            new_remarks=plan.get('new_count',0), action_key=action,
+            action='Conflict — review' if errors else 'Add invoice remarks' if action=='update' else 'Remarks unchanged',
+            errors=errors, warnings=list(dict.fromkeys(message for row in displays for message in row.get('warnings', []))),
+            excel_rows=[row['excel_row'] for row in displays[:30]], excel_row_count=len(displays),
+            invoice_classification=result.get('invoice_classification'), _operations_line_ids=[])
     for row in result['rows']:
         if row.get('invoice_number'):
             continue
@@ -177,6 +203,22 @@ def _authorize_lines(user, identities):
             OperationsOrderLine.id.in_(batch), predicate)))
         if visible != set(batch):
             raise InvoiceValidationError('Sales assignments changed after this preview. Upload & Compare again to review your current authorized records.')
+
+
+def _authorize_remark_invoices(user, identities):
+    # A remarks-only page has no PO line IDs. Recheck the actual invoice's
+    # complete current scope before exposing an earlier server preview.
+    ids = sorted({int(identity) for identity in identities if identity is not None})
+    if not ids:
+        return
+    from SIERRA_HEALTHCARE.app.extensions import db
+    from SIERRA_HEALTHCARE.app.core.upload_contracts import chunks
+    from .models import Invoice
+    from .register_queries import authorized_ids
+    for batch in chunks(ids, 500):
+        visible = set(db.session.scalars(authorized_ids(user).where(Invoice.id.in_(batch))))
+        if visible != set(batch):
+            raise InvoiceValidationError('Invoice access changed after this remarks preview. Upload & Compare again to review your current authorized invoices.')
 
 
 def _private(path, mode='wb'):
@@ -370,6 +412,7 @@ def preview_page(token, user, *, page=1, per_page=10, search='', status='', view
         identities.update(row.pop('_operations_line_ids', ()) or ())
         if row.get('operations_line_id'):identities.add(row['operations_line_id'])
     _authorize_lines(user, identities)
+    _authorize_remark_invoices(user, (row.get('invoice_id') for row in rows if row.get('remarks_only')))
     public = {key: value for key, value in metadata.items() if key not in {'actor', 'scope'}}
     public.update(rows=rows, errors=page_errors[:200], errors_truncated=len(page_errors) > 200,
         preview_kind=view, invoice_key=selected_invoice or None,

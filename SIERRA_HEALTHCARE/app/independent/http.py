@@ -55,10 +55,9 @@ def bind_life_request():
         from .models import LifeFactoryCutover
         from .errors import FactoryTransitionRequired
         if db.session.get(LifeFactoryCutover,1) is None:raise FactoryTransitionRequired()
-    # Full business registry is installed in code. User permissions are still enforced.
-    if endpoint.startswith('browser_cache.'):
-        if endpoint=='browser_cache.session_context':return jsonify(ok=True,enabled=False,user_id=str(current_user.id),workspace='life',deployment='APEX-LIFE-0151',scope='life-live-only',schema='0151',dataset_version=3,allowed_datasets=[])
-        return jsonify(ok=False,error='Live authorized lookup endpoints are used.',purge=True),503
+    # Build0304's common cache routes verify the current independent Life
+    # identity, entitlement and dataset policy themselves. Do not intercept the
+    # live authorized session with the retired live-only lookup response.
 
 def init_http(app):
     if not app.config.get("APEX_COMBINED"):

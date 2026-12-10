@@ -82,6 +82,19 @@ def _validate_excel_template_assets():
             raise GateError(f"Invalid packaged Excel template: {relative}. Use the intact complete release.") from exc
 
 
+def _validate_business_cache_assets():
+    # The Build 0304 registry is a reviewed source artifact, not mutable user
+    # data. The frozen migration source inventory is independently covered by
+    # both migration integrity manifests. Detect missing or damaged registry
+    # content during the Docker build, before applying either database upgrade.
+    relative = "apex_runtime/catalog_data/business_cache_0304.json"
+    path = ROOT / relative
+    if not path.is_file():
+        raise GateError(f"Missing required business cache registry: {relative}. Use the intact complete release.")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != "3ea4d1709a2c4b530a403df614249eada475964c3569ef8e5b6e0f9bcbfb6cfa":
+        raise GateError(f"Modified business cache registry: {relative}. Use the intact complete release.")
+
+
 def _cli(workspace, command, *arguments, json_result=True):
     # A separate process prevents frozen `app.*` migration aliases from ever
     # leaking from one independent workspace into the other.
@@ -186,12 +199,13 @@ def main(argv=None):
         _validate_packaged_reference_data()
         _validate_invoice_pdf_assets()
         _validate_excel_template_assets()
+        _validate_business_cache_assets()
         from apex_runtime.configuration import production, boolean_setting, validate_targets
         from apex_runtime.database import digest, validate_source_integrity
 
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
         if args.source_only:
-            print(json.dumps({"build": "0302", "sources": sources}, indent=2))
+            print(json.dumps({"build": "0304", "sources": sources}, indent=2))
             return 0
         validate_targets()
         if args.migrate and not boolean_setting("APEX_AUTO_MIGRATE", False):
@@ -226,8 +240,16 @@ def main(argv=None):
         if not args.audit:
             _require_ready(reports)
         reconciliation = {workspace: _reconcile_notifications(workspace) for workspace in WORKSPACES} if args.migrate else None
-        result = {"build": "0302", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
+        result = {"build": "0304", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
                   "sources": sources, "databases": reports}
+        # Report pairing without rewriting it or blocking initial setup. Access
+        # changes themselves still require reciprocal authenticated identities.
+        identities = {w: (reports[w].get('identity') or {}).get('instance_id') for w in WORKSPACES}
+        peers = {w: reports[w].get('user_access_schema', {}).get('peer_instance') for w in WORKSPACES}
+        result['user_access_pairing'] = {'healthcare_peer': peers['healthcare'], 'life_peer': peers['life'],
+            'reciprocal': bool(all(identities.values()) and peers['healthcare'] == identities['life'] and peers['life'] == identities['healthcare'])}
+        if not result['user_access_pairing']['reciprocal']:
+            print('User Access: the workspace pair is not reciprocally verified. Check the existing authorized pairing configuration before granting Life permissions.', file=sys.stderr)
         if reconciliation is not None:
             result['notification_reconciliation'] = reconciliation
         print(json.dumps(result, indent=2))

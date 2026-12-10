@@ -10,9 +10,11 @@
   const setModal = (modal, open) => { if (!modal) return; modal.classList.toggle('open', open); modal.setAttribute('aria-hidden', open ? 'false' : 'true'); document.body.classList.toggle('modal-open', Boolean(document.querySelector('.erp-modal.open'))); };
   const showError = (element, message) => { if (!element) return; element.textContent = message || ''; element.hidden = !message; };
   const send = async (url, payload, method = 'POST') => {
-    const response = await fetch(url, {method, credentials: 'same-origin', headers: headers(), ...(method === 'GET' ? {} : {body: JSON.stringify(payload || {})})});
-    let data; try { data = await response.json(); } catch (_) { throw new Error('The request could not be completed. Your current selections are preserved.'); }
-    if (!response.ok || data.ok === false) throw new Error(data.message || data.error || 'Unable to save access. Your current selections are preserved.');
+    let response;
+    try { response = await fetch(url, {method, credentials: 'same-origin', headers: headers(), ...(method === 'GET' ? {} : {body: JSON.stringify(payload || {})})}); }
+    catch (_) { throw new Error(method === 'GET' ? 'Saved Access could not be loaded. Check the connection and retry.' : 'The save outcome could not be verified. Retry the original request; your selections are preserved.'); }
+    let data; try { data = await response.json(); } catch (_) { throw new Error('The save outcome could not be verified. Your selections and original operation are preserved. Retry the same request or reload Saved Access.'); }
+    if (!response.ok || data.ok === false) throw new Error(data.message || data.error || 'The save outcome could not be verified. Retry the original operation; your selections are preserved.');
     return data;
   };
   const accessSnapshot = data => data.access_matrix || data;
@@ -49,7 +51,8 @@
       showError(error, ''); setRefreshBusy(true);
       try {
         const data = await send(container.dataset.accessRetryUrl, {operation_id: event.detail.operationId || null});
-        matrix.applySnapshot(accessSnapshot(data)); onSnapshot?.(); if (status) status.textContent = data.message || statusText(accessSnapshot(data));
+        if (data.access_matrix) matrix.applySnapshot(data.access_matrix, {preserveRejected: true});
+        onSnapshot?.(); if (status) status.textContent = data.message || statusText(accessSnapshot(data));
       } catch (failure) { showError(error, failure.message); }
       finally { setRefreshBusy(false); }
     });
@@ -88,9 +91,10 @@
   let createdDetailsUrl = '';
   const showPasswordResult = data => {
     document.getElementById('createdUsername').textContent = data.username || '—';
-    document.getElementById('createdTemporaryPassword').textContent = data.temporary_password || '—';
+    document.getElementById('createdTemporaryPassword').textContent = data.temporary_password || 'Use Reset Password';
+    const copy = document.getElementById('copyTemporaryPassword'); if (copy) copy.hidden = !data.temporary_password;
     const status = document.getElementById('createdAccessStatus');
-    if (status) { status.textContent = statusText(data.access_matrix); status.hidden = !status.textContent; }
+    if (status) { status.textContent = data.message || statusText(data.access_matrix); status.hidden = !status.textContent; }
     createdDetailsUrl = data.details_url || ''; setModal(passwordModal, true);
   };
   document.getElementById('copyTemporaryPassword')?.addEventListener('click', async () => { const button = document.getElementById('copyTemporaryPassword'); button.textContent = await copyText(document.getElementById('createdTemporaryPassword').textContent) ? 'Copied' : 'Select & Copy'; });
@@ -188,7 +192,15 @@
           document.getElementById('managedAccountType').textContent = type;
           document.getElementById('managedRoleSummary').textContent = account.is_admin ? 'Administrator · Full access within authorized workspaces.' : account.has_sales_profile ? `${account.staff_access ? 'Staff + ' : ''}${account.role_label} · Sales ${account.sales_enabled ? 'Enabled' : 'Disabled'}` : 'Staff Login';
         }
-        matrix.applySnapshot(accessSnapshot(data)); syncAdministrator(); initial = capture(); saved = true;
+        if (data.access_matrix) {
+          matrix.applySnapshot(data.access_matrix, {preserveRejected: true});
+          syncAdministrator(); initial = capture(); saved = data.save_status !== 'FAILED';
+        } else if (data.central_saved) {
+          // The account exists/has committed. Keep the exact original operation
+          // and draft; never replace it with an unverified empty matrix.
+          matrix.markUnverified(data.event_id, data.message);
+          initial = capture(); saved = false;
+        }
         saveState.textContent = data.message || statusText(data.access_matrix);
         const heading = document.querySelector('.user-admin-hero h2'); if (heading) heading.textContent = salesEnabled.checked ? fullName.value.trim() || username.value : username.value;
         ['resetUserPassword', 'blockUserAccess', 'removeUserAccess', 'unblockUserAccess'].forEach(id => { const control = document.getElementById(id); if (control) control.hidden = administrator.checked; });

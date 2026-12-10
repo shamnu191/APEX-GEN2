@@ -8,7 +8,7 @@ from flask import Blueprint, abort, current_app, flash, redirect, jsonify, reque
 from flask import render_template
 from flask_login import current_user, login_required
 from sqlalchemy import func, or_, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, DBAPIError, TimeoutError as PoolTimeout
 from sqlalchemy.orm import joinedload, selectinload
 from zoneinfo import ZoneInfo
 
@@ -29,7 +29,7 @@ from SIERRA_HEALTHCARE.app.modules.admin.account_access import configure_account
 from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch
 from SIERRA_HEALTHCARE.app.modules.shipments.models import Shipment, WarehouseReceipt
 from SIERRA_HEALTHCARE.app.extensions import db
-from apex_runtime.user_access import AccessError, initial_snapshot as initial_access_snapshot, snapshot as access_snapshot, summaries as access_summaries, stage_create, stage_update, complete_update, retry_update
+from apex_runtime.user_access import AccessError, initial_snapshot as initial_access_snapshot, snapshot as access_snapshot, summaries as access_summaries, stage_create, stage_update, complete_update, retry_update, committed_create_operation, recover_commit, _sync_error
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -202,19 +202,85 @@ def _matrix_payload(data):
 
 
 def _matrix_save_message(matrix):
-    states = matrix.get('workspaces', {})
-    notices = []
-    for key, name in (('healthcare', 'Sierra Healthcare'), ('life', 'Sierra Life')):
-        status = states.get(key, {}).get('status')
-        if status == 'PENDING':
-            notices.append(name + ' access is pending synchronization.')
-        elif status == 'FAILED':
-            notices.append(name + ' access needs attention; review its status below.')
-        elif status == 'UNAVAILABLE':
-            notices.append(name + ' permissions could not be verified; review its status below.')
-    if notices:
-        return 'Account changes saved. ' + ' '.join(notices)
-    return 'Account and workspace access saved successfully.'
+    if matrix is None:
+        return 'Healthcare account and permission changes were saved. The Sierra Life result could not be verified. Reload Saved Access or retry the original operation; do not create another user.'
+    life = matrix.get('workspaces', {}).get('life', {})
+    status = life.get('status')
+    if status == 'PENDING':
+        return 'Healthcare saved — Sierra Life synchronization pending. ' + (life.get('error') or 'Retry the original saved access operation.')
+    if status == 'FAILED':
+        return 'Healthcare saved — Sierra Life synchronization failed. ' + (life.get('error') or 'Review the saved permissions and correct the rejected change.')
+    if status in {'UNAVAILABLE', 'UNVERIFIED'}:
+        return 'Healthcare saved. Sierra Life access could not be verified. ' + (life.get('error') or 'Reload Saved Access.')
+    return 'Both workspaces saved successfully.'
+
+
+def _finish_access(result):
+    # The local account transaction is already committed. Never turn a delivery
+    # or snapshot failure into a response that claims the account was rolled back.
+    try:
+        matrix = complete_update(result, current_user)
+    except Exception as exc:
+        current_app.logger.exception('Committed access operation completion failed: operation=%s event=%s', result.get('operation_id'), result.get('event_id'))
+        try:
+            db.session.rollback()
+        except Exception:
+            current_app.logger.exception('Unable to release failed post-commit access transaction')
+        return {'access_matrix': None, 'save_status': 'UNVERIFIED', 'central_saved': True,
+            'operation_id': result.get('operation_id'), 'event_id': result.get('event_id'),
+            'message': _matrix_save_message(None) + ' ' + _sync_error(exc)}
+    return {'access_matrix': matrix, 'save_status': matrix['workspaces']['life']['status'],
+        'central_saved': True, 'operation_id': result.get('operation_id'), 'event_id': result.get('event_id'),
+        'message': _matrix_save_message(matrix)}
+
+
+def _access_save_failure(exc, *, commit_uncertain=False):
+    db.session.rollback()
+    if commit_uncertain:
+        return jsonify(ok=False, save_status='UNVERIFIED', message='The Healthcare commit could not be verified. Retry the same Save Access operation or reload Saved Access before making another change.'), 503
+    if isinstance(exc, AccessError):
+        message, status = str(exc), exc.status_code
+    elif isinstance(exc, PermissionError):
+        message, status = str(exc), 403
+    elif isinstance(exc, ValueError):
+        message, status = str(exc), 400
+    elif isinstance(exc, IntegrityError):
+        name = str(getattr(getattr(exc.orig, 'diag', None), 'constraint_name', '') or '')
+        if name in {'users_username_key', 'users_email_key', 'uq_users_username', 'uq_users_email'}:
+            message, status = 'That username or email already exists.', 409
+        else:
+            message, status = 'A database constraint prevented saving the access operation. Review the user identity, permission definitions and migrations in the server log.', 409
+    elif isinstance(exc, (DBAPIError, PoolTimeout)):
+        message, status = _sync_error(exc, 'stage'), 503
+    else:
+        message, status = 'The Healthcare access transaction failed before commit. Inspect the server log and verify the required user-access migrations.', 500
+    if status >= 500 or isinstance(exc, IntegrityError):
+        current_app.logger.exception('User access transaction failed before confirmed commit')
+    return jsonify(ok=False, save_status='VALIDATION_FAILED', central_saved=False,
+        message='No changes saved. ' + message), status
+
+
+def _account_data(user):
+    profile = user.sales_profile
+    return {
+        'id': str(user.id), 'username': user.username, 'email': user.email,
+        'is_admin': bool(user.is_admin), 'staff_access': bool(user.staff_access),
+        'access_status': user.access_status, 'has_sales_profile': profile is not None,
+        'sales_enabled': bool(profile and profile.enabled),
+        'display_name': profile.display_name if profile else user.username,
+        'sales_role': profile.sales_role if profile else 'SUPERVISOR',
+        'role_label': profile.role_label if profile else None,
+        'supervisor_user_id': str(profile.supervisor_user_id) if profile and profile.supervisor_user_id else None,
+    }
+
+
+def _created_response(result, username, temporary_password=None):
+    target_id = int(result['target_user_id'])
+    finish = _finish_access(result)
+    if temporary_password is None:
+        finish['message'] += ' This is the existing account from the original create request. If its one-time password was lost, use Reset Password on User Details.'
+    return jsonify(ok=True, **finish, details_url=url_for('admin.user_details', user_id=target_id),
+        user_id=str(target_id), username=username, temporary_password=temporary_password, show_once=temporary_password is not None)
 
 
 @bp.get('/users/access-matrix/new')
@@ -244,10 +310,14 @@ def retry_user_access_matrix(user_id):
     payload = request.get_json(silent=True) or {}
     try:
         matrix = retry_update(user, current_user, operation_id=payload.get('operation_id'))
-        return jsonify(ok=True, access_matrix=matrix, message=_matrix_save_message(matrix))
+        return jsonify(ok=True, central_saved=True, access_matrix=matrix, save_status=matrix['workspaces']['life']['status'], message=_matrix_save_message(matrix))
     except AccessError as exc:
         db.session.rollback()
         return jsonify(ok=False, message=str(exc)), exc.status_code
+    except Exception as exc:
+        current_app.logger.exception('Saved access retry failed: user=%s', user_id)
+        db.session.rollback()
+        return jsonify(ok=False, message='The original access operation is still recoverable. ' + _sync_error(exc)), 503
 
 
 @bp.get("/users")
@@ -316,6 +386,12 @@ def users():
 def create_user():
     data = request.get_json(silent=True) or {}
     username = _username_value(data.get("username"))
+    try:
+        previous = committed_create_operation(current_user, data.get('access_matrix'), username, data.get('email'))
+    except Exception as exc:
+        return _access_save_failure(exc)
+    if previous:
+        return _created_response(previous, username)
     error = _username_error(username)
     if error:
         return jsonify(ok=False, message=error), 400
@@ -325,6 +401,8 @@ def create_user():
     except ValueError as exc:
         return jsonify(ok=False, message=str(exc)), 400
     temporary_password = generate_temporary_password()
+    access_result = None
+    commit_started = False
     try:
         user = User(
             username=username,
@@ -347,32 +425,25 @@ def create_user():
             entity_type="user", entity_id=user.id, reference=username,
             metadata={"active": True, "workspace_permissions": True},
         )
+        commit_started = True
         db.session.commit()
-    except AccessError as exc:
-        db.session.rollback()
-        return jsonify(ok=False, message=str(exc)), exc.status_code
-    except PermissionError as exc:
-        db.session.rollback()
-        return jsonify(ok=False, message=str(exc)), 403
-    except ValueError as exc:
-        db.session.rollback()
-        return jsonify(ok=False, message=str(exc)), 400
-    except IntegrityError:
-        db.session.rollback()
-        return jsonify(ok=False, message="That username or email already exists."), 409
-    except Exception:
-        db.session.rollback()
-        current_app.logger.exception("User creation failed")
-        return jsonify(ok=False, message="Unable to create User. No account or permissions were saved."), 500
-    matrix = complete_update(access_result, current_user)
-    return jsonify(
-        ok=True,
-        access_matrix=matrix, details_url=url_for("admin.user_details", user_id=user.id),
-        message=f"User {username} created successfully.",
-        user_id=str(user.id), username=user.username,
-        temporary_password=temporary_password,
-        show_once=True,
-    )
+    except Exception as exc:
+        if commit_started:
+            if not recover_commit(access_result):
+                return _access_save_failure(exc, commit_uncertain=True)
+        else:
+            # Concurrent duplicate create requests can race the uniqueness
+            # check; recover the original committed operation, never create twice.
+            db.session.rollback()
+            if isinstance(exc, IntegrityError):
+                try:
+                    previous = committed_create_operation(current_user, data.get('access_matrix'), username, email)
+                except AccessError as error:
+                    return _access_save_failure(error)
+                if previous:
+                    return _created_response(previous, username)
+            return _access_save_failure(exc)
+    return _created_response(access_result, username, temporary_password)
 
 
 @bp.post("/users/sales")
@@ -381,6 +452,12 @@ def create_user():
 def create_sales_user():
     data = request.get_json(silent=True) or {}
     username = _username_value(data.get("username"))
+    try:
+        previous = committed_create_operation(current_user, data.get('access_matrix'), username, data.get('email'))
+    except Exception as exc:
+        return _access_save_failure(exc)
+    if previous:
+        return _created_response(previous, username)
     display_name = str(data.get("full_name") or "").strip()
     try:
         email = validate_user_email(data.get("email"))
@@ -411,6 +488,8 @@ def create_sales_user():
         if supervisor is None:
             return jsonify(ok=False, message="Select an active Sales Supervisor."), 400
     temporary_password = generate_temporary_password()
+    access_result = None
+    commit_started = False
     try:
         enabled = access_status == "ACTIVE"
         user = User(username=username, email=email, is_admin=False, staff_access=False, is_active=enabled, access_status=access_status, must_change_password=True, auth_version=1)
@@ -423,21 +502,25 @@ def create_sales_user():
         access_result = stage_create(user, current_user, _matrix_payload(data))
         backfill = backfill_unambiguous_sales_assignments()
         add_audit_event(module="admin_users", action="sales_login_created", summary=f"Sales Login {username} ({display_name}) created by {current_user.username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"account_type":"Sales","sales_role":role,"supervisor_user_id":supervisor_user_id,"status":access_status,"backfill":backfill})
+        commit_started = True
         db.session.commit()
-    except AccessError as exc:
-        db.session.rollback()
-        return jsonify(ok=False, message=str(exc)), exc.status_code
-    except PermissionError as exc:
-        db.session.rollback()
-        return jsonify(ok=False, message=str(exc)), 403
-    except ValueError as exc:
-        db.session.rollback(); return jsonify(ok=False, message=str(exc)), 400
-    except IntegrityError:
-        db.session.rollback(); return jsonify(ok=False, message="Username or email already exists."), 409
-    except Exception:
-        db.session.rollback(); current_app.logger.exception("Sales Login creation failed"); return jsonify(ok=False, message="Unable to create Sales Login. Nothing was saved."), 500
-    matrix = complete_update(access_result, current_user)
-    return jsonify(ok=True, access_matrix=matrix, details_url=url_for("admin.user_details", user_id=user.id), message=f"Sales Login {username} created successfully.", user_id=str(user.id), username=user.username, temporary_password=temporary_password, show_once=True)
+    except Exception as exc:
+        if commit_started:
+            if not recover_commit(access_result):
+                return _access_save_failure(exc, commit_uncertain=True)
+        else:
+            # Concurrent duplicate create requests can race the uniqueness
+            # check; recover the original committed operation, never create twice.
+            db.session.rollback()
+            if isinstance(exc, IntegrityError):
+                try:
+                    previous = committed_create_operation(current_user, data.get('access_matrix'), username, email)
+                except AccessError as error:
+                    return _access_save_failure(error)
+                if previous:
+                    return _created_response(previous, username)
+            return _access_save_failure(exc)
+    return _created_response(access_result, username, temporary_password)
 
 
 @bp.get("/users/<int:user_id>")
@@ -493,34 +576,44 @@ def user_details(user_id: int):
 def update_user(user_id: int):
     # Serialize account privilege changes before locking a target User. Existing
     # identity and permissions then change within this same atomic transaction.
-    db.session.execute(text("SELECT pg_advisory_xact_lock(1280128)"))
-    user = db.session.execute(
-        select(User).where(User.id == user_id).options(selectinload(User.module_permissions)).with_for_update()
-    ).scalar_one_or_none()
-    if user is None:
-        abort(404)
-    data = request.get_json(silent=True) or {}
-    username = _username_value(data.get("username", user.username))
-    error = _username_error(username, exclude_user_id=user.id)
-    if error:
-        return jsonify(ok=False, message=error), 400
     try:
-        requested_email = data.get("email", user.email)
-        # Existing legacy accounts may have no email. An entitlement-only edit
-        # must not force a new identity value; populated emails remain required.
-        email = None if not user.email and requested_email in (None, "") else validate_user_email(requested_email)
-        if email is not None:
-            ensure_user_email_unique(email, exclude_user_id=user.id)
-    except ValueError as exc:
-        return jsonify(ok=False, message=str(exc)), 400
-    active = bool(user.is_active)  # Block/unblock is handled only by the dedicated audited actions.
-    old_username = user.username
-    old_email = str(user.email or "").strip().casefold()
-    old_active = bool(user.is_active)
-    old_role = user.sales_profile.sales_role if user.sales_profile else None
-    old_supervisor = user.sales_profile.supervisor_user_id if user.sales_profile else None
+        db.session.execute(text("SELECT pg_advisory_xact_lock(1280128)"))
+        user = db.session.execute(
+            select(User).where(User.id == user_id).options(selectinload(User.module_permissions)).with_for_update()
+        ).scalar_one_or_none()
+        if user is None:
+            return jsonify(ok=False, message="The selected user no longer exists. No changes saved."), 404
+        data = request.get_json(silent=True) or {}
+        username = _username_value(data.get("username", user.username))
+        error = _username_error(username, exclude_user_id=user.id)
+        if error:
+            return jsonify(ok=False, message=error), 400
+        try:
+            requested_email = data.get("email", user.email)
+            # Existing legacy accounts may have no email. An entitlement-only edit
+            # must not force a new identity value; populated emails remain required.
+            email = None if not user.email and requested_email in (None, "") else validate_user_email(requested_email)
+            if email is not None:
+                ensure_user_email_unique(email, exclude_user_id=user.id)
+        except ValueError as exc:
+            return jsonify(ok=False, message=str(exc)), 400
+        active = bool(user.is_active)  # Block/unblock is handled only by the dedicated audited actions.
+        old_username = user.username
+        old_email = str(user.email or "").strip().casefold()
+        old_active = bool(user.is_active)
+        old_role = user.sales_profile.sales_role if user.sales_profile else None
+        old_supervisor = user.sales_profile.supervisor_user_id if user.sales_profile else None
+    except Exception as exc:
+        return _access_save_failure(exc)
+    access_result = None
+    account = None
+    commit_started = False
     try:
         access_result = stage_update(user, current_user, _matrix_payload(data))
+        if access_result.get('replayed'):
+            account = _account_data(user)
+            db.session.rollback()
+            return jsonify(ok=True, account=account, **_finish_access(access_result))
         user.username = username
         user.email = email
         if old_email and old_email != email.casefold():
@@ -584,36 +677,14 @@ def update_user(user_id: int):
             if old_supervisor != user.sales_profile.supervisor_user_id:
                 add_audit_event(module="admin_users", action="reporting_supervisor_changed", summary=f"Reporting Supervisor changed for {username}.", entity_type="user", entity_id=user.id, reference=username, metadata={"old_supervisor_user_id":old_supervisor,"new_supervisor_user_id":user.sales_profile.supervisor_user_id,"account_type":"Sales"})
             backfill_unambiguous_sales_assignments()
+        db.session.flush()
+        account = _account_data(user)
+        commit_started = True
         db.session.commit()
-    except AccessError as exc:
-        db.session.rollback()
-        return jsonify(ok=False, message=str(exc)), exc.status_code
-    except PermissionError as exc:
-        db.session.rollback()
-        return jsonify(ok=False, message=str(exc)), 403
-    except ValueError as exc:
-        db.session.rollback()
-        return jsonify(ok=False, message=str(exc)), 400
-    except IntegrityError:
-        db.session.rollback()
-        return jsonify(ok=False, message="That username or email already exists."), 409
-    except Exception:
-        db.session.rollback()
-        current_app.logger.exception("User update failed for user_id=%s", user_id)
-        return jsonify(ok=False, message="Unable to save User changes. Nothing was updated."), 500
-    matrix = complete_update(access_result, current_user)
-    profile = user.sales_profile
-    account = {
-        'id': str(user.id), 'username': user.username, 'email': user.email,
-        'is_admin': bool(user.is_admin), 'staff_access': bool(user.staff_access),
-        'access_status': user.access_status, 'has_sales_profile': profile is not None,
-        'sales_enabled': bool(profile and profile.enabled),
-        'display_name': profile.display_name if profile else user.username,
-        'sales_role': profile.sales_role if profile else 'SUPERVISOR',
-        'role_label': profile.role_label if profile else None,
-        'supervisor_user_id': str(profile.supervisor_user_id) if profile and profile.supervisor_user_id else None,
-    }
-    return jsonify(ok=True, message=_matrix_save_message(matrix), access_matrix=matrix, account=account)
+    except Exception as exc:
+        if not commit_started or not recover_commit(access_result):
+            return _access_save_failure(exc, commit_uncertain=commit_started)
+    return jsonify(ok=True, account=account, **_finish_access(access_result))
 
 
 @bp.post("/users/<int:user_id>/reset-password")

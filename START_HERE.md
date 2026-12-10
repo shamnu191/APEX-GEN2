@@ -1,8 +1,18 @@
-# Local setup and update — APEX GEN2 0301
+# Local setup and update — APEX GEN2 0304
 
 Use this complete application in a clean folder. Preserve the existing local
 configuration and user uploads. Apply only pending revisions through the
 existing independent database histories.
+
+## Build 0304 — required forward migrations
+
+From a fully migrated 0303 installation, Healthcare has two new revisions and Life has one. The new heads are `20261210_0304_business_cache` and `life_0019_business_cache`. Use the existing `tools/database.py` preview/apply workflow or approved updater. The deployment gate now verifies actual cache tables, BIGINT keys, constraints, indexes and enabled/deferred triggers; an Alembic head alone does not prove the contract.
+
+Both PostgreSQL connections, shared login and signed pairing stay unchanged. Cache staging and revision metadata live inside their own existing workspace database. No business quantities, existing IDs or user grants are reset. No new Python package or external service is required.
+
+After updating, enable **Business Data Cache** under My Profile on each trusted workspace/device and choose the maximum local capacity (50 MB default). This opt-in stores only requested authorized display records. Logout clears private records; unavailable storage safely uses online reads. The cache never permits offline business writes.
+
+The architecture/exclusion list and measured verification are in `docs/BUSINESS_DATA_CACHE_0304.md` and `docs/PERFORMANCE_0304.md`. This source ZIP has been checked with isolated PostgreSQL and Chromium; it does not certify that your deployed databases have already applied the new revisions.
 
 ## Build 0301 — Sales PO entry
 

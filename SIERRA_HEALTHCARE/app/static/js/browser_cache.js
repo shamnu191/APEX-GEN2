@@ -1,6 +1,8 @@
-/* APEX approved lookup cache. PostgreSQL and existing transaction services remain
- * authoritative. This module never intercepts fetch, stores credentials, caches
- * authenticated pages, queues writes, or enables offline business operations. */
+/* APEX centralized trusted-device business cache, build 0304.
+ * IndexedDB contains authorized read-only query windows. Every reuse first checks
+ * the live authorization context. PostgreSQL transactions remain authoritative.
+ * Only explicitly registered read policies can be persisted; writes are never
+ * queued or replayed. No credentials, tokens or unknown responses are stored. */
 (() => {
   'use strict';
   const config = window.APEX_BROWSER_CACHE_CONFIG || {};
@@ -8,8 +10,19 @@
   const sessionUrl = config.sessionUrl || '/ui/browser-cache/session';
   const lookupBase = config.lookupBase || '/ui/browser-cache/lookup/';
   const logoutPath = config.logoutPath || '/auth/logout';
-  const DB_NAME = 'apex-gen2-approved-lookups', DB_VERSION = 1;
-  const MAX_QUERIES = 60, MAX_BYTES = 1024 * 1024, MAX_AGE = 24 * 60 * 60 * 1000;
+  const DB_NAME = 'apex-gen2-approved-lookups', DB_VERSION = 2;
+  const CAPACITIES_MB = Object.freeze([10,25,50,100,250,500]);
+  const DEFAULT_MB = 50, MAX_AGE = 24 * 60 * 60 * 1000;
+  const networkFetch = window.fetch.bind(window);
+  const lifecycle = new AbortController();
+  const listen=(target,name,fn,options={})=>target.addEventListener(name,fn,{...(typeof options==='boolean'?{capture:options}:options),signal:lifecycle.signal});
+  let contextETag='',contextTokenUpdatedAt=0;
+  let capacityMB = DEFAULT_MB, effectiveBytes = DEFAULT_MB * 1024 * 1024, capacityOwner=null, quotaOwner=null;
+  let controlFlight = null, retainedPartition = null;
+  const businessPending = new Map();
+  const sensitiveFields = new Set(['password','password_hash','temporary_password','temp_password','secret','secret_key',
+    'client_secret','private_key','access_token','refresh_token','id_token','csrf_token','session_token','api_key',
+    'authorization','cookie','credentials','smtp_password','encrypted_password','password_salt','reset_token']);
   const FIELDS = Object.freeze({
     sales_items: ['id', 'item_code', 'item_name', 'nupco_code', 'item_type', 'is_active', 'selectable'],
     inventory_items: ['id', 'item_code', 'item_name', 'is_active', 'selectable'],
@@ -26,7 +39,7 @@
   let context = null, contextFlight = null, databaseFlight = null, storageFailed = false;
   let storageMessage = '', epoch = 0, endingSession = false, enabled = false, lastRefresh = 0;
   let channel = null;
-  const stats = {lookups:0, cacheReuses:0, snapshots:0, deltas:0, notModified:0, shared:0,
+  const stats = {businessReads:0,businessHits:0,businessMisses:0,businessDeltas:0,businessNotModified:0,evictions:0,lookups:0, cacheReuses:0, snapshots:0, deltas:0, notModified:0, shared:0,
     liveRequests:0, onlineFallbacks:0, storageFailures:0, responseBytes:0};
   try { channel = new BroadcastChannel('apex-gen2-lookup-cache'); } catch (_) {}
   const event = (name, detail = {}) => window.dispatchEvent(new CustomEvent(name, {detail}));
@@ -34,13 +47,14 @@
   const copy = value => JSON.parse(JSON.stringify(value));
   const partition = ctx => JSON.stringify([String(ctx.deployment),String(ctx.user_id),String(ctx.workspace),String(ctx.schema),
     String(ctx.dataset_version),String(ctx.scope)]);
+  const ownerKey = ctx => JSON.stringify([String(ctx.deployment_family||ctx.deployment),String(ctx.shared_user_id||ctx.user_id)]);
   const preferenceKey = ctx => `apex.lookup-cache.trusted.${encodeURIComponent(ctx.deployment)}.${ctx.user_id}`;
   const trusted = ctx => {
     if (!ctx || ctx.enabled === false || ctx.available === false) return false;
     try { return window.ApexWorkspaceStorage.local.getItem(preferenceKey(ctx)) === '1'; } catch (_) { return false; }
   };
   function failure(message) {
-    storageFailed = true; storageMessage = message || 'Browser storage is unavailable. Online lookups remain available.';
+    storageFailed = true; navigationHint(false);storageMessage = message || 'Browser storage is unavailable. Current online ERP records remain available.';
     stats.storageFailures += 1; updateControls();
   }
   function dbOpen() {
@@ -54,14 +68,21 @@
         request = indexedDB.open(DB_NAME, DB_VERSION);
         request.onupgradeneeded = () => {
           const db = request.result;
-          if (!db.objectStoreNames.contains('windows')) {
-            const store = db.createObjectStore('windows', {keyPath:'key'});
-            store.createIndex('partition', 'partition');
-          }
+          // Cache schema upgrades discard only replaceable local snapshots.
+          if (db.objectStoreNames.contains('windows')) db.deleteObjectStore('windows');
+          if (db.objectStoreNames.contains('metadata')) db.deleteObjectStore('metadata');
+          if (db.objectStoreNames.contains('accounting')) db.deleteObjectStore('accounting');
+          db.createObjectStore('accounting', {keyPath:'key'});
+          const windows = db.createObjectStore('windows', {keyPath:'key'});
+          windows.createIndex('partition', 'partition');
+          const metadata = db.createObjectStore('metadata', {keyPath:'key'});
+          metadata.createIndex('partition','partition');
+          metadata.createIndex('dataset','dataset');
+          metadata.createIndex('accessed','accessed');
         };
         request.onsuccess = () => {
           const db = request.result;
-          if (!db.objectStoreNames.contains('windows')) {
+          if (!db.objectStoreNames.contains('windows') || !db.objectStoreNames.contains('metadata') || !db.objectStoreNames.contains('accounting')) {
             db.close(); failure('Saved lookup storage is incompatible. Clear saved lookup data to repair it.'); finish(null); return;
           }
           db.onversionchange = () => { db.close(); databaseFlight = null; };
@@ -80,26 +101,84 @@
       const finish = result => { if (settled) return; settled = true; clearTimeout(timer); resolve(result); };
       const timer = setTimeout(() => { try { tx?.abort(); } catch (_) {} failure(); finish(null); }, 1200);
       try {
-        tx = db.transaction('windows', write ? 'readwrite' : 'readonly');
+        tx = db.transaction(['windows','metadata','accounting'], write ? 'readwrite' : 'readonly');
         tx.oncomplete = () => finish(value);
         tx.onabort = tx.onerror = () => { failure(); finish(null); };
-        action(tx.objectStore('windows'), result => { value = result; });
+        action(tx.objectStore('windows'), result => { value = result; }, tx.objectStore('metadata'),tx.objectStore('accounting')); 
       } catch (_) { failure(); finish(null); }
     });
   }
   const readWindow = key => storage((store, done) => { const req = store.get(key); req.onsuccess = () => done(req.result || null); });
   async function sweep(predicate) {
-    return storage((store, done) => {
-      let count = 0; const req = store.openCursor();
-      req.onsuccess = () => { const cursor = req.result;
-        if (!cursor) { done(count); return; }
-        if (predicate(cursor.value)) { cursor.delete(); count += 1; } cursor.continue();
+    return storage((store, done, metadata, accounting) => {
+      const totals=accounting.get('total');
+      totals.onsuccess=()=>{
+        const total=totals.result||{key:'total',bytes:0,queries:0};
+        let count = 0; const req = metadata.openCursor();
+        req.onsuccess = () => { const cursor = req.result;
+          if (!cursor) { accounting.put(total);done(count); return; }
+          if (predicate(cursor.value)) {
+            total.bytes=Math.max(0,total.bytes-(Number(cursor.value.bytes)||0));total.queries=Math.max(0,total.queries-1);
+            store.delete(cursor.key); cursor.delete(); count += 1;
+          }
+          cursor.continue();
+        };
       };
     }, true);
   }
   async function retainOnly(ctx) {
     const active = partition(ctx);
-    await sweep(row => row.partition !== active || Date.now() - Number(row.validatedAt || 0) > MAX_AGE);
+    if (retainedPartition === active) return;
+    await sweep(row => row.owner!==ownerKey(ctx) || (row.workspace===ctx.workspace && row.partition!==active) || Date.now()-Number(row.validatedAt||0)>MAX_AGE);
+    retainedPartition = active;
+  }
+  async function metadataUsage() {
+    return await storage((_store,done,_metadata,accounting) => {
+      const req=accounting.get('total');req.onsuccess=()=>done({bytes:req.result?.bytes||0,queries:req.result?.queries||0});
+    }) || {queries:0,bytes:0};
+  }
+  async function trimToLimit(limit=effectiveBytes) {
+    return storage((store,done,metadata,accounting)=>{
+      const req=accounting.get('total');
+      req.onsuccess=()=>{
+        const total=req.result||{key:'total',bytes:0,queries:0};
+        if(total.bytes<=limit){done(total.bytes);return;}
+        const oldest=metadata.index('accessed').openCursor();
+        oldest.onsuccess=()=>{const item=oldest.result;
+          if(!item || total.bytes<=limit){accounting.put(total);done(total.bytes);return;}
+          total.bytes=Math.max(0,total.bytes-(Number(item.value.bytes)||0));total.queries=Math.max(0,total.queries-1);
+          store.delete(item.primaryKey);item.delete();stats.evictions+=1;item.continue();
+        };
+      };
+    },true);
+  }
+  async function touchWindow(row) {
+    await storage((_store,done,metadata)=>{
+      const req=metadata.get(row.key);req.onsuccess=()=>{
+        if(req.result){metadata.put({...req.result,accessed:Date.now(),validatedAt:row.validatedAt});}done(true);
+      };
+    },true);
+  }
+  const sizePreferenceKey=ctx=>`apex.business-cache.capacity.${encodeURIComponent(ownerKey(ctx))}`;
+  function loadCapacity(ctx) {
+    const previous=capacityMB,owner=ownerKey(ctx);
+    try {const choice=Number(window.localStorage.getItem(sizePreferenceKey(ctx)));
+      capacityMB=CAPACITIES_MB.includes(choice)?choice:DEFAULT_MB;
+    } catch (_) {capacityMB=DEFAULT_MB;}
+    if(owner!==capacityOwner || previous!==capacityMB)effectiveBytes=capacityMB*1024*1024;
+    else effectiveBytes=Math.min(effectiveBytes||capacityMB*1024*1024,capacityMB*1024*1024);
+    capacityOwner=owner;
+  }
+  async function respectQuota() {
+    effectiveBytes=capacityMB*1024*1024;
+    try {
+      if(navigator.storage?.estimate){
+        const estimate=await navigator.storage.estimate();const current=await metadataUsage();
+        if(Number.isFinite(estimate.quota) && Number.isFinite(estimate.usage))
+          effectiveBytes=Math.min(effectiveBytes,Math.max(0,Math.floor((estimate.quota-estimate.usage+current.bytes)*0.9)));
+      }
+    }catch(_){/* IndexedDB quota errors still fall back to online reads. */}
+    return effectiveBytes;
   }
   async function windowChecksum(row) {
     // A signed server cursor describes the server's former window, not whatever
@@ -107,7 +186,7 @@
     // that cursor; otherwise a missing/edited row could wrongly survive a 304.
     try {
       if(!window.crypto?.subtle)throw Error('WebCrypto unavailable');
-      const value=JSON.stringify([row.key,row.partition,row.dataset,row.records,row.meta,row.cursor,row.etag,row.validatedAt]);
+      const value=JSON.stringify([row.key,row.partition,row.dataset,row.records,row.meta,row.payload,row.headers,row.cursor,row.etag,row.validatedAt,row.policySchema]);
       const digest=await window.crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
       return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
     }catch(_){failure('Private lookup integrity checks are unavailable in this browser. Current online lookups remain available.');return null;}
@@ -117,35 +196,36 @@
     row.checksum=await windowChecksum(row);
     if(!row.checksum || expectedEpoch!==epoch || expectedDatasetEpoch!==(datasetEpochs.get(row.dataset)||0) || endingSession)return;
     row.bytes = new TextEncoder().encode(JSON.stringify(row)).length;
-    if (row.bytes > MAX_BYTES / 4) return;
-    await storage((store, done) => {
+    if (row.bytes > Math.min(effectiveBytes,8*1024*1024)) return;
+    await storage((store, done, metadata, accounting) => {
       if(expectedEpoch!==epoch || expectedDatasetEpoch!==(datasetEpochs.get(row.dataset)||0) || endingSession || !enabled){done(false);return;}
-      store.put(row); const req = store.getAll(null, MAX_QUERIES + 20);
-      req.onsuccess = () => {
-        const rows = req.result || [];
-        // A corrupt/foreign oversized store is disposable; never load an unbounded dataset.
-        if (rows.length >= MAX_QUERIES + 20) { store.clear(); done(false); return; }
-        rows.sort((a,b) => Number(b.accessed || 0) - Number(a.accessed || 0));
-        let bytes = 0;
-        rows.forEach((entry, index) => {
-          bytes += Number(entry.bytes || 0);
-          if (entry.partition !== row.partition || index >= Math.min(MAX_QUERIES, Number(ctx.max_queries || MAX_QUERIES)) || bytes > MAX_BYTES) store.delete(entry.key);
-        }); done(true);
+      const prior=metadata.get(row.key);
+      prior.onsuccess=()=>{
+        const amount=accounting.get('total');
+        amount.onsuccess=()=>{
+          const total=amount.result||{key:'total',bytes:0,queries:0};
+          total.bytes=Math.max(0,total.bytes-(Number(prior.result?.bytes)||0))+row.bytes;
+          if(!prior.result)total.queries+=1;
+          store.put(row);metadata.put({key:row.key,partition:row.partition,owner:ownerKey(ctx),workspace:ctx.workspace,deployment:String(ctx.deployment),dataset:row.dataset,bytes:row.bytes,
+            accessed:row.accessed,validatedAt:row.validatedAt});accounting.put(total);done(true);
+        };
       };
     }, true);
-    updateControls();
+    await trimToLimit(); updateControls();
   }
   function normalizeContext(data) {
     if (!data || data.ok === false || !/^\d+$/.test(String(data.user_id || '')) ||
         !data.deployment || !data.scope || !['healthcare','life'].includes(data.workspace) || data.workspace!==workspace || data.schema == null || data.dataset_version == null ||
         !Array.isArray(data.allowed_datasets)) throw Error('Lookup authorization could not be verified.');
-    return {...data, user_id:String(data.user_id), allowed_datasets:data.allowed_datasets.filter(name => Object.hasOwn(FIELDS,name))};
+    if(Object.hasOwn(data,'allowed_business_datasets') && (!Array.isArray(data.allowed_business_datasets) || data.allowed_business_datasets.some(name=>typeof name!=='string')))
+      throw Error('The business-cache authorization catalog was invalid.');
+    return {...data, user_id:String(data.user_id), allowed_datasets:data.allowed_datasets.filter(name => typeof name==='string')};
   }
   function requestError(message, status) { const error = Error(message); error.status = status; return error; }
   async function fetchBounded(url, headers = {}) {
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 7000);
     try {
-      const response = await fetch(url, {credentials:'same-origin',cache:'no-store',erpSkipLoading:true,
+      const response = await networkFetch(url, {credentials:'same-origin',cache:'no-store',erpSkipLoading:true,
         headers:{Accept:'application/json',...headers,'X-APEX-Workspace':workspace}, signal:controller.signal});
       if (response.status === 304) return {response,data:null};
       const type = response.headers.get('content-type') || '';
@@ -164,14 +244,20 @@
     const startEpoch = epoch;
     contextFlight = (async () => {
       try {
-        const {data} = await fetchBounded(sessionUrl), next = normalizeContext(data);
+        const {data,response} = await fetchBounded(sessionUrl,context&&contextETag?{'If-None-Match':contextETag}:{});
+        if(response.status===304 && !context)throw requestError('The cache authorization context must be refreshed.',409);
+        const next=response.status===304?context:normalizeContext(data);
+        contextETag=response.headers.get('ETag')||'';
+        if(response.status!==304)contextTokenUpdatedAt=Date.now();
         if (endingSession || startEpoch !== epoch) throw requestError('Lookup authorization changed. Search again.',409);
         const changed = context && partition(context) !== partition(next);
         if (changed) { epoch += 1; event('apex:lookup-cache-invalidated', {reason:'authorization'}); }
-        context = next; enabled = trusted(next);
-        // Remove every other user/scope/schema partition before reading any private window.
+        context = next; enabled = trusted(next); loadCapacity(next);navigationHint(enabled&&!storageFailed);
+        // Purge foreign shared identities and obsolete current-workspace grants.
+        // Other authorized workspace snapshots remain dormant until reverified.
         await retainOnly(next);
-        if (!enabled) await sweep(() => true);
+        if(enabled && quotaOwner!==ownerKey(next)){await respectQuota();quotaOwner=ownerKey(next);}
+        if (!enabled) await sweep(row=>next.enabled===false || row.workspace===next.workspace);
         updateControls(); return next;
       } catch (error) {
         if ([401,403].includes(error.status)) {
@@ -338,9 +424,455 @@
       throw error;
     }
   }
+  function policyList(raw) {
+    if(Array.isArray(raw))return raw;
+    if(raw && typeof raw==='object')return Object.entries(raw).map(([key,value])=>({...value,dataset:value?.dataset||key}));
+    return [];
+  }
+  function businessPolicies(authorized=false) {
+    const current=context?.business_policies||context?.business_datasets;
+    const declared=config.businessPolicies||config.business_policies||[];
+    let raw;
+    if(context && Object.hasOwn(context,'allowed_business_datasets')){
+      // Routing/shape metadata is already embedded by the verified application
+      // page. Only this live in-memory allowlist authorizes its use. An empty
+      // list denies every business cache policy; never fall back to public data.
+      const allowed=new Set(Array.isArray(context.allowed_business_datasets)?context.allowed_business_datasets:[]);
+      raw=policyList(declared).filter(policy=>allowed.has(policy?.dataset||policy?.key));
+    }else raw=authorized?current:(current||declared);
+    return policyList(raw).filter(value=>value && typeof(value.dataset||value.key)==='string').map(value=>({
+      ...value,dataset:value.dataset||value.key,schema:String(value.schema||'0304.1'),
+      methods:(value.methods||['GET']).map(method=>String(method).toUpperCase()),
+      max_bytes:Math.min(8*1024*1024,Math.max(1024,Number(value.max_bytes)||2*1024*1024))
+    }));
+  }
+  function findPolicy(url,method='GET',authorized=false) {
+    if(url.origin!==location.origin || url.username || url.password)return null;
+    if(url.pathname===new URL(sessionUrl,location.href).pathname || url.pathname.startsWith(new URL(lookupBase,location.href).pathname))return null;
+    for(const policy of businessPolicies(authorized)){
+      if(!policy.methods.includes(method))continue;
+      let patterns=policy.patterns||policy.endpoints||[policy.pattern||policy.path_regex||policy.path];
+      if(!Array.isArray(patterns))patterns=[patterns];
+      for(const entry of patterns){
+        const source=typeof entry==='string'?entry:(entry?.pattern||entry?.path_regex||entry?.path);
+        if(!source || (entry?.methods && !entry.methods.includes(method)))continue;
+        try {if(new RegExp(source).test(url.pathname))return policy;}catch(_){/* Invalid policy cannot approve a response. */}
+      }
+    }
+    return null;
+  }
+  const utf8Size=value=>new TextEncoder().encode(typeof value==='string'?value:JSON.stringify(value)).length;
+  function plainObject(value){return value!==null && typeof value==='object' && !Array.isArray(value);}
+  function safeBusinessPayload(value,depth=0,budget={count:0}) {
+    if(depth>32 || ++budget.count>100000)throw Error('This response is too complex for local persistence.');
+    if(value===null || ['string','boolean'].includes(typeof value))return;
+    if(typeof value==='number'){if(!Number.isFinite(value))throw Error('A non-finite value cannot be cached.');return;}
+    if(Array.isArray(value)){for(const item of value)safeBusinessPayload(item,depth+1,budget);return;}
+    if(!plainObject(value))throw Error('Unsupported business response value.');
+    for(const [key,entry] of Object.entries(value)){
+      if(['__proto__','constructor','prototype'].includes(key) || sensitiveFields.has(key.toLowerCase()))throw Error('Sensitive or unsupported fields are excluded from local persistence.');
+      if((key==='id' || key.endsWith('_id')) && typeof entry==='number' && !Number.isSafeInteger(entry))throw Error('Business identities must preserve BIGINT precision.');
+      safeBusinessPayload(entry,depth+1,budget);
+    }
+  }
+  function stableId(row) {
+    const id=row?.id;
+    if(typeof id==='number' && !Number.isSafeInteger(id))throw Error('A business identity lost precision.');
+    if(!/^[1-9]\d{0,18}$/.test(String(id||'')))throw Error('A synchronized record needs its permanent identity.');
+    return String(id);
+  }
+  function pointer(root,path) {
+    if(path==='')return root;
+    if(typeof path!=='string' || !path.startsWith('/'))throw Error('Invalid synchronized record path.');
+    return path.slice(1).split('/').reduce((node,key)=>{
+      key=key.replace(/~1/g,'/').replace(/~0/g,'~');
+      if(['__proto__','constructor','prototype'].includes(key))throw Error('Invalid synchronized record path.');
+      return node?.[key];
+    },root);
+  }
+  function applyBusinessDelta(delta,row) {
+    if(!row || delta.base!==row.etag || !plainObject(delta.windows))throw Error('The synchronized base must be refreshed.');
+    let count=0;const windows=new Map();
+    for(const [path,change] of Object.entries(delta.windows)){
+      const old=pointer(row.payload,path);
+      if(!Array.isArray(change.records)||!Array.isArray(change.order)||!Array.isArray(change.removed))throw Error('The synchronized record window is incomplete.');
+      const rows=new Map((Array.isArray(old)?old:[]).map(value=>[stableId(value),value]));
+      for(const id of change.removed)rows.delete(String(id));
+      for(const value of change.records)rows.set(stableId(value),value);
+      const order=change.order.map(String);count+=order.length;
+      if(count>500 || new Set(order).size!==order.length || order.some(id=>!rows.has(id)))throw Error('The synchronized record order is incomplete.');
+      windows.set(path,order.map(id=>rows.get(id)));
+    }
+    const hydrate=value=>{
+      if(Array.isArray(value))return value.map(hydrate);
+      if(plainObject(value)){
+        if(Object.keys(value).length===1 && typeof value.__apex_window__==='string'){
+          if(!windows.has(value.__apex_window__))throw Error('A synchronized window is missing.');
+          return windows.get(value.__apex_window__);
+        }
+        const result={};for(const [key,child] of Object.entries(value)){
+          if(['__proto__','constructor','prototype'].includes(key))throw Error('Invalid synchronized metadata.');result[key]=hydrate(child);
+        }return result;
+      }return value;
+    };
+    const payload=hydrate(delta.skeleton);safeBusinessPayload(payload);return payload;
+  }
+  function approvedHeaders(response,ctx,policy) {
+    const h=response.headers;
+    const allowed=['safe','1','approved'].includes(h.get('X-APEX-Business-Cache'));
+    const ds=h.get('X-APEX-Business-Dataset');
+    const scope=h.get('X-APEX-Business-Scope')||h.get('X-APEX-Lookup-Scope');
+    const schema=h.get('X-APEX-Cache-Schema');
+    return allowed && ds===policy.dataset && scope===String(ctx.scope) && schema===String(ctx.schema) && h.get('X-APEX-Workspace')===String(ctx.workspace);
+  }
+  function responseHeaders(response) {
+    const saved={};
+    for(const key of ['Content-Type','ETag','X-APEX-Business-Cache','X-APEX-Business-Dataset','X-APEX-Business-Scope',
+      'X-APEX-Lookup-Scope','X-APEX-Cache-Schema','X-APEX-Workspace','X-APEX-Business-Cursor','X-APEX-Business-Revision']){
+      const value=response.headers.get(key);if(value!==null)saved[key]=value;
+    }
+    return saved;
+  }
+  function hydratedHTML(text,ctx) {
+    if(!text.includes('__APEX_CURRENT_CSRF_TOKEN__'))return text;
+    if(typeof ctx.csrf_token!=='string')throw Error('The current page authorization token must be refreshed.');
+    const token=ctx.csrf_token.replace(/[&<>"']/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
+    return text.split('__APEX_CURRENT_CSRF_TOKEN__').join(token);
+  }
+  function hydratedJSONText(text,ctx) {
+    if(!text.includes('__APEX_CURRENT_CSRF_TOKEN__'))return text;
+    if(typeof ctx.csrf_token!=='string')throw Error('The current page authorization token must be refreshed.');
+    return text.split('__APEX_CURRENT_CSRF_TOKEN__').join(JSON.stringify(ctx.csrf_token).slice(1,-1));
+  }
+  async function hydrationContext(ctx,payload) {
+    if(JSON.stringify(payload).includes('__APEX_CURRENT_CSRF_TOKEN__') && Date.now()-contextTokenUpdatedAt>300000){
+      const next=await getContext();
+      if(endingSession || partition(next)!==partition(ctx))throw requestError('Permissions changed during this request. Search again.',409);
+      return next;
+    }
+    return ctx;
+  }
+  async function displayPayload(payload,ctx){
+    const current=await hydrationContext(ctx,payload);
+    return JSON.parse(hydratedJSONText(JSON.stringify(payload),current));
+  }
+  async function cachedResponse(row,ctx,state='current') {
+    const headers=new Headers(row.headers||{});headers.set('X-APEX-Business-Local',state);
+    headers.delete('Content-Length');headers.delete('Content-Encoding');
+    const current=await hydrationContext(ctx,row.payload);
+    const body=row.format==='html'?hydratedHTML(row.payload,current):hydratedJSONText(JSON.stringify(row.payload),current);
+    const response=new Response(body,{status:200,headers});
+    try{Object.defineProperty(response,'url',{value:row.url});}catch(_){}
+    return response;
+  }
+  async function validBusinessWindow(row,key,ctx,policy) {
+    if(!row || row.key!==key || row.partition!==partition(ctx) || row.dataset!==policy.dataset || row.policySchema!==policy.schema ||
+      (policy.format!=='mixed' && row.format!==(policy.format==='html'?'html':'json')) || !row.etag || typeof row.etag!=='string' || row.etag.length>300 ||
+      typeof row.cursor!=='string' || row.cursor.length>24000 || Date.now()-Number(row.validatedAt)>MAX_AGE ||
+      Number(row.validatedAt)>Date.now()+60000 || !Number.isFinite(Number(row.validatedAt)))return null;
+    if(typeof row.checksum!=='string' || await windowChecksum(row)!==row.checksum)return null;
+    try{
+      if(row.format==='html'){if(typeof row.payload!=='string')return null;}
+      else safeBusinessPayload(row.payload);
+      if(utf8Size(row.payload)>policy.max_bytes)return null;
+    }catch(_){return null;}
+    return row;
+  }
+  function cacheIndicator(state,updatedAt=Date.now()) {
+    let node=document.getElementById('apexBusinessCacheSync');
+    if(!node){
+      const host=document.querySelector('[data-business-cache-status-host], .page-header, main .panel-header, main');
+      if(!host)return;
+      node=document.createElement('small');node.id='apexBusinessCacheSync';node.className='cell-secondary business-cache-sync';
+      node.setAttribute('role','status');node.setAttribute('aria-live','polite');host.appendChild(node);
+    }
+    node.dataset.state=state;node.textContent=state==='cached'?'Saved records · Checking for changes…':
+      state==='syncing'?'Synchronizing records…':state==='error'?'Synchronization unavailable · Reconnect to refresh':
+      `Synchronized ${new Date(updatedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})}`;
+    node.title=`Last updated: ${new Date(updatedAt).toLocaleString()}`;
+  }
+  function authenticationRedirect(response) {
+    if(!response.redirected)return false;
+    try {const url=new URL(response.url,location.href);
+      return url.origin===location.origin && /(?:^|\/)(?:login|logout|sign-in|sign-out)(?:\/|$)/i.test(url.pathname);
+    }catch(_){return false;}
+  }
+  function headerNames(value) {
+    if(!value)return [];
+    let names;try{names=JSON.parse(value);}catch(_){names=value.split(',').map(name=>name.trim());}
+    return Array.isArray(names)?names.filter(name=>typeof name==='string' && name.length<=200).slice(0,200):[];
+  }
+  async function observeResponse(response,requestMethod='GET') {
+    if(authenticationRedirect(response)){
+      enabled=false;context=null;await clearData(false);event('apex:workspace-access-revoked',{workspace,status:401});
+    }
+    if(!['GET','HEAD','OPTIONS'].includes(requestMethod) && new URL(response.url||location.href,location.href).origin===location.origin){
+      const names=new Set(response.ok?headerNames(response.headers.get('X-APEX-Business-Invalidated')):[]);
+      // This header is emitted only after a database commit. A later-stage
+      // error does not undo that commit, so its dependent windows still expire.
+      const groups=new Set(headerNames(response.headers.get('X-APEX-Business-Invalidated-Groups')));
+      if(groups.size){
+        for(const policy of businessPolicies())if(groups.has(policy.dependency_group))names.add(policy.dataset);
+      }
+      if(names.size){
+        await invalidate([...names]);
+        if(groups.size)setTimeout(()=>void checkWatchedRevisions(),0);
+      }
+    }
+    return response;
+  }
+  function throwIfAborted(signal){if(signal?.aborted)throw new DOMException('Request cancelled.','AbortError');}
+  async function readBusiness(url,options={}) {
+    const response=await fetchBusiness(url,options,true);
+    if(!response.ok){let data;try{data=await response.json();}catch(_){}
+      throw requestError(data?.error||data?.message||`The request failed (HTTP ${response.status}).`,response.status);}
+    if(options.watch)registerWatch(url,options,response);
+    return response.json();
+  }
+  async function fetchBusiness(input,options={},explicit=false) {
+    const source=input instanceof Request?input:null;
+    const url=new URL(source?source.url:String(input),location.href);
+    const method=String(options.method||source?.method||'GET').toUpperCase();
+    const publicPolicy=findPolicy(url,method);
+    const signal=options.signal||source?.signal;
+    const requestHeaders=new Headers(options.headers||source?.headers||{});
+    const nativeOptions={...options};
+    for(const key of ['onCached','onUpdated','cacheMode','watch'])delete nativeOptions[key];
+    const live=()=>networkFetch(input,nativeOptions).then(response=>observeResponse(response,method));
+    if(!publicPolicy || (method!=='GET' && !explicit) || requestHeaders.has('Authorization') || options.apexSkipBusinessCache)return live();
+    throwIfAborted(signal);stats.businessReads+=1;
+    let ctx;
+    try{
+      // A default read keeps its local body private until the original route
+      // performs fresh authorization and validates the exact query receipt.
+      // Early preview callbacks additionally require a fresh session context.
+      ctx=typeof options.onCached==='function'?await getContext():(contextFlight?await contextFlight:context||await getContext());
+    }catch(error){
+      if([401,403].includes(error.status))throw error;
+      // A failed context never exposes a stored record. The normal route can
+      // still return an authorized online result.
+      stats.onlineFallbacks+=1;return live();
+    }
+    const policy=findPolicy(url,method,true);
+    if(!policy || !enabled || storageFailed || ctx.enabled===false){stats.onlineFallbacks+=1;return live();}
+    throwIfAborted(signal);
+    const startEpoch=epoch,startDatasetEpoch=datasetEpochs.get(policy.dataset)||0;
+    const checkData=()=>{
+      if(endingSession || epoch!==startEpoch || startDatasetEpoch!==(datasetEpochs.get(policy.dataset)||0) || partition(ctx)!==partition(context||{}))
+        throw requestError('Authorization or business data changed. Repeat the current search.',409);
+    };
+    const check=()=>{throwIfAborted(signal);checkData();};
+    let body=options.body;
+    if(body==null && source && !['GET','HEAD'].includes(method))body=await source.clone().text();
+    if(body!=null && typeof body!=='string')return live();
+    const normalized=new URL(url);normalized.hash='';normalized.searchParams.sort();
+    // Hash the committed scope. Request bodies and CSRF headers are never persisted.
+    let scope;
+    try{
+      const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([method,normalized.href,body||'',policy.schema,['Accept','X-APEX-Preview','X-APEX-Cards-Only','X-APEX-Results','X-Requested-With','X-Invoice-Fragment'].map(key=>requestHeaders.get(key)||'')])));
+      scope=Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,'0')).join('');
+    }catch(_){stats.onlineFallbacks+=1;return live();}
+    const key=`${partition(ctx)}\n${policy.dataset}\n${scope}`;
+    let row=await validBusinessWindow(await readWindow(key),key,ctx,policy);check();
+    if(row){
+      stats.businessHits+=1;cacheIndicator('cached',row.validatedAt);
+      if(!ctx.requires_window_authorization && !policy.requires_window_authorization && typeof options.onCached==='function'){
+        const preview=await displayPayload(row.payload,ctx);check();
+        options.onCached(preview,{state:'cached',dataset:policy.dataset,refreshed_at:new Date(row.validatedAt).toISOString()});
+      }
+    }else stats.businessMisses+=1;
+    const execute=async()=>{
+      const headers=new Headers(requestHeaders);
+      headers.set('X-APEX-Business-Read','1');headers.set('X-APEX-Workspace',workspace);
+      headers.set('X-APEX-Business-Scope',String(ctx.scope));
+      if(!headers.has('Accept'))headers.set('Accept',policy.format==='html'?'text/html':'application/json');
+      if(row?.etag)headers.set('If-None-Match',row.etag);
+      if(row?.cursor)headers.set('X-APEX-Business-Cursor',row.cursor);
+      const controller=new AbortController();
+      const timer=setTimeout(()=>controller.abort(),Math.min(30000,Math.max(5000,Number(policy.timeout_ms)||15000)));
+      const send=()=>networkFetch(url.href,{...nativeOptions,method,body:body||undefined,headers,credentials:'same-origin',cache:'no-store',signal:controller.signal});
+      try{
+        let response=await send();
+        if([401,403].includes(response.status)||authenticationRedirect(response)){
+          const status=authenticationRedirect(response)?401:response.status;
+          enabled=false;context=null;await clearData(false);
+          event('apex:workspace-access-revoked',{workspace,status});throw requestError('Your current session or permissions no longer allow these records.',status);
+        }
+        if(!approvedHeaders(response,ctx,policy)){
+          const scope=response.headers.get('X-APEX-Business-Scope')||response.headers.get('X-APEX-Lookup-Scope');
+          if(response.headers.get('X-APEX-Business-Cache')==='safe' && scope && scope!==String(ctx.scope)){
+            // The route has authorized a different current context. Purge the
+            // prior private partition and verify the new identity before any
+            // current response is delivered; never certify it under old grants.
+            await clearData(false);context=null;contextETag='';
+            const current=await getContext(),currentPolicy=findPolicy(url,method,true);
+            if(!currentPolicy || !approvedHeaders(response,current,currentPolicy))throw requestError('Permissions changed during this request. Search again.',409);
+            let fresh=response;
+            const type=response.headers.get('Content-Type')||'';
+            if(type.includes('text/html') || type.includes('application/json')){
+              const h=new Headers(response.headers);h.delete('Content-Length');h.delete('Content-Encoding');
+              const text=await response.text();
+              fresh=new Response(type.includes('text/html')?hydratedHTML(text,current):hydratedJSONText(text,current),{status:response.status,headers:h});
+            }
+            return {response:fresh,contextChanged:true,contextPartition:partition(current)};
+          }
+          if(response.status===304){
+            headers.delete('If-None-Match');headers.delete('X-APEX-Business-Cursor');
+            return {response:await send()};
+          }
+          return {response};
+        }
+        checkData();
+        if(response.status===304){
+          if(!row){headers.delete('If-None-Match');headers.delete('X-APEX-Business-Cursor');response=await send();}
+          else{
+            stats.businessNotModified+=1;stats.notModified+=1;
+            const incoming=responseHeaders(response);
+            const next={...row,headers:{...row.headers,...incoming},
+              etag:response.headers.get('ETag')||row.etag,
+              cursor:response.headers.get('X-APEX-Business-Cursor')||row.cursor,
+              validatedAt:Date.now(),accessed:Date.now()};
+            // Unrelated source changes can advance a detail receipt without
+            // changing this record. Persist its new revision/cursor once so
+            // later watches don't repeatedly recheck the same source change.
+            const advanced=next.etag!==row.etag || next.cursor!==row.cursor ||
+              next.headers['X-APEX-Business-Revision']!==row.headers?.['X-APEX-Business-Revision'];
+            if(advanced)await writeWindow(next,ctx,startEpoch,startDatasetEpoch);
+            else await touchWindow(next);
+            return {row:next};
+          }
+        }
+        if(!response.ok || response.status!==200 || !approvedHeaders(response,ctx,policy))return {response};
+        const type=response.headers.get('Content-Type')||'';
+        const format=type.includes('text/html')?'html':'json';
+        if(policy.format==='html'?!type.includes('text/html'):policy.format==='mixed'?!type.includes('text/html')&&!type.includes('application/json'):!type.includes('application/json'))return {response};
+        let text=await response.clone().text();stats.responseBytes+=utf8Size(text);
+        if(utf8Size(text)>policy.max_bytes)return {response};
+        let payload;
+        try{
+          payload=format==='html'?text:JSON.parse(text);
+          if(payload?.apex_business_delta===1){
+            try{payload=applyBusinessDelta(payload,row);stats.businessDeltas+=1;}
+            catch(_){
+              headers.delete('If-None-Match');headers.delete('X-APEX-Business-Cursor');response=await send();
+              if(!response.ok || !approvedHeaders(response,ctx,policy))return {response};
+              text=await response.clone().text();stats.responseBytes+=utf8Size(text);
+              if(utf8Size(text)>policy.max_bytes)return {response};payload=JSON.parse(text);
+              if(payload?.apex_business_delta===1)throw Error('A complete synchronized snapshot is required.');
+            }
+          }
+          if(format!=='html')safeBusinessPayload(payload);
+        }catch(error){
+          // A policy mismatch does not break the original online read. A delta
+          // cannot be handed to an unaware legacy consumer, so fail explicitly.
+          if(text.includes('"apex_business_delta"'))throw error;
+          return {response};
+        }
+        const cursor=response.headers.get('X-APEX-Business-Cursor')||'';
+        const etag=response.headers.get('ETag')||'';
+        if(!etag || cursor.length>24000)return {response};
+        const next={key,partition:partition(ctx),dataset:policy.dataset,policySchema:policy.schema,
+          payload,format,headers:responseHeaders(response),cursor,etag,
+          url:url.href,validatedAt:Date.now(),accessed:Date.now()};
+        checkData();await writeWindow(next,ctx,startEpoch,startDatasetEpoch);return {row:next};
+      }finally{clearTimeout(timer);}
+    };
+    if(!businessPending.has(key)){
+      const task=execute();businessPending.set(key,task);
+      task.finally(()=>{if(businessPending.get(key)===task)businessPending.delete(key);}).catch(()=>{});
+    }else stats.shared+=1;
+    try{
+      const outcome=await businessPending.get(key);
+      if(outcome.contextChanged){
+        throwIfAborted(signal);
+        if(endingSession || partition(context||{})!==outcome.contextPartition)throw requestError('Permissions changed during this request. Search again.',409);
+        return outcome.response.clone();
+      }
+      check();
+      if(outcome.row){
+        cacheIndicator('current',outcome.row.validatedAt);
+        const info={state:'current',dataset:policy.dataset,refreshed_at:new Date(outcome.row.validatedAt).toISOString()};
+        if(typeof options.onUpdated==='function'){const fresh=await displayPayload(outcome.row.payload,ctx);check();options.onUpdated(fresh,info);}
+        event('apex:business-cache-updated',{url:url.href,dataset:policy.dataset,...info});
+        const response=await cachedResponse(outcome.row,ctx);check();return response;
+      }
+      return outcome.response.clone();
+    }catch(error){cacheIndicator('error',row?.validatedAt||Date.now());throw error;}
+  }
+  // Only server-registered read routes enter the cache. Every mutation travels
+  // directly to its existing authoritative transaction service.
+  window.fetch=function(input,init){return fetchBusiness(input,init||{},false);};
+
+  const watchedReads=new Map();
+  let watchFlight=null;
+  function watchKey(url,options){return JSON.stringify([new URL(url,location.href).href,options.method||'GET',options.body||'']);}
+  function registerWatch(url,options,response){
+    const dataset=response.headers.get('X-APEX-Business-Dataset'),revision=response.headers.get('X-APEX-Business-Revision');
+    if(!dataset || !revision || options.signal?.aborted || typeof options.onUpdated!=='function')return;
+    const key=watchKey(url,options);
+    watchedReads.set(key,{url,options:{...options,onCached:undefined,watch:false},dataset,revision});
+    options.signal?.addEventListener('abort',()=>watchedReads.delete(key),{once:true});
+  }
+  function unwatch(url){
+    const resolved=new URL(url,location.href).href;
+    for(const [key,entry] of watchedReads)if(new URL(entry.url,location.href).href===resolved)watchedReads.delete(key);
+  }
+  async function checkWatchedRevisions(){
+    if(watchFlight || !watchedReads.size || !enabled || storageFailed || endingSession || document.visibilityState==='hidden' || navigator.onLine===false)return;
+    watchFlight=(async()=>{
+      const groups=[...new Set([...watchedReads.values()].map(entry=>entry.dataset))];
+      for(let offset=0;offset<groups.length;offset+=32){
+        const url=new URL(config.revisionsUrl||sessionUrl.replace(/\/session\/?$/,'/revisions'),location.href);
+        for(const dataset of groups.slice(offset,offset+32))url.searchParams.append('dataset',dataset);
+        const {data}=await fetchBounded(url);
+        if(!context || data.scope!==context.scope || data.workspace!==context.workspace || String(data.schema)!==String(context.schema)){
+          context=null;enabled=false;await clearData(false);event('apex:business-cache-invalidated',{reason:'authorization'});return;
+        }
+        const changed=[];
+        for(const [key,entry] of watchedReads){
+          const revision=data.revisions?.[entry.dataset];
+          if(revision==null || String(revision)===entry.revision)continue;
+          changed.push(entry.dataset);
+          try{
+            const response=await fetchBusiness(entry.url,entry.options,true);
+            if(response.ok && watchedReads.get(key)===entry){
+              const next=response.headers.get('X-APEX-Business-Revision');if(next)entry.revision=next;
+            }
+          }catch(error){if(error.name!=='AbortError')event('apex:business-cache-sync-error',{dataset:entry.dataset,message:error.message});}
+        }
+        if(changed.length)event('apex:business-cache-invalidated',{reason:'remote-change',datasets:[...new Set(changed)]});
+      }
+    })().catch(async error=>{
+      if([401,403].includes(error.status)){context=null;enabled=false;await clearData(false);event('apex:workspace-access-revoked',{workspace,status:error.status});}
+    }).finally(()=>{watchFlight=null;});
+    await watchFlight;
+  }
+  const watchTimer=window.setInterval(()=>void checkWatchedRevisions(),30000);
+  listen(window,'focus',()=>void checkWatchedRevisions());
+  listen(document,'visibilitychange',()=>{if(document.visibilityState==='visible')void checkWatchedRevisions();});
+
+  function navigationHint(value) {
+    try {
+      const path=workspace==='life'?'/life':'/';
+      document.cookie=`apex_business_cache_${workspace}=${value?'1':'0'}; Path=${path}; Max-Age=${value?31536000:0}; SameSite=Lax${location.protocol==='https:'?'; Secure':''}`;
+    }catch(_){/* A cookie is only a performance hint; it never authorizes data. */}
+  }
+  async function releaseForNavigation() {
+    // Used only by the empty, server-authorized navigation loader. It has no
+    // business module globals. The replacement document starts normal scripts
+    // once, while the validated IndexedDB windows remain on this trusted device.
+    endingSession=true;epoch+=1;enabled=false;lifecycle.abort();
+    clearInterval(watchTimer);watchedReads.clear();businessPending.clear();pending.clear();
+    try{channel?.close();}catch(_){}
+    try{const db=await databaseFlight;db?.close();}catch(_){}
+    databaseFlight=null;contextFlight=null;context=null;contextETag='';
+    window.fetch=networkFetch;
+    delete window.ApexBrowserCache;
+  }
   async function clearData(broadcast = true) {
-    epoch += 1;
+    epoch += 1;retainedPartition=null;watchedReads.clear();
     event('apex:lookup-cache-invalidated',{reason:'cleared'});
+    event('apex:business-cache-invalidated',{reason:'cleared'});
     if (broadcast) announce({type:'clear'});
     if(storageFailed){
       const db=await databaseFlight;try{db?.close();}catch(_){}databaseFlight=null;
@@ -349,50 +881,82 @@
     }else await sweep(() => true);
     updateControls();
   }
-  async function invalidate(datasets = Object.keys(FIELDS),broadcast = true) {
-    const names = datasets.filter(name => Object.hasOwn(FIELDS,name));
-    for(const name of names) datasetEpochs.set(name,(datasetEpochs.get(name)||0)+1);
-    for(const key of pending.keys())if(names.some(name=>key.includes(`\n${name}\n`)))pending.delete(key);
-    await sweep(row => names.includes(row.dataset));
+  async function invalidate(datasets = [...Object.keys(FIELDS),...businessPolicies().map(policy=>policy.dataset)],broadcast = true,identity = null) {
+    const requested=typeof datasets==='string'?[datasets]:Array.isArray(datasets)?datasets:[];
+    if(!requested.length)return;
+    if(!context){try{await getContext();}catch(_){return;}}
+    const active={workspace,owner:ownerKey(context),deployment:String(context.deployment)};
+    if(identity && (identity.workspace!==active.workspace || identity.owner!==active.owner || identity.deployment!==active.deployment))return;
+    const names = [...new Set(requested.filter(name => typeof name==='string' && (Object.hasOwn(FIELDS,name) || businessPolicies().some(policy=>policy.dataset===name))))];
+    if(!names.length)return;
+    for(const name of names)datasetEpochs.set(name,(datasetEpochs.get(name)||0)+1);
+    for(const queue of [pending,businessPending])for(const key of queue.keys())if(names.some(name=>key.includes(`\n${name}\n`)))queue.delete(key);
+    await sweep(row=>{
+      let deployment=row.deployment;
+      if(!deployment){try{deployment=JSON.parse(row.partition)[0];}catch(_){return false;}}
+      return row.workspace===active.workspace && row.owner===active.owner && String(deployment)===active.deployment && names.includes(row.dataset);
+    });
     event('apex:lookup-cache-invalidated',{reason:'changed',datasets:names});
-    if (broadcast) announce({type:'invalidate',datasets:names});
+    event('apex:business-cache-invalidated',{reason:'changed',datasets:names});
+    if (broadcast) announce({type:'invalidate',datasets:names,...active});
   }
   async function setEnabled(value) {
     const ctx = await getContext();
     if(value && (ctx.enabled===false || ctx.available===false)){enabled=false;await clearData();updateControls();return false;}
     try { window.ApexWorkspaceStorage.local.setItem(preferenceKey(ctx),value ? '1' : '0'); }
     catch (_) { failure('This browser cannot save a trusted-device preference. Online lookups remain available.'); enabled=false; updateControls(); return false; }
-    enabled = Boolean(value); storageFailed=false; storageMessage='';
+    const hadStorageFailure=storageFailed;
+    enabled = Boolean(value);navigationHint(enabled);storageFailed=false; storageMessage='';
     if (!enabled) await clearData();
-    else { databaseFlight=null; await retainOnly(ctx); }
+    else {
+      if(hadStorageFailure){databaseFlight=null;retainedPartition=null;}
+      if(!await dbOpen()){enabled=false;navigationHint(false);updateControls();return false;}
+      await respectQuota(); await retainOnly(ctx);
+    }
     updateControls(); return enabled && !storageFailed;
   }
   async function usage() {
-    if (!context || !enabled || storageFailed) return {queries:0,bytes:0};
-    return await storage((store,done) => { const req=store.getAll(null,MAX_QUERIES+1);
-      req.onsuccess=()=>{const rows=(req.result||[]).filter(row=>row.partition===partition(context));done({queries:rows.length,bytes:rows.reduce((n,row)=>n+Number(row.bytes||0),0)});}; }) || {queries:0,bytes:0};
+    const amounts=(!context || !enabled || storageFailed)?{queries:0,bytes:0}:await metadataUsage();
+    return {...amounts,max_bytes:capacityMB*1024*1024,effective_max_bytes:effectiveBytes,capacity_mb:capacityMB};
+  }
+  async function setCapacity(value) {
+    const choice=Number(value);if(!CAPACITIES_MB.includes(choice))throw Error('Choose an available local cache capacity.');
+    const ctx=await getContext();
+    try {window.localStorage.setItem(sizePreferenceKey(ctx),String(choice));}
+    catch(_){throw Error('This browser cannot save the device cache capacity.');}
+    capacityMB=choice;await respectQuota();await trimToLimit();updateControls();return usage();
   }
   function updateControls() {
     const checkbox=document.getElementById('browserCacheTrusted'),status=document.getElementById('browserCacheStatus');
+    const size=document.getElementById('browserCacheCapacity');
     if (checkbox) {checkbox.checked=enabled;checkbox.disabled=!context || context.enabled===false || context.available===false;}
-    if (!status) return;
-    if (!context) status.textContent='Checking the current session and permissions…';
-    else if (storageFailed) status.textContent=storageMessage;
-    else if (!enabled) status.textContent='Private lookup storage is off on this browser. The ERP uses current online lookups.';
-    else status.textContent='Enabled for this account on this browser. Saved lookups are checked online before use.';
+    if(size){size.value=String(capacityMB);size.disabled=!context;}
+    if(status){
+      if (!context) status.textContent='Checking the current session and permissions…';
+      else if (storageFailed) status.textContent=storageMessage;
+      else if (!enabled) status.textContent='Local business-data storage is off. APEX uses current online records.';
+      else status.textContent='Enabled on this trusted device. Cached records are read-only and verified against current authorization.';
+    }
+    const usageLabel=document.getElementById('browserCacheUsage');
+    if(usageLabel && !controlFlight){
+      controlFlight=usage().then(data=>{
+        usageLabel.textContent=`${(data.bytes/1048576).toFixed(2)} MB used / ${data.capacity_mb} MB maximum · ${data.queries} saved query windows`+
+          (data.effective_max_bytes<data.max_bytes?' · Browser quota may lower the available capacity.':'');
+      }).finally(()=>{controlFlight=null;});
+    }
   }
   channel?.addEventListener('message',message=>{
     if (message.data?.type==='clear') {enabled=false;void clearData(false);}
     if (message.data?.type==='logout') {endingSession=true;enabled=false;void clearData(false);}
-    if (message.data?.type==='invalidate') void invalidate(message.data.datasets||[],false);
+    if (message.data?.type==='invalidate' && message.data.workspace===workspace) void invalidate(message.data.datasets||[],false,message.data);
   });
   // Every explicit lookup remains server-authorized; focus does not download or repaint results.
-  document.addEventListener('visibilitychange',()=>{
+  listen(document,'visibilitychange',()=>{
     if(document.visibilityState==='hidden')event('apex:lookup-cache-revalidating');
   });
-  window.addEventListener('offline',()=>event('apex:lookup-cache-invalidated',{reason:'connection'}));
-  window.addEventListener('apex:business-saved',ev=>{if(Array.isArray(ev.detail?.lookupDatasets)) void invalidate(ev.detail.lookupDatasets);});
-  window.addEventListener('apex:workspace-access-revoked',ev=>{
+  listen(window,'offline',()=>event('apex:lookup-cache-invalidated',{reason:'connection'}));
+  listen(window,'apex:business-saved',ev=>{const names=[ev.detail?.lookupDatasets,ev.detail?.datasets].flatMap(value=>typeof value==='string'?[value]:Array.isArray(value)?value:[]);if(names.length)void invalidate(names);});
+  listen(window,'apex:workspace-access-revoked',ev=>{
     if (ev.detail?.workspace && ev.detail.workspace !== workspace) return;
     // Notification polling may discover revocation before another lookup.
     // Invalidate outstanding reads and purge immediately without waiting for
@@ -401,18 +965,19 @@
     event('apex:lookup-cache-invalidated',{reason:'authorization'});
     void clearData(false);
   });
-  window.addEventListener('apex:workspace-transition-start',()=>{
-    // Clear currently displayed private options before the destination shell
-    // starts. A cancelled confirmation never emits this event.
-    context=null;enabled=false;epoch+=1;
+  listen(window,'apex:workspace-transition-start',()=>{
+    // Invalidate the visible source immediately. Dormant windows owned by the
+    // same shared login remain isolated and need destination authorization
+    // before they can be used. No other workspace data is exposed here.
+    context=null;contextETag='';enabled=false;epoch+=1;retainedPartition=null;watchedReads.clear();
     event('apex:lookup-cache-invalidated',{reason:'workspace'});
-    void clearData(false);
+    event('apex:business-cache-invalidated',{reason:'workspace'});
   });
-  window.addEventListener('apex:workspace-transition-return',()=>{
+  listen(window,'apex:workspace-transition-return',()=>{
     context=null;contextFlight=null;lastRefresh=0;
     // The next explicit lookup obtains the destination context.
   });
-  document.addEventListener('submit',ev=>{
+  listen(document,'submit',ev=>{
     const form=ev.target;
     if(!(form instanceof HTMLFormElement) || new URL(form.action,location.href).pathname!==logoutPath || form.dataset.cacheLogoutReady==='1') return;
     ev.preventDefault();endingSession=true;enabled=false;epoch+=1;
@@ -429,15 +994,18 @@
       try{await setEnabled(input.checked);}catch(error){const status=document.getElementById('browserCacheStatus');if(status)status.textContent=error.message;}
       finally{updateControls();}
     });
+    document.getElementById('browserCacheCapacity')?.addEventListener('change',async ev=>{
+      try{await setCapacity(ev.target.value);}catch(error){const status=document.getElementById('browserCacheStatus');if(status)status.textContent=error.message;}
+    });
     document.getElementById('browserCacheClear')?.addEventListener('click',async()=>{
-      await clearData();const status=document.getElementById('browserCacheStatus');if(status)status.textContent='Saved lookup data cleared. Your server-stored table layouts are unchanged.';
+      await clearData();const status=document.getElementById('browserCacheStatus');if(status)status.textContent='Saved business data cleared. Your table layouts remain saved in APEX.';
     });
     if(document.getElementById('browserCacheTrusted')){
-      try{await getContext();}catch(error){const status=document.getElementById('browserCacheStatus');if(status)status.textContent='Lookup caching is unavailable. Normal online ERP access remains available.';}
+      try{await getContext();}catch(error){const status=document.getElementById('browserCacheStatus');if(status)status.textContent='Local caching is unavailable. Normal online ERP access remains available.';}
     }
   }
-  window.ApexBrowserCache=Object.freeze({lookup,getContext,setEnabled,clear:clearData,invalidate,usage,
+  window.ApexBrowserCache=Object.freeze({lookup,read:readBusiness,fetch:fetchBusiness,unwatch,releaseForNavigation,getContext,setEnabled,setCapacity,clear:clearData,invalidate,usage,
     diagnostics:()=>({...stats,enabled,storageFailed,schema:context?.schema,partition:context?partition(context):null,
-      bounds:{max_queries:MAX_QUERIES,max_bytes:MAX_BYTES,max_age_hours:24}})});
-  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot,{once:true});else void boot();
+      bounds:{max_bytes:capacityMB*1024*1024,effective_max_bytes:effectiveBytes,capacities_mb:CAPACITIES_MB,max_age_hours:24}})});
+  if(document.readyState==='loading')listen(document,'DOMContentLoaded',boot,{once:true});else void boot();
 })();

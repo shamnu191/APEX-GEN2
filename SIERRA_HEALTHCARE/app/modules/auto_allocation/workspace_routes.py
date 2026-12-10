@@ -5,6 +5,8 @@ from io import BytesIO
 
 from flask import current_app, jsonify, request, send_file, url_for
 from flask_login import current_user, login_required
+from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.security import permission_required, module_permissions
@@ -44,7 +46,17 @@ def _handled(function):
             db.session.rollback(); return jsonify(ok=False,message=str(exc)),403
         except ValueError as exc:
             db.session.rollback(); return jsonify(ok=False,message=str(exc)),409 if isinstance(exc,legacy.ProposalChanged) else 400
+        except DBAPIError as exc:
+            db.session.rollback()
+            if getattr(exc.orig, 'sqlstate', None) == '57014' or getattr(exc.orig, 'pgcode', None) == '57014':
+                return jsonify(ok=False,message='The allocation search exceeded its query limit. Narrow the filters and press Search again.'),503
+            raise
     return wrapped
+
+
+def _read_timeout(milliseconds):
+    if db.session.get_bind().dialect.name == 'postgresql':
+        db.session.execute(select(func.set_config('statement_timeout', str(milliseconds), True)))
 
 
 def _review_commit(plan, **extra):
@@ -67,13 +79,25 @@ def register_workspace(bp):
     @login_required
     @view
     @_handled
-    def workspace_options():return jsonify(ok=True,**queries.options(current_user))
+    def workspace_options():
+        _read_timeout(8000)
+        return jsonify(ok=True,**queries.options(current_user))
+
+    @bp.post(BASE + '/filter-options')
+    @login_required
+    @view
+    @_handled
+    def workspace_filter_options():
+        _read_timeout(8000)
+        return jsonify(ok=True,**queries.options(current_user,_body()))
 
     @bp.post(BASE + '/demand')
     @login_required
     @view
     @_handled
-    def workspace_demand():return jsonify(ok=True,**queries.demand(current_user,_body()))
+    def workspace_demand():
+        _read_timeout(30000)
+        return jsonify(ok=True,**queries.demand(current_user,_body()))
 
     @bp.post(BASE + '/po-lines')
     @login_required

@@ -208,6 +208,8 @@
   "SIERRA_HEALTHCARE/migrations/versions/20261209_0295_user_access.py": "e3ac05e47d1e8cd56008e9e7f190b1c8b77b5d823d0a1a37a5b018d3e97e93be",
   "SIERRA_HEALTHCARE/migrations/versions/20261209_0296_e_inv_number.py": "8080f9a618dccefd9bd6d4c6b35868126942315936c675701cfb414f35a4ca8b",
   "SIERRA_HEALTHCARE/migrations/versions/20261210_0301_approval_area.py": "d65c39c9009fcfdbf8c5b95b4ec938c44b48d71420db29e1128c833f79beac4f",
+  "SIERRA_HEALTHCARE/migrations/versions/20261210_0304_business_cache.py": "4b65d451bc0e4547b2115c90bdc072129b986c60bf2a76ce173db03a09e29f76",
+  "SIERRA_HEALTHCARE/migrations/versions/20261210_0304_invoice_remarks.py": "ce94b01ad697a53f7dc355c06f6bfe99b66a2c492dab40eb35a9e267d38b8407",
   "SIERRA_HEALTHCARE/migrations_life/env.py": "6b159ec8edd093b50b84a7680892d49945a1e2252e4ab1293c41412a832cb6c4",
   "SIERRA_HEALTHCARE/migrations_life/schema/life_0001_business.sql": "0a208dc384dee39cfe95aa5f0102ec606e79de1ce01ccd3d95a85562a074078a",
   "SIERRA_HEALTHCARE/migrations_life/schema/life_0001_extensions.sql": "654219d213b9ca2863cacc4e7cf951c4a7fae093734b8bc773c7e9c9e1c37ac8",
@@ -374,6 +376,9 @@
   "SIERRA_LIFE/migrations_life/versions/life_0016_item_units.py": "df8e8a44e92ec0a5ff469ea8549f55f2e82d3b6212997d0808dce3600162ad8a",
   "SIERRA_LIFE/migrations_life/versions/life_0017_shipment_arrival.py": "848c775029e6477e242ab94aa226989124efbbc8021d177a9450ae5f9d52d687",
   "SIERRA_LIFE/migrations_life/versions/life_0018_user_access.py": "875bf5388f4e95af56661cbd27d2b5fa5be3cad35312cd44f56ffa8b8a022f2d",
+  "SIERRA_LIFE/migrations_life/versions/life_0019_business_cache.py": "43fa2ba34b16f1f61207355c56cb4629ac9b748766187ac7585bd46d0ceea771",
   "apex_runtime/access_migration_0295.py": "98e32614a2a301b2837094c65157b0730c29ce03876a5477a1034bc084b1c577",
-  "apex_runtime/catalog_data/access_0295.json": "86dfd8168a4daca3bb07cf1d1c6807df9ca8f315d7de5e481deb00bebd7513c8"
+  "apex_runtime/business_cache_migration_0304.py": "ca3966731e0e0cc3a5fc07630bb6cc0a441c780c454befbb6a9e9f8280819dec",
+  "apex_runtime/catalog_data/access_0295.json": "86dfd8168a4daca3bb07cf1d1c6807df9ca8f315d7de5e481deb00bebd7513c8",
+  "apex_runtime/catalog_data/business_cache_sources_0304.json": "6039eafcfeef31eef6bfb1c8af1fdf3c1e8e7afd3ab3b4aa7d49852852b7def5"
 }

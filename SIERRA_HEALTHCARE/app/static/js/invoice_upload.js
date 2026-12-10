@@ -13,7 +13,7 @@
   let preview = null, cacheToken = '', token = '', validatedFile = null;
   let busy = false, dirty = false, committed = false, confirming = false, pendingToken = '';
   let options = {invoice_classification: '', opening_modes: {}, opening_default: {}};
-  const previewKeys = ['invoice_number', 'po_type', 'invoice_qty', 'value', 'gr_received', 'nupco_gr_number', 'nupco_invoice_number', 'references', 'payment_status', 'payment_date', 'invoice_date', 'currency', 'import_action', 'status_error', 'items'];
+  const previewKeys = ['invoice_number', 'po_type', 'invoice_qty', 'value', 'gr_received', 'nupco_gr_number', 'nupco_invoice_number', 'references', 'payment_status', 'payment_date', 'invoice_date', 'currency', 'remarks', 'import_action', 'status_error', 'items'];
   const amount = value => {
     if (value == null || value === '') return '—';
     const parts = String(value).split('.');
@@ -122,7 +122,7 @@
       const total=data.money_hidden?'Restricted':[amount(row.total_value),row.net_value!=null?'Net '+amount(row.net_value):'',row.vat_value!=null?'VAT '+amount(row.vat_value):''].filter(Boolean).join('\n');
       const values=[row.invoice_number,row.operation_label || row.po_type,amount(row.invoice_qty ?? row.effective_qty),total,parentGR(row),
         row.nupco_gr_number || refs.nupco_gr_number || refs.gr_number,row.nupco_invoice_number || refs.nupco_invoice_number,
-        references(otherRefs,[],row.invoice_classification==='HISTORICAL'),parentPayment(row),date(row.payment_date || refs.payment_date),date(row.invoice_date),row.currency,
+        references(otherRefs,[],row.invoice_classification==='HISTORICAL'),parentPayment(row),date(row.payment_date || refs.payment_date),date(row.invoice_date),row.currency,row.remarks,
         row.action,(row.errors?.length?row.errors:row.warnings?.length?['Valid',...row.warnings]:['Valid']).join('\n')];
       values.forEach((value,index)=>{const key=previewKeys[index],cell=makeCell(value,['invoice_qty','value'].includes(key)?'invoice-excel-number':'invoice-excel-wrap');cell.id=id+'-'+key;cell.dataset.layoutColumn=key;tr.append(cell);});
       const itemCell=document.createElement('td');itemCell.id=id+'-items';itemCell.dataset.layoutColumn='items';itemCell.className='invoice-excel-wrap';
@@ -152,10 +152,10 @@
     const note=document.createElement('p');note.className='cell-secondary';note.textContent='Combined uploaded quantities include all invoices against the same canonical PO line in this workbook. Available Financial Qty uses invoiceable or unmatched opening quantity, according to the selected treatment.';host.append(note);
     const wrap=document.createElement('div');wrap.className='table-wrap invoice-excel-item-scroll';wrap.tabIndex=0;wrap.setAttribute('aria-label','Item quantities for invoice '+invoice.invoice_number);
     const table=document.createElement('table');table.id=id+'-items-table';table.className='erp-table';table.dataset.layoutEligible='false';
-    const columns=[['row','Excel Row'],['po','PO Number'],['line','PO Line'],['item','Item'],['po_type','PO Type'],['qty','Row Qty'],['combined','Combined Uploaded Qty'],['available','Available Financial Qty'],['price','Unit Price'],['vat','VAT %'],['total','Total Incl. VAT'],['action','Action'],['validation','Validation']];
+    const columns=[['row','Excel Row'],['po','PO Number'],['line','PO Line'],['item','Item'],['po_type','PO Type'],['qty','Row Qty'],['combined','Combined Uploaded Qty'],['available','Available Financial Qty'],['price','Unit Price'],['vat','VAT %'],['total','Total Incl. VAT'],['remarks','Remarks'],['action','Action'],['validation','Validation']];
     const heading=table.createTHead().insertRow();columns.forEach(([key,label])=>{const th=document.createElement('th');th.id=id+'-item-head-'+key;th.scope='col';th.textContent=label;heading.append(th);});
     const body=table.createTBody();for(const row of data.rows || []){const tr=body.insertRow();tr.id=id+'-source-row-'+row.excel_row;tr.dataset.sourceLineId=row.operations_line_id || '';tr.dataset.invoiceLineId=row.invoice_line_id || '';tr.dataset.importAction=row.action_key || '';
-      const values=[row.excel_row,row.po_number,row.line_number,[row.item_name,row.item_code?'Item: '+row.item_code:'',row.nupco_code?'NUPCO: '+row.nupco_code:''].filter(Boolean).join('\n'),row.po_type,amount(row.row_invoice_qty ?? row.invoice_qty),[amount(row.combined_uploaded_qty),row.repeated_line?'Repeated source line · this invoice '+amount(row.combined_invoice_line_qty):'',row.combined_additional_qty!=null?'Additional financial qty '+amount(row.combined_additional_qty):'',row.contributing_excel_rows?.length?'Contributing rows '+row.contributing_excel_rows.slice(0,12).join(', ')+(Number(row.contributing_row_count||row.contributing_excel_rows.length)>12?' (+'+amount(Number(row.contributing_row_count||row.contributing_excel_rows.length)-12)+' more)':''):''].filter(Boolean).join('\n'),[amount(row.invoice_mode==='HISTORICAL'||row.opening_mode==='HISTORICAL'?row.available_opening_qty:row.available_invoiceable_qty??row.invoiceable_qty??row.remaining_qty),openingTreatment(row)].filter(Boolean).join('\n'),data.money_hidden?'Restricted':amount(row.net_unit_price),data.money_hidden?'Restricted':amount(row.vat_rate),data.money_hidden?'Restricted':amount(row.total_value),row.action,(row.errors?.length?row.errors:row.warnings?.length?['Valid',...row.warnings]:['Valid']).join('\n')];
+      const values=[row.excel_row,row.po_number,row.line_number,[row.item_name,row.item_code?'Item: '+row.item_code:'',row.nupco_code?'NUPCO: '+row.nupco_code:''].filter(Boolean).join('\n'),row.po_type,amount(row.row_invoice_qty ?? row.invoice_qty),[amount(row.combined_uploaded_qty),row.repeated_line?'Repeated source line · this invoice '+amount(row.combined_invoice_line_qty):'',row.combined_additional_qty!=null?'Additional financial qty '+amount(row.combined_additional_qty):'',row.contributing_excel_rows?.length?'Contributing rows '+row.contributing_excel_rows.slice(0,12).join(', ')+(Number(row.contributing_row_count||row.contributing_excel_rows.length)>12?' (+'+amount(Number(row.contributing_row_count||row.contributing_excel_rows.length)-12)+' more)':''):''].filter(Boolean).join('\n'),[amount(row.invoice_mode==='HISTORICAL'||row.opening_mode==='HISTORICAL'?row.available_opening_qty:row.available_invoiceable_qty??row.invoiceable_qty??row.remaining_qty),openingTreatment(row)].filter(Boolean).join('\n'),data.money_hidden?'Restricted':amount(row.net_unit_price),data.money_hidden?'Restricted':amount(row.vat_rate),data.money_hidden?'Restricted':amount(row.total_value),row.remarks,row.action,(row.errors?.length?row.errors:row.warnings?.length?['Valid',...row.warnings]:['Valid']).join('\n')];
       values.forEach((value,index)=>{const key=columns[index][0],cell=makeCell(value,['qty','price','vat','total'].includes(key)?'invoice-excel-number':'invoice-excel-wrap');cell.id=tr.id+'-'+key;tr.append(cell);});
     }
     if(!(data.rows||[]).length){const tr=body.insertRow(),cell=tr.insertCell();cell.colSpan=columns.length;cell.textContent='No item rows are available for this invoice.';}
@@ -191,7 +191,7 @@
     $('invoiceExcelIssuesHelp').textContent = `${amount(data.error_count || 0)} issue(s) across the workbook. ${data.errors_truncated ? 'The first 200 issues on this page are shown. ' : ''}Filter by Validation issues to inspect all affected rows.${Number(data.error_count) > 10000 ? ' The Excel error download contains the first 10,000 issues and reports the complete error count.' : ''}`;
     $('invoiceExcelErrorDownload').hidden = !Number(data.error_count || 0);
     const stats = data.summary || {}, metrics = $('invoiceExcelMetrics'); metrics.replaceChildren();
-    [['Total rows',data.line_count],['Valid rows',data.valid_rows],['Invalid rows',data.invalid_rows],['New invoices',stats.new_invoices],['Existing updates',stats.proposed_updates],['Repeated-line warnings',stats.repeated_rows ?? stats.duplicate_rows],['Validation issues',data.error_count]]
+    [['Total rows',data.line_count],['Valid rows',data.valid_rows],['Invalid rows',data.invalid_rows],['New invoices',stats.new_invoices],['Existing updates',stats.proposed_updates],['New remarks',stats.new_remarks],['Repeated-line warnings',stats.repeated_rows ?? stats.duplicate_rows],['Validation issues',data.error_count]]
       .forEach(([label,value],index) => metric(metrics,`invoiceExcelMetric-${index}`,label,value,[2,6].includes(index)));
     $('invoiceExcelSummary').textContent = [data.invoice_classification_label ? 'Invoice Classification: '+data.invoice_classification_label : '',
       `${amount(stats.existing_invoices || 0)} existing invoice(s) · ${amount(stats.new_lines || 0)} new line(s) · ${amount(stats.unchanged_rows || 0)} unchanged line(s)`,data.message || data.error || ''].filter(Boolean).join(' · ');
@@ -307,9 +307,11 @@
     $('invoiceExcelConfirmFile').textContent = preview?.file_name || validatedFile.name;
     $('invoiceExcelConfirmClassification').textContent = 'Invoice Classification: '+preview.invoice_classification_label;
     const stats = preview.summary || {}, host = $('invoiceExcelConfirmSummary'); host.replaceChildren();
-    [['Workbook rows',preview.line_count],['New invoices',stats.new_invoices],['Existing updates',stats.proposed_updates],['New lines',stats.new_lines],['Repeated-line warnings',stats.repeated_rows ?? stats.duplicate_rows],['New line quantity',stats.new_quantity]]
+    [['Workbook rows',preview.line_count],['New invoices',stats.new_invoices],['Existing updates',stats.proposed_updates],['New remarks',stats.new_remarks],['New lines',stats.new_lines],['Repeated-line warnings',stats.repeated_rows ?? stats.duplicate_rows],['New line quantity',stats.new_quantity]]
       .forEach(([label,value],index) => metric(host,`invoiceExcelConfirmMetric-${index}`,label,value));
-    $('invoiceExcelConfirmFinancial').textContent = Number(preview.opening_requirement_count)
+    $('invoiceExcelConfirmFinancial').textContent = Number(stats.remarks_only_rows)===Number(preview.line_count)
+      ? 'Only independent invoice remarks will change. Quantities, workflow, payment and stock remain unchanged.'
+      : Number(preview.opening_requirement_count)
       ? 'The reviewed opening balance treatments will be applied separately from Historical / New classification. Physical delivery records remain unchanged.'
       : 'These new invoice quantities are financially counted against their actual Sales PO lines, including Historical invoices on fully open POs.';
     dialog.showModal();

@@ -86,6 +86,17 @@ def invalid(error):
 @login_required
 @view
 def list_holdings():
+    if request.args.get('_facets') == '1':
+        from SIERRA_HEALTHCARE.app.core.facets import Facet,enum,render_facets
+        from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHolding as Holding
+        from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.reporting import apply_holding_filters
+        def metadata(values):
+            filters=holding_filter_values(values);filters['status']=''
+            statement=select(Holding.id).join(Warehouse,Warehouse.id==Holding.warehouse_id)\
+                .where(Holding.id.in_(select(Origin.holding_id)))
+            return apply_holding_filters(statement,None,filters)
+        return render_facets(metadata,{'warehouse_id':Facet(Holding.warehouse_id,Warehouse.warehouse_code),
+            'status':enum(*STATES)})
     filters = holding_filter_values(request.args)
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHolding as Holding
     from SIERRA_HEALTHCARE.app.core.pagination import Page, paginate

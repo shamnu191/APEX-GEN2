@@ -8,6 +8,7 @@ The caller is the existing authenticated/authorized page route.
 """
 
 from apex_runtime.sql_cte import materialized_cte
+from apex_runtime.smart_filters import metadata_args, cascade_args
 from datetime import date
 from dataclasses import dataclass
 from flask import jsonify, request, current_app
@@ -56,18 +57,24 @@ def _nest_facet_ctes(statement, shared_ctes=()):
 
 def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_jit=False):
     args = dict(request.args if args is None else args)
+    smart = args.get('_smart') == '1'
     wanted = {k for k in str(args.pop('_facet_fields', '')).split(',') if k}
     args.pop('_facets', None)
+    if smart:args = metadata_args(args)
     for key in ('page', 'po_page', 'item_page', 'invoice_page', 'invoice_item_page', 'po_id', 'selected_invoice'):
         args.pop(key, None)
     parts = []
     included = {}
+    fixed = {}
     for key, definition in definitions.items():
         if wanted and key not in wanted:
             continue
         included[key] = definition
-        other = {k: v for k, v in args.items() if k not in (key, *definition.aliases)}
+        other = cascade_args(args,key,definition.aliases) if smart else {k: v for k, v in args.items() if k not in (key, *definition.aliases)}
         other[key] = definition.clear_value
+        if definition.values and smart:
+            fixed[key] = [{'value':value,'label':label} for value,label in definition.values]
+            continue
         if definition.values:
             for value, label in definition.values:
                 candidate = builder({**other, key: value}).order_by(None).limit(None).offset(None)
@@ -87,9 +94,15 @@ def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_ji
                 bounded = union(select(bounded.c.value, bounded.c.label),
                     select(source.c.value, source.c.label).where(source.c.value == selected)).subquery()
             parts.append(select(literal(key).label('facet'), bounded.c.value, bounded.c.label))
-    matching = builder(args).order_by(None).limit(None).offset(None)
-    _nest_facet_ctes(matching, shared_ctes)
-    parts.append(select(literal('__matches__').label('facet'), literal('1').label('value'), literal('').label('label')).where(matching.exists()))
+    if not smart:
+        matching = builder(args).order_by(None).limit(None).offset(None)
+        _nest_facet_ctes(matching, shared_ctes)
+        parts.append(select(literal('__matches__').label('facet'), literal('1').label('value'), literal('').label('label')).where(matching.exists()))
+    if not parts:
+        response = jsonify(ok=True,options=fixed,has_matches=None,truncated=False,
+            metadata_only=True,complete={key:True for key in fixed},fixed_fields=list(fixed))
+        response.headers['Cache-Control'] = 'no-store'
+        return response
     statement = union_all(*parts) if len(parts) > 1 else parts[0]
     if shared_ctes:
         statement = statement.add_cte(*shared_ctes)
@@ -100,10 +113,12 @@ def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_ji
     if disable_jit and db.session.get_bind().dialect.name == 'postgresql':
         previous_jit = db.session.scalar(select(func.current_setting('jit')))
         db.session.execute(select(func.set_config('jit', 'off', True)))
+    if smart and db.session.get_bind().dialect.name == 'postgresql':
+        db.session.execute(select(func.set_config('statement_timeout','8000',True)))
     rows = db.session.execute(statement).all()
     if previous_jit is not None:
         db.session.execute(select(func.set_config('jit', previous_jit, True)))
-    options = {key: [] for key in included}
+    options = {key:list(fixed.get(key,())) for key in included}
     matches = False
     for key, value, label in rows:
         if key == '__matches__':
@@ -115,7 +130,8 @@ def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_ji
     for key, values in options.items():
         if not included[key].values:
             values.sort(key=lambda row: (row['label'].casefold(), row['value']))
-    response = jsonify(ok=True, options=options, has_matches=matches,
+    response = jsonify(ok=True, options=options, has_matches=None if smart else matches,
+        metadata_only=smart, fixed_fields=list(fixed), complete={key:len(values)<=5000 for key,values in options.items()},
         truncated=any(len(values) > 5000 for values in options.values()))
     response.headers['Cache-Control'] = 'no-store'
     return response
@@ -127,7 +143,7 @@ def sales_facets(user, args=None):
     from SIERRA_LIFE.app.modules.operations.models import OperationsOrderLine as L
     from SIERRA_LIFE.app.modules.po_types.models import POType
     from SIERRA_LIFE.app.core.security import module_permissions
-    builder = lambda a: line_statement(a, user=user, include_sort=False)[0]
+    builder = lambda a: line_statement(metadata_args(a) if request.args.get('_smart')=='1' else a, user=user, include_sort=False)[0]
     defs = {}
     for key, column in FILTER_COLUMNS.items():
         defs[key] = Facet(column, aliases=('cf_' + key,))
@@ -147,7 +163,9 @@ def sales_facets(user, args=None):
         labels = {'FULL':'Available','PARTIAL':'Partially Available','INSUFFICIENT':'Insufficient Stock',
                   'NONE':'Stock Unavailable','FULFILLED':'Fulfilled / No Open Requirement','CLOSED':'Closed'}
         return _projection(stmt, expr, case(labels, value=expr))
-    defs['cf_stock_availability_qty'] = Facet(query=stock)
+    if request.args.get('_smart')=='1':
+        defs['cf_stock_availability_qty'] = Facet(values=choices((('FULL','Available'),('PARTIAL','Partially Available'),('INSUFFICIENT','Insufficient Stock'),('NONE','Stock Unavailable'),('FULFILLED','Fulfilled / No Open Requirement'),('CLOSED','Closed'))))
+    else:defs['cf_stock_availability_qty'] = Facet(query=stock)
     from SIERRA_LIFE.app.modules.operations.sales_scope import scope_for_user
     if scope_for_user(user).restricted:
         defs.pop('cf_vat_rate', None)
@@ -168,6 +186,13 @@ def invoice_facets(user):
 
 
 def inventory_facets(user):
+    if request.args.get('_smart') == '1':
+        from apex_runtime.smart_filters import inventory_metadata_statement
+        from SIERRA_LIFE.app.modules.inventory.models import InventoryReceipt as R
+        from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
+        return render_facets(lambda a:inventory_metadata_statement('SIERRA_LIFE',a,user),
+            {'sfda_status':Facet(R.sfda_status),'flag_status':Facet(R.stock_issue_status),
+             'warehouse_id':Facet(Warehouse.id,Warehouse.warehouse_code)})
     from SIERRA_LIFE.app.modules.inventory.queries import inventory_list_statement
     from SIERRA_LIFE.app.modules.inventory.models import InventoryReceipt as R
     from SIERRA_LIFE.app.modules.inventory.balances import inventory_location_balance_subquery
@@ -200,6 +225,17 @@ def item_analysis_facets(user):
     def builder(a):
         filters = _item_analysis_filter_values(a)
         if not has_operations: filters['requirement_status'] = ''
+        if request.args.get('_smart') == '1':
+            from SIERRA_LIFE.app.core.delivery_cost_access import item_cost_visibility_predicate
+            from sqlalchemy import or_
+            stmt = select(Item.id).outerjoin(Supplier,Supplier.id==Item.supplier_id).outerjoin(ItemType,ItemType.id==Item.item_type_id).where(item_cost_visibility_predicate(user))
+            if filters.get('supplier_id'):stmt=stmt.where(Item.supplier_id==int(filters['supplier_id']))
+            if filters.get('item_type_id'):stmt=stmt.where(Item.item_type_id==int(filters['item_type_id']))
+            if filters.get('item_status') in ('ACTIVE','INACTIVE'):stmt=stmt.where(Item.is_active.is_(filters['item_status']=='ACTIVE'))
+            if filters.get('search'):
+                pattern='%'+str(filters['search'])[:200]+'%'
+                stmt=stmt.where(or_(Item.item_name.ilike(pattern),Item.item_code.ilike(pattern),Item.nupco_code.ilike(pattern)))
+            return stmt
         return item_analysis_statement(user, filters=filters, include_operations=has_operations)
     defs = {'supplier_id': Facet(Item.supplier_id, Supplier.name), 'item_type_id': Facet(Item.item_type_id, ItemType.name),
         'item_status': enum('ACTIVE','INACTIVE'), 'stock_status': enum('IN_STOCK','ZERO_STOCK','AVAILABLE','UNALLOCATED')}
@@ -263,6 +299,7 @@ def delivery_facets(user, *, warehouse=False):
     from SIERRA_LIFE.app.modules.delivery_requests.queries import delivery_request_statement, operations_delivery_request_statement
     from SIERRA_LIFE.app.modules.delivery_requests.models import DeliveryRequest as D
     def builder(a):
+        a = {**a, 'status':''} if request.args.get('_smart')=='1' else a
         raw = a.get('requested_date')
         try: day = date.fromisoformat(raw) if raw else None
         except ValueError: day = None
@@ -274,6 +311,11 @@ def delivery_facets(user, *, warehouse=False):
 
 
 def booking_facets(user):
+    if request.args.get('_smart') == '1':
+        statuses=choices((('ACTION_REQUIRED','Action Required'),('AWAITING_DELIVERY','Awaiting Delivery'),('DELIVERED','Delivered'),('PARTIALLY_RETURNED','Partially Returned'),('RETURNED','Returned'),('CANCELLED','Cancelled')))
+        return render_facets(lambda a:select(literal(1)),{'status':Facet(values=statuses,aliases=('cf_status',)),
+            'cf_status':Facet(values=statuses,aliases=('status',)),
+            'cf_allocation_status':enum('ACTIVE','RELEASED','CONSUMED','NOT_ALLOCATED')})
     from SIERRA_LIFE.app.modules.operations.booking_queries import booking_list_statement
     return render_facets(lambda a: booking_list_statement(state=a,user=user), {
         'status': enum('ACTION_REQUIRED','AWAITING_DELIVERY','DELIVERED','PARTIALLY_RETURNED','RETURNED','CANCELLED',aliases=('cf_status',)),
@@ -282,6 +324,16 @@ def booking_facets(user):
 
 
 def inventory_summary_facets(user):
+    if request.args.get('_smart') == '1':
+        from apex_runtime.smart_filters import inventory_metadata_statement
+        from SIERRA_LIFE.app.modules.inventory.models import InventoryReceipt as R
+        from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
+        from SIERRA_LIFE.app.modules.items.models import Item
+        from SIERRA_LIFE.app.modules.item_types.models import ItemType
+        from SIERRA_LIFE.app.modules.suppliers.models import Supplier
+        return render_facets(lambda a:inventory_metadata_statement('SIERRA_LIFE',a,user,summary=True),
+            {'warehouse_id':Facet(Warehouse.id,Warehouse.warehouse_code),'supplier_id':Facet(Supplier.id,Supplier.name),
+              'item_type_id':Facet(ItemType.id,ItemType.name),'sfda_status':Facet(R.sfda_status),'flag_status':Facet(R.stock_issue_status)})
     from SIERRA_LIFE.app.modules.inventory.queries import _inventory_summary_conditions
     from SIERRA_LIFE.app.modules.inventory.routes import _inventory_summary_filter_values
     from SIERRA_LIFE.app.modules.inventory.balances import inventory_location_balance_subquery
@@ -363,6 +415,14 @@ def my_procurement_facets(user):
 
 
 def holding_facets(user):
+    if request.args.get('_smart') == '1':
+        from SIERRA_LIFE.app.modules.warehouse_stock_holdings.models import WarehouseStockHolding as H
+        from SIERRA_LIFE.app.modules.warehouse_stock_holdings.reporting import holding_filter_values,apply_holding_filters,STATES
+        from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
+        def metadata(a):
+            values=holding_filter_values(a);values['status']=''
+            return apply_holding_filters(select(H.id).join(Warehouse,Warehouse.id==H.warehouse_id),None,values)
+        return render_facets(metadata,{'warehouse_id':Facet(H.warehouse_id,Warehouse.warehouse_code),'status':enum(*STATES)})
     from SIERRA_LIFE.app.modules.warehouse_stock_holdings.queries import holding_totals_subquery
     from SIERRA_LIFE.app.modules.warehouse_stock_holdings.reporting import holding_filter_values,apply_holding_filters
     from SIERRA_LIFE.app.modules.warehouse_stock_holdings.models import WarehouseStockHolding as H

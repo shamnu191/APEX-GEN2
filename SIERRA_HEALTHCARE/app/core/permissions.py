@@ -764,3 +764,8 @@ _policy('item_commitments.holding_history',view=('inventory_booked_hold_report',
 _policy('inventory.upload_preview',get_edit=('inventory',))
 _policy('inventory.upload_preview_locations',get_edit=('inventory',))
 _policy('locations.upload_preview',get_edit=('locations',))
+
+# Independent invoice remarks reuse the existing view and author edit grants.
+_policy("invoices.api_remarks_read",view=("invoices",))
+_policy("invoices.api_remark_edit",edit=("invoices_remarks",))
+_policy("invoices.api_remark_remove",edit=("invoices_remarks",))

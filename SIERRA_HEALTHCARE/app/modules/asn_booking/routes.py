@@ -61,6 +61,11 @@ def listing():
     return action_destination((stmt.order_by(ASNBooking.id.asc() if request.args.get('order')=='oldest' else ASNBooking.id.desc())), 'asn', ASNBooking.id)
 @bp.get('/')
 def index():
+    if request.args.get('_facets') == '1':
+        from SIERRA_HEALTHCARE.app.core.facets import Facet,choices,render_facets
+        display_statuses=tuple(value for state in STATUSES for value in (('Partially Delivered',state) if state=='Delivered' else (state,)))
+        return render_facets(lambda args:select(ASNBooking.id).where(False),
+            {'status':Facet(values=choices((value,value) for value in display_statuses))})
     from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
     per_page = list_size()
     stmt=listing();total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))

@@ -124,6 +124,84 @@ def _revision_schema_problems(connection, scripts, revisions, pending, workspace
     return sorted(set(problems))
 
 
+
+def _access_schema_report(connection, workspace, names, pending):
+    """Read-only checks of the installed permission/synchronization contract.
+
+    Check real catalog metadata, never repair permissions or stamp revisions.
+    Initial/older databases still follow their reviewed forward migration path.
+    """
+    tables = {
+        'access_submodule_definitions': ('id', ('key',)),
+        'user_submodule_grants': ('id', ('user_id', 'submodule_id')),
+        'user_workspace_access_states': ('id', ('user_id', 'workspace')),
+        'intercompany_outbox': ('id', ('event_id',), ('stream', 'revision')),
+        'intercompany_inbox': ('id', ('event_id',), ('source_instance', 'stream', 'revision')),
+        'intercompany_streams': ('key',),
+        'intercompany_peers': ('workspace', ('instance_id',)),
+    }
+    if workspace == 'healthcare':
+        tables['user_access_operations'] = ('id', ('actor_id', 'operation_key'))
+    else:
+        tables['life_identities'] = ('id', ('healthcare_identity_id',), ('user_id',))
+    foreign_keys = {
+        'user_submodule_grants': {'user_id': 'users', 'submodule_id': 'access_submodule_definitions', 'updated_by': 'users'},
+        'user_workspace_access_states': {'user_id': 'users', 'pending_outbox_id': 'intercompany_outbox', 'updated_by': 'users'},
+        'user_access_operations': {'actor_id': 'users', 'target_user_id': 'users'},
+        'life_identities': {'user_id': 'users'},
+    }
+    check_names = {
+        'user_submodule_grants': {'ck_user_submodule_grants_mode'},
+        'user_workspace_access_states': {'ck_user_workspace_access_workspace', 'ck_user_workspace_access_revision', 'ck_user_workspace_access_status'},
+    }
+    required_indexes = {'user_submodule_grants': {'ix_user_submodule_grants_user'},
+                        'intercompany_outbox': {'ix_intercompany_pending_delivery'}}
+    peer = None
+    if 'intercompany_peers' in names:
+        other = 'life' if workspace == 'healthcare' else 'healthcare'
+        peer = connection.scalar(text('SELECT instance_id FROM intercompany_peers WHERE workspace=:workspace'), {'workspace': other})
+    report = {'peer_instance': str(peer) if peer else None, 'schema_checked': not pending, 'problems': []}
+    if pending:
+        return report
+    inspector = inspect(connection)
+    problems = report['problems']
+    for name, spec in tables.items():
+        if name not in names:
+            problems.append(f'{name}: required access table missing')
+            continue
+        columns = {row['name']: row['type'] for row in inspector.get_columns(name)}
+        pk = inspector.get_pk_constraint(name).get('constrained_columns') or []
+        if pk != [spec[0]]:
+            problems.append(f'{name}: required primary key missing')
+        bigint = ({'id'} if spec[0] == 'id' else set()) | set(foreign_keys.get(name, {}))
+        bigint |= {'revision', 'applied_revision'} & set(columns)
+        if name == 'life_identities':
+            bigint.add('healthcare_identity_id')
+        if name == 'user_access_operations':
+            bigint |= {'actor_id', 'target_user_id'}
+        for column in bigint:
+            if str(columns.get(column)).upper() != 'BIGINT':
+                problems.append(f'{name}.{column}: expected BIGINT')
+        indexes = inspector.get_indexes(name)
+        uniques = {frozenset(row.get('column_names') or []) for row in inspector.get_unique_constraints(name)}
+        uniques |= {frozenset(row.get('column_names') or []) for row in indexes if row.get('unique') and not row.get('dialect_options', {}).get('postgresql_where')}
+        for key in spec[1:]:
+            if frozenset(key) not in uniques:
+                problems.append(f'{name}: required unique key ({", ".join(key)}) missing')
+        for index in sorted(required_indexes.get(name, set()) - {row['name'] for row in indexes}):
+            problems.append(f'{name}: required index {index} missing')
+        if name in foreign_keys:
+            actual = {(tuple(row['constrained_columns']), row['referred_table'], tuple(row['referred_columns'])) for row in inspector.get_foreign_keys(name)}
+            for column, target in foreign_keys[name].items():
+                if ((column,), target, ('id',)) not in actual:
+                    problems.append(f'{name}.{column}: required reference to {target}.id missing')
+        if name in check_names:
+            for check in sorted(check_names[name] - {row['name'] for row in inspector.get_check_constraints(name)}):
+                problems.append(f'{name}: required check {check} missing')
+    report['problems'] = sorted(problems)
+    return report
+
+
 def status(workspace, app=None):
     source = validate_source_integrity(workspace)
     app=app or workspace_app(workspace)
@@ -154,6 +232,8 @@ def status(workspace, app=None):
             if len(revisions)>1 or len(heads)!=1:raise ValueError('Unexpected migration branch; reconcile the lineage first.')
             pending=[r.revision for r in scripts.iterate_revisions(heads,revisions or 'base')][::-1]
             schema_problems = _revision_schema_problems(c, scripts, revisions, pending, workspace)
+            access_schema = _access_schema_report(c, workspace, names, pending)
+            schema_problems = sorted(set(schema_problems + access_schema['problems']))
             schema_fingerprint = _schema_fingerprint(c)
             columns={}
             for row in c.execute(text("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema='public'")):
@@ -175,7 +255,7 @@ def status(workspace, app=None):
             'migration_profile':source['profile'],'revision_count':source['revision_count'],
             'source_integrity':source['source_integrity'],
             'pending':pending,'missing_columns':sorted(missing),'source_digest':source['source_digest'],
-            'schema_fingerprint':schema_fingerprint,'schema_problems':schema_problems,
+            'schema_fingerprint':schema_fingerprint,'schema_problems':schema_problems,'user_access_schema':access_schema,
             'factory_cutover_verified':cutover if workspace=='life' else None,
             'schema_ready':not pending and not missing and not schema_problems and identity is not None}
 

@@ -69,18 +69,38 @@ def filters(value=None):
     if value is None:value = {}
     if not isinstance(value, dict):raise AllocationError('Provide valid demand filters.')
     result = {key: identities(value.get(key), key.replace('_', ' ').title(), allow_none=True)
-              for key in ('area_ids', 'tender_type_ids', 'item_ids')}
-    facilities = value.get('facility_ids')
-    if facilities is not None and (not isinstance(facilities, list) or len(facilities) > MAX_LINES):
-        raise AllocationError('Select valid facility records.')
-    for key in facilities or ():
-        if not re.fullmatch(r'[hl]:[1-9][0-9]{0,18}', str(key)):
-            raise AllocationError('Select a facility from the current authorized demand.')
-    result['facility_ids'] = sorted(set(facilities)) if facilities is not None else None
+              for key in ('area_ids', 'tender_type_ids', 'item_type_ids', 'item_ids')}
+    def facility_ids(values):
+        if values is None:return None
+        if not isinstance(values, list) or len(values) > MAX_LINES:
+            raise AllocationError('Select valid facility records.')
+        for key in values:
+            if not re.fullmatch(r'[hl]:[1-9][0-9]{0,18}', str(key)):
+                raise AllocationError('Select a facility from the current authorized demand.')
+            identity(key[2:], 'Facility')
+        return sorted(set(values))
+    result['facility_ids'] = facility_ids(value.get('facility_ids'))
+    # A bounded option window is never the full selection universe. All minus
+    # one option remains an exclusion over the authorized SQL scope, including
+    # matching records beyond the displayed window.
+    excluded = value.get('excluded_filters', {})
+    if excluded is None:excluded = {}
+    fields = ('area_ids', 'facility_ids', 'tender_type_ids', 'item_type_ids', 'item_ids')
+    if not isinstance(excluded, dict) or set(excluded) - set(fields):
+        raise AllocationError('Choose registered allocation filter exclusions.')
+    result['excluded_filters'] = {}
+    for key in fields:
+        if key not in excluded:continue
+        ids = facility_ids(excluded[key]) if key == 'facility_ids' else identities(excluded[key], 'Excluded '+key.replace('_', ' '))
+        if ids:
+            if result[key] is not None:
+                raise AllocationError('Use either selected values or All with exclusions for each filter.')
+            result['excluded_filters'][key] = ids
     # One range calendar supplies both inclusive bounds. Keep older plans'
     # open-ended filters unchanged when they have no upper bound.
     result['date_from'] = iso_date(value.get('date_from'), 'Schedule Date start')
     result['include_overdue'] = value.get('include_overdue', True) is True
+    result['po_search'] = str(value.get('po_search') or '').strip()[:200]
     if value.get('date_to') not in (None, ''):
         result['date_to'] = iso_date(value['date_to'], 'Schedule Date end')
         if result['date_from'] and result['date_from'] > result['date_to']:

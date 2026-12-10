@@ -297,6 +297,45 @@ def action_options(operation='all'):
         keys = tuple(dict.fromkeys((*keys, *FAMILY_ACTIONS['asn'])))
     return [{'key':key,'label':ACTION_LABELS[key]} for key in keys]
 
+
+# Public register filters group the canonical CURRENT pending stage. Detailed
+# decisions, card labels, colors and Excel View projections stay independent.
+MAIN_STAGE_FILTERS = (
+    ('pending_asn', 'Pending ASN', ('reference_missing', 'missing_delivery_date', 'asn_rejected')),
+    ('pending_gr', 'Pending GR', ('gr_pending',)),
+    ('pending_proforma_asn', 'Pending Proforma ASN', ('proforma_missing', 'proforma_rejected')),
+    ('pending_rgr', 'Pending RGR', ('ready_rgr', 'rgr_awaiting_approval', 'rgr_rejected')),
+    ('pending_marketplace', 'Pending Marketplace', ('ready_marketplace', 'marketplace_submitted', 'marketplace_rejected', 'submission_limit')),
+    ('pending_hospital_upload', 'Pending Hospital Upload', ('awaiting_upload', 'awaiting_hospital_approval', 'hospital_upload_rejected')),
+    ('pending_nupco_gr', 'Pending NUPCO GR', ('nupco_gr_pending', 'nupco_gr_rejected')),
+    ('pending_nupco_invoice', 'Pending NUPCO Invoice', ('ready_invoice_upload', 'invoice_upload_rejected')),
+    ('pending_pod', 'Pending POD', ('pod_pending',)),
+    ('pod_received', 'POD Received', ('pod_received',)),
+    ('pending_payment', 'Pending Payment', ('payment_pending', 'partially_paid')),
+    ('paid', 'Paid', ('paid',)),
+    ('review_required', 'Review Required', ('review_required',)),
+)
+MAIN_STAGE_KEYS = {key: keys for key, _label, keys in MAIN_STAGE_FILTERS}
+MAIN_STAGE_FOR_DETAIL = {detail: key for key, _label, keys in MAIN_STAGE_FILTERS for detail in keys}
+
+
+def main_action_options(operation='all'):
+    """One authoritative grouping; Marketplace also includes saved ASN routes."""
+    if operation == 'cancelled':
+        return []
+    applicable = {entry['key'] for entry in action_options(operation)}
+    return [{'key': key, 'label': label} for key, label, keys in MAIN_STAGE_FILTERS
+            if applicable.intersection(keys)]
+
+
+def main_action_keys(value):
+    # Existing saved links can still address a detailed key, but the main
+    # selector never reintroduces those choices as visible options.
+    if value in MAIN_STAGE_KEYS:
+        return MAIN_STAGE_KEYS[value]
+    return (value,) if value in ACTION_LABELS else ()
+
+
 def stage_definitions(values):
     families = families_for(values); multi = len(families) > 1
     nupco_key = 'gr_number' if families == ['asn'] else 'nupco_gr_number'

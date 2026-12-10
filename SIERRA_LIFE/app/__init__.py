@@ -520,6 +520,8 @@ def create_app(config_class=Config):
     register_reconciliation_cli(app)
     from SIERRA_LIFE.app.modules.factory.http import install_factory_http
     install_factory_http(app)
+    from apex_runtime.business_cache import install as install_business_cache
+    install_business_cache(app, db, 'SIERRA_LIFE', 'life')
     return app
 
 

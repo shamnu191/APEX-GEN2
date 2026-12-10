@@ -165,23 +165,42 @@
       this.root.querySelector('tbody').replaceChildren(fragment);
       this.rows = Array.from(this.root.querySelectorAll('[data-access-row]'));
     }
-    applySnapshot(snapshot) {
+    applySnapshot(snapshot, {preserveRejected = false} = {}) {
       if (!snapshot || !snapshot.workspaces) throw new Error('The saved permission snapshot is unavailable. Refresh Saved Access before continuing.');
       const scroller = this.root.querySelector('.uam-table-wrap'), scrollTop = scroller.scrollTop;
       if (this.catalogSignature(this.snapshot.catalog) !== this.catalogSignature(snapshot.catalog)) this.renderCatalog(snapshot.catalog);
       this.snapshot = clone(snapshot); this.changes = {healthcare: {}, life: {}}; this.operationKey = null;
+      if (preserveRejected && this.state('life').status === 'FAILED') {
+        const requested = this.state('life').rejected_changes || {};
+        this.rows.forEach(row => {
+          const key = row.dataset.accessRow, level = requested[key], base = this.baseLevel(row, 'life');
+          if (this.controls(row, 'life').view && ['none','view','edit'].includes(level) && (base.mixed || base.level !== level)) this.changes.life[key] = level;
+        });
+      }
       this.updateAdminNote();
       this.setEditing(this.editing); this.summarize(); this.filter();
       WORKSPACES.forEach(workspace => {
         const state = this.state(workspace), status = this.root.querySelector(`[data-access-status="${workspace}"]`);
         const statusName = String(state.status || '').toLowerCase();
         status.textContent = state.error || state.message || (state.status ? String(state.status).toLowerCase().replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase()) : '');
+        if (workspace === 'life' && preserveRejected && state.status === 'FAILED' && Object.keys(this.changes.life).length) status.textContent += ' Your requested selections are retained as an unsaved draft.';
         status.classList.toggle('is-pending', /pending|queued|sending/.test(statusName));
         status.classList.toggle('is-error', !!state.error || /failed|unavailable|conflict/.test(statusName));
         const retry = this.root.querySelector(`[data-access-retry="${workspace}"]`);
         retry.hidden = !state.retryable; retry.disabled = this.busy;
       });
       scroller.scrollTop = scrollTop;
+    }
+    markUnverified(eventId, message) {
+      const state = this.snapshot.workspaces.life;
+      if (eventId) {
+        state.status = 'PENDING'; state.retryable = true; state.pending_operation_id = eventId;
+        state.writable = false;
+        const retry = this.root.querySelector('[data-access-retry="life"]'); retry.hidden = false;
+      }
+      const status = this.root.querySelector('[data-access-status="life"]');
+      status.textContent = message || 'The access result is unverified. Reload Saved Access.'; status.classList.add('is-pending');
+      this.setEditing(this.editing);
     }
     reset() { this.applySnapshot(this.snapshot); }
     summarize() {

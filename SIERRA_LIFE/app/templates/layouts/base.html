@@ -91,8 +91,8 @@
   {% include 'workspaces/_switch.html' %}
   {% if current_user.is_authenticated %}{% include 'components/activity_panels.html' %}{% endif %}
   {% if current_user.is_authenticated %}
-  <script>window.APEX_BROWSER_CACHE_CONFIG={{ {'sessionUrl':workspace_url_for('browser_cache.session_context'),'lookupBase':url_for('browser_cache.lookup',dataset='__dataset__')|replace('__dataset__',''),'logoutPath':url_for('auth.logout'),'workspace':workspace_key}|tojson }};</script>
-  <script src="{{ url_for('static', filename='js/browser_cache.js') }}?v=0255" defer></script>
+  <script>window.APEX_BROWSER_CACHE_CONFIG={{ {'sessionUrl':workspace_url_for('browser_cache.session_context'),'lookupBase':url_for('browser_cache.lookup',dataset='__dataset__')|replace('__dataset__',''),'logoutPath':url_for('auth.logout'),'workspace':workspace_key,'businessPolicies':business_cache_public_policies|default([]),'revisionsUrl':workspace_url_for('browser_cache.business_revisions')}|tojson }};</script>
+  <script src="{{ url_for('static', filename='js/browser_cache.js') }}?v=0304" defer></script>
   {% endif %}
   <script src="{{ url_for('static', filename='js/explicit_results.js') }}?v=0281" defer></script>
   <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0282" defer></script>
@@ -132,7 +132,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/workflow_tracker.css') }}?v=0254">
 <script src="{{ url_for('static',filename='js/workflow_tracker.js') }}?v=0281" defer></script>
 {% block extra_scripts %}{% endblock %}
-{% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/faceted_filters.js') }}?v=0281" defer></script>{% endif %}
+{% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/faceted_filters.js') }}?v=0304" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/keyboard_navigation.js') }}?v=0130" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/list_pagination.js') }}?v=0230" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/scroll_layout.js') }}?v=0282" defer></script>{% endif %}

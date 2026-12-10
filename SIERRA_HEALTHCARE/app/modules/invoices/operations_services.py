@@ -107,7 +107,7 @@ for _family in QUEUE_SETS:
 
 
 def next_action_options(sublist='all'):
-    return reference_rules.action_options(sublist)
+    return reference_rules.main_action_options(sublist)
 
 
 def workflow_label(operation_type,status):
@@ -527,8 +527,9 @@ def _filters_query(register,filters,*,include_queue=True):
     if currency:stmt=stmt.where(register.c.currency==currency)
     next_action=str(filters.get('next_action') or filters.get('next_action_key') or '')
     if next_action:
-        if next_action not in reference_rules.ACTION_LABELS:raise InvoiceValidationError('Choose a valid Next Action.')
-        stmt=stmt.where(register.c.next_action_key==next_action)
+        keys=reference_rules.main_action_keys(next_action)
+        if not keys:raise InvoiceValidationError('Choose a valid Next Action.')
+        stmt=stmt.where(register.c.next_action_key.in_(keys))
     missing=str(filters.get('missing') or '')
     family=lambda key:cast(register.c.workflow_families,ARRAY(Text())).any(key)
     if missing=='asn':stmt=stmt.where(family('asn'),register.c.asn_number.is_(None))
@@ -542,7 +543,9 @@ def _filters_query(register,filters,*,include_queue=True):
         value=str(filters.get(key) or '').strip()
         if value:
             value=value.lower() if key=='workflow_status' else value.upper()
-            if key=='workflow_status' and value=='delivery_pending':
+            if key=='workflow_status' and value in reference_rules.MAIN_STAGE_KEYS:
+                stmt=stmt.where(register.c.next_action_key.in_(reference_rules.MAIN_STAGE_KEYS[value]))
+            elif key=='workflow_status' and value=='delivery_pending':
                 # Old saved links point to the formerly blocked actionable queue.
                 stmt=stmt.where(register.c.workflow_status.in_(('ready_invoice_upload','ready_rgr','ready_marketplace')))
             elif key=='workflow_status' and value in ('submitted','approved'):
@@ -1007,11 +1010,8 @@ def detail_data(user,invoice_id,sublist='all'):
             'inclusive_unit_price':str(line.unit_price) if money else None,'vat_rate':str(line.vat_rate) if money and line.vat_rate is not None else None,
             'effective_value':_money(line.effective_value) if money else None,'issued_value':_money(line.line_value) if money else None,
             'financial_review':bool(line.financial_review_required)})
-    remarks=[{'id':str(r.id),'reference':r.remark_ref,'text':r.text,'actor_name':'Legacy author unconfirmed' if r.legacy else r.actor_name or 'Author not recorded',
-        'actor_user_id':str(r.actor_user_id) if r.actor_user_id is not None else None,
-        'can_remove':bool(not invoice.is_deleted and perms['remarks'] and not r.legacy and r.actor_user_id==user.id),
-        'legacy_attribution':r.actor_name if r.legacy else None,'created_at':_iso(r.created_at),'created_display':_time_display(r.created_at) or 'Date not recorded','legacy':r.legacy}
-        for r in db.session.scalars(select(InvoiceRemark).where(InvoiceRemark.invoice_id==invoice_id,InvoiceRemark.removed_at.is_(None)).order_by(InvoiceRemark.created_at.desc().nulls_last(),InvoiceRemark.id.desc()))]
+    from .remarks import read as read_remarks
+    remarks=read_remarks(user,invoice_id,invoice=invoice)['remarks']
     cancellations=list(db.session.scalars(select(InvoiceCancellation).where(InvoiceCancellation.invoice_id==invoice_id).order_by(InvoiceCancellation.created_at.desc().nulls_last(),InvoiceCancellation.id.desc())))
     cancel_lines=defaultdict(list);line_by_id={int(r.id):r for r in lines}
     if cancellations:
@@ -1181,40 +1181,18 @@ def update_gr(user,invoice_id,payload):
 
 
 def add_remark(user,invoice_id,payload):
-    require_permission(user,'remarks')
-    invoice,_lines=_load_invoice(user,invoice_id,lock=True)
-    text=text_value(payload.get('text'),'Remark',12000)
-    if not text:raise InvoiceValidationError('Enter a non-empty remark.')
-    row=InvoiceRemark(remark_ref=next_serial_reference('IRM'),invoice_id=invoice.id,text=text,actor_user_id=user.id,actor_name=user.username)
-    db.session.add(row);db.session.flush()
-    record_history(invoice,user,'REMARK_ADDED',{}, {'remark_id':str(row.id),'remark_reference':row.remark_ref,'text':text})
-    # Remarks intentionally do not alter workflow status, pending_since or version.
-    return invoice
+    from .remarks import add
+    return add(user,invoice_id,payload)
 
 
 def remove_remark(user,invoice_id,remark_id,payload):
-    """Remove only a proven author's remark; retain its text and linked audit."""
-    require_permission(user,'remarks')
-    invoice,_lines=_load_invoice(user,invoice_id,lock=True)
-    remark_id=integer(remark_id,'Remark ID')
-    remark=db.session.scalar(select(InvoiceRemark).where(InvoiceRemark.id==remark_id,
-        InvoiceRemark.invoice_id==invoice.id).with_for_update().execution_options(populate_existing=True))
-    # The legacy migration retained last-editor attribution, not proven authorship.
-    if remark is None or remark.legacy or remark.actor_user_id!=user.id:
-        raise PermissionError('Only the original author may remove this invoice remark.')
-    if remark.removed_at is not None:return invoice
-    removed_at=utcnow()
-    history=record_history(invoice,user,'REMARK_REMOVED',
-        {'remark_id':str(remark.id),'remark_reference':remark.remark_ref,'text':remark.text,
-         'author_user_id':str(remark.actor_user_id),'author_name':remark.actor_name,'created_at':remark.created_at},
-        {'remark_id':str(remark.id),'remark_reference':remark.remark_ref,'removed_by_user_id':str(user.id),
-         'removed_by_name':user.username,'removed_at':removed_at})
-    db.session.flush()
-    remark.removed_at=removed_at;remark.removed_by_user_id=user.id
-    remark.removed_by_name=user.username;remark.removal_history_id=history.id
-    db.session.flush()
-    # This independent action does not advance workflow or change financial data.
-    return invoice
+    from .remarks import remove
+    return remove(user,invoice_id,remark_id,payload)
+
+
+def edit_remark(user,invoice_id,remark_id,payload):
+    from .remarks import edit
+    return edit(user,invoice_id,remark_id,payload)
 
 
 def _require_version(payload):

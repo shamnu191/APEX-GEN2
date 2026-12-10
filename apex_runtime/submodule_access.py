@@ -292,7 +292,7 @@ _READ_POSTS = frozenset((
     'delivery_requests.warehouse_draft_summary_pdf', 'delivery_requests.preparation_summary_pdf',
     'delivery_requests.celiac_preparation_pdf', 'auto_allocation.export_current_page',
     'auto_allocation.search_workspace', 'auto_allocation.line_diagnostics',
-    'auto_allocation.workspace_demand', 'auto_allocation.workspace_po_lines',
+    'auto_allocation.workspace_demand', 'auto_allocation.workspace_filter_options', 'auto_allocation.workspace_po_lines',
     'auto_allocation.workspace_stock_summary', 'auto_allocation.workspace_excel_errors',
 ))
 

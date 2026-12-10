@@ -18,7 +18,8 @@ def require_current_session():
 
 @bp.get("/session")
 def session_context():
-    return jsonify(cache_context(current_user))
+    from apex_runtime.business_cache import session_response
+    return session_response(cache_context(current_user))
 
 
 @bp.get("/lookup/<dataset>")
@@ -43,3 +44,9 @@ def lookup(dataset):
     response.headers["X-APEX-Cache-Schema"] = context["schema"]
     response.headers["X-APEX-Workspace"] = context["workspace"]
     return response
+
+
+@bp.get("/revisions")
+def business_revisions():
+    from apex_runtime.business_cache import revisions
+    return revisions("SIERRA_HEALTHCARE", "healthcare")

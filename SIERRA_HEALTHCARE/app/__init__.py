@@ -545,6 +545,8 @@ def create_app(config_class=Config):
     register_cli(app)
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.reconciliation import register_reconciliation_cli
     register_reconciliation_cli(app)
+    from apex_runtime.business_cache import install as install_business_cache
+    install_business_cache(app, db, 'SIERRA_HEALTHCARE', 'healthcare')
     return app
 
 
