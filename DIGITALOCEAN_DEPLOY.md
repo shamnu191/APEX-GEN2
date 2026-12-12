@@ -1,11 +1,11 @@
-# APEX GEN2 0307 — DigitalOcean configuration
+# APEX GEN2 0308 — DigitalOcean configuration
 
-## Existing DigitalOcean installation — Build 0307 quick check
+## Existing DigitalOcean installation — Build 0308 quick check
 
 The deployment ZIP contains the full application directly at its root. Use the
 existing GitHub repository and App Platform service, not either workspace as a
 separate application. Preserve the existing live environment and encrypted keys.
-The complete 0307 source includes the following migration heads; do not rename or
+The complete 0308 source includes the following migration heads; do not rename or
 rewrite these revisions to match the application build number:
 
 - Healthcare (cloud): `20261211_0305_pairing_repair` (`defaultdb`).
@@ -26,11 +26,26 @@ production branch. The review-only `deploy/app.yaml.example` is not a replacemen
 for the existing live app specification. No cloud deployment or live database
 connection was performed during ZIP preparation. The existing migration histories and data-preserving upgrade path are retained.
 
-### Build 0307 MDOR package verification
+### MDOR 0308 packaging verification
 
-The full 0307 application is retained unchanged. Independent static checks passed for 1,707 Python files, 499 HTML/Jinja templates, 349 JavaScript files, and all 605 migration-manifest entries (all 604 entries from the 0306 DigitalOcean package are unchanged). All five migration graphs have a single valid head. The new Life archival revision compiled to PostgreSQL SQL offline. The existing UOM catalog (2,144 units), bilingual invoice fonts, both Excel templates, and business-cache registry passed the packaged-asset checks. Git inclusion and private review-file exclusions were verified; the root Dockerfile and Docker ignore rules are retained. No new dependency or deployment setting is needed for this upgrade. Only this deployment document was changed during MDOR preparation.
+Both migration manifests are byte-for-byte identical to 0307 (605 entries
+across five verified histories). The four existing packaged-asset checks
+passed independently. No new environment variables, service, dependencies or
+schema changes are introduced from fully migrated 0307. The source-only gate
+could not complete in the packaging environment because Werkzeug was absent;
+verify the full Docker build, gate and signed repair workflow in staging.
 
-The complete source-only gate could not finish in the validation environment because Werkzeug is unavailable. Docker build, live PostgreSQL migration/backfill, authenticated cross-workspace requests, and the actual global identity scan/repair have not been exercised in production. Rehearse on independently restored copies of both databases. Strict schema readiness is unchanged, and the Life migration uses a five-second lock timeout; temporary 503 errors remain possible. Keep both database URLs, reviewed peer identities, and signing keys. Do not reuse an unapplied 0306 review file for a new 0307 repair, or run the Factory transition again merely to repair user access. No production connections or writes were made during MDOR preparation.
+The root Git and Docker exclusions now also cover `admin-review*.json`.
+Keep all signed repair plans outside the repository, preferably under `/tmp`
+or another operator-controlled private directory; never publish the contents.
+Use the actual authorized administrator ID for the status command below.
+
+The strict schema readiness checks are unchanged. A 0307-to-0308 upgrade has
+no schema-head change, but uninterrupted service is not guaranteed.
+
+### Upgrade from Build 0307
+
+No new migration or dependency. Use the existing reviewed PRE_DEPLOY process. After staging verification, inspect the active Administrator identity bindings with `python -m tools.admin_identity_repair status --admin-id 1 --all` and follow [the signed 0308 review procedure](docs/ADMIN_IDENTITY_REPAIR_0308.md). Do not repeat ordinary user retirement or pairing. Applying the new reviewed Administrator anchor requires independent same-person verification; ambiguous bindings remain blocked.
 
 ### Upgrade from Build 0306
 

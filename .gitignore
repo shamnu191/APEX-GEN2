@@ -30,3 +30,4 @@ home-*-schema*.json
 # Private reviewed repair evidence is never source code.
 identity-review*.json
 pairing-review*.json
+admin-review*.json

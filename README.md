@@ -1,4 +1,8 @@
-# APEX GEN2 0307
+# APEX GEN2 0308
+
+## Build 0308 — reviewed Administrator identity confirmation
+
+The remaining Save Access error can originate from the reviewing Administrator’s older Life actor. Confirm an existing unanchored same-person Administrator binding only through the new signed, explicitly approved review; no identities, historical grants, or business records are reassigned. See [the 0308 guide](docs/ADMIN_IDENTITY_REPAIR_0308.md). No new migration or dependency from 0307; verify on staging before production.
 
 ## Build 0307 — global Life identity review and retained historical actors
 

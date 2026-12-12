@@ -1,4 +1,8 @@
-# Local setup and update — APEX GEN2 0307
+# Local setup and update — APEX GEN2 0308
+
+## Build 0308 — Administrator identity review
+
+No new migration is required from fully migrated 0307. Use `python -m tools.admin_identity_repair status --admin-id 1 --all` to inspect the active Administrator bindings and follow [the reviewed 0308 procedure](docs/ADMIN_IDENTITY_REPAIR_0308.md). Never confirm ambiguous historical ownership. No automatic data change occurs at deployment.
 
 ## Build 0307 — global identity repair review
 

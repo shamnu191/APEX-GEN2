@@ -102,9 +102,12 @@ def project_shared_administrator(actor):
     actor_id = state.identity[0] if state.identity else None
     if (session is None or session.info.get('shared_administrator_id') != actor_id
             or getattr(g, 'life_actor_id', None) != actor_id
-            or not getattr(g, 'shared_identity_access', {}).get('admin')):
+            or not isinstance(getattr(g, 'shared_identity_access', None), dict)):
         return
-    set_committed_value(actor, 'is_admin', True)
+    # A reviewed historical actor may retain an old local Admin flag for audit.
+    # Only the currently authenticated central role is authoritative, including
+    # after a demotion. Never write the request-only projection to PostgreSQL.
+    set_committed_value(actor, 'is_admin', bool(g.shared_identity_access.get('admin')))
 
 
 def shared_administrator_identity_ids():

@@ -57,6 +57,10 @@ def check_command_binding(payload, principal, admin, generation):
     """A pre-repair draft/event may never authorize a new incarnation."""
     if payload.get('identity_generation') != generation:
         raise IdentityConflict('The Life identity was repaired after this access review. Reload and submit a new reviewed permission change.')
+    # An older unstamped command cannot prove which Administrator authorized it.
+    # Reject it rather than replaying it against a newly reviewed Admin anchor.
+    if payload.get('admin_created_at') is None:
+        raise IdentityConflict('This access event has no Administrator creation identity. Reload and submit a fresh reviewed permission change.')
     for key, account in (('identity_created_at', principal), ('admin_created_at', admin)):
         value = payload.get(key)
         if value is None:

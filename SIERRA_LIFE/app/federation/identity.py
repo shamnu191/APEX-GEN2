@@ -56,10 +56,9 @@ def load_life_user(user_id):
     g.shared_identity_access['life']=local_life_authorized(actor,p)
     g.business_database='life'
     # Preserve existing business Admin decisions without enabling administration UI.
-    if p.is_admin:
-        db.session.info['shared_administrator_id']=actor.id
-        from SIERRA_LIFE.app.independent.identity import project_shared_administrator
-        project_shared_administrator(actor)
+    db.session.info['shared_administrator_id']=actor.id
+    from SIERRA_LIFE.app.independent.identity import project_shared_administrator
+    project_shared_administrator(actor)
     return actor
 
 

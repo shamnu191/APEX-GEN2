@@ -757,7 +757,16 @@ def apply_life_command(payload, *, identity_id, event_id, source_instance):
     lock_identity(db.session, identity_id)
     check_command_binding(payload, principal, admin, generation(db.session, identity_id))
     local_actor = import_module(package + '.independent.identity').local_actor
-    actor = local_actor(db.session, principal); administrator = local_actor(db.session, admin); db.session.flush()
+    from apex_runtime.identity_binding import IdentityConflict
+    try:
+        actor = local_actor(db.session, principal)
+    except IdentityConflict as exc:
+        raise IdentityConflict(f'Target user {identity_id}: {exc}') from exc
+    try:
+        administrator = local_actor(db.session, admin)
+    except IdentityConflict as exc:
+        raise IdentityConflict(f'Reviewing Administrator {admin.id}: {exc} Use tools.admin_identity_repair status for Administrator-specific review.') from exc
+    db.session.flush()
     db.session.scalar(select(core.User.id).where(core.User.id == actor.id).with_for_update())
     state = _state(db.session, actor.id, 'life', create=True, lock=True)
     revision = payload.get('revision'); expected = payload.get('expected_revision')

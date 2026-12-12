@@ -194,6 +194,9 @@ def operate(operation,payload):
         from SIERRA_HEALTHCARE.app.independent.integration import dispatch_pending
         return dispatch_pending(min(100,max(1,int(payload.get('limit',20)))))
     if here=='healthcare':
+        if operation=='identity/admin-repair/source':
+            from apex_runtime.admin_identity_repair import source_response as admin_identity_source
+            return admin_identity_source(payload)
         if operation=='identity/repair/source':
             from apex_runtime.identity_repair import source_response
             return source_response(payload)
