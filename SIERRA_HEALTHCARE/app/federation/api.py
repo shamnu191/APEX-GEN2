@@ -21,7 +21,8 @@ def identity_data(user, access=None):
     from sqlalchemy.orm import object_session
     access = access or central_access_state(user, bootstrap=False, session=object_session(user))
     profile=user.sales_profile
-    return {'id':user.id,'username':user.username,
+    from apex_runtime.identity_binding import stamp
+    return {'id':user.id,'identity_created_at':stamp(user.created_at),'username':user.username,
         'display_name':str(profile.display_name if profile and profile.display_name else user.username),
         'email':user.email,'is_active':bool(user.is_active),
         'access_status':user.access_status,'is_admin':bool(user.is_admin),'staff_access':bool(user.staff_access),
@@ -193,6 +194,9 @@ def operate(operation,payload):
         from SIERRA_HEALTHCARE.app.independent.integration import dispatch_pending
         return dispatch_pending(min(100,max(1,int(payload.get('limit',20)))))
     if here=='healthcare':
+        if operation=='identity/repair/source':
+            from apex_runtime.identity_repair import source_response
+            return source_response(payload)
         if operation=='identity/users':
             ids=payload.get('ids',[])
             if not isinstance(ids,list) or len(ids)>1000 or any(type(x) is not int or x<=0 for x in ids):raise RemoteError('Invalid bounded identity lookup.',400)

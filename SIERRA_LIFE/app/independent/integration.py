@@ -320,10 +320,13 @@ def _apply(envelope, signature):
     from .identity import local_actor
     from .models import LifeCustomer, LifeCustomerOrder
 
-    remote_principals = {}
+    remote_principals = {}; repaired_identities = set()
     if target() == 'life':
         from SIERRA_LIFE.app.federation.identity import remote_identities
-        remote_principals = remote_identities([r['external_id'] for r in envelope['records'] if r['table'] == 'users'])
+        identity_ids = sorted({int(r['external_id']) for r in envelope['records'] if r['table'] == 'users'})
+        remote_principals = remote_identities(identity_ids)
+        if identity_ids:
+            repaired_identities = set(session.scalars(text('SELECT healthcare_identity_id FROM life_identity_repair_fences WHERE healthcare_identity_id=ANY(:ids)'), {'ids':identity_ids}))
 
     def resolve(key):
         if key in resolved: return resolved[key]
@@ -338,6 +341,10 @@ def _apply(envelope, signature):
             else:
                 principal = remote_principals.get(external)
                 if origin != peer or principal is None: raise ValueError('Unknown authenticated identity mapping.')
+                from apex_runtime.identity_binding import principal_stamp
+                birth = row.get('fields',{}).get('identity_created_at')
+                if (birth is not None and birth != principal_stamp(principal)) or (birth is None and external in repaired_identities):
+                    raise ValueError('Historical order event refers to an unverified shared account incarnation after identity repair. The signed event is retained; review the original user reference.')
                 value = local_actor(session, principal).id
             resolved[key] = value; return value
         local_id = external if origin == local_instance else mappings.get(key)

@@ -7,28 +7,65 @@ from SIERRA_LIFE.app.core.models import User, UserModulePermission
 from .models import LifeIdentity
 
 
-def local_actor(session, principal):
-    mapping = session.scalar(select(LifeIdentity).where(LifeIdentity.healthcare_identity_id == principal.id))
+def checked_actor(session, principal):
+    """Resolve only the existing verified mapping; never adopt by email/name."""
+    from sqlalchemy.orm import lazyload
+    from apex_runtime.identity_binding import require_binding, IdentityConflict
+    mapping = session.scalar(select(LifeIdentity).where(LifeIdentity.healthcare_identity_id == principal.id).execution_options(populate_existing=True))
+    actor = session.get(User, mapping.user_id, options=[lazyload('*')], populate_existing=True) if mapping else None
+    if mapping:
+        require_binding(mapping, actor, principal)
+    if principal.email and (actor is None or actor.email != principal.email):
+        owner = session.scalar(select(User.id).where(User.email == principal.email))
+        if owner is not None and (actor is None or owner != actor.id):
+            raise IdentityConflict('A different Life actor owns the shared email. Use the reviewed identity repair tool; no account was merged or overwritten.')
+    if mapping is None and session.scalar(select(User.id).where(User.username == f'identity:{principal.id}')) is not None:
+        raise IdentityConflict('A reserved Life actor name exists without a verified mapping. Review this identity before saving access.')
+    return mapping, actor
+
+
+def local_actor(session, principal, *, existing_id=None):
+    from apex_runtime.identity_binding import principal_stamp, IdentityConflict
+    from apex_runtime.identity_repair import lock_identity
+    # Existing browser sessions may never create a replacement actor. Stable
+    # sessions require no advisory lock or email lookup on every business read.
+    if existing_id is None:
+        lock_identity(session, principal.id)
+    mapping, actor = checked_actor(session, principal)
+    if existing_id is not None and (not actor or str(actor.id) != str(existing_id)):
+        raise IdentityConflict('The Life browser session belongs to an earlier actor. Sign in again.')
+    birth = principal_stamp(principal)
+    stable = bool(mapping and mapping.central_created_at and actor and
+        actor.email == principal.email and actor.auth_version == principal.auth_version and
+        actor.is_active == bool(principal.is_active and principal.access_status == 'ACTIVE') and
+        actor.is_factory_account == bool(getattr(principal,'life_access',False)))
+    if existing_id is not None and not stable:
+        # Serialize binding mutations and retirement; refresh under the lock.
+        lock_identity(session, principal.id)
+        mapping, actor = checked_actor(session, principal)
+        if existing_id is not None and (not actor or str(actor.id) != str(existing_id)):
+            raise IdentityConflict('The Life browser session belongs to an earlier actor. Sign in again.')
     if not mapping:
-        # Deterministic, reserved identity label; conflict-safe concurrent first use.
-        row = session.execute(insert(User).values(username=f'identity:{principal.id}', email=None,
+        # A reserved name alone must never be adopted as proof of identity.
+        row = session.execute(insert(User).values(username=f'identity:{principal.id}', email=principal.email,
             password_hash='!external-identity-no-password', is_active=True, is_admin=False,
             staff_access=False, is_factory_account=False, navigation_mode='MODULE_LAUNCHER',
-            access_status='ACTIVE').on_conflict_do_nothing(index_elements=['username']).returning(User.id)).scalar_one_or_none()
+            access_status='ACTIVE').on_conflict_do_nothing().returning(User.id)).scalar_one_or_none()
         if row is None:
-            row = session.scalar(select(User.id).where(User.username == f'identity:{principal.id}'))
-        session.execute(insert(LifeIdentity).values(healthcare_identity_id=principal.id, user_id=row)
-            .on_conflict_do_nothing(index_elements=['healthcare_identity_id']))
-        session.flush()
-        mapping = session.scalar(select(LifeIdentity).where(LifeIdentity.healthcare_identity_id == principal.id))
-    from sqlalchemy.orm import lazyload
-    actor = session.get(User, mapping.user_id, options=[lazyload('*')])
-    # Never synchronize Healthcare operational grants, password hashes or OAuth tokens.
+            raise IdentityConflict('A Life email or reserved actor name already exists without the verified mapping. Review the identity; no account was adopted.')
+        mapping = LifeIdentity(healthcare_identity_id=principal.id,user_id=row,central_created_at=birth)
+        session.add(mapping); session.flush()
+        from sqlalchemy.orm import lazyload
+        actor = session.get(User,row,options=[lazyload('*')])
+    elif not mapping.central_created_at:
+        # Only a non-conflicting, chronologically compatible legacy binding can be anchored.
+        mapping.central_created_at = birth
+        session.info['access_legacy_changed'] = True
+    # Never synchronize Healthcare operational grants, passwords or OAuth tokens.
     actor.is_active = bool(principal.is_active and principal.access_status == 'ACTIVE')
-    actor.is_factory_account = bool(getattr(principal,'life_access',False))  # Derived compatibility metadata.
-    # Appearance and table preferences are owned by this application.
+    actor.is_factory_account = bool(getattr(principal,'life_access',False))
     actor.auth_version = principal.auth_version
-    actor.email = principal.email  # Shared login contact, never credentials or OAuth material.
+    actor.email = principal.email
     from apex_runtime.user_access import remember_life_legacy
     remember_life_legacy(session, actor, principal)
     return actor

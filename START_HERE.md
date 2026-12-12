@@ -1,4 +1,8 @@
-# Local setup and update — APEX GEN2 0305
+# Local setup and update — APEX GEN2 0306
+
+## Build 0306 — reviewed user identity repair
+
+From fully migrated 0305 apply only the new Life revision `life_0021_identity_repair` using the existing migration gate. Healthcare has no new revision. Back up both databases, verify the upgrade and read-only reciprocal pairing on a staging copy, and follow [the identity repair guide](docs/IDENTITY_REPAIR_0306.md). Do not repeat the Factory transition, reset accounts or transfer historical grants.
 
 Use this complete application in a clean folder. Preserve the existing local
 configuration and user uploads. Apply only pending revisions through the

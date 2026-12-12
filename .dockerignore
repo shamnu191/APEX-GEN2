@@ -31,5 +31,6 @@ SIERRA_LIFE/app/data/**
 **/VERIFIED_RESULTS_*
 **/RELEASE_MANIFEST_*
 
-# Private signed pairing repair review files must never be published.
+# Private reviewed repair evidence is never part of the image.
+**/identity-review*.json
 **/pairing-review*.json

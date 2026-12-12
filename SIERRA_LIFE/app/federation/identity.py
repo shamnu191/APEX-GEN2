@@ -40,7 +40,14 @@ def load_life_user(user_id):
     p=principal(result['user'])
     if p.must_change_password: return None
     from SIERRA_LIFE.app.independent.identity import local_actor
-    actor=local_actor(db.session,p)
+    from apex_runtime.identity_binding import IdentityConflict
+    try:
+        actor=local_actor(db.session,p,existing_id=user_id)
+    except IdentityConflict:
+        db.session.rollback()
+        from .sessions import forget_authentication
+        forget_authentication()
+        return None
     legacy_changed=db.session.info.pop('access_legacy_changed',False)
     if db.session.new or legacy_changed or db.session.is_modified(actor,include_collections=False):db.session.commit()
     if str(actor.id)!=str(user_id): return None
@@ -63,11 +70,14 @@ def canonical_access_state(actor):
         return projection_cache['identity_access']
     if has_request_context() and getattr(g,'life_actor_id',None)==getattr(actor,'id',None):
         return g.shared_identity_access
-    identity=db.session.scalar(select(LifeIdentity.healthcare_identity_id).where(LifeIdentity.user_id==actor.id))
-    if not identity:return {'active':False,'admin':False,'healthcare':False,'life':False}
+    mapping=db.session.scalar(select(LifeIdentity).where(LifeIdentity.user_id==actor.id))
+    if not mapping:return {'active':False,'admin':False,'healthcare':False,'life':False}
+    identity=mapping.healthcare_identity_id
     key='remote_access_'+str(identity)
     if has_request_context() and hasattr(g,key):return getattr(g,key)
     p=remote_identities([identity]).get(identity)
+    from apex_runtime.identity_binding import binding_problem
+    if p and binding_problem(mapping,actor,p): p=None
     value=state(p) if p else {'active':False,'admin':False,'healthcare':False,'life':False}
     if p:
         from apex_runtime.user_access import local_life_authorized

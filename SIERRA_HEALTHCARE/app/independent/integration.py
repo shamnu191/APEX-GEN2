@@ -170,6 +170,9 @@ def enqueue_order(session, po_id, changed=None, *, transition=False):
         for local_id, record in records.items():
             origin, external = origins.get((name, local_id), (instance, local_id))
             fields = {}
+            if name == 'users' and target() == 'healthcare':
+                from apex_runtime.identity_binding import stamp
+                fields['identity_created_at'] = stamp(record['created_at'])
             if name != 'users':
                 for col in db.metadata.tables[name].c:
                     if col.name == 'id': continue

@@ -47,8 +47,12 @@ def grants_snapshot(identity, principal=None):
     from SIERRA_LIFE.app.independent.models import LifeIdentity
     from apex_runtime.user_access import local_grants
     from apex_runtime.submodule_access import rows, effective_capabilities
-    local_id=db.session.scalar(select(LifeIdentity.user_id).where(LifeIdentity.healthcare_identity_id==identity))
-    actor=db.session.get(User,local_id) if local_id else None
+    from SIERRA_LIFE.app.independent.identity import checked_actor
+    if principal is None:
+        from .identity import remote_identities
+        principal=remote_identities([int(identity)]).get(int(identity))
+    if principal is None:return {}
+    _,actor=checked_actor(db.session,principal)
     if actor is None:return {}
     grants=local_grants(actor,principal=principal); result={}
     for definition in rows('life'):
@@ -64,8 +68,8 @@ def permissions_read(payload):
     from SIERRA_LIFE.app.independent.registry import permission_keys
     from SIERRA_LIFE.app.core.permissions import PERMISSION_REGISTRY
     from SIERRA_LIFE.app.independent.models import LifeIdentity
-    mapping=db.session.scalar(select(LifeIdentity).where(LifeIdentity.healthcare_identity_id==user.id))
-    actor=db.session.get(User,mapping.user_id) if mapping else None
+    from SIERRA_LIFE.app.independent.identity import checked_actor
+    mapping,actor=checked_actor(db.session,user)
     profile=actor.sales_profile if actor else None
     role='ADMIN' if actor and actor.is_admin else 'STAFF' if actor and actor.staff_access else profile.sales_role if profile and profile.enabled and profile.active else 'MODULE_ONLY'
     supervisor=db.session.scalar(select(LifeIdentity.healthcare_identity_id).where(LifeIdentity.user_id==profile.supervisor_user_id)) if profile and profile.supervisor_user_id else None
@@ -113,8 +117,9 @@ def scopes_read(payload):
     from SIERRA_LIFE.app.modules.factory.models import FactorySupplierAccess
     from SIERRA_LIFE.app.modules.suppliers.models import Supplier
     from .models import LifeFactoryAccessPolicy
-    mapping=db.session.scalar(select(LifeIdentity).where(LifeIdentity.healthcare_identity_id==user.id))
-    actor_id=mapping.user_id if mapping else None
+    from SIERRA_LIFE.app.independent.identity import checked_actor
+    mapping,actor=checked_actor(db.session,user)
+    actor_id=actor.id if actor else None
     policy=db.session.get(LifeFactoryAccessPolicy,actor_id) if actor_id else None
     grants=list(db.session.scalars(select(FactorySupplierAccess.supplier_id).where(FactorySupplierAccess.user_id==actor_id,FactorySupplierAccess.is_active.is_(True))))
     if not policy and actor_id:
@@ -169,6 +174,9 @@ def operate(operation,payload):
     if operation=='pairing/apply':
         from apex_runtime.pairing import apply_response
         return apply_response(payload)
+    if operation in {'identity/repair/status','identity/repair/apply'}:
+        from apex_runtime.identity_repair import life_response
+        return life_response(operation, payload)
     if operation=='events':
         if payload.get('envelope', {}).get('protocol') == 'access-v1':
             from apex_runtime.access_exchange import apply

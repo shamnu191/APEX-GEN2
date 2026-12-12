@@ -565,8 +565,10 @@ def filter_life_recipients(user_ids, activities, *, capability='view'):
     State = _module('life', 'core.access_models').UserWorkspaceAccessState
     User = _module('life', 'core.models').User
     remote_identities = _module('life', 'federation.identity').remote_identities
-    pairs = db.session.execute(select(Identity.user_id, Identity.healthcare_identity_id,
+    pairs = db.session.execute(select(Identity.user_id, Identity.healthcare_identity_id, Identity.central_created_at,
+        User.id.label('id'), User.created_at, User.email,
         func.coalesce(State.revision, 0).label('revision'))
+        .join(User, User.id == Identity.user_id)
         .outerjoin(State, and_(State.user_id == Identity.user_id, State.workspace == 'life'))
         .where(Identity.user_id.in_(ids))).all()
     identities = sorted({int(row.healthcare_identity_id) for row in pairs})
@@ -581,6 +583,9 @@ def filter_life_recipients(user_ids, activities, *, capability='view'):
     for row in pairs:
         principal = principals.get(int(row.healthcare_identity_id))
         if not principal or not principal.is_active or principal.access_status != 'ACTIVE':
+            continue
+        from apex_runtime.identity_binding import binding_problem
+        if binding_problem(row,row,principal):
             continue
         if principal.is_admin:
             authorized.append(int(row.user_id)); continue

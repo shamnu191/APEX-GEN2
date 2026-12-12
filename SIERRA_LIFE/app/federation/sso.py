@@ -56,7 +56,17 @@ def callback():
         'verifier':verifier,'token':session.get('federation_token')})
     p=principal(value['user'])
     from SIERRA_LIFE.app.independent.identity import local_actor
-    actor=local_actor(db.session,p);db.session.commit()
+    from apex_runtime.identity_binding import IdentityConflict
+    try:
+        actor=local_actor(db.session,p)
+        from apex_runtime.user_access import local_life_authorized
+        if not local_life_authorized(actor,p):
+            db.session.rollback()
+            abort(403, description="Current Life business access is not authorized.")
+        db.session.commit()
+    except IdentityConflict:
+        db.session.rollback()
+        abort(403, description='The Life identity requires administrator review before login.')
     destination=local_next(session.pop('sso_next',None));session.clear()
     login_user(actor,remember=False,fresh=True);session['auth_version']=p.auth_version;session['federation_token']=value['token']
     from .sessions import persist_browser_session

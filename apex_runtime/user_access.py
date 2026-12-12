@@ -248,7 +248,7 @@ def central_access_state(user, *, bootstrap=True, session=None):
 
 def local_life_authorized(actor, principal):
     workspace, package, db, models, core = _parts()
-    if workspace != 'life' or not _active(principal):
+    if workspace != 'life' or not _active(principal) or not actor or not actor.is_active:
         return False
     if principal.is_admin:
         return True
@@ -373,7 +373,7 @@ def snapshot(user, actor, *, refresh_remote=True):
     token = {'admin': str(actor_id), 'user': str(user_id) if user_id else None,
         'healthcare': {'version': healthcare['version'], 'catalog': local['catalog_digest']},
         'life': {'version': life['version'], 'applied_version': int(life_state.applied_revision) if life_state else 0,
-            'remote_version': int(remote.get('version', 0)), 'catalog': remote.get('catalog_digest'),
+            'remote_version': int(remote.get('version', 0)), 'identity_generation': remote.get('identity_generation'), 'catalog': remote.get('catalog_digest'),
             'instance': remote.get('instance'), 'writable': bool(life['writable']),
             'keys': [row['key'] for row in life_catalog],
             'definition_ids': {row['key']: row.get('id') for row in life_catalog}}}
@@ -553,7 +553,9 @@ def _stage(user, actor, payload, *, creating=False):
         command = {'admin_id': int(actor.id), 'identity_id': int(user.id), 'revision': int(life.revision),
             'expected_revision': int(token['life'].get('remote_version', 0)), 'catalog_digest': token['life']['catalog'],
             'destination_instance': token['life']['instance'], 'changes': changes['life'], 'reason': reason,
-            'legacy_identity_entitled': legacy}
+            'legacy_identity_entitled': legacy, 'identity_generation': token['life'].get('identity_generation')}
+        from apex_runtime.identity_binding import principal_stamp
+        command.update(identity_created_at=principal_stamp(user), admin_created_at=principal_stamp(actor))
         from apex_runtime.access_exchange import enqueue
         event = enqueue(db.session, command, identity_id=user.id, operation_key=key)
         life.pending_outbox_id = event.id
@@ -682,14 +684,15 @@ def read_life_access(payload, *, catalog_only=False):
         value = _local_snapshot(None); value['protected_admin'] = False
         value['peer_instance'] = peer
         return value
-    identity_models = import_module(package + '.independent.models')
-    local_id = db.session.scalar(select(identity_models.LifeIdentity.user_id).where(identity_models.LifeIdentity.healthcare_identity_id == identity_id))
-    user = db.session.get(core.User, local_id) if local_id else None
+    checked_actor = import_module(package + '.independent.identity').checked_actor
+    _, user = checked_actor(db.session, principal)
     if user and remember_life_legacy(db.session, user, principal):
         db.session.commit()
     value = _local_snapshot(user, principal=principal)
     value['legacy_identity_entitled'] = bool(getattr(principal, 'life_legacy_entitled', principal.is_factory_account))
     value['peer_instance'] = peer
+    from apex_runtime.identity_repair import generation
+    value['identity_generation'] = generation(db.session, identity_id)
     return value
 
 
@@ -703,7 +706,8 @@ def life_entitlements(payload):
         raise AccessError('Choose a bounded list of permanent shared User IDs.')
     principals = import_module(package + '.federation.identity').remote_identities(identities)
     mapping = import_module(package + '.independent.models').LifeIdentity
-    pairs = dict(db.session.execute(select(mapping.healthcare_identity_id, mapping.user_id).where(mapping.healthcare_identity_id.in_(identities))).all())
+    bindings = {int(row.healthcare_identity_id): row for row in db.session.scalars(select(mapping).where(mapping.healthcare_identity_id.in_(identities)))}
+    pairs = {key: row.user_id for key,row in bindings.items()}
     users = {user.id: user for user in db.session.scalars(select(core.User).where(core.User.id.in_(pairs.values())))} if pairs else {}
     # One joined grant query for all requested identities.
     by_user = {user_id: {} for user_id in pairs.values()}
@@ -714,6 +718,10 @@ def life_entitlements(payload):
     result = {}; remembered = False
     for identity_id in identities:
         principal = principals.get(identity_id); user = users.get(pairs.get(identity_id)); grants = by_user.get(pairs.get(identity_id), {})
+        from apex_runtime.identity_binding import binding_problem
+        if user and binding_problem(bindings.get(identity_id), user, principal):
+            result[str(identity_id)] = {'entitled': False, 'version': 0, 'legacy_identity_entitled': False}
+            continue
         legacy = bool(principal and getattr(principal, 'life_legacy_entitled', principal.is_factory_account))
         if not legacy:
             grants = {key: ({**value, 'legacy_capabilities': {}} if value['mode'] == 'LEGACY' else value) for key, value in grants.items()}
@@ -743,14 +751,11 @@ def apply_life_command(payload, *, identity_id, event_id, source_instance):
     if payload.get('catalog_digest') != _catalog_digest(catalog):
         raise AccessError('The Sierra Life submodule catalog changed. Review permissions again.', 409)
     changes = _changes({'changes': {'life': payload.get('changes')}})['life']
-    mapping = import_module(package + '.independent.models').LifeIdentity
-    for identity in (principal, admin):
-        if not identity.email:
-            continue
-        mapped = db.session.scalar(select(mapping.user_id).where(mapping.healthcare_identity_id == identity.id))
-        email_owner = db.session.scalar(select(core.User.id).where(core.User.email == identity.email))
-        if email_owner is not None and email_owner != mapped:
-            raise AccessError('A Sierra Life local identity already owns this shared email but is not mapped to the same User ID. Review the existing Life identity mapping; no account was merged or overwritten.', 409)
+    from apex_runtime.identity_binding import check_command_binding
+    from apex_runtime.identity_repair import generation, lock_identity
+    # Same lock as reviewed retirement; old event payloads cannot cross its fence.
+    lock_identity(db.session, identity_id)
+    check_command_binding(payload, principal, admin, generation(db.session, identity_id))
     local_actor = import_module(package + '.independent.identity').local_actor
     actor = local_actor(db.session, principal); administrator = local_actor(db.session, admin); db.session.flush()
     db.session.scalar(select(core.User.id).where(core.User.id == actor.id).with_for_update())
@@ -773,6 +778,7 @@ def apply_life_command(payload, *, identity_id, event_id, source_instance):
     db.session.flush()
     result = _local_snapshot(actor, principal=principal)
     result['legacy_identity_entitled'] = bool(payload.get('legacy_identity_entitled'))
+    result['identity_generation'] = payload.get('identity_generation')
     return result
 
 
@@ -787,6 +793,7 @@ def apply_life_ack(outbox, result):
         if (type(result.get('version')) is not int or result['version'] != int(state.revision)
                 or result.get('instance') != command['destination_instance']
                 or result.get('catalog_digest') != command['catalog_digest']
+                or result.get('identity_generation') != command.get('identity_generation')
                 or not isinstance(result.get('levels'), dict)
                 or not isinstance(result.get('catalog'), list)
                 or _catalog_digest(result['catalog']) != command['catalog_digest']

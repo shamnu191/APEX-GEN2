@@ -69,6 +69,7 @@ class LifeIdentity(db.Model):
     id = db.Column(BigInteger, Identity(), primary_key=True)
     healthcare_identity_id = db.Column(BigInteger, nullable=False, unique=True)
     user_id = db.Column(BigInteger, ForeignKey('users.id'), nullable=False, unique=True)
+    central_created_at = db.Column(String(40), nullable=True)
 
 
 class LifeCustomer(db.Model):

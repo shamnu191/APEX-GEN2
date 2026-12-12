@@ -1,5 +1,10 @@
-# APEX GEN2 0305
+# APEX GEN2 0306
 
+## Build 0306 — reviewed Life user identity retirement
+
+This targeted update continues 0305. Existing reciprocal database pairing is preserved. A signed, explicit retirement plan can disable stale Life login projections while preserving their local actor IDs, original grant rows and historical business references. Current Healthcare users must receive fresh reviewed permissions; no historical permissions are transferred automatically. The account-incarnation checks also reject stale identity commands and incompatible legacy login bindings.
+
+Apply Life revision `life_0021_identity_repair`; Healthcare remains at `20261211_0305_pairing_repair`. See [the identity review and recovery procedure](docs/IDENTITY_REPAIR_0306.md) for safeguards, commands and verification limits. Deployment does not automatically repair any user identity. Verify the update on independent restored databases before production use.
 
 ## Build 0305 — reviewed database pairing and Sierra Life access
 
