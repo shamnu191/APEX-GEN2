@@ -310,6 +310,8 @@ def _apply(envelope, signature):
     by_key = {(r['origin'], r['table'], int(r['external_id'])): r for r in envelope['records']}
     if len(by_key) != len(envelope['records']) or any(r['table'] not in ALLOWED for r in by_key.values()):
         raise ValueError('Unsupported or repeated table in integration envelope.')
+    from apex_runtime.historical_actors import historical_only_keys
+    historical_only = historical_only_keys(envelope,by_key,local_instance,peer,ORDER_TABLES,MASTERS,db.metadata.tables,fk_target)
     resolved = {}; visiting = set(); historical_voided = set()
     from SIERRA_HEALTHCARE.app.core.models import User, AuditEvent
     from .identity import local_actor
@@ -322,6 +324,8 @@ def _apply(envelope, signature):
 
     def resolve(key):
         if key in resolved: return resolved[key]
+        if key in historical_only:
+            raise ValueError('Historical Life actor cannot resolve as a current shared user.')
         origin, name, external = key
         if key not in by_key: raise ValueError('Integration dependency is missing.')
         row = by_key[key]; table = db.metadata.tables[name]
@@ -411,7 +415,7 @@ def _apply(envelope, signature):
         # enabled; no half-replayed history can be observed or committed.
         late = {'ready_dispatch_allocations','ready_to_ship_releases','factory_dispatch_line_batches'}
         for key in by_key:
-            if key[1] not in late:resolve(key)
+            if key[1] not in late and key not in historical_only:resolve(key)
         dispatch_table=db.metadata.tables['purchase_order_dispatches']
         if historical_voided:conn.execute(dispatch_table.update().where(dispatch_table.c.id.in_(historical_voided)).values(is_active=False))
         events=[(key,row) for key,row in by_key.items() if key[1] in {'ready_dispatch_allocations','ready_to_ship_releases'}]
@@ -420,7 +424,8 @@ def _apply(envelope, signature):
         for key in by_key:
             if key[1]=='factory_dispatch_line_batches':resolve(key)
     else:
-        for key in by_key: resolve(key)
+        for key in by_key:
+            if key not in historical_only: resolve(key)
     if target() == 'life':
         from .receipts import apply_acknowledgements
         source_origins={(r['table'],int(r['source_local_id'])):(r['origin'],int(r['external_id'])) for r in envelope['records']}

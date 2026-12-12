@@ -1,4 +1,4 @@
-"""Reviewed retirement of provably stale Life login projections (0306).
+"""Reviewed retirement of provably stale Life login projections (0307).
 
 Never infer historical ownership from matching email. Retire the login binding,
 not its business actor; keep grants, business FKs, audit, and signed events.
@@ -14,7 +14,9 @@ from sqlalchemy import text, select, literal, union_all
 from apex_runtime.identity_binding import stamp, IdentityConflict
 from apex_runtime.pairing import (_parts, _digest, _sign, _active_admin, require_local_pair, diagnose)
 
-PROTOCOL = 'life-identity-retirement-v1'
+PROTOCOL = 'life-identity-retirement-v2'
+# A v1 plan was reviewed under different historical-reference rules. Require a
+# new v2 plan rather than silently broadening an earlier approval.
 
 
 def ids(values):
@@ -44,7 +46,7 @@ def lock_identity(store, identity_id):
     store.execute(text('SELECT pg_advisory_xact_lock(hashtext(:key))'), {'key': 'life-identity:' + str(int(identity_id))})
 
 
-def pending_business_events(store, source_instance, selected):
+def pending_business_events(store, source_instance, selected, local_ids=()):
     # Explicit review only. The outbox's pending index bounds the candidate
     # set. Never rewrite/retarget an existing signed business envelope.
     return [dict(r) for r in store.execute(text("""SELECT o.id,o.event_id,o.stream
@@ -53,26 +55,26 @@ def pending_business_events(store, source_instance, selected):
         AND ((o.payload->'payload'->>'actor_id')=ANY(:ids) OR EXISTS(
           SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(o.payload->'records')='array'
             THEN o.payload->'records' ELSE '[]'::jsonb END) AS r(value)
-          WHERE r.value->>'table'='users' AND r.value->>'origin'=:instance
-            AND (r.value->>'external_id')=ANY(:ids)))
-      ORDER BY o.id LIMIT 20"""), {'instance':source_instance,'ids':[str(i) for i in selected]}).mappings()]
+          WHERE r.value->>'table'='users' AND ((r.value->>'origin'=:instance
+            AND (r.value->>'external_id')=ANY(:ids)) OR (r.value->>'source_local_id')=ANY(:local_ids))))
+      ORDER BY o.id LIMIT 20"""), {'instance':source_instance,'ids':[str(i) for i in selected],'local_ids':[str(i) for i in local_ids]}).mappings()]
 
 
 def linked_order_actors(store, metadata, allowed, local_ids):
-    # A limited retirement may retain unrelated local business history, but
-    # cannot guess the shared identity for a historical intercompany order FK.
+    # Inventory only the existence of actor references; never rewrite them.
     branches=[]
+    if not local_ids: return []
+    selected=union_all(*(select(literal(uid).label('life_id')) for uid in sorted(set(local_ids)))).cte('review_actors')
     for name in sorted(set(allowed)-{'users'}):
         table=metadata.tables.get(name)
         if table is None: continue
         for column in table.c:
             if any(fk.column.table.name=='users' and fk.column.name=='id' for fk in column.foreign_keys):
-                probe=select(literal(name).label('table'),literal(column.name).label('column'),
-                    column.label('life_id')).where(column.in_(local_ids)).limit(1).subquery()
-                branches.append(select(probe))
+                exists=select(literal(1)).select_from(table).where(column==selected.c.life_id).correlate(selected).exists()
+                branches.append(select(literal(name).label('table'),literal(column.name).label('column'),selected.c.life_id).where(exists))
     if not branches: return []
     query=union_all(*branches) if len(branches)>1 else branches[0]
-    return [dict(r) for r in store.execute(query).mappings()]
+    return sorted((dict(r) for r in store.execute(query).mappings()), key=lambda r:(r['table'],r['column'],r['life_id']))
 
 
 def source_response(payload):
@@ -96,22 +98,30 @@ def source_response(payload):
         WHERE u.id=ANY(:ids) ORDER BY u.id'''), {'ids':selected, 'prefix':instance+':access:'}).mappings())
     if [row['id'] for row in rows] != selected:
         raise IdentityConflict('One of the selected shared users does not exist.')
+    related=payload.get('related_emails',[])
+    if not isinstance(related,list) or len(related)>100 or any(not isinstance(v,str) or len(v)>255 for v in related):
+        raise IdentityConflict('Invalid related account ownership review.')
+    owners=db.session.execute(text('SELECT id,email FROM users WHERE email=ANY(:emails) ORDER BY id'),{'emails':related}).mappings().all() if related else []
+    if any(row['id'] not in selected for row in owners):
+        raise IdentityConflict('The conflict group omits a current Healthcare email owner. Run status --all and include the complete group.')
+    admin_birth=db.session.scalar(text('SELECT created_at FROM users WHERE id=:uid'),{'uid':int(payload['admin_id'])})
     return {'source_instance':instance,'destination_instance':peer,'users':rows,
+        'reviewing_admin_created_at':stamp(admin_birth), 'related_emails':sorted(set(related)),
         'pending_business_events':pending_business_events(db.session,instance,selected)}
 
 
-def _source(payload, package, db):
+def _source(payload, package, db, *, related_emails=()):
     here, _, instance, peer = require_local_pair(db.session)
     if here != 'life' or payload.get('source_instance') != peer or payload.get('destination_instance') != instance:
         raise IdentityConflict('The reviewed database pairing changed.')
     db.session.rollback()  # never hold a Life connection while Healthcare answers
-    response = _remote(package, 'identity/repair/source', {k:payload[k] for k in ('admin_id','user_ids','source_instance','destination_instance')})
+    response = _remote(package, 'identity/repair/source', {**{k:payload[k] for k in ('admin_id','user_ids','source_instance','destination_instance')},'related_emails':list(related_emails)})
     if response.get('source_instance') != peer or response.get('destination_instance') != instance:
         raise IdentityConflict('The authenticated identity source changed.')
     return response
 
 
-def local_snapshot(store, source):
+def local_snapshot(store, source, *, contacts_only=False):
     """Only explicit identities and their exact email owners. No business scan."""
     users = source['users']; selected = [r['id'] for r in users]
     emails = [r['email'] for r in users if r['email']]
@@ -124,6 +134,10 @@ def local_snapshot(store, source):
       WHERE i.healthcare_identity_id=ANY(:ids) OR u.email=ANY(:emails) OR u.username=ANY(:names)
       ORDER BY u.id'''), {'ids':selected,'emails':emails,'names':['identity:'+str(i) for i in selected]}).mappings())
     local_ids = [r['life_id'] for r in rows]
+    if len(local_ids)>50:
+        raise IdentityConflict('Too many related Life actors for one review. Select a smaller complete conflict group.')
+    if contacts_only:
+        return {'life_accounts':rows}
     if local_ids:
         # One batched query per evidence family, rather than a query per actor.
         evidence = {}
@@ -138,19 +152,34 @@ def local_snapshot(store, source):
             evidence[name] = [dict(r) for r in values]
         for row in rows:
             row['evidence'] = {key:[v for v in values if v['user_id']==row['life_id']] for key,values in evidence.items()}
-    return {'source':source,'life_accounts':rows, 'pending_business_events':pending_business_events(store,source['source_instance'],selected)}
+    return {'source':source,'life_accounts':rows, 'pending_business_events':pending_business_events(store,source['source_instance'],selected,local_ids)}
 
 
 def reviewed_snapshot(db, source, package):
     value=local_snapshot(db.session,source)
     local_ids=[r['life_id'] for r in value['life_accounts']]
+    if {r['email'] for r in value['life_accounts'] if r['email']} - set(source.get('related_emails',[])):
+        raise IdentityConflict('The reviewed Life contact evidence changed. Run status again.')
     integration=import_module(package+'.independent.integration')
     value['linked_order_actors']=linked_order_actors(db.session,db.metadata,integration.ALLOWED,local_ids) if local_ids else []
+    from apex_runtime.historical_actors import classify_references
+    retained, blocked = classify_references(value['linked_order_actors'], integration.ORDER_TABLES, integration.MASTERS)
+    value['retained_historical_references']=retained
+    value['unresolved_order_actors']=blocked
     value['existing_user_integration_mappings']=[dict(r) for r in db.session.execute(text("""SELECT id,external_id,local_id
       FROM intercompany_mappings WHERE table_name='users' AND
       (local_id=ANY(:local_ids) OR (origin_instance=:source AND external_id=ANY(:shared_ids))) ORDER BY id LIMIT 20"""),
       {'local_ids':local_ids,'source':source['source_instance'],'shared_ids':[r['id'] for r in source['users']]}).mappings()]
     return value
+
+
+def stale_binding(row, mapped):
+    """Same rule as the live identity boundary, independent of email ownership."""
+    if not mapped or row.get('mapping_id') is None:
+        return False
+    birth = stamp(mapped['created_at'])
+    anchor = row.get('central_created_at')
+    return stamp(anchor) != birth if anchor else stamp(row['created_at']) < birth
 
 
 def candidates(snapshot):
@@ -159,22 +188,29 @@ def candidates(snapshot):
     result = []
     for row in snapshot['life_accounts']:
         mapped = central.get(row['mapped_to']); owner = owners.get(row['email'])
-        if (mapped and owner and owner['id'] != mapped['id'] and stamp(row['created_at']) < stamp(mapped['created_at'])
-                and (not row.get('central_created_at') or stamp(row['central_created_at']) != stamp(mapped['created_at']))):
-            result.append({'life_id':row['life_id'],'mapping_id':row['mapping_id'], 'mapped_to':mapped['id'],
-                'mapped_username':mapped['username'],'current_email_owner':owner['id'],'email_owner_username':owner['username'],
-                'action':'retire_stale_binding_keep_historical_actor','active_legacy_permissions':sum(bool(v['can_view'] or v['can_edit']) for v in row.get('evidence',{}).get('permissions',[]))})
+        if not stale_binding(row,mapped):
+            continue
+        result.append({'life_id':row['life_id'],'mapping_id':row['mapping_id'], 'mapped_to':mapped['id'],
+            'mapped_username':mapped['username'],'current_email_owner':owner['id'] if owner else None,
+            'email_owner_username':owner['username'] if owner else None,
+            'action':'retire_stale_binding_keep_historical_actor',
+            'reason':'account_incarnation_mismatch' if row.get('central_created_at') else 'life_predates_shared_account',
+            'active_legacy_permissions':sum(bool(v['can_view'] or v['can_edit']) for v in row.get('evidence',{}).get('permissions',[]))})
     return result
 
 
+def affected_ids(changes):
+    return {v for r in changes for v in (r['mapped_to'],r['current_email_owner']) if v is not None}
+
+
 def validate_retirement(snapshot, retire_ids):
-    if (snapshot.get('linked_order_actors') or snapshot.get('existing_user_integration_mappings')
+    if ('unresolved_order_actors' not in snapshot or snapshot['unresolved_order_actors'] or snapshot.get('existing_user_integration_mappings')
             or snapshot.get('pending_business_events') or snapshot['source'].get('pending_business_events')):
-        raise IdentityConflict('Historical intercompany user references or pending business events require separate reviewed reconciliation before retirement. No record was retargeted.')
+        raise IdentityConflict('Unresolved writable intercompany actor references, integration mappings or pending business events require separate reconciliation. Historical local/mirrored references are retained; no record was retargeted.')
     selected = set(ids(retire_ids)); available = candidates(snapshot)
     if selected != {r['life_id'] for r in available} or not available:
         raise IdentityConflict('Retire only the complete, explicitly reviewed group of stale conflicting mappings. No identity was changed.')
-    affected = {v for r in available for v in (r['mapped_to'],r['current_email_owner'])}
+    affected = affected_ids(available)
     if affected != {r['id'] for r in snapshot['source']['users']}:
         raise IdentityConflict('The selected shared users must be exactly the complete conflict group.')
     for row in snapshot['source']['users']:
@@ -204,8 +240,15 @@ def life_response(operation, payload):
     here, package, db, _, _ = _parts()
     if here != 'life':
         raise IdentityConflict('Identity retirement belongs only to Sierra Life.')
+    if operation == 'identity/repair/discover':
+        return discovery_page(payload,package,db)
     if operation == 'identity/repair/status':
         source = _source(payload,package,db)
+        # Check the current owner of every contact found in this group, including
+        # a Life email not present on the initially selected shared accounts.
+        db.session.execute(text("SET LOCAL statement_timeout='15s'"))
+        related=sorted({r['email'] for r in local_snapshot(db.session,source,contacts_only=True)['life_accounts'] if r['email']})
+        source=_source(payload,package,db,related_emails=related)
         _,_,instance,peer = require_local_pair(db.session)
         if source['destination_instance'] != instance or source['source_instance'] != peer:
             raise IdentityConflict('Pairing changed during identity inspection.')
@@ -215,7 +258,7 @@ def life_response(operation, payload):
     if payload.get('approve_retirement') is not True:
         raise IdentityConflict('Explicit approval of historical actor retirement is required.')
     plan,digest = _validate_plan(payload.get('bundle'),payload.get('confirm'))
-    source = _source(plan,package,db)
+    source = _source(plan,package,db,related_emails=plan['snapshot']['source']['related_emails'])
     _,_,instance,peer = require_local_pair(db.session)
     if plan['destination_instance'] != instance or plan['source_instance'] != peer:
         raise IdentityConflict('The reviewed database pairing changed.')
@@ -256,6 +299,8 @@ def life_response(operation, payload):
             {'mid':row['mapping_id'],'uid':row['life_id'],'central':row['mapped_to']}).rowcount
         if deleted != 1:
             raise IdentityConflict('A reviewed identity mapping changed before retirement.')
+        db.session.execute(text('''INSERT INTO life_retired_actors(user_id,former_shared_id,former_mapping_id,operation_id)
+            VALUES(:uid,:central,:mid,:operation)'''), {'uid':row['life_id'],'central':row['mapped_to'],'mid':row['mapping_id'],'operation':receipt})
     for uid in ids(plan['user_ids']):
         db.session.execute(text('''INSERT INTO life_identity_repair_fences(healthcare_identity_id,operation_id) VALUES(:uid,:receipt)
             ON CONFLICT(healthcare_identity_id) DO UPDATE SET operation_id=excluded.operation_id'''), {'uid':uid,'receipt':receipt})
@@ -264,6 +309,107 @@ def life_response(operation, payload):
         event_metadata={'operation_id':str(receipt),'operation_key':plan['operation_key'],'central_admin_id':plan['admin_id'],'changes':changes,'reason':plan['reason']}))
     db.session.commit()
     return {'ok':True,'status':'applied','operation_id':str(receipt),'operation_key':plan['operation_key'],'retired_life_ids':retire,'affected_shared_ids':ids(plan['user_ids'])}
+
+
+def discovery_page(payload, package, db):
+    """Bounded, authenticated inventory of actual Life actors. No grant scans."""
+    here, _, instance, peer = require_local_pair(db.session)
+    if here != 'life' or payload.get('source_instance') != peer or payload.get('destination_instance') != instance:
+        raise IdentityConflict('The reviewed database pairing changed.')
+    db.session.rollback()
+    _active_admin(str(payload.get('admin_id')), expected_instance=peer)
+    _,_,current_instance,current_peer=require_local_pair(db.session)
+    if (current_instance,current_peer)!=(instance,peer):
+        raise IdentityConflict('Pairing changed during identity discovery.')
+    after=payload.get('after',0)
+    if type(after) is not int or not 0 <= after <= 2**63-1:
+        raise IdentityConflict('Invalid discovery cursor.')
+    db.session.execute(text("SET LOCAL statement_timeout='15s'"))
+    records=_json_rows(db.session.execute(text('''SELECT u.id AS life_id,u.username,u.email,u.created_at,u.is_active,u.is_admin,
+        i.id AS mapping_id,i.healthcare_identity_id AS mapped_to,i.central_created_at,
+        coalesce(s.revision,0) AS revision,coalesce(s.applied_revision,0) AS applied_revision,
+        coalesce(s.status,'UNVERIFIED') AS state
+        FROM users u LEFT JOIN life_identities i ON i.user_id=u.id
+        LEFT JOIN user_workspace_access_states s ON s.user_id=u.id AND s.workspace='life'
+        WHERE u.id>:after AND NOT EXISTS(SELECT 1 FROM life_retired_actors r WHERE r.user_id=u.id)
+        ORDER BY u.id LIMIT 201'''),{'after':after}).mappings())
+    return {'source_instance':peer,'destination_instance':instance,'rows':records[:200],
+        'next_after':records[199]['life_id'] if len(records)>200 else None}
+
+
+def discovery_conflicts(life_rows, central_rows):
+    """Classify a bounded page without joining by names or assuming email ownership."""
+    central={r['id']:r for r in central_rows}
+    owners={r['email']:r for r in central_rows if r['email']}
+    found=[]; manual=[]
+    for row in life_rows:
+        mapped=central.get(row['mapped_to']); owner=owners.get(row['email'])
+        common={'life_id':row['life_id'],'mapping_id':row['mapping_id'],'mapped_to':row['mapped_to'],
+            'mapped_username':mapped['username'] if mapped else None,
+            'current_email_owner':owner['id'] if owner else None,'email_owner_username':owner['username'] if owner else None}
+        if stale_binding(row,mapped):
+            item={**common,'reason':'account_incarnation_mismatch' if row.get('central_created_at') else 'life_predates_shared_account'}
+            if (row['is_admin'] or row['revision'] or row['applied_revision'] or row['state']=='PENDING' or
+                    any(u['is_admin'] or not u['is_active'] or u['access_status']!='ACTIVE' for u in (mapped,owner) if u)):
+                manual.append({**item,'reason':'protected_or_nonlegacy_access_requires_review'})
+            else: found.append(item)
+        elif row['mapped_to'] is not None and not mapped:
+            manual.append({**common,'reason':'shared_id_missing'})
+        elif mapped and not row.get('central_created_at') and row['email'] and row['email']!=mapped['email']:
+            manual.append({**common,'reason':'unverified_legacy_email_mismatch'})
+        elif owner and (not mapped or owner['id']!=mapped['id']):
+            manual.append({**common,'reason':'email_conflict_without_proven_stale_binding'})
+        elif row['mapped_to'] is None and row['username'].startswith('identity:'):
+            manual.append({**common,'reason':'reserved_name_without_mapping'})
+    return found,manual
+
+
+def review_groups(changes):
+    """Group connected shared IDs without joining separate employees by name."""
+    groups=[]
+    for row in changes:
+        users=affected_ids([row]); actors={row['life_id']}
+        matching=[g for g in groups if g[0] & users]
+        for group in matching:
+            users.update(group[0]); actors.update(group[1]); groups.remove(group)
+        groups.append((users,actors))
+    return [{'shared_ids':sorted(users),'life_ids':sorted(actors)}
+            for users,actors in sorted(groups,key=lambda g:min(g[0]))]
+
+
+def discover_all(admin_id):
+    here,package,db,_,_=_parts()
+    if here!='healthcare': raise IdentityConflict('Run this command from Healthcare.')
+    _active_admin(str(admin_id)); db.session.rollback()
+    pair=diagnose()
+    if not pair['reciprocal']: raise IdentityConflict('Verify reciprocal database pairing first.')
+    request={'admin_id':str(admin_id),'source_instance':pair['snapshots']['healthcare']['instance'],
+        'destination_instance':pair['snapshots']['life']['instance']}
+    candidates_found=[]; manual=[]; after=0; scanned=0
+    for _ in range(100):
+        db.session.rollback()
+        page=_remote(package,'identity/repair/discover',{**request,'after':after})
+        if (page.get('source_instance'),page.get('destination_instance')) != (request['source_instance'],request['destination_instance']):
+            raise IdentityConflict('Discovery returned a different database pairing.')
+        life_rows=page['rows']; scanned+=len(life_rows)
+        shared=[r['mapped_to'] for r in life_rows if r['mapped_to'] is not None]
+        emails=[r['email'] for r in life_rows if r['email']]
+        central_rows=_json_rows(db.session.execute(text('''SELECT id,username,email,created_at,is_active,is_admin,access_status
+            FROM users WHERE id=ANY(:ids) OR email=ANY(:emails) ORDER BY id'''),{'ids':shared,'emails':emails}).mappings())
+        db.session.rollback()
+        found,issues=discovery_conflicts(life_rows,central_rows)
+        candidates_found.extend(found); manual.extend(issues)
+        cursor=page.get('next_after')
+        if cursor is None: break
+        if type(cursor) is not int or cursor<=after: raise IdentityConflict('Invalid identity discovery pagination.')
+        after=cursor
+    else:
+        raise IdentityConflict('Discovery exceeded 20,000 actors; use a reviewed bounded group.')
+    return {'scanned_life_accounts':scanned,'candidates':candidates_found,'manual_review':manual,
+        'candidate_shared_ids':sorted(affected_ids(candidates_found)),
+        'candidate_life_ids':sorted(r['life_id'] for r in candidates_found),
+        'review_groups':review_groups(candidates_found),
+        'message':'Read-only global candidate scan. A fresh detailed plan is required; no grants or identities changed.'}
 
 
 def inspect_status(admin_id,user_ids):

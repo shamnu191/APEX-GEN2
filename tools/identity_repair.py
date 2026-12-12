@@ -12,9 +12,11 @@ def main():
     for name in ('status','plan'):
         cmd=sub.add_parser(name)
         cmd.add_argument('--admin-id',required=True)
-        cmd.add_argument('--user-id',action='append',required=True)
+        group=cmd.add_mutually_exclusive_group(required=True)
+        group.add_argument('--user-id',action='append')
+        group.add_argument('--all',action='store_true',help='Discover all stale bindings using bounded, authenticated pages')
         if name=='plan':
-            cmd.add_argument('--retire-life-id',action='append',required=True)
+            cmd.add_argument('--retire-life-id',action='append',help='Exact reviewed local actors; optional only with --all')
             cmd.add_argument('--reason',required=True)
             cmd.add_argument('--file',required=True)
     cmd=sub.add_parser('apply')
@@ -25,21 +27,33 @@ def main():
     args=parser.parse_args()
     try:
         from apex_runtime.application import create_application
-        from apex_runtime.identity_repair import inspect_status, create_plan, apply_plan, IdentityConflict
+        from apex_runtime.identity_repair import inspect_status, discover_all, create_plan, apply_plan, IdentityConflict
         app=create_application({name:{'INTERCOMPANY_AUTODELIVER':False} for name in ('healthcare','life')})
         with app.applications['healthcare'].app_context():
-            if args.command=='status':
+            if args.command=='status' and args.all:
+                result=discover_all(args.admin_id)
+            elif args.command=='status':
                 _,status=inspect_status(args.admin_id,args.user_id)
                 # Avoid echoing exact private email addresses to terminal output.
                 result={'candidates':status['candidates'], 'shared_users':[{k:v for k,v in row.items() if k!='email'} for row in status['snapshot']['source']['users']],
                     'life_accounts':[{k:v for k,v in row.items() if k not in ('email','evidence')} for row in status['snapshot']['life_accounts']],
-                    'blocking_evidence':{'linked_order_actors':status['snapshot']['linked_order_actors'],
+                    'retained_historical_references':status['snapshot']['retained_historical_references'],
+                    'blocking_evidence':{'linked_order_actors':status['snapshot']['unresolved_order_actors'],
                         'existing_user_integration_mappings':status['snapshot']['existing_user_integration_mappings'],
                         'healthcare_pending_business_events':status['snapshot']['source']['pending_business_events'],
                         'life_pending_business_events':status['snapshot']['pending_business_events']},
                     'message':'Read-only business/account review. No mapping changed.'}
             elif args.command=='plan':
-                bundle=create_plan(args.admin_id,args.user_id,args.retire_life_id,args.reason)
+                if args.all:
+                    discovery=discover_all(args.admin_id)
+                    user_ids=discovery['candidate_shared_ids']; retire_ids=discovery['candidate_life_ids']
+                    if args.retire_life_id and sorted(map(int,args.retire_life_id))!=retire_ids:
+                        raise IdentityConflict('Explicit retire IDs differ from current global candidates. Run status --all.')
+                    if not retire_ids: raise IdentityConflict('No eligible stale binding candidates found. Review manual issues using status --all.')
+                else:
+                    user_ids=args.user_id; retire_ids=args.retire_life_id
+                    if not retire_ids: raise IdentityConflict('Specify the exact --retire-life-id values reviewed in status.')
+                bundle=create_plan(args.admin_id,user_ids,retire_ids,args.reason)
                 path=Path(args.file).resolve()
                 if any(part.lower() in ('static','templates','resources','uploads') for part in path.parts):
                     raise IdentityConflict('Save the private review outside web-accessible application assets.')
@@ -47,7 +61,9 @@ def main():
                 with os.fdopen(fd,'w',encoding='utf-8') as f:
                     json.dump(bundle,f,indent=2);f.write('\n')
                 result={'review_file':str(path),'sha256':bundle['sha256'],'operation_key':bundle['plan']['operation_key'],'changes':bundle['plan']['changes'],
-                    'message':'Historical Life account IDs, permissions and business records will be retained but disabled; current users must receive newly reviewed grants. No repair applied.'}
+                    'retained_historical_references':bundle['plan']['snapshot']['retained_historical_references'],
+                    'manual_review':discovery['manual_review'] if args.all else [],
+                    'message':'Historical Life account IDs, permissions and business records will be retained; old logins are disabled and current users must receive newly reviewed grants. No repair applied.'}
             else:
                 path=Path(args.file)
                 if path.stat().st_size>1024*1024: raise IdentityConflict('Review file is too large.')

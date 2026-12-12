@@ -174,7 +174,7 @@ def operate(operation,payload):
     if operation=='pairing/apply':
         from apex_runtime.pairing import apply_response
         return apply_response(payload)
-    if operation in {'identity/repair/status','identity/repair/apply'}:
+    if operation in {'identity/repair/status','identity/repair/apply','identity/repair/discover'}:
         from apex_runtime.identity_repair import life_response
         return life_response(operation, payload)
     if operation=='events':

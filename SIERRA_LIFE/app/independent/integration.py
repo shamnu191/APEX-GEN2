@@ -165,6 +165,8 @@ def enqueue_order(session, po_id, changed=None, *, transition=False):
     if not supplier or 'sierra' not in supplier['name'].lower() or int(po['issued_version']) < 1: return None
     instance = _identity(conn)
     origins = origin_map(conn, instance, graph)
+    from apex_runtime.historical_actors import archive_for_outbound
+    historical_fields = archive_for_outbound(conn,graph,instance,origins) if target()=='life' else {}
     order_origin = origins.get(('purchase_orders', int(po_id)), (instance, int(po_id)))
     stream = f'{order_origin[0]}:po:{order_origin[1]}'
     revision = conn.execute(insert(IntercompanyStream.__table__).values(key=stream, revision=1)
@@ -175,7 +177,7 @@ def enqueue_order(session, po_id, changed=None, *, transition=False):
         if name == 'factory_response_draft_lines' and not (transition and target() == 'healthcare'): continue
         for local_id, record in records.items():
             origin, external = origins.get((name, local_id), (instance, local_id))
-            fields = {}
+            fields = historical_fields.get(local_id,{}) if name=='users' else {}
             if name != 'users':
                 for col in db.metadata.tables[name].c:
                     if col.name == 'id': continue
@@ -320,13 +322,13 @@ def _apply(envelope, signature):
     from .identity import local_actor
     from .models import LifeCustomer, LifeCustomerOrder
 
-    remote_principals = {}; repaired_identities = set()
+    remote_principals = {}; repaired_identities = set(); retired_actors = {}
     if target() == 'life':
         from SIERRA_LIFE.app.federation.identity import remote_identities
         identity_ids = sorted({int(r['external_id']) for r in envelope['records'] if r['table'] == 'users'})
         remote_principals = remote_identities(identity_ids)
-        if identity_ids:
-            repaired_identities = set(session.scalars(text('SELECT healthcare_identity_id FROM life_identity_repair_fences WHERE healthcare_identity_id=ANY(:ids)'), {'ids':identity_ids}))
+        from apex_runtime.historical_actors import inbound_identity_history, preserve_mirror_actor
+        repaired_identities,retired_actors=inbound_identity_history(conn,identity_ids)
 
     def resolve(key):
         if key in resolved: return resolved[key]
@@ -367,9 +369,15 @@ def _apply(envelope, signature):
             if isinstance(value, dict) and 'reference' in value:
                 parent, parent_origin, parent_id = value['reference']
                 if fk_target(col) != parent: raise ValueError('Integration foreign key does not match the reviewed schema.')
-                fields[col.name] = resolve((parent_origin, parent, int(parent_id)))
+                if retired_actors and preserve_mirror_actor(existing,col.name,value['reference'],peer,retired_actors,name,ORDER_TABLES,MASTERS):
+                    fields[col.name] = existing[col.name]
+                else:
+                    fields[col.name] = resolve((parent_origin, parent, int(parent_id)))
             else:
-                fields[col.name] = _decode(value, col)
+                if retired_actors and value is None and fk_target(col)=='users' and preserve_mirror_actor(existing,col.name,None,peer,retired_actors,name,ORDER_TABLES,MASTERS):
+                    fields[col.name] = existing[col.name]
+                else:
+                    fields[col.name] = _decode(value, col)
         if existing:
             resolved[key] = int(existing.id)
             # Referenced dependencies are insert-only; update only actual source changes.

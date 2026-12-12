@@ -1,15 +1,15 @@
-# APEX GEN2 0306 — DigitalOcean configuration
+# APEX GEN2 0307 — DigitalOcean configuration
 
-## Existing DigitalOcean installation — Build 0306 quick check
+## Existing DigitalOcean installation — Build 0307 quick check
 
 The deployment ZIP contains the full application directly at its root. Use the
 existing GitHub repository and App Platform service, not either workspace as a
 separate application. Preserve the existing live environment and encrypted keys.
-The complete 0306 source includes the following migration heads; do not rename or
+The complete 0307 source includes the following migration heads; do not rename or
 rewrite these revisions to match the application build number:
 
 - Healthcare (cloud): `20261211_0305_pairing_repair` (`defaultdb`).
-- Sierra Life: `life_0021_identity_repair` (`apex_sierra_life`).
+- Sierra Life: `life_0022_retired_actors` (`apex_sierra_life`).
 
 For the existing approved PRE_DEPLOY job `apex-db-migrations`, retain
 `python -m deploy.predeploy_gate --migrate` and the job-only
@@ -26,34 +26,19 @@ production branch. The review-only `deploy/app.yaml.example` is not a replacemen
 for the existing live app specification. No cloud deployment or live database
 connection was performed during ZIP preparation. The existing migration histories and data-preserving upgrade path are retained.
 
+### Build 0307 MDOR package verification
+
+The full 0307 application is retained unchanged. Independent static checks passed for 1,707 Python files, 499 HTML/Jinja templates, 349 JavaScript files, and all 605 migration-manifest entries (all 604 entries from the 0306 DigitalOcean package are unchanged). All five migration graphs have a single valid head. The new Life archival revision compiled to PostgreSQL SQL offline. The existing UOM catalog (2,144 units), bilingual invoice fonts, both Excel templates, and business-cache registry passed the packaged-asset checks. Git inclusion and private review-file exclusions were verified; the root Dockerfile and Docker ignore rules are retained. No new dependency or deployment setting is needed for this upgrade. Only this deployment document was changed during MDOR preparation.
+
+The complete source-only gate could not finish in the validation environment because Werkzeug is unavailable. Docker build, live PostgreSQL migration/backfill, authenticated cross-workspace requests, and the actual global identity scan/repair have not been exercised in production. Rehearse on independently restored copies of both databases. Strict schema readiness is unchanged, and the Life migration uses a five-second lock timeout; temporary 503 errors remain possible. Keep both database URLs, reviewed peer identities, and signing keys. Do not reuse an unapplied 0306 review file for a new 0307 repair, or run the Factory transition again merely to repair user access. No production connections or writes were made during MDOR preparation.
+
+### Upgrade from Build 0306
+
+The additive Life revision creates the indexed historical actor archive and backfills already-reviewed retirements only. No permission, account binding, peer record or historical business foreign key changes automatically. Run `python -m tools.identity_repair status --admin-id 1 --all` (replace the administrator ID if appropriate). Follow [the reviewed 0307 identity repair guide](docs/IDENTITY_REPAIR_0307.md). Use a new reviewed plan; unapproved 0306 review files are not valid for the expanded 0307 scope. Full runtime/PostgreSQL integration testing remains necessary on an independent staging copy.
+
 ### Upgrade from Build 0305
 
 The new Life revision adds account-incarnation anchors, repair audit receipts and identity fences. No account, database pairing, grant or business record is automatically reassigned by migration. The Healthcare migration head remains unchanged. Use [the reviewed identity repair guide](docs/IDENTITY_REPAIR_0306.md). This build was checked with isolated fixtures and offline PostgreSQL DDL compilation, not with a running PostgreSQL/Flask integration environment. Validate the normal migration gate and signed two-workspace login/save paths on an independent staging copy before production deployment.
-
-### DigitalOcean package verification (0306)
-
-Compared with the reviewed 0305 DigitalOcean package, all 603 prior migration
-manifest entries are unchanged; the new Life revision brings the total to 604.
-The five migration histories, Python/Jinja/JavaScript syntax, offline PostgreSQL
-DDL compilation, Git source inclusion and the packaged UOM catalog, bilingual
-PDF fonts, Excel templates and business-cache registry passed offline checks.
-The existing Git/Docker exceptions and private pairing/identity review file
-exclusions are retained. Store private repair plans outside the repository and
-web-accessible assets (for example, under `/tmp` in the trusted console).
-
-A fully migrated 0305 installation needs zero Healthcare revisions and one Life
-revision. No new dependency, service or environment variable is required for
-this upgrade. The existing strict schema readiness behavior remains unchanged;
-temporary 503 responses are possible while the Life migration is applied.
-The migration does not retire identities or repair permissions automatically.
-Use the read-only status step in `docs/IDENTITY_REPAIR_0306.md` after deployment
-and review actual account IDs and blockers before approving any repair.
-
-Full Docker startup, the integrated source gate and live PostgreSQL migrations
-were not executed successfully in this preparation environment (runtime
-packages/Docker unavailable). Rehearse the normal gate on independent restored
-workspace copies before production release. No production connection, repair
-or database change has been performed.
 
 ### Upgrade from Build 0304 — pairing diagnostics and reviewed repair
 

@@ -1,4 +1,8 @@
-# Local setup and update — APEX GEN2 0306
+# Local setup and update — APEX GEN2 0307
+
+## Build 0307 — global identity repair review
+
+From 0306 apply Life migration `life_0022_retired_actors` through the existing reviewed gate. Healthcare has no new revision. Preserve both database identities and all existing migration history. Use [the 0307 repair guide](docs/IDENTITY_REPAIR_0307.md) to scan all stale bindings and review retirement; no grant is transferred or account automatically retired by deployment. Validate on staging first.
 
 ## Build 0306 — reviewed user identity repair
 

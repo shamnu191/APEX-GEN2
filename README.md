@@ -1,4 +1,8 @@
-# APEX GEN2 0306
+# APEX GEN2 0307
+
+## Build 0307 — global Life identity review and retained historical actors
+
+Continue the normal reviewed upgrade with Life revision `life_0022_retired_actors`; Healthcare remains at `20261211_0305_pairing_repair`. The new archive preserves the original local actor IDs and historical references, including the reported mirrored order/master references. Global discovery detects stale account incarnations even with unchanged email. All retirement remains administrator-reviewed; protected or unresolved writable intercompany references stop the plan. No existing user is automatically repaired on deployment. See [the 0307 identity repair guide](docs/IDENTITY_REPAIR_0307.md) for the exact commands and limitations. Verify against restored staging PostgreSQL databases before using in production.
 
 ## Build 0306 — reviewed Life user identity retirement
 
