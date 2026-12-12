@@ -4,6 +4,11 @@ Normal web startup always invokes --check. Only a separately configured
 PRE_DEPLOY job may invoke --migrate with APEX_AUTO_MIGRATE=true. Each target is
 validated before either is changed; no reset, stamp, downgrade or Factory
 history transfer is performed here.
+
+Reciprocal pairing is checked read-only from the two existing status reports.
+Use --require-pairing for a strict release check. Normal startup still permits
+an authorized administrator to review a missing pair; affected Life updates
+remain fail-closed and no peer row is created or overwritten by this gate.
 """
 from __future__ import annotations
 
@@ -133,7 +138,7 @@ def _validate_pair(reports, *, require_expected_names, require_schema_contract=T
         if require_expected_names and not expected:
             raise GateError(f"Set {EXPECTED_NAMES[workspace]} to the independently verified database name.")
         if expected and report.get("database") != expected:
-            raise GateError(f"{workspace} differs from {EXPECTED_NAMES[workspace]}.")
+            raise GateError(f"{workspace} connected database {report.get('database')!r} differs from {EXPECTED_NAMES[workspace]}={expected!r}.")
         target = (report.get("server_address"), report.get("server_port"), report.get("database"))
         if target in targets:
             raise GateError("Both connections resolved to the same PostgreSQL database.")
@@ -147,7 +152,8 @@ def _validate_pair(reports, *, require_expected_names, require_schema_contract=T
                 raise GateError("Workspace database instance identities must be present and distinct.")
             identities.add(instance)
         if require_schema_contract and (report.get("missing_columns") or report.get("schema_problems")):
-            raise GateError(f"{workspace} failed its required schema contract; inspect its read-only status and do not stamp its revision.")
+            details = '; '.join((report.get('schema_problems', []) + report.get('missing_columns', []))[:4])[:700]
+            raise GateError(f"{workspace} failed its required schema contract: {details}. Inspect its read-only status and do not stamp its revision.")
 
 
 def _require_ready(reports):
@@ -157,6 +163,28 @@ def _require_ready(reports):
                 f"{workspace} is not schema-ready. Review its status and complete the "
                 "authorized pre-deploy migrations before starting this build."
             )
+
+
+def _pairing_diagnostics(reports):
+    """Reuse status metadata; no extra SQL, HTTP request or nonce insertion."""
+    from apex_runtime.pairing_report import evaluate_reports
+
+    def configured(value, minimum):
+        return (len(value) >= minimum and 'CHANGE_ME' not in value.upper()
+                and not value.startswith('KEEP_YOUR_EXISTING_'))
+
+    explicit_transport = os.getenv('FEDERATION_SERVICE_KEY') or ''
+    return evaluate_reports(
+        reports,
+        expected_databases={workspace: os.getenv(EXPECTED_NAMES[workspace], '').strip()
+                            for workspace in WORKSPACES},
+        signing={
+            'intercompany_ready': configured(os.getenv('INTERCOMPANY_SIGNING_KEY', ''), 32),
+            'transport_ready': (configured(explicit_transport, 32) if explicit_transport else
+                                configured(os.getenv('SECRET_KEY', ''), 16)),
+            'transport_key_source': 'explicit' if explicit_transport else 'derived_from_secret_key',
+        },
+    )
 
 
 def _reconcile_notifications(workspace):
@@ -193,7 +221,11 @@ def main(argv=None):
     mode.add_argument("--audit", action="store_true", help="read-only status; permits pending migrations")
     mode.add_argument("--source-only", action="store_true", help="verify packaged migration files without connecting")
     mode.add_argument("--migrate", action="store_true", help="explicitly enabled forward migrations in a PRE_DEPLOY job")
+    parser.add_argument("--require-pairing", action="store_true",
+                        help="also require reciprocal peer identities and signing configuration; never repairs a pairing")
     args = parser.parse_args(argv)
+    if args.source_only and args.require_pairing:
+        parser.error('--require-pairing requires database status and cannot be combined with --source-only')
     load_dotenv(ROOT / ".env", override=False)
     try:
         _validate_packaged_reference_data()
@@ -205,7 +237,7 @@ def main(argv=None):
 
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
         if args.source_only:
-            print(json.dumps({"build": "0304", "sources": sources}, indent=2))
+            print(json.dumps({"build": "0305", "sources": sources}, indent=2))
             return 0
         validate_targets()
         if args.migrate and not boolean_setting("APEX_AUTO_MIGRATE", False):
@@ -239,17 +271,17 @@ def main(argv=None):
             _validate_pair(reports, require_expected_names=True)
         if not args.audit:
             _require_ready(reports)
-        reconciliation = {workspace: _reconcile_notifications(workspace) for workspace in WORKSPACES} if args.migrate else None
-        result = {"build": "0304", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
+        result = {"build": "0305", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
                   "sources": sources, "databases": reports}
-        # Report pairing without rewriting it or blocking initial setup. Access
-        # changes themselves still require reciprocal authenticated identities.
-        identities = {w: (reports[w].get('identity') or {}).get('instance_id') for w in WORKSPACES}
-        peers = {w: reports[w].get('user_access_schema', {}).get('peer_instance') for w in WORKSPACES}
-        result['user_access_pairing'] = {'healthcare_peer': peers['healthcare'], 'life_peer': peers['life'],
-            'reciprocal': bool(all(identities.values()) and peers['healthcare'] == identities['life'] and peers['life'] == identities['healthcare'])}
-        if not result['user_access_pairing']['reciprocal']:
-            print('User Access: the workspace pair is not reciprocally verified. Check the existing authorized pairing configuration before granting Life permissions.', file=sys.stderr)
+        pairing = result['user_access_pairing'] = _pairing_diagnostics(reports)
+        for issue in pairing['issues']:
+            print(f"User Access [{issue['code']}]: {issue['message']}", file=sys.stderr)
+        if not pairing['ready']:
+            print(pairing['next_step'], file=sys.stderr)
+        if args.require_pairing and not pairing['ready']:
+            print(json.dumps(result, indent=2))
+            raise GateError('Reciprocal database pairing/signing verification failed. Review the reported direction and existing identity evidence; no pairing was changed.')
+        reconciliation = {workspace: _reconcile_notifications(workspace) for workspace in WORKSPACES} if args.migrate else None
         if reconciliation is not None:
             result['notification_reconciliation'] = reconciliation
         print(json.dumps(result, indent=2))

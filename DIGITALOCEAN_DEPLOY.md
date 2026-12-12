@@ -1,15 +1,15 @@
-# APEX GEN2 0304 — DigitalOcean configuration
+# APEX GEN2 0305 — DigitalOcean configuration
 
-## Existing DigitalOcean installation — Build 0304 quick check
+## Existing DigitalOcean installation — Build 0305 quick check
 
 The deployment ZIP contains the full application directly at its root. Use the
 existing GitHub repository and App Platform service, not either workspace as a
 separate application. Preserve the existing live environment and encrypted keys.
-The complete 0304 source includes the following migration heads; do not rename or
+The complete 0305 source includes the following migration heads; do not rename or
 rewrite these revisions to match the application build number:
 
-- Healthcare (cloud): `20261210_0304_business_cache` (`defaultdb`).
-- Sierra Life: `life_0019_business_cache` (`apex_sierra_life`).
+- Healthcare (cloud): `20261211_0305_pairing_repair` (`defaultdb`).
+- Sierra Life: `life_0020_pairing_repair` (`apex_sierra_life`).
 
 For the existing approved PRE_DEPLOY job `apex-db-migrations`, retain
 `python -m deploy.predeploy_gate --migrate` and the job-only
@@ -25,6 +25,131 @@ Take independent backups and verify migration status before publishing to the
 production branch. The review-only `deploy/app.yaml.example` is not a replacement
 for the existing live app specification. No cloud deployment or live database
 connection was performed during ZIP preparation. The existing migration histories and data-preserving upgrade path are retained.
+
+### MDOR 0305 packaging check
+
+All 603 migration-manifest entries (including the 598 retained 0304 entries)
+and all five revision graphs passed offline verification. The existing UOM,
+bilingual invoice font, Excel template and cache-registry packaging checks
+passed independently. The included pairing diagnostics were checked with
+synthetic reciprocal, missing, conflicting and unavailable-signing reports;
+this does not establish the state of the live database pair.
+
+The existing PRE_DEPLOY job should remain `--migrate` without
+`--require-pairing` until the actual pair has been reviewed and repaired.
+Run `python -m tools.pairing status --json` after deployment, before retrying
+Life access. Use `--check --require-pairing` after verification. Do not run
+Factory history transition or rotate keys as a pairing repair. Review files
+contain authenticated proof and must be stored privately outside the source
+checkout and static assets, with a secure retained copy for interrupted
+operations. Conventional `pairing-review*.json` filenames are excluded from
+Git and the Docker build context as an additional precaution, not a substitute
+for secure storage. Do not commit an already tracked review file.
+
+The new migrations use a five-second lock timeout and create outbox indexes.
+Deploy during a quiet period. Strict schema readiness remains in place, so a
+brief 503 during migration is still possible. Full Docker build, integrated
+runtime startup, actual signed transport and production migration execution
+were not performed in this packaging environment; the full source-only gate
+could not start because Werkzeug is unavailable. No live database or peer
+records have been changed.
+
+### Upgrade from Build 0304 — pairing diagnostics and reviewed repair
+
+Retain the existing `DATABASE_URL` and `SIERRA_LIFE_DATABASE_URL`, encrypted
+`SECRET_KEY`, `INTERCOMPANY_SIGNING_KEY` and any existing
+`FEDERATION_SERVICE_KEY`. The two workspaces continue to own separate sessions,
+transactions and migration histories. Do not rotate keys or replace permanent
+database instance UUIDs to clear a pairing error.
+
+This release adds one additive revision in each current history. The new
+`intercompany_pairing_operations` table gives every reviewed repair a permanent
+BIGINT record ID and a unique operation identity. The migration also supplies
+bounded history lookup indexes used to assess a conflicting peer. Neither the
+migration nor ordinary startup creates or overwrites an intercompany peer,
+repeats the Factory history transition, changes grants or replays pending events.
+
+The existing deployment command performs read-only reciprocal pairing checks
+after the independent schema checks:
+
+```bash
+python -m deploy.predeploy_gate --check
+```
+
+Its `user_access_pairing` result identifies the actual connected database names,
+permanent instance UUIDs, the peer recognized in each direction, missing peer
+tables/rows, invalid or conflicting identities, lookup-key/unique-identity
+constraints and signing configuration readiness. Existing database status
+snapshots are reused; the comparison makes no additional database queries. The
+read-only deployment check does not call a signed endpoint because normal
+integration authentication persists replay-protection nonces. Its report says
+`authenticated_round_trip: not_performed_read_only`; the separate pairing status
+command performs the authenticated verification.
+
+For a strict post-repair release check, require both reciprocal peer identities
+and valid signing configuration:
+
+```bash
+python -m deploy.predeploy_gate --check --require-pairing
+```
+
+Without `--require-pairing`, a pairing defect is reported clearly but does not
+prevent Healthcare and the authorized repair tools from starting. Sierra Life
+access saves and protected integration operations continue to reject an
+unverified pair. `--require-pairing` returns a failure exit code for an unresolved
+pairing/signing problem. Both forms are read-only. `--source-only` verifies
+packaged assets and migration sources without database access and cannot verify
+the deployed pair.
+
+Run the following from the deployed application source with the same existing
+runtime environment supplied to the web service and PRE_DEPLOY job:
+
+```bash
+python -m tools.pairing status --json
+python -m tools.pairing plan --admin-id ADMIN_USER_ID --reason "Reviewed database pairing correction" --file pairing-review.json
+```
+
+Use the permanent shared ID of an existing authorized administrator. Review the
+plan's actual database names, both existing instance UUIDs, both current peer
+values, proposed changes and retained-history checks. Store the plan privately
+outside the source repository and web-served directories. Do not substitute a
+newly created account or guess an instance UUID. A wrong connection, wrong
+workspace owner or duplicated database instance identity must be resolved as a
+connection/ownership problem; editing peer rows cannot safely correct it.
+
+Apply only that reviewed plan using its exact SHA-256 confirmation:
+
+```bash
+python -m tools.pairing apply --file pairing-review.json --confirm PLAN_SHA256
+```
+
+An existing conflicting peer requires the explicit `--approve-conflicts` flag
+after reviewing the plan, and still must pass all safety checks. The flag does
+not bypass identity, authentication or retained-history validation. If either
+side changed after the review, create a fresh plan; never edit its recorded
+identity or digest. Retry an interrupted repair with the original plan and
+operation identity, so a committed side is not duplicated.
+
+After successful authenticated reciprocal verification, recover a bounded batch
+of existing pending access operations:
+
+```bash
+python -m tools.pairing status --json
+python -m tools.pairing recover-access --limit 25
+python -m deploy.predeploy_gate --check --require-pairing
+```
+
+Recovery preserves original access operation IDs, stream ordering, signatures
+and acknowledgement semantics. It does not recreate users, duplicate grants,
+rewrite old envelopes for a different database or process unrelated procurement
+and inventory events. The existing User Access retry remains available for an
+individual saved operation. Review any event that remains pending instead of
+deleting it or manually changing its destination.
+
+Pairing repair is separate from the historical Factory cutover. An already
+completed cutover must not be rerun. A separate cutover warning on an installation
+that never completed that procedure is not permission to copy or transition
+business history as part of this repair.
 
 ### Upgrade from Build 0302 or 0303 to Build 0304
 

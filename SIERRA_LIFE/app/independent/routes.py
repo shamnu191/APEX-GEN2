@@ -89,13 +89,22 @@ def life_roles():
 @admin_required
 def integration_status():
     central()
-    from SIERRA_LIFE.app.independent.database import verify_pair
+    from apex_runtime.pairing import PairingError, diagnose
     from SIERRA_LIFE.app.independent.models import IntercompanyOutbox
+    remote=[];error=None;pair={};pairing=None
+    try:
+        pairing=diagnose()
+        pair=pairing['snapshots']
+        if pairing['issues']:
+            error=' '.join(issue['message'] for issue in pairing['issues'])
+        remote=remote_call('queue/status',{})['events']
+    except (RemoteError,PairingError) as exc:
+        error=str(exc)
+        db.session.rollback()
+    # Load the bounded local queue after the signed probe releases its source
+    # transaction; rendering cannot trigger one reload per expired queue row.
     rows=list(db.session.scalars(select(IntercompanyOutbox).where(IntercompanyOutbox.acknowledged_at.is_(None)).order_by(IntercompanyOutbox.id).limit(100)))
-    remote=[];error=None;pair={}
-    try:pair=verify_pair();remote=remote_call('queue/status',{})['events']
-    except RemoteError as exc:error=str(exc)
-    return render_template('independent/central_integration.html',rows=rows,remote=remote,pair=pair,error=error)
+    return render_template('independent/central_integration.html',rows=rows,remote=remote,pair=pair,error=error,pairing=pairing)
 
 @bp.post('/integration/retry')
 @login_required

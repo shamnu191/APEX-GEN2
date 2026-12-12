@@ -1,5 +1,15 @@
-# APEX GEN2 0304
+# APEX GEN2 0305
 
+
+## Build 0305 — reviewed database pairing and Sierra Life access
+
+This release continues the complete DigitalOcean-ready 0304 application. It replaces generic pairing failures with direction-specific identity diagnostics and adds an authenticated, administrator-reviewed pairing-only repair. No database UUID, Factory history, mapping, pending business event or existing permission is reset. The approved User Access interface remains unchanged.
+
+Apply the new Healthcare `20261211_0305_pairing_repair` and Life `life_0020_pairing_repair` forward revisions. Then run `python -m tools.pairing status` to inspect the deployed state. Missing/incorrect peer records require the explicit signed plan/apply process; deployment never overwrites a conflicting pairing automatically. `python -m deploy.predeploy_gate --check --require-pairing` provides a strict, read-only reciprocal check.
+
+Access synchronization reuses the original outbox/inbox operation, bounds the Save Access acknowledgement wait, and retains precise pending/rejected results. Repeated local pair checks use one indexed query per transaction. Existing business cache, allocation rules, invoice calculations and all earlier performance improvements are preserved.
+
+See [0305 release details](docs/RELEASE_0305.md), [reviewed pairing repair](docs/PAIRING_REPAIR_0305.md), [0305 performance and verification](docs/PERFORMANCE_0305.md), and [DigitalOcean deployment](DIGITALOCEAN_DEPLOY.md). The application was verified against isolated PostgreSQL fixtures; this ZIP does not claim that production peer records have already been repaired.
 
 ## Build 0304 — business cache, smart filters, allocation and invoice remarks
 

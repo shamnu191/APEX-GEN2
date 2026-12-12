@@ -162,13 +162,13 @@ def operate(operation,payload):
         result['revision']=db.session.scalar(text('select version_num from '+('alembic_version' if here=='healthcare' else 'alembic_version_life')))
         return result
     if operation=='pair':
-        from SIERRA_LIFE.app.independent.models import IntercompanyPeer
-        peer='life' if here=='healthcare' else 'healthcare'
-        if payload.get('destination_instance')!=local_status()['instance']:raise RemoteError('Wrong pairing destination.',409)
-        row=db.session.get(IntercompanyPeer,peer)
-        if row and row.instance_id!=payload.get('source_instance'):raise RemoteError('Existing peer identity differs; reviewed reconciliation is required.',409)
-        if not row:db.session.add(IntercompanyPeer(workspace=peer,instance_id=payload['source_instance']));db.session.commit()
-        return {'ok':True}
+        raise RemoteError('Use the reviewed pairing-only plan/apply tool. Legacy unreviewed pairing is disabled; no peer was changed.',409)
+    if operation=='pairing/status':
+        from apex_runtime.pairing import status_response
+        return status_response(payload)
+    if operation=='pairing/apply':
+        from apex_runtime.pairing import apply_response
+        return apply_response(payload)
     if operation=='events':
         if payload.get('envelope', {}).get('protocol') == 'access-v1':
             from apex_runtime.access_exchange import apply

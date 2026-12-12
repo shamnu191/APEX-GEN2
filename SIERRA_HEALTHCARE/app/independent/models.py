@@ -148,3 +148,19 @@ class LifeSalesOrderCustomer(db.Model):
     operations_order_id = db.Column(BigInteger, ForeignKey('operations_orders.id'), nullable=False, unique=True)
     customer_order_reference = db.Column(String(120), nullable=False)
     __table_args__ = (UniqueConstraint('customer_id', 'customer_order_reference'),)
+
+
+class IntercompanyPairingOperation(db.Model):
+    """Local durable review receipt; central identity is an external reference in Life."""
+    __tablename__ = 'intercompany_pairing_operations'
+    __table_args__ = (UniqueConstraint('operation_key', name='uq_intercompany_pairing_operation_key'),)
+    id = db.Column(BigInteger, Identity(), primary_key=True)
+    operation_key = db.Column(String(36), nullable=False)
+    plan_sha256 = db.Column(String(64), nullable=False)
+    admin_identity_id = db.Column(BigInteger, nullable=False)
+    actor_id = db.Column(BigInteger, ForeignKey('users.id', ondelete='RESTRICT'))
+    local_instance_id = db.Column(String(36), nullable=False)
+    peer_instance_id = db.Column(String(36), nullable=False)
+    previous_instance_id = db.Column(String(36))
+    plan = db.Column(JSONB, nullable=False)
+    applied_at = db.Column(DateTime(timezone=True), default=utcnow, nullable=False)

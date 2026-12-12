@@ -26,3 +26,6 @@ node_modules/
 *-schema-review*.json
 factory-review*.json
 home-*-schema*.json
+
+# Private signed pairing repair review files must never be published.
+pairing-review*.json

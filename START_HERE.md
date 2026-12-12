@@ -1,8 +1,16 @@
-# Local setup and update — APEX GEN2 0304
+# Local setup and update — APEX GEN2 0305
 
 Use this complete application in a clean folder. Preserve the existing local
 configuration and user uploads. Apply only pending revisions through the
 existing independent database histories.
+
+## Build 0305 — pairing repair and required forward migrations
+
+From fully migrated 0304, apply one new revision in each independent database: Healthcare `20261211_0305_pairing_repair` and Life `life_0020_pairing_repair`. Use the existing reviewed local update process or DigitalOcean PRE_DEPLOY migration gate. These migrations add durable BIGINT repair receipts and targeted outbox indexes; they do not create or change peers.
+
+Run `python -m tools.pairing status` from the configured application root. If pairing needs repair, follow [the signed plan/apply procedure](docs/PAIRING_REPAIR_0305.md). Review both actual UUIDs and the exact old/new peer records. Do not repeat the Factory history transition, reset permissions, rotate keys or invent an identity. Afterwards reload Saved Access or retry its existing pending operation.
+
+The strict read-only check is `python -m deploy.predeploy_gate --check --require-pairing`. Normal startup emits precise pairing warnings while retaining administrator access to the repair tooling. This build adds no Python dependency and retains the existing one-application/two-database configuration.
 
 ## Build 0304 — required forward migrations
 

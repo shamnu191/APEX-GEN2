@@ -103,3 +103,7 @@ jobs:
 # and set APEX_AUTO_MIGRATE=true on the JOB. Web startup remains read-only.
 # Use the same reviewed code revision for job and service. Publishing/merging
 # the production main branch is a separate explicit release action.
+# Build 0305 adds read-only reciprocal pairing diagnostics to the existing gate.
+# After the reviewed pair is verified, `--require-pairing` may be added to the
+# PRE_DEPLOY check/migrate command for a strict release gate. It never repairs
+# peers or replays access events; use the separately reviewed tools.pairing CLI.

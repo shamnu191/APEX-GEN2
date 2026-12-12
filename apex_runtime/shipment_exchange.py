@@ -44,7 +44,7 @@ def _paired(session):
     workspace, package, db, models, integration = _modules()
     destination = "healthcare" if workspace == "life" else "life"
     instance = import_module(package + ".independent.database").database_identity(session.connection(), workspace)
-    peer = session.scalar(select(models.IntercompanyPeer.instance_id).where(models.IntercompanyPeer.workspace == destination))
+    peer = session.scalar(select(models.IntercompanyPeer.instance_id).where(models.IntercompanyPeer.workspace == destination).with_for_update(read=True))
     if not peer or peer == instance:
         raise RuntimeError("The destination database pairing is unavailable. Routing remains pending until the existing intercompany connection is restored.")
     return workspace, destination, instance, peer

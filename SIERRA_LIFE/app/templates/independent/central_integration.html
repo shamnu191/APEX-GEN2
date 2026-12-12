@@ -1,6 +1,27 @@
 {% extends 'layouts/base.html' %}
-{% block content %}<section class="hero-strip"><div><h1>Intercompany Delivery</h1><p>Healthcare and Sierra Life use separate applications and durable delivery queues.</p></div></section>
-{% if error %}<div class="alert alert-warning">{{ error }}</div>{% endif %}
-<section class="panel" style="padding:20px"><h2>Application connections</h2>{% for name,info in pair.items() %}<p><strong>{{ name|title }}</strong> · {{ info.database }} · {{ info.instance }}</p>{% endfor %}
-<form method="post" action="{{ url_for('independent.integration_retry') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary">Retry Pending Delivery</button></form></section>
-{% for title,events in [('Healthcare pending events',rows),('Sierra Life pending events',remote)] %}<section class="panel" style="padding:20px"><h2>{{ title }}</h2><div class="table-wrap"><table class="table erp-table"><thead><tr><th>Event</th><th>Attempts</th><th>Error / status</th></tr></thead><tbody>{% for row in events %}<tr><td>{{ row.event_id }}</td><td>{{ row.attempts }}</td><td>{{ row.last_error|default(row.error|default('Pending'),true) }}</td></tr>{% else %}<tr><td colspan="3">No pending events reported.</td></tr>{% endfor %}</tbody></table></div></section>{% endfor %}{% endblock %}
+{% block content %}
+<section class="hero-strip" id="intercompany-delivery-header"><div><h1>Intercompany Delivery</h1><p>One application, two independent workspace databases and signed delivery queues.</p></div></section>
+{% if error %}<div class="alert alert-warning" id="intercompany-pairing-diagnostic" role="status">{{ error }}</div>{% endif %}
+<section class="panel" style="padding:20px" id="intercompany-pairing-status">
+  <h2>Database pairing</h2>
+  {% if pairing %}
+  <p id="intercompany-pairing-result">{{ 'Reciprocal pairing verified.' if pairing.reciprocal else 'Pairing requires an administrator review.' }} Signed communication and event-signing configuration verified.</p>
+  {% endif %}
+  {% for name,info in pair.items() %}
+  <div id="intercompany-pairing-{{ name }}">
+    <p><strong>{{ name|title }}</strong> · {{ info.database }} · <span>{{ info.instance }}</span></p>
+    <p>Recognized peer: {% for peer,record in info.peers.items() %}{{ peer|title }} · {{ record.instance }}{% else %}Missing{% endfor %}</p>
+  </div>
+  {% endfor %}
+  {% if error %}<p>Use the documented <code>python -m tools.pairing status</code> and reviewed pairing plan. A pairing repair does not repeat the Factory history transition. Existing conflicting peers require explicit review.</p>{% endif %}
+  <form method="post" action="{{ url_for('independent.integration_retry') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-primary" id="intercompany-retry-pending">Retry Pending Delivery</button></form>
+</section>
+{% for title,events,key in [('Healthcare pending events',rows,'healthcare'),('Sierra Life pending events',remote,'life')] %}
+<section class="panel" style="padding:20px" id="intercompany-queue-{{ key }}"><h2>{{ title }}</h2>
+  <div class="table-wrap"><table class="table erp-table" id="intercompany-events-{{ key }}"><thead><tr><th data-column-key="event_id">Event</th><th data-column-key="attempts">Attempts</th><th data-column-key="last_error">Error / status</th></tr></thead><tbody>
+  {% for row in events %}<tr data-event-id="{{ row.event_id }}"><td>{{ row.event_id }}</td><td>{{ row.attempts }}</td><td>{{ row.last_error|default(row.error|default('Pending'),true) }}</td></tr>
+  {% else %}<tr><td colspan="3">No pending events reported.</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endfor %}
+{% endblock %}

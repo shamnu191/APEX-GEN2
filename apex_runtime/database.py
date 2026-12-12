@@ -156,14 +156,33 @@ def _access_schema_report(connection, workspace, names, pending):
     }
     required_indexes = {'user_submodule_grants': {'ix_user_submodule_grants_user'},
                         'intercompany_outbox': {'ix_intercompany_pending_delivery'}}
-    peer = None
-    if 'intercompany_peers' in names:
-        other = 'life' if workspace == 'healthcare' else 'healthcare'
-        peer = connection.scalar(text('SELECT instance_id FROM intercompany_peers WHERE workspace=:workspace'), {'workspace': other})
-    report = {'peer_instance': str(peer) if peer else None, 'schema_checked': not pending, 'problems': []}
+    other = 'life' if workspace == 'healthcare' else 'healthcare'
+    inspector = inspect(connection)
+    peer_present = 'intercompany_peers' in names
+    peer_columns = ({row['name'] for row in inspector.get_columns('intercompany_peers')}
+                    if peer_present else set())
+    peer_complete = {'workspace', 'instance_id'}.issubset(peer_columns)
+    peers = (connection.execute(text(
+        'SELECT workspace, instance_id FROM intercompany_peers ORDER BY workspace LIMIT 3'
+    )).mappings().all() if peer_complete else [])
+    peer = next((row['instance_id'] for row in peers if row['workspace'] == other), None)
+    peer_pk = (inspector.get_pk_constraint('intercompany_peers').get('constrained_columns') or []) if peer_present else []
+    peer_unique = ({frozenset(row.get('column_names') or []) for row in inspector.get_unique_constraints('intercompany_peers')}
+                   if peer_present else set())
+    peer_indexes = inspector.get_indexes('intercompany_peers') if peer_present else []
+    peer_unique |= {frozenset(row.get('column_names') or []) for row in peer_indexes
+                    if row.get('unique') and not row.get('dialect_options', {}).get('postgresql_where')}
+    report = {
+        'peer_instance': str(peer) if peer else None,
+        'peer_workspace': other, 'peer_table_present': peer_present,
+        'peer_columns_present': peer_complete,
+        'peer_workspace_indexed': peer_pk == ['workspace'] or frozenset({'workspace'}) in peer_unique,
+        'peer_identity_unique': frozenset({'instance_id'}) in peer_unique,
+        'unexpected_peer_workspaces': [row['workspace'] for row in peers if row['workspace'] != other],
+        'schema_checked': not pending, 'problems': [],
+    }
     if pending:
         return report
-    inspector = inspect(connection)
     problems = report['problems']
     for name, spec in tables.items():
         if name not in names:
@@ -221,7 +240,10 @@ def status(workspace, app=None):
                 raise ValueError('The target is nonempty but has no migration revision. Refusing to initialize, stamp or overwrite existing data.')
             identity=None
             if 'apex_database_identity' in names:
-                identity=dict(c.execute(text('SELECT workspace, instance_id::text FROM apex_database_identity WHERE id=1')).mappings().one())
+                identity_row=c.execute(text('SELECT workspace, instance_id::text FROM apex_database_identity WHERE id=1')).mappings().one_or_none()
+                if identity_row is None:
+                    raise ValueError(f'{workspace}: apex_database_identity is missing its permanent row id=1. Verify the existing database and connection; do not recreate or replace its identity.')
+                identity=dict(identity_row)
                 if identity['workspace']!=workspace:raise ValueError('Database identity belongs to the opposite workspace.')
             if workspace=='life' and identity is None and names-{version}:
                 raise ValueError('Life initial migration requires an empty database, or an existing verified Life identity.')

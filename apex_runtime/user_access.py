@@ -168,12 +168,16 @@ def _remote(operation, payload):
 
 
 def _access_pair(store):
-    from apex_runtime.shipment_exchange import _paired
+    # One indexed identity/peer read per transaction. The reviewed pairing
+    # service reports the failing direction without exposing connection secrets.
+    from apex_runtime.pairing import PairingError, require_local_pair
     try:
-        return _paired(store)
-    except RuntimeError as exc:
-        raise AccessError('The Healthcare and Sierra Life databases are not correctly paired. '
-            'Verify the configured database identities and existing reviewed intercompany pairing before saving Life access.', 409) from exc
+        return require_local_pair(store)
+    except PairingError as exc:
+        error = AccessError(str(exc), exc.status_code)
+        error.code = exc.code
+        error.details = exc.details
+        raise error from exc
 
 
 def _verified_catalog(workspace, token_ids=None):
@@ -307,8 +311,16 @@ def snapshot(user, actor, *, refresh_remote=True):
             _release_control_read(db)
             remote = _remote('control/access/read' if user_id else 'control/access/catalog',
                 {'admin_id': actor_id, **({'identity_id': user_id} if user_id else {})})
-            if remote.get('instance') != peer or remote.get('peer_instance') != instance:
-                raise AccessError('Sierra Life database pairing differs from Healthcare. Review the existing pairing before saving access.', 409)
+            if remote.get('instance') != peer:
+                raise AccessError('Healthcare expects Sierra Life instance ' + peer
+                    + ', but the authenticated Sierra Life connection reports '
+                    + str(remote.get('instance') or 'no instance identity')
+                    + '. Review the configured connection and pairing; no peer was changed.', 409)
+            if remote.get('peer_instance') != instance:
+                raise AccessError('Sierra Life recognizes Healthcare instance '
+                    + str(remote.get('peer_instance') or 'no peer identity')
+                    + ', but the connected Healthcare instance is ' + instance
+                    + '. Run the read-only pairing diagnosis and reviewed repair before saving Life access.', 409)
             life_catalog = remote['catalog']
             if user_id:
                 _cache_remote_snapshot(user_id, remote)
@@ -623,9 +635,10 @@ def complete_update(result, actor):
     user = db.session.get(core.User, target_id)
     actor = db.session.get(core.User, actor_id)
     # The acknowledgement already contains the authoritative Life snapshot.
-    # Do not call Life again after a successful commit just to build the response.
-    rejected = delivery.get('result') is not None and not delivery['result'].get('ok')
-    matrix = snapshot(user, actor, refresh_remote=bool(rejected or not event))
+    # A post-commit response never waits for an unrelated remote re-read, even
+    # after a signed rejection or a Healthcare-only save. Rejected Life drafts
+    # stay visible but require explicit Reload Saved Access before editing.
+    matrix = snapshot(user, actor, refresh_remote=False)
     if delivery.get('pending') and matrix['workspaces']['life']['status'] == 'PENDING' and delivery.get('error'):
         matrix['workspaces']['life']['error'] = delivery['error']
     return matrix
@@ -645,8 +658,7 @@ def retry_update(user, actor, operation_id=None):
     _release_control_read(db)
     from apex_runtime.access_exchange import deliver_event
     delivery = deliver_event(event_id)
-    rejected = delivery.get('result') is not None and not delivery['result'].get('ok')
-    matrix = snapshot(db.session.get(core.User, target_id), db.session.get(core.User, actor_id), refresh_remote=bool(rejected))
+    matrix = snapshot(db.session.get(core.User, target_id), db.session.get(core.User, actor_id), refresh_remote=False)
     if delivery.get('pending') and matrix['workspaces']['life']['status'] == 'PENDING' and delivery.get('error'):
         matrix['workspaces']['life']['error'] = delivery['error']
     return matrix

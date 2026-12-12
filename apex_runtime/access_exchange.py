@@ -5,11 +5,12 @@ revision fence denies stale Life capabilities until the acknowledgement returns.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from hashlib import sha256
 import hmac
 from importlib import import_module
 import json
+from threading import Lock
 from uuid import UUID, uuid5
 
 from flask import current_app, has_request_context
@@ -19,6 +20,9 @@ from sqlalchemy.dialects.postgresql import insert
 from apex_runtime.shipment_exchange import _modules
 
 PROTOCOL = 'access-v1'
+_REQUEST_DELIVERY_LOCK = Lock()
+_REQUEST_DELIVERY_LIMIT = 2
+_REQUEST_WAIT_SECONDS = 2.0
 
 
 def enqueue(session, payload, *, identity_id, operation_key):
@@ -133,9 +137,25 @@ def _deliver_one(event_id, *, fail_after_apply=False):
     envelope = json.loads(integration.canonical(row.payload))
     signature = row.signature
     identity_id = int(envelope['aggregate'])
+    # A repair never retargets an immutable saved event. In particular an event
+    # for a previously paired database must not be sent to the replacement.
+    from apex_runtime.user_access import _access_pair
+    pairing_error = None
+    try:
+        here, other, instance, peer = _access_pair(session)
+        if (envelope.get('source') != here or envelope.get('destination') != other
+                or envelope.get('source_instance') != instance
+                or envelope.get('destination_instance') != peer):
+            raise AccessError('The saved access event belongs to a different database pairing. '
+                'Its original identities were preserved. Review the event and the approved pairing; '
+                'automatic retargeting is blocked.', 409)
+    except Exception as exc:
+        pairing_error = exc
     session.rollback()
     db.session.remove()
     try:
+        if pairing_error is not None:
+            raise pairing_error
         remote = import_module(package + '.federation.transport').remote_call
         value = remote('events', {'envelope': envelope, 'signature': signature})
         if (not isinstance(value, dict) or value.get('event_id') != event_id
@@ -198,31 +218,82 @@ def _deliver_one(event_id, *, fail_after_apply=False):
         return {'pending': True, 'event_id': event_id, 'result': None, 'error': message}
 
 
+
+def _request_delivery(application, event_id, run):
+    """At most two in-flight request deliveries, with no unbounded task queue.
+
+    The durable PostgreSQL outbox is the queue. This helper only gives a fast
+    acknowledgement a short opportunity to complete during Save Access. Slow
+    work continues independently; the existing worker and original-operation
+    retry also recover it after process restarts.
+    """
+    with _REQUEST_DELIVERY_LOCK:
+        state = application.extensions.get('apex_access_delivery')
+        if state is None:
+            state = {'lock': Lock(), 'futures': {},
+                'executor': ThreadPoolExecutor(max_workers=_REQUEST_DELIVERY_LIMIT,
+                    thread_name_prefix='apex-access')}
+            application.extensions['apex_access_delivery'] = state
+    created = False
+    with state['lock']:
+        future = state['futures'].get(event_id)
+        if future is None:
+            if len(state['futures']) >= _REQUEST_DELIVERY_LIMIT:
+                return {'pending': True, 'event_id': event_id, 'result': None,
+                    'error': 'The access update is saved and waiting for synchronization capacity. '
+                        'Use Retry Saved Access to check the original operation.'}
+            future = state['executor'].submit(run)
+            state['futures'][event_id] = future
+            created = True
+    def finished(completed):
+        with state['lock']:
+            if state['futures'].get(event_id) is completed:
+                state['futures'].pop(event_id, None)
+    if created:
+        future.add_done_callback(finished)
+    try:
+        return future.result(timeout=_REQUEST_WAIT_SECONDS)
+    except FutureTimeout:
+        return {'pending': True, 'event_id': event_id, 'result': None,
+            'error': 'The access update is saved; Sierra Life synchronization is still running. '
+                'Use Retry Saved Access to check the same operation.'}
+
+
 def deliver_event(event_id, *, fail_after_apply=False):
     application = current_app._get_current_object()
+    event_id = str(event_id)
     def run():
         with application.app_context():
             workspace, package, db, models, integration = _modules()
-            row = db.session.scalar(select(models.IntercompanyOutbox).where(models.IntercompanyOutbox.event_id == str(event_id)))
-            if row is None:
-                raise ValueError('The access operation was not found.')
-            identifiers = list(db.session.scalars(select(models.IntercompanyOutbox.event_id).where(
-                models.IntercompanyOutbox.stream == row.stream,
-                models.IntercompanyOutbox.revision <= row.revision,
-                models.IntercompanyOutbox.acknowledged_at.is_(None)).order_by(models.IntercompanyOutbox.revision).limit(25)))
-            db.session.remove()
-            for identifier in identifiers:
-                result = _deliver_one(identifier, fail_after_apply=bool(fail_after_apply and identifier == str(event_id)))
+            try:
+                row = db.session.scalar(select(models.IntercompanyOutbox).where(models.IntercompanyOutbox.event_id == event_id))
+                if row is None:
+                    raise ValueError('The access operation was not found.')
+                identifiers = list(db.session.scalars(select(models.IntercompanyOutbox.event_id).where(
+                    models.IntercompanyOutbox.stream == row.stream,
+                    models.IntercompanyOutbox.revision <= row.revision,
+                    models.IntercompanyOutbox.acknowledged_at.is_(None)).order_by(models.IntercompanyOutbox.revision).limit(25)))
+                already_acknowledged = row.acknowledged_at is not None
                 db.session.remove()
-                if result['pending'] or identifier == str(event_id):
-                    return result
-            return _deliver_one(str(event_id), fail_after_apply=fail_after_apply)
+                for identifier in identifiers:
+                    result = _deliver_one(identifier, fail_after_apply=bool(fail_after_apply and identifier == event_id))
+                    db.session.remove()
+                    if result['pending'] or identifier == event_id:
+                        return result
+                if identifiers and not already_acknowledged:
+                    # Keep every stream revision in order. Do not jump over a
+                    # backlog larger than this bounded recovery pass.
+                    return {'pending': True, 'event_id': event_id, 'result': None,
+                        'error': 'Earlier saved access updates are being recovered in order. '
+                            'Retry the same operation to continue the bounded recovery.'}
+                return _deliver_one(event_id, fail_after_apply=fail_after_apply)
+            finally:
+                db.session.remove()
     try:
         if has_request_context():
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                return pool.submit(run).result()
+            return _request_delivery(application, event_id, run)
         return run()
     except Exception as exc:
         from apex_runtime.user_access import _sync_error
         current_app.logger.warning('Access operation could not be delivered: event=%s error_type=%s', event_id, type(exc).__name__)
-        return {'pending': True, 'event_id': str(event_id), 'result': None, 'error': _sync_error(exc)}
+        return {'pending': True, 'event_id': event_id, 'result': None, 'error': _sync_error(exc)}

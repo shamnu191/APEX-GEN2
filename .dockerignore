@@ -30,3 +30,6 @@ SIERRA_LIFE/app/data/**
 **/IMPLEMENTATION_REPORT_*
 **/VERIFIED_RESULTS_*
 **/RELEASE_MANIFEST_*
+
+# Private signed pairing repair review files must never be published.
+**/pairing-review*.json

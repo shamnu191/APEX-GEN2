@@ -89,7 +89,7 @@ def origin_map(conn, instance, graph):
     # Identity is a shared external principal, never copied credentials.
     if target() == 'life':
         from .models import LifeIdentity
-        healthcare = conn.scalar(select(IntercompanyPeer.instance_id).where(IntercompanyPeer.workspace=='healthcare'))
+        healthcare = conn.scalar(select(IntercompanyPeer.instance_id).where(IntercompanyPeer.workspace=='healthcare').with_for_update(read=True))
         if not healthcare: raise RuntimeError('The shared identity database has not been paired.')
         for row in conn.execute(select(LifeIdentity.__table__).where(LifeIdentity.user_id.in_(tuple(graph.get('users', {}))))).mappings():
             result[('users', int(row.user_id))] = (healthcare, int(row.healthcare_identity_id))
@@ -185,8 +185,8 @@ def enqueue_order(session, po_id, changed=None, *, transition=False):
             rows.append({'table': name, 'origin': origin, 'external_id': external, 'fields': fields,
                          'source_local_id': local_id, 'changed': bool(transition or (name, local_id) in (changed or set()))})
     destination = 'life' if target() == 'healthcare' else 'healthcare'
-    peer = conn.scalar(select(IntercompanyPeer.instance_id).where(IntercompanyPeer.workspace == destination))
-    if not peer: raise RuntimeError('Intercompany database pairing has not been reviewed. Apply the Factory transition plan first.')
+    peer = conn.scalar(select(IntercompanyPeer.instance_id).where(IntercompanyPeer.workspace == destination).with_for_update(read=True))
+    if not peer: raise RuntimeError('Intercompany database pairing is missing. Run the reviewed pairing-only diagnostics and repair; a Factory history transition is not required.')
     envelope = {'schema': 1, 'destination_instance': peer, 'source': target(), 'source_instance': instance,
         'destination': 'life' if target() == 'healthcare' else 'healthcare', 'event_id': str(uuid4()),
         'stream': stream, 'revision': int(revision), 'order': list(order_origin),
@@ -275,7 +275,7 @@ def _apply(envelope, signature):
     conn = session.connection()
     local_instance = _identity(conn)
     if local_instance == envelope['source_instance']: raise ValueError('Source and destination databases are identical.')
-    peer = conn.scalar(select(IntercompanyPeer.instance_id).where(IntercompanyPeer.workspace == envelope['source']))
+    peer = conn.scalar(select(IntercompanyPeer.instance_id).where(IntercompanyPeer.workspace == envelope['source']).with_for_update(read=True))
     if envelope.get('destination_instance') != local_instance or peer != envelope['source_instance']:
         raise ValueError('Delivery does not match the reviewed database pairing. No data were applied.')
     order_identity = envelope.get('order')

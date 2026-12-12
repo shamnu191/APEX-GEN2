@@ -211,8 +211,10 @@
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261210_0301_approval_area.py": "d65c39c9009fcfdbf8c5b95b4ec938c44b48d71420db29e1128c833f79beac4f",
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261210_0304_business_cache.py": "4b65d451bc0e4547b2115c90bdc072129b986c60bf2a76ce173db03a09e29f76",
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261210_0304_invoice_remarks.py": "ce94b01ad697a53f7dc355c06f6bfe99b66a2c492dab40eb35a9e267d38b8407",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261211_0305_pairing_repair.py": "79832a2ad6ac745b305513e39502c3d5be6ffcd28dcbc5336e604511439d834a",
   "apex_runtime/access_migration_0295.py": "98e32614a2a301b2837094c65157b0730c29ce03876a5477a1034bc084b1c577",
   "apex_runtime/business_cache_migration_0304.py": "ca3966731e0e0cc3a5fc07630bb6cc0a441c780c454befbb6a9e9f8280819dec",
   "apex_runtime/catalog_data/access_0295.json": "86dfd8168a4daca3bb07cf1d1c6807df9ca8f315d7de5e481deb00bebd7513c8",
-  "apex_runtime/catalog_data/business_cache_sources_0304.json": "6039eafcfeef31eef6bfb1c8af1fdf3c1e8e7afd3ab3b4aa7d49852852b7def5"
+  "apex_runtime/catalog_data/business_cache_sources_0304.json": "6039eafcfeef31eef6bfb1c8af1fdf3c1e8e7afd3ab3b4aa7d49852852b7def5",
+  "apex_runtime/pairing_migration_0305.py": "83b94520849d93b43e1ac0cf0dbc14bda7f0c26d84b264e14af66e661c8785e9"
 }
