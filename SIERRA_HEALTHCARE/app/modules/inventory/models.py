@@ -142,6 +142,7 @@ class InventoryReceipt(db.Model):
         CheckConstraint("stock_issue_status IN ('CLEAR','ACTIVE','RESOLVED')", name="ck_inventory_receipts_stock_issue_status"),
         Index("ix_inventory_receipts_created_id", "created_at", "id"),
         Index("ix_inventory_receipts_item_id", "item_id"),
+        Index("ix_inventory_receipts_batch_identity", "item_id", "batch", "mfg_date", "exp_date", "id"),
         Index("ix_inventory_receipts_batch", "batch"),
         Index("ix_inventory_receipts_item_created", "item_id", "created_at"),
         Index("ix_inventory_receipts_sfda_status", "sfda_status"),

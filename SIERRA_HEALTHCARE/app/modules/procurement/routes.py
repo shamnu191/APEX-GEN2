@@ -6,7 +6,7 @@ import hashlib
 import re
 from uuid import uuid4
 
-from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
@@ -124,6 +124,7 @@ bp = Blueprint("procurement", __name__, url_prefix="/procurement", template_fold
 procurement_view_required = permission_required("procurement", "view")
 procurement_edit_required = permission_required("procurement", "edit")
 LOOKUP_LIMIT = 20
+from . import factory_progress, factory_delivery
 from SIERRA_HEALTHCARE.app.modules.factory.current_status import CURRENT_STATUS_LABELS, current_po_statuses
 from SIERRA_HEALTHCARE.app.modules.procurement.local_routing import is_sierra_supplier
 
@@ -1023,7 +1024,7 @@ def lookup_suppliers():
         .limit(LOOKUP_LIMIT)
     ).all()
     return jsonify(results=[{
-        "supplier_id": row.id, "supplier_name": row.name, "supplier_email": row.email,
+        "supplier_id": row.id, "supplier_id_exact": str(row.id), "supplier_name": row.name, "supplier_email": row.email,
         "product_count": int(row.product_count), "text": row.name,
     } for row in rows])
 
@@ -1049,7 +1050,7 @@ def lookup_supplier_items():
     )
     return jsonify(
         results=[{
-            "id": row.id, "item_code": row.item_code, "nupco_code": row.nupco_code,
+            "id": str(row.id), "item_code": row.item_code, "nupco_code": row.nupco_code,
             "item_name": row.item_name, "manufacturer": row.supplier.name, "email": row.supplier.email,
         } for row in page.items],
         pagination={
@@ -1096,6 +1097,9 @@ def procurement_home():
 @login_required
 @procurement_view_required
 def new_order_request():
+    if request.args.get("template") == "factory-lines":
+        from .factory_lines import template
+        return template()
     # Phase 2: Create PO is creation-only. Complete/history views live under the
     # centralized Purchase Orders page and are never appended below this wizard.
     return render_template(
@@ -1108,6 +1112,11 @@ def new_order_request():
 @login_required
 @procurement_edit_required
 def prepare_order_preview():
+    if not request.is_json and request.form.get("action") == "factory_lines":
+        if not module_permissions(current_user, "procurement_create_po").edit:
+            abort(403)
+        from .factory_lines import preview
+        return preview(request.files.get("file"),request.form.get("supplier_id",type=int))
     payload = request.get_json(silent=True) if request.is_json else request.form
     try:
         if payload is None or not hasattr(payload, "get"):
@@ -1556,6 +1565,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
         page_aggregates = _po_list_aggregate_map(po_page.items)
         confirmation_summaries = confirmation_summary_map(po.id for po in po_page.items)
         lifecycle = current_po_statuses(po.id for po in po_page.items)
+        factory_states = factory_progress.card_states(po.id for po in po_page.items) if page_mode=='open' else {}
         for po in po_page.items:
             aggregate = page_aggregates.get(int(po.id), {})
             product_count = int(aggregate.get("product_count", 0))
@@ -1600,7 +1610,14 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
                 po_summaries[po.id]['open_status'] = progress.get('status_label', operational_label(state))
                 po_summaries[po.id]['status_code'] = progress.get('status', state.get('status', po.status))
                 po_summaries[po.id]['total_product_count'] = product_count
-                po_summaries[po.id]['product_count'] = int(operational_totals.get(int(po.id), {}).get('line_count', 0))
+                factory = factory_states.get(po.id)
+                if factory:
+                    # An original factory PO also includes its unanswered lines.
+                    po_summaries[po.id].update(factory_progress=True, open_status=factory['label'],
+                        status_code=factory['status'])
+                    po_summaries[po.id]['card_values']['under_production_qty'] = factory['started']
+                else:
+                    po_summaries[po.id]['product_count'] = int(progress.get('line_count', 0))
             if is_sierra_supplier(po.supplier):
                 po_summaries[po.id]['ordered_qty'] = int(aggregate.get("effective_order_qty", 0))
 
@@ -1641,6 +1658,15 @@ def my_orders():
     open_id = _optional_bigint_argument("open")
     if open_id:
         return redirect(url_for("procurement.my_order_details", po_id=open_id))
+    factory_filter = request.args.get('factory','')
+    if factory_filter:
+        from ...core.timezone import business_today
+        fp = factory_progress.Progress
+        today = business_today()
+        condition = {'pending':fp.pending, 'active':~fp.complete, 'completed':fp.complete,
+            'risk':fp.shortage | (fp.next_date < today), 'upcoming':fp.next_date >= today}.get(factory_filter)
+        if condition is not None:
+            stmt = stmt.where(PurchaseOrder.id.in_(select(fp.po_id).where(condition)))
     po_page = paginate(stmt, page=page, per_page=10)
     summaries = {}
     page_aggregates = _po_list_aggregate_map(po_page.items)
@@ -1698,7 +1724,44 @@ def export_order_requests():
 def my_order_details(po_id: int):
     # Reuse the exact existing requester/hierarchy authorization and status data.
     response = order_status(po_id)
-    return render_template("procurement/order_request_details.html", status=response.get_json()["status"])
+    customer_panel = factory_progress.panel(db.session.get(PurchaseOrder,po_id),'full')
+    return render_template("procurement/order_request_details.html", status=response.get_json()["status"],
+        customer_panel=customer_panel,
+        factory_history_title=factory_progress.labels(current_user)['ft']('Order details and history') if customer_panel else '')
+
+
+@bp.post("/my-orders/<int:po_id>/factory-decision")
+@login_required
+def factory_decision(po_id: int):
+    return factory_progress.decision(po_id)
+
+
+@bp.post("/my-orders/<int:po_id>/factory-language")
+@login_required
+def factory_language(po_id):
+    from ..home.ui_preferences import save_preference
+    if not 0 < po_id < 2**63:
+        abort(404)
+    po = db.session.get(PurchaseOrder,po_id)
+    if not po or not can_access_order_request(current_user,po) or not module_permissions(current_user,'procurement_my_orders').view:
+        abort(403)
+    lang = request.form.get('language')
+    if lang not in ('ar','en'):
+        abort(400)
+    save_preference(current_user,'customer_factory_language', lang)
+    db.session.commit()
+    if request.accept_mimetypes.best == 'application/json':
+        g.factory_arabic = lang == 'ar'
+        return jsonify(ok=True, html=factory_progress.panel(po, 'full'))
+    return redirect(url_for('procurement.my_order_details',po_id=po_id,_anchor=f'factory-full-{po_id}'))
+
+
+@bp.get("/my-orders/manufacturing.xlsx")
+@login_required
+def factory_export():
+    if not module_permissions(current_user,"procurement_my_orders").view:
+        abort(403)
+    return factory_progress.export(current_user)
 
 
 @bp.get("/my-orders/<int:po_id>/preview")
@@ -1714,7 +1777,9 @@ def my_order_preview(po_id: int):
     if not can_access_order_request(current_user, po):
         abort(403)
     from .request_preview import order_request_preview
-    response = jsonify(ok=True, status=order_request_preview(po))
+    payload = order_request_preview(po)
+    payload['factory_html'] = factory_progress.panel(po)
+    response = jsonify(ok=True, status=payload)
     response.headers['Cache-Control'] = 'no-store'
     return response
 
@@ -2011,9 +2076,6 @@ def confirm_multi_po_dispatch():
 def po_details(po_id: int):
     if not 0 < po_id <= 9223372036854775807:
         abort(404)
-    po = db.session.execute(po_statement_by_id(po_id)).scalar_one_or_none()
-    if po is None:
-        abort(404)
     context = request.args.get("context", "").strip().lower()
     permission_key = {
         "pending": "procurement_pending_orders",
@@ -2022,6 +2084,32 @@ def po_details(po_id: int):
     permissions = module_permissions(current_user, permission_key)
     if not permissions.view:
         abort(403)
+    if (context == "open" and request.args.get('factory_preview') == '1'
+            and request.headers.get('X-APEX-Preview') == 'record' and not request.args.get('workflow_stage')):
+        # Same PO permissions and cache policy as the full detail. The approved
+        # ledger and historical shipment evidence load only on expansion.
+        record = db.session.execute(select(PurchaseOrder, factory_progress.Progress)
+            .join(factory_progress.Progress, factory_progress.Progress.po_id == PurchaseOrder.id)
+            .options(joinedload(PurchaseOrder.supplier), joinedload(PurchaseOrder.supplier_response))
+            .where(PurchaseOrder.id == po_id)).one_or_none()
+        if record:
+            po, progress = record
+            g.factory_supplier_preview = True
+            payload = dict(id=str(po.id), id_exact=str(po.id), supplier_name=po.supplier.name,
+                order_etd_display=format_business_date(resolve_order_planned_etd(po)[0]),
+                factory_html=factory_progress.panel(po, progress=progress),
+                factory_history=url_for("procurement.po_details",po_id=po.id,context='open'),
+                full_po_url=url_for("procurement.purchase_orders",open=po.id)
+                    if module_permissions(current_user, "procurement_purchase_orders").view else None)
+            if module_permissions(current_user, "procurement_pending_orders").view and db.session.scalar(
+                    select(pending_purchase_orders_statement().where(PurchaseOrder.id==po.id).order_by(None).exists())):
+                payload.update(can_view_pending=True, confirmation_action_url=url_for("procurement.pending_orders",open=po.id))
+            response = jsonify(ok=True, po=payload)
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+    po = db.session.execute(po_statement_by_id(po_id)).scalar_one_or_none()
+    if po is None:
+        abort(404)
     payload = _po_payload(
         po,
         can_edit=permissions.edit,
@@ -2055,6 +2143,10 @@ def po_details(po_id: int):
     from .confirmation_eligibility import effective_issued_version
     if context != "pending" or effective_issued_version(po) > 0:
         payload["can_place"] = payload["can_send"] = payload["can_prepare_email"] = False
+    payload['factory_html'] = factory_progress.panel(po)
+    if payload['factory_html']:
+        payload['can_stage_ready'] = False
+        payload['ready_stage_url'] = None
     payload.update(_order_etd_context(po))
     response = jsonify(ok=True, po=payload)
     response.headers["Cache-Control"] = "no-store"
@@ -2667,4 +2759,28 @@ def export_purchase_orders():
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
     response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@bp.post('/factory/<int:po_id>/request-delivery')
+@login_required
+def factory_delivery_request(po_id):
+    return factory_delivery.submit(po_id)
+
+
+@bp.get('/factory/<int:po_id>/delivery-view')
+@login_required
+def factory_delivery_view(po_id):
+    from ..factory.proposals import authorized_proposal_po
+    try:po=authorized_proposal_po(current_user,po_id)
+    except (PermissionError,LookupError):abort(403)
+    if request.args.get('warehouses')=='1':
+        return jsonify(rows=[dict(id=str(w.id),label=f'{w.warehouse_code} · {w.warehouse_name}') for w in factory_delivery.warehouse_options()])
+    progress=db.session.scalar(select(factory_progress.Progress).where(factory_progress.Progress.po_id==po_id))
+    if not progress:abort(404)
+    etag=progress.updated_at.isoformat()
+    if request.if_none_match.contains(etag):return '',304
+    response=jsonify(html=factory_progress.panel(po,request.args.get('mode'),progress=progress))
+    response.set_etag(etag)
+    response.headers['Cache-Control']='private, no-store'
     return response

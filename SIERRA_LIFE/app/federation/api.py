@@ -181,6 +181,14 @@ def operate(operation,payload):
         from apex_runtime.identity_repair import life_response
         return life_response(operation, payload)
     if operation=='events':
+        if payload.get('envelope', {}).get('protocol') == 'catalog-v1':
+            from SIERRA_LIFE.app.modules.flow.catalog import receive
+            return receive(payload['envelope'],payload['signature'])
+        if payload.get('envelope', {}).get('protocol') == 'flow-v1':
+            from apex_runtime.flow_exchange import receive
+            from SIERRA_LIFE.app.independent import integration
+            from SIERRA_LIFE.app.modules.flow.bridge import incoming
+            return receive(integration, payload['envelope'], payload['signature'], incoming)
         if payload.get('envelope', {}).get('protocol') == 'access-v1':
             from apex_runtime.access_exchange import apply
             return apply(payload['envelope'],payload['signature'])
@@ -202,7 +210,7 @@ def operate(operation,payload):
         return {'events':[{'event_id':r.event_id,'attempts':r.attempts,'error':r.last_error,'destination':r.destination} for r in rows]}
     if operation=='queue/retry':
         from SIERRA_LIFE.app.independent.integration import dispatch_pending
-        return dispatch_pending(min(100,max(1,int(payload.get('limit',20)))))
+        return dispatch_pending(min(100,max(1,int(payload.get('limit',20)))), manual=True)
     if here=='healthcare':
         if operation=='identity/users':
             ids=payload.get('ids',[])

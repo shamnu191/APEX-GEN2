@@ -42,7 +42,7 @@ window.ApexASNEditorMount=function(root){
   const total=state=>[...state.selected.values()].reduce((n,s)=>n+number(s.quantity),0n);
   const changedState=state=>state.release||state.selected.size>0;
   const proformaValue=()=>$('asnEditProforma').value.trim();
-  const proformaChanged=()=>proformaValue()!==(data.proforma_number||'');
+  const proformaChanged=()=>!!proformaValue()&&proformaValue()!==(data.proforma_number||'');
   const changed=()=>proformaChanged()||($('asnEditDate').value!==(data.delivery_date||''))||$('asnEditStatus').value!==data.status||[...states.values()].some(changedState);
   const remaining=state=>number(byId.get(state.id).physical_pending_qty??byId.get(state.id).physical_required_qty,true)-(state.release?0n:number(byId.get(state.id).allocated,true));
   const getState=id=>{if(!states.has(id))states.set(id,{id,release:false,selected:new Map()});return states.get(id);};
@@ -67,7 +67,7 @@ window.ApexASNEditorMount=function(root){
     if(needsFuture||dateChanged)window.ApexBusinessDates?.mount(root);else dateInput.removeAttribute('min');
     dateInput.setCustomValidity(needsFuture&&(!dateInput.value||dateInput.value<=window.ApexBusinessDates.today())?'Approved requires a Delivery Date after today (Saudi time).':'');
     const proformaInput=$('asnEditProforma');
-    proformaInput.setCustomValidity(proformaChanged()&&!proformaValue()?'Proforma Number cannot be blank.':proformaValue().length>200?'Proforma Number must be at most 200 characters.':'');
+    proformaInput.setCustomValidity(proformaValue().length>200?'Proforma Number must be at most 200 characters.':'');
     $('asnUpdate').disabled=busy||(!pending&&(!dirty||!!root.querySelector('#asnSelected input:invalid')||!dateInput.checkValidity()||!proformaInput.checkValidity()));
     $('asnFields').disabled=busy||!!pending;
     $('asnDateLabel').textContent=approving?(needsFuture?'Required · After today (Saudi time)':'Scheduled · Rescheduling requires a future date'):'Optional · Today or later';

@@ -1,0 +1,155 @@
+{% extends 'flow/_register_window.html' if request.headers.get('X-Apex-Material')=='window' else 'flow/base.html' %}
+{% from 'flow/macros.html' import pager with context %}
+{% set fg = kind == 'finished' %}
+{% set key = item.id if item else 'new' %}
+{% block head_flow %}
+<link rel="stylesheet" href="{{url_for('static',filename='css/flow_master.css')}}?v=0319">
+<link rel="stylesheet" href="{{url_for('static',filename='css/flow_registers.css')}}?v=0312">
+{% endblock %}
+{% macro picker(resource,label,field,current,value) %}
+<div id="ff-picker-{{resource}}" class="ff-master-picker" data-search="{{url_for('flow.master_lookup',kind=kind,resource=resource)}}" data-resource="{{resource}}">
+  <div class="ff-toolbar">
+    <strong>{{label}}</strong>
+    {% if field %}<input type="hidden" name="{{field}}" value="{{value}}" id="ff-value-{{resource}}"><span id="ff-label-{{resource}}" class="ff-badge" dir="auto">{{current or tr('Choose','اختر')}}</span>{% endif %}
+    {% if editable or resource=="source" %}
+    <input type="search" id="ff-search-{{resource}}" aria-label="{{label}}" autocomplete="off" placeholder="{{tr('Search and press Enter','ابحث واضغط إدخال')}}" maxlength="180">
+    <button id="ff-find-{{resource}}" type="button" class="ff-secondary">{{tr('Search','بحث')}}</button>
+    {% endif %}
+  </div>
+  <div id="ff-results-{{resource}}" class="ff-unit-results" aria-live="polite"></div>
+</div>
+{% endmacro %}
+{% macro unit_picker(resource,field,label,custom_field,current) %}
+<div id="ff-picker-{{resource}}" class="ff-master-unit" data-resource="{{resource}}" data-search="{{url_for('flow.master_lookup',kind=kind,resource=resource)}}">
+  <label>{{label}}
+    <select id="ff-value-{{resource}}" name="{{field}}" data-unit-selector="{{resource}}" required>
+      <option value="">{{tr('Choose unit','اختر الوحدة')}}</option>
+      {% if current and current not in units %}<option selected value="{{current.id}}">{{current.display}}</option>{% endif %}
+      {% for u in units %}<option value="{{u.id}}" {{'selected' if current and current.id==u.id}}>{{u.display}} · {{u.name}}</option>{% endfor %}
+      <option value="search">{{tr('Search catalog…','بحث في دليل الوحدات…')}}</option>
+      <option value="custom">{{tr('Custom','مخصصة')}}</option>
+    </select>
+  </label>
+  <label hidden id="ff-custom-wrapper-{{resource}}">{{tr('Custom unit name','اسم الوحدة المخصصة')}}
+    <input id="ff-custom-{{resource}}" name="{{custom_field}}" maxlength="120" disabled>
+  </label>
+  <div hidden id="ff-catalog-{{resource}}">
+    <div class="ff-toolbar">
+      <input type="search" id="ff-search-{{resource}}" aria-label="{{label}}" placeholder="{{tr('Name or symbol','الاسم أو الرمز')}}" maxlength="160" autocomplete="off">
+      <button id="ff-find-{{resource}}" type="button" class="ff-secondary">{{tr('Search','بحث')}}</button>
+    </div>
+    <div id="ff-results-{{resource}}" class="ff-unit-results" aria-live="polite"></div>
+  </div>
+</div>
+{% endmacro %}
+{% block flow %}
+<section class="ff-card ff-register" data-master-editor id="ff-master-{{kind}}-{{key}}">
+  <div class="ff-toolbar">
+    <a id="ff-back-to-master" class="ff-secondary" href="{{home}}">{{'→' if rtl else '←'}} {{title}}</a>
+    <h2 id="ff-master-title" style="margin-inline-end:auto" dir="auto">{% if fg %}<bdi id="ff-name">{{item.item_name}}</bdi>{% else %}{{tr('Edit material','تعديل المادة') if item else tr('New material','مادة جديدة')}}{% endif %}</h2>
+    {% if item %}<span class="ff-badge">{{item.item_ref}}</span>{% endif %}
+    {% if selected %}<span class="ff-badge {{'ff-ok' if selected.status=='APPROVED' else 'ff-warn'}}">{{tr('BOM','قائمة المواد')}} {{selected.version}} · {{tr('Approved','معتمد') if selected.status=='APPROVED' else tr('Draft','مسودة') if selected.status=='DRAFT' else tr('Retired','مؤرشف')}}</span>{% endif %}
+  </div>
+  {% if item and not profile %}<p class="ff-warn">{{tr('Saving classifies this existing item as a raw material. Review its code and stock unit.','سيتم تصنيف هذا الصنف كمادة خام عند الحفظ. تحقق من الرمز ووحدة المخزون.')}}</p>{% endif %}
+  {% if fg %}
+  <div class="ff-toolbar ff-register-head ff-identity" id="ff-healthcare-identity">
+    <span class="ff-muted">{{tr('Item code','رمز الصنف')}}</span><strong id="ff-code">{{item.item_code}}</strong>
+    <span class="ff-muted">{{tr('Order UOM','وحدة الطلب')}}</span><strong id="ff-order-uom">{{item.uom_export_value}}</strong>
+    <span id="ff-product-active" class="ff-badge {{'ff-ok' if item.is_active else 'ff-warn'}}">{{tr('Active','نشط') if item.is_active else tr('Inactive','غير نشط')}}</span>
+  </div>
+  {% if not can_configure %}<p id="ff-review-product" class="ff-warn">{{tr('Configuration is unavailable. Check the active Healthcare item, its unit and synchronization notices.','الإعداد غير متاح. راجع تفعيل الصنف ووحدته في الرعاية الصحية وتنبيهات المزامنة.')}}</p>{% endif %}
+  {% if versions and versions.items %}
+    <details id="ff-bom-history" {{'open' if request.args.get('page') or request.args.get('version')}}>
+      <summary>{{tr('BOM history','سجل الإصدارات')}} · {{versions.total}}</summary>
+      <nav class="ff-toolbar" id="ff-versions" aria-label="{{tr('BOM history','سجل الإصدارات')}}">
+        {% for ver in versions.items %}
+        <a id="ff-ver-{{ver.id}}" href="{{url_for('flow.master_details',kind=kind,item_id=item.id,version=ver.id,page=versions.page,size=versions.per_page)}}" class="{{'ff-btn' if selected==ver else 'ff-secondary'}}">{{tr('Version','الإصدار')}} {{ver.version}} · {{tr('Approved','معتمد') if ver.status=='APPROVED' else tr('Draft','مسودة') if ver.status=='DRAFT' else tr('Retired','مؤرشف')}}</a>
+        {% endfor %}
+        {% if selected!= (draft or latest) %}<a id="ff-ver-current" class="ff-secondary" href="{{url_for('flow.master_details',kind=kind,item_id=item.id)}}">{{tr('Current version','الإصدار الحالي')}}</a>{% endif %}
+      </nav>
+      {% if versions.pages>1 %}{{pager(versions)}}{% endif %}
+      {% if selected %}<p class="ff-muted">{{tr('Created','تاريخ الإنشاء')}} <bdi dir="ltr">{{format_time(selected.created_at)}}</bdi> · {{tr('By','بواسطة')}} #{{selected.created_by or '—'}}{% if selected.approved_at %} · {{tr('Approved','اعتمد بتاريخ')}} <bdi dir="ltr">{{format_time(selected.approved_at)}}</bdi> · #{{selected.approved_by}}{% endif %}{% if selected.retired_at %} · {{tr('Retired','أرشف بتاريخ')}} <bdi dir="ltr">{{format_time(selected.retired_at)}}</bdi>{% endif %}</p>{% endif %}
+    </details>
+    {% if draft and latest %}<p class="ff-muted">{{tr('Version','الإصدار')}} {{latest.version}} {{tr('remains in use until a new version is approved.','مستخدم حتى اعتماد إصدار جديد.')}}</p>{% endif %}
+  {% endif %}
+  {% endif %}
+  <form id="ff-item-save" action="{{url_for('flow.master_save',kind=kind)}}" method="post">
+    <input type="hidden" id="ff-item-token" name="csrf_token" value="{{csrf_token()}}">
+    {% if item %}<input type="hidden" id="ff-item-id" name="id" value="{{item.id}}"><input type="hidden" id="ff-item-snapshot" name="snapshot" value="{{item.updated_at.isoformat()}}">{% endif %}
+    <input type="hidden" id="ff-item-version" name="version" value="{{selected.id if selected else ''}}">
+    <fieldset id="ff-manufacturing" class="ff-master-section" {{'disabled' if not editable}}>
+      {% if not fg %}
+      <div class="ff-fields">
+        <label>{{tr('Material code','رمز المادة')}}<input id="ff-code" name="code" required maxlength="100" value="{{item.item_code if item else ''}}"></label>
+        <label>{{tr('Material name','اسم المادة')}}<input id="ff-name" name="name" required maxlength="300" value="{{item.item_name if item else ''}}"></label>
+        {% if item and item.uom_id %}
+          <label>{{tr('Unit of measurement','وحدة القياس')}}<input id="ff-existing-unit" readonly value="{{item.uom_export_value}}"></label>
+          <input type="hidden" name="unit" id="ff-stock-unit" value="{{item.uom_id}}">
+        {% else %}
+          {{unit_picker('units','unit',tr('Unit of measurement','وحدة القياس'),'custom',none)}}
+        {% endif %}
+        <label><input name="active" id="ff-active" type="checkbox" value="1" {{'checked' if not item or item.is_active}}> {{tr('Active','نشط')}}</label>
+      </div>
+      {{picker('suppliers', tr('Supplier name','اسم المورّد'), 'supplier', item.supplier.name if item else '', item.supplier_id if item else '')}}
+      {% else %}
+      <div class="ff-fields ff-configuration">
+        <label>{{tr('Net weight / content per piece','الوزن الصافي أو المحتوى لكل قطعة')}}<input id="ff-content-qty" name="content_qty" inputmode="decimal" required maxlength="30" value="{{format_qty(content.content_qty) if content.content_qty is not none else ''}}"></label>
+        {{unit_picker('content','content_unit',tr('Content UOM','وحدة المحتوى'),'content_custom',content.content_uom)}}
+        <label>{{tr('Production line','خط الإنتاج')}}<select name="line" id="ff-line" required>
+          <option value="">{{tr('Select','اختر')}}</option>
+          {% for line in lines if line.active or profile.line_id == line.id %}
+          <option value="{{line.id}}" {{'selected' if profile.line_id==line.id}}>{{line.name}}{{' · '+tr('Inactive','غير نشط') if not line.active}}</option>
+          {% endfor %}
+        </select></label>
+      </div>
+      <div class="ff-toolbar">
+        <h3>{{tr('Raw materials per piece','المواد الخام لكل قطعة')}}</h3>
+        {% if editable %}<button type="button" id="ff-add-material" aria-controls="ff-material-search" aria-expanded="false" class="ff-secondary">＋ {{tr('Add raw material','إضافة مادة خام')}}</button>{% endif %}
+      </div>
+      {% if editable %}<div id="ff-material-search" hidden>{{picker('materials',tr('Material','المادة الخام'), '', '', '')}}</div>{% endif %}
+      <div class="ff-scroll"><table class="ff-table ff-bom-grid" id="ff-bom-{{key}}" data-layout-key="flow.bom.recipe" data-layout-module="Master Data" data-layout-permissions="items" data-layout-workspaces="life">
+        <thead><tr>
+          <th data-layout-column="material_code" data-layout-label="Material code" data-layout-required="true" data-layout-width="150">{{tr('Raw material code','رمز المادة الخام')}}</th>
+          <th data-layout-column="material_name" data-layout-label="Material name" data-layout-required="true" data-layout-width="280">{{tr('Raw material name','اسم المادة الخام')}}</th>
+          <th data-layout-column="qty" data-layout-label="Quantity per piece" data-layout-required="true" data-layout-width="190">{{tr('Required qty per piece','الكمية المطلوبة لكل قطعة')}}</th>
+          <th data-layout-column="unit" data-layout-label="UOM" data-layout-required="true" data-layout-width="170">{{tr('UOM','وحدة القياس')}}</th>
+          {% if editable %}<th data-layout-column="remove" data-layout-label="Remove" data-layout-required="true" data-layout-width="100">{{tr('Remove','حذف')}}</th>{% endif %}
+        </tr></thead>
+        <tbody id="ff-recipe">
+        {% for entry in entries %}
+          {% set mid=entry.material_id %}
+          <tr id="ff-entry-{{mid}}">
+            <td>{{entry.material.item_code}}<input type="hidden" name="material" id="ff-material-{{mid}}" value="{{mid}}"></td>
+            <td><bdi>{{entry.material.item_name}}</bdi>{% if not entry.material.is_active %} <span class="ff-badge ff-error">{{tr('Inactive','غير نشط')}}</span>{% endif %}
+            </td>
+            <td><input class="ff-q" inputmode="decimal" maxlength="30" name="qty-{{mid}}" id="ff-qty-{{mid}}" data-qty="{{mid}}" value="{{format_qty(entry.measured_qty or entry.qty)}}" required aria-label="{{tr('Quantity per piece','الكمية لكل قطعة')}}"></td>
+            <td>
+              {% if editable %}
+              <select id="ff-unit-{{mid}}" name="unit-{{mid}}" data-source="{{mid}}" data-stock="{{entry.uom.display}}" required aria-label="{{tr('Quantity unit','وحدة الكمية')}}">
+                {% if not entry.current_option %}<option selected disabled value="">{{tr('Review unit','راجع الوحدة')}} · {{entry.display_unit.display}}</option>{% endif %}
+                {% for unit in options[mid] %}<option value="{{unit.id}}" data-factor="{{unit.factor}}" {{'selected' if unit.id==entry.choice}}>{{unit.unit}}</option>{% endfor %}
+              </select>
+              {% else %}{{entry.display_unit.display}}{% endif %}
+              <small id="ff-canonical-{{mid}}" class="ff-muted" dir="auto">{% if entry.measured_qty %}{{format_qty(entry.qty)}} {{entry.uom.display}}{% endif %}</small>
+            </td>
+            {% if editable %}<td><button id="ff-remove-{{mid}}" type="button" class="ff-secondary" data-remove="{{mid}}">{{tr('Remove','حذف')}}</button></td>{% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table></div>
+      <p id="ff-empty-bom" class="ff-muted" {{'hidden' if entries}}>{{tr('Add raw materials, then Save & Activate BOM.','أضف المواد الخام ثم احفظ وفعّل قائمة المواد.')}}</p>
+      {% endif %}
+      {% if editable %}
+        <div class="ff-toolbar">
+          {% if item %}<label style="flex:2">{{tr('Reason for change','سبب التغيير')}}<input id="ff-edit-reason" maxlength="500" name="reason" required></label>{% endif %}
+          <button type="submit" class="ff-btn" id="ff-save-item">{{tr('Save & Activate BOM','حفظ وتفعيل قائمة المواد') if fg else tr('Save material','حفظ المادة')}}</button>
+        </div>
+      {% endif %}
+    </fieldset>
+  </form>
+  {% if entries and can('bom',edit=True) and selected.status in ('APPROVED','DRAFT') and can_configure %}{% include 'flow/master_conversion.html' %}{% endif %}
+  {% if fg and not can('bom',edit=True) %}<p id="ff-bom-permission" class="ff-badge ff-warn">{{tr('Saving and activating a BOM requires Finished Products Edit and BOM activation authority in Factory Teams.','يتطلب حفظ وتفعيل قائمة المواد صلاحية تعديل المنتجات وتفعيل القائمة ضمن فرق المصنع.')}}</p>{% endif %}
+
+</section>
+{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_master.js')}}?v=0319" defer></script><script src="{{url_for('static',filename='js/flow_registers.js')}}?v=0319" defer></script>{% endblock %}

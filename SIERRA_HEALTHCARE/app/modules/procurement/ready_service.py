@@ -30,6 +30,7 @@ from .local_routing import is_sierra_supplier, sierra_supplier_condition
 from .models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderDispatch, PurchaseOrderDispatchLine
 from .ready_models import ReadyToShip, ReadyToShipLine, ReadyToShipRelease, ReadyDispatchBatch, ReadyDispatchAllocation
 from .ready_queries import ready_record_scope, ready_line_balances, raw_ready_by_po_line, authoritative_line_values, ready_details_statement
+from .ready_queries import FACTORY_PACK_UNITS, order_unit_column
 from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 
@@ -39,6 +40,7 @@ PERMISSIONS = {'view': 'procurement_ready_to_ship', 'stage': 'procurement_ready_
 MAX_LINES = 200
 MAX_HEADERS = 50
 MAX_SOURCE_LINES = 5000
+READY_UNITS = ('PCS', *FACTORY_PACK_UNITS)
 
 
 class ReadyValidationError(ValueError):
@@ -247,7 +249,7 @@ def _serial_line(row):
         if key.endswith('_id') or key.endswith('_qty') or key in ('line_id', 'remaining_capacity', 'document_version', 'issued_version'):
             value[key] = str(value[key]) if value[key] is not None else None
         elif hasattr(value[key], 'isoformat'): value[key] = value[key].isoformat()
-    value['unit'] = 'PCS'
+    value.setdefault('unit', 'PCS')
     value['available_qty'] = value.get('active_ready_qty', value.get('eligible_qty', '0'))
     value['status'] = ('Review Required' if int(value.get('raw_ready_qty', 0)) > int(value.get('active_ready_qty', value.get('raw_ready_qty', 0)))
         else 'Ready' if int(value.get('active_ready_qty', value.get('eligible_qty', 0))) > 0
@@ -258,6 +260,9 @@ def _serial_line(row):
 def _stage_values(actor, po_id, line_ids=None):
     require_actor(actor, 'stage')
     po = _po_scope(actor, (int(po_id),))[0]
+    from ..procurement.factory_progress import managed
+    if managed(po.id):
+        raise ReadyValidationError('Select released batches in Sierra Life → Factory → Ready to Dispatch.')
     if is_sierra_supplier(po.supplier):
         from SIERRA_HEALTHCARE.app.modules.factory.dispatch import authorized_dispatch_po, require_dispatchable_order
         authorized_dispatch_po(actor, po.id)
@@ -274,7 +279,7 @@ def has_stage_eligible_lines(actor, po_id):
     """Read-only PO View gate; the actual staging write validates again."""
     try:
         source = _stage_values(actor, int(po_id)).subquery('rts_stage_eligible')
-    except PermissionError:
+    except (PermissionError, ReadyValidationError):
         return False
     return bool(db.session.scalar(select(select(source.c.line_id).where(source.c.eligible_qty > 0).exists())))
 
@@ -400,13 +405,16 @@ def _header_summary(row):
         'item_count': int(row['item_count']), 'status': status, 'status_label': status.replace('_', ' ').title(),
         'workflow': row['workflow'], 'created_at': row['created_at'].isoformat(),
         'remarks': row.get('remarks') or '', 'has_active': active > 0, 'has_unreleased': raw > 0,
-        'unit_totals': [{'quantity': str(active), 'unit': 'PCS'}]}
+        'unit_totals': [{'quantity': str(row['qty_' + unit]), 'unit': unit}
+                        for unit in READY_UNITS if row.get('qty_' + unit) is not None]}
 
 
-def _header_list_statement(actor, q='', status='ACTIVE', supplier_id=None):
+def _header_list_statement(actor, q='', status='ACTIVE', supplier_id=None, *, ready_ids=None):
     require_actor(actor)
-    details = ready_details_statement().subquery('rts_list_values')
+    details = ready_details_statement(ready_ids=ready_ids).subquery('rts_list_values')
     totals = (select(details.c.ready_id, func.count(details.c.ready_line_id).label('item_count'),
+        *(func.sum(details.c.active_ready_qty).filter(details.c.unit == unit).label('qty_' + unit)
+          for unit in READY_UNITS),
         func.sum(details.c.raw_ready_qty).label('raw_ready_qty'), func.sum(details.c.active_ready_qty).label('active_ready_qty'),
         func.sum(details.c.dispatched_qty).label('dispatched_qty')).group_by(details.c.ready_id).subquery('rts_list_totals'))
     stmt = (select(ReadyToShip.id, ReadyToShip.ready_ref, ReadyToShip.created_at, ReadyToShip.remarks,
@@ -445,7 +453,7 @@ def _item_group_statement(actor, po_line_ids=None):
     require_actor(actor)
     source = ready_details_statement(po_line_ids=po_line_ids).subquery('rts_item_sources')
     identities = ('line_id', 'po_id', 'po_ref', 'line_number', 'item_code', 'item_name',
-        'nupco_code', 'supplier_id', 'supplier_name', 'workflow', 'confirmed_qty', 'accepted_confirmed_qty')
+        'nupco_code', 'supplier_id', 'supplier_name', 'workflow', 'unit', 'confirmed_qty', 'accepted_confirmed_qty')
     group = (select(*(source.c[key] for key in identities),
         func.min(source.c.ready_id).label('ready_id'), func.min(source.c.ready_line_id).label('first_source_id'),
         func.max(source.c.staged_at).label('created_at'), func.count(source.c.ready_line_id).label('source_count'),
@@ -643,13 +651,14 @@ def history_payload(actor, ready_id, page=1, ready_line_id=None):
         ReadyDispatchAllocation.quantity, ReadyDispatchAllocation.created_at,
         ReadyDispatchBatch.batch_ref.label('reference'), literal('Dispatch').label('action'),
         PurchaseOrderDispatch.id.label('dispatch_id'), PurchaseOrderDispatch.dispatch_ref,
-        PurchaseOrder.po_ref, PurchaseOrderLine.line_number, Item.item_name,
+        PurchaseOrder.po_ref, PurchaseOrderLine.line_number, Item.item_name, order_unit_column(),
         case((PurchaseOrderDispatch.is_active.is_(True), 'Dispatched'), else_='Voided').label('status'), ReadyDispatchBatch.remarks)
         .join(ReadyDispatchBatch, ReadyDispatchBatch.id == ReadyDispatchAllocation.batch_id)
         .join(ReadyToShipLine, ReadyToShipLine.id == ReadyDispatchAllocation.ready_line_id)
         .join(PurchaseOrderLine, PurchaseOrderLine.id == ReadyToShipLine.purchase_order_line_id)
         .join(Item, Item.id == ReadyToShipLine.item_id)
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.purchase_order_id)
+        .join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
         .join(PurchaseOrderDispatchLine, PurchaseOrderDispatchLine.id == ReadyDispatchAllocation.dispatch_line_id)
         .join(PurchaseOrderDispatch, PurchaseOrderDispatch.id == PurchaseOrderDispatchLine.dispatch_id)
         .where(ReadyToShipLine.ready_id == int(ready_id)))
@@ -657,20 +666,21 @@ def history_payload(actor, ready_id, page=1, ready_line_id=None):
         ReadyToShipRelease.released_qty.label('quantity'), ReadyToShipRelease.created_at,
         ReadyToShip.ready_ref.label('reference'), literal('Release').label('action'),
         literal(None).cast(PurchaseOrderDispatch.id.type).label('dispatch_id'), literal(None).label('dispatch_ref'),
-        PurchaseOrder.po_ref, PurchaseOrderLine.line_number, Item.item_name,
+        PurchaseOrder.po_ref, PurchaseOrderLine.line_number, Item.item_name, order_unit_column(),
         literal('Released').label('status'), ReadyToShipRelease.remarks)
         .join(ReadyToShipLine, ReadyToShipLine.id == ReadyToShipRelease.ready_line_id)
         .join(ReadyToShip, ReadyToShip.id == ReadyToShipLine.ready_id)
         .join(PurchaseOrderLine, PurchaseOrderLine.id == ReadyToShipLine.purchase_order_line_id)
         .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.purchase_order_id)
+        .join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
         .join(Item, Item.id == ReadyToShipLine.item_id).where(ReadyToShipLine.ready_id == int(ready_id)))
     events = union_all(dispatches, releases).subquery('rts_history')
     stmt = select(events).order_by(events.c.created_at.desc(), events.c.id.desc(), events.c.action)
     if ready_line_id is not None:
         stmt = stmt.where(events.c.ready_line_id == int(ready_line_id))
     result = _page(stmt, page)
-    result['rows'] = [{**{key: value.isoformat() if hasattr(value, 'isoformat') else str(value) if isinstance(value, int) and not isinstance(value, bool) else value
-        for key, value in row.items()}, 'unit': 'PCS'} for row in result['rows']]
+    result['rows'] = [{key: value.isoformat() if hasattr(value, 'isoformat') else str(value) if isinstance(value, int) and not isinstance(value, bool) else value
+        for key, value in row.items()} for row in result['rows']]
     return result
 
 
@@ -681,7 +691,7 @@ def detail_payload(actor, ready_id, page=1, history_page=1):
     result = _page(stmt, page)
     result['rows'] = [_serial_line(row) for row in result['rows']]
     result['lines'] = result['rows']
-    header_stmt = _header_list_statement(actor, status='ALL').where(ReadyToShip.id == int(ready_id))
+    header_stmt = _header_list_statement(actor, status='ALL', ready_ids=(int(ready_id),))
     summary = db.session.execute(header_stmt).mappings().one()
     result['ready'] = _header_summary(dict(summary))
     result['can_view_history'] = bool(module_permissions(actor, PERMISSIONS['history']).view)
@@ -749,6 +759,9 @@ def _selected_values(actor, amounts, *, action, lock=False, grouped=False):
         .where(ReadyToShipLine.id.in_(tuple(amounts)))))
     if len(ownership) != len(amounts): raise ReadyValidationError('A selected Ready line no longer exists.')
     headers = _authorize_headers(actor, tuple({int(row.ready_id) for row in ownership}))
+    from ..procurement.factory_progress import managed_many
+    if managed_many({h.purchase_order_id for h in headers}):
+        raise ReadyValidationError('Use Sierra Life → Factory → Ready to Dispatch to manage released production batches.')
     if len(headers) > (MAX_SOURCE_LINES if grouped else MAX_HEADERS):
         raise ReadyValidationError('This operation exceeds the supported staging-source batch size.')
     if lock:

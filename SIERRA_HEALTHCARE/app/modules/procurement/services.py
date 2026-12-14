@@ -560,10 +560,16 @@ def _prepare_purchase_order(
         raise ProcurementValidationError("Select at least one Product.")
     normalized = []
     seen = set()
-    for row in lines:
-        if not isinstance(row, dict):
-            raise ProcurementValidationError("Selected Product data is invalid.")
-        item = _active_item(_qty(row.get("item_id"), "Item ID"))
+    if any(not isinstance(row,dict) for row in lines):
+        raise ProcurementValidationError("Selected Product data is invalid.")
+    keys = [_qty(row.get("item_id"),"Item ID") for row in lines]
+    from SIERRA_HEALTHCARE.app.core.upload_contracts import chunks
+    items = {item.id:item for chunk in chunks(set(keys)) for item in db.session.scalars(
+        select(Item).where(Item.id.in_(chunk)).order_by(Item.id).with_for_update(read=True))}
+    for row,key_id in zip(lines,keys):
+        item = items.get(key_id)
+        if not item or not item.is_active:
+            raise ProcurementValidationError("Selected Item is missing or inactive.")
         if item.id in seen:
             raise ProcurementValidationError(f"Item {item.item_code} is selected more than once.")
         if not _supplier_match(item, supplier.id):
@@ -1125,6 +1131,16 @@ def refresh_po_status(po: PurchaseOrder) -> str:
     local_complete = (bool(local_rows) and len(local_rows) == len(review.get("lines",[]))
         and not any(row["confirmation_unresolved"] for row in local_rows) and effective > 0
         and all(row["local_received"] >= row["effective"] for row in local_rows))
+    # A partial factory confirmation leaves the rest available for later
+    # schedules. A physical receipt against only the first offer cannot close
+    # the original order. A separately approved settlement remains visible in
+    # the production projection and never fabricates a warehouse receipt.
+    flow_partial = False
+    if local_rows and any(row["remaining_ordered"] > row["effective"] for row in local_rows):
+        from ..procurement.factory_progress import managed
+        flow_partial = managed(po.id)
+        if flow_partial:
+            local_complete = False
     if original > 0 and cancelled >= original:
         status = PO_STATUS_CANCELLED
     elif local_complete:
@@ -1145,7 +1161,7 @@ def refresh_po_status(po: PurchaseOrder) -> str:
         status = PO_STATUS_ARRIVED if (confirmation_complete and dispatched >= effective and port_or_later_qty >= effective) else PO_STATUS_PARTIAL_ARRIVED
     elif review["downstream_allowed"] and any_in_transit:
         status = PO_STATUS_IN_TRANSIT
-    elif confirmation_complete and review["downstream_allowed"] and effective > 0 and dispatched >= effective:
+    elif confirmation_complete and review["downstream_allowed"] and effective > 0 and dispatched >= effective and not flow_partial:
         status = PO_STATUS_FULL_DISPATCH
     elif review["downstream_allowed"] and cancelled > 0 and progress["remaining_dispatch"] > 0:
         status = PO_STATUS_PARTIALLY_CANCELLED

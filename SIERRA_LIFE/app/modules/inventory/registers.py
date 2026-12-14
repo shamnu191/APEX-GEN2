@@ -123,14 +123,24 @@ def analysis_page(user,filters,*,include_operations,page,per_page):
 
 def summary_totals(user,filters,*,include_booked):
     source=inventory_summary_statement(**filters,booked_user=user,include_booked=include_booked).order_by(None).subquery('inventory_requested_totals')
-    keys=('total_qty','available_qty','booked_qty','on_hold_qty','held_stock')
-    row=db.session.execute(select(func.count(source.c.item_id),*[func.coalesce(func.sum(source.c[key]),0) for key in keys])).one()
-    return {'total_items':int(row[0]),**{key:int(row[index+1] or 0) for index,key in enumerate(keys)}}
+    keys=('life_qty','total_qty','available_qty','booked_qty','on_hold_qty','held_stock')
+    # Do not add KG, litres and pieces together. The disclosure is loaded
+    # only on demand; aggregate across the entire selection by canonical UOM.
+    from ...core.measures import quantity_text
+    stmt=(select(func.count(source.c.item_id).label('items_count'), source.c.stock_unit,
+                 *[func.coalesce(func.sum(source.c[k]),0).label(k) for k in keys])
+          .group_by(source.c.stock_unit_id, source.c.stock_unit)
+          .order_by(source.c.stock_unit, source.c.stock_unit_id))
+    units=db.session.execute(stmt).mappings().all()
+    def amounts(key):
+        return ' · '.join((quantity_text(row[key])+' '+(row['stock_unit'] or '')).strip()
+                          for row in units if row[key]) or '0'
+    return {'total_items':sum(row['items_count'] for row in units),**{key:amounts(key) for key in keys}}
 
 
 def analysis_totals(user,filters,*,include_operations):
     source=item_analysis_statement(user,filters=filters,include_operations=include_operations,
         lifecycle_columns=()).order_by(None).subquery('inventory_requested_analysis_totals')
-    keys=('inventory_qty','available_qty','booked_qty','on_hold_qty','remaining_requirement','shortfall','surplus','held_stock')
+    keys=('life_qty','inventory_qty','available_qty','booked_qty','on_hold_qty','remaining_requirement','shortfall','surplus','held_stock')
     row=db.session.execute(select(func.count(source.c.item_id),*[func.coalesce(func.sum(source.c[key]),0) for key in keys])).one()
     return {'total_items':int(row[0]),**{key:int(row[index+1] or 0) for index,key in enumerate(keys)}}

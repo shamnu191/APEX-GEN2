@@ -1,0 +1,34 @@
+<details id="ff-conversion-panel" class="ff-card">
+  <summary style="cursor:pointer"><strong>{{tr('Approved unit conversions','تحويلات الوحدات المعتمدة')}}</strong></summary>
+  <p class="ff-muted">{{tr('Rates apply to this material across all products. Save recipe edits first. The BOM and Excel use the material’s stock unit.','يسري التحويل على المادة في كل المنتجات. احفظ تعديلات القائمة أولاً. تستخدم قائمة المواد وملف إكسل وحدة المخزون.')}}</p>
+  {% for entry in entries %}
+  {% for rate in rates.get(entry.material_id,[]) %}
+  <form method="post" id="ff-rate-retire-{{rate.id}}" class="ff-toolbar" action="{{url_for('flow.master_rate',item_id=item.id)}}">
+    <input type="hidden" name="csrf_token" id="ff-retire-token-input-{{rate.id}}" value="{{csrf_token()}}">
+    <input type="hidden" name="version" id="ff-retire-version-input-{{rate.id}}" value="{{selected.id}}">
+    <input type="hidden" name="material_id" id="ff-retire-material-input-{{rate.id}}" value="{{entry.material_id}}">
+    <input type="hidden" name="retire" id="ff-retire-rate-input-{{rate.id}}" value="{{rate.id}}">
+    <strong>{{entry.material.item_code}}</strong>
+    <span>1 {{rate.source.display}} = {{format_qty(rate.factor)}} {{rate.target.display}}</span>
+    <label>{{tr('Reason','السبب')}}<input id="ff-rate-retire-reason-{{rate.id}}" name="reason" required maxlength="500"></label>
+    <button class="ff-secondary" id="ff-retire-rate-{{rate.id}}">{{tr('Retire conversion','إيقاف التحويل')}}</button>
+  </form>
+  {% endfor %}
+  {% endfor %}
+  <form id="ff-rate-add" method="post" action="{{url_for('flow.master_rate',item_id=item.id)}}">
+    <input type="hidden" name="csrf_token" id="ff-approval-rate-token" value="{{csrf_token()}}">
+    <input type="hidden" name="version" id="ff-approval-rate-version" value="{{selected.id}}">
+    <label>{{tr('Material and stock unit','المادة ووحدة المخزون')}}<select id="ff-rate-material" name="material_id" required>
+      {% for entry in entries %}<option value="{{entry.material_id}}">{{entry.material.item_code}} · {{entry.material.item_name}} — {{entry.uom.display}}</option>{% endfor %}
+    </select></label>
+    {{picker('source',tr('One alternate unit','وحدة بديلة واحدة'),'source','','')}}
+    <div class="ff-fields">
+      <label>{{tr('Equals this quantity in stock units','تعادل هذه الكمية بوحدة المخزون')}}<input id="ff-rate-factor" name="factor" required inputmode="decimal"></label>
+      <label>{{tr('Source of approval','مرجع الاعتماد')}}<input id="ff-rate-reason" name="reason" required maxlength="500"></label>
+    </div>
+    <div class="ff-toolbar">
+      <label><input type="checkbox" name="verified" value="1" required id="ff-rate-verify">{{tr('I verified this conversion for the selected material.','تحققت من التحويل للمادة المختارة.')}}</label>
+      <button class="ff-btn" id="ff-rate-submit">{{tr('Approve conversion','اعتماد التحويل')}}</button>
+    </div>
+  </form>
+</details>

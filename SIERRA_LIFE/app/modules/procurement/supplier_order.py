@@ -107,7 +107,7 @@ def current_po_line_quantities(
 
     line_ids = [int(line.id) for line in po_lines]
     cancelled_map = {
-        int(line_id): int(qty or 0)
+        int(line_id): (qty or 0)
         for line_id, qty in db.session.execute(
             select(
                 PurchaseOrderCancellationAction.purchase_order_line_id,
@@ -134,8 +134,8 @@ def current_po_line_quantities(
         item = line.__dict__.get("item") or item_map.get(int(line.item_id))
         if require_item and item is None:
             raise ValueError("Purchase Order Product information is incomplete.")
-        ordered = int(line.ordered_qty or 0)
-        cancelled = max(0, int(cancelled_map.get(int(line.id), 0)))
+        ordered = (line.ordered_qty or 0)
+        cancelled = max(0, cancelled_map.get(int(line.id), 0))
         if cancelled > ordered:
             raise ValueError(
                 f"Effective cancellation exceeds original ordered quantity for PO line {int(line.id)}."
@@ -188,9 +188,9 @@ def current_supplier_order_snapshot(
     token_parts = [str(po_id)]
 
     for line_qty in line_quantities:
-        ordered = int(line_qty.ordered_qty)
-        cancelled = int(line_qty.cancelled_qty)
-        active = int(line_qty.remaining_qty)
+        ordered = line_qty.ordered_qty
+        cancelled = line_qty.cancelled_qty
+        active = line_qty.remaining_qty
         original_total += ordered
         cancelled_total += cancelled
         active_total += active

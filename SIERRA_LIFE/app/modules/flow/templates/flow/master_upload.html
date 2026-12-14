@@ -1,0 +1,24 @@
+<div id="ff-file-wrapper" hidden>
+  <p>{{tr('Use the template. Enter an existing unit name or an official Name [CODE]. Upload up to 5,000 rows total and 8 MB.','استخدم القالب واكتب اسم الوحدة المسجلة أو الاسم والرمز بين قوسين. الحد الأقصى ٥٠٠٠ صف و٨ ميغابايت.')}}</p>
+  <form id="ff-master-upload" class="ff-toolbar" method="post" action="{{url_for('flow.master_upload',kind=kind)}}" enctype="multipart/form-data">
+    <input type="hidden" id="ff-file-token" name="csrf_token" value="{{csrf_token()}}">
+    <label>{{tr('Workbook','ملف إكسل')}}<input id="ff-master-file" name="file" required type="file" accept=".xlsx"></label>
+    <button class="ff-secondary" type="submit" id="ff-file-check">{{tr('Preview','معاينة')}}</button>
+    <label id="ff-import-notes" hidden>{{tr('Import remarks','ملاحظات الاستيراد')}}<input name="reason" id="ff-file-reason" maxlength="500"></label>
+    <button class="ff-btn" type="submit" id="ff-file-confirm" hidden>{{tr('Confirm import','تأكيد الاستيراد')}}</button>
+  </form>
+  <p role="status" id="ff-import-summary"></p>
+  <section id="ff-preview" hidden>
+    <div class="ff-scroll"><table id="ff-import-table" class="ff-table">
+      <thead><tr><th>{{tr('Sheet','الورقة')}}</th><th>{{tr('Row','الصف')}}</th><th>{{tr('Values','القيم')}}</th><th>{{tr('Action','الإجراء')}}</th><th>{{tr('Review','مراجعة')}}</th></tr></thead>
+      <tbody id="ff-preview-rows"></tbody>
+    </table></div>
+    <div class="ff-toolbar" style="justify-content:end">
+      <label><input type="checkbox" id="ff-bad-only">{{tr('Errors only','الأخطاء فقط')}}</label>
+      <button class="ff-secondary" id="ff-prev">{{tr('Previous','السابق')}}</button>
+      <span id="ff-file-page"></span>
+      <button class="ff-secondary" id="ff-next">{{tr('Next','التالي')}}</button>
+      <label>{{tr('Rows','الصفوف')}}<input id="ff-file-size" type="number" min="1" max="100" value="10"></label>
+    </div>
+  </section>
+</div>

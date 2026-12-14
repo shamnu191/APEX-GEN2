@@ -1,24 +1,26 @@
 {% extends 'layouts/base.html' %}
-{% block title %}Direct Physical Receipt · {{ app_name }}{% endblock %}
-{% block page_heading %}Direct Physical Receipt{% endblock %}
+{% block title %}Direct Inventory Entry · {{ app_name }}{% endblock %}
+{% block page_heading %}Direct Inventory Entry{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0281" defer></script>
-<div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('inventory.list_inventory') }}">← Back to Active Inventory</a></nav>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0319" defer></script>
+<div class="ar-detail-page">
 
-<div class="form-page-grid inventory-form-grid direct-physical-page">
-  <section class="panel form-panel">
-    <div class="panel-head"><div><p class="eyebrow">Direct Stock Entry · Physical Receipt</p><h2>Receive first, allocate later</h2><p>Record Expected/Received, Good, optional Damage and optional Missing quantities. Batch, MFG, EXP and Location are entered later from Pending Allocation.</p></div></div>
+<link rel="stylesheet" href="{{url_for('static',filename='css/direct_receipts.css')}}?v=0312">
+<div class="form-page-grid inventory-form-grid direct-physical-page" id="directStockPage" dir="{{'rtl' if raw_rtl else 'ltr'}}">
+  <section class="panel form-panel" id="directStockPanel">
+    <div class="panel-head"><h2>{{raw_tr('Direct Inventory Entry','إدخال المخزون المباشر')}}</h2></div>
     {% if not direct_stock_permissions.edit %}<div class="access-mode-note"><strong>View-only access</strong><span>You can review this page, but creating a Direct Stock Receipt requires Edit access.</span></div>{% endif %}
-    <form method="post" class="erp-form" id="directReceiptForm"
+    <form method="post" class="erp-form" id="directReceiptForm" data-rtl="{{'1' if raw_rtl else '0'}}" data-location-url="{{url_for('inventory.add_receipt',raw_locations=1)}}"
       data-item-lookup-url="{{ url_for('inventory.lookup_picker_items') }}"
       data-supplier-lookup-url="{{ url_for('inventory.lookup_item_suppliers') }}"
       data-item-types='{{ item_types_payload|tojson if item_types_payload is defined else []|tojson }}'>
       {{ form.csrf_token }}
-      <fieldset class="permission-fieldset"{% if not direct_stock_permissions.edit %} disabled{% endif %}>
+      <fieldset id="directReceiptFields" class="permission-fieldset"{% if not direct_stock_permissions.edit %} disabled{% endif %}>
       {{ form.item_id(id='directItemId') }}
-      <div id="directItemPicker" class="direct-stock-item-picker" data-selected-item='{{ ({"id": selected_item.id, "item_code": selected_item.item_code, "item_name": selected_item.item_name, "nupco_code": selected_item.nupco_code, "supplier_name": selected_item.supplier.name if selected_item.supplier else "", "item_type": selected_item.item_type} if selected_item else {})|tojson }}'></div>
+      <div id="directItemPicker" class="direct-stock-item-picker" data-selected-item='{{ ({"id": selected_item.id|string, "raw_units": raw_units, "item_code": selected_item.item_code, "item_name": selected_item.item_name, "nupco_code": selected_item.nupco_code, "supplier_name": selected_item.supplier.name if selected_item.supplier else "", "item_type": selected_item.item_type} if selected_item else {})|tojson }}'></div>
       {% for e in form.item_id.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
+      <fieldset class="permission-fieldset" id="directStandardFields" hidden disabled>
       <div class="field-grid two-col direct-physical-fields">
         <label class="field"><span>Expected / Received Quantity <b>*</b></span>{{ form.received_qty(id='directReceivedQty', inputmode='numeric', pattern='[0-9]+', maxlength='19', placeholder='10000', data_no_wheel='1') }}{% for e in form.received_qty.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
         <label class="field"><span>Good Quantity <b>*</b></span>{{ form.good_qty(id='directGoodQty', inputmode='numeric', pattern='[0-9]+', maxlength='19', placeholder='9800', data_no_wheel='1') }}{% for e in form.good_qty.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>
@@ -34,11 +36,31 @@
         <div class="readonly-value" id="directRemainingCard"><span>Remaining</span><strong id="directRemainingSummary">0</strong></div>
       </div>
       <div class="allocation-message" id="directPhysicalMessage">Expected / Received Quantity must equal Good Quantity + Damage Quantity + Missing Quantity.</div>
-      <div class="form-actions"><a class="btn btn-ghost" href="{{ url_for('inventory.list_inventory') }}">Back</a>{% if direct_stock_permissions.edit %}{{ form.submit(class_='btn btn-primary', id='directReceiptSubmit') }}{% endif %}</div>
+      </fieldset>
+      <fieldset id="directRawFields" hidden disabled class="permission-fieldset" data-allowed="{{ '1' if direct_stock_permissions.edit else '0' }}">
+        <input id="directRawKey" type="hidden" name="raw_key" value="{{raw_key}}">
+        <input id="directRawPOLine" type="hidden" name="raw_po_line_id" value="{{ raw_purchase_line.id|string if raw_purchase_line else '' }}">
+        {% if raw_purchase_line %}<p class="muted-text" id="directRawPOSource">Supplier PO line #{{ raw_purchase_line.id }} · {{ selected_item.item_code if selected_item else '' }}</p>{% endif %}
+        <div class="field-grid direct-raw-grid">
+          <label class="field"><span>{{raw_tr('Received quantity','الكمية المستلمة')}} *</span><input id="directRawQuantity" name="raw_quantity" required inputmode="decimal" maxlength="32"></label>
+          <label class="field"><span>{{raw_tr('Unit','الوحدة')}} *</span><select name="raw_unit" id="directRawUnit" required></select></label>
+          <label class="field"><span>{{raw_tr('Batch','الدفعة')}} *</span><input name="raw_batch" id="directRawBatch" required maxlength="128"></label>
+          <label class="field"><span>{{raw_tr('Receipt date','تاريخ الاستلام')}} *</span><input type="date" name="raw_received" id="directRawReceived" required value="{{raw_today}}" max="{{raw_today}}"></label>
+          <label class="field"><span>{{raw_tr('MFG date','تاريخ التصنيع')}}</span><input type="date" name="raw_manufactured" id="directRawManufactured" max="{{raw_today}}"></label>
+          <label class="field"><span>{{raw_tr('Expiry date','تاريخ الانتهاء')}}</span><input type="date" name="raw_expires" id="directRawExpires"></label>
+          <label class="field"><span>{{raw_tr('Warehouse','المستودع')}} *</span><select name="raw_warehouse_id" id="directRawWarehouse" required><option value="">—</option>{% for wh in raw_warehouses %}<option value="{{wh.id}}">{{wh.warehouse_code}} · {{wh.warehouse_name}}</option>{% endfor %}</select></label>
+          <div class="field"><label for="directRawSearch">{{raw_tr('Find location','البحث عن موقع')}}</label><div class="direct-raw-toolbar"><input type="search" id="directRawSearch" autocomplete="off"><button type="button" id="directRawFind" class="btn btn-secondary">{{raw_tr('Search','بحث')}}</button></div></div>
+          <label class="field"><span>{{raw_tr('Physical location','الموقع الفعلي')}} *</span><select name="raw_location_id" id="directRawLocation" required><option value="">—</option></select></label>
+          <label class="field"><span>{{raw_tr('Reference / remarks','المرجع أو الملاحظات')}} *</span><input id="directRawReason" name="raw_reason" maxlength="2000" required></label>
+        </div>
+        <div id="directRawPager" hidden class="direct-raw-toolbar"><button type="button" id="directRawPrev" class="btn btn-ghost">{{raw_tr('Previous','السابق')}}</button><output id="directRawPage"></output><button type="button" id="directRawNext" class="btn btn-ghost">{{raw_tr('Next','التالي')}}</button><label>{{raw_tr('Rows','صفوف')}} <input type="number" min="1" max="100" value="10" id="directRawSize"></label></div>
+      </fieldset>
+      <div id="directRawMessage" role="status" aria-live="polite">{{raw_error or ''}}</div>
+      <div class="form-actions">{% if direct_stock_permissions.edit %}{{ form.submit(class_='btn btn-primary', id='directReceiptSubmit') }}{% endif %}</div>
       </fieldset>
     </form>
   </section>
-  <aside class="form-help-card"><span class="help-icon">DRC</span><h3>Two-stage Direct Entry</h3><p>This stage creates a Direct Receipt and records Good, optional Damage and optional Missing quantities only. Good stock remains unusable until Batch and Location allocation.</p><div class="reference-example mono">DRC-000001</div><ul><li>No fake PO, Dispatch or Shipment</li><li>No Batch/MFG/EXP during receipt</li><li>No Location during receipt</li><li>Good Quantity moves to the shared Pending Allocation queue</li><li>Damage is recorded separately and never becomes usable Inventory</li><li>Missing Quantity creates Shortage Report history and never becomes stock</li></ul></aside>
+
 </div>
 
 </div>

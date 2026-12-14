@@ -48,6 +48,7 @@ def summary_subquery(actor, po_ids=None):
 
 def orders_statement(actor, *, search="", status="", sort="newest", queue="requests"):
     require_factory_actor(actor, permission_key=CONFIRMED_PERMISSION if queue == "confirmed" else FACTORY_PERMISSION)
+    from ..flow.models import Work
     # Parent authorization stays in SQL; only its issued lines are probed.
     # Item identity is guaranteed by the canonical line's required foreign key.
     lines = confirmation_lines_statement(parent_id=PurchaseOrder.id).where(
@@ -67,7 +68,8 @@ def orders_statement(actor, *, search="", status="", sort="newest", queue="reque
                     pending_proposal_exists(PurchaseOrder.id).is_(False))
     stmt = (select(PurchaseOrder)
             .options(joinedload(PurchaseOrder.supplier)).where(PurchaseOrder.status != "CANCELLED",
-                *factory_parent_conditions(actor), has_active))
+                *factory_parent_conditions(actor), has_active,
+                ~select(Work.id).where(Work.po_id==PurchaseOrder.id).exists()))
     if not (has_request_context() and request.args.get('action_required')):
         # The registered source also includes explicit revision responsibilities
         # after a previously recorded response. Its exact parent/line set owns

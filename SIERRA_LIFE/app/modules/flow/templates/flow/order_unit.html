@@ -1,0 +1,11 @@
+{% if w.pack_rate_id and src %}
+<p id="ff-pack-rate-{{w.id}}">{{src.uom}} · {{w.pieces_per_unit}} {{tr('pieces per order unit','قطعة في وحدة الطلب')}} · {{w.ordered * w.pieces_per_unit}} {{tr('pieces','قطعة')}}</p>
+{% elif w.error=='Approve pieces per pack or carton' and src and can('bom',true,w.line_id) %}
+<form id="ff-pack-{{w.id}}" class="ff-fields" method="post" action="{{url_for('flow.approve_pieces',work_id=w.id)}}">
+{{token()}}<input type="hidden" name="version" value="{{w.updated_at.isoformat()}}">
+<label>{{tr('Pieces per','عدد القطع لكل')}} {{src.uom}}<input id="ff-pack-count-{{w.id}}" name="pieces" type="number" step="1" min="1" required></label>
+<label>{{tr('Approval reference','مرجع الموافقة')}}<input id="ff-pack-ref-{{w.id}}" name="reason" maxlength="500" required></label>
+<label><input id="ff-pack-check-{{w.id}}" type="checkbox" name="verified" value="yes" required>{{tr('Verified for this product','تم التحقق لهذا المنتج')}}</label>
+<button class="ff-btn" id="ff-pack-approve-{{w.id}}">{{tr('Approve conversion','اعتماد التحويل')}}</button>
+</form>
+{% endif %}

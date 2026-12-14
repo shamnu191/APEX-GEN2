@@ -3,7 +3,7 @@
 {% block title %}Shipments · {{ app_name }}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/shipment_arrival_0293.css') }}?v=0293"><script src="{{ url_for('static', filename='js/shipment_arrival_0293.js') }}?v=0293" defer></script><script src="{{ url_for('static', filename='js/shipment_dispatch_delete.js') }}?v=0129" defer></script><link rel="stylesheet" href="{{ url_for('static', filename='css/shipment_comments.css') }}?v=20261018">{% endblock %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0293" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0319" defer></script>
 
 <section class="hero-strip phase4-hero" data-aurora-source-heading="shipments.upcoming" hidden id="aurora-source-heading-shipments-upcoming"><div><span class="phase-tag">PROCUREMENT · PHASE 1</span><div><h2>Shipments</h2><p>Shipment movement uses four stages. The final label becomes Received in Warehouse only after full Warehouse Receipt accounting.</p></div></div><a data-excel-export-choice class="btn btn-secondary" href="{{ url_for('shipments.export_shipments', q=q, status=status_filter, transport=transport_filter, arrival_workspace=arrival_workspace_filter, receiving_readiness=receiving_readiness_filter) }}">Export Excel</a></section>
 

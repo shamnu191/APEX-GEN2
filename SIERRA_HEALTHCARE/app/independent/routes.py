@@ -98,7 +98,7 @@ def integration_status():
 def integration_retry():
     central()
     from SIERRA_HEALTHCARE.app.independent.integration import dispatch_pending
-    local=dispatch_pending(50)
+    local=dispatch_pending(50, manual=True)
     try:peer=remote_call('queue/retry',{'limit':50});flash(f'Healthcare delivery: {local}. Sierra Life delivery: {peer}.','success')
     except RemoteError as exc:flash(str(exc),'error')
     return redirect(url_for('independent.integration_status'))

@@ -260,6 +260,22 @@ def _preparation_error(exc, status=400):
     return jsonify(ok=False, error=str(exc)), status, {'Cache-Control': 'private, no-store'}
 
 
+@bp.get('/api/po/<int:order_id>/lines/<int:line_id>/active-bookings')
+@login_required
+@invoices_edit_required
+def active_line_booking_options(order_id, line_id):
+    """Only current booking lines linked to this exact PO AND PO Line."""
+    try:
+        from .line_booking_entry import candidates
+        return jsonify(ok=True, **candidates(current_user, order_id, line_id,
+            page=request.args.get('page', 1), per_page=request.args.get('per_page', 50))), 200, {'Cache-Control': 'private, no-store'}
+    except InvoiceValidationError as exc: return _preparation_error(exc)
+    except PermissionError as exc: return _preparation_error(exc, 403)
+    except SQLAlchemyError:
+        current_app.logger.exception('Exact PO-line booking options could not be loaded.')
+        return _preparation_error(InvoiceValidationError('Unable to read active bookings for this PO line.'), 503)
+
+
 @bp.get('/api/bookings')
 @login_required
 @invoices_edit_required

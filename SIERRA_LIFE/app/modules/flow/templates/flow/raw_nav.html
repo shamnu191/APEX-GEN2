@@ -1,0 +1,41 @@
+{% set states={'pending':tr('Pending placement','بانتظار الشراء'),'open':tr('Placed orders','الطلبات المرسلة'),'variance':tr('Variance or loss','فرق أو فاقد'),'issued':tr('Issued','مصروف'),'settled':tr('Settled','تمت التسوية'),'short':tr('All shortages','جميع النواقص'),'READY':tr('Ready','جاهز'),'INCOMING':tr('Incoming','وارد'),'SHORTAGE':tr('Purchase required','يتطلب الشراء'),'SUPPLIER_SETUP':tr('Supplier setup required','يلزم إعداد المورّد'),'BOM_INVALID':tr('BOM configuration required','يلزم إعداد قائمة المواد'),'surplus':tr('Review surplus','مراجعة الفائض')} %}
+{% macro views() %}
+<details class="ff-related" id="ff-material-views">
+  <summary class="ff-secondary">{{tr('Related views','العروض ذات الصلة')}} ▾</summary>
+  <nav id="ff-mat-nav">
+  {% for name,label,allowed in [
+      ('shortage_report',tr('Material Shortage Report','تقرير نقص المواد'),can(('materials','planner','orders','reports','procurement'))),
+      ('materials',tr('Material requirements','احتياجات المواد'),true),
+      ('raw_supply',tr('Incoming materials','المواد الواردة'),can(('materials','procurement','reports'))),
+      ('raw_usage',tr('Consumption and losses','الاستهلاك والفاقد'),can(('materials','planner','production','quality','reports')))] %}
+    {% if allowed and request.endpoint!='flow.'+name %}<a id="ff-mat-{{name}}" href="{{url_for('flow.'+name)}}">{{label}}</a>{% endif %}
+  {% endfor %}
+  {% if request.endpoint=='flow.shortage_report' %}
+    {% if can(('materials','procurement','reports')) %}<a id="shortages-pending" href="{{url_for('flow.raw_supply',state='pending')}}">{{tr('Requested materials','المواد المطلوبة')}}</a>{% endif %}
+  {% endif %}
+  {% if inventory_nav_permissions.view %}<a id="ff-mat-inventory" href="{{url_for('inventory.inventory_summary')}}">{{tr('Inventory Summary','ملخص المخزون')}}</a>{% endif %}
+  {% if can('procurement') %}<a id="ff-mat-pending" href="{{url_for('procurement.pending_orders')}}">{{tr('Pending Orders','أوامر معلقة')}} ↗</a>{% endif %}
+  </nav>
+</details>
+{% endmacro %}
+<div class="ff-toolbar ff-register-head">
+{% if po %}
+<h2>{{po.po_ref}}</h2>
+{% else %}
+<h2>{{{'flow.materials':tr('Material requirements','احتياجات المواد'),'flow.raw_usage':tr('Consumption and losses','الاستهلاك والفاقد'),'flow.raw_supply':tr('Incoming materials','المواد الواردة')}.get(request.endpoint,title)}}</h2>
+{% endif %}
+<div class="ff-inline ff-register-actions">{{views()}}
+{% if pg and export_url and (request.endpoint!='flow.materials' or can(('materials','planner','reports'))) %}<a class="ff-secondary" id="ff-material-export" href="{{export_url}}">{{tr('Export Excel','تنزيل إكسل')}}</a>{% endif %}
+</div></div>
+{% if pg %}
+<form id="ff-mat-filter" class="ff-toolbar" method="get">
+{% for key in ['work_id','material_id','line_id','requirement_id'] %}{% if request.args.get(key) %}<input type="hidden" name="{{key}}" value="{{request.args[key]}}">{% endif %}{% endfor %}
+<label style="flex:1;min-width:180px">{{tr('Search','بحث')}}<input name="q" id="ff-mat-q" value="{{q}}" type="search" placeholder="{{tr('Material, code or reference','المادة أو الرمز أو المرجع')}}"></label>
+<label>{{tr('Status','الحالة')}}<select name="state" id="ff-mat-state">
+<option value="">{{tr('All','الكل')}}</option>{% for s in options %}<option value="{{s}}" {{'selected' if request.args.get('state')==s}}>{{states.get(s,s)}}</option>{% endfor %}
+</select></label>
+<label>{{tr('Sort','الترتيب')}}<select name="sort" id="ff-mat-sort"><option value="new">{{tr('Newest','الأحدث')}}</option><option value="oldest" {{'selected' if request.args.get('sort')=='oldest'}}>{{tr('Oldest','الأقدم')}}</option></select></label>
+<button class="ff-btn" id="ff-mat-go">{{tr('Search','بحث')}}</button><a class="ff-secondary" id="ff-mat-clear" href="{{url_for(request.endpoint)}}">{{tr('Clear','مسح')}}</a>
+<input type="hidden" name="size" id="ff-mat-size" value="{{pg.per_page}}">
+</form>
+{% endif %}

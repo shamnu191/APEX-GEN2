@@ -19,6 +19,9 @@ class ConfirmationConflictError(ConfirmationValidationError):
     pass
 
 def exact_qty(value, label="Quantity", *, blank_zero=False, positive=False):
+    from decimal import Decimal
+    if isinstance(value,Decimal) and value.is_finite() and value>=0 and value<=MAX_BIGINT:
+        return value
     if blank_zero and (value is None or str(value).strip() == ""):
         return 0
     if isinstance(value, bool) or not isinstance(value, (str, int)):

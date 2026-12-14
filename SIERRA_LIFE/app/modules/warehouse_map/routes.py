@@ -263,7 +263,7 @@ def location_report():
     ).order_by(Location.aisle_name.asc(), Location.id.asc())).mappings())
     all_location_rows = location_rows + aisle_rows
     location_ids = [int(row["location_id"]) for row in all_location_rows]
-    stock_by_location = {int(row.location_id): int(row.remaining_qty or 0) for row in db.session.execute(direct_location_stock_statement(location_ids))}
+    stock_by_location = {int(row.location_id): (row.remaining_qty or 0) for row in db.session.execute(direct_location_stock_statement(location_ids))}
     stock_rows = list(db.session.execute(warehouse_location_report_stock_statement(warehouse.id)).mappings())
     rack_map: dict[str, list[dict]] = defaultdict(list)
     for row in location_rows:
@@ -296,7 +296,7 @@ def location_report():
             detail_rows.append({"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"], "Combined Location": combined, "Location Status": "Free", "Item Code": "", "Item Name": "", "Batch": "", "Current Quantity": 0, "MFG": "", "EXP": ""})
             continue
         for row in rows:
-            detail_rows.append({"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"], "Combined Location": combined, "Location Status": "Occupied", "Item Code": row["item_code"], "Item Name": row["item_name"], "Batch": row["batch"], "Current Quantity": int(row["current_qty"] or 0), "MFG": row["mfg_date"], "EXP": row["exp_date"]})
+            detail_rows.append({"Main Location": warehouse.warehouse_code, "Rack": loc["rack"], "Level": loc["level"], "Combined Location": combined, "Location Status": "Occupied", "Item Code": row["item_code"], "Item Name": row["item_name"], "Batch": row["batch"], "Current Quantity": (row["current_qty"] or 0), "MFG": row["mfg_date"], "EXP": row["exp_date"]})
     occupied_locations = sum(1 for row in all_location_rows if stock_by_location.get(int(row["location_id"]), 0) > 0)
     summary = {"total_active_locations": len(all_location_rows), "free_locations": len(all_location_rows) - occupied_locations, "occupied_locations": occupied_locations, "free_racks": free_racks, "partial_racks": partial_racks, "full_racks": full_racks, "total_current_qty": sum(stock_by_location.values())}
     today = business_today()
@@ -311,7 +311,7 @@ def layout_api():
     location_rows = list(db.session.execute(direct_location_statement(warehouse.id)).mappings())
     geometry = _geometry_from_active_locations(location_rows, warehouse.warehouse_code)
     location_ids = [int(row["location_id"]) for row in location_rows]
-    stock_by_location = {int(row.location_id): int(row.remaining_qty or 0) for row in db.session.execute(direct_location_stock_statement(location_ids))}
+    stock_by_location = {int(row.location_id): (row.remaining_qty or 0) for row in db.session.execute(direct_location_stock_statement(location_ids))}
     positions, seen_codes, conflict_count = [], set(), 0
     for row in location_rows:
         rack, level = _norm(row["rack"]), _norm(row["level"])
@@ -320,7 +320,7 @@ def layout_api():
             conflict_count += 1; continue
         seen_codes.add(position_code)
         location_id = int(row["location_id"])
-        positions.append({"position_code": position_code, "location_id": location_id, "location_ref": row["location_ref"], "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"]), "has_stock": stock_by_location.get(location_id, 0) > 0})
+        positions.append({"position_code": position_code, "location_id": str(location_id), "location_ref": row["location_ref"], "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"]), "has_stock": stock_by_location.get(location_id, 0) > 0})
     published_layout = serialize_layout(get_layout(warehouse.id, LAYOUT_STATUS_PUBLISHED))
     visual_layout = management_layout(_merge_visual_layout(published_layout, geometry, warehouse.warehouse_code))
     from SIERRA_LIFE.app.modules.warehouse_map.aisle_projection import attach_aisle_location_state
@@ -341,7 +341,7 @@ def stock_search_api():
     query = query[:120]
     rows = list(db.session.execute(stock_search_statement(query, warehouse.id, limit=SEARCH_RESULT_LIMIT + 1)).mappings())
     truncated = len(rows) > SEARCH_RESULT_LIMIT; rows = rows[:SEARCH_RESULT_LIMIT]
-    results = [{"location_id": int(row["location_id"]), "location_ref": row["location_ref"], "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"], location_kind=row["location_kind"], aisle_name=row["aisle_name"]), "rack": row["rack"], "level": row["level"], "position_code": (str(row["aisle_name"] or "") if row["location_kind"] == LOCATION_KIND_AISLE else f"{_norm(row['rack'])}-{_norm(row['level'])}"), "matching_qty": int(row["matching_qty"] or 0)} for row in rows]
+    results = [{"location_id": str(row["location_id"]), "location_ref": row["location_ref"], "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"], location_kind=row["location_kind"], aisle_name=row["aisle_name"]), "rack": row["rack"], "level": row["level"], "position_code": (str(row["aisle_name"] or "") if row["location_kind"] == LOCATION_KIND_AISLE else f"{_norm(row['rack'])}-{_norm(row['level'])}"), "matching_qty": str(row["matching_qty"] or 0)} for row in rows]
     return jsonify({"ok": True, "query": query, "results": results, "count": len(results), "truncated": truncated, "limit": SEARCH_RESULT_LIMIT})
 
 
@@ -371,7 +371,13 @@ def location_stock_api(location_id: int):
     detail_rows = stmt.order_by(None).subquery("warehouse_map_location_detail_rows")
     stats = db.session.execute(select(func.count().label("row_count"),
         func.count(func.distinct(detail_rows.c.item_id)).label("item_count"),
+        func.count(func.distinct(detail_rows.c.unit_key)).label("unit_count"),
+        func.max(detail_rows.c.stock_uom).label("stock_uom"),
         func.coalesce(func.sum(detail_rows.c.remaining_qty), 0).label("total_qty")).select_from(detail_rows)).one()
+    mixed = stats.unit_count > 1
+    stock_unit = None if mixed else stats.stock_uom or "pcs"
+    # A location may hold different stock units. Show no mixed quantity sum.
+    total_qty = None if mixed else str(stats.total_qty or 0)
     if view == "items":
         # One row per actual Item PK. Names and batch strings are not identities.
         total = int(stats.item_count or 0)
@@ -383,14 +389,41 @@ def location_stock_api(location_id: int):
         rows = db.session.execute(grouped.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE))
         return jsonify(ok=True, view="items", location={"id": str(location.id)},
             status="STOCK_EXISTS" if stats.total_qty > 0 else "EMPTY",
-            total_qty=str(stats.total_qty), item_count=total, total_rows=total,
+            total_qty=total_qty, stock_uom=stock_unit, mixed_units=mixed, item_count=total, total_rows=total,
             page=page, pages=pages, page_size=PAGE_SIZE,
             rows=[{"item_id": str(row.item_id), "item_name": row.item_name} for row in rows])
-    total, total_qty = int(stats.row_count or 0), int(stats.total_qty or 0)
+    total = int(stats.row_count or 0)
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE); page = min(page, pages)
     rows = list(db.session.execute(stmt.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)).mappings())
     can_relocate = bool(module_permissions(current_user, "inventory").edit)
-    return jsonify({"ok": True, "position": {"position_code": position_code}, "location": {"id": location.id, "location_ref": location.location_ref, "label": _combined_location_label(location), "active": True}, "status": "STOCK_EXISTS" if total_qty > 0 else "EMPTY", "total_qty": total_qty, "page": page, "pages": pages, "page_size": PAGE_SIZE, "total_rows": total, "can_relocate": can_relocate, "rows": [{"inventory_allocation_id": int(row["inventory_allocation_id"]), "inventory_receipt_id": int(row["inventory_receipt_id"]), "inventory_ref": row["inventory_ref"], "item_id": int(row["item_id"]), "item_code": row["item_code"], "nupco_code": row["nupco_code"], "item_name": row["item_name"], "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"])) if image_key(row["product_image_path"]) else None), "batch": row["batch"], "remaining_qty": int(row["remaining_qty"] or 0), "booking_allocated_qty": int(row["booking_allocated_qty"] or 0), "on_hold_qty": int(row["on_hold_qty"] or 0), "warehouse_held_qty": int(row["warehouse_held_qty"] or 0), "available_qty": int(row["available_qty"] or 0), "mfg_date": format_business_date(row["mfg_date"]), "exp_date": format_business_date(row["exp_date"]), "mfg_iso": row["mfg_date"].isoformat() if row["mfg_date"] else None, "exp_iso": row["exp_date"].isoformat() if row["exp_date"] else None, "allocation_id_exact": str(row["inventory_allocation_id"]), "receipt_id_exact": str(row["inventory_receipt_id"]), "po_ref": row["po_ref"]} for row in rows]})
+    from ..flow.common import can
+    material_edit = can_relocate and can("materials", True)
+    def project(row):
+        raw = row["raw_lot_id"] is not None
+        return {
+            "inventory_allocation_id": str(row["inventory_allocation_id"]),
+            "inventory_receipt_id": str(row["inventory_receipt_id"]),
+            "inventory_ref": row["inventory_ref"], "item_id": str(row["item_id"]),
+            "item_code": row["item_code"], "nupco_code": row["nupco_code"], "item_name": row["item_name"],
+            "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"]))
+                                  if image_key(row["product_image_path"]) else None),
+            "batch": row["batch"], "stock_uom": row["stock_uom"], "raw_lot": raw,
+            "can_relocate": material_edit if raw else can_relocate,
+            **{k: str(row[k] or 0) if raw else int(row[k] or 0) for k in
+               ("remaining_qty", "booking_allocated_qty", "on_hold_qty", "warehouse_held_qty", "available_qty")},
+            "mfg_date": format_business_date(row["mfg_date"]), "exp_date": format_business_date(row["exp_date"]),
+            "mfg_iso": row["mfg_date"].isoformat() if row["mfg_date"] else None,
+            "exp_iso": row["exp_date"].isoformat() if row["exp_date"] else None,
+            "allocation_id_exact": str(row["inventory_allocation_id"]),
+            "receipt_id_exact": str(row["inventory_receipt_id"]), "po_ref": row["po_ref"],
+        }
+    return jsonify(ok=True, position={"position_code": position_code},
+        location={"id": str(location.id), "location_ref": location.location_ref,
+                  "label": _combined_location_label(location), "active": True},
+        status="STOCK_EXISTS" if stats.total_qty > 0 else "EMPTY",
+        total_qty=total_qty, stock_uom=stock_unit, mixed_units=mixed,
+        page=page, pages=pages, page_size=PAGE_SIZE, total_rows=total, can_relocate=can_relocate,
+        rows=[project(row) for row in rows])
 
 
 @bp.get("/relocation-destinations")
@@ -406,13 +439,13 @@ def relocation_destinations_api():
         approved_aisle_clause(),
     )).scalars())
     location_ids.extend(int(value) for value in aisle_ids)
-    occupied = {int(row.location_id) for row in db.session.execute(direct_location_stock_statement(location_ids)) if int(row.remaining_qty or 0) > 0}
+    occupied = {int(row.location_id) for row in db.session.execute(direct_location_stock_statement(location_ids)) if (row.remaining_qty or 0) > 0}
     active_ids = location_ids
     return jsonify({
         "ok": True,
         "warehouse_id": int(warehouse.id),
-        "free_location_ids": [value for value in active_ids if value not in occupied],
-        "occupied_location_ids": sorted(occupied),
+        "free_location_ids": [str(value) for value in active_ids if value not in occupied],
+        "occupied_location_ids": [str(value) for value in sorted(occupied)],
         "active_location_count": len(active_ids),
     })
 
@@ -436,7 +469,7 @@ def relocate_stock_api():
         )
         return jsonify({
             "ok": True,
-            "message": f"{int(result['quantity']):,} pcs relocated from {result['source_location']} to {result['destination_location']}.",
+            "message": f"{result['quantity']} {result.get('stock_uom','pcs')} relocated from {result['source_location']} to {result['destination_location']}.",
             "relocation": result,
         })
     except InventoryValidationError as exc:

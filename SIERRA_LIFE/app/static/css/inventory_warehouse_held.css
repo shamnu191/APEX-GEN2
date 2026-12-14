@@ -1,15 +1,26 @@
-/* Main Inventory table only; no receiving or allocation screen changes. */
-#inventoryListPanel .inventory-table{min-width:1540px!important;table-layout:fixed}
-#inventoryListPanel .inventory-table th,#inventoryListPanel .inventory-table td{font-size:13.5px!important}
-#inventoryListPanel .inventory-table th:nth-child(1){width:125px!important}
-#inventoryListPanel .inventory-table th:nth-child(2){width:115px!important}
-#inventoryListPanel .inventory-table th:nth-child(3){width:210px!important}
-#inventoryListPanel .inventory-table th:nth-child(4){width:100px!important}
-#inventoryListPanel .inventory-table th:nth-child(5){width:100px!important}
-#inventoryListPanel .inventory-table th:nth-child(n+6):nth-child(-n+8){width:85px!important}
-#inventoryListPanel .inventory-table th:nth-child(9){width:115px!important;white-space:normal}
-#inventoryListPanel .inventory-table th:nth-child(10){width:90px!important}
-#inventoryListPanel .inventory-table th:nth-child(11){width:115px!important}
-#inventoryListPanel .inventory-table th:nth-child(12){width:90px!important}
-#inventoryListPanel .inventory-table th:nth-child(13){width:150px!important}
-#inventoryListPanel .inventory-table th:nth-child(14){width:110px!important;min-width:100px!important}
+/* Sierra Life: ONE warehouse Quantity for both raw and finished products. */
+#inventoryListPanel .inventory-table{min-width:1050px!important;table-layout:fixed}
+#inventoryListPanel .inventory-table th,#inventoryListPanel .inventory-table td{font-size:12px!important}
+#inventoryListPanel .inventory-table th:nth-child(1){width:120px!important}
+#inventoryListPanel .inventory-table th:nth-child(2){width:120px!important}
+#inventoryListPanel .inventory-table th:nth-child(3){width:230px!important}
+#inventoryListPanel .inventory-table th:nth-child(4){width:150px!important}
+#inventoryListPanel .inventory-table th:nth-child(5){width:95px!important}
+#inventoryListPanel .inventory-table th:nth-child(6){width:110px!important}
+#inventoryListPanel .inventory-table th:nth-child(7){width:100px!important}
+#inventoryListPanel .inventory-table th:nth-child(8){width:105px!important}
+#inventoryListPanel .inventory-table th:nth-child(9){width:150px!important}
+#inventoryListPanel .inventory-table th:nth-child(10){width:85px!important}
+/* JS-bound safety/ledger values are not removed from the underlying ERP. */
+#inventoryDetailsModal .detail-field:has(#modalInventoryQty),
+#inventoryDetailsModal .detail-field:has(#modalInventoryTransferredQty),
+#inventoryDetailsModal .detail-field:has(#modalInventoryReturnedQty),
+#inventoryDetailsModal .detail-field:has(#modalInventoryAllocatedQty),
+#inventoryDetailsModal .detail-field:has(#modalInventoryOnHoldFieldQty),
+#inventoryDetailsModal .detail-field:has(#modalInventoryWarehouseHeldQty),
+#inventoryDetailsModal .detail-field:has(#modalInventoryAvailableQty),
+#inventoryDetailsModal #modalInventoryAllocationSummary,
+#inventoryDetailsModal #inventoryBreakdownPanel {display:none!important}
+
+/* Keep underlying audit controls mounted for JS while showing one quantity. */
+#inventoryDetailsModal .inventory-quantity-breakdowns {display:none!important}

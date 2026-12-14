@@ -1,4 +1,5 @@
 from __future__ import annotations
+from SIERRA_LIFE.app.core.measures import Measure
 
 from typing import TYPE_CHECKING
 
@@ -266,7 +267,7 @@ class PurchaseOrderLine(db.Model):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     purchase_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="CASCADE"), nullable=False)
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
-    ordered_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    ordered_qty: Mapped[int] = mapped_column(Measure(), nullable=False)
     line_number: Mapped[str] = mapped_column(String(32), nullable=False, default=_allocate_po_line_number)
     added_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
     procurement_route: Mapped[str] = mapped_column(String(20), nullable=False, default="INTERNATIONAL", server_default="INTERNATIONAL")
@@ -418,8 +419,8 @@ class SupplierResponse(db.Model):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     response_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     purchase_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=False)
-    ordered_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    approved_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    ordered_qty: Mapped[int] = mapped_column(Measure(), nullable=False)
+    approved_qty: Mapped[int] = mapped_column(Measure(), nullable=False)
     supplier_reference: Mapped[str] = mapped_column(String(255), nullable=False)
     etd: Mapped[object | None] = mapped_column(Date, nullable=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -454,8 +455,8 @@ class SupplierResponseLine(db.Model):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     supplier_response_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("supplier_responses.id", ondelete="CASCADE"), nullable=False)
     purchase_order_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=False)
-    ordered_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    approved_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    ordered_qty: Mapped[int] = mapped_column(Measure(), nullable=False)
+    approved_qty: Mapped[int] = mapped_column(Measure(), nullable=False)
     # An explicit zero is an answer. Old 0106 blank placeholders are not.
     response_recorded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     eta: Mapped[object | None] = mapped_column(Date, nullable=True)
@@ -638,7 +639,7 @@ class PurchaseOrderCancellationAction(db.Model):
     purchase_order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="RESTRICT"), nullable=False)
     purchase_order_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=True)
     action_type: Mapped[str] = mapped_column(String(30), nullable=False)
-    approved_cancel_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    approved_cancel_qty: Mapped[int] = mapped_column(Measure(), nullable=False, default=0, server_default="0")
     remarks: Mapped[str] = mapped_column(Text, nullable=False)
     performed_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

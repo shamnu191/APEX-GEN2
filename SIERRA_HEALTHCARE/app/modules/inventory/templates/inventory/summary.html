@@ -71,10 +71,11 @@
 {% if summary_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "summary", "title": "Inventory Summary", "queueTitle": "Stock by Item", "subtitle": "One stock view per item, with exact batches and warehouse positions.", "table": "table[data-layout-key=\"inventory.summary\"]", "queue": ["item_code", "item_name", "available_qty"], "status": null, "facts": ["on_hand_qty", "held_stock", "available_qty", "booked_qty", "on_hold_qty"], "name": "item_name", "sums": [], "primaryFilters": ["warehouse_id", "item_type_id"], "actionLabel": "Expand Stock Details", "total": {{ summary_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory", "summaryUrl": {{ summary_url|tojson }}, "metrics": [{"label":"Held Stock","value":{{ grand_totals.held_stock|tojson }}},{"label":"Matching Items","value":{{ summary_page.total|tojson }}},{"label":"Physical Stock Quantity","value":{{ grand_totals.total_qty|tojson }}},{"label":"Available Quantity","value":{{ grand_totals.available_qty|tojson }}},{"label":"Booked Quantity","value":{{ (grand_totals.booked_qty if operations_metrics_visible else none)|tojson }}}]}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
+<script src="{{ url_for('static',filename='js/inventory_batches.js') }}?v=0318" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0318" defer></script>
 {% endif %}
 {% endblock %}
 {% block extra_scripts %}
 <script src="{{ url_for('static',filename='js/inventory_totals.js') }}?v=0281" defer></script>
-<script src="{{ url_for('static', filename='js/inventory_summary.js') }}?v=0281" defer></script>
+<script src="{{ url_for('static', filename='js/inventory_summary.js') }}?v=0318" defer></script>
 {% endblock %}

@@ -1,4 +1,117 @@
-# Local setup and update — APEX GEN2 0308
+# APEX GEN2 0321 — Inventory, schedule lines, Quarantine, dispatch and GL
+
+This complete production application continues **APEX 0320**. It preserves the unified Healthcare Create Invoice workflow, the DOE action on eligible cancelled Sales PO lines, the existing two PostgreSQL workspaces and shared login.
+
+- **Life Inventory:** normal eligible raw/local receipts use a genuine Not applicable regulatory status, without inventing clearance. Evidence-based historical corrections are audited; real and ambiguous holds remain protected. Creator names use verified human-readable display snapshots. Both workspaces retain consolidated batches and show Location with the relevant quantities in expanded stock details.
+- **Approved delivery schedules:** ordinary Life response remarks are optional. Approved multiple dates create actual, independently addressable Healthcare Procurement and matching Life Sales PO lines under the original parent orders. Signed retries preserve permanent line mappings and historical progress.
+- **Quarantine and warehouse:** explicit Quarantine View/Edit controls apply independently, including to administrators. Completion creates quarantined batches; release requires no warehouse and enters the existing Pending Allocation flow. Physical placement precedes picking. Ready to Dispatch supports partial and multi-item exact-source selections, and Dispatched shows signed Healthcare receiving progress.
+- **Actual material usage:** excess consumption requires exact additional eligible raw stock and a variance reason. For a 30 KG booking with 34 KG actually used, the additional 4 KG is issued once through the existing inventory service. Shortages roll the whole completion back.
+- **Healthcare Warehouse GL:** opens as the saved-letter register. Create GL ends with Completed and an optional ASN/Proforma popup. A blank ASN saves an immutable printable letter without reserving stock. Supplying an ASN uses the existing canonical booking/allocation service atomically. Add ASN later revalidates the same saved batches and quantities. The PDF follows the supplied reference and existing authorized company assets.
+
+## Upgrade from 0320
+
+Apply the five new forward revisions through the existing paired-database updater or DigitalOcean PRE_DEPLOY job. Healthcare local/cloud heads become `20261214_0321_gl_asn`; Sierra Life becomes `life_0036_factory_controls`. Historical migration files are unchanged. Keep the existing database URLs, permanent instance identities, reviewed pairing, signing keys and uploads. No extra service, database or runtime dependency is required.
+
+Administrators who operate Quarantine need an explicit **Sierra Life → Quarantine → View/Edit** grant in the existing User Access screen. Production operations retain the existing assigned-line restrictions. Warehouse and GL/ASN permissions remain separate.
+
+Read [the 0321 release, verification and limitations](docs/RELEASE_0321.md), [the current operating sequence](docs/FactoryFlow-Operations.md) and [DigitalOcean deployment instructions](DIGITALOCEAN_DEPLOY.md). The new migrations and workflows were verified on isolated PostgreSQL databases; this package has not been deployed to your live ERP.
+
+## Earlier releases — historical notes
+
+The sections below describe their original releases. The 0321 instructions above supersede older requirements for Quarantine warehouse selection, production-line membership for Quarantine, and ordinary response remarks.
+
+## APEX 0320 — Unified Healthcare Create Invoice
+The separate Create Against Active Booking button has been replaced by per-PO-line Select Booking inside Create Invoice; active booked and On Hold protect invoiceable quantities. Details-first and the existing APEX financial review are preserved. See [RELEASE_0320.md](RELEASE_0320.md).
+
+# APEX GEN2 0318 — Factory access, dispatch and inventory correction
+
+This complete application continues the exact 0317 package. The approved factory workflow and the two independent PostgreSQL workspaces are retained.
+
+- **Factory access:** active production-line staff assignments now limit every operational user, including Administrators. Assign staff under **Master Data → Factory Teams**. Module permissions still apply independently; authorized master/access administration remains available before assignment. Verified Healthcare orders with missing materials remain visible to their assigned team without resending the order.
+- **Production:** use the existing Sales PO **Add to Production** action; no separate Planning visit is required. Historical schedules remain accessible from Production. Finish Production records actual batches without a location and places output in controlled Quarantine. Manual Quality release selects an active Life warehouse/location, supports partial release, and retains existing Pending Allocation history.
+- **Warehouse:** **Ready to Dispatch** includes eligible released goods with or without a request. **Dispatch Request** contains actual requests and is fulfilled only by matching committed dispatches. Permanent fulfillment links, exact PO/line and batch restrictions, deterministic request-date/ID ordering, and transactional stock validation prevent double counting.
+- **Healthcare receipt:** direct Life dispatch requires no Healthcare destination warehouse. The signed event makes the incoming delivery available as Pending Receipt; Healthcare chooses its actual warehouse/location when receiving. No Healthcare stock is created before receipt.
+- **Inventory:** both workspaces show **Item → Batch totals → Expand Locations** in the actual Aurora preview and existing detail view. Batch totals cover all matching positions regardless of page size. Life keeps Qty only, including fractional raw stock and approved storage aisles; Healthcare retains its authorized stock and commitment metrics. Location retrieval is lazy and bounded; rows default to 10 with a numeric Enter control.
+
+## Upgrade from 0317
+
+This release **requires additive migrations in both databases**. Use the existing paired-database updater or configured DigitalOcean PRE_DEPLOY migration job. Keep `DATABASE_URL` pointing to Healthcare `defaultdb` and `SIERRA_LIFE_DATABASE_URL` pointing to `apex_sierra_life`; retain signing keys, instance identities, peer records and existing uploads.
+
+- Healthcare local and cloud histories advance to `20261213_0318_inventory` through `20261213_0318_dispatch`.
+- Sierra Life advances to `life_0029_inventory_batches` through `life_0028_dispatch_requests`.
+- Previously applied migration files are unchanged. No new Python dependency, database reset, user recreation or Factory history transition is needed.
+- Existing staff and grants are preserved. An Administrator who needs operational factory access must be explicitly assigned to the relevant active lines.
+
+Read [0318 release and measured verification](docs/RELEASE_0318.md) and [factory operating sequence](docs/FactoryFlow-Operations.md). Verification used isolated PostgreSQL and the actual application services, signed transport and JavaScript. This ZIP has not been deployed to your live ERP; browser visual rendering and full live SSO remain unverified.
+
+## Historical release notes
+
+The sections below describe earlier versions. Within these historical notes, the 0318 requirements superseded older instructions. For the current application, follow the 0321 instructions at the top: Quarantine release enters Pending Allocation without selecting a destination warehouse.
+
+# APEX GEN2 0317 — Sierra Life single-quantity inventory
+
+## User-visible behaviour
+
+- Sierra Life Inventory Summary, Item Analysis, Active Inventory, raw material lots, expandable batch/location details, and Excel reports display **one Quantity** for both raw materials and finished products. Healthcare-style Booked, On Hold, Available, Held and coverage columns are no longer displayed in these stock views.
+- **Raw materials:** Quantity = actual physical warehouse balance minus any assignment to a still-**Pending** production order. The assignment immediately reduces the displayed amount. When production starts, the source physical quantity is issued and the pending booking no longer deducts anything separately, avoiding a second deduction. Cancelling a pending production order releases its assignment and restores the displayed quantity. Returns from running production follow the existing stock-movement ledger.
+- **Finished products:** Quantity = actual physical warehouse balance. Quarantine and Quality-released stock awaiting Warehouse Pending Allocation/placement remain separate and do not inflate the physical warehouse quantity. Releasing Quality stock and physically placing it uses the existing transactional flow.
+- The status and MFG/EXP, batch, warehouse and location fields remain visible for safety and traceability. A raw lot on Quality Hold can still show physical Quantity, but the existing production eligibility gate still blocks use. This change is purely a stock **display** simplification and does not override stock eligibility, double-issue protection, permissions or audit.
+- Existing internal production booking, material consumption, quality rejection, returns and warehouse movement records are untouched. No stock receipt is recreated and no quantity row is rewritten.
+- The existing 0316 Pending Allocation query fix, factory/Quarantine workflow and Healthcare invoice PO-line export are preserved.
+
+## Deployment and verification
+
+This is a complete application package continuing 0316, with **no database migration** or new dependencies. Use APEX_UPDATE.bat or the established two-database DigitalOcean pre-deploy process. Keep the same `DATABASE_URL` for Healthcare and `SIERRA_LIFE_DATABASE_URL` for Sierra Life. Healthcare code is unchanged.
+
+Checks: Python AST parse, Jinja parse, JavaScript syntax, PostgreSQL-dialect compilation of the new stock projection, and synthetic SQLite state-transition checks (100 → 70 on assigning 30, remains 70 after issue, returns to 100 on pending cancellation). Pending warehouse placement and nonphysical Quarantine were excluded from warehouse Quantity. Full live PostgreSQL/browser end-to-end verification was unavailable and should be performed after deployment.
+
+
+## Build 0314 • Fixed factory panels and release to Pending Allocation
+
+This complete application continues build 0313 with the requested Production, Quarantine, Review PO Request and invoice export corrections.
+
+- Production and Quarantine keep their desktop left queue in place while the right detail panel scrolls. The wider stacked cards retain the approved HTML appearance. Full View expands the right panel; Exit Full View or Escape restores the list without changing the selected record.
+- Native Factory screens use the Healthcare-style control rail with Back to Modules, Card Customization where cards exist, filters and Hide Top Details. Production/Quarantine field visibility, ordering, widths and top-detail settings save per user and screen.
+- Cancel Production returns the unfinished quantity to the existing Sales PO. Pending bookings release raw-material reservations. Running orders require exact reconciliation of remaining issued material; completed output and Quality decisions are retained.
+- Quality release requires no warehouse or location. Released units enter Inventory → Pending Allocation on their existing FG receipt, and become dispatchable after physical placement. Partial release and placement are supported. This supersedes the warehouse-destination step described in the historical0313 notes below.
+- Operations → Review PO Request includes authorized current and earlier Healthcare requests. Eligible unanswered requests enter the current review flow through the normal Review action; existing responses remain available.
+- Healthcare invoice Excel includes PO Number and PO Line before Invoice Number in the main and detailed sheets. The full filtered export is retained.
+
+**Upgrade:** apply the new Sierra Life revision `life_0027_factory_pending` through `APEX_UPDATE.bat` / the existing updater, or the established DigitalOcean PRE_DEPLOY migration gate. An installation still on0312 also applies0313's `life_0026_quarantine_ui`. Healthcare remains at `20261213_0311_workflow`. Keep the existing paired databases, configuration, signing keys and uploads. No new runtime dependency is required.
+
+Read [0314 changes and verification](docs/RELEASE_0314.md). Earlier sections describe their original versions.
+
+## Build 0313 • Approved Production and Quarantine interface
+
+This complete application continues build 0312 and implements the supplied Production Distinct States and Production/Quarantine HTML designs against the real Sierra Life records.
+
+- Pending shows preparation and a stopped line; Started shows the running machinery illustration; Completed shows finished pallets and current Quality quantities. Animations are illustrations and never create output or quality results.
+- Production completion records batch number, manufacturing/expiry dates, output, waste and actual material use. There is no location field: new output enters the protected Sierra Life Quarantine location automatically.
+- Quarantine retains checks, results, holds, reasons, manual release verification and the existing permission gates. Uploading a file is not required to pass a check, clear a hold or release stock. Historical attachments remain available.
+- The first release of a new managed batch selects an active warehouse destination. Partial releases move only released units, use the same inventory receipt and leave the remaining and rejected physical units in Quarantine. Later releases use the recorded destination. Historical lots retain their previous physical-location representation.
+- Production Completed reads Quarantine, Released and Quality Rejected totals from its linked batches, including all batch pages. Full release removes the batch from the pending queue while retaining the selected detail and release history.
+
+**Upgrade from 0312:** apply the new Sierra Life revision `life_0026_quarantine_ui` using `APEX_UPDATE.bat` / the existing reviewed updater, or the established DigitalOcean PRE_DEPLOY migration gate. Healthcare remains at `20261213_0311_workflow`. Use the existing configuration, paired databases, signing keys and uploads; apply the pending Life migration before starting this release. No new runtime Python package is required.
+
+Read [0313 changes and verification](docs/RELEASE_0313.md). Earlier release notes below describe their original versions.
+
+## Build 0312 • Factory workflow and stock entry
+
+Use **Sierra Life → Operations → Sales Orders** to select a PO and expand an item for its delivery schedules. Use **Inventory → Direct Entry** for raw opening stock. Enter each receipt once. Stock awaiting Quality release stays out of production availability. Open the **Material Shortage Report** to review and manually submit consolidated procurement requests.
+
+A fully migrated 0311 installation needs no new schema revision or data conversion. Keep the existing paired databases, signing keys, accounts, document storage and DigitalOcean job. Healthcare remains at `20261213_0311_workflow` and Life at `life_0025_workflow`. Keep `SIERRA_LIFE/app/data/uom_catalog_0292.json` in source control and the deployment image. The trusted-device cache remains configurable up to 10 GB subject to browser quota.
+
+See [setup](docs/FactoryFlow.md), [factory operations](docs/FactoryFlow-Operations.md) and [verification results](docs/Verification-0312.md).
+
+## Earlier releases • historical notes
+
+### Build 0310
+
+The previous release restored Life Home, synchronized eligible Healthcare finished products, simplified BOM units and production line staff, and corrected signed delivery ownership. Its heads were `20261213_0310_catalog` and `life_0024_factory`. Earlier installation requirements still apply when upgrading through that release.
+
+### Build 0309
+
+The original factory release introduced Healthcare revision `20261212_0309_factory` and Life revision `life_0023_factoryflow`. Installations upgrading from 0308 also apply these revisions, including the Life decimal quantity changes.
 
 ## Build 0308 — Administrator identity review
 

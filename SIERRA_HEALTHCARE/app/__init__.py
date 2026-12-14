@@ -196,6 +196,8 @@ def create_app(config_class=Config):
     app.register_blueprint(warehouses_bp)
     app.register_blueprint(locations_bp)
     app.register_blueprint(inventory_bp)
+    from SIERRA_HEALTHCARE.app.modules.guarantee_letters.routes import bp as guarantee_letters_bp
+    app.register_blueprint(guarantee_letters_bp)
     app.register_blueprint(inventory_entry_list_bp)
     app.register_blueprint(procurement_bp)
     from SIERRA_HEALTHCARE.app.modules.procurement.comments_routes import bp as po_comments_bp
@@ -546,6 +548,10 @@ def create_app(config_class=Config):
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.reconciliation import register_reconciliation_cli
     register_reconciliation_cli(app)
     from apex_runtime.business_cache import install as install_business_cache
+    from .modules.procurement.factory_progress import install_progress_sources
+    install_progress_sources()
+    from apex_runtime.release_0321 import install_healthcare_datasets
+    install_healthcare_datasets(app)
     install_business_cache(app, db, 'SIERRA_HEALTHCARE', 'healthcare')
     return app
 

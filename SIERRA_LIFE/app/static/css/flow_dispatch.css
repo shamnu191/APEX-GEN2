@@ -1,0 +1,24 @@
+#ship-po-split{display:grid;grid-template-columns:minmax(225px,26%) minmax(0,1fr);gap:12px;align-items:start}
+#ship-po-split>.ff-card{min-width:0;margin:0;padding:10px}
+#ship-po-cards{display:flex;flex-direction:column;gap:7px;max-height:65vh;overflow:auto}
+#ship-po-cards .aw-record{display:grid;gap:5px;padding:11px;border:1px solid var(--edge);border-radius:10px;text-decoration:none;color:var(--ink);white-space:normal}
+#ship-po-cards .is-selected{border-color:var(--sea);background:var(--apex-primary-soft)}
+#ship-po-cards small,#ship-po-cards span{font-size:12px;color:var(--dim)}
+#ship-po-preview h2{font-size:16px;margin:0}
+#ship-po-preview .ff-table{width:100%;min-width:650px;table-layout:fixed;white-space:normal}
+#ship-po-preview .ff-table th,#ship-po-preview .ff-table td{font-size:11.5px;padding:7px;overflow-wrap:anywhere}
+#ship-po-preview .ff-table [data-layout-column=product]{width:22%}
+#ship-po-preview .ff-table [data-layout-column=pick_quantity]{width:12%}
+#ship-po-preview .ff-table input[data-free]{width:100%!important;min-width:0;padding:5px}
+#ship-batch-pager input{width:68px}
+#ship-destination-workspace{display:flex;flex-direction:column;gap:5px}
+#dispatch-request-table .ff-request-pending{background:var(--apex-primary-soft)}
+@media(max-width:850px){#ship-po-split{grid-template-columns:1fr}#ship-po-cards{max-height:210px}}
+
+/* 0321 compact source selection and confirmation. */
+.ff-dispatch-dialog{width:min(950px,95vw);max-height:90vh;overflow:auto;border:1px solid var(--apex-border);border-radius:12px;padding:18px;background:var(--apex-surface);color:var(--apex-text)}
+.ff-dispatch-dialog::backdrop{background:rgba(12,29,38,.38)}
+.ff-dispatch-dialog h3{font-size:17px;margin:0 0 10px}.ff-dispatch-dialog table{font-size:12px}
+.ff-dispatch-dialog input:not([type=search]){width:105px}#ship-stock td:first-child{min-width:135px}#ship-stock td:nth-child(2){min-width:220px}
+#dispatched-lines small{display:block;font-size:11px;color:var(--apex-muted)}#dispatched-lines td:first-child{min-width:240px}
+#dispatched-lines details{font-size:12px}#dispatched-summary{font-size:12px}.completion-extra{padding:8px;border:1px solid #dde8e9;border-radius:8px;background:#f8fbfa}

@@ -85,6 +85,8 @@ def authorized_dispatch_po(actor, po_id, *, edit=False, lock=False):
         po_pk = exact_qty(po_id, "Purchase Order", positive=True)
     except ValueError as exc:
         raise FactoryDispatchValidationError(str(exc)) from exc
+    from ..flow.common import require_parent_visibility
+    require_parent_visibility(actor,po_pk)
     eligible = factory_lines_statement(actor, po_ids=(po_pk,)).with_only_columns(PurchaseOrderLine.id)
     stmt = select(PurchaseOrder).where(PurchaseOrder.id == po_pk, exists(eligible))
     if lock:
@@ -98,6 +100,9 @@ def authorized_dispatch_po(actor, po_id, *, edit=False, lock=False):
 
 
 def require_dispatchable_order(po, actor):
+    from ..flow.shipping import managed
+    if managed(po.id):
+        raise FactoryDispatchValidationError("Select released batches in Sierra Life → Factory → Ready to Dispatch.")
     from .proposals import pending_proposal_exists
     if db.session.scalar(select(pending_proposal_exists(po.id))):
         raise FactoryDispatchValidationError("A Factory quantity proposal is awaiting requester confirmation. It cannot be dispatched before approval.")

@@ -46,7 +46,6 @@ if(mode==='asn-new'){
   if(!$('asnDate').checkValidity()){$('asnDate').reportValidity();throw Error('Approved requires a Delivery Date after today (Saudi time).');}
   if(!$('asnNumber').value.trim())throw Error('ASN Number is required.');
   const proforma=$('asnProformaNumber').value.trim();
-  if(!proforma){$('asnProformaNumber').setCustomValidity('Proforma Number is required.');throw Error('Proforma Number is required.');}
   if(proforma.length>200)throw Error('Proforma Number must be at most 200 characters.');
   for(const tr of $('asnLines').children){const r=tr.read();integer(r.qty);await tr.lookup();rows.push({po_number:r.po,line_number:r.line,quantity:r.qty,asn_number:$('asnNumber').value,proforma_number:proforma,status:$('asnStatus').value,delivery_date:$('asnDate').value});}
   if(!rows.length)throw Error('Add at least one PO line to this ASN.');

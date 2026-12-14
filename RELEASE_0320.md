@@ -1,0 +1,11 @@
+# APEX GEN2 0320 — Unified Healthcare Invoice Entry (14 Dec 2026)
+
+This update continues the provided Build 0319 package and replaces the separate user-facing "Create Against Active Booking" choice with the approved ordinary **Create Invoice** workflow. The historical booking-based invoice API remains for backward compatibility with existing records and integrations; users create new invoices through a single screen.
+
+**Create Invoice:** Step 1 Invoice Details (Invoice Number/Check, optional E-Inv Number, Invoice Date, derived Type); Step 2 search Sales PO, search/select its available lines, editable Invoice Qty with Ordered / Invoiced / Remaining Active Booking / Active On Hold / Invoiceable Qty and exact-line **Select Booking**; Step 3 APEX financial Review & Confirm with Unit Price, VAT %, VAT Amount and Grand Total.
+
+**Booked and On Hold:** operational Invoiceable Qty deducts both active booked and active held units. Select Booking retrieves only active eligible bookings of the exact Sales PO and line. Selecting a booking pre-fills its full uninvoiced quantity and adds that amount to Invoice Qty; both are editable. After saving, the existing `customer_booking_invoice_allocations` ledger atomically tracks the selected financial overlap against the actual Invoice Lines. This raises invoiced Qty and lowers the effective active booked Qty **without moving physical stock**; Active On Hold remains unchanged.
+
+**Safety:** exact PO/line/item identity, current permission scope, source status, financial cap and remaining operations cap are revalidated under transaction locks; review token binds the selected booking connections; idempotency key includes the selection. Existing Healthcare invoices, amendment workflows, unrelated modules, workspace/database separation and Sierra Life sources are unchanged. No new migration.
+
+**Validation performed:** Jinja create-template rendering, static Python/JS compilation, mocked browser workflow for 2 exact PO lines and partial selection, and archive integrity. This package was **not** tested against live PostgreSQL data or a deployed ERP browser session. Apply the existing `APEX_UPDATE.bat`/deployment procedure and verify with a non-production invoice before relying on it in production.

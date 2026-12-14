@@ -313,7 +313,7 @@ def _notify_factory_decision(po, proposal, decision):
 
     from .routing import FACTORY_PERMISSION, CONFIRMED_PERMISSION, factory_recipient_ids
     from SIERRA_LIFE.app.modules.notifications.services import emit_event
-    recipients = factory_recipient_ids(po.supplier_id, permission_keys=(FACTORY_PERMISSION,CONFIRMED_PERMISSION))
+    recipients = factory_recipient_ids(po.supplier_id, po_id=po.id, permission_keys=(FACTORY_PERMISSION,CONFIRMED_PERMISSION))
     emit_event(event_code="FACTORY_QUANTITY_REQUESTER_DECISION", user_ids=recipients,
         message=f"{po.po_ref}: {PROPOSAL_LABELS[proposal.status]}." +
         (f" {decision.remarks}" if decision.remarks else ""), source_type="PURCHASE_ORDER", source_id=po.id,

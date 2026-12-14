@@ -361,8 +361,10 @@
         return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value);
       }
       const raw = String(value ?? '').replace(/,/g, '').trim();
-      if (!/^-?[0-9]+$/.test(raw)) return '0';
-      return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(BigInt(raw));
+      if (!/^-?[0-9]+(?:\.[0-9]{1,9})?$/.test(raw)) return '0';
+      const [whole, fraction] = raw.split('.');
+      const formatted = BigInt(whole).toLocaleString('en-US');
+      return fraction ? formatted + '.' + fraction : formatted;
     } catch (_) {
       return '0';
     }
@@ -449,7 +451,7 @@
     lookup.setSelected(data.location_id ? { id: data.location_id, label: data.location_label || '', main_location: data.main_location, rack: data.rack, level: data.level } : null);
     quantity.value = data.quantity ?? '';
     quantity.readOnly = !editable; remove.hidden = !editable;
-    bindManualQuantity(quantity, onChange);
+    if (editable) bindManualQuantity(quantity, onChange);
     remove.addEventListener('click', () => { row.remove(); onChange(); });
     row._allocationLookup = lookup;
     return row;
@@ -646,7 +648,7 @@
     const blocked = mode === 'flag' && (blockedAllocated > 0 || blockedOnHold > 0);
     document.getElementById('inventoryIssueItem').textContent = `${original.item_name || '—'}${original.item_code ? ` · ${original.item_code}` : ''}`;
     document.getElementById('inventoryIssueBatch').textContent = original.batch || '—';
-    document.getElementById('inventoryIssueOnHand').textContent = formatQty(Number(original.remaining_qty || 0));
+    document.getElementById('inventoryIssueOnHand').textContent = formatQty(original.remaining_qty || 0);
     document.getElementById('inventoryIssueCurrentStatus').textContent = original.stock_issue_label || 'No Issue';
     if (issueError) { issueError.hidden = true; issueError.textContent = ''; }
     if (flagBlockedPanel) flagBlockedPanel.hidden = !blocked;
@@ -698,7 +700,7 @@
 
   const modalItemLookup = attachLookup({ input: itemCode, hidden: itemId, results: itemResults, endpoint: modal.dataset.itemLookupUrl, type: 'item', companion: itemName, enabled: () => false });
   const modalRepaint = () => {
-    if (allocationQtyHeader) allocationQtyHeader.textContent = 'On Hand Quantity';
+    if (allocationQtyHeader) allocationQtyHeader.textContent = 'Qty';
     if (allocationSecondLabel) allocationSecondLabel.textContent = 'Transfer Out';
     if (allocationThirdLabel) allocationThirdLabel.textContent = 'Location Total';
     const fourthLabel = document.getElementById('modalAllocationFourthLabel');
@@ -707,13 +709,23 @@
     if (storageHelp) storageHelp.textContent = 'Storage Locations and all stock quantities are read-only. Inventory Edit corrects Batch, MFG Date and EXP Date only.';
     if (allocationMessage) { allocationMessage.hidden = true; allocationMessage.textContent = ''; allocationMessage.classList.remove('is-valid', 'is-invalid'); }
 
-    const received = Number(original?.received_qty || 0);
-    const transferred = Number(original?.transferred_out_qty || 0);
-    const returned = Number(original?.returned_qty || 0);
-    const remaining = Number(original?.remaining_qty || 0);
-    const allocated = Number(original?.allocated_qty || 0);
-    const available = Number(original?.available_qty || 0);
-    const locationTotal = (original?.allocations || []).reduce((sum, row) => sum + Number(String(row.quantity || 0).replace(/,/g, '')), 0);
+    const received = original?.received_qty || '0';
+    const transferred = original?.transferred_out_qty || '0';
+    const returned = original?.returned_qty || '0';
+    const remaining = original?.remaining_qty || '0';
+    const available = original?.available_qty || '0';
+    // Keep fractional positions exact even when the receipt exceeds Number precision.
+    const nanos = value => {
+      const [whole, fraction=''] = String(value || 0).replace(/,/g,'').split('.');
+      return BigInt(whole + fraction.padEnd(9, '0'));
+    };
+    const positionSum = (original?.allocations || []).reduce((sum, row) => sum + nanos(row.quantity), 0n);
+    const fraction = String(positionSum % 1000000000n).padStart(9, '0').replace(/0+$/, '');
+    const locationTotal = String(positionSum / 1000000000n) + (fraction ? '.' + fraction : '');
+    if (original?.raw_lot) {
+      if (storageHelp) storageHelp.textContent = 'Raw material · ' + original.stock_uom + ' · ' + original.raw_status;
+      if (allocationQtyHeader) allocationQtyHeader.textContent = 'Qty (' + original.stock_uom + ')';
+    }
     const receivedEl = document.getElementById('modalAllocationReceived');
     const transferredEl = document.getElementById('modalAllocationAllocated');
     const locationTotalEl = document.getElementById('modalAllocationRemaining');
@@ -725,21 +737,22 @@
     if (fourthValue) fourthValue.textContent = formatQty(remaining);
     if (transferredQty) transferredQty.value = formatQty(transferred);
     if (returnedQty) returnedQty.value = formatQty(returned);
-    if (remainingQty) remainingQty.value = formatQty(remaining);
-    if (allocatedQty) allocatedQty.value = formatQty(Number(original?.booking_allocated_qty || 0));
+    if (remainingQty) remainingQty.value = formatQty(original?.life_qty ?? remaining);
+    if (allocatedQty) allocatedQty.value = formatQty(original?.booking_allocated_qty || 0);
     const onHoldField = document.getElementById('modalInventoryOnHoldFieldQty');
-    if (onHoldField) onHoldField.value = formatQty(Number(original?.on_hold_qty || 0));
+    if (onHoldField) onHoldField.value = formatQty(original?.on_hold_qty || 0);
     const warehouseHeldField = document.getElementById('modalInventoryWarehouseHeldQty');
     if (warehouseHeldField) warehouseHeldField.value = formatQty(original?.warehouse_held_qty || 0);
     if (availableQty) availableQty.value = formatQty(available);
 
-    const reconciled = locationTotal === remaining && Math.max(0, received - transferred + returned) === remaining;
+    const reconciled = positionSum === nanos(remaining) &&
+      (original?.raw_lot || nanos(received) - nanos(transferred) + nanos(returned) === positionSum);
     if (!reconciled && allocationMessage) {
       allocationMessage.textContent = 'Inventory balance reconciliation requires review. Current locations, Transfer Out and receipt totals do not match.';
       allocationMessage.classList.add('is-invalid');
       allocationMessage.hidden = false;
     }
-    return { exact: reconciled, received: BigInt(received || 0), allocated: BigInt(locationTotal || 0), remaining: BigInt(remaining || 0) };
+    return { exact: reconciled, received, allocated: locationTotal, remaining };
   };
 
   function clearError() { if (errorBox) { errorBox.hidden = true; errorBox.textContent = ''; } }
@@ -769,11 +782,12 @@
   function renderModalAllocations(rows, editable = false) {
     allocationContainer.innerHTML = '';
     (rows || []).forEach((allocation) => {
-      const row = buildAllocationRow({ container: allocationContainer, endpoint: modal.dataset.locationLookupUrl, data: allocation, editable, names: false, onChange: modalRepaint });
+      const row = buildAllocationRow({ container: allocationContainer, endpoint: modal.dataset.locationLookupUrl, data: {...allocation, quantity: allocation.life_qty ?? allocation.quantity}, editable, names: false, onChange: modalRepaint });
       const existingAction = row.querySelector('.allocation-remove');
-      if (existingAction && original?.can_edit) {
+      if (existingAction && (original?.can_edit || allocation.can_relocate)) {
         const relocate = document.createElement('button');
         relocate.type = 'button';
+        relocate.id='inventoryRelocate-'+allocation.id;
         relocate.className = 'btn btn-secondary inventory-relocate-allocation';
         relocate.textContent = 'Relocate';
         relocate.disabled = !allocation.can_relocate;
@@ -788,15 +802,15 @@
     document.getElementById('modalInventoryRef').textContent = data.inventory_ref || '—';
     modalItemLookup.setSelected({ id: data.item_id, item_code: data.item_code, item_name: data.item_name });
     batch.value = data.batch || ''; qty.value = data.received_qty ?? ''; mfg.value = data.mfg_date || ''; exp.value = data.exp_date || '';
-    if (transferredQty) transferredQty.value = formatQty(Number(data.transferred_out_qty || 0));
-    if (returnedQty) returnedQty.value = formatQty(Number(data.returned_qty || 0));
-    if (remainingQty) remainingQty.value = formatQty(Number(data.remaining_qty || 0));
-    if (allocatedQty) allocatedQty.value = formatQty(Number(data.booking_allocated_qty || 0));
+    if (transferredQty) transferredQty.value = formatQty(data.transferred_out_qty || 0);
+    if (returnedQty) returnedQty.value = formatQty(data.returned_qty || 0);
+    if (remainingQty) remainingQty.value = formatQty(data.life_qty ?? data.remaining_qty ?? 0);
+    if (allocatedQty) allocatedQty.value = formatQty(data.booking_allocated_qty || 0);
     const onHoldField = document.getElementById('modalInventoryOnHoldFieldQty');
-    if (onHoldField) onHoldField.value = formatQty(Number(data.on_hold_qty || 0));
+    if (onHoldField) onHoldField.value = formatQty(data.on_hold_qty || 0);
     const warehouseHeldField = document.getElementById('modalInventoryWarehouseHeldQty');
     if (warehouseHeldField) warehouseHeldField.value = formatQty(data.warehouse_held_qty || 0);
-    if (availableQty) availableQty.value = formatQty(Number(data.available_qty || 0));
+    if (availableQty) availableQty.value = formatQty(data.available_qty || 0);
     renderModalAllocations(data.allocations || [], false);
     document.getElementById('modalInventoryCreated').textContent = data.created_at || '—';
     document.getElementById('modalInventoryUpdated').textContent = data.updated_at || '—';
@@ -809,8 +823,17 @@
     const damageRecorded = document.getElementById('modalInventoryDamageRecorded'); if (damageRecorded) damageRecorded.textContent = data.damage_report_ref ? `YES · ${Number(data.damage_qty || 0).toLocaleString()} damaged` : 'NO';
     const damageRef = document.getElementById('modalInventoryDamageRef'); if (damageRef) damageRef.textContent = data.damage_report_ref || '—';
     if (sfdaStatus) { sfdaStatus.textContent = data.sfda_status_label || 'Not Specified'; sfdaStatus.classList.toggle('active', data.sfda_status === 'CLEARED'); sfdaStatus.classList.toggle('warning', data.sfda_status === 'PENDING'); }
-    if (bookingAllocatedQty) bookingAllocatedQty.textContent = formatQty(Number(data.booking_allocated_qty || 0));
-    if (onHoldQty) onHoldQty.textContent = formatQty(Number(data.on_hold_qty || 0));
+    if (bookingAllocatedQty) bookingAllocatedQty.textContent = formatQty(data.booking_allocated_qty || 0);
+    if (onHoldQty) onHoldQty.textContent = formatQty(data.held_stock_qty ?? data.on_hold_qty ?? 0);
+    const breakdowns = modal.querySelector('.inventory-quantity-breakdowns');
+    if (breakdowns) breakdowns.hidden = Boolean(data.raw_lot);
+    const stockInfo = document.getElementById('inventory-batch-help');
+    if (stockInfo) {
+      if (!stockInfo.dataset.initial) stockInfo.dataset.initial = stockInfo.textContent;
+      stockInfo.textContent = data.raw_lot
+        ? [data.stock_uom, data.raw_status, data.received_on].filter(Boolean).join(' · ')
+        : stockInfo.dataset.initial;
+    }
     if (viewAllocatedButton) viewAllocatedButton.hidden = !(Number(data.booking_allocated_qty || 0) > 0 && data.allocated_breakdown_url);
     if (viewOnHoldButton) viewOnHoldButton.hidden = !(Number(data.on_hold_qty || 0) > 0 && data.on_hold_breakdown_url);
     if (issueStatus) {
@@ -822,7 +845,7 @@
     if (issueSection) issueSection.hidden = !(data.can_flag_stock_issue || data.can_resolve_stock_issue);
     if (issueAction) {
       const resolving = Boolean(data.can_resolve_stock_issue);
-      issueAction.textContent = resolving ? 'Resolve Issue' : 'Flag Batch / Stock';
+      issueAction.textContent = resolving ? 'Unflag Batch' : 'Flag Batch';
       issueAction.classList.toggle('btn-danger', !resolving);
       issueAction.classList.toggle('btn-secondary', resolving);
       issueAction.dataset.issueMode = resolving ? 'resolve' : 'flag';
@@ -865,7 +888,7 @@
   }
   function selectInventoryRelocationDestination(entry) {
     if (!inventoryRelocationSource || !entry?.id) return;
-    if (Number(entry.id) === Number(inventoryRelocationSource.location_id)) {
+    if (String(entry.id) === String(inventoryRelocationSource.location_id)) {
       clearInventoryRelocationDestination();
       showInventoryRelocationError('Select a different destination location.');
       return;
@@ -885,7 +908,7 @@
       const button = document.createElement('button');
       button.type = 'button';
       const label = document.createElement('strong'); label.textContent = entry.label || 'Location';
-      const meta = document.createElement('small'); meta.textContent = `${formatQty(entry.current_qty || 0)} pcs currently`;
+      const meta = document.createElement('small'); meta.textContent = inventoryRelocationSource.stock_uom ? entry.location_ref : `${formatQty(entry.current_qty || 0)} pcs currently`;
       button.append(label, meta);
       button.addEventListener('click', () => selectInventoryRelocationDestination(entry));
       inventoryRelocationLocationResults.appendChild(button);
@@ -908,7 +931,7 @@
         q: query, page: String(page),
         warehouse_id: String(inventoryRelocationSource.warehouse_id || ''),
         source_location_id: String(inventoryRelocationSource.location_id || ''),
-        relocation: '1',
+        relocation: '1', raw: inventoryRelocationSource.stock_uom?'1':'0',
         // Occupied active shelves are valid relocation destinations.
       });
       const separator = endpoint.includes('?') ? '&' : '?';
@@ -918,7 +941,7 @@
       if (controller !== inventoryRelocationSearchController || !inventoryRelocationSource || query !== inventoryRelocationLocationInput.value.trim()) return;
       const rows = Array.isArray(data.results) ? data.results : [];
       if (!rows.length) return showInventoryRelocationError(data.message || 'Location not found.');
-      const exact = data.exact_match_id ? rows.find((row) => Number(row.id) === Number(data.exact_match_id)) : null;
+      const exact = data.exact_match_id ? rows.find((row) => String(row.id) === String(data.exact_match_id)) : null;
       if (exact) return selectInventoryRelocationDestination(exact);
       renderInventoryRelocationResults(rows);
       window.ApexLocationPicker.pages(inventoryRelocationLocationResults, data, searchInventoryRelocationLocations);
@@ -931,16 +954,16 @@
   }
   function openInventoryRelocation(allocation) {
     clearError();
-    if (!original?.can_edit || !inventoryRelocationModal) return showError('Inventory Edit permission is required to relocate stock.');
+    if (!original?.relocate_url || !inventoryRelocationModal) return showError('Inventory Edit permission is required to relocate stock.');
     if (!allocation?.can_relocate) return showError(allocation?.relocation_blocked_message || 'This stock cannot be relocated.');
-    inventoryRelocationSource = {...allocation};
+    inventoryRelocationSource = {...allocation,stock_uom:allocation.raw_lot?(allocation.stock_uom||original.stock_uom||'stock unit'):''};
     clearInventoryRelocationDestination();
     clearInventoryRelocationResults();
     clearInventoryRelocationError();
     if (inventoryRelocationItem) inventoryRelocationItem.textContent = `${original.item_code || ''}${original.item_name ? ` — ${original.item_name}` : ''}`;
     if (inventoryRelocationBatch) inventoryRelocationBatch.textContent = original.batch || '—';
     if (!inventoryRelocationQuantity) return showInventoryRelocationError('Relocation controls need a refresh. Reload the page.');
-    try { inventoryRelocationQuantity.setSource(allocation.quantity || 0); }
+    try { inventoryRelocationQuantity.setSource(allocation.quantity || 0,inventoryRelocationSource.stock_uom); }
     catch (error) { return showInventoryRelocationError(error.message); }
     if (inventoryRelocationFrom) inventoryRelocationFrom.textContent = allocation.location_label || '—';
     if (inventoryRelocationLocationInput) inventoryRelocationLocationInput.value = '';
@@ -1060,12 +1083,15 @@
   }
   function updateRow(data) {
     const row = document.querySelector(`[data-inventory-row="${CSS.escape(String(data.id))}"]`); if (!row) return;
-    const values = { inventory_ref: data.inventory_ref, item_code: data.item_code, item_name: data.item_name, batch: data.batch, remaining_qty: data.remaining_qty, booking_allocated_qty: data.booking_allocated_qty, on_hold_qty: data.on_hold_qty, warehouse_held_qty: data.warehouse_held_qty, available_qty: data.available_qty, storage_summary: data.storage_summary, mfg_date: data.mfg_date, exp_date: data.exp_date };
-    Object.entries(values).forEach(([key, value]) => { const cell = row.querySelector(`[data-inventory-field="${key}"]`); if (cell) { let shown = value ?? ''; if (['remaining_qty','booking_allocated_qty','on_hold_qty','warehouse_held_qty','available_qty'].includes(key) && value !== null && value !== undefined && value !== '') shown = Number(value).toLocaleString('en-US'); if (key === 'exp_date' && value) { const d = new Date(`${value}T00:00:00`); if (!Number.isNaN(d.getTime())) shown = d.toLocaleDateString('en-GB', { day:'2-digit', month:'short', year:'numeric' }).replace(',', ''); } cell.textContent = shown; if (key === 'storage_summary') cell.title = data.storage_tooltip || ''; else if (cell.classList.contains('table-clamp')) cell.title = value ?? ''; } });
+    const values = { inventory_ref: data.inventory_ref, item_code: data.item_code, item_name: data.item_name, batch: data.batch, life_qty: data.life_qty, remaining_qty: data.remaining_qty, booking_allocated_qty: data.booking_allocated_qty, on_hold_qty: data.on_hold_qty, warehouse_held_qty: data.warehouse_held_qty, held_stock_qty: data.held_stock_qty, available_qty: data.available_qty, storage_summary: data.storage_summary, mfg_date: data.mfg_date, exp_date: data.exp_date };
+    Object.entries(values).forEach(([key, value]) => { const cell = row.querySelector(`[data-inventory-field="${key}"]`); if (cell) { let shown = value ?? ''; if (['life_qty','remaining_qty','booking_allocated_qty','on_hold_qty','warehouse_held_qty','held_stock_qty','available_qty'].includes(key) && value !== null && value !== undefined && value !== '') shown = formatQty(value); if (key === 'exp_date' && value) { const d = new Date(`${value}T00:00:00`); if (!Number.isNaN(d.getTime())) shown = d.toLocaleDateString('en-GB', { day:'2-digit', month:'short', year:'numeric' }).replace(',', ''); } cell.textContent = shown; if (key === 'storage_summary') cell.title = data.storage_tooltip || ''; else if (cell.classList.contains('table-clamp')) cell.title = value ?? ''; } });
     const sfdaCell = row.querySelector('[data-inventory-field="sfda_status_label"]');
     if (sfdaCell) { sfdaCell.textContent = data.sfda_status_label || 'Not Specified'; sfdaCell.classList.toggle('active', data.sfda_status === 'CLEARED'); sfdaCell.classList.toggle('warning', data.sfda_status === 'PENDING'); }
     const flagCell = row.querySelector('[data-inventory-flag-status-cell]');
-    if (flagCell) {
+    if (flagCell && data.raw_lot) {
+      const badge = flagCell.querySelector('[data-inventory-field="stock_issue_label"]');
+      if (badge) badge.textContent = data.raw_status;
+    } else if (flagCell) {
       const status = String(data.stock_issue_status || 'CLEAR').toUpperCase();
       flagCell.innerHTML = status === 'ACTIVE'
         ? '<span class="status-badge warning" data-inventory-field="stock_issue_label">ISSUE</span>'
@@ -1196,16 +1222,28 @@
   cancelButton?.addEventListener('click', closeModal); saveButton?.addEventListener('click', saveInventory);
   sfdaClearButton?.addEventListener('click', openSfdaClearModal); sfdaClearConfirm?.addEventListener('click', confirmSfdaClearance); sfdaClearModal?.querySelectorAll('[data-sfda-clear-close]').forEach((button)=>button.addEventListener('click', closeSfdaClearModal));
   viewAllocatedButton?.addEventListener('click', () => openBreakdown('allocated')); viewOnHoldButton?.addEventListener('click', () => openBreakdown('on_hold')); breakdownModal?.querySelectorAll('[data-inventory-breakdown-close]').forEach((button)=>button.addEventListener('click', closeBreakdownModal));
-  issueAction?.addEventListener('click', openIssueModal); flagViewAllocated?.addEventListener('click',()=>{closeIssueModal();openBreakdown('allocated');}); flagViewOnHold?.addEventListener('click',()=>{closeIssueModal();openBreakdown('on_hold');}); issueConfirm?.addEventListener('click', confirmIssueAction); issueModal?.querySelectorAll('[data-inventory-issue-close]').forEach((button)=>button.addEventListener('click', closeIssueModal));
-  removeButton?.addEventListener('click', showRemoveConfirm); cancelRemove?.addEventListener('click', hideRemovalConfirm); confirmRemove?.addEventListener('click', confirmRemoval);
+  const exactStockAction = mode => {
+    if (!original?.stock_actions_url || !window.ApexInventoryActions) return showError('This stock action requires current Inventory Edit access.');
+    const receiptId = String(original.id);
+    window.ApexInventoryActions.open({url:original.stock_actions_url,receiptId,mode,onUpdated:async () => {
+      const trigger=document.querySelector(`.inventory-details-trigger[data-inventory-id="${CSS.escape(receiptId)}"]`);
+      if(!trigger?.dataset.detailsUrl)return;
+      const response=await fetch(trigger.dataset.detailsUrl,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
+      const data=await response.json();if(!response.ok||!data.inventory)throw Error('Stock saved; refresh this receipt.');
+      updateRow(data.inventory);
+      if(original && String(original.id)===receiptId){original=structuredClone(data.inventory);fill(original);}
+    }});
+  };
+  issueAction?.addEventListener('click', () => exactStockAction(original?.can_resolve_stock_issue?'unflag':'flag')); flagViewAllocated?.addEventListener('click',()=>{closeIssueModal();openBreakdown('allocated');}); flagViewOnHold?.addEventListener('click',()=>{closeIssueModal();openBreakdown('on_hold');}); issueConfirm?.addEventListener('click', confirmIssueAction); issueModal?.querySelectorAll('[data-inventory-issue-close]').forEach((button)=>button.addEventListener('click', closeIssueModal));
+  removeButton?.addEventListener('click', () => exactStockAction('remove'));
   inventoryRelocationLocationFind?.addEventListener('click', () => searchInventoryRelocationLocations(1));
   inventoryRelocationLocationInput?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); searchInventoryRelocationLocations(); } });
   inventoryRelocationLocationInput?.addEventListener('input', () => { inventoryRelocationSearchController?.abort(); inventoryRelocationSearchController = null; clearInventoryRelocationResults(); clearInventoryRelocationDestination(); clearInventoryRelocationError(); });
   confirmInventoryRelocation?.addEventListener('click', submitInventoryRelocation);
   inventoryRelocationModal?.querySelectorAll('[data-inventory-relocation-close]').forEach((button) => button.addEventListener('click', closeInventoryRelocation));
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && modal.classList.contains('open')) closeModal(); });
-  const autoOpen = Number(document.getElementById('inventoryListPanel')?.dataset.autoOpenInventory || 0);
-  if (autoOpen > 0) document.querySelector(`.inventory-details-trigger[data-inventory-id="${CSS.escape(String(autoOpen))}"]`)?.click();
+  const autoOpen = String(document.getElementById('inventoryListPanel')?.dataset.autoOpenInventory || '');
+  if (/^[1-9][0-9]{0,18}$/.test(autoOpen)) document.querySelector(`.inventory-details-trigger[data-inventory-id="${CSS.escape(String(autoOpen))}"]`)?.click();
 })();
 
 (() => {

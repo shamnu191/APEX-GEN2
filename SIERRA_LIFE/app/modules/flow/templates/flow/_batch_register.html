@@ -1,0 +1,51 @@
+{% set quality=mode=='quality' %}
+<section class="ff-card" id="ff-batch-register">
+<div class="ff-scroll ff-mobile-wrapper">
+<table class="ff-table erp-table ff-batch-grid" id="ff-{{mode}}-register"
+    data-layout-key="flow.{{mode}}_register"
+    data-layout-variants='[{"key":"flow.quality_register","label":"Quarantine","submodule_id":"flow.quality","permissions":["flow_quality"],"context":{"quality":true}},{"key":"flow.finished_register","label":"Finished Products Inventory","submodule_id":"flow.finished","permissions":["flow_finished"],"context":{"quality":false}}]'  data-layout-workspaces="life" data-layout-module="Factory"
+    data-layout-label="Batch quantities">
+<thead><tr>
+<th data-layout-column="product" data-layout-label="Product" data-layout-required="true">{{tr('Product','المنتج')}}</th>
+<th data-layout-column="batch" data-layout-label="Batch" data-layout-required="true">{{tr('Batch','الدفعة')}}</th>
+<th data-layout-column="mfg" data-layout-label="MFG">{{tr('MFG','الإنتاج')}}</th>
+<th data-layout-column="expiry" data-layout-label="EXP">{{tr('EXP','الانتهاء')}}</th>
+<th data-layout-column="stock" data-layout-label="{{'Produced' if quality else 'Released'}}" class="numeric-cell">{{tr('Produced','المنتج') if quality else tr('Released','المفرج')}}</th>
+<th data-layout-column="assigned" data-layout-label="{{'Released' if quality else 'Reserved'}}" class="numeric-cell">{{tr('Released','المفرج') if quality else tr('Reserved','المحجوز')}}</th>
+<th data-layout-column="removed" data-layout-label="{{'Rejected' if quality else 'Dispatched'}}" class="numeric-cell">{{tr('Rejected','المرفوض') if quality else tr('Dispatched','المرسل')}}</th>
+<th data-layout-column="balance" data-layout-label="{{'In quarantine' if quality else 'Available'}}" data-layout-required="true" class="numeric-cell">{{tr('In quarantine','قيد الحجر') if quality else tr('Available','المتاح')}}</th>
+<th data-layout-column="info" data-layout-label="{{'Holding days' if quality else 'Location'}}">{{tr('Holding days','أيام الحجر') if quality else tr('Location','الموقع')}}</th>
+<th data-layout-column="action" data-layout-label="Action" data-layout-required="true">{{tr('Action','الإجراء')}}</th>
+</tr></thead>
+<tbody>
+{% for b in rows.items %}
+{% set label,color=status(b) %}
+{% set open_url=url_for(endpoint,batch_id=b.id,q=q,line_id=line or '',state=state,sort=request.args.get('sort','newest'),list_page=rows.page,list_size=rows.per_page) %}
+{% set eligible=eligible_lot(b) %}
+{% set free=b.released_qty-b.ready_qty-b.dispatched_qty if eligible else 0 %}
+<tr id="ff-lot-{{b.id}}">
+<td class="lot-product" style="min-width:170px;width:25%;overflow-wrap:anywhere"><div class="mobile-value"><a href="{{open_url}}" id="ff-review-batch-{{b.id}}">{{b.item.item_name}}</a><br>
+<small>{{b.item.item_code}} · {{b.item.uom_display}} · {{b.line.name}}</small></div></td>
+<td class="lot-batch"><div class="mobile-value"><bdi>{{b.batch_number}}</bdi><br><small class="{{color}}">{{label}}</small>
+<details id="ff-lot-source-{{b.id}}"><summary>{{tr('Source','المصدر')}}</summary>
+{% if b.production_order_id %}<bdi>PRD-{{b.production_order_id}}</bdi>{% endif %}
+{% for a in b.allocations %}<div><bdi>{{a.work.child.reference}}</bdi> · {{a.planned_qty}}</div>{% else %}{{tr('Opening stock','الرصيد الافتتاحي')}}{% endfor %}
+{% if quality %}<div>{{tr('Started','البداية')}} {{fmt(b.quarantine_at)}}</div><div>{{tr('Tests passed','الفحوصات الناجحة')}} {{b.checks|selectattr('status','equalto','PASSED')|list|length}} / {{b.checks|length}}</div>{% endif %}
+</details></div></td>
+<td><div class="mobile-value" data-mobile-label="{{tr('MFG','الإنتاج')}}"><bdi>{{b.mfg_date or '—'}}</bdi></div></td><td><div class="mobile-value" data-mobile-label="{{tr('EXP','الانتهاء')}}"><bdi>{{b.exp_date or '—'}}</bdi></div></td>
+<td class="numeric-cell"><div class="mobile-value" data-mobile-label="{{tr('Produced','المنتج') if quality else tr('Released','المفرج')}}">{{b.produced_qty if quality else b.released_qty}}</div></td>
+<td class="numeric-cell"><div class="mobile-value" data-mobile-label="{{tr('Released','المفرج') if quality else tr('Reserved','المحجوز')}}">{{b.released_qty if quality else b.ready_qty}}</div></td>
+<td class="numeric-cell"><div class="mobile-value" data-mobile-label="{{tr('Rejected','المرفوض') if quality else tr('Dispatched','المرسل')}}">{{b.rejected_qty if quality else b.dispatched_qty}}</div></td>
+<td class="numeric-cell"><div class="mobile-value" data-mobile-label="{{tr('In quarantine','قيد الحجر') if quality else tr('Available','المتاح')}}"><strong>{{b.quarantine_qty if quality else free}}</strong></div></td>
+<td><div class="mobile-value" data-mobile-label="{{tr('Holding days','أيام الحجر') if quality else tr('Location','الموقع')}}">{{(b.holding_days if b.quarantine_at else '—') if quality else (b.stock_location.location_ref if b.stock_location else '—')}}</div></td>
+<td><div class="mobile-value">
+{% if quality and b.quarantine_qty and eligible and can('release',edit=true,line_id=b.line_id) %}
+<a id="ff-release-open-{{b.id}}" class="ff-btn" href="{{open_url}}#ff-release-{{b.id}}">{{tr('Release to Inventory','الإفراج للمخزون')}}</a>
+{% elif not quality and free and can('shipping',edit=true,line_id=b.line_id) and b.allocations|length==1 and b.allocations[0].work.status=='CONFIRMED' and b.allocations[0].released_qty>b.allocations[0].dispatched_qty+b.allocations[0].ready_qty %}
+<a id="ff-deliver-{{b.id}}" class="ff-btn" href="{{url_for('flow.shipping',work_id=b.allocations[0].work_id,batch_id=b.id)}}">{{tr('Deliver','تسليم')}}</a>
+{% else %}<a id="ff-inspect-{{b.id}}" class="ff-secondary" href="{{open_url}}">{{tr('Review','مراجعة')}}</a>{% endif %}
+</div></td></tr>
+{% else %}<tr><td colspan="10">{{tr('No matching batches','لا توجد دفعات مطابقة')}}</td></tr>{% endfor %}
+</tbody></table></div>
+{{pager(rows)}}
+</section>

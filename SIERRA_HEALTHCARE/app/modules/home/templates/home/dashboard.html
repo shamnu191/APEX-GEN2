@@ -1,10 +1,11 @@
-{% extends 'layouts/base.html' %}
+{% extends 'home/_preview.html' if workspace_preview|default(false) else 'layouts/base.html' %}
 {% from 'components/aurora_icons.html' import aurora_icon %}
 {% block title %}Home · {{ app_name }}{% endblock %}
 {% block page_heading %}Home{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}?v=20261201-0246-dynamic"><link rel="stylesheet" href="{{ url_for('static',filename='css/home_metric_parameters.css') }}?v=20261022-release-v1">{% endblock %}
 {% block content %}
 <div class="smart-home" id="smartHomeRoot" data-workspace-home="{{ workspace_key }}" data-start-edit="{{ '1' if start_edit_mode else '0' }}" data-start-reset="{{ '1' if start_reset_prompt else '0' }}">
+  {% if not workspace_preview|default(false) %}
   <section class="smart-home-welcome" aria-labelledby="smartHomeWelcome">
     <div class="aurora-welcome-landscape" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="ref-welcome-copy">
@@ -32,8 +33,10 @@
     {% for widget in widgets %}{% include 'home/_widget.html' %}{% endfor %}
     <button class="smart-add-slot" id="smartAddSlot" type="button" hidden>+ Add Widget</button>
   </section>
+  {% endif %}
 </div>
 
+{% if not workspace_preview|default(false) %}
 <div class="erp-modal" id="widgetCatalogModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="widgetCatalogTitle">
   <div class="erp-modal-backdrop" data-widget-catalog-close></div><div class="erp-modal-card smart-catalog-card">
     <header class="erp-modal-header"><div><p class="eyebrow">CUSTOMIZE HOME</p><h2 id="widgetCatalogTitle">Add Widget</h2><p>Only widgets inside your current permission scope are shown.</p></div><button class="modal-close-button" type="button" data-widget-catalog-close aria-label="Close">×</button></header>
@@ -71,7 +74,7 @@ window.APEX_DASHBOARD_CONFIG={{ {
   'saveUrl': url_for('home.save_layout'),
   'resetUrl': url_for('home.reset_layout'),
   'previewUrl': url_for('home.widget_preview'),
-  'widgetDataUrl': url_for('home.widget_data'),
+  'widgetDataUrl': widget_data_url,
   'optionsUrl': url_for('home.widget_options'),
   'configureUrl': url_for('home.widget_configure'),
   'itemLookupUrl': url_for('home.item_lookup'),
@@ -80,7 +83,8 @@ window.APEX_DASHBOARD_CONFIG={{ {
   'analyticsExcelUrl': url_for('home.analytics_excel')
 }|tojson }};
 </script>
-<script src="{{ url_for('static',filename='js/attention_configure.js') }}?v=20261027" defer></script>
-<script src="{{ url_for('static', filename='js/dashboard_analytics.js') }}?v=20261201-0246-dynamic" defer></script>
-<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=0281" defer></script>
+<script src="{{ url_for('static',filename='js/attention_configure.js') }}?v=0311" defer></script>
+<script src="{{ url_for('static', filename='js/dashboard_analytics.js') }}?v=0312" defer></script>
+<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=0312" defer></script>
+{% endif %}
 {% endblock %}

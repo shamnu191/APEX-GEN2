@@ -52,7 +52,7 @@
       if(notify&&previous&&typeof onClear==='function')onClear(previous,{commit});
     };
     const selectSupplier=(row,{notify=true}={})=>{
-      const supplierId=Number(row?.supplier_id||0);
+      const supplierId=typeof row?.supplier_id==="string" ? (/^[1-9]\d*$/.test(row.supplier_id)?row.supplier_id:null) : Number(row?.supplier_id||0);
       if(!supplierId)return;
       const previous=selected;
       selected={id:supplierId,name:String(row.supplier_name||''),email:String(row.supplier_email||''),item_count:Number(row.item_count||0)};
@@ -127,10 +127,10 @@
   function itemTypeOptionsHtml(itemTypes,selectedId=0){
     const rows=Array.isArray(itemTypes)?itemTypes:[];
     return `<option value="">All Types</option>${rows.map(row=>{
-      const id=Number(row?.id||0);
+      const id=/^[1-9]\d*$/.test(String(row?.id))?String(row.id):null;
       if(!id)return '';
       const label=[row.code,row.name&&row.name!==row.code?row.name:''].filter(Boolean).join(' — ');
-      return `<option value="${id}"${Number(selectedId)===id?' selected':''}>${esc(label||`Type ${id}`)}</option>`;
+      return `<option value="${id}"${String(selectedId)===id?' selected':''}>${esc(label||`Type ${id}`)}</option>`;
     }).join('')}`;
   }
 

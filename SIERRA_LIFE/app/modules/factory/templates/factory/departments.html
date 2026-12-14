@@ -3,7 +3,7 @@
 {% block title %}Factory · Department Routing · {{ app_name }}{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static', filename='css/factory_departments.css') }}?v=0190">{% endblock %}
 {% block content %}
-<section class="hero-strip phase4-hero"><div><span class="phase-tag">FACTORY</span><div><h2>Department Routing</h2><p>Assign Factory products and authorize each team to respond to its own order lines.</p></div></div><div class="toolbar-actions"><a class="btn btn-secondary" href="{{ url_for('factory.order_requests') }}">Order Request</a></div></section>
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">FACTORY</span><div><h2>Department Routing</h2><p>Assign Factory products and authorize each team to respond to its own order lines.</p></div></div><div class="toolbar-actions"><a class="btn btn-secondary" href="{{ url_for('factory.order_requests') }}">Review PO Request</a></div></section>
 <section class="panel factory-department-panel">
   <div class="panel-head"><div><p class="eyebrow">Product responsibility</p><h2>Product Departments</h2><p>New order lines use the configured department. Existing line assignments retain their original department. An unassigned line must be routed before a team can confirm it.</p></div></div>
   <form method="get" class="items-searchbar phase4-filter-toolbar"><input type="hidden" name="user_q" value="{{ user_q }}"><div class="search-field"><span>⌕</span><input name="q" type="search" value="{{ q }}" placeholder="Search item code, NUPCO or product"></div><button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('factory_departments.setup') }}">Clear</a></form>

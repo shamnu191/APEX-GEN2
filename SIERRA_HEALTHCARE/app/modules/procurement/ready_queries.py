@@ -8,6 +8,14 @@ from .models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderDispatch, Pur
 from .ready_models import ReadyToShip, ReadyToShipLine, ReadyToShipRelease, ReadyDispatchAllocation
 from .local_routing import sierra_supplier_condition
 
+FACTORY_PACK_UNITS = ('XCT', 'XPK', 'XBX')
+
+
+def order_unit_column():
+    """Display the immutable order unit on the existing item/supplier join."""
+    return case((and_(sierra_supplier_condition(), Item.factory_order_uom.in_(FACTORY_PACK_UNITS)),
+                 Item.factory_order_uom), else_='PCS').label('unit')
+
 
 def ready_record_scope(actor):
     """Procurement scope or the existing explicitly authorized Factory scope."""
@@ -91,7 +99,7 @@ def authoritative_line_values(line_ids=None, po_ids=None):
     committed = func.coalesce(commitments.c.committed, 0)
     capacity = case((valid, func.greatest(authority - committed, 0)), else_=0)
     return (select(qty.c.line_id, qty.c.po_id, PurchaseOrder.po_ref, PurchaseOrderLine.line_number,
-        PurchaseOrderLine.item_id, Item.item_code, Item.item_name, Item.nupco_code,
+        PurchaseOrderLine.item_id, Item.item_code, Item.item_name, Item.nupco_code, order_unit_column(),
         PurchaseOrder.supplier_id, Supplier.name.label('supplier_name'),
         case((local, literal('LOCAL')), else_=literal('INTERNATIONAL')).label('workflow'),
         qty.c.ordered.label('active_ordered_qty'), qty.c.confirmed.label('confirmed_qty'),
@@ -132,7 +140,7 @@ def ready_details_statement(*, ready_ids=None, ready_line_ids=None, po_line_ids=
         func.least(ordered.c.raw_ready_qty, func.greatest(authority.c.remaining_capacity - ordered.c.prior_ready_qty, 0))), else_=0)
     stmt = (select(ordered, authority.c.po_id, authority.c.po_ref, authority.c.line_number, authority.c.item_code,
         authority.c.item_name, authority.c.nupco_code, authority.c.supplier_id, authority.c.supplier_name,
-        authority.c.workflow, authority.c.confirmed_qty, authority.c.accepted_confirmed_qty,
+        authority.c.workflow, authority.c.unit, authority.c.confirmed_qty, authority.c.accepted_confirmed_qty,
         authority.c.active_ordered_qty, authority.c.committed_qty, authority.c.remaining_capacity,
         authority.c.eligible, authority.c.document_version, authority.c.issued_version,
         authority.c.po_updated_at, authority.c.response_updated_at, authority.c.factory_review_status,

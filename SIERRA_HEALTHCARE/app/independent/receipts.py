@@ -15,8 +15,10 @@ def lineage(*,line_ids=None,po_ids=None,trace=False):
 
 def source_acknowledgements(conn,po_id):
     from SIERRA_HEALTHCARE.app.modules.procurement.receiving_balance import receipt_lineage_statement
-    stmt=receipt_lineage_statement(po_ids=(po_id,), trace=True)
-    return [dict(row) for row in conn.execute(stmt.order_by(stmt.selected_columns.receipt_id)).mappings()]
+    from SIERRA_HEALTHCARE.app.modules.shipments.models import WarehouseReceipt
+    source=receipt_lineage_statement(po_ids=(po_id,), trace=True).subquery()
+    stmt=select(source,WarehouseReceipt.batch.label('batch_number'),WarehouseReceipt.mfg_date,WarehouseReceipt.exp_date).join(WarehouseReceipt,WarehouseReceipt.id==source.c.receipt_id).order_by(source.c.receipt_id)
+    return [dict(row) for row in conn.execute(stmt).mappings()]
 
 
 def apply_acknowledgements(session,po_id,rows,resolve,source_instance,origin_lookup):

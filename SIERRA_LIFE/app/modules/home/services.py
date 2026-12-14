@@ -1,4 +1,6 @@
 from __future__ import annotations
+from SIERRA_LIFE.app.core.identity_presentation import actor_label
+from ..inventory.stock_display import stock_issue_filter
 
 from apex_runtime.notification_feed import informational_predicate
 
@@ -185,7 +187,7 @@ def task_summary(user) -> tuple[dict, ...]:
         "status": row.status,
         "created_at": row.created_at,
         "due_date": row.due_date,
-        "created_by": row.created_by.username if row.created_by else "System",
+        "created_by": actor_label(row.created_by) if row.created_by else "System",
     } for row in rows)
 
 
@@ -339,7 +341,7 @@ def _admin_metrics(user, perms: dict[str, bool]) -> list[dict]:
     inventory_counts = db.session.execute(
         select(
             func.count(InventoryReceipt.id).filter(
-                InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE
+                stock_issue_filter()
             ).label("flagged_count"),
             func.count(InventoryReceipt.id).filter(
                 InventoryReceipt.sfda_status == SFDA_PENDING
@@ -422,7 +424,7 @@ def _warehouse_metrics(perms: dict[str, bool]) -> list[dict]:
     if perms.get("inventory"):
         inventory_counts = db.session.execute(select(
             func.count(InventoryReceipt.id).filter(InventoryReceipt.sfda_status == SFDA_PENDING).label("sfda_count"),
-            func.count(InventoryReceipt.id).filter(InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE).label("flagged_count"),
+            func.count(InventoryReceipt.id).filter(stock_issue_filter()).label("flagged_count"),
         )).one()
         rows.extend((
             _metric("sfda_pending", "SFDA Pending", int(inventory_counts.sfda_count or 0), icon="◷", tone="warning", endpoint="inventory.list_inventory", caption="Inventory pending clearance"),
@@ -729,7 +731,7 @@ def _warehouse_home_metrics(perms: dict[str, bool]) -> list[dict]:
                                   endpoint="delivery_requests.list_requests", caption="Awaiting warehouse action"))
     if perms.get("inventory"):
         inv = db.session.execute(select(
-            func.count(InventoryReceipt.id).filter(InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE).label("flagged"),
+            func.count(InventoryReceipt.id).filter(stock_issue_filter()).label("flagged"),
             func.count(InventoryReceipt.id).filter(InventoryReceipt.sfda_status == SFDA_PENDING).label("sfda"),
         )).one()
         cards.append(_home_metric("wh_issues", "Stock Issues", int(inv.flagged or 0) + int(inv.sfda or 0), icon="warning", tone="danger",
@@ -934,7 +936,7 @@ def smart_home_attention(user, perms: dict[str, bool]) -> tuple[dict, ...]:
 
     if perms.get("inventory"):
         count = _scalar_count(select(func.count(InventoryReceipt.id)).where(
-            InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE
+            stock_issue_filter()
         ))
         if count:
             rows.append({"label": "Flagged inventory", "count": count, "detail": "Active stock issues require review.", "tone": "danger", "icon": "warning", "endpoint": "inventory.list_inventory", "params": {}})

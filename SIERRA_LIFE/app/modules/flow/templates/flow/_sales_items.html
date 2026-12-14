@@ -1,0 +1,47 @@
+{% macro qty(value) %}{{ ('{:,}'.format(value)) if value is not none else '—' }}{% endmacro %}
+{% macro amount(value) %}{{format_amount(value)}}{% endmacro %}
+{% macro book(w,s,r) %}
+{% if r.legacy %}<span class="ff-muted">{{tr('Review prior bookings','راجع الحجوزات السابقة')}}</span>
+{% elif not s.remaining %}<span class="aw-badge">{{tr('Fully added','مضاف بالكامل')}}</span>
+{% elif w.status!='CONFIRMED' %}<small>{{tr('Awaiting approval','بانتظار الاعتماد')}}</small>
+{% elif not w.bom_id or w.error or not w.line or not w.line.active %}<small>{{problem(w.error) if w.error else tr('Review setup','راجع الإعداد')}}</small>
+{% elif can(('production','planner'),true,w.line_id) %}
+<a id="ff-sales-book-{{s.id}}" class="ff-btn" data-production-booking href="{{url_for('flow.production_booking',schedule_id=s.id)}}">{{tr('Add to Production','إضافة للإنتاج')}}</a>
+{% if not s.coverage %}<small>{{tr('Check materials','تحقق من المواد')}}</small>{% endif %}
+{% else %}<span class="ff-muted">{{tr('View only','للعرض فقط')}}</span>{% endif %}
+{% endmacro %}
+{% macro material(w,s) %}
+{% if s.materials and s.remaining %}<details id="ff-needs-{{s.id}}" class="flow-disclosure"><summary>{{tr('Material details','تفاصيل المواد')}} · {{s.date|business_date}}</summary>
+<table class="ff-table" id="ff-mats-{{s.id}}"><thead><tr><th>{{tr('Material','المادة')}}</th><th>{{tr('Unit','الوحدة')}}</th><th>{{tr('Required','المطلوب')}}</th><th>{{tr('Available for schedule','المتاح للموعد')}}</th><th>{{tr('Shortage','العجز')}}</th></tr></thead><tbody>
+{% for m in s.materials %}<tr id="ff-mat-{{s.id}}-{{m.id}}"><td>{{m.name}} · {{m.code}}</td><td>{{m.unit}}</td><td>{{amount(m.required)}}</td><td>{{amount(m.available)}}</td><td>{{amount(m.shortage)}}</td></tr>{% endfor %}</tbody></table></details>{% endif %}
+{% endmacro %}
+{% for c in cycle %}
+<ol class="ff-po-cycle" id="ff-cycle-{{active.header}}-{{loop.index}}" aria-label="{{tr('Order progress','تقدم الطلب')}}">{% for en,ar in [('Confirmed','المؤكد'),('Pending production','بانتظار الإنتاج'),('Started','قيد الإنتاج'),('Quarantine','الحجر'),('Released stock','مخزون مفرج'),('Dispatched','المرسل'),('Received','المستلم')] %}
+<li class="{{'has-qty' if c['values'][loop.index0] else ''}}"><span>{{tr(en,ar)}}</span><strong>{{qty(c['values'][loop.index0])}} <small>{{c.unit}}</small></strong></li>{% endfor %}</ol>
+{% endfor %}
+<div class="ff-scroll ff-po-table" data-ff-scroll id="ff-sales-scroll-{{active.header}}">
+<table class="ff-table erp-table" data-layout-defaults="source" id="ff-sales-items-{{active.header}}" data-layout-key="flow.sales_orders" data-layout-label="Sales Orders" data-layout-module="Operations" data-layout-submodule-id="operations.order_tracking" data-layout-workspaces="life" data-layout-permissions="factory_order_requests factory_confirmed_orders flow_planner flow_production flow_shipping flow_reports">
+<thead><tr>{% for k,en,ar in [('line','PO Line','البند'),('item','Item','الصنف'),('approved','Approved','المعتمد'),('schedule_date','Schedule','التسليم'),('available','Can produce','المتاح للإنتاج'),('booked','Added','المضاف'),('remaining','Remaining','المتبقي'),('action','Action','الإجراء')] %}
+<th data-layout-column="{{k}}" data-layout-label="{{en}}" data-layout-required="{{'true' if k in ('line','item','action') else 'false'}}">{{tr(en,ar)}}</th>{% endfor %}</tr></thead>
+<tbody>{% for w in rows.items %}{% set r=review[w.id] %}{% set dates=r.schedules %}
+<tr id="ff-sales-work-{{w.id}}" data-work-id="{{w.id}}"><td data-layout-column="line">{{w.po_line.line_number}}</td>
+<td data-layout-column="item"><button type="button" id="ff-expand-{{w.id}}" class="ff-item-open" data-ff-expand="ff-extra-{{w.id}}" aria-expanded="false" aria-controls="ff-extra-{{w.id}}">{{w.item.item_name}}</button><small>{{w.item.item_code}} · {{w.item.uom_display}} · {{w.child.reference if w.child else '—'}}</small>{% if w.error in ['Schedule line synchronization pending','Schedule line reconciliation required'] %}<small id="ff-sales-sync-{{w.id}}" class="ff-warn">{{tr('Review Required · schedule attribution','مراجعة مطلوبة · ربط المواعيد') if w.error=='Schedule line reconciliation required' else tr('Synchronizing PO lines','تتم مزامنة بنود أمر الشراء')}}</small>{% endif %}</td>
+<td data-layout-column="approved" class="qty">{{qty(w.confirmed)}}</td>
+<td data-layout-column="schedule_date">{% if dates|length==1 %}{{dates[0].date|business_date}}{% elif dates %}<button class="ff-item-open" type="button" id="ff-show-dates-{{w.id}}" data-ff-expand="ff-extra-{{w.id}}" aria-expanded="false">{{dates|length}} {{tr('dates','مواعيد')}}</button>{% else %}—{% endif %}</td>
+<td data-layout-column="available" class="qty">{{qty(r.coverage)}}</td>
+<td data-layout-column="booked" class="qty">{{qty(r.added)}}</td>
+<td data-layout-column="remaining" class="qty">{{qty(r.remaining)}}</td>
+<td data-layout-column="action">{% if dates|length==1 %}{{book(w,dates[0],r)}}{% elif dates %}<button type="button" class="ff-secondary" id="ff-select-{{w.id}}" data-ff-expand="ff-extra-{{w.id}}" aria-expanded="false">{{tr('Schedules','المواعيد')}}</button>{% else %}{{tr('Review schedule','راجع الموعد')}}{% endif %}</td></tr>
+<tr id="ff-extra-{{w.id}}" hidden data-ff-expanded><td colspan="8"><div class="ff-order-more">
+<div class="ff-toolbar"><strong>{{w.line.name if w.line else '—'}}</strong><a data-ff-review href="{{url_for('flow.order_detail',work_id=w.id)}}" id="ff-sales-review-{{w.id}}">{{tr('Approval history','سجل الاعتماد')}}</a>{% if w.pack_rate_id %}<small>{{w.pieces_per_unit}} {{tr('pieces per order unit','قطعة في الوحدة')}}</small>{% endif %}</div>
+{% if dates|length>1 %}
+<table class="ff-table" id="ff-sales-dates-{{w.id}}"><thead><tr>{% for en,ar in [('Delivery date','التسليم'),('Approved','المعتمد'),('Can produce','المتاح للإنتاج'),('Added','المضاف'),('Remaining','المتبقي'),('Action','الإجراء')] %}<th>{{tr(en,ar)}}</th>{% endfor %}</tr></thead><tbody>
+{% for s in dates %}<tr id="ff-sales-schedule-{{s.id}}" data-schedule-id="{{s.id}}"><td>{{s.date|business_date}}</td><td>{{qty(s.qty)}}</td><td>{{'—' if r.legacy else qty(s.coverage)}}</td><td>{{'—' if r.legacy else qty(s.added)}}</td><td>{{'—' if r.legacy else qty(s.remaining)}}</td><td>{{book(w,s,r)}}</td></tr>
+{% if not r.legacy and s.remaining %}<tr><td colspan="6">{{material(w,s)}}</td></tr>{% endif %}{% endfor %}</tbody></table>
+{% elif dates and not r.legacy %}{{material(w,dates[0])}}{% endif %}
+<details class="flow-disclosure" id="ff-progress-{{w.id}}"><summary>{{tr('Production & batches','الإنتاج والدفعات')}}</summary>
+<table class="ff-table" id="ff-stages-{{w.id}}"><thead><tr><th>{{tr('Schedule','الموعد')}}</th>{% for en,ar in [('Pending','المعلق'),('Started','قيد الإنتاج'),('Produced','المنتج'),('Quarantine','الحجر'),('Released','المفرج'),('Available to dispatch','المتاح للإرسال'),('Staged','المجهز'),('Dispatched','المرسل'),('Received','المستلم')] %}<th>{{tr(en,ar)}}</th>{% endfor %}</tr></thead>
+<tbody>{% for s in dates %}<tr id="ff-stage-{{s.id}}"><td>{{s.date|business_date}}</td>{% for key in ['pending_production','under_production','produced','quarantine','released','available_dispatch','ready','dispatched','received'] %}<td id="ff-stage-{{s.id}}-{{key}}">{{'—' if r.legacy else qty(s.progress[key])}}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
+{% if r.batches %}<table class="ff-table" id="ff-batches-{{w.id}}"><thead><tr>{% for en,ar in [('Batch','الدفعة'),('MFG','الإنتاج'),('EXP','الصلاحية'),('Produced','المنتج'),('Released','المفرج'),('Staged','المجهز'),('Dispatched','المرسل'),('Received','المستلم')] %}<th>{{tr(en,ar)}}</th>{% endfor %}</tr></thead><tbody>{% for b in r.batches %}<tr id="ff-batch-{{w.id}}-{{b.id}}"><td>{{b.number}} {{tr('Held','محجوز') if b.held}}</td><td>{{b.mfg}}</td><td>{{b.exp}}</td><td>{{b.produced}}</td><td>{{b.released}}</td><td id="ff-batch-staged-{{w.id}}-{{b.id}}">{{b.ready}}</td><td>{{b.dispatched}}</td><td>{{b.received if b.received_known else '—'}}</td></tr>{% endfor %}</tbody></table>{% endif %}</details>
+</div></td></tr>
+{% endfor %}</tbody></table></div>

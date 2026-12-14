@@ -3,7 +3,7 @@
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/procurement_workflow_layout.css') }}?v=0122">{% if update_editor %}<link rel="stylesheet" href="{{ url_for('static',filename='css/order_request_update.css') }}?v=0143">{% endif %}{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0281" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0319" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav"{% if not update_editor %} data-ar-detail-back{% endif %} data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ return_url if update_editor else url_for('procurement.my_orders') }}">← {{ 'Back to Request' if update_editor else 'Back to Order Requests' }}</a></nav>
 
 <section class="hero-strip phase4-hero phase2-page-hero">

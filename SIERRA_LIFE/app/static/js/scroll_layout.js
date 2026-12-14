@@ -10,6 +10,10 @@
     const bounds=main.getBoundingClientRect(),bottom=Math.min(innerHeight,window.visualViewport?.height||innerHeight,bounds.bottom)-8;
     for(const [splitSelector,queueSelector,listSelector,previewSelector] of configurations){
       main.querySelectorAll(splitSelector).forEach(split=>{
+        // Production/Quality own a fixed flex viewport. Applying the legacy
+        // queue-only measurement here shrinks the list and lets detail scroll
+        // escape into the whole page.
+        if(split.closest('#pq-workspace'))return;
         const queue=split.querySelector(':scope > '+queueSelector),list=queue?.querySelector(listSelector);
         if(!queue||!list||!split.getClientRects().length)return;
         if(split.matches('.osh-list-layout')&&!queue.querySelector('.apex-list-footer')){const pager=split.parentElement.querySelector(':scope>.apex-list-footer');if(pager)queue.append(pager);}

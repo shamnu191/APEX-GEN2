@@ -26,6 +26,8 @@ class IntercompanyOutbox(db.Model):
     acknowledged_at = db.Column(DateTime(timezone=True))
     attempts = db.Column(Integer, default=0, nullable=False)
     last_error = db.Column(Text)
+    retry_after = db.Column(DateTime(timezone=True))
+    review_required = db.Column(Boolean, server_default=text('false'), nullable=False)
     # Durable shipment command acknowledgement; ordinary order events stay NULL.
     result_payload = db.Column(JSONB)
 
@@ -119,6 +121,9 @@ class LifeReceiptAcknowledgement(db.Model):
     __tablename__ = 'life_receipt_acknowledgements'
     id = db.Column(BigInteger, Identity(), primary_key=True)
     source_receipt_id = db.Column(BigInteger, nullable=False, unique=True)
+    batch_number = db.Column(String(128))
+    mfg_date = db.Column(db.Date)
+    exp_date = db.Column(db.Date)
     purchase_order_id = db.Column(BigInteger, ForeignKey('purchase_orders.id'), nullable=False, index=True)
     purchase_order_line_id = db.Column(BigInteger, ForeignKey('purchase_order_lines.id'), index=True)
     dispatch_id = db.Column(BigInteger, ForeignKey('purchase_order_dispatches.id'))

@@ -1,3 +1,4 @@
+from SIERRA_LIFE.app.core.identity_presentation import actor_label
 """Canonical Shipment Comments: access checked by route and on every mutation."""
 from sqlalchemy import select, func
 from SIERRA_LIFE.app.core.audit import add_audit_event
@@ -40,7 +41,7 @@ def _serialize(row, *, viewer, can_edit):
         "date": format_business_date(row.created_at),
         "created_at": format_business_datetime(row.created_at),
         "version": row.updated_at.isoformat() if row.updated_at else row.created_at.isoformat(),
-        "author": row.creator.username if row.creator else "Former user",
+        "author": actor_label(row.creator) if row.creator else "Former user",
         "edited": bool(row.updated_at),
         "can_manage": bool(can_edit and (owner or manager)),
     }

@@ -1,3 +1,4 @@
+from SIERRA_LIFE.app.core.identity_presentation import actor_label
 from datetime import datetime, time, timezone
 
 from flask import Blueprint, abort, current_app, flash, redirect, jsonify, request, send_file, url_for
@@ -135,7 +136,7 @@ def export_activity():
         (
             event.id,
             format_business_datetime(event.created_at),
-            event.actor.username if event.actor else "System / Unknown",
+            actor_label(event.actor) if event.actor else "System / Unknown",
             event.module,
             _audit_activity(event),
             event.entity_type or "",
@@ -793,7 +794,7 @@ def _activity_change_summary(activity: StockActivity) -> str:
                 new = "see details"
             parts.append(f"{labels.get(key, key.replace('_', ' ').title())}: {old} → {new}")
     if activity.activity_type == "REMOVED" and not parts:
-        qty = activity.old_quantity or (activity.activity_metadata or {}).get("quantity_removed")
+        qty = activity.quantity_out or (activity.activity_metadata or {}).get("quantity_removed") or activity.old_quantity
         parts.append(f"Removed Quantity: {qty or 0}")
     if activity.activity_type == "TRANSFER_OUT" and not parts:
         qty = metadata.get("quantity") or 0
@@ -827,7 +828,7 @@ def _stock_activity_payload(activity: StockActivity) -> dict:
         "activity_label": {"REMOVED": "Stock Removed", "RECEIVED": "Stock Received", "UPDATED": "Inventory Updated", "SFDA_STOCK_CLEARED": "SFDA STOCK CLEARED", "STOCK_ISSUE_FLAGGED": "STOCK ISSUE FLAGGED", "STOCK_ISSUE_RESOLVED": "STOCK ISSUE RESOLVED"}.get(activity.activity_type, activity.activity_type.replace("_", " ").title()),
         "created_at": format_business_datetime(activity.created_at),
         "inventory_ref": receipt.inventory_ref,
-        "inventory_id": receipt.id,
+        "inventory_id": str(receipt.id),
         "po_ref": activity.purchase_order.po_ref if activity.purchase_order else None,
         "shipment_ref": activity.shipment.shipment_ref if activity.shipment else None,
         "dispatch_ref": activity.dispatch.dispatch_ref if activity.dispatch else None,
@@ -840,7 +841,7 @@ def _stock_activity_payload(activity: StockActivity) -> dict:
         "old_quantity": activity.old_quantity,
         "new_quantity": activity.new_quantity,
         "reason": activity.reason,
-        "performed_by": activity.actor.username if activity.actor else "System / former user",
+        "performed_by": actor_label(activity.actor) if activity.actor else "System / former user",
         "change_summary": _activity_change_summary(activity),
         "changes": metadata.get("changes") or {},
         "metadata": metadata,
@@ -922,7 +923,7 @@ def export_stock_activity():
             activity.old_quantity if activity.old_quantity is not None else "",
             activity.new_quantity if activity.new_quantity is not None else "",
             activity.reason,
-            activity.actor.username if activity.actor else "System / former user",
+            actor_label(activity.actor) if activity.actor else "System / former user",
             _activity_change_summary(activity),
         )
         for activity in result

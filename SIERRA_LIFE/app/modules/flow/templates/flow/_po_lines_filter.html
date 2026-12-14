@@ -1,0 +1,1 @@
+<option value="">{{tr('All','الكل')}}</option>{% for line in lines %}<option value="{{line.id}}" {{'selected' if request.args.get('line_id')==line.id|string}}>{{line.name}}</option>{% endfor %}

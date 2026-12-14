@@ -1,0 +1,228 @@
+{% set root='factory-' ~ mode ~ '-' ~ po.id %}
+{% macro amount(value) -%}{{ '{:,}'.format(value|int) if value is defined and value is not none else '—' }}{%- endmacro %}
+{% macro uom(row) -%}{{ ft(row.unit or row.uom or '—') }}{%- endmacro %}
+{% macro label(value) -%}{{ ft(value|replace('_',' ')|title) }}{%- endmacro %}
+{% macro product(row) -%}
+  <strong>{{ row.name }}</strong><small><bdi>{{ row.number }} · {{ row.code }}</bdi> · {{ uom(row) }}</small>
+{%- endmacro %}
+{% macro csrf(id) -%}
+  <input id="{{id}}-csrf" type="hidden" name="csrf_token" value="{{csrf_token()}}">
+{%- endmacro %}
+{% macro decision(key,proposal) %}
+  {% set aid=root ~ '-action-' ~ key %}
+  {% if key in progress.queued %}
+    <span role="status">{{ft('Decision recorded. Awaiting factory acknowledgment.')}}</span>
+  {% elif own and fresh %}
+    <form id="{{aid}}-form" data-factory-decision method="post" action="{{url_for('procurement.factory_decision',po_id=po.id)}}">
+      {{csrf(aid)}}
+      <input id="{{aid}}-key" type="hidden" name="proposal" value="{{key}}">
+      <input id="{{aid}}-digest" type="hidden" name="digest" value="{{proposal.digest}}">
+      <label class="hc-remark">{{ft('Remarks (required to reject)')}}<input id="{{aid}}-reason" name="reason" maxlength="500" type="text"></label>
+      <button id="{{aid}}-accept" type="submit" class="btn btn-primary" name="decision" value="APPROVE">{{ft('Approve')}}</button>
+      <button id="{{aid}}-reject" type="submit" class="btn btn-secondary hc-reject" name="decision" value="REJECT">{{ft('Reject')}}</button>
+      <span id="{{aid}}-error" role="alert" data-factory-error></span>
+    </form>
+  {% endif %}
+{% endmacro %}
+<section dir="{{ 'rtl' if factory_rtl else 'ltr' }}" lang="{{ 'ar' if factory_rtl else 'en' }}" class="hc-factory" id="{{root}}"
+         data-customer-po="{{po.id}}" data-customer-stage="{{customer_stage}}" data-customer-label="{{label(customer_stage)}}" data-history-title="{{ft('Order details and history')}}" data-factory-revision="{{progress.updated_at.isoformat()}}" data-factory-refresh="{{url_for('procurement.factory_delivery_view',po_id=po.id,mode=mode,delivery_page=delivery_page,delivery_size=delivery_size)}}">
+  <header class="hc-reference">
+    <strong>{{ft('Factory PO')}} · <bdi>{{ snapshot.parent if snapshot else ft('Order sent') }}</bdi></strong>
+    {% if snapshot %}<span data-factory-state>{{label(customer_stage)}}</span>{% endif %}
+    {% if mode=='full' %}
+    <form id="{{root}}-language" data-factory-language method="post" action="{{url_for('procurement.factory_language',po_id=po.id)}}">
+      {{csrf(root ~ '-language')}}
+      <button type="submit" class="btn btn-secondary" id="{{root}}-language-switch" name="language" value="{{'en' if factory_rtl else 'ar'}}">{{'English' if factory_rtl else 'العربية'}}</button>
+    </form>
+    {% endif %}
+  </header>
+  <span id="{{root}}-message" role="status" data-factory-message></span>
+  {% if not snapshot %}{{ft('Waiting for the factory to acknowledge the order.')}}
+  {% else %}
+    {% if not fresh %}<p>{{ft('Last acknowledged factory revision')}} {{progress.issued_version}}. {{ft('Decisions are unavailable on this revision.')}}</p>
+    {% elif proposals and not own %}<p>{{ft('Only the original authorized requester can decide on the current order.')}}</p>{% endif %}
+
+    {% if tracked %}
+    <ol class="hc-lifecycle" id="{{root}}-cycle" aria-label="{{ft('Progress')}}">
+      {% for key,stage in stages %}
+      <li id="{{root}}-cycle-{{key}}" class="{{'hc-observed' if totals.values()|selectattr(key)|list}}">
+        <span>{{ft(stage)}}</span>
+        {% for unit,values in totals.items() %}<b><bdi>{{amount(values[key])}}</bdi> {{ft(unit)}}</b>{% endfor %}
+      </li>
+      {% endfor %}
+    </ol>
+    {% endif %}
+
+    {% if proposals.values()|selectattr('type','equalto','change')|list %}
+    <div class="hc-table-wrap"><table id="{{root}}-compare" class="erp-table hc-table hc-compare">
+      <thead><tr>
+        <th>{{ft('Item')}}</th><th>{{ft('Requested')}}</th><th>{{ft('Offered')}}</th>
+        <th>{{ft('Difference')}}</th><th>{{ft('Remarks')}}</th>
+      </tr></thead>
+      {% for key,proposal in proposals.items() if proposal.type=='change' %}
+        {% set aid=root ~ '-action-' ~ key %}
+        <tbody id="{{aid}}">
+        {% for item in proposal.rows %}
+          {% set row=lines[item.line] %}
+          {% set dates=item.schedules|selectattr('status','equalto','PENDING')|list %}
+          <tr id="{{aid}}-compare-{{row.line_id}}">
+            <td>{{product(row)}}<small>{{row.child}} · {{row.line}}</small></td>
+            <td data-caption="{{ft('Requested')}}"><b>{{amount(item.ordered)}}</b><small>{{row.requested_date or '—'}}</small></td>
+            <td data-caption="{{ft('Offered')}}"><b>{{amount(item.offer.qty)}}</b>
+              {% for s in dates %}<small id="{{aid}}-schedule-{{s.id|default(loop.index)}}"><bdi>{{s.date}}{% if dates|length>1 %} × {{amount(s.qty)}}{% endif %}</bdi></small>{% endfor %}
+            </td>
+            <td data-caption="{{ft('Difference')}}" class="hc-change"><bdi>{{ '{:+,}'.format(item.offer.qty|int-item.ordered|int) if item.offer.qty|int != item.ordered|int else '0' }}</bdi>
+              {% for s in dates %}
+                {% set delta=date_difference(row.requested_date,s.date) %}
+                <small>{% if delta is none %}—{% elif delta==0 %}{{ft('No date change')}}{% else %}<bdi>{{'{:+}'.format(delta)}}</bdi> {{ft('day' if delta|abs==1 else 'days')}}{% endif %}</small>
+              {% endfor %}
+            </td>
+            <td data-caption="{{ft('Remarks')}}">{% if item.offer.kind!='CONFIRM' %}<strong>{{label(item.offer.kind)}} · </strong>{% endif %}{{item.offer.reason or '—'}}</td>
+          </tr>
+        {% endfor %}
+        {% if key in progress.queued or (own and fresh) %}<tr class="hc-decision"><td colspan="5">{{decision(key,proposal)}}</td></tr>{% endif %}
+        </tbody>
+      {% endfor %}
+    </table></div>
+    {% endif %}
+
+    {% for key,proposal in proposals.items() if proposal.type=='shipping' %}
+      {% set aid=root ~ '-action-' ~ key %}
+      <section id="{{aid}}" class="hc-shipping">
+        <strong>{{ft('Review settlement' if key.startswith('SETTLEMENT') else 'Review partial shipment')}}</strong>
+        {% for item in proposal.rows %}
+          {% set row=lines[item.line] %}
+          <p>{{row.number}} · {{row.name}} · {{row.child}} · {{row.line}} · {{item.load.ref}} · {{amount(item.load.qty)}} {{uom(row)}} · {{item.load.destination}} · {{ft('ETA')}} {{item.load.eta}}</p>
+          <small>{{item.load.batches}} · {{item.load.reason}} {{item.load.resolution}}</small>
+        {% endfor %}
+        {{decision(key,proposal)}}
+      </section>
+    {% endfor %}
+
+    {% if tracked %}
+    {% set show_delivery=delivery_free.values()|select|list %}
+    {% if show_delivery %}
+      <template id="{{root}}-warehouse-options" data-warehouse-options>{% for wh in delivery_warehouses %}<option value="{{wh.id}}">{{wh.warehouse_code}} · {{wh.warehouse_name}}</option>{% endfor %}</template>
+    {% endif %}
+    <div class="hc-table-wrap"><table id="{{root}}-items" class="erp-table hc-table hc-items">
+      <thead><tr>
+        <th>{{ft('Item')}}</th><th>{{ft('Status')}}</th><th>{{ft('Confirmed')}}</th><th>{{ft('Schedule')}}</th>
+        <th>{{ft('Received')}}</th><th>{{ft('Outstanding')}}</th>{% if show_delivery %}<th>{{ft('Delivery')}}</th>{% endif %}
+      </tr></thead>
+      {% for row in tracked %}
+        {% set rid=root ~ '-item-' ~ row.line_id %}
+        {% set schedules=row.schedules|selectattr('status','equalto','APPROVED')|list %}
+        {% set free=delivery_free.get(row.line_id,0) %}
+        <tbody id="{{rid}}">
+          <tr>
+            <td><button type="button" id="{{rid}}-summary" class="hc-toggle" aria-expanded="false" aria-controls="{{rid}}-progress" data-factory-toggle><span>{{product(row)}}</span></button></td>
+            <td data-caption="{{ft('Status')}}">{{label(row.status)}}{% if row.schedule_sync=='REVIEW_REQUIRED' %}<small id="{{rid}}-schedule-review" class="text-danger">{{ft('Review Required')}} · {{row.schedule_review_reason or ft('Schedule attribution requires reconciliation')}}</small>{% elif row.schedule_sync=='APPLIED' %}<small id="{{rid}}-schedule-sync">{{ft('Awaiting Acknowledgment')}}</small>{% endif %}</td>
+            <td data-caption="{{ft('Confirmed')}}">{{amount(row.confirmed)}}</td>
+            <td data-caption="{{ft('Schedule')}}">{% if schedules %}<bdi>{{schedules[0].date}}</bdi>{% if schedules|length>1 %} <bdi>+{{schedules|length-1}}</bdi>{% endif %}{% else %}—{% endif %}</td>
+            <td data-caption="{{ft('Received')}}">{{amount(row.received)}}</td>
+            <td data-caption="{{ft('Outstanding')}}">{{amount(row.outstanding)}}</td>
+            {% if show_delivery %}<td class="hc-request">{% if free %}<button type="button" id="{{rid}}-delivery-toggle" class="btn btn-primary" aria-expanded="false" aria-controls="{{rid}}-delivery" data-factory-toggle>{{ft('Request Delivery')}}</button>{% else %}—{% endif %}</td>{% endif %}
+          </tr>
+          {% if free %}
+          <tr id="{{rid}}-delivery" class="hc-child" hidden><td colspan="7">
+            <form data-factory-delivery id="{{rid}}-delivery-form" method="post" action="{{url_for('procurement.factory_delivery_request',po_id=po.id)}}">
+              {{csrf(rid ~ '-delivery')}}
+              <input id="{{rid}}-delivery-key" type="hidden" name="request_key" value="{{delivery_key}}-{{row.line_id}}">
+              <input id="{{rid}}-delivery-line" type="hidden" name="line_id" value="{{row.line_id}}">
+              <label>{{ft('Quantity')}} · {{amount(free)}} {{uom(row)}} {{ft('Available')}}<input id="{{rid}}-delivery-qty" name="qty" type="number" min="1" max="{{free}}" required></label>
+              <div class="hc-find"><label>{{ft('Search warehouses')}}<input id="{{rid}}-warehouse-search" type="search" data-delivery-search></label>
+                <button id="{{rid}}-warehouse-find" type="button" class="btn btn-secondary" data-delivery-find>{{ft('Search')}}</button>
+              </div>
+              <label>{{ft('Warehouse')}}<select id="{{rid}}-delivery-warehouse" name="warehouse_id" required><option value="">—</option></select></label>
+              <label>{{ft('Desired date')}}<input id="{{rid}}-delivery-date" name="desired" type="date" min="{{delivery_min_date}}" required></label>
+              <label class="hc-remark">{{ft('Remarks')}}<input id="{{rid}}-delivery-reason" name="reason" maxlength="500"></label>
+              <button id="{{rid}}-delivery-submit" type="submit" class="btn btn-primary">{{ft('Request Delivery')}}</button>
+              <span id="{{rid}}-delivery-message" role="alert" data-factory-error></span>
+            </form>
+          </td></tr>
+          {% endif %}
+          <tr id="{{rid}}-progress" class="hc-child" hidden><td colspan="{{7 if show_delivery else 6}}">
+            <div class="hc-line-meta">
+              <strong>{{row.child or ft('Setup required')}} {{row.line}}</strong>
+              <span>{{ft('Materials')}} · {{label(row.material)}}</span>
+              {% for key,caption in [('ordered','Ordered'),('unconfirmed','Unconfirmed'),('produced','Produced'),('ready','Staged')] %}
+                <span>{{ft(caption)}} <b>{{amount(row[key])}}</b></span>
+              {% endfor %}
+              {% if row.line_id in delivery_free and row.available_delivery is defined %}<span>{{ft('Available to request')}} <b>{{amount(free)}}</b></span>{% endif %}
+            </div>
+            {% set schedule_columns=['Schedule','Quantity','To add','Pending Production','In production','Quarantine','Released','Dispatched','Received'] %}
+            <div class="hc-table-wrap"><table id="{{rid}}-schedules" class="erp-table hc-table hc-schedules">
+              <thead><tr>
+                {% for title in schedule_columns %}
+                  <th>{{ft(title)}}</th>
+                {% endfor %}
+              </tr></thead>
+              <tbody>
+              {% for s in schedules %}
+                <tr id="{{rid}}-schedule-{{s.id|default(loop.index)}}">
+                  <td data-caption="{{ft('Schedule')}}"><bdi>{{s.date}}</bdi></td>
+                  {% for key in ['qty','remaining','pending_production','under_production','quarantine','released','dispatched'] %}<td data-caption="{{ft(schedule_columns[loop.index])}}">{{amount(s[key])}}</td>{% endfor %}
+                  <td data-caption="{{ft('Received')}}">{{amount(s.received) if s.received_known else '—'}}</td>
+                </tr>
+              {% else %}
+                <tr><td data-caption="{{ft('Schedule')}}">—</td>{% for key in ['confirmed','unbooked','pending_production','under_production','quarantine','released','dispatched','received'] %}<td data-caption="{{ft(schedule_columns[loop.index])}}">{{amount(row[key])}}</td>{% endfor %}</tr>
+              {% endfor %}
+              </tbody>
+            </table></div>
+            {% if row.batches %}
+              <details id="{{rid}}-batches"><summary id="{{rid}}-batch-summary">{{ft('Batches')}} · {{row.batches|length}}</summary>
+              <div class="hc-table-wrap"><table id="{{rid}}-batch-table" class="erp-table hc-table hc-batches">
+                <thead><tr>{% for title in ['Batch','MFG','EXP','Quarantine','Released','Remaining','Dispatched','Received'] %}<th>{{ft(title)}}</th>{% endfor %}</tr></thead>
+                <tbody>
+                {% for b in row.batches %}
+                  <tr id="{{rid}}-batch-{{b.id}}">
+                    <td data-caption="{{ft('Batch')}}">{{b.number}}{% if b.held %} · {{ft('Quality Hold')}}{% endif %}</td><td data-caption="{{ft('MFG')}}">{{b.mfg}}</td><td data-caption="{{ft('EXP')}}">{{b.exp}}</td>
+                    <td data-caption="{{ft('Quarantine')}}">{{amount(b.quarantine)}}</td><td data-caption="{{ft('Released')}}">{{amount(b.released)}}</td><td data-caption="{{ft('Remaining')}}">{{amount(b.remaining)}}</td><td data-caption="{{ft('Dispatched')}}">{{amount(b.dispatched)}}</td>
+                    <td data-caption="{{ft('Received')}}">{{amount(b.received) if b.received_known else '—'}}</td>
+                  </tr>
+                {% endfor %}
+                </tbody>
+              </table></div></details>
+            {% endif %}
+            {% for l in row.loads %}
+              <details id="{{rid}}-load-{{l.id}}"><summary id="{{rid}}-load-{{l.id}}-summary">{{l.ref}} · {{amount(l.qty)}} {{uom(row)}} · {{label(l.status)}}</summary>
+                <p>{{l.destination}} · {{l.dispatched or l.planned}} · {{ft('ETA')}} {{l.eta}} · {{l.carrier}} {{l.driver}} {{l.vehicle}}</p>
+                <p>{{l.batches}}{% if l.delivered_at %} · {{ft('Delivered')}} {{l.delivered_at}}{% endif %}</p>
+                <div class="hc-table-wrap"><table id="{{rid}}-load-{{l.id}}-receipt" class="erp-table hc-table">
+                  <thead><tr>{% for title in ['Received','Accepted','Damaged','Missing','Disputed','Rejected'] %}<th>{{ft(title)}}</th>{% endfor %}</tr></thead>
+                  <tbody><tr>{% for key in ['received','good','damage','missing','disputed','rejected'] %}<td data-caption="{{ft('Accepted' if key=='good' else 'Damaged' if key=='damage' else key|title)}}">{{amount(l[key])}}</td>{% endfor %}</tr></tbody>
+                </table></div>
+                {% if l.reason %}<p>{{l.reason}}</p>{% endif %}{% if l.resolution %}<p>{{ft('Proposed resolution')}} · {{l.resolution}}</p>{% endif %}
+              </details>
+            {% endfor %}
+          </td></tr>
+        </tbody>
+      {% endfor %}
+    </table></div>
+    {% endif %}
+
+    {% if delivery_total %}
+      <details id="{{root}}-deliveries">
+        <summary id="{{root}}-deliveries-toggle">{{ft('Delivery requests')}} · {{delivery_total}}</summary>
+        <div class="hc-table-wrap"><table id="{{root}}-delivery-history" class="erp-table hc-table hc-history">
+          <thead><tr>{% for title in ['Item','Reference','Quantity','Desired date','Status','Remarks'] %}<th>{{ft(title)}}</th>{% endfor %}</tr></thead>
+          <tbody>
+          {% for dr in delivery_rows %}
+            {% set row=lines.get(dr.line_id|string) %}
+            <tr id="{{root}}-item-{{dr.line_id}}-delivery-history-{{dr.id}}">
+              <td>{{row.name if row else '—'}}</td><td data-caption="{{ft('Reference')}}">#{{dr.id}}</td><td data-caption="{{ft('Quantity')}}">{{amount(dr.qty)}} {{uom(row) if row else ''}}</td>
+              <td data-caption="{{ft('Desired date')}}">{{dr.desired}}</td><td data-caption="{{ft('Status')}}">{{ft('Dispatched') if dr.state=='ACCEPTED' and dr.fulfilled_qty>=dr.qty else ft('Partially Dispatched') if dr.state=='ACCEPTED' and dr.fulfilled_qty else ft('Pending') if dr.state=='ACCEPTED' else label(dr.state)}}{% if dr.fulfilled_qty %}<small>{{amount(dr.fulfilled_qty)}} / {{amount(dr.qty)}}</small>{% endif %}</td><td data-caption="{{ft('Remarks')}}">{{dr.reason or '—'}}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table></div>
+        <div id="{{root}}-delivery-pager" class="hc-pager">
+          <span>{{delivery_page}} / {{delivery_pages}}</span>
+          <button id="{{root}}-delivery-prev" class="btn btn-secondary" type="button" data-delivery-page="{{delivery_page-1}}" {{'disabled' if delivery_page<=1}}>{{ft('Previous')}}</button>
+          <button id="{{root}}-delivery-next" class="btn btn-secondary" type="button" data-delivery-page="{{delivery_page+1}}" {{'disabled' if delivery_page>=delivery_pages}}>{{ft('Next')}}</button>
+          <label>{{ft('Page size')}}<input id="{{root}}-delivery-size" data-delivery-size type="number" min="1" max="100" value="{{delivery_size}}"></label>
+        </div>
+      </details>
+    {% endif %}
+  {% endif %}
+</section>

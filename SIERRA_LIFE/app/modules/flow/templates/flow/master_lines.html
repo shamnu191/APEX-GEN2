@@ -1,0 +1,105 @@
+{% extends 'flow/_register_window.html' if request.headers.get('X-Apex-Material')=='window' else 'flow/base.html' %}
+{% from 'flow/macros.html' import pager with context %}
+{% block head_flow %}
+<link rel="stylesheet" href="{{url_for('static',filename='css/ff-lines.css')}}?v=0310">
+<link rel="stylesheet" href="{{url_for('static',filename='css/flow_registers.css')}}?v=0312">
+{% endblock %}
+{% block flow %}
+<section class="ff-card panel ff-register" id="ff-lines">
+  <div class="ff-register-head ff-toolbar">
+    <h2 id="ff-lines-title">{{title}}</h2>
+    {% if editable %}<button class="ff-btn" type="button" id="ff-line-add">{{tr('＋ Add production line','＋ إضافة خط إنتاج')}}</button>{% endif %}
+  </div>
+  <form id="ff-lines-search" class="ff-toolbar">
+    <label style="flex:1 1 180px">{{tr('Line code or name','رمز الخط أو اسمه')}}<input type="search" id="ff-line-query" name="q" maxlength="120" value="{{request.args.get('q','')}}"></label>
+    <label>{{tr('Status','الحالة')}}<select name="status" id="ff-line-status">
+      <option value="active" {{'selected' if status=='active'}}>{{tr('Active','نشط')}}</option>
+      <option value="inactive" {{'selected' if status=='inactive'}}>{{tr('Inactive','غير نشط')}}</option>
+      <option value="all" {{'selected' if status=='all'}}>{{tr('All','الكل')}}</option>
+    </select></label>
+    <label>{{tr('Sort','ترتيب')}}<select name="sort" id="ff-line-sort">
+      <option value="newest" {{'selected' if sort=='newest'}}>{{tr('Newest','الأحدث')}}</option>
+      <option value="oldest" {{'selected' if sort=='oldest'}}>{{tr('Oldest','الأقدم')}}</option>
+      <option value="name" {{'selected' if sort=='name'}}>{{tr('Name','الاسم')}}</option>
+    </select></label>
+    <input type="hidden" id="ff-lines-size" name="size" value="{{records.per_page}}">
+    <button id="ff-line-filter" class="ff-btn">{{tr('Search','بحث')}}</button>
+    <a id="ff-line-clear" class="ff-secondary" href="{{url_for('flow.production_lines')}}">{{tr('Clear','مسح')}}</a>
+  </form>
+  <p id="ff-line-saved" class="ff-badge ff-ok" role="status" hidden>{{tr('Production line saved.','تم حفظ خط الإنتاج.')}}</p>
+  <div id="ff-line-register">
+    <div class="ff-scroll table-wrap">
+      <table id="ff-lines-table" class="ff-table erp-table" data-layout-key="flow.production_lines" data-layout-label="Production Lines" data-layout-workspaces="life" data-layout-module="Master Data" data-layout-submodule-id="flow.production_lines" data-layout-permissions="flow_lines,flow_planner">
+        <thead><tr><th id="ff-lines-code" data-layout-column="code" data-layout-label="Line code" data-layout-width="140" data-layout-required="true">{{tr('Line code','رمز الخط')}}</th><th id="ff-lines-name" data-layout-column="name" data-layout-label="Line name" data-layout-width="280" data-layout-required="true">{{tr('Line name','اسم الخط')}}</th>
+          <th id="ff-lines-staff" data-layout-column="staff" data-layout-label="Assignments" data-layout-width="120" data-layout-required="false">{{tr('Assignments','التعيينات')}}</th><th id="ff-lines-active" data-layout-column="active" data-layout-label="Status" data-layout-width="104" data-layout-required="false">{{tr('Status','الحالة')}}</th><th id="ff-lines-actions" data-layout-column="actions" data-layout-label="Actions" data-layout-width="230" data-layout-required="true">{{tr('Actions','الإجراءات')}}</th></tr></thead>
+        <tbody>
+        {% for line in records.items %}
+          <tr id="ff-line-{{line.id}}">
+            <td><bdi>{{line.code}}</bdi></td><td>{{line.name}}</td><td>{{counts.get(line.id,0)}}</td>
+            <td><span class="ff-badge {{'ff-ok' if line.active else 'ff-warn'}}">{{tr('Active','نشط') if line.active else tr('Inactive','غير نشط')}}</span></td>
+            <td>
+            {% if editable %}
+              <button type="button" class="ff-secondary" id="ff-line-edit-{{line.id}}" data-line-id="{{line.id}}" data-code="{{line.code}}" data-name="{{line.name}}" data-active="{{1 if line.active else 0}}" data-snapshot="{{line.updated_at.isoformat()}}">{{tr('Edit line and staff','تعديل الخط والموظفين')}}</button>
+            {% endif %}
+            {% if can('planner',line_id=line.id) %}
+              <a class="ff-secondary" id="ff-line-calendar-{{line.id}}" href="{{url_for('flow.production_schedule_history',line_id=line.id,_anchor='cal-setup')}}">{{tr('Calendar','التقويم')}}</a>
+            {% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr id="ff-lines-empty"><td colspan="5">{{tr('No production lines match these filters.','لا توجد خطوط مطابقة.')}}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {{pager(records)}}
+  </div>
+</section>
+{% if editable %}
+<dialog id="ff-line-dialog" aria-labelledby="ff-line-heading" data-lookup="{{url_for('flow.line_staff')}}">
+  <form id="ff-line-form" method="post" action="{{url_for('flow.master_save_line')}}">
+    <input type="hidden" name="csrf_token" value="{{csrf_token()}}" id="ff-line-token">
+    <input type="hidden" name="id" id="ff-line-id"><input type="hidden" name="snapshot" id="ff-line-snapshot">
+    <input type="hidden" name="staff_loaded" id="ff-staff-loaded" value="0">
+    <div class="ff-toolbar"><h2 id="ff-line-heading" data-new="{{tr('Add production line','إضافة خط إنتاج')}}" data-edit="{{tr('Edit production line','تعديل خط الإنتاج')}}"></h2>
+      <button class="ff-secondary" id="ff-line-close" type="button" aria-label="{{tr('Close','إغلاق')}}">×</button></div>
+    <div id="ff-line-fields" class="ff-fields">
+      <label>{{tr('Line code','رمز الخط')}}<input name="code" required maxlength="40" id="ff-line-code" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,39}" dir="ltr"></label>
+      <label>{{tr('Line name','اسم الخط')}}<input name="name" required maxlength="120" id="ff-line-name"></label>
+      <label><input type="checkbox" id="ff-line-active" name="active" value="1" checked> {{tr('Active','نشط')}}</label>
+    </div>
+    <div class="ff-toolbar">
+      <label style="flex:1 1 180px">{{tr('Assigned staff','الموظفون المعيّنون')}}
+        <input type="search" id="ff-staff-query" maxlength="120" autocomplete="off" placeholder="{{tr('Name, username or account ID','الاسم أو اسم المستخدم أو رقم الحساب')}}">
+      </label>
+      <button class="ff-secondary" type="button" id="ff-staff-search">{{tr('Search','بحث')}}</button>
+      <button class="ff-secondary" type="button" id="ff-staff-clear">{{tr('Clear','مسح')}}</button>
+    </div>
+    <p class="ff-error" id="ff-staff-unavailable" hidden>{{tr('Some previous users no longer have access. Saving will retire those assignments.','فقد بعض الموظفين صلاحية الدخول. سيؤدي الحفظ إلى إنهاء تلك التعيينات.')}}</p>
+    <div class="ff-grid" id="ff-staff-grid">
+      <section id="ff-staff-available">
+        <label class="ff-inline"><input id="ff-staff-all" type="checkbox">{{tr('Select all on page','تحديد كل الصفحة')}}</label>
+        <div id="ff-staff-list" class="ff-staff-list"></div>
+      </section>
+      <section id="ff-staff-selection">
+        <div class="ff-inline"><strong>{{tr('Selected','المحددون')}} · <span id="ff-staff-count" aria-live="polite">0</span></strong>
+          <button type="button" id="ff-staff-every" class="ff-secondary" hidden>{{tr('Select all matches','تحديد كل النتائج')}}</button></div>
+        <div id="ff-staff-selected" class="ff-staff-list"></div>
+      </section>
+    </div>
+    <div id="ff-staff-pages" class="ff-toolbar">
+      <button class="ff-secondary" type="button" id="ff-staff-prev">{{tr('Previous','السابق')}}</button><span id="ff-staff-page"></span>
+      <button class="ff-secondary" type="button" id="ff-staff-next">{{tr('Next','التالي')}}</button>
+      <label class="ff-inline" style="margin-inline-start:auto">{{tr('Rows','صفوف')}}<input id="ff-staff-size" type="number" min="1" max="100" value="10" style="width:66px" title="{{tr('Press Enter to apply','اضغط على إدخال للتطبيق')}}"></label>
+    </div>
+    <p id="ff-line-status-text" hidden class="ff-muted">{{tr('Existing module permissions still apply.','تبقى صلاحيات الوحدات الحالية سارية.')}}</p>
+    <p id="ff-line-message" class="ff-error" role="alert" hidden></p>
+    <div class="ff-toolbar" style="justify-content:flex-end">
+      <button type="button" class="ff-secondary" id="ff-line-cancel">{{tr('Cancel','إلغاء')}}</button>
+      <button type="submit" id="ff-line-save" class="ff-btn" disabled>{{tr('Save line','حفظ الخط')}}</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}
+{% block scripts_flow %}{% if editable %}<script src="{{url_for('static',filename='js/ff-lines.js')}}?v=0312" defer></script>{% endif %}<script src="{{url_for('static',filename='js/flow_registers.js')}}?v=0319" defer></script>{% endblock %}

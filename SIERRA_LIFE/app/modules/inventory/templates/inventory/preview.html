@@ -2,17 +2,18 @@
 {% block title %}Inventory Import {{ 'Result' if import_complete else 'Preview' }} · {{ app_name }}{% endblock %}
 {% block page_heading %}Inventory Import {{ 'Result' if import_complete else 'Preview' }}{% endblock %}
 {% block content %}
+<div id="inventory-upload-preview" dir="{{ 'rtl' if rtl else 'ltr' }}">
 <div class="preview-metrics">
   <article><span>Item / Batch Groups</span><strong>{{ preview.display_groups|length }}</strong></article>
-  <article><span>Valid Receipts</span><strong>{{ preview.valid_count }}</strong></article>
-  <article><span>{{ 'Imported' if import_complete else 'Invalid Receipts' }}</span><strong>{{ imported_count if import_complete else preview.invalid_count }}</strong></article>
+  <article><span>Valid Groups</span><strong>{{ preview.valid_count }}</strong></article>
+  <article><span>{{ 'Imported' if import_complete else 'Invalid Groups' }}</span><strong>{{ imported_count if import_complete else preview.invalid_count }}</strong></article>
 </div>
 <section class="panel inventory-import-summary-panel">
   <div class="panel-head">
     <div>
       <p class="eyebrow">{{ 'Import complete' if import_complete else 'Validation result' }}</p>
       <h2>{{ 'Inventory imported successfully' if import_complete else 'Review Item / Batch summary' }}</h2>
-      <p>Location Quantity is the only uploaded stock quantity. Exact physical Location rows remain separate in PostgreSQL and can be reviewed from each summary.</p>
+      <p>{{ tr('Review exact quantities and locations. Eligible raw materials become available for production when this receipt is confirmed.','راجع الكميات والمواقع الفعلية. تصبح المواد الخام المؤهلة متاحة للإنتاج بعد تأكيد الاستلام.') }}</p>
     </div>
     <div class="toolbar-actions">
       {% if import_complete %}
@@ -24,7 +25,7 @@
           <form method="post" action="{{ url_for('inventory.confirm_upload') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="preview_token" value="{{ preview_token }}">
-            <button class="btn btn-primary" type="submit">Confirm {{ preview.valid_count }} Valid Receipt{% if preview.valid_count != 1 %}s{% endif %}</button>
+            <button id="inventory-upload-confirm" class="btn btn-primary" type="submit">Confirm {{ preview.valid_count }} Valid Group{% if preview.valid_count != 1 %}s{% endif %}</button>
           </form>
         {% endif %}
       {% endif %}
@@ -41,10 +42,10 @@
             <small>Batch {{ group.batch or '—' }} · MFG {{ group.mfg_date|upload_date }} · EXP {{ group.exp_date|upload_date }}</small>
           </div>
           <div class="inventory-import-group-stats">
-            <span><small>Total Quantity</small><strong>{{ '{:,}'.format(group.total_qty) }} pcs</strong></span>
+            <span><small>{{ tr('Total Quantity','إجمالي الكمية') }}</small><strong>{{ group.total_qty|stock_amount }} {{ group.stock_unit }}</strong></span>
             <span><small>Locations</small><strong>{{ group.location_count }}</strong></span>
           </div>
-          <button class="btn btn-ghost btn-small" type="button" data-preview-locations="preview-locations-{{ loop.index }}">View Locations</button>
+          <button class="btn btn-ghost btn-small" type="button" id="inventory-preview-open-{{ group.rows[0].excel_row }}" data-preview-locations="preview-locations-{{ loop.index }}">{{ tr('View Locations','عرض المواقع') }}</button>
         </div>
         {% if not group.valid %}
           <div class="validation-errors inventory-import-errors">{% for error in group.errors %}<span>{{ error }}</span>{% endfor %}</div>
@@ -60,12 +61,13 @@
 <div class="erp-modal" id="inventoryPreviewLocationsModal" aria-hidden="true" role="dialog" aria-modal="true">
   <div class="erp-modal-backdrop" data-preview-location-close></div>
   <div class="erp-modal-card inventory-preview-location-modal">
-    <header class="erp-modal-header"><div><p class="eyebrow">Inventory Upload</p><h2 id="previewLocationTitle">Physical Locations</h2></div><button class="modal-close-button" type="button" data-preview-location-close>×</button></header>
+    <header class="erp-modal-header"><div><p class="eyebrow">Inventory Upload</p><h2 id="previewLocationTitle">Physical Locations</h2></div><button id="inventory-upload-preview-close" class="modal-close-button" type="button" data-preview-location-close>×</button></header>
     <div class="erp-modal-body">
       <div class="table-wrap"><table data-layout-key="inventory.preview.previewlocationtitle" class="erp-table" data-layout-module="Inventory" data-layout-label="Upload Location Preview" data-layout-permissions="inventory" data-layout-workspaces="life" data-layout-access-rules="[[&quot;inventory&quot;,&quot;edit&quot;]]"><thead><tr><th data-layout-column="location" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Location</th><th data-layout-column="location_qty" class="quantity-cell" data-layout-min-width="72" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Location Quantity</th><th data-layout-column="validation" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Validation</th></tr></thead><tbody id="previewLocationRows"></tbody></table></div>
     </div>
-    <footer class="erp-modal-footer"><div></div><button class="btn btn-primary" type="button" data-preview-location-close>Close</button></footer>
+    <footer class="erp-modal-footer"><div></div><button id="inventory-upload-location-close" class="btn btn-primary" type="button" data-preview-location-close>Close</button></footer>
   </div>
+</div>
 </div>
 {% endblock %}
 {% block extra_scripts %}
@@ -93,8 +95,13 @@
       const qtyCell = document.createElement('td');
       qtyCell.className = 'quantity-cell';
       const qtyStrong = document.createElement('strong');
-      qtyStrong.textContent = `${Number(row.location_qty || 0).toLocaleString()} pcs`;
+      qtyStrong.textContent = `${row.location_qty || "—"} ${row.stock_unit || "pcs"}`;
       qtyCell.appendChild(qtyStrong);
+      if (row.raw_material) {
+        const detail = document.createElement('small');
+        detail.textContent = [row.received_on, [row.entered_qty,row.entered_unit].filter(Boolean).join(' '),row.receipt_reference].filter(Boolean).join(' · ');
+        qtyCell.appendChild(detail);
+      }
       const statusCell = document.createElement('td');
       if ((row.errors || []).length) {
         (row.errors || []).forEach((error) => {

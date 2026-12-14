@@ -1,23 +1,27 @@
-/* APEX centralized trusted-device business cache, build 0304.
+/* APEX centralized trusted-device business cache, build 0311.
  * IndexedDB contains authorized read-only query windows. Every reuse first checks
  * the live authorization context. PostgreSQL transactions remain authoritative.
  * Only explicitly registered read policies can be persisted; writes are never
  * queued or replayed. No credentials, tokens or unknown responses are stored. */
 (() => {
   'use strict';
+  if (window.ApexBrowserCache) return;
   const config = window.APEX_BROWSER_CACHE_CONFIG || {};
   const workspace = config.workspace || document.documentElement.dataset.workspace || 'healthcare';
   const sessionUrl = config.sessionUrl || '/ui/browser-cache/session';
   const lookupBase = config.lookupBase || '/ui/browser-cache/lookup/';
   const logoutPath = config.logoutPath || '/auth/logout';
   const DB_NAME = 'apex-gen2-approved-lookups', DB_VERSION = 2;
-  const CAPACITIES_MB = Object.freeze([10,25,50,100,250,500]);
-  const DEFAULT_MB = 50, MAX_AGE = 24 * 60 * 60 * 1000;
+  const CAPACITIES_MB = Object.freeze([10,25,50,100,250,500,1024,2048,5120,10240]);
+  const DEFAULT_MB = 10240, MAX_AGE = 24 * 60 * 60 * 1000;
   const networkFetch = window.fetch.bind(window);
   const lifecycle = new AbortController();
   const listen=(target,name,fn,options={})=>target.addEventListener(name,fn,{...(typeof options==='boolean'?{capture:options}:options),signal:lifecycle.signal});
   let contextETag='',contextTokenUpdatedAt=0;
-  let capacityMB = DEFAULT_MB, effectiveBytes = DEFAULT_MB * 1024 * 1024, capacityOwner=null, quotaOwner=null;
+  let capacityMB = DEFAULT_MB, effectiveBytes = DEFAULT_MB * 1024 * 1024, capacityOwner=null, deviceBytes=DEFAULT_MB*1048576;
+  const DEVICE_CAPACITY_KEY = 'apex.business-cache.device-capacity.v1';
+  const EVICTION_BATCH = 128;
+  let quotaCheckedAt=0, browserQuota=null, browserUsage=null, pressureBytes=null, pressureUntil=0, quotaFlight=null;
   let controlFlight = null, retainedPartition = null;
   const businessPending = new Map();
   const sensitiveFields = new Set(['password','password_hash','temporary_password','temp_password','secret','secret_key',
@@ -93,7 +97,7 @@
     });
     return databaseFlight;
   }
-  async function storage(action, write = false) {
+  async function storage(action, write = false, allowQuota = false) {
     const db = await dbOpen();
     if (!db) return null;
     return new Promise(resolve => {
@@ -103,28 +107,41 @@
       try {
         tx = db.transaction(['windows','metadata','accounting'], write ? 'readwrite' : 'readonly');
         tx.oncomplete = () => finish(value);
-        tx.onabort = tx.onerror = () => { failure(); finish(null); };
+        tx.onabort = () => {
+          if(allowQuota && tx.error?.name==='QuotaExceededError'){finish({quotaExceeded:true});return;}
+          failure();finish(null);
+        };
+        tx.onerror = () => {}; // The abort event reports the transaction outcome once.
         action(tx.objectStore('windows'), result => { value = result; }, tx.objectStore('metadata'),tx.objectStore('accounting')); 
       } catch (_) { failure(); finish(null); }
     });
   }
   const readWindow = key => storage((store, done) => { const req = store.get(key); req.onsuccess = () => done(req.result || null); });
   async function sweep(predicate) {
-    return storage((store, done, metadata, accounting) => {
-      const totals=accounting.get('total');
-      totals.onsuccess=()=>{
-        const total=totals.result||{key:'total',bytes:0,queries:0};
-        let count = 0; const req = metadata.openCursor();
-        req.onsuccess = () => { const cursor = req.result;
-          if (!cursor) { accounting.put(total);done(count); return; }
-          if (predicate(cursor.value)) {
-            total.bytes=Math.max(0,total.bytes-(Number(cursor.value.bytes)||0));total.queries=Math.max(0,total.queries-1);
-            store.delete(cursor.key); cursor.delete(); count += 1;
-          }
-          cursor.continue();
+    let after=null, removed=0, more=true;
+    while(more && !storageFailed){
+      const batch=await storage((store,done,metadata,accounting)=>{
+        const totals=accounting.get('total');
+        totals.onsuccess=()=>{
+          const total=totals.result||{key:'total',bytes:0,queries:0};
+          let count=0, scanned=0, last=after;
+          const req=metadata.openCursor(after===null?null:IDBKeyRange.lowerBound(after,true));
+          req.onsuccess=()=>{const cursor=req.result;
+            if(!cursor || scanned===EVICTION_BATCH){accounting.put(total);done({more:!!cursor,after:last,count});return;}
+            last=cursor.key;scanned++;
+            if(predicate(cursor.value)){
+              total.bytes=Math.max(0,total.bytes-(Number(cursor.value.bytes)||0));total.queries=Math.max(0,total.queries-1);
+              store.delete(cursor.key);cursor.delete();count++;
+            }
+            cursor.continue();
+          };
         };
-      };
-    }, true);
+      },true);
+      if(!batch)return removed;
+      removed+=batch.count;after=batch.after;more=batch.more;
+      if(more)await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    return removed;
   }
   async function retainOnly(ctx) {
     const active = partition(ctx);
@@ -138,19 +155,30 @@
     }) || {queries:0,bytes:0};
   }
   async function trimToLimit(limit=effectiveBytes) {
-    return storage((store,done,metadata,accounting)=>{
-      const req=accounting.get('total');
-      req.onsuccess=()=>{
-        const total=req.result||{key:'total',bytes:0,queries:0};
-        if(total.bytes<=limit){done(total.bytes);return;}
-        const oldest=metadata.index('accessed').openCursor();
-        oldest.onsuccess=()=>{const item=oldest.result;
-          if(!item || total.bytes<=limit){accounting.put(total);done(total.bytes);return;}
-          total.bytes=Math.max(0,total.bytes-(Number(item.value.bytes)||0));total.queries=Math.max(0,total.queries-1);
-          store.delete(item.primaryKey);item.delete();stats.evictions+=1;item.continue();
+    limit=Math.max(0,limit);
+    let more=true, bytes=0;
+    while(more && !storageFailed){
+      const batch=await storage((store,done,metadata,accounting)=>{
+        const req=accounting.get('total');
+        req.onsuccess=()=>{
+          const total=req.result||{key:'total',bytes:0,queries:0};
+          if(total.bytes<=limit){done({bytes:total.bytes,more:false});return;}
+          let count=0;
+          const oldest=metadata.index('accessed').openCursor();
+          oldest.onsuccess=()=>{const item=oldest.result;
+            if(!item || total.bytes<=limit || count===EVICTION_BATCH){
+              accounting.put(total);done({bytes:total.bytes,more:!!item&&total.bytes>limit});return;
+            }
+            total.bytes=Math.max(0,total.bytes-(Number(item.value.bytes)||0));total.queries=Math.max(0,total.queries-1);
+            store.delete(item.primaryKey);item.delete();stats.evictions++;count++;item.continue();
+          };
         };
-      };
-    },true);
+      },true);
+      if(!batch)return null;
+      bytes=batch.bytes;more=batch.more;
+      if(more)await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    return bytes;
   }
   async function touchWindow(row) {
     await storage((_store,done,metadata)=>{
@@ -162,23 +190,37 @@
   const sizePreferenceKey=ctx=>`apex.business-cache.capacity.${encodeURIComponent(ownerKey(ctx))}`;
   function loadCapacity(ctx) {
     const previous=capacityMB,owner=ownerKey(ctx);
-    try {const choice=Number(window.localStorage.getItem(sizePreferenceKey(ctx)));
-      capacityMB=CAPACITIES_MB.includes(choice)?choice:DEFAULT_MB;
-    } catch (_) {capacityMB=DEFAULT_MB;}
-    if(owner!==capacityOwner || previous!==capacityMB)effectiveBytes=capacityMB*1024*1024;
-    else effectiveBytes=Math.min(effectiveBytes||capacityMB*1024*1024,capacityMB*1024*1024);
+    try {
+      // The old owner preference is shared by both workspace identities. Keep
+      // a deliberate smaller choice on upgrade. Defaults were never persisted.
+      const saved=window.localStorage.getItem(DEVICE_CAPACITY_KEY);
+      const legacy=Number(window.localStorage.getItem(sizePreferenceKey(ctx)));
+      const choice=Number(saved);
+      capacityMB=CAPACITIES_MB.includes(legacy)?legacy:CAPACITIES_MB.includes(choice)?choice:DEFAULT_MB;
+      deviceBytes=(CAPACITIES_MB.includes(choice)?choice:capacityMB)*1048576;
+      if(saved===null && CAPACITIES_MB.includes(legacy))window.localStorage.setItem(DEVICE_CAPACITY_KEY,String(legacy));
+    } catch (_) {capacityMB=DEFAULT_MB;deviceBytes=DEFAULT_MB*1048576;}
+    if(owner!==capacityOwner || previous!==capacityMB){effectiveBytes=Math.min(deviceBytes,capacityMB*1024*1024);quotaCheckedAt=0;pressureBytes=null;}
     capacityOwner=owner;
   }
-  async function respectQuota() {
-    effectiveBytes=capacityMB*1024*1024;
-    try {
-      if(navigator.storage?.estimate){
-        const estimate=await navigator.storage.estimate();const current=await metadataUsage();
-        if(Number.isFinite(estimate.quota) && Number.isFinite(estimate.usage))
-          effectiveBytes=Math.min(effectiveBytes,Math.max(0,Math.floor((estimate.quota-estimate.usage+current.bytes)*0.9)));
-      }
-    }catch(_){/* IndexedDB quota errors still fall back to online reads. */}
-    return effectiveBytes;
+  async function respectQuota(force=false) {
+    if(quotaFlight)return quotaFlight;
+    if(!force && Date.now()-quotaCheckedAt<30000)return effectiveBytes;
+    quotaFlight=(async()=>{
+      let budget=Math.min(deviceBytes,capacityMB*1024*1024);
+      if(Date.now()>=pressureUntil)pressureBytes=null;
+      try {
+        if(navigator.storage?.estimate){
+          const estimate=await navigator.storage.estimate(),current=await metadataUsage();
+          if(Number.isFinite(estimate.quota) && Number.isFinite(estimate.usage)){
+            browserQuota=estimate.quota;browserUsage=estimate.usage;
+            budget=Math.min(budget,Math.max(0,Math.floor((estimate.quota-estimate.usage+current.bytes)*0.9)));
+          }
+        }
+      }catch(_){/* Quota exceptions still preserve the live-data response. */}
+      effectiveBytes=Math.min(budget,pressureBytes??budget);quotaCheckedAt=Date.now();return effectiveBytes;
+    })().finally(()=>{quotaFlight=null;});
+    return quotaFlight;
   }
   async function windowChecksum(row) {
     // A signed server cursor describes the server's former window, not whatever
@@ -196,22 +238,41 @@
     row.checksum=await windowChecksum(row);
     if(!row.checksum || expectedEpoch!==epoch || expectedDatasetEpoch!==(datasetEpochs.get(row.dataset)||0) || endingSession)return;
     row.bytes = new TextEncoder().encode(JSON.stringify(row)).length;
+    await respectQuota();
     if (row.bytes > Math.min(effectiveBytes,8*1024*1024)) return;
-    await storage((store, done, metadata, accounting) => {
-      if(expectedEpoch!==epoch || expectedDatasetEpoch!==(datasetEpochs.get(row.dataset)||0) || endingSession || !enabled){done(false);return;}
-      const prior=metadata.get(row.key);
-      prior.onsuccess=()=>{
-        const amount=accounting.get('total');
-        amount.onsuccess=()=>{
-          const total=amount.result||{key:'total',bytes:0,queries:0};
-          total.bytes=Math.max(0,total.bytes-(Number(prior.result?.bytes)||0))+row.bytes;
-          if(!prior.result)total.queries+=1;
-          store.put(row);metadata.put({key:row.key,partition:row.partition,owner:ownerKey(ctx),workspace:ctx.workspace,deployment:String(ctx.deployment),dataset:row.dataset,bytes:row.bytes,
-            accessed:row.accessed,validatedAt:row.validatedAt});accounting.put(total);done(true);
+    const save=async()=>{
+      // Evict before writing. The final transaction independently checks the
+      // single origin accounting row, so concurrent tabs cannot overspend it.
+      await trimToLimit(Math.max(0,effectiveBytes-row.bytes));
+      return storage((store, done, metadata, accounting) => {
+        if(expectedEpoch!==epoch || expectedDatasetEpoch!==(datasetEpochs.get(row.dataset)||0) || endingSession || !enabled){done(false);return;}
+        const prior=metadata.get(row.key);
+        prior.onsuccess=()=>{
+          const amount=accounting.get('total');
+          amount.onsuccess=()=>{
+            const total=amount.result||{key:'total',bytes:0,queries:0};
+            const bytes=Math.max(0,total.bytes-(Number(prior.result?.bytes)||0))+row.bytes;
+            let currentBudget=effectiveBytes;
+            try{const size=Number(localStorage.getItem(DEVICE_CAPACITY_KEY));if(CAPACITIES_MB.includes(size))currentBudget=Math.min(currentBudget,size*1048576);}catch(_){}
+            if(bytes>currentBudget){done(false);return;}
+            total.bytes=bytes;if(!prior.result)total.queries++;
+            store.put(row);metadata.put({key:row.key,partition:row.partition,owner:ownerKey(ctx),workspace:ctx.workspace,deployment:String(ctx.deployment),dataset:row.dataset,bytes:row.bytes,
+              accessed:row.accessed,validatedAt:row.validatedAt});accounting.put(total);done(true);
+          };
         };
-      };
-    }, true);
-    await trimToLimit(); updateControls();
+      },true,true);
+    };
+    let result=await save();
+    if(result?.quotaExceeded){
+      // A stale browser estimate can overstate free storage. Free a bounded
+      // share, retry once, and continue with the already received live result.
+      const current=await metadataUsage();
+      pressureBytes=Math.max(0,Math.min(effectiveBytes,Math.floor(current.bytes*0.75)));pressureUntil=Date.now()+60000;
+      await respectQuota(true);await trimToLimit();stats.onlineFallbacks++;
+      if(row.bytes<=effectiveBytes)result=await save();
+      if(result?.quotaExceeded)storageMessage='Browser storage is full. New data is read online until space is available.';
+    }
+    updateControls();
   }
   function normalizeContext(data) {
     if (!data || data.ok === false || !/^\d+$/.test(String(data.user_id || '')) ||
@@ -256,7 +317,7 @@
         // Purge foreign shared identities and obsolete current-workspace grants.
         // Other authorized workspace snapshots remain dormant until reverified.
         await retainOnly(next);
-        if(enabled && quotaOwner!==ownerKey(next)){await respectQuota();quotaOwner=ownerKey(next);}
+        if(enabled)await respectQuota();
         if (!enabled) await sweep(row=>next.enabled===false || row.workspace===next.workspace);
         updateControls(); return next;
       } catch (error) {
@@ -870,7 +931,7 @@
     delete window.ApexBrowserCache;
   }
   async function clearData(broadcast = true) {
-    epoch += 1;retainedPartition=null;watchedReads.clear();
+    epoch += 1;retainedPartition=null;watchedReads.clear();pressureBytes=null;quotaCheckedAt=0;
     event('apex:lookup-cache-invalidated',{reason:'cleared'});
     event('apex:business-cache-invalidated',{reason:'cleared'});
     if (broadcast) announce({type:'clear'});
@@ -917,15 +978,17 @@
   }
   async function usage() {
     const amounts=(!context || !enabled || storageFailed)?{queries:0,bytes:0}:await metadataUsage();
-    return {...amounts,max_bytes:capacityMB*1024*1024,effective_max_bytes:effectiveBytes,capacity_mb:capacityMB};
+    if(enabled && !storageFailed)await respectQuota();
+    return {...amounts,device_limit_bytes:deviceBytes,browser_quota_bytes:browserQuota,browser_usage_bytes:browserUsage,max_bytes:capacityMB*1024*1024,effective_max_bytes:effectiveBytes,capacity_mb:capacityMB};
   }
   async function setCapacity(value) {
     const choice=Number(value);if(!CAPACITIES_MB.includes(choice))throw Error('Choose an available local cache capacity.');
     const ctx=await getContext();
-    try {window.localStorage.setItem(sizePreferenceKey(ctx),String(choice));}
+    try {window.localStorage.setItem(DEVICE_CAPACITY_KEY,String(choice));window.localStorage.setItem(sizePreferenceKey(ctx),String(choice));}
     catch(_){throw Error('This browser cannot save the device cache capacity.');}
-    capacityMB=choice;await respectQuota();await trimToLimit();updateControls();return usage();
+    capacityMB=choice;deviceBytes=choice*1048576;pressureBytes=null;await respectQuota(true);announce({type:'capacity',value:choice});await trimToLimit();updateControls();return usage();
   }
+  function formatStorage(bytes){return bytes>=1073741824?`${(bytes/1073741824).toFixed(2)} GB`:`${(bytes/1048576).toFixed(2)} MB`;}
   function updateControls() {
     const checkbox=document.getElementById('browserCacheTrusted'),status=document.getElementById('browserCacheStatus');
     const size=document.getElementById('browserCacheCapacity');
@@ -935,17 +998,21 @@
       if (!context) status.textContent='Checking the current session and permissions…';
       else if (storageFailed) status.textContent=storageMessage;
       else if (!enabled) status.textContent='Local business-data storage is off. APEX uses current online records.';
+      else if(storageMessage)status.textContent=storageMessage;
       else status.textContent='Enabled on this trusted device. Cached records are read-only and verified against current authorization.';
     }
     const usageLabel=document.getElementById('browserCacheUsage');
     if(usageLabel && !controlFlight){
       controlFlight=usage().then(data=>{
-        usageLabel.textContent=`${(data.bytes/1048576).toFixed(2)} MB used / ${data.capacity_mb} MB maximum · ${data.queries} saved query windows`+
-          (data.effective_max_bytes<data.max_bytes?' · Browser quota may lower the available capacity.':'');
+        usageLabel.textContent=`${formatStorage(data.bytes)} saved · ${formatStorage(data.max_bytes)} configured · ${formatStorage(data.effective_max_bytes)} effective · ${data.queries} saved windows`+
+          (data.browser_quota_bytes!==null?` · Browser storage ${formatStorage(data.browser_usage_bytes)} used / ${formatStorage(data.browser_quota_bytes)} quota`:'');
       }).finally(()=>{controlFlight=null;});
     }
   }
+  async function capacityChanged(){if(!context)return;loadCapacity(context);pressureBytes=null;await respectQuota(true);await trimToLimit();updateControls();}
+  listen(window,'storage',ev=>{if(ev.key===DEVICE_CAPACITY_KEY)void capacityChanged();});
   channel?.addEventListener('message',message=>{
+    if(message.data?.type==='capacity')void capacityChanged();
     if (message.data?.type==='clear') {enabled=false;void clearData(false);}
     if (message.data?.type==='logout') {endingSession=true;enabled=false;void clearData(false);}
     if (message.data?.type==='invalidate' && message.data.workspace===workspace) void invalidate(message.data.datasets||[],false,message.data);
@@ -979,7 +1046,7 @@
   });
   listen(document,'submit',ev=>{
     const form=ev.target;
-    if(!(form instanceof HTMLFormElement) || new URL(form.action,location.href).pathname!==logoutPath || form.dataset.cacheLogoutReady==='1') return;
+    if(!(form instanceof HTMLFormElement) || new URL(form.getAttribute('action')||location.href,location.href).pathname!==logoutPath || form.dataset.cacheLogoutReady==='1') return;
     ev.preventDefault();endingSession=true;enabled=false;epoch+=1;
     event('apex:lookup-cache-invalidated',{reason:'logout'});announce({type:'logout'});
     // Logout continues even when browser storage is blocked. The server also

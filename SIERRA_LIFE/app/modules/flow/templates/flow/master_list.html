@@ -1,0 +1,91 @@
+{% extends 'flow/_register_window.html' if request.headers.get('X-Apex-Material')=='window' else 'flow/base.html' %}
+{% from 'flow/macros.html' import pager with context %}
+{% set fg = kind == 'finished' %}
+{% set state = request.args.get('status','') %}
+{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_master.css')}}?v=0319">
+<link rel="stylesheet" href="{{url_for('static',filename='css/flow_registers.css')}}?v=0312">{% endblock %}
+{% block flow %}
+<section id="ff-master-{{kind}}" class="ff-register panel ff-card">
+  <div class="ff-register-head ff-toolbar">
+    <h2 style="margin-inline-end:auto">{{title}}</h2>
+    {% if editable and not fg %}<a id="ff-add-{{kind}}" data-master-open class="btn btn-primary ff-btn" href="{{url_for('flow.master_details',kind=kind)}}">＋ {{tr('Add material','إضافة مادة')}}</a>
+    <button type="button" id="ff-toggle-import" class="ff-secondary" aria-controls="ff-file-wrapper" aria-expanded="false">{{tr('Upload Excel','رفع إكسل')}}</button>{% endif %}
+    {% if not fg %}<a id="ff-template-{{kind}}" class="ff-secondary" href="{{url_for('flow.master_download',kind=kind,mode='template')}}">{{tr('Template','القالب')}}</a>{% endif %}
+    {% if state != 'unclassified' %}<a id="ff-export-{{kind}}" class="ff-secondary" href="{{url_for('flow.master_download',kind=kind,mode='export',q=request.args.get('q',''),status=state,line_id=request.args.get('line_id',''),bom=request.args.get('bom',''),sort=request.args.get('sort',''))}}">{{tr('Download Excel','تنزيل إكسل')}}</a>{% endif %}
+  </div>
+  {% if editable and not fg %}{% include 'flow/master_upload.html' %}{% endif %}
+  <div id="ff-master-issues">
+  {% if fg and total_issues %}
+  <details id="ff-sync-issues" class="ff-card" open>
+    <summary class="ff-warn">{{tr('Healthcare items requiring review','أصناف الرعاية الصحية التي تتطلب المراجعة')}} · {{total_issues}}</summary>
+    {% for issue in issues %}
+    <form class="ff-toolbar" method="post" id="ff-retry-form-{{issue.id}}" action="{{url_for('flow.retry_product',issue_id=issue.id)}}">
+      <input type="hidden" id="ff-retry-token-{{issue.id}}" name="csrf_token" value="{{csrf_token()}}">
+      <strong dir="auto">{{issue.code}} · {{issue.name}}</strong>
+      <span style="flex:2; min-width:190px">{{issue.problem}}</span>
+      <label>{{tr('Reason','السبب')}}<input id="ff-retry-reason-{{issue.id}}" required name="reason" maxlength="500"></label>
+      <button id="ff-retry-{{issue.id}}" class="ff-secondary">{{tr('Recheck','إعادة التحقق')}}</button>
+    </form>
+    {% endfor %}
+    <div class="ff-toolbar">
+    {% if issue_page>1 %}<a id="ff-issues-previous" href="{{issue_url(issue_page-1)}}">{{tr('Previous','السابق')}}</a>{% endif %}
+    {% if issue_page*records.per_page<total_issues %}<a id="ff-issues-next" href="{{issue_url(issue_page+1)}}">{{tr('Next','التالي')}}</a>{% endif %}
+    </div>
+  </details>
+  {% endif %}
+  </div>
+  <form id="ff-master-filters" class="ff-toolbar" method="get">
+    <label style="flex:2;min-width:190px">{{tr('Search','بحث')}}<input id="ff-master-search" type="search" name="q" maxlength="300" placeholder="{{tr('Code or name','الرمز أو الاسم')}}" value="{{request.args.get('q','')}}"></label>
+    <label>{{tr('Status','الحالة')}}<select name="status" id="ff-master-state">
+    {% for value,label in [('',tr('All classified','كل المصنفات')),('active',tr('Active','نشط')),('inactive',tr('Inactive','غير نشط')),('unclassified',tr('Unclassified','غير مصنف'))] %}
+    {% if (editable and not fg) or value!='unclassified' %}<option value="{{value}}" {{'selected' if value==state}}>{{label}}</option>{% endif %}{% endfor %}
+    </select></label>
+    {% if fg %}
+    <label>{{tr('Production line','خط الإنتاج')}}<select name="line_id" id="ff-master-line">
+    <option value="">{{tr('All lines','كل الخطوط')}}</option>
+    <option value="unassigned" {{'selected' if request.args.get('line_id')=='unassigned'}}>{{tr('Not assigned','غير معيّن')}}</option>
+    {% for line in lines %}<option value="{{line.id}}" {{'selected' if request.args.get('line_id') == line.id|string}}>{{line.name}}</option>{% endfor %}
+    </select></label>
+    <label>{{tr('BOM','قائمة المواد')}}<select name="bom" id="ff-master-bom">
+    {% for value,label in [('',tr('All','الكل')),('draft',tr('Draft','مسودة')),('approved',tr('Approved','معتمد')),('missing',tr('No approved BOM','بدون قائمة معتمدة'))] %}
+    <option value="{{value}}" {{'selected' if request.args.get('bom') == value}}>{{label}}</option>{% endfor %}
+    </select></label>
+    {% endif %}
+    <label>{{tr('Sort','الترتيب')}}<select name="sort" id="ff-master-sort">
+    {% for value,label in [('',tr('Newest','الأحدث')),('old',tr('Oldest','الأقدم')),('code',tr('Code','الرمز'))] %}
+    <option value="{{value}}" {{'selected' if request.args.get('sort') == value}}>{{label}}</option>{% endfor %}
+    </select></label>
+    <input id="ff-master-size" name="size" type="hidden" value="{{records.per_page}}">
+    <button id="ff-master-submit" class="btn btn-primary ff-btn">{{tr('Search','بحث')}}</button>
+    <a id="ff-master-reset" class="ff-secondary" href="{{home}}">{{tr('Clear','مسح')}}</a>
+  </form>
+  <div id="ff-master-grid">
+  <div class="table-wrap ff-scroll"><table id="ff-master-table-{{kind}}" class="erp-table ff-table"
+   data-layout-key="flow.{{kind}}.master" data-layout-module="Master Data"
+   data-layout-permissions="{{'items' if fg else 'flow_raw'}}" data-layout-workspaces="life"
+   data-layout-variants='[{"key":"flow.finished.master","label":"Finished Products","permissions":["items"],"context":{"fg":true}},{"key":"flow.raw.master","label":"Raw Materials","permissions":["flow_raw"],"context":{"fg":false}}]'>
+  <thead><tr><th data-layout-column="item_code" data-layout-width="125" data-layout-label="Code" data-layout-required="true">{{tr('Item code','رمز الصنف') if fg else tr('Material code','رمز المادة')}}</th>
+  <th data-layout-column="item_name" data-layout-width="300" data-layout-label="Name" data-layout-required="true">{{tr('Item name','اسم الصنف') if fg else tr('Material name','اسم المادة')}}</th><th data-layout-column="uom" data-layout-width="120" data-layout-label="Unit" data-layout-required="false">{{tr('Unit','الوحدة')}}</th>
+  {% if fg %}<th data-layout-column="line" data-layout-width="145" data-layout-label="Production line" data-layout-required="false">{{tr('Production line','خط الإنتاج')}}</th><th data-layout-column="bom" data-layout-width="165" data-layout-label="BOM status" data-layout-required="false">{{tr('BOM status','حالة القائمة')}}</th>
+  {% else %}<th data-layout-column="supplier" data-layout-width="197" data-layout-label="Supplier" data-layout-required="false">{{tr('Supplier','المورّد')}}</th>{% endif %}
+  <th data-layout-column="status" data-layout-width="108" data-layout-label="Status" data-layout-required="false">{{tr('Status','الحالة')}}</th><th data-layout-column="action" data-layout-width="99" data-layout-label="Action" data-layout-required="true">{{tr('Action','الإجراء')}}</th></tr></thead>
+  <tbody>
+  {% for item in records.items %}{% set p = profiles.get(item.id) %}{% set v = versions.get(item.id,{}) %}
+  <tr id="ff-master-row-{{item.id}}"><td><strong dir="auto">{{item.item_code}}</strong></td>
+    <td dir="auto">{{item.item_name}}</td><td>{{item.uom_display or '—'}}</td>
+    {% if fg %}<td>{{p or '—'}}</td><td>
+      {% if v.get('APPROVED') %}<span class="ff-badge ff-ok">{{tr('Approved','معتمد')}} · {{v.APPROVED}}</span>{% endif %}
+      {% if v.get('DRAFT') %}<span class="ff-badge ff-warn">{{tr('Draft','مسودة')}} · {{v.DRAFT}}</span>{% endif %}
+      {% if not v %}<span class="ff-badge ff-warn">{{tr('Setup required','إعداد مطلوب')}}</span>{% endif %}</td>
+    {% else %}<td dir="auto">{{item.supplier.name if item.supplier else tr("Supplier setup required","يلزم إعداد المورد")}}</td>{% endif %}
+    <td><span class="ff-badge {{'ff-ok' if item.is_active else 'ff-warn'}}">{{tr('Active','نشط') if item.is_active else tr('Inactive','غير نشط')}}</span></td>
+    <td><a id="ff-open-{{item.id}}" data-master-open class="ff-secondary" href="{{url_for('flow.master_details',kind=kind,item_id=item.id)}}">{{tr('Classify','تصنيف') if not p and not fg else tr('Open','فتح')}}</a></td>
+  </tr>
+  {% else %}<tr><td colspan="{{7 if fg else 6}}">{{tr('No matching items. Clear filters or check the source records.','لا توجد أصناف مطابقة. امسح عوامل التصفية أو راجع السجلات الأصلية.')}}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {{pager(records)}}
+  </div>
+</section>
+<dialog id="ff-master-dialog" class="ff-register-dialog" aria-labelledby="ff-master-title"></dialog>
+{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_master.js')}}?v=0319" defer></script><script src="{{url_for('static',filename='js/flow_registers.js')}}?v=0319" defer></script>{% endblock %}

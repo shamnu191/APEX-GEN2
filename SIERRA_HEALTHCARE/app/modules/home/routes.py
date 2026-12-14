@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from flask import Blueprint, current_app, jsonify, render_template, request, send_file
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file, url_for
 from hashlib import sha256
 import json
 from flask_login import current_user, login_required
@@ -23,10 +23,64 @@ from SIERRA_HEALTHCARE.app.modules.home.services import _dashboard_permission_ma
 bp = Blueprint("home", __name__, url_prefix="/home", template_folder="templates")
 
 
+def _browser_spec(spec):
+    """Keep BIGINTs exact in JavaScript while ORM and Excel use native values."""
+    return {key: str(value) if (key == "id" or key.endswith("_id")) and value is not None else value
+            for key, value in spec.items()}
+
+
+def _browser_widget(widget):
+    return {**widget, "spec": _browser_spec(widget["spec"])}
+
+
+def _widget_html(widget):
+    # widget_payload already resolved the authorized data and links. A fragment
+    # needs no second launcher, notification feed or global page context.
+    return current_app.jinja_env.get_template("home/_widget.html").render(widget=widget, edit_markup=True)
+
+
+@bp.before_request
+def _check_home_scope():
+    # An old tab must not load or change the new account's layout when another
+    # tab signs in. This optional client hint can only narrow session access.
+    scope = request.headers.get("X-APEX-Home-Scope")
+    if scope and current_user.is_authenticated:
+        from SIERRA_HEALTHCARE.app.core.workspaces import current_workspace
+        if scope != f"{current_workspace()}/{current_user.id}":
+            return jsonify(ok=False, error="Your workspace or account changed. Reopen Home."), 409
+
+
+@bp.after_request
+def _private_home_response(response):
+    # A workspace handoff, dashboard and its fragments are per authenticated
+    # principal. Never reuse either representation in another tab or scope.
+    response.headers["Cache-Control"] = "private, no-store"
+    response.vary.update(("Cookie", "X-APEX-Workspace", "X-APEX-Workspace-Preview"))
+    return response
+
+
 @bp.get("/")
 @login_required
 def dashboard():
+    if request.headers.get("X-APEX-Workspace-Preview") == "1":
+        # Same-origin preflight uses the actual Home template and marker. The
+        # destination authenticates the session and resolves the shared ID.
+        # Only the following navigation constructs a dashboard and its data.
+        from SIERRA_HEALTHCARE.app.core.identity_presentation import login_presentation
+        from SIERRA_HEALTHCARE.app.core.workspaces import current_workspace, workspace_entitled
+        workspace = current_workspace()
+        if (request.headers.get("X-APEX-Workspace") != workspace
+                or request.headers.get("Sec-Fetch-Dest", "empty") != "empty"
+                or not workspace_entitled(current_user, workspace)):
+            abort(403)
+        principal_id = login_presentation(current_user)["shared_login_id"]
+        if not principal_id:
+            abort(403)
+        return current_app.jinja_env.get_template("home/dashboard.html").render(
+            workspace_preview=True, workspace_key=workspace, shared_login_id=principal_id)
     context = build_custom_dashboard_context(current_user)
+    context["widget_specs"] = [_browser_spec(spec) for spec in context["widget_specs"]]
+    context["widget_data_url"] = url_for("home.widget_data")
     storage_ready = bool(context.get("dashboard_storage_ready"))
     context["start_edit_mode"] = storage_ready and request.args.get("edit", "").strip().lower() in {"1", "true", "yes"}
     context["start_reset_prompt"] = storage_ready and request.args.get("reset", "").strip().lower() in {"1", "true", "yes"}
@@ -45,7 +99,7 @@ def widget_data():
         if spec is None:
             return jsonify(ok=False, error="This widget is no longer on your Home."), 404
         widget = widget_payload(current_user, spec, perms=perms)
-        response = jsonify(ok=True, html=render_template("home/_widget.html", widget=widget, edit_markup=True))
+        response = jsonify(ok=True, html=_widget_html(widget))
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Vary"] = "Cookie"
         return response
@@ -98,7 +152,7 @@ def save_layout():
     payload = request.get_json(silent=True) or {}
     try:
         widgets = save_dashboard_layout(current_user, payload.get("widgets"))
-        return jsonify({"ok": True, "message": "Home dashboard saved.", "widgets": widgets})
+        return jsonify({"ok": True, "message": "Home dashboard saved.", "widgets": [_browser_spec(spec) for spec in widgets]})
     except PermissionError as exc:
         db.session.rollback()
         return jsonify({"ok": False, "error": str(exc)}), 403
@@ -117,7 +171,10 @@ def reset_layout():
         return jsonify({"ok": False, "error": "Dashboard customization requires the latest database migration. Run flask db upgrade, then refresh Home."}), 503
     try:
         reset_dashboard_layout(current_user)
-        return jsonify({"ok": True, "message": "Home dashboard reset to the permission-aware default."})
+        context = build_custom_dashboard_context(current_user)
+        return jsonify(ok=True, message="Home dashboard reset to the permission-aware default.",
+            widgets=[_browser_spec(spec) for spec in context['widget_specs']],
+            html=current_app.jinja_env.get_template('home/_widget_list.html').render(widgets=context['widgets'], edit_markup=True))
     except Exception:
         db.session.rollback()
         return jsonify({"ok": False, "error": "Unable to reset Home. Your current layout was kept."}), 500
@@ -130,8 +187,8 @@ def widget_preview():
     try:
         spec = validate_widget_spec(current_user, payload, 1, _dashboard_permission_map(current_user))
         widget = widget_payload(current_user, spec)
-        html = render_template("home/_widget.html", widget=widget, edit_markup=True)
-        return jsonify({"ok": True, "widget": widget, "html": html})
+        html = _widget_html(widget)
+        return jsonify({"ok": True, "widget": _browser_widget(widget), "html": html})
     except PermissionError as exc:
         db.session.rollback()
         return jsonify({"ok": False, "error": str(exc)}), 403
@@ -150,8 +207,8 @@ def widget_configure():
         return jsonify({"ok": False, "error": "Apply requires the latest dashboard migration. Run flask db upgrade, then refresh Home."}), 503
     try:
         widget, identity_map = configure_widget(current_user, request.get_json(silent=True) or {})
-        html = render_template("home/_widget.html", widget=widget, edit_markup=True)
-        return jsonify({"ok": True, "widget": widget, "html": html, "identity_map": identity_map,
+        html = _widget_html(widget)
+        return jsonify({"ok": True, "widget": _browser_widget(widget), "html": html, "identity_map": identity_map,
                         "message": "Analytics parameters saved."})
     except PermissionError as exc:
         db.session.rollback()
@@ -262,16 +319,22 @@ def analytics_excel():
         db.session.rollback(); return jsonify({"ok": False, "error": "Unable to generate the Home Analytics report."}), 500
 
 
+def _public_preferences(prefs):
+    # Storage order is internal. The authorized specs already expose ordered,
+    # string-safe instance keys for the authenticated dashboard.
+    return {key: value for key, value in prefs.items() if key != "_widget_order"}
+
+
 @bp.route('/display-preferences', methods=['GET','POST'])
 @login_required
 def display_preferences():
     from SIERRA_HEALTHCARE.app.modules.home.ui_preferences import read_preferences,save_preference
-    if request.method=='GET':return jsonify(ok=True,preferences=read_preferences(current_user))
+    if request.method=='GET':return jsonify(ok=True,preferences=_public_preferences(read_preferences(current_user)))
     data=request.get_json(silent=True) or {}
     if not isinstance(data,dict):return jsonify(ok=False,error='Invalid preferences.'),400
     try:
         prefs=save_preference(current_user,str(data.get('key') or ''),data.get('value'))
-        db.session.commit();return jsonify(ok=True,preferences=prefs)
+        db.session.commit();return jsonify(ok=True,preferences=_public_preferences(prefs))
     except ValueError as exc:
         db.session.rollback();return jsonify(ok=False,error=str(exc)),400
 
@@ -282,7 +345,6 @@ def attention_queue():
     from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
     per_page=list_size()
     category=str(request.args.get("category") or "")
-    from flask import abort
     from SIERRA_HEALTHCARE.app.core.pagination import Page
     from SIERRA_HEALTHCARE.app.modules.home.attention import allowed_categories,queue_statement,record_url
     definition=next((r for r in allowed_categories(current_user) if r['key']==category),None)

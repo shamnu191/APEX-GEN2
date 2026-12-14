@@ -1,0 +1,8 @@
+{% extends 'flow/base.html' %}{% from 'flow/macros.html' import token,pager with context %}
+{% block flow %}<h1>{{tr('Review existing orders','مراجعة الطلبات الحالية')}}</h1>
+<p>{{tr('Only previously issued, unanswered orders without dispatches can be initialized. Review the source lines before reserving stock and creating internal requests.','تتم تهيئة الطلبات الصادرة التي لم يتم الرد عليها أو شحنها بعد مراجعتها.')}}</p>
+{% for p in result.items %}<form id="ff-initialize-{{p.id}}" class="ff-card" method="post">{{token()}}<input type="hidden" name="id" value="{{p.id}}">
+<a href="{{url_for('factory.order_details',po_id=p.id)}}">{{p.po_ref}} · {{p.customer_po_reference}}</a>
+<div class="ff-toolbar"><label><input type="checkbox" name="reviewed" required>{{tr('I verified the quantities and item identities','راجعت الكميات والأصناف')}}</label>
+<label>{{tr('Reason','السبب')}}<input name="reason" required></label><button class="ff-btn">{{tr('Initialize this order','تهيئة الطلب')}}</button></div></form>
+{% else %}<div class="ff-card">{{tr('No eligible orders','لا توجد طلبات مؤهلة')}}</div>{% endfor %}{{pager(result)}}{% endblock %}

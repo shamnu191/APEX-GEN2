@@ -629,7 +629,8 @@ def export_lines_statement(search: str = ""):
                 (returned > 0, "Partially Returned"),
                 else_="Confirmed",
             ).label("status"),
-            User.username.label("created_by_username"),
+            func.coalesce(User.display_name_snapshot, case((User.username.like('identity:%'), 'Shared account (name unavailable)'), else_=User.username)).label("created_by_username"),
+            TransferOut.created_by.label("created_by_user_id"),
             TransferOut.created_at,
         )
         .select_from(TransferOutLine)

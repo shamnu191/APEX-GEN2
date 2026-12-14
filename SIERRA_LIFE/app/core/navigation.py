@@ -40,6 +40,8 @@ class NavigationLink:
     widget_eligible: bool = True
     widget_types: tuple[str, ...] = ("SHORTCUT",)
     workspaces: tuple[str, ...] = ()  # Empty means inherit the parent workspace.
+    # Retain historical capability identities without publishing a separate page.
+    navigation_visible: bool = True
 
 
 @dataclass(frozen=True)
@@ -81,13 +83,18 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         active_prefixes=("delivery_requests.approval_",),
     ),
     ModuleDefinition(
-        key="factory", name="Factory", icon="building", description="Sierra local Purchase Order requests and responses", group="PROCUREMENT",
+        key="factory", name="Factory", icon="building", description="Customer orders, materials, production, quality and dispatch", group="PROCUREMENT",
         launcher_order=25, sidebar_section="Factory", sidebar_section_icon="building", sidebar_order=10,
         links=(
-            _link("Order Request", "procurement", "factory_order_requests", "factory.order_requests", active_endpoints=("factory.order_requests", "factory.order_details"), key='factory.order_requests'),
             _link("Confirmed Orders", "procurement", "factory_confirmed_orders", "factory.confirmed_orders", active_endpoints=("factory.confirmed_orders", "factory.confirmed_order_details"), active_prefixes=("factory_dispatch.",), key='factory.confirmed_orders'),
+            _link("Material Shortage Report", "inventory", "flow_materials", "flow.shortage_report", key="flow.materials", active_endpoints=("flow.materials","flow.shortage_report")),
+            _link("Historical Schedule Controls", "calendar", "flow_planner", "flow.planning", key="flow.planning", navigation_visible=False, widget_eligible=False),
+            _link("Production", "building", "flow_production", "flow.production", key="flow.production"),
+            _link("Quarantine", "tasks", "flow_quality", "flow.quality", key="flow.quality"),
+            _link("Finished Goods", "package", "flow_finished", "flow.finished", key="flow.finished"),
+            _link("Factory Reports", "analytics", "flow_reports", "flow.reports", key="flow.reports"),
         ),
-        active_prefixes=("factory.", "factory_dispatch.", "factory_documents.", "factory_departments."),
+        active_prefixes=("flow.", "factory.", "factory_dispatch.", "factory_documents.", "factory_departments."),
         workspaces=("life",),
     ),
     ModuleDefinition(
@@ -120,7 +127,10 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         launcher_order=110, sidebar_section="Master Data", sidebar_section_icon="package", sidebar_order=10,
         links=(
             _link("Minimum Stock Levels", "package", "minimum_stock", "minimum_stock.list_levels", active_prefixes=("minimum_stock.",), key='minimum_stock.list_levels'),
-            _link("Item Master", "package", "items", "items.list_items", active_prefixes=("items.",), key='items.list_items'),
+            _link("Finished Products", "package", "items", "flow.finished_products", active_prefixes=("items.",), key="items.list_items"),
+            _link("Raw Materials", "package", "flow_raw", "flow.raw_materials", key="flow.raw_materials"),
+            _link("Production Lines", "building", "flow_lines", "flow.production_lines", key="flow.production_lines"),
+            _link("Factory Teams", "users", "flow_admin", "flow.teams", key="flow.teams"),
             _link("Supplier Master", "building", "suppliers", "suppliers.list_suppliers", active_prefixes=("suppliers.",), key='suppliers.list_suppliers'),
             _link("PO Type", "tag", "po_types", "po_types.list_types", active_prefixes=("po_types.",), key='po_types.list_types'),
             _link("Item Type Master", "tag", "item_types", "item_types.list_item_types", active_prefixes=("item_types.",), key='item_types.list_item_types'),
@@ -149,6 +159,9 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         launcher_order=50, sidebar_section="Warehouse", sidebar_section_icon="warehouse", sidebar_order=20,
         links=(
             _link("Warehouse Receipt", "receiving", "warehouse_receipt", "warehouse_receipts.list_receipts", description="Confirm receipt of incoming shipments", active_prefixes=("warehouse_receipts.", "local_factory_receiving."), key='warehouse_receipts.list_receipts'),
+            _link("Ready to Dispatch", "truck", "flow_shipping", "flow.shipping", key="flow.shipping"),
+            _link("Dispatched", "truck", "flow_dispatched", "flow.dispatched", key="flow.dispatched"),
+            _link("Dispatch Request", "delivery", "flow_dispatch_requests", "flow.dispatch_requests", key="flow.dispatch_requests"),
             _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer"), key='delivery_requests.list_requests'),
             _link("Damage Reports", "warning", "damage_reports", "damage_reports.list_reports", active_prefixes=("damage_reports.",), key='damage_reports.list_reports'),
             _link("Shortage Report", "shortage", "shortage_reports", "shortage_reports.list_reports", active_prefixes=("shortage_reports.",), key='shortage_reports.list_reports'),
@@ -177,7 +190,8 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="operations", name="Operations", icon="workflow", description="Order tracking, bookings and delivery requests", group="OPERATIONS",
         launcher_order=10, sidebar_section="Operations", sidebar_section_icon="workflow", sidebar_order=10,
         links=(
-            _link("Sales Orders", "tracking", "operations_order_tracking", "operations.order_tracking", active_prefixes=("operations.order_tracking", "operations.full_view", "operations.line_details"), active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request"), key='operations.order_tracking'),
+                        _link("Review PO Request", "procurement", "factory_order_requests", "factory.order_requests", active_endpoints=("factory.order_requests", "factory.order_details"), key='factory.order_requests'),
+            NavigationLink("Sales Orders", "tracking", tuple((key,"operations.order_tracking") for key in ("operations_order_tracking","factory_confirmed_orders","factory_order_requests","flow_planner","flow_production","flow_shipping","flow_reports")), active_prefixes=("operations.order_tracking", "operations.full_view", "operations.line_details"), active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request"), key='operations.order_tracking'),
             _link("Delivery Schedule", "booked", "operations_booked_qty", "operations.booked_qty", active_prefixes=("operations.booking_",), active_endpoints=("operations.booked_qty", "operations.lookup_bookable_lines", "operations.create_bookings_bulk_route", "operations.create_booking_route", "operations.cancel_booking_route", "operations.confirm_booking_delivery"), key='operations.booked_qty'),
             _link("My Delivery Requests", "delivery", "operations_delivery_request", "delivery_requests.operations_requests", active_endpoints=("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.requester_edit"), key='delivery_requests.operations_requests'),
         ),
@@ -280,7 +294,7 @@ def normalize_navigation_mode(value: str | None) -> str:
 
 
 def _candidate_endpoint(user, link: NavigationLink, *, workspace=None) -> str | None:
-    if not link.enabled or (link.workspaces and workspace not in link.workspaces):
+    if not link.enabled or not link.navigation_visible or (link.workspaces and workspace not in link.workspaces):
         return None
     candidates = tuple((permission, endpoint) for permission, endpoint in link.candidates
                        if not has_app_context() or endpoint in current_app.view_functions)
@@ -303,8 +317,9 @@ def _candidate_endpoint(user, link: NavigationLink, *, workspace=None) -> str | 
         else:
             from apex_runtime.submodule_access import submodule_permissions, endpoint_access
             row_key = link.key or endpoint
-            visible = (submodule_permissions(user, workspace, row_key)['view']
-                       and endpoint_access(user, workspace, endpoint, method='GET'))
+            endpoint_visible=endpoint_access(user,workspace,endpoint,method='GET')
+            visible = endpoint_visible if workspace=='life' and endpoint in ('operations.order_tracking','flow.shortage_report') else (
+                submodule_permissions(user, workspace, row_key)['view'] and endpoint_visible)
         if visible:
             return endpoint
     return None
@@ -319,6 +334,8 @@ def _endpoint_active(endpoint: str | None, prefixes: Iterable[str], exact: Itera
 
 def _submodule_destination_key(module_key: str, endpoint: str) -> str:
     """Stable shortcut key compatible with already-saved Quick Modules."""
+    if endpoint in {"factory.order_requests", "flow.teams", "flow.shipping"}:
+        module_key="factory"
     return f"{module_key}::{endpoint}"
 
 
@@ -385,6 +402,7 @@ def _build_effective_module_catalog(user, current_endpoint: str | None = None, *
     endpoint = str(current_endpoint or "")
     for m in definitions:
         for link_index, link in enumerate(m.links):
+            if link.key=="factory.confirmed_orders":continue
             destination = _candidate_endpoint(user, link, workspace=workspace_key)
             if not destination or (workspace_key != "life" and endpoint_workspace(destination) not in (None, workspace_key)):
                 continue
@@ -392,6 +410,9 @@ def _build_effective_module_catalog(user, current_endpoint: str | None = None, *
             display_override, parent_override, order_override = sub_overrides.get(key, (None, None, None))
             # Shipments is now a distinct hub without changing its legacy pinned key.
             default_parent = "shipments" if key == "procurement::shipments.upcoming_shipments" and "shipments" in modules else m.key
+            if key in {"factory::flow.teams", "factory::flow.shipping"} and parent_override == "factory":
+                # An old presentation override must not undo the reviewed move.
+                parent_override = None
             valid_parent = (parent_override in modules and
                             frozenset(definitions_by_key[parent_override].workspaces) == module_workspace_keys(key))
             effective_parent = parent_override if valid_parent else default_parent

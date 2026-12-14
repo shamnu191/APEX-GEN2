@@ -36,7 +36,7 @@ from .services import (
 )
 
 from .commitments import (invoice_source_credits, current_source_context,
-    booking_id_from_payload, source_capacity_by_line_ids, financial_invoiceability)
+    booking_id_from_payload, source_capacity_by_line_ids, financial_invoiceability, financial_capacity_by_line_ids)
 
 MAX_MANUAL_LINES = 500
 DIRECT_CUSTOMERS = 'direct_customers'
@@ -237,6 +237,10 @@ def order_lines(user, order_id, *, include_money=True, booking_header_id=None,
     with invoice_source_credits(booking_header_id=booking_header_id, financial_invoiceability=True):
         _validate_booking_order({order_id})
         available = source_capacity_by_line_ids(user, tracking)
+    # The browsing list stays visible even if all free stock is booked. Booking
+    # connections are chosen later on this exact PO Line.
+    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import unbilled_note_commitments_by_line_ids
+    unbilled_notes = unbilled_note_commitments_by_line_ids(list(tracking))
     eligible, problems = [], []
     for line in candidates:
         if available.get(line.id, 0) <= 0: continue
@@ -265,7 +269,12 @@ def order_lines(user, order_id, *, include_money=True, booking_header_id=None,
             'item_id': str(line.item_id), 'item_name': line.item.item_name,
             'item_code': line.item.item_code, 'nupco_code': line.item.nupco_code,
             'remaining_qty': str(tracking[line.id].remaining_qty),
-            'invoiceable_qty': str(max(0, available[line.id])), 'max_qty': str(max(0, available[line.id])), 'currency': finance['currency'],
+            'ordered_qty': str(tracking[line.id].quantity),
+            'invoiced_qty': str(tracking[line.id].invoiced_qty),
+            'booked_qty': str(tracking[line.id].booked_qty),
+            'on_hold_qty': str(tracking[line.id].on_hold_qty),
+            'invoiceable_qty': str(max(0, tracking[line.id].remaining_qty - int(unbilled_notes.get(line.id, 0)))),
+            'max_qty': str(max(0, available[line.id])), 'currency': finance['currency'],
             'net_unit_price': str(finance['net_unit_price']) if include_money else None,
             'vat_rate': str(finance['vat_rate']) if include_money else None,
             'source_fingerprint': _fingerprint(line), **_context(line),
@@ -381,6 +390,17 @@ def _selection(user, rows, *, lock=False):
     scope = scope_for_user(user)
     tracking = tracking_quantity_snapshots_by_line_ids(selected)
     available = source_capacity_by_line_ids(user, tracking, lock=lock)
+    from .line_booking_entry import current_credits
+    credits = current_credits()
+    if credits is not None:
+        # Canonical operational Remaining already subtracts active Booking,
+        # On Hold, DOE and historical adjustments. Only the exact selected
+        # booking lines may return credit to this one invoice transaction.
+        base = source_capacity_by_line_ids(user, tracking, lock=lock, financial=False)
+        financial = financial_capacity_by_line_ids(tracking)
+        available = {identity: min(int(financial.get(identity, 0)),
+            int(base.get(identity, 0)) + int(credits.get(identity, 0)))
+            for identity in tracking}
     operations, currencies, orders = set(), set(), set()
     finances = {}
     for row in rows:
@@ -483,7 +503,16 @@ def _preview(user, payload, *, include_money=True):
     authorize(user, 'invoices', edit=True)
     number, norm, when, rows = _normalize(payload)
     if invoice_number_exists(number): raise InvoiceValidationError('Invoice Number already exists.')
-    evidence = _review_selection(user, number, when, rows, _direct_metadata(payload))
+    metadata = _direct_metadata(payload)
+    from .line_booking_entry import validate_selections, credit_scope
+    if metadata and payload.get('line_bookings'):
+        raise InvoiceValidationError('Direct Customers booking connections use their existing workflow.')
+    credits, selections = validate_selections(user, rows, payload.get('line_bookings') if not metadata else None)
+    with credit_scope(credits if not metadata else None):
+        evidence = _review_selection(user, number, when, rows, metadata)
+    if not metadata:
+        evidence['line_bookings'] = [{key: str(value) if key != 'booking_ref' else value for key,value in selection.items()}
+            for selection in selections]
     evidence['e_inv_number'] = normalize_e_inv_number(payload.get('e_inv_number'))
     public = evidence
     if not include_money:
@@ -514,7 +543,8 @@ def _create(user, payload):
                 'request_key': payload['request_key'], 'invoice_number': number,
                 'invoice_date': when.isoformat(), 'e_inv_number': e_inv_number, 'lines': rows,
                 'direct_customer': metadata,
-                'booking_header_id': current_source_context().booking_header_id})
+                'booking_header_id': current_source_context().booking_header_id,
+                'line_bookings': payload.get('line_bookings')})
         except ValueError as exc: raise InvoiceValidationError(str(exc)) from None
         if replay:
             from .operations_services import _load_invoice
@@ -522,7 +552,23 @@ def _create(user, payload):
             return dict(action.result)
     key = int.from_bytes(sha256(('invoice-number:' + norm).encode()).digest()[:8], 'big', signed=True)
     db.session.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': key})
-    evidence = _review_selection(user, number, when, rows, metadata, lock=True)
+    from .line_booking_entry import validate_selections, credit_scope, lock_selected_sources
+    if metadata and payload.get('line_bookings'):
+        raise InvoiceValidationError('Direct Customers booking connections use their existing workflow.')
+    requested_connections = payload.get('line_bookings') if not metadata else None
+    lock_selected_sources(requested_connections)
+    # Lock Sales PO / line identities first, as the existing invoice and booking
+    # writers do. Then lock each exact booking row and recheck its remaining
+    # uninvoiced balance before writing the invoice and its financial overlap.
+    credits, selections = validate_selections(user, rows, requested_connections)
+    with credit_scope(credits if not metadata else None):
+        evidence = _review_selection(user, number, when, rows, metadata, lock=True)
+    locked_credits, locked_selections = validate_selections(user, rows, requested_connections, lock=True)
+    if locked_credits != credits or locked_selections != selections:
+        raise InvoiceValidationError('The selected active booking quantities changed. Reopen Select Booking and review this invoice.')
+    if not metadata:
+        evidence['line_bookings'] = [{key: str(value) if key != 'booking_ref' else value for key,value in selection.items()}
+            for selection in locked_selections]
     evidence['e_inv_number'] = e_inv_number
     if metadata or payload.get('review_token') is not None:
         validate_review_token(user, 'create', evidence, payload.get('review_token'))
@@ -530,6 +576,9 @@ def _create(user, payload):
         'invoice_date': when, 'currency': 'SAR', 'lines': rows}
     if metadata: group.update(metadata)
     invoice = save_invoice_groups(groups=[group], actor_user=user, bulk=False)[0]
+    if selections:
+        from .line_booking_entry import apply_selections
+        apply_selections(user, invoice, selections)
     if metadata and metadata['operations_order_id']:
         from .operations_services import ensure_workflow, record_history
         from SIERRA_HEALTHCARE.app.core.timezone import utcnow

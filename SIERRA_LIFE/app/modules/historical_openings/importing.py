@@ -515,6 +515,10 @@ def _lock_target_lines(batch_id):
     targets = (select(OperationsOrderLine.id).join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id)
         .join(Stage, (Stage.po_number == OperationsOrder.external_po_number) & (Stage.line_number == OperationsOrderLine.line_number))
         .where(Stage.batch_id == batch_id))
+    from SIERRA_LIFE.app.modules.flow.sales import SalesLink
+    managed=select(OperationsOrder.id).join(SalesLink,SalesLink.sales_order_id==OperationsOrder.id).join(Stage,Stage.po_number==OperationsOrder.external_po_number).where(Stage.batch_id==batch_id)
+    if db.session.scalar(managed.limit(1)):
+        raise OpeningValidationError('Use the linked factory approval workflow to update this Sales PO.')
     locked_ids = set()
     for row in db.session.execute(select(OperationsOrderLine.id).where(OperationsOrderLine.id.in_(targets))
         .order_by(OperationsOrderLine.id).with_for_update(of=OperationsOrderLine)

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en" data-workspace="{{ cache_workspace }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>APEX · Opening workspace</title><meta name="apex-release" content="0304">
+<title>APEX · Opening workspace</title><meta name="apex-release" content="0312">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/app.css') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora.css') }}">
 <style>body{margin:0;padding:18px;background:#f5f7fb;font-family:system-ui,sans-serif}#apexCacheOpening{padding:12px 18px;background:white;border:1px solid #dfe4ed;border-radius:10px;margin-bottom:12px;font-size:14px}#apexCachePreview{opacity:.88}#apexCacheOpeningRetry{margin-left:12px}#apexCacheOpeningStatus{color:#516074}</style>
@@ -9,6 +9,6 @@
 <section id="apexCachePreview" inert aria-label="Previously viewed business records"></section>
 <script src="{{ url_for('static',filename='js/workspace_storage.js') }}"></script>
 <script>window.APEX_BROWSER_CACHE_CONFIG={{ cache_configuration|tojson }};</script>
-<script src="{{ url_for('static',filename='js/browser_cache.js') }}?v=0304"></script>
+<script src="{{ url_for('static',filename='js/browser_cache.js') }}?v=0311"></script>
 <script src="{{ url_for('static',filename='js/business_cache_loading.js') }}?v=0304"></script>
 </body></html>

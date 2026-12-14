@@ -1,0 +1,57 @@
+{% extends 'flow/base.html' %}
+{% from 'flow/macros.html' import pager with context %}
+{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_dispatch.css')}}?v=0321">{% endblock %}
+{% block flow %}
+<section class="ff-card" id="ship-list">
+<div class="ff-toolbar" id="ship-heading">
+<h2>{{ title }}</h2>{% if can('dispatched') %}<a id="ship-dispatched" class="ff-btn ff-secondary" href="{{url_for('flow.dispatched')}}">{{tr('Dispatched','المرسل')}}</a>{% endif %}
+<select id="ship-stage" style="width:min(100%,230px)" name="stage" form="ship-filter" aria-label="{{tr('Stage','المرحلة')}}">
+{% for key,en,ar in [('ready','Released stock','المخزون المجاز'),('unassigned','Connect customer schedule','ربط جدول العميل'),('prepared','Prepared','مجهزة'),('review','Buyer review','مراجعة العميل'),('issues','Discrepancies','الفروقات'),('history','History','السجل')] %}<option id="ship-tab-{{key}}" value="{{key}}" {{'selected' if mode==key}}>{{tr(en,ar)}}</option>{% endfor %}</select>
+</div>
+<form id="ship-filter" class="ff-toolbar" method="get">
+<input type="hidden" name="size" value="{{rows.per_page}}">
+<input id="ship-search" type="search" name="q" value="{{ q }}" maxlength="120" placeholder="{{ tr('Search PO, item or batch','ابحث بالطلب أو المنتج أو الدفعة') if mode=='ready' else tr('PO, reference or destination','طلب أو مرجع أو وجهة') }}">
+<button id="ship-search-btn" class="ff-btn ff-secondary">{{ tr('Search','بحث') }}</button>
+</form>
+<div id="ff-watch" data-owner="{{current_user.id}}" data-live-url="{{url_for('flow.live_revision',view='shipping')}}" data-revision="{{ff_version('shipping')}}">
+{% if mode=='ready' %}
+{% if has_unassigned %}<p id="ship-unassigned-notice"><a href="{{url_for('flow.shipping',stage='unassigned')}}">{{tr('Released stock needs a customer schedule connection','مخزون مجاز يحتاج ربط جدول العميل')}}</a></p>{% endif %}
+<div id="ship-po-split" class="aw-split">
+<aside id="ship-po-index" class="ff-card"><div id="ship-po-cards" data-ff-scroll>
+{% for p in rows.items %}<a id="ship-po-{{p.id}}" class="aw-record {{'is-selected' if po and p.id==po.id}}" data-shipping-nav href="{{url_for('flow.shipping',po_id=p.id,q=q,page=rows.page,size=rows.per_page)}}" {% if po and p.id==po.id %}aria-current="true"{% endif %}>
+<strong>{{p.po_ref}}</strong><small>{{p.life_customer_order.customer_order_reference}}</small><span>{{details[p.id][1]|join(' · ')}}</span></a>
+{% else %}<p class="ff-muted">{{tr('No released stock is awaiting dispatch.','لا يوجد مخزون مجاز بانتظار الإرسال.')}}</p>{% endfor %}
+</div>{{pager(rows)}}</aside>
+<section id="ship-po-preview" class="ff-card" data-ff-scroll>{% if po %}{% with rows=pick_rows %}{% include 'flow/_shipping_pick.html' %}{% endwith %}{% else %}<p class="ff-muted">{{tr('Select a PO to view eligible batches.','اختر طلبًا لعرض الدفعات المؤهلة.')}}</p>{% endif %}</section>
+</div>
+{% elif mode=='unassigned' %}
+<div class="ff-scroll"><table id="ship-unassigned-stock" class="ff-table" data-layout-key="flow.ship_unassigned" data-layout-workspaces="life" data-layout-module="Warehouse" data-layout-submodule-id="flow.shipping" data-layout-label="Released stock awaiting customer schedule" data-layout-permissions="flow_shipping"><thead><tr><th data-layout-column="item" data-layout-label="Item" data-layout-width="280">{{tr('Item','المنتج')}}</th><th data-layout-column="batch" data-layout-label="Batch" data-layout-width="150">{{tr('Batch','الدفعة')}}</th><th data-layout-column="mfg" data-layout-label="MFG" data-layout-width="108">MFG</th><th data-layout-column="exp" data-layout-label="EXP" data-layout-width="108">EXP</th><th data-layout-column="available" data-layout-label="Available" data-layout-width="90">{{tr('Available','المتاح')}}</th><th data-layout-column="action" data-layout-label="Action" data-layout-width="160" data-layout-required="true">{{tr('Customer schedule','جدول العميل')}}</th></tr></thead><tbody>
+{% for batch in rows.items %}<tr id="ship-unassigned-{{batch.id}}"><td><strong>{{batch.item.item_name}}</strong><small>{{batch.item.item_code}}</small></td><td>{{batch.batch_number}}</td><td>{{batch.mfg_date}}</td><td>{{batch.exp_date}}</td><td>{{free_by_batch[batch.id]}} {{batch.item.uom_display}}</td><td>{% if can_edit %}<a class="ff-btn ff-secondary" id="ship-connect-{{batch.id}}" href="{{url_for('flow.shipping_connect',batch_id=batch.id)}}">{{tr('Connect schedule','ربط الجدول')}}</a>{% endif %}</td></tr>{% else %}<tr><td colspan="6">{{tr('No eligible placed stock awaits a customer connection.','لا يوجد مخزون موزع مؤهل ينتظر ربط العميل.')}}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}
+<div class="ff-scroll"><table data-layout-key="flow.ship_history" data-layout-workspaces="life" data-layout-module="Warehouse" data-layout-submodule-id="flow.shipping" data-layout-label="Dispatch history" data-layout-permissions="flow_shipping"
+       class="ff-table" id="ship-history">
+<thead><tr><th data-layout-column="reference" data-layout-label="Reference" data-layout-width="208" data-layout-required="true">{{ tr('Reference','المرجع') }}</th>
+<th data-layout-column="po" data-layout-label="PO" data-layout-width="108">{{ tr('PO','طلب الشراء') }}</th>
+<th data-layout-column="destination" data-layout-label="Destination" data-layout-width="108">{{ tr('Destination','الوجهة') }}</th>
+<th data-layout-column="shipment_stage" data-layout-label="Shipment stage" data-layout-width="155">{{ tr('Shipment stage','مرحلة الشحنة') }}</th>
+<th data-layout-column="dispatch" data-layout-label="Dispatch" data-layout-width="108">{{ tr('Dispatch','الإرسال') }}</th>
+<th data-layout-column="eta" data-layout-label="ETA" data-layout-width="108">{{ tr('ETA','الوصول المتوقع') }}</th>
+<th data-layout-column="action" data-layout-label="Action" data-layout-width="108" data-layout-required="true">{{tr('Action','الإجراء')}}</th>
+</tr></thead>
+<tbody>{% for l in rows.items %}<tr id="ship-entry-{{ l.id }}"><td>{{ l.dispatch.dispatch_ref if l.dispatch_id else l.ready.ready_ref }}</td><td>{{ details[l.ready.purchase_order_id] }}</td><td>{{ l.destination }}</td>
+<td><span class="ff-badge">{{ label(statuses[l.id]) }}</span></td>
+<td>{{ l.dispatch.dispatch_date if l.dispatch_id else l.planned }}</td><td>{{ l.eta }}</td>
+<td><a class="ff-btn ff-secondary" id="ship-details-{{ l.id }}" href="{{ url_for('flow.shipping_detail',load_id=l.id,list_stage=mode,list_q=q,list_page=rows.page,list_size=rows.per_page) }}">{{ tr('Details','التفاصيل') }}</a></td></tr>
+{% else %}<tr><td colspan="7">{{ tr('No matching shipments.','لا توجد شحنات مطابقة.') }}</td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% if mode!='ready' %}{{ pager(rows) }}{% endif %}
+</div>
+</section>
+{% endblock %}
+{% block scripts_flow %}
+<script src="{{url_for('static',filename='js/flow_shipping_nav.js')}}?v=0318" defer></script>
+<script src="{{url_for('static',filename='js/flow_delivery.js')}}?v=0318" defer></script>
+<script src="{{url_for('static',filename='js/shipping_positions.js')}}?v=0321" defer></script>
+<script src="{{url_for('static',filename='js/flow_dispatch.js')}}?v=0321" defer></script>
+{% endblock %}

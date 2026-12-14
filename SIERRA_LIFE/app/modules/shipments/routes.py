@@ -1,4 +1,5 @@
 from __future__ import annotations
+from SIERRA_LIFE.app.core.identity_presentation import actor_label
 
 from functools import wraps
 
@@ -278,7 +279,7 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
             "old_etd": (activity.activity_metadata or {}).get("old_etd") if activity.activity_type == "DATES_UPDATED" else "",
             "new_etd": (activity.activity_metadata or {}).get("new_etd") if activity.activity_type == "DATES_UPDATED" else "",
             "new_eta": (activity.activity_metadata or {}).get("new_eta") if activity.activity_type in {"ETA_UPDATED", "DATES_UPDATED"} else "",
-            "performed_by": activity.actor.username if activity.actor else "System / former user",
+            "performed_by": actor_label(activity.actor) if activity.actor else "System / former user",
             "created_at": format_business_datetime(activity.created_at) if activity.created_at else "",
         } for activity in shipment.activities],
     }

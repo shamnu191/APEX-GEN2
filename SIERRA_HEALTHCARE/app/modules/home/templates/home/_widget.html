@@ -10,11 +10,11 @@
          data-widget-min-width-span="{{ spec.min_width_span }}" data-widget-min-height-span="{{ spec.min_height_span }}"
          style="--widget-col-span:{{ spec.width_span }};--widget-row-span:{{ spec.height_span }}">
   <div class="smart-widget-edit-tools" aria-label="Widget editing controls">
-    <button type="button" class="smart-edit-button smart-drag-handle" data-widget-drag title="Drag to move" aria-label="Drag {{ title }} to move">⋮⋮</button>
-    <button type="button" class="smart-edit-button" data-widget-move-left title="Move left" aria-label="Move {{ title }} left">←</button>
-    <button type="button" class="smart-edit-button" data-widget-move-right title="Move right" aria-label="Move {{ title }} right">→</button>
-    {% if definition.filters or definition.chart_types or definition.date_ranges or definition.default_top_n %}<button type="button" class="smart-edit-button" data-widget-configure title="Configure" aria-label="Configure {{ title }}">Configure</button>{% endif %}
-    <button type="button" class="smart-edit-button danger" data-widget-remove title="Remove" aria-label="Remove {{ title }}">Remove</button>
+    <button type="button" class="smart-edit-button smart-drag-handle" id="home_widget_{{ spec.instance_key }}_drag" data-widget-drag title="Drag to move" aria-label="Drag {{ title }} to move">⋮⋮</button>
+    <button type="button" class="smart-edit-button" id="home_widget_{{ spec.instance_key }}_move-left" data-widget-move-left title="Move left" aria-label="Move {{ title }} left">←</button>
+    <button type="button" class="smart-edit-button" id="home_widget_{{ spec.instance_key }}_move-right" data-widget-move-right title="Move right" aria-label="Move {{ title }} right">→</button>
+    {% if definition.filters or definition.chart_types or definition.date_ranges or definition.default_top_n %}<button type="button" class="smart-edit-button" id="home_widget_{{ spec.instance_key }}_configure" data-widget-configure title="Configure" aria-label="Configure {{ title }}">Configure</button>{% endif %}
+    <button type="button" class="smart-edit-button danger" id="home_widget_{{ spec.instance_key }}_remove" data-widget-remove title="Remove" aria-label="Remove {{ title }}">Remove</button>
   </div>
   <span class="smart-resize-handle smart-resize-right" data-widget-resize-edge="right" aria-hidden="true"></span>
   <span class="smart-resize-handle smart-resize-bottom" data-widget-resize-edge="bottom" aria-hidden="true"></span>
@@ -32,7 +32,7 @@
       <span class="smart-module-shortcut-arrow" aria-hidden="true">›</span>
     </a>
   {% elif data.kind == 'kpi' %}
-    {% if data.target_url %}<a class="smart-kpi smart-tone-{{ data.tone|default('blue') }}" href="{{ data.target_url }}">{% else %}<div class="smart-kpi smart-tone-{{ data.tone|default('blue') }}">{% endif %}
+    {% if data.target_url %}<a id="home_widget_{{ spec.instance_key }}_open" class="smart-kpi smart-tone-{{ data.tone|default('blue') }}" href="{{ data.target_url }}">{% else %}<div class="smart-kpi smart-tone-{{ data.tone|default('blue') }}">{% endif %}
       <span class="smart-kpi-icon" aria-hidden="true">{{ aurora_icon(definition.icon) }}</span>
       <span class="smart-kpi-body"><span class="smart-kpi-label">{{ title }}</span><strong data-analytics-counter="{{ data.value|default(0) }}" data-counter-decimals="0">{{ data.display }}</strong><small>{{ data.caption or 'Live authorized ERP data' }}</small></span>
       <span class="smart-kpi-accent" aria-hidden="true"></span>

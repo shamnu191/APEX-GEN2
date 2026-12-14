@@ -136,7 +136,9 @@ class Context:
                             # Retain the separate positive Factory ownership
                             # fence while building its canonical source query.
                             with self.module('independent.ownership').factory_projection_query():
-                                self.plans[provider.id] = provider.query(self)
+                                from .action_factory import has_bounded_factory_sources
+                                self.plans[provider.id] = (provider.query(self)
+                                    if has_bounded_factory_sources(self, provider) else None)
                         else:
                             self.plans[provider.id] = provider.query(self)
             finally:

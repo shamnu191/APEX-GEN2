@@ -1,0 +1,68 @@
+# Isolated local pilot only. No host database URLs, live accounts or production secrets.
+name: apex0309-local
+x-app: &app
+  image: apex0309-local:development
+  build: .
+x-env: &env
+  APEX_ENV: development
+  APP_BASE_URL: http://127.0.0.1:5000
+  HEALTHCARE_MIGRATION_PROFILE: local
+  DATABASE_URL: postgresql+psycopg://healthcare:${APEX_LOCAL_HC_DB:?Generate local secrets first}@healthcare:5432/defaultdb
+  SIERRA_LIFE_DATABASE_URL: postgresql+psycopg://life:${APEX_LOCAL_SL_DB:?Generate local secrets first}@life:5432/apex_sierra_life
+  HEALTHCARE_EXPECTED_DATABASE: defaultdb
+  LIFE_EXPECTED_DATABASE: apex_sierra_life
+  SECRET_KEY: ${APEX_LOCAL_SESSION:?Generate local secrets first}
+  INTERCOMPANY_SIGNING_KEY: ${APEX_LOCAL_SIGNING:?Generate local secrets first}
+  INTERCOMPANY_AUTODELIVER: "true"
+  APEX_TRUST_PROXY: "false"
+x-pg: &pg
+  image: postgres:16
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+    interval: 4s
+    timeout: 4s
+    retries: 30
+services:
+  healthcare:
+    <<: *pg
+    environment:
+      POSTGRES_DB: defaultdb
+      POSTGRES_USER: healthcare
+      POSTGRES_PASSWORD: ${APEX_LOCAL_HC_DB:?Generate local secrets first}
+    volumes:
+      - healthcare:/var/lib/postgresql/data
+  life:
+    <<: *pg
+    environment:
+      POSTGRES_DB: apex_sierra_life
+      POSTGRES_USER: life
+      POSTGRES_PASSWORD: ${APEX_LOCAL_SL_DB:?Generate local secrets first}
+    volumes:
+      - life:/var/lib/postgresql/data
+  migrate:
+    <<: *app
+    depends_on:
+      healthcare:
+        condition: service_healthy
+      life:
+        condition: service_healthy
+    environment:
+      <<: *env
+      APEX_AUTO_MIGRATE: "true"
+    command: ["python", "-m", "deploy.predeploy_gate", "--migrate"]
+  web:
+    <<: *app
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *env
+      APEX_AUTO_MIGRATE: "false"
+    ports:
+      - "127.0.0.1:5000:8080"
+    volumes:
+      - files:/app/instance
+volumes:
+  healthcare:
+  life:
+  files:

@@ -199,7 +199,14 @@
   const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, ch => ({
     '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;'
   }[ch]));
-  const qty = value => /^-?\d+$/.test(String(value??''))?BigInt(value).toLocaleString('en-US'):Number(value||0).toLocaleString('en-US');
+  const qty = value => {
+    const text=String(value??'0');
+    if(!/^-?[0-9]+(?:[.][0-9]+)?$/.test(text))return '—';
+    const [whole,part='']=text.split('.');
+    const digits=part.replace(/0+$/,'');
+    return BigInt(whole).toLocaleString('en-US')+(digits?'.'+digits:'');
+  };
+  const stockLabel = data => data.mixed_units ? 'Mixed units' : qty(data.total_qty)+' '+(data.stock_uom||'pcs');
 
   const fail = (message, empty = false, error = null) => {
     clearTimeout(viewerDeadline);
@@ -855,7 +862,7 @@
       if (!canRelocate || !relocateAction) return;
       relocateAction.hidden = !selectedStock || Boolean(relocationState);
       if (!selectedStock) return;
-      if (relocateSelectedText) relocateSelectedText.textContent = `${selectedStock.item_code || selectedStock.item_name} · Batch ${selectedStock.batch || '—'} · ${qty(selectedStock.remaining_qty)} pcs`;
+      if (relocateSelectedText) relocateSelectedText.textContent = `${selectedStock.item_code || selectedStock.item_name} · Batch ${selectedStock.batch || '—'} · ${qty(selectedStock.remaining_qty)} ${selectedStock.stock_uom||'pcs'}`;
       const commitmentMessage = stockCommitmentText(selectedStock);
       if (relocateEligibility) {
         relocateEligibility.textContent = commitmentMessage || 'Choose a partial or full physical quantity. Total On Hand stays unchanged.';
@@ -930,14 +937,14 @@
         const data=await fetchJson(withQuery(url,new URLSearchParams({view:'batches',item_id:itemId,page:String(page)}).toString()));
         if(ticket!==batchRequestVersion||String(selected?.userData.locationId)!==locationId||String(selectedItem?.item_id)!==itemId)return;
         batchRows.replaceChildren();batchItem.hidden=false;batchItem.textContent=selectedItem.item_name;
-        batchSummary.textContent=`${data.total_rows} batch${Number(data.total_rows)===1?'':'es'} · ${qty(data.total_qty)} pcs`;
+        batchSummary.textContent=`${data.total_rows} batch${Number(data.total_rows)===1?'':'es'} · ${stockLabel(data)}`;
         batchTotal.textContent=qty(data.total_qty);
         const rows=data.rows||[];
         rows.forEach(row=>{
           row={...row,inventory_allocation_id:row.allocation_id_exact||String(row.inventory_allocation_id),inventory_receipt_id:row.receipt_id_exact||String(row.inventory_receipt_id),location_id:locationId,location_label:data.location?.label||''};
           const tr=document.createElement('tr');tr.dataset.inventoryAllocationId=row.inventory_allocation_id;tr.dataset.inventoryReceiptId=row.inventory_receipt_id;
           tr.innerHTML=`<td title="${escapeHtml(row.batch||'—')}">${escapeHtml(row.batch||'—')}</td><td>${batchDate(row.mfg_iso)}</td><td>${batchDate(row.exp_iso)}</td><td>${qty(row.remaining_qty)}</td>`;
-          if(canRelocate){tr.className='is-stock-selectable';tr.tabIndex=0;tr.setAttribute('role','button');tr.setAttribute('aria-label',`Select batch ${row.batch||'—'}, ${qty(row.remaining_qty)} pcs for relocation`);tr.onclick=()=>setSelectedStock(row);tr.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedStock(row);}};}
+          if(canRelocate&&row.can_relocate!==false){tr.className='is-stock-selectable';tr.tabIndex=0;tr.setAttribute('role','button');tr.setAttribute('aria-label',`Select batch ${row.batch||'—'}, ${qty(row.remaining_qty)} ${row.stock_uom||'pcs'} for relocation`);tr.onclick=()=>setSelectedStock(row);tr.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedStock(row);}};}
           batchRows.append(tr);
         });
         batchHint.hidden=rows.length>0;batchHint.textContent='No current stock for this item at this location.';batchWrap.hidden=!rows.length;
@@ -965,8 +972,8 @@
         const data = await fetchJson(withQuery(url, query.toString()));
         if (requestVersion !== stockRequestVersion || String(selected?.userData.locationId) !== requestedLocationId) return;
         stockPanel.hidden = false;
-        if (selectedQty) selectedQty.textContent = data.status === 'STOCK_EXISTS' ? `${qty(data.total_qty)} pcs` : 'Empty';
-        stockSummary.textContent = `${data.item_count} item${Number(data.item_count) === 1 ? '' : 's'} · ${qty(data.total_qty)} pcs`;
+        if (selectedQty) selectedQty.textContent = data.status === 'STOCK_EXISTS' ? `${stockLabel(data)}` : 'Empty';
+        stockSummary.textContent = `${data.item_count} item${Number(data.item_count) === 1 ? '' : 's'} · ${stockLabel(data)}`;
         stockRows.replaceChildren();
         (data.rows||[]).forEach(row=>{
           const tr=document.createElement('tr');tr.dataset.itemId=String(row.item_id);tr.className='is-item-selectable';tr.tabIndex=0;tr.setAttribute('role','button');
@@ -1053,12 +1060,13 @@
       }
     };
 
-    const relocationLocationId = mesh => Number(mesh?.userData?.locationId || 0);
+    const relocationLocationId = mesh => String(mesh?.userData?.locationId || '');
 
     const isEligibleRelocationDestination = mesh => {
       if (!relocationState || !mesh?.visible || !mesh?.userData?.active) return false;
       const locationId = relocationLocationId(mesh);
       const sourceId = relocationLocationId(relocationState.sourceMesh);
+      if(relocationState.sourceStock?.raw_lot && mesh.userData.storageAisle)return false;
       return Boolean(locationId && locationId !== sourceId && relocationState.eligibleLocationIds?.has(locationId));
     };
 
@@ -1092,14 +1100,15 @@
       try {
         const data = await fetchJson(relocationDestinationsUrl);
         if (!relocationState) return;
-        const serverEligible = new Set([...(data.free_location_ids || []), ...(data.occupied_location_ids || [])].map(Number).filter(Boolean));
+        const freeIds = new Set((data.free_location_ids || []).map(String));
+        const occupied = new Set((data.occupied_location_ids || []).map(String));
+        const serverEligible = new Set([...freeIds,...occupied]);
         serverEligible.delete(sourceId);
         relocationState.eligibleLocationIds = serverEligible;
-        const occupied = new Set((data.occupied_location_ids || []).map(Number).filter(Boolean));
         byCode.forEach(mesh => {
           const id = relocationLocationId(mesh);
           if (!id) return;
-          if ((data.free_location_ids || []).map(Number).includes(id)) mesh.userData.hasStock = false;
+          if (freeIds.has(id)) mesh.userData.hasStock = false;
           else if (occupied.has(id)) mesh.userData.hasStock = true;
         });
         if (relocationState.destinationMesh && !isEligibleRelocationDestination(relocationState.destinationMesh)) {
@@ -1186,7 +1195,7 @@
       resetRelocationLocationSearch();
       if (relocationSelectedDestination) { relocationSelectedDestination.hidden = true; relocationSelectedDestination.textContent = ''; }
       if (relocationContinue) relocationContinue.hidden = true;
-      if (relocationModeText) relocationModeText.textContent = `Relocating ${selectedStock.item_code || selectedStock.item_name} / Batch ${selectedStock.batch || '—'} · ${qty(selectedStock.remaining_qty)} pcs`;
+      if (relocationModeText) relocationModeText.textContent = `Relocating ${selectedStock.item_code || selectedStock.item_name} / Batch ${selectedStock.batch || '—'} · ${qty(selectedStock.remaining_qty)} ${selectedStock.stock_uom||'pcs'}`;
       if (relocationModeBar) relocationModeBar.hidden = false;
       if (relocateAction) relocateAction.hidden = true;
       setRelocationControlsDisabled(true);
@@ -1198,8 +1207,8 @@
 
     const applyRelocationDestination = (destinationMesh, {focus = false} = {}) => {
       if (!relocationState || !destinationMesh?.userData?.locationId) return false;
-      const sourceLocationId = Number(relocationState.sourceMesh?.userData?.locationId || 0);
-      const destinationLocationId = Number(destinationMesh.userData.locationId || 0);
+      const sourceLocationId = relocationLocationId(relocationState.sourceMesh);
+      const destinationLocationId = relocationLocationId(destinationMesh);
       if (!sourceLocationId || sourceLocationId === destinationLocationId) {
         showSearchMessage('Select a different destination location.', 'warning');
         return false;
@@ -1224,7 +1233,7 @@
       if (relocationItem) relocationItem.textContent = `${stock.item_code || ''}${stock.item_name ? ` — ${stock.item_name}` : ''}`;
       if (relocationBatch) relocationBatch.textContent = stock.batch || '—';
       if (!relocationQuantity) return showSearchMessage('Relocation controls need a page refresh.', 'warning');
-      try { relocationQuantity.setSource(stock.remaining_qty); }
+      try { relocationQuantity.setSource(stock.remaining_qty,stock.raw_lot?stock.stock_uom:''); }
       catch (error) { return showSearchMessage(error.message, 'warning'); }
       if (relocationFrom) relocationFrom.textContent = relocationState.sourceMesh.userData.locationLabel || stock.location_label || '—';
       if (relocationTo) relocationTo.textContent = destinationMesh.userData.locationLabel || destinationMesh.userData.positionCode || '—';
@@ -1243,15 +1252,15 @@
     const meshForLocationId = locationId => {
       let found = null;
       byCode.forEach(mesh => {
-        if (!found && Number(mesh.userData.locationId || 0) === Number(locationId)) found = mesh;
+        if (!found && relocationLocationId(mesh) === String(locationId)) found = mesh;
       });
-      if(!found) found=managementTargets.find(mesh=>mesh.userData?.storageAisle === true && Number(mesh.userData.locationId||0)===Number(locationId)) || null;
+      if(!found) found=managementTargets.find(mesh=>mesh.userData?.storageAisle === true && relocationLocationId(mesh)===String(locationId)) || null;
       return found;
     };
 
     const selectTypedRelocationDestination = entry => {
       if (!relocationState || !entry?.id) return;
-      const mesh = meshForLocationId(Number(entry.id));
+      const mesh = meshForLocationId(String(entry.id));
       if (!mesh || !mesh.visible || !mesh.userData.active) {
         clearRelocationLocationResults();
         showSearchMessage('Active ERP destination exists but is not available in this 3D layout.', 'warning');
@@ -1262,7 +1271,7 @@
       // The committed active-location server lookup is authoritative; make the exact
       // BIGINT Location immediately eligible even if the overview snapshot is
       // still in flight. Confirmation revalidates again under row locks.
-      relocationState.eligibleLocationIds?.add(Number(entry.id));
+      relocationState.eligibleLocationIds?.add(String(entry.id));
       paintRelocationAvailability();
       if (applyRelocationDestination(mesh, {focus:mesh.userData.storageAisle!==true})) {
         showSearchMessage(`Destination selected: ${entry.label || mesh.userData.locationLabel || mesh.userData.positionCode}. Confirm when ready, or click another shelf to change it.`, 'info');
@@ -1278,7 +1287,7 @@
         const label = document.createElement('strong');
         label.textContent = entry.label || entry.position_code || 'Location';
         const meta = document.createElement('small');
-        meta.textContent = `${qty(entry.current_qty || 0)} pcs currently`;
+        meta.textContent = relocationState?.sourceStock?.raw_lot ? entry.location_ref : `${qty(entry.current_qty || 0)} pcs currently`;
         button.append(label, meta);
         button.addEventListener('click', () => selectTypedRelocationDestination(entry));
         relocationLocationResults.appendChild(button);
@@ -1292,11 +1301,11 @@
       const query = String(relocationLocationInput.value || '').trim();
       const lookupEpoch = ++relocationLookupEpoch;
       const lookupState = relocationState;
-      const sourceLocationId = Number(relocationState.sourceMesh?.userData?.locationId || 0);
+      const sourceLocationId = relocationLocationId(relocationState.sourceMesh);
       if (relocationLocationFind) { relocationLocationFind.disabled = true; relocationLocationFind.textContent = 'Finding…'; }
       clearRelocationLocationResults();
       try {
-        const params = `q=${encodeURIComponent(query)}&page=${encodeURIComponent(page)}&source_location_id=${encodeURIComponent(sourceLocationId)}&relocation=1`;
+        const params = `q=${encodeURIComponent(query)}&page=${encodeURIComponent(page)}&source_location_id=${encodeURIComponent(sourceLocationId)}&relocation=1&raw=${relocationState.sourceStock?.raw_lot?1:0}`;
         const data = await fetchJson(withQuery(relocationLocationLookupUrl, params));
         if (lookupEpoch !== relocationLookupEpoch || relocationState !== lookupState || query !== relocationLocationInput.value.trim()) return;
         const rows = Array.isArray(data.results) ? data.results : [];
@@ -1304,7 +1313,7 @@
           showSearchMessage(data.message || 'Location not found.', 'warning');
           return;
         }
-        const exact = data.exact_match_id ? rows.find(row => Number(row.id) === Number(data.exact_match_id)) : null;
+        const exact = data.exact_match_id ? rows.find(row => String(row.id) === String(data.exact_match_id)) : null;
         if (exact) {
           selectTypedRelocationDestination(exact);
           return;
@@ -1323,9 +1332,9 @@
     const refreshLocationHasStock = async locationId => {
       const mesh = meshForLocationId(locationId);
       if (!mesh) return null;
-      const url = stockUrlTemplate.replace('__LOCATION_ID__', encodeURIComponent(Number(locationId)));
+      const url = stockUrlTemplate.replace('__LOCATION_ID__', encodeURIComponent(String(locationId)));
       const data = await fetchJson(withQuery(url, 'page=1'));
-      mesh.userData.hasStock = Number(data.total_qty || 0) > 0;
+      mesh.userData.hasStock = data.status === 'STOCK_EXISTS';
       return data;
     };
 
@@ -1531,8 +1540,8 @@
       if (!hit) return;
       selectedArea=null;highlightAreas();
       if (relocationState) {
-        const sourceLocationId = Number(relocationState.sourceMesh?.userData?.locationId || 0);
-        const destinationLocationId = Number(hit.object.userData.locationId || 0);
+        const sourceLocationId = relocationLocationId(relocationState.sourceMesh);
+        const destinationLocationId = relocationLocationId(hit.object);
         if (!destinationLocationId || destinationLocationId === sourceLocationId) {
           showSearchMessage('Select a different destination location.', 'warning');
           return;

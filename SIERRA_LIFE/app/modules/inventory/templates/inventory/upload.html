@@ -1,12 +1,40 @@
 {% extends 'layouts/base.html' %}
-{% block title %}Upload Inventory · {{ app_name }}{% endblock %}
-{% block page_heading %}Upload Inventory{% endblock %}
+{% block title %}{{ tr('Upload Inventory','رفع المخزون') }} · {{ app_name }}{% endblock %}
+{% block page_heading %}{{ tr('Upload Inventory','رفع المخزون') }}{% endblock %}
 {% block content %}
-<div class="form-page-grid upload-grid">
-  <section class="panel form-panel">
-    <div class="panel-head"><div><p class="eyebrow">Excel import</p><h2>Validate Inventory locations</h2><p>Enter stock once per physical Location row. A contiguous Item + Batch + MFG + EXP block becomes one receipt and its total quantity is derived from Location Quantity.</p></div><a data-excel-download class="btn btn-ghost" href="{{ url_for('inventory.download_template') }}">↓ Download Template</a></div>
-    <form method="post" enctype="multipart/form-data" class="erp-form upload-form">{{ form.hidden_tag() }}<label class="upload-dropzone"><span class="upload-symbol">⇧</span><strong>Select Inventory Excel file</strong><small>Headers: Select Item By, Select Item, Item Code, NUPCO Code, Item Name, Batch, MFG Date, EXP Date, Location, Location Quantity</small>{{ form.file(accept='.xlsx') }}{% for e in form.file.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label><div class="form-actions"><a class="btn btn-ghost" href="{{ url_for('inventory.list_inventory') }}">Cancel</a>{{ form.submit(class_='btn btn-primary') }}</div></form>
-  </section>
-  <aside class="form-help-card"><span class="help-icon">XL</span><h3>Location quantity only</h3><p>Master lookups are batched rather than queried once per row.</p><ul><li>Enter Location Quantity once per physical Location</li><li>Same contiguous Item/Batch/MFG/EXP = one receipt</li><li>No duplicate exact Location inside one receipt</li><li>Receipt total is the sum of Location Quantity</li><li>Dates: DD-MM-YYYY or DD-MM-YY (for example, 30-11-2026 or 30-11-26). Two-digit text years mean 2000–2099.</li><li>MFG past / EXP future in Asia/Riyadh</li></ul></aside>
-</div>
+<section class="panel form-panel" id="inventory-upload" dir="{{ 'rtl' if rtl else 'ltr' }}">
+  <div class="panel-head">
+    <div>
+      <h2>{{ tr('Inventory upload','رفع المخزون') }}</h2>
+      <p>{{ tr('Eligible raw material stock becomes available for production after its physical location is recorded.','تصبح المواد الخام المؤهلة متاحة للإنتاج بعد تسجيل موقع التخزين الفعلي.') }}</p>
+    </div>
+    <a id="inventory-template-download" data-excel-download class="btn btn-ghost" href="{{ url_for('inventory.download_template') }}">↓ {{ tr('Download Template','تنزيل النموذج') }}</a>
+  </div>
+  <form id="inventory-upload-form" method="post" enctype="multipart/form-data" class="erp-form upload-form">
+    {{ form.hidden_tag() }}
+    <div class="form-grid">
+      <label class="field"><span>{{ tr('Inventory file (.xlsx)','ملف المخزون (.xlsx)') }}</span>
+        {{ form.file(accept='.xlsx') }}
+        {% for e in form.file.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
+      </label>
+      <label class="field"><span>{{ tr('Raw receipt date for rows without a date','تاريخ استلام المواد الخام للصفوف التي لا تحتوي على تاريخ') }}</span>
+        <input id="inventory-raw-receipt-date" type="date" name="raw_receipt_date" max="{{ today }}" value="{{ request.form.get('raw_receipt_date','') }}">
+      </label>
+    </div>
+    <details id="inventory-upload-help">
+      <summary id="inventory-upload-help-toggle">{{ tr('How to fill the template','طريقة تعبئة النموذج') }}</summary>
+      <ul>
+        <li>{{ tr('Use one row per physical location, with batch and actual Receipt Date. Enter MFG and EXP when applicable.','استخدم صفًا لكل موقع تخزين مع رقم الدفعة وتاريخ الاستلام الفعلي. أدخل تاريخي الإنتاج والانتهاء عند الاقتضاء.') }}</li>
+        <li>{{ tr('Raw materials support decimals. Use the stock unit or specify a compatible Quantity UOM such as g or mL.','تقبل المواد الخام الكسور العشرية. استخدم وحدة المخزون أو أدخل وحدة متوافقة مثل g أو mL في حقل Quantity UOM.') }}</li>
+        <li>{{ tr('Enter the Receipt Reference when available. Each exact stock position keeps its receipt and batch trace.','أدخل مرجع الاستلام عند توفره. يحتفظ كل موقع مخزون بهوية الاستلام والدفعة.') }}</li>
+        <li>{{ tr('Other items require whole quantities, past MFG and future EXP. Group their locations in consecutive rows.','أدخل كميات صحيحة للأصناف الأخرى وتاريخ إنتاج سابق وانتهاء مستقبلي. اجمع مواقعها في صفوف متتالية.') }}</li>
+        <li>{{ tr('Use Excel dates or DD-MM-YYYY. Dates follow Riyadh time.','استخدم تواريخ إكسل أو صيغة DD-MM-YYYY حسب توقيت الرياض.') }}</li>
+      </ul>
+    </details>
+    <div class="form-actions">
+      <a id="inventory-upload-cancel" class="btn btn-ghost" href="{{ url_for('inventory.list_inventory') }}">{{ tr('Cancel','إلغاء') }}</a>
+      <button id="inventory-upload-validate" type="submit" class="btn btn-primary">{{ tr('Validate Excel','التحقق من الملف') }}</button>
+    </div>
+  </form>
+</section>
 {% endblock %}

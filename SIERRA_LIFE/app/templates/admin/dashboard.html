@@ -36,7 +36,7 @@
       {% for event in activity_page.items %}
         <tr>
           <td class="date-cell timestamp-cell">{{ event.created_at|business_datetime }}</td>
-          <td><span class="cell-secondary table-clamp" title="{{ event.actor.username if event.actor else 'System' }}">{{ event.actor.username if event.actor else 'System' }}</span></td>
+          <td><span class="cell-secondary table-clamp" title="{{ actor_name(event.actor) if event.actor else 'System' }}">{{ actor_name(event.actor) if event.actor else 'System' }}</span></td>
           <td><span class="badge neutral">{{ event.module }}</span></td>
           <td><span class="badge action">{{ audit_activity(event) }}</span></td>
           <td class="reference-cell"><span class="reference-chip table-reference subtle mono">{{ event.display_reference or '—' }}</span></td>

@@ -66,6 +66,8 @@ def local_actor(session, principal, *, existing_id=None):
     actor.is_factory_account = bool(getattr(principal,'life_access',False))
     actor.auth_version = principal.auth_version
     actor.email = principal.email
+    from SIERRA_LIFE.app.core.identity_presentation import remember_display_name
+    remember_display_name(actor, principal)
     from apex_runtime.user_access import remember_life_legacy
     remember_life_legacy(session, actor, principal)
     return actor

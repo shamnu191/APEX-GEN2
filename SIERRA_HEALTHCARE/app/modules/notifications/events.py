@@ -65,6 +65,7 @@ EVENT_CATALOG: dict[str, NotificationEventDefinition] = {
     "TASK_COMPLETED": NotificationEventDefinition("TASK_STATUS", CATEGORY_TASK, PRESENTATION_COMPLETED, "Task Completed", True, "Open Task"),
     "TASK_CANCELLED": NotificationEventDefinition("TASK_STATUS", CATEGORY_TASK, PRESENTATION_WARNING, "Task Cancelled", True, "Open Task"),
     # Procurement / supplier lifecycle
+    "FACTORY_PROGRESS_UPDATED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTIVITY, "Factory progress updated", False, "View Order"),
     "FACTORY_ORDER_PLACED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTION_REQUIRED, "Factory Order Request", False, "View Order"),
     "FACTORY_ORDER_AMENDED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTION_REQUIRED, "Factory PO Amended", False, "View Order"),
     "FACTORY_ORDER_ACCEPTED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTIVITY, "Factory PO Accepted", False, "View Order"),

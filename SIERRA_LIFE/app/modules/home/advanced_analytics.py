@@ -5,6 +5,7 @@ projected backwards into invented time series. Event volumes use their recorded
 business dates and are kept separate from physical stock balances.
 """
 from __future__ import annotations
+from ..inventory.stock_display import stock_issue_filter
 
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -117,7 +118,7 @@ def _stock_values(spec):
         "expired": case((InventoryReceipt.exp_date < today, qty), else_=0),
         "sfda_pending": case((InventoryReceipt.sfda_status == "PENDING", qty), else_=0),
         "sfda_cleared": case((InventoryReceipt.sfda_status == "CLEARED", qty), else_=0),
-        "flagged": case((InventoryReceipt.stock_issue_status == "ACTIVE", qty), else_=0),
+        "flagged": case((stock_issue_filter(), qty), else_=0),
         "unallocated": case((unallocated, qty), else_=0),
         "pending_allocation": case((unallocated, qty), else_=0),
         "physically_placed": case((unallocated, 0), else_=qty),
@@ -133,7 +134,7 @@ def _stock_values(spec):
     if cfg.get("sfda_status"):
         stmt = stmt.where(InventoryReceipt.sfda_status == cfg["sfda_status"])
     if cfg.get("flag_status"):
-        stmt = stmt.where(InventoryReceipt.stock_issue_status == cfg["flag_status"])
+        stmt = stmt.where(stock_issue_filter(cfg["flag_status"]))
     row = db.session.execute(_item_filters(stmt, spec)).mappings().one()
     notes = "Current canonical position balances; reservations do not remove physical stock. "
     notes += f"Near expiry uses {near_label}, excluding already expired stock. "

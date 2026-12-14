@@ -20,6 +20,8 @@ from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 
 REQUIRED_HEADERS = ["Item Code", "NUPCO Code", "Item Name", "Supplier", "Item Type"]
 LEGACY_REQUIRED_HEADERS = ["Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier Name"]
+_FACTORY_HEADER = "Factory Order UOM"
+_FACTORY_UOMS = {"PCS": "H87", "CARTON": "XCT", "PACK": "XPK", "BOX": "XBX"}
 _IMAGE_UNCHANGED = object()
 
 
@@ -40,6 +42,7 @@ class ImportRow:
     item_type: str
     supplier_name: str
     errors: tuple[str, ...] = ()
+    factory_order_uom: str = ""
 
     @property
     def valid(self) -> bool:
@@ -53,6 +56,7 @@ class ImportRow:
             "item_name": self.item_name,
             "item_type": self.item_type,
             "supplier_name": self.supplier_name,
+            **({"factory_order_uom": self.factory_order_uom} if self.factory_order_uom else {}),
             "errors": list(self.errors),
         }
 
@@ -150,12 +154,39 @@ def _require_cost_item_editor(actor_id, *labels):
             raise ItemValidationError("The selected Item is not available to your account.")
 
 
-def create_item(*, actor_id: int | None, supplier_id, item_type_id, product_image_path: str | None = None, commit: bool = True, **raw_values) -> Item:
+def _require_factory_editor(actor_id):
+    from SIERRA_HEALTHCARE.app.core.models import User
+    from SIERRA_HEALTHCARE.app.core.security import module_permissions
+    actor = db.session.get(User, actor_id, populate_existing=True) if actor_id else None
+    if not module_permissions(actor, "items").edit:
+        raise ItemValidationError("Item Master Edit access is required to specify a factory order unit.")
+
+
+def _factory_unit(value, supplier, item_name):
+    """Explicit units are creation-only. Empty cells keep the historical piece default."""
+    code = _cell_text(value).upper()
+    if not code:
+        return ""
+    from SIERRA_HEALTHCARE.app.core.delivery_cost_access import is_delivery_cost_label
+    from SIERRA_HEALTHCARE.app.modules.procurement.local_routing import is_sierra_supplier
+    code = _FACTORY_UOMS.get(code, code)
+    if code not in _FACTORY_UOMS.values():
+        raise ItemValidationError("Factory Order UOM must be PCS (H87), CARTON (XCT), PACK (XPK) or BOX (XBX).")
+    if not supplier or not supplier.is_active or not is_sierra_supplier(supplier) or is_delivery_cost_label(item_name):
+        raise ItemValidationError("Factory Order UOM requires a product assigned to an active Sierra supplier.")
+    return code
+
+
+def create_item(*, actor_id: int | None, supplier_id, item_type_id, product_image_path: str | None = None, commit: bool = True, factory_order_uom=None, **raw_values) -> Item:
     values = normalize_item_values(**raw_values)
     _require_cost_item_editor(actor_id, values["item_name"])
     try:
         _assert_unique(values["item_code"], values["nupco_code"])
         supplier = _supplier(supplier_id)
+        if _cell_text(factory_order_uom):
+            _require_factory_editor(actor_id)
+            supplier = db.session.get(Supplier, supplier.id, populate_existing=True, with_for_update={"read": True})
+            values["factory_order_uom"] = _factory_unit(factory_order_uom, supplier, values["item_name"])
         item_type = _item_type(item_type_id)
         item = Item(
             item_ref=next_serial_reference("ITM", pad=6),
@@ -173,7 +204,7 @@ def create_item(*, actor_id: int | None, supplier_id, item_type_id, product_imag
         add_audit_event(
             module="items", action="item_created", summary=f"Item {item.item_ref} ({item.item_code}) was created.",
             entity_type="item", entity_id=item.id, reference=item.item_ref,
-            metadata={"item_code": item.item_code, "nupco_code": item.nupco_code, "supplier_id": supplier.id, "item_type_id": item_type.id, "item_type": item_type.code, "has_product_image": bool(item.product_image_path)},
+            metadata={"item_code": item.item_code, "nupco_code": item.nupco_code, "supplier_id": supplier.id, "item_type_id": item_type.id, "item_type": item_type.code, "has_product_image": bool(item.product_image_path), "factory_order_uom": item.factory_order_uom},
             actor_id=actor_id,
         )
         if commit:
@@ -190,6 +221,8 @@ def create_item(*, actor_id: int | None, supplier_id, item_type_id, product_imag
 
 
 def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, edit_reason=None, is_active: bool | None = None, product_image_path=_IMAGE_UNCHANGED, **raw_values) -> Item:
+    if "factory_order_uom" in raw_values:
+        raise ItemValidationError("Factory Order UOM can only be specified when creating an item.")
     values = normalize_item_values(**raw_values)
     _require_cost_item_editor(actor_id, item.item_name, values["item_name"])
     desired_active = item.is_active if is_active is None else bool(is_active)
@@ -291,6 +324,9 @@ def validate_import_file(path: Path) -> ImportPreview:
                 "Excel headers must be exactly: " + ", ".join(REQUIRED_HEADERS)
             )
 
+        has_unit = _FACTORY_HEADER in headers
+        if has_unit and (headers[5] != _FACTORY_HEADER or any(headers[6:])):
+            raise ItemValidationError("Factory Order UOM must be the single trailing column F.")
         raw_rows = []
         for excel_row, row in enumerate(it, start=2):
             values = list(row[:5]) + [None] * max(0, 5 - len(row))
@@ -309,6 +345,7 @@ def validate_import_file(path: Path) -> ImportPreview:
                 "item_name": _cell_text(values[2]),
                 "item_type_input": item_type_value,
                 "supplier_name": supplier_value,
+                "factory_order_uom": _cell_text(row[5]) if has_unit and len(row)>5 else "",
             })
     finally:
         wb.close()
@@ -347,6 +384,11 @@ def validate_import_file(path: Path) -> ImportPreview:
             errors.append(f"Item Type {item_type_input} is not an active Item Type Master value.")
         if raw["supplier_name"] and supplier_key not in supplier_map:
             errors.append(f"Supplier {raw['supplier_name']} is not an active Supplier Master record.")
+        unit = ""
+        try:
+            unit = _factory_unit(raw["factory_order_uom"], supplier_map.get(supplier_key), raw["item_name"])
+        except ItemValidationError as exc:
+            errors.append(str(exc))
         if raw["item_code"] and code_counts[raw["item_code"]] > 1:
             errors.append(f"Item Code {raw['item_code']} is duplicated in this file.")
         if raw["nupco_code"] and nupco_counts[raw["nupco_code"]] > 1:
@@ -359,7 +401,7 @@ def validate_import_file(path: Path) -> ImportPreview:
         preview.append(ImportRow(
             excel_row=raw["excel_row"], item_code=raw["item_code"], nupco_code=raw["nupco_code"],
             item_name=raw["item_name"], item_type=canonical_type, supplier_name=raw["supplier_name"],
-            errors=tuple(dict.fromkeys(errors)),
+            errors=tuple(dict.fromkeys(errors)), factory_order_uom=unit,
         ))
     return ImportPreview(tuple(preview))
 
@@ -370,7 +412,8 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Ite
     normalized=[]
     for row in rows:
         core=normalize_item_values(item_code=row.get("item_code"),nupco_code=row.get("nupco_code"),item_name=row.get("item_name"))
-        normalized.append({**core,"item_type":str(row.get("item_type") or "").strip().upper(),"supplier_name":str(row.get("supplier_name") or "").strip()})
+        normalized.append({**core,"item_type":str(row.get("item_type") or "").strip().upper(),"supplier_name":str(row.get("supplier_name") or "").strip(),
+                           "factory_order_uom": _cell_text(row.get("factory_order_uom"))})
     _require_cost_item_editor(actor_id, *(row["item_name"] for row in normalized))
     codes=[r["item_code"] for r in normalized]; nupcos=[r["nupco_code"] for r in normalized]
     if len(codes)!=len(set(codes)): raise ItemValidationError("The confirmed import contains duplicate Item Codes.")
@@ -380,7 +423,11 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Ite
     type_codes = {row["item_type"] for row in normalized}
     supplier_keys = {" ".join(row["supplier_name"].split()).casefold() for row in normalized}
     type_map={r.code:r for r in db.session.scalars(select(ItemType).where(ItemType.is_active.is_(True), ItemType.code.in_(type_codes)))}
-    supplier_map={s.identity_key:s for s in db.session.scalars(select(Supplier).where(Supplier.is_active.is_(True), Supplier.identity_key.in_(supplier_keys)))}
+    suppliers = select(Supplier).where(Supplier.is_active.is_(True), Supplier.identity_key.in_(supplier_keys))
+    if any(row["factory_order_uom"] for row in normalized):
+        _require_factory_editor(actor_id)
+        suppliers = suppliers.order_by(Supplier.id).with_for_update(read=True).execution_options(populate_existing=True)
+    supplier_map={s.identity_key:s for s in db.session.scalars(suppliers)}
     created=[]
     try:
         refs=reserve_serial_references("ITM",len(normalized),pad=6)
@@ -391,14 +438,15 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Ite
             db.session.add_all(pending)
             db.session.flush()
             for item in pending:
-                add_audit_event(module="items",action="item_imported",summary=f"Item {item.item_ref} ({item.item_code}) was imported from Excel.",entity_type="item",entity_id=item.id,reference=item.item_ref,metadata={"item_code":item.item_code,"nupco_code":item.nupco_code,"item_type_id":item.item_type_id,"supplier_id":item.supplier_id},actor_id=actor_id)
+                add_audit_event(module="items",action="item_imported",summary=f"Item {item.item_ref} ({item.item_code}) was imported from Excel.",entity_type="item",entity_id=item.id,reference=item.item_ref,metadata={"item_code":item.item_code,"nupco_code":item.nupco_code,"item_type_id":item.item_type_id,"supplier_id":item.supplier_id,"factory_order_uom":item.factory_order_uom},actor_id=actor_id)
             created.extend(pending)
             pending.clear()
         for values,ref in zip(normalized,refs,strict=True):
             item_type=type_map.get(values["item_type"]); supplier=supplier_map.get(" ".join(values["supplier_name"].split()).casefold())
             if item_type is None: raise ItemValidationError(f"Item Type {values['item_type']} is no longer active.")
             if supplier is None: raise ItemValidationError(f"Supplier {values['supplier_name']} is no longer active.")
-            pending.append(Item(item_ref=ref,item_code=values["item_code"],nupco_code=values["nupco_code"],item_name=values["item_name"],item_type=item_type.code,item_type_id=item_type.id,manufacturer=supplier.name,email=None,supplier_id=supplier.id,created_by=actor_id,updated_by=actor_id))
+            unit = _factory_unit(values["factory_order_uom"], supplier, values["item_name"])
+            pending.append(Item(item_ref=ref,item_code=values["item_code"],nupco_code=values["nupco_code"],item_name=values["item_name"],item_type=item_type.code,item_type_id=item_type.id,manufacturer=supplier.name,email=None,supplier_id=supplier.id,created_by=actor_id,updated_by=actor_id,factory_order_uom=unit or "H87"))
             if len(pending) >= 250:
                 flush_batch()
         if pending:

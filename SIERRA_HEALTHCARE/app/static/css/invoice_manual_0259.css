@@ -181,3 +181,63 @@
 @media(max-width:760px){#invoiceAddPage .invoice-method-selection{align-items:flex-start;flex-direction:column}#invoiceAddPage .invoice-method-card{min-height:36px;padding:8px 12px}#invoiceAddPage .invoice-method-heading{font-size:13px}#invoiceAddPage .invoice-header-grid,#invoiceAddPage .invoice-amend-number-fields{grid-template-columns:minmax(0,1fr)}#invoiceAddPage .invoice-header-grid .invoice-type-field{max-width:none}#invoiceAddPage .invoice-last-created{align-items:flex-start}#invoiceAddPage .invoice-review-items{min-width:720px}}
 
 #invoiceAddPage .invoice-header-context{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-width:1000px;gap:12px 18px;margin:12px 0 0;padding:10px 12px;border:1px solid var(--apex-border,var(--line));border-radius:8px;background:var(--apex-surface-soft,var(--surface-soft))}#invoiceAddPage .invoice-header-context dt{font-size:11px;color:var(--muted);margin:0 0 4px}#invoiceAddPage .invoice-header-context dd{font-size:13px;font-weight:600;margin:0;overflow-wrap:anywhere}
+
+/* 0320 — one APEX Aurora Create Invoice flow, exact-line booking consumption. */
+#invoiceAddPage .invoice-method-selection[hidden],
+#invoiceAddPage .invoice-booking-selection[hidden]{display:none!important}
+#invoiceAddPage .invoice-header-po-picker[hidden]{display:none!important}
+#invoiceAddPage .invoice-added-section .table-wrap{max-width:100%;overflow:auto}
+#invoiceAddPage[data-mode="create"] #invoiceAddedTable{table-layout:auto;min-width:1120px;width:100%}
+#invoiceAddPage[data-mode="create"] #invoiceAddedTable th,
+#invoiceAddPage[data-mode="create"] #invoiceAddedTable td{padding:9px 9px;font-size:12px}
+#invoiceAddPage[data-mode="create"] #invoiceAddedTable td:nth-child(2){min-width:185px;text-align:left}
+#invoiceAddPage[data-mode="create"] #invoiceAddedTable th:nth-child(n+3):not(:last-child){min-width:90px}
+#invoiceAddPage[data-mode="create"] #invoiceAddedTable input[id^="invoiceEntryQty-"]{
+  min-width:84px;max-width:105px;font-weight:700;background:#fcfdff;border-color:#b7cbd2}
+#invoiceAddPage[data-mode="create"] #invoiceAddedTable input[aria-invalid="true"]{
+  background:#fff1f1;border-color:#b94154}
+#invoiceAddPage[data-mode="create"] #invoiceAddedTable td:last-child{min-width:145px;text-align:left}
+#invoiceAddPage[data-mode="create"] #invoiceAddedTable td[data-layout-column="booked"]{color:#2e6896;font-weight:650}
+#invoiceAddPage[data-mode="create"] #invoiceAddedTable td[data-layout-column="on_hold"]{color:#a6742c;font-weight:650}
+#invoiceAddPage[data-mode="create"] #invoiceAddedTable td[data-layout-column="invoiceable"]{color:var(--primary);font-weight:750}
+#invoiceAddPage[data-mode="create"] #invoicePoSearchArea{display:block!important}
+#invoiceAddPage[data-mode="create"] #invoicePoSearchArea[hidden]{display:none!important}
+#invoiceAddPage[data-mode="create"] .invoice-source-controls{grid-template-columns:repeat(2,minmax(200px,1fr));gap:12px}
+#invoiceAddPage[data-mode="create"] .invoice-po-group-head{border-bottom:1px solid var(--apex-border,var(--line));}
+#invoiceAddPage[data-mode="create"] .invoice-line-results .invoice-manual-items{min-width:640px}
+#invoiceAddPage[data-mode="create"] .invoice-entry-booking-help{color:var(--muted);font-size:12px;line-height:1.5;padding-top:8px}
+#invoiceAddPage .invoice-booking-review-details{margin-top:12px;padding:10px 12px;border:1px solid var(--apex-border,var(--line));border-radius:9px;background:var(--surface)}
+#invoiceAddPage .invoice-booking-review-details summary{font-size:12px;font-weight:650;color:var(--primary);cursor:pointer}
+#invoiceAddPage .invoice-booking-review-list{padding:9px 0 0;color:var(--muted);font-size:12px}
+#invoiceAddPage .invoice-entry-financial-preview{margin:10px 0;border:1px solid var(--apex-border,var(--line));border-radius:10px;padding:12px;background:var(--apex-surface,#fff)}
+#invoiceAddPage .invoice-entry-financial-preview h3{margin:0 0 10px;font-size:13px}
+#invoiceAddPage .invoice-finance-preview-grid{display:grid;grid-template-columns:repeat(4,minmax(90px,1fr));gap:8px}
+#invoiceAddPage .invoice-finance-preview-grid>div{background:var(--apex-surface-soft,#f8fbfd);padding:10px;border:1px solid var(--apex-border,var(--line));border-radius:8px}
+#invoiceAddPage .invoice-finance-preview-grid small{display:block;color:var(--muted);font-size:11px}
+#invoiceAddPage .invoice-finance-preview-grid strong{display:block;font-size:17px;font-variant-numeric:tabular-nums;margin-top:3px;color:var(--text)}
+#invoiceAddPage .invoice-finance-preview-grid>div:last-child strong{color:var(--primary)}
+.invoice-line-booking-dialog{width:min(900px,96vw);max-width:96vw;max-height:90vh;overflow:auto;border:1px solid var(--apex-border,#cbdbe6);border-radius:14px;background:var(--apex-surface,#fff);color:var(--apex-text,#172d45);padding:0;box-shadow:0 24px 65px #172d453b}
+.invoice-line-booking-dialog::backdrop{background:rgba(15,39,59,.37)}
+.invoice-line-booking-head{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:15px 18px;border-bottom:1px solid var(--apex-border,#dbe6e9)}
+.invoice-line-booking-head h2{font-size:17px;margin:0}
+.invoice-line-booking-head p{font-size:12px;color:var(--muted);margin:4px 0 0}
+.invoice-line-booking-body{padding:16px 18px}
+.invoice-line-booking-metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.invoice-line-booking-metrics div{padding:10px;border:1px solid var(--apex-border,#dbe6e9);border-radius:8px;background:var(--apex-surface-soft,#f8fbfd)}
+.invoice-line-booking-metrics small{display:block;font-size:11px;color:var(--muted)}
+.invoice-line-booking-metrics strong{display:block;margin-top:3px;font-size:20px;font-variant-numeric:tabular-nums}
+.invoice-line-booking-note{color:var(--muted);font-size:12px;line-height:1.5;margin:10px 0}
+.invoice-line-booking-dialog .table-wrap{overflow-x:auto;max-height:350px}
+.invoice-line-booking-dialog table{min-width:660px;width:100%;border-collapse:collapse}
+.invoice-line-booking-dialog th,.invoice-line-booking-dialog td{border:1px solid var(--apex-border,#dbe6e9);padding:8px 9px;font-size:12px}
+.invoice-line-booking-dialog th{background:var(--apex-table-header,#f0f4fb);color:var(--apex-text-secondary,#415b73)}
+.invoice-line-booking-dialog td.quantity-cell{text-align:right;font-variant-numeric:tabular-nums}
+.invoice-line-booking-dialog td input[type=number]{max-width:120px;width:100%;font:inherit;text-align:right;padding:7px;border:1px solid #bdd1d8;border-radius:7px}
+.invoice-line-booking-dialog td input[type=checkbox]{accent-color:#008c72;transform:scale(1.12)}
+.invoice-line-booking-invoiceqty{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px;background:#edf8f4;border:1px solid #c6e3d9;border-radius:8px;margin-top:12px;font-weight:650;font-size:12px}
+.invoice-line-booking-invoiceqty input{width:135px;max-width:40%;padding:9px;border:1px solid #b4cbd0;border-radius:7px;text-align:right;font:inherit}
+.invoice-line-booking-footer{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:13px 18px;background:#f8fbfc;border-top:1px solid var(--apex-border,#dbe6e9)}
+.invoice-line-booking-footer span{margin-right:auto;font-size:11px;color:var(--muted)}
+.invoice-line-booking-dialog .modal-error{display:block;padding:7px 10px;margin-top:10px;border:1px solid #ebbdbe;border-radius:8px;background:#fff5f4;color:#b43549}
+.invoice-line-booking-dialog .modal-error[hidden]{display:none!important}
+@media(max-width:850px){#invoiceAddPage[data-mode="create"] .invoice-source-controls{grid-template-columns:1fr}.invoice-line-booking-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}#invoiceAddPage .invoice-finance-preview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

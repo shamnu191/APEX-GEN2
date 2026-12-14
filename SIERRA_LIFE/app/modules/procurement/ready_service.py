@@ -184,6 +184,10 @@ def _po_scope(actor, po_ids, *, lock=False):
     stmt = select(PurchaseOrder).where(PurchaseOrder.id.in_(tuple(po_ids)), ready_record_scope(actor)).order_by(PurchaseOrder.id)
     if lock: stmt = stmt.with_for_update().execution_options(populate_existing=True)
     pos = list(db.session.scalars(stmt))
+    from ..flow.material_routes import _raw_lines
+    if db.session.scalar(_raw_lines().with_only_columns(PurchaseOrderLine.id)
+                         .where(PurchaseOrder.id.in_(po_ids)).limit(1)):
+        raise ReadyValidationError('Receive raw supply by lot through the supplier PO.')
     if {int(po.id) for po in pos} != set(po_ids):
         raise PermissionError('One or more Purchase Orders are outside your authorized scope.')
     return pos
@@ -259,6 +263,9 @@ def _serial_line(row):
 def _stage_values(actor, po_id, line_ids=None):
     require_actor(actor, 'stage')
     po = _po_scope(actor, (int(po_id),))[0]
+    from ..flow.shipping import managed
+    if managed(po.id):
+        raise ReadyValidationError('Select released batches in Sierra Life → Factory → Ready to Dispatch.')
     if is_sierra_supplier(po.supplier):
         from SIERRA_LIFE.app.modules.factory.dispatch import authorized_dispatch_po, require_dispatchable_order
         authorized_dispatch_po(actor, po.id)
@@ -275,7 +282,7 @@ def has_stage_eligible_lines(actor, po_id):
     """Read-only PO View gate; the actual staging write validates again."""
     try:
         source = _stage_values(actor, int(po_id)).subquery('rts_stage_eligible')
-    except PermissionError:
+    except (PermissionError, ReadyValidationError):
         return False
     return bool(db.session.scalar(select(select(source.c.line_id).where(source.c.eligible_qty > 0).exists())))
 
@@ -696,8 +703,10 @@ def entry_payload(actor, ready_line_id, history_page=1):
     if row is None: raise PermissionError('This Ready entry is outside your authorized scope.')
     entry = _item_summary(row)
     header = _authorize_headers(actor, (int(entry['ready_id']),))[0]
-    creator = db.session.scalar(select(User.username).where(User.id == header.created_by_user_id))
-    entry.update(created_by_user_id=str(header.created_by_user_id), created_by=creator or '—', remarks=header.remarks or '')
+    from SIERRA_LIFE.app.core.identity_presentation import actor_labels_by_id
+    creators = actor_labels_by_id([header.created_by_user_id])
+    entry.update(created_by_user_id=str(header.created_by_user_id),
+        created_by=creators.get(header.created_by_user_id, 'System / former user'), remarks=header.remarks or '')
     # Deletion voids an entire undispatched entry. A partly dispatched entry has
     # the separate, existing permission-controlled release operation instead.
     entry['can_delete'] = int(entry['raw_ready_qty']) > 0 and int(entry['dispatched_qty']) == 0
@@ -746,6 +755,9 @@ def _selected_values(actor, amounts, *, action, lock=False, grouped=False):
         .where(ReadyToShipLine.id.in_(tuple(amounts)))))
     if len(ownership) != len(amounts): raise ReadyValidationError('A selected Ready line no longer exists.')
     headers = _authorize_headers(actor, tuple({int(row.ready_id) for row in ownership}))
+    from ..flow.shipping import managed_many
+    if managed_many({h.purchase_order_id for h in headers}):
+        raise ReadyValidationError('Use Sierra Life → Factory → Ready to Dispatch to manage released production batches.')
     if len(headers) > (MAX_SOURCE_LINES if grouped else MAX_HEADERS):
         raise ReadyValidationError('This operation exceeds the supported staging-source batch size.')
     if lock:

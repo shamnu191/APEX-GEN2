@@ -1,0 +1,14 @@
+<dialog id="glCompletion" class="gl-dialog" aria-labelledby="glCompletionTitle">
+  <form id="glCompletionForm">
+    <div class="gl-dialog-heading"><h2 id="glCompletionTitle">Complete GL</h2><button type="button" id="glPopupClose" class="btn btn-ghost" aria-label="Close completion">×</button></div>
+    <div id="glPopupError" class="wf-error" role="alert" hidden></div>
+    <div class="gl-fields">
+      <label for="glASNNumber">ASN Number <small id="glASNOptional">Optional</small><input id="glASNNumber" name="asn_number" maxlength="120" autocomplete="off"{% if not rights.link %} disabled{% endif %}></label>
+      <label for="glProforma">Proforma Number <small>Optional</small><input id="glProforma" name="proforma_number" maxlength="200" autocomplete="off"></label>
+      <label for="glASNStatus">ASN Status<select id="glASNStatus" name="status" disabled><option value="New">New</option>{% if rights.approve %}<option value="Approved">Approved</option>{% endif %}</select></label>
+      <label for="glDeliveryDate"><span id="glDateTitle">Delivery Date · Optional</span><input id="glDeliveryDate" name="delivery_date" type="date" data-business-date="planned" disabled></label>
+    </div>
+    <section id="glExistingReview" class="gl-existing" hidden><h3>Existing ASN review</h3><div id="glExistingDetails"></div><label class="gl-check" for="glExistingConfirm"><input id="glExistingConfirm" type="checkbox"> I reviewed these additional lines for this existing ASN.</label></section>
+    <div class="gl-actions"><button type="button" id="glPopupCancel" class="btn btn-secondary">Cancel</button><button type="submit" id="glConfirm" class="btn btn-primary">Confirm</button></div>
+  </form>
+</dialog>

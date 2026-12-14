@@ -381,7 +381,7 @@ def location_facets(user):
 def pending_facets(user):
     from SIERRA_LIFE.app.modules.inventory.queries import pending_allocation_lines_statement
     return render_facets(lambda a:pending_allocation_lines_statement(a.get('q',''),source_type=a.get('source','')),
-        {'source':enum('PURCHASE','DIRECT')})
+        {'source':enum('PURCHASE','DIRECT','FACTORY')})
 
 
 def shortage_facets(user):

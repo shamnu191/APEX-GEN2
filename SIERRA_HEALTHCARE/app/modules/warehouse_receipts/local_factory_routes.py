@@ -98,7 +98,10 @@ def dispatch_lookup():
     ids=[row.id for row in page.items]
     selected=list(db.session.execute(select(values).where(values.c.dispatch_line_id.in_(ids))
         .order_by(values.c.dispatch_date,values.c.dispatch_id,values.c.dispatch_line_id))) if ids else []
+    from ..procurement.dispatch_batches import local_batch_payloads
+    batches=local_batch_payloads(ids)
     return jsonify(ok=True,results=[{"id":str(row.dispatch_line_id),"dispatch_ref":row.dispatch_ref,
+        "batches":batches.get(int(row.dispatch_line_id),[]),
         "remaining_qty":str(row.remaining),"label":f"{row.dispatch_ref} · {row.dispatch_date.isoformat()} · {int(row.remaining):,} remaining"}
         for row in selected],page=page.page,pages=page.pages,total=page.total,has_next=page.has_next,has_prev=page.has_prev)
 
@@ -142,6 +145,12 @@ def local_order_details(po_id):
             sources.sort(key=lambda source:source['id']!=str(selected_dispatch_id))
         for source in sources:
             source['batches'] = dispatch_batches.get(int(source['id']), [])
+    from ..procurement.factory_delivery import Destination
+    destination=db.session.execute(select(Warehouse.id,Warehouse.warehouse_code,Warehouse.warehouse_name)
+        .join(Destination,Destination.warehouse_id==Warehouse.id)
+        .join(PurchaseOrderDispatchLine,PurchaseOrderDispatchLine.dispatch_id==Destination.dispatch_id)
+        .where(PurchaseOrderDispatchLine.id==selected_dispatch_id)).first() if selected_dispatch_id else None
+    destination_value=dict(id=str(destination.id),label=f'{destination.warehouse_code} · {destination.warehouse_name}') if destination else None
     rows=[{"id":str(line.id),"line_number":line.line_number,"item_name":line.item.item_name,"item_code":line.item.item_code,
         "nupco_code":line.item.nupco_code,"ordered_qty":str(line.ordered_qty),
         "confirmed_qty":str(balances[line.id].confirmed) if line.id in balances else None,
@@ -167,7 +176,7 @@ def local_order_details(po_id):
     if request.args.get("format")=="json":
         receipt_line_map={int(row.receipt_id):int(row.line_id) for row in db.session.execute(select(receipt_lineage)
             .where(receipt_lineage.c.receipt_id.in_([receipt.id for receipt in history.items])))} if history.items else {}
-        return jsonify(ok=True,po={"id":str(po.id),"po_ref":po.po_ref,"can_receive":can_receive},lines=rows,
+        return jsonify(ok=True,destination=destination_value,po={"id":str(po.id),"po_ref":po.po_ref,"can_receive":can_receive},lines=rows,
             page=page.page,pages=page.pages,total=page.total,per_page=10,
             receipt_history={"page":history.page,"pages":history.pages,"total":history.total,
                 "per_page":history.per_page,"has_next":history.has_next,"has_prev":history.has_prev,
@@ -180,9 +189,10 @@ def local_order_details(po_id):
                 "good_qty":str(row.accepted_qty),"damage_qty":str(row.damage_qty),"batch":row.batch,
                 "mfg_date":str(row.mfg_date),"exp_date":str(row.exp_date),"inventory_receipt_id":str(row.inventory_receipt_id) if row.inventory_receipt_id else None}
                 for row in history.items])
-    _,yesterday,tomorrow=business_date_bounds()
+    from ..procurement.factory_progress import managed
+    today,yesterday,tomorrow=business_date_bounds()
     return render_template("warehouse_receipts/local_factory_details.html",po=po,line_page=page,lines=rows,history_page=history,
-        q=q,can_receive=can_receive,request_key=uuid4().hex,mfg_max=yesterday.isoformat(),exp_min=tomorrow.isoformat(),
+        q=q,can_receive=can_receive,destination=destination_value,request_key=uuid4().hex,mfg_max=(today if managed(po.id) else yesterday).isoformat(),exp_min=tomorrow.isoformat(),
         pagination_args={"po_id":po.id,"q":q,"dispatch_line_id":selected_dispatch_id},
         history_args={"po_id":po.id,"q":q,"page":page.page,"dispatch_line_id":selected_dispatch_id})
 

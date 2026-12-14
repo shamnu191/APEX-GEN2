@@ -1,0 +1,104 @@
+/* Shared Aurora panel and table controls. Detail rows remain in the parent table. */
+#ff .ff-register{overflow:visible;max-width:100%}
+#ff .ff-register-head{align-items:center;justify-content:flex-start;margin-block:0 10px}
+#ff .ff-fill{flex:1 1 150px}
+#ff .ff-register .ff-pager{margin-top:0;padding:8px 6px 0;border:0}
+#ff .ff-register .ff-pager :first-child{margin-inline-end:auto}
+#ff .ff-register .ff-pager form{margin-inline-start:8px!important}
+#ff .ff-register .ff-pager a[aria-current]{color:var(--apex-surface);background:var(--sea)}
+#ff .ff-register .ff-table th{text-transform:uppercase;font-size:11px;letter-spacing:.02em;padding-block:9px}
+#ff[dir="rtl"] .ff-register .ff-table th{font-size:12px;letter-spacing:normal}
+#ff .ff-register .ff-table td>small{display:block;font-size:11px;margin-top:2px}
+#ff .ff-register .ff-table :is(td,th){overflow-wrap:break-word;line-height:1.4}
+#ff .ff-register .ff-table .ff-name-cell{width:24%;min-width:145px}
+#ff .ff-register .ff-table .ff-number{text-align:end}
+#ff .ff-register .ff-table:not(.apex-shared-layout) .ff-depth{display:none}
+#ff .ff-register .ff-table:not(.apex-shared-layout) th{overflow-wrap:normal;word-break:normal}
+#ff .ff-register .ff-table:not(.apex-shared-layout) .ff-open-row{overflow-wrap:break-word}
+#ff .ff-register .ff-table:not(.apex-shared-layout) th:is([data-layout-column=material],[data-layout-column=material_lot]){min-width:146px;width:21%}
+#ff .ff-register .ff-table:not(.apex-shared-layout) th[data-layout-column=order_line]{min-width:180px;width:22%}
+#ff .ff-register .ff-detail-metrics{gap:6px 16px;margin-block:6px}
+#ff .ff-detail-metrics bdi{font-weight:650;margin-inline-start:3px}
+#ff .ff-register-head>.ff-related{margin-inline-start:auto}
+#ff .ff-register-head:has(>.ff-related)>h2{margin-inline-end:0}
+#ff .ff-register td.ff-number{font-variant-numeric:tabular-nums;white-space:nowrap}
+#ff .ff-register td.ff-purchase{font-weight:700}
+#ff .ff-register .ff-open-row{display:inline-flex;gap:6px;align-items:baseline;max-width:100%;padding:2px 0;border:0;background:none;font:inherit;font-weight:650;color:var(--apex-primary-hover);text-align:start;cursor:pointer;white-space:normal;overflow-wrap:anywhere}
+#ff .ff-open-row::before{content:"";display:inline-block;width:7px;height:7px;flex:none;border-inline-end:2px solid;border-block-end:2px solid;transform:rotate(-45deg)}
+#ff[dir=rtl] .ff-open-row::before{transform:rotate(45deg)}
+#ff .ff-open-row[aria-expanded=true]::before{transform:rotate(45deg) translateY(-1px)}
+#ff[dir=rtl] .ff-open-row[aria-expanded=true]::before{transform:rotate(-45deg) translateY(-1px)}
+#ff .ff-open-row:hover{text-decoration:underline}
+#ff .ff-register .ff-sources>td{background:var(--apex-surface-soft);padding:10px 14px;border-inline-start:3px solid var(--sea)}
+#ff .ff-register .ff-sources :is(.ff-table,table){background:var(--apex-surface);border:1px solid var(--edge)}
+#ff .ff-register .ff-sources .ff-toolbar{align-items:center}
+#ff .ff-register .ff-badge{white-space:normal}
+#ff .ff-register .ff-scroll{max-width:100%;width:auto}
+#ff .ff-register .ff-scroll>table:not([data-layout-key]){min-width:100%;table-layout:auto}
+#ff .ff-register .ff-scroll>table:not([data-layout-key]) td{max-width:none}
+#ff .ff-related{position:relative}
+#ff .ff-related summary{cursor:pointer;list-style:none}
+#ff .ff-related nav{display:grid;position:absolute;z-index:15;inset-inline-end:0;top:calc(100% + 4px);min-width:208px;background:var(--apex-surface);border:1px solid var(--edge);box-shadow:var(--apex-shadow-sm);padding:6px;border-radius:var(--apex-radius-md)}
+#ff .ff-related nav a{padding:6px 8px;color:var(--ink);border-radius:5px}
+#ff .ff-related nav a:hover{background:var(--apex-primary-soft)}
+#ff .ff-register-dialog{width:min(1050px,96vw);max-height:92dvh;padding:0;overflow:auto;color:var(--ink);background:var(--apex-surface);border:1px solid var(--edge);border-radius:var(--apex-radius-md);margin:auto}
+#ff .ff-register-dialog::backdrop{background:rgb(15 23 42 / .38)}
+#ff .ff-register-dialog>.ff-register{padding:14px 16px;margin:0;box-shadow:none;border:0}
+#ff #shortages-dialog,#ff #ff-master-dialog:has(#ff-master-raw-new),#ff #ff-master-dialog:has([id^=ff-master-raw-]){width:min(790px,96vw)}
+#ff #procurement-review input[inputmode=decimal]{max-width:122px;text-align:end;font-variant-numeric:tabular-nums}
+#ff .ff-register .ff-identity{gap:4px 9px;border-block:1px solid var(--edge);padding:7px 0;color:var(--ink)}
+#ff .ff-register .ff-identity strong{margin-inline-end:12px}
+#ff .ff-register #ff-conversion-panel{border-inline:0;border-bottom:0;margin-block:8px 0;padding:9px 0 0;border-radius:0;box-shadow:none}
+#ff .ff-register .ff-feedback{margin:0 0 8px;display:block}
+#ff [aria-busy=true]{cursor:progress}
+#ff #shortages-search select{max-width:min(240px,100%)}
+#ff #shortages-table td:has(input[type=checkbox]){width:30px}
+#ff #ff-master-grid td:nth-child(2){font-weight:600}
+#ff #ff-master-grid td:last-child,#ff #ff-lines-table td:last-child{text-align:center}
+@media(max-width:760px){
+  #ff .ff-register-dialog>.ff-register{padding:10px}
+  #ff .ff-register .ff-toolbar .ff-fill{flex-basis:100%}
+  #ff .ff-register .ff-register-head{align-items:center;row-gap:6px}
+  #ff .ff-register .ff-register-head>h2{flex:1 1 100%}
+  #ff .ff-register .ff-pager form{margin-inline-start:auto!important}
+  #ff .ff-register .ff-table :is(th,td){padding:6px}
+  #ff .ff-related nav{inset-inline-start:0;inset-inline-end:auto}
+  #ff .ff-register .ff-identity{display:grid;grid-template-columns:auto 1fr}
+}
+
+#ff .ff-register #shortages-select-page{order:-1}
+#ff .ff-select-head span{display:none}
+#ff .ff-register-head .ff-related{margin-inline-end:0;flex:0 0 auto;width:auto}
+#ff #ff-material-grid>.ff-register-head{justify-content:flex-end}
+#ff #ff-material-grid>.ff-register-head h2{margin-inline-end:auto}
+#ff #ff-material-grid>.ff-register-head .ff-related{margin-inline-start:0}
+#ff #ff-master-dialog #ff-back-to-master{order:3}
+#ff #ff-master-dialog #ff-save-item{margin-inline-start:auto}
+#ff #ff-master-dialog [id^=ff-master-raw-] .ff-fields{align-items:start}
+#ff #ff-master-dialog .ff-fields label:has(#ff-active){padding-top:24px}
+@media(max-width:760px){
+  #ff #shortages-table,#ff #shortages-table>thead,#ff #shortages-table>thead>tr,#ff #shortages-table>tbody,#ff #shortages-table>tbody>tr,#ff #shortages-table>tbody>tr>td{display:block;width:100%;min-width:0;height:auto}
+  #ff #shortages-table>thead>tr>th:not(.ff-select-head){display:none}
+  #ff #shortages-table .ff-select-head{display:block;border:0}
+  #ff #shortages-table .ff-select-head span{display:inline;text-transform:none}
+  #ff #shortages-table>tbody>tr[id^=shortages-material-]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;position:relative;border-block-start:1px solid var(--edge)}
+  #ff #shortages-table>tbody>tr[id^=shortages-material-]>td{border:0;overflow-wrap:anywhere;padding:5px 7px}
+  #ff #shortages-table .ff-select-cell{position:absolute;inset-inline-start:0;top:5px;max-width:30px;width:auto}
+  #ff #shortages-table .ff-material-cell{grid-column:1/3}
+  #ff #shortages-table>tbody>tr:has(.ff-select-cell)>td:is(.ff-material-cell,.ff-supplier-cell){padding-inline-start:34px}
+  #ff #shortages-table>tbody>tr>td.ff-supplier-cell{grid-column:1/4;grid-row:2;padding-top:0;font-size:11px;color:var(--dim)}
+  #ff #shortages-table>tbody>tr>td.ff-unit-cell{grid-column:3;grid-row:1;text-align:end;font-weight:650}
+  #ff #shortages-table>tbody>tr>td.ff-number{background:var(--apex-surface-soft);text-align:start;white-space:normal}
+  #ff #shortages-table td[data-label]::before{display:block;content:attr(data-label);color:var(--dim);font-weight:500;font-size:11px}
+  #ff #shortages-table>tbody>.ff-sources>td{overflow-x:auto;overflow-y:visible;height:auto}
+  #ff #shortages-table .ff-sources .ff-table,
+  #ff #shortages-table .ff-sources .ff-table tbody{display:block;width:100%}
+  #ff #shortages-table .ff-sources .ff-table thead{display:none}
+  #ff #shortages-table .ff-sources .ff-table tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-block-end:1px solid var(--edge);padding-block:3px}
+  #ff #shortages-table .ff-sources .ff-table td{display:block;min-width:0;border:0;height:auto;white-space:normal;overflow-wrap:anywhere;padding:3px 6px;text-align:start}
+  #ff #shortages-table .ff-sources .ff-table td:first-child{grid-column:1/3;grid-row:1;font-weight:650}
+  #ff #shortages-table .ff-sources .ff-table td:nth-child(3){grid-column:3;grid-row:1;text-align:end;color:var(--dim)}
+  #ff #shortages-table .ff-sources .ff-table td:is(:nth-child(2),:nth-child(4)){grid-column:1/4}
+  #ff #shortages-table .ff-sources .ff-table td:nth-child(4){color:var(--dim)}
+  #ff #shortages-table .ff-select-head{height:auto}
+}

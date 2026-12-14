@@ -1,0 +1,40 @@
+/* Healthcare's existing aw-split panels share the dimensions of the production register. */
+#production-order-queue .aw-split{gap:10px}
+#production-order-queue .aw-panel{border-radius:var(--apex-radius-md)}
+#production-order-queue .aw-panel-head{padding:11px 12px;gap:6px;align-items:center;display:flex;justify-content:space-between}
+#production-order-queue .aw-card-list{display:flex;flex-direction:column;align-items:stretch;width:100%;padding:0 9px 8px;gap:6px;max-height:calc(100dvh - 302px)}
+#production-order-queue .aw-record{display:block;width:100%;flex:0 0 auto;height:auto;min-height:0;overflow:visible;padding:8px 10px;border-radius:8px;color:var(--apex-text);text-decoration:none}
+#production-order-queue .aw-record>div,#production-order-queue .aw-record footer{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px}
+#production-order-queue .aw-record>:not(.aw-badge){white-space:normal;overflow:visible;min-width:0}
+#production-order-queue .aw-record p{margin-block:4px;color:var(--apex-text);font-size:12px;font-weight:500;overflow-wrap:anywhere}
+#production-order-queue .aw-record footer{color:var(--apex-text-secondary);font-weight:450}
+#production-order-queue .aw-panel-head :is(h2,h3){margin:0}
+#production-order-queue .aw-badge{font-size:11px;white-space:normal}
+#production-order-queue .aw-detail{max-height:calc(100dvh - 215px);overflow:auto;scrollbar-gutter:stable}
+#production-order-queue .production-body{padding:0 12px 12px}
+#production-order-queue .production-body>details{margin-block:5px;border-bottom:1px solid var(--apex-border)}
+#production-order-queue #production-order-table :is(th,td):not(:first-child){text-align:end;font-variant-numeric:tabular-nums}
+#production-order-queue .ff-pager{padding:5px 9px;margin:0}
+#production-order-queue .production-body details form{margin:6px 0}
+#production-order-queue .production-body button{width:auto}
+#production-order-queue [role=status]:not(:empty){color:var(--apex-danger);padding-block:6px}
+#ff dialog{color:var(--apex-text);background:var(--apex-surface);border:1px solid var(--apex-border);box-shadow:var(--apex-shadow-lg)}
+#ff dialog::backdrop{background:rgb(10 35 57 / .26)}
+#production-order-queue #production-complete-dialog form{display:grid;gap:7px}
+#production-order-queue #production-complete-dialog button{justify-self:start}
+#production-order-queue #production-output-table input[data-field=qty],#production-order-queue #production-output-table input[data-field=loss]{max-width:110px}
+#production-order-queue #production-output-table input[type=date]{min-width:136px}
+@media(max-width:850px){#production-order-queue .aw-card-list{max-height:220px}#production-order-queue .aw-detail{max-height:none}#production-order-queue .aw-split{grid-template-columns:1fr}}
+@media(max-width:700px){
+  #ff #production-order-queue .aw-card-list{min-height:0;max-height:194px;overflow:auto}
+  #ff #production-order-queue .aw-index{min-height:0;height:auto}
+  #ff #production-order-queue .ff-production-summary{container-type:inline-size;overflow-x:clip!important}
+  #ff #production-order-queue #production-order-table{display:block}
+  #ff #production-order-table colgroup{display:none}
+  #ff #production-order-table thead{position:absolute!important;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #ff #production-order-table tbody{display:block;width:100cqw}
+  #ff #production-order-table tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  #ff #production-order-table tbody td:not([hidden]){display:contents}
+  #ff #production-order-table .mobile-value{min-width:0;text-align:start;overflow-wrap:anywhere;white-space:normal;padding:6px}
+  #ff #production-order-table .mobile-value::before{content:attr(data-mobile-label);display:block;color:var(--dim);font-size:11px}
+}

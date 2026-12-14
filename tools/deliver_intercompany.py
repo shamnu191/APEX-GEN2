@@ -9,6 +9,6 @@ def main():
     if not 1<=a.limit<=200:p.error('--limit must be between 1 and 200')
     app=create_application({w:{'INTERCOMPANY_AUTODELIVER':False} for w in ('healthcare','life')})
     with app.applications[a.source].app_context():
-        result=importlib.import_module(PACKAGES[a.source]+'.independent.integration').dispatch_pending(limit=a.limit)
+        result=importlib.import_module(PACKAGES[a.source]+'.independent.integration').dispatch_pending(limit=a.limit, manual=True)
     print(json.dumps(result));return 1 if result['failed'] else 0
 if __name__=='__main__':raise SystemExit(main())

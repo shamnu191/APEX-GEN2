@@ -68,6 +68,18 @@ def _validate_invoice_pdf_assets():
             raise GateError(f"Modified invoice PDF asset: {path.relative_to(ROOT)}. Use the intact complete release.")
 
 
+def _validate_guarantee_letter_asset():
+    # The approved original artwork is shared by Allocation and Warehouse GL.
+    # Detect exclusions or replacement before either database is upgraded.
+    relative = "SIERRA_HEALTHCARE/app/resources/guarantee/sierra_healthcare_letterhead.pdf"
+    path = ROOT / relative
+    if not path.is_file():
+        raise GateError(f"Missing required Guarantee Letter asset: {relative}. Retain the approved bundled letterhead.")
+    expected = "10da686c9b50b777bb9d8fbebaa0ebd129026f0e74b736a20003983eaa1f206d"
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise GateError(f"Modified Guarantee Letter asset: {relative}. Restore the intact approved release asset.")
+
+
 def _validate_excel_template_assets():
     # These approved workbook downloads must be present in the Git checkout
     # and Docker image. Do not pin hashes: future reviewed templates may change.
@@ -96,7 +108,7 @@ def _validate_business_cache_assets():
     path = ROOT / relative
     if not path.is_file():
         raise GateError(f"Missing required business cache registry: {relative}. Use the intact complete release.")
-    if hashlib.sha256(path.read_bytes()).hexdigest() != "3ea4d1709a2c4b530a403df614249eada475964c3569ef8e5b6e0f9bcbfb6cfa":
+    if hashlib.sha256(path.read_bytes()).hexdigest() != "6c8e93a35964bb8eb179b27e6d8de5b66aa4164bf0811abbdcfdf3b6657e4838":
         raise GateError(f"Modified business cache registry: {relative}. Use the intact complete release.")
 
 
@@ -230,6 +242,7 @@ def main(argv=None):
     try:
         _validate_packaged_reference_data()
         _validate_invoice_pdf_assets()
+        _validate_guarantee_letter_asset()
         _validate_excel_template_assets()
         _validate_business_cache_assets()
         from apex_runtime.configuration import production, boolean_setting, validate_targets
@@ -237,7 +250,7 @@ def main(argv=None):
 
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
         if args.source_only:
-            print(json.dumps({"build": "0308", "sources": sources}, indent=2))
+            print(json.dumps({"build": "0321", "sources": sources}, indent=2))
             return 0
         validate_targets()
         if args.migrate and not boolean_setting("APEX_AUTO_MIGRATE", False):
@@ -271,7 +284,7 @@ def main(argv=None):
             _validate_pair(reports, require_expected_names=True)
         if not args.audit:
             _require_ready(reports)
-        result = {"build": "0308", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
+        result = {"build": "0321", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
                   "sources": sources, "databases": reports}
         pairing = result['user_access_pairing'] = _pairing_diagnostics(reports)
         for issue in pairing['issues']:

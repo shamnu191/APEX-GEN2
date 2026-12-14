@@ -4,7 +4,7 @@ from sqlalchemy import case, exists, func, or_, select
 
 from SIERRA_LIFE.app.modules.inventory.balances import inventory_location_balance_subquery
 from SIERRA_LIFE.app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation, InventoryStockRemoval
-from SIERRA_LIFE.app.modules.items.models import Item
+from SIERRA_LIFE.app.modules.items.models import Item, MeasurementUnit
 from SIERRA_LIFE.app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE
 from SIERRA_LIFE.app.modules.locations.selection import approved_aisle_clause
 from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder
@@ -77,8 +77,10 @@ def direct_location_stock_statement(location_ids):
 
 
 def stock_details_statement(location_id: int, search_text: str | None = None, *, physical=False):
-    allocation_ids = select(InventoryReceiptLocation.id).where(InventoryReceiptLocation.location_id == int(location_id))
-    balances = inventory_location_balance_subquery("warehouse_map_location_detail_balance", allocation_ids=allocation_ids)
+    # Keep the map's lot availability and reservations identical to Inventory.
+    from ..inventory.stock_display import stock_display
+    receipts = select(InventoryReceiptLocation.receipt_id).where(InventoryReceiptLocation.location_id == int(location_id))
+    balances = stock_display("warehouse_map_location_detail_balance", receipt_ids=receipts)
     removed = exists(
         select(1)
         .select_from(InventoryStockRemoval)
@@ -89,6 +91,10 @@ def stock_details_statement(location_id: int, search_text: str | None = None, *,
             balances.c.allocation_id.label("inventory_allocation_id"),
             InventoryReceipt.id.label("inventory_receipt_id"),
             InventoryReceipt.inventory_ref,
+            balances.c.raw_lot_id,
+            case((balances.c.raw_lot_id.is_not(None), func.coalesce(Item.uom_id,-1)),else_=0).label("unit_key"),
+            case((balances.c.raw_lot_id.is_not(None), func.coalesce(MeasurementUnit.display_label, '—')),
+                 else_='pcs').label("stock_uom"),
             Item.id.label("item_id"),
             Item.item_code,
             Item.nupco_code,
@@ -107,6 +113,7 @@ def stock_details_statement(location_id: int, search_text: str | None = None, *,
         .select_from(balances)
         .join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
         .join(Item, Item.id == InventoryReceipt.item_id)
+        .outerjoin(MeasurementUnit, MeasurementUnit.id == Item.uom_id)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == InventoryReceipt.purchase_order_id)
         .where(
             balances.c.location_id == int(location_id),

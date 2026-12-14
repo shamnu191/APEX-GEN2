@@ -124,7 +124,7 @@ def local_receiving_capacity_statement(*, line_ids=None, po_ids=None):
     return statement
 
 
-def _normalize_rows(rows):
+def _normalize_rows(rows, *, production=False):
     if not isinstance(rows, list) or not rows or len(rows) > 200:
         raise WarehouseReceiptValidationError("Enter between 1 and 200 received Batch rows.")
     normalized = []; seen = set()
@@ -146,7 +146,7 @@ def _normalize_rows(rows):
         if len(reason) > 2000: raise WarehouseReceiptValidationError("Damage reason must be at most 2,000 characters.")
         try:
             lot = normalize_receipt_values(batch=row.get("batch"), received_qty=good + damage,
-                mfg_date=row.get("mfg_date"), exp_date=row.get("exp_date"))
+                mfg_date=row.get("mfg_date"), exp_date=row.get("exp_date"), _released_production=production)
         except InventoryValidationError as exc: raise WarehouseReceiptValidationError(str(exc)) from exc
         lot_key = (line_id, dispatch_line_id, lot["batch"], lot["mfg_date"], lot["exp_date"])
         if lot_key in seen: raise WarehouseReceiptValidationError("Combine duplicate Batch rows for the same PO line before receiving.")
@@ -171,8 +171,28 @@ def _normalize_rows(rows):
     return normalized
 
 
+def _validate_released_batches(rows, sources):
+    """The PO and dispatch lines are locked by the caller before this check."""
+    from ..factory.dispatch_models import FactoryDispatchLineBatch as Lot
+    ids = tuple(sources)
+    columns = (Lot.dispatch_line_id, Lot.batch_number, Lot.mfg_date, Lot.exp_date)
+    balances = {(d,b,m,e): int(q) for d,b,m,e,q in db.session.execute(
+        select(*columns, func.sum(Lot.qty)).where(Lot.dispatch_line_id.in_(ids)).group_by(*columns))}
+    columns = (WarehouseReceipt.dispatch_line_id, WarehouseReceipt.batch,
+               WarehouseReceipt.mfg_date, WarehouseReceipt.exp_date)
+    physical = WarehouseReceipt.received_qty - func.coalesce(WarehouseReceipt.missing_qty, 0)
+    for d,b,m,e,q in db.session.execute(select(*columns, func.sum(physical))
+            .where(WarehouseReceipt.dispatch_line_id.in_(ids)).group_by(*columns)):
+        balances[d,b,m,e] = balances.get((d,b,m,e),0) - int(q)
+    for r in rows:
+        key = (r["dispatch_line_id"],r["batch"],r["mfg_date"],r["exp_date"])
+        if r["good_qty"] + r["damage_qty"] > balances.get(key,0):
+            raise WarehouseReceiptValidationError("Check the original released batch, dates and remaining quantity for this dispatch.")
+
+
 def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, lines, request_key):
-    normalized = _normalize_rows(lines)
+    from ..procurement.factory_progress import managed
+    normalized = _normalize_rows(lines, production=managed(po_id))
     try:
         key = idempotency_key(request_key)
         warehouse_pk = exact_qty(warehouse_id, "Receiving Warehouse", positive=True)
@@ -188,6 +208,11 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
     try:
         actor = db.session.get(User, int(actor_id))
         po = local_receiving_po(actor, po_id, edit=True, lock=True)
+        from ..procurement.factory_delivery import Destination
+        sent_ids={r['dispatch_line_id'] for r in normalized if r['dispatch_line_id']}
+        destinations=list(db.session.scalars(select(Destination.warehouse_id).join(PurchaseOrderDispatchLine,PurchaseOrderDispatchLine.dispatch_id==Destination.dispatch_id).where(PurchaseOrderDispatchLine.id.in_(sent_ids))))
+        if not managed(po.id) and any(w!=warehouse_pk for w in destinations):
+            raise WarehouseReceiptValidationError('Receive this delivery at its authorized Healthcare destination warehouse.')
         replay = db.session.execute(select(LocalFactoryReceiptSubmission).where(
             LocalFactoryReceiptSubmission.purchase_order_id == po.id,
             LocalFactoryReceiptSubmission.request_key == key)).scalar_one_or_none()
@@ -226,7 +251,10 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
             .where(PurchaseOrderDispatchLine.id.in_(tuple(dispatch_requested)))
             .order_by(PurchaseOrderDispatchLine.id).with_for_update())} if dispatch_requested else {}
         request_state = db.session.scalar(select(FactoryOrderRequest).where(FactoryOrderRequest.purchase_order_id == po.id))
-        strict_dispatch = bool(request_state and request_state.requires_dispatch)
+        production = managed(po.id)
+        strict_dispatch = production or bool(request_state and request_state.requires_dispatch)
+        if production:
+            _validate_released_batches(normalized, selected_dispatches)
         dispatched_line_ids = {int(row.line_id) for row in dispatch_values.values()}
         for row in normalized:
             source_id = row["dispatch_line_id"]
@@ -290,7 +318,7 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
                 inventory, _ = create_receipt_in_transaction(actor_id=actor_id, item_id=line.item_id,
                     allocations=[{"location_id": unallocated.id, "quantity": good}], batch=value["batch"], received_qty=good,
                     mfg_date=value["mfg_date"], exp_date=value["exp_date"], purchase_order_id=po.id,
-                    purchase_order_line_id=line.id, shipment_id=None, dispatch_id=dispatch_id, sfda_status=sfda)
+                    purchase_order_line_id=line.id, shipment_id=None, dispatch_id=dispatch_id, sfda_status=sfda, _released_production=production)
                 inventory.warehouse_receipt_id=receipt.id; receipt.inventory_receipt_id=inventory.id; batch.inventory_receipt_id=inventory.id
                 db.session.flush()
                 record_stock_activity(receipt=inventory, activity_type="WAREHOUSE_RECEIPT",
@@ -357,14 +385,17 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
 
 def incoming_dispatch_statement(q=''):
     """One actionable row per real, active LOCAL Dispatch line; no copy rows."""
+    from ..procurement.factory_delivery import Destination
     values = local_dispatch_receipt_values().subquery('incoming_factory_dispatch')
-    stmt = (select(values, PurchaseOrder.po_ref, PurchaseOrderLine.line_number,
+    stmt = (select(values,Warehouse.warehouse_name.label('destination_name'),Warehouse.warehouse_code.label('destination_code'), PurchaseOrder.po_ref, PurchaseOrderLine.line_number,
                    Supplier.name.label('supplier_name'), Item.item_code, Item.item_name)
         .select_from(values)
         .join(PurchaseOrder, PurchaseOrder.id == values.c.po_id)
         .join(PurchaseOrderLine, PurchaseOrderLine.id == values.c.line_id)
         .join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
         .join(Item, Item.id == values.c.item_id)
+        .outerjoin(Destination,Destination.dispatch_id==values.c.dispatch_id)
+        .outerjoin(Warehouse,Warehouse.id==Destination.warehouse_id)
         .where(values.c.remaining > 0, PurchaseOrder.status != 'CANCELLED'))
     if q:
         pattern = '%' + str(q).strip()[:300].replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'

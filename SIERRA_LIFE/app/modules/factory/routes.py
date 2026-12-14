@@ -36,6 +36,18 @@ confirmed_view_required = permission_required(CONFIRMED_PERMISSION, "view")
 confirmed_edit_required = permission_required(CONFIRMED_PERMISSION, "edit")
 
 
+@bp.before_request
+def protect_managed_confirmation():
+    pk = (request.view_args or {}).get('po_id')
+    if request.endpoint == 'factory.export_orders':
+        pk = request.args.get('po_id',type=int)
+    if pk and request.endpoint not in ('factory.order_details','factory.confirmed_order_details'):
+        from ..flow.models import Work
+        if db.session.scalar(select(Work.id).where(Work.po_id == pk).limit(1)):
+            abort(409 if request.method=='POST' else 404,
+                  description='Use the assigned production line to review this order.')
+
+
 def any_factory_view(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
@@ -56,6 +68,9 @@ def _filters():
 
 
 def _list(queue):
+    if request.args.get('legacy') != '1' and request.args.get('_facets') != '1':
+        from ..flow.orders import order_list
+        return order_list(queue)
     if request.args.get("_facets") == "1":
         from SIERRA_LIFE.app.core.facets import factory_facets
         return factory_facets(current_user, queue)
@@ -82,10 +97,17 @@ def order_requests():
 @login_required
 @confirmed_view_required
 def confirmed_orders():
-    return _list("confirmed")
+    return redirect(url_for('operations.order_tracking'))
 
 
 def _detail(po_id, *, confirmed=False):
+    from ..flow.models import Work
+    if db.session.scalar(select(Work.id).where(Work.po_id == po_id).limit(1)):
+        if confirmed:
+            from ..flow.sales import SalesLink
+            linked=db.session.scalar(select(SalesLink.sales_order_id).where(SalesLink.po_id==po_id))
+            return redirect(url_for('operations.order_tracking',po_id=linked))
+        return redirect(url_for('flow.orders', po_id=po_id))
     permission = CONFIRMED_PERMISSION if confirmed else _view_key()
     try:
         po = authorized_factory_po(current_user, po_id, permission_key=permission, lock=True)
@@ -242,7 +264,7 @@ def _save_draft(po_id, *, confirmed=False):
     try:
         payload, revision = _response_payload()
         if revision != confirmed:
-            raise ConfirmationValidationError("Use the authorized Edit Confirmation action for revisions and the Order Request form for unanswered lines.")
+            raise ConfirmationValidationError("Use the authorized Edit Confirmation action for revisions and the Review PO Request form for unanswered lines.")
         count = save_factory_draft(po_id=po_id, actor_id=current_user.id, lines=payload.get("lines"),
             workflow_token=payload["workflow_token"], revision_mode=revision,
             permission_key=CONFIRMED_PERMISSION if confirmed else FACTORY_PERMISSION)
@@ -271,7 +293,7 @@ def _submit_response(po_id, *, confirmed=False):
     try:
         payload, revision = _response_payload()
         if revision != confirmed:
-            raise ConfirmationValidationError("Use the authorized Edit Confirmation action for revisions and the Order Request form for unanswered lines.")
+            raise ConfirmationValidationError("Use the authorized Edit Confirmation action for revisions and the Review PO Request form for unanswered lines.")
         result = submit_factory_response(po_id=po_id, actor_id=current_user.id, confirmations=payload.get("lines"),
             request_key=payload.get("request_key"), remarks=payload.get("remarks"), workflow_token=payload["workflow_token"],
             revision_mode=revision, permission_key=CONFIRMED_PERMISSION if confirmed else FACTORY_PERMISSION)
@@ -424,9 +446,9 @@ def export_orders():
                     row.proposal_status or "", {"QUANTITY": "Quantity", "DATE": "Delivery Date", "CONDITIONS": "Agreed Conditions"}.get(row.proposal_change_type, ""))
         output = xlsx_response_bytes(["Sierra Life PO Number", "Customer PO Reference", "Customer Name", "Source Workspace", "PO Line", "Department", "Item Code", "NUPCO Code", "Item", "Ordered Quantity",
             "Accepted Confirmed Quantity", "ETA", "Line Confirmation", "Remarks", "Supplier", "Additional Confirmed Quantity", "Shortfall Quantity",
-            "Waiting for Confirmation", "Current PO Status", "Factory Proposed Quantity", "Proposed ETA", "Requester Decision", "Proposal Change Type"], values(), report_name="Factory Confirmed Orders" if queue == "confirmed" else "Factory Order Requests",
+            "Waiting for Confirmation", "Current PO Status", "Factory Proposed Quantity", "Proposed ETA", "Requester Decision", "Proposal Change Type"], values(), report_name="Factory Confirmed Orders" if queue == "confirmed" else "Review PO Request",
             filters={"Search": filters["search"], "Status": STATUS_LABELS.get(filters["status"], REVIEW_LABELS.get(filters["status"], "All"))})
-        return send_file(output, as_attachment=True, download_name="Factory_Confirmed_Orders.xlsx" if queue == "confirmed" else "Factory_Order_Requests.xlsx",
+        return send_file(output, as_attachment=True, download_name="Factory_Confirmed_Orders.xlsx" if queue == "confirmed" else "Review_PO_Request.xlsx",
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     except LookupError: abort(404)
     except PermissionError: abort(403)

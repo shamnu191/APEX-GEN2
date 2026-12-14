@@ -7,7 +7,8 @@ from SIERRA_LIFE.app.modules.inventory.models import (
     STOCK_ISSUE_ACTIVE, STOCK_ISSUE_CLEAR, STOCK_ISSUE_RESOLVED,
     InventoryReceipt, InventoryReceiptLocation, InventoryStockRemoval,
 )
-from SIERRA_LIFE.app.modules.items.models import Item
+from SIERRA_LIFE.app.modules.items.models import Item, MeasurementUnit
+from .stock_display import stock_display, stock_issue_filter
 from SIERRA_LIFE.app.modules.item_types.models import ItemType
 from SIERRA_LIFE.app.modules.locations.models import Location, LOCATION_KIND_UNALLOCATED
 from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
@@ -18,7 +19,7 @@ from SIERRA_LIFE.app.modules.shipments.models import WarehouseReceipt
 
 def _with_relations(stmt):
     return stmt.options(
-        joinedload(InventoryReceipt.item),
+        joinedload(InventoryReceipt.item).joinedload(Item.uom),
         joinedload(InventoryReceipt.creator),
         selectinload(InventoryReceipt.allocations).joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
         selectinload(InventoryReceipt.allocations).selectinload(InventoryReceiptLocation.transfer_out_lines),
@@ -33,7 +34,7 @@ def _with_relations(stmt):
 
 def _with_list_relations(stmt):
     return stmt.options(
-        joinedload(InventoryReceipt.item),
+        joinedload(InventoryReceipt.item).joinedload(Item.uom),
         joinedload(InventoryReceipt.purchase_order),
     )
 
@@ -65,11 +66,11 @@ def inventory_list_statement(search: str = "", *, sfda_status: str = "", flag_st
         )
     )
     sfda = (sfda_status or "").strip().upper()
-    if sfda in {"CLEARED", "PENDING"}:
+    if sfda in {"CLEARED", "PENDING", "NOT_RECORDED", "NOT_APPLICABLE"}:
         stmt = stmt.where(InventoryReceipt.sfda_status == sfda)
     flag = (flag_status or "").strip().upper()
     if flag in {STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
-        stmt = stmt.where(InventoryReceipt.stock_issue_status == flag)
+        stmt = stmt.where(stock_issue_filter(flag))
     if warehouse_id:
         warehouse_match = exists(
             select(1)
@@ -121,7 +122,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
     historical Warehouse Allocation rows.
     """
     q = (search or "").strip()
-    balances = inventory_location_balance_subquery("inventory_report_location_balance")
+    balances = stock_display("inventory_report_location_balance")
     stmt = (
         select(
             InventoryReceipt.purchase_order_id.label("purchase_order_id"),
@@ -131,6 +132,8 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
             Item.nupco_code.label("nupco_code"),
             Item.item_name.label("item_name"),
             Item.item_type.label("item_type"),
+            MeasurementUnit.display_label.label("stock_unit"),
+            balances.c.raw_status,
             Supplier.name.label("supplier_name"),
             InventoryReceipt.batch.label("batch"),
             InventoryReceipt.mfg_date.label("mfg_date"),
@@ -146,6 +149,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
             Location.aisle_name.label("aisle_name"),
             Location.location_kind.label("location_kind"),
             func.sum(balances.c.remaining_qty).label("location_qty"),
+            func.sum(balances.c.life_qty).label("life_qty"),
             func.sum(balances.c.booking_allocated_qty).label("booking_allocated_qty"),
             func.sum(balances.c.on_hold_qty).label("on_hold_qty"),
             func.sum(balances.c.allocated_qty).label("allocated_qty"),
@@ -153,6 +157,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
         )
         .select_from(InventoryReceipt)
         .join(Item, Item.id == InventoryReceipt.item_id)
+        .outerjoin(MeasurementUnit, MeasurementUnit.id == Item.uom_id)
         .outerjoin(Supplier, Supplier.id == Item.supplier_id)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == InventoryReceipt.purchase_order_id)
         .join(balances, balances.c.receipt_id == InventoryReceipt.id)
@@ -168,11 +173,11 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
         )
     )
     sfda = (sfda_status or "").strip().upper()
-    if sfda in {"CLEARED", "PENDING"}:
+    if sfda in {"CLEARED", "PENDING", "NOT_RECORDED", "NOT_APPLICABLE"}:
         stmt = stmt.where(InventoryReceipt.sfda_status == sfda)
     flag = (flag_status or "").strip().upper()
     if flag in {STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
-        stmt = stmt.where(InventoryReceipt.stock_issue_status == flag)
+        stmt = stmt.where(stock_issue_filter(flag))
     if warehouse_id:
         stmt = stmt.where(Location.warehouse_id == int(warehouse_id))
     if q:
@@ -199,7 +204,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
         Item.item_code,
         Item.nupco_code,
         Item.item_name,
-        Item.item_type,
+        Item.item_type, MeasurementUnit.display_label, balances.c.raw_status,
         Supplier.name,
         InventoryReceipt.batch,
         InventoryReceipt.mfg_date,
@@ -230,7 +235,7 @@ def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "",
             by_location.c.item_code,
             by_location.c.nupco_code,
             by_location.c.item_name,
-            by_location.c.item_type,
+            by_location.c.item_type, by_location.c.stock_unit, by_location.c.raw_status,
             by_location.c.supplier_name,
             by_location.c.batch,
             by_location.c.mfg_date,
@@ -239,6 +244,7 @@ def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "",
             by_location.c.stock_issue_status,
             by_location.c.stock_issue_reason,
             func.sum(by_location.c.location_qty).label("total_quantity"),
+            func.sum(by_location.c.life_qty).label("life_qty"),
             func.sum(by_location.c.booking_allocated_qty).label("booking_allocated_qty"),
             func.sum(by_location.c.on_hold_qty).label("on_hold_qty"),
             func.sum(by_location.c.allocated_qty).label("allocated_qty"),
@@ -248,6 +254,7 @@ def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "",
             by_location.c.purchase_order_id, by_location.c.po_ref,
             by_location.c.item_id, by_location.c.item_code, by_location.c.nupco_code,
             by_location.c.item_name, by_location.c.item_type, by_location.c.supplier_name,
+            by_location.c.stock_unit, by_location.c.raw_status,
             by_location.c.batch, by_location.c.mfg_date, by_location.c.exp_date,
             by_location.c.sfda_status, by_location.c.stock_issue_status, by_location.c.stock_issue_reason,
         )
@@ -326,11 +333,11 @@ def _inventory_summary_conditions(
     if item_type_id:
         conditions.append(Item.item_type_id == int(item_type_id))
     sfda = (sfda_status or "").strip().upper()
-    if sfda in {"CLEARED", "PENDING"}:
+    if sfda in {"CLEARED", "PENDING", "NOT_RECORDED", "NOT_APPLICABLE"}:
         conditions.append(InventoryReceipt.sfda_status == sfda)
     flag = (flag_status or "").strip().upper()
     if flag in {STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
-        conditions.append(InventoryReceipt.stock_issue_status == flag)
+        conditions.append(stock_issue_filter(flag))
     q = (search or "").strip()
     if q:
         pattern = f"%{q}%"
@@ -515,10 +522,10 @@ def inventory_summary_item_commitments_statement(item_id: int, user):
     Run only when the caller has Operations Sales Orders view permission.
     """
     booked = _inventory_summary_operations_qty_by_item_subquery(
-        user, kind="booked", name="inventory_summary_detail_booked_by_item"
+        user, kind="booked", name="inventory_summary_detail_booked_by_item", item_ids=[item_id]
     )
     held = _inventory_summary_operations_qty_by_item_subquery(
-        user, kind="hold", name="inventory_summary_detail_hold_by_item"
+        user, kind="hold", name="inventory_summary_detail_hold_by_item", item_ids=[item_id]
     )
     return (
         select(
@@ -558,7 +565,7 @@ def inventory_summary_statement(
     Booked/Hold are effective, independently aggregated at the Item level;
     Warehouse/Batch/Location/Expiry only scope the Inventory positions.
     """
-    balances = inventory_location_balance_subquery("inventory_summary_balance", item_ids=item_ids)
+    balances = stock_display("inventory_summary_balance", item_ids=item_ids)
     conditions = _inventory_summary_conditions(
         balances, search=search, warehouse_id=warehouse_id, supplier_id=supplier_id,
         item_type_id=item_type_id, batch=batch, sfda_status=sfda_status, flag_status=flag_status,
@@ -574,12 +581,17 @@ def inventory_summary_statement(
             Item.item_name.label("item_name"),
             Supplier.name.label("supplier_name"),
             ItemType.name.label("item_type_name"),
+            Item.uom_id.label('stock_unit_id'),
+            func.max(MeasurementUnit.display_label).label('stock_unit'),
+            func.sum(balances.c.raw_booked_qty).label('material_reserved'),
+            func.coalesce(func.sum(balances.c.life_qty), 0).label("life_qty"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("total_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
             func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
         )
         .select_from(InventoryReceipt)
         .join(Item, Item.id == InventoryReceipt.item_id)
+        .outerjoin(MeasurementUnit, MeasurementUnit.id == Item.uom_id)
         .join(Supplier, Supplier.id == Item.supplier_id)
         .outerjoin(ItemType, ItemType.id == Item.item_type_id)
         .join(balances, balances.c.receipt_id == InventoryReceipt.id)
@@ -600,7 +612,7 @@ def inventory_summary_statement(
         held = _inventory_summary_operations_qty_by_item_subquery(
             booked_user, kind="hold", name="inventory_summary_hold_by_item", item_ids=item_ids
         )
-        booked_qty = func.coalesce(booked.c.booked_qty, 0)
+        booked_qty = stock.c.material_reserved + func.coalesce(booked.c.booked_qty, 0)
         on_hold_qty = func.coalesce(held.c.on_hold_qty, 0)
         stmt = (
             select(*stock.c, booked_qty.label("booked_qty"), on_hold_qty.label("on_hold_qty"))
@@ -619,8 +631,8 @@ def inventory_summary_statement(
     sort_map = {
         "ITEM_CODE": stock.c.item_code,
         "ITEM_NAME": stock.c.item_name,
-        "TOTAL_QTY": stock.c.total_qty,
-        "AVAILABLE_QTY": stock.c.available_qty,
+        "TOTAL_QTY": stock.c.life_qty,
+        "AVAILABLE_QTY": stock.c.life_qty,
         "BOOKED_QTY": booked_qty,
         "ON_HOLD_QTY": on_hold_qty,
     }
@@ -636,17 +648,40 @@ def inventory_summary_detail_statement(
     *,
     booked_user=None,
     include_booked: bool = False,
+    raw_material: bool = False,
+    batch_identity=None,
+    include_lot_references: bool = True,
+    exact_positions: bool = False,
+    group_batches: bool = False,
+    quantity_only: bool = False,
     **filters,
 ):
     """Current Batch/Location detail for one Item; loaded only on Expand."""
-    balances = inventory_location_balance_subquery("inventory_summary_detail_balance", item_ids=[item_id])
+    selected_receipts = None
+    if batch_identity is not None:
+        batch, manufactured, expiry = batch_identity
+        selected_receipts = select(InventoryReceipt.id).where(InventoryReceipt.item_id == item_id,
+            (InventoryReceipt.batch == batch),
+            (InventoryReceipt.mfg_date == manufactured),
+            (InventoryReceipt.exp_date == expiry))
+    balances = stock_display("inventory_summary_detail_balance", item_ids=[item_id],
+        receipt_ids=selected_receipts, include_reservations=not quantity_only)
     conditions = _inventory_summary_conditions(balances, search=search, **filters)
     conditions.append(Item.id == int(item_id))
-    if include_booked:
+    if batch_identity is not None:
+        batch, manufactured, expiry = batch_identity
+        conditions.extend(((InventoryReceipt.batch == batch),
+                           (InventoryReceipt.mfg_date == manufactured),
+                           (InventoryReceipt.exp_date == expiry)))
+    if include_booked and raw_material:
+        booked = held = None
+        booked_qty = func.sum(balances.c.raw_booked_qty)
+        on_hold_qty = func.sum(balances.c.on_hold_qty)
+    elif include_booked:
         if booked_user is None:
             raise ValueError("booked_user is required for assigned Booked/Hold stock positions")
         booked, held = _inventory_summary_position_commitments(item_id, booked_user)
-        booked_qty = func.coalesce(func.sum(booked.c.booked_qty), 0)
+        booked_qty = func.sum(balances.c.raw_booked_qty) + func.coalesce(func.sum(booked.c.booked_qty), 0)
         on_hold_qty = func.coalesce(func.sum(held.c.on_hold_qty), 0)
     else:
         from sqlalchemy import literal
@@ -656,6 +691,11 @@ def inventory_summary_detail_statement(
     stmt = (
         select(
             func.min(balances.c.allocation_id).label("position_id"),
+            func.min(InventoryReceipt.id).label("receipt_id"),
+            balances.c.raw_lot_id, balances.c.raw_status, balances.c.raw_received,
+            case((func.bool_and((InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE) & ~InventoryReceipt.stock_issue_is_control), 'Flagged'),
+                 (func.bool_or((InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE) & ~InventoryReceipt.stock_issue_is_control), 'Partly flagged'),
+                 else_=None).label('flag_label'),
             InventoryReceipt.batch.label("batch"),
             InventoryReceipt.mfg_date.label("mfg_date"),
             InventoryReceipt.exp_date.label("exp_date"),
@@ -666,6 +706,7 @@ def inventory_summary_detail_statement(
             Location.level.label("level"),
             Location.aisle_name.label("aisle_name"),
             Location.location_kind.label("location_kind"),
+            func.coalesce(func.sum(balances.c.life_qty), 0).label("life_qty"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
             func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
@@ -682,21 +723,45 @@ def inventory_summary_detail_statement(
         .where(*conditions)
         .group_by(
             InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
+            balances.c.raw_lot_id, balances.c.raw_status, balances.c.raw_received,
             Location.id, Warehouse.warehouse_code, Location.main_location, Location.rack,
             Location.level, Location.aisle_name, Location.location_kind,
         )
         .order_by(
             InventoryReceipt.exp_date.asc(), InventoryReceipt.batch.asc(),
             Warehouse.warehouse_code.asc().nullsfirst(), Location.rack.asc().nullsfirst(),
-            Location.level.asc().nullsfirst(), Location.id.asc(),
+            Location.level.asc().nullsfirst(), Location.id.asc(), balances.c.raw_lot_id.asc(),
         )
     )
 
-    if include_booked:
+    if exact_positions:
+        stmt = stmt.group_by(InventoryReceipt.id, balances.c.allocation_id)
+    if include_booked and not raw_material:
         # Each subquery is one row per exact BIGINT InventoryReceiptLocation ID.
         # This preserves row totals even when a Batch has multiple receipts.
         stmt = stmt.outerjoin(booked, booked.c.allocation_id == balances.c.allocation_id)
         stmt = stmt.outerjoin(held, held.c.allocation_id == balances.c.allocation_id)
+    if group_batches:
+        # Group canonical positions directly. A location page is never used to
+        # derive a batch total, and no preliminary location grouping is needed.
+        fields = [func.min(balances.c.allocation_id).label('position_id'),
+                  func.min(InventoryReceipt.id).label('receipt_id'),
+                  InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
+                  case((func.bool_and((InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE) & ~InventoryReceipt.stock_issue_is_control), 'Flagged'),
+                       (func.bool_or((InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE) & ~InventoryReceipt.stock_issue_is_control), 'Partly flagged'),
+                       else_=None).label('flag_label'),
+                  func.count(func.distinct(Location.id)).label('location_count'),
+                  func.coalesce(func.sum(balances.c.remaining_qty),0).label('qty'),
+                  func.coalesce(func.sum(balances.c.available_qty),0).label('available_qty'),
+                  func.coalesce(func.sum(balances.c.held_stock_qty),0).label('held_stock'),
+                  booked_qty.label('booked_qty'), on_hold_qty.label('on_hold_qty')]
+        fields.extend((func.coalesce(func.sum(balances.c.life_qty),0).label('life_qty'),
+                       case((func.count(func.distinct(balances.c.raw_status))>1,'Mixed — expand locations'),
+                            else_=func.min(balances.c.raw_status)).label('raw_status')))
+        stmt = (stmt.with_only_columns(*fields, maintain_column_froms=True).group_by(None)
+                .group_by(InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date)
+                .order_by(None).order_by(InventoryReceipt.exp_date.asc().nullslast(),
+                    InventoryReceipt.batch, InventoryReceipt.mfg_date.asc().nullslast(), func.min(InventoryReceipt.id)))
     return stmt
 
 
@@ -728,8 +793,9 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
     """Central line-level queue for Good Quantity still requiring Batch/Location allocation.
 
     Purchase physical receipts intentionally arrive here before any Batch exists.
-    Direct receipts may already contain normalized Batches; both sources use the
-    same allocation engine and fully allocated lines leave this query.
+    Direct receipts may already contain normalized Batches. Quality-released
+    FACTORY lines point to existing FG receipts and only move their released
+    Unallocated balance. Fully placed lines leave this query.
     """
     from SIERRA_LIFE.app.modules.inventory.models import InboundReceipt, InboundReceiptBatch, InboundReceiptLine
     from SIERRA_LIFE.app.modules.procurement.models import (
@@ -810,6 +876,25 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
         ).correlate(InboundReceiptLine, InboundReceipt)
     )
 
+    from ..flow.production_models import Batch as FactoryBatch
+    # Pending Allocation is a WAREHOUSE responsibility. A worker may be
+    # authorised to place released stock without belonging to the producing
+    # line or having the customer's factory-order permission. The route is
+    # already gated by the independent pending_allocation view permission.
+    # This is a stock/lot lineage check, not permission to inspect production.
+    factory_visible = exists(select(1).select_from(InboundReceiptBatch)
+        .join(InventoryReceiptLocation, InventoryReceiptLocation.receipt_id == InboundReceiptBatch.inventory_receipt_id)
+        .join(FactoryBatch, FactoryBatch.inventory_position_id == InventoryReceiptLocation.id)
+        .where(InboundReceiptBatch.inbound_receipt_line_id == InboundReceiptLine.id,
+               FactoryBatch.managed_quarantine,
+               FactoryBatch.released_position_id.is_not(None),
+               # dispatched_qty is a Python @property, not a mapped column.
+               # Comparing it in SQL binds a property object and triggers a
+               # psycopg adaptation error, taking down Pending Allocation.
+               # The unallocated_current EXISTS above already checks the
+               # authoritative live physical balance, including dispatches;
+               # this predicate only establishes real factory release lineage.
+               FactoryBatch.released_qty > 0))
     stmt = (
         select(InboundReceiptLine)
         .join(InboundReceipt, InboundReceipt.id == InboundReceiptLine.inbound_receipt_id)
@@ -824,11 +909,12 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
                 # receipt status, short batch sum or spent/fully placed source
                 # must not resurrect a completed record in the Pending queue.
                 (InboundReceipt.source_type == "PURCHASE") & unallocated_current,
+                (InboundReceipt.source_type == "FACTORY") & unallocated_current & factory_visible,
                 (InboundReceipt.source_type == "DIRECT") & or_(
                     batch_qty < InboundReceiptLine.good_qty, unallocated_batch
                 ),
             ),
-            or_(InboundReceipt.source_type == "DIRECT", Shipment.status == "RECEIVED_IN_WAREHOUSE", local_received),
+            or_(InboundReceipt.source_type.in_(("DIRECT", "FACTORY")), Shipment.status == "RECEIVED_IN_WAREHOUSE", local_received),
         )
         .options(
             joinedload(InboundReceiptLine.item),
@@ -839,7 +925,7 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             selectinload(InboundReceiptLine.batches).joinedload(InboundReceiptBatch.inventory_receipt),
         )
     )
-    if source_type in {"PURCHASE", "DIRECT"}:
+    if source_type in {"PURCHASE", "DIRECT", "FACTORY"}:
         stmt = stmt.where(InboundReceipt.source_type == source_type)
     q = (search or "").strip()
     if q:

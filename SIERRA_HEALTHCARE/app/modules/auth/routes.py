@@ -22,16 +22,33 @@ from SIERRA_HEALTHCARE.app.modules.auth.identity import resolve_login_identifier
 bp = Blueprint("auth", __name__)
 
 
+def _workspace_choices(user):
+    """Read current central grants and the acknowledged Life revision."""
+    from SIERRA_HEALTHCARE.app.core.workspaces import access_state
+    access = access_state(user)
+    return tuple(key for key in ("healthcare", "life") if access["active"] and access[key])
+
+
+def _selected_home(target):
+    # Only called with a live entitlement. Life still authenticates its actor
+    # through the one-time SSO exchange and checks its local permission revision.
+    session["workspace_choice_pending"] = False
+    session["active_workspace"] = target
+    return url_for("workspaces.life_home" if target == "life" else "workspaces.healthcare_home")
+
+
 def authenticated_landing_url(user):
-    from SIERRA_HEALTHCARE.app.core.workspaces import workspace_entitled
     if user.must_change_password:
         return url_for("auth.change_password")
-    if session.get("workspace_choice_pending"):
-        return url_for("auth.choose_workspace")
+    choices = _workspace_choices(user)
+    if len(choices) == 1:
+        return _selected_home(choices[0])
+    if not choices:
+        return url_for("workspaces.no_access")
     preferred = session.get("active_workspace")
-    if preferred in {"healthcare", "life"} and workspace_entitled(user, preferred):
-        return url_for("workspaces.life_home" if preferred == "life" else "workspaces.healthcare_home")
-    return url_for(default_landing_endpoint(user))
+    if session.get("workspace_choice_pending") or preferred not in choices:
+        return url_for("auth.choose_workspace")
+    return url_for("workspaces.life_home" if preferred == "life" else "workspaces.healthcare_home")
 
 
 @bp.route("/login", methods=["GET", "POST"])
@@ -60,7 +77,7 @@ def login():
             login_user(user, remember=False, fresh=True)
             bind_central_credential(user, token)
             session["workspace_choice_pending"] = True
-            response = redirect(url_for("auth.change_password" if user.must_change_password else "auth.choose_workspace"))
+            response = redirect(authenticated_landing_url(user))
             # A new explicit login starts a clean browser workspace context.
             # The shared identity is still established by the existing SSO flow.
             response.delete_cookie("apex_life_session", path="/life")
@@ -78,14 +95,15 @@ def login():
 def choose_workspace():
     if current_user.must_change_password:
         return redirect(url_for("auth.change_password"))
-    from SIERRA_HEALTHCARE.app.core.workspaces import access_state, invalidate_access_state
+    from SIERRA_HEALTHCARE.app.core.workspaces import invalidate_access_state
     invalidate_access_state(current_user.id)
-    allowed = access_state(current_user)
-    choices = [key for key in ("healthcare", "life") if allowed[key]]
+    choices = _workspace_choices(current_user)
+    if len(choices) == 1:
+        return redirect(_selected_home(choices[0]))
     if not choices:
         return render_template("errors/workspace_access.html"), 403
     return render_template("auth/choose_workspace.html", workspace_choices=choices,
-                           auto_workspace=choices[0] if len(choices) == 1 else None)
+                           auto_workspace=None)
 
 
 @bp.post("/choose-workspace/enter")
@@ -98,9 +116,7 @@ def enter_workspace():
     invalidate_access_state(current_user.id)
     if target not in {"healthcare", "life"} or not workspace_entitled(current_user, target):
         abort(403)
-    session["workspace_choice_pending"] = False
-    session["active_workspace"] = target
-    return redirect(url_for("workspaces.life_home" if target == "life" else "workspaces.healthcare_home"))
+    return redirect(_selected_home(target))
 
 
 def _email_callback_uris() -> dict[str, str]:
@@ -658,7 +674,7 @@ def _own_password_form(*, forced=False):
                     access = access_state(user)
                     if (forced or session.get("workspace_choice_pending")) and (access['healthcare'] or access['life']):
                         session["workspace_choice_pending"] = True
-                        return redirect(url_for("auth.choose_workspace"))
+                        return redirect(authenticated_landing_url(user))
                     if not access['healthcare'] and access['life']:
                         from SIERRA_HEALTHCARE.app.federation.transport import origin
                         return redirect(origin("life") + "/auth/start?next=/my-profile")

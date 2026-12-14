@@ -381,12 +381,12 @@ def po_line_progress(po_id: int) -> list[dict]:
     rows = []
     for line in lines:
         quantity_state = canonical_line_quantities[int(line.id)]
-        ordered = int(quantity_state.ordered_qty)
-        cancelled = int(quantity_state.cancelled_qty)
-        remaining_ordered = int(quantity_state.remaining_qty)
+        ordered = quantity_state.ordered_qty
+        cancelled = quantity_state.cancelled_qty
+        remaining_ordered = quantity_state.remaining_qty
         sr_line = response_lines.get(line.id)
         responded = bool(sr_line is not None and sr_line.response_recorded) or legacy
-        recorded_approved = int(sr_line.approved_qty) if sr_line is not None else (remaining_ordered if legacy else 0)
+        recorded_approved = sr_line.approved_qty if sr_line is not None else (remaining_ordered if legacy else 0)
         # Confirmation is the supplier's actual response, including additional
         # production. Physical/cancellation authority remains a separate bounded
         # quantity; recording excess never amends the original PO automatically.
@@ -482,24 +482,53 @@ def prepare_purchase_order(
         ).scalars())
         if len(matches) != 1:
             raise ProcurementValidationError("Select a valid Supplier.")
-        supplier = matches[0]
-    else:
-        supplier = _supplier_by_id(supplier_id)
-    supplier_name, supplier_email = supplier.name, supplier.email
+        supplier_id = matches[0].id
     if not isinstance(lines, list) or not lines:
         raise ProcurementValidationError("Select at least one Product.")
-    normalized = []
-    seen = set()
+    # Only classified raw lots allow a fractional purchase. Read current
+    # identities, units and the supplier in batches before creating any line.
+    from ..flow.master_models import FactoryItem
+    from ..flow.materials import measure
+    quantities = {}
     for row in lines:
         if not isinstance(row, dict):
             raise ProcurementValidationError("Selected Product data is invalid.")
-        item = _active_item(row.get("item_id"))
-        if item.id in seen:
-            raise ProcurementValidationError(f"Item {item.item_code} is selected more than once.")
-        if not _supplier_match(item, supplier.id):
-            raise ProcurementValidationError(f"Item {item.item_code} does not belong to the selected Supplier.")
-        qty = _qty(row.get("ordered_qty"), f"Ordered Quantity for {item.item_code}")
-        seen.add(item.id)
+        raw_id = str(row.get("item_id", ""))
+        if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id)>19 or not 0<int(raw_id)<2**63:
+            raise ProcurementValidationError("Select a valid Item Code.")
+        item_id = int(raw_id)
+        if item_id in quantities:
+            raise ProcurementValidationError("An item is selected more than once.")
+        quantities[item_id] = row.get("ordered_qty")
+    raw_ids = set(db.session.scalars(select(FactoryItem.item_id).where(
+        FactoryItem.item_id.in_(quantities.keys()), FactoryItem.kind=="RAW")))
+    if raw_ids:
+        if len(raw_ids) != len(quantities):
+            raise ProcurementValidationError("Keep raw material supply separate from finished goods.")
+        from ..flow.common import serialize
+        serialize()
+    supplier = _supplier_by_id(supplier_id, lock=True)
+    supplier_name, supplier_email = supplier.name, supplier.email
+    is_raw = select(FactoryItem.item_id).where(FactoryItem.item_id == Item.id, FactoryItem.kind=="RAW").exists()
+    items = {item.id:item for item in db.session.scalars(select(Item)
+        .where(Item.id.in_(quantities.keys()), Item.is_active.is_(True), Item.supplier_id == supplier.id,
+               is_raw if raw_ids else ~is_raw)
+        .options(joinedload(Item.uom)).order_by(Item.id)
+        .with_for_update(of=Item, read=True).execution_options(populate_existing=True))}
+    if len(items) != len(quantities):
+        raise ProcurementValidationError("Check active items and the selected supplier.")
+    normalized = []
+    for item_id, value in quantities.items():
+        item = items[item_id]
+        if raw_ids:
+            if not item.uom or not item.uom.is_active or item.uom_correction_required:
+                raise ProcurementValidationError(f"Check the stock unit for {item.item_code}.")
+            try:
+                qty = measure(value)
+            except ValueError as exc:
+                raise ProcurementValidationError(f"{item.item_code} · {exc}") from None
+        else:
+            qty = _qty(value, f"Ordered Quantity for {item.item_code}")
         normalized.append((item, qty))
     try:
         po = PurchaseOrder(
@@ -519,6 +548,9 @@ def prepare_purchase_order(
             db.session.add(line)
             created_lines.append(line)
         db.session.flush()
+        if raw_ids:
+            from ..flow.materials import reconcile
+            reconcile(material_ids=raw_ids)
         add_audit_event(
             module="procurement", action="purchase_order_created_draft",
             summary=f"Purchase Order {po.po_ref} was created as Draft with {len(created_lines)} Product line(s).",
@@ -530,7 +562,8 @@ def prepare_purchase_order(
                 "email_status": PO_EMAIL_NOT_SENT,
                 "planned_etd": planned_etd_date.isoformat() if planned_etd_date else None,
                 "lines": [
-                    {"purchase_order_line_id": line.id, "item_id": item.id, "item_code": item.item_code, "ordered_qty": qty}
+                    {"purchase_order_line_id": line.id, "item_id": item.id, "item_code": item.item_code,
+                     "ordered_qty": format(qty, "f") if raw_ids else qty}
                     for line, (item, qty) in zip(created_lines, normalized)
                 ],
             },
@@ -604,7 +637,8 @@ def _supplier_po_items_table(supplier_order: SupplierOrderSnapshot) -> tuple[str
         code = str(item.item_code or "").strip()
         nupco = str(item.nupco_code or "").strip()
         note = " · ".join(part for part in (code, f"NUPCO {nupco}" if nupco else "") if part)
-        qty = f"{int(line.active_qty):,}"
+        from ...core.measures import quantity_text
+        qty = quantity_text(line.active_qty)
         rendered_rows.append(
             '<tr><td style="border:1px solid #d9e2e6;padding:9px 12px;text-align:left">'
             f'<strong>{html.escape(name)}</strong>'
@@ -711,7 +745,7 @@ def po_email_content(
         "po_date": po_date,
         "delivery_location": delivery_location,
         "product_count": int(supplier_order.product_count),
-        "current_supplier_qty": int(supplier_order.active_qty),
+        "current_supplier_qty": supplier_order.active_qty,
         "supplier_order_state_token": supplier_order.state_token,
         "document_version": document_version,
         "amendment_note": amendment_note,
@@ -981,7 +1015,7 @@ def po_progress(po_id: int) -> dict:
         "supplier_shortfall": state["shortfall"],
         "excess_confirmed": state["excess_confirmed"],
         "cancelled": state["cancelled"],
-        "remaining_ordered": max(0, int(state["ordered"]) - int(state["cancelled"])),
+        "remaining_ordered": max(0, state["ordered"] - state["cancelled"]),
         "effective": state["effective"],
         "dispatched": state["dispatched"],
         "remaining_dispatch": state["remaining_dispatch"],
@@ -1024,6 +1058,16 @@ def refresh_po_status(po: PurchaseOrder) -> str:
     local_complete = (bool(local_rows) and len(local_rows) == len(review.get("lines",[]))
         and not any(row["waiting"] for row in local_rows) and effective > 0
         and all(row["local_received"] >= row["effective"] for row in local_rows))
+    # A partial factory confirmation leaves the rest available for later
+    # schedules. A physical receipt against only the first offer cannot close
+    # the original order. A separately approved settlement remains visible in
+    # the production projection and never fabricates a warehouse receipt.
+    flow_partial = False
+    if local_rows and any(row["remaining_ordered"] > row["effective"] for row in local_rows):
+        from ..flow.shipping import managed
+        flow_partial = managed(po.id)
+        if flow_partial:
+            local_complete = False
     if original > 0 and cancelled >= original:
         status = PO_STATUS_CANCELLED
     elif local_complete:
@@ -1044,7 +1088,7 @@ def refresh_po_status(po: PurchaseOrder) -> str:
         status = PO_STATUS_ARRIVED if (dispatched >= effective and port_or_later_qty >= effective) else PO_STATUS_PARTIAL_ARRIVED
     elif review["downstream_allowed"] and any_in_transit:
         status = PO_STATUS_IN_TRANSIT
-    elif review["downstream_allowed"] and effective > 0 and dispatched >= effective:
+    elif review["downstream_allowed"] and effective > 0 and dispatched >= effective and not flow_partial:
         status = PO_STATUS_FULL_DISPATCH
     elif review["downstream_allowed"] and cancelled > 0 and progress["remaining_dispatch"] > 0:
         status = PO_STATUS_PARTIALLY_CANCELLED

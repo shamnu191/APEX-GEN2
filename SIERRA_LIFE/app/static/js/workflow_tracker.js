@@ -4,7 +4,9 @@
   const labels={completed:'Completed',current:'Current',partial:'Partially completed',pending:'Pending',review:'Review Required',rejected:'Rejected',cancelled:'Cancelled',returned:'Returned',reopened:'Reopened',not_applicable:'Not Applicable'};
   const icons={completed:'✓',current:'●',partial:'◐',pending:'○',review:'!',rejected:'×',cancelled:'⊘',returned:'↩',reopened:'↻',not_applicable:'—'};
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const qty=v=>/^-?\d+$/.test(String(v??0))?BigInt(String(v??0)).toLocaleString():Number(v??0).toLocaleString(undefined,{maximumFractionDigits:3});
+  const qty=v=>/^-?\d+(?:\.\d+)?$/.test(String(v??0))
+    ?String(v??0).replace(/^(-?\d+)/,whole=>BigInt(whole).toLocaleString('en-US'))
+    :Number(v??0).toLocaleString(undefined,{maximumFractionDigits:9});
   const humanDate=v=>{if(!v)return '';const m=String(v).match(/^(\d{4})-(\d{2})-(\d{2})(.*)$/);return m?`${m[3]}-${m[2]}-${m[1]}${m[4].replace('T',' ')}`:String(v);};
   function source(data){return data?`<div class="apex-workflow-source" data-apex-workflow="${esc(JSON.stringify(data))}"></div>`:'';}
   function build(data){

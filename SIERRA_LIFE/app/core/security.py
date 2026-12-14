@@ -77,10 +77,10 @@ def module_permissions(user, module_name: str) -> ModulePermissions:
         return ModulePermissions()
     if WORKSPACE == "life" and (module_name.startswith("admin_") or module_name == "admin"):
         return ModulePermissions()
-    if state.get("admin"):
+    if state.get("admin") and module_name != "flow_quality":
         return ModulePermissions(view=True, edit=True)
     resolver = current_app.config.get("PERMISSION_RESOLVER")
-    if callable(resolver):
+    if callable(resolver) and module_name != "flow_quality":
         resolved = resolver(user, module_name)
         if resolved is not None:
             return _coerce_permissions(resolved)

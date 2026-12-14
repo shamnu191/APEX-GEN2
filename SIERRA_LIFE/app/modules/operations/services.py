@@ -196,6 +196,12 @@ def _manual_opening(line, payload, *, actor_id, reason=None):
         raise OperationsValidationError(str(exc)) from None
 
 
+def _factory_order_guard(order):
+    from ..flow.sales import SalesLink
+    if order and db.session.scalar(select(SalesLink.id).where(SalesLink.sales_order_id==order.id)):
+        raise OperationsValidationError('Use the linked factory order approval to revise this Sales PO.')
+
+
 def create_operations_line(payload: dict, *, actor_id: int) -> OperationsOrderLine:
     po_number = required_text(payload.get("po_number"), "PO Number", max_length=120)
     line_number = required_text(payload.get("line_number"), "Line Number", max_length=80)
@@ -228,6 +234,7 @@ def create_operations_line(payload: dict, *, actor_id: int) -> OperationsOrderLi
     })
 
     order = _find_order(po_number, lock=True)
+    _factory_order_guard(order)
     if order is None and amounts.line_type == 'PENALTY':
         raise OperationsValidationError('A penalty must reference an existing PO. Create its genuine normal PO lines first.')
     if order is None:
@@ -444,6 +451,7 @@ def save_operations_order_add_or_edit(
     """
     po_number = required_text(payload.get("po_number"), "PO Number", max_length=120)
     order = _find_order(po_number, lock=True)
+    _factory_order_guard(order)
     raw_existing = payload.get("existing_lines") or []
     raw_new = payload.get("new_lines") or payload.get("lines") or []
     if not isinstance(raw_existing, list) or not isinstance(raw_new, list):
@@ -684,6 +692,7 @@ def _audit_value(value):
 
 
 def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id: int, reason: str) -> list[dict]:
+    _factory_order_guard(line.order)
     reason = str(reason or "").strip()
     if len(reason) > 1000:
         raise OperationsValidationError("Remarks must be at most 1,000 characters.")
@@ -897,6 +906,7 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
 
 
 def remove_operations_line(line: OperationsOrderLine, *, actor_id: int, reason: str) -> None:
+    _factory_order_guard(line.order)
     reason = required_text(reason, "Reason", max_length=1000)
     if not line.is_active:
         raise OperationsValidationError("This Operations line has already been removed.")

@@ -225,16 +225,23 @@ def create_holding(*, actor_id, warehouse_id, held_for, remarks, lines, idempote
             added.append(line)
         db.session.add_all(added); db.session.flush()
         positions = []
+        raw_trace_pairs = []
         for line, normalized in zip(added, sources):
             target, activity = post_internal_movement(source=normalized.stock_source,
                 destination=holding_location, quantity=int(line.held_qty), actor_id=actor,
                 reason=reason, metadata=_move_metadata(holding, line, "CREATE"))
+            raw_trace_pairs.append((normalized.stock_source.id, target))
             pos = Position(holding_line_id=line.id, inventory_receipt_id=line.inventory_receipt_id,
                 inventory_allocation_id=target.id, location_id=holding_location.id, allocated_qty=line.held_qty,
                 physical_moved_at=utcnow(), movement_activity_id=activity.id,
                 return_location_id=line.original_location_id)
             positions.append(pos)
             db.session.add(pos)
+        from SIERRA_LIFE.app.modules.flow.material_inventory import inherit_raw_traces
+        try:
+            inherit_raw_traces(raw_trace_pairs, actor_id=actor)
+        except ValueError as exc:
+            raise HoldingError(str(exc)) from exc
         db.session.flush()
         _validate_physical_positions(holding, positions)
         _validate_reconciliation(holding.id)
@@ -303,6 +310,7 @@ def mutate_holding(*, holding_id, actor_id, kind, lines=None, reason, idempotenc
         source_totals = defaultdict(int)
         links = defaultdict(int)
         changes = []
+        raw_trace_pairs = []
         for step in plan:
             pos = by_id[step.position_id]
             movement = target = None
@@ -311,6 +319,7 @@ def mutate_holding(*, holding_id, actor_id, kind, lines=None, reason, idempotenc
                 target, movement = post_internal_movement(source=source_rows[int(pos.inventory_allocation_id)],
                     destination=destination_rows[destination_id], quantity=step.quantity, actor_id=actor, reason=reason,
                     metadata=_move_metadata(holding, business_lines[step.line_id], kind, pos))
+                raw_trace_pairs.append((pos.inventory_allocation_id, target))
             pos.allocated_qty -= step.quantity
             if kind == "TRANSFER":
                 business_lines[step.line_id].transferred_qty += step.quantity
@@ -323,6 +332,12 @@ def mutate_holding(*, holding_id, actor_id, kind, lines=None, reason, idempotenc
                             "movement_activity_id": movement.id if movement else None,
                             "destination_allocation_id": target.id if target else None,
                             "destination_location_id": target.location_id if target else None})
+        if raw_trace_pairs:
+            from SIERRA_LIFE.app.modules.flow.material_inventory import inherit_raw_traces
+            try:
+                inherit_raw_traces(raw_trace_pairs, actor_id=actor)
+            except ValueError as exc:
+                raise HoldingError(str(exc)) from exc
         db.session.flush()
         transfer = None
         if kind == "TRANSFER":

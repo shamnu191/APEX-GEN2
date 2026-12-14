@@ -149,7 +149,7 @@ def notify_factory_issue(po, actor_id, document_version, added_line_ids):
     eligible = list(db.session.execute(factory_lines_statement(po_ids=(po.id,)).where(
         PurchaseOrderLine.id.in_(tuple(added_line_ids or ())))).scalars())
     if not eligible: return 0
-    recipients = factory_recipient_ids(po.supplier_id)
+    recipients = factory_recipient_ids(po.supplier_id, po_id=po.id)
     amended = int(document_version) > 1
     message = (f"{po.po_ref} Amended — {len(eligible)} New Item{'s' if len(eligible) != 1 else ''} Added"
                if amended else f"{po.po_ref}: {len(eligible)} Factory order item{'s' if len(eligible) != 1 else ''} awaiting response.")

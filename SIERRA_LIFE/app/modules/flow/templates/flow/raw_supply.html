@@ -1,0 +1,68 @@
+{% extends 'flow/_register_window.html' if request.headers.get('X-Apex-Material')=='window' else 'flow/base.html' %}
+{% from 'flow/macros.html' import pager with context %}
+{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_registers.css')}}?v=0312">{% endblock %}
+{% block flow %}
+{% set options=['pending','open','surplus'] %}
+<section class="ff-register panel ff-card" id="ff-material-grid" data-material-live="{{url_for('flow.live_revision',view='supply')}}" data-material-revision="{{ff_version('supply')}}">
+{% include 'flow/raw_nav.html' %}
+
+<div class="ff-toolbar">
+{% if po %}
+<strong>{{po.supplier_name_snapshot}}</strong><span class="ff-badge">{{po.status_label}}</span>
+{% if can('procurement') %}<a class="ff-secondary" href="{{url_for('procurement.download_po_pdf',po_id=po.id)}}">{{tr('Review PO PDF','مراجعة ملف أمر الشراء')}}</a>
+{% if can('procurement',edit=true) and not po.issued_version and po.status!='CANCELLED' %}
+<a id="ff-raw-place" class="ff-btn" href="{{url_for('procurement.po_email',po_id=po.id)}}">{{tr('Prepare email and place order','إعداد البريد وإرسال الطلب')}}</a>
+{% endif %}{% endif %}
+{% endif %}
+</div>
+{% set editable=po and can('procurement',edit=true) and po.issued_version and po.status!='CANCELLED' and not answers %}
+{% if editable %}
+<form data-material-supply id="ff-answer-raw" class="ff-fields" method="post" action="{{url_for('flow.raw_confirm',po_id=po.id)}}">
+<input type="hidden" name="csrf_token" value="{{csrf_token()}}"><input type="hidden" name="version" value="{{po.issued_version}}">
+<label>{{tr('Supplier reference','مرجع المورّد')}}<input name="reference" maxlength="255" required></label>
+<label>{{tr('Departure date','تاريخ المغادرة')}}<input name="etd" type="date" required></label>
+<label>{{tr('Remarks','ملاحظات')}}<input name="notes" maxlength="2000"></label>
+</form>
+{% endif %}
+<div class="ff-scroll table-wrap"><table data-layout-defaults="source" data-layout-key="flow.ff_raw_supply" data-layout-workspaces="life" data-layout-module="Factory" data-layout-submodule-id="flow.materials" data-layout-label="Incoming materials" data-layout-permissions="flow_materials flow_reports procurement_pending_orders"
+       id="ff-raw-supply" class="ff-table erp-table">
+<thead><tr><th data-layout-column="po_and_line" data-layout-label="PO and line" data-layout-width="208" data-layout-required="true">{{tr('PO and line','أمر الشراء والبند')}}</th>
+<th data-layout-column="material" data-layout-label="Material" data-layout-width="208">{{tr('Material','المادة')}}</th>
+<th data-layout-column="unit" data-layout-label="Unit" data-layout-width="98">{{tr('Unit','الوحدة')}}</th>
+<th class="ff-number" data-layout-align="right" data-layout-column="ordered" data-layout-label="Ordered" data-layout-width="98">{{tr('Ordered','المطلوب')}}</th>
+<th class="ff-number" data-layout-align="right" data-layout-column="confirmed" data-layout-label="Confirmed" data-layout-width="120" data-layout-required="true">{{tr('Confirmed','المؤكد')}}</th>
+<th data-layout-column="expected_arrival" data-layout-label="Expected arrival" data-layout-width="118" data-layout-required="true">{{tr('Expected arrival','الوصول المتوقع')}}</th>
+<th class="ff-number" data-layout-align="right" data-layout-column="received" data-layout-label="Received" data-layout-width="98">{{tr('Received','المستلم')}}</th>
+<th class="ff-number" data-layout-align="right" data-layout-column="outstanding" data-layout-label="Outstanding" data-layout-width="127">{{tr('Outstanding','المتبقي')}}</th>
+<th data-layout-column="review_receive" data-layout-label="Review / receive" data-layout-width="118" data-layout-required="true">{{tr('Review / receive','مراجعة أو استلام')}}</th>
+</tr></thead>
+<tbody>
+{% for l in lines %}
+{% set a=answers.get(l.id) %}{% set got=arrived.get(l.id,0) %}{% set balance=(a.approved_qty if a else l.ordered_qty)-got %}
+<tr id="ff-supply-{{l.id}}"><td><a href="{{url_for('flow.raw_po',po_id=l.purchase_order_id)}}"><strong>{{l.purchase_order.po_ref}}</strong></a> · {{l.line_number}}{% if not po %}<br>{{l.purchase_order.supplier_name_snapshot}} · {{l.purchase_order.status_label}}{% endif %}</td>
+<td>{% if detail[l.id] %}<button type="button" id="ff-raw-source-{{l.id}}" class="ff-open-row" aria-expanded="false" aria-controls="ff-raw-sources-{{l.id}}" title="{{tr('Source shortages','مصادر النقص')}}">{{l.item.item_name}}</button>{% else %}{{l.item.item_name}}{% endif %}<small>{{l.item.item_code}}</small></td><td>{{l.item.uom_display}}</td><td class="ff-number">{{fmt(l.ordered_qty)}}</td>
+<td class="ff-number">{% if editable %}<input form="ff-answer-raw" id="ff-supply-qty-{{l.id}}" aria-label="{{tr('Confirmed','المؤكد')}} {{l.line_number}}" name="qty_{{l.id}}" inputmode="decimal" required>{% else %}{{fmt(a.approved_qty) if a else '—'}}{% endif %}</td>
+<td class="ff-number">{% if editable %}<input form="ff-answer-raw" id="ff-supply-eta-{{l.id}}" aria-label="{{tr('Arrival','الوصول')}} {{l.line_number}}" name="eta_{{l.id}}" type="date">{% else %}{{a.eta if a and a.eta else '—'}}{% endif %}</td>
+<td class="ff-number">{{fmt(got)}}</td><td class="ff-number">{{fmt(balance)}}</td>
+<td>
+{% if surplus.get(l.id) %}<span class="ff-badge ff-warn">{{tr('Review surplus','مراجعة الفائض')}} · {{fmt(surplus[l.id])}}</span>{% endif %}
+{% if not po %}<a class="ff-secondary" href="{{url_for('flow.raw_po',po_id=l.purchase_order_id)}}">{{tr('Review','مراجعة')}}</a>{% endif %}
+{% if a and balance>0 and l.purchase_order.status!='CANCELLED' %}
+{% if direct_stock_entry_nav_permissions.edit %}<a id="ff-supply-receive-{{l.id}}" class="ff-btn" href="{{url_for('inventory.add_receipt',purchase_order_line_id=l.id)}}">{{tr('Receive stock','استلام المخزون')}}</a>{% endif %}
+{% if can('procurement',edit=true) %}<details><summary>{{tr('Change arrival','تعديل الوصول')}}</summary>
+<form data-material-supply method="post" action="{{url_for('flow.raw_eta',lid=l.id)}}"><input type="hidden" name="csrf_token" value="{{csrf_token()}}">
+<label>{{tr('Arrival','الوصول')}}<input type="date" name="eta" required></label>
+<label>{{tr('Reason','السبب')}}<input name="reason" required></label>
+<button class="ff-btn">{{tr('Save','حفظ')}}</button></form></details>{% endif %}
+{% endif %}
+</td></tr>
+{% if detail[l.id] %}<tr hidden class="ff-sources" id="ff-raw-sources-{{l.id}}"><td colspan="9"><strong>{{tr('Source shortages','مصادر النقص')}} · {{detail[l.id]|length}}</strong><div class="ff-toolbar">
+{% for rid,qty,ref,num in detail[l.id] %}<a class="ff-secondary" href="{{url_for('flow.materials',requirement_id=rid)}}">{{ref}} · {{num}} · {{fmt(qty)}} {{l.item.uom_display}}</a>{% endfor %}
+</div></td></tr>{% endif %}
+{% else %}<tr><td colspan="9">{{tr('No matching incoming supply.','لا يوجد توريد وارد مطابق.')}}</td></tr>{% endfor %}
+</tbody></table></div>
+{% if editable %}<button class="ff-btn" form="ff-answer-raw" id="ff-answer-save" data-ff-confirm="{{tr('Record this supplier response and recalculate shortages?','تسجيل رد المورد وإعادة حساب النقص؟')}} {{po.po_ref}}">{{tr('Confirm supplier response','تأكيد رد المورّد')}}</button>{% endif %}
+{% if pg %}{{pager(pg)}}{% endif %}
+</section>
+{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_registers.js')}}?v=0319" defer></script>{% endblock %}

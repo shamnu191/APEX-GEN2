@@ -8,5 +8,11 @@
   const open=XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open=function(method,url,...args){return open.call(this,method,scoped(url),...args);};
   document.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(a && !a.getAttribute('href').startsWith('#') && !a.hasAttribute('data-central-workspace'))a.href=scoped(a.href);},true);
-  document.addEventListener('submit',e=>{e.target.action=scoped(e.target.action||location.href);},true);
+  document.addEventListener('submit',event=>{
+    const form=event.target;
+    if(!(form instanceof HTMLFormElement))return;
+    // A control named "action" shadows HTMLFormElement.action on many Life forms.
+    const target=Element.prototype.getAttribute.call(form,'action') || location.href;
+    Element.prototype.setAttribute.call(form,'action',scoped(target));
+  },true);
 })();

@@ -5,6 +5,14 @@ from werkzeug.routing import BuildError
 
 # Deep routes outside the registered list's active endpoint family.
 PARENTS = {
+    "flow.raw_stock": "inventory.list_inventory",
+    "flow.raw_usage": "flow.materials",
+    "flow.raw_supply": "flow.materials",
+    "flow.raw_po": "flow.materials",
+    "flow.shipping_detail": "flow.shipping",
+    "flow.initialize": "flow.teams",
+    "flow.order_detail": "factory.order_requests",
+    "flow.orders": "factory.order_requests",
     "procurement.my_order_details": "procurement.my_orders",
     "procurement.order_details": "procurement.purchase_orders",
     "operations.order_tracking_add_entry": "operations.order_tracking",
@@ -47,6 +55,10 @@ def page_navigation(modules):
     links = [(module, link) for module in modules for link in module.get("links", ())]
     by_endpoint = {link["endpoint"]: (module, link) for module, link in links}
     parent = PARENTS.get(endpoint)
+    if endpoint == 'flow.master_details':
+        parent = 'flow.raw_materials' if (request.view_args or {}).get('kind') == 'raw' else 'flow.finished_products'
+    if endpoint == 'flow.orders' and request.args.get('queue') == 'confirmed':
+        parent = 'factory.confirmed_orders'
     if not parent:
         parent = next((p for prefix, p in PREFIX_PARENTS if endpoint.startswith(prefix)), None)
     choice = by_endpoint.get(parent) if parent else by_endpoint.get(endpoint)

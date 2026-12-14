@@ -1,0 +1,42 @@
+{% extends 'flow/base.html' %}
+{% block flow %}
+<section class="ff-card" id="production-booking">
+<header class="ff-toolbar"><h1>{{tr('Add to Production','إضافة للإنتاج')}}</h1>
+<span>{{w.child.reference}} · {{w.item.item_name}} · <bdi>{{schedule.due_date}}</bdi></span>
+<a class="ff-secondary" id="booking-back" href="{{url_for('flow.order_detail',work_id=w.id)}}">{{tr('Order','الطلب')}}</a></header>
+<form class="ff-toolbar" id="booking-quantity">
+<label>{{tr('Quantity','الكمية')}} · {{w.item.uom_display}}<input id="booking-qty" name="qty" type="number" min="1" max="{{remaining}}" value="{{amount}}" required></label>
+<button id="booking-recalculate" class="ff-secondary">{{tr('Recalculate','إعادة الحساب')}}</button>
+<span class="ff-muted">{{tr('Remaining approved','المعتمد المتبقي')}} {{remaining}}</span>
+<label style="margin-inline-start:auto">{{tr('Booking method','طريقة الحجز')}}<select id="booking-method" form="booking-confirm" name="booking_method"><option value="FEFO">{{tr('Automatic FEFO','تلقائي حسب الانتهاء')}}</option><option value="MANUAL">{{tr('Manual Batch Selection','اختيار الدفعات يدوياً')}}</option></select></label>
+</form>
+<form id="booking-confirm" action="{{url_for('flow.production_booking',schedule_id=schedule.id)}}" method="post" data-production-form>
+<input id="booking-csrf" name="csrf_token" value="{{csrf_token()}}" type="hidden">
+<input id="booking-key" name="request_key" value="{{key}}" type="hidden">
+<input id="booking-bom" name="bom_id" value="{{w.bom_id}}" type="hidden">
+<input id="booking-confirm-qty" name="qty" value="{{amount}}" type="hidden">
+<div class="ff-scroll" id="booking-manual">
+<table class="ff-table erp-table" id="booking-materials">
+<thead><tr>{% for en,ar in [('Raw material','المادة الخام'),('UOM','الوحدة'),('Required','المطلوب'),('Available','المتاح'),('To book','للحجز'),('Shortage','العجز')] %}<th>{{tr(en,ar)}}</th>{% endfor %}</tr></thead>
+<tbody id="booking-lots">
+{% for mid,(entry,n) in needs.items() %}
+<tr id="booking-material-{{mid}}" data-material-id="{{mid}}" data-required="{{fmt(n)}}">
+<td><button id="booking-open-{{mid}}" type="button" data-lots-toggle aria-expanded="false" aria-controls="booking-details-{{mid}}" class="ff-secondary" {{'disabled' if not projected[mid]}}><span aria-hidden="true">▸</span> {{entry.material.item_name}}</button> <small>{{entry.material.item_code}}</small></td>
+<td>{{entry.material.uom_display}}</td><td>{{fmt(n)}}</td><td>{{fmt(available[mid])}}</td>
+<td data-booked data-auto-total="{{fmt(n-shortage[mid])}}">{{fmt(n-shortage[mid])}}</td>
+<td class="{{'ff-error' if shortage[mid]}}">{{fmt(shortage[mid])}}</td></tr>
+<tr hidden id="booking-details-{{mid}}"><td colspan="6">
+<div class="ff-scroll"><table class="ff-table" id="booking-by-lot-{{mid}}" aria-label="{{entry.material.item_name}}">
+<thead><tr>{% for en,ar in [('Batch','الدفعة'),('Expiry','الانتهاء'),('Location','الموقع'),('Available','المتاح'),('Book qty','كمية الحجز')] %}<th>{{tr(en,ar)}}</th>{% endfor %}</tr></thead><tbody>
+{% for lot,pos,rec,loc,wh,free in projected[mid] %}
+<tr id="booking-lot-{{lot.id}}"><td>{{rec.batch}}</td><td>{{rec.exp_date or '—'}}</td><td>{{wh.warehouse_code}} · {{loc.location_ref}}</td><td>{{fmt(free)}}</td>
+<td><input id="booking-lot-qty-{{lot.id}}" name="lot_{{lot.id}}" inputmode="decimal" style="max-width:140px" value="{{fmt(automatic[lot.id])}}" data-free="{{fmt(free)}}" data-automatic="{{fmt(automatic[lot.id])}}" readonly aria-label="{{tr('Quantity to book','الكمية للحجز')}} {{rec.batch}}"></td></tr>
+{% endfor %}</tbody></table></div></td></tr>
+{% endfor %}
+</tbody></table></div>
+{% if truncated %}<small>{{tr('Manual selection shows the first 500 eligible lots. FEFO includes all eligible lots.','يظهر أول ٥٠٠ دفعة للاختيار اليدوي. يشمل الاختيار التلقائي جميع الدفعات المؤهلة.')}}</small>{% endif %}
+<div class="ff-toolbar"><span id="booking-result" role="status" aria-live="polite" class="ff-error"></span>
+<button id="booking-submit" style="margin-inline-start:auto" class="ff-btn" {{'disabled' if not can_book}}>{{tr('Confirm Booking & Add to Production','تأكيد الحجز والإضافة للإنتاج')}}</button></div>
+</form></section>
+{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/production_orders.js')}}?v=0312" defer></script>{% endblock %}

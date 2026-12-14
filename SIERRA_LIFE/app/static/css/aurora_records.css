@@ -31,3 +31,6 @@ body.apex-ref-ui .ar-filter form>.apex-filter-actions{align-self:flex-end}
 body.apex-ref-ui .ar-filter :is(button.btn,a.btn,summary.btn){box-sizing:border-box;min-height:38px;height:38px;display:inline-flex;align-items:center;justify-content:center;padding:7px 12px;margin-top:0;line-height:1.3}
 body.apex-ref-ui .ar-filter :is(.ar-filter-options,.select-filters-picker){align-self:flex-end}
 body.apex-ref-ui .ar-filter form>label>span{min-height:14px;line-height:1.4}
+
+/* Batch/location read pages: compact numeric size control at bottom right. */
+.inventory-batch-pagination{display:flex;align-items:center;justify-content:flex-end;gap:.5rem;flex-wrap:wrap;padding:.6rem 0}.inventory-batch-pagination>span{margin-right:auto;font-size:.8rem}.inventory-batch-pagination label{display:flex;align-items:center;gap:.35rem;font-size:.8rem}.inventory-batch-pagination input{width:4.5rem;padding:.3rem}.inventory-batch-browser [data-location-host]{padding:.6rem;border-left:2px solid var(--border-color,#d8e0e8)}.inventory-batch-browser td{vertical-align:middle}

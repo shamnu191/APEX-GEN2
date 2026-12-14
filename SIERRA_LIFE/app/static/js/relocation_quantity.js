@@ -14,29 +14,50 @@
   };
   const bind = ({input, physical, remaining}) => {
     if (!input) return null;
-    let maximum = 0n, signature = null, token = null;
-    const value = () => {
-      const raw = String(input.value || '').trim();
-      if (!/^[0-9]{1,19}$/.test(raw)) throw new Error('Enter a positive whole Relocation Quantity.');
-      const result = BigInt(raw);
-      if (result <= 0n || result > maxBigInt) throw new Error('Enter a positive whole Relocation Quantity.');
-      if (result > maximum) throw new Error(`Relocation Quantity cannot exceed the current physical source quantity (${maximum.toLocaleString()}).`);
-      return result.toString();
+    let maximum=0n,signature=null,token=null,unit='';
+    // Keep controlled material decimals exact even beyond Number.MAX_SAFE_INTEGER.
+    const toScaled=raw=>{
+      const text=String(raw).trim();
+      if(!unit){
+        if(!/^[0-9]{1,19}$/.test(text)||BigInt(text)>maxBigInt)throw new Error('Enter a whole Relocation Quantity.');
+        return BigInt(text);
+      }
+      if(!/^(?:[0-9]{1,19}(?:[.][0-9]{1,9})?|[.][0-9]{1,9})$/.test(text))
+        throw new Error('Enter the stock quantity with up to nine decimal places.');
+      const [whole,fraction='']=text.split('.');
+      return BigInt((whole||'0')+fraction.padEnd(9,'0'));
     };
-    const paint = () => {
-      try { const qty = BigInt(value()); if (remaining) remaining.textContent = `${(maximum - qty).toLocaleString()} pcs`; input.removeAttribute('aria-invalid'); }
-      catch (_) { if (remaining) remaining.textContent = '—'; input.setAttribute('aria-invalid', 'true'); }
+    const plain=n=>{
+      if(!unit)return n.toString();
+      const digits=n.toString().padStart(10,'0');
+      return digits.slice(0,-9)+('.'+digits.slice(-9)).replace(/0+$/,'').replace(/[.]$/,'');
     };
-    input.addEventListener('input', paint); // Never rebuild or reset a live input.
-    input.addEventListener('wheel', () => { if (input.type === 'number') input.blur(); }, {passive: true});
+    const label=n=>unit ? plain(n)+' '+unit : n.toLocaleString()+' pcs';
+    const value=()=>{
+      const n=toScaled(input.value);
+      if(n<=0n)throw new Error('Enter a positive Relocation Quantity.');
+      if(n>maximum)throw new Error('Relocation Quantity exceeds the physical source quantity ('+label(maximum)+').');
+      return plain(n);
+    };
+    const paint=()=>{
+      try{
+        const qty=toScaled(value());
+        if(remaining)remaining.textContent=label(maximum-qty);
+        input.removeAttribute('aria-invalid');
+      }catch(_){if(remaining)remaining.textContent='—';input.setAttribute('aria-invalid','true');}
+    };
+    input.addEventListener('input',paint);
+    input.addEventListener('wheel',()=>{if(input.type==='number')input.blur();},{passive:true});
     return {
-      setSource(raw) {
-        if (typeof raw === 'number' && !Number.isSafeInteger(raw)) throw new Error('Stock quantity needs an exact server refresh.');
-        const text = String(raw ?? '0').trim();
-        if (!/^[0-9]{1,19}$/.test(text)) throw new Error('Stock quantity is invalid. Refresh Inventory.');
-        maximum = BigInt(text); signature = null; token = null;
-        input.value = maximum.toString(); input.dataset.sourceQty = maximum.toString();
-        if (physical) physical.textContent = `${maximum.toLocaleString()} pcs`;
+      setSource(raw,stockUnit=''){
+        if(typeof raw==='number'&&!Number.isSafeInteger(raw))throw new Error('Stock quantity needs an exact server refresh.');
+        unit=stockUnit;
+        input.maxLength=unit?29:19;
+        input.inputMode=unit?'decimal':'numeric';
+        input.pattern=unit?'[0-9]*([.][0-9]{1,9})?':'[0-9]+';
+        maximum=toScaled(raw??'0'); signature=null;token=null;
+        input.value=plain(maximum);input.dataset.sourceQty=plain(maximum);
+        if(physical)physical.textContent=label(maximum);
         paint();
       },
       request(details) {

@@ -1,0 +1,104 @@
+{% extends 'flow/base.html' %}
+{% from 'flow/macros.html' import attachments with context %}
+{% macro action(name, en, ar, reason=false, danger=false) %}
+<form class="ff-toolbar" id="ship-{{ name }}" method="post" data-confirm-ship>
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="version" value="{{ load.updated_at.isoformat() }}">
+<input type="hidden" name="action" value="{{ name }}">
+{% if caller is defined %}{{ caller() }}{% endif %}
+{% if reason or name=='dispatch' %}<label>{{ tr('Reason or remarks','السبب أو الملاحظات') }}<input id="ship-{{ name }}-reason" name="reason" maxlength="2000" {{ 'required' if reason }}></label>{% endif %}
+<button class="ff-btn {{ 'ff-danger' if danger }}" id="ship-{{ name }}-save">{{ tr(en,ar) }}</button>
+</form>
+{% endmacro %}
+{% block flow %}
+<div id="shipping-detail" data-ref="{{load.ready.ready_ref}}">
+<section class="ff-card" id="ship-meta">
+<div class="ff-toolbar">
+<h2>{{ load.ready.ready_ref }}{% if load.dispatch_id %} · {{ load.dispatch.dispatch_ref }}{% endif %}</h2>
+<a href="{{ url_for('flow.shipping',stage=request.args.get('list_stage','history'),q=request.args.get('list_q',''),page=request.args.get('list_page',1),size=request.args.get('list_size',10)) }}#ship-entry-{{load.id}}" class="ff-btn ff-secondary" id="ship-return">{{ tr('All shipments','جميع الشحنات') }}</a>
+<strong>{{ po.po_ref }} · {{ po.life_customer_order.customer_order_reference }} · {{ po.life_customer_order.customer.name }}</strong>
+<span class="ff-badge {{ 'ff-warn' if status in ('REJECTED','PENDING','DISCREPANCY','SETTLEMENT_PENDING') else 'ff-ok' }}">{{ label(status) }}</span>
+</div>
+<p><strong>{{load.destination}}</strong> · {{ tr('Partial shipment','شحنة جزئية') if load.partial else tr('Full balance','الرصيد بالكامل') }} · {{ tr('Planned','المخطط') }} {{ load.planned }}
+{% if load.dispatch_id %} · {{ tr('Actual dispatch','الإرسال الفعلي') }} {{ load.dispatch.dispatch_date }}{% endif %}
+ · {{ tr('ETA','الوصول المتوقع') }} {{ load.eta }}</p>
+<details id="ship-transport-history"><summary>{{tr('Transport details','تفاصيل النقل')}}</summary>
+<p>{{ tr('Carrier','الناقل') }} {{ load.carrier or '—' }} · {{ tr('Driver','السائق') }} {{ load.driver or '—' }} · {{ tr('Vehicle','المركبة') }} {{ load.vehicle or '—' }}</p>
+{% if load.transit_at %}<p>{{ tr('In transit','في الطريق') }} · {{ load.transit_at|business_date }}</p>{% endif %}
+{% if load.delivered_at %}<p>{{ tr('Proof recorded','تم تسجيل إثبات التسليم') }} · {{ load.delivered_at|business_date }}</p>{% endif %}
+</details>
+{% if load.ready.remarks %}<p>{{ load.ready.remarks }}</p>{% endif %}
+{% if load.response %}<p>{{ tr('Buyer response','رد العميل') }} · {{ load.response }}</p>{% endif %}
+<div class="ff-scroll">
+<table data-layout-key="flow.ship_lines" data-layout-workspaces="life" data-layout-module="Factory" data-layout-submodule-id="flow.shipping" data-layout-label="Dispatch details" data-layout-permissions="flow_shipping"
+       id="ship-lines" class="ff-table"><thead><tr>
+<th data-layout-column="product" data-layout-label="Product" data-layout-width="208" data-layout-required="true">{{tr('Product','المنتج')}}</th>
+<th data-layout-column="batch_quantity" data-layout-label="Batch · quantity" data-layout-width="208">{{tr('Batch · quantity','الدفعة · الكمية')}}</th>
+<th data-layout-column="status" data-layout-label="Status" data-layout-width="155">{{tr('Status','الحالة')}}</th>
+<th data-layout-column="picked" data-layout-label="Picked" data-layout-width="108">{{tr('Picked','المجهز')}}</th>
+<th data-layout-column="received" data-layout-label="Received" data-layout-width="108">{{tr('Received','المستلم')}}</th>
+<th data-layout-column="good" data-layout-label="Good" data-layout-width="108">{{tr('Good','السليم')}}</th>
+<th data-layout-column="damaged" data-layout-label="Damaged" data-layout-width="108">{{tr('Damaged','التالف')}}</th>
+<th data-layout-column="missing" data-layout-label="Missing" data-layout-width="108">{{tr('Missing','المفقود')}}</th>
+<th data-layout-column="disputed" data-layout-label="Disputed" data-layout-width="108">{{tr('Disputed','المتنازع عليه')}}</th>
+<th data-layout-column="rejected" data-layout-label="Rejected" data-layout-width="108">{{tr('Rejected','المرفوض')}}</th>
+
+</tr></thead><tbody>
+{% for l in load.lines %}{% set w=works[l.work_id] %}{% set v=views[l.id] %}
+<tr id="ship-line-{{ l.id }}" data-batches="{{v.batches}}"><td>{{ w.item.item_name }} · {{w.item.uom_display}}<br><small>{{ w.child.reference }} · {{ w.po_line.line_number }}</small></td>
+<td>{{ v.batches }}</td><td>{{ label(v.status) }}{% if l.issue %}<br>{{ l.issue }}{% endif %}</td>
+<td>{{ v.qty }}</td><td>{{ v.received }}</td><td>{{ v.good }}</td><td>{{ v.damage }}</td><td>{{ v.missing }}</td><td>{{ v.disputed }}</td><td>{{ v.rejected }}</td></tr>
+{% endfor %}
+</tbody></table>
+</div>
+{% if load.resolution %}<p>{{ tr('Resolution','التسوية') }} · {{ load.resolution }} · {{ load.resolution_response or '' }}</p>{% endif %}
+{% if stale %}<p class="ff-badge ff-warn">{{ tr('Receipt changed. Review the discrepancy again.','تم تغيير الاستلام. راجع الفروقات مجددًا.') }}</p>{% endif %}
+</section>
+{% if can_edit and load.approval!='CANCELLED' %}
+<section class="ff-card" id="ship-actions">
+{% if not load.dispatch_id %}
+{% if load.approval=='APPROVED' %}
+{% call action('dispatch','Confirm dispatch','تأكيد الإرسال') %}
+<label>{{ tr('Actual dispatch date','تاريخ الإرسال الفعلي') }}<input id="ship-actual" type="date" name="dispatch_date" max="{{ today }}" value="{{ today }}" required></label>
+{% endcall %}
+{% elif load.approval=='PENDING' %}<p>{{ tr('Waiting for the buyer. No goods may leave yet.','بانتظار العميل. لا يمكن الإرسال بعد.') }}</p>
+{% else %}<p>{{ tr('Buyer declined. Cancel below to free the selected quantities.','رفض العميل. قم بإلغاء التجهيز لتحرير الكميات.') }}</p>
+{% endif %}
+<details><summary>{{ tr('Cancel preparation','إلغاء التجهيز') }}</summary>{{ action('cancel','Return reserved quantities','تحرير الكميات المحجوزة',true,true) }}</details>
+{% else %}
+{% if not load.delivered_at %}
+{% if not received %}
+{% if not load.transit_at %}{{ action('transit','Mark in transit','تحديد في الطريق') }}{% endif %}
+<details id="ship-update-eta"><summary>{{tr('Update ETA','تحديث موعد الوصول')}}</summary>
+{% call action('eta','Update ETA','تحديث موعد الوصول',true) %}<label>{{ tr('New estimate','التقدير الجديد') }}<input id="ship-eta-new" name="eta" type="date" required min="{{ today }}"></label>{% endcall %}</details>
+{% endif %}
+<details id="ship-proof" {{'open' if load.transit_at or received}}>
+<summary title="{{tr('Only warehouse receipts update delivered quantities.','فقط استلام المستودع يحدّث الكميات المستلمة.')}}">{{tr('Proof of delivery','إثبات التسليم')}}</summary>
+{{ action('delivered','Record proof of delivery','تسجيل إثبات التسليم',true) }}
+</details>
+{% endif %}
+{% if load.settlement not in ['PENDING','ACCEPTED'] or stale %}
+<details id="ship-dispute"><summary>{{ tr('Report a discrepancy','تسجيل فرق') }}</summary>
+{% call action('exception','Record discrepancy','حفظ الفروقات',true) %}
+{% for l in load.lines %}<fieldset class="ff-fields" id="ship-exception-{{ l.id }}">
+<legend>{{ works[l.work_id].po_line.line_number }} · {{ works[l.work_id].item.item_name }}{{ff_order_unit(works[l.work_id].item)}}</legend>
+{% for key,en,ar in [('missing','Missing','المفقود'),('rejected','Rejected','المرفوض'),('disputed','Disputed','المتنازع عليه')] %}
+<label>{{ tr(en,ar) }}<input id="ship-{{ key }}-{{ l.id }}" name="{{ key }}_{{ l.id }}" inputmode="numeric" pattern="[0-9]+" value="{{ l[key] }}" maxlength="19"></label>
+{% endfor %}</fieldset>{% endfor %}
+{% endcall %}
+</details>
+{% if status=='DISCREPANCY' %}
+<p>{{ tr('A settlement requires customer approval. It closes the agreed balance without creating a receipt.','تتطلب التسوية موافقة العميل وتغلق الرصيد المتفق عليه دون إنشاء استلام.') }}</p>
+{{ action('settle','Propose settlement','اقتراح تسوية',true) }}
+{% endif %}
+{% endif %}
+{% endif %}
+</section>
+{% endif %}
+<section class="ff-card" id="ship-files">
+{{ attachments('load',load.id) }}</section>
+</div>
+{% endblock %}
+{% block scripts_flow %}
+<script src="{{url_for('static',filename='js/flow_dispatch.js')}}?v=0312" defer></script>
+{% endblock %}

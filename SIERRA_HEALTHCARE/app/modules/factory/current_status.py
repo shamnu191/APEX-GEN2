@@ -49,7 +49,10 @@ def current_status_statement(po_ids=None):
     proposals = proposals.group_by(FactoryQuantityProposal.purchase_order_id).subquery("current_status_proposals")
     review = func.coalesce(FactoryOrderRequest.review_status, "NEW")
     active = func.coalesce(quantities.c.active_lines, 0)
-    pending = func.coalesce(proposals.c.pending_proposals, 0)
+    from ..procurement.factory_progress import Progress
+    pending = func.coalesce(proposals.c.pending_proposals, 0) + case((
+        Progress.pending.is_(True) & (Progress.issued_version == PurchaseOrder.issued_version) &
+        (PurchaseOrder.issued_version == PurchaseOrder.document_version), 1), else_=0)
     pending_cancellation = (select(PurchaseOrderCancellationRequest.id)
         .where(PurchaseOrderCancellationRequest.purchase_order_id == PurchaseOrder.id,
                PurchaseOrderCancellationRequest.status == "PENDING")
@@ -97,6 +100,7 @@ def current_status_statement(po_ids=None):
         .outerjoin(FactoryOrderRequest, FactoryOrderRequest.purchase_order_id == PurchaseOrder.id)
         .outerjoin(progress, progress.c.po_id == PurchaseOrder.id)
         .outerjoin(quantities, quantities.c.po_id == PurchaseOrder.id)
+        .outerjoin(Progress, Progress.po_id == PurchaseOrder.id)
         .outerjoin(proposals, proposals.c.po_id == PurchaseOrder.id))
     if ids is not None: stmt = stmt.where(PurchaseOrder.id.in_(ids))
     return stmt

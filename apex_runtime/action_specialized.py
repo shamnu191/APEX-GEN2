@@ -115,7 +115,10 @@ def inventory_issue(ctx, sfda=False):
     if not ctx.permitted('inventory'):return None
     I=ctx.module('modules.inventory.models').InventoryReceipt
     balances=ctx.cached('inventory_action_balances', lambda: getattr(ctx.module('modules.inventory.balances'), 'operational_receipt_balance_subquery' if ctx.workspace=='healthcare' else 'inventory_receipt_balance_subquery')('ar_inv'))
-    return select(*columns(I.id,I.inventory_ref,literal('SFDA pending' if sfda else 'Stock issue active'),I.updated_at)).join(balances,balances.c.receipt_id==I.id).where(balances.c.stock_removed.is_(False),balances.c.remaining_qty>0,I.sfda_status=='PENDING' if sfda else I.stock_issue_status=='ACTIVE')
+    condition=I.sfda_status=='PENDING' if sfda else I.stock_issue_status=='ACTIVE'
+    if ctx.workspace=='life' and not sfda:
+        condition=ctx.module('modules.inventory.stock_display').stock_issue_filter()
+    return select(*columns(I.id,I.inventory_ref,literal('SFDA pending' if sfda else 'Stock issue active'),I.updated_at)).join(balances,balances.c.receipt_id==I.id).where(balances.c.stock_removed.is_(False),balances.c.remaining_qty>0,condition)
 
 
 def expired(ctx):
@@ -132,6 +135,9 @@ def factory(ctx, kind):
     F=ctx.module('modules.factory.lifecycle_models').FactoryOrderRequest
     routing=ctx.module('modules.factory.routing')
     eligible=routing.factory_lines_statement(ctx.user).with_only_columns(L.id)
+    # These legacy action links open a whole-parent decision/detail page. Its
+    # full live production-line scope must also govern counts and reminders.
+    parent_scope=routing.factory_parent_conditions(ctx.user)
     stages=ctx.cached('factory_stages',lambda:confirmation_stages(ctx).cte('actions_factory_stages'))
     dept=ctx.module('modules.factory.department_models'); D=dept.FactoryLineDepartment; G=dept.FactoryDepartmentAccess
     grant=exists(select(G.id).where(G.user_id==ctx.user.id,G.department_code==D.department_code,G.is_active.is_(True))).correlate(D)
@@ -142,7 +148,7 @@ def factory(ctx, kind):
         # A parent decision requires every issued line's department authority.
         outside=exists(select(L.id).where(L.purchase_order_id==P.id,L.added_version<=P.issued_version,~L.id.in_(authorized))).correlate(P)
         return select(*columns(P.id,P.po_ref,review,P.updated_at,cycle=P.issued_version)).outerjoin(F,F.purchase_order_id==P.id).where(
-            current,P.id.in_(select(L.purchase_order_id).where(L.id.in_(eligible))),review.in_(('NEW','RECONFIRMATION')),
+            current,*parent_scope,P.id.in_(select(L.purchase_order_id).where(L.id.in_(eligible))),review.in_(('NEW','RECONFIRMATION')),
             literal(True) if ctx.user.is_admin else ~outside,
             or_(review=='RECONFIRMATION',exists(select(stages.c.line_id).where(stages.c.po_id==P.id,stages.c.ordered>0,stages.c.unresolved.is_(True))).correlate(P)))
     condition=and_(stages.c.stage_status.in_(('WAITING','REVISION_REQUIRED')),stages.c.responded.is_(False))
@@ -157,7 +163,7 @@ def factory(ctx, kind):
             condition=and_(condition,~pending,~unanswered)
     return select(*columns(L.id,P.po_ref,stages.c.stage_status,P.updated_at,navigation=P.id,cycle=P.issued_version,
         responsible=D.department_code,parent_id=P.id)).join(P,P.id==L.purchase_order_id).join(stages,stages.c.line_id==L.id).join(D,D.purchase_order_line_id==L.id).outerjoin(F,F.purchase_order_id==P.id).where(
-            current,L.id.in_(eligible),L.id.in_(authorized),review=='ACCEPTED',stages.c.ordered>0,
+            current,*parent_scope,L.id.in_(eligible),L.id.in_(authorized),review=='ACCEPTED',stages.c.ordered>0,
             condition)
 
 

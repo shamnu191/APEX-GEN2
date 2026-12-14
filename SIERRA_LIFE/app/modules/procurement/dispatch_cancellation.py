@@ -100,6 +100,9 @@ def void_local_dispatch(*, dispatch_id, actor, current_password, reason):
         if po_id is None:
             raise LookupError('Local Factory Dispatch was not found.')
         po = authorized_dispatch_po(actor, po_id, edit=True, lock=True)
+        from ..flow.shipping import managed
+        if managed(po.id):
+            raise DispatchVoidBlockedError("Production stock has already left. Record the discrepancy in Factory → Ready to Dispatch.")
         dispatch = db.session.scalar(select(PurchaseOrderDispatch).where(PurchaseOrderDispatch.id == dispatch_id,
             PurchaseOrderDispatch.purchase_order_id == po.id, PurchaseOrderDispatch.transport_mode == 'LOCAL')
             .with_for_update().execution_options(populate_existing=True))

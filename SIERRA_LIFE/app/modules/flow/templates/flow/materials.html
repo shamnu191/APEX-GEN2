@@ -1,0 +1,57 @@
+{% extends 'flow/_register_window.html' if request.headers.get('X-Apex-Material')=='window' else 'flow/base.html' %}
+{% from 'flow/macros.html' import pager, attachments with context %}
+{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_registers.css')}}?v=0312">{% endblock %}
+{% block flow %}
+{% set options=['short','SHORTAGE','SUPPLIER_SETUP','INCOMING','READY','BOM_INVALID'] %}
+{% import 'flow/raw_nav.html' as nav with context %}{% set labels=nav.states %}<section class="ff-register panel ff-card" id="ff-material-grid" data-material-live="{{url_for('flow.live_revision',view='materials')}}" data-material-revision="{{ff_version('materials')}}">
+{% include 'flow/raw_nav.html' %}
+
+<div class="ff-scroll table-wrap"><table data-layout-defaults="source" data-layout-key="flow.ff_mat_needs" data-layout-workspaces="life" data-layout-module="Factory" data-layout-submodule-id="flow.materials" data-layout-label="Material requirements" data-layout-permissions="flow_materials flow_quality flow_planner factory_order_requests flow_production flow_reports procurement_pending_orders"
+       class="ff-table erp-table" id="ff-mat-needs">
+{{ff_prepare_documents('requirement',pg)}}
+<thead><tr><th data-layout-column="order_line" data-layout-label="Order / line" data-layout-width="208" data-layout-required="true">{{tr('Order / line','الطلب والبند')}}</th>
+<th data-layout-column="material" data-layout-label="Material" data-layout-width="208">{{tr('Material','المادة')}}</th>
+<th data-layout-column="unit" data-layout-label="Unit" data-layout-width="98">{{tr('Unit','الوحدة')}}</th>
+<th class="ff-number" data-layout-align="right" data-layout-column="required" data-layout-label="Required" data-layout-width="98">{{tr('Required','المطلوب')}}</th>
+<th class="ff-number ff-depth" data-layout-visible="false" data-layout-align="right" data-layout-column="usable_stock" data-layout-label="Eligible stock" data-layout-width="118">{{tr('Eligible stock','المخزون المتاح')}}</th>
+<th class="ff-number ff-depth" data-layout-visible="false" data-layout-align="right" data-layout-column="reserved_elsewhere" data-layout-label="Booked" data-layout-width="118">{{tr('Booked','محجوز')}}</th>
+<th class="ff-number" data-layout-align="right" data-layout-column="allocated" data-layout-label="Allocated" data-layout-width="98">{{tr('Allocated','المخصص')}}</th>
+<th class="ff-number" data-layout-align="right" data-layout-column="shortage" data-layout-label="Shortage" data-layout-width="98">{{tr('Shortage','النقص')}}</th>
+<th class="ff-number" data-layout-align="right" data-layout-column="incoming" data-layout-label="Incoming" data-layout-width="98">{{tr('Incoming','الوارد')}}</th>
+<th class="ff-number" data-layout-align="right" data-layout-column="purchase" data-layout-label="Purchase" data-layout-width="98">{{tr('Purchase','الشراء')}}</th>
+<th data-layout-column="expected" data-layout-label="Expected" data-layout-width="98">{{tr('Expected','المتوقع')}}</th>
+<th data-layout-column="status" data-layout-label="Status" data-layout-width="118">{{tr('Status','الحالة')}}</th>
+</tr></thead>
+<tbody>
+{% for r in pg.items %}{% set k=(r.material_id,r.customer_id) %}{% set w=r.work %}
+<tr id="ff-need-{{r.id}}">
+<td><button type="button" class="ff-open-row" id="ff-plan-open-{{r.id}}" aria-controls="ff-plan-{{r.id}}" aria-expanded="false" title="{{tr('Supply plan','خطة التوريد')}}">{{w.child.reference if w.child else w.id}} · {{w.po_line.line_number}}</button><small>{{w.item.item_name}} · {{r.due_date or '—'}}</small></td>
+<td>{{r.material.item_name}}<small>{{r.material.item_code}}</small></td><td>{{r.material.uom_display}}</td>
+{% for n in [r.required, available[k], reserved[k],r.allocated,r.shortage,r.incoming,r.purchase] %}<td class="ff-number {{'ff-depth' if loop.index in (2,3)}}">{{fmt(n)}}</td>{% endfor %}
+<td>{{r.arrival or '—'}}</td><td><span class="ff-badge {{'ff-warn' if r.shortage else 'ff-ok'}}">{{labels.get(r.state,r.state)}}</span></td></tr>
+<tr hidden class="ff-sources" id="ff-plan-{{r.id}}"><td colspan="12"><strong>{{tr('Supply plan','خطة التوريد')}} · {{tr('Provisional','مؤقت') if not w.confirmed else tr('Confirmed','مؤكد')}}</strong>
+{% if can(('materials','procurement','planner','reports')) %}
+<span class="ff-muted">{{r.supplier.name if r.supplier else '—'}}{% if r.notes %} · {{r.notes}}{% endif %}</span>
+{% for pid,ref,qty in links[r.id] %}{% if can(('materials','procurement')) %}<a class="ff-secondary" href="{{url_for('flow.raw_po',po_id=pid)}}">{{ref}} · {{fmt(qty)}}</a>{% else %}{{ref}} · {{fmt(qty)}}{% endif %}{% endfor %}
+{% endif %}
+<div class="ff-inline ff-detail-metrics">
+  <span>{{tr('Eligible stock','المخزون المتاح')}} <bdi>{{fmt(available[k])}} {{r.material.uom_display}}</bdi></span>
+  <span>{{tr('Booked','محجوز')}} <bdi>{{fmt(reserved[k])}} {{r.material.uom_display}}</bdi></span>
+  {% if inventory_nav_permissions.view %}<a id="ff-req-inventory-{{r.id}}" href="{{url_for('inventory.inventory_summary',item_id=r.material_id)}}">{{tr('View inventory','عرض المخزون')}}</a>{% endif %}
+</div>
+{% if can(('materials','planner'),edit=true,line_id=w.line_id) %}
+<form data-material-plan id="ff-supply-plan-{{r.id}}" method="post" action="{{url_for('flow.plan_material',rid=r.id)}}" class="ff-fields">
+<input type="hidden" name="csrf_token" value="{{csrf_token()}}">
+<label>{{tr('Separate promised supply','توريد متعهد به خارج طلب الشراء')}}<input name="promised" inputmode="decimal" value="{{fmt(r.promised_qty)|replace(',','')}}"></label>
+<label>{{tr('Arrival date','تاريخ الوصول')}}<input name="arrival" type="date" value="{{r.promised_date or ''}}"></label>
+{% if can('materials',edit=true) %}<label>{{tr('Preferred lot','الدفعة المفضلة')}}<select name="preferred"><option value="">FEFO</option>{% for lid,batch,loc in lots[k] %}<option value="{{lid}}" {{'selected' if lid==r.preferred_lot_id}}>{{batch}} · {{loc}}</option>{% endfor %}</select></label>{% endif %}
+<label>{{tr('Reason','السبب')}}<input name="reason" required maxlength="2000"></label>
+<button class="ff-btn">{{tr('Update supply plan','تحديث خطة التوريد')}}</button></form>
+{% endif %}
+{% if can(('materials','planner')) %}{{attachments('requirement',r.id)}}{% endif %}
+</td></tr>
+{% else %}<tr><td colspan="12">{{tr('No matching active requirements.','لا توجد متطلبات نشطة مطابقة.')}}</td></tr>{% endfor %}
+</tbody></table></div>{{pager(pg)}}
+</section>
+{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_registers.js')}}?v=0319" defer></script>{% endblock %}

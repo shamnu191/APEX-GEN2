@@ -67,6 +67,8 @@ def run_life_stock_cycle(app, *, limit=100):
             if not db.session.scalar(select(func.pg_try_advisory_xact_lock(232012))):
                 db.session.rollback();return None
             result=lifecycle.reconcile_batch(limit=limit,after_id=app.extensions.get('stock_reconcile_cursor_0232',0))
+            from SIERRA_LIFE.app.modules.flow.material_refresh import drain_pending
+            result['material_pools_refreshed'] = len(drain_pending(limit=min(limit, 10)))
             db.session.commit()
             app.extensions['stock_reconcile_cursor_0232']=result['next_id']
             if result['needs_review']:

@@ -1,0 +1,55 @@
+<div class="ff-toolbar"><h2>{{po.po_ref}}</h2><span>{{po.life_customer_order.customer_order_reference}}</span></div>
+<form id="ship-picks" data-confirm-ship data-customer="{{po.life_customer_order.customer.name}}" data-ref="{{po.po_ref}}" method="post" action="{{ url_for('flow.shipping_prepare',po_id=po.id) }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" id="ship-request-key" name="request_key" value="{{ request_key }}">
+{% if healthcare %}<input type="hidden" id="ship-action" name="action" value="dispatch">{% endif %}
+<input type="hidden" name="source_positions" id="ship-source-positions" value="[]">
+<div class="ff-scroll">
+<table data-layout-key="flow.ship_stock" data-layout-workspaces="life" data-layout-module="Warehouse" data-layout-submodule-id="flow.shipping" data-layout-label="Stock preparation" data-layout-permissions="flow_shipping"
+       class="ff-table" id="ship-stock">
+<thead><tr><th data-layout-column="child_order_line" data-layout-label="Child order · line" data-layout-width="208" data-layout-required="true">{{ tr('Child order · line','أمر الإنتاج · البند') }}</th>
+<th data-layout-column="product" data-layout-label="Product" data-layout-width="208">{{ tr('Product','المنتج') }}</th>
+<th data-layout-column="schedule" data-layout-label="Approved schedule" data-layout-width="108">{{tr('Schedule','الجدول')}}</th>
+<th data-layout-column="batch" data-layout-label="Batch" data-layout-width="108" data-layout-required="true">{{ tr('Batch','الدفعة') }}</th>
+<th data-layout-column="mfg" data-layout-label="MFG" data-layout-width="108" data-layout-required="true">{{ tr('MFG','الإنتاج') }}</th>
+<th data-layout-column="exp" data-layout-label="EXP" data-layout-width="108" data-layout-required="true">{{ tr('EXP','الانتهاء') }}</th>
+<th data-layout-column="available" data-layout-label="Available" data-layout-width="108">{{ tr('Available','المتاح') }}</th>
+<th data-layout-column="pick_quantity" data-layout-label="Pick quantity" data-layout-width="155" data-layout-required="true">{{ tr('Pick quantity','كمية التجهيز') }}</th>
+</tr></thead>
+<tbody>
+{% for a in rows.items %}{% set b=lots[a.batch_id] %}{% set free=a.placeable_qty if a.placeable_qty is not none else a.released_qty-a.ready_qty-a.dispatched_qty %}
+<tr id="pick-allocation-{{ a.id }}" data-allocation-id="{{a.id}}" data-item="{{a.work.item.item_name}}" data-batch="{{b.batch_number}}" data-mfg="{{b.mfg_date}}" data-exp="{{b.exp_date}}">
+<td>{{ a.work.child.reference }} · {{a.work.po_line.line_number}}</td>
+<td>{{ a.work.item.item_name }}<br><small>{{ a.work.item.item_code }} · {{a.work.item.uom_display}}</small></td>
+<td>{{schedules[a.schedule_id].due_date if a.schedule_id in schedules else a.work.due_date or '—'}}</td>
+<td><strong>{{ b.batch_number }}</strong></td>
+<td>{{ b.mfg_date }}</td><td>{{ b.exp_date }}</td><td>{{ free }}</td>
+<td>{% if can_edit %}<input aria-label="{{ b.batch_number }}" style="width:8em" data-name="{{ b.batch_number }}" data-free="{{ free }}" data-allocation="{{a.id}}" data-unit="{{ a.work.item.uom_id or a.work.item.id }}" data-label="{{a.work.item.uom_display}}" id="ship-qty-{{ a.id }}" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" name="pick_{{ a.id }}" placeholder="0"><small id="ship-remaining-{{a.id}}" data-pick-remaining>{{free}} {{tr('remaining','متبقي')}}</small><button type="button" id="ship-sources-{{a.id}}" data-source-select="{{a.id}}" data-source-url="{{url_for('flow.shipping_positions',allocation_id=a.id)}}" class="ff-secondary">{{tr('FEFO / locations','الأقرب انتهاء / المواقع')}}</button>{% endif %}</td>
+</tr>
+{% else %}<tr><td colspan="8">{{ tr('No released quantities available. Check Quality or existing reservations.','لا توجد كميات مجازة متاحة. راجع الجودة والحجوزات.') }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% if rows.items and can_edit %}
+<div class="ff-toolbar"><button type="button" id="ship-all" title="{{tr('Only selections on this page are reserved.','يتم حجز الاختيارات في هذه الصفحة فقط.')}}" class="ff-btn ff-secondary">{{ tr('Pick all on page','تجهيز الكل في الصفحة') }}</button><strong id="ship-total" aria-live="polite"></strong></div>
+<div class="ff-fields" style="align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))">
+{% if healthcare %}<div id="ship-destination-workspace"><span class="ff-muted">{{tr('Destination','الوجهة')}}</span><strong>{{tr('Sierra Healthcare','سييرا هيلث كير')}}</strong></div>
+{% else %}<label>{{ tr('Destination','الوجهة') }}<input name="destination" id="ship-destination" maxlength="255" required></label>{% endif %}
+<label>{{tr('Delivery request','طلب التسليم')}}<select id="ship-delivery-request" name="delivery_request_id"><option value="">{{tr('Direct delivery','تسليم مباشر')}}</option>{% for r,left in delivery_requests if r.state=='ACCEPTED' and left %}<option value="{{r.id}}" data-date="{{r.desired}}" {{'selected' if request.args.get('delivery_request_id')==r.id|string}}>#{{r.source_id}} · {{left}} · {{r.desired}}</option>{% endfor %}</select></label>
+<label>{{ tr('Dispatch date','تاريخ الإرسال') if healthcare else tr('Planned dispatch','الإرسال المخطط') }}<input type="date" name="planned" id="ship-planned" min="{{ today }}" value="{{ today }}" {% if healthcare %}max="{{today}}"{% endif %} required></label>
+<label>{{ tr('Expected arrival','الوصول المتوقع') }}<input type="date" name="eta" id="ship-eta" min="{{ today }}" required></label>
+</div>
+<details id="ship-transport"><summary>{{tr('Transport details','تفاصيل النقل')}}</summary>
+<div class="ff-fields"><label>{{ tr('Carrier','الناقل') }}<input name="carrier" maxlength="180" id="ship-carrier"></label>
+<label>{{ tr('Driver','السائق') }}<input name="driver" maxlength="180" id="ship-driver"></label>
+<label>{{ tr('Vehicle','المركبة') }}<input name="vehicle" maxlength="80" id="ship-vehicle"></label>
+</div></details>
+<label>{{ tr('Customer remarks · required for partial shipments','ملاحظات للعميل · مطلوبة للشحن الجزئي') }}<textarea name="reason" id="ship-reason" maxlength="2000" rows="2"></textarea></label>
+<button id="ship-prepare" class="ff-btn">{{ tr('Dispatch','إرسال') if healthcare else tr('Reserve for dispatch','حجز للإرسال') }}</button>
+{% endif %}
+</form>
+<div class="ff-pager ff-toolbar" id="ship-batch-pager">
+<span>{{rows.total}} {{tr('batches','دفعة')}}</span>
+{% if rows.has_prev %}<a data-shipping-nav href="{{batch_url(rows.prev_num)}}">{{tr('Previous','السابق')}}</a>{% endif %}
+{% for n in rows.iter_pages(left_edge=1,right_edge=1,left_current=1,right_current=2) %}{% if n %}<a data-shipping-nav href="{{batch_url(n)}}" {{'aria-current=page' if n==rows.page}}>{{n}}</a>{% else %}…{% endif %}{% endfor %}
+{% if rows.has_next %}<a data-shipping-nav href="{{batch_url(rows.next_num)}}">{{tr('Next','التالي')}}</a>{% endif %}
+<form data-shipping-nav style="margin-inline-start:auto">{% for k,v in request.args.items(multi=True) if k not in ['batch_size','batch_page','po_id'] %}<input type="hidden" name="{{k}}" value="{{v}}">{% endfor %}<input type="hidden" name="po_id" value="{{po.id}}"><label>{{tr('Rows','صفوف')}}<input type="number" name="batch_size" id="ship-batch-size" min="1" max="100" value="{{rows.per_page}}" title="{{tr('Press Enter to apply','اضغط على إدخال للتطبيق')}}" required></label></form>
+</div>

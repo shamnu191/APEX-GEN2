@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from apex_runtime.inventory_batches import bounded_read
 from SIERRA_HEALTHCARE.app.core.timezone import business_today
 
 import json
@@ -679,7 +681,10 @@ def export_inventory_summary():
 @bp.get("/summary/items/<int:item_id>/details")
 @login_required
 @inventory_view_required
+@bounded_read(db.session)
 def inventory_summary_details(item_id: int):
+    """Item → complete batch totals → explicitly expanded physical positions."""
+    from apex_runtime.inventory_batches import read_page
     try:
         filters = _inventory_summary_filter_values()
     except InventoryValidationError as exc:
@@ -688,87 +693,83 @@ def inventory_summary_details(item_id: int):
         filters["sfda_status"] = ""
     if filters["flag_status"] not in {"", STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
         filters["flag_status"] = ""
-    item = db.session.get(Item, int(item_id))
+    item = db.session.get(Item, item_id)
     if item is None:
         abort(404)
+    endpoint = 'inventory.inventory_summary_details'
+    query = request.args.to_dict()
+    stock_url = url_for(endpoint, item_id=item_id, **{**query, '_stock':'1', '_detail_page':1})
     operations_visible = module_permissions(current_user, "operations_order_tracking").view
-    stock_url=url_for('inventory.inventory_summary_details',item_id=item_id,**{**request.args.to_dict(),'_stock':'1','_detail_page':1})
-    if request.args.get('_stock')=='0':
-        metrics={'visible':False,'booked_qty':None,'on_hold_qty':None}
-        if operations_visible:
-            commitments=db.session.execute(inventory_summary_item_commitments_statement(item_id,current_user)).one()
-            metrics={'visible':True,'booked_qty':int(commitments.booked_qty or 0),'on_hold_qty':int(commitments.on_hold_qty or 0)}
-        return jsonify(ok=True,item_id=str(item.id),item_code=item.item_code,item_name=item.item_name,
-            rows=[],summary_rows=[],metrics=metrics,stock_deferred=True,stock_url=stock_url)
-    rows = []
-    detail_page=max(1,request.args.get('_detail_page',1,type=int) or 1)
-    detail_filters = {k: v for k, v in filters.items() if k not in {"sort", "direction"}}
-    detail_statement=inventory_summary_detail_statement(item_id,**detail_filters,
-        booked_user=current_user if operations_visible else None,include_booked=operations_visible)
-    complete=detail_statement.order_by(None).subquery('selected_stock_group_totals')
-    complete_count,complete_booked,complete_hold=db.session.execute(select(func.count(),
-        func.coalesce(func.sum(complete.c.booked_qty),0),func.coalesce(func.sum(complete.c.on_hold_qty),0)).select_from(complete)).one()
-    for row in db.session.execute(detail_statement.limit(100).offset((detail_page-1)*100)):
-        rows.append({
-            'id':str(row.position_id),
-            "batch": row.batch or "—",
-            "inventory_lots": list(row.inventory_lots or []),
-            "qty": int(row.qty or 0),
-            "available_qty": int(row.available_qty or 0),
-            "held_stock": int(row.held_stock or 0),
-            "stock_classification": "Held Stock" if row.held_stock else "Inventory",
-            "booked_qty": int(row.booked_qty or 0) if operations_visible else None,
-            "on_hold_qty": int(row.on_hold_qty or 0) if operations_visible else None,
-            "mfg_date": row.mfg_date.isoformat() if row.mfg_date else "",
-            "exp_date": row.exp_date.isoformat() if row.exp_date else "",
-            "warehouse": row.warehouse_code or "",
-            "location": format_location_display(row.warehouse_code or row.main_location, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name),
-        })
-    # On-demand authoritative item totals, never copied from stale/blank
-    # button data attributes. Both values reuse the main summary's canonical,
-    # independent grouped Operations sources and current sales scope.
+    exact = lambda value: str(int(value or 0))
+    metrics = {'visible':False, 'booked_qty':None, 'on_hold_qty':None}
+    summary_rows = []
     if operations_visible:
-        commitments = db.session.execute(
-            inventory_summary_item_commitments_statement(item_id, current_user)
-        ).one()
-        assigned = db.session.execute(
-            inventory_summary_position_commitment_totals_statement(item_id, current_user)
-        ).one()
-        booked_total = int(commitments.booked_qty or 0)
-        hold_total = int(commitments.on_hold_qty or 0)
-        assigned_booked = int(assigned.booked_qty or 0)
-        assigned_hold = int(assigned.on_hold_qty or 0)
-        visible_booked = int(complete_booked)
-        visible_hold = int(complete_hold)
-        # Do not mistake reservations outside active stock filters for unassigned.
-        # Do not invent a Batch split for remaining business commitments.
-        summary_rows = []
-        outside_booked = max(0, assigned_booked - visible_booked)
-        outside_hold = max(0, assigned_hold - visible_hold)
-        if outside_booked or outside_hold:
-            summary_rows.append({"kind": "outside_filters", "label": "Outside Current Stock View",
-                                 "booked_qty": outside_booked, "on_hold_qty": outside_hold})
-        unassigned_booked = max(0, booked_total - assigned_booked)
-        unassigned_hold = max(0, hold_total - assigned_hold)
-        if unassigned_booked or unassigned_hold:
-            summary_rows.append({"kind": "unassigned", "label": "Not Yet Assigned",
-                                 "booked_qty": unassigned_booked, "on_hold_qty": unassigned_hold})
-        reconciliation_issue = assigned_booked > booked_total or assigned_hold > hold_total
-        metrics = {
-            "visible": True,
-            "booked_qty": booked_total,
-            "on_hold_qty": hold_total,
-            "reconciliation_issue": reconciliation_issue,
-        }
-    else:
-        metrics = {"visible": False, "booked_qty": None, "on_hold_qty": None}
-        summary_rows = []
-    return jsonify(
-        ok=True, item_id=str(item.id), item_code=item.item_code,
-        total=int(complete_count),next_url=url_for('inventory.inventory_summary_details',item_id=item_id,
-            **{**request.args.to_dict(),'_stock':'1','_detail_page':detail_page+1}) if detail_page*100<int(complete_count) else None,
-        item_name=item.item_name, rows=rows, summary_rows=summary_rows, metrics=metrics,
-    )
+        commitments = db.session.execute(inventory_summary_item_commitments_statement(item_id, current_user)).one()
+        metrics = {'visible':True, 'booked_qty':exact(commitments.booked_qty),
+                   'on_hold_qty':exact(commitments.on_hold_qty)}
+    base = dict(ok=True, item_id=str(item.id), item_code=item.item_code,
+                item_name=item.item_name, metrics=metrics, summary_rows=summary_rows,
+                hierarchy='batch', stock_url=stock_url)
+    base.update(workspace='healthcare')
+    if request.args.get('_stock') == '0':
+        return jsonify(**base, rows=[], stock_deferred=True)
+    # Expansion is anchored by a real receipt ID, never a client batch name.
+    anchor = request.args.get('_batch_id', type=int)
+    identity = None
+    if '_batch_id' in request.args:
+        if not anchor or anchor < 1 or anchor > 9223372036854775807:
+            abort(400)
+        selected = db.session.execute(select(InventoryReceipt.batch, InventoryReceipt.mfg_date,
+                                             InventoryReceipt.exp_date).where(
+            InventoryReceipt.id == anchor, InventoryReceipt.item_id == item_id)).one_or_none()
+        if selected is None:
+            abort(404)
+        identity = tuple(selected)
+    scoped = {k:v for k,v in filters.items() if k not in {'sort','direction'}}
+    statement = inventory_summary_detail_statement(item_id, **scoped,
+        booked_user=current_user if operations_visible else None, include_booked=operations_visible,
+        batch_identity=identity, include_lot_references=bool(identity), exact_positions=bool(identity), group_batches=identity is None)
+    grouped = statement
+    selected_rows, page = read_page(db.session, grouped, request.args, location=identity is not None)
+    rows = []
+    for record in selected_rows:
+        row = dict(id=str(record['position_id']), receipt_id=str(record['receipt_id']),
+                   batch=record['batch'] or '—', qty=exact(record['qty'] or 0),
+                   mfg_date=record['mfg_date'].isoformat() if record['mfg_date'] else '',
+                   exp_date=record['exp_date'].isoformat() if record['exp_date'] else '')
+        row.update(available_qty=exact(record['available_qty']), held_stock=exact(record['held_stock']),
+                   booked_qty=exact(record['booked_qty']) if operations_visible else None,
+                   on_hold_qty=exact(record['on_hold_qty']) if operations_visible else None)
+        if identity is None:
+            row.update(location_count=int(record['location_count']),
+                       locations_url=url_for(endpoint, item_id=item_id,
+                           **{**query, '_stock':'1', '_batch_id':row['receipt_id'],
+                              '_location_page':1, '_detail_size':page['per_page']}))
+        else:
+            row.update(location_id=str(record['location_id']), warehouse=record['warehouse_code'] or '',
+                       location=format_location_display(record['warehouse_code'] or record['main_location'],
+                           record['rack'], record['level'], location_kind=record['location_kind'],
+                           aisle_name=record['aisle_name']))
+            row['inventory_lots'] = list(record.get('inventory_lots') or [])
+        rows.append(row)
+    if operations_visible and identity is None:
+        assigned = db.session.execute(inventory_summary_position_commitment_totals_statement(item_id, current_user)).one()
+        booked_total, hold_total = int(commitments.booked_qty or 0), int(commitments.on_hold_qty or 0)
+        assigned_booked, assigned_hold = int(assigned.booked_qty or 0), int(assigned.on_hold_qty or 0)
+        for kind, label, booked, hold in (
+            ('outside_filters', 'Outside Current Stock View', max(0, assigned_booked-int(page['booked'])), max(0, assigned_hold-int(page['hold']))),
+            ('unassigned', 'Not Yet Assigned', max(0, booked_total-assigned_booked), max(0, hold_total-assigned_hold))):
+            if booked or hold:
+                summary_rows.append(dict(kind=kind, label=label, booked_qty=str(booked), on_hold_qty=str(hold)))
+        metrics['reconciliation_issue'] = assigned_booked > booked_total or assigned_hold > hold_total
+    page_key = '_location_page' if identity is not None else '_detail_page'
+    def page_url(number):
+        return url_for(endpoint, item_id=item_id, **{**query, '_stock':'1', page_key:number, '_detail_size':page['per_page']})
+    return jsonify(**{**base, 'hierarchy':'locations' if identity is not None else 'batch'},
+        batch_id=str(anchor) if anchor else None, rows=rows, total=page['total'],
+        page=page['page'], per_page=page['per_page'], pages=page['pages'],
+        page_url=page_url(1), next_url=page_url(page['page']+1) if page['page'] < page['pages'] else None,
+        previous_url=page_url(page['page']-1) if page['page'] > 1 else None)
 
 
 

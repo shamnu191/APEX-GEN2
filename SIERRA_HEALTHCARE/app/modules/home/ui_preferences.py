@@ -12,12 +12,15 @@ def read_preferences(user):
 
 
 def save_preference(user,key,value):
-    if not re.fullmatch(r'(filters\.[a-z_]+\.[a-z_]+|item_analysis_expanded|attention)',key):raise ValueError('Unknown display preference.')
+    if not re.fullmatch(r'(filters\.[a-z_]+\.[a-z_]+|item_analysis_expanded|attention|customer_factory_language)',key):raise ValueError('Unknown display preference.')
     if key.startswith('filters.'):
         if not isinstance(value,list) or len(value)>40 or any(not isinstance(v,str) or not re.fullmatch(r'[a-z_]{1,60}',v) for v in value):raise ValueError('Invalid filter selection.')
         value=list(dict.fromkeys(value))
     elif key=='item_analysis_expanded':
         if not isinstance(value,bool):raise ValueError('Invalid summary preference.')
+    elif key=='customer_factory_language':
+        if value not in ('en','ar'):
+            raise ValueError('Choose English or Arabic.')
     elif key=='attention':
         from SIERRA_HEALTHCARE.app.modules.home.attention import allowed_categories
         allowed={r['key'] for r in allowed_categories(user)}

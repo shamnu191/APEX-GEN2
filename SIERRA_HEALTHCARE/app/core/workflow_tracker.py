@@ -6,7 +6,7 @@ record URL and therefore pass the same permission and row-scope checks.
 import json
 import re
 from html import escape
-from flask import request, current_app, jsonify
+from flask import request, current_app, g, jsonify
 from flask_login import current_user
 from apex_runtime.workflow import public_view
 from apex_runtime.workflow_provider import WorkflowProvider
@@ -59,7 +59,7 @@ def install(app):
     @app.after_request
     def workflow_response(response):
         spec=ROUTES.get(request.endpoint)
-        if (not spec or request.method!='GET' or response.status_code!=200 or not current_user.is_authenticated
+        if (not spec or getattr(g, 'factory_supplier_preview', False) or request.method!='GET' or response.status_code!=200 or not current_user.is_authenticated
             or response.direct_passthrough or request.args.get('_facets')=='1'
             or request.headers.get('X-APEX-Cards-Only')=='1'):
             return response

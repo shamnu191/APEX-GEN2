@@ -67,6 +67,7 @@ EVENT_CATALOG: dict[str, NotificationEventDefinition] = {
     "FACTORY_ORDER_PLACED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTION_REQUIRED, "Factory Order Request", False, "View Order"),
     "FACTORY_ORDER_AMENDED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTION_REQUIRED, "Factory PO Amended", False, "View Order"),
     "FACTORY_ORDER_ACCEPTED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTIVITY, "Factory PO Accepted", False, "View Order"),
+    "FACTORY_PROGRESS_UPDATED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTIVITY, "Factory progress updated", False, "View Order"),
     "FACTORY_ORDER_REJECTED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_WARNING, "Factory PO Rejected", False, "View Order"),
     "FACTORY_ORDER_EDIT_REQUESTED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTION_REQUIRED, "Factory Requested PO Corrections", False, "View Order"),
     "FACTORY_ORDER_RESUBMITTED": NotificationEventDefinition("PROCUREMENT_ACTION", CATEGORY_PROCUREMENT, PRESENTATION_ACTION_REQUIRED, "Corrected PO Returned to Factory", False, "View Order"),

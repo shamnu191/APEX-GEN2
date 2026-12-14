@@ -33,3 +33,6 @@ body.apex-ref-ui .ar-filter :is(.ar-filter-options,.select-filters-picker){align
 body.apex-ref-ui .ar-filter form>label>span{min-height:14px;line-height:1.4}
 
 .ar-table tr[id^="transfer-return-"]:target{outline:2px solid var(--apex-accent,#008a73);outline-offset:-2px;background:var(--apex-surface-muted)}
+
+/* Batch/location read pages: compact numeric size control at bottom right. */
+.inventory-batch-pagination{display:flex;align-items:center;justify-content:flex-end;gap:.5rem;flex-wrap:wrap;padding:.6rem 0}.inventory-batch-pagination>span{margin-right:auto;font-size:.8rem}.inventory-batch-pagination label{display:flex;align-items:center;gap:.35rem;font-size:.8rem}.inventory-batch-pagination input{width:4.5rem;padding:.3rem}.inventory-batch-browser [data-location-host]{padding:.6rem;border-left:2px solid var(--border-color,#d8e0e8)}.inventory-batch-browser td{vertical-align:middle}

@@ -2,7 +2,8 @@
   const page = document.getElementById('pendingLineAllocationPage');
   if (!page || !window.erpPhase4) return;
   const { fetchJson, escapeHtml } = window.erpPhase4;
-  const goodQty = Number(page.dataset.goodQty || 0);
+  const rawMaterial = page.dataset.rawMaterial === '1';
+  const zero = rawMaterial ? 0n : 0;
   const batchBox = document.getElementById('pendingBatchRows');
   const addBatch = document.getElementById('pendingAddBatch');
   const confirm = document.getElementById('pendingConfirmAllocation');
@@ -21,8 +22,24 @@
     const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
     return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
   })());
-  const money = v => Number(v || 0).toLocaleString('en-US');
-  const intValue = value => /^\d+$/.test(String(value ?? '').trim()) ? Number(value) : NaN;
+  // Exact nano-units for raw material quantities. IDs and submitted decimal
+  // strings retain their original identities; floating-point rounding never
+  // decides whether a fractional split exceeds the remaining stock.
+  const intValue = value => {
+    const input = String(value ?? '').trim();
+    if (!rawMaterial) return /^\d+$/.test(input) ? Number(input) : NaN;
+    if (!/^(?:\d{1,19}(?:\.\d{0,9})?|\.\d{1,9})$/.test(input)) return null;
+    const [whole, fraction = ''] = input.split('.');
+    return BigInt(whole || '0') * 1000000000n + BigInt(fraction.padEnd(9, '0'));
+  };
+  const valid = value => rawMaterial ? typeof value === 'bigint' : Number.isFinite(value);
+  const goodQty = intValue(page.dataset.goodQty || '0') || zero;
+  const money = value => {
+    if (!rawMaterial) return Number(value || 0).toLocaleString('en-US');
+    const qty = value || 0n, negative = qty < 0n, absolute = negative ? -qty : qty;
+    const fraction = String(absolute % 1000000000n).padStart(9, '0').replace(/0+$/, '');
+    return `${negative ? '-' : ''}${(absolute / 1000000000n).toLocaleString('en-US')}${fraction ? '.' + fraction : ''}`;
+  };
 
   const showError = message => { error.textContent = message; error.hidden = !message; };
 
@@ -31,6 +48,11 @@
     row.className = 'pending-location-row';
     row.innerHTML = `<div class="remote-field"><input class="pending-location-id" type="hidden"><input class="pending-location-search" type="search" autocomplete="off" placeholder="Search Location"><button class="btn btn-secondary pending-location-find" type="button">Search</button><div class="lookup-results pending-location-results" hidden></div></div><input class="pending-location-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-no-wheel="1" placeholder="Quantity"><button class="btn btn-icon-danger pending-remove-location" type="button" aria-label="Remove location">×</button>`;
     card.querySelector('.pending-location-rows').append(row);
+    if (rawMaterial) {
+      const quantity = row.querySelector('.pending-location-qty');
+      quantity.inputMode = 'decimal'; quantity.maxLength = 29;
+      quantity.pattern = '(?:[0-9]{1,19}(?:[.][0-9]{0,9})?|[.][0-9]{1,9})';
+    }
     const search = row.querySelector('.pending-location-search');
     const hidden = row.querySelector('.pending-location-id');
     const results = row.querySelector('.pending-location-results');
@@ -58,18 +80,18 @@
 
   function batchQty(card) {
     const fixed = card.dataset.fixed === '1';
-    const value = fixed ? Number(card.dataset.batchQty || 0) : intValue(card.querySelector('.batch-qty')?.value);
-    return Number.isFinite(value) && value > 0 ? value : 0;
+    const value = intValue(fixed ? card.dataset.batchQty || '0' : card.querySelector('.batch-qty')?.value);
+    return valid(value) && value > zero ? value : zero;
   }
   function locationTotal(card) {
     return [...card.querySelectorAll('.pending-location-qty')].reduce((sum, el) => {
-      const value = intValue(el.value); return sum + (Number.isFinite(value) && value > 0 ? value : 0);
-    }, 0);
+      const value = intValue(el.value); return sum + (valid(value) && value > zero ? value : zero);
+    }, zero);
   }
   function refresh() {
     const cards = [...batchBox.querySelectorAll('.pending-batch-card')];
-    const batchTotal = placementMode ? cards.reduce((sum, card) => sum + locationTotal(card), 0)
-      : cards.reduce((sum, card) => sum + batchQty(card), 0);
+    const batchTotal = placementMode ? cards.reduce((sum, card) => sum + locationTotal(card), zero)
+      : cards.reduce((sum, card) => sum + batchQty(card), zero);
     const remaining = goodQty - batchTotal;
     totalEl.textContent = money(batchTotal); remainingEl.textContent = money(remaining);
     remainingCard.classList.toggle('quantity-negative', remaining < 0);
@@ -103,12 +125,12 @@
     if (!warehouseFilter?.value) return 'Select a Warehouse.';
     const cards = [...batchBox.querySelectorAll('.pending-batch-card')];
     if (!cards.length) return 'Add at least one Batch.';
-    const batchTotal = placementMode ? cards.reduce((sum, card) => sum + locationTotal(card), 0)
-      : cards.reduce((sum, card) => sum + batchQty(card), 0);
+    const batchTotal = placementMode ? cards.reduce((sum, card) => sum + locationTotal(card), zero)
+      : cards.reduce((sum, card) => sum + batchQty(card), zero);
     if (placementMode && (batchTotal <= 0 || batchTotal > goodQty)) return `Place a positive quantity not exceeding ${money(goodQty)} available units.`;
     if (!placementMode && batchTotal !== goodQty) return `Batch total must equal Good Quantity ${money(goodQty)}. Remaining is ${money(goodQty - batchTotal)}.`;
     for (const [index, card] of cards.entries()) {
-      if (placementMode && (card.dataset.allocated === '1' || locationTotal(card) === 0)) {
+      if (placementMode && (card.dataset.allocated === '1' || locationTotal(card) === zero)) {
         const incomplete = [...card.querySelectorAll('.pending-location-row')].some(row =>
           row.querySelector('.pending-location-id')?.value || row.querySelector('.pending-location-search')?.value.trim() ||
           row.querySelector('.pending-location-qty')?.value.trim());
@@ -124,14 +146,14 @@
         if (!code || !mfg || !exp) return `Batch ${index + 1}: Batch Number, MFG and EXP are required.`;
         if (exp <= mfg) return `Batch ${index + 1}: EXP must be later than MFG.`;
       }
-      if (card.dataset.allocated === '1' || (placementMode && locationTotal(card) === 0)) continue;
+      if (card.dataset.allocated === '1' || (placementMode && locationTotal(card) === zero)) continue;
       const rows = [...card.querySelectorAll('.pending-location-row')];
       if (!rows.length) return `Batch ${index + 1}: add at least one Location.`;
       const ids = [];
       for (const row of rows) {
         const id = row.querySelector('.pending-location-id').value;
         const q = intValue(row.querySelector('.pending-location-qty').value);
-        if (!id || !Number.isFinite(q) || q <= 0) return `Batch ${index + 1}: every Location needs a valid positive Quantity.`;
+        if (!id || !valid(q) || q <= zero) return `Batch ${index + 1}: every Location needs a valid positive Quantity.`;
         ids.push(id);
       }
       if (new Set(ids).size !== ids.length) return `Batch ${index + 1}: the same Location cannot be selected twice.`;

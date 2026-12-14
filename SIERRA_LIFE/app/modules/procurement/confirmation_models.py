@@ -1,5 +1,6 @@
 """Append-only supplier confirmation increments on canonical Procurement IDs."""
 from __future__ import annotations
+from SIERRA_LIFE.app.core.measures import Measure
 from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from SIERRA_LIFE.app.core.timezone import utcnow
@@ -40,12 +41,12 @@ class SupplierConfirmationEventLine(db.Model):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     event_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("supplier_confirmation_events.id", ondelete="RESTRICT"), nullable=False, index=True)
     purchase_order_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=False)
-    ordered_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    previous_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    added_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    current_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    waiting_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    shortfall_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    ordered_qty: Mapped[int] = mapped_column(Measure(), nullable=False)
+    previous_qty: Mapped[int] = mapped_column(Measure(), nullable=False)
+    added_qty: Mapped[int] = mapped_column(Measure(), nullable=False)
+    current_qty: Mapped[int] = mapped_column(Measure(), nullable=False)
+    waiting_qty: Mapped[int] = mapped_column(Measure(), nullable=False)
+    shortfall_qty: Mapped[int] = mapped_column(Measure(), nullable=False, default=0, server_default="0")
     previous_eta: Mapped[object | None] = mapped_column(Date, nullable=True)
     current_eta: Mapped[object | None] = mapped_column(Date, nullable=True)
     previous_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from SIERRA_LIFE.app.core.identity_presentation import actor_label
 
 from collections import defaultdict
 from io import BytesIO
@@ -325,7 +326,7 @@ def _cancellation_rows(po: PurchaseOrder) -> list[dict]:
             "purchase_order_line_id": int(action.purchase_order_line_id) if action.purchase_order_line_id else None,
             "item_code": action.line.item.item_code if action.line and action.line.item else (related_request.line.item.item_code if related_request and related_request.line and related_request.line.item else ""),
             "item_name": action.line.item.item_name if action.line and action.line.item else (related_request.line.item.item_name if related_request and related_request.line and related_request.line.item else ""),
-            "performed_by": action.actor.username if action.actor else "System / former user",
+            "performed_by": actor_label(action.actor) if action.actor else "System / former user",
             "procurement_remarks": action.remarks,
             "created_at": format_business_date(action.created_at),
             "related_request_ref": related_request.request_ref if related_request else "",
@@ -377,7 +378,7 @@ def _request_product_rows(req: PurchaseOrderCancellationRequest, progress_by_lin
             "approved_qty": int(action.approved_cancel_qty) if action else None,
             "decision": ("Automatically Approved" if action and not action.actor and str(action.remarks or "").startswith("Automatically approved") else action.action_label) if action else None,
             "procurement_remarks": (None if action and not action.actor and str(action.remarks or "").startswith("Automatically approved") else action.remarks) if action else None,
-            "decision_by": ("Automatic" if action and not action.actor and str(action.remarks or "").startswith("Automatically approved") else (action.actor.username if action and action.actor else None)),
+            "decision_by": ("Automatic" if action and not action.actor and str(action.remarks or "").startswith("Automatically approved") else (actor_label(action.actor) if action and action.actor else None)),
             "decision_date": format_business_date(action.created_at) if action else None,
         })
     return rows
@@ -396,7 +397,7 @@ def _cancellation_conversations(po: PurchaseOrder, progress_rows: list[dict] | N
             and all(a.actor is None for a in linked_actions)
             and all(str(a.remarks or "").startswith("Automatically approved") for a in linked_actions)
         )
-        decision_actor = None if automatic else next((a.actor.username for a in reversed(linked_actions) if a.actor), None)
+        decision_actor = None if automatic else next((actor_label(a.actor) for a in reversed(linked_actions) if a.actor), None)
         decision_date = format_business_date(max((a.created_at for a in linked_actions), default=None)) if linked_actions else None
         procurement_remarks = None if automatic else next((a.remarks for a in reversed(linked_actions) if a.remarks), None)
         result.append({
@@ -553,7 +554,7 @@ def _warehouse_receiving_payload(
                 "damage_qty": max(0, int(row.received_qty) - int(getattr(row, "accepted_qty", row.received_qty)) - int(getattr(row, "missing_qty", 0) or 0)),
                 "missing_qty": int(getattr(row, "missing_qty", 0) or 0),
                 "damage_ref": row.damage_report.damage_ref if row.damage_report else None,
-                "received_by": row.actor.username if row.actor else "System / former user",
+                "received_by": actor_label(row.actor) if row.actor else "System / former user",
                 "received_at": format_business_date(row.created_at),
             } for row in receipts
         ],
@@ -686,7 +687,7 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
         "supplier_reference":response.supplier_reference if response else "","etd":response.etd.isoformat() if response and response.etd else "",
         "remarks":response.remarks or "" if response else "","recorded_by":response.recorder.username if response and response.recorder else "",
         "recorded_at":format_business_date(response.recorded_at) if response else "","email_status":po.email_status_label,
-        "email_ref":latest_email.email_ref if latest_email else "","sent_by":latest_email.actor.username if latest_email and latest_email.actor else "",
+        "email_ref":latest_email.email_ref if latest_email else "","sent_by":actor_label(latest_email.actor) if latest_email and latest_email.actor else "",
         "sent_at":format_business_date(latest_email.created_at) if latest_email else "","delivery_mode":latest_email.delivery_mode if latest_email else "",
         "has_response":response is not None,"positive_confirmation":bool(state["downstream_allowed"]),"legacy":bool(state["legacy"]),
         "pre_confirmation":bool(email_sent and not state["downstream_allowed"]),"downstream_visible":bool(state["downstream_allowed"]),
@@ -940,7 +941,7 @@ def lookup_suppliers():
         .limit(LOOKUP_LIMIT)
     ).all()
     return jsonify(results=[{
-        "supplier_id": row.id, "supplier_name": row.name, "supplier_email": row.email,
+        "supplier_id": str(row.id), "supplier_name": row.name, "supplier_email": row.email,
         "product_count": int(row.product_count), "text": row.name,
     } for row in rows])
 
@@ -960,16 +961,26 @@ def lookup_supplier_items():
     if q:
         pattern = f"%{q}%"
         stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+    from ..flow.master_models import FactoryItem
+    from ...core.list_pagination import pagination
+    try:
+        size = pagination.validate(request.args.get('per_page', '10'))
+    except ValueError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
     page = paginate(
-        stmt.options(joinedload(Item.supplier)).order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc()),
-        request.args.get("page", 1), per_page=10, max_per_page=10,
+        stmt.options(joinedload(Item.supplier), joinedload(Item.uom)).order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc()),
+        request.args.get("page", 1), per_page=size, max_per_page=pagination.maximum(),
     )
+    raw = set(db.session.scalars(select(FactoryItem.item_id).where(
+        FactoryItem.item_id.in_([r.id for r in page.items]), FactoryItem.kind=="RAW"))) if page.items else set()
     return jsonify(
         results=[{
-            "id": row.id, "item_code": row.item_code, "nupco_code": row.nupco_code,
+            "raw": row.id in raw, "stock_unit": row.uom_display if row.id in raw else "",
+            "id": str(row.id), "item_code": row.item_code, "nupco_code": row.nupco_code,
             "item_name": row.item_name, "manufacturer": row.supplier.name, "email": row.supplier.email,
         } for row in page.items],
         pagination={
+            "max_per_page": pagination.maximum(),
             "page": page.page, "pages": page.pages, "per_page": page.per_page, "total": page.total,
             "has_prev": page.has_prev, "has_next": page.has_next, "page_numbers": page.page_numbers,
         },
@@ -1036,7 +1047,7 @@ def prepare_order_preview():
             return jsonify(
                 ok=True,
                 message=f"Purchase Order {po.po_ref} created as Draft / Not Sent.",
-                po_id=po.id,
+                po_id=str(po.id),
                 po_ref=po.po_ref,
                 supplier_name=po.supplier.name,
                 product_count=len(po.lines),
@@ -1096,7 +1107,7 @@ def _po_email_workspace_context(po_id: int, *, submitted: dict | None = None, er
             "supplier_name": po.supplier.name if po.supplier else (po.supplier_name_snapshot or "—"),
             "po_date": format_business_date(po.created_at),
             "product_count": int(supplier_order.product_count),
-            "current_supplier_qty": int(supplier_order.active_qty),
+            "current_supplier_qty": supplier_order.active_qty,
             "supplier_order_state_token": supplier_order.state_token,
         }
         error = error or str(exc)
@@ -1299,7 +1310,7 @@ def supplier_confirmation_history(po_id: int):
     rows=confirmation_history(po_id,page=page,per_page=10)
     data=[]
     for row in rows[:10]:
-        data.append({"id":str(row.id),"actor":row.actor.username if row.actor else "Former user",
+        data.append({"id":str(row.id),"actor":actor_label(row.actor) if row.actor else "Former user",
             "timestamp":format_business_datetime(row.created_at),"remarks":row.remarks or "",
             "status":row.status,"response_mode":row.response_mode,"supplier_reference":row.supplier_reference,
             "lines":[{"purchase_order_line_id":str(line.purchase_order_line_id),
@@ -1379,13 +1390,13 @@ def _po_list_aggregate_map(pos: list[PurchaseOrder]) -> dict[int, dict[str, int]
     return {
         int(row.purchase_order_id): {
             "product_count": int(row.product_count or 0),
-            "ordered_qty": int(row.ordered_qty or 0),
-            "effective_order_qty": int(row.effective_order_qty or 0),
-            "confirmed_qty": int(row.confirmed_qty or 0),
-            "display_confirmed_qty": int(row.display_confirmed_qty) if row.display_confirmed_qty is not None else None,
+            "ordered_qty": (row.ordered_qty or 0),
+            "effective_order_qty": (row.effective_order_qty or 0),
+            "confirmed_qty": (row.confirmed_qty or 0),
+            "display_confirmed_qty": row.display_confirmed_qty,
             "display_confirmed_qty_exact": str(row.display_confirmed_qty) if row.display_confirmed_qty is not None else None,
             "responded_lines": int(row.responded_lines or 0),
-            "operational_qty": int(row.operational_qty or 0),
+            "operational_qty": (row.operational_qty or 0),
         }
         for row in db.session.execute(statement).all()
     }
@@ -1461,6 +1472,9 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
     fields = set(configuration(current_user, definition(current_user, card_key))['fields']) if card_key else set()
     progress_needed = page_mode == 'open' or bool(fields & {'under_production_qty','ready_qty','in_transit_qty','received_qty','remaining_qty'})
     operational_totals = open_order_totals(po.id for po in po_page.items) if progress_needed and po_page else {}
+    if progress_needed and po_page and po_page.items:
+        from ..flow.material_orders import incoming_totals
+        operational_totals.update(incoming_totals({p.id:p for p in po_page.items}))
     po_summaries = {}
     if po_page is not None:
         from .queries import pending_cancellation_po_ids
@@ -1473,8 +1487,8 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
             product_count = int(aggregate.get("product_count", 0))
             if page_mode == "open" and po.supplier_response is not None:
                 po_summaries[po.id] = {
-                    "operational_qty": int(aggregate.get("operational_qty", 0)),
-                    "effective_order_qty": int(aggregate.get("effective_order_qty", 0)),
+                    "operational_qty": aggregate.get("operational_qty", 0),
+                    "effective_order_qty": aggregate.get("effective_order_qty", 0),
                     "product_count": product_count,
                     "open_status": _open_order_status_label(po, confirmation_summaries.get(int(po.id))),
                     "confirmation": confirmation_summaries.get(int(po.id), {}),
@@ -1483,8 +1497,8 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
             else:
                 po_summaries[po.id] = {
                     "product_count": product_count,
-                    "ordered_qty": int(aggregate.get("ordered_qty", 0)),
-                    "confirmed_qty": int(aggregate.get("confirmed_qty", 0)),
+                    "ordered_qty": aggregate.get("ordered_qty", 0),
+                    "confirmed_qty": aggregate.get("confirmed_qty", 0),
                     "display_status":_open_order_status_label(po,confirmation_summaries.get(int(po.id))) if po.supplier_response is not None else po.status_label,
                     "cancellation_pending": po.id in pending_cancellations,
                 }
@@ -1508,7 +1522,7 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
                 po_summaries[po.id]['status_code'] = progress.get('status', state.get('status', po.status))
                 po_summaries[po.id]['product_count'] = progress.get('line_count', 0)
             if is_sierra_supplier(po.supplier):
-                po_summaries[po.id]['ordered_qty'] = int(aggregate.get("effective_order_qty", 0))
+                po_summaries[po.id]['ordered_qty'] = aggregate.get("effective_order_qty", 0)
 
     permission_key = {
         "pending": "procurement_pending_orders",
@@ -1517,8 +1531,9 @@ def _render_po_workspace(*, statement, page_mode: str, title: str, description: 
         "all": "procurement_purchase_orders",
     }.get(page_mode, "procurement_purchase_orders")
     permissions = module_permissions(current_user, permission_key)
+    from ...core.measures import quantity_text
     return render_template(
-        "procurement/purchase_orders.html",
+        "procurement/purchase_orders.html", quantity_text=quantity_text,
         po_page=po_page, shortfall_page=shortfall_page, po_summaries=po_summaries,
         q=q, status_filter=status_filter, status_options=OPEN_PROGRESS_STATUSES if page_mode == "open" else CURRENT_STATUS_LABELS, supplier_filter=supplier_filter,
         shortfall_q=shortfall_q, shortfall_status=shortfall_status,
@@ -1558,12 +1573,12 @@ def my_orders():
         # Preserve My Orders' existing quantity basis: operational confirmed qty
         # after Supplier response, otherwise the original ordered qty.
         total_qty = (
-            int(aggregate.get("operational_qty", 0))
+            aggregate.get("operational_qty", 0)
             if po.supplier_response
-            else int(aggregate.get("ordered_qty", 0))
+            else aggregate.get("ordered_qty", 0)
         )
         if is_sierra_supplier(po.supplier):
-            total_qty = int(aggregate.get("effective_order_qty", 0))
+            total_qty = aggregate.get("effective_order_qty", 0)
         summaries[po.id] = {
             "display_status": lifecycle.get(int(po.id), {}).get("status_label", po.status_label),
             "product_count": int(aggregate.get("product_count", 0)),
@@ -1873,6 +1888,10 @@ def po_details(po_id: int):
     permissions = module_permissions(current_user, permission_key)
     if not permissions.view:
         abort(403)
+    from ..flow.material_routes import material_preview
+    raw = material_preview(po)
+    if raw:
+        return jsonify(ok=True,po=raw),200,{"Cache-Control":"no-store"}
     payload = _po_payload(
         po,
         can_edit=permissions.edit,
@@ -2074,7 +2093,7 @@ def _dispatch_payload(
         "next_process": "Warehouse Receipt" if shipment.status in {SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE} else "",
         "warehouse_receiving": _warehouse_receiving_payload(shipment, receipt_map.get(shipment.id, []), purchase_order_id=purchase_order_id) if shipment.status in {SHIPMENT_CLEARED_PORT, SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_RECEIVED_WAREHOUSE} else None,
         "steps": _shipment_steps(shipment, shipment.activities),
-        "activities": [{"activity_ref": a.activity_ref,"type": a.activity_type.replace("_", " ").title(),"reason": a.reason,"performed_by": a.actor.username if a.actor else "System / former user","created_at": format_business_datetime(a.created_at),"old_status": a.old_status,"new_status": a.new_status} for a in shipment.activities],
+        "activities": [{"activity_ref": a.activity_ref,"type": a.activity_type.replace("_", " ").title(),"reason": a.reason,"performed_by": actor_label(a.actor) if a.actor else "System / former user","created_at": format_business_datetime(a.created_at),"old_status": a.old_status,"new_status": a.new_status} for a in shipment.activities],
         "can_edit": bool(can_edit and dispatch.is_active and shipment.is_active), "update_url": url_for("procurement.edit_dispatch", dispatch_id=dispatch.id),
         "shipment_operational_read_only": True,
     }

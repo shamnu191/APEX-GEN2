@@ -27,6 +27,7 @@ LISTS = {name: 'page' for name in (
     'po_types.list_types', 'facility_types.list_types', 'hospital_list.list_hospitals',
     'hospital_codes.list_codes', 'minimum_stock.list_levels', 'admin.users',
     'notifications.list_notifications', 'home.attention_queue',
+    'guarantee_letters.index', 'flow.dispatched',
 )}
 LISTS.update({'operations.order_tracking': 'po_page', 'invoices.list_invoices': 'invoice_page'})
 ALIASES = {'auto_allocation.draft_list': 'auto_allocation.drafts',

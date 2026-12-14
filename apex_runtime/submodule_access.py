@@ -13,6 +13,12 @@ from importlib import import_module
 
 
 WORKSPACES = ('healthcare', 'life')
+# Operational Quality must be explicitly granted even to a shared Administrator.
+EXPLICIT_ADMIN_ROWS = {'life': frozenset({'flow.quality'}), 'healthcare': frozenset()}
+
+def explicit_admin_row(workspace, key):
+    return key in EXPLICIT_ADMIN_ROWS.get(workspace, ())
+
 
 
 def _package(workspace):
@@ -28,6 +34,8 @@ def _module(workspace, name):
 # These are existing capabilities, not text-prefix grants. The view bundle also
 # includes ordinary reports/history; Edit adds only this submodule's activities.
 CAPABILITIES = {
+    'guarantee_letters.index': (('warehouse_gl','gl_print'), ('warehouse_gl','gl_void')),
+    'flow.dispatched': (('flow_dispatched',), ()),
     'po_types.list_types': (('po_types',), ('po_types', 'po_types_create', 'po_types_edit', 'po_types_status')),
     'facility_types.list_types': (('facility_types',), ('facility_types', 'facility_types_create', 'facility_types_edit', 'facility_types_status')),
     'hospital_codes.list_codes': (('hospital_codes', 'hospital_codes_export'), ('hospital_codes', 'hospital_codes_import')),
@@ -236,6 +244,22 @@ _INVENTORY_PAGES = {
 }
 _EXACT_OWNERS = {('inventory.' + name): (key,) for key, names in _INVENTORY_PAGES.items() for name in names}
 _EXACT_OWNERS.update({
+    'flow.shipping_detail': ('flow.shipping','flow.dispatched'),
+    'flow.shipping_positions': ('flow.shipping',),
+    'flow.shipping_connect': ('flow.shipping',),
+    'flow.production_extra_stock': ('flow.production',),
+    'procurement.factory_delivery_request': ('procurement.my_orders',),
+    'procurement.factory_delivery_view': ('procurement.my_orders','procurement.purchase_orders','procurement.open_orders','procurement.pending_orders'),
+    'flow.production_booking': ('flow.production','flow.planning'),
+    'flow.production_order': ('flow.production',),
+    'flow.production_schedule_history': ('flow.planning','flow.production','flow.reports'),
+    'flow.quality_warehouses': ('flow.quality',),
+    'flow.quality_locations': ('flow.quality',),
+    'flow.delivery_destinations': ('flow.shipping',),
+    'flow.shortage_report': ('flow.materials','flow.planning','factory.order_requests','flow.reports','procurement.pending_orders'),
+    'flow.procurement_preview': ('flow.materials','flow.planning'),
+    'flow.procurement_submit': ('flow.materials','flow.planning'),
+    'flow.initialize_sales': ('flow.teams',),
     'shipments.delete_dispatch_route': ('procurement.open_orders',),
     'procurement.update_order_etd': ('procurement.open_orders',),
     'delivery_requests.po_request_page': ('operations.order_tracking', 'delivery_requests.operations_requests'),
@@ -384,6 +408,18 @@ def _row_capabilities(user, workspace):
     from apex_runtime.user_access import local_grants
     grants = local_grants(user)
     value = {row['key']: effective_capabilities(row, grants.get(row['key'])) for row in rows(workspace)}
+    if workspace == 'life' and has_request_context():
+        principal = getattr(g, 'shared_identity', None)
+        # Admin role remains available for administration, but a pending or
+        # stale signed operational grant cannot authorize Quality release.
+        if principal is not None and getattr(principal, 'is_admin', False):
+            from apex_runtime.user_access import _state, _parts
+            _, _, db, _, _ = _parts('life')
+            state = _state(db.session, user.id, 'life')
+            if (not state or state.status != 'READY'
+                    or getattr(principal, 'life_access_status', 'UNVERIFIED') != 'READY'
+                    or int(getattr(principal, 'life_access_revision', -1)) != int(state.revision)):
+                value['flow.quality'] = {}
     if has_request_context():
         setattr(g, cache_key, value)
     if cache is not None:
@@ -428,7 +464,7 @@ def submodule_permissions(user, workspace, key):
     state = _live_state(user, workspace)
     if not state.get('active') or not state.get(workspace):
         return {'view': False, 'edit': False}
-    if state.get('admin'):
+    if state.get('admin') and not explicit_admin_row(workspace, key):
         return {'view': True, 'edit': True}
     caps = _row_capabilities(user, workspace).get(key, {})
     return {'view': any(value['view'] for value in caps.values()),
@@ -442,6 +478,9 @@ def endpoint_access(user, workspace, endpoint, method='GET'):
     record-level service checks are never replaced by this function.
     """
     method = str(method or 'GET').upper()
+    if workspace=='life' and endpoint=='operations.order_tracking' and method in ('GET','HEAD'):
+        if any(endpoint_access(user,workspace,ep,method) for ep in ('factory.confirmed_orders','factory.order_requests','flow.production','flow.planning','flow.shipping','flow.reports')):
+            return True
     state = _live_state(user, workspace)
     if not state.get('active'):
         return False
@@ -461,7 +500,7 @@ def endpoint_access(user, workspace, endpoint, method='GET'):
         return True  # Existing unowned personal/service-specific checks remain.
     if not state.get(workspace):
         return False
-    if state.get('admin'):
+    if state.get('admin') and not any(explicit_admin_row(workspace, key) for key in owners):
         return True
     caps_by_row = _row_capabilities(user, workspace)
     from apex_runtime.user_access import local_grants
@@ -588,7 +627,13 @@ def filter_life_recipients(user_ids, activities, *, capability='view'):
         if binding_problem(row,row,principal):
             continue
         if principal.is_admin:
-            authorized.append(int(row.user_id)); continue
+            if 'flow_quality' in activities:
+                if (getattr(principal, 'life_access_status', 'UNVERIFIED') == 'READY'
+                        and int(getattr(principal, 'life_access_revision', -1)) == int(row.revision)):
+                    explicit_only.append(int(row.user_id))
+            else:
+                authorized.append(int(row.user_id))
+            continue
         if (not getattr(principal, 'life_access', False)
                 or getattr(principal, 'life_access_status', 'UNVERIFIED') != 'READY'
                 or int(getattr(principal, 'life_access_revision', -1)) != int(row.revision)):
@@ -610,7 +655,7 @@ def exact_activity_permissions(user, workspace, activity):
     state = _live_state(user, workspace)
     if not state.get('active') or not state.get(workspace):
         return {'view': False, 'edit': False}
-    if state.get('admin'):
+    if state.get('admin') and not (workspace=='life' and activity=='flow_quality'):
         return {'view': True, 'edit': True}
     caps = _row_capabilities(user, workspace)
     values = [_permissions(caps.get(key, {}).get(activity)) for key in _default_owners(workspace, activity)]

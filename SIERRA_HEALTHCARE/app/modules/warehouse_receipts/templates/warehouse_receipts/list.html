@@ -26,7 +26,7 @@
     {% elif entry.kind == 'factory' %}{% set row = entry.dispatch %}
     <tr data-incoming-dispatch="{{ row.dispatch_line_id }}" data-record-id="factory-dispatch-line:{{ row.dispatch_line_id }}" data-factory-receipt="true">
       <td><span class="reference-chip mono">{{ row.dispatch_ref }}</span><small class="cell-secondary">Line {{ row.line_number }}</small></td>
-      <td><span class="cell-primary">Local Factory</span></td>
+      <td><span class="cell-primary">Local Factory</span>{% if row.destination_name %}<small class="cell-secondary">{{row.destination_code}} · {{row.destination_name}}</small>{% endif %}</td>
       <td><strong class="cell-primary mono">{{ row.po_ref }}</strong><small class="cell-secondary">{{ row.supplier_name }}</small></td>
       <td><strong class="cell-primary">{{ row.item_name }}</strong><small class="cell-secondary mono">{{ row.item_code }}</small></td>
       <td class="quantity-cell"><strong>{{ '{:,}'.format(row.dispatched|int) }}</strong><small class="cell-secondary">{{ '{:,}'.format(row.remaining|int) }} awaiting receipt</small></td>

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from SIERRA_LIFE.app.core.identity_presentation import actor_label, actor_labels_by_id, prime_actor_names
 
 import json
 from uuid import uuid4
@@ -215,7 +216,7 @@ def _detail_payload(transfer, *, can_return: bool = False) -> dict:
             "quantity": int(row.total_quantity),
             "location_count": int(row.location_count),
             "reason": row.reason,
-            "performed_by": row.confirmer.username if row.confirmer else "System / former user",
+            "performed_by": actor_label(row.confirmer) if row.confirmer else "System / former user",
             "date": format_business_date(row.confirmed_at),
         }
         for row in transfer.returns
@@ -262,7 +263,7 @@ def _detail_payload(transfer, *, can_return: bool = False) -> dict:
         } if operations_booking is not None else None),
         "transfer_date": format_business_date(transfer.transfer_date),
         "remarks": transfer.remarks,
-        "created_by": transfer.creator.username if transfer.creator else "System / former user",
+        "created_by": actor_label(transfer.creator) if transfer.creator else "System / former user",
         "created_at": format_business_datetime(transfer.created_at),
         "confirmed_by": transfer.confirmer.username if transfer.confirmer else "System / former user",
         "confirmed_at": format_business_datetime(transfer.confirmed_at),
@@ -795,6 +796,7 @@ def transfer_details(transfer_id: int):
             if linked_booking is not None and not can_access_operations_line(current_user, linked_booking.operations_entry):
                 return jsonify({"ok": False, "message": "Transfer Out was not found."}), 404
         return_permissions = module_permissions(current_user, "transfer_return")
+        prime_actor_names([transfer.creator, *(entry.creator for entry in transfer.returns)])
         return jsonify({"ok": True, "transfer": _detail_payload(transfer, can_return=return_permissions.edit)})
     except Exception:
         current_app.logger.exception("Transfer Out details failed for transfer_id=%s", transfer_id)
@@ -1032,35 +1034,36 @@ def download_transfer_pdf(transfer_id: int):
 def export_transfers():
     q = request.args.get("q", "").strip()
     result = db.session.execute(export_lines_statement(q).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
-    rows = (
-        (
-            row.transfer_ref,
-            row.destination_type,
-            row.destination_name,
-            row.external_reference or "",
-            row.transfer_date.isoformat(),
-            row.item_code,
-            row.nupco_code,
-            row.item_name,
-            row.batch,
-            format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)),
-            row.rack,
-            int(row.quantity),
-            int(row.returned_qty or 0),
-            int(row.net_out_qty or 0),
-            row.status,
-            row.created_by_username or "System / former user",
-            format_business_datetime(row.created_at),
-        )
-        for row in result
-    )
+    def rows():
+        for page in result.partitions(1000):
+            names = actor_labels_by_id(row.created_by_user_id for row in page)
+            for row in page:
+                yield (
+                    row.transfer_ref,
+                    row.destination_type,
+                    row.destination_name,
+                    row.external_reference or "",
+                    row.transfer_date.isoformat(),
+                    row.item_code,
+                    row.nupco_code,
+                    row.item_name,
+                    row.batch,
+                    format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)),
+                    row.rack,
+                    int(row.quantity),
+                    int(row.returned_qty or 0),
+                    int(row.net_out_qty or 0),
+                    row.status,
+                    names.get(row.created_by_user_id, "System / former user"),
+                    format_business_datetime(row.created_at),
+                )
     output = xlsx_response_bytes(
         [
             "Transfer Out ID", "Destination Type", "Destination Name", "External Reference", "Transfer Date",
             "Item Code", "NUPCO Code", "Item Name", "Batch", "Location", "Rack", "Transfer Out Quantity", "Returned Quantity", "Current Net Out",
             "Status", "Created By", "Created Date",
         ],
-        rows,
+        rows(),
         report_name="Transfer Out Report",
         sheet_name="Transfer Out",
         filters={"Search": q or None},

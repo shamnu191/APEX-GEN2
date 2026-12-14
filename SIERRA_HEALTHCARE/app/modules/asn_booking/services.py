@@ -26,10 +26,10 @@ def normalize_number(value):
 
 def normalize_proforma(value):
     """A reference remains text; no guessed format, case or numeric identity."""
+    if value is None or (isinstance(value,str) and not value.strip()):return None
     if isinstance(value,bool) or not isinstance(value,(str,int)):
-        raise ValueError('Proforma Number is mandatory and must be a text reference.')
+        raise ValueError('Proforma Number must be a text reference.')
     value=unicodedata.normalize('NFC',str(value).strip())
-    if not value:raise ValueError('Proforma Number is mandatory.')
     if len(value)>200:raise ValueError('Proforma Number must contain at most 200 characters.')
     if any(unicodedata.category(c) in ('Cc','Cs') for c in value):
         raise ValueError('Proforma Number cannot contain control characters.')
@@ -277,9 +277,10 @@ def validate_rows(user,rows,*,lock=False,action='create'):
             if key in seen:raise ValueError('Duplicate ASN Number / PO Line entry detected.')
             seen.add(key)
             group=groups.setdefault(asn,{'asn_number':asn,'proforma_number':proforma,'status':state,'delivery_date':when.isoformat() if when else None,'lines':[],'_rows':[],'_action':'create'})
-            if proforma!=group['proforma_number']:
-                message=f'Conflicting Proforma Numbers for ASN {asn}. Every row of the same ASN must use the same Proforma Number.'
+            if proforma and group['proforma_number'] and proforma!=group['proforma_number']:
+                message=f'Conflicting Proforma Numbers for ASN {asn}. Nonblank values for the same ASN must agree.'
                 group_errors[asn].append(message);raise ValueError(message)
+            if proforma:group['proforma_number']=proforma
             if (state,when.isoformat() if when else None)!=(group['status'],group['delivery_date']):
                 message='Repeated ASN rows must have the same status and Delivery Date.'
                 group_errors[asn].append(message);raise ValueError(message)
@@ -311,6 +312,8 @@ def validate_rows(user,rows,*,lock=False,action='create'):
             wanted=sorted((line['operations_entry_id'],line['booked_qty'],line['delivery_date']) for line in group['lines'])
             if actual!=wanted or existing.status!=group['status']:
                 raise ValueError('This ASN already exists with different PO lines, booked quantities, status or Delivery Date. Preserve its saved records and use the authorized ASN Update workflow.')
+            # Empty cells and old workbooks preserve a recorded header reference.
+            group['proforma_number']=group['proforma_number'] or existing.proforma_number
             changed=existing.proforma_number!=group['proforma_number']
             if changed and not can_update_proforma(existing,bookings):
                 raise ValueError('This ASN is closed or has issued stock. Its Proforma Number cannot be overwritten by an upload.')
@@ -342,6 +345,8 @@ def validate_rows(user,rows,*,lock=False,action='create'):
     capacity_errors={i for i,q in requested.items() if q>int(snapshots[i].bookable_qty if i in snapshots else 0)-note_commitments.get(i,0)}
     for result in results:
         line_id=result.pop('_line_id',None)
+        effective_group=groups.get(result.get('asn_number'))
+        if effective_group is not None and result.get('ok'):result['proforma_number']=effective_group['proforma_number']
         errors=group_errors.get(result.get('asn_number'))
         if errors:
             messages=([result['message']] if not result['ok'] else [])+errors

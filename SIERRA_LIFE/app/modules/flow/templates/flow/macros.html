@@ -1,0 +1,23 @@
+{% macro token() %}<input type="hidden" name="csrf_token" value="{{csrf_token()}}">{% endmacro %}
+{% macro pager(p) %}
+<div class="ff-pager ff-toolbar">
+<span class="ff-muted">{{ '{:,}'.format(p.total or 0) }} {{tr('records','سجل')}}</span>
+{% if p.has_prev %}<a href="{{page_url(p.prev_num)}}">{{tr('Previous','السابق')}}</a>{% endif %}
+{% for n in p.iter_pages(left_edge=1,right_edge=1,left_current=1,right_current=2) %}
+{% if n %}<a href="{{page_url(n)}}" {% if n==p.page %}aria-current="page"{% endif %}>{{n}}</a>{% else %}…{% endif %}
+{% endfor %}
+{% if p.has_next %}<a href="{{page_url(p.next_num)}}">{{tr('Next','التالي')}}</a>{% endif %}
+<form style="margin-inline-start:auto">{% for k,v in request.args.items(multi=True) if k not in ('size','page') %}<input type="hidden" name="{{k}}" value="{{v}}">{% endfor %}
+<label class="ff-inline">{{tr('Rows','صفوف')}}<input type="number" min="1" max="100" name="size" value="{{p.per_page}}" required style="width:78px" title="{{tr('Press Enter to apply','اضغط على إدخال للتطبيق')}}"></label></form>
+</div>{% endmacro %}
+{% macro attachments(kind,pk) %}
+<details class="ff-files"><summary>{{tr('Documents & evidence','الوثائق والأدلة')}}</summary>
+{% for file in files(kind,pk) %}<p><a id="ff-doc-{{file.id}}" href="{{url_for('flow.download',doc_id=file.id)}}">{{file.filename}}</a> · {{file.created_at|business_date}}</p>{% endfor %}
+{% if can({'work':('orders','confirmed','production','planner','shipping'),'batch':('production','quality','release'),'requirement':('materials','planner'),'raw_lot':('materials','quality','release'),'load':'shipping'}[kind],True) %}
+<form class="ff-toolbar" method="post" enctype="multipart/form-data" action="{{url_for('flow.upload_document',kind=kind,record_id=pk)}}">
+{{token()}}<label>{{tr('Private document · PDF, JPEG, PNG up to 8 MB','مستند خاص حتى ٨ ميغابايت')}}<input type="file" accept=".pdf,.jpg,.jpeg,.png" name="file" required></label>
+<button class="ff-btn">{{tr('Attach','إرفاق')}}</button></form>{% endif %}</details>
+{% endmacro %}
+{% macro label(code) %}{{tr(code|replace('_',' ')|title,{'SETUP':'يلزم الإعداد','PENDING':'بانتظار التأكيد','PROPOSED':'بانتظار موافقة العميل','CONFIRMED':'مؤكد','CANCELLED':'ملغى','REJECTED':'مرفوض','APPROVED':'معتمد','REPLACED':'مستبدل','READY':'جاهز','PARTIAL':'جزئي','SHORTAGE':'عجز','INCOMING':'وارد','SUPPLIER_SETUP':'يلزم إعداد المورد','COMMITMENT_REVIEW':'راجع التزامات الإنتاج','ISSUED':'مصروف','FULFILLED':'مكتمل'}.get(code,code))}}{% endmacro %}
+
+{% macro problem(value) %}{{tr(value,{'Approve pieces per pack or carton':'اعتمد عدد القطع في العبوة أو الكرتون','Item identity conflict':'تعارض في هوية الصنف','Finished Product Not Found':'المنتج التام غير موجود','Finished Product Inactive':'المنتج التام غير نشط','Item Code Mismatch':'رمز الصنف غير مطابق','Item Name Mismatch':'اسم الصنف غير مطابق','UOM Mismatch':'وحدة القياس غير مطابقة','Production Line Missing':'خط الإنتاج غير محدد','BOM Configuration Required':'يلزم إعداد قائمة المواد واعتمادها','BOM Invalid or Not Approved':'قائمة المواد غير صالحة أو غير معتمدة','Revision under review':'التعديل قيد المراجعة'}.get(value,value))}}{% endmacro %}

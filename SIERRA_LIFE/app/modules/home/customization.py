@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..inventory.stock_display import stock_issue_filter
 
 from dataclasses import dataclass, asdict, replace
 from datetime import date, datetime, timedelta
@@ -6,10 +7,11 @@ from decimal import Decimal
 from flask import current_app, g, has_request_context, url_for
 from hashlib import sha256
 from werkzeug.routing import BuildError
-from sqlalchemy import distinct, func, inspect, literal, or_, select
+from sqlalchemy import distinct, func, literal, or_, select, text
 
 from SIERRA_LIFE.app.core.timezone import business_now, business_today
 from SIERRA_LIFE.app.extensions import db
+from . import factory_metrics
 from SIERRA_LIFE.app.modules.home.models import UserDashboardLayout, UserDashboardWidget
 from SIERRA_LIFE.app.modules.home.metric_registry import DOMAINS, DEFAULTS, options as metric_options, validate_selection
 from SIERRA_LIFE.app.modules.home.metric_selection import SERIES_FIELDS, apply_legacy_selection, ChartCompositionError
@@ -60,12 +62,20 @@ def dashboard_storage_ready() -> bool:
     layout without these preference tables; only Save/Reset require them.
     """
     try:
-        # Reuse this request's central connection; no second pool checkout.
-        inspector = inspect(db.session.connection())
-        if not (inspector.has_table("user_dashboard_layouts") and inspector.has_table("user_dashboard_widgets")):
-            return False
-        widget_columns = {str(column.get("name")) for column in inspector.get_columns("user_dashboard_widgets")}
-        return {"width_span", "height_span"}.issubset(widget_columns)
+        # One metadata query, scoped to the current Life database and search
+        # path. Reflecting all PostgreSQL column/domain types on each deferred
+        # widget added several round trips before its own aggregate could run.
+        if has_request_context() and hasattr(g, "_life_home_schema_ready"):
+            return g._life_home_schema_ready
+        ready = bool(db.session.scalar(text("""
+            SELECT to_regclass('user_dashboard_layouts') IS NOT NULL AND count(*) = 2
+              FROM pg_catalog.pg_attribute
+             WHERE attrelid = to_regclass('user_dashboard_widgets')
+               AND attname IN ('width_span','height_span') AND NOT attisdropped
+        """)))
+        if has_request_context():
+            g._life_home_schema_ready = ready
+        return ready
     except Exception:
         # Do not convert a missed preference migration into a post-login 500.
         # Other canonical Home queries will still surface a genuine database
@@ -155,6 +165,8 @@ WIDGET_REGISTRY: dict[str, WidgetDefinition] = {row.key: row for row in (
     _w("my_tasks", "My Tasks", "TASK", "GENERAL", "tasks", sizes=("MEDIUM", "LARGE"), default_size="MEDIUM", target_endpoint="tasks.list_tasks"),
     _w("quick_links", "Quick Links", "QUICK_LINK", "GENERAL", "apps", sizes=("MEDIUM", "LARGE"), default_size="MEDIUM"),
 
+    *(_w(key, en, "KPI", "FACTORY", icon, sizes=("SMALL",), default_size="SMALL",
+         target_endpoint=endpoint) for key, (_, endpoint, en, _, icon, _) in factory_metrics.METRICS.items()),
     # KPI CARDS
     _w("po_open", "Open Orders", "KPI", "PROCUREMENT", "open-file", required_any=("procurement_open_orders", "procurement_purchase_orders"), sizes=("SMALL",), default_size="SMALL", target_endpoint="procurement.open_orders"),
     _w("po_pending", "Pending Orders", "KPI", "PROCUREMENT", "clock-file", required_any=("procurement_pending_orders",), sizes=("SMALL",), default_size="SMALL", target_endpoint="procurement.pending_orders"),
@@ -304,6 +316,11 @@ def widget_registry(user) -> dict[str, WidgetDefinition]:
                 # (e.g. Warehouse shipment counts). Preserve its value without
                 # sending the user to a page outside their navigation grant.
                 definition = replace(definition, target_endpoint=None)
+        if key in factory_metrics.METRICS:
+            if not definition.target_endpoint or not factory_metrics.allowed(user, key):
+                continue
+            from ..flow.common import tr
+            definition = replace(definition, title=tr(*factory_metrics.METRICS[key][2:4]))
         definitions[key] = definition
     for destination in destinations:
         definition = _w(_navigation_widget_key(destination["key"]), destination["name"],
@@ -343,6 +360,8 @@ def widget_authorized(user, definition: WidgetDefinition, perms: dict[str, bool]
     from SIERRA_LIFE.app.core.workspaces import current_workspace
     if not widget_source_allowed(user, current_workspace(), definition.key):
         return False
+    if definition.key in factory_metrics.METRICS:
+        return bool(definition.target_endpoint and factory_metrics.allowed(user, definition.key))
     if definition.navigation_key:
         current = widget_registry(user).get(definition.key)
         return bool(current and current.navigation_key == definition.navigation_key
@@ -419,7 +438,8 @@ def _default_widget_keys(user, perms, identity) -> list[str]:
     elif perms.get("inventory"):
         candidates = ["inventory_flagged", "inventory_sfda_pending"]
     else:
-        candidates = ["open_tasks", "unread_notifications"]
+        candidates = [key for key in factory_metrics.METRICS if key in widget_registry(user)][:3]
+        candidates += ["open_tasks", "unread_notifications"]
 
     keys = [key for key in candidates if key in widget_registry(user) and widget_authorized(user, widget_registry(user)[key], perms)]
 
@@ -668,7 +688,7 @@ class DashboardDataService:
             alloc = pending_allocation_line_count()
             dr = int(db.session.execute(select(func.count(DeliveryRequest.id)).where(DeliveryRequest.status.in_((DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE)))).scalar_one() or 0)
             inv = db.session.execute(select(
-                func.count(InventoryReceipt.id).filter(InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE).label("flagged"),
+                func.count(InventoryReceipt.id).filter(stock_issue_filter()).label("flagged"),
                 func.count(InventoryReceipt.id).filter(InventoryReceipt.sfda_status == SFDA_PENDING).label("sfda"),
             )).one()
             return {"pending_allocation": alloc, "warehouse_delivery_requests": dr, "inventory_flagged":int(inv.flagged or 0), "inventory_sfda_pending":int(inv.sfda or 0)}
@@ -1518,7 +1538,7 @@ def item_lookup(user, q: str, page: int = 1, widget_key: str | None = None) -> d
     if q:
         pattern=f"%{q}%"; stmt=stmt.where(or_(Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),Item.nupco_code.ilike(pattern)))
     rows=list(db.session.execute(stmt.order_by(Item.item_code).offset((page-1)*10).limit(11)).scalars()); more=len(rows)>10; rows=rows[:10]
-    return {"results":[{"id":int(r.id),"label":_label_item(r),"item_code":r.item_code,"item_name":r.item_name} for r in rows],"page":page,"has_more":more}
+    return {"results":[{"id":str(r.id),"label":_label_item(r),"item_code":r.item_code,"item_name":r.item_name} for r in rows],"page":page,"has_more":more}
 
 
 PERSISTED_WIDGET_FIELDS = {
@@ -1570,7 +1590,7 @@ def configure_widget(user, raw):
         candidate = {**raw, **{key: previous[key] for key in ("position", "size_key", "width_span", "height_span")}}
         position = previous["position"]
     else:
-        all_rows = list(layout.widgets) if layout is not None else existing
+        all_rows = list(layout.widgets) if layout is not None and layout.widgets else existing
         row_key = lambda row: row.widget_key if hasattr(row, "widget_key") else row["widget_key"]
         definition = widget_registry(user).get(str(raw.get("widget_key") or ""))
         if definition is None or not widget_authorized(user, definition, perms):
@@ -1590,6 +1610,8 @@ def configure_widget(user, raw):
     if layout is None:
         layout = UserDashboardLayout(user_id=int(user.id))
         db.session.add(layout)
+    # A saved display preference can own a layout before any widget rows exist.
+    if not layout.widgets:
         for default in existing:
             layout.widgets.append(UserDashboardWidget(**{key: value for key, value in default.items() if key in PERSISTED_WIDGET_FIELDS}))
         db.session.flush()

@@ -48,8 +48,11 @@ def _membership_scope(user_id, supplier_id):
     if target() == 'life':
         from SIERRA_LIFE.app.independent.models import LifeFactoryScope, IntercompanyMapping
         from SIERRA_LIFE.app.federation.models import LifeFactoryAccessPolicy
-        policy = exists(select(LifeFactoryAccessPolicy.user_id).where(LifeFactoryAccessPolicy.user_id == user_id))
-        unrestricted = exists(select(LifeFactoryAccessPolicy.user_id).where(LifeFactoryAccessPolicy.user_id == user_id, LifeFactoryAccessPolicy.restricted.is_(False)))
+        policy = exists(select(LifeFactoryAccessPolicy.user_id).where(
+            LifeFactoryAccessPolicy.user_id == user_id).correlate_except(LifeFactoryAccessPolicy))
+        unrestricted = exists(select(LifeFactoryAccessPolicy.user_id).where(
+            LifeFactoryAccessPolicy.user_id == user_id, LifeFactoryAccessPolicy.restricted.is_(False))
+            .correlate_except(LifeFactoryAccessPolicy))
         old_boundary = exists(select(LifeFactoryScope.id).where(LifeFactoryScope.user_id == user_id).correlate_except(LifeFactoryScope))
         old_grant = exists(select(LifeFactoryScope.id).join(IntercompanyMapping,
             and_(IntercompanyMapping.origin_instance == LifeFactoryScope.source_instance,
@@ -85,7 +88,7 @@ def supplier_scope(actor, supplier_id=PurchaseOrder.supplier_id):
     return and_(eligible, _membership_scope(int(actor.id), supplier_id))
 
 
-def factory_recipient_ids(supplier_id, *, permission_key=FACTORY_PERMISSION, permission_keys=None):
+def factory_recipient_ids(supplier_id, *, po_id=None, permission_key=FACTORY_PERMISSION, permission_keys=None):
     """One SQL query; notification recipients obey the same live record scope.
 
     Callers requiring either Factory list permission can supply permission_keys;
@@ -96,11 +99,27 @@ def factory_recipient_ids(supplier_id, *, permission_key=FACTORY_PERMISSION, per
         return ()
     from apex_runtime.submodule_access import activity_user_condition, filter_life_recipients
     permitted = or_(*(activity_user_condition('life', key, 'view') for key in keys))
-    statement = select(User.id).where(
-        User.is_active.is_(True), User.access_status == "ACTIVE",
-        _active_sierra_scope(int(supplier_id)),
-        or_(administrator_user_condition(), and_(permitted, _membership_scope(User.id, int(supplier_id)))),
-    ).order_by(User.id)
+    statement = select(User.id).where(User.is_active.is_(True), User.access_status == "ACTIVE",
+        or_(administrator_user_condition(),permitted)).order_by(User.id)
+    from SIERRA_LIFE.app.independent.database import target
+    if target()=='life':
+        # Historical notices can contain the entire PO's quantities or reply.
+        # Their audience must see every issued line; administrators obey the
+        # same active production-staff boundary as other users.
+        if po_id is None:
+            return ()
+        from ..flow.common import factory_line_scope, po_scope
+        issued=select(PurchaseOrderLine.id).where(
+            PurchaseOrderLine.purchase_order_id==PurchaseOrder.id,
+            PurchaseOrderLine.added_version<=PurchaseOrder.issued_version).correlate(PurchaseOrder,User)
+        visible=factory_line_scope(PurchaseOrderLine.id,PurchaseOrderLine.item_id,User.id)
+        permitted_order=select(PurchaseOrder.id).where(PurchaseOrder.id==po_id,
+            PurchaseOrder.supplier_id==supplier_id,PurchaseOrder.id.in_(po_scope(User.id)),
+            issued.where(visible).exists(),~issued.where(~visible).exists()).correlate(User)
+        statement=statement.where(permitted_order.exists())
+    else:
+        statement=statement.where(_active_sierra_scope(int(supplier_id)),
+            or_(administrator_user_condition(),_membership_scope(User.id,int(supplier_id))))
     candidates = tuple(int(value) for value in db.session.scalars(statement))
     return filter_life_recipients(candidates, keys, capability='view')
 
@@ -113,6 +132,13 @@ def factory_line_conditions(*, issued=True):
     from SIERRA_LIFE.app.independent.database import target
     if target() == "life":
         from SIERRA_LIFE.app.independent.ownership import customer_order_ids
+        from SIERRA_LIFE.app.independent.models import LifeCustomerOrder
+        from ..flow.common import verified_healthcare_order
+        verified=exists(select(LifeCustomerOrder.id).where(
+            LifeCustomerOrder.purchase_order_id==PurchaseOrder.id,
+            verified_healthcare_order(PurchaseOrder.id,LifeCustomerOrder.source_instance,
+                                      LifeCustomerOrder.customer_id)).correlate(PurchaseOrder))
+        conditions=[or_(verified,and_(*conditions))]
         conditions.append(PurchaseOrder.id.in_(customer_order_ids()))
     if issued:
         conditions.extend((PurchaseOrder.issued_version > 0,
@@ -122,12 +148,24 @@ def factory_line_conditions(*, issued=True):
 
 def factory_parent_conditions(actor):
     """Equivalent issued-parent scope without multiplying or hydrating PO lines."""
-    conditions = [PurchaseOrder.issued_version > 0, supplier_scope(actor).is_(True)]
+    conditions = [PurchaseOrder.issued_version > 0]
     from SIERRA_LIFE.app.independent.database import target
     if target() == "life":
-        from SIERRA_LIFE.app.independent.models import LifeCustomerOrder
-        conditions.append(exists(select(LifeCustomerOrder.id).where(
-            LifeCustomerOrder.purchase_order_id == PurchaseOrder.id).correlate(PurchaseOrder).limit(1).offset(0)))
+        if (not actor or not getattr(actor,'is_active',False) or
+                getattr(actor,'access_status','ACTIVE')!='ACTIVE' or not workspace_entitled(actor,LIFE) or
+                not any(module_permissions(actor,key).view for key in (FACTORY_PERMISSION,CONFIRMED_PERMISSION))):
+            return [false()]
+        from ..flow.common import factory_line_scope, po_scope
+        visible = factory_line_scope(PurchaseOrderLine.id,PurchaseOrderLine.item_id,actor.id)
+        issued = select(PurchaseOrderLine.id).where(
+            PurchaseOrderLine.purchase_order_id==PurchaseOrder.id,
+            PurchaseOrderLine.added_version<=PurchaseOrder.issued_version).correlate(PurchaseOrder)
+        # Legacy parent pages contain complete historical replies/documents.
+        # Keep them out when any issued line belongs to a different team.
+        conditions.extend((PurchaseOrder.id.in_(po_scope(actor.id)),
+                           issued.where(visible).exists(),~issued.where(~visible).exists()))
+    else:
+        conditions.append(supplier_scope(actor).is_(True))
     return tuple(conditions)
 
 
@@ -138,7 +176,17 @@ def factory_lines_statement(actor=None, *, po_ids=None, issued=True):
             .join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
             .where(*factory_line_conditions(issued=issued)))
     if actor is not None:
-        stmt = stmt.where(supplier_scope(actor))
+        from SIERRA_LIFE.app.independent.database import target
+        if target()=='life':
+            from ..flow.common import factory_line_scope, po_scope
+            if (not getattr(actor,'is_active',False) or getattr(actor,'access_status','ACTIVE')!='ACTIVE' or
+                    not workspace_entitled(actor,LIFE) or not any(module_permissions(actor,key).view
+                        for key in (FACTORY_PERMISSION,CONFIRMED_PERMISSION))):
+                return stmt.where(false())
+            stmt = stmt.where(PurchaseOrder.id.in_(po_scope(actor.id)),
+                factory_line_scope(PurchaseOrderLine.id,PurchaseOrderLine.item_id,actor.id))
+        else:
+            stmt = stmt.where(supplier_scope(actor))
     if po_ids is not None:
         stmt = stmt.where(PurchaseOrderLine.purchase_order_id.in_(tuple(po_ids)))
     return stmt
@@ -150,6 +198,8 @@ def authorized_factory_po(actor, po_id, *, edit=False, lock=False, permission_ke
         identifier = exact_qty(po_id, "Purchase Order", positive=True)
     except ValueError as exc:
         raise LookupError("Purchase Order was not found.") from exc
+    from ..flow.common import require_parent_visibility
+    require_parent_visibility(actor,identifier)
     eligible = factory_lines_statement(actor, po_ids=(identifier,)).with_only_columns(PurchaseOrderLine.id)
     stmt = select(PurchaseOrder).where(PurchaseOrder.id == identifier, exists(eligible))
     if lock:

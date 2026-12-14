@@ -24,10 +24,14 @@ def actual(value, label="Event Date", *, optional=False, now=None):
     if result is not None and result > today(now): raise ValueError(f"{label} cannot be in the future (Saudi time).")
     return result
 
-def batch_dates(mfg, exp, *, old_mfg=None, old_exp=None, now=None):
+def batch_dates(mfg, exp, *, old_mfg=None, old_exp=None, now=None, released_production=False):
     mfg, exp = parse(mfg, "MFG Date"), parse(exp, "EXP Date")
     current = today(now)
-    if mfg != old_mfg and mfg >= current: raise ValueError("MFG Date must be earlier than today (Saudi time).")
+    # Only a released, traceable production lot can be dispatched and received
+    # on its actual manufacture date. Ordinary stock entry keeps the APEX rule.
+    if mfg != old_mfg and mfg >= current and not (released_production and mfg == current):
+        raise ValueError("MFG Date cannot be in the future (Saudi time)." if released_production
+                         else "MFG Date must be earlier than today (Saudi time).")
     if exp != old_exp and exp <= current: raise ValueError("EXP Date must be later than today (Saudi time).")
     if exp <= mfg: raise ValueError("EXP Date must be later than MFG Date.")
     return mfg, exp

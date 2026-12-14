@@ -1,6 +1,7 @@
 /* UI-only visibility. Existing rows, selections, filters and scroll containers stay mounted. */
 (()=>{'use strict';
 const config=window.APEX_PAGE_INFO_CONFIG,main=document.getElementById('apexMainContent');if(!config||!main)return;
+if(main.querySelector('#ff,#pq-workspace')){window.ApexPageInfo={scan:()=>window.ApexFactoryControls?.refresh()};return;}
 const html=document.documentElement,key='apex.pageInfo.v1:'+config.workspace+':'+config.user_id+':'+config.identity;
 let control=null,toggle=null,status=null,retry=null,saving=false,pending=null,confirmed=config.visible,scanQueued=false;
 const excluded='.ar-detail,.aw-detail,.iv-detail,#asnPreview,#commitmentPreview,#icPreview,.osh-preview,dialog,.erp-modal,[data-invoice-detail-page="true"]';

@@ -129,6 +129,10 @@ def order_graph(conn, po_id):
     for _ in range(12):
         missing = {}
         for name, rows in list(records.items()):
+            # Customer-owned item identity is sufficient on the return trip.
+            # Never traverse into a Life product's local supplier or category.
+            if name == 'items':
+                continue
             for col in tables[name].c:
                 if name == 'items' and col.name in LOCAL_ITEM_FIELDS:
                     continue
@@ -151,14 +155,16 @@ def order_graph(conn, po_id):
 
 def enqueue_order(session, po_id, changed=None, *, transition=False):
     conn = session.connection()
-    po_table=db.metadata.tables['purchase_orders']; supplier_table=db.metadata.tables['suppliers']
-    eligible=conn.scalar(select(po_table.c.id).join(supplier_table, supplier_table.c.id==po_table.c.supplier_id).where(
-        po_table.c.id==po_id,po_table.c.issued_version>0,supplier_table.c.name.ilike('%sierra%')))
-    if eligible is None:return None
-    if target() == "life":
-        from .models import LifeCustomerOrder
-        if conn.scalar(select(LifeCustomerOrder.id).where(LifeCustomerOrder.purchase_order_id == po_id)) is None:
-            return None  # Native Life purchasing must never create Healthcare orders.
+    from .return_orders import customer_order, customer_rows, WRITABLE
+    # Require the imported PO mapping and paired customer, independently of
+    # supplier spelling. Local raw purchases and other clients stay local.
+    order_origin = customer_order(conn, po_id)
+    if order_origin is None:
+        return None
+    if changed and not any(table in WRITABLE for table, _ in changed):
+        return None
+    from SIERRA_LIFE.app.modules.flow.bridge import _save_verified
+    _save_verified(session)
     graph = order_graph(conn, po_id)
     po = graph['purchase_orders'][int(po_id)]
     supplier = graph.get('suppliers', {}).get(int(po['supplier_id']))
@@ -167,7 +173,8 @@ def enqueue_order(session, po_id, changed=None, *, transition=False):
     origins = origin_map(conn, instance, graph)
     from apex_runtime.historical_actors import archive_for_outbound
     historical_fields = archive_for_outbound(conn,graph,instance,origins) if target()=='life' else {}
-    order_origin = origins.get(('purchase_orders', int(po_id)), (instance, int(po_id)))
+    if order_origin != origins.get(('purchase_orders', int(po_id))):
+        raise ValueError('Customer order mapping changed. Reopen the order before saving.')
     stream = f'{order_origin[0]}:po:{order_origin[1]}'
     revision = conn.execute(insert(IntercompanyStream.__table__).values(key=stream, revision=1)
         .on_conflict_do_update(index_elements=['key'], set_={'revision': IntercompanyStream.revision+1})
@@ -178,7 +185,9 @@ def enqueue_order(session, po_id, changed=None, *, transition=False):
         for local_id, record in records.items():
             origin, external = origins.get((name, local_id), (instance, local_id))
             fields = historical_fields.get(local_id,{}) if name=='users' else {}
-            if name != 'users':
+            # The receiver validates existence of mapped items and ignores
+            # master contents. An unmatched line cannot create dispatch detail.
+            if name not in ('users', 'items'):
                 for col in db.metadata.tables[name].c:
                     if col.name == 'id': continue
                     if name == 'items' and col.name in LOCAL_ITEM_FIELDS:
@@ -194,6 +203,7 @@ def enqueue_order(session, po_id, changed=None, *, transition=False):
                 if name == 'items': fields['product_image_path'] = None
             rows.append({'table': name, 'origin': origin, 'external_id': external, 'fields': fields,
                          'source_local_id': local_id, 'changed': bool(transition or (name, local_id) in (changed or set()))})
+    rows = customer_rows(rows, instance, order_origin)
     destination = 'life' if target() == 'healthcare' else 'healthcare'
     peer = conn.scalar(select(IntercompanyPeer.instance_id).where(IntercompanyPeer.workspace == destination).with_for_update(read=True))
     if not peer: raise RuntimeError('Intercompany database pairing is missing. Run the reviewed pairing-only diagnostics and repair; a Factory history transition is not required.')
@@ -206,6 +216,12 @@ def enqueue_order(session, po_id, changed=None, *, transition=False):
     if target() == 'healthcare':
         from .receipts import source_acknowledgements
         envelope['receipt_acknowledgements'] = [{k:_encode(v) for k,v in row.items()} for row in source_acknowledgements(conn, po_id)]
+    if target() == 'life':
+        from SIERRA_LIFE.app.modules.flow.schedule_lines import acknowledgements as schedule_acknowledgements
+        envelope['factory_schedule_amendments']=schedule_acknowledgements(po_id)
+        from SIERRA_LIFE.app.modules.flow.shipping_models import Load
+        envelope['factory_destinations'] = [dict(dispatch=str(d),warehouse=str(w)) for d,w in conn.execute(
+            select(Load.dispatch_id,Load.destination_warehouse_id).where(Load.dispatch_id.in_(graph.get('purchase_order_dispatches',{})),Load.destination_warehouse_id.is_not(None)))]
     session.add(IntercompanyOutbox(event_id=envelope['event_id'], stream=stream, revision=revision,
         destination=envelope['destination'], payload=envelope, signature=sign(envelope)))
     return envelope['event_id']
@@ -299,6 +315,10 @@ def _apply(envelope, signature):
         raise ValueError('The event stream does not match its canonical customer PO identity.')
     if type(envelope.get('revision')) is not int or envelope['revision'] < 1:
         raise ValueError('Invalid integration event revision.')
+    # Same lock ordering as factory actions: serialize before taking an order
+    # or stock row lock. Identity and signature were already verified.
+    from SIERRA_LIFE.app.modules.flow.common import serialize
+    serialize()
     conn.execute(text('select pg_advisory_xact_lock(hashtext(:stream))'), {'stream': envelope['stream']})
     digest = hashlib.sha256(canonical(envelope)).hexdigest()
     previous = session.scalar(select(IntercompanyInbox).where(IntercompanyInbox.event_id == envelope['event_id']))
@@ -329,6 +349,10 @@ def _apply(envelope, signature):
         remote_principals = remote_identities(identity_ids)
         from apex_runtime.historical_actors import inbound_identity_history, preserve_mirror_actor
         repaired_identities,retired_actors=inbound_identity_history(conn,identity_ids)
+
+    from SIERRA_LIFE.app.modules.flow.bridge import match_masters
+    if not envelope.get('transition'):
+        resolved.update(match_masters(conn, by_key, mappings, peer))
 
     def resolve(key):
         if key in resolved: return resolved[key]
@@ -404,6 +428,10 @@ def _apply(envelope, signature):
                         fields[col.name] = allocate_factory_po_reference(conn)
                     else:
                         fields[col.name] = _next_reference(conn, {'supplier_ref':'SUP','item_ref':'ITM','response_ref':'SPR','dispatch_ref':'DSP','ready_ref':'RTS','batch_ref':'RTD'}.get(col.name, fields[col.name]))
+            if name == 'items' and not envelope.get('transition'):
+                # Missing code: retain the PO's required item FK as an unclassified
+                # mirror. Never create a finished product or infer one by NUPCO.
+                fields['nupco_code'] = None
             historical_allocation_dispatch = None
             if envelope.get('transition') and name == 'purchase_order_dispatches' and fields.get('is_active') is False:
                 fields['is_active'] = True
@@ -420,7 +448,7 @@ def _apply(envelope, signature):
                 conn.execute(db.metadata.tables['purchase_order_dispatches'].update().where(
                     db.metadata.tables['purchase_order_dispatches'].c.id == historical_allocation_dispatch).values(is_active=False))
             resolved[key] = int(local_id)
-            if origin != local_instance:
+            if origin != local_instance and (name != 'items' or envelope.get('transition')):
                 conn.execute(IntercompanyMapping.__table__.insert().values(origin_instance=origin,
                     table_name=name, external_id=external, local_id=local_id))
         visiting.remove(key)
@@ -457,7 +485,22 @@ def _apply(envelope, signature):
         from SIERRA_LIFE.app.modules.factory.departments import route_order_lines
         ensure_customer_order_identity(session, po_id, envelope['order'][0],
             int(envelope['order'][1]), by_key[order_key]['fields']['po_ref'])
-        route_order_lines(po_id)
+        # Only legacy requests retain the old categorical department router.
+        # FactoryFlow routes each new PO line through the product's saved line.
+        if envelope.get('transition'):
+            route_order_lines(po_id)
+        else:
+            from SIERRA_LIFE.app.modules.flow.bridge import managed, snapshot, publish
+            from SIERRA_LIFE.app.modules.flow.request_queue import can_route_unanswered
+            if order_key not in mappings or managed(po_id) or can_route_unanswered(po_id):
+                snapshot(po_id, envelope, by_key, resolved)
+                session.expire_all()
+                from SIERRA_LIFE.app.modules.flow.orders import intake
+                intake(po_id)
+                publish(po_id)
+                session.flush()
+            else:
+                route_order_lines(po_id)
     # Recompute display status through the existing canonical calculation, never stock.
     session.expire_all()
     from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder
@@ -485,7 +528,7 @@ def _apply(envelope, signature):
     return 'delivered'
 
 
-def dispatch_pending(limit=50, *, fail_after_apply=False):
+def dispatch_pending(limit=50, *, fail_after_apply=False, manual=False):
     """Bounded worker; duplicate delivery after a lost acknowledgement is safe."""
     from flask import has_request_context
     if has_request_context():
@@ -493,18 +536,27 @@ def dispatch_pending(limit=50, *, fail_after_apply=False):
         application = current_app._get_current_object()
         def isolated_delivery():
             with application.app_context():
-                return dispatch_pending(limit, fail_after_apply=fail_after_apply)
+                return dispatch_pending(limit, fail_after_apply=fail_after_apply, manual=manual)
         with ThreadPoolExecutor(max_workers=1) as pool:
             return pool.submit(isolated_delivery).result()
+    # Recover bounded reminder status after historical dispatch backfill as well
+    # as current changes. This worker owns independent local transactions.
+    from ..modules.flow.delivery import publish_pending_status
+    publish_pending_status(min(10,max(1,limit)))
     results = {'delivered': 0, 'failed': 0}
-    # A web admin request uses independent app contexts for delivery, never rebinds its session.
-    app = current_app._get_current_object()
+    from apex_runtime import order_delivery
     for source_name in (target(),):
+        if source_name=='life':
+            try:
+                from SIERRA_LIFE.app.modules.flow.schedule_lines import publish_existing
+                publish_existing(min(limit,20))
+            except Exception:
+                db.session.rollback()
+                current_app.logger.exception('Schedule reconciliation publishing halted; existing deliveries remain available.')
+                results['failed'] += 1
         try:
             with new_session(source_name) as source:
-                ids = list(source.execute(select(IntercompanyOutbox.id, IntercompanyOutbox.event_id,
-                    IntercompanyOutbox.payload['protocol'].astext.label('protocol')).where(IntercompanyOutbox.acknowledged_at.is_(None))
-                    .order_by(IntercompanyOutbox.attempts, IntercompanyOutbox.id).limit(limit)))
+                ids = list(source.execute(order_delivery.pending(IntercompanyOutbox, limit, manual)))
         except Exception:
             current_app.logger.exception('Intercompany source queue unavailable: %s', source_name)
             results['failed'] += 1
@@ -522,22 +574,25 @@ def dispatch_pending(limit=50, *, fail_after_apply=False):
                 continue
             with new_session(source_name) as source:
                 row = source.scalar(select(IntercompanyOutbox).where(IntercompanyOutbox.id==identifier).with_for_update(skip_locked=True))
-                if row is None or row.acknowledged_at: continue
+                if row is None or not order_delivery.ready(source, IntercompanyOutbox, row, utcnow(), manual):
+                    continue
                 row.attempts += 1
                 try:
-                    # New app context has its own scoped session even when invoked by Admin Retry.
-                    from flask import has_request_context, g
-                    saved = getattr(g, 'business_database', None) if has_request_context() else None
                     from SIERRA_LIFE.app.federation.transport import remote_call
-                    acknowledgement = remote_call('events', {'envelope':row.payload, 'signature':row.signature})
+                    payload = {'envelope': row.payload, 'signature': row.signature}
+                    if protocol is None:
+                        from .return_orders import delivery_packet
+                        payload = delivery_packet(source, row)
+                    acknowledgement = remote_call('events', payload)
                     if acknowledgement.get('event_id') != row.event_id or acknowledgement.get('status') not in {'delivered','duplicate'}:
                         raise ValueError('Invalid delivery acknowledgement; retry is required.')
                     if fail_after_apply: raise RuntimeError('Simulated lost acknowledgement after destination commit.')
-                    row.acknowledged_at = utcnow(); row.last_error = None; results['delivered'] += 1
+                    row.acknowledged_at = utcnow()
+                    row.retry_after = row.last_error = None
+                    row.review_required = False
+                    results['delivered'] += 1
                 except Exception as exc:
-                    # No connection URLs, passwords or payloads appear in the UI error.
-                    row.last_error = str(exc)[:400] if isinstance(exc,(ValueError,RuntimeError)) else type(exc).__name__ + ': destination transaction rolled back; inspect local server logs.'
-                    current_app.logger.exception('Intercompany event delivery failed: %s', row.event_id)
+                    order_delivery.failed(row, exc, utcnow())
                     results['failed'] += 1
                 source.commit()
     return results

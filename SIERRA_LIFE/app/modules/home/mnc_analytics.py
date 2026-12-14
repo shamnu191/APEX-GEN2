@@ -1,4 +1,5 @@
 from __future__ import annotations
+from ..inventory.stock_display import stock_issue_filter
 from SIERRA_LIFE.app.modules.operations.closure import open_po_predicate
 
 """Business-first APEX Home analytics.
@@ -507,7 +508,7 @@ def expiry_stock_subquery(spec: dict, name: str="mnc_expiry_stock"):
     sfda=str((spec.get("config") or {}).get("sfda_status") or "").upper()
     flag=str((spec.get("config") or {}).get("flag_status") or "").upper()
     if sfda in {"CLEARED","PENDING"}: stmt=stmt.where(InventoryReceipt.sfda_status==sfda)
-    if flag in {"CLEAR","ACTIVE","RESOLVED"}: stmt=stmt.where(InventoryReceipt.stock_issue_status==flag)
+    if flag in {"CLEAR","ACTIVE","RESOLVED"}: stmt=stmt.where(stock_issue_filter(flag))
     return stmt.group_by(InventoryReceipt.item_id).subquery(name)
 
 

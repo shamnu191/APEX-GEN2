@@ -62,8 +62,8 @@
     text($('spfDoeValue'), money(line.doe_value));
     $('spfSummary').hidden = false;
     root.querySelectorAll('[data-doe-money]').forEach(node => { node.hidden = !permissions.view_doe_money; });
-    $('spfRecordDoe').hidden = !permissions.post_doe || !line.is_open;
-    $('spfRecordDoe').disabled = Number(line.remaining_qty) <= 0;
+    $('spfRecordDoe').hidden = !permissions.post_doe || !line.doe_eligible;
+    $('spfRecordDoe').disabled = Number(line.doe_balance) <= 0;
     $('spfAddPenalty').hidden = !permissions.manage_penalties;
     const tbody = $('spfDoeRows'); tbody.replaceChildren();
     for (const entry of data.doe_entries || []) {
@@ -79,7 +79,7 @@
       if (entry.reversal) notes.append(el('p', `Reversal: ${entry.reversal.reason}`, 'spf-note'), el('small', `Reversed ${day(entry.reversal.created_at)}`));
       row.append(notes);
       const action = el('td');
-      if (permissions.reverse_doe && line.is_open && entry.status === 'POSTED') {
+      if (permissions.reverse_doe && line.doe_eligible && entry.status === 'POSTED') {
         const button = el('button', 'Reverse', 'btn btn-secondary btn-small'); button.type = 'button';
         button.addEventListener('click', () => {
           open($('spfReverseDialog'), {entry});
@@ -148,10 +148,10 @@
   }
 
   $('spfRecordDoe').addEventListener('click', () => {
-    if (!current?.permissions.post_doe || !current.line.is_open) return;
+    if (!current?.permissions.post_doe || !current.line.doe_eligible) return;
     open($('spfDoeDialog'));
-    text($('spfDoeRemaining'), fmt(current.line.remaining_qty));
-    $('spfDoeForm').elements.quantity.max = String(current.line.remaining_qty);
+    text($('spfDoeRemaining'), fmt(current.line.doe_balance));
+    $('spfDoeForm').elements.quantity.max = String(current.line.doe_balance);
     $('spfEntryValue').textContent = '—';
   });
   $('spfDoeForm').addEventListener('input', () => {
@@ -175,7 +175,7 @@
   });
   $('spfReverseForm').addEventListener('submit', event => {
     event.preventDefault(); const form = event.currentTarget, state = states.get($('spfReverseDialog'));
-    if (!current?.permissions.reverse_doe || !current.line.is_open || !state?.entry || !form.reportValidity()) return;
+    if (!current?.permissions.reverse_doe || !current.line.doe_eligible || !state?.entry || !form.reportValidity()) return;
     save($('spfReverseDialog'), endpoint(root.dataset.reverseUrl, state.entry.id), {reason: form.elements.reason.value.trim()}, 'DOE reversed successfully.');
   });
   function openPenalty(record = null) {

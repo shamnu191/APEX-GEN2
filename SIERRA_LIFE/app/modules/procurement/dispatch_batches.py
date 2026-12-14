@@ -22,7 +22,7 @@ class DispatchBatchValidationError(ValueError):
     pass
 
 
-def normalize_dispatch_batches(rows, *, dispatch_qty, required=True):
+def normalize_dispatch_batches(rows, *, dispatch_qty, required=True, released_production=False):
     """Return a bounded JSON-safe, exact-integer lot breakdown for review/signing."""
     try:
         expected = exact_qty(dispatch_qty, "Dispatch Quantity", positive=True)
@@ -56,7 +56,7 @@ def normalize_dispatch_batches(rows, *, dispatch_qty, required=True):
             except ValueError:
                 raise DispatchBatchValidationError(f"Batch {index}: enter a valid {label} Date.") from None
         from apex_runtime.business_dates import batch_dates
-        try:batch_dates(days['mfg_date'],days['exp_date'])
+        try:batch_dates(days['mfg_date'],days['exp_date'],released_production=released_production)
         except ValueError as error:raise DispatchBatchValidationError(f"Batch {index}: {error}") from None
         if number in seen:
             raise DispatchBatchValidationError(f"Batch {index}: combine repeated Batch Number {number} within this Ready entry.")
@@ -70,7 +70,7 @@ def normalize_dispatch_batches(rows, *, dispatch_qty, required=True):
     return clean
 
 
-def persist_dispatch_batch_groups(groups):
+def persist_dispatch_batch_groups(groups, *, released_production=False):
     """Persist all approved source lots with grouped parent/lineage lookups.
 
     Each group carries a saved Dispatch Line, normalized batch list and optional
@@ -135,7 +135,7 @@ def persist_dispatch_batch_groups(groups):
                 raise DispatchBatchValidationError("Ready, PO Line and Item lineage differ for these Batch Details.")
             allocation_id = int(allocation.id)
             expected = int(allocation.quantity)
-        clean = normalize_dispatch_batches(group.get("batches"), dispatch_qty=expected)
+        clean = normalize_dispatch_batches(group.get("batches"), dispatch_qty=expected, released_production=released_production)
         key = (int(line.id), allocation_id)
         if key in used_sources:
             raise DispatchBatchValidationError("Batch Details already exist for this Dispatch source.")

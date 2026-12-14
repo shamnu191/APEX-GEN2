@@ -14,6 +14,9 @@ class PermissionDefinition:
 
 # Stable internal keys. Display labels may change without changing persisted access.
 PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
+    PermissionDefinition('warehouse_gl','GL — View / Create','WAREHOUSE'),
+    PermissionDefinition('gl_print','GL — Preview / Print','WAREHOUSE'),
+    PermissionDefinition('gl_void','GL — Void Document','WAREHOUSE'),
     PermissionDefinition('inventory_expired_return', 'Expired Return — View', 'WAREHOUSE'),
     PermissionDefinition('inventory_expired_return_create', 'Expired Return — Create / Review', 'WAREHOUSE'),
     PermissionDefinition('inventory_expired_return_confirm', 'Expired Return — Confirm Physical Receipt', 'WAREHOUSE'),
@@ -418,6 +421,9 @@ _policy("procurement.mark_po_line_ready", edit=("procurement_purchase_orders",))
 
 for ep in ("procurement.my_orders", "procurement.my_order_details", "procurement.my_order_preview", "procurement.order_status"):
     _policy(ep, view=("procurement_my_orders",))
+_policy("procurement.factory_decision", edit=("procurement_my_orders", "procurement_create_po", "procurement_purchase_orders"))
+_ENDPOINT_POLICIES["procurement.factory_language"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
+_policy("procurement.factory_export", view=("procurement_my_orders",))
 _policy("procurement.request_cancellation_page", get_edit=("procurement_my_orders",))
 _policy("procurement.request_cancellation", edit=("procurement_my_orders",))
 for ep in ("procurement_returned.editor", "procurement_returned.state", "procurement_returned.items"):
@@ -769,3 +775,16 @@ _policy('locations.upload_preview',get_edit=('locations',))
 _policy("invoices.api_remarks_read",view=("invoices",))
 _policy("invoices.api_remark_edit",edit=("invoices_remarks",))
 _policy("invoices.api_remark_remove",edit=("invoices_remarks",))
+
+_policy('procurement.factory_delivery_request',edit=('procurement_my_orders',))
+_policy('procurement.factory_delivery_view',view=('procurement_my_orders','procurement_purchase_orders','procurement_open_orders','procurement_pending_orders',))
+
+# Warehouse GL rights never grant canonical ASN creation/allocation rights.
+for _ep in ('index','records','orders','lines','batches','detail'):
+    _policy('guarantee_letters.'+_ep,view=('warehouse_gl',))
+_policy('guarantee_letters.new',get_edit=('warehouse_gl',))
+for _ep in ('review','asn_review','saved_asn_review','create','add_asn'):
+    _policy('guarantee_letters.'+_ep,edit=('warehouse_gl',))
+for _ep in ('preview','download'):
+    _policy('guarantee_letters.'+_ep,view=('gl_print',))
+_policy('guarantee_letters.void',edit=('gl_void',))

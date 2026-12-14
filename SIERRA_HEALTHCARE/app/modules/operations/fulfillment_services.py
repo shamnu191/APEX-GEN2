@@ -90,11 +90,21 @@ def get_line(actor, line_id, *, lock=False):
     return line
 
 
-def _require_open(line):
-    if not line.is_active or line.is_cancelled or line.order.is_closed or line.order.po_status != 'Active':
-        raise FulfillmentConflict("This PO or line is closed, cancelled or removed. Use the authorized PO workflow before posting DOE.")
-    if line.line_type != "NORMAL" or not line.item_id or line.item is None:
-        raise FulfillmentValidationError("DOE requires an active normal Sales PO line linked to its canonical Item.")
+def _doe_eligible(line):
+    # Removed records remain read-only. Cancellation is the DOE business state,
+    # including an otherwise closed or inactive parent PO kept for history.
+    return bool(line.is_active and line.is_cancelled and line.line_type == "NORMAL" and line.item_id)
+
+
+def _require_cancelled(line):
+    if not _doe_eligible(line) or line.item is None:
+        raise FulfillmentConflict("DOE requires a cancelled normal Sales PO line linked to its canonical Item. Removed lines are read-only.")
+
+
+def _doe_balance(line, snap):
+    # Cancelled lines have zero operational demand. Their retained fulfilment
+    # balance is still the authoritative limit for DOE and its corrections.
+    return snap.historical_remaining_qty if line is not None and line.is_cancelled else snap.remaining_qty
 
 
 def _data(payload, allowed):
@@ -156,7 +166,7 @@ def calculate_doe_value(quantity, rate):
 
 def validate_doe_capacity(line, snap, pending, quantity):
     """Canonical fulfilment guard, also used for an Excel target's final state."""
-    capacity = snap.bookable_qty - max(0, int(pending) - snap.on_hold_qty)
+    capacity = _doe_balance(line, snap) - snap.delivered_uninvoiced_qty - max(0, int(pending) - snap.on_hold_qty)
     if quantity > capacity:
         raise FulfillmentConflict(f"DOE Quantity exceeds the eligible fulfilment balance of {max(0, capacity):,}. "
             f"Effective invoiced: {snap.invoiced_qty:,}; delivered: {int(getattr(line, 'delivered', 0) or 0):,}; "
@@ -226,7 +236,7 @@ def post_doe(actor, line_id, payload):
     prior = _prior(SalesDOEEntry, actor, token, digest)
     if prior is not None:
         return prior, False
-    _require_open(line)
+    _require_cancelled(line)
     try:
         expected_update = datetime.fromisoformat(str(payload.get("updated_at") or "").replace("Z", "+00:00"))
         current_update = line.updated_at
@@ -254,7 +264,7 @@ def post_doe(actor, line_id, payload):
         payload_digest=digest)
     _touch([line], actor, at)
     row = _append_doe_entries(actor, [{'values': values, 'metadata': {'remaining_before': snap.remaining_qty,
-        'remaining_after': snap.remaining_qty - quantity}}], at=at)[0]
+        'remaining_after': snap.remaining_qty, 'doe_balance_before': _doe_balance(line, snap), 'doe_balance_after': _doe_balance(line, snap) - quantity}}], at=at)[0]
     return row, True
 
 
@@ -274,9 +284,9 @@ def reverse_doe(actor, entry_id, payload):
     existing = db.session.scalar(select(SalesDOEReversal).where(SalesDOEReversal.doe_entry_id == entry.id))
     if existing is not None:
         raise FulfillmentConflict("This DOE transaction has already been reversed. Its authoritative history is unchanged.")
-    _require_open(line)
+    _require_cancelled(line)
     snap = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
-    if snap.doe_qty < entry.quantity or snap.remaining_qty < 0:
+    if snap.doe_qty < entry.quantity or _doe_balance(line, snap) < 0:
         raise FulfillmentConflict("The line has inconsistent fulfilment or commitment quantities. Review those records before reversing DOE.")
     at = utcnow()
     _touch([line], actor, at)
@@ -284,7 +294,7 @@ def reverse_doe(actor, entry_id, payload):
         submission_token=token, payload_digest=digest), 'reference': entry.doe_reference,
         'metadata': {'operations_order_id': line.operations_order_id, 'operations_order_line_id': line.id,
             'quantity': entry.quantity, 'remaining_before': snap.remaining_qty,
-            'remaining_after': snap.remaining_qty + entry.quantity}}], at=at)[0]
+            'remaining_after': snap.remaining_qty, 'doe_balance_before': _doe_balance(line, snap), 'doe_balance_after': _doe_balance(line, snap) + entry.quantity}}], at=at)[0]
     return row, entry, True
 
 
@@ -324,8 +334,8 @@ def apply_import_doe_plans(stages, *, actor, batch, reason=None):
         line = lines[int(stage.operations_line_id)]
         if current.get(int(line.id), []) != plan['entries']:
             raise FulfillmentConflict('The DOE ledger changed after comparison. No partial DOE changes were saved; compare this workbook again.')
-        if not line.is_active or line.is_cancelled or line.is_closed or line.po_status != 'Active' or line.line_type != 'NORMAL' or not line.item_id:
-            raise FulfillmentConflict('DOE requires an active normal Sales PO line. Compare its current status again.')
+        if not _doe_eligible(line):
+            raise FulfillmentConflict('DOE requires a cancelled normal Sales PO line. Compare its current status again.')
         evidence = dict(import_batch_id=str(batch.id), import_row_id=str(stage.id), import_reference=batch.reference,
             source='Sales PO Excel Upload', source_row=stage.excel_row, reason=reason,
             operations_order_id=str(line.operations_order_id), operations_order_line_id=str(line.id),
@@ -468,7 +478,7 @@ def line_history(actor, line_id):
         "quantity": snap.quantity, "remaining_qty": snap.remaining_qty, "doe_qty": snap.doe_qty,
         "doe_value": str(summary.doe_value) if money else None,
         "doe_unit_price_difference": str(summary.doe_unit_price_difference) if money and summary.doe_unit_price_difference is not None else None,
-        "updated_at": line.updated_at.isoformat(), "is_open": bool(line.is_active and not line.is_cancelled and not line.order.is_closed and line.order.po_status == 'Active' and line.line_type == "NORMAL" and line.item_id)},
+        "updated_at": line.updated_at.isoformat(), "doe_eligible": _doe_eligible(line), "doe_balance": _doe_balance(line, snap), "is_open": bool(line.is_active and not line.is_cancelled and not line.order.is_closed and line.order.po_status == 'Active' and line.line_type == "NORMAL" and line.item_id)},
         "doe_entries": [{"id": str(entry.id), "doe_reference": entry.doe_reference,
             "quantity": entry.quantity, "unit_price_difference": str(entry.unit_price_difference) if money else None,
             "doe_value": str(entry.doe_value) if money else None, "effective_date": entry.effective_date.isoformat(),

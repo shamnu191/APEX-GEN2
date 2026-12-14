@@ -171,6 +171,11 @@ def operate(operation,payload):
         from apex_runtime.pairing import apply_response
         return apply_response(payload)
     if operation=='events':
+        if payload.get('envelope', {}).get('protocol') == 'flow-v1':
+            from apex_runtime.flow_exchange import receive
+            from SIERRA_HEALTHCARE.app.independent import integration
+            from SIERRA_HEALTHCARE.app.modules.procurement.factory_progress import incoming
+            return receive(integration, payload['envelope'], payload['signature'], incoming)
         if payload.get('envelope', {}).get('protocol') == 'access-v1':
             from apex_runtime.access_exchange import apply
             return apply(payload['envelope'],payload['signature'])
@@ -192,7 +197,7 @@ def operate(operation,payload):
         return {'events':[{'event_id':r.event_id,'attempts':r.attempts,'error':r.last_error,'destination':r.destination} for r in rows]}
     if operation=='queue/retry':
         from SIERRA_HEALTHCARE.app.independent.integration import dispatch_pending
-        return dispatch_pending(min(100,max(1,int(payload.get('limit',20)))))
+        return dispatch_pending(min(100,max(1,int(payload.get('limit',20)))), manual=True)
     if here=='healthcare':
         if operation=='identity/admin-repair/source':
             from apex_runtime.admin_identity_repair import source_response as admin_identity_source
@@ -200,6 +205,12 @@ def operate(operation,payload):
         if operation=='identity/repair/source':
             from apex_runtime.identity_repair import source_response
             return source_response(payload)
+        if operation=='factory/destinations':
+            from .factory_destinations import lookup
+            return lookup(payload)
+        if operation=='identity/life-staff':
+            from .line_staff import staff_page
+            return staff_page(payload)
         if operation=='identity/users':
             ids=payload.get('ids',[])
             if not isinstance(ids,list) or len(ids)>1000 or any(type(x) is not int or x<=0 for x in ids):raise RemoteError('Invalid bounded identity lookup.',400)

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, union_all
 
 from SIERRA_LIFE.app.extensions import db
 from SIERRA_LIFE.app.modules.delivery_requests.models import (
@@ -40,7 +40,16 @@ def active_booked_qty_subquery(name: str = "active_booked_qty", *, line_ids=None
     )
     if line_ids is not None:
         stmt = stmt.where(OperationsBooking.operations_entry_id.in_(line_ids))
-    return stmt.subquery(name)
+    # Manufacturing commitments are stored on the existing Sales line, with
+    # their exact schedule ledger in flow_production_order. The factory service
+    # synchronizes these columns under the same transaction as every transition.
+    from ..flow.models import Work
+    factory=select(Work.sales_line_id.label('operations_order_line_id'),
+        func.coalesce(OperationsOrderLine.booked,0).label('booked_qty')).join(OperationsOrderLine,
+            OperationsOrderLine.id==Work.sales_line_id)
+    if line_ids is not None:factory=factory.where(Work.sales_line_id.in_(line_ids))
+    source=union_all(stmt,factory).subquery(name+'_sources')
+    return select(source.c.operations_order_line_id,func.sum(source.c.booked_qty).label('booked_qty')).group_by(source.c.operations_order_line_id).subquery(name)
 
 
 def active_on_hold_qty_subquery(name: str = "active_on_hold_qty", *, line_ids=None):

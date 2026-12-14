@@ -26,6 +26,8 @@ class IntercompanyOutbox(db.Model):
     acknowledged_at = db.Column(DateTime(timezone=True))
     attempts = db.Column(Integer, default=0, nullable=False)
     last_error = db.Column(Text)
+    retry_after = db.Column(DateTime(timezone=True))
+    review_required = db.Column(Boolean, server_default=text('false'), nullable=False)
     # Durable shipment command acknowledgement; ordinary order events stay NULL.
     result_payload = db.Column(JSONB)
 

@@ -1,13 +1,14 @@
 <!doctype html>
 <html lang="en" data-theme="{{ appearance_theme|lower }}" data-workspace="{{ workspace_key|default('healthcare') }}">
 <head>
-  <meta name="apex-release" content="0287">
+  <meta name="apex-release" content="0312">
   {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/preview_guard.js') }}" data-preview-module="{{ url_for('static',filename='js/preview_loading.js') }}"></script>{% endif %}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   {% include 'components/quick_modules_bootstrap.html' %}
   {% include 'components/page_info_bootstrap.html' %}
+  {% if request.blueprint == 'procurement' %}<link rel="stylesheet" href="{{url_for('static',filename='css/customer_factory.css')}}?v=0312">{% endif %}
   <link rel="stylesheet" href="{{ url_for('static',filename='css/page_info.css') }}?v=0282">
   {% include 'workspaces/_switch_bootstrap.html' %}
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
@@ -94,7 +95,7 @@
   {% if current_user.is_authenticated %}{% include 'components/activity_panels.html' %}{% endif %}
   {% if current_user.is_authenticated %}
   <script>window.APEX_BROWSER_CACHE_CONFIG={{ {'sessionUrl':workspace_url_for('browser_cache.session_context'),'lookupBase':url_for('browser_cache.lookup',dataset='__dataset__')|replace('__dataset__',''),'logoutPath':url_for('auth.logout'),'workspace':workspace_key,'businessPolicies':business_cache_public_policies|default([]),'revisionsUrl':workspace_url_for('browser_cache.business_revisions')}|tojson }};</script>
-  <script src="{{ url_for('static', filename='js/browser_cache.js') }}?v=0304" defer></script>
+  <script src="{{ url_for('static', filename='js/browser_cache.js') }}?v=0311" defer></script>
   {% endif %}
   <script src="{{ url_for('static', filename='js/explicit_results.js') }}?v=0281" defer></script>
   <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0282" defer></script>

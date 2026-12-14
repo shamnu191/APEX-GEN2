@@ -23,7 +23,7 @@ from flask_wtf.csrf import generate_csrf
 from itsdangerous import BadData, URLSafeTimedSerializer
 from sqlalchemy import bindparam, event, text
 
-SCHEMA = '0304.1'
+SCHEMA = '0321.1'
 MAX_CURSOR = 6000  # below Gunicorn/ingress per-header limits
 MAX_ROWS = 500
 MAX_AGE = 86400
@@ -56,11 +56,64 @@ def _signer():
 
 def _policies(workspace, app=None):
     policies = registry()['workspaces'][workspace]['policies']
+    if workspace == 'healthcare':
+        # These local records are independently persistent. Do not rely on a
+        # progress snapshot or dispatch row also being touched to invalidate
+        # approved amendments, customer requests or receiving destinations.
+        dependencies = {
+            key: ('customer_factory_amendment', 'customer_factory_delivery_request',
+                  'customer_factory_schedule_amendment', 'customer_factory_schedule_line')
+            for key in ('procurement.my_orders', 'procurement.my_order_details',
+                        'procurement.my_order_preview', 'procurement.pending_orders',
+                        'procurement.open_orders', 'procurement.po_details')
+        }
+        for endpoints, sources in (
+            (('procurement.purchase_orders', 'procurement.po_details', 'procurement.open_orders',
+              'shipments.upcoming_shipments', 'warehouse_receipts.list_receipts'),
+             ('customer_factory_schedule_amendment', 'customer_factory_schedule_line')),
+            (('asn_booking.index', 'asn_booking.details', 'operations.booked_qty'),
+             ('healthcare_guarantee_letter_asns', 'healthcare_guarantee_letter_asn_allocations')),
+            (('warehouse_receipts.list_receipts', 'local_factory_receiving.local_order_details'),
+             ('factory_dispatch_destination', 'warehouses')),
+        ):
+            for endpoint in endpoints:
+                # A view can depend on more than one relationship family.
+                # Adding receiving destinations must not discard its schedule
+                # clocks, or leave a previously cached request/approval stale.
+                dependencies[endpoint] = set(dependencies.get(endpoint, ())) | set(sources)
+        policies = {key: dict(policy, sources=sorted(set(policy['sources']) |
+                    set(dependencies.get(key, ())))) if key in dependencies else policy
+                    for key, policy in policies.items()}
     app=app or (current_app if has_app_context() else None)
     if app is not None:
         extra=app.extensions.get('apex_business_cache_registered',{}).get(workspace,{})
         if extra:
-            return {**policies,**extra}
+            merged = {**policies,**extra}
+            if workspace == 'life' and 'flow.orders' in extra:
+                from SIERRA_LIFE.app.modules.flow.material_inventory import CACHE_COMMITMENT_SOURCES
+                for key in ('inventory.list_inventory','inventory.inventory_summary',
+                            'inventory.inventory_summary_details','inventory.inventory_details','inventory.item_analysis'):
+                    if key in merged:
+                        deps={'flow_raw_lot','flow_production_booking','flow_production_order','flow_reservation',
+                              'flow_item','item_measurement_units','locations','warehouses','inventory_receipts',
+                              'inventory_receipt_locations','stock_activities','inventory_stock_removals'}
+                        deps.update(CACHE_COMMITMENT_SOURCES)
+                        merged[key]=dict(merged[key],sources=sorted(set(merged[key]['sources'])|deps),
+                                         requires_window_authorization=True)
+                        # Reviewed display fields only. The action context and
+                        # its live quantity/permission checks remain no-store.
+                        catalog = registry()['workspaces']['life']
+                        approved = set(merged[key].get('fields', ()))
+                        if 'fields' not in merged[key]:
+                            approved.update(catalog['common_fields'])
+                            approved.update(catalog['fields'][merged[key]['fields_profile']])
+                        merged[key]['fields'] = sorted(approved | {'stock_issue_is_control', 'stock_actions_url'})
+                for key in ('factory.order_requests','factory.confirmed_orders','operations.order_tracking'):
+                    if key in policies:
+                        sources = set(policies[key]['sources']) | set(extra['flow.orders']['sources'])
+                        merged[key] = dict(policies[key], sources=sorted(sources), factory_scope=True,
+                                           requires_window_authorization=True)
+            return merged
     return policies
 
 
@@ -118,17 +171,19 @@ def _source_versions(db, sources):
     if set(found) != set(sources):
         raise RuntimeError('Business cache schema is incomplete. Run the reviewed workspace migration.')
     if 'delivery_request_offers' in sources:
-        # Reservation reads stop counting an offer at its stored deadline even
-        # before the scheduler persists expiry. Two indexed status/date probes
-        # change this token exactly when the next active deadline passes.
-        deadline=db.session.scalar(text("""SELECT min(expires_at)::text FROM (
-            (SELECT expires_at FROM delivery_request_offers
-             WHERE status='AWAITING_RESPONSE' AND expires_at>CURRENT_TIMESTAMP ORDER BY expires_at LIMIT 1)
-            UNION ALL
-            (SELECT expires_at FROM delivery_request_offers
+        # Match each workspace's existing active-offer predicate. Healthcare
+        # has removal-review holds; Life has no removal-run column or workflow.
+        # Indexed status/date probes advance the token at the next deadline.
+        probes = ["""(SELECT expires_at FROM delivery_request_offers
+             WHERE status='AWAITING_RESPONSE' AND expires_at>CURRENT_TIMESTAMP
+             ORDER BY expires_at LIMIT 1)"""]
+        offers = db.metadata.tables['delivery_request_offers']
+        if 'inventory_removal_run_id' in offers.c:
+            probes.append("""(SELECT expires_at FROM delivery_request_offers
              WHERE status='CHANGES_REQUESTED' AND inventory_removal_run_id IS NOT NULL
-               AND expires_at>CURRENT_TIMESTAMP ORDER BY expires_at LIMIT 1)
-        ) upcoming"""))
+               AND expires_at>CURRENT_TIMESTAMP ORDER BY expires_at LIMIT 1)""")
+        deadline=db.session.scalar(text('SELECT min(expires_at)::text FROM (' +
+            ' UNION ALL '.join(probes) + ') upcoming'))
         found['__offer_deadline__']=deadline or ''
     return found
 
@@ -143,6 +198,8 @@ def _security_versions(namespace, workspace):
     db = _module(namespace, 'extensions').db
     sources = set(registry()['workspaces'][workspace]['security_sources']) - {
         'users','user_module_permissions','user_submodule_grants','user_workspace_access_states'}
+    if workspace=='life' and 'flow.orders' in _policies(workspace):
+        sources.update(('flow_profile','flow_team_access','flow_customer_access','flow_line','flow_item'))
     # Account flags are already read from this user's current login; hash only
     # this user's canonical grants, not every user's login/theme timestamps.
     from .user_access import local_grants
@@ -161,8 +218,8 @@ def augment_context(context, namespace, workspace):
     """Only called after the workspace's existing live session authorization."""
     result = dict(context)
     result.update(schema=SCHEMA, dataset_version=304, version=304,
-                  max_bytes=500*1024*1024, default_max_bytes=50*1024*1024,
-                  capacity_options_mb=[10,25,50,100,250,500])
+                  max_bytes=10*1024*1024*1024, default_max_bytes=10*1024*1024*1024,
+                  capacity_options_mb=[10,25,50,100,250,500,1024,2048,5120,10240])
     result.pop('max_queries', None)
     result.pop('max_entries', None)
     result.pop('business_policies',None)
@@ -284,7 +341,7 @@ _SMART_SOURCES = {
 
 def _query_policy(policy):
     """Metadata drafts depend on master relationships, never stock ledgers."""
-    if (request.args.get('_smart')=='1' and request.args.get('_facets')=='1'
+    if (not policy.get('factory_scope') and request.args.get('_smart')=='1' and request.args.get('_facets')=='1'
         and policy['endpoint'] in _SMART_SOURCES):
         return {**policy,'sources':list(_SMART_SOURCES[policy['endpoint']])}
     return policy
@@ -504,16 +561,22 @@ def install(app, db, namespace, workspace):
                     if not context.get('enabled') or not context.get('business_cache_available'):
                         return view(*args,**kwargs)
                     identity=_request_identity(context,policy)
-                    versions=_source_versions(db,policy['sources'])
-                    revision=_revision(db,policy,versions)
-                    previous=_read_receipt(request.headers.get('X-APEX-Business-Cursor',''),identity)
-                    if previous and previous.get('revision')==revision and request.if_none_match.contains(previous.get('etag','')):
-                        response=make_response('',304)
-                        return _headers(response,context,policy,revision,request.headers['X-APEX-Business-Cursor'],previous['etag'])
-                    if (previous and request.if_none_match.contains(previous.get('etag',''))
-                        and _unchanged_detail(db,policy,previous,versions)):
-                        receipt=_signer().dumps({**previous,'revision':revision,'versions':versions})
-                        return _headers(make_response('',304),context,policy,revision,receipt,previous['etag'])
+                    # Optional cache metadata must not leave PostgreSQL's
+                    # transaction aborted before the authoritative view runs.
+                    # Preserve any earlier request work outside this savepoint.
+                    with db.session.begin_nested():
+                        versions=_source_versions(db,policy['sources'])
+                        revision=_revision(db,policy,versions)
+                        previous=_read_receipt(request.headers.get('X-APEX-Business-Cursor',''),identity)
+                        if previous and previous.get('revision')==revision and request.if_none_match.contains(previous.get('etag','')):
+                            response=make_response('',304)
+                            return _headers(response,context,policy,revision,request.headers['X-APEX-Business-Cursor'],previous['etag'])
+                        if (previous and request.if_none_match.contains(previous.get('etag',''))
+                            and _unchanged_detail(db,policy,previous,versions)):
+                            receipt=_signer().dumps({**previous,'revision':revision,'versions':versions})
+                            return _headers(make_response('',304),context,policy,revision,receipt,previous['etag'])
+                except PermissionError:
+                    return jsonify(ok=False,error='This display is no longer authorized.',purge=True),403
                 except Exception as exc:
                     app.logger.info('Business display cache bypass: endpoint=%s reason=%s',policy['endpoint'],type(exc).__name__)
                     return view(*args,**kwargs)
@@ -524,10 +587,18 @@ def install(app, db, namespace, workspace):
                 if len(body)>policy['max_bytes']:
                     return response
                 try:
+                    with db.session.begin_nested():
+                        current_revision=_revision(db,policy)
+                except PermissionError:
+                    return jsonify(ok=False,error='This display is no longer authorized.',purge=True),403
+                except Exception as exc:
+                    app.logger.info('Business display revision bypass: endpoint=%s reason=%s',policy['endpoint'],type(exc).__name__)
+                    return response
+                try:
                     # A concurrent write during a display read can never certify
                     # that old payload with a newer revision. Discard this cache
                     # attempt; the authoritative response remains usable online.
-                    if revision!=_revision(db,policy):
+                    if revision!=current_revision:
                         return response
                     hashes={}
                     if response.is_json:

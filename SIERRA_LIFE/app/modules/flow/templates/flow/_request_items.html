@@ -1,0 +1,18 @@
+<div class="ff-scroll ff-po-table" data-ff-scroll id="ff-order-scroll-{{active.header}}">
+<table id="ff-review-{{active.header}}" class="ff-table erp-table" data-layout-defaults="source" data-layout-key="flow.order_review" data-layout-label="Review PO Request" data-layout-workspaces="life" data-layout-module="Operations" data-layout-submodule-id="factory.order_requests" data-layout-permissions="factory_order_requests factory_confirmed_orders flow_planner flow_production flow_shipping flow_reports">
+<thead><tr>{% for key,en,ar in [('line','PO line','البند'),('item','Item','الصنف'),('request','Requested','المطلوب'),('coverage','Can produce','المتاح للإنتاج'),('shortage','Shortage','العجز'),('offer','Offered','العرض'),('remarks','Remarks','الملاحظات'),('action','Action','الإجراء')] %}<th data-layout-column="{{key}}" data-layout-label="{{en}}" data-layout-required="{{'true' if key in ('item','action') else 'false'}}">{{tr(en,ar)}}</th>{% endfor %}</tr></thead>
+<tbody>{% for w in rows.items %}{% set r=review[w.id] %}
+<tr id="ff-order-{{w.id}}"><td data-layout-column="line">{{w.po_line.line_number}}</td>
+<td data-layout-column="item"><button type="button" class="ff-item-open" id="ff-expand-{{w.id}}" data-ff-expand="ff-extra-{{w.id}}" aria-expanded="false" aria-controls="ff-extra-{{w.id}}">{{w.item.item_name}}</button><small>{{w.item.item_code}} · {{w.item.uom_display}} · {{w.child.reference if w.child else '—'}}</small>
+{% if w.error %}<small class="ff-error">{{problem(w.error)}}</small>{% endif %}</td>
+<td data-layout-column="request" class="qty">{{'{:,}'.format(w.requested_qty)}}<small>{{w.po.order_planned_etd|business_date if w.po.order_planned_etd else '—'}}</small></td>
+<td data-layout-column="coverage" class="qty">{{'—' if w.error else '{:,}'.format(w.can_produce)}}</td>
+<td data-layout-column="shortage" class="qty">{{'—' if r.shortage is none else '{:,}'.format(r.shortage)}}</td>
+<td data-layout-column="offer" class="qty">{% if r.change %}{{'{:,}'.format(r.change.proposed_qty)}}{% if r.schedules|length==1 %}<small>{{r.schedules[0].due_date|business_date}}</small>{% elif r.schedules %}<button type="button" class="ff-item-open" aria-expanded="false" data-ff-expand="ff-extra-{{w.id}}">{{r.schedules|length}} {{tr('dates','مواعيد')}}</button>{% endif %}<small>{{label(r.change.status)}}</small>{% else %}—{% endif %}</td>
+<td data-layout-column="remarks"><span class="ff-remark" title="{{r.change.reason if r.change else ''}}">{{r.change.reason if r.change and r.change.reason else '—'}}</span></td>
+<td data-layout-column="action"><a class="{{'ff-secondary' if w.status=='PROPOSED' else 'ff-btn'}}" id="ff-review-link-{{w.id}}" data-ff-review href="{{url_for('flow.order_detail',work_id=w.id)}}">{{tr('Setup','الإعداد') if w.error else tr('View','عرض') if w.status=='PROPOSED' else tr('Review','مراجعة')}}</a></td></tr>
+<tr id="ff-extra-{{w.id}}" hidden data-ff-expanded><td colspan="8"><div class="ff-order-more">
+<div class="ff-toolbar"><strong>{{w.line.name if w.line else r.assigned_line or tr('Line required','حدد الخط')}}</strong>{% if r.schedules|length>1 %}{% for s in r.schedules %}<span id="ff-offer-{{s.id}}">{{s.due_date|business_date}} · {{s.qty}} {{w.item.uom_display}}</span>{% endfor %}{% endif %}</div>
+{% if r.change and r.change.reason %}<p>{{r.change.reason}}</p>{% endif %}
+{% include 'flow/order_materials.html' %}</div></td></tr>
+{% endfor %}</tbody></table></div>

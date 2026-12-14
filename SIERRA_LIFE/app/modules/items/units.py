@@ -153,6 +153,13 @@ def _editor(actor_id):
     from SIERRA_LIFE.app.core.models import User
     from SIERRA_LIFE.app.core.security import module_permissions
     actor = db.session.get(User, actor_id) if actor_id is not None else None
+    # Both Sierra Life classification editors use the same canonical catalog.
+    from flask import has_request_context, request
+    if has_request_context() and request.endpoint == 'flow.master_save':
+        from flask_login import current_user
+        from ..flow.masters import _can_edit
+        if actor and actor.id == current_user.id and _can_edit(request.view_args['kind']):
+            return
     if actor is None or not module_permissions(actor, "items").edit:
         raise ItemValidationError("Item Master Edit permission is required to create a Custom Unit.")
 

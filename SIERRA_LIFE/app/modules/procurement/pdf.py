@@ -86,7 +86,8 @@ def _safe(value, fallback: str = "-") -> str:
 
 def _qty(value) -> str:
     try:
-        return f"{int(value):,}"
+        from ...core.measures import quantity_text
+        return quantity_text(value)
     except (TypeError, ValueError):
         return "0"
 
@@ -317,10 +318,10 @@ def _items_table(po: PurchaseOrder, styles, supplier_order: SupplierOrderSnapsho
         display_rows = [(line.item, active_map[int(line.id)]) for line in active_lines]
         display_ids = [line.id for line in active_lines]
     elif supplier_order is None:
-        display_rows = [(line.item, int(line.ordered_qty or 0)) for line in list(po.lines or [])]
+        display_rows = [(line.item, line.ordered_qty or 0) for line in list(po.lines or [])]
         display_ids = [line.id for line in po.lines or []]
     else:
-        display_rows = [(line.item, int(line.active_qty)) for line in supplier_order.lines]
+        display_rows = [(line.item, line.active_qty) for line in supplier_order.lines]
         display_ids = [line.purchase_order_line_id for line in supplier_order.lines]
     # One bounded join for document rows, including callers that supplied a PO
     # without its unit relationship eagerly loaded. Stored PDF bytes are never

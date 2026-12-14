@@ -6,7 +6,7 @@
 {% block content %}
 {% include 'delivery_requests/_workspace_identity.html' %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0281" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0319" defer></script>
 <div class="ar-detail-page response-review-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('delivery_requests.operations_requests') }}">← Back to My Delivery Requests</a></nav>
 
 {% set offer=delivery_request.offer %}

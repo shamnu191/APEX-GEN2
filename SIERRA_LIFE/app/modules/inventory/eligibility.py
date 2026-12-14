@@ -5,7 +5,7 @@ function checks status/lineage again under the caller's inventory locks; it
 never subtracts holds a second time.
 """
 from SIERRA_LIFE.app.core.timezone import business_today
-from SIERRA_LIFE.app.modules.inventory.sfda import SFDA_CLEARED
+from SIERRA_LIFE.app.modules.inventory.sfda import SFDA_CLEARED, SFDA_ELIGIBLE
 
 
 def ensure_receipt_eligible(receipt, location, *, allow_expired=False, today=None, error_type=ValueError):
@@ -17,7 +17,7 @@ def ensure_receipt_eligible(receipt, location, *, allow_expired=False, today=Non
     warehouse = getattr(location, 'warehouse', None)
     if warehouse is not None and not warehouse.is_active:
         raise error_type(f'{label}: the selected warehouse is inactive.')
-    if receipt.sfda_status != SFDA_CLEARED:
+    if receipt.sfda_status not in SFDA_ELIGIBLE:
         raise error_type(f'{label} is awaiting SFDA clearance.')
     if getattr(receipt, 'stock_issue_status', 'CLEAR') == 'ACTIVE':
         raise error_type(f'{label} has an active stock issue.')

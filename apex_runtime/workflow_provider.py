@@ -561,6 +561,23 @@ class WorkflowProvider:
     def inventory(self,identity):
         r=self.get('inventory','InventoryReceipt',identity)
         if r is None:return None
+        if self.package == 'SIERRA_LIFE.app':
+            lot = self.mod('modules.flow.material_models').RawLot
+            allocation = self.mod('modules.inventory.models').InventoryReceiptLocation
+            controlled = self.db.session.scalar(select(lot.id).join(allocation, allocation.id == lot.allocation_id)
+                                              .where(allocation.receipt_id == identity).limit(1))
+            if controlled:
+                # Controlled lots arrive in a physical position. The current
+                # position shrinks on issue, while the initial placement stands.
+                placement = line(r.id, self.label(r), r.received_qty, r.received_qty, unit=r.item.uom_display)
+                placement.update(required=r.received_qty, completed=r.received_qty)
+                placed = stage('placed', 'Stock Placement', [placement])
+                for value in [placement, *placed['quantities']]:
+                    for key in ('required', 'completed', 'remaining'):
+                        value[key] = format(value[key], 'f') if not isinstance(value[key], int) else str(value[key])
+                return workflow('inventory',identity,r.inventory_ref,[
+                    self.event('received','Received',True,at=r.created_at,reference=r.inventory_ref),
+                    placed,self.event('completed','Fully Placed',True)])
         placed=min(r.received_qty,max(0,self.placed_by_receipt([identity]).get(identity,0)))
         return workflow('inventory',identity,r.inventory_ref,[self.event('received','Received',True,at=r.created_at,reference=r.inventory_ref),
             stage('placed','Stock Placement',[self.row(r,r.received_qty,placed)]),self.event('completed','Fully Placed',placed>=r.received_qty and r.received_qty>0)])

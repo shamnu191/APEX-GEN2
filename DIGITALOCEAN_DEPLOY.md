@@ -1,47 +1,71 @@
-# APEX GEN2 0308 — DigitalOcean configuration
+# APEX GEN2 0321 — DigitalOcean configuration
 
-## Existing DigitalOcean installation — Build 0308 quick check
 
-The deployment ZIP contains the full application directly at its root. Use the
-existing GitHub repository and App Platform service, not either workspace as a
-separate application. Preserve the existing live environment and encrypted keys.
-The complete 0308 source includes the following migration heads; do not rename or
-rewrite these revisions to match the application build number:
+## MDOR deployment preparation — Build 0321
 
-- Healthcare (cloud): `20261211_0305_pairing_repair` (`defaultdb`).
-- Sierra Life: `life_0022_retired_actors` (`apex_sierra_life`).
+The original complete application and both migration manifests are preserved. The deployment-only source gate now also verifies the exact approved Guarantee Letter PDF by SHA-256 before either database is changed, including at Docker image build time. Existing UOM, font, Excel and business-cache checks and private review-file exclusions remain in effect. The gate reports Build 0321 rather than its stale 0319 label. Do not replace the approved artwork or relax the integrity checks.
 
-For the existing approved PRE_DEPLOY job `apex-db-migrations`, retain
-`python -m deploy.predeploy_gate --migrate` and the job-only
-`APEX_AUTO_MIGRATE=true`. Keep `APEX_ENV=production`,
-`HEALTHCARE_MIGRATION_PROFILE=cloud`, `HEALTHCARE_EXPECTED_DATABASE=defaultdb`
-and `LIFE_EXPECTED_DATABASE=apex_sierra_life` in the shared runtime configuration
-when these are the independently verified live database names. The web service
-continues to run `gunicorn --config gunicorn.conf.py run:app` on port 8080, with
-`/readyz` readiness and `/healthz` liveness. Keep the existing one-worker,
-four-thread, 600-second Gunicorn settings and pool/timeout configuration.
+From a fully migrated 0309 deployment, the complete forward path contains six Healthcare cloud revisions and thirteen Life revisions; from 0320 it contains two Healthcare and three Life revisions. Verify both actual heads before deploying. The existing strict schema readiness checks can temporarily reject traffic from the old build after a schema upgrade; the migration window is not guaranteed to be zero downtime. Schedule this release outside working hours and retain the normal PRE_DEPLOY safety checks. No changes to existing production environment variables, instance sizing, Dockerfile, database names or application business logic are required for MDOR preparation. Full production startup and migrations require rehearsal against the separately restored database pair; local MDOR static checks do not certify live production deployment.
 
-Take independent backups and verify migration status before publishing to the
-production branch. The review-only `deploy/app.yaml.example` is not a replacement
-for the existing live app specification. No cloud deployment or live database
-connection was performed during ZIP preparation. The existing migration histories and data-preserving upgrade path are retained.
+## Upgrade from the complete 0320 build
 
-### MDOR 0308 packaging verification
+This release adds actual approved schedule lines in both workspaces, independent Quarantine controls, release to Pending Allocation, exact-source dispatch and material usage, audited Life inventory status/name projections, and the Healthcare Warehouse GL register with optional canonical ASN linkage. The 0320 unified Healthcare invoice workflow is retained.
 
-Both migration manifests are byte-for-byte identical to 0307 (605 entries
-across five verified histories). The four existing packaged-asset checks
-passed independently. No new environment variables, service, dependencies or
-schema changes are introduced from fully migrated 0307. The source-only gate
-could not complete in the packaging environment because Werkzeug was absent;
-verify the full Docker build, gate and signed repair workflow in staging.
+A fully migrated 0320 installation applies **two Healthcare** revisions and **three Sierra Life** revisions:
 
-The root Git and Docker exclusions now also cover `admin-review*.json`.
-Keep all signed repair plans outside the repository, preferably under `/tmp`
-or another operator-controlled private directory; never publish the contents.
-Use the actual authorized administrator ID for the status command below.
+| Workspace/history | New revisions, in order | Final head |
+| --- | --- | --- |
+| Healthcare local or cloud | `20261214_0321_schedule_lines`, `20261214_0321_gl_asn` | `20261214_0321_gl_asn` |
+| Sierra Life | `life_0034_inventory_labels`, `life_0035_schedule_lines`, `life_0036_factory_controls` | `life_0036_factory_controls` |
 
-The strict schema readiness checks are unchanged. A 0307-to-0308 upgrade has
-no schema-head change, but uninterrupted service is not guaranteed.
+Each workspace keeps its own sessions, transactions and migration history. Already-applied migration bytes remain unchanged. No stock reset, user recreation, peer overwrite or Factory history transition is part of this upgrade. The historical raw-receipt correction changes only records supported by exact receipt/audit provenance. Genuine holds and ambiguous historical schedule attribution remain protected for review.
+
+## Existing DigitalOcean installation
+
+Use the existing repository and one App Platform web service. The complete application is at the ZIP root. Keep private runtime variables and existing uploads; do not replace them with temporary verification data.
+
+| Setting | Value |
+| --- | --- |
+| Healthcare database | `defaultdb` through `DATABASE_URL` |
+| Life database | `apex_sierra_life` through `SIERRA_LIFE_DATABASE_URL` |
+| Healthcare migration profile | `HEALTHCARE_MIGRATION_PROFILE=cloud` |
+| Healthcare cloud head | `20261214_0321_gl_asn` |
+| Life head | `life_0036_factory_controls` |
+| PRE_DEPLOY command | `python -m deploy.predeploy_gate --migrate` |
+| Job-only migration setting | `APEX_AUTO_MIGRATE=true` |
+| Web command | `gunicorn --config gunicorn.conf.py run:app` |
+| Web port | `8080` |
+| Readiness and liveness | `/readyz` and `/healthz` |
+
+Keep `APEX_ENV=production`, `HEALTHCARE_EXPECTED_DATABASE=defaultdb` and `LIFE_EXPECTED_DATABASE=apex_sierra_life` when these are the verified database names. Preserve the reviewed signing keys, database instance UUIDs, reciprocal peer records, secure cookie/proxy settings and existing connection-pool limits. See `deploy/app.yaml.example` for the retained App Platform structure. No new mandatory environment variable, runtime dependency, extra database or service is introduced.
+
+Back up both authoritative databases and rehearse on an isolated restored pair. The additive migrations require normal migration locks; do not stamp a revision or bypass readiness. Deploy through the existing PRE_DEPLOY process and then run the read-only check:
+
+```bash
+python -m deploy.predeploy_gate --check --require-pairing
+```
+
+Confirm the actual heads above, distinct workspace identities and reciprocal pairing. Keep signed intercompany delivery enabled. Historical approved schedules are reconciled through the existing bounded signed processing path; ambiguous progress is marked Review Required instead of being guessed or discarded. Preserve pending event identities and use their original retry path after correcting the reported cause.
+
+## Access and assets
+
+An administrator who handles Quarantine must explicitly receive the Quarantine View or Edit grant in Admin → User Access. General administration or production-line membership alone does not authorize release. Warehouse Pending Allocation and dispatch retain their own access controls. Healthcare GL View/Create/Print and canonical ASN creation/allocation/status permissions remain separate.
+
+Retain all bundled GL letterhead, stamp and font assets, the invoice fonts, existing Excel templates, Life UOM catalog, cache catalogs and both migration manifests. The GL PDF is rendered from its saved immutable snapshot. An unavailable print renderer can be retried without creating another letter or booking.
+
+For an eligible NUPCO PO, the existing approved recipient context is used without new configuration. A non-NUPCO PO needs an explicitly approved recipient keyed by its exact local Sales PO ID in the optional server setting `GUARANTEE_RECIPIENTS_JSON`. Each entry must contain `approved: true`, `recipient`, `attention` and a real `approval_reference`. Configure only the approved customer wording; do not substitute an example ID or label. Browser-entered recipient text is not accepted as approval.
+
+## Verification scope
+
+The release verification used the actual application and full Healthcare cloud/Life migrations on isolated PostgreSQL, including an upgrade from 0320 with historical receipts, signed permission/schedule/dispatch transport, concurrency, canonical booking, cache replay and rendered PDFs. The release notes report measured fixture sizes and results. Production database contents, live SSO, DigitalOcean infrastructure and real network latency have not been changed or certified by this package preparation.
+
+See [0321 changes and measured verification](docs/RELEASE_0321.md) and [factory operations](docs/FactoryFlow-Operations.md).
+
+## Earlier releases • historical notes
+
+### Build 0310
+
+The previous release restored Life Home, synchronized eligible Healthcare finished products, simplified BOM units and production line staff, and corrected signed delivery ownership. Its heads were `20261213_0310_catalog` and `life_0024_factory`. Earlier installation requirements still apply when upgrading through that release.
 
 ### Upgrade from Build 0307
 

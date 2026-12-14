@@ -12,7 +12,102 @@
   const optionalWhole=v=>String(v??'').trim()===''?0:whole(v);
   const fmt=v=>Number(v||0).toLocaleString('en-US');
 
+  const by=id=>document.getElementById(id);
+  const tr=(en,ar)=>form.dataset.rtl==='1'?ar:en;
+  const raw=by('directRawFields'),ordinary=by('directStandardFields'),feedback=by('directRawMessage');
+  const unit=by('directRawUnit'),warehouse=by('directRawWarehouse'),location=by('directRawLocation');
+  const searchLoc=by('directRawSearch');
+  const report=(text,error=false)=>{feedback.textContent=text;feedback.dataset.error=error?'1':'0'};
+  const rawPager=by('directRawPager'),rawSize=by('directRawSize');
+  let locationPage=1, locationRevision=0, locationTerm='',rawMode=false,locationSize=10;
+  const clearLocation=()=>{
+    locationRevision++;
+    location.replaceChildren(new Option('—',''));
+    rawPager.hidden=true;
+  };
+  const loadLocations=async (page=1)=>{
+    const wh=warehouse.value;
+    if(!wh || !rawMode)return;
+    clearLocation();
+    const version=locationRevision;
+    const target=new URL(form.dataset.locationUrl,document.baseURI);
+    const size=locationSize;
+    for(const [key,value] of Object.entries({q:locationTerm,page,size,warehouse_id:wh}))
+      target.searchParams.set(key,String(value));
+    try{
+      const data=await fetchJson(target.toString());
+      if(version!==locationRevision)return;
+      for(const row of data.results)location.add(new Option(row.ref+' · '+row.name,row.id));
+      if(data.total===1)location.selectedIndex=1;
+      rawPager.hidden=data.total<=10 && size===10;
+      locationPage=data.page;
+      by('directRawPage').textContent=String(data.page)+' / '+Math.max(1,Math.ceil(data.total/size));
+      by('directRawPrev').disabled=data.page<=1;
+      by('directRawNext').disabled=data.page*size>=data.total;
+      report(data.total?'':tr('No physical locations match.','لا توجد مواقع مطابقة.'),!data.total);
+    }catch(e){if(version===locationRevision)report(e.message,true);}
+  };
+  const findLocation=()=>{locationTerm=searchLoc.value.trim();loadLocations()};
+  warehouse.addEventListener('change',()=>{clearLocation();searchLoc.value='';findLocation()});
+  by('directRawFind').addEventListener('click',findLocation);
+  searchLoc.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findLocation()}});
+  rawSize.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();locationSize=Math.min(100,Math.max(1,Math.floor(Number(rawSize.value)||10)));rawSize.value=String(locationSize);loadLocations()}});
+  by('directRawPrev').addEventListener('click',()=>loadLocations(locationPage-1));
+  by('directRawNext').addEventListener('click',()=>loadLocations(locationPage+1));
+  const resetLot=()=>{
+    for(const field of raw.querySelectorAll('input:not([type=hidden]),select')){
+      if(field.type==='checkbox')field.checked=false;
+      else if(field.tagName==='SELECT')field.selectedIndex=0;
+      else field.value=field.defaultValue;
+    }
+    clearLocation();
+  };
+  function selectMode(item){
+    rawMode=Array.isArray(item?.raw_units);
+    raw.hidden=!rawMode;
+    ordinary.hidden=rawMode||!item?.id;
+    ordinary.disabled=ordinary.hidden;
+    if(submit)submit.hidden=!item?.id;
+    raw.disabled=!rawMode||raw.dataset.allowed!=='1';
+    report('');
+    resetLot();
+    if(submit)submit.value=rawMode?tr('Record stock','تسجيل المخزون'):tr('Confirm Direct Receipt','تأكيد الاستلام المباشر');
+    if(rawMode){
+      unit.replaceChildren();
+      for(const option of item.raw_units)unit.add(new Option(option.unit,option.id));
+      if(raw.disabled)report(tr('Direct Inventory Entry edit access is required.','يلزم إذن تعديل إدخال المخزون المباشر.'),true);
+      else if(!unit.options.length)report(tr('Check the material stock unit.','تحقق من وحدة المخزون.'),true);
+    }
+  }
+  form.addEventListener('submit',async e=>{
+    if(!rawMode)return;
+    e.preventDefault();
+    if(!submit||submit.disabled||form.dataset.posting==='1')return;
+    const data=new FormData(form);
+    form.dataset.posting='1';
+    const outer=by('directReceiptFields');
+    outer.disabled=true;
+    try{
+      const response=await fetch(form.action,{method:'POST',body:data,credentials:'same-origin',
+          headers:{Accept:'application/json'},cache:'no-store'});
+      if(response.status===403)throw new Error(tr('You do not have permission to record this stock.','ليس لديك إذن لتسجيل هذا المخزون.'));
+      const result=await response.json().catch(()=>null);
+      if(!result)throw new Error(tr('Posting could not be verified. Check Inventory history before retrying.','لم يتم تأكيد التسجيل. تحقق من سجل المخزون قبل المحاولة مرة أخرى.'));
+      if(!response.ok||!result.ok)throw new Error(result.message||tr('Receipt failed.','تعذر تسجيل الاستلام.'));
+      by('directRawKey').value=result.key;
+      resetLot();
+      report(result.reference+' · '+tr('Stock recorded','تم تسجيل المخزون'));
+      window.dispatchEvent(new CustomEvent('apex:inventory-updated',{detail:{receiptId:String(result.inventory_id||''),itemId:String(itemId.value)}}));
+    }catch(err){report(err.message,true);}
+    finally{outer.disabled=false;delete form.dataset.posting;refresh();}
+  });
+
   const refresh=()=>{
+    if(rawMode){
+      if(submit)submit.disabled=raw.disabled||!unit.options.length||!itemId.value;
+      return;
+    }
+
     const r=whole(received.value), g=whole(good.value), d=optionalWhole(damage.value), m=optionalWhole(missing.value);
     const rv=Number.isFinite(r)?r:0, gv=Number.isFinite(g)?g:0, dv=Number.isFinite(d)?d:0, mv=Number.isFinite(m)?m:0;
     const remaining=rv-gv-dv-mv;
@@ -44,16 +139,25 @@
     try{ initialItem=JSON.parse(pickerHost.dataset.selectedItem||'{}'); }catch{ initialItem={}; }
     pickerHost.innerHTML=core.renderItemPicker({
       itemTypes,
-      supplierPlaceholder:'All Suppliers / Search Supplier',
-      searchPlaceholder:'Search Item or Code',
+      supplierPlaceholder:tr('All Suppliers / Search Supplier','كل الموردين / البحث عن مورّد'),
+      searchPlaceholder:tr('Search Item or Code','البحث بالاسم أو الرمز'),
       attrs:{
-        supplier:'id="directPickerSupplier"', supplierResults:'id="directPickerSupplierResults"',
+        searchButton:'id="directPickerSearchButton"', supplier:'id="directPickerSupplier"', supplierResults:'id="directPickerSupplierResults"',
         itemType:'id="directPickerItemType"', search:'id="directPickerSearch"',
         status:'id="directPickerStatus"', clear:'id="directPickerClear"', results:'id="directPickerResults"',
         prev:'id="directPickerPrev"', next:'id="directPickerNext"', pageLabel:'id="directPickerPageLabel"', pager:'id="directPickerPager"',
         selected:'id="directPickerSelected"',
       },
     });
+    if(form.dataset.rtl==='1'){
+      const set=(selector,value)=>{const el=pickerHost.querySelector(selector);if(el)el.textContent=value;};
+      set('.apex-item-picker-supplier > span','المورّد');
+      set('.apex-item-picker-type > span','نوع الصنف');
+      set('.apex-item-picker-search > span','البحث عن صنف');
+      set('#directPickerItemType option','كل الأنواع');
+      set('#directPickerSearchButton','بحث');
+      set('#directPickerClear','مسح عوامل التصفية');
+    }
     const supplier=document.getElementById('directPickerSupplier');
     const supplierResults=document.getElementById('directPickerSupplierResults');
     const itemType=document.getElementById('directPickerItemType');
@@ -66,13 +170,29 @@
     const pageLabel=document.getElementById('directPickerPageLabel');
     const selected=document.getElementById('directPickerSelected');
     const searchButton=pickerHost.querySelector('.apex-item-picker-search-submit');
-    let selectedItem=Number(initialItem?.id||0)>0?initialItem:null;
-    let page=1;
+    let selectedItem=initialItem?.id?initialItem:null;
+    let searchVersion=0;
+    let page=1,itemSize=10,committed='',pendingSearch='';
+    const pager=by('directPickerPager');
+    const sizeLabel=document.createElement('label');
+    sizeLabel.htmlFor='directPickerSize';
+    sizeLabel.textContent=tr('Rows','صفوف');
+    const sizeField=document.createElement('input');
+    Object.assign(sizeField,{id:'directPickerSize',type:'number',min:'1',max:'100',value:'10'});
+    sizeLabel.append(sizeField);
+    sizeField.addEventListener('keydown',e=>{
+      if(e.key!=='Enter')return;
+      e.preventDefault();
+      itemSize=Math.min(100,Math.max(1,Math.floor(Number(sizeField.value)||10)));
+      sizeField.value=String(itemSize);
+      runSearch(1,true);
+    });
 
     const paintSelected=()=>{
+      selectMode(selectedItem);
       if(!selected) return;
       selected.hidden=!selectedItem;
-      selected.innerHTML=selectedItem?core.compactItemSummaryHtml(selectedItem,{prefix:'Selected Item'}):'';
+      selected.innerHTML=selectedItem?core.compactItemSummaryHtml(selectedItem,{prefix:tr('Selected Item','الصنف المحدد')}):'';
     };
     const clearItem=()=>{
       selectedItem=null;
@@ -81,13 +201,19 @@
       refresh();
     };
     let supplierSelector=null;
-    const runSearch=async(requestedPage=1)=>{
+    const runSearch=async(requestedPage=1,paging=false)=>{
+      if(!paging)committed=String(search.value||'').trim();
+      const q=committed;
       page=Math.max(1,Number(requestedPage||1));
-      const q=String(search.value||'').trim();
-      const supplierId=Number(supplierSelector?.getSelected()?.id||0);
-      const typeId=Number(itemType.value||0);
+      const supplierId=String(supplierSelector?.getSelected()?.id||'');
+      const typeId=String(itemType.value||'');
       if(!q&&!supplierId&&!typeId){resetResultsToInitial();return;}
-      status.textContent='Loading Items…';
+      const key=JSON.stringify([q,supplierId,typeId,page,itemSize]);
+      if(pendingSearch===key)return;
+      pendingSearch=key;
+      const version=++searchVersion;
+      pager.hidden=true;
+      status.textContent=tr('Loading Items…','تحميل الأصناف…');
       results.hidden=false;
       results.innerHTML='<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Items…</span></div>';
       if(prev)prev.disabled=true;if(next)next.disabled=true;
@@ -95,38 +221,45 @@
         const target=new URL(form.dataset.itemLookupUrl,document.baseURI);
         target.searchParams.set('q',q);
         target.searchParams.set('page',String(page));
+        target.searchParams.set('size',String(itemSize));
         if(supplierId) target.searchParams.set('supplier_id',String(supplierId));
         if(typeId) target.searchParams.set('item_type_id',String(typeId));
         const data=await fetchJson(target.toString());
+        if(searchVersion!==version)return;
         page=Math.max(1,Number(data.page||page));
         results.replaceChildren();
         for(const item of data.results||[]){
           const button=document.createElement('button');
-          button.type='button';
+          button.type='button';button.id='directPickerItem-'+item.id;
           button.className='transfer-threecol-item apex-item-result';
           button.innerHTML=core.itemResultHtml(item,{actionLabel:'+'});
           button.addEventListener('click',()=>{
-            selectedItem=item;
+            selectedItem=item;searchVersion++;
             itemId.value=String(item.id||item.item_id);
-            results.hidden=true;
+            results.hidden=true;by('directPickerPager').hidden=true;
             paintSelected();
-            status.textContent=`Selected ${item.item_code} — ${item.item_name}`;
+            status.textContent='';
             refresh();
           });
           results.appendChild(button);
         }
         if(!results.children.length)results.innerHTML='<div class="transfer-selector-empty compact"><strong>No eligible items found.</strong><span>Try changing Supplier, Item Type or search.</span></div>';
-        core.applyPagination(data,{status,prev,next,pageLabel,pager:document.getElementById('directPickerPager'),onPage:target=>runSearch(target),noun:'Items',emptyText:'No eligible items found.'});
+        core.applyPagination(data,{status,prev,next,pageLabel,pager,onPage:target=>runSearch(target,true),noun:'Items',emptyText:'No eligible items found.'});
+        pager.append(sizeLabel);
+        pager.hidden=!data.total;
+        pager.querySelectorAll('button[data-page-boundary],button[data-page-number]').forEach(b=>b.id='directPickerPage-'+(b.dataset.pageBoundary||b.dataset.pageNumber));
       }catch(error){
+        if(searchVersion!==version)return;
         results.innerHTML='<div class="transfer-selector-empty compact"><strong>Item search failed.</strong><span>Try again.</span></div>';
         results.hidden=false;
         status.textContent=error?.message||'Item search failed.';
         if(prev)prev.disabled=true;if(next)next.disabled=true;
-      }
+      }finally{if(version===searchVersion)pendingSearch='';}
     };
     const resetResultsToInitial=()=>{
+      searchVersion++;pendingSearch='';committed='';
       page=1;
-      if(results){results.hidden=false;results.innerHTML=core.initialItemSearchHtml?core.initialItemSearchHtml():'<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Find an item</strong><span>Use Supplier, Item Type or Item Search, then press Search.</span></div>';}
+      if(results){results.hidden=true;results.replaceChildren();}
       if(status)status.textContent='Use the filters or search above to find an item.';
       if(prev)prev.disabled=true;if(next)next.disabled=true;
       const pager=document.getElementById('directPickerPager');if(pager)pager.hidden=true;
@@ -153,7 +286,7 @@
     prev?.addEventListener('click',()=>{if(page>1)runSearch(page-1);});
     next?.addEventListener('click',()=>runSearch(page+1));
     if(selectedItem){itemId.value=String(selectedItem.id||selectedItem.item_id);paintSelected();}
-    else resetResultsToInitial();
+    else {resetResultsToInitial();paintSelected();}
   }
 
   [received,good,damage,missing,reason].forEach(el=>el?.addEventListener('input',refresh));

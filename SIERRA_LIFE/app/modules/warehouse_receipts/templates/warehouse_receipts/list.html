@@ -114,6 +114,6 @@
 {% if receipt_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
 <script type="application/json" data-ar-config>{"kind": "receipts", "title": "Warehouse Receipt", "queueTitle": "Receiving Queue", "subtitle": "Review incoming shipments and factory dispatches, then record actual warehouse receipts.", "table": "table[data-layout-key=\"warehouse.receipt\"]", "queue": ["shipment", "po_dispatch", "products"], "status": "receiving_status", "facts": ["shipment_qty", "warehouse_arrival", "bl_no", "receiving_status"], "name": null, "sums": [["Shipment Quantity", "shipment_qty"]], "primaryFilters": ["status"], "total": {{ receipt_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="warehouse")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Warehouse"}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0319" defer></script>
 {% endif %}
 {% endblock %}

@@ -246,13 +246,13 @@ def _parse_nonnegative_integer_quantity(value, label: str) -> int:
         raise InventoryValidationError(f"{label} is invalid.")
     return qty
 
-def _validate_business_dates(mfg: date, exp: date, *, existing=None) -> None:
+def _validate_business_dates(mfg: date, exp: date, *, existing=None, released_production=False) -> None:
     from apex_runtime.business_dates import batch_dates
-    try:batch_dates(mfg,exp,old_mfg=getattr(existing,'mfg_date',None),old_exp=getattr(existing,'exp_date',None))
+    try:batch_dates(mfg,exp,old_mfg=getattr(existing,'mfg_date',None),old_exp=getattr(existing,'exp_date',None),released_production=released_production)
     except ValueError as error:raise InventoryValidationError(str(error)) from None
 
 
-def normalize_receipt_values(*, batch, received_qty, mfg_date, exp_date, _existing=None) -> dict:
+def normalize_receipt_values(*, batch, received_qty, mfg_date, exp_date, _existing=None, _released_production=False) -> dict:
     batch_value = str(batch or "").strip()
     if not batch_value:
         raise InventoryValidationError("Batch is required.")
@@ -261,7 +261,7 @@ def normalize_receipt_values(*, batch, received_qty, mfg_date, exp_date, _existi
     qty = _parse_qty(received_qty)
     mfg = _parse_date(mfg_date, "MFG Date")
     exp = _parse_date(exp_date, "EXP Date")
-    _validate_business_dates(mfg, exp, existing=_existing)
+    _validate_business_dates(mfg, exp, existing=_existing, released_production=_released_production)
     return {"batch": batch_value, "received_qty": qty, "mfg_date": mfg, "exp_date": exp}
 
 
@@ -476,6 +476,7 @@ def create_receipt_in_transaction(
     inventory_ref: str | None = None,
     require_active_item: bool = True,
     sfda_status: str = SFDA_CLEARED,
+    _released_production: bool = False,
 ) -> tuple[InventoryReceipt, list[NormalizedAllocation]]:
     """Build one Inventory receipt inside the caller's transaction.
 
@@ -483,7 +484,8 @@ def create_receipt_in_transaction(
     Stock Activity + audit can commit atomically. Existing manual Inventory
     creation continues to use ``create_receipt`` below.
     """
-    values = normalize_receipt_values(batch=batch, received_qty=received_qty, mfg_date=mfg_date, exp_date=exp_date)
+    values = normalize_receipt_values(batch=batch, received_qty=received_qty, mfg_date=mfg_date, exp_date=exp_date,
+        _released_production=_released_production)
     return _persist_validated_receipt(actor_id=actor_id, item_id=item_id, allocations=allocations,
         values=values, purchase_order_id=purchase_order_id, purchase_order_line_id=purchase_order_line_id,
         shipment_id=shipment_id, dispatch_id=dispatch_id, inventory_ref=inventory_ref,

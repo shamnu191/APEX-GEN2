@@ -171,6 +171,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="warehouse", name="Warehouse", icon="warehouse", description="Receiving, allocation, delivery and transfers", group="OPERATIONS",
         launcher_order=50, sidebar_section="Warehouse", sidebar_section_icon="warehouse", sidebar_order=20,
         links=(
+            _link("GL", "file", "warehouse_gl", "guarantee_letters.index", active_prefixes=("guarantee_letters.",), key="guarantee_letters.index"),
             _link("Warehouse Receipt", "receiving", "warehouse_receipt", "warehouse_receipts.list_receipts", description="Confirm receipt of incoming shipments", active_prefixes=("warehouse_receipts.", "local_factory_receiving."), key='warehouse_receipts.list_receipts'),
             _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer"), key='delivery_requests.list_requests'),
             _link("Damage Reports", "warning", "damage_reports", "damage_reports.list_reports", active_prefixes=("damage_reports.",), key='damage_reports.list_reports'),

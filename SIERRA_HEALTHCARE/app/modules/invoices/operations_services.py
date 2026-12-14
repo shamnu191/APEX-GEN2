@@ -2075,10 +2075,10 @@ def export_data(user,filters):
         ('Deleted By User ID','deleted_by_user_id','raw'),('Deletion Reason','deletion_reason','raw'),('Deletion Reference','deletion_reference','raw'),
         ('Invoice Quantity Including Cancellations','pre_cancellation_qty','raw'),
         ('Effective Invoice Workflow','workflow_families','families'),('Marketplace ASN PO','marketplace_asn_po','raw')]
-    append(register,['Invoice Number','E-Inv Number','Invoice Date','Operation Type','Facility','Area','PO Number','ASN / Proforma Number','ASN Delivery Date','GR Status',
+    append(register,['PO Number','PO Line','Invoice Number','E-Inv Number','Invoice Date','Operation Type','Facility','Area','ASN / Proforma Number','ASN Delivery Date','GR Status',
         'RGR Number','RGR Added Date','Marketplace Reference','GR Number','NUPCO GR Number','NUPCO GR Added Date','NUPCO Invoice Number','NUPCO Invoice Added Date',
         'Issued Invoice Value Incl VAT','Effective Invoice Value Incl VAT','Currency','Payment Status','Payment Date','Current Workflow Status','Pending Days','Cancellation Status','Remarks']+[field[0] for field in extra_fields]+['Invoice Value Including Cancellations Incl VAT','Invoice ID'])
-    append(items,['Invoice Number','Line Reference','PO Line','Item Code','Item Name','Original Qty','Effective Qty','Unit Price Excl VAT','VAT (%)','Issued Value Incl VAT','Effective Value Incl VAT','Issued Unit Price Incl VAT','Financial Review','Invoice ID','Invoice Line ID','Actual PO Type','PO Type ID','Effective Workflow','Marketplace ASN PO'])
+    append(items,['PO Number','PO Line','Invoice Number','Item Code','Item Name','Invoice Date','Original Qty','Effective Qty','Line Reference','Unit Price Excl VAT','VAT (%)','Issued Value Incl VAT','Effective Value Incl VAT','Issued Unit Price Incl VAT','Financial Review','Invoice ID','Invoice Line ID','Actual PO Type','PO Type ID','Effective Workflow','Marketplace ASN PO'])
     append(cancellations,['Invoice Number','Cancellation Reference','Type','Cancelled By','Date/Time','Reason','Item Code','Item Name','Cancelled Qty','Remaining Qty','Cancelled Value Incl VAT','External Reconciliation Required','Reconciliation Reason','Cancellation ID','Cancellation Line ID'])
     append(remarks_sheet,['Invoice Number','Remark Reference','Remarker','Date/Time','Remark','Legacy','Invoice ID'])
     append(history_sheet,['Invoice Number','History Reference','Action','User','Date/Time','Previous Values','New Values','Reason','Invoice ID'])
@@ -2089,18 +2089,36 @@ def export_data(user,filters):
         rows=db.session.execute(stmt.limit(200).offset(offset)).mappings().all()
         if not rows:break
         ids=[int(row['id']) for row in rows];byid={int(row['id']):row for row in rows};remarks=defaultdict(list)
+        # Keep one financial row per invoice. The main register includes its
+        # canonical PO lines; the detail sheet retains each individual line.
+        # A mixed-PO invoice includes the PO next to each line to avoid an
+        # ambiguous list of numbers. Read only this authorized export window.
+        po_lines=defaultdict(dict)
+        for invoice_id,po_number,line_number in db.session.execute(
+            select(InvoiceLine.invoice_id,OperationsOrder.external_po_number,OperationsOrderLine.line_number)
+            .outerjoin(OperationsOrder,OperationsOrder.id==InvoiceLine.operations_order_id)
+            .outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id)
+            .join(Invoice,Invoice.id==InvoiceLine.invoice_id)
+            .where(InvoiceLine.invoice_id.in_(ids),or_(Invoice.status=='CANCELLED',InvoiceLine.effective_qty>0))
+            .order_by(InvoiceLine.invoice_id,OperationsOrder.external_po_number,OperationsOrderLine.line_number,InvoiceLine.id)):
+            if line_number is not None:
+                value=(po_number or '',str(line_number))
+                po_lines[int(invoice_id)][value]=None
         for rm in db.session.scalars(select(InvoiceRemark).where(InvoiceRemark.invoice_id.in_(ids),InvoiceRemark.removed_at.is_(None)).order_by(InvoiceRemark.id.desc())):
             remarks[int(rm.invoice_id)].append(rm.text)
             append(remarks_sheet,[byid[int(rm.invoice_id)]['invoice_number'],rm.remark_ref,'Legacy author unconfirmed' if rm.legacy else rm.actor_name,_time_display(rm.created_at) or 'Date not recorded',rm.text,rm.legacy,str(rm.invoice_id)])
         for row in rows:
             c=_card(row,money=money)
-            append(register,[c['invoice_number'],c['e_inv_number'],c['invoice_date_display'],c['operation_label'],c['facility'],c['area'],c['po_number'],c['asn_proforma_number'],_date_display(row['asn_delivery_date']),c['gr_status_label'],
+            references=po_lines[int(row['id'])]
+            multiple_pos=len({po for po,line in references})>1
+            line_numbers=', '.join(f'{po} / {line}' if multiple_pos else line for po,line in references)
+            append(register,[c['po_number'],line_numbers,c['invoice_number'],c['e_inv_number'],c['invoice_date_display'],c['operation_label'],c['facility'],c['area'],c['asn_proforma_number'],_date_display(row['asn_delivery_date']),c['gr_status_label'],
                 row['rgr_number'],_date_display(row['rgr_added_at']),row['marketplace_reference'],row['gr_number'],row['nupco_gr_number'],_date_display(row['nupco_gr_added_at']),row['nupco_invoice_number'],_date_display(row['nupco_invoice_added_at']),
                 Decimal(c['issued_value']) if money else None,Decimal(c['invoice_value']) if money else None,c['currency'],c['payment_status'],_date_display(row['payment_date']),c['workflow_label'],c['pending_days'],c['cancellation_status'],'\n\n'.join(remarks[int(row['id'])])]
                 +[(_date_display(row[key]) if kind=='date' else _time_display(row[key]) if kind=='time' else REFERENCE_LABELS.get(row[key],row[key]) if kind=='reference' else ' + '.join(reference_rules.FAMILY_LABELS.get(f,f) for f in reference_rules.families_for(row)) if kind=='families' else c.get(key) if key=='hospital_portal_status' else row[key]) for label,key,kind in extra_fields]+[row['pre_cancellation_value'] if money else None,str(row['id'])])
-        for line in db.session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id.in_(ids)).options(joinedload(InvoiceLine.item),joinedload(InvoiceLine.operations_line)).order_by(InvoiceLine.invoice_id,InvoiceLine.id)):
+        for line in db.session.scalars(select(InvoiceLine).where(InvoiceLine.invoice_id.in_(ids)).options(joinedload(InvoiceLine.item),joinedload(InvoiceLine.operations_line),joinedload(InvoiceLine.operations_order)).order_by(InvoiceLine.invoice_id,InvoiceLine.id)):
             review=line.financial_review_required
-            append(items,[byid[int(line.invoice_id)]['invoice_number'],line.line_ref,line.operations_line.line_number if line.operations_line else None,line.item.item_code,line.item.item_name,line.invoice_qty,line.effective_qty,
+            append(items,[line.operations_order.external_po_number if line.operations_order else None,line.operations_line.line_number if line.operations_line else None,byid[int(line.invoice_id)]['invoice_number'],line.item.item_code,line.item.item_name,_date_display(byid[int(line.invoice_id)]['invoice_date']),line.invoice_qty,line.effective_qty,line.line_ref,
                 ('Requires Review' if review else line.net_unit_price) if money else None,('Requires Review' if review else line.vat_rate) if money else None,
                 line.line_value if money else None,line.effective_value if money else None,line.unit_price if money else None,review,str(line.invoice_id),str(line.id),line.po_type_name_snapshot,str(line.po_type_id_snapshot) if line.po_type_id_snapshot is not None else None,
                 reference_rules.FAMILY_LABELS.get(line.workflow_family_snapshot,line.workflow_family_snapshot),

@@ -57,6 +57,26 @@ def protect_delivery_cost_item():
     return None
 
 
+@bp.before_request
+def classified_master_entry():
+    """Keep historical links and lookups, retire the old generic write surface."""
+    if not current_user.is_authenticated:
+        return None
+    endpoint = request.endpoint or ""
+    if endpoint in ("items.lookup_item_types", "items.lookup_units", "items.product_image_file"):
+        return None
+    if request.method not in ("GET","HEAD"):
+        abort(410)
+    from ..flow.master_models import FactoryItem
+    from ..flow.common import can
+    item_id = (request.view_args or {}).get("item_id") or request.args.get("open_item",type=int)
+    if item_id and 0 < item_id <= 9223372036854775807:
+        profile = db.session.get(FactoryItem, item_id)
+        return redirect(url_for("flow.master_details",kind=profile.kind.lower() if profile else "finished", item_id=item_id))
+    target = "flow.finished_products" if can(("masters","bom")) else "flow.raw_materials"
+    return redirect(url_for(target, q=request.args.get("q","")[:300]))
+
+
 def _preview_dir() -> Path:
     from SIERRA_LIFE.app.independent.database import target
     path = Path(current_app.instance_path) / target() / "item_import_previews"

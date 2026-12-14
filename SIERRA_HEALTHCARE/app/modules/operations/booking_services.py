@@ -306,6 +306,8 @@ def create_booking(*, operations_entry_id, booked_qty, remarks, delivery_date=No
 
 
 _ALLOCATION_WORKSPACE_ASN = object()
+# Internal reviewed GL issuance only; never accepted from request JSON.
+_GL_ASN = object()
 
 
 def _allocation_workspace_actor(actor_id, capability):
@@ -314,6 +316,11 @@ def _allocation_workspace_actor(actor_id, capability):
     It cannot be supplied by JSON or ordinary ASN editors. The workspace owns
     its locked proposal validation; this service still owns every stock write.
     """
+    if capability is _GL_ASN:
+        actor = db.session.get(User, int(actor_id))
+        from SIERRA_HEALTHCARE.app.modules.guarantee_letters.access import require
+        require(actor, 'link')
+        return actor
     if capability is not _ALLOCATION_WORKSPACE_ASN:
         raise BookingValidationError('Invalid allocation confirmation authority.')
     actor = db.session.get(User, int(actor_id))
@@ -433,9 +440,9 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
             raise BookingValidationError(f"Line {line.line_number} does not belong to PO {po_clean}.")
         if line.item_id is None or line.item is None:
             raise BookingValidationError(f"PO {po_clean} / Line {line.line_number} is not linked to Item Master.")
-        if asn_action is None and not str(line.area or "").strip():
+        if asn_action is None and _allocation_workspace is not _GL_ASN and not str(line.area or "").strip():
             raise BookingValidationError(f"PO {po_clean} / Line {line.line_number} is missing Area.")
-        if asn_action is None and not str(line.type or "").strip():
+        if asn_action is None and _allocation_workspace is not _GL_ASN and not str(line.type or "").strip():
             raise BookingValidationError(f"PO {po_clean} / Line {line.line_number} is missing Type.")
 
     tracking_map = tracking_quantity_snapshots_by_line_ids(ids)

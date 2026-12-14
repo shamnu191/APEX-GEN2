@@ -20,7 +20,7 @@ def source_acknowledgements(conn,po_id):
 
 
 def apply_acknowledgements(session,po_id,rows,resolve,source_instance,origin_lookup):
-    from datetime import datetime
+    from datetime import datetime,date
     from sqlalchemy import delete
     existing={r.source_receipt_id:r for r in session.scalars(select(Ack).where(Ack.purchase_order_id==po_id).with_for_update())}
     seen=[]
@@ -35,6 +35,9 @@ def apply_acknowledgements(session,po_id,rows,resolve,source_instance,origin_loo
             'dispatch_line_id':mapped('purchase_order_dispatch_lines',row['dispatch_line_id']),
             'source_shipment_id':row['shipment_id'],'accounted':int(row['accounted']),'received':int(row['received']),
             'good':int(row['good']),'damage':int(row['damage']),'occurred_at':datetime.fromisoformat(row['occurred_at'])}
+        values.update(batch_number=row.get('batch_number'),
+            mfg_date=date.fromisoformat(row['mfg_date']) if row.get('mfg_date') else None,
+            exp_date=date.fromisoformat(row['exp_date']) if row.get('exp_date') else None)
         record=existing.get(external)
         if record:
             for key,value in values.items():setattr(record,key,value)

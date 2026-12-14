@@ -1,0 +1,80 @@
+{% extends 'flow/_register_window.html' if request.headers.get('X-Apex-Material')=='window' else 'flow/base.html' %}
+{% from 'flow/macros.html' import pager with context %}
+{% import 'flow/raw_nav.html' as nav with context %}
+{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_registers.css')}}?v=0312">{% endblock %}
+{% block flow %}
+{% set edit=can(('materials','planner'),edit=true) %}
+{% set include_all=request.args.get('demand')=='all' %}
+<section class="panel ff-card ff-register" id="shortages-report">
+  <form method="get" data-ff-filters id="shortages-search" class="ff-toolbar">
+    <label class="ff-fill">{{tr('Search','بحث')}}<input id="shortages-q" type="search" maxlength="120" placeholder="{{tr('Material, supplier or order','المادة أو المورد أو الطلب')}}" name="q" value="{{request.args.get('q','')}}"></label>
+    <label>{{tr('Demand','الطلب')}}<select id="shortages-demand" name="demand"><option value="approved">{{tr('Approved orders','الطلبات المعتمدة')}}</option><option value="all" {{'selected' if include_all}}>{{tr('All demand','كل الطلبات')}}</option></select></label>
+    {% for key,label,opts in [('line_id',tr('Production line','خط الإنتاج'),lines),('supplier_id',tr('Supplier','المورّد'),suppliers)] %}
+    <label>{{label}}<select id="shortages-{{key}}" name="{{key}}"><option value="">{{tr('All','الكل')}}</option>
+      {% for ident,name in opts %}<option value="{{ident}}" {{'selected' if request.args.get(key)==ident|string}}>{{name}}</option>{% endfor %}
+    </select></label>
+    {% endfor %}
+    <label>{{tr('Sort','الترتيب')}}<select id="shortages-sort" name="sort"><option value="new">{{tr('Newest','الأحدث')}}</option><option value="oldest" {{'selected' if request.args.get('sort')=='oldest'}}>{{tr('Oldest','الأقدم')}}</option></select></label>
+    {% for k in ['work_id','material_id'] %}{% if request.args.get(k) %}<input type="hidden" id="shortages-focus-{{k}}" name="{{k}}" value="{{request.args[k]}}">{% endif %}{% endfor %}
+    <input id="shortages-page-size" type="hidden" name="size" value="{{pg.per_page}}">
+    <button id="shortages-search-go" class="ff-btn">{{tr('Search','بحث')}}</button>
+    <a id="shortages-clear" class="ff-secondary" href="{{url_for('flow.shortage_report')}}">{{tr('Clear','مسح')}}</a>
+  </form>
+  <div id="shortages-grid" data-material-live="{{url_for('flow.live_revision',view='shortages')}}" data-material-revision="{{ff_version('shortages')}}">
+    <form id="shortages-selection" method="post" action="{{url_for('flow.procurement_preview')}}">
+      <input id="shortages-csrf" type="hidden" name="csrf_token" value="{{csrf_token()}}">
+      {% for k in ['q','demand','line_id','work_id','material_id','supplier_id','sort'] %}<input id="shortages-scope-{{k}}" type="hidden" name="{{k}}" value="{{request.args.get(k,'')}}">{% endfor %}
+      <div class="ff-toolbar ff-register-head">
+        <h2>{{title}}</h2><span class="ff-muted ff-fill">{{tr('All demand','كل الطلبات') if include_all else tr('Approved orders','الطلبات المعتمدة')}}</span>
+        {% if edit %}
+          <label class="ff-inline" title="{{tr('Up to 500 eligible materials','حتى ٥٠٠ مادة مؤهلة')}}"><input id="shortages-select-scope" type="checkbox" name="all_filtered" value="yes" data-total="{{selectable}}" {{'disabled' if not selectable or selectable>500}}>{{tr('All eligible','كل المؤهلة')}} ({{selectable}})</label>
+          <span id="shortages-selected-count" aria-live="polite" class="ff-muted">0 {{tr('selected','محدد')}}</span>
+        {% endif %}
+        {{nav.views()}}
+        {% if edit %}<button id="shortages-request" class="btn btn-primary ff-btn" disabled>{{tr('Request Procurement','طلب الشراء')}}</button>{% endif %}
+      </div>
+      <div class="table-wrap ff-scroll"><table id="shortages-table" class="erp-table ff-table">
+      <thead><tr>
+        {% if edit %}<th class="ff-select-head"><label class="ff-inline"><span>{{tr('Select this page','تحديد الصفحة')}}</span><input id="shortages-select-page"  type="checkbox" aria-label="{{tr('Select this page','تحديد الصفحة')}}"></label></th>{% endif %}
+        <th class="ff-name-cell">{{tr('Material','المادة')}}</th><th>{{tr('Supplier','المورد')}}</th><th>{{tr('UOM','الوحدة')}}</th>
+        <th class="ff-number">{{tr('Required','المطلوب')}}</th>
+        <th class="ff-number" title="{{tr('Eligible stock allocated to these orders','المخزون المؤهل المخصص لهذه الطلبات')}}">{{tr('Available','المتاح')}}</th>
+        <th class="ff-number">{{tr('Shortage','النقص')}}</th>
+        <th class="ff-number" title="{{tr('Pending procurement requests','طلبات الشراء المعلقة')}}">{{tr('Requested','المطلوب سابقاً')}}</th>
+        <th class="ff-number" title="{{tr('Covered supplier orders and promised supply','طلبات المورد المغطية والتوريد المتعهد به')}}">{{tr('Incoming','الوارد')}}</th>
+        <th class="ff-number">{{tr('To request','المتبقي للطلب')}}</th>
+      </tr></thead><tbody>
+      {% for item in pg.items %}{% set t=totals[item.id] %}{% set pending=t.requested %}{% set setup=not t.matched or not item.supplier or not item.supplier.is_active %}
+      <tr id="shortages-material-{{item.id}}">
+        {% if edit %}<td class="ff-select-cell"><input type="checkbox" id="shortages-check-{{item.id}}" name="material" value="{{item.id}}" aria-label="{{item.item_code}}" {{'disabled' if t.purchase<=0 or setup}}></td>{% endif %}
+        <td class="ff-material-cell"><button class="ff-open-row" type="button" id="shortages-summary-{{item.id}}" aria-controls="shortages-breakdown-{{item.id}}" aria-expanded="false" title="{{tr('Source orders and dates','الطلبات الأصلية والتواريخ')}}"><bdi>{{item.item_name}}</bdi></button><small>{{item.item_code}}</small></td>
+        <td class="ff-supplier-cell">{{item.supplier.name if item.supplier else '—'}}{% if setup %}<small class="ff-warn">{{tr('Supplier setup required','يلزم إعداد المورد')}}</small>{% endif %}</td>
+        <td class="ff-unit-cell">{{item.uom_display}}</td>
+        {% set metrics=[tr('Required','المطلوب'),tr('Available','المتاح'),tr('Shortage','النقص'),tr('Requested','المطلوب سابقاً'),tr('Incoming','الوارد'),tr('To request','المتبقي للطلب')] %}
+        {% for n in [t.required,t.allocated,t.shortage,pending,[t.incoming-pending,0]|max,t.purchase] %}<td data-label="{{metrics[loop.index0]}}" class="ff-number {{'ff-purchase' if loop.last and n>0}}">{{fmt(n)}}</td>{% endfor %}
+      </tr>
+      <tr hidden class="ff-sources" id="shortages-breakdown-{{item.id}}"><td colspan="{{10 if edit else 9}}">
+        <div id="shortages-expanded-{{item.id}}">
+          <div class="ff-toolbar">
+            <strong>{{tr('Source orders','الطلبات الأصلية')}} · {% if t.source_count>details[item.id]|length %}{{details[item.id]|length}} / {% endif %}{{t.source_count}}</strong>
+            <span class="ff-muted ff-fill">{{tr('Eligible stock incl. bookings','المخزون المتاح شاملاً المحجوز')}} · <bdi>{{fmt(physical[item.id])}} {{item.uom_display}}</bdi></span>
+            <a id="shortages-more-{{item.id}}" href="{{url_for('flow.materials',material_id=item.id,line_id=request.args.get('line_id',''),work_id=request.args.get('work_id',''))}}">{{tr('All source requirements','جميع الطلبات الأصلية')}}</a>
+          </div>
+          <table id="shortages-sources-{{item.id}}" class="ff-table">
+          <thead><tr><th>{{tr('Order / line','الطلب والبند')}}</th><th>{{tr('Product','المنتج')}}</th><th>{{tr('Demand','الطلب')}}</th><th>{{tr('Schedule / quantity','الموعد والكمية')}}</th><th class="ff-number">{{tr('Required','المطلوب')}}</th><th class="ff-number">{{tr('Shortage','النقص')}}</th><th class="ff-number">{{tr('To request','المتبقي للطلب')}}</th></tr></thead>
+          <tbody>{% for d in details[item.id] %}<tr id="shortages-source-{{d.id}}">
+            <td>{{d.child}} · {{d.line}}</td><td>{{d.product}}</td><td>{{tr(d.stage,{'Approved':'معتمد','Proposed':'مقترح','Requested':'مطلوب'}[d.stage])}}</td>
+            <td>{% for schedule in d.schedules %}<div id="shortages-schedule-{{d.id}}-{{schedule.id}}">{{schedule.date}} · {{fmt(schedule.qty)}} {{d.unit}}</div>{% else %}{{d.date or '—'}}{% endfor %}</td>
+            {% for n in [d.required,d.shortage,d.remaining] %}<td class="ff-number" data-label="{{metrics[[0,2,5][loop.index0]]}}">{{fmt(n)}}</td>{% endfor %}
+          </tr>{% endfor %}</tbody></table>
+        </div>
+      </td></tr>
+      {% else %}<tr><td colspan="{{10 if edit else 9}}">{{tr('No matching demand. Select All demand to include requests and proposals.','لا يوجد طلب مطابق. اختر كل الطلبات لتضمين الطلبات والمقترحات.')}}</td></tr>{% endfor %}
+      </tbody></table></div>
+    </form>
+    {{pager(pg)}}
+  </div>
+</section>
+{% if edit %}<dialog id="shortages-dialog" class="ff-register-dialog" aria-labelledby="procurement-review-title"></dialog>{% endif %}
+{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_registers.js')}}?v=0319" defer></script>{% endblock %}

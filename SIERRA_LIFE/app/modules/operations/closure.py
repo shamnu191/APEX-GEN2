@@ -21,6 +21,9 @@ def open_po_predicate(line=OperationsOrderLine):
 def require_open_lines(lines, error=ValueError):
     lines = list(lines)
     line_ids = [line.id for line in lines]
+    from ..flow.models import Work
+    if line_ids and db.session.scalar(select(Work.id).where(Work.sales_line_id.in_(line_ids)).limit(1)):
+        raise error('Use the factory Sales schedule for production and its approved dispatch workflow.')
     if line_ids and db.session.scalar(select(OperationsOrderLine.id).where(
             OperationsOrderLine.id.in_(line_ids), OperationsOrderLine.is_cancelled.is_(True)).limit(1)):
         raise error("This PO line is cancelled. Reactivate an eligible line in Edit PO before requesting delivery or booking.")
@@ -60,6 +63,8 @@ def set_po_closed(order, value, *, actor, expected_version, reason, proposer_id=
         raise OperationsValidationError('PO Closed must be checked or unchecked.')
     order = db.session.scalar(select(OperationsOrder).where(OperationsOrder.id == order.id)
         .with_for_update().execution_options(populate_existing=True))
+    from .services import _factory_order_guard
+    _factory_order_guard(order)
     if str(expected_version) != str(order.closed_version):
         raise OperationsValidationError('PO Closed changed after you loaded it. Reload the PO before saving.')
     if order.is_closed == value:

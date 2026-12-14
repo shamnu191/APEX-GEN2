@@ -8,14 +8,18 @@
       <select id="browserCacheCapacity" name="browser_cache_capacity_mb" disabled>
         <option value="10">10 MB</option>
         <option value="25">25 MB</option>
-        <option value="50" selected>50 MB — recommended</option>
+        <option value="50">50 MB</option>
         <option value="100">100 MB</option>
         <option value="250">250 MB</option>
         <option value="500">500 MB</option>
+        <option value="1024">1 GB</option>
+        <option value="2048">2 GB</option>
+        <option value="5120">5 GB</option>
+        <option value="10240" selected>10 GB — default</option>
       </select>
-      <p class="cell-secondary">This is a maximum, not reserved space. Records are saved as you view them. Older, less-used data is removed when the limit or browser quota is reached.</p>
+      <p class="cell-secondary">This device budget covers both workspaces. Records are saved progressively as you view them. Older, less-used data is removed when the limit or browser quota is reached.</p>
     </div>
-    <p id="browserCacheUsage" role="status" aria-live="polite">0.00 MB used / 50 MB maximum</p>
+    <p id="browserCacheUsage" role="status" aria-live="polite">Checking saved data and browser quota…</p>
     <p id="browserCacheStatus" role="status" aria-live="polite">Checking the current session and permissions…</p>
     <div class="profile-account-actions"><div><strong>Clear saved business data</strong><span>Signing out clears private cached data. Your table layouts and other APEX preferences remain unchanged.</span></div><button type="button" class="btn btn-secondary" id="browserCacheClear">Clear Saved Business Data</button></div>
   </div>

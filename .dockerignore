@@ -35,3 +35,6 @@ SIERRA_LIFE/app/data/**
 **/identity-review*.json
 **/pairing-review*.json
 **/admin-review*.json
+**/factory-review*.json
+**/*-schema-review*.json
+**/home-*-schema*.json

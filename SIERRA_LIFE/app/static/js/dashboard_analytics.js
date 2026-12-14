@@ -2,7 +2,8 @@
 (() => {
   'use strict';
   const root = document.getElementById('smartHomeRoot');
-  if (!root) return;
+  if (!root || root.dataset.analyticsInitialized === '1') return;
+  root.dataset.analyticsInitialized = '1';
   const NS = 'http://www.w3.org/2000/svg';
   const keys = ['primary', 'secondary', 'tertiary', 'quaternary', 'quinary', ...Array.from({length: 27}, (_, i) => `series_${i + 5}`)];
   const palette = ['#5145ed', '#f59e0b', '#10b981', '#0ea5e9', '#f45d83', '#8b5cf6', '#14b8a6', '#e87924', '#64748b', '#c75cc9'];

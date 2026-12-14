@@ -1,4 +1,5 @@
 from __future__ import annotations
+from SIERRA_LIFE.app.core.identity_presentation import actor_label
 
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file
 import re
@@ -106,7 +107,7 @@ def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=N
                 for allocation in (inv.allocations if inv else [])
                 if int(allocation.quantity or 0) > 0
             ],
-            "received_by": row.actor.username if row.actor else "System / former user",
+            "received_by": actor_label(row.actor) if row.actor else "System / former user",
             "received_at": format_business_date(row.created_at),
             "allocated_at": format_business_date(inv.updated_at) if inv and not needs_allocation else None,
             "sfda_status": row.sfda_status,

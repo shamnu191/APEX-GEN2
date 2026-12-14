@@ -14,6 +14,7 @@ class Item(db.Model):
         UniqueConstraint("item_code", name="uq_items_item_code"),
         UniqueConstraint("nupco_code", name="uq_items_nupco_code"),
         CheckConstraint("nupco_code ~ '^[0-9]+$'", name="ck_items_nupco_digits"),
+        CheckConstraint("factory_order_uom IN ('H87','XCT','XPK','XBX')", name="ck_items_factory_order_uom"),
         Index("ix_items_created_id", "created_at", "id"),
     )
 
@@ -22,6 +23,7 @@ class Item(db.Model):
     item_code: Mapped[str] = mapped_column(String(100), nullable=False)
     nupco_code: Mapped[str] = mapped_column(String(64), nullable=False)
     item_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    factory_order_uom: Mapped[str] = mapped_column(String(3), nullable=False, default="H87", server_default="H87")
     item_type: Mapped[str] = mapped_column(String(32), nullable=False)
     item_type_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("item_types.id", ondelete="RESTRICT"), nullable=False, index=True)
     manufacturer: Mapped[str] = mapped_column(String(300), nullable=False)

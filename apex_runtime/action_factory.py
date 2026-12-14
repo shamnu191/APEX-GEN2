@@ -14,13 +14,33 @@ from .action_providers import LIFE, columns
 def _eligible_lines(ctx):
     def build():
         lines = ctx.module('modules.procurement.models').PurchaseOrderLine
-        statement = ctx.module('modules.factory.routing').factory_lines_statement(ctx.user).with_only_columns(lines.id).order_by(None)
+        routing=ctx.module('modules.factory.routing')
+        statement = routing.factory_lines_statement(ctx.user).where(
+            *routing.factory_parent_conditions(ctx.user)).with_only_columns(lines.id).order_by(None)
         return statement.where(lines.purchase_order_id.in_(ctx.source_ids('po'))) if ctx.source_ids('po') else statement
     return ctx.cached('factory_ready_authorized_lines', build)
 
 
 def _authorized(ctx):
     return ctx.workspace == 'life' and ctx.permitted('factory_confirmed_orders')
+
+
+def has_bounded_factory_sources(ctx, provider):
+    """Reject empty recipient scope before constructing balance aggregates.
+
+    Commit-time notification reconciliation already has exact changed PO IDs.
+    A module grant or administrator role does not mean this recipient belongs
+    to any of those production lines. Check the existing full parent/line scope
+    once for this recipient and source batch; no result is shared across users.
+    Ordinary unbounded module reads retain their existing query behavior.
+    """
+    parent_scoped = {'factory.accept', 'factory.confirm', 'factory.revise',
+                     'factory.stage', 'factory.dispatch'}
+    if (ctx.workspace != 'life' or ctx.source_ids('po') is None
+            or provider.id not in parent_scoped):
+        return True
+    return ctx.cached('factory_has_bounded_sources', lambda: bool(ctx.execute(
+        select(_eligible_lines(ctx).exists()), 'factory').scalar()))
 
 
 def factory_stage(ctx):

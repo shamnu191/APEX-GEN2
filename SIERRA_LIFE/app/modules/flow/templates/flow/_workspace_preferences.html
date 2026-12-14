@@ -1,0 +1,1 @@
+<script id="flowWorkspacePreferences" type="application/json">{{ {'screen':request.endpoint,'url':url_for('flow.preferences'),'csrf':csrf_token(),'settings':ff_layout.get('ui',{}) if ff_layout is defined else {},'user':current_user.id|string,'workspace':'life'}|tojson }}</script>

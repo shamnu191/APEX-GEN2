@@ -9,7 +9,7 @@ from sqlalchemy import and_, false, or_, select
 from SIERRA_LIFE.app.core.workspaces import HEALTHCARE, LIFE, current_workspace, workspace_entitled
 from .models import Notification
 
-LIFE_ACTIONS = frozenset({"FACTORY_ORDER"})
+LIFE_ACTIONS = frozenset({"FACTORY_ORDER","FACTORY_DELIVERY"})
 
 
 def notification_destination_workspace(row):
@@ -35,10 +35,11 @@ def notification_workspace_predicate(user, workspace=None):
         return or_(managed, ~factory)
     if workspace != LIFE:
         return false()
-    from SIERRA_LIFE.app.modules.factory.routing import factory_lines_statement
-    from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrderLine
-    eligible_orders = factory_lines_statement(user).with_only_columns(
-        PurchaseOrderLine.purchase_order_id).distinct()
+    from SIERRA_LIFE.app.modules.factory.routing import factory_parent_conditions
+    from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder
+    # Stored legacy messages may include parent totals or another team's reply.
+    # Recheck their complete parent scope on every list/open after revocation.
+    eligible_orders = select(PurchaseOrder.id).where(*factory_parent_conditions(user))
     shared = and_(~factory, or_(Notification.source_type.in_(("TASK", "SYSTEM")),
                                Notification.target_action == "TASK_DETAIL"))
     delivery = Notification.source_type == "DELIVERY_REQUEST" if workspace == current_workspace() else false()

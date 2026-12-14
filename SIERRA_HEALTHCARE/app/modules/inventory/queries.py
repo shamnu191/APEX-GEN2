@@ -658,12 +658,28 @@ def inventory_summary_detail_statement(
     *,
     booked_user=None,
     include_booked: bool = False,
+    batch_identity=None,
+    include_lot_references: bool = True,
+    exact_positions: bool = False,
+    group_batches: bool = False,
     **filters,
 ):
     """Current Batch/Location detail for one Item; loaded only on Expand."""
-    balances = operational_location_balance_subquery("inventory_summary_detail_balance",item_ids=[item_id])
+    selected_receipts = None
+    if batch_identity is not None:
+        batch, manufactured, expiry = batch_identity
+        selected_receipts = select(InventoryReceipt.id).where(InventoryReceipt.item_id == item_id,
+            (InventoryReceipt.batch == batch),
+            (InventoryReceipt.mfg_date == manufactured),
+            (InventoryReceipt.exp_date == expiry))
+    balances = operational_location_balance_subquery("inventory_summary_detail_balance", item_ids=[item_id], receipt_ids=selected_receipts)
     conditions = _inventory_summary_conditions(balances, search=search, **filters)
     conditions.append(Item.id == int(item_id))
+    if batch_identity is not None:
+        batch, manufactured, expiry = batch_identity
+        conditions.extend(((InventoryReceipt.batch == batch),
+                           (InventoryReceipt.mfg_date == manufactured),
+                           (InventoryReceipt.exp_date == expiry)))
     if include_booked:
         if booked_user is None:
             raise ValueError("booked_user is required for assigned Booked/Hold stock positions")
@@ -678,7 +694,9 @@ def inventory_summary_detail_statement(
         select(
             InventoryReceipt.batch.label("batch"),
             func.min(balances.c.allocation_id).label('position_id'),
-            func.jsonb_agg(func.distinct(func.jsonb_build_object("id", cast(InventoryReceipt.id, String), "reference", InventoryReceipt.display_reference))).label("inventory_lots"),
+            func.min(InventoryReceipt.id).label('receipt_id'),
+            (func.jsonb_agg(func.distinct(func.jsonb_build_object("id", cast(InventoryReceipt.id, String), "reference", InventoryReceipt.display_reference)))
+             if include_lot_references else literal(None)).label("inventory_lots"),
             InventoryReceipt.mfg_date.label("mfg_date"),
             InventoryReceipt.exp_date.label("exp_date"),
             Location.id.label("location_id"),
@@ -715,11 +733,28 @@ def inventory_summary_detail_statement(
         )
     )
 
+    if exact_positions:
+        stmt = stmt.group_by(InventoryReceipt.id, balances.c.allocation_id)
     if include_booked:
         # Each subquery is one row per exact BIGINT InventoryReceiptLocation ID.
         # This preserves row totals even when a Batch has multiple receipts.
         stmt = stmt.outerjoin(booked, booked.c.allocation_id == balances.c.allocation_id)
         stmt = stmt.outerjoin(held, held.c.allocation_id == balances.c.allocation_id)
+    if group_batches:
+        # Group canonical positions directly. A location page is never used to
+        # derive a batch total, and no preliminary location grouping is needed.
+        fields = [func.min(balances.c.allocation_id).label('position_id'),
+                  func.min(InventoryReceipt.id).label('receipt_id'),
+                  InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
+                  func.count(func.distinct(Location.id)).label('location_count'),
+                  func.coalesce(func.sum(balances.c.remaining_qty),0).label('qty'),
+                  func.coalesce(func.sum(balances.c.available_qty),0).label('available_qty'),
+                  func.coalesce(func.sum(balances.c.held_stock_qty),0).label('held_stock'),
+                  booked_qty.label('booked_qty'), on_hold_qty.label('on_hold_qty')]
+        stmt = (stmt.with_only_columns(*fields, maintain_column_froms=True).group_by(None)
+                .group_by(InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date)
+                .order_by(None).order_by(InventoryReceipt.exp_date.asc().nullslast(),
+                    InventoryReceipt.batch, InventoryReceipt.mfg_date.asc().nullslast(), func.min(InventoryReceipt.id)))
     return stmt
 
 

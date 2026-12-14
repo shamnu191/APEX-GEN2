@@ -96,8 +96,10 @@
       if(!data?.stages||(!data.details_url&&data.inline_details!==true))continue;
       // Mount at the record's scroll surface, even when a renderer supplied the
       // source inside Overview or another inner component. Never mount in a queue.
-      const host=marker.closest('.ar-detail,#asnPreview,#commitmentPreview,#icPreview,#schedulePreview,.osh-preview')
+      const surface=marker.closest('.ar-detail,#asnPreview,#commitmentPreview,#icPreview,#schedulePreview,.osh-preview')
         ||marker.closest('.aw-detail,[data-schedule-record],[data-asn-editor],.erp-modal-body,.internal-detail-page,.order-request-record,.wf-page,#apexMainContent,main')||marker.parentElement;
+      // A managed factory PO already has a live supplier lifecycle.
+      const host=surface.querySelector('[data-hc-order-history]')||surface;
       host.classList.add('apex-workflow-host');
       const identity=`${data.kind}:${data.id}`;
       const existing=host.querySelector(`.apex-workflow[data-workflow-record="${identity}"]`);

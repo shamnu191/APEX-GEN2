@@ -33,7 +33,7 @@ def allowed_categories(user):
     if can('procurement_upcoming_shipments'):add('shipment_late','Shipments past ETA','shipment','danger')
     if can('warehouse_receipt'):
         add('receiving','Shipments awaiting receiving','receiving')
-        add('factory_receiving','Factory dispatches awaiting receiving','receiving')
+        add('factory_receiving','Local deliveries awaiting receiving','receiving')
     if module_permissions(user,'pending_allocation').edit:add('allocation','Pending allocations','allocation')
     if can('inventory'):
         add('inventory_flag','Flagged inventory','warning','danger')
@@ -127,7 +127,8 @@ def record_url(user,key,record_id):
 def attention_payload(user):
     categories=allowed_categories(user);lookup={r['key']:r for r in categories}
     settings=read_preferences(user).get('attention') or {'categories':list(lookup),'limit':10}
-    keys=[k for k in settings['categories'] if k in lookup][:settings['limit']]
+    settings={**settings,'categories':[k for k in settings['categories'] if k in lookup]}
+    keys=settings['categories'][:settings['limit']]
     aggregates=[]
     shared_stock=None
     if any(key.startswith('inventory_') for key in keys):

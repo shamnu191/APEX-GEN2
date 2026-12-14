@@ -544,6 +544,8 @@ def import_operations_rows(rows: list[dict], *, actor_id: int, filename: str) ->
     created_lines: list[OperationsOrderLine] = []
     for row in rows:
         order = existing_orders[str(row["po_number"])]
+        from .services import _factory_order_guard
+        _factory_order_guard(order)
         values = {key: row.get(key) for key in allowed_line_fields}
         line = OperationsOrderLine(operations_order_id=order.id, **values)
         order.updated_by = actor_id

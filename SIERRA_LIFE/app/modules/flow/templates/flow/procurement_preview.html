@@ -1,0 +1,4 @@
+{% extends 'flow/base.html' %}
+{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_registers.css')}}?v=0312">{% endblock %}
+{% block flow %}{% include 'flow/_procurement_review.html' %}{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_registers.js')}}?v=0319" defer></script>{% endblock %}

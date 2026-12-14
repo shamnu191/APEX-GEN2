@@ -19,7 +19,10 @@ def _sum(statement, column):
 
 def kpi_payload(user, key, *, destination=None):
     params = {}
-    if key.startswith('inventory_'):
+    if key.startswith('factory_'):
+        from .factory_metrics import count_metric
+        value, endpoint, params = count_metric(user, key)
+    elif key.startswith('inventory_'):
         from SIERRA_LIFE.app.modules.inventory.queries import inventory_list_statement
         from SIERRA_LIFE.app.modules.inventory.models import InventoryReceipt
         params = {'sfda_status': 'PENDING'} if key == 'inventory_sfda_pending' else {'flag_status': 'ACTIVE'}

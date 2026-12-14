@@ -40,7 +40,7 @@
           <td><span class="status-badge {{ 'inactive' if activity.activity_type == 'REMOVED' else 'active' }}">{{ 'Inventory Reset' if activity.activity_type == 'ADMIN_INVENTORY_RESET' else ('Removed' if activity.activity_type == 'REMOVED' else ('Received' if activity.activity_type == 'RECEIVED' else ('Transfer Out' if activity.activity_type == 'TRANSFER_OUT' else 'Updated'))) }}</span></td>
           <td class="quantity-cell"><strong>{% if activity.old_quantity is not none %}{{ '{:,}'.format(activity.old_quantity) }} → {% endif %}{{ '{:,}'.format(activity.new_quantity) if activity.new_quantity is not none else '—' }}</strong></td>
           <td class="date-cell timestamp-cell">{{ activity.created_at|business_datetime }}</td>
-          <td><span class="cell-secondary table-clamp" title="{{ activity.actor.username if activity.actor else 'System / former user' }}">{{ activity.actor.username if activity.actor else 'System / former user' }}</span></td>
+          <td><span class="cell-secondary table-clamp" title="{{ actor_name(activity.actor) if activity.actor else 'System / former user' }}">{{ actor_name(activity.actor) if activity.actor else 'System / former user' }}</span></td>
           <td class="action-cell"><button class="btn btn-row-action stock-activity-details-trigger" type="button" data-details-url="{{ url_for('admin.stock_activity_details', activity_id=activity.id) }}">View</button></td>
         </tr>
       {% else %}

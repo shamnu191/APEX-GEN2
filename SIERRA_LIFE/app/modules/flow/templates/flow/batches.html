@@ -1,0 +1,131 @@
+{% extends 'flow/base.html' %}
+{% from 'flow/macros.html' import pager with context %}
+{% from 'flow/floor_macros.html' import token, dates, notes, stats, style, script with context %}
+{% block head_flow %}{{style()}}{% endblock %}
+{% block flow %}
+{% set post = url_for('flow.batch_action') %}
+<div class="ff-toolbar" id="ff-batch-heading"><h2>{{title}}</h2>
+{% if mode=='production' %}<a id="ff-batch-production-list" href="{{url_for('flow.production')}}">{{tr('Production orders','أوامر الإنتاج')}}</a>
+{% elif mode=='quality' and state!='CHECKS' %}<a id="ff-state-checks" class="ff-secondary" href="{{url_for(endpoint,state='CHECKS')}}">{{tr('Product checks','فحوصات المنتج')}}</a>
+{% elif mode=='quality' %}<a id="ff-state-quarantine" class="ff-secondary" href="{{url_for(endpoint)}}">{{tr('Quarantine','الحجر')}}</a>
+{% elif can('shipping') %}<a id="ff-batch-shipping" class="ff-secondary" href="{{url_for('flow.shipping')}}">{{tr('Dispatch orders','أوامر الإرسال')}}</a>{% endif %}
+</div>
+<section id="ff-floor-tools" class="ff-card floor-card">
+<form id="ff-floor-filter" method="get" action="{{url_for(endpoint)}}">
+  {% if mode=='production' %}<input type="hidden" name="legacy" value="1">{% endif %}
+  <input type="hidden" name="size" value="{{rows.per_page}}"><div class="floor-grid">
+    <label>{{tr('Search','بحث')}}<input name="q" value="{{q}}" placeholder="{{tr('Product, PO or batch','منتج أو طلب أو دفعة')}}"></label>
+    <label>{{tr('Line','الخط')}}<select name="line_id"><option value="">{{tr('All lines','كل الخطوط')}}</option>{% for row in lines %}<option value="{{row.id}}" {{'selected' if line==row.id}}>{{row.name}}</option>{% endfor %}</select></label>
+    <label>{{tr('View','العرض')}}<select name="state">{% for k,v in states.items() %}<option value="{{k}}" {{'selected' if state==k}}>{{v}}</option>{% endfor %}</select></label>
+    {% if state not in ['CHECKS','UPCOMING'] %}<label>{{tr('Sort','الترتيب')}}<select name="sort"><option value="newest">{{tr('Newest','الأحدث')}}</option><option value="oldest" {{'selected' if request.args.get('sort')=='oldest'}}>{{tr('Oldest','الأقدم')}}</option></select></label>{% endif %}
+    <span class="ff-toolbar"><button class="ff-btn">{{tr('Search','بحث')}}</button><a href="{{url_for(endpoint,legacy=1) if mode=='production' else url_for(endpoint)}}">{{tr('Clear','مسح')}}</a></span>
+  </div>
+</form>
+</section>
+{% if mode == 'finished' and can('finished',edit=true) and can('materials',edit=true) %}
+<details class="ff-card floor-card"><summary>＋ {{tr('Opening stock','الرصيد الافتتاحي')}}</summary>
+  <form method="post" action="{{post}}" data-floor-confirm="{{tr('Receive this opening lot into controlled stock?','استلام الدفعة الافتتاحية في المخزون الخاضع للرقابة؟')}}">
+    {{token('opening')}}
+    <details><summary>{{tr('Opening stock requirements','شروط الرصيد الافتتاحي')}}</summary><p class="floor-help">{{tr('Enter only stock not already posted to inventory. Record its actual status and attach prior decisions. Quality must verify any existing approval before dispatch.','سجل فقط الرصيد غير المدخل في المخزون. سجل حالته الفعلية وأرفق قراراته السابقة. تتحقق الجودة من أي موافقة سابقة قبل الإرسال.')}}</p></details>
+    <div class="floor-grid">
+      <label>{{tr('Finished product code','رمز المنتج النهائي')}}<input name="code" required></label>
+      <label>{{tr('Batch number','رقم الدفعة')}}<input name="batch_number" maxlength="128" data-review="{{tr('Batch','الدفعة')}}" required></label>
+      <label>{{tr('Quantity','الكمية')}}<input name="qty" type="number" step="1" min="1" data-review="{{tr('Quantity','الكمية')}}" required></label>
+      <label>{{tr('Actual quarantine start','بدء الحجر الفعلي')}}<input type="datetime-local" name="since" required></label>
+    </div>
+    {{dates()}}
+    <label class="floor-tick"><input type="checkbox" name="held" value="1">{{tr('Active Quality hold','حجز جودة نشط')}}</label>
+    {{notes(tr('Source, actual Quality status and prior approval reference','المصدر وحالة الجودة الفعلية ومرجع الموافقة السابقة'))}}
+    <div><button class="ff-btn">{{tr('Record opening stock','تسجيل الرصيد الافتتاحي')}}</button></div>
+  </form>
+</details>
+{% endif %}
+{% if state == 'CHECKS' and mode == 'quality' and can('quality',edit=true) %}
+<section class="ff-card floor-card">
+  <h3>{{tr('Checks for future batches','فحوصات الدفعات المستقبلية')}}</h3>
+  <form method="post" action="{{post}}">
+    {{token('definition')}}
+    <div class="floor-grid">
+      <label>{{tr('Finished product code','رمز المنتج النهائي')}}<input name="code" required></label>
+      <label>{{tr('Check name','اسم الفحص')}}<input name="name" maxlength="180" required></label>
+      <label>{{tr('Action','الإجراء')}}<select name="active"><option value="1">{{tr('Add or update','إضافة أو تحديث')}}</option><option value="0">{{tr('Deactivate','تعطيل')}}</option></select></label>
+    </div>
+    {{notes(tr('Reason for configuration','سبب الإعداد'))}}
+    <div><button class="ff-btn">{{tr('Save check','حفظ الفحص')}}</button></div>
+  </form>
+</section>
+{% endif %}
+<div id="ff-watch" data-live-url="{{url_for('flow.live_revision',view=mode)}}" data-revision="{{ff_version(mode)}}">
+{% if mode in ['quality','finished'] and state!='CHECKS' %}{% include 'flow/_batch_register.html' %}{% else %}
+{% for row in rows.items %}
+{% if state == 'UPCOMING' and mode == 'production' %}
+{% set parts = tasks.get(row.id,[]) %}
+{% if parts %}
+{% set w = parts[0][1] %}
+<section class="ff-card floor-card" id="ff-start-{{row.id}}">
+  <div class="floor-title"><div><h2>{{w.item.item_name}} · {{row.qty}}{{ff_order_unit(w.item)}}</h2>
+  <small>{{w.line.name}} · {{w.line.team}} · {{fmt(row.start_at)}} → {{fmt(row.end_at)}}</small></div>
+  <span class="ff-badge {{'ff-error' if now >= row.end_at else 'ff-ok'}}">{{tr('Slot elapsed','انتهى الموعد') if now>=row.end_at else tr('Confirmed','مؤكد')}}</span></div>
+  {% for part,work in parts %}
+  <div class="ff-toolbar"><strong>{{work.child.reference}} / {{work.po_line.line_number}}</strong>
+  {% set funded=slot_ready.get((row.id,work.id),0) %}{{tr('Planned','المخطط')}} {{part.qty}} · {{tr('Can produce','المتاح للإنتاج')}} {{funded}}
+  {% if funded < part.qty %}<span class="ff-badge ff-error">{{tr('Awaiting materials','بانتظار المواد')}}</span>{% endif %}
+  <a href="{{url_for('flow.order_detail',work_id=work.id)}}">{{tr('My order','طلبي')}}</a></div>
+  {% if reserved.get((row.id,work.id)) %}
+  <details><summary>{{tr('Reserved materials for this order line','المواد المحجوزة لهذا البند')}}</summary>
+  <div class="ff-scroll"><table data-layout-key="flow.ff_task_materials" data-layout-workspaces="life" data-layout-module="Factory" data-layout-submodule-id="flow.production" data-layout-label="Reserved materials" data-layout-permissions="flow_production"
+       class="ff-table" id="ff-task-materials-{{part.id}}">
+  <thead><tr><th data-layout-column="material" data-layout-label="Material" data-layout-width="208" data-layout-required="true">{{tr('Material','المادة')}}</th>
+<th data-layout-column="required" data-layout-label="Required" data-layout-width="108">{{tr('Required','المطلوب')}}</th>
+<th data-layout-column="reserved" data-layout-label="Reserved" data-layout-width="108">{{tr('Reserved','المحجوز')}}</th>
+<th data-layout-column="shortage" data-layout-label="Shortage" data-layout-width="108">{{tr('Shortage','العجز')}}</th>
+</tr></thead>
+  <tbody>{% for r in reserved[(row.id,work.id)] %}<tr id="ff-slot-{{part.id}}-{{r.identity}}"><td>{{r.material.item_name}} · {{r.material.uom_display}}</td><td>{{qty(r.required)}}</td><td>{{qty(r.allocated)}}</td><td>{{qty(r.shortage)}}</td></tr>{% endfor %}</tbody></table></div>
+  </details>
+  {% elif not request.args.get('slot_id') %}
+  <a href="{{url_for('flow.production',slot_id=row.id,legacy=1)}}">{{tr('Review material reservations','مراجعة حجوزات المواد')}}</a>
+  {% endif %}
+  {% endfor %}
+  {% if slot_orders.get(row.id) %}<a id="ff-slot-production-{{row.id}}" class="ff-btn" href="{{url_for('flow.production_order',order_id=slot_orders[row.id])}}">{{tr('Open Production','فتح الإنتاج')}}</a>
+  {% elif can('production',edit=true,line_id=row.line_id) and row.start_at <= now and now < row.end_at %}
+  <form method="post" action="{{post}}" data-floor-confirm="{{w.child.reference}} · {{tr('Issue reserved materials and start production?','صرف المواد المحجوزة وبدء الإنتاج؟')}} {{row.qty}}">
+    {{token('start')}}<input type="hidden" name="slot_id" value="{{row.id}}"><input type="hidden" name="work_id" value="{{row.work_id}}"><input type="hidden" name="planned_qty" value="{{row.qty}}">
+    <div class="floor-grid">
+      <label>{{tr('Batch number','رقم الدفعة')}}<input name="batch_number" maxlength="128" data-review="{{tr('Batch','الدفعة')}}" required></label>
+      <label>{{tr('Remarks','ملاحظات')}}<input name="remarks"></label>
+      <button class="ff-btn">{{tr('Start production','بدء الإنتاج')}}</button>
+    </div>
+  </form>
+  {% else %}<small>{{tr('Ask the planner to revise the slot.','اطلب من المخطط تعديل الموعد.') if now>=row.end_at else tr('Start during the confirmed slot.','ابدأ خلال الموعد المؤكد.')}}</small>{% endif %}
+</section>
+{% endif %}
+{% elif state == 'CHECKS' and mode == 'quality' %}
+<article class="ff-card floor-card" id="ff-check-{{row.id}}"><div class="floor-title">
+<div><h3>{{row.name}}</h3><small>{{products[row.item_id].item_code}} · {{products[row.item_id].item_name}}</small></div>
+
+<span class="ff-badge">{{tr('Active','نشط') if row.active else tr('Inactive','معطل')}}</span></div></article>
+{% else %}
+{% set b=row %}{% set label, color = status(b) %}
+<article id="ff-lot-{{b.id}}" class="ff-card floor-card">
+  <div class="floor-title"><div><h2>{{b.item.item_name}} · <bdi>{{b.batch_number}}</bdi></h2>
+    <small>{{b.line.name}} · {{b.item.item_code}}{{ff_order_unit(b.item)}} · {{fmt(b.started_at or b.quarantine_at)}}{% if b.quarantine_at %} · {{tr('Holding days','أيام الحجر')}} {{b.holding_days}}{% endif %}
+      {% if b.location %} · {{b.stock_location.display_name}} · {{b.mfg_date}} / {{b.exp_date}}{% endif %}
+    </small></div>
+    <span class="ff-badge {{color}}">{{label}}</span>
+    <a href="{{url_for(endpoint,batch_id=b.id)}}" class="ff-btn">{{tr('Update','تحديث') if mode=='production' and b.status!='COMPLETED' and can('production',edit=true) else tr('Review','مراجعة')}}</a>
+  </div>
+  <div class="ff-toolbar">
+    {% for a in b.allocations %}<strong>{{a.work.child.reference}} · {{a.planned_qty}}</strong>{% else %}{{tr('Opening stock','الرصيد الافتتاحي')}}{% endfor %}
+    {% if mode=='quality' %}<span class="ff-muted">{{tr('Checks passed','فحوصات ناجحة')}} {{b.checks|selectattr('status','equalto','PASSED')|list|length}} / {{b.checks|length}}</span>{% endif %}
+  </div>
+  {% if b.status=='COMPLETED' %}{{stats(b)}}{% else %}
+  <div class="floor-rail"><span class="passed">{{tr('Order','الطلب')}}</span><span class="passed">{{tr('Materials issued','صُرفت المواد')}}</span><span class="current">{{tr('Production','الإنتاج')}}</span><span>{{tr('Quality','الجودة')}}</span></div>
+  {% endif %}
+</article>
+{% endif %}
+{% else %}
+<div class="ff-card floor-card">{{tr('No records in this view. Check the selected line and filters.','لا توجد سجلات في هذا العرض. تحقق من الخط وعوامل التصفية.')}}</div>
+{% endfor %}
+{{pager(rows)}}{% endif %}</div>
+{% endblock %}
+{% block scripts_flow %}{{script()}}{% endblock %}

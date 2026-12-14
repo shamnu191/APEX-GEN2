@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from SIERRA_LIFE.app.core.identity_presentation import actor_label
+
 from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
@@ -19,6 +21,7 @@ from SIERRA_LIFE.app.modules.transfer_out.models import TransferOutLine, Transfe
 PHYSICAL_ACTIVITY_TYPES = (
     "RECEIVED", "WAREHOUSE_RECEIPT", "ALLOCATION_PLACEMENT", "TRANSFER_OUT",
     "TRANSFER_RETURN", "REMOVED", "RELOCATION", "DAMAGE",
+    "FG_RECEIPT", "FG_DISPATCH", "FG_RETURN", "RAW_RECEIPT", "RAW_ISSUE", "RAW_RETURN", "RAW_ADJUST",
 )
 
 
@@ -38,6 +41,11 @@ def _metadata_locations(metadata: dict) -> str:
 def movement_type_label(activity: StockActivity) -> str:
     metadata = activity.activity_metadata or {}
     key = str(activity.activity_type or "").upper()
+    if key in ("FG_RECEIPT", "FG_DISPATCH", "FG_RETURN", "RAW_RECEIPT", "RAW_ISSUE", "RAW_RETURN", "RAW_ADJUST"):
+        return {"FG_RECEIPT": "FINISHED GOODS / QUARANTINE", "FG_DISPATCH": "FINISHED GOODS / DISPATCH",
+                "FG_RETURN": "DISPATCH REVERSAL", "RAW_RECEIPT": "RAW MATERIAL RECEIPT",
+                "RAW_ISSUE": "RAW MATERIAL ISSUE", "RAW_RETURN": "UNUSED MATERIAL RETURN",
+                "RAW_ADJUST": "RAW MATERIAL ADJUSTMENT"}[key]
     if key == "RECEIVED":
         if metadata.get("direct_receipt_ref"):
             return "DIRECT INVENTORY ENTRY"
@@ -88,6 +96,16 @@ def movement_from_to(activity: StockActivity) -> tuple[str, str]:
     key = str(activity.activity_type or "").upper()
     from_location = _location_label(activity.from_location)
     to_location = _location_label(activity.to_location)
+    if key == "FG_RECEIPT":
+        return "Factory", to_location
+    if key == "FG_DISPATCH":
+        return from_location, "Customer dispatch"
+    if key == "FG_RETURN":
+        return "Dispatch reversal", to_location
+    if key in ("RAW_RECEIPT", "RAW_ISSUE", "RAW_RETURN", "RAW_ADJUST"):
+        other = {"RAW_RECEIPT": "Material receipt", "RAW_ISSUE": "Production",
+                 "RAW_RETURN": "Production", "RAW_ADJUST": "Stock adjustment"}[key]
+        return (from_location, other) if activity.quantity_out else (other, to_location)
     if key == "RECEIVED":
         source = "Direct Inventory Entry" if metadata.get("direct_receipt_ref") else "Warehouse Receipt / Pending Allocation"
         return source, to_location or _metadata_locations(metadata)
@@ -116,13 +134,18 @@ def movement_from_to(activity: StockActivity) -> tuple[str, str]:
 
 
 def directional_quantities(activity: StockActivity) -> tuple[int | None, int | None]:
+    if activity.internal_quantity is not None:
+        # Raw placement/relocation is one exact internal delta. Direction
+        # columns stay NULL in storage; the movement report shows both ends.
+        return activity.internal_quantity, activity.internal_quantity
+    if activity.activity_type.startswith("RAW_") or activity.balance_allocation_id is not None:
+        return activity.quantity_in, activity.quantity_out
     qty_in = int(activity.quantity_in) if activity.quantity_in else None
     qty_out = int(activity.quantity_out) if activity.quantity_out else None
     if qty_in or qty_out:
         return qty_in, qty_out
     metadata = activity.activity_metadata or {}
-    old = int(activity.old_quantity) if activity.old_quantity is not None else None
-    new = int(activity.new_quantity) if activity.new_quantity is not None else None
+    old, new = activity.old_quantity, activity.new_quantity
     key = str(activity.activity_type or "").upper()
     if key == "RELOCATION":
         # One internal movement, not an external receipt or stock-out. The
@@ -132,9 +155,11 @@ def directional_quantities(activity: StockActivity) -> tuple[int | None, int | N
         value = metadata.get("quantity")
         if value is None and old is not None and old == new:
             value = old
-        if isinstance(value, bool) or not str(value or "").isascii() or not str(value or "").isdigit():
+        from ..flow.materials import measure
+        try:
+            moved = measure(value)
+        except ValueError:
             return None, None
-        moved = int(value)
         return (moved, moved) if moved > 0 else (None, None)
     if key in {"RECEIVED", "TRANSFER_RETURN"}:
         value = int(metadata.get("quantity") or ((new - old) if old is not None and new is not None else (new or 0)) or 0)
@@ -176,7 +201,7 @@ def _current_state_expression(balances, transfer_qty, transfer_returned):
 
 
 def current_state_key(activity: StockActivity) -> str:
-    on_hand = int(getattr(activity, "current_on_hand_qty", 0) or 0)
+    on_hand = getattr(activity, "current_on_hand_qty", 0) or 0
     transferred = int(getattr(activity, "current_transferred_out_qty", 0) or 0)
     returned = int(getattr(activity, "current_returned_qty", 0) or 0)
     removed = bool(getattr(activity, "current_stock_removed", False))
@@ -237,13 +262,13 @@ def movement_row(activity: StockActivity) -> dict:
     metadata = activity.activity_metadata or {}
     state_key = current_state_key(activity)
     return {
-        "id": int(activity.id),
+        "id": str(activity.id),
         "activity_ref": activity.activity_ref,
         "date": activity.created_at,
         "po": activity.purchase_order.po_ref if activity.purchase_order else "",
-        "inventory_id": int(receipt.id),
+        "inventory_id": str(receipt.id),
         "inventory_ref": receipt.inventory_ref,
-        "item_id": int(activity.item_id),
+        "item_id": str(activity.item_id),
         "item_code": metadata.get("item_code") or item.item_code,
         "nupco": item.nupco_code or "",
         "item_name": metadata.get("item_name") or item.item_name,
@@ -256,9 +281,13 @@ def movement_row(activity: StockActivity) -> dict:
         "current_state_class": current_state_badge_class(state_key),
         "qty_in": qty_in,
         "qty_out": qty_out,
-        "move_qty": int(metadata.get("quantity") or 0) if str(activity.activity_type or "").upper() in {"RELOCATION", "ALLOCATION_PLACEMENT"} else None,
+        "move_qty": qty_in if activity.activity_type == "RELOCATION" else (
+            activity.internal_quantity if activity.internal_quantity is not None else
+            int(metadata.get("quantity") or 0)) if activity.activity_type in ('RELOCATION','ALLOCATION_PLACEMENT') else None,
+        "stock_uom":item.uom_display,
+        "stock_uom_id": str(item.uom_id or ""),
         "reference": movement_reference(activity),
-        "done_by": activity.actor.username if activity.actor else "System / former user",
+        "done_by": actor_label(activity.actor, snapshot=metadata.get("actor_name")),
         "remark": activity.reason,
         "transfer_ref": activity.transfer_out.transfer_ref if activity.transfer_out else (metadata.get("transfer_ref") or ""),
         "return_ref": activity.transfer_return.return_ref if activity.transfer_return else (metadata.get("return_ref") or ""),
@@ -308,7 +337,7 @@ def movement_statement(*, filters: dict | None = None, activity_ids=None, includ
         ))
         .options(
             joinedload(StockActivity.receipt).joinedload(InventoryReceipt.item),
-            joinedload(StockActivity.item),
+            joinedload(StockActivity.item).joinedload(Item.uom),
             joinedload(StockActivity.actor),
             joinedload(StockActivity.purchase_order),
             joinedload(StockActivity.warehouse_receipt),

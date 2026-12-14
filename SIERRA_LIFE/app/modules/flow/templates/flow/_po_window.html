@@ -1,0 +1,34 @@
+{% from 'flow/macros.html' import label,problem with context %}
+{% macro window_pager(p,items=false) %}
+{% set prefix='ff-items' if items else 'ff-headers' %}
+<div class="ff-po-pager" id="{{prefix}}-pager">
+<span>{{[p.total,(p.page-1)*p.per_page+1]|min}}–{{[p.total,p.page*p.per_page]|min}} {{tr('of','من')}} {{p.total}}</span>
+{% for n in p.windowed_page_numbers(3) %}<a data-ff-window id="{{prefix}}-to-{{n}}" href="{{link(selected=active.header,item_page=n) if items and active else link(page=n,selected=none,item_page=none)}}" {{'aria-current=page' if n==p.page}}>{{n}}</a>{% endfor %}
+<form data-ff-size="{{'item_size' if items else 'size'}}"><label class="ff-inline"><input id="{{prefix}}-size" type="number" min="1" max="100" required value="{{p.per_page}}" title="{{tr('Rows per page · press Enter','صفوف الصفحة · اضغط إدخال')}}" aria-label="{{tr('Items per page','بنود الصفحة') if items else tr('Orders per page','طلبات الصفحة')}}"></label></form></div>
+{% endmacro %}
+<div id="ff-watch" class="aurora-workspace" data-owner="{{current_user.id}}" data-po-window="1" data-selected="{{active.header if active else ''}}" data-live-url="{{url_for('flow.live_revision',view='orders')}}" data-revision="{{ff_version('orders')}}">
+{% if setup_required %}<p class="ff-alert" id="ff-order-setup-warning" role="status">{{tr('Received products need an active production line. Review Finished Products and assign staff in Factory Teams. Order records are retained.','تحتاج منتجات مستلمة إلى خط إنتاج نشط. راجع المنتجات النهائية وعيّن الموظفين في فرق المصنع. سجلات الطلبات محفوظة.')}} <a id="ff-order-setup-link" href="{{url_for('flow.finished_products')}}">{{tr('Review product setup','مراجعة إعداد المنتجات')}}</a></p>{% endif %}
+<template id="ff-line-options">{% include 'flow/_po_lines_filter.html' %}</template>
+<div class="aw-split" id="ff-po-split">
+<aside class="aw-panel aw-index" id="ff-po-index"><header class="aw-panel-head"><h3>{{tr('Purchase Orders','أوامر الشراء')}} <span class="aw-badge">{{cards.total}}</span></h3>
+<select id="ff-po-sort" aria-label="{{tr('Sort','ترتيب')}}"><option value="newest">{{tr('Newest','الأحدث')}}</option><option value="oldest" {{'selected' if request.args.get('sort')=='oldest'}}>{{tr('Oldest','الأقدم')}}</option></select></header>
+<div class="aw-card-list" id="ff-po-list" data-ff-scroll>
+{% for card in cards.items %}{% set summary=summaries.get(card.source) %}
+{% if summary %}<a class="aw-record {{'is-selected' if card.header==active.header}}" data-ff-window data-po-id="{{card.header}}" id="ff-po-{{card.header}}" href="{{link(selected=card.header,item_page=none)}}" {{'aria-current=true' if card.header==active.header}}>
+<strong>{{card.reference}}</strong><span class="ff-card-status">{{summary.status}}</span>
+<div class="ff-card-meta">{% if 'customer' in card_fields %}<span>{{card.customer_ref}}</span>{% endif %}{% if 'code' in card_fields %}<span>{{card.customer}}</span>{% endif %}
+{% if 'team' in card_fields %}<span>{{summary.team if summary.teams==1 else tr('Multiple lines','عدة خطوط') if summary.teams else '—'}}</span>{% endif %}
+{% if 'due' in card_fields and (summary.due or card.requested) %}<span>{{(summary.due or card.requested)|business_date}}</span>{% endif %}
+{% if 'material' in card_fields and summary.shortage %}<span>{{tr('Shortage','عجز')}}</span>{% endif %}
+{% if ('confirmed' if sales else 'ordered') in card_fields %}<span>{{summary.count}} {{tr('lines','بنود')}}</span>{% endif %}</div></a>{% endif %}
+{% else %}<p class="aw-empty">{{tr('No matching orders.','لا توجد طلبات مطابقة.')}}</p>{% endfor %}</div>
+{{window_pager(cards)}}</aside>
+<section id="ff-po-preview" class="aw-panel aw-detail" data-ff-scroll aria-live="polite">
+{% if active and active.source in summaries %}{% set summary=summaries[active.source] %}
+<header class="aw-panel-head"><div><h2>{{active.reference}} <span class="aw-badge">{{summary.status}}</span></h2>
+<small>{{active.customer}} · {{tr('Customer PO','طلب العميل')}} {{active.customer_ref}}{% if sales %} · {{active.internal_ref}}{% endif %}</small></div>
+<div class="ff-po-meta">{{tr('Customer request','طلب العميل') if active.legacy else summary.team if summary.teams==1 else tr('Multiple lines','عدة خطوط') if summary.teams else tr('Assign a line','تعيين خط')}}{% if summary.due or active.requested %}<small>{{tr('Earliest schedule','أول موعد') if summary.due else tr('Requested','المطلوب')}} · {{(summary.due or active.requested)|business_date}}</small>{% endif %}</div></header>
+{% if sales %}{% include 'flow/_sales_items.html' %}{% elif active.legacy %}{% include 'flow/_legacy_request_items.html' %}{% else %}{% include 'flow/_request_items.html' %}{% endif %}
+{{window_pager(rows,true)}}
+{% else %}<p class="aw-empty">{{tr('No orders in this view.','لا توجد طلبات في هذا العرض.')}}</p>{% endif %}</section>
+</div></div>

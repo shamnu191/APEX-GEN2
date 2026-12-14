@@ -27,7 +27,8 @@ ITEM_STATUS_KEYS = {"", "ACTIVE", "INACTIVE"}
 
 
 def _stock_by_item_subquery(*, warehouse_id: int | None = None, name: str = "item_analysis_stock", item_ids=None):
-    balances = inventory_location_balance_subquery(f"{name}_balances", item_ids=item_ids)
+    from .stock_display import stock_display
+    balances = stock_display(f"{name}_balances", item_ids=item_ids)
     removed = exists(
         select(InventoryStockRemoval.id).where(
             InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id
@@ -36,6 +37,7 @@ def _stock_by_item_subquery(*, warehouse_id: int | None = None, name: str = "ite
     stmt = (
         select(
             InventoryReceipt.item_id.label("item_id"),
+            func.coalesce(func.sum(balances.c.life_qty), 0).label("life_qty"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("inventory_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
             func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
@@ -117,6 +119,7 @@ def _analysis_expressions(stock, operations):
     return {
         "held_stock": func.coalesce(stock.c.held_stock, 0),
         "inventory_qty": inventory_qty,
+        "life_qty": func.coalesce(stock.c.life_qty, 0),
         "available_qty": available_qty,
         "unallocated_qty": unallocated_qty,
         "booked_qty": booked_qty,
@@ -154,6 +157,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
             Item.is_active.label("is_active"),
             x["held_stock"].label("held_stock"),
             x["inventory_qty"].label("inventory_qty"),
+            x["life_qty"].label("life_qty"),
             x["available_qty"].label("available_qty"),
             x["booked_qty"].label("booked_qty"),
             x["on_hold_qty"].label("on_hold_qty"),
@@ -197,11 +201,11 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
 
     stock_status = str(filters.get("stock_status") or "").upper()
     if stock_status == "IN_STOCK":
-        stmt = stmt.where(x["inventory_qty"] > 0)
+        stmt = stmt.where(x["life_qty"] > 0)
     elif stock_status == "ZERO_STOCK":
-        stmt = stmt.where(x["inventory_qty"] == 0)
+        stmt = stmt.where(x["life_qty"] == 0)
     elif stock_status == "AVAILABLE":
-        stmt = stmt.where(x["available_qty"] > 0)
+        stmt = stmt.where(x["life_qty"] > 0)
     elif stock_status == "UNALLOCATED":
         stmt = stmt.where(x["unallocated_qty"] > 0)
 
@@ -223,8 +227,8 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
         "ITEM_CODE": Item.item_code,
         "NUPCO": Item.nupco_code,
         "ITEM_NAME": Item.item_name,
-        "INVENTORY_QTY": x["inventory_qty"],
-        "AVAILABLE_QTY": x["available_qty"],
+        "INVENTORY_QTY": x["life_qty"],
+        "AVAILABLE_QTY": x["life_qty"],
         "BOOKED_QTY": x["booked_qty"],
         "ON_HOLD_QTY": x["on_hold_qty"],
         "REMAINING_REQUIREMENT": x["remaining_requirement"],
@@ -239,7 +243,8 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
 
 
 def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = None):
-    balances = inventory_location_balance_subquery("item_analysis_detail_balance", item_ids=[item_id])
+    from .stock_display import stock_display
+    balances = stock_display("item_analysis_detail_balance", item_ids=[item_id])
     removed = exists(
         select(InventoryStockRemoval.id).where(
             InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id
@@ -258,6 +263,7 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
             Location.level.label("level"),
             Location.aisle_name.label("aisle_name"),
             Location.location_kind.label("location_kind"),
+            func.coalesce(func.sum(balances.c.life_qty), 0).label("life_qty"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("on_hand_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
             func.coalesce(func.sum(balances.c.held_stock_qty), 0).label("held_stock"),
@@ -303,7 +309,8 @@ def item_analysis_detail_statement(item_id: int, *, warehouse_id: int | None = N
 
 def item_analysis_detail_for_items_statement(item_ids_subquery, *, warehouse_id: int | None = None):
     """Streaming detail for all Items selected by the filtered Item Analysis population."""
-    balances = inventory_location_balance_subquery("item_analysis_export_detail_balance")
+    from .stock_display import stock_display
+    balances = stock_display("item_analysis_export_detail_balance")
     removed = exists(
         select(InventoryStockRemoval.id).where(
             InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id
@@ -322,6 +329,7 @@ def item_analysis_detail_for_items_statement(item_ids_subquery, *, warehouse_id:
             Location.level,
             Location.aisle_name,
             Location.location_kind,
+            func.coalesce(func.sum(balances.c.life_qty), 0).label("life_qty"),
             func.coalesce(func.sum(balances.c.remaining_qty), 0).label("on_hand_qty"),
             func.coalesce(func.sum(balances.c.available_qty), 0).label("available_qty"),
             func.coalesce(func.sum(balances.c.booking_allocated_qty), 0).label("booked_qty"),

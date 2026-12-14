@@ -1,0 +1,60 @@
+{% extends 'flow/base.html' %}
+{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/aurora_workspaces.css')}}?v=0136">
+<link rel="stylesheet" href="{{url_for('static',filename='css/production_flow.css')}}?v=0312">{% endblock %}
+{% block flow %}
+{% set stages={'PENDING':tr('Pending Production','بانتظار الإنتاج'),'RUNNING':tr('Started','قيد الإنتاج'),'COMPLETED':tr('Completed','مكتمل'),'CANCELLED':tr('Cancelled','ملغى')} %}
+{% macro production_pager(data,batches=false) %}
+{% set prefix='batch_' if batches else '' %}
+{% set key='production-history' if batches else 'production-queue' %}
+<div class="ff-toolbar ff-pager" id="{{key}}-pager">
+{% for n in data.iter_pages(left_edge=1,right_edge=1,left_current=1,right_current=1) %}
+{% if n %}<a id="{{key}}-page-{{n}}" data-production-card href="{{browse(o.id,batch_page=n,batch_size=data.per_page) if batches else browse(page=n)}}" {{'aria-current=page' if n==data.page}}>{{n}}</a>{% else %}…{% endif %}
+{% endfor %}
+<form id="{{key}}-size" style="margin-inline-start:auto" action="{{url_for('flow.production_order',order_id=o.id) if batches else url_for('flow.production')}}">
+{% for k in ['state','q','sort','page','size'] if k in request.args and (batches or k not in ['page','size']) %}<input type="hidden" name="{{k}}" value="{{request.args[k]}}">{% endfor %}
+<label class="ff-inline">{{tr('Rows','صفوف')}}<input name="{{prefix}}size" type="number" min="1" max="100" required value="{{data.per_page}}" style="width:62px" title="{{tr('Press Enter to apply','اضغط على إدخال للتطبيق')}}"></label></form></div>
+{% endmacro %}
+<form data-ff-filters id="production-order-filters" class="ff-toolbar" action="{{url_for('flow.production')}}">
+<label style="flex:1 1 240px">{{tr('Production reference, item, child order or line','مرجع الإنتاج أو الصنف أو الطلب أو الخط')}}<input id="production-order-search" type="search" name="q" value="{{request.args.get('q','')}}" maxlength="120"></label>
+<label>{{tr('Status','الحالة')}}<select id="production-order-state" name="state"><option value="">{{tr('All orders','جميع الطلبات')}}</option>
+{% for code,label in stages.items() %}<option value="{{code}}" {{'selected' if state==code}}>{{label}}</option>{% endfor %}</select></label>
+<label>{{tr('Sort','الترتيب')}}<select id="production-sort" name="sort"><option value="newest">{{tr('Newest','الأحدث')}}</option><option value="oldest" {{'selected' if sort=='oldest'}}>{{tr('Oldest','الأقدم')}}</option></select></label>
+<input type="hidden" name="size" value="{{rows.per_page}}"><button id="production-order-search-go" class="btn btn-primary">{{tr('Search','بحث')}}</button>
+<a class="btn btn-secondary" id="production-clear" href="{{url_for('flow.production')}}">{{tr('Clear','مسح')}}</a></form>
+<div id="ff-watch" data-live-url="{{url_for('flow.live_revision',view='production')}}" data-revision="{{ff_version('production')}}" {% if o %}data-record="{{o.id}}-{{o.revision}}"{% endif %}>
+<div class="aurora-workspace" id="production-order-queue">
+<div class="aw-split">
+<aside id="production-index" class="aw-panel aw-index">
+<header class="aw-panel-head"><h3>{{tr('Production','الإنتاج')}} <span class="aw-badge">{{rows.total}}</span></h3><small>{{tr('Oldest first','الأقدم أولاً') if sort=='oldest' else tr('Newest first','الأحدث أولاً')}}</small></header>
+<div id="production-order-list" data-ff-scroll class="aw-card-list">
+{% for order in rows.items %}
+<a id="production-order-open-{{order.id}}" href="{{browse(order.id)}}" class="aw-record {{'is-selected' if order.id==o.id}}" data-production-card {% if order.id==o.id %}aria-current="true"{% endif %}>
+<div><strong>PRD-{{order.id}}</strong><span class="aw-badge {{'aw-neutral' if order.status in ('CANCELLED','PENDING') else 'aw-success'}}">{{stages[order.status]}}</span></div>
+<p>{{order.work.item.item_name}}</p>
+<footer><span>{{order.work.child.reference}}</span><bdi>{{order.schedule.due_date}}</bdi></footer>
+</a>
+{% else %}<p class="aw-empty">{{tr('No matching orders','لا توجد طلبات مطابقة')}}</p>{% endfor %}
+</div>{{production_pager(rows)}}
+</aside>
+<section id="production-preview" data-ff-scroll class="aw-panel aw-detail" aria-live="polite">
+{% if o %}
+<header class="aw-panel-head"><div><h2>PRD-{{o.id}} · {{o.work.item.item_name}}</h2><small>{% if customer %}{{customer.name}} · <bdi>{{customer.customer_order_reference}}</bdi> · {% endif %}{{o.work.child.reference}} · {{o.line.name}} · {{tr('Delivery','التسليم')}} <bdi>{{o.schedule.due_date}}</bdi></small></div>
+<span class="aw-badge">{{stages[o.status]}}</span></header>
+<div id="production-order-{{o.id}}" class="production-body">
+<div class="ff-scroll ff-production-summary"><table class="ff-table erp-table" id="production-order-table" data-layout-key="flow.production_orders" data-layout-label="Production orders" data-layout-workspaces="life" data-layout-module="Factory" data-layout-submodule-id="flow.production" data-layout-permissions="flow_production">
+<thead><tr>
+<th data-layout-column="unit" data-layout-label="Unit" data-layout-required="true">{{tr('Unit','الوحدة')}}</th>
+<th data-layout-column="planned" data-layout-label="Planned">{{tr('Planned','المخطط')}}</th>
+<th data-layout-column="produced" data-layout-label="Produced">{{tr('Produced','المنتج')}}</th>
+<th data-layout-column="waste" data-layout-label="Waste">{{tr('Waste','الفاقد')}}</th>
+<th data-layout-column="remaining" data-layout-label="Remaining" data-layout-required="true">{{tr('Remaining','المتبقي')}}</th>
+</tr></thead><tbody><tr id="production-order-row-{{o.id}}"><td><div class="mobile-value" data-mobile-label="{{tr('Unit','الوحدة')}}">{{o.work.item.uom_display}}</div></td><td><div class="mobile-value" data-mobile-label="{{tr('Planned','المخطط')}}">{{o.qty}}</div></td><td><div class="mobile-value" data-mobile-label="{{tr('Produced','المنتج')}}">{{o.produced_qty}}</div></td><td><div class="mobile-value" data-mobile-label="{{tr('Waste','الفاقد')}}">{{o.loss_qty}}</div></td><td><div class="mobile-value" data-mobile-label="{{tr('Remaining','المتبقي')}}">{{o.remaining if o.status!='CANCELLED' else '—'}}</div></td></tr></tbody></table></div>
+{% include 'flow/production_order.html' %}
+</div>
+{% else %}<p class="aw-empty">{{tr('No production order selected','لم يتم تحديد أمر إنتاج')}}</p>{% endif %}
+</section>
+</div>
+<div class="ff-toolbar"><a id="production-batch-history" href="{{url_for('flow.production',legacy='1')}}">{{tr('Earlier batches','الدفعات السابقة')}}</a>{% if can('planner') %}<a id="production-schedule-history" href="{{url_for('flow.production_schedule_history')}}">{{tr('Earlier schedules','المواعيد السابقة')}}</a>{% endif %}</div>
+</div></div>
+{% endblock %}
+{% block scripts_flow %}<script defer src="{{url_for('static',filename='js/production_orders.js')}}?v=0312"></script>{% endblock %}

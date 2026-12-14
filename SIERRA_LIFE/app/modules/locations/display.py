@@ -14,6 +14,11 @@ def format_location_display(warehouse_code: object, rack: object = None, level: 
     if str(location_kind or "").strip().upper() == "WAREHOUSE_HOLDING":
         return f"{code} - Holding Area" if code else "Holding Area"
     if str(location_kind or "").strip().upper() == "UNALLOCATED":
+        # The Factory Quality release's staging position belongs to the
+        # protected Quarantine namespace internally, but is NOT a warehouse
+        # storage location. Keep immutable IDs and quantities unchanged.
+        if code.upper() == "SL-QUARANTINE":
+            return "Pending Allocation (Quality Released)"
         return f"{code} - Unallocated" if code else "Unallocated"
     rack_value = str(rack or "").strip()
     level_value = str(level or "").strip()

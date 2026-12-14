@@ -212,6 +212,10 @@ def delete_dispatch_route(dispatch_id):
 @login_required
 @edit_required
 def ready_stage_form(po_id):
+    from ..flow.shipping import managed
+    if managed(po_id):
+        from flask import redirect
+        return redirect(url_for('flow.shipping', po_id=po_id))
     from SIERRA_LIFE.app.modules.procurement import ready_service as ready
     from SIERRA_LIFE.app.modules.procurement.ready_routes import _page, _read_error
     try:
@@ -270,6 +274,10 @@ def ready_stage_confirm(po_id):
 @login_required
 @view_required
 def ready_dispatch_form(po_id):
+    from ..flow.shipping import managed
+    if managed(po_id):
+        from flask import redirect
+        return redirect(url_for('flow.shipping', po_id=po_id))
     from SIERRA_LIFE.app.modules.procurement import ready_service as ready
     from SIERRA_LIFE.app.modules.procurement.ready_queries import ready_details_statement
     from SIERRA_LIFE.app.modules.procurement.ready_routes import _page, _read_error

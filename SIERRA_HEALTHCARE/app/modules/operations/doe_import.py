@@ -118,7 +118,7 @@ def proposed_context(context, plan):
         return context
     snap = context['snapshot']; delta = plan['quantity_difference']
     return {**context, 'snapshot': replace(snap, doe_qty=plan['quantity'],
-        remaining_qty=snap.remaining_qty - delta,
+        remaining_qty=snap.remaining_qty,
         historical_remaining_qty=snap.historical_remaining_qty - delta)}
 
 
@@ -127,11 +127,11 @@ def validate_target(plan, *, line, proposed, snapshot, context):
         return
     if proposed.get('line_type') != 'NORMAL' or not proposed.get('item_id'):
         raise FulfillmentValidationError('DOE requires a normal Sales PO line linked to its canonical Item; it cannot be recorded as a Penalty.')
-    if proposed.get('is_cancelled') or proposed.get('po_status') != 'Active' or (line and (not line.is_active or line.order.is_closed or line.is_cancelled or line.order.po_status != 'Active')):
-        raise FulfillmentValidationError('DOE requires an active open PO and line. Complete the authorized activation workflow before this DOE correction.')
+    if not line or not line.is_active or not line.is_cancelled or not proposed.get('is_cancelled'):
+        raise FulfillmentValidationError('DOE requires an existing cancelled Sales PO line. Keep its cancellation state unchanged.')
     if snapshot and plan['old_quantity'] != snapshot.doe_qty:
         raise FulfillmentValidationError('The DOE ledger changed during comparison. Compare this workbook again.')
-    if plan['reverse_ids'] and snapshot and snapshot.remaining_qty < 0:
+    if plan['reverse_ids'] and snapshot and snapshot.historical_remaining_qty < 0:
         raise FulfillmentValidationError('The line has inconsistent fulfilment or commitment quantities. Review those records before reversing DOE.')
     if snapshot:
         correction = proposed.get('_quantity_correction')
@@ -143,7 +143,7 @@ def validate_target(plan, *, line, proposed, snapshot, context):
             proposed.get('historical_remaining_adjustment'), proposed.get('opening_invoiced_overlap_qty'),
             snapshot.delivered_qty, historical)
         projected = replace(snapshot, quantity=int(proposed['quantity']), invoiced_qty=invoiced,
-            doe_qty=plan['quantity'], remaining_qty=remaining,
+            doe_qty=plan['quantity'], remaining_qty=0, historical_remaining_qty=remaining,
             delivered_uninvoiced_qty=max(0, historical + snapshot.delivered_qty - invoiced - snapshot.opening_delivered_qty))
         # A zero additional DOE request validates the completed proposed state.
         validate_doe_capacity(line, projected, int(context.get('pending', 0)), 0)

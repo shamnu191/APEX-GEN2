@@ -8,7 +8,7 @@ from flask import current_app, g, has_request_context, url_for
 from hashlib import sha256
 from werkzeug.routing import BuildError
 from SIERRA_HEALTHCARE.app.modules.operations.fulfillment_aggregates import effective_doe_qty_subquery
-from sqlalchemy import case, distinct, func, inspect, literal, or_, select
+from sqlalchemy import case, distinct, func, text, literal, or_, select
 
 from SIERRA_HEALTHCARE.app.core.timezone import business_now, business_today
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -62,12 +62,20 @@ def dashboard_storage_ready() -> bool:
     layout without these preference tables; only Save/Reset require them.
     """
     try:
-        # Reuse this request's central connection; no second pool checkout.
-        inspector = inspect(db.session.connection())
-        if not (inspector.has_table("user_dashboard_layouts") and inspector.has_table("user_dashboard_widgets")):
-            return False
-        widget_columns = {str(column.get("name")) for column in inspector.get_columns("user_dashboard_widgets")}
-        return {"width_span", "height_span"}.issubset(widget_columns)
+        # One metadata query, scoped to the current Healthcare database and search
+        # path. Reflecting all PostgreSQL column/domain types on each deferred
+        # widget added several round trips before its own aggregate could run.
+        if has_request_context() and hasattr(g, "_hc_home_schema_ready"):
+            return g._hc_home_schema_ready
+        ready = bool(db.session.scalar(text("""
+            SELECT to_regclass('user_dashboard_layouts') IS NOT NULL AND count(*) = 2
+              FROM pg_catalog.pg_attribute
+             WHERE attrelid = to_regclass('user_dashboard_widgets')
+               AND attname IN ('width_span','height_span') AND NOT attisdropped
+        """)))
+        if has_request_context():
+            g._hc_home_schema_ready = ready
+        return ready
     except Exception:
         # Do not convert a missed preference migration into a post-login 500.
         # Other canonical Home queries will still surface a genuine database
@@ -263,6 +271,25 @@ def _navigation_widget_key(destination_key: str) -> str:
     return value if len(value) <= 80 else "nav:" + sha256(destination_key.encode("utf-8")).hexdigest()
 
 
+def _healthcare_home_target(key, endpoint=None, workspace=None):
+    """Exclude Life-only destinations, including saved legacy navigation keys.
+
+    Healthcare procurement, customer approval and warehouse receiving use
+    their own local endpoints and permissions, including local_factory_receiving.
+    """
+    if workspace and workspace != "healthcare":
+        return False
+    for part in (*str(key or "").removeprefix("nav:").split("::"), endpoint or ""):
+        if part in ("factory", "flow", "factoryflow") or part.startswith(
+                ("factory.", "factoryflow.", "flow.", "factory_dispatch.", "factory_documents.")):
+            return False
+    return True
+
+
+def _retired_life_widget(key):
+    return key.startswith(("factory_", "flow_")) or not _healthcare_home_target(key)
+
+
 def widget_registry(user) -> dict[str, WidgetDefinition]:
     """Current data providers plus automatically discovered navigation widgets.
 
@@ -280,7 +307,8 @@ def widget_registry(user) -> dict[str, WidgetDefinition]:
     cache = getattr(g, "_apex_home_widget_catalog", None) if has_request_context() else None
     if cache is not None and scope in cache:
         return cache[scope]
-    destinations = widget_destinations(user)
+    destinations = [row for row in widget_destinations(user)
+                    if _healthcare_home_target(row["key"], row["endpoint"], row["workspace"])]
     by_target = {}
     for destination in destinations:
         if destination["kind"] == "submodule":
@@ -297,6 +325,9 @@ def widget_registry(user) -> dict[str, WidgetDefinition]:
                     registered_targets[target] = bool(available or registered_targets.get(target, False))
     definitions = {}
     for key, definition in WIDGET_REGISTRY.items():
+        if _retired_life_widget(key) or not _healthcare_home_target(
+                key, definition.target_endpoint, definition.workspace):
+            continue
         if definition.target_endpoint:
             if not registered_targets.get(definition.target_endpoint, False):
                 continue
@@ -560,6 +591,11 @@ def dashboard_specs(user, perms=None, identity=None, *, storage_ready: bool | No
             "item_id": row.item_id, "sales_rep_user_id": row.sales_rep_user_id, "status_key": row.status_key,
             "config": dict(row.config or {}), "is_active": bool(row.is_active),
         })
+    # A pre-correction layout may contain only obsolete destinations.
+    # Do not mutate saved layouts on a read or discard other valid widgets.
+    if not specs and all(_retired_life_widget(row.widget_key) for row in layout.widgets):
+        return [_spec_from_definition(widget_registry(user)[key], position=i, perms=perms)
+                for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)], False
     return specs[:MAX_TOTAL_WIDGETS], True
 
 
@@ -770,6 +806,8 @@ def _quick_links_payload(user) -> dict:
     for destination in quick_launcher_modules(user, limit=8):
         endpoint = destination["landing_endpoint"]
         kwargs = destination.get("landing_kwargs", {})
+        if not _healthcare_home_target(destination["key"], endpoint, kwargs.get("workspace")):
+            continue
         target = url_for(endpoint, **kwargs)
         if destination.get("fragment"):
             target += "#" + destination["fragment"]
@@ -1543,7 +1581,7 @@ def item_lookup(user, q: str, page: int = 1, widget_key: str | None = None) -> d
     if q:
         pattern=f"%{q}%"; stmt=stmt.where(or_(Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),Item.nupco_code.ilike(pattern)))
     rows=list(db.session.execute(stmt.order_by(Item.item_code).offset((page-1)*10).limit(11)).scalars()); more=len(rows)>10; rows=rows[:10]
-    return {"results":[{"id":int(r.id),"label":_label_item(r),"item_code":r.item_code,"item_name":r.item_name} for r in rows],"page":page,"has_more":more}
+    return {"results":[{"id":str(r.id),"label":_label_item(r),"item_code":r.item_code,"item_name":r.item_name} for r in rows],"page":page,"has_more":more}
 
 
 PERSISTED_WIDGET_FIELDS = {
@@ -1585,6 +1623,14 @@ def configure_widget(user, raw):
     instance = str(raw.get("instance_key") or "")
     previous = next((spec for spec in existing if spec["instance_key"] == instance), None)
     layout = db.session.execute(select(UserDashboardLayout).where(UserDashboardLayout.user_id == int(user.id)).with_for_update()).scalar_one_or_none()
+    # Only retire obsolete Life shortcuts during an explicit user write.
+    # Leave unrelated widgets, including temporarily inaccessible ones, intact.
+    if layout is not None:
+        obsolete = [row for row in layout.widgets if _retired_life_widget(row.widget_key)]
+        for row in obsolete:
+            layout.widgets.remove(row)
+        if obsolete:
+            db.session.flush()
     is_new = previous is None
     if is_new and not instance.startswith("draft-"):
         raise ValueError("This widget has changed. Reload Home before applying its configuration.")
@@ -1595,7 +1641,7 @@ def configure_widget(user, raw):
         candidate = {**raw, **{key: previous[key] for key in ("position", "size_key", "width_span", "height_span")}}
         position = previous["position"]
     else:
-        all_rows = list(layout.widgets) if layout is not None else existing
+        all_rows = list(layout.widgets) if layout is not None and layout.widgets else existing
         row_key = lambda row: row.widget_key if hasattr(row, "widget_key") else row["widget_key"]
         definition = widget_registry(user).get(str(raw.get("widget_key") or ""))
         if definition is None or not widget_authorized(user, definition, perms):
@@ -1615,6 +1661,8 @@ def configure_widget(user, raw):
     if layout is None:
         layout = UserDashboardLayout(user_id=int(user.id))
         db.session.add(layout)
+    # A saved display preference can own a layout before any widget rows exist.
+    if not layout.widgets:
         for default in existing:
             layout.widgets.append(UserDashboardWidget(**{key: value for key, value in default.items() if key in PERSISTED_WIDGET_FIELDS}))
         db.session.flush()

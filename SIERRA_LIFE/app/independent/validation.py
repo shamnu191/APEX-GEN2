@@ -48,7 +48,7 @@ def notify_destination(session,po,envelope,resolved):
             # Local actor IDs and local PO references go into local notifications.
             notify_factory_issue(po,po.updated_by or po.created_by,int(po.issued_version),[r.id for r in po.lines])
         if any(r['table']=='factory_quantity_decisions' for r in rows):
-            emit_event(event_code='FACTORY_QUANTITY_REQUESTER_DECISION',user_ids=factory_recipient_ids(po.supplier_id,permission_keys=('factory_order_requests','factory_confirmed_orders')),
+            emit_event(event_code='FACTORY_QUANTITY_REQUESTER_DECISION',user_ids=factory_recipient_ids(po.supplier_id, po_id=po.id,permission_keys=('factory_order_requests','factory_confirmed_orders')),
                 message=f'{po.po_ref}: Healthcare requester decision received.',source_type='PURCHASE_ORDER',source_id=po.id,
                 target_action='FACTORY_ORDER',event_key='intercompany:'+envelope['event_id'],reference=po.po_ref)
         return

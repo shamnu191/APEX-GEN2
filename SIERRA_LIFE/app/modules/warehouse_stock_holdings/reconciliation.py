@@ -100,14 +100,18 @@ def reconcile_holding(holding_id, *, actor_id=None, apply=False, reason="Legacy 
             db.session.rollback()
             return report
         destination = ensure_holding_location(holding.warehouse_id, actor_id)
+        raw_trace_pairs = []
         for pos in old:
             source, line = allocations[int(pos.inventory_allocation_id)], lines[int(pos.holding_line_id)]
             target, activity = post_internal_movement(source=source, destination=destination,
                 quantity=int(pos.allocated_qty), actor_id=actor_id, reason=str(reason).strip(),
                 metadata=_move_metadata(holding, line, "RECONCILE", pos))
+            raw_trace_pairs.append((source.id, target))
             pos.return_location_id = source.location_id
             pos.inventory_allocation_id, pos.location_id = target.id, destination.id
             pos.physical_moved_at, pos.movement_activity_id = utcnow(), activity.id
+        from SIERRA_LIFE.app.modules.flow.material_inventory import inherit_raw_traces
+        inherit_raw_traces(raw_trace_pairs, actor_id=actor_id)
         db.session.flush()
         _validate_physical_positions(holding, positions)
         report["status"] = "RECONCILED"

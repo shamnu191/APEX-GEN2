@@ -423,9 +423,13 @@ def open_purchase_orders_statement(search: str = "", *, status="", supplier="", 
     # Completed quantities remain available in Purchase Orders history.
     from .confirmation_queries import waiting_confirmation_exists, shortfall_confirmation_exists
     from .open_progress import filter_progress, STATUS_LABELS, outstanding_dispatch_orders
-    stmt = select(PurchaseOrder).where(positive, ~PurchaseOrder.status.in_(("CANCELLED", "CLOSED")))
+    from ..flow.master_models import FactoryItem
+    raw = exists(select(1).select_from(PurchaseOrderLine).join(FactoryItem,FactoryItem.item_id==PurchaseOrderLine.item_id)
+                 .where(PurchaseOrderLine.purchase_order_id==PurchaseOrder.id,FactoryItem.kind=='RAW'))
+    stmt = select(PurchaseOrder).where(positive, ~PurchaseOrder.status.in_(("CANCELLED", "CLOSED")),
+        ~(raw & (PurchaseOrder.status=='RECEIVED_IN_WAREHOUSE')))
     if status not in STATUS_LABELS:
-        stmt = stmt.where(or_(_dispatchable_open_line_exists(), _local_receivable_open_line_exists(),
+        stmt = stmt.where(or_(raw, _dispatchable_open_line_exists(), _local_receivable_open_line_exists(),
             PurchaseOrder.id.in_(outstanding_dispatch_orders()),
             waiting_confirmation_exists(), shortfall_confirmation_exists()))
     stmt = filter_progress(stmt, status)

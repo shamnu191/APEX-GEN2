@@ -295,6 +295,8 @@ def authorize_document_po(actor, po_id, *, lock=False, access_scope=None):
     except ValueError as exc:
         raise LookupError("Purchase Order was not found.") from exc
     from .routing import authorized_factory_po, FACTORY_PERMISSION, CONFIRMED_PERMISSION
+    from ..flow.common import require_parent_visibility
+    require_parent_visibility(actor,po_id)
     broad = any(module_permissions(actor, key).view for key in
         ("procurement_purchase_orders", "procurement_pending_orders", "procurement_open_orders", "procurement_shortfall_orders"))
     if access_scope != "factory" and (broad or module_permissions(actor, "procurement_my_orders").view):
@@ -338,7 +340,7 @@ def internal_send_token(po, actor_id):
 def _notify_internal_resend(po, actor_id, document):
     from .routing import FACTORY_PERMISSION, factory_recipient_ids
     from SIERRA_LIFE.app.modules.notifications.services import emit_event
-    recipients = factory_recipient_ids(po.supplier_id)
+    recipients = factory_recipient_ids(po.supplier_id, po_id=po.id)
     emit_event(event_code="FACTORY_ORDER_RESUBMITTED", user_ids=recipients,
         permission_key=FACTORY_PERMISSION, message=f"{po.po_ref}: corrected version {document.document_version} and its current PO PDF are ready for Factory review.",
         source_type="PURCHASE_ORDER", source_id=po.id, target_action="FACTORY_ORDER",

@@ -9,7 +9,7 @@
       const key=node.dataset.inventoryTotal;
       if (!Object.prototype.hasOwnProperty.call(totals,key)) return;
       const value=totals[key];
-      node.textContent=value === null || value === undefined ? '—' : new Intl.NumberFormat().format(value);
+      node.textContent=value === null || value === undefined ? '—' : String(value).replace(/^(-?\d+)/, whole => BigInt(whole).toLocaleString());
     });
   });
 })();

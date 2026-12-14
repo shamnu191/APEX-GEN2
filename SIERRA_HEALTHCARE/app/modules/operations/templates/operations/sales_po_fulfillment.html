@@ -48,7 +48,7 @@
     <form id="spfDoeForm">
       <header><h2 id="spfDoeTitle">Record DOE</h2><button class="modal-close-button" type="button" data-spf-close aria-label="Close DOE form">×</button></header>
       <p class="spf-dialog-context">PO {{ line.order.external_po_number }} · Line {{ line.line_number }}<br>{{ line.item.item_name if line.item else line.product_description or 'Non-stock line' }} - {{ line.item.item_code if line.item else line.item_code or '—' }}</p>
-      <p>Current Remaining Quantity: <strong id="spfDoeRemaining">—</strong></p>
+      <p>Available DOE Quantity: <strong id="spfDoeRemaining">—</strong></p>
       <div class="modal-error" data-spf-error role="alert" hidden></div>
       <div class="spf-form-grid">
         <label class="form-field"><span>DOE Quantity *</span><input name="quantity" type="number" min="1" step="1" required inputmode="numeric"></label>
@@ -86,4 +86,4 @@
   </dialog>
 </div>
 {% endblock %}
-{% block extra_scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/sales_po_fulfillment_0204.js') }}" defer></script>{% endblock %}
+{% block extra_scripts %}{{ super() }}<script src="{{ url_for('static', filename='js/sales_po_fulfillment_0204.js') }}?v=0311" defer></script>{% endblock %}

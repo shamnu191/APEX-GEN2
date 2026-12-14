@@ -1,5 +1,9 @@
 <nav class="master-tabs" aria-label="Master Data tabs">
-  {% if item_nav_permissions.view %}<a class="master-tab {% if request.endpoint and request.endpoint.startswith('items.') %}active{% endif %}" href="{{ url_for('items.list_items') }}"><span class="master-tab-icon">◇</span><span>Items</span></a>{% endif %}
+  {% for module in navigation_modules %}
+    {% for tab in module.links if tab.endpoint in ['flow.finished_products','flow.raw_materials','flow.production_lines'] %}
+    <a class="master-tab" id="master-tab-{{tab.endpoint|replace('.','-')}}" href="{{url_for(tab.endpoint)}}">{{tab.label}}</a>
+    {% endfor %}
+  {% endfor %}
   {% if warehouse_master_nav_permissions.view %}<a class="master-tab {% if request.endpoint and request.endpoint.startswith('warehouses.') %}active{% endif %}" href="{{ url_for('warehouses.list_warehouses') }}"><span class="master-tab-icon">▣</span><span>Warehouses</span></a>{% endif %}
   {% if location_nav_permissions.view %}<a class="master-tab {% if request.endpoint and request.endpoint.startswith('locations.') %}active{% endif %}" href="{{ url_for('locations.list_locations') }}"><span class="master-tab-icon">⌖</span><span>Locations</span></a>{% endif %}
   {% if supplier_nav_permissions.view %}<a class="master-tab {% if request.endpoint and request.endpoint.startswith('suppliers.') %}active{% endif %}" href="{{ url_for('suppliers.list_suppliers') }}"><span class="master-tab-icon">▦</span><span>Suppliers</span></a>{% endif %}

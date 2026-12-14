@@ -4,7 +4,7 @@
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/po_amendment.css') }}?v=0120">{% endblock %}
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0281" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0319" defer></script>
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('procurement.purchase_orders') }}">← Back to Purchase Orders</a></nav>
 
 <section class="hero-strip phase4-hero"><div><span class="phase-tag">PROCUREMENT</span><div><h2>Amend PO · {{ po.po_ref }}</h2><p>Select additional items, enter Ordered Quantity and save.</p></div></div></section>

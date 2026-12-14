@@ -1,0 +1,18 @@
+<div class="ff-toolbar" id="ff-request-review-tools-{{active.header}}">
+  <span>{{tr('Review the saved customer request and its existing responses.','مراجعة طلب العميل والردود المحفوظة.')}}</span>
+  {% if legacy_prepare %}<form id="ff-prepare-request-{{active.header}}" method="post" action="{{url_for('flow.prepare_request',po_id=active.source)}}"><input type="hidden" name="csrf_token" value="{{csrf_token()}}"><button class="ff-btn" id="ff-request-review-{{active.header}}">{{tr('Review PO Request','مراجعة طلب الشراء')}}</button></form>
+  {% else %}<a class="ff-btn" id="ff-request-review-{{active.header}}" href="{{url_for('factory.order_details',po_id=active.source)}}">{{tr('Review PO Request','مراجعة طلب الشراء')}}</a>{% endif %}
+</div>
+<div class="ff-scroll ff-po-table" data-ff-scroll id="ff-order-scroll-{{active.header}}">
+<table id="ff-previous-review-{{active.header}}" class="ff-table erp-table" data-layout-defaults="source" data-layout-key="flow.previous_order_review" data-layout-label="Review PO Request" data-layout-workspaces="life" data-layout-module="Operations" data-layout-submodule-id="factory.order_requests" data-layout-permissions="factory_order_requests">
+<thead><tr>{% for key,en,ar in [('line','PO line','البند'),('item','Item','الصنف'),('request','Requested','المطلوب'),('confirmed','Confirmed','مؤكد'),('waiting','Waiting response','بانتظار الرد'),('status','Status','الحالة'),('action','Action','الإجراء')] %}<th data-layout-column="{{key}}" data-layout-label="{{en}}" data-layout-required="{{'true' if key in ('item','action') else 'false'}}">{{tr(en,ar)}}</th>{% endfor %}</tr></thead>
+<tbody>{% for row in legacy_rows %}
+<tr id="ff-previous-line-{{row.purchase_order_line_id}}">
+  <td data-layout-column="line">{{row.line_number}}</td>
+  <td data-layout-column="item">{{row.item_name}}<small>{{row.item_code}}{% if row.nupco_code %} · {{row.nupco_code}}{% endif %}</small></td>
+  <td data-layout-column="request" class="qty">{{'{:,}'.format(row.ordered_qty|int)}}</td>
+  <td data-layout-column="confirmed" class="qty">{{'{:,}'.format(row.confirmed_qty|int) if row.response_recorded else '—'}}{% if row.eta %}<small>{{row.eta}}</small>{% endif %}</td>
+  <td data-layout-column="waiting" class="qty">{{'{:,}'.format(row.waiting_qty|int)}}</td>
+  <td data-layout-column="status">{{row.status_label}}{% if row.remarks %}<small>{{row.remarks}}</small>{% endif %}</td>
+  <td data-layout-column="action">{% if legacy_prepare %}<button class="ff-secondary" type="submit" form="ff-prepare-request-{{active.header}}" id="ff-previous-review-{{row.purchase_order_line_id}}">{{tr('Review','مراجعة')}}</button>{% else %}<a class="ff-secondary" id="ff-previous-review-{{row.purchase_order_line_id}}" href="{{url_for('factory.order_details',po_id=active.source,q=row.line_number)}}">{{tr('Review','مراجعة')}}</a>{% endif %}</td>
+</tr>{% else %}<tr><td colspan="7">{{tr('No issued items match this request.','لا توجد بنود صادرة مطابقة.')}}</td></tr>{% endfor %}</tbody></table></div>

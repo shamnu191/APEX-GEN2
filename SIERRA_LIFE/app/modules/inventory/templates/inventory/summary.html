@@ -2,6 +2,8 @@
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Inventory Summary · {{ app_name }}{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/inventory_actions.css') }}?v=0319">
+<script src="{{ url_for('static',filename='js/inventory_actions.js') }}?v=0319" defer></script>
 <section class="hero-strip inventory-hero" data-aurora-source-heading="inventory.summary" hidden id="aurora-source-heading-inventory-summary">
   <div><span class="phase-tag">INVENTORY · SUMMARY</span><div><h2>Inventory Summary</h2><p>One row per Item using current effective stock. Expand only the Item you need for Batch and Location detail.</p></div></div>
   <div class="hero-actions"><a class="btn btn-secondary" href="{{ export_url }}">Export Excel</a></div>
@@ -34,35 +36,25 @@
     <div class="inventory-summary-filter-actions apex-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('inventory.inventory_summary') }}">Clear</a></div>
   </form>
 
-  {% if operations_metrics_visible %}
-  <p class="inventory-summary-booked-note">Held Stock combines active Warehouse, Operations and Sales response physical reservations once. Sales PO On Hold is the separate authorized demand commitment; do not add it to Held Stock. Expanded rows show exact Batch/Location stock.</p>
-  {% else %}
-  <p class="inventory-summary-booked-note">Booked Quantity and Sales PO On Hold require Operations Sales Orders view permission. A dash means restricted data, not zero.</p>
-  {% endif %}
+  <p class="inventory-summary-quantity-note">Sierra Life Stock Quantity reflects warehouse stock after material assignment to production. Quality quarantine and pending warehouse placement are tracked separately.</p>
   <div class="table-wrap inventory-summary-table-wrap">
     <table data-layout-key="inventory.summary" class="erp-table commercial-table erp-sticky-action-table inventory-summary-table" data-layout-module="Inventory" data-layout-label="Inventory Summary" data-layout-permissions="inventory" data-layout-workspaces="life" data-layout-eligible="false" data-record-source="true">
-      <colgroup><col class="col-item-code"><col class="col-nupco"><col class="col-item-name"><col class="col-supplier"><col class="col-item-type"><col class="col-qty"><col class="col-qty"><col class="col-qty"><col class="col-qty"><col class="col-qty"><col class="col-action"></colgroup>
-      <thead><tr><th data-layout-column="item_code" data-layout-min-width="56" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Item Code</th><th data-layout-column="nupco" data-layout-min-width="90" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">NUPCO</th><th data-layout-column="item_name" data-layout-min-width="140" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Item Name</th><th data-layout-column="supplier" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Supplier</th><th data-layout-column="item_type" data-layout-min-width="56" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Item Type</th><th data-layout-column="on_hand_qty" class="quantity-head quantity-cell" data-layout-min-width="72" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Physical On Hand</th><th data-layout-column="booked_qty" class="quantity-head quantity-cell" data-layout-min-width="72" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false" data-layout-permissions="operations_order_tracking">Booked Quantity</th><th data-layout-column="on_hold_qty" class="quantity-head quantity-cell" data-layout-min-width="72" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false" data-layout-permissions="operations_order_tracking">Sales PO On Hold</th><th data-layout-column="held_stock" class="quantity-cell">Held Stock</th><th data-layout-column="available_qty" class="quantity-head quantity-cell" data-layout-min-width="72" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Available Quantity</th><th data-layout-column="action" class="action-head" data-layout-min-width="96" data-layout-width="145" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false">Action</th></tr></thead>
+      <colgroup><col class="col-item-code"><col class="col-nupco"><col class="col-item-name"><col class="col-supplier"><col class="col-item-type"><col class="col-qty"><col class="col-action"></colgroup>
+      <thead><tr><th data-layout-column="item_code">Item Code</th><th data-layout-column="nupco">NUPCO</th><th data-layout-column="item_name">Item Name</th><th data-layout-column="supplier">Supplier</th><th data-layout-column="item_type">Item Type</th><th data-layout-column="life_qty" class="quantity-cell" data-layout-min-width="92">Quantity</th><th data-layout-column="action" class="action-head">Action</th></tr></thead>
       <tbody>
       {% for row in summary_page.items %}
         <tr class="inventory-summary-row" data-summary-item="{{ row.item_id }}">
           <td><strong class="mono">{{ row.item_code }}</strong></td>
           <td><span class="mono">{{ row.nupco_code }}</span></td>
-          <td><strong class="inventory-summary-item-name" title="{{ row.item_name }}">{{ row.item_name }}</strong></td>
-          <td><span class="inventory-summary-supplier">{{ row.supplier_name }}</span></td>
-          <td>{{ row.item_type_name }}</td>
-          <td class="quantity-cell"><strong>{{ '{:,}'.format(row.total_qty|int) }}</strong></td>
-          <td class="quantity-cell" data-summary-booked-cell>{{ '{:,}'.format(row.booked_qty|int) if operations_metrics_visible else '—' }}</td>
-          <td class="quantity-cell" data-summary-hold-cell>{{ '{:,}'.format(row.on_hold_qty|int) if operations_metrics_visible else '—' }}</td>
-          <td class="quantity-cell">{{ '{:,}'.format(row.held_stock|int) }}</td><td class="quantity-cell">{{ '{:,}'.format(row.available_qty|int) }}</td>
-          <td class="action-cell"><button class="btn btn-row-action inventory-summary-expand" type="button" data-item-id="{{ row.item_id }}" data-details-url="{{ url_for('inventory.inventory_summary_details', item_id=row.item_id) }}" aria-controls="summary-stock-{{ row.item_id }}" aria-expanded="false">Expand</button></td>
+          <td><strong class="inventory-summary-item-name" title="{{ row.item_name }}">{{ row.item_name }}</strong>{% if row.stock_unit %}<small class="cell-secondary">{{ row.stock_unit }}</small>{% endif %}</td>
+          <td>{{ row.supplier_name }}</td><td>{{ row.item_type_name }}</td>
+          <td class="quantity-cell"><strong>{{ row.life_qty|stock_amount }}</strong></td>
+          <td class="action-cell"><button class="btn btn-row-action inventory-summary-expand" type="button" data-item-id="{{ row.item_id }}" data-details-url="{{ url_for('inventory.inventory_summary_details',item_id=row.item_id) }}" aria-controls="summary-stock-{{ row.item_id }}" aria-expanded="false">Expand</button></td>
         </tr>
-        <tr class="inventory-summary-detail-row" id="summary-stock-{{ row.item_id }}" data-detail-row="{{ row.item_id }}" hidden><td colspan="11"><div class="inventory-summary-detail-host" data-detail-host="{{ row.item_id }}"></div></td></tr>
-      {% else %}
-        <tr><td colspan="11"><div class="empty-state"><strong>No matching Inventory</strong><span>Change the committed filters and try again.</span></div></td></tr>
-      {% endfor %}
+        <tr class="inventory-summary-detail-row" id="summary-stock-{{ row.item_id }}" data-detail-row="{{ row.item_id }}" hidden><td colspan="7"><div class="inventory-summary-detail-host" data-detail-host="{{ row.item_id }}"></div></td></tr>
+      {% else %}<tr><td colspan="7"><div class="empty-state"><strong>No matching Inventory</strong></div></td></tr>{% endfor %}
       </tbody>
-      <tfoot><tr><td colspan="5"><strong>GRAND TOTAL</strong><small class="cell-secondary">Across the full filtered Item result set</small></td><td class="quantity-cell"><strong data-inventory-total="total_qty">{{ '{:,}'.format(grand_totals.total_qty) if grand_totals.total_qty is not none else '—' }}</strong></td><td class="quantity-cell"><strong data-inventory-total="booked_qty">{{ '{:,}'.format(grand_totals.booked_qty) if operations_metrics_visible and grand_totals.booked_qty is not none else '—' }}</strong></td><td class="quantity-cell"><strong data-inventory-total="on_hold_qty">{{ '{:,}'.format(grand_totals.on_hold_qty) if operations_metrics_visible and grand_totals.on_hold_qty is not none else '—' }}</strong></td><td class="quantity-cell"><strong data-inventory-total="held_stock">{{ '{:,}'.format(grand_totals.held_stock) if grand_totals.held_stock is not none else '—' }}</strong></td><td class="quantity-cell"><strong data-inventory-total="available_qty">{{ '{:,}'.format(grand_totals.available_qty) if grand_totals.available_qty is not none else '—' }}</strong></td><td class="action-cell">—</td></tr></tfoot>
+      <tfoot><tr><td colspan="5"><strong>STOCK QUANTITY</strong><small class="cell-secondary">Totals by unit across the full filtered list</small></td><td class="quantity-cell"><strong data-inventory-total="life_qty">—</strong></td><td class="action-cell">—</td></tr></tfoot>
     </table>
   </div>
   {{ render_pagination(summary_page, 'Items', 'inventory.inventory_summary', 'page') }}
@@ -70,11 +62,12 @@
 
 {% if summary_page is defined %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141">
-<script type="application/json" data-ar-config>{"kind": "summary", "title": "Inventory Summary", "queueTitle": "Stock by Item", "subtitle": "One stock view per item, with exact batches and warehouse positions.", "table": "table[data-layout-key=\"inventory.summary\"]", "queue": ["item_code", "item_name", "available_qty"], "status": null, "facts": ["on_hand_qty", "held_stock", "available_qty", "booked_qty", "on_hold_qty"], "name": "item_name", "sums": [], "primaryFilters": ["warehouse_id", "item_type_id"], "actionLabel": "Expand Stock Details", "total": {{ summary_page.total|tojson }}, "backUrl": {{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }}, "actor": {{ (current_user.id|string)|tojson }}, "module": "Inventory", "summaryUrl": {{ summary_url|tojson }}, "metrics": [{"label":"Held Stock","value":{{ grand_totals.held_stock|tojson }}},{"label":"Matching Items","value":{{ summary_page.total|tojson }}},{"label":"Physical Stock Quantity","value":{{ grand_totals.total_qty|tojson }}},{"label":"Available Quantity","value":{{ grand_totals.available_qty|tojson }}},{"label":"Booked Quantity","value":{{ (grand_totals.booked_qty if operations_metrics_visible else none)|tojson }}}]}</script>
-<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0282" defer></script>
+<script type="application/json" data-ar-config>{"kind":"summary","title":"Inventory Summary","queueTitle":"Stock by Item","subtitle":"Single quantity per item; production assignments already deducted.","table":"table[data-layout-key=\"inventory.summary\"]","queue":["item_code","item_name","life_qty"],"status":null,"facts":["life_qty"],"name":"item_name","sums":[],"primaryFilters":["warehouse_id","item_type_id"],"actionLabel":"Expand Stock Details","total":{{ summary_page.total|tojson }},"backUrl":{{ workspace_url_for("auth.module_hub",module_key="inventory")|tojson }},"actor":{{ (current_user.id|string)|tojson }},"module":"Inventory","summaryUrl":{{ summary_url|tojson }},"metrics":[{"label":"Quantity","value":{{ grand_totals.life_qty|tojson }}},{"label":"Matching Items","value":{{ summary_page.total|tojson }}}]}</script>
+<script src="{{ url_for('static',filename='js/inventory_batches.js') }}?v=0319" defer></script>
+<script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0319" defer></script>
 {% endif %}
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static',filename='js/inventory_totals.js') }}?v=0281" defer></script>
-<script src="{{ url_for('static', filename='js/inventory_summary.js') }}?v=0281" defer></script>
+<script src="{{ url_for('static',filename='js/inventory_totals.js') }}?v=0312" defer></script>
+<script src="{{ url_for('static', filename='js/inventory_summary.js') }}?v=0318" defer></script>
 {% endblock %}

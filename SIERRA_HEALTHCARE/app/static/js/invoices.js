@@ -12,6 +12,27 @@
   const sources = new Map(), prepared = new Map(), original = new Map(), finances = new Map();
   const standardAdded = $('invoiceAddedTable').cloneNode(true), standardReview = $('invoiceReviewTable').cloneNode(true);
   let order = null, invoice = null, step = amending ? 2 : 1;
+  // The approved create screen selects exact booking lines inside the invoice,
+  // not a separate Create Against Active Booking workflow.
+  const lineSelections = new Map(); // canonical PO line -> booking ID -> {qty, max, ref}
+  let linePicker = null;
+  const entryMode = () => !amending && !direct() && !bookingMode();
+  const selectedBookingSum = id => [...(lineSelections.get(String(id)) || new Map()).values()]
+    .reduce((total, row) => total + row.qty, 0n);
+  const clampFree = (source, credit = 0n) => {
+    const base = whole(source.invoiceable_qty ?? '0') ?? 0n;
+    const maximum = source.limit ?? 0n;
+    const result = base + credit;
+    return result > maximum ? maximum : result;
+  };
+  const entryLimit = source => clampFree(source, selectedBookingSum(source.operations_line_id));
+  const entryError = (source, qty) => {
+    const credit = selectedBookingSum(source.operations_line_id);
+    if (qty === null || qty > maxBigint) return 'Enter a valid nonnegative whole Invoice Qty.';
+    if (qty < credit) return 'Invoice Qty cannot be less than the selected Booking Qty.';
+    if (qty > entryLimit(source)) return 'Invoice Qty exceeds Invoiceable Qty plus the selected exact Booking Qty.';
+    return '';
+  };
   let creationMethod = null, selectedBooking = null, bookingPage = 1, bookingPerPage = 10;
   let bookingController = null, bookingEpoch = 0, bookingLoading = false, bookingSearchTimer = null;
   let busy = false, searching = false, loading = false, committed = false;
@@ -100,9 +121,40 @@
     for (const value of prepared.values()) if (value > 0n) { count++; qty += value; }
     return {count, qty};
   }
+  function updateEntrySummary() {
+    const panel = $('invoiceEntryFinancialPreview');
+    if (!panel || !entryMode() || !order) { if (panel) panel.hidden = true; return; }
+    let qty = 0n, net = 0n, vat = 0n, complete = moneyVisible;
+    for (const [id, value] of prepared) {
+      if (!value || value < 0n) continue;
+      const source = sources.get(id); if (!source) continue;
+      qty += value;
+      if (!moneyVisible) continue;
+      try {
+        const price = priceMilli(source.net_unit_price ?? source.unit_price);
+        const vatRaw = String(source.vat_rate ?? '');
+        if (!/^\d+(?:\.\d+)?$/.test(vatRaw)) throw Error('Invalid VAT');
+        const parts = vatRaw.split('.'), basis = BigInt(parts[0]) * 1000n + BigInt((parts[1] || '').slice(0, 3).padEnd(3, '0'));
+        const lineNet = price * value;
+        const lineVat = (lineNet * basis + 50000n) / 100000n;
+        net += lineNet; vat += lineVat;
+      } catch (_) { complete = false; }
+    }
+    panel.hidden = !qty && !prepared.size;
+    const host = $('invoiceEntryFinanceMetrics'); host.replaceChildren();
+    const financeText = cents => exactText(milliText(cents), true);
+    const fields = [['Invoice Qty', quantityText(qty)],
+      ['Net Amount · SAR', complete ? financeText(net) : '—'],
+      ['VAT Amount · SAR', complete ? financeText(vat) : '—'],
+      ['Grand Total · SAR', complete ? financeText(net + vat) : '—']];
+    for (const [label, amount] of fields) {
+      const field = el('div'); field.append(el('small', '', label), el('strong', '', amount)); host.append(field);
+    }
+  }
   function updateControls() {
+    updateEntrySummary();
     const totals = preparedTotals(), sourceAvailable = Boolean(order || (noPo() && (moneyVisible || (amending && invoice))) || (amending&&invoice&&!amendmentPoTouched&&prepared.size));
-    $('invoiceItemsContinue').disabled = busy || loading || totals.count < 1 || totals.count > 500 || !sourceAvailable;
+    $('invoiceItemsContinue').disabled = busy || loading || totals.count < 1 || totals.count > 500 || !sourceAvailable || (entryMode() && [...prepared].some(([id, qty]) => { const src = sources.get(id); return src && (src.entryInvalid || entryError(src, qty)); }));
     $('invoiceSave').disabled = busy || !review || step !== 3;
     $('invoiceDraftCount').textContent = String(totals.count); $('invoiceDraftQuantity').textContent = quantityText(totals.qty);
     for (const id of ['invoicePoSearchButton','invoiceDirectPoSearchButton']) if ($(id)) $(id).disabled = busy || searching;
@@ -115,7 +167,7 @@
       $('invoiceBookingSearchButton').disabled = busy || bookingLoading;
       $('invoiceBookingRows').querySelectorAll('button').forEach(control => { control.disabled = busy || bookingLoading; });
       $('invoiceBookingPagination').querySelectorAll('button,input').forEach(control => { control.disabled = busy || bookingLoading || control.dataset.unavailable === '1'; });
-      $('invoiceDetailsContinue').disabled = busy || loading || (bookingMode() && !selectedBooking) || (!bookingMode() && !direct() && !order);
+      $('invoiceDetailsContinue').disabled = busy || loading || (bookingMode() && !selectedBooking);
       $('invoiceLastDownload').disabled = busy || lastPdfBusy;
       $('invoiceChooseBookingMethod').setAttribute('aria-pressed', String(creationMethod === 'booking'));
       $('invoiceChooseDirectMethod').setAttribute('aria-pressed', String(creationMethod === 'direct'));
@@ -132,7 +184,7 @@
         if (source.limit !== availableQty || selected > 0n) source.remainingCell.append(el('small', 'invoice-row-state', 'Available to add: ' + quantityText(left)));
       }
       if (source.input) source.input.disabled = busy || left === 0n || source.unavailable === true;
-      if (source.addButton) source.addButton.disabled = busy || left === 0n || source.unavailable === true;
+      if (source.addButton) source.addButton.disabled = busy || (entryMode() ? prepared.has(id) : left === 0n) || source.unavailable === true;
       if (source.priceInput) source.priceInput.disabled = busy || source.invoice_line_id != null || selected > 0n;
       if (source.vatInput) source.vatInput.disabled = busy || source.invoice_line_id != null || selected > 0n;
       if (source.availableNote) source.availableNote.textContent = selected > 0n ? quantityText(selected) + ' already added' : '';
@@ -197,6 +249,159 @@
       notice(source.item_name + ' added. Continue adding items or review the summary.');
     } catch (error) { source.input.setCustomValidity(error.message); source.input.setAttribute('aria-invalid', 'true'); source.input.reportValidity(); showError(error.message); }
   }
+  function selectEntryLine(id) {
+    const source = sources.get(id);
+    if (!entryMode() || !order || !source?.operations_line_id || busy || prepared.has(id)) return;
+    prepared.set(id, 0n);
+    source.entryInvalid = false;
+    invalidateReview(); renderAdded(); updateControls();
+    notice('PO Line ' + source.line_number + ' selected. Enter Invoice Qty or choose an active booking on that line.');
+  }
+  function changeEntryQty(source, control) {
+    const raw = control.value.trim();
+    const qty = raw === '' ? 0n : whole(raw);
+    source.entryInvalid = Boolean(entryError(source, qty));
+    const error = source.entryInvalid ? entryError(source, qty) : '';
+    control.setCustomValidity(error);
+    control.setAttribute('aria-invalid', String(Boolean(error)));
+    if (!error) prepared.set(source.key, qty);
+    const amount = document.getElementById('invoiceEntryLimit-' + source.key);
+    if (amount) amount.textContent = quantityText(entryLimit(source));
+    invalidateReview(); updateControls();
+  }
+
+  function linePickerTotals() {
+    if (!linePicker) return {credits:0n, remaining:0n};
+    const credits = [...linePicker.working.values()].reduce((sum, a) => sum + a.qty, 0n);
+    return {credits, remaining:clampFree(linePicker.source, credits)};
+  }
+  function redrawPickerSummary() {
+    if (!linePicker) return;
+    const totals = linePickerTotals();
+    const raw = $('invoiceLineBookingInvoiceQty').value;
+    const invoiceQty = raw === '' ? 0n : whole(raw);
+    const invalidBookingInput = [...$('invoiceLineBookingRows').querySelectorAll('input[type="number"]')]
+      .some(input => !input.disabled && !input.checkValidity());
+    const error = invalidBookingInput ? 'Correct the selected Booking Use Qty before applying.' :
+      invoiceQty === null ? 'Enter a whole nonnegative Invoice Qty.' :
+      invoiceQty < totals.credits ? 'Invoice Qty is smaller than selected Booking Qty.' :
+      invoiceQty > totals.remaining ? 'Invoice Qty exceeds the uncommitted balance plus selected active booking quantities.' : '';
+    const status = $('invoiceLineBookingError'); status.hidden = !error; status.textContent = error;
+    $('invoiceLineBookingApply').disabled = Boolean(error);
+    $('invoiceLineBookingAvailable').textContent =
+      'Uncommitted ' + quantityText(whole(linePicker.source.invoiceable_qty || '0') || 0n) +
+      ' · Selected Booking ' + quantityText(totals.credits) +
+      ' · Invoiceable after selection ' + quantityText(totals.remaining) +
+      ' · Active On Hold ' + exactText(linePicker.source.on_hold_qty || '0');
+  }
+  function linePickerChange(id, newQty) {
+    const picker = linePicker; if (!picker) return;
+    const booking = picker.available.get(String(id)); if (!booking) return;
+    const old = picker.working.get(String(id))?.qty || 0n;
+    if (newQty <= 0n) picker.working.delete(String(id));
+    else picker.working.set(String(id), {qty:newQty, max:whole(booking.remaining_qty), ref:booking.booking_ref});
+    const field = $('invoiceLineBookingInvoiceQty');
+    const current = whole(field.value) || 0n;
+    const value = current + newQty - old;
+    field.value = String(value < 0n ? 0n : value);
+    redrawPickerSummary();
+  }
+  function drawLinePickerRows() {
+    const tbody = $('invoiceLineBookingRows'); tbody.replaceChildren();
+    if (!linePicker) return;
+    for (const booking of linePicker.available.values()) {
+      const id = String(booking.booking_id), previous = linePicker.working.get(id), tr = el('tr');
+      const select = el('input'); select.type = 'checkbox'; select.checked = Boolean(previous); select.id = 'invoicePick-' + id;
+      select.setAttribute('aria-label', 'Select exact active booking ' + booking.booking_ref);
+      select.addEventListener('change', () => {
+        linePickerChange(id, select.checked ? whole(booking.remaining_qty) : 0n);
+        drawLinePickerRows();
+      });
+      const pick = cell('', 'pick'); pick.append(select);
+      const reference = cell('', 'reference'); reference.append(el('strong', '', booking.booking_ref),
+        el('small', 'invoice-row-state', 'Booking line #' + id));
+      const status = cell('Active', 'status'), date = cell(booking.delivery_date || '—', 'date');
+      const remaining = cell(exactText(booking.remaining_qty), 'remaining', 'quantity-cell');
+      const use = cell('', 'use', 'quantity-cell'), quantity = el('input');
+      quantity.type = 'number'; quantity.step = '1'; quantity.min = '1'; quantity.max = booking.remaining_qty;
+      quantity.value = previous ? String(previous.qty) : ''; quantity.disabled = !previous;
+      quantity.id = 'invoicePickQty-' + id;
+      quantity.setAttribute('aria-label', 'Editable booking quantity ' + booking.booking_ref);
+      quantity.addEventListener('input', () => {
+        const n = whole(quantity.value);
+        const maximum = whole(booking.remaining_qty);
+        if (n === null || n < 1n || n > maximum) {
+          quantity.setCustomValidity('Use Qty must be 1 to ' + booking.remaining_qty + '.');
+          $('invoiceLineBookingApply').disabled = true;
+        } else { quantity.setCustomValidity(''); linePickerChange(id, n); }
+      });
+      use.append(quantity); tr.append(pick, reference, status, date, remaining, use); tbody.append(tr);
+    }
+    if (!linePicker.available.size) {
+      const row = tbody.insertRow(), value = row.insertCell(); value.colSpan = 6;
+      value.textContent = 'No active booking with eligible quantity belongs to this exact Sales PO line.';
+      value.className = 'invoice-booking-empty';
+    }
+  }
+  async function openLineBooking(id) {
+    const source = sources.get(id);
+    if (!entryMode() || !source || !order || busy || !prepared.has(id)) return;
+    const target = $('invoiceLineBookingDialog');
+    linePicker = {source, available:new Map(), working:new Map(lineSelections.get(String(source.operations_line_id)) || [])};
+    $('invoiceLineBookingSubtitle').textContent = 'PO ' + order.po_number + ' · Line ' + source.line_number + ' · ' + source.item_name;
+    $('invoiceLineBookingRows').replaceChildren();
+    $('invoiceLineBookingError').hidden = true;
+    $('invoiceLineBookingInvoiceQty').value = String(prepared.get(id) || 0n);
+    $('invoiceLineBookingMetrics').replaceChildren();
+    $('invoiceLineBookingMetrics').append(...[
+      ['Ordered', source.ordered_qty], ['Already Invoiced', source.invoiced_qty],
+      ['Remaining Booked', source.booked_qty], ['On Hold', source.on_hold_qty],
+      ['Invoiceable', source.invoiceable_qty]
+    ].map(([label, val]) => { const box = el('div'); box.append(el('small', '', label),el('strong', '', exactText(val || '0'))); return box; }));
+    target.showModal();
+    const url = page.dataset.lineBookingsUrlTemplate.replace('/po/0/lines/0/',
+      '/po/' + encodeURIComponent(order.operations_order_id) + '/lines/' + encodeURIComponent(source.operations_line_id) + '/');
+    try {
+      let pageNo = 1, count = 0;
+      // Fetch each bounded page; identity and quantities are fully checked again at save.
+      while (pageNo <= 100 && count <= 500) {
+        const data = await json(url + '?' + new URLSearchParams({page:String(pageNo),per_page:'100'}));
+        if (!linePicker || linePicker.source !== source || !target.open) return;
+        if (String(data.operations_order_id) !== String(order.operations_order_id) ||
+            String(data.operations_line_id) !== String(source.operations_line_id)) throw new Error('Booking PO Line mismatch. Please search again.');
+        for (const booking of data.results || []) {
+          if (String(booking.operations_line_id) !== String(source.operations_line_id))
+            throw new Error('Booking belongs to a different PO Line.');
+          linePicker.available.set(String(booking.booking_id), booking); count++;
+        }
+        if (pageNo >= data.pages) break;
+        pageNo++;
+      }
+      for (const key of [...linePicker.working.keys()])
+        if (!linePicker.available.has(key)) linePicker.working.delete(key);
+      drawLinePickerRows(); redrawPickerSummary();
+    } catch (error) {
+      $('invoiceLineBookingError').hidden = false;
+      $('invoiceLineBookingError').textContent = error.message;
+      $('invoiceLineBookingApply').disabled = true;
+    }
+  }
+  function closeLinePicker() { $('invoiceLineBookingDialog')?.close(); linePicker = null; }
+  function applyLinePicker() {
+    if (!linePicker || $('invoiceLineBookingApply').disabled) return;
+    const invoiceQty = whole($('invoiceLineBookingInvoiceQty').value || '0');
+    const {credits, remaining} = linePickerTotals();
+    if (invoiceQty === null || invoiceQty < credits || invoiceQty > remaining) {
+      redrawPickerSummary(); return;
+    }
+    const source = linePicker.source;
+    if (linePicker.working.size) lineSelections.set(String(source.operations_line_id), new Map(linePicker.working));
+    else lineSelections.delete(String(source.operations_line_id));
+    prepared.set(source.key, invoiceQty);
+    source.entryInvalid = false; source.entryInvalidRaw = null;
+    closeLinePicker(); invalidateReview(); renderAdded(); updateControls();
+  }
+
   function editItem(id) {
     if (busy) return;
     if (editingId && editingId !== id) { showError('Save or cancel the item currently being edited before editing another item.'); return; }
@@ -219,6 +424,7 @@
   }
   function removeItem(id) {
     if (busy) return;
+    if (entryMode()) lineSelections.delete(String(sources.get(id)?.operations_line_id));
     prepared.delete(id); if (editingId === id) { editingId = null; editValue = ''; }
     invalidateReview(); renderAdded(); updateControls(); showError(''); notice(sourceLabel(sources.get(id)) + (original.has(id) ? ' will be removed when the amendment is confirmed.' : ' removed from Added Items.'));
   }
@@ -230,14 +436,37 @@
     ids.forEach(id => {
       const source = sources.get(id); if (!source) return;
       const qty = prepared.get(id) || 0n, before = original.get(id) || 0n;
-      const tr = el('tr', qty === 0n ? 'invoice-removed-row' : ''); tr.id = 'invoiceAddedLine-' + id;
+      const tr = el('tr', qty === 0n && !entryMode() ? 'invoice-removed-row' : ''); tr.id = 'invoiceAddedLine-' + id;
       if (source.operations_line_id) tr.dataset.operationsLineId = source.operations_line_id;
       if (source.invoice_line_id) tr.dataset.invoiceLineId = source.invoice_line_id;
       if (source.item_id) tr.dataset.itemId = source.item_id;
       if (!directTables()) {const po=cell(source.line_number, 'po_line');if(amending&&source.po_number)po.append(el('small','invoice-row-state',source.po_number));tr.append(po);}
-      tr.append(itemCell(source)); if (amending) tr.append(cell(quantityText(before), 'existing_qty', 'quantity-cell'));
+      tr.append(itemCell(source));
+      if (entryMode() && source.operations_line_id) {
+        const credit = selectedBookingSum(source.operations_line_id);
+        const positive = (value) => exactText(value || '0');
+        tr.append(cell(positive(source.ordered_qty),'ordered','quantity-cell'),
+          cell(positive(source.invoiced_qty),'invoiced','quantity-cell'),
+          cell(positive(source.booked_qty),'booked','quantity-cell'),
+          cell(positive(source.on_hold_qty),'on_hold','quantity-cell'));
+        const available = cell('', 'invoiceable', 'quantity-cell');
+        const shown = el('strong', '', quantityText(entryLimit(source)));
+        shown.id = 'invoiceEntryLimit-' + id; available.append(shown);
+        if (credit) available.append(el('small','invoice-row-state','Includes ' + quantityText(credit) + ' selected booked'));
+        tr.append(available);
+      }
+      if (amending) tr.append(cell(quantityText(before), 'existing_qty', 'quantity-cell'));
       const quantityCell = cell('', 'invoice_qty', 'quantity-cell');
-      if (editingId === id) {
+      if (entryMode() && source.operations_line_id) {
+        const input = el('input'); input.id = 'invoiceEntryQty-' + id;
+        input.type = 'text'; input.inputMode = 'numeric'; input.maxLength = 19;
+        input.value = source.entryInvalidRaw ?? String(qty);
+        input.setAttribute('aria-label', 'Invoice Qty for PO Line ' + source.line_number);
+        input.addEventListener('input', () => { source.entryInvalidRaw = input.value; changeEntryQty(source, input); });
+        quantityCell.append(input);
+        const used = selectedBookingSum(source.operations_line_id);
+        if (used) quantityCell.append(el('small', 'invoice-row-state', quantityText(used) + ' selected booking qty'));
+      } else if (editingId === id) {
         const input = el('input'); input.id = 'invoiceEditQty-' + id; input.type = 'text'; input.inputMode = 'numeric'; input.maxLength = 19; input.value = editValue;
         input.setAttribute('aria-label', 'Revised quantity for ' + sourceLabel(source));
         input.addEventListener('input', () => { editValue = input.value; input.setCustomValidity(''); });
@@ -258,7 +487,10 @@
       }
       if(amending&&!direct()&&moneyVisible){const values=sourceFinance(source),price=cell(exactText(values.unit_price,true),'unit_price','quantity-cell');price.append(el('small','invoice-row-state','VAT '+exactText(values.vat_rate)+'%'));tr.append(price);}
       const actions = cell('', 'actions'), wrap = el('div', 'invoice-row-actions');
-      if (editingId === id) wrap.append(button('invoiceSaveQty-' + id, 'Save', () => saveItem(id), 'btn btn-primary btn-small'), button('invoiceCancelQty-' + id, 'Cancel', () => { editingId = null; editValue = ''; renderAdded(); }));
+      if (entryMode() && source.operations_line_id) {
+        wrap.append(button('invoiceSelectExactBooking-' + id, 'Select Booking', () => void openLineBooking(id), 'btn btn-secondary btn-small'));
+        wrap.append(button('invoiceRemoveItem-' + id, 'Remove', () => removeItem(id), 'btn btn-ghost btn-small'));
+      } else if (editingId === id) wrap.append(button('invoiceSaveQty-' + id, 'Save', () => saveItem(id), 'btn btn-primary btn-small'), button('invoiceCancelQty-' + id, 'Cancel', () => { editingId = null; editValue = ''; renderAdded(); }));
       else { wrap.append(button('invoiceEditItem-' + id, qty === 0n ? 'Restore / Edit' : 'Edit', () => editItem(id))); if (qty > 0n) wrap.append(button('invoiceRemoveItem-' + id, 'Remove', () => removeItem(id), 'btn btn-ghost btn-small')); }
       actions.append(wrap); tr.append(actions); body.append(tr);
     });
@@ -328,12 +560,22 @@
       input.addEventListener('input', () => { source.qtyDraft = input.value; input.setCustomValidity(''); input.removeAttribute('aria-invalid'); });
       input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); addItem(id); } });
       const note = el('small', 'invoice-quantity-help'); source.availableNote = note; source.input = input; entered.append(input, note);
-      const action = cell('', 'action'); source.addButton = button('invoiceAddItem-' + id, '+ Add', () => addItem(id)); action.append(source.addButton);
+      const action = cell('', 'action');
+      source.addButton = entryMode() && source.operations_line_id
+        ? button('invoiceAddItem-' + id, prepared.has(id) ? 'Selected' : '+ Select', () => selectEntryLine(id))
+        : button('invoiceAddItem-' + id, '+ Add', () => addItem(id));
+      action.append(source.addButton);
       if (noPo()) {
         const price = cell('', 'unit_price', 'quantity-cell'), saved = prepared.has(id) ? finances.get(id) : null;
         price.append(priceControls(source, id, saved || {unit_price:source.priceDraft ?? (source.invoice_line_id ? source.net_unit_price ?? source.unit_price : ''), vat_rate:source.vatDraft ?? (source.invoice_line_id ? source.vat_rate : '')}));
         tr.append(cell(source.item_code || '—', 'item_code'), itemCell(source), entered, price, action);
-      } else { const remaining = cell('', 'remaining', 'quantity-cell'); source.remainingCell = remaining; tr.append(cell(source.line_number, 'po_line'), itemCell(source), remaining, entered, action); }
+      } else { const remaining = cell('', 'remaining', 'quantity-cell'); source.remainingCell = remaining;
+        if (entryMode()) {
+          const bookingStatus = cell('', 'invoice_qty', 'quantity-cell');
+          bookingStatus.append(el('span', '', exactText(source.booked_qty || '0')),
+            el('small', 'invoice-row-state', 'On Hold ' + exactText(source.on_hold_qty || '0')));
+          tr.append(cell(source.line_number, 'po_line'), itemCell(source), remaining, bookingStatus, action);
+        } else tr.append(cell(source.line_number, 'po_line'), itemCell(source), remaining, entered, action); }
       body.append(tr);
     });
     if (!eligibleRows) { const tr = el('tr'), td = el('td', '', $('invoiceItemSearch').value.trim() ? 'No eligible items match this search.' : noPo() ? 'No authorized active items are available.' : 'This PO has no eligible items with a positive ' + (amending ? 'Remaining Qty.' : 'Invoiceable Qty.')); tr.id = 'invoiceAvailableItemsEmpty'; td.colSpan = 5; tr.append(td); body.append(tr); }
@@ -488,7 +730,7 @@
       changeStep(-1); void fetchBookings(bookingPage);
     } else changeStep(1);
   }
-  function clearSources() { $('invoiceLineResults').replaceChildren(); sources.clear(); prepared.clear(); original.clear(); finances.clear(); editingId = null; sourcePage = 1; $('invoiceItemSearch').value = ''; $('invoiceSourcePagination').hidden = true; invalidateReview(); renderAdded(); }
+  function clearSources() { lineSelections.clear(); $('invoiceLineResults').replaceChildren(); sources.clear(); prepared.clear(); original.clear(); finances.clear(); editingId = null; sourcePage = 1; $('invoiceItemSearch').value = ''; $('invoiceSourcePagination').hidden = true; invalidateReview(); renderAdded(); }
   function clearProposedSources(){
     $('invoiceLineResults').replaceChildren();prepared.clear();finances.clear();for(const [key,source]of sources){if(!original.has(key))sources.delete(key);else source.qtyDraft='';}editingId=null;sourcePage=1;$('invoiceItemSearch').value='';$('invoiceSourcePagination').hidden=true;reconciliationChanges=null;invalidateReview();renderAdded();renderConnections();
   }
@@ -535,20 +777,20 @@
     $('invoicePoSearchLabel').textContent = direct() ? 'PO Number · Optional' : 'PO Number';
     $('invoiceItemSearch').placeholder = noPo() ? 'Item name, item code or NUPCO code' : 'Item name, code, NUPCO or PO line';
     $('invoiceSourceControls').hidden = bookingMode(); $('invoicePoSearchArea').hidden = bookingMode() || (!amending && direct()); $('invoiceLineResults').hidden = bookingMode();
-    $('invoiceItemsSubtitle').textContent = amending ? invoice.invoice_number + (order ? ' · PO ' + order.po_number : invoice.po_number && !amendmentPoTouched ? ' · PO ' + invoice.po_number : ' · No PO') : bookingMode() ? 'The booked items and eligible quantities are already selected. Enter each Unit Price and confirm the applicable VAT.' : noPo() ? 'Add products from Item Master, with their quantities and prices.' : 'Select a Sales PO, enter a quantity and click + Add for each item.';
+    $('invoiceItemsSubtitle').textContent = amending ? invoice.invoice_number + (order ? ' · PO ' + order.po_number : invoice.po_number && !amendmentPoTouched ? ' · PO ' + invoice.po_number : ' · No PO') : bookingMode() ? 'The booked items and eligible quantities are already selected. Enter each Unit Price and confirm the applicable VAT.' : noPo() ? 'Add products from Item Master, with their quantities and prices.' : 'First select a Sales PO, search its available lines, then enter quantity and select matching active bookings.';
     if (!amending) {
       $('invoiceSelectedBooking').hidden = !bookingMode() || !selectedBooking;
       $('invoiceDirectPoSearchArea').hidden = bookingMode() || !direct();
       for (const [id, key] of [['invoiceCustomerName','customer_name'],['invoiceCity','city'],['invoiceCustomerReference','customer_reference']]) $(id).readOnly = bookingMode() && Boolean(selectedBooking?.[key]);
       $('invoiceBookingPriceEntry').hidden = !bookingMode() || !selectedBooking || Boolean(order);
       $('invoiceItemsTitle').textContent = bookingMode() ? 'Enter Unit Prices' : 'Add Items';
-      $('invoiceDetailsContinue').textContent = bookingWithPo() ? 'Continue to Summary →' : bookingMode() ? 'Continue to Unit Prices →' : 'Continue to Add Items →';
+      $('invoiceDetailsContinue').textContent = bookingWithPo() ? 'Continue to Summary →' : bookingMode() ? 'Continue to Unit Prices →' : 'Continue to Select PO →';
       $('invoiceDetailsMethodBack').hidden = !bookingMode() || step === -1;
       $('invoiceDetailsMethodBack').textContent = 'Change Booking';
-      $('invoiceHeaderPoPicker').hidden = false;
+      $('invoiceHeaderPoPicker').hidden = !direct();
       $('invoiceBookingSearchArea').hidden = !bookingMode();
       $('invoiceStepIndicator2').hidden = bookingWithPo();
-      $('invoiceStepItemsLabel').textContent = bookingMode() ? 'Unit Prices' : 'Add Items';
+      $('invoiceStepItemsLabel').textContent = bookingMode() ? 'Unit Prices' : 'Select PO & Invoice Lines';
       $('invoiceStepReviewNumber').textContent = bookingWithPo() ? '2' : '3';
       $('invoiceReviewBack').textContent = bookingWithPo() ? '← Back to Invoice Details' : bookingMode() ? '← Back to Unit Prices' : '← Back to Add Items';
       if (bookingMode()) { $('invoiceSourcePagination').hidden = true; $('invoiceAddedItems').hidden = true; }
@@ -610,7 +852,13 @@
     for (const source of sources.values()) if (source.qtyDraft?.trim()) throw new Error('Click + Add for the entered quantity on ' + sourceLabel(source) + ', or clear it before continuing.');
     const ids = [...new Set([...prepared.keys(), ...original.keys()])], lines = [];
     for (const id of ids) {
-      const source = sources.get(id), qty = prepared.get(id) || 0n; validateQty(String(qty), source, {total:true, zero:amending});
+      const source = sources.get(id), qty = prepared.get(id) || 0n;
+      if (entryMode() && source?.operations_line_id) {
+        const error = source.entryInvalid ? 'Review the entered Invoice Qty.' : entryError(source, qty);
+        if (error) throw new Error('PO Line ' + source.line_number + ': ' + error);
+        if (!qty) continue;
+      }
+      validateQty(String(qty), source, {total:true, zero:amending});
       if (bookingMode() && !order) {
         try { finances.set(id, financialValues(source.priceDraft, source.vatDraft, source)); }
         catch (error) { const control = $('invoiceBookingPrice-' + id); if (step === 2 && control) { control.setCustomValidity(error.message); control.reportValidity(); } throw new Error(source.item_name + ': ' + error.message); }
@@ -624,7 +872,9 @@
     if (amending) { const reason = $('invoiceAmendReason').value.trim(); if (!reason) { $('invoiceAmendReason').focus(); throw new Error('Enter an Amendment Reason before continuing.'); } return {expected_version:invoice.version,invoice_number:$('invoiceNumber').value.trim(),e_inv_number:$('invoiceEInvNumber').value.trim(),reason,...(amendmentPoTouched?{operations_order_id:order?.operations_order_id||null}:{}),lines,...(reconciliationChanges?{reconciliation:reconciliationChanges}:{}),...(amendmentViewContext||{})}; }
     return {invoice_number:$('invoiceNumber').value.trim(), e_inv_number:$('invoiceEInvNumber').value.trim(), invoice_date:$('invoiceDate').value,
       ...(direct() ? {operation_type:'direct_customers',customer_name:$('invoiceCustomerName').value.trim(),city:$('invoiceCity').value.trim(),customer_reference:$('invoiceCustomerReference').value.trim(),operations_order_id:order?.operations_order_id || null} : {}),
-      ...(bookingMode() ? {booking_source:bookingIdentity(selectedBooking)} : {}), lines};
+      ...(bookingMode() ? {booking_source:bookingIdentity(selectedBooking)} : {}),
+      ...(entryMode() ? {line_bookings:[...lineSelections.entries()].flatMap(([lineId, bookings]) =>
+        [...bookings.entries()].map(([bookingId, data]) => ({operations_line_id:lineId,booking_id:bookingId,qty:String(data.qty)})))} : {}), lines};
   }
   function renderReview(value) {
     if (!value || !Array.isArray(value.lines) || !value.lines.length) throw new Error('The invoice review was incomplete. Please try again.');
@@ -670,6 +920,19 @@
       const td = el('td', '', exactText(totals[key], key !== 'total_qty')); td.id = 'invoiceReviewedTotal-' + key; tr.append(td);
     });
     container.append(table);
+    if (entryMode()) {
+      const connectionSummary = el('details', 'invoice-booking-review-details');
+      const selected = Array.isArray(value.line_bookings) ? value.line_bookings : [];
+      connectionSummary.append(el('summary', '', 'Booking & On Hold Reconciliation · ' + selected.length + ' selected booking lines'));
+      const content = el('div', 'invoice-booking-review-list');
+      if (!selected.length) content.append(el('p', '', 'No booking consumption selected. Active Booking and On Hold remain deducted.'));
+      for (const link of selected) {
+        const source = sources.get(String(link.operations_line_id));
+        content.append(el('p', '', 'PO Line ' + (source?.line_number || link.operations_line_id) + ' · ' +
+          link.booking_ref + ': ' + exactText(link.qty) + ' units to invoice against this booking.'));
+      }
+      connectionSummary.append(content); container.append(connectionSummary);
+    }
     if (amending) {$('invoiceReviewReason').textContent = $('invoiceAmendReason').value.trim();renderConnectionReview(value.connections,value.booking_connections||[],value.booking_connection_changes||[]);}
     document.dispatchEvent(new Event('apex:results-updated'));
   }
@@ -718,7 +981,7 @@
       const data = await json(page.dataset.reviewUrl, {method:'POST', body:JSON.stringify(values)});
       const result = data.review; renderReview(result);
       review = result; reviewedPayload = values; reviewToken = data.review_token || result.review_token || null;
-      if ((amending || bookingMode()) && !reviewToken) { invalidateReview(); throw new Error('The invoice review could not be validated. Please try again.'); }
+      if ((amending || bookingMode() || entryMode()) && !reviewToken) { invalidateReview(); throw new Error('The invoice review could not be validated. Please try again.'); }
       changeStep(3);
     } catch (error) { invalidateReview(); showError(error.message, true); }
     finally { setBusy(false); $('invoiceItemsContinue').textContent = 'Continue to Summary →'; }
@@ -734,7 +997,7 @@
     const detail = savedLink(result.detail_url || result.view_url || result.redirect), pdf = savedLink(result.pdf_url || result.download_url);
     if (!/^[1-9][0-9]*$/.test(identifier) || !number || !detail || !pdf) throw new Error('The invoice was saved, but its confirmation was incomplete. Retry this same confirmation to retrieve the saved invoice.');
     abortSources(); abortBookings(); clearNumberCheck();
-    order = selectedBooking = null; currentType = bookingMode() ? '' : normalCreationType;
+    lineSelections.clear(); order = selectedBooking = null; currentType = bookingMode() ? '' : normalCreationType;
     $('invoiceOperationType').value = currentType;
     clearSources(); editingId = null; editValue = editPrice = editVat = '';
     requestKey = submittedValues = null;
@@ -840,8 +1103,15 @@
   $('invoiceRestorePreviousPo')?.addEventListener('click',async()=>{if(busy||!window.confirm('Restore the previous Sales PO and issued invoice items? Proposed item and connection changes will be cleared.'))return;abortSources();clearProposedSources();amendmentPoTouched=false;order=invoice.operations_order_id?{operations_order_id:String(invoice.operations_order_id),po_number:invoice.po_number}:null;for(const [key,qty]of original)if(qty>0n)prepared.set(key,qty);for(const id of ['invoicePoSearch','invoiceDirectPoSearch'])if($(id))$(id).value=order?.po_number||'';refreshMode();renderAdded();if(order||(noPo()&&moneyVisible))await fetchSources(1);});
   $('invoiceAmendReconciliation')?.addEventListener('click',()=>{if(!connections)return;if(editingId){showError('Save or cancel the current item edit before reviewing connections.');return;}window.ApexInvoiceConnections?.editAmendment(connections,{invoice_number:invoice.invoice_number,reason:$('invoiceAmendReason').value,changes:reconciliationChanges,targets:amendmentTargetOptions,onApply:(changes,reason)=>{reconciliationChanges=changes;$('invoiceAmendReason').value=reason;invalidateReview();renderConnections();}});});
   if(embedded){window.addEventListener('message',event=>{if(event.origin!==location.origin||event.source!==window.parent||event.data?.type!=='apex:invoice-amendment-context'||String(event.data.invoice_id)!==String(page.dataset.invoiceId))return;amendmentViewContext={sublist:event.data.sublist||'all',view_filters:event.data.view_filters||{},visible_ids:event.data.visible_ids||[]};});window.parent.postMessage({type:'apex:invoice-amendment-ready',invoice_id:String(page.dataset.invoiceId)},location.origin);}
+  if (!amending) {
+    $('invoiceLineBookingCancel').addEventListener('click', closeLinePicker);
+    $('invoiceLineBookingClose').addEventListener('click', closeLinePicker);
+    $('invoiceLineBookingApply').addEventListener('click', applyLinePicker);
+    $('invoiceLineBookingInvoiceQty').addEventListener('input', redrawPickerSummary);
+    $('invoiceLineBookingDialog').addEventListener('close', () => { linePicker = null; });
+  }
   window.addEventListener('pagehide', () => { checkController?.abort(); abortSources(); abortBookings(); });
   window.addEventListener('pageshow', event => { if (event.persisted && !committed) { invalidateReview(); if (step === 3) changeStep(bookingWithPo() ? 1 : 2); notice('Review the current invoice quantities again before confirming.'); } });
-  if (!amending) { $('invoiceHeaderPoPicker').append($('invoicePoSearchArea'), $('invoiceDirectPoSearchArea'), $('invoiceBookingSearchArea')); $('invoiceSourceControls').classList.add('invoice-items-search-only'); $('invoiceInformation').after($('invoiceBookingSelection')); creationMethod = page.dataset.suggestedBookingRef ? 'booking' : 'direct'; }
-  changeStep(step, false); if (!amending) { refreshMode(); if (creationMethod === 'booking') { chooseMethod('booking'); } } updateControls(); if (amending) void initializeAmendment();
+  if (!amending) { $('invoiceHeaderPoPicker').append($('invoiceDirectPoSearchArea')); $('invoiceInformation').after($('invoiceBookingSelection')); creationMethod = 'direct'; }
+  changeStep(step, false); if (!amending) { refreshMode(); } updateControls(); if (amending) void initializeAmendment();
 })();

@@ -1,0 +1,26 @@
+{% extends 'flow/base.html' %}{% from 'flow/macros.html' import token,pager with context %}
+{% block flow %}
+<h1 id="ff-teams-title">{{tr('Factory teams','فرق المصنع')}}</h1>
+<div class="ff-card" id="ff-teams-card">
+<p>{{tr('Set View and Edit in User Access first. Select the production lines this user can work on. Quarantine access is configured independently in Admin → User Access.','اضبط العرض والتعديل في صلاحيات المستخدم ثم حدد خطوط الإنتاج. يلزم التعديل لاعتماد التركيبات والإفراج عن المخزون.')}}</p>
+<form id="ff-teams-search" class="ff-toolbar"><label>{{tr('Username or account ID','اسم المستخدم أو رقم الحساب')}}<input id="ff-teams-query" name="q" type="search" value="{{request.args.get('q','')}}"></label><button id="ff-teams-submit" class="ff-btn">{{tr('Search','بحث')}}</button>
+<a id="ff-teams-history" class="ff-secondary" href="{{url_for('flow.initialize')}}">{{tr('Review existing orders','مراجعة الطلبات الحالية')}}</a></form>
+{% for user in result.items %}{% set p=rights.get(user.id) %}
+<details id="ff-team-{{user.id}}"><summary id="ff-team-title-{{user.id}}">{{user.name}}{% if user.username != user.name %} · {{user.username}}{% endif %} · {{tr('Life ID','حساب لايف')}} {{user.id}} · {{tr('Login ID','حساب الدخول')}} {{user.login_id}} </summary>
+<form id="ff-team-save-{{user.id}}" method="post" data-ff-confirm="{{tr('Update team permissions for','تحديث الصلاحيات لـ')}} {{user.username}}?">
+<input type="hidden" id="ff-team-csrf-{{user.id}}" name="csrf_token" value="{{csrf_token()}}"><input type="hidden" id="ff-team-snapshot-{{user.id}}" name="line_snapshot" value="{{stamps[user.id]}}"><input type="hidden" id="ff-team-id-{{user.id}}" name="id" value="{{user.id}}">
+<div class="ff-fields">
+{% for line in lines if line.active %}<label><input type="checkbox" id="ff-team-line-{{user.id}}-{{line.id}}" name="line" value="{{line.id}}" {{'checked' if (user.id,line.id) in assigned}}>{{line.code}} · {{line.name}}</label>{% endfor %}
+<label><input type="checkbox" id="ff-team-all_lines-{{user.id}}" name="all_lines">{{tr('All current lines','كل الخطوط الحالية')}}</label>
+<label><input type="checkbox" id="ff-team-approve_bom-{{user.id}}" name="approve_bom" {{'checked' if p and p.approve_bom}}>{{tr('Save & Activate BOM','حفظ وتفعيل قائمة المواد')}}</label>
+</div>
+<section>
+<label><input type="checkbox" id="ff-team-restrict_customers-{{user.id}}" name="restrict_customers" {{'checked' if p and p.limit_customers}}>{{tr('Limit access to listed customers','تقييد الوصول للعملاء المحددين')}}</label>
+<label>{{tr('Customer codes · one per line. An empty restricted list blocks every customer.','رموز العملاء · رمز في كل سطر. القائمة المقيدة الفارغة تمنع الوصول لجميع العملاء.')}}<textarea rows="2" id="ff-team-customer_codes-{{user.id}}" name="customer_codes">{{customer_codes.get(user.id,[])|join('\n')}}</textarea></label>
+{% if p and p.limit_customers %}<label><input type="checkbox" id="ff-team-remove_limits-{{user.id}}" name="remove_limits">{{tr('I confirm removal of this customer restriction if cleared above','أؤكد رفع قيد العملاء عند إلغاء الاختيار أعلاه')}}</label>{% endif %}
+</section>
+{% if can('admin',True) %}<div class="ff-toolbar"><label>{{tr('Reason','السبب')}}<input required id="ff-team-reason-{{user.id}}" name="reason" maxlength="500"></label><button id="ff-team-submit-{{user.id}}" class="ff-btn">{{tr('Save permissions','حفظ الصلاحيات')}}</button></div>{% endif %}
+</form></details>
+{% else %}{{tr('No active Life identities match. Verify pairing and workspace access.','تحقق من ربط قواعد البيانات وصلاحيات المستخدم.')}}{% endfor %}
+{{pager(result)}}</div>
+{% endblock %}

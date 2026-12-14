@@ -1,14 +1,16 @@
 from __future__ import annotations
+from SIERRA_LIFE.app.core.measures import Measure
 
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, query_expression, relationship
 
 from SIERRA_LIFE.app.core.timezone import utcnow
 from SIERRA_LIFE.app.extensions import db
-from SIERRA_LIFE.app.modules.inventory.sfda import SFDA_CLEARED
+from SIERRA_LIFE.app.modules.inventory.sfda import SFDA_CLEARED, SFDA_ELIGIBLE
 
 if TYPE_CHECKING:
     from SIERRA_LIFE.app.core.models import User
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
 
 INBOUND_SOURCE_PURCHASE = "PURCHASE"
 INBOUND_SOURCE_DIRECT = "DIRECT"
+INBOUND_SOURCE_FACTORY = "FACTORY"
 INBOUND_AWAITING_ALLOCATION = "AWAITING_ALLOCATION"
 INBOUND_PARTIALLY_ALLOCATED = "PARTIALLY_ALLOCATED"
 INBOUND_ALLOCATED = "ALLOCATED"
@@ -31,7 +34,8 @@ class InboundReceipt(db.Model):
     __tablename__ = "inbound_receipts"
     __table_args__ = (
         UniqueConstraint("receipt_ref", name="uq_inbound_receipts_ref"),
-        CheckConstraint("source_type IN ('PURCHASE','DIRECT')", name="ck_inbound_receipts_source_type"),
+        CheckConstraint("source_type IN ('PURCHASE','DIRECT','FACTORY')", name="ck_inbound_receipts_source_type"),
+        CheckConstraint("source_type <> 'FACTORY' OR (purchase_order_id IS NULL AND shipment_id IS NULL AND dispatch_id IS NULL)", name="ck_inbound_factory_lineage_0314"),
         CheckConstraint("status IN ('AWAITING_ALLOCATION','PARTIALLY_ALLOCATED','ALLOCATED')", name="ck_inbound_receipts_status"),
         Index("ix_inbound_receipts_source_created", "source_type", "created_at"),
         Index("ix_inbound_receipts_status_created", "status", "created_at"),
@@ -123,10 +127,12 @@ class InventoryReceipt(db.Model):
         UniqueConstraint("inventory_ref", name="uq_inventory_receipts_ref"),
         CheckConstraint("received_qty > 0", name="ck_inventory_receipts_qty_positive"),
         CheckConstraint("exp_date > mfg_date", name="ck_inventory_receipts_dates"),
-        CheckConstraint("sfda_status IN ('CLEARED','PENDING')", name="ck_inventory_receipts_sfda_status"),
+        CheckConstraint("sfda_status IN ('CLEARED','PENDING','NOT_RECORDED','NOT_APPLICABLE')", name="ck_inventory_receipts_sfda_status"),
         CheckConstraint("stock_issue_status IN ('CLEAR','ACTIVE','RESOLVED')", name="ck_inventory_receipts_stock_issue_status"),
+        CheckConstraint("NOT stock_issue_is_control OR stock_issue_status = 'ACTIVE'", name="ck_inventory_receipts_system_control_0319"),
         Index("ix_inventory_receipts_created_id", "created_at", "id"),
         Index("ix_inventory_receipts_item_id", "item_id"),
+        Index("ix_inventory_receipts_batch_identity", "item_id", "batch", "mfg_date", "exp_date", "id"),
         Index("ix_inventory_receipts_batch", "batch"),
         Index("ix_inventory_receipts_item_created", "item_id", "created_at"),
         Index("ix_inventory_receipts_sfda_status", "sfda_status"),
@@ -137,13 +143,17 @@ class InventoryReceipt(db.Model):
     inventory_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
     batch: Mapped[str] = mapped_column(String(128), nullable=False)
-    received_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    mfg_date: Mapped[object] = mapped_column(Date, nullable=False)
-    exp_date: Mapped[object] = mapped_column(Date, nullable=False)
+    received_qty: Mapped[int] = mapped_column(Measure(), nullable=False)
+    mfg_date: Mapped[object] = mapped_column(Date, nullable=True)
+    exp_date: Mapped[object] = mapped_column(Date, nullable=True)
     sfda_status: Mapped[str] = mapped_column(String(16), nullable=False, default=SFDA_CLEARED)
     stock_issue_status: Mapped[str] = mapped_column(String(16), nullable=False, default=STOCK_ISSUE_CLEAR, server_default=STOCK_ISSUE_CLEAR)
     stock_issue_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Factory quarantine uses an independent system gate. A manual Flag must
+    # remain distinguishable without weakening that finished-product gate.
+    stock_issue_is_control: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    creator_name_snapshot: Mapped[str | None] = mapped_column(String(200), nullable=True)
     updated_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     purchase_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="SET NULL"), nullable=True, index=True)
     purchase_order_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=True, index=True)
@@ -196,7 +206,7 @@ class InventoryReceipt(db.Model):
 
     @property
     def available_qty(self) -> int:
-        if self.stock_removed or self.sfda_status != SFDA_CLEARED or self.stock_issue_status == STOCK_ISSUE_ACTIVE:
+        if self.stock_removed or self.sfda_status not in SFDA_ELIGIBLE or self.stock_issue_status == STOCK_ISSUE_ACTIVE:
             return 0
         from sqlalchemy import select
         from SIERRA_LIFE.app.modules.inventory.balances import inventory_receipt_balance_subquery
@@ -232,7 +242,12 @@ class InventoryReceiptLocation(db.Model):
         ForeignKey("locations.id", ondelete="RESTRICT"),
         nullable=False,
     )
-    quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    quantity: Mapped[int] = mapped_column(Measure(), nullable=False)
+    # Read-only live balance annotations used by manufacturing. Never persist
+    # these projected quantities back over the canonical allocation quantity.
+    material_on_hand_qty = query_expression()
+    material_other_committed_qty = query_expression()
+    material_profile_valid = query_expression()
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -300,6 +315,9 @@ class StockActivity(db.Model):
     __tablename__ = "stock_activities"
     __table_args__ = (
         UniqueConstraint("activity_ref", name="uq_stock_activities_ref"),
+        UniqueConstraint("action_key", name="uq_stock_activity_action_key_0319"),
+        CheckConstraint("balance_allocation_id IS NULL OR (activity_type IN ('REMOVED','RAW_ISSUE','RAW_RETURN') AND internal_quantity IS NULL AND ((COALESCE(quantity_out,0)>0 AND COALESCE(quantity_in,0)=0) OR (COALESCE(quantity_in,0)>0 AND COALESCE(quantity_out,0)=0)) AND (activity_type!='REMOVED' OR action_key IS NOT NULL))", name="ck_stock_activity_removal_shape_0319"),
+        Index("ix_stock_activity_removal_position_0319", "balance_allocation_id", postgresql_include=["quantity_in", "quantity_out", "activity_type"], postgresql_where=text("balance_allocation_id IS NOT NULL")),
         CheckConstraint("btrim(reason) <> ''", name="ck_stock_activities_reason_not_blank"),
         # Already enforced by applied revision 20260921_0071. Keep ORM metadata
         # in sync so model-based tests/autogeneration cannot miss these guards.
@@ -332,9 +350,11 @@ class StockActivity(db.Model):
     )
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
     activity_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    action_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    balance_allocation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=True)
     source_reference: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    old_quantity: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    new_quantity: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    old_quantity: Mapped[int | None] = mapped_column(Measure(), nullable=True)
+    new_quantity: Mapped[int | None] = mapped_column(Measure(), nullable=True)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     performed_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     purchase_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -345,9 +365,9 @@ class StockActivity(db.Model):
     to_location_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("locations.id", ondelete="SET NULL"), nullable=True)
     from_inventory_allocation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=True)
     to_inventory_allocation_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("inventory_receipt_locations.id", ondelete="RESTRICT"), nullable=True)
-    internal_quantity: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    quantity_in: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    quantity_out: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    internal_quantity: Mapped[Decimal | None] = mapped_column(Measure(), nullable=True)
+    quantity_in: Mapped[int | None] = mapped_column(Measure(), nullable=True)
+    quantity_out: Mapped[int | None] = mapped_column(Measure(), nullable=True)
     transfer_out_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("transfer_outs.id", ondelete="SET NULL"), nullable=True)
     transfer_return_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("transfer_out_returns.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

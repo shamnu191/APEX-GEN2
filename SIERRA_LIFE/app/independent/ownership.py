@@ -13,6 +13,7 @@ from .models import LifeCustomerOrder
 
 
 _factory_projection = ContextVar('life_factory_action_query', default=False)
+_factory_sales = ContextVar('life_factory_sales_read',default=False)
 
 
 def _factory_action_authorized():
@@ -59,13 +60,78 @@ def factory_projection_query():
         _factory_projection.reset(token)
 
 
+@contextmanager
+def factory_sales_query():
+    """Read the linked manufacturing Sales view inside its existing route only."""
+    from ..modules.flow.common import require
+    if not has_request_context() or request.endpoint!='operations.order_tracking' or request.method not in ('GET','HEAD'):
+        raise PermissionError('Factory Sales reads require the authorized Sales page.')
+    require(('orders','confirmed','planner','production','shipping','reports'))
+    token=_factory_sales.set(True)
+    try:yield
+    finally:_factory_sales.reset(token)
+
+
+_controlled_material_read = ContextVar('life_controlled_material_read', default=False)
+
+
+@contextmanager
+def controlled_material_projection(*, read_refresh=False):
+    """Internal stock reconciliation reads local customer demand and native supply.
+
+    This context only spans the controlled service's calculation and signed
+    projection. Native Inventory routes retain their normal PO ownership scope.
+    """
+    if factory_context() and not _factory_sales.get():
+        yield
+        return
+    from flask_login import current_user
+    from ..core.security import module_permissions
+    from ..modules.flow.common import require
+    actions = {
+        'inventory.add_receipt': 'direct_stock_entry',
+        'inventory.confirm_upload': 'inventory',
+        'inventory.relocate_inventory_api': 'inventory',
+        'inventory.flag_inventory_stock_issue': 'inventory',
+        'inventory.resolve_inventory_stock_issue': 'inventory',
+        'inventory.remove_inventory_stock': 'inventory',
+        'inventory.update_inventory_popup': 'inventory',
+        'inventory.clear_inventory_sfda': 'inventory',
+        'inventory.allocate_direct_batch_route': 'pending_allocation',
+        'inventory.allocate_pending_batch': 'pending_allocation',
+        'inventory.allocate_pending_line': 'pending_allocation',
+        'warehouse_receipts.confirm_receipt': 'warehouse_receipt',
+        'warehouse_receipts.confirm_allocation': 'warehouse_receipt',
+        'warehouse_map.relocate_stock_api': 'inventory',
+    }
+    if not has_request_context() or not current_user.is_authenticated:
+        raise PermissionError('Controlled stock reconciliation requires an inventory transaction.')
+    if request.endpoint == 'inventory.inventory_stock_action_context' and request.method in ('GET','HEAD'):
+        if not module_permissions(current_user, 'inventory').edit:
+            raise PermissionError('Stock-action context requires current Inventory Edit access.')
+    elif read_refresh and request.endpoint == 'operations.order_tracking' and request.method in ('GET','HEAD'):
+        require(('orders','confirmed','planner','production','shipping','reports'))
+    elif (request.method != 'POST' or request.endpoint not in actions or
+          not module_permissions(current_user, actions[request.endpoint]).edit):
+        raise PermissionError('Material reconciliation requires the authorized stock operation.')
+    token=_controlled_material_read.set(True)
+    try:
+        yield
+    finally:
+        _controlled_material_read.reset(token)
+
+
 def factory_context():
     from apex_runtime.notification_projection import current_projection
     if current_projection() is not None:
         return False  # bounded reconciliation always uses an explicit domain fence
+    if has_request_context() and _factory_sales.get() and request.endpoint=='operations.order_tracking' and request.method in ('GET','HEAD'):
+        return True  # Scoped renderer still applies live Work/customer/line permissions.
+    if has_request_context() and getattr(request, '_apex_signed_flow', False):
+        return True  # server-only marker set after MAC, peer, stream and replay checks
     if not has_request_context():
         return True  # reviewed CLI/integration services use explicit record mappings
-    return (request.endpoint or '').startswith(('factory.', 'factory_dispatch.', 'factory_documents.', 'factory_proposals.', 'factory_departments.'))
+    return (request.endpoint or '').startswith(('flow.', 'factory.', 'factory_dispatch.', 'factory_documents.', 'factory_proposals.', 'factory_departments.'))
 
 
 def customer_order_ids():
@@ -79,13 +145,29 @@ def register_ownership():
     def scope(statement):
         if target() != 'life': return
         factory_action = bool(statement.execution_options.get('apex_factory_action_read'))
-        if factory_action:
+        metric = statement.execution_options.get('apex_factory_home_metric')
+        sales_read=(_factory_sales.get() and not _controlled_material_read.get()
+                    and has_request_context() and request.endpoint=='operations.order_tracking')
+        if sales_read:
+            if not statement.is_select:
+                raise PermissionError('Factory Sales projection is read-only.')
+            factory_action=True  # Positive local customer-order fence below; never a purchasing exemption.
+        elif metric is not None:
+            # Aggregate-only provider. This does not relax purchasing ownership:
+            # the same customer-order fence below is mandatory for Home.
+            from ..modules.home.factory_metrics import authorized_read
+            if (factory_action or not statement.is_select or not authorized_read(metric)
+                    or len(statement.statement.selected_columns) != 1
+                    or getattr(next(iter(statement.statement.selected_columns)), 'name', None) != 'count'):
+                raise PermissionError('This Factory metric is not authorized.')
+            factory_action = True
+        elif factory_action:
             # Only the server's registered Factory action SELECTs may read this
             # domain from the header API. This positively scopes customer work;
             # it is not a general exemption from purchasing ownership checks.
             if not statement.is_select or not _factory_action_authorized():
                 raise PermissionError('Factory action data is not authorized in this request.')
-        elif factory_context() or statement.session.info.get('integration_suppress'):
+        elif (_controlled_material_read.get() and statement.is_select) or factory_context() or statement.session.info.get('integration_suppress'):
             return
         from SIERRA_LIFE.app.extensions import db
         from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder
@@ -94,8 +176,12 @@ def register_ownership():
         opts = [with_loader_criteria(PurchaseOrder,
             (lambda entity: entity.id.in_(select(LifeCustomerOrder.purchase_order_id))) if factory_action else
             (lambda entity: entity.id.not_in(select(LifeCustomerOrder.purchase_order_id))), include_aliases=True)]
+        stock_projection=bool(sales_read and statement.execution_options.get('apex_factory_stock_projection'))
+        from ..modules.inventory.models import InventoryReceipt
         for mapper in db.Model.registry.mappers:
             cls = mapper.class_
+            if stock_projection and cls is InventoryReceipt:
+                continue  # Canonical raw-lot SELECT joins exact physical lots; stock may be opening/native supply.
             if cls is LifeCustomerOrder: continue
             column = mapper.local_table.c.get('purchase_order_id')
             if column is not None and any(fk.target_fullname == 'purchase_orders.id' for fk in column.foreign_keys):

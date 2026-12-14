@@ -18,7 +18,20 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("admin_audit", "Admin Dashboard / Audit", "ADMIN"),
     PermissionDefinition("admin_stock_activity", "Stock Activity", "ADMIN"),
     PermissionDefinition("minimum_stock", "Minimum Stock Levels", "MASTER DATA"),
-    PermissionDefinition("items", "Item Master", "MASTER DATA"),
+    PermissionDefinition("items", "Finished Products", "MASTER DATA"),
+    PermissionDefinition("flow_materials", "Material Requirements", "FACTORY"),
+    PermissionDefinition("flow_planner", "Historical Schedule Controls", "FACTORY"),
+    PermissionDefinition("flow_production", "Production", "FACTORY"),
+    PermissionDefinition("flow_quality", "Quarantine", "FACTORY"),
+    PermissionDefinition("flow_dispatched", "Dispatched", "WAREHOUSE"),
+    PermissionDefinition("flow_finished", "Finished Goods", "FACTORY"),
+    PermissionDefinition("flow_shipping", "Ready to Dispatch", "WAREHOUSE"),
+    PermissionDefinition("flow_dispatch_requests", "Dispatch Request", "WAREHOUSE"),
+    PermissionDefinition("flow_reports", "Factory Reports", "FACTORY"),
+    PermissionDefinition("flow_admin", "Factory Teams", "MASTER DATA"),
+    PermissionDefinition("flow_raw", "Raw Materials", "FACTORY"),
+    PermissionDefinition("flow_lines", "Production Lines", "FACTORY"),
+
     PermissionDefinition("suppliers", "Supplier Master", "MASTER DATA"),
     PermissionDefinition("po_types", "PO Type — View", "MASTER DATA"),
     PermissionDefinition("po_types_create", "PO Type — Create", "MASTER DATA"),
@@ -59,7 +72,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("procurement_shortfall_orders", "Shortfall Orders", "PROCUREMENT"),
     PermissionDefinition("procurement_upcoming_shipments", "Shipments", "PROCUREMENT"),
     PermissionDefinition("procurement_purchase_orders", "Purchase Orders", "PROCUREMENT"),
-    PermissionDefinition("factory_order_requests", "Order Request", "FACTORY", "View eligible Sierra POs; explicit Supplier assignments narrow scope. Edit permits acceptance, response, rejection and requests for correction."),
+    PermissionDefinition("factory_order_requests", "Review PO Request", "FACTORY", "View eligible Sierra POs; explicit Supplier assignments narrow scope. Edit permits acceptance, response, rejection and requests for correction."),
     PermissionDefinition("factory_confirmed_orders", "Confirmed Orders", "FACTORY", "View eligible confirmed Sierra POs; explicit Supplier assignments narrow scope. Edit permits confirmation revisions and local Factory dispatch."),
     PermissionDefinition("operations_order_tracking", "Sales Orders", "OPERATIONS"),
     PermissionDefinition("operations_booked_qty", "Delivery Schedule", "OPERATIONS"),
@@ -577,3 +590,31 @@ _ENDPOINT_POLICIES["page_info.save_preference"] = {"POST": ((AUTHENTICATED_SELF_
 _policy('operations.tracking_summary',view=('operations_order_tracking',))
 
 _policy("locations.upload_preview", get_edit=("locations",))
+
+_policy('operations.order_tracking',view=('operations_order_tracking','factory_confirmed_orders','factory_order_requests','flow_production','flow_planner','flow_shipping','flow_reports'))
+
+_policy('flow.initialize_sales',edit=('flow_admin',))
+_policy('flow.prepare_request',edit=('factory_order_requests',))
+_policy('flow.shortage_report',view=('flow_materials','flow_planner','factory_order_requests','flow_reports','procurement_pending_orders'))
+for _ep in ('flow.procurement_preview','flow.procurement_submit'):_policy(_ep,edit=('flow_materials','flow_planner'))
+_policy('flow.delivery_destinations',view=('flow_shipping',))
+
+
+_policy('flow.production_booking',view=('flow_production','flow_planner'),edit=('flow_production','flow_planner'))
+_policy('flow.production_order',view=('flow_production',),edit=('flow_production',))
+_policy('flow.production_ui_data',view=('flow_production',))
+_policy('flow.quality_ui_data',view=('flow_quality',))
+_policy('flow.quality_locations',view=('flow_quality',))
+_policy('flow.quality_warehouses',view=('flow_quality',))
+_policy('flow.dispatch_requests',view=('flow_dispatch_requests',))
+_policy('flow.production_schedule_history',view=('flow_planner','flow_production','flow_reports'))
+
+# Fresh exact-position action context has the same Edit boundary as its save.
+_ENDPOINT_POLICIES["inventory.inventory_stock_action_context"] = {"GET": (("inventory", "edit"),)}
+
+_policy('flow.dispatched',view=('flow_dispatched',))
+_policy('flow.production_extra_stock',get_edit=('flow_production',))
+
+_policy('flow.shipping_positions',get_edit=('flow_shipping',))
+_policy('flow.shipping_connect',get_edit=('flow_shipping',),edit=('flow_shipping',))
+_policy('flow.shipping_detail',view=('flow_shipping','flow_dispatched'),edit=('flow_shipping',))

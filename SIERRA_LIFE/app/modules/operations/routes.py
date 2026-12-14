@@ -1,4 +1,5 @@
 from __future__ import annotations
+from SIERRA_LIFE.app.core.identity_presentation import actor_label
 
 from decimal import Decimal
 from functools import wraps
@@ -251,10 +252,32 @@ def _render_tracking(*, full_view: bool):
     )
 
 
+def _factory_sales_permission(view):
+    @wraps(view)
+    def guarded(*args,**kwargs):
+        from ..flow.common import can
+        if not module_permissions(current_user,PERMISSION_KEY).view and not can(('orders','confirmed','planner','production','shipping','reports')):abort(403)
+        return view(*args,**kwargs)
+    return guarded
+
+
 @bp.get("/")
 @login_required
-@operations_view_required
+@_factory_sales_permission
 def order_tracking():
+    from ..flow.common import can
+    if request.args.get('open_line',type=int) and request.args.get('legacy')!='1':
+        from ..flow.models import Work
+        from ..flow.common import work_scope
+        wid=db.session.scalar(select(Work.id).where(work_scope(),Work.sales_line_id==request.args.get('open_line',type=int)))
+        if wid is not None:
+            return redirect(url_for('operations.order_tracking',work_id=wid))
+        if module_permissions(current_user,PERMISSION_KEY).view:
+            return _render_tracking(full_view=False)
+    if can(('orders','confirmed','planner','production','shipping','reports')) and request.args.get('legacy')!='1':
+        from ..flow.sales import order_view
+        return order_view()
+    if not module_permissions(current_user,PERMISSION_KEY).view:abort(403)
     return _render_tracking(full_view=False)
 
 
@@ -956,7 +979,7 @@ def _allocation_payload(allocation: OperationsBatchAllocation | None) -> dict | 
         "allocated_qty": int(allocation.allocated_qty),
         "status": allocation.status,
         "status_label": {"ACTIVE": "Batch Allocated", "RELEASED": "Released", "CONSUMED": "Consumed"}.get(allocation.status, allocation.status.title()),
-        "created_by": allocation.creator.username if allocation.creator else "System",
+        "created_by": actor_label(allocation.creator) if allocation.creator else "System",
         "created_date": format_business_datetime(allocation.created_at),
         "released_by": allocation.releaser.username if allocation.releaser else "",
         "released_date": format_business_datetime(allocation.released_at) if allocation.released_at else "",
@@ -1104,7 +1127,7 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         "status": effective_status,
         "persisted_status": booking.status,
         "status_label": effective_status_label,
-        "created_by": booking.creator.username if booking.creator else "System",
+        "created_by": actor_label(booking.creator) if booking.creator else "System",
         "created_date": format_business_datetime(booking.created_at),
         "cancelled_by": booking.canceller.username if booking.canceller else "",
         "cancelled_date": format_business_datetime(booking.cancelled_at) if booking.cancelled_at else "",

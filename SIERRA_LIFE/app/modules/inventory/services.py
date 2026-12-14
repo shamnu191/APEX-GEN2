@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Iterable
 
@@ -95,6 +96,18 @@ class ImportRow:
     item_name: str = ""
     location: str = ""
     errors: tuple[str, ...] = ()
+    item_id: str = ""
+    location_id: str = ""
+    warehouse_id: str = ""
+    stock_unit_id: str = ""
+    stock_unit: str = ""
+    raw_material: bool = False
+    source_unit_id: str = ""
+    entered_unit: str = ""
+    entered_qty: str = ""
+    supplier_id: str = ""
+    received_on: str = ""
+    receipt_reference: str = ""
 
     @property
     def valid(self) -> bool:
@@ -119,6 +132,9 @@ class ImportRow:
             "location_qty": self.location_qty,
             "legacy_received_qty": self.legacy_received_qty,
             "errors": list(self.errors),
+            **{key:getattr(self,key) for key in ('item_id','location_id','warehouse_id',
+                'stock_unit_id','stock_unit','source_unit_id','entered_unit','entered_qty',
+                'supplier_id','received_on','receipt_reference','raw_material')},
         }
 
 
@@ -145,7 +161,7 @@ class ImportPreview:
             valid_qty = 0
             for row in rows:
                 try:
-                    valid_qty += _parse_integer_quantity(row.location_qty, "Location Quantity")
+                    valid_qty += _import_qty(row.location_qty, row.raw_material)
                 except InventoryValidationError:
                     pass
             mfg_values = {row.mfg_date for row in rows if row.mfg_date}
@@ -159,6 +175,8 @@ class ImportPreview:
                 "mfg_date": next(iter(mfg_values)) if len(mfg_values) == 1 else ("Multiple" if mfg_values else ""),
                 "exp_date": next(iter(exp_values)) if len(exp_values) == 1 else ("Multiple" if exp_values else ""),
                 "total_qty": valid_qty,
+                "stock_unit": first.stock_unit or "pcs",
+                "raw_material":first.raw_material,
                 "location_count": len(rows),
                 "rows": tuple(rows),
                 "locations": tuple(row.as_dict() for row in rows),
@@ -275,6 +293,12 @@ def _get_item(item_id, *, require_active: bool) -> Item:
     item = db.session.get(Item, value)
     if item is None:
         raise InventoryValidationError("Selected Item is invalid.")
+    from ..flow.master_models import FactoryItem
+    profile = db.session.get(FactoryItem, value)
+    item._life_raw_material = bool(profile and profile.kind == 'RAW')
+    if require_active and profile and profile.kind == 'RAW' and (
+            item.uom_correction_required or not item.uom or not item.uom.is_active):
+        raise InventoryValidationError("Review the raw material's active stock unit before receiving stock.")
     if require_active and not item.is_active:
         raise InventoryValidationError("Selected Item is inactive.")
     return item
@@ -292,6 +316,8 @@ def _json_safe(value):
     serialization. Keep business values typed on the receipt, but serialize
     operational/audit metadata deliberately at the boundary.
     """
+    if isinstance(value, Decimal):
+        return format(value, "f")
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     if isinstance(value, dict):
@@ -319,15 +345,15 @@ def _stock_activity(
 ) -> StockActivity:
     safe_metadata = _json_safe(metadata or {})
     activity_key = str(activity_type or "").strip().upper()
-    old_value = int(old_quantity) if old_quantity is not None else None
-    new_value = int(new_quantity) if new_quantity is not None else None
+    old_value = Decimal(str(old_quantity)) if old_quantity is not None else None
+    new_value = Decimal(str(new_quantity)) if new_quantity is not None else None
     delta = (new_value - old_value) if old_value is not None and new_value is not None else None
     metadata_qty = safe_metadata.get("quantity") or safe_metadata.get("quantity_removed")
     if quantity_in is None and quantity_out is None:
         if activity_key in {"RECEIVED", "TRANSFER_RETURN"}:
-            quantity_in = int(metadata_qty or (delta if delta and delta > 0 else new_value or 0)) or None
+            quantity_in = Decimal(str(metadata_qty or (delta if delta and delta > 0 else new_value or 0))) or None
         elif activity_key in {"TRANSFER_OUT", "REMOVED"}:
-            quantity_out = int(metadata_qty or (-delta if delta and delta < 0 else old_value or 0)) or None
+            quantity_out = Decimal(str(metadata_qty or (-delta if delta and delta < 0 else old_value or 0))) or None
         elif activity_key == "UPDATED" and delta:
             if delta > 0:
                 quantity_in = delta
@@ -369,8 +395,8 @@ def _stock_activity(
         warehouse_receipt_id=getattr(receipt, "warehouse_receipt_id", None),
         from_location_id=int(from_location_id) if from_location_id else None,
         to_location_id=int(to_location_id) if to_location_id else None,
-        quantity_in=int(quantity_in) if quantity_in else None,
-        quantity_out=int(quantity_out) if quantity_out else None,
+        quantity_in=Decimal(str(quantity_in)) if quantity_in else None,
+        quantity_out=Decimal(str(quantity_out)) if quantity_out else None,
         transfer_out_id=int(transfer_out_id) if transfer_out_id else None,
         transfer_return_id=int(transfer_return_id) if transfer_return_id else None,
         created_at=utcnow(),
@@ -393,6 +419,7 @@ def normalize_allocations(
     *,
     received_qty: int,
     existing_location_ids: set[int] | None = None,
+    fractional: bool = False,
 ) -> list[NormalizedAllocation]:
     raw_rows = list(allocations or [])
     if not raw_rows:
@@ -414,7 +441,11 @@ def normalize_allocations(
         if location_id in seen:
             raise InventoryValidationError("The same storage location cannot be selected twice for one receipt.")
         seen.add(location_id)
-        quantity = _parse_integer_quantity(row.get("quantity"), f"Storage allocation row {index} quantity")
+        if fractional:
+            from ..flow.materials import measure
+            quantity = measure(row.get("quantity"))
+        else:
+            quantity = _parse_integer_quantity(row.get("quantity"), f"Storage allocation row {index} quantity")
         parsed.append((location_id, quantity))
 
     locations = _load_locations({location_id for location_id, _ in parsed})
@@ -450,7 +481,7 @@ def _allocation_metadata(allocations: Iterable[NormalizedAllocation]) -> list[di
         {
             "location_id": allocation.location.id,
             "location": location_display_name(allocation.location),
-            "quantity": int(allocation.quantity),
+            "quantity": str(allocation.quantity) if allocation.quantity != int(allocation.quantity) else int(allocation.quantity),
         }
         for allocation in allocations
     ]
@@ -471,7 +502,7 @@ def create_receipt_in_transaction(
     dispatch_id: int | None = None,
     inventory_ref: str | None = None,
     require_active_item: bool = True,
-    sfda_status: str = SFDA_CLEARED,
+    sfda_status: str | None = None,
 ) -> tuple[InventoryReceipt, list[NormalizedAllocation]]:
     """Build one Inventory receipt inside the caller's transaction.
 
@@ -479,9 +510,37 @@ def create_receipt_in_transaction(
     Stock Activity + audit can commit atomically. Existing manual Inventory
     creation continues to use ``create_receipt`` below.
     """
-    values = normalize_receipt_values(batch=batch, received_qty=received_qty, mfg_date=mfg_date, exp_date=exp_date)
     item = _get_item(item_id, require_active=require_active_item)
-    normalized_allocations = normalize_allocations(allocations, received_qty=values["received_qty"])
+    raw_material = bool(getattr(item, '_life_raw_material', False))
+    if raw_material:
+        from ..flow.common import serialize
+        from ..flow.materials import _lock, measure
+        serialize(); _lock()
+        from ..flow.material_routes import _receipt_text, _receipt_date
+        manufactured=_receipt_date(mfg_date,True)
+        expires=_receipt_date(exp_date,True)
+        if manufactured and (manufactured>business_today() or (expires and manufactured>=expires)):
+            raise InventoryValidationError('Check manufacture and expiry dates.')
+        values=dict(batch=_receipt_text(batch,'the batch or lot',128),received_qty=measure(received_qty),
+                    mfg_date=manufactured,exp_date=expires)
+    else:
+        values = normalize_receipt_values(batch=batch, received_qty=received_qty, mfg_date=mfg_date, exp_date=exp_date)
+    normalized_allocations = normalize_allocations(allocations, received_qty=values["received_qty"], fractional=raw_material)
+    if raw_material:
+        from ..flow.material_inventory import physical_clause
+        from ..warehouses.models import Warehouse
+        valid_locations=set(db.session.scalars(select(Location.id).join(Warehouse,Warehouse.id==Location.warehouse_id)
+            .where(Location.id.in_([a.location.id for a in normalized_allocations]),
+                or_(physical_clause(), and_(Location.location_kind==LOCATION_KIND_UNALLOCATED,
+                    Location.is_active,Warehouse.is_active,Warehouse.warehouse_code!='SL-QUARANTINE')))))
+        if any(a.location.id not in valid_locations for a in normalized_allocations):
+            raise InventoryValidationError('Select an active physical, approved aisle or pending-allocation location for raw stock.')
+    # Direct/local openings have no regulatory decision to manufacture. An
+    # actual upstream hold/clearance is passed explicitly and preserved.
+    if sfda_status is None:
+        from .sfda import SFDA_NOT_APPLICABLE
+        sfda_status = SFDA_NOT_APPLICABLE if (raw_material or not any(
+            (purchase_order_id, purchase_order_line_id, shipment_id, dispatch_id))) else SFDA_PENDING
     try:
         normalized_sfda_status = normalize_sfda_status(sfda_status)
     except ValueError as exc:
@@ -500,13 +559,18 @@ def create_receipt_in_transaction(
     )
     db.session.add(receipt)
     db.session.flush()
+    positions=[]
     for allocation in normalized_allocations:
-        db.session.add(InventoryReceiptLocation(
+        position=InventoryReceiptLocation(
             receipt_id=receipt.id,
             location_id=allocation.location.id,
             quantity=allocation.quantity,
-        ))
+        )
+        db.session.add(position); positions.append(position)
     db.session.flush()
+    if raw_material:
+        from ..flow.material_inventory import attach_inventory_positions
+        attach_inventory_positions(receipt,positions,actor_id=actor_id,new_receipt=True)
     add_audit_event(
         module="inventory",
         action="inventory_receipt_created",
@@ -518,7 +582,7 @@ def create_receipt_in_transaction(
             "item_id": item.id,
             "item_code": item.item_code,
             "batch": receipt.batch,
-            "received_qty": int(receipt.received_qty),
+            "received_qty": str(receipt.received_qty) if raw_material else int(receipt.received_qty),
             "allocations": _allocation_metadata(normalized_allocations),
             "purchase_order_id": purchase_order_id,
             "purchase_order_line_id": purchase_order_line_id,
@@ -528,6 +592,9 @@ def create_receipt_in_transaction(
         },
         actor_id=actor_id,
     )
+    if raw_material:
+        from ..flow.material_routes import _material_recalculate
+        _material_recalculate([item.id])
     return receipt, normalized_allocations
 
 
@@ -591,7 +658,6 @@ def relocate_inventory_location(
             raise InventoryValidationError(str(exc)) from exc
 
         try:
-            moved_qty = positive_quantity(quantity)
             retry_id = request_identity(request_id)
         except ValueError as exc:
             raise InventoryValidationError(str(exc)) from exc
@@ -603,6 +669,22 @@ def relocate_inventory_location(
             raise InventoryValidationError("Selected Inventory stock or destination location is invalid.") from None
         if allocation_id <= 0 or destination_id <= 0:
             raise InventoryValidationError("Selected Inventory stock or destination location is invalid.")
+
+        if max(allocation_id,destination_id)>=2**63:
+            raise InventoryValidationError("Invalid stock or destination.")
+        from ..flow.material_models import RawLot
+        try:
+            if db.session.scalar(select(RawLot.id).where(RawLot.allocation_id==allocation_id)):
+                from ..flow.material_relocation import relocate_material
+                result=relocate_material(allocation_id=allocation_id,destination_id=destination_id,
+                    quantity=quantity,actor_id=actor_id,retry_id=retry_id,reason=normalized_reason,
+                    expected_source_location_id=expected_source_location_id,
+                    expected_warehouse_id=expected_warehouse_id)
+                db.session.commit()
+                return result
+            moved_qty=positive_quantity(quantity)
+        except ValueError as exc:
+            raise InventoryValidationError(str(exc)) from exc
 
         # Resolve the parent receipt first, then use the existing canonical lot lock
         # order (receipt -> all location allocations).  This prevents a concurrent
@@ -943,7 +1025,7 @@ def create_receipt(
 
 
 
-def purchase_physical_placement_totals(inventory_receipt_ids: Iterable[int]) -> dict[int, int]:
+def purchase_physical_placement_totals(inventory_receipt_ids: Iterable[int]) -> dict[int, int | Decimal]:
     """Count ONLY canonical Unallocated -> physical placement activities.
 
     Stock consumed by Transfer/Delivery is intentionally NOT physical placement.
@@ -958,7 +1040,7 @@ def purchase_physical_placement_totals(inventory_receipt_ids: Iterable[int]) -> 
     destination = aliased(Location)
     rows = db.session.execute(
         select(StockActivity.inventory_receipt_id,
-               func.coalesce(func.sum(StockActivity.quantity_out), 0))
+               func.coalesce(func.sum(func.coalesce(StockActivity.internal_quantity,StockActivity.quantity_out)), 0))
         .join(source, source.id == StockActivity.from_location_id)
         .join(destination, destination.id == StockActivity.to_location_id)
         .where(StockActivity.inventory_receipt_id.in_(ids),
@@ -966,10 +1048,10 @@ def purchase_physical_placement_totals(inventory_receipt_ids: Iterable[int]) -> 
                source.location_kind == LOCATION_KIND_UNALLOCATED,
                destination.location_kind.in_((LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE)),
                source.warehouse_id == destination.warehouse_id,
-               StockActivity.quantity_out > 0)
+               func.coalesce(StockActivity.internal_quantity,StockActivity.quantity_out) > 0)
         .group_by(StockActivity.inventory_receipt_id)
     ).all()
-    return {int(receipt_id): int(qty) for receipt_id, qty in rows}
+    return {int(receipt_id): int(qty) if qty == int(qty) else qty for receipt_id, qty in rows}
 
 
 def _refresh_inbound_allocation_status(inbound: InboundReceipt) -> str:
@@ -1035,6 +1117,30 @@ def _purchase_notification_context(inbound: InboundReceipt) -> tuple[tuple[tuple
         uid = int(po.requester_id)
         requester_target_by_user.setdefault(uid, (uid, int(po.id), po.po_ref))
     return tuple(requester_target_by_user[key] for key in sorted(requester_target_by_user)), ", ".join(po.po_ref for po in pos)
+
+
+def create_direct_material_receipt(item_id, data):
+    """Normal Direct Entry for an exact raw stock position; caller commits."""
+    from flask import abort
+    from flask_login import current_user
+    from ...core.security import module_permissions
+    from ..flow.material_routes import receive_controlled_lot
+    if not module_permissions(current_user, 'direct_stock_entry').edit:
+        abort(403)
+    if not data.get('raw_unit') or not data.get('raw_warehouse_id'):
+        raise InventoryValidationError('Select a material unit, warehouse and physical location.')
+    if data.get('raw_owner') not in (None, '', 'FACTORY', 'PURCHASE'):
+        raise InventoryValidationError('Existing third-party stock requires ownership review before general use.')
+    if data.get('raw_state') not in (None, '', 'INVENTORY') or data.get('raw_verified'):
+        raise InventoryValidationError('The old raw inspection form is retired. Reopen normal Inventory before recording this stock.')
+    purchase_line = data.get('raw_po_line_id') or None
+    return receive_controlled_lot(item_id=item_id, quantity=data.get('raw_quantity'),
+        batch=data.get('raw_batch'), received=data.get('raw_received'),
+        location_id=data.get('raw_location_id'), warehouse_id=data.get('raw_warehouse_id'),
+        key=data.get('raw_key'), reason=data.get('raw_reason'),
+        manufactured=data.get('raw_manufactured'), expires=data.get('raw_expires'),
+        owner='PURCHASE' if purchase_line else 'FACTORY', po_line_id=purchase_line,
+        entered_uom=data.get('raw_unit'))
 
 
 def create_direct_physical_receipt(
@@ -1276,7 +1382,10 @@ def unallocated_placement_state_for_batches(batch_ids: Iterable[int]) -> dict[in
     ids=[int(v) for v in batch_ids or [] if int(v)>0]
     if not ids:
         return {}
-    balances=inventory_location_balance_subquery("pending_purchase_unallocated_state")
+    from ..flow.master_models import FactoryItem
+    receipt_ids=select(InboundReceiptBatch.inventory_receipt_id).where(InboundReceiptBatch.id.in_(ids))
+    position_ids=select(InventoryReceiptLocation.id).where(InventoryReceiptLocation.receipt_id.in_(receipt_ids))
+    balances=inventory_location_balance_subquery("pending_purchase_unallocated_state",allocation_ids=position_ids)
     stmt=(
         select(
             InboundReceiptBatch.id.label("batch_id"),
@@ -1287,11 +1396,14 @@ def unallocated_placement_state_for_batches(batch_ids: Iterable[int]) -> dict[in
             func.coalesce(balances.c.available_qty,0).label("available_qty"),
             func.coalesce(balances.c.remaining_qty,0).label("placeable_qty"),
             func.coalesce(balances.c.allocated_qty,0).label("committed_qty"),
+            (FactoryItem.kind=='RAW').label('raw_material'),
         )
         .select_from(InboundReceiptBatch)
         .join(balances, balances.c.receipt_id==InboundReceiptBatch.inventory_receipt_id)
         .join(InventoryReceiptLocation, InventoryReceiptLocation.id==balances.c.allocation_id)
+        .join(InventoryReceipt,InventoryReceipt.id==InventoryReceiptLocation.receipt_id)
         .join(Location, Location.id==balances.c.location_id)
+        .outerjoin(FactoryItem,FactoryItem.item_id==InventoryReceipt.item_id)
         .outerjoin(InventoryStockRemoval, InventoryStockRemoval.inventory_receipt_id==InboundReceiptBatch.inventory_receipt_id)
         .where(InboundReceiptBatch.id.in_(ids), Location.location_kind==LOCATION_KIND_UNALLOCATED,
                InventoryStockRemoval.id.is_(None))
@@ -1301,15 +1413,19 @@ def unallocated_placement_state_for_batches(batch_ids: Iterable[int]) -> dict[in
             "inventory_receipt_id": int(r.inventory_receipt_id),
             "source_allocation_id": int(r.source_allocation_id),
             "warehouse_id": int(r.warehouse_id),
-            "on_hand_qty": int(r.on_hand_qty or 0),
-            "available_qty": int(r.available_qty or 0),
-            "placeable_qty": int(r.placeable_qty or 0),
-            "committed_qty": int(r.committed_qty or 0),
+            "on_hand_qty": Decimal(r.on_hand_qty or 0) if r.raw_material else int(r.on_hand_qty or 0),
+            "available_qty": Decimal(r.available_qty or 0) if r.raw_material else int(r.available_qty or 0),
+            "placeable_qty": Decimal(r.placeable_qty or 0) if r.raw_material else int(r.placeable_qty or 0),
+            "committed_qty": Decimal(r.committed_qty or 0) if r.raw_material else int(r.committed_qty or 0),
+            "raw_material":bool(r.raw_material),
         } for r in db.session.execute(stmt)
     }
 
 
 def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: InboundReceiptLine, actor_id: int | None, raw_rows: list[dict], commit: bool = True, placement_token: str | None = None) -> list[InventoryReceipt]:
+    from ..flow.master_models import FactoryItem
+    raw_material = bool(db.session.scalar(select(FactoryItem.item_id).where(
+        FactoryItem.item_id==line.item_id, FactoryItem.kind=='RAW')))
     existing_batches=list(db.session.execute(
         select(InboundReceiptBatch).where(InboundReceiptBatch.inbound_receipt_line_id==line.id).order_by(InboundReceiptBatch.id).with_for_update()
     ).scalars())
@@ -1336,6 +1452,13 @@ def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: I
     # Only process batches with submitted destination allocations.
     if not submitted:
         raise InventoryValidationError("Select at least one Batch and physical Location to allocate.")
+    if raw_material:
+        from ..flow.material_models import RawLot
+        from ..flow.materials import _balances
+        source_ids={int(states[bid]['source_allocation_id']) for bid in submitted if bid in states}
+        lot_ids=list(db.session.scalars(select(RawLot.id).where(RawLot.allocation_id.in_(source_ids))))
+        if any(_balances(lot_ids).values()):
+            raise InventoryValidationError('Reconcile existing production commitments before placing this raw stock.')
     touched=[]
     for bid in sorted(submitted):
         batch=by_id[bid]; state=states.get(bid)
@@ -1343,10 +1466,13 @@ def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: I
         source_id=int(state["source_allocation_id"]); warehouse_id=int(state["warehouse_id"])
         source=db.session.execute(select(InventoryReceiptLocation).where(InventoryReceiptLocation.id==source_id).with_for_update()).scalar_one()
         # Re-read canonical balance after locking the source row.
-        balances=inventory_location_balance_subquery(f"place_revalidate_{bid}")
-        current=db.session.execute(select(balances.c.remaining_qty,balances.c.available_qty,balances.c.allocated_qty).where(balances.c.allocation_id==source_id)).one_or_none()
+        balances=inventory_location_balance_subquery(f"place_revalidate_{bid}",allocation_ids=[source_id])
+        current=db.session.execute(select(balances.c.remaining_qty,balances.c.available_qty,balances.c.allocated_qty,balances.c.warehouse_held_qty).where(balances.c.allocation_id==source_id)).one_or_none()
         if current is None: raise InventoryValidationError("Unallocated stock source no longer exists. Refresh and retry.")
-        on_hand=int(current.remaining_qty or 0); committed=int(current.allocated_qty or 0)
+        on_hand=Decimal(current.remaining_qty or 0) if raw_material else int(current.remaining_qty or 0)
+        committed=Decimal(current.allocated_qty or 0) if raw_material else int(current.allocated_qty or 0)
+        if raw_material and (committed or current.warehouse_held_qty):
+            raise InventoryValidationError('Reconcile existing raw stock holds or reservations before physical placement.')
         # Physical placement is a stock-position movement, not a new Booking.
         # Reservation/hold quantities MUST move with the stock and do not limit
         # the physical on-hand quantity that can be placed.
@@ -1356,17 +1482,17 @@ def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: I
         allocation_rows=submitted[bid]
         if not allocation_rows:
             raise InventoryValidationError("Choose at least one physical Location and a positive Placement Quantity.")
-        requested_total=sum(_parse_integer_quantity(r.get("quantity"),"Placement Quantity") for r in allocation_rows)
+        requested_total=sum(_import_qty(r.get("quantity"),raw_material) for r in allocation_rows)
         if requested_total>placeable:
             raise InventoryValidationError(f"Only {placeable:,} physical units remain at the Warehouse Unallocated location.")
-        normalized=normalize_allocations(allocation_rows,received_qty=requested_total)
+        normalized=normalize_allocations(allocation_rows,received_qty=requested_total,fractional=raw_material)
         for alloc in normalized:
             if alloc.location.location_kind not in (LOCATION_KIND_PHYSICAL, LOCATION_KIND_AISLE):
                 raise InventoryValidationError("Pending Placement destinations must be physical Locations.")
             if int(alloc.location.warehouse_id or 0) != warehouse_id:
                 raise InventoryValidationError("Pending Placement must stay within the Warehouse that physically received the stock.")
         receipt=db.session.execute(select(InventoryReceipt).where(InventoryReceipt.id==int(batch.inventory_receipt_id)).with_for_update()).scalar_one()
-        if int(source.quantity or 0) < requested_total:
+        if not raw_material and int(source.quantity or 0) < requested_total:
             raise InventoryValidationError("Unallocated physical stock is inconsistent. Placement was not saved.")
         # Batch-load/lock destinations in canonical ID order to avoid a lookup
         # query per shelf and reduce lock-order deadlocks under concurrency.
@@ -1387,7 +1513,7 @@ def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: I
                 db.session.add(destination)
                 dest_by_location[loc_id] = destination
         db.session.flush()
-        locked_reservations = locked_active_position_reservations(
+        locked_reservations = ([],[]) if raw_material else locked_active_position_reservations(
             [source_id, *(int(row.id) for row in dest_by_location.values())]
         )
         for alloc in normalized:
@@ -1396,24 +1522,34 @@ def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: I
             # Repoint/split linked active reservations in this SAME transaction.
             # This is not a new commercial Booking or Hold event.
             try:
-                followed = move_active_position_reservations(
+                followed = {'booked':0,'on_hold':0,'warehouse_held':0} if raw_material else move_active_position_reservations(
                     source=source, destination=destination,
                     move_qty=int(alloc.quantity), source_on_hand=on_hand,
                     locked_rows=locked_reservations,
                 )
             except PositionReservationError as exc:
                 raise InventoryValidationError(str(exc)) from exc
-            destination.quantity=int(destination.quantity or 0)+int(alloc.quantity)
+            if not raw_material:
+                destination.quantity=int(destination.quantity or 0)+int(alloc.quantity)
             destination.updated_at=utcnow()
-            on_hand -= int(alloc.quantity)
-            record_stock_activity(
+            moved_qty=alloc.quantity if raw_material else int(alloc.quantity)
+            on_hand -= moved_qty
+            activity=record_stock_activity(
                 receipt=receipt,activity_type="ALLOCATION_PLACEMENT",reason=f"Pending placement {inbound.receipt_ref}",actor_id=actor_id,
-                old_quantity=physical_before_move,new_quantity=physical_before_move,quantity_out=int(alloc.quantity),
+                old_quantity=physical_before_move,new_quantity=physical_before_move,quantity_out=None if raw_material else moved_qty,
                 from_location_id=source.location_id,to_location_id=alloc.location.id,
-                metadata={"inbound_receipt_id":inbound.id,"inbound_receipt_line_id":line.id,"inbound_batch_id":batch.id,"warehouse_receipt_id":batch.warehouse_receipt_id,"quantity":int(alloc.quantity),"source_location_id":source.location_id,"destination_location_id":alloc.location.id,"source_commitments_before_placement":committed,"booked_qty_followed":followed["booked"],"on_hold_qty_followed":followed["on_hold"],"placement_token":placement_token},
+                metadata={"inbound_receipt_id":inbound.id,"inbound_receipt_line_id":line.id,"inbound_batch_id":batch.id,"warehouse_receipt_id":batch.warehouse_receipt_id,"quantity":moved_qty,"source_location_id":source.location_id,"destination_location_id":alloc.location.id,"source_commitments_before_placement":committed,"booked_qty_followed":followed["booked"],"on_hold_qty_followed":followed["on_hold"],"placement_token":placement_token},
             )
-        source.quantity=int(source.quantity)-requested_total
+            if raw_material:
+                activity.from_inventory_allocation_id=source.id
+                activity.to_inventory_allocation_id=destination.id
+                activity.internal_quantity=moved_qty
+        if not raw_material:
+            source.quantity=int(source.quantity)-requested_total
         source.updated_at=utcnow()
+        if raw_material:
+            from ..flow.material_inventory import inherit_raw_traces
+            inherit_raw_traces([(source.id, target) for target in dest_by_location.values()], actor_id=actor_id)
         touched.append(receipt)
     previous_inbound_status=inbound.status
     _refresh_inbound_allocation_status(inbound)
@@ -1425,6 +1561,9 @@ def _place_purchase_batches_from_unallocated(*, inbound: InboundReceipt, line: I
             event_key=f"warehouse-allocation-completed:{inbound.id}", reference=inbound.receipt_ref,
         )
     add_audit_event(module="inventory",action="pending_placement_completed",summary=f"Inbound receipt {inbound.receipt_ref} moved physical Good stock from Unallocated to physical Location(s), retaining active reservations.",entity_type="inbound_receipt_line",entity_id=line.id,reference=inbound.receipt_ref,metadata={"batch_count":len(touched),"placed_receipt_ids":[int(r.id) for r in touched]},actor_id=actor_id)
+    if raw_material:
+        from ..flow.material_routes import _material_recalculate
+        _material_recalculate([line.item_id])
     if commit:
         db.session.commit()
     else:
@@ -1449,6 +1588,18 @@ def allocate_inbound_line(
     if not raw_rows:
         raise InventoryValidationError("At least one Batch is required for allocation.")
 
+    # Match the Quality lock order before taking inbound or stock row locks.
+    factory_source = db.session.scalar(select(InboundReceipt.source_type).join(InboundReceiptLine)
+        .where(InboundReceiptLine.id == int(line_id))) == 'FACTORY'
+    from ..flow.master_models import FactoryItem
+    raw_source = db.session.scalar(select(FactoryItem.item_id).join(InboundReceiptLine,
+        InboundReceiptLine.item_id==FactoryItem.item_id).where(InboundReceiptLine.id==int(line_id), FactoryItem.kind=='RAW'))
+    if factory_source or raw_source:
+        from ..flow.common import serialize
+        serialize()
+    if raw_source:
+        from ..flow.materials import _lock
+        _lock()
     try:
         line = db.session.execute(
             select(InboundReceiptLine).where(InboundReceiptLine.id == int(line_id)).with_for_update()
@@ -1460,6 +1611,16 @@ def allocate_inbound_line(
         inbound = db.session.execute(
             select(InboundReceipt).where(InboundReceipt.id == line.inbound_receipt_id).with_for_update()
         ).scalar_one()
+
+        if inbound.source_type == 'FACTORY':
+            from ..flow.pending_allocation import allocate_factory_line
+            try:
+                receipts = allocate_factory_line(line, actor_id=actor_id, rows=raw_rows,
+                    placement_token=placement_token, free_locations_only=free_locations_only)
+            except ValueError as exc:
+                raise InventoryValidationError(str(exc)) from exc
+            db.session.commit()
+            return line, receipts
 
         if inbound.source_type == INBOUND_SOURCE_PURCHASE:
             from SIERRA_LIFE.app.modules.shipments.models import SHIPMENT_RECEIVED_WAREHOUSE, Shipment
@@ -1541,7 +1702,7 @@ def allocate_inbound_line(
                 receipt_ids = tuple(int(b.inventory_receipt_id) for b in existing_batches)
                 saved_placements = list(db.session.execute(
                     select(StockActivity.inventory_receipt_id,
-                           StockActivity.to_location_id, StockActivity.quantity_out)
+                           StockActivity.to_location_id, func.coalesce(StockActivity.internal_quantity,StockActivity.quantity_out))
                     .where(StockActivity.activity_type == "ALLOCATION_PLACEMENT",
                            StockActivity.inventory_receipt_id.in_(receipt_ids),
                            StockActivity.activity_metadata["placement_token"].astext == token)
@@ -1551,7 +1712,7 @@ def allocate_inbound_line(
                     # A user who edits a draft after an ambiguous network error
                     # must not receive a false success for a different movement.
                     original_by_receipt = {int(b.inventory_receipt_id): int(b.id) for b in existing_batches}
-                    saved = sorted((original_by_receipt[int(rec_id)], int(loc_id), int(qty))
+                    saved = sorted((original_by_receipt[int(rec_id)], int(loc_id), Decimal(qty) if raw_source else int(qty))
                                    for rec_id, loc_id, qty in saved_placements)
                     submitted = []
                     for row in raw_rows:
@@ -1564,7 +1725,7 @@ def allocate_inbound_line(
                         for destination in (row.get("allocations") or []):
                             try:
                                 submitted.append((submitted_batch_id, int(destination["location_id"]),
-                                                  _parse_integer_quantity(destination["quantity"], "Placement Quantity")))
+                                                  _import_qty(destination["quantity"],bool(raw_source))))
                             except (KeyError, ValueError, TypeError):
                                 raise InventoryValidationError("Placement retry destination is invalid.") from None
                     if sorted(submitted) != saved:
@@ -1704,7 +1865,8 @@ def allocate_inbound_line(
         purchase_order_id = int(shipment_line.purchase_order_id) if shipment_line is not None else inbound.purchase_order_id
         shipment_id = inbound.shipment_id
         dispatch_id = inbound.dispatch_id
-        sfda_status = SFDA_CLEARED
+        from .sfda import SFDA_NOT_APPLICABLE
+        sfda_status = SFDA_NOT_APPLICABLE if inbound.source_type == INBOUND_SOURCE_DIRECT else SFDA_CLEARED
         if line.warehouse_receipt_id is not None:
             from SIERRA_LIFE.app.modules.shipments.models import WarehouseReceipt
             physical_sfda_receipt = db.session.execute(
@@ -1983,6 +2145,8 @@ def _lock_inventory_lot(
     ).scalar_one_or_none()
     if receipt is None:
         raise InventoryValidationError("Inventory receipt was not found.")
+    if receipt.inventory_ref.startswith(('RM-','FG-')):
+        raise InventoryValidationError("Use the factory lot workflow for controlled stock.")
     allocations = list(db.session.execute(
         select(InventoryReceiptLocation)
         .where(InventoryReceiptLocation.receipt_id == receipt.id)
@@ -2037,163 +2201,17 @@ def _raise_if_stock_has_active_commitments(receipt: InventoryReceipt) -> None:
     )
 
 
-def flag_stock_issue(*, receipt_id: int, actor_id: int | None, reason) -> InventoryReceipt:
-    issue_reason = _normalize_issue_text(reason, label="Issue Reason")
-    try:
-        receipt, allocations = _lock_inventory_lot(receipt_id)
-        if receipt.stock_removed:
-            raise InventoryValidationError("Stock-removed Inventory cannot be flagged.")
-        if receipt.stock_issue_status == STOCK_ISSUE_ACTIVE:
-            raise InventoryValidationError("This Inventory stock lot is already flagged as an issue.")
-        on_hand = _physical_on_hand_for_locked_lot(receipt, allocations)
-        if on_hand <= 0:
-            raise InventoryValidationError("Only stock with physical On Hand quantity can be flagged.")
-        _raise_if_stock_has_active_commitments(receipt)
-
-        previous = receipt.stock_issue_status or STOCK_ISSUE_CLEAR
-        receipt.stock_issue_status = STOCK_ISSUE_ACTIVE
-        receipt.stock_issue_reason = issue_reason
-        receipt.updated_by = actor_id
-        receipt.updated_at = utcnow()
-        activity = record_stock_activity(
-            receipt=receipt,
-            activity_type="STOCK_ISSUE_FLAGGED",
-            reason=issue_reason,
-            actor_id=actor_id,
-            old_quantity=on_hand,
-            new_quantity=on_hand,
-            metadata={
-                "inventory_receipt_id": int(receipt.id),
-                "inventory_ref": receipt.inventory_ref,
-                "item_id": int(receipt.item_id),
-                "item_code": receipt.item.item_code if receipt.item else None,
-                "batch": receipt.batch,
-                "previous_stock_issue_status": previous,
-                "new_stock_issue_status": STOCK_ISSUE_ACTIVE,
-                "issue_reason": issue_reason,
-                "affected_location_allocation_ids": [int(row.id) for row in allocations],
-                "sfda_status": receipt.sfda_status,
-            },
-        )
-        db.session.flush()
-        add_audit_event(
-            module="inventory",
-            action="stock_issue_flagged",
-            summary=f"Inventory {receipt.inventory_ref} / Batch {receipt.batch} was flagged as a stock issue.",
-            entity_type="inventory_receipt",
-            entity_id=receipt.id,
-            reference=receipt.inventory_ref,
-            metadata={
-                "inventory_receipt_id": int(receipt.id),
-                "item_id": int(receipt.item_id),
-                "batch": receipt.batch,
-                "previous_status": previous,
-                "new_status": STOCK_ISSUE_ACTIVE,
-                "issue_reason": issue_reason,
-                "on_hand_qty": on_hand,
-                "stock_activity_ref": activity.activity_ref,
-            },
-            actor_id=actor_id,
-        )
-        issue_message = f"{receipt.inventory_ref} / Batch {receipt.batch} has been flagged and removed from operational availability."
-        for permission_key in ("inventory",):
-            emit_permission_event(
-                event_code="STOCK_ISSUE_FLAGGED", permission_key=permission_key, capability="view",
-                exclude_user_ids=((actor_id,) if actor_id is not None else ()), message=issue_message,
-                source_type="INVENTORY", source_id=receipt.id, target_action="INVENTORY_DETAIL",
-                event_key=f"stock-issue-flagged:{activity.id}", reference=receipt.inventory_ref,
-            )
-        db.session.commit()
-        db.session.refresh(receipt)
-        return receipt
-    except IntegrityError:
-        db.session.rollback()
-        raise InventoryValidationError("Stock Issue flag failed database validation. No changes were saved.") from None
-    except InventoryValidationError:
-        db.session.rollback()
-        raise
-    except Exception:
-        db.session.rollback()
-        raise
+def flag_stock_issue(*, receipt_id: int, actor_id: int | None, reason, request_id=None) -> InventoryReceipt:
+    """Canonical flag; caller commits, all positions belong to one exact receipt."""
+    from .stock_actions import set_flag
+    return set_flag(receipt_id=receipt_id, actor_id=actor_id, reason=reason, request_id=request_id)
 
 
-def resolve_stock_issue(*, receipt_id: int, actor_id: int | None, resolution_remark) -> InventoryReceipt:
-    remark = _normalize_issue_text(resolution_remark, label="Resolution Remark")
-    try:
-        receipt, allocations = _lock_inventory_lot(receipt_id)
-        if receipt.stock_removed:
-            raise InventoryValidationError("Stock-removed Inventory cannot resolve a stock issue.")
-        if receipt.stock_issue_status != STOCK_ISSUE_ACTIVE:
-            raise InventoryValidationError("Only an active stock issue can be resolved.")
-        on_hand = _physical_on_hand_for_locked_lot(receipt, allocations)
-        previous_reason = receipt.stock_issue_reason
-        receipt.stock_issue_status = STOCK_ISSUE_RESOLVED
-        # Keep the original issue reason on the lot for current/history context.
-        receipt.updated_by = actor_id
-        receipt.updated_at = utcnow()
-        activity = record_stock_activity(
-            receipt=receipt,
-            activity_type="STOCK_ISSUE_RESOLVED",
-            reason=remark,
-            actor_id=actor_id,
-            old_quantity=on_hand,
-            new_quantity=on_hand,
-            metadata={
-                "inventory_receipt_id": int(receipt.id),
-                "inventory_ref": receipt.inventory_ref,
-                "item_id": int(receipt.item_id),
-                "item_code": receipt.item.item_code if receipt.item else None,
-                "batch": receipt.batch,
-                "previous_stock_issue_status": STOCK_ISSUE_ACTIVE,
-                "new_stock_issue_status": STOCK_ISSUE_RESOLVED,
-                "issue_reason": previous_reason,
-                "resolution_remark": remark,
-                "affected_location_allocation_ids": [int(row.id) for row in allocations],
-                "sfda_status": receipt.sfda_status,
-            },
-        )
-        db.session.flush()
-        add_audit_event(
-            module="inventory",
-            action="stock_issue_resolved",
-            summary=f"Inventory {receipt.inventory_ref} / Batch {receipt.batch} stock issue was resolved.",
-            entity_type="inventory_receipt",
-            entity_id=receipt.id,
-            reference=receipt.inventory_ref,
-            metadata={
-                "inventory_receipt_id": int(receipt.id),
-                "item_id": int(receipt.item_id),
-                "batch": receipt.batch,
-                "previous_status": STOCK_ISSUE_ACTIVE,
-                "new_status": STOCK_ISSUE_RESOLVED,
-                "issue_reason": previous_reason,
-                "resolution_remark": remark,
-                "on_hand_qty": on_hand,
-                "stock_activity_ref": activity.activity_ref,
-                "sfda_status": receipt.sfda_status,
-            },
-            actor_id=actor_id,
-        )
-        resolved_message = f"The stock issue for {receipt.inventory_ref} / Batch {receipt.batch} has been resolved."
-        for permission_key in ("inventory",):
-            emit_permission_event(
-                event_code="STOCK_ISSUE_RESOLVED", permission_key=permission_key, capability="view",
-                exclude_user_ids=((actor_id,) if actor_id is not None else ()), message=resolved_message,
-                source_type="INVENTORY", source_id=receipt.id, target_action="INVENTORY_DETAIL",
-                event_key=f"stock-issue-resolved:{activity.id}", reference=receipt.inventory_ref,
-            )
-        db.session.commit()
-        db.session.refresh(receipt)
-        return receipt
-    except IntegrityError:
-        db.session.rollback()
-        raise InventoryValidationError("Stock Issue resolution failed database validation. No changes were saved.") from None
-    except InventoryValidationError:
-        db.session.rollback()
-        raise
-    except Exception:
-        db.session.rollback()
-        raise
+def resolve_stock_issue(*, receipt_id: int, actor_id: int | None, resolution_remark, request_id=None) -> InventoryReceipt:
+    from .stock_actions import set_flag
+    return set_flag(receipt_id=receipt_id, actor_id=actor_id, reason=resolution_remark,
+                    request_id=request_id, resolve=True)
+
 
 def _current_allocation_snapshot(receipt: InventoryReceipt) -> dict[int, dict]:
     return {
@@ -2224,6 +2242,8 @@ def update_receipt(
     never need to be rewritten when Batch/MFG/EXP metadata is corrected. Quantity,
     Item and storage allocation changes are explicitly blocked at this boundary.
     """
+    if receipt.inventory_ref.startswith(('RM-','FG-')):
+        raise InventoryValidationError("Use the factory lot workflow for controlled stock.")
     if receipt.stock_removal is not None:
         raise InventoryValidationError("Stock-removed Inventory receipts cannot be edited.")
 
@@ -2346,136 +2366,12 @@ def update_receipt(
         raise
 
 
-def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason) -> InventoryStockRemoval:
-    """Remove all CURRENT remaining stock without deleting inbound/TRO history."""
-    try:
-        try:
-            reason = normalize_reason(removal_reason, label="Reason for Removal")
-        except ChangeReasonError as exc:
-            raise InventoryValidationError(str(exc)) from None
-
-        receipt = db.session.execute(
-            select(InventoryReceipt)
-            .where(InventoryReceipt.id == receipt_id)
-            .with_for_update()
-        ).scalar_one_or_none()
-        if receipt is None:
-            raise InventoryValidationError("Inventory receipt was not found.")
-
-        existing = db.session.execute(
-            select(InventoryStockRemoval.id)
-            .where(InventoryStockRemoval.inventory_receipt_id == receipt.id)
-            .limit(1)
-        ).scalar_one_or_none()
-        if existing is not None:
-            raise InventoryValidationError("Stock has already been removed for this Inventory receipt.")
-
-        # Serialize against Transfer Out, which locks these exact source rows.
-        allocations = list(db.session.execute(
-            select(InventoryReceiptLocation)
-            .where(InventoryReceiptLocation.receipt_id == receipt.id)
-            .order_by(InventoryReceiptLocation.id)
-            .with_for_update()
-        ).scalars())
-        allocation_ids = [row.id for row in allocations]
-        current_balances = inventory_location_balance_subquery("inventory_remove_current_balances")
-        current_by_source = {
-            int(row.allocation_id): {
-                "transferred_out_qty": int(row.transferred_out_qty or 0),
-                "returned_qty": int(row.returned_qty or 0),
-                "remaining_qty": int(row.remaining_qty or 0),
-                "allocated_qty": int(row.allocated_qty or 0),
-                "warehouse_held_qty": int(row.warehouse_held_qty or 0),
-                "available_qty": int(row.available_qty or 0),
-            }
-            for row in db.session.execute(
-                select(
-                    current_balances.c.allocation_id,
-                    current_balances.c.transferred_out_qty,
-                    current_balances.c.returned_qty,
-                    current_balances.c.remaining_qty,
-                    current_balances.c.allocated_qty,
-                    current_balances.c.warehouse_held_qty,
-                    current_balances.c.available_qty,
-                ).where(current_balances.c.allocation_id.in_(allocation_ids))
-            )
-        } if allocation_ids else {}
-        if any(current_by_source.get(row.id, {}).get("warehouse_held_qty", 0) > 0 for row in allocations):
-            raise InventoryValidationError("This Inventory receipt has active Warehouse Holdings. Release or consume them before removing stock.")
-        if any(current_by_source.get(row.id, {}).get("allocated_qty", 0) > 0 for row in allocations):
-            raise InventoryValidationError("This Inventory receipt has active Operations Batch Allocation stock. Release or consume the allocation before removing stock.")
-        remaining_by_source = {
-            row.id: current_by_source.get(row.id, {}).get("remaining_qty", 0)
-            for row in allocations
-        }
-        quantity_removed = sum(remaining_by_source.values())
-        if quantity_removed <= 0:
-            raise InventoryValidationError("There is no remaining stock to remove.")
-
-        removal = InventoryStockRemoval(
-            removal_ref=next_serial_reference("SRM", pad=6),
-            inventory_receipt_id=receipt.id,
-            quantity_removed=quantity_removed,
-            reason=reason,
-            removed_by=actor_id,
-            removed_at=utcnow(),
-        )
-        db.session.add(removal)
-        db.session.flush()
-        allocation_snapshot = [
-            {
-                "location_id": row.location_id,
-                "location": location_display_name(row.location),
-                "quantity": remaining_by_source[row.id],
-                "original_allocated": int(row.quantity),
-                "transferred_out": current_by_source.get(row.id, {}).get("transferred_out_qty", 0),
-                "returned": current_by_source.get(row.id, {}).get("returned_qty", 0),
-            }
-            for row in allocations
-            if remaining_by_source[row.id] > 0
-        ]
-        _stock_activity(
-            receipt=receipt,
-            activity_type="REMOVED",
-            reason=reason,
-            actor_id=actor_id,
-            old_quantity=quantity_removed,
-            new_quantity=0,
-            metadata={
-                "inventory_ref": receipt.inventory_ref,
-                "item_id": receipt.item_id,
-                "item_code": receipt.item.item_code if receipt.item else None,
-                "item_name": receipt.item.item_name if receipt.item else None,
-                "batch": receipt.batch,
-                "removal_ref": removal.removal_ref,
-                "quantity_removed": quantity_removed,
-                "allocations": allocation_snapshot,
-                "password_verified": True,
-            },
-        )
-        add_audit_event(
-            module="inventory",
-            action="inventory_stock_removed",
-            summary=f"Remaining stock for Inventory {receipt.inventory_ref} was removed.",
-            entity_type="inventory_stock_removal",
-            entity_id=removal.id,
-            reference=receipt.inventory_ref,
-            metadata={
-                "removal_ref": removal.removal_ref,
-                "inventory_receipt_id": receipt.id,
-                "quantity_removed": quantity_removed,
-                "removal_reason": reason,
-            },
-            actor_id=actor_id,
-        )
-        db.session.commit()
-        return removal
-    except IntegrityError:
-        db.session.rollback()
-        raise InventoryValidationError("Stock has already been removed for this Inventory receipt.") from None
-    except Exception:
-        db.session.rollback()
-        raise
+def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason,
+                 position_id=None, quantity=None, request_id=None) -> StockActivity:
+    """Remove a confirmed Qty from an exact position using the canonical ledger."""
+    from .stock_actions import remove_position
+    return remove_position(receipt_id=receipt_id, position_id=position_id, actor_id=actor_id,
+        amount=quantity, reason=removal_reason, request_id=request_id)
 
 
 def _location_display(location: Location) -> str:
@@ -2485,6 +2381,16 @@ def _location_display(location: Location) -> str:
 def _rack_from_location_display(value: str) -> str:
     parts = [part.strip() for part in str(value or "").split(" - ")]
     return parts[1].upper() if len(parts) >= 2 and parts[1] else ""
+
+
+def _import_qty(value, raw_material):
+    if raw_material:
+        from ..flow.materials import measure
+        try:
+            return measure(value)
+        except ValueError as exc:
+            raise InventoryValidationError(str(exc)) from exc
+    return _parse_integer_quantity(value, 'Location Quantity')
 
 
 def _item_candidates_for_import(raw: list[dict]) -> list[Item]:
@@ -2509,10 +2415,11 @@ def _item_candidates_for_import(raw: list[dict]) -> list[Item]:
         conditions.append(Item.item_name.in_(names))
     if not conditions:
         return []
-    return list(db.session.execute(select(Item).where(or_(*conditions))).scalars())
+    return list(db.session.execute(select(Item).options(selectinload(Item.uom)).where(or_(*conditions))).scalars())
 
 
-def validate_import_file(path: Path) -> ImportPreview:
+def validate_import_file(path: Path, *, default_receipt_date=None) -> ImportPreview:
+    from . import raw_import
     wb = load_workbook(path, read_only=True, data_only=True)
     try:
         ws = wb.active
@@ -2529,6 +2436,14 @@ def validate_import_file(path: Path) -> ImportPreview:
                 "Expected: " + ", ".join(REQUIRED_HEADERS)
             )
 
+        extra_columns={header.casefold():index for index,header in enumerate(headers) if index>=10}
+        if new_format:
+            extras=[header.casefold() for header in headers[10:] if header]
+            if len(set(extras))!=len(extras) or set(extras)-{h.casefold() for h in raw_import.EXTRA_HEADERS}:
+                raise InventoryValidationError("Check the optional Inventory columns. Use Receipt Date, Quantity UOM and Receipt Reference.")
+        def extra(name):
+            index=extra_columns.get(name.casefold())
+            return row[index] if new_format and index is not None and index<len(row) else None
         raw: list[dict] = []
         for excel_row, row in enumerate(rows_iter, start=2):
             if new_format or previous_dynamic_format or legacy_dynamic_format:
@@ -2564,6 +2479,9 @@ def validate_import_file(path: Path) -> ImportPreview:
                     "main_location": "",
                     "rack": _rack_from_location_display(_text(dynamic[8])),
                     "location_qty_raw": dynamic[9],
+                    "receipt_date": extra('Receipt Date'),
+                    "quantity_uom": _text(extra('Quantity UOM')),
+                    "receipt_reference": _text(extra('Receipt Reference')),
                 })
             else:
                 values = list(row[:9]) + [None] * max(0, 9 - len(row))
@@ -2592,6 +2510,8 @@ def validate_import_file(path: Path) -> ImportPreview:
         wb.close()
 
     item_rows = _item_candidates_for_import(raw)
+    raw_ids = raw_import.raw_ids([i.id for i in item_rows])
+    units = raw_import.common_units() if raw_ids else ()
     items_by_code = {item.item_code: item for item in item_rows}
     items_by_nupco = {item.nupco_code: item for item in item_rows}
     items_by_name: dict[str, list[Item]] = defaultdict(list)
@@ -2608,8 +2528,10 @@ def validate_import_file(path: Path) -> ImportPreview:
     if racks:
         location_conditions.append(Location.rack.in_(racks))
     if root_locations:
-        location_conditions.append(Location.main_location.in_(root_locations))
-    location_rows = list(db.session.execute(select(Location).where(or_(*location_conditions))).scalars()) if location_conditions else []
+        from ..warehouses.models import Warehouse
+        location_conditions.append(or_(Location.main_location.in_(root_locations),
+            Location.warehouse_id.in_(select(Warehouse.id).where(Warehouse.warehouse_code.in_(root_locations)))))
+    location_rows = list(db.session.execute(select(Location).options(selectinload(Location.warehouse)).where(or_(*location_conditions))).scalars()) if location_conditions else []
     locations_by_rack: dict[str, list[Location]] = defaultdict(list)
     locations_by_display: dict[str, list[Location]] = defaultdict(list)
     for location in location_rows:
@@ -2675,24 +2597,25 @@ def validate_import_file(path: Path) -> ImportPreview:
         if len(entry["batch"]) > 128:
             errors.append("Batch is too long.")
 
+        raw_material = bool(item and item.id in raw_ids)
         legacy_qty_text = ""
         if entry.get("legacy_received_qty_raw") not in (None, ""):
             try:
-                legacy_qty_text = str(_parse_qty(entry.get("legacy_received_qty_raw")))
+                legacy_qty_text = str(_import_qty(entry.get("legacy_received_qty_raw"), raw_material))
             except InventoryValidationError as exc:
                 errors.append(f"Legacy QUANTITY: {exc}")
                 legacy_qty_text = _text(entry.get("legacy_received_qty_raw"))
         try:
-            mfg = _parse_date(entry["mfg_date_raw"], "MFG Date")
-            mfg_text = mfg.isoformat()
+            mfg = None if raw_material and not _text(entry["mfg_date_raw"]) else _parse_date(entry["mfg_date_raw"], "MFG Date")
+            mfg_text = mfg.isoformat() if mfg else ""
         except InventoryValidationError as exc:
             errors.append(str(exc)); mfg_text = _text(entry["mfg_date_raw"]); mfg = None
         try:
-            exp = _parse_date(entry["exp_date_raw"], "EXP Date")
-            exp_text = exp.isoformat()
+            exp = None if raw_material and not _text(entry["exp_date_raw"]) else _parse_date(entry["exp_date_raw"], "EXP Date")
+            exp_text = exp.isoformat() if exp else ""
         except InventoryValidationError as exc:
             errors.append(str(exc)); exp_text = _text(entry["exp_date_raw"]); exp = None
-        if mfg and exp:
+        if mfg and exp and not raw_material:
             try:
                 _validate_business_dates(mfg, exp)
             except InventoryValidationError as exc:
@@ -2740,11 +2663,19 @@ def validate_import_file(path: Path) -> ImportPreview:
             main_location = entry["main_location"]
             rack = entry["rack"]
 
-        try:
-            location_qty = _parse_integer_quantity(entry["location_qty_raw"], "Location Quantity")
-            location_qty_text = str(location_qty)
-        except InventoryValidationError as exc:
-            errors.append(str(exc)); location_qty_text = _text(entry["location_qty_raw"]); location_qty = None
+        extra_fields = {}
+        if not raw_material and location and location.location_kind == LOCATION_KIND_PHYSICAL:
+            if location.warehouse and location.warehouse.is_rack_based and not str(location.level or '').strip():
+                errors.append('Select a rack and level for this warehouse.')
+        if raw_material:
+            location_qty_text, extra_fields = raw_import.preview(entry,item,location,mfg,exp,units,default_receipt_date,errors)
+        else:
+            if item and entry.get("quantity_uom") and entry["quantity_uom"].casefold()!=item.uom_display.casefold():
+                errors.append('Use the item stock unit for this item.')
+            try:
+                location_qty_text = str(_parse_integer_quantity(entry["location_qty_raw"], "Location Quantity"))
+            except InventoryValidationError as exc:
+                errors.append(str(exc)); location_qty_text = _text(entry["location_qty_raw"])
 
         normalized_rows.append(ImportRow(
             excel_row=entry["excel_row"], inventory_group=entry["inventory_group"], item_code=item_code,
@@ -2753,6 +2684,9 @@ def validate_import_file(path: Path) -> ImportPreview:
             batch=entry["batch"], received_qty="", mfg_date=mfg_text, exp_date=exp_text,
             main_location=main_location, rack=rack, location=location_label, location_qty=location_qty_text,
             legacy_received_qty=legacy_qty_text,
+            item_id=str(item.id) if item else "", stock_unit_id=str(item.uom_id) if item else "",
+            location_id=str(location.id) if location else "", warehouse_id=str(location.warehouse_id) if location else "",
+            **extra_fields,
             errors=tuple(dict.fromkeys(errors)),
         ))
 
@@ -2763,7 +2697,7 @@ def validate_import_file(path: Path) -> ImportPreview:
     internal_group_no = 0
     for index, row in enumerate(normalized_rows):
         identity = (row.item_code, row.batch, row.mfg_date, row.exp_date)
-        if identity != previous_identity or not all(identity):
+        if identity != previous_identity or not all(identity[:2]) or (not row.raw_material and not all(identity)):
             internal_group_no += 1
         normalized_rows[index] = replace(row, inventory_group=f"R{internal_group_no}")
         previous_identity = identity
@@ -2791,7 +2725,7 @@ def validate_import_file(path: Path) -> ImportPreview:
         location_qty_valid = True
         for row in group_rows:
             try:
-                derived_total += _parse_integer_quantity(row.location_qty, "Location Quantity")
+                derived_total += _import_qty(row.location_qty, row.raw_material)
             except InventoryValidationError:
                 location_qty_valid = False
         derived_total_text = str(derived_total) if location_qty_valid and derived_total > 0 else ""
@@ -2802,7 +2736,7 @@ def validate_import_file(path: Path) -> ImportPreview:
                 group_errors.append("Old template QUANTITY values conflict within this Item/Batch. Please download the latest Inventory template.")
             elif location_qty_valid:
                 try:
-                    legacy_total = _parse_qty(next(iter(legacy_values)))
+                    legacy_total = _import_qty(next(iter(legacy_values)),group_rows[0].raw_material)
                     if legacy_total != derived_total:
                         group_errors.append(
                             f"Old template QUANTITY ({legacy_total:,}) does not equal Location Quantity total ({derived_total:,}). "
@@ -2822,7 +2756,7 @@ def validate_import_file(path: Path) -> ImportPreview:
     return ImportPreview(tuple(normalized_rows))
 
 
-def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[InventoryReceipt]:
+def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None, upload_digest: str | None=None) -> list[InventoryReceipt]:
     rows = list(rows)
     if not rows:
         raise InventoryValidationError("There are no valid Inventory receipts to import.")
@@ -2834,11 +2768,20 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
             group = f"__row_{len(grouped) + 1}"
         grouped[group].append(row)
 
+    # Acquire the manufacturing lock before any ordinary stock row locks
+    # when a single workbook includes both finished goods and materials.
+    if any(row.get('raw_material') for row in rows):
+        from ..flow.common import serialize
+        serialize()
     item_codes = {str(rows_for_group[0].get("item_code") or "").strip() for rows_for_group in grouped.values()}
     items_by_code = {
-        item.item_code: item for item in db.session.execute(select(Item).where(Item.item_code.in_(item_codes))).scalars()
+        item.item_code: item for item in db.session.execute(select(Item).options(selectinload(Item.uom)).where(Item.item_code.in_(item_codes))).scalars()
     }
 
+    from . import raw_import
+    raw_ids=raw_import.raw_ids([item.id for item in items_by_code.values()])
+    units = raw_import.common_units() if raw_ids else ()
+    openings=[]
     location_labels = {str(row.get("location") or "").strip() for row in rows if str(row.get("location") or "").strip()}
     racks = {_rack_from_location_display(label) for label in location_labels}
     racks.update(str(row.get("rack") or "").strip().upper() for row in rows if str(row.get("rack") or "").strip())
@@ -2848,8 +2791,10 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
     if racks:
         location_conditions.append(Location.rack.in_(racks))
     if root_locations:
-        location_conditions.append(Location.main_location.in_(root_locations))
-    location_rows = list(db.session.execute(select(Location).where(or_(*location_conditions))).scalars()) if location_conditions else []
+        from ..warehouses.models import Warehouse
+        location_conditions.append(or_(Location.main_location.in_(root_locations),
+            Location.warehouse_id.in_(select(Warehouse.id).where(Warehouse.warehouse_code.in_(root_locations)))))
+    location_rows = list(db.session.execute(select(Location).options(selectinload(Location.warehouse)).where(or_(*location_conditions))).scalars()) if location_conditions else []
     locations_by_display: dict[str, list[Location]] = defaultdict(list)
     locations_by_rack: dict[str, list[Location]] = defaultdict(list)
     for location in location_rows:
@@ -2875,7 +2820,10 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
         if expected_name and expected_name.casefold() != item.item_name.casefold():
             raise InventoryValidationError(f"Inventory receipt {group}: Item identifiers no longer match the same Item Master record.")
 
-        values = normalize_receipt_values(
+        is_raw = item.id in raw_ids
+        if first.get('item_id') != str(item.id) or bool(first.get('raw_material')) != is_raw:
+            raise InventoryValidationError('The item or its manufacturing classification changed. Upload the workbook again.')
+        values = None if is_raw else normalize_receipt_values(
             batch=first.get("batch"), received_qty=first.get("received_qty"),
             mfg_date=first.get("mfg_date"), exp_date=first.get("exp_date"),
         )
@@ -2903,14 +2851,29 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
             if location.id in seen_location_ids:
                 raise InventoryValidationError(f"Inventory receipt {group} contains duplicate Location {_location_display(location)}.")
             seen_location_ids.add(location.id)
-            allocation_payload.append({"location_id": location.id, "quantity": row.get("location_qty")})
+            if str(location.id)!=row.get('location_id'):
+                raise InventoryValidationError('The stock location changed. Review the workbook again.')
+            if is_raw:
+                try:
+                    openings.append(raw_import.receipt_arguments(row,item,location,units,upload_digest))
+                except ValueError as exc:
+                    raise InventoryValidationError(str(exc)) from exc
+            else:
+                allocation_payload.append({"location_id": location.id, "quantity": row.get("location_qty")})
 
+        if is_raw:
+            continue
         normalized_allocations = normalize_allocations(allocation_payload, received_qty=values["received_qty"])
         normalized_groups.append((values, item, normalized_allocations, group))
 
-    refs = reserve_serial_references("INV", len(normalized_groups), pad=6)
     created: list[InventoryReceipt] = []
     try:
+        if openings:
+            try:
+                created.extend(raw_import.post(openings))
+            except ValueError as exc:
+                raise InventoryValidationError(str(exc)) from exc
+        refs = reserve_serial_references("INV", len(normalized_groups), pad=6)
         for (values, item, allocations, group), inventory_ref in zip(normalized_groups, refs, strict=True):
             receipt = InventoryReceipt(
                 inventory_ref=inventory_ref,

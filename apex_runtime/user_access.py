@@ -188,13 +188,13 @@ def _verified_catalog(workspace, token_ids=None):
 
 
 def _local_snapshot(user, *, principal=None):
-    from apex_runtime.submodule_access import describe_grant
+    from apex_runtime.submodule_access import describe_grant, explicit_admin_row
     workspace, package, db, models, core = _parts()
     catalog = _catalog()
     protected = bool(workspace == 'healthcare' and user and user.is_admin) or bool(principal and principal.is_admin)
     grants = local_grants(user, principal=principal) if user else {}
     levels = {row['key']: ({'level': 'edit', 'view': True, 'edit': True, 'mixed': False, 'protected': True}
-        if protected else describe_grant(row, grants.get(row['key']), workspace)) for row in catalog}
+        if protected and not explicit_admin_row(workspace,row['key']) else describe_grant(row, grants.get(row['key']), workspace)) for row in catalog}
     state = _state(db.session, user.id, workspace) if user else None
     identity = import_module(package + '.independent.database').database_identity(db.session.connection(), workspace)
     legacy = bool(getattr(principal, 'life_legacy_entitled', getattr(principal, 'is_factory_account', False))) if principal else None
@@ -339,12 +339,12 @@ def snapshot(user, actor, *, refresh_remote=True):
         life_catalog = _verified_catalog('life')
     if remote is None:
         remote = cached
-    life = {**_empty_workspace(life_catalog, error=error, protected=bool(remote.get('protected_admin'))),
+    life = {**_empty_workspace(life_catalog, error=error, protected=False),
         'version': int(life_state.revision) if life_state else 0,
         'levels': remote.get('levels', _empty_workspace(life_catalog)['levels'])}
     if life_state and life_state.status in {'PENDING', 'FAILED'}:
         life.update(status=life_state.status, error=life_state.last_error or error,
-            writable=life_state.status == 'FAILED' and refresh_remote and not error and not remote.get('protected_admin'),
+            writable=life_state.status == 'FAILED' and refresh_remote and not error,
             retryable=life_state.status == 'PENDING')
         if life_state.pending_outbox_id:
             outbox = import_module(package + '.independent.models').IntercompanyOutbox
@@ -369,7 +369,7 @@ def snapshot(user, actor, *, refresh_remote=True):
                 life['retryable'] = False
                 life['error'] = 'The pending access operation is missing. An administrator must review the access outbox; no new Life access has been enabled.'
     if protected:
-        healthcare['writable'] = life['writable'] = False
+        healthcare['writable'] = False
     token = {'admin': str(actor_id), 'user': str(user_id) if user_id else None,
         'healthcare': {'version': healthcare['version'], 'catalog': local['catalog_digest']},
         'life': {'version': life['version'], 'applied_version': int(life_state.applied_revision) if life_state else 0,
@@ -379,7 +379,8 @@ def snapshot(user, actor, *, refresh_remote=True):
             'definition_ids': {row['key']: row.get('id') for row in life_catalog}}}
     return {'catalog': matrix_catalog({'healthcare': local['catalog'], 'life': life_catalog}),
         'workspaces': {'healthcare': healthcare, 'life': life}, 'review_token': _signer().dumps(token),
-        'target_user_id': str(user_id) if user_id else None, 'can_edit': not protected,
+        'target_user_id': str(user_id) if user_id else None, 'can_edit': True,
+        'editable_admin_submodules': {'life':['flow.quality'],'healthcare':[]},
         'protected_admin': protected}
 
 
@@ -512,8 +513,8 @@ def _stage(user, actor, payload, *, creating=False):
     # The existing account route owns the identity row; serialize access saves
     # on that same local identity before reading either workspace control row.
     db.session.scalar(select(core.User.id).where(core.User.id == user.id).with_for_update())
-    if user.is_admin and any(changes.values()):
-        raise AccessError('Protected Administrator access is controlled by the existing administrator role.', 403)
+    if user.is_admin and (changes['healthcare'] or set(changes['life']) - {'flow.quality'}):
+        raise AccessError('Administrator role access is protected. Only the separate Sierra Life Quarantine permission can be changed here.', 403)
     hc = _state(db.session, user.id, 'healthcare', create=True, lock=True)
     life = _state(db.session, user.id, 'life', lock=True)
     local_catalog = _catalog()
@@ -743,8 +744,10 @@ def apply_life_command(payload, *, identity_id, event_id, source_instance):
     admin = principals.get(int(payload.get('admin_id') or 0)); principal = principals.get(identity_id)
     if not admin or not _active(admin) or not admin.is_admin:
         raise PermissionError('The responsible shared Administrator is no longer authorized.')
-    if not principal or principal.is_admin:
-        raise AccessError('The target identity is unavailable or is a protected Administrator.', 403)
+    if not principal:
+        raise AccessError('The target identity is unavailable.', 403)
+    if principal.is_admin and set((payload.get('changes') or {}).keys()) - {'flow.quality'}:
+        raise AccessError('Protected Administrator access may only change the independent Quarantine permission.', 403)
     if payload.get('destination_instance') != import_module(package + '.independent.database').database_identity(db.session.connection(), workspace):
         raise AccessError('The destination database identity changed.', 409)
     catalog = _catalog()

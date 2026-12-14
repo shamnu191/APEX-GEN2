@@ -273,6 +273,10 @@ def _column_width(header: str) -> float:
     return min(max(len(header) + 4, 13), 24)
 
 
+def _quantity_format(value):
+    return "#,##0.#########" if isinstance(value, Decimal) and value != int(value) else "#,##0"
+
+
 def _is_quantity_header(header: str) -> bool:
     return bool(_QUANTITY_RE.search(header))
 
@@ -584,7 +588,7 @@ def _build_xlsx_response_bytes(
             if _is_quantity_header(header):
                 alignment = ALIGN_RIGHT
                 if isinstance(normalized, Number):
-                    number_format = "#,##0"
+                    number_format = _quantity_format(normalized)
             elif isinstance(normalized, Decimal) or any(token in header.lower() for token in ("price", "amount", "value")):
                 alignment = ALIGN_RIGHT
                 if isinstance(normalized, Number):
@@ -619,7 +623,7 @@ def _build_xlsx_response_bytes(
             if idx == 0:
                 value, alignment, number_format = "TOTAL", ALIGN_LEFT, None
             elif idx in totals_by_index:
-                value, alignment, number_format = totals_by_index[idx], ALIGN_RIGHT, "#,##0"
+                value, alignment, number_format = totals_by_index[idx], ALIGN_RIGHT, _quantity_format(totals_by_index[idx])
             else:
                 value, alignment, number_format = "", ALIGN_LEFT, None
             total_row.append(_styled_cell(ws, value, font=FONT_TOTAL, fill=FILL_TOTAL, alignment=alignment, border=TOTAL_BORDER, number_format=number_format))
@@ -870,6 +874,8 @@ def xlsx_multi_sheet_response_bytes(
                         value = _styled_cell(ws, value,
                             number_format=EXCEL_DATETIME_FORMAT if isinstance(value, datetime) else EXCEL_DATE_FORMAT,
                             alignment=ALIGN_LEFT, border=Border())
+                    elif isinstance(value, Decimal) and _is_quantity_header(header) and value != int(value):
+                        value = _styled_cell(ws, value, number_format=_quantity_format(value), alignment=ALIGN_RIGHT, border=Border())
                     elif spec.get("typed_value_formats"):
                         fmt = EXCEL_DATE_FORMAT if isinstance(value, (date, datetime)) else "#,##0.###" if isinstance(value, (Decimal, float)) else "#,##0" if isinstance(value, int) and not isinstance(value, bool) else "@" if isinstance(value, str) and header in (spec.get("text_columns") or ()) else None
                         wrap = header in (spec.get("wrap_columns") or ())
@@ -1086,6 +1092,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     headers = [
         "Select Item By", "Select Item", "Item Code", "NUPCO Code", "Item Name",
         "Batch", "MFG Date", "EXP Date", "Location", "Location Quantity",
+        "Receipt Date", "Quantity UOM", "Receipt Reference",
     ]
     _template_header(ws, headers)
 
@@ -1120,7 +1127,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
 
     widths = {
         "A": 18, "B": 30, "C": 20, "D": 20, "E": 38,
-        "F": 20, "G": 16, "H": 16, "I": 32, "J": 18,
+        "F": 20, "G": 16, "H": 16, "I": 32, "J": 18, "K": 16, "L": 16, "M": 30,
     }
     for col, width in widths.items():
         ws.column_dimensions[col].width = width
@@ -1139,22 +1146,28 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
         title="Location", message="Select a current active Location from Location Master.",
     )
     _date_validation(
-        ws, f"G2:G{TEMPLATE_INPUT_ROWS + 1}", operator="lessThan", formula1="TODAY()",
-        title="MFG Date", message="MFG must be before today. Use DD-MM-YYYY or DD-MM-YY (20YY), or a real Excel date. Text dates are checked on upload.",
+        ws, f"G2:G{TEMPLATE_INPUT_ROWS + 1}", operator="lessThan", formula1="TODAY()+1",
+        title="MFG Date", message="MFG before today or up to receipt day for raw materials. Use DD-MM-YYYY or DD-MM-YY (20YY), or a real Excel date. Text dates are checked on upload.",
     )
     _date_validation(
         ws, f"H2:H{TEMPLATE_INPUT_ROWS + 1}", operator="greaterThan", formula1="TODAY()",
         title="EXP Date", message="EXP must be after today and MFG. Use DD-MM-YYYY or DD-MM-YY (20YY), or a real Excel date. Text dates are checked on upload.",
     )
-    _positive_integer_validation(
-        ws, f"J2:J{TEMPLATE_INPUT_ROWS + 1}",
-        title="Location Quantity", message="Enter a whole number greater than zero.",
+    _date_validation(
+        ws, f"K2:K{TEMPLATE_INPUT_ROWS + 1}", operator="lessThan", formula1="TODAY()+1",
+        title="Receipt Date", message="Raw materials only. Use actual receipt date, no later than today.",
     )
+    qty = DataValidation(type="decimal", operator="greaterThan", formula1="0", allow_blank=False)
+    qty.errorTitle = qty.promptTitle = "Location Quantity"
+    qty.error = qty.prompt = "Enter a positive quantity. Only raw materials support fractional stock."
+    qty.showErrorMessage = qty.showInputMessage = True
+    ws.add_data_validation(qty)
+    qty.add(f"J2:J{TEMPLATE_INPUT_ROWS + 1}")
 
     last_item_row = max(2, len(item_rows) + 1)
     for row in range(2, TEMPLATE_INPUT_ROWS + 2):
         # User-entry cells.
-        for col in (1, 2, 6, 7, 8, 9, 10):
+        for col in (1, 2, 6, 7, 8, 9, 10, 11, 12, 13):
             ws.cell(row=row, column=col).fill = TEMPLATE_INPUT_FILL
         # Formula-driven canonical identifiers are visually read-only.
         for col in (3, 4, 5):
@@ -1167,6 +1180,8 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
         ws.cell(row=row, column=6).number_format = "@"
         ws.cell(row=row, column=7).number_format = EXCEL_DATE_FORMAT
         ws.cell(row=row, column=8).number_format = EXCEL_DATE_FORMAT
+        ws.cell(row=row, column=11).number_format = EXCEL_DATE_FORMAT
+        ws.cell(row=row, column=13).number_format = "@"
 
         code_formula = (
             f'=IF($B{row}="","",IF($A{row}="Item Code",$B{row},'

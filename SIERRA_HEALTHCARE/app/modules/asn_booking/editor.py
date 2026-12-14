@@ -199,7 +199,7 @@ def update(user,asn_id,data):
     list(db.session.scalars(select(OperationsBooking).where(OperationsBooking.booking_header_id==asn.id).order_by(OperationsBooking.id).with_for_update().execution_options(populate_existing=True)))
     bookings=services.visible_bookings(user,asn.id,fresh=True)
     assert_snapshot(asn,bookings,data)
-    proforma=services.normalize_proforma(data['proforma_number']) if 'proforma_number' in data else asn.proforma_number
+    proforma=(services.normalize_proforma(data['proforma_number']) or asn.proforma_number) if 'proforma_number' in data else asn.proforma_number
     if 'proforma_number' in data and not services.can_update_proforma(asn,bookings):
         raise ValueError('Only an open ASN without issued stock can change its Proforma Number.')
     if 'status' in data and services.status_value(data['status']) in services.UNSUCCESSFUL:

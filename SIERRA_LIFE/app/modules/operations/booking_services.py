@@ -374,6 +374,8 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
     actor = db.session.get(User, int(actor_id))
     if actor is None:
         raise BookingValidationError("The current ERP user could not be resolved.")
+    from .closure import require_open_lines
+    require_open_lines(hydrated_lines, BookingValidationError)
     for line in hydrated_lines:
         if not can_access_operations_line(actor, line):
             raise BookingValidationError(f"PO {po_clean} / Line {line.line_number} is outside your authorized Sales scope.")

@@ -304,6 +304,9 @@ def _party_cards(po: PurchaseOrder, styles, *, factory_document=False):
 
 
 def _items_table(po: PurchaseOrder, styles, supplier_order: SupplierOrderSnapshot | None = None, *, factory_document=False):
+    from .local_routing import is_sierra_supplier
+    from .ready_queries import FACTORY_PACK_UNITS
+    factory_order = factory_document or is_sierra_supplier(getattr(po, "supplier", None))
     headers = (["PO LINE", "ITEM CODE", "NUPCO", "ITEM NAME", "UOM", "ORDERED QUANTITY"] if factory_document
                else ["PO LINE", "ITEM CODE", "DESCRIPTION", "UOM", "ORDER QUANTITY"])
     data = [[Paragraph(label, styles["table_head"]) for label in headers]]
@@ -325,6 +328,7 @@ def _items_table(po: PurchaseOrder, styles, supplier_order: SupplierOrderSnapsho
     for index, (item, active_qty) in enumerate(display_rows, 1):
         line_id = int(display_ids[index-1])
         description = _safe(getattr(item, "item_name", None))
+        unit = getattr(item, "factory_order_uom", None) if factory_order else None
         row = [
             Paragraph(line_numbers.get(int(display_ids[index-1]),str(index)), styles["table_body_center"]),
             Paragraph(_safe(getattr(item, "item_code", None)), styles["table_code"] if factory_document else styles["table_body"]),
@@ -333,7 +337,7 @@ def _items_table(po: PurchaseOrder, styles, supplier_order: SupplierOrderSnapsho
             row.append(Paragraph(_safe(getattr(item, "nupco_code", None)), styles["table_code"]))
         row.extend([
             Paragraph(description, styles["table_body"]),
-            Paragraph("PCS", styles["table_body_center"]),
+            Paragraph(unit if unit in FACTORY_PACK_UNITS else "PCS", styles["table_body_center"]),
             Paragraph(_qty(active_qty), styles["table_body_right"]),
         ])
         data.append(row)

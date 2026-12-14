@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from SIERRA_LIFE.app.core.identity_presentation import actor_label, prime_actor_names
+
+from apex_runtime.inventory_batches import bounded_read
+
 import json
 import re
 import secrets
 import time
 from datetime import date
+from decimal import Decimal
 from math import ceil
 from pathlib import Path
 
@@ -12,6 +17,7 @@ from flask import Blueprint, abort, current_app, flash, jsonify, redirect, rende
 from flask_login import current_user, login_required
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import joinedload
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from werkzeug.utils import secure_filename
 
 from SIERRA_LIFE.app.core.audit import add_audit_event
@@ -29,7 +35,7 @@ from SIERRA_LIFE.app.modules.inventory.item_analysis import (
     ITEM_STATUS_KEYS, REQUIREMENT_STATUS_KEYS, SORT_DIRECTIONS, SORT_KEYS, STOCK_STATUS_KEYS,
     item_analysis_detail_for_items_statement, item_analysis_detail_statement, item_analysis_statement,
 )
-from SIERRA_LIFE.app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, sfda_status_label
+from SIERRA_LIFE.app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, SFDA_NOT_APPLICABLE, SFDA_NOT_RECORDED, sfda_status_label
 from SIERRA_LIFE.app.modules.inventory.queries import (
     inventory_by_id_statement, inventory_list_statement, inventory_stock_report_location_statement,
     inventory_stock_report_statement, inventory_summary_detail_statement, inventory_summary_statement,
@@ -64,8 +70,21 @@ from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
 from SIERRA_LIFE.app.modules.warehouses.services import active_warehouses
 
 bp = Blueprint("inventory", __name__, url_prefix="/inventory", template_folder="templates")
+
+
+@bp.app_template_filter("stock_amount")
+def stock_amount(value):
+    from ...core.measures import quantity_text
+    return quantity_text(value)
+
+
+def _exact(value):
+    return stock_amount(value).replace(',', '')
+
 inventory_view_required = permission_required("inventory", "view")
 inventory_edit_required = permission_required("inventory", "edit")
+pending_view_required = permission_required("pending_allocation", "view")
+pending_edit_required = permission_required("pending_allocation", "edit")
 LOOKUP_LIMIT = 20
 LOCATION_LOOKUP_LIMIT = 10
 
@@ -110,19 +129,22 @@ def _preview_path(token: str) -> Path:
     return _preview_dir() / f"{token}.json"
 
 
-def _save_preview(rows: tuple[ImportRow, ...]) -> str:
+def _save_preview(rows: tuple[ImportRow, ...], *, upload_digest: str) -> str:
     _cleanup_old_previews()
     token = secrets.token_hex(24)
-    _preview_path(token).write_text(json.dumps([row.as_dict() for row in rows], ensure_ascii=False), encoding="utf-8")
+    _preview_path(token).write_text(json.dumps(dict(actor=str(current_user.id), digest=upload_digest, rows=[row.as_dict() for row in rows]), ensure_ascii=False), encoding="utf-8")
     return token
 
 
-def _load_preview(token: str) -> list[dict]:
+def _load_preview(token: str) -> tuple[list[dict],str]:
     path = _preview_path(token)
     if not path.is_file():
         raise InventoryValidationError("This import preview has expired. Upload the Excel file again.")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        payload=json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload,dict) or payload.get('actor')!=str(current_user.id) or path.stat().st_mtime<time.time()-86400:
+            raise InventoryValidationError('This preview expired. Upload your workbook again.')
+        return payload['rows'],payload['digest']
     except (OSError, json.JSONDecodeError):
         raise InventoryValidationError("This import preview could not be read. Upload the Excel file again.") from None
 
@@ -133,9 +155,9 @@ def _combined_location_label(main_location, rack, level=None, *, location_kind=N
 
 def _storage_summary(current_locations: list[dict]) -> tuple[str, str]:
     labels = [
-        f"{_combined_location_label(row.get('warehouse_code') or row['main_location'], row['rack'], row.get('level'), location_kind=row.get('location_kind'), aisle_name=row.get('aisle_name'))} · On Hand {int(row['remaining_qty']):,} · Booked {int(row.get('booking_allocated_qty') or 0):,} · On Hold {int(row.get('on_hold_qty') or 0):,} · Available {int(row.get('available_qty') or 0):,}"
+        f"{_combined_location_label(row.get('warehouse_code') or row['main_location'], row['rack'], row.get('level'), location_kind=row.get('location_kind'), aisle_name=row.get('aisle_name'))} · Qty {stock_amount(row.get('life_qty', row['remaining_qty']))}"
         for row in current_locations
-        if int(row.get("remaining_qty") or 0) > 0
+        if (row.get("remaining_qty") or 0) > 0
     ]
     if not labels:
         return "No current stock", ""
@@ -147,43 +169,66 @@ def _storage_summary(current_locations: list[dict]) -> tuple[str, str]:
 
 
 def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dict | None = None) -> dict:
-    snapshot = snapshot or load_current_inventory_snapshot([receipt.id]).get(receipt.id, {})
+    snapshot = snapshot or load_current_inventory_snapshot([receipt.id], display=True).get(receipt.id, {})
     current_locations = [] if snapshot.get("stock_removed") else list(snapshot.get("locations") or [])
     summary, tooltip = _storage_summary(current_locations)
-    received_qty = int(snapshot.get("received_qty", receipt.received_qty or 0))
-    transferred_out_qty = int(snapshot.get("transferred_out_qty", 0))
-    returned_qty = int(snapshot.get("returned_qty", 0))
-    remaining_qty = int(snapshot.get("remaining_qty", 0 if receipt.stock_removed else receipt.received_qty or 0))
-    booking_allocated_qty = int(snapshot.get("booking_allocated_qty", 0))
-    on_hold_qty = int(snapshot.get("on_hold_qty", 0))
-    warehouse_held_qty = int(snapshot.get("warehouse_held_qty", 0))
-    allocated_qty = int(snapshot.get("allocated_qty", 0))
-    available_qty = int(snapshot.get("available_qty", remaining_qty))
+    from .stock_actions import flagged
+    action_edit = can_edit
+    is_flagged = flagged(receipt)
+    raw = bool(snapshot.get('raw_lot_id'))
+    controlled = raw or receipt.inventory_ref.startswith(('FG-', 'RM-'))
+    can_relocate = can_edit and (raw or not controlled)
+    if controlled:
+        can_edit = False
+    received_qty = snapshot.get("received_qty", receipt.received_qty or 0)
+    transferred_out_qty = (snapshot.get("transferred_out_qty", 0))
+    returned_qty = (snapshot.get("returned_qty", 0))
+    remaining_qty = snapshot.get("remaining_qty", 0 if receipt.stock_removed else receipt.received_qty or 0)
+    booking_allocated_qty = (snapshot.get("booking_allocated_qty", 0))
+    on_hold_qty = (snapshot.get("on_hold_qty", 0))
+    warehouse_held_qty = (snapshot.get("warehouse_held_qty", 0))
+    allocated_qty = (snapshot.get("allocated_qty", 0))
+    available_qty = (snapshot.get("available_qty", remaining_qty))
+    life_qty = sum(
+        (row.get('life_qty') or 0)
+        for row in current_locations
+    )
     return {
-        "id": receipt.id,
+        "id": str(receipt.id),
+        "life_qty": _exact(life_qty),
         "inventory_ref": receipt.inventory_ref,
-        "item_id": receipt.item_id,
+        "item_id": str(receipt.item_id),
+        "stock_uom": receipt.item.uom_display,
+        "raw_lot": raw,
+        "raw_status": snapshot.get('raw_status'),
+        "received_on": str(snapshot.get('raw_received') or ''),
         "item_code": receipt.item.item_code,
         "item_name": receipt.item.item_name,
         "batch": receipt.batch,
-        "received_qty": str(received_qty),
+        "received_qty": _exact(received_qty),
         "transferred_out_qty": transferred_out_qty,
         "returned_qty": returned_qty,
-        "remaining_qty": remaining_qty,
-        "booking_allocated_qty": booking_allocated_qty,
-        "on_hold_qty": on_hold_qty,
-        "warehouse_held_qty": warehouse_held_qty,
-        "allocated_qty": allocated_qty,
-        "available_qty": available_qty,
-        "mfg_date": receipt.mfg_date.isoformat(),
-        "exp_date": receipt.exp_date.isoformat(),
+        "remaining_qty": _exact(remaining_qty) if raw else remaining_qty,
+        "booking_allocated_qty": _exact(booking_allocated_qty) if raw else booking_allocated_qty,
+        "on_hold_qty": _exact(on_hold_qty) if raw else on_hold_qty,
+        "held_stock_qty": _exact(warehouse_held_qty + on_hold_qty),
+        "warehouse_held_qty": _exact(warehouse_held_qty) if raw else warehouse_held_qty,
+        "allocated_qty": _exact(allocated_qty) if raw else allocated_qty,
+        "available_qty": _exact(available_qty) if raw else available_qty,
+        "mfg_date": receipt.mfg_date.isoformat() if receipt.mfg_date else "",
+        "exp_date": receipt.exp_date.isoformat() if receipt.exp_date else "",
         "storage_summary": summary,
         "storage_tooltip": tooltip,
         "allocations": [
             {
-                "id": int(row["allocation_id"]),
-                "location_id": int(row["location_id"]),
-                "warehouse_id": int(row["warehouse_id"]) if row.get("warehouse_id") is not None else None,
+                "id": str(row["allocation_id"]),
+                "stock_uom": receipt.item.uom_display,
+                "raw_lot": bool(row.get('raw_lot_id')),
+                "raw_lot_id": str(row['raw_lot_id']) if row.get('raw_lot_id') else None,
+                "life_qty": _exact(row.get('life_qty', row["remaining_qty"])),
+                "raw_status": row.get('raw_status'),
+                "location_id": str(row["location_id"]),
+                "warehouse_id": str(row["warehouse_id"]) if row.get("warehouse_id") is not None else None,
                 "warehouse_code": row.get("warehouse_code"),
                 "main_location": row["main_location"],
                 "rack": row["rack"],
@@ -193,34 +238,35 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
                 "location_label": _combined_location_label(row.get("warehouse_code") or row["main_location"], row["rack"], row.get("level"), location_kind=row.get("location_kind"), aisle_name=row.get("aisle_name")),
                 # In Inventory View, quantity is the CURRENT physical rack balance.
                 # Original allocated quantity remains preserved in PostgreSQL/history.
-                "quantity": str(int(row["remaining_qty"])),
-                "received_location_quantity": str(int(row["received_location_qty"])),
-                "booking_allocated_quantity": str(int(row.get("booking_allocated_qty") or 0)),
-                "on_hold_quantity": str(int(row.get("on_hold_qty") or 0)),
-                "warehouse_held_quantity": str(int(row.get("warehouse_held_qty") or 0)),
-                "allocated_quantity": str(int(row.get("allocated_qty") or 0)),
-                "available_quantity": str(int(row.get("available_qty") or 0)),
+                "quantity": _exact(row["remaining_qty"]),
+                "received_location_quantity": _exact(row["received_location_qty"]),
+                "booking_allocated_quantity": _exact((row.get("booking_allocated_qty") or 0)),
+                "on_hold_quantity": _exact((row.get("on_hold_qty") or 0)),
+                "warehouse_held_quantity": _exact(row.get("warehouse_held_qty") or 0),
+                "held_stock_quantity": _exact(row.get("held_stock_qty") or 0),
+                "allocated_quantity": _exact((row.get("allocated_qty") or 0)),
+                "available_quantity": _exact((row.get("available_qty") or 0)),
                 "can_relocate": bool(
-                    can_edit
+                    can_relocate
                     and not receipt.stock_removed
                     and bool(row.get("location_is_active", True))
-                    and int(row.get("remaining_qty") or 0) > 0
+                    and (row.get("remaining_qty") or 0) > 0
                 ),
                 "relocation_blocked_message": (
                     "This location is inactive." if not bool(row.get("location_is_active", True)) else ""
                 ),
                 "transferred_out_quantity": str(int(row["transferred_out_qty"])),
-                "returned_quantity": str(int(row.get("returned_qty") or 0)),
+                "returned_quantity": _exact((row.get("returned_qty") or 0)),
             }
             for row in current_locations
-            if int(row.get("remaining_qty") or 0) > 0
+            if (row.get("remaining_qty") or 0) > 0
         ],
         "created_at": format_business_date(receipt.created_at),
         "updated_at": format_business_date(receipt.updated_at),
-        "created_by": receipt.creator.username if receipt.creator else "System / former user",
+        "created_by": actor_label(receipt.creator, snapshot=receipt.creator_name_snapshot),
         "po_ref": receipt.purchase_order.po_ref if receipt.purchase_order else None,
         "movement_history_url": url_for("inventory.movement_history", inventory_id=receipt.id),
-        "relocate_url": url_for("inventory.relocate_inventory_api") if can_edit and not receipt.stock_removed else None,
+        "relocate_url": url_for("inventory.relocate_inventory_api") if can_relocate and not receipt.stock_removed else None,
         "shipment_ref": receipt.shipment.shipment_ref if receipt.shipment else None,
         "dispatch_ref": receipt.dispatch.dispatch_ref if receipt.dispatch else None,
         "warehouse_receipt_ref": receipt.warehouse_receipt.receipt_ref if receipt.warehouse_receipt else None,
@@ -229,27 +275,29 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
         "sfda_status": receipt.sfda_status,
         "sfda_status_label": sfda_status_label(receipt.sfda_status),
         "can_mark_sfda_cleared": bool(can_edit and not receipt.stock_removed and receipt.sfda_status == SFDA_PENDING),
-        "stock_issue_status": receipt.stock_issue_status or STOCK_ISSUE_CLEAR,
-        "stock_issue_label": "Flagged / Issue" if receipt.stock_issue_status == STOCK_ISSUE_ACTIVE else ("Resolved" if receipt.stock_issue_status == STOCK_ISSUE_RESOLVED else "No Issue"),
+        "stock_issue_status": STOCK_ISSUE_ACTIVE if is_flagged else (STOCK_ISSUE_CLEAR if receipt.stock_issue_is_control else receipt.stock_issue_status or STOCK_ISSUE_CLEAR),
+        "stock_issue_is_control": bool(receipt.stock_issue_is_control),
+        "stock_actions_url": url_for("inventory.inventory_stock_action_context", receipt_id=receipt.id) if action_edit and not receipt.stock_removed else None,
+        "stock_issue_label": "Flagged" if is_flagged else snapshot.get("raw_status") if raw else "Factory controlled" if controlled else ("Unflagged" if receipt.stock_issue_status == STOCK_ISSUE_RESOLVED else "No Issue"),
         "stock_issue_reason": receipt.stock_issue_reason or "",
-        "can_flag_stock_issue": bool(can_edit and not receipt.stock_removed and remaining_qty > 0 and receipt.stock_issue_status != STOCK_ISSUE_ACTIVE),
+        "can_flag_stock_issue": bool(action_edit and not receipt.stock_removed and remaining_qty > 0 and not is_flagged),
         "flag_stock_issue_blocked": bool(booking_allocated_qty > 0 or on_hold_qty > 0),
         "flag_blocked_allocated_qty": booking_allocated_qty,
         "flag_blocked_on_hold_qty": on_hold_qty,
-        "can_resolve_stock_issue": bool(can_edit and not receipt.stock_removed and receipt.stock_issue_status == STOCK_ISSUE_ACTIVE),
-        "stock_issue_flag_url": f"/inventory/{receipt.id}/stock-issue/flag" if can_edit and not receipt.stock_removed else None,
-        "stock_issue_resolve_url": f"/inventory/{receipt.id}/stock-issue/resolve" if can_edit and not receipt.stock_removed else None,
-        "allocated_breakdown_url": f"/inventory/{receipt.id}/allocated-breakdown" if booking_allocated_qty > 0 else None,
+        "can_resolve_stock_issue": bool(action_edit and not receipt.stock_removed and is_flagged),
+        "stock_issue_flag_url": url_for("inventory.flag_inventory_stock_issue", receipt_id=receipt.id) if action_edit and not receipt.stock_removed else None,
+        "stock_issue_resolve_url": url_for("inventory.resolve_inventory_stock_issue", receipt_id=receipt.id) if action_edit and not receipt.stock_removed else None,
+        "allocated_breakdown_url": f"/inventory/{receipt.id}/allocated-breakdown" if not raw and booking_allocated_qty > 0 else None,
         "on_hold_breakdown_url": f"/inventory/{receipt.id}/on-hold-breakdown" if on_hold_qty > 0 else None,
         "sfda_clear_url": f"/inventory/{receipt.id}/sfda/clear" if can_edit and not receipt.stock_removed and receipt.sfda_status == SFDA_PENDING else None,
-        "stock_status": "Stock Removed" if receipt.stock_removed else ("FLAGGED / ISSUE" if receipt.stock_issue_status == STOCK_ISSUE_ACTIVE else ("SFDA Pending" if receipt.sfda_status == SFDA_PENDING else ("No Free Stock" if remaining_qty > 0 and available_qty == 0 else ("Partially Reserved" if allocated_qty > 0 or int(snapshot.get("warehouse_held_qty") or 0) > 0 else "Available")))),
+        "stock_status": "FLAGGED" if is_flagged else snapshot.get("raw_status") if raw else "Stock Removed" if receipt.stock_removed else ("FLAGGED / ISSUE" if is_flagged else ("SFDA Pending" if receipt.sfda_status == SFDA_PENDING else ("No Free Stock" if remaining_qty > 0 and available_qty == 0 else ("Partially Reserved" if allocated_qty > 0 or (snapshot.get("warehouse_held_qty") or 0) > 0 else "Available")))),
         "stock_removed": bool(receipt.stock_removed),
         "removal": (
             {
                 "removal_ref": receipt.stock_removal.removal_ref,
                 "quantity_removed": int(receipt.stock_removal.quantity_removed),
                 "reason": receipt.stock_removal.reason,
-                "removed_by": receipt.stock_removal.actor.username if receipt.stock_removal.actor else "System / former user",
+                "removed_by": actor_label(receipt.stock_removal.actor),
                 "removed_at": format_business_date(receipt.stock_removal.removed_at),
             }
             if receipt.stock_removal else None
@@ -261,7 +309,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
             "Editing is unavailable because this Inventory receipt has been removed."
             if can_edit and receipt.stock_removed else None
         ),
-        "can_remove": bool(can_edit and not receipt.stock_removed and remaining_qty > 0 and allocated_qty == 0 and int(snapshot.get("warehouse_held_qty") or 0) == 0),
+        "can_remove": bool(action_edit and not receipt.stock_removed and remaining_qty > 0),
     }
 
 
@@ -304,7 +352,7 @@ def _bind_authoritative_item_id(form: InventoryReceiptForm) -> None:
 
 def _parse_item_selection(form: InventoryReceiptForm):
     try:
-        return db.session.get(Item, int(form.item_id.data)) if form.item_id.data else None
+        return db.session.get(Item, int(form.item_id.data)) if form.item_id.data and 0<int(form.item_id.data)<2**63 else None
     except (TypeError, ValueError):
         return None
 
@@ -396,7 +444,7 @@ def list_inventory():
         return inventory_facets(current_user)
     q = request.args.get("q", "").strip()
     sfda_status = request.args.get("sfda_status", "").strip().upper()
-    if sfda_status not in {"", SFDA_CLEARED, SFDA_PENDING}:
+    if sfda_status not in {"", SFDA_CLEARED, SFDA_PENDING, SFDA_NOT_APPLICABLE, SFDA_NOT_RECORDED}:
         sfda_status = ""
     flag_status = request.args.get("flag_status", "").strip().upper()
     if flag_status not in {"", STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
@@ -412,10 +460,10 @@ def list_inventory():
         stmt = stmt.where(InventoryReceipt.id == open_id)
         page = 1
     inventory_page = paginate(stmt, page=page)
-    snapshots = load_current_inventory_snapshot([receipt.id for receipt in inventory_page.items])
+    snapshots = load_current_inventory_snapshot([receipt.id for receipt in inventory_page.items], display=True)
     for receipt in inventory_page.items:
         snapshot = snapshots.get(receipt.id, {
-            "received_qty": int(receipt.received_qty or 0),
+            "received_qty": (receipt.received_qty or 0),
             "transferred_out_qty": 0,
             "remaining_qty": 0,
             "booking_allocated_qty": 0,
@@ -427,25 +475,34 @@ def list_inventory():
         visible_locations = list(snapshot.get("locations") or [])
         if warehouse_id:
             visible_locations = [row for row in visible_locations if int(row.get("warehouse_id") or 0) == int(warehouse_id)]
-            receipt.current_received_qty = sum(int(row.get("received_location_qty") or 0) for row in visible_locations)
-            receipt.current_transferred_out_qty = sum(int(row.get("transferred_out_qty") or 0) for row in visible_locations)
-            receipt.current_remaining_qty = sum(int(row.get("remaining_qty") or 0) for row in visible_locations)
-            receipt.current_booking_allocated_qty = sum(int(row.get("booking_allocated_qty") or 0) for row in visible_locations)
-            receipt.current_on_hold_qty = sum(int(row.get("on_hold_qty") or 0) for row in visible_locations)
-            receipt.current_warehouse_held_qty = sum(int(row.get("warehouse_held_qty") or 0) for row in visible_locations)
-            receipt.current_allocated_qty = sum(int(row.get("allocated_qty") or 0) for row in visible_locations)
-            receipt.current_available_qty = sum(int(row.get("available_qty") or 0) for row in visible_locations)
+            receipt.current_received_qty = sum((row.get("received_location_qty") or 0) for row in visible_locations)
+            receipt.current_transferred_out_qty = sum((row.get("transferred_out_qty") or 0) for row in visible_locations)
+            receipt.current_remaining_qty = sum((row.get("remaining_qty") or 0) for row in visible_locations)
+            receipt.current_booking_allocated_qty = sum((row.get("booking_allocated_qty") or 0) for row in visible_locations)
+            receipt.current_on_hold_qty = sum((row.get("on_hold_qty") or 0) for row in visible_locations)
+            receipt.current_warehouse_held_qty = sum((row.get("warehouse_held_qty") or 0) for row in visible_locations)
+            receipt.current_allocated_qty = sum((row.get("allocated_qty") or 0) for row in visible_locations)
+            receipt.current_available_qty = sum((row.get("available_qty") or 0) for row in visible_locations)
         else:
-            receipt.current_received_qty = int(snapshot.get("received_qty") or 0)
-            receipt.current_transferred_out_qty = int(snapshot.get("transferred_out_qty") or 0)
-            receipt.current_remaining_qty = int(snapshot.get("remaining_qty") or 0)
-            receipt.current_booking_allocated_qty = int(snapshot.get("booking_allocated_qty") or 0)
-            receipt.current_on_hold_qty = int(snapshot.get("on_hold_qty") or 0)
-            receipt.current_warehouse_held_qty = int(snapshot.get("warehouse_held_qty") or 0)
-            receipt.current_allocated_qty = int(snapshot.get("allocated_qty") or 0)
-            receipt.current_available_qty = int(snapshot.get("available_qty") or 0)
+            receipt.current_received_qty = (snapshot.get("received_qty") or 0)
+            receipt.current_transferred_out_qty = (snapshot.get("transferred_out_qty") or 0)
+            receipt.current_remaining_qty = (snapshot.get("remaining_qty") or 0)
+            receipt.current_booking_allocated_qty = (snapshot.get("booking_allocated_qty") or 0)
+            receipt.current_on_hold_qty = (snapshot.get("on_hold_qty") or 0)
+            receipt.current_warehouse_held_qty = (snapshot.get("warehouse_held_qty") or 0)
+            receipt.current_allocated_qty = (snapshot.get("allocated_qty") or 0)
+            receipt.current_available_qty = (snapshot.get("available_qty") or 0)
         receipt.current_held_stock_qty = receipt.current_warehouse_held_qty + receipt.current_on_hold_qty
+        # ONE visible quantity in Sierra Life: pending production booking is
+        # subtracted now; physical issue at Start replaces the booking later.
+        # Unallocated staging and Quarantine are not racked warehouse stock.
+        is_raw_lot = bool(snapshot.get('raw_lot_id'))
+        receipt.current_life_qty = sum(
+            (row.get('life_qty') or 0)
+            for row in visible_locations if row.get('location_kind') == 'PHYSICAL'
+        )
         receipt.current_locations = visible_locations
+        receipt.raw_status = snapshot.get('raw_status')
     permissions = module_permissions(current_user, "inventory")
     _, yesterday, tomorrow = business_date_bounds()
     return render_template(
@@ -453,7 +510,7 @@ def list_inventory():
         inventory_page=inventory_page,
         q=q,
         sfda_status=sfda_status,
-        sfda_status_options=[("", "All SFDA Status"), (SFDA_CLEARED, "SFDA Cleared"), (SFDA_PENDING, "SFDA Pending")],
+        sfda_status_options=[("", "All SFDA Status"), (SFDA_CLEARED, "SFDA Cleared"), (SFDA_PENDING, "SFDA Pending"), (SFDA_NOT_APPLICABLE, "Not applicable"), (SFDA_NOT_RECORDED, "Not recorded")],
         flag_status=flag_status,
         flag_status_options=[
             ("", "All Flag Status"),
@@ -465,6 +522,7 @@ def list_inventory():
         warehouse_id=warehouse_id,
         inventory_permissions=permissions,
         direct_stock_entry_permissions=module_permissions(current_user, "direct_stock_entry"),
+        pending_allocation_permissions=module_permissions(current_user, "pending_allocation"),
         auto_open_inventory=request.args.get("open_inventory", type=int),
         mfg_max=yesterday.isoformat(),
         exp_min=tomorrow.isoformat(),
@@ -538,25 +596,23 @@ def inventory_summary():
         flash(str(exc), "error")
         return redirect(url_for("inventory.inventory_summary"))
 
-    if filters["sfda_status"] not in {"", SFDA_CLEARED, SFDA_PENDING}:
+    if filters["sfda_status"] not in {"", SFDA_CLEARED, SFDA_PENDING, SFDA_NOT_APPLICABLE, SFDA_NOT_RECORDED}:
         filters["sfda_status"] = ""
     if filters["flag_status"] not in {"", STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
         filters["flag_status"] = ""
 
-    operations_metrics_visible = module_permissions(current_user, "operations_order_tracking").view
+    operations_metrics_visible = False
     from .registers import summary_page as load_summary_page, summary_totals
     if args.get("_summary") == "1":
         totals=summary_totals(current_user,filters,include_booked=operations_metrics_visible)
         if not operations_metrics_visible:
             totals["booked_qty"]=totals["on_hold_qty"]=None
         metrics=[{"label":label,"value":totals[key] if visible else None} for label,key,visible in (
-            ("Held Stock","held_stock",True),("Matching Items","total_items",True),
-            ("Physical Stock Quantity","total_qty",True),("Available Quantity","available_qty",True),
-            ("Booked Quantity","booked_qty",operations_metrics_visible))]
+            ("Stock Quantity","life_qty",True),("Matching Items","total_items",True))]
         return jsonify(ok=True,metrics=metrics,totals=totals)
     summary_page=load_summary_page(current_user,filters,include_booked=operations_metrics_visible,
         page=args.get("page",1,type=int),per_page=per_page)
-    grand_totals={key:None for key in ("total_qty","available_qty","booked_qty","on_hold_qty","held_stock")}
+    grand_totals={key:None for key in ("life_qty","total_qty","available_qty","booked_qty","on_hold_qty","held_stock")}
 
     warehouses = _selected_filter_records(Warehouse,filters['warehouse_id'],active_only=True)
     suppliers = _selected_filter_records(Supplier,filters['supplier_id'],active_only=True)
@@ -568,7 +624,7 @@ def inventory_summary():
         operations_metrics_visible=operations_metrics_visible,
         export_url=url_for("inventory.export_inventory_summary", **{k: v for k, v in args.items() if k != "page"}),
         warehouses=warehouses, suppliers=suppliers, item_types=item_types,
-        sfda_status_options=[("", "All SFDA Status"), (SFDA_CLEARED, "SFDA Cleared"), (SFDA_PENDING, "SFDA Pending")],
+        sfda_status_options=[("", "All SFDA Status"), (SFDA_CLEARED, "SFDA Cleared"), (SFDA_PENDING, "SFDA Pending"), (SFDA_NOT_APPLICABLE, "Not applicable"), (SFDA_NOT_RECORDED, "Not recorded")],
         flag_status_options=[("", "All Flag Status"), (STOCK_ISSUE_CLEAR, "Clear"), (STOCK_ISSUE_ACTIVE, "Issue"), (STOCK_ISSUE_RESOLVED, "Resolved")],
     )
 
@@ -588,7 +644,7 @@ def export_inventory_summary():
     except InventoryValidationError as exc:
         flash(str(exc), "error")
         return redirect(url_for("inventory.inventory_summary"))
-    if filters["sfda_status"] not in {"", SFDA_CLEARED, SFDA_PENDING}:
+    if filters["sfda_status"] not in {"", SFDA_CLEARED, SFDA_PENDING, SFDA_NOT_APPLICABLE, SFDA_NOT_RECORDED}:
         filters["sfda_status"] = ""
     if filters["flag_status"] not in {"", STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
         filters["flag_status"] = ""
@@ -604,16 +660,12 @@ def export_inventory_summary():
         for row in result:
             yield (
                 row.item_code, row.nupco_code or "", row.item_name,
-                row.supplier_name or "", row.item_type_name or "",
-                int(row.total_qty or 0),
-                int(row.booked_qty or 0) if can_view_booked else "",
-                int(row.on_hold_qty or 0) if can_view_booked else "",
-                int(row.available_qty or 0),
+                row.supplier_name or "", row.item_type_name or "", row.stock_unit or "",
+                (row.life_qty or 0),
             )
 
     output = xlsx_response_bytes(
-        ["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE",
-         "ON HAND QUANTITY", "BOOKED QUANTITY", "ON HOLD QUANTITY", "AVAILABLE QUANTITY"],
+        ["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE", "STOCK UOM", "QUANTITY"],
         export_rows(),
         report_name="Inventory Summary",
         filters={
@@ -628,9 +680,9 @@ def export_inventory_summary():
             "Expiry": filters["expiry_operator"] or "All",
             "Expiry From": filters["expiry_from"] or "",
             "Expiry To": filters["expiry_to"] or "",
-            "Booked/Hold Scope": "Authorized Operations lines, item-level (not Warehouse/Batch/Location/SFDA/Expiry)" if can_view_booked else "Not authorized",
+            "Stock Quantity": "Warehouse stock after production assignment, excluding quarantine and pending warehouse placement",
         },
-        total_columns=["ON HAND QUANTITY", "AVAILABLE QUANTITY"] + (["BOOKED QUANTITY", "ON HOLD QUANTITY"] if can_view_booked else []),
+        total_columns=["QUANTITY"],
     )
     return send_file(
         output, as_attachment=True,
@@ -642,95 +694,97 @@ def export_inventory_summary():
 @bp.get("/summary/items/<int:item_id>/details")
 @login_required
 @inventory_view_required
+@bounded_read(db.session)
 def inventory_summary_details(item_id: int):
+    """Item → complete batch totals → explicitly expanded physical positions."""
+    from apex_runtime.inventory_batches import read_page
     try:
         filters = _inventory_summary_filter_values()
     except InventoryValidationError as exc:
         return jsonify(ok=False, message=str(exc)), 400
-    if filters["sfda_status"] not in {"", SFDA_CLEARED, SFDA_PENDING}:
+    if filters["sfda_status"] not in {"", SFDA_CLEARED, SFDA_PENDING, SFDA_NOT_APPLICABLE, SFDA_NOT_RECORDED}:
         filters["sfda_status"] = ""
     if filters["flag_status"] not in {"", STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
         filters["flag_status"] = ""
-    item = db.session.get(Item, int(item_id))
+    item = db.session.get(Item, item_id)
     if item is None:
         abort(404)
-    operations_visible = module_permissions(current_user, "operations_order_tracking").view
-    stock_url=url_for('inventory.inventory_summary_details',item_id=item_id,**{**request.args.to_dict(),'_stock':'1','_detail_page':1})
-    if request.args.get('_stock')=='0':
-        metrics={'visible':False,'booked_qty':None,'on_hold_qty':None}
-        if operations_visible:
-            commitments=db.session.execute(inventory_summary_item_commitments_statement(item_id,current_user)).one()
-            metrics={'visible':True,'booked_qty':int(commitments.booked_qty or 0),'on_hold_qty':int(commitments.on_hold_qty or 0)}
-        return jsonify(ok=True,item_id=str(item.id),item_code=item.item_code,item_name=item.item_name,
-            rows=[],summary_rows=[],metrics=metrics,stock_deferred=True,stock_url=stock_url)
-    rows = []
-    detail_page=max(1,request.args.get('_detail_page',1,type=int) or 1)
-    detail_filters = {k: v for k, v in filters.items() if k not in {"sort", "direction"}}
-    detail_statement=inventory_summary_detail_statement(item_id,**detail_filters,
-        booked_user=current_user if operations_visible else None,include_booked=operations_visible)
-    complete=detail_statement.order_by(None).subquery('selected_stock_group_totals')
-    complete_count,complete_booked,complete_hold=db.session.execute(select(func.count(),
-        func.coalesce(func.sum(complete.c.booked_qty),0),func.coalesce(func.sum(complete.c.on_hold_qty),0)).select_from(complete)).one()
-    for row in db.session.execute(detail_statement.limit(100).offset((detail_page-1)*100)):
-        rows.append({
-            'id':str(row.position_id),
-            "batch": row.batch or "—",
-            "qty": int(row.qty or 0),
-            "available_qty": int(row.available_qty or 0),
-            "held_stock": int(row.held_stock or 0),
-            "stock_classification": "Held Stock" if row.held_stock else "Inventory",
-            "booked_qty": int(row.booked_qty or 0) if operations_visible else None,
-            "on_hold_qty": int(row.on_hold_qty or 0) if operations_visible else None,
-            "mfg_date": row.mfg_date.isoformat() if row.mfg_date else "",
-            "exp_date": row.exp_date.isoformat() if row.exp_date else "",
-            "warehouse": row.warehouse_code or "",
-            "location": format_location_display(row.warehouse_code or row.main_location, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name),
-        })
-    # On-demand authoritative item totals, never copied from stale/blank
-    # button data attributes. Both values reuse the main summary's canonical,
-    # independent grouped Operations sources and current sales scope.
+    endpoint = 'inventory.inventory_summary_details'
+    query = request.args.to_dict()
+    stock_url = url_for(endpoint, item_id=item_id, **{**query, '_stock':'1', '_detail_page':1})
+    from .raw_import import raw_ids
+    raw = item.id in raw_ids([item.id])
+    unit = item.uom_display
+    operations_visible = False  # Life stock views intentionally expose one Qty.
+    exact = _exact
+    metrics = {'visible':False, 'booked_qty':None, 'on_hold_qty':None}
+    summary_rows = []
     if operations_visible:
-        commitments = db.session.execute(
-            inventory_summary_item_commitments_statement(item_id, current_user)
-        ).one()
-        assigned = db.session.execute(
-            inventory_summary_position_commitment_totals_statement(item_id, current_user)
-        ).one()
-        booked_total = int(commitments.booked_qty or 0)
-        hold_total = int(commitments.on_hold_qty or 0)
-        assigned_booked = int(assigned.booked_qty or 0)
-        assigned_hold = int(assigned.on_hold_qty or 0)
-        visible_booked = int(complete_booked)
-        visible_hold = int(complete_hold)
-        # Do not mistake reservations outside active stock filters for unassigned.
-        # Do not invent a Batch split for remaining business commitments.
-        summary_rows = []
-        outside_booked = max(0, assigned_booked - visible_booked)
-        outside_hold = max(0, assigned_hold - visible_hold)
-        if outside_booked or outside_hold:
-            summary_rows.append({"kind": "outside_filters", "label": "Outside Current Stock View",
-                                 "booked_qty": outside_booked, "on_hold_qty": outside_hold})
-        unassigned_booked = max(0, booked_total - assigned_booked)
-        unassigned_hold = max(0, hold_total - assigned_hold)
-        if unassigned_booked or unassigned_hold:
-            summary_rows.append({"kind": "unassigned", "label": "Not Yet Assigned",
-                                 "booked_qty": unassigned_booked, "on_hold_qty": unassigned_hold})
-        reconciliation_issue = assigned_booked > booked_total or assigned_hold > hold_total
-        metrics = {
-            "visible": True,
-            "booked_qty": booked_total,
-            "on_hold_qty": hold_total,
-            "reconciliation_issue": reconciliation_issue,
-        }
-    else:
-        metrics = {"visible": False, "booked_qty": None, "on_hold_qty": None}
-        summary_rows = []
-    return jsonify(
-        ok=True, item_id=str(item.id), item_code=item.item_code,
-        total=int(complete_count),next_url=url_for('inventory.inventory_summary_details',item_id=item_id,
-            **{**request.args.to_dict(),'_stock':'1','_detail_page':detail_page+1}) if detail_page*100<int(complete_count) else None,
-        item_name=item.item_name, rows=rows, summary_rows=summary_rows, metrics=metrics,
-    )
+        commitments = db.session.execute(inventory_summary_item_commitments_statement(item_id, current_user)).one()
+        metrics = {'visible':True, 'booked_qty':exact(commitments.booked_qty),
+                   'on_hold_qty':exact(commitments.on_hold_qty)}
+    base = dict(ok=True, item_id=str(item.id), item_code=item.item_code,
+                item_name=item.item_name, metrics=metrics, summary_rows=summary_rows,
+                hierarchy='batch', stock_url=stock_url)
+    base.update(stock_uom=unit, raw_material=raw, workspace='life')
+    if request.args.get('_stock') == '0':
+        return jsonify(**base, rows=[], stock_deferred=True)
+    # Expansion is anchored by a real receipt ID, never a client batch name.
+    anchor = request.args.get('_batch_id', type=int)
+    identity = None
+    if '_batch_id' in request.args:
+        if not anchor or anchor < 1 or anchor > 9223372036854775807:
+            abort(400)
+        selected = db.session.execute(select(InventoryReceipt.batch, InventoryReceipt.mfg_date,
+                                             InventoryReceipt.exp_date).where(
+            InventoryReceipt.id == anchor, InventoryReceipt.item_id == item_id)).one_or_none()
+        if selected is None:
+            abort(404)
+        identity = tuple(selected)
+    scoped = {k:v for k,v in filters.items() if k not in {'sort','direction'}}
+    statement = inventory_summary_detail_statement(item_id, **scoped,
+        booked_user=current_user if operations_visible else None, include_booked=operations_visible,
+        batch_identity=identity, include_lot_references=bool(identity), exact_positions=bool(identity), group_batches=identity is None, raw_material=raw, quantity_only=True)
+    grouped = statement
+    selected_rows, page = read_page(db.session, grouped, request.args, location=identity is not None)
+    rows = []
+    for record in selected_rows:
+        row = dict(id=str(record['position_id']), receipt_id=str(record['receipt_id']),
+                   batch=record['batch'] or '—', qty=exact(record['life_qty'] or 0),
+                   mfg_date=record['mfg_date'].isoformat() if record['mfg_date'] else '',
+                   exp_date=record['exp_date'].isoformat() if record['exp_date'] else '')
+        row.update(stock_uom=unit, raw_status=record.get('flag_label') or record.get('raw_status'))
+        if identity is None:
+            row.update(location_count=int(record['location_count']),
+                       locations_url=url_for(endpoint, item_id=item_id,
+                           **{**query, '_stock':'1', '_batch_id':row['receipt_id'],
+                              '_location_page':1, '_detail_size':page['per_page']}))
+        else:
+            row.update(location_id=str(record['location_id']), warehouse=record['warehouse_code'] or '',
+                       location=format_location_display(record['warehouse_code'] or record['main_location'],
+                           record['rack'], record['level'], location_kind=record['location_kind'],
+                           aisle_name=record['aisle_name']))
+            row.update(raw_lot_id=str(record['raw_lot_id']) if record.get('raw_lot_id') else None, received_on=str(record.get('raw_received') or ''))
+            row['stock_actions_url'] = url_for('inventory.inventory_stock_action_context', receipt_id=row['receipt_id']) if module_permissions(current_user, 'inventory').edit else None
+        rows.append(row)
+    if operations_visible and identity is None:
+        assigned = db.session.execute(inventory_summary_position_commitment_totals_statement(item_id, current_user)).one()
+        booked_total, hold_total = int(commitments.booked_qty or 0), int(commitments.on_hold_qty or 0)
+        assigned_booked, assigned_hold = int(assigned.booked_qty or 0), int(assigned.on_hold_qty or 0)
+        for kind, label, booked, hold in (
+            ('outside_filters', 'Outside Current Stock View', max(0, assigned_booked-int(page['booked'])), max(0, assigned_hold-int(page['hold']))),
+            ('unassigned', 'Not Yet Assigned', max(0, booked_total-assigned_booked), max(0, hold_total-assigned_hold))):
+            if booked or hold:
+                summary_rows.append(dict(kind=kind, label=label, booked_qty=str(booked), on_hold_qty=str(hold)))
+        metrics['reconciliation_issue'] = assigned_booked > booked_total or assigned_hold > hold_total
+    page_key = '_location_page' if identity is not None else '_detail_page'
+    def page_url(number):
+        return url_for(endpoint, item_id=item_id, **{**query, '_stock':'1', page_key:number, '_detail_size':page['per_page']})
+    return jsonify(**{**base, 'hierarchy':'locations' if identity is not None else 'batch'},
+        batch_id=str(anchor) if anchor else None, rows=rows, total=page['total'],
+        page=page['page'], per_page=page['per_page'], pages=page['pages'],
+        page_url=page_url(1), next_url=page_url(page['page']+1) if page['page'] < page['pages'] else None,
+        previous_url=page_url(page['page']-1) if page['page'] > 1 else None)
 
 
 
@@ -820,13 +874,11 @@ def item_analysis():
             for key in ("booked_qty","on_hold_qty","remaining_requirement","shortfall","surplus"):
                 totals[key]=None
         metrics=[{"label":label,"value":totals[key] if visible else None} for label,key,visible in (
-            ("Held Stock","held_stock",True),("Matching Items","total_items",True),
-            ("On Hand Quantity","inventory_qty",True),("Available Quantity","available_qty",True),
-            ("Shortfall","shortfall",operations_metrics_visible))]
+            ("Stock Quantity","life_qty",True),("Matching Items","total_items",True))]
         return jsonify(ok=True,metrics=metrics,totals=totals)
     analysis_page=load_analysis_page(current_user,filters,include_operations=operations_metrics_visible,
         page=request.args.get("page",1,type=int),per_page=per_page)
-    summary={key:None for key in ("inventory_qty","available_qty","booked_qty","on_hold_qty",
+    summary={key:None for key in ("life_qty","inventory_qty","available_qty","booked_qty","on_hold_qty",
         "remaining_requirement","shortfall","surplus","held_stock")}
     summary["total_items"]=analysis_page.total
     return render_template(
@@ -880,7 +932,8 @@ def item_analysis_details(item_id: int):
             "exp_date": row.exp_date.isoformat() if row.exp_date else "",
             "warehouse": row.warehouse_code or "",
             "location": format_location_display(row.warehouse_code or row.main_location, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name),
-            "on_hand_qty": int(row.on_hand_qty or 0),
+            "on_hand_qty": _exact(row.life_qty or 0),
+            "life_qty": _exact(row.life_qty or 0),
             "available_qty": int(row.available_qty or 0),
             "held_stock": int(row.held_stock or 0),
             "stock_classification": "Held Stock" if row.held_stock else "Inventory",
@@ -943,34 +996,18 @@ def export_item_analysis():
                                    lifecycle_columns=filters["lifecycle_columns"])
     filtered = stmt.order_by(None).subquery("item_analysis_export_items")
     def analysis_rows():
-        main_rows = report_connection.execute(
-            stmt.execution_options(stream_results=True, max_row_buffer=1000)
-        ).yield_per(1000)
-        for row in main_rows:
-            coverage = "No Current Requirement" if row.coverage_pct is None else round(float(row.coverage_pct), 1)
-            yield (
-                row.item_code, row.nupco_code, row.item_name, row.supplier_name or "", row.item_type_name or "",
-                "Active" if row.is_active else "Inactive", int(row.inventory_qty or 0),
-                *((int(row.booked_qty or 0), int(row.on_hold_qty or 0)) if operations_metrics_visible else ()),
-                int(row.available_qty or 0),
-                *((int(row.remaining_requirement or 0), int(row.shortfall or 0), int(row.surplus or 0), coverage)
-                  if operations_metrics_visible else ()) ,
-                *(int(getattr(row, COLUMN_BY_KEY[key][1]) or 0) for key in filters["lifecycle_columns"]),
-            )
+        result=report_connection.execute(stmt.execution_options(stream_results=True,max_row_buffer=1000)).yield_per(1000)
+        for row in result:
+            yield (row.item_code,row.nupco_code,row.item_name,row.supplier_name or '',
+                   row.item_type_name or '', 'Active' if row.is_active else 'Inactive',row.life_qty or 0)
 
     def detail_rows():
-        detail_result = report_connection.execute(
-            item_analysis_detail_for_items_statement(filtered, warehouse_id=filters.get("warehouse_id"))
-            .execution_options(stream_results=True, max_row_buffer=1000)
-        ).yield_per(1000)
-        for row in detail_result:
-            full_location = format_location_display(row.warehouse_code, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name)
-            yield (
-                row.item_code, row.nupco_code, row.item_name, row.batch or "", row.mfg_date, row.exp_date,
-                row.warehouse_code or "", row.rack or "", row.level or "", full_location, int(row.on_hand_qty or 0),
-                *((int(row.booked_qty or 0), int(row.on_hold_qty or 0)) if operations_metrics_visible else ()),
-                int(row.available_qty or 0), sfda_status_label(row.sfda_status), _flag_status_label(row.flag_status),
-            )
+        query=item_analysis_detail_for_items_statement(filtered,warehouse_id=filters.get('warehouse_id'))
+        result=report_connection.execute(query.execution_options(stream_results=True,max_row_buffer=1000)).yield_per(1000)
+        for row in result:
+            label=format_location_display(row.warehouse_code,row.rack,row.level,location_kind=row.location_kind,aisle_name=row.aisle_name)
+            yield (row.item_code,row.nupco_code,row.item_name,row.batch or '',row.mfg_date,row.exp_date,
+                   row.warehouse_code or '',row.rack or '',row.level or '',label,row.life_qty or 0)
 
     filter_labels = applied_item_filters(filters)
     from SIERRA_LIFE.app.core.timezone import business_now
@@ -981,33 +1018,12 @@ def export_item_analysis():
         "generated_at": business_now().strftime("%d %b %Y, %H:%M:%S %Z"),
         "scope_note": CYCLE_SCOPE_NOTE if filters["lifecycle_columns"] else "Authorized Item Master dataset; no Procurement / Shipment columns selected.",
     }
-    sheets = [
-        {
-            "name": "Item Analysis",
-            "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "SUPPLIER", "ITEM TYPE", "STATUS", "ON HAND QUANTITY"]
-                       + (["BOOKED QUANTITY", "ON HOLD QUANTITY"] if operations_metrics_visible else [])
-                       + ["AVAILABLE QUANTITY"]
-                       + (["REMAINING REQUIREMENT", "SHORTFALL", "SURPLUS", "COVERAGE %"] if operations_metrics_visible else [])
-                       + [COLUMN_BY_KEY[key][0].upper() for key in filters["lifecycle_columns"]],
-            "report_metadata": report_metadata,
-            "rows": analysis_rows(),
-        },
-        {
-            "name": "Batch Location Detail",
-            "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "MFG", "EXP", "WAREHOUSE", "RACK", "LEVEL", "FULL LOCATION", "ON HAND"]
-                       + (["BOOKED", "ON HOLD"] if operations_metrics_visible else []) + ["AVAILABLE", "SFDA", "FLAG"],
-            "rows": detail_rows(),
-        },
+    sheets=[
+        {"name":"Item Analysis","headers":["ITEM CODE","NUPCO","ITEM NAME","SUPPLIER","ITEM TYPE","STATUS","QUANTITY"],
+         "report_metadata":report_metadata,"rows":analysis_rows()},
+        {"name":"Batch Location Detail","headers":["ITEM CODE","NUPCO","ITEM NAME","BATCH","MFG","EXP","WAREHOUSE","RACK","LEVEL","FULL LOCATION","QUANTITY"],
+         "rows":detail_rows()},
     ]
-    if filters["lifecycle_columns"]:
-        def review_rows():
-            from SIERRA_LIFE.app.modules.inventory.procurement_cycle import REVIEW_COLUMNS
-            source = stmt.order_by(None).subquery("ia_export_review")
-            review = select(source).where(or_(*[source.c[key] > 0 for key in REVIEW_COLUMNS])).order_by(source.c.item_code, source.c.item_id)
-            for row in report_connection.execute(review.execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000):
-                yield (row.item_code, row.nupco_code, row.item_name,
-                       *(int(getattr(row, key) or 0) for key in REVIEW_COLUMNS))
-        sheets.append({"name": "Procurement Review", "headers": ["ITEM CODE", "NUPCO", "ITEM NAME", "DISPATCH ABOVE CONFIRMATION", "DISPATCH / SHIPMENT MISMATCH", "LEGACY OPERATIONAL CONFIRMATION", "RECEIPT ABOVE SHIPPED"], "rows": review_rows()})
     from SIERRA_LIFE.app.core.report_snapshot import report_snapshot
     # Authorization and filter reads are complete. Return their connection to
     # the central pool before acquiring the report's own read-only snapshot;
@@ -1022,14 +1038,101 @@ def export_item_analysis():
     )
 
 
+def _raw_direct_units(ids):
+    from ..flow.master_models import FactoryItem
+    from ..flow.uom_conversion import choices,common_units
+    rows=list(db.session.scalars(select(Item).join(FactoryItem,FactoryItem.item_id==Item.id)
+        .where(FactoryItem.kind=='RAW',Item.id.in_(ids)).options(joinedload(Item.uom)))) if ids else []
+    usable={r.id:r.uom for r in rows if r.uom and r.uom.is_active and not r.uom_correction_required}
+    options=choices(usable,{},common_units()) if usable else {}
+    return {r.id:options.get(r.id,[]) for r in rows}
+
+
+def _raw_direct_locations(relocation=False):
+    from ..flow.material_inventory import physical_clause
+    from ..locations.selection import location_search_clause,location_search_order
+    if not module_permissions(current_user,'inventory' if relocation else 'direct_stock_entry').edit:
+        abort(403)
+    wid=request.args.get('warehouse_id',type=int)
+    if not wid or not 0<wid<2**63:
+        return jsonify(ok=False,message='Select an active warehouse.'),400
+    term=request.args.get('q','').strip()[:200]
+    page=max(1,min(request.args.get('page',1,type=int),10**7))
+    size=max(1,min(request.args.get('size',10,type=int),100))
+    query=(select(Location,func.count().over()).join(Warehouse,Warehouse.id==Location.warehouse_id)
+           .where(Location.warehouse_id==wid,physical_clause()))
+    if relocation:
+        query=query.where(Location.id!=request.args.get('source_location_id',type=int))
+    code=(db.session.scalar(select(Warehouse.warehouse_code).where(Warehouse.id==wid)) or '') if term else ''
+    search=location_search_clause(term,code)
+    if search is not None:
+        query=query.where(search)
+    query=query.options(joinedload(Location.warehouse)).order_by(*location_search_order(term,code)).limit(size)
+    rows=db.session.execute(query.offset((page-1)*size)).all()
+    if not rows and page>1:
+        page=1
+        rows=db.session.execute(query).all()
+    total=rows[0][1] if rows else 0
+    pages=max(1,(total+size-1)//size)
+    start=max(1,min(page-4,pages-9))
+    response=jsonify(ok=True,page=page,total=total,pages=pages,limit=size,has_prev=page>1,
+        has_next=page<pages,page_numbers=list(range(start,min(start+9,pages)+1)),
+        results=[dict(id=str(r.id),name=r.display_name,ref=r.location_ref,
+                      label=r.display_name,location_ref=r.location_ref) for r,_ in rows])
+    response.headers['Cache-Control']='private, no-store'
+    return response
+
+
 @bp.route("/add", methods=["GET", "POST"])
 @login_required
 @inventory_view_required
 def add_receipt():
-    """Direct Physical Receipt only. Batch/MFG/EXP/Location are deliberately later."""
+    """Stock enters its native inventory path according to the current item identity."""
+    from .services import create_direct_material_receipt
+    from ..flow.common import can,tr,language
+    from ..flow.materials import today
+    from flask_wtf import FlaskForm
+    if request.method=='GET' and request.args.get('raw_locations')=='1':
+        return _raw_direct_locations()
+    from .raw_import import raw_ids
     form = DirectReceiptForm()
     _bind_authoritative_item_id(form)
-    if form.validate_on_submit():
+    raw_purchase_line=None
+    purchase_line_id=request.args.get('purchase_order_line_id', type=int) if request.method=='GET' else request.form.get('raw_po_line_id', type=int)
+    if purchase_line_id:
+        if not module_permissions(current_user, 'direct_stock_entry').edit:
+            abort(403)
+        from ..flow.material_routes import _raw_lines, Line
+        raw_purchase_line=db.session.scalar(_raw_lines().where(Line.id==purchase_line_id)) or abort(404)
+        if request.method=='GET':
+            form.item_id.data=str(raw_purchase_line.item_id)
+    selected_item = _parse_item_selection(form)
+    raw_error=None
+    # The locked receipt service repeats the item-kind check on every post.
+    # Load display choices only for the picker and for a redisplayed form.
+    if request.method=='POST' and ('raw_key' in request.form or
+            (selected_item and raw_ids([selected_item.id]))):
+        if not module_permissions(current_user,'direct_stock_entry').edit:
+            abort(403)
+        if not FlaskForm().validate_on_submit():
+            abort(400)
+        try:
+            if not selected_item:
+                raise InventoryValidationError('Select a current raw material and review the lot details.')
+            rec,lot=create_direct_material_receipt(selected_item.id,request.form)
+            result=dict(ok=True,reference=rec.inventory_ref,receipt_id=str(rec.id),
+                        lot_id=str(lot.id),status=lot.status,key=secrets.token_hex(24))
+            db.session.commit()
+            if request.accept_mimetypes.best=='application/json':
+                return jsonify(result)
+            flash(tr('Stock recorded','تم تسجيل المخزون')+' · '+result['reference'],'success')
+            return redirect(url_for('inventory.add_receipt'))
+        except ValueError as exc:
+            db.session.rollback()
+            raw_error=str(exc)
+            if request.accept_mimetypes.best=='application/json':
+                return jsonify(ok=False,message=raw_error),422
+    elif form.validate_on_submit():
         try:
             inbound, damage_report = create_direct_physical_receipt(
                 actor_id=current_user.id,
@@ -1060,14 +1163,19 @@ def add_receipt():
         form=form,
         selected_item=selected_item,
         item_types=active_item_types,
-        item_types_payload=[{"id": row.id, "code": row.code, "name": row.name} for row in active_item_types],
+        item_types_payload=[{"id": str(row.id), "code": row.code, "name": row.name} for row in active_item_types],
+        raw_key=request.form.get('raw_key') or secrets.token_hex(24),raw_error=raw_error,
+        raw_units=_raw_direct_units([selected_item.id]).get(selected_item.id) if selected_item else None,
+        raw_purchase_line=raw_purchase_line,
+        raw_warehouses=active_warehouses() if module_permissions(current_user,'direct_stock_entry').edit else [],
+        raw_today=today(),raw_can=can,raw_tr=tr,raw_rtl=language()=='ar',
         direct_stock_permissions=module_permissions(current_user, "direct_stock_entry"),
     )
 
 
 @bp.route("/direct-batches/<int:batch_id>/allocate", methods=["GET", "POST"])
 @login_required
-@inventory_edit_required
+@pending_edit_required
 def allocate_direct_batch_route(batch_id: int):
     batch=db.session.get(InboundReceiptBatch, batch_id)
     if batch is None or batch.line.receipt.source_type != INBOUND_SOURCE_DIRECT:
@@ -1095,21 +1203,21 @@ def allocate_direct_batch_route(batch_id: int):
 
 @bp.get("/pending-allocation")
 @login_required
-@inventory_view_required
+@pending_view_required
 def pending_allocation():
     if request.args.get("_facets") == "1":
         from SIERRA_LIFE.app.core.facets import pending_facets
         return pending_facets(current_user)
     q=request.args.get("q", "").strip()
     source=request.args.get("source", "").strip().upper()
-    if source not in {"", "PURCHASE", "DIRECT"}:
+    if source not in {"", "PURCHASE", "DIRECT", "FACTORY"}:
         source=""
     page=request.args.get("page", 1, type=int)
     allocation_page=paginate(pending_allocation_lines_statement(q, source_type=source), page=page)
     purchase_batch_ids = [
         int(batch.id)
         for line in allocation_page.items
-        if line.receipt.source_type == "PURCHASE"
+        if line.receipt.source_type in {"PURCHASE", "FACTORY"}
         for batch in line.batches
         if batch.inventory_receipt_id is not None
     ]
@@ -1123,11 +1231,21 @@ def pending_allocation():
 
 @bp.route("/pending-allocation/lines/<int:line_id>/allocate", methods=["GET", "POST"])
 @login_required
-@inventory_edit_required
+@pending_edit_required
 def allocate_pending_line(line_id: int):
     line = db.session.get(InboundReceiptLine, line_id)
     if line is None or int(line.good_qty or 0) <= 0:
         abort(404)
+    from ..flow.master_models import FactoryItem
+    raw_material=bool(db.session.scalar(select(FactoryItem.item_id).where(
+        FactoryItem.item_id==line.item_id,FactoryItem.kind=='RAW')))
+
+    if line.receipt.source_type == 'FACTORY':
+        from ..flow.pending_allocation import factory_line_batch
+        try:
+            factory_line_batch(line)
+        except ValueError:
+            abort(409)
 
     if request.method == "POST":
         # These scalars are needed after the allocation service COMMIT. Do not
@@ -1161,7 +1279,7 @@ def allocate_pending_line(line_id: int):
             current_app.logger.exception("Allocation committed but reference display failed for receipt line %s", line_id)
             refs = []
         placed_total = sum(
-            int(allocation.get("quantity") or 0)
+            Decimal(str(allocation.get("quantity") or 0))
             for batch_row in batches if isinstance(batch_row, dict)
             for allocation in batch_row.get("allocations", []) if isinstance(allocation, dict)
         )
@@ -1170,7 +1288,7 @@ def allocate_pending_line(line_id: int):
             "message": ("This allocation request was already saved. No duplicate stock movement was created."
                         if already_processed else
                         f"{placed_total:,} units successfully moved from Unallocated to physical Location(s)."
-                        if inbound_source_type == INBOUND_SOURCE_PURCHASE else
+                        if inbound_source_type in {INBOUND_SOURCE_PURCHASE, "FACTORY"} else
                         f"{confirmed_good_qty:,} Good units allocated across {len(refs)} Batch(es)."),
             "inventory_refs": refs,
             "redirect_url": success_redirect_url,
@@ -1185,13 +1303,13 @@ def allocate_pending_line(line_id: int):
     placement_states = {}
     placement_target_qty = int(line.good_qty or 0)
     placement_warehouse_id = None
-    if inbound.source_type == "PURCHASE" and existing_batches and all(batch.inventory_receipt_id is not None for batch in existing_batches):
+    if inbound.source_type in {"PURCHASE", "FACTORY"} and existing_batches and all(batch.inventory_receipt_id is not None for batch in existing_batches):
         placement_states = unallocated_placement_state_for_batches([batch.id for batch in existing_batches])
-        placement_target_qty = sum(int(state.get("placeable_qty") or 0) for state in placement_states.values())
+        placement_target_qty = sum(state.get("placeable_qty") or 0 for state in placement_states.values())
         warehouse_ids = {int(state["warehouse_id"]) for state in placement_states.values() if state.get("warehouse_id")}
-        if len(warehouse_ids) == 1:
+        if inbound.source_type == "PURCHASE" and len(warehouse_ids) == 1:
             placement_warehouse_id = next(iter(warehouse_ids))
-        if not any(int(state.get("on_hand_qty") or 0) > 0 for state in placement_states.values()):
+        if not any((state.get("on_hand_qty") or 0) > 0 for state in placement_states.values()):
             flash("This Good receipt line has no stock remaining at the Unallocated position.", "success")
             return redirect(url_for("inventory.pending_allocation"))
     _, yesterday, tomorrow = business_date_bounds()
@@ -1199,6 +1317,7 @@ def allocate_pending_line(line_id: int):
         "inventory/pending_allocate.html",
         line=line, inbound=inbound, existing_batches=existing_batches,
         placement_states=placement_states, placement_target_qty=placement_target_qty,
+        raw_material=raw_material,
         placement_warehouse_id=placement_warehouse_id,
         location_lookup_url=url_for("inventory.lookup_locations"),
         warehouses=active_warehouses(),
@@ -1208,7 +1327,7 @@ def allocate_pending_line(line_id: int):
 
 @bp.route("/pending-allocation/<int:batch_id>/allocate", methods=["GET", "POST"])
 @login_required
-@inventory_edit_required
+@pending_edit_required
 def allocate_pending_batch(batch_id: int):
     batch=db.session.get(InboundReceiptBatch, batch_id)
     if batch is None or batch.inventory_receipt_id is not None:
@@ -1264,7 +1383,7 @@ def lookup_item_suppliers():
     return jsonify({
         "ok": True,
         "results": [
-            {"supplier_id": row.id, "supplier_name": row.name, "supplier_email": row.email}
+            {"supplier_id": str(row.id), "supplier_name": row.name, "supplier_email": row.email}
             for row in db.session.execute(stmt)
         ],
     })
@@ -1280,8 +1399,8 @@ def lookup_picker_items():
     q = request.args.get("q", "").strip()
     supplier_id = request.args.get("supplier_id", type=int)
     item_type_id = request.args.get("item_type_id", type=int)
-    page = max(1, request.args.get("page", 1, type=int) or 1)
-    per_page = 10
+    page = min(10**7,max(1, request.args.get("page", 1, type=int) or 1))
+    per_page = min(100,max(1,request.args.get('size',10,type=int)))
     if not (q or supplier_id is not None or item_type_id is not None):
         return jsonify({
             "ok": True, "search_required": True, "results": [], "page": 1, "per_page": per_page,
@@ -1326,10 +1445,11 @@ def lookup_picker_items():
         page = 1
         rows = list(db.session.execute(_statement(page)))
     total = int(rows[0].total_count) if rows else 0
+    raw_units=_raw_direct_units([r.id for r in rows])
     results = [{
-        "id": int(row.id), "item_id": int(row.id), "item_code": row.item_code, "item_name": row.item_name,
-        "nupco_code": row.nupco_code, "supplier_id": int(row.supplier_id), "supplier_name": row.supplier_name,
-        "item_type_id": int(row.item_type_id) if row.item_type_id is not None else None, "item_type": row.item_type,
+        "id": str(row.id), "item_id": str(row.id), "raw_units": raw_units.get(row.id), "item_code": row.item_code, "item_name": row.item_name,
+        "nupco_code": row.nupco_code, "supplier_id": str(row.supplier_id), "supplier_name": row.supplier_name,
+        "item_type_id": str(row.item_type_id) if row.item_type_id is not None else None, "item_type": row.item_type,
     } for row in rows]
     start_index = ((page - 1) * per_page + 1) if total else 0
     end_index = min((page - 1) * per_page + len(results), total) if total else 0
@@ -1370,6 +1490,8 @@ def _location_search_key(*parts) -> str:
 @bp.get("/lookup/locations")
 @login_required
 def lookup_locations():
+    if request.args.get('raw')=='1' and request.args.get('relocation')=='1':
+        return _raw_direct_locations(relocation=True)
     if not (module_permissions(current_user, "pending_allocation").edit or module_permissions(current_user, "inventory").edit or module_permissions(current_user, "warehouse_receipt").edit):
         abort(403)
     from SIERRA_LIFE.app.modules.locations.lookup import location_lookup_page
@@ -1397,6 +1519,7 @@ def inventory_details(receipt_id: int):
     receipt = db.session.execute(inventory_by_id_statement(receipt_id)).scalar_one_or_none()
     if receipt is None:
         abort(404)
+    prime_actor_names([receipt.creator, receipt.stock_removal.actor if receipt.stock_removal else None])
     permissions = module_permissions(current_user, "inventory")
     return jsonify({"ok": True, "inventory": _receipt_payload(receipt, can_edit=permissions.edit)})
 
@@ -1427,7 +1550,7 @@ def relocate_inventory_api():
         return jsonify({"ok": False, "message": "Relocation could not be completed. No stock was moved."}), 500
 
     # The canonical service has already committed. Refresh is best-effort only.
-    message = f"{int(result['quantity']):,} pcs relocated from {result['source_location']} to {result['destination_location']}."
+    message = f"{result['quantity']} {result.get('stock_uom','pcs')} relocated from {result['source_location']} to {result['destination_location']}."
     try:
         receipt = db.session.execute(inventory_by_id_statement(int(result["inventory_receipt_id"]))).scalar_one_or_none()
         inventory = _receipt_payload(receipt, can_edit=True) if receipt is not None else None
@@ -1449,7 +1572,7 @@ def movement_history():
     page_number = request.args.get("page", 1, type=int)
     activity_id = request.args.get("open_activity", type=int)
     if activity_id:
-        filters, page_number = {}, 1
+        filters, page_number = _movement_filters({}), 1
     statement = movement_statement(filters=filters,include_current=False,
         activity_ids=[activity_id] if activity_id else None)
     identity_page = paginate(statement.with_only_columns(StockActivity.id,maintain_column_froms=True),page=page_number)
@@ -1457,6 +1580,7 @@ def movement_history():
     records={row.id:row for row in db.session.scalars(movement_statement(filters=filters,activity_ids=identities)).unique()} if identities else {}
     movement_page=Page(items=[records[i] for i in identities if i in records],page=identity_page.page,
         per_page=identity_page.per_page,total=identity_page.total)
+    prime_actor_names([activity.actor for activity in movement_page.items])
     rows = [movement_row(activity) for activity in movement_page.items]
     scoped_inventory = None
     if filters.get("inventory_id"):
@@ -1486,8 +1610,12 @@ def movement_history_details(activity_id: int):
     ).unique().scalar_one_or_none()
     if activity is None:
         abort(404)
+    prime_actor_names([activity.actor])
     payload = movement_row(activity)
     payload["date"] = format_business_datetime(payload["date"])
+    for key in ('qty_in','qty_out','move_qty'):
+        if payload[key] is not None:
+            payload[key] = _exact(payload[key])
     return jsonify({"ok": True, "movement": payload})
 
 
@@ -1498,32 +1626,34 @@ def export_movement_history():
     filters = _movement_filters()
     result = db.session.execute(
         movement_statement(filters=filters).execution_options(stream_results=True, max_row_buffer=1000)
-    ).unique().scalars().yield_per(1000)
+    ).scalars().yield_per(1000)
 
     def rows():
-        for activity in result:
-            row = movement_row(activity)
-            yield (
-                format_business_datetime(row["date"]),
-                row["po"],
-                row["item_code"],
-                row["nupco"],
-                row["item_name"],
-                row["batch"],
-                row["from"],
-                row["to"],
-                row["movement_type"],
-                row["current_state"],
-                row["move_qty"] if row["move_qty"] is not None else "",
-                row["qty_in"] if row["qty_in"] is not None else "",
-                row["qty_out"] if row["qty_out"] is not None else "",
-                row["reference"],
-                row["done_by"],
-                row["remark"],
-            )
+        for page in result.partitions(1000):
+            prime_actor_names([activity.actor for activity in page])
+            for activity in page:
+                row = movement_row(activity)
+                yield (
+                    format_business_datetime(row["date"]),
+                    row["po"],
+                    row["item_code"],
+                    row["nupco"],
+                    row["item_name"],
+                    row["batch"],
+                    row["from"],
+                    row["to"],
+                    row["movement_type"],
+                    row["current_state"],
+                    row["move_qty"] if row["move_qty"] is not None else "",
+                    row["qty_in"] if row["qty_in"] is not None else "",
+                    row["qty_out"] if row["qty_out"] is not None else "",
+                    row["reference"],
+                    row["done_by"],
+                    row["remark"], row["stock_uom"],
+                )
 
     output = xlsx_response_bytes(
-        ["DATE", "PO", "ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "FROM", "TO", "MOVEMENT TYPE", "CURRENT STATE", "MOVE QUANTITY", "QUANTITY IN", "QUANTITY OUT", "REFERENCE", "DONE BY", "REMARK / REASON"],
+        ["DATE", "PO", "ITEM CODE", "NUPCO", "ITEM NAME", "BATCH", "FROM", "TO", "MOVEMENT TYPE", "CURRENT STATE", "MOVE QUANTITY", "QUANTITY IN", "QUANTITY OUT", "REFERENCE", "DONE BY", "REMARK / REASON", "STOCK UOM"],
         rows(),
         report_name="Inventory Movement History",
         sheet_name="Inventory Movements",
@@ -1687,17 +1817,48 @@ def on_hold_breakdown(receipt_id: int):
     })
 
 
+@bp.get("/<int:receipt_id>/stock-actions")
+@login_required
+@inventory_edit_required
+@bounded_read(db.session)
+def inventory_stock_action_context(receipt_id: int):
+    from .stock_actions import action_context
+    try:
+        payload = action_context(receipt_id, position_id=request.args.get('position_id'),
+            page=request.args.get('page', 1, type=int) or 1,
+            per_page=request.args.get('per_page', 10, type=int) or 10)
+        payload.update(flag_url=url_for('inventory.flag_inventory_stock_issue', receipt_id=receipt_id),
+            unflag_url=url_for('inventory.resolve_inventory_stock_issue', receipt_id=receipt_id),
+            remove_url=url_for('inventory.remove_inventory_stock', receipt_id=receipt_id))
+        response = jsonify(payload)
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+    except InventoryValidationError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+
+
+def _stock_action_error(exc):
+    db.session.rollback()
+    if isinstance(exc, InventoryValidationError):
+        return jsonify(ok=False, message=str(exc)), 400
+    current_app.logger.warning('Inventory stock action rolled back: %s', type(exc).__name__)
+    return jsonify(ok=False, message='The stock action could not complete because its live database validation or lock failed. Your entries are retained. Retry the same action; successful retries are applied only once.'), 409
+
+
 @bp.post("/<int:receipt_id>/stock-issue/flag")
 @login_required
 @inventory_edit_required
 def flag_inventory_stock_issue(receipt_id: int):
     data = request.get_json(silent=True) or {}
     try:
-        receipt = flag_stock_issue(receipt_id=receipt_id, actor_id=current_user.id, reason=data.get("reason"))
-        snapshot = load_current_inventory_snapshot([receipt.id]).get(receipt.id)
-        return jsonify({"ok": True, "message": "Stock lot flagged. Physical stock remains visible but operational Available is now 0.", "inventory": _receipt_payload(receipt, can_edit=True, snapshot=snapshot)})
-    except InventoryValidationError as exc:
-        return jsonify({"ok": False, "message": str(exc)}), 400
+        receipt = flag_stock_issue(receipt_id=receipt_id, actor_id=current_user.id,
+            reason=data.get('reason'), request_id=data.get('request_id'))
+        result = dict(ok=True, receipt_id=str(receipt.id), item_id=str(receipt.item_id),
+            message='This exact receipt is flagged. Its physical Qty is unchanged and it is unavailable for new allocation, issue or dispatch.')
+        db.session.commit()
+        return jsonify(result)
+    except (InventoryValidationError, DBAPIError) as exc:
+        return _stock_action_error(exc)
 
 
 @bp.post("/<int:receipt_id>/stock-issue/resolve")
@@ -1706,11 +1867,14 @@ def flag_inventory_stock_issue(receipt_id: int):
 def resolve_inventory_stock_issue(receipt_id: int):
     data = request.get_json(silent=True) or {}
     try:
-        receipt = resolve_stock_issue(receipt_id=receipt_id, actor_id=current_user.id, resolution_remark=data.get("remark"))
-        snapshot = load_current_inventory_snapshot([receipt.id]).get(receipt.id)
-        return jsonify({"ok": True, "message": "Stock issue resolved. Availability now follows SFDA and normal allocation rules.", "inventory": _receipt_payload(receipt, can_edit=True, snapshot=snapshot)})
-    except InventoryValidationError as exc:
-        return jsonify({"ok": False, "message": str(exc)}), 400
+        receipt = resolve_stock_issue(receipt_id=receipt_id, actor_id=current_user.id,
+            resolution_remark=data.get('remark'), request_id=data.get('request_id'))
+        result = dict(ok=True, receipt_id=str(receipt.id), item_id=str(receipt.item_id),
+            message='Receipt unflagged. Expiry, ownership, Quality and all existing eligibility restrictions still apply.')
+        db.session.commit()
+        return jsonify(result)
+    except (InventoryValidationError, DBAPIError) as exc:
+        return _stock_action_error(exc)
 
 
 @bp.post("/<int:receipt_id>/remove-stock")
@@ -1718,24 +1882,23 @@ def resolve_inventory_stock_issue(receipt_id: int):
 @inventory_edit_required
 def remove_inventory_stock(receipt_id: int):
     data = request.get_json(silent=True) or request.form
-    reason = data.get("reason")
-    password = data.get("password")
-    if not str(reason or "").strip():
-        return jsonify({"ok": False, "message": "Reason for removal is required."}), 400
-    if not str(password or ""):
-        return jsonify({"ok": False, "message": "Current Password is required."}), 400
-    if not verify_current_password(current_user, password):
-        return jsonify({"ok": False, "message": "Password verification failed."}), 400
+    if not str(data.get('reason') or '').strip():
+        return jsonify(ok=False, message='Reason for removal is required.'), 400
+    if not str(data.get('password') or ''):
+        return jsonify(ok=False, message='Current Password is required.'), 400
+    if not verify_current_password(current_user, data.get('password')):
+        return jsonify(ok=False, message='Password verification failed.'), 400
     try:
-        remove_stock(receipt_id=receipt_id, actor_id=current_user.id, removal_reason=reason)
-    except InventoryValidationError as exc:
-        return jsonify({"ok": False, "message": str(exc)}), 400
-    refreshed = db.session.execute(inventory_by_id_statement(receipt_id)).scalar_one()
-    return jsonify({
-        "ok": True,
-        "message": f"Stock for {refreshed.inventory_ref} removed successfully.",
-        "inventory": _receipt_payload(refreshed, can_edit=True),
-    })
+        activity = remove_stock(receipt_id=receipt_id, actor_id=current_user.id,
+            removal_reason=data.get('reason'), position_id=data.get('position_id'),
+            quantity=data.get('quantity'), request_id=data.get('request_id'))
+        result = dict(ok=True, receipt_id=str(receipt_id), item_id=str(activity.item_id),
+            activity_id=str(activity.id), position_id=str(activity.balance_allocation_id),
+            message='The confirmed Qty was removed from this exact position. Original stock and audit history are preserved.')
+        db.session.commit()
+        return jsonify(result)
+    except (InventoryValidationError, DBAPIError) as exc:
+        return _stock_action_error(exc)
 
 
 @bp.get("/template.xlsx")
@@ -1774,6 +1937,13 @@ def download_template():
     )
 
 
+def _upload_page(view, **context):
+    from ..flow.common import tr, language
+    from ...core.timezone import business_today
+    return render_template(f'inventory/{view}.html', tr=tr, rtl=language()=='ar',
+                           today=business_today(), **context)
+
+
 @bp.route("/upload", methods=["GET", "POST"])
 @login_required
 @inventory_edit_required
@@ -1786,15 +1956,18 @@ def upload_inventory():
         temp_path = _preview_dir() / f"upload-{token}-{safe_name}"
         upload.save(temp_path)
         try:
-            preview = validate_import_file(temp_path)
-            preview_token = _save_preview(preview.rows)
+            from hashlib import file_digest
+            preview = validate_import_file(temp_path, default_receipt_date=request.form.get('raw_receipt_date'))
+            with temp_path.open('rb') as workbook:
+                digest=file_digest(workbook,'sha256').hexdigest()
+            preview_token = _save_preview(preview.rows, upload_digest=digest)
         except InventoryValidationError as exc:
             flash(str(exc), "error")
-            return render_template("inventory/upload.html", form=form)
+            return _upload_page("upload", form=form)
         finally:
             temp_path.unlink(missing_ok=True)
-        return render_template("inventory/preview.html", preview=preview, preview_token=preview_token)
-    return render_template("inventory/upload.html", form=form)
+        return _upload_page("preview", preview=preview, preview_token=preview_token)
+    return _upload_page("upload", form=form)
 
 
 @bp.post("/upload/confirm")
@@ -1803,36 +1976,15 @@ def upload_inventory():
 def confirm_upload():
     token = request.form.get("preview_token", "")
     try:
-        rows = _load_preview(token)
+        rows, digest = _load_preview(token)
         if any(row.get("errors") for row in rows):
             raise InventoryValidationError("Inventory import contains validation errors. No Inventory rows were imported. Correct the file and upload it again.")
         valid_rows = rows
-        created = import_valid_rows(valid_rows, actor_id=current_user.id)
-        preview_rows = tuple(
-            ImportRow(
-                excel_row=int(row.get("excel_row") or 0),
-                inventory_group=str(row.get("inventory_group") or ""),
-                item_code=str(row.get("item_code") or ""),
-                batch=str(row.get("batch") or ""),
-                received_qty=str(row.get("received_qty") or ""),
-                mfg_date=str(row.get("mfg_date") or ""),
-                exp_date=str(row.get("exp_date") or ""),
-                main_location=str(row.get("main_location") or ""),
-                rack=str(row.get("rack") or ""),
-                location_qty=str(row.get("location_qty") or ""),
-                legacy_received_qty=str(row.get("legacy_received_qty") or ""),
-                select_item_by=str(row.get("select_item_by") or ""),
-                select_item=str(row.get("select_item") or ""),
-                nupco_code=str(row.get("nupco_code") or ""),
-                item_name=str(row.get("item_name") or ""),
-                location=str(row.get("location") or ""),
-                errors=tuple(row.get("errors") or ()),
-            )
-            for row in valid_rows
-        )
+        created = import_valid_rows(valid_rows, actor_id=current_user.id, upload_digest=digest)
+        preview_rows = tuple(ImportRow(**row) for row in valid_rows)
         _preview_path(token).unlink(missing_ok=True)
-        return render_template(
-            "inventory/preview.html",
+        return _upload_page(
+            "preview",
             preview=ImportPreview(preview_rows),
             preview_token=None,
             import_complete=True,
@@ -1849,7 +2001,7 @@ def confirm_upload():
 def export_inventory():
     q = request.args.get("q", "").strip()
     sfda_status = request.args.get("sfda_status", "").strip().upper()
-    if sfda_status not in {"", SFDA_CLEARED, SFDA_PENDING}:
+    if sfda_status not in {"", SFDA_CLEARED, SFDA_PENDING, SFDA_NOT_APPLICABLE, SFDA_NOT_RECORDED}:
         sfda_status = ""
     flag_status = request.args.get("flag_status", "").strip().upper()
     if flag_status not in {"", STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
@@ -1861,36 +2013,20 @@ def export_inventory():
         warehouse_id = None
 
     def summary_rows():
-        stmt = inventory_stock_report_statement(
-            q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id
-        )
-        result = db.session.execute(stmt.execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
-        for row in result:
-            yield (
-                row.item_code, row.nupco_code, row.item_name, row.item_type or "", row.supplier_name or "",
-                row.batch, row.mfg_date, row.exp_date, row.po_ref or "",
-                int(row.total_quantity or 0), int(row.booking_allocated_qty or 0), int(row.on_hold_qty or 0),
-                int(row.available_qty or 0), sfda_status_label(row.sfda_status),
-                "Issue" if row.stock_issue_status == STOCK_ISSUE_ACTIVE else ("Resolved" if row.stock_issue_status == STOCK_ISSUE_RESOLVED else "Clear"),
-                (row.stock_issue_reason or "") if row.stock_issue_status in {STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED} else "",
-            )
+        stmt = inventory_stock_report_statement(q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id)
+        for row in db.session.execute(stmt.execution_options(stream_results=True,max_row_buffer=1000)).yield_per(1000):
+            yield (row.item_code,row.nupco_code,row.item_name,row.item_type or '',row.supplier_name or '',
+                   row.stock_unit or '',row.batch,row.mfg_date,row.exp_date,row.po_ref or '',row.life_qty or 0,
+                   sfda_status_label(row.sfda_status),row.raw_status or row.stock_issue_status)
 
     def location_rows():
-        stmt = inventory_stock_report_location_statement(
-            q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id
-        )
-        result = db.session.execute(stmt.execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
-        for row in result:
-            full_location = format_location_display(row.warehouse_code, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name)
-            yield (
-                row.item_code, row.nupco_code, row.item_name, row.item_type or "", row.supplier_name or "",
-                row.batch, row.mfg_date, row.exp_date, row.po_ref or "",
-                row.warehouse_code or "", row.rack or "", row.level or "", full_location,
-                int(row.location_qty or 0), int(row.booking_allocated_qty or 0), int(row.on_hold_qty or 0),
-                int(row.available_qty or 0), sfda_status_label(row.sfda_status),
-                "Issue" if row.stock_issue_status == STOCK_ISSUE_ACTIVE else ("Resolved" if row.stock_issue_status == STOCK_ISSUE_RESOLVED else "Clear"),
-                (row.stock_issue_reason or "") if row.stock_issue_status in {STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED} else "",
-            )
+        stmt = inventory_stock_report_location_statement(q,sfda_status=sfda_status,flag_status=flag_status,warehouse_id=warehouse_id)
+        for row in db.session.execute(stmt.execution_options(stream_results=True,max_row_buffer=1000)).yield_per(1000):
+            label=format_location_display(row.warehouse_code,row.rack,row.level,location_kind=row.location_kind,aisle_name=row.aisle_name)
+            yield (row.item_code,row.nupco_code,row.item_name,row.item_type or '',row.supplier_name or '',
+                   row.stock_unit or '',row.batch,row.mfg_date,row.exp_date,row.po_ref or '',
+                   row.warehouse_code or '',row.rack or '',row.level or '',label,row.life_qty or 0,
+                   sfda_status_label(row.sfda_status),row.raw_status or row.stock_issue_status)
 
     export_filters = {
         "Search": q,
@@ -1905,26 +2041,13 @@ def export_inventory():
     }
 
     output = xlsx_multi_sheet_response_bytes([
-        {
-            "name": "Inventory Summary",
-            "headers": [
-                "Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier", "Batch",
-                "MFG Date", "EXP Date", "PO", "On Hand Quantity", "Booked Quantity", "On Hold Quantity",
-                "Available Quantity", "SFDA Status", "Flag Status", "Flag Reason",
-            ],
-            "rows": summary_rows(),
-        },
-        {
-            "name": "Inventory by Location",
-            "headers": [
-                "Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier", "Batch",
-                "MFG Date", "EXP Date", "PO", "Warehouse", "Rack", "Level", "Full Location",
-                "Location Quantity", "Booked Quantity", "On Hold Quantity", "Available Quantity",
-                "SFDA Status", "Flag Status", "Flag Reason",
-            ],
-            "rows": location_rows(),
-        },
-    ], report_name="Inventory Report", filters=export_filters)
+        {"name":"Inventory Summary",
+         "headers":["Item Code","NUPCO Code","Item Name","Item Type","Supplier","Stock UOM","Batch","MFG Date","EXP Date","PO","Quantity","SFDA Status","Stock Status"],
+         "rows":summary_rows()},
+        {"name":"Inventory by Location",
+         "headers":["Item Code","NUPCO Code","Item Name","Item Type","Supplier","Stock UOM","Batch","MFG Date","EXP Date","PO","Warehouse","Rack","Level","Full Location","Quantity","SFDA Status","Stock Status"],
+         "rows":location_rows()},
+    ],report_name="Sierra Life Inventory Report",filters=export_filters)
     return send_file(
         output,
         as_attachment=True,

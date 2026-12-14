@@ -1,0 +1,35 @@
+{% extends 'layouts/base.html' %}
+{% block title %}{{title}} · Sierra Life{% endblock %}
+{% block extra_head %}{{super()}}
+<link rel="stylesheet" href="{{url_for('static',filename='css/module_sections.css')}}?v=0314">
+<link rel="stylesheet" href="{{url_for('static',filename='css/production_quality_workspace.css')}}?v=0321">
+{% endblock %}
+{% block content %}
+<div class="pq-workspace" id="pq-workspace" lang="{{'ar' if rtl else 'en'}}" dir="{{'rtl' if rtl else 'ltr'}}"
+     data-mode="{{workspace_mode}}" data-csrf-token="{{csrf_token()}}"
+     data-production-data-url="{{url_for('flow.production_ui_data')}}"
+     data-quality-data-url="{{url_for('flow.quality_ui_data')}}"
+     data-production-url="{{url_for('flow.production')}}"
+     data-quality-url="{{url_for('flow.quality')}}"
+     data-modules-url="{{url_for('auth.modules_page')}}">
+  <nav class="factory-tabs" id="factory-nav" aria-label="{{tr('Production and Quality','الإنتاج والجودة')}}">
+    {% if workspace_permissions.production %}<button id="navProduction" type="button" class="{{'active' if workspace_mode=='production'}}" aria-selected="{{'true' if workspace_mode=='production' else 'false'}}">{{tr('Production','الإنتاج')}}</button>{% endif %}
+    {% if workspace_permissions.quality %}<button id="navQuality" type="button" class="{{'active' if workspace_mode=='quality'}}" aria-selected="{{'true' if workspace_mode=='quality' else 'false'}}">{{tr('Quarantine','الحجر')}} <span id="navQCount" class="tab-count"></span></button>{% endif %}
+  </nav>
+  <p id="pq-load-error" class="error" role="alert" hidden></p>
+  <section id="productionPage" {{'hidden' if workspace_mode!='production'}}></section>
+  <section id="qualityPage" {{'hidden' if workspace_mode!='quality'}}></section>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  {% include 'flow/_production_scene.html' %}
+</div>
+<script id="pq-initial-data" type="application/json">{{workspace_data|tojson}}</script>
+<script id="pq-permissions" type="application/json">{{workspace_permissions|tojson}}</script>
+{% include 'flow/_workspace_preferences.html' %}
+{% endblock %}
+{% block extra_scripts %}{{super()}}
+<script src="{{url_for('static',filename='js/factory_workspace_controls.js')}}?v=0314" defer></script>
+<script src="{{url_for('static',filename='js/production_completion_materials.js')}}?v=0321" defer></script>
+<script src="{{url_for('static',filename='js/production_workspace.js')}}?v=0321" defer></script>
+<script src="{{url_for('static',filename='js/quarantine_workspace.js')}}?v=0321" defer></script>
+<script src="{{url_for('static',filename='js/production_quality_workspace.js')}}?v=0314" defer></script>
+{% endblock %}

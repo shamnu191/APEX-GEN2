@@ -1,0 +1,10 @@
+.inventory-exact-action-card{max-width:640px;width:calc(100vw - 32px)}
+.inventory-exact-action-card .erp-modal-body{display:grid;gap:12px}
+.inventory-exact-action-card .detail-field{display:grid;gap:5px;margin:0}
+.inventory-exact-action-card input,.inventory-exact-action-card select,.inventory-exact-action-card textarea{max-width:100%;width:100%;box-sizing:border-box}
+.inventory-exact-action-card #inventoryExactPositionFields{display:grid;gap:12px}
+.inventory-exact-action-card #inventoryExactPositionFields[hidden]{display:none}
+.inventory-exact-action-card .inventory-batch-pagination{display:flex;justify-content:flex-end;gap:8px;align-items:center}
+.inventory-exact-action-card #inventoryExactPageSize{width:64px}
+.inventory-exact-action-card .ar-note{margin:0;overflow-wrap:anywhere}
+#inventoryExactActionModal{z-index:15000}

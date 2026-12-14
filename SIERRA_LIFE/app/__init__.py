@@ -194,6 +194,8 @@ def create_app(config_class=Config):
     from SIERRA_LIFE.app.modules.factory.department_routes import bp as factory_departments_bp
     app.register_blueprint(amendments_bp)
     app.register_blueprint(procurement_email_bp)
+    from .modules.flow import bp as flow_bp
+    app.register_blueprint(flow_bp)
     app.register_blueprint(factory_bp)
     app.register_blueprint(factory_access_bp)
     app.register_blueprint(factory_documents_bp)
@@ -245,6 +247,9 @@ def create_app(config_class=Config):
     install_layout_sections(app)
     from SIERRA_LIFE.app.core.workflow_tracker import install as install_workflow_tracker
     install_workflow_tracker(app)
+
+    from SIERRA_LIFE.app.core.identity_presentation import install as install_actor_presentation
+    install_actor_presentation(app)
 
     @app.context_processor
     def stock_return_context():
@@ -521,6 +526,8 @@ def create_app(config_class=Config):
     from SIERRA_LIFE.app.modules.factory.http import install_factory_http
     install_factory_http(app)
     from apex_runtime.business_cache import install as install_business_cache
+    from .modules.flow.common import install_windows
+    install_windows(app)
     install_business_cache(app, db, 'SIERRA_LIFE', 'life')
     return app
 

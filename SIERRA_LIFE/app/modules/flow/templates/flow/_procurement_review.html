@@ -1,0 +1,35 @@
+<section data-owner="{{current_user.id}}" data-workspace="life" id="procurement-review" class="ff-card ff-register">
+  <div class="ff-toolbar ff-register-head"><h2 id="procurement-review-title">{{title}}</h2>
+    <a class="ff-secondary" id="procurement-back" href="{{url_for('flow.shortage_report')}}">{{tr('Cancel','إلغاء')}}</a>
+  </div>
+  <form method="post" id="procurement-confirm" action="{{url_for('flow.procurement_submit')}}">
+    <input id="procurement-csrf" type="hidden" name="csrf_token" value="{{csrf_token()}}">
+    <input id="procurement-review-token" type="hidden" name="review" value="{{token}}">
+    <div class="ff-scroll table-wrap"><table id="procurement-review-table" class="ff-table erp-table">
+      <thead><tr><th>{{tr('Supplier','المورد')}}</th><th class="ff-name-cell">{{tr('Material','المادة')}}</th><th>{{tr('UOM','الوحدة')}}</th><th class="ff-number">{{tr('Uncovered demand','الطلب غير المغطى')}}</th><th class="ff-number">{{tr('Qty to request','الكمية المطلوبة')}}</th></tr></thead>
+      <tbody>{% for mid,g in groups.items() %}
+        <tr id="procurement-review-{{mid}}"><td>{{g.supplier.name}}</td>
+          <td><button class="ff-open-row" type="button" id="procurement-source-toggle-{{mid}}" aria-controls="procurement-breakdown-{{mid}}" aria-expanded="false" title="{{tr('Source orders','الطلبات الأصلية')}}">{{g.item.item_name}}</button><small>{{g.item.item_code}}</small></td>
+          <td>{{g.item.uom_display}}</td><td class="ff-number">{{fmt(g.total)}}</td>
+          <td class="ff-number"><input id="procurement-qty-{{mid}}" aria-label="{{tr('Qty to request','الكمية المطلوبة')}} · {{g.item.item_code}}" name="qty-{{mid}}" inputmode="decimal" maxlength="30" value="{{fmt(g.total)|replace(',','')}}" required></td>
+        </tr>
+        <tr class="ff-sources" id="procurement-breakdown-{{mid}}" hidden><td colspan="5"><div id="procurement-sources-{{mid}}">
+          <strong>{{tr('Source orders','الطلبات الأصلية')}} · {{details[mid]|length}}</strong>
+          <table class="ff-table" id="procurement-contributions-{{mid}}">
+            <thead><tr><th>{{tr('Order / line','الطلب والبند')}}</th><th>{{tr('Demand','الطلب')}}</th><th>{{tr('Schedule / quantity','الموعد والكمية')}}</th><th class="ff-number">{{tr('To request','المتبقي للطلب')}}</th></tr></thead>
+            <tbody>{% for d in details[mid] %}<tr id="procurement-source-{{d.id}}">
+              <td>{{d.child}} · {{d.line}}<small>{{d.product}}</small></td>
+              <td>{{tr(d.stage,{"Approved":"معتمد","Proposed":"مقترح","Requested":"مطلوب"}[d.stage])}}</td>
+              <td>{% for schedule in d.schedules %}<div>{{schedule.date}} · {{fmt(schedule.qty)}} {{d.unit}}</div>{% else %}{{d.date or '—'}}{% endfor %}</td>
+              <td class="ff-number"><bdi>{{fmt(d.remaining)}} {{g.item.uom_display}}</bdi></td>
+            </tr>{% endfor %}</tbody>
+          </table>
+        </div></td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+    <div class="ff-toolbar">
+      <label class="ff-fill">{{tr('Reason','السبب')}}<input id="procurement-reason" name="reason" maxlength="500" required></label>
+      <button class="ff-btn" id="procurement-submit">{{tr('Confirm request','تأكيد طلب الشراء')}}</button>
+    </div>
+  </form>
+</section>

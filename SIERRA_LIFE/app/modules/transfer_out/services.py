@@ -176,7 +176,7 @@ def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date
             source = sources[int(row.allocation_id)]
             if source.location.location_kind != "WAREHOUSE_HOLDING":
                 raise TransferOutValidationError("Reconcile this Holding before transferring its stock.")
-            if source.receipt.sfda_status != SFDA_CLEARED or source.receipt.stock_issue_status == STOCK_ISSUE_ACTIVE:
+            if source.receipt.sfda_status not in SFDA_ELIGIBLE or source.receipt.stock_issue_status == STOCK_ISSUE_ACTIVE:
                 raise TransferOutValidationError("Holding stock is blocked by SFDA or an active stock issue.")
             available_by_source[int(row.allocation_id)] = max(0, int(row.raw_remaining_qty or 0)
                 - int(row.allocated_qty or 0) - int(row.warehouse_held_qty or 0))
@@ -857,6 +857,7 @@ def confirm_transfer_return(
         returned_to_allocation: dict[int, int] = {}
         activity_context: dict[int, dict] = {}
         audit_groups: list[dict] = []
+        raw_trace_pairs = []
 
         for group in parsed:
             receipt = receipts[group.inventory_receipt_id]
@@ -908,6 +909,9 @@ def confirm_transfer_return(
                         quantity=use,
                         created_at=now,
                     ))
+                    # Preserve this exact original source's ownership/quality
+                    # trace at its destination; receipt names are not lineage.
+                    raw_trace_pairs.append((original_line.inventory_receipt_location_id, allocation))
                     allocation_id = int(allocation.id)
                     returned_to_allocation[allocation_id] = returned_to_allocation.get(allocation_id, 0) + use
                     activity_context.setdefault(allocation_id, {
@@ -943,6 +947,11 @@ def confirm_transfer_return(
                 ],
             })
 
+        from SIERRA_LIFE.app.modules.flow.material_inventory import inherit_raw_traces
+        try:
+            inherit_raw_traces(raw_trace_pairs, actor_id=actor_id)
+        except ValueError as exc:
+            raise TransferOutValidationError(str(exc)) from exc
         db.session.flush()
 
         for allocation_id, returned_qty in returned_to_allocation.items():

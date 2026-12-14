@@ -98,6 +98,9 @@ def authorized_dispatch_po(actor, po_id, *, edit=False, lock=False):
 
 
 def require_dispatchable_order(po, actor):
+    from ..procurement.factory_progress import managed
+    if managed(po.id):
+        raise FactoryDispatchValidationError("Select released batches in Sierra Life → Factory → Ready to Dispatch.")
     from .proposals import pending_proposal_exists
     if db.session.scalar(select(pending_proposal_exists(po.id))):
         raise FactoryDispatchValidationError("A Factory quantity proposal is awaiting requester confirmation. It cannot be dispatched before approval.")

@@ -164,7 +164,12 @@
   let correctionKey=null,correctionPayload=null;
   const originalItems=new Map();
   const newCorrectionKey=()=>window.crypto?.randomUUID?.()||`po-correction-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const formatQty=value=>{try{return BigInt(String(value||'0')).toLocaleString();}catch(_){return money(value);}};
+  const formatQty=value=>{
+    const raw=String(value??'0');
+    if(!/^\d+(?:\.\d+)?$/.test(raw))return '—';
+    const [whole,fraction]=raw.split('.');
+    return BigInt(whole).toLocaleString('en-US')+(fraction?'.'+fraction:'');
+  };
   const form=document.getElementById('purchaseOrderCreateForm'), error=document.getElementById('purchaseOrderCreateError');
   const supplierSearch=document.getElementById('purchaseOrderSupplierSearch'), supplierResults=document.getElementById('purchaseOrderSupplierResults');
   const selectedSupplier=document.getElementById('purchaseOrderSelectedSupplier');
@@ -175,8 +180,30 @@
   const stepEls=[1,2,3,4].map(i=>document.getElementById(`poCreateStep${i}`));
   const indicators=[...document.querySelectorAll('#poCreateStepIndicator span')];
   const selected=new Map(); let supplier=null, step=1, availableRows=[], productRequest=0, productPage=1, productPageData={page:1,pages:1,total:0,page_numbers:[1]};
-  const validQty=v=>{try{return /^\d+$/.test(String(v||''))&&BigInt(v)>0n&&BigInt(v)<=9223372036854775807n;}catch(_){return false;}};
-  const totalUnits=()=>[...selected.values()].reduce((n,row)=>n+(validQty(row.ordered_qty)?BigInt(row.ordered_qty):0n),0n).toString();
+  let committedTerm='', perPage=10;
+  // Material measures travel as strings. Calculate in billionths to retain
+  // all 9 places and large integer IDs without rounding through Number.
+  const billion=1000000000n;
+  const scaled=value=>{
+    const [n,f='']=String(value).split('.');
+    return BigInt(n)*billion+BigInt(f.padEnd(9,'0'));
+  };
+  const validQty=row=>{
+    const q=String(row.ordered_qty||'');
+    if(row.raw)return /^\d{1,19}(?:\.\d{1,9})?$/.test(q)&&scaled(q)>0n;
+    return /^\d{1,19}$/.test(q)&&BigInt(q)>0n&&BigInt(q)<=9223372036854775807n;
+  };
+  const totalUnits=()=>{
+    const totals=new Map();
+    for(const row of selected.values()){
+      const key=row.stock_unit||'';
+      if(validQty(row))totals.set(key,(totals.get(key)||0n)+scaled(row.ordered_qty));
+    }
+    return [...totals].map(([unit,n])=>{
+      const frac=String(n%billion).padStart(9,'0').replace(/0+$/,'');
+      return formatQty(String(n/billion)+(frac?'.'+frac:''))+(unit?' '+escapeHtml(unit):'');
+    }).join(' · ');
+  };
   const showError=m=>{error.textContent=m;error.hidden=!m;};
   const clearError=()=>showError('');
 
@@ -203,13 +230,13 @@
     const changed=supplier&&supplier.id!==next.id;
     if(changed&&selected.size&&!(await window.erpConfirm({title:'Change Supplier?',message:'Changing Supplier will clear the Products already selected for this PO.',confirmText:'Change Supplier',cancelText:'Keep Current Supplier'})))return;
     if(changed)selected.clear();
-    supplier=next;productPage=1;availableRows=[];productSearch.value='';supplierSearch.value=next.name;supplierResults.hidden=true;renderSelectedSupplier();clearError();
+    supplier=next;productPage=1;committedTerm='';availableRows=[];productSearch.value='';supplierSearch.value=next.name;supplierResults.hidden=true;renderSelectedSupplier();clearError();
   }
 
   function renderSuppliers(rows){
     supplierResults.innerHTML='';
     if(!rows.length){supplierResults.innerHTML='<div class="lookup-empty">No Supplier with active Products found.</div>';supplierResults.hidden=false;return;}
-    rows.forEach(row=>{const b=document.createElement('button');b.type='button';b.className='lookup-option supplier-option-card';b.innerHTML=`<span><strong>${escapeHtml(row.supplier_name)}</strong><small>${money(row.product_count)} Product${Number(row.product_count)===1?'':'s'} · ${escapeHtml(row.supplier_email)}</small></span><span>Select</span>`;b.onclick=()=>chooseSupplier(row);supplierResults.append(b);});
+    rows.forEach(row=>{const b=document.createElement('button');b.type='button';b.id='purchaseOrderSupplier-'+row.supplier_id;b.className='lookup-option supplier-option-card';b.innerHTML=`<span><strong>${escapeHtml(row.supplier_name)}</strong><small>${money(row.product_count)} Product${Number(row.product_count)===1?'':'s'} · ${escapeHtml(row.supplier_email)}</small></span><span>Select</span>`;b.onclick=()=>chooseSupplier(row);supplierResults.append(b);});
     supplierResults.hidden=false;
   }
   let supplierSearchSerial=0;const searchSuppliers=async()=>{const turn=++supplierSearchSerial,term=supplierSearch.value.trim();if(!term){supplierResults.innerHTML='';supplierResults.hidden=true;return;}try{const data=await fetchJson(`${panel.dataset.supplierLookupUrl}?q=${encodeURIComponent(term)}`);if(turn===supplierSearchSerial&&supplierSearch.value.trim()===term)renderSuppliers(data.results||[]);}catch(e){if(turn===supplierSearchSerial){supplierResults.innerHTML=`<div class="lookup-empty">${escapeHtml(e.message)}</div>`;supplierResults.hidden=false;}}};
@@ -220,20 +247,21 @@
 
   function syncReviewButton(){
     selectionCount.textContent=`${selected.size} Product${selected.size===1?'':'s'}`;
-    continueReview.disabled=!(selected.size>0&&[...selected.values()].every(row=>validQty(row.ordered_qty)));
+    continueReview.disabled=!(selected.size>0&&[...selected.values()].every(row=>validQty(row)));
   }
   function renderSelected(){
     selectedItems.innerHTML='';
     if(!selected.size){selectedItems.innerHTML='<div class="lookup-empty">Use + from Available Products to add an item.</div>';syncReviewButton();renderAvailable();return;}
     [...selected.entries()].forEach(([id,row])=>{
-      const card=document.createElement('div');card.className='selected-order-item';
-      card.innerHTML=`<button class="product-move-button minus" type="button" data-remove-id="${escapeHtml(id)}" title="Remove Item" aria-label="Remove ${escapeHtml(row.item_name)}"${row.can_remove===false?' disabled':''}>−</button><div class="selected-order-copy"><strong>${escapeHtml(row.item_name)}</strong><small>${row.line_number?`PO Line ${escapeHtml(row.line_number)} · `:''}${escapeHtml(row.item_code)}${row.nupco_code?` · NUPCO ${escapeHtml(row.nupco_code)}`:''}</small>${row.confirmed_qty!==undefined?`<small>Supplier Confirmed Quantity: ${escapeHtml(row.confirmed_qty)} (read-only)</small>`:''}${row.restriction?`<small>${escapeHtml(row.restriction)}</small>`:''}</div><label class="compact-qty-field"><span>Ordered Quantity *</span><input type="text" inputmode="numeric" pattern="[0-9]+" value="${escapeHtml(row.ordered_qty||'')}" data-selected-qty="${escapeHtml(id)}" autocomplete="off"${row.can_edit_quantity===false?' readonly aria-readonly="true"':''}></label>`;
+      const card=document.createElement('div');card.id='purchaseOrderSelected-'+id;card.className='selected-order-item';
+      card.innerHTML=`<button id="purchaseOrderRemove-${escapeHtml(id)}" class="product-move-button minus" type="button" data-remove-id="${escapeHtml(id)}" title="Remove Item" aria-label="Remove ${escapeHtml(row.item_name)}"${row.can_remove===false?' disabled':''}>−</button><div class="selected-order-copy"><strong>${escapeHtml(row.item_name)}</strong><small>${row.line_number?`PO Line ${escapeHtml(row.line_number)} · `:''}${escapeHtml(row.item_code)}${row.nupco_code?` · NUPCO ${escapeHtml(row.nupco_code)}`:''}</small>${row.confirmed_qty!==undefined?`<small>Supplier Confirmed Quantity: ${escapeHtml(row.confirmed_qty)} (read-only)</small>`:''}${row.restriction?`<small>${escapeHtml(row.restriction)}</small>`:''}</div><label class="compact-qty-field"><span>Ordered Quantity * ${escapeHtml(row.stock_unit||'')}</span><input type="text" id="purchaseOrderQty-${escapeHtml(id)}" maxlength="29" inputmode="${row.raw?'decimal':'numeric'}" pattern="${row.raw?'[0-9]+([.][0-9]{1,9})?':'[0-9]+'}" value="${escapeHtml(row.ordered_qty||'')}" data-selected-qty="${escapeHtml(id)}" autocomplete="off"${row.can_edit_quantity===false?' readonly aria-readonly="true"':''}></label>`;
       selectedItems.append(card);
     });
     selectedItems.querySelectorAll('[data-remove-id]').forEach(btn=>btn.onclick=()=>{selected.delete(btn.dataset.removeId);renderSelected();});
     selectedItems.querySelectorAll('[data-selected-qty]').forEach(input=>{
       input.addEventListener('wheel',e=>e.currentTarget.blur(),{passive:true});
-      input.addEventListener('input',()=>{const row=selected.get(input.dataset.selectedQty);row.ordered_qty=input.value.replace(/[^0-9]/g,'');input.value=row.ordered_qty;syncReviewButton();});
+      input.addEventListener('input',()=>{const row=selected.get(input.dataset.selectedQty);row.ordered_qty=input.value.trim();
+        input.setCustomValidity(!row.ordered_qty||validQty(row)?'':(row.raw?'Enter a positive amount with up to 9 decimal places.':'Use whole pieces.'));syncReviewButton();});
     });
     syncReviewButton();renderAvailable();
   }
@@ -242,30 +270,49 @@
     const rows=availableRows.filter(row=>!selected.has(String(row.id)));
     productResults.innerHTML='';
     if(!rows.length){productResults.innerHTML='<div class="lookup-empty">No additional Products match this search.</div>';return;}
-    rows.forEach(row=>{const b=document.createElement('button');b.type='button';b.className='available-product-row';b.innerHTML=`<span class="product-move-button plus">+</span><span class="available-product-copy"><strong>${escapeHtml(row.item_name)}</strong><small>${escapeHtml(row.item_code)}${row.nupco_code?` · NUPCO ${escapeHtml(row.nupco_code)}`:''}</small></span>`;b.onclick=()=>{selected.set(String(row.id),{...(originalItems.get(String(row.id))||{}),id:String(row.id),item_code:row.item_code,item_name:row.item_name,nupco_code:row.nupco_code||'',ordered_qty:originalItems.get(String(row.id))?.ordered_qty||''});renderSelected();selectedItems.querySelector(`[data-selected-qty="${CSS.escape(String(row.id))}"]`)?.focus();};productResults.append(b);});
+    rows.forEach(row=>{const b=document.createElement('button');b.type='button';b.id='purchaseOrderAdd-'+row.id;b.className='available-product-row';b.innerHTML=`<span class="product-move-button plus">+</span><span class="available-product-copy"><strong>${escapeHtml(row.item_name)} ${escapeHtml(row.stock_unit||'')}</strong><small>${escapeHtml(row.item_code)}${row.nupco_code?` · NUPCO ${escapeHtml(row.nupco_code)}`:''}</small></span>`;b.onclick=()=>{selected.set(String(row.id),{...(originalItems.get(String(row.id))||{}),id:String(row.id),raw:!!row.raw&&!returnedEditor,stock_unit:row.stock_unit||'',item_code:row.item_code,item_name:row.item_name,nupco_code:row.nupco_code||'',ordered_qty:originalItems.get(String(row.id))?.ordered_qty||''});renderSelected();selectedItems.querySelector(`[data-selected-qty="${CSS.escape(String(row.id))}"]`)?.focus();};productResults.append(b);});
   }
   function renderProductPagination(){
     if(!productPagination)return;
     productPagination.replaceChildren();
     const p=productPageData||{};const current=Number(p.page||1),pages=Math.max(1,Number(p.pages||1));
     window.ApexPagination.mount(productPagination,{page:current,pages,total:p.total,recordLabel:'Supplier Items',label:false,onPageChange:loadProducts});
-    if(productPageStatus){const total=Number(p.total||0);const start=total?((current-1)*10)+1:0;const end=Math.min(current*10,total);productPageStatus.textContent=total?`Showing ${start.toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()} Supplier Items · 10 per page`:'No matching Supplier Items.';}
+    productPagination.querySelectorAll('button').forEach(btn=>{
+      btn.id='purchaseOrderPage-'+(btn.dataset.pageNumber||btn.dataset.pageBoundary||btn.title.replaceAll(' ','-'));
+    });
+    const size=document.createElement('input');
+    size.type='number';size.min='1';size.max=String(p.max_per_page||200);size.required=true;size.step='1';size.title='Rows per page · press Enter';
+    size.setAttribute('aria-label','Supplier items per page');size.id='purchaseOrderProductSize';
+    size.style.cssText='width:60px;margin-inline-start:auto';size.value=String(perPage);
+    size.addEventListener('wheel',()=>size.blur(),{passive:true});
+    size.addEventListener('keydown',event=>{
+      if(event.key!=='Enter')return;
+      event.preventDefault();
+      if(!size.reportValidity()||!size.value)return;
+      const next=Number(size.value);
+      if(next!==perPage){perPage=next;loadProducts(1);}
+    });
+    productPagination.append(size);
+    if(productPageStatus){
+      const total=Number(p.total||0),start=total?((current-1)*perPage)+1:0,end=Math.min(current*perPage,total);
+      productPageStatus.textContent=total?`Showing ${start.toLocaleString()}–${end.toLocaleString()} of ${total.toLocaleString()} Supplier Items · ${perPage} per page`:'No matching Supplier Items.';
+    }
   }
   async function loadProducts(page=1){
     if(!supplier)return;
     const token=++productRequest;
     try{
-      const params=new URLSearchParams({supplier_id:String(supplier.id),q:productSearch.value.trim(),page:String(Math.max(1,Number(page)||1))});
+      const params=new URLSearchParams({supplier_id:String(supplier.id),q:committedTerm,per_page:String(perPage),page:String(Math.max(1,Number(page)||1))});
       const data=await fetchJson(`${panel.dataset.productLookupUrl}?${params}`);if(token!==productRequest)return;
       availableRows=data.results||[];productPageData=data.pagination||{page:1,pages:1,total:availableRows.length,page_numbers:[1]};productPage=Number(productPageData.page||1);renderAvailable();renderProductPagination();
-    }catch(e){productResults.innerHTML=`<div class="lookup-empty">${escapeHtml(e.message)}</div>`;if(productPagination)productPagination.replaceChildren();}
+    }catch(e){if(token!==productRequest)return;perPage=Number(productPageData?.per_page||10);availableRows=[];productResults.innerHTML=`<div class="lookup-empty">${escapeHtml(e.message)}</div>`;if(productPagination)productPagination.replaceChildren();}
   }
-  const commitProductSearch=()=>{productPage=1;loadProducts(1);};
+  const commitProductSearch=()=>{committedTerm=productSearch.value.trim();productPage=1;loadProducts(1);};
   productSearch.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();commitProductSearch();}});
   productSearchButton?.addEventListener('click',commitProductSearch);
   productSearch.addEventListener('input',()=>{if(productPageStatus)productPageStatus.textContent='Press Enter or Search to apply this Supplier Item search.';});
   document.getElementById('backPoSupplier')?.addEventListener('click',()=>setStep(1));
-  continueReview.addEventListener('click',()=>{if(!selected.size){showError('Select at least one Product.');return;}if([...selected.values()].some(row=>!validQty(row.ordered_qty))){showError('Enter a whole-number Quantity greater than zero for every selected Product.');return;}setStep(3);});
+  continueReview.addEventListener('click',()=>{if(!selected.size){showError('Select at least one Product.');return;}if([...selected.values()].some(row=>!validQty(row))){showError('Enter positive quantities. Use up to 9 decimal places for raw materials and whole quantities for other products.');return;}setStep(3);});
 
   function renderReview(){
     const rows=[...selected.values()];
@@ -284,12 +331,12 @@
             <span class="po-review-index" role="cell">${i+1}</span>
             <span class="po-review-product" role="cell"><strong>${escapeHtml(row.item_name)}</strong></span>
             <span class="po-review-details" role="cell"><strong class="mono">${escapeHtml(row.item_code)}</strong>${row.nupco_code?`<small>NUPCO ${escapeHtml(row.nupco_code)}</small>`:'<small>No NUPCO</small>'}</span>
-            <strong class="po-review-qty" role="cell">${formatQty(row.ordered_qty)}</strong>
+            <strong class="po-review-qty" role="cell">${formatQty(row.ordered_qty)} ${escapeHtml(row.stock_unit||'')}</strong>
           </div>`).join('')}</div>
       </div>
       <div class="po-review-summary-band">
         <div><span>Products</span><strong>${rows.length.toLocaleString()}</strong></div>
-        <div><span>Total Quantity</span><strong>${formatQty(totalUnits())}</strong></div>
+        <div><span>Total Quantity</span><strong>${totalUnits()}</strong></div>
         <div><span>Planned ETD</span><strong>${escapeHtml(dateOnly(document.getElementById('purchaseOrderPlannedEtd')?.value))}</strong></div>
       </div>`;
   }
@@ -315,7 +362,7 @@
 
   async function saveCorrection(action){
     clearError();
-    if((!updateEditor&&!selected.size)||[...selected.values()].some(row=>!validQty(row.ordered_qty))){showError('Enter a whole-number Quantity greater than zero for every active item.');return;}
+    if((!updateEditor&&!selected.size)||[...selected.values()].some(row=>!validQty(row))){showError('Enter a whole-number Quantity greater than zero for every active item.');return;}
     const dateInput=document.getElementById('purchaseOrderPlannedEtd'),reason=document.getElementById('returnedOrderReason');
     if(!dateInput.checkValidity()){showError('Enter a valid Planned ETD or leave it blank.');return;}
     if(!updateEditor&&!reason.value.trim()){showError('Explain the corrections before saving or resubmitting.');reason.focus();return;}
@@ -358,7 +405,7 @@
   form.addEventListener('submit',async e=>{
     e.preventDefault();clearError();
     if(returnedEditor){await saveCorrection(updateEditor?'SAVE':'RESUBMIT');return;}
-    if(!supplier||!selected.size||[...selected.values()].some(row=>!validQty(row.ordered_qty))){showError('Complete Supplier, Products and Quantities before creating the Purchase Order.');return;}
+    if(!supplier||!selected.size||[...selected.values()].some(row=>!validQty(row))){showError('Complete Supplier, Products and Quantities before creating the Purchase Order.');return;}
     const plannedEtd = document.getElementById('purchaseOrderPlannedEtd');
     if(plannedEtd && !plannedEtd.checkValidity()){showError('Enter a valid Planned ETD or leave it blank.');return;}
     createButton.disabled=true;
@@ -781,7 +828,7 @@
     if(ordered)ordered.value=po.line_count===1?po.line.ordered_qty:po.progress.original_ordered;if(supplier)supplier.value=po.supplier_email;setText('poProgressOriginal',money(po.progress.original_ordered));setText('poProgressCancelled',money(po.progress.cancelled));setText('poProgressEffective',money(po.progress.effective));setText('poProgressDispatched',money(po.progress.dispatched));setText('poProgressRemaining',money(po.progress.remaining_dispatch));setText('poProgressStatus',openOrdersMode?(po.open_order_status_label||'Order Placed'):po.status_label);setText('poEmailStatus',po.email_status_label);if(poProgressGrid)poProgressGrid.hidden=!po.show_downstream;setPoEdit(false);document.getElementById('modalPoEditReason')&&(document.getElementById('modalPoEditReason').value='');if(sendSection)sendSection.hidden=false;if(sendBtn)sendBtn.hidden=!po.can_prepare_email;const placeButton=document.getElementById('placePoButton');if(placeButton){placeButton.hidden=!(po.can_place&&po.is_sierra_local);placeButton.dataset.url=po.place_url||'';placeButton.dataset.token=po.place_token||'';placeButton.dataset.reference=po.po_ref||'';}const amendButton=document.getElementById('amendPoButton');if(amendButton){amendButton.hidden=!po.can_amend;amendButton.href=po.amend_url||'#';}if(downloadPdfBtn){downloadPdfBtn.href=po.pdf_url||'#';downloadPdfBtn.hidden=!po.pdf_url;}for(const id of ['modalPoEmailText','poEmailStatus']){const emailDetail=document.getElementById(id)?.closest('.system-detail');if(emailDetail)emailDetail.hidden=!!po.internal_factory;}window.apexFactoryPoDocuments?.render(po);window.apexLocalFactoryStatus?.render(po,document.getElementById('poLocalFactoryStatus'),{showReview:false});renderSupplierReview(po.supplier_review);renderCancellations(po.cancellation_conversations||[],po.pending_cancellation,po.cancellation_summary);
     if(!pendingOrdersMode){if(dispatchSection)dispatchSection.hidden=!po.show_downstream;toggleDispatch&&(toggleDispatch.hidden=!po.can_dispatch);dispatchBox&&(dispatchBox.hidden=true);dispatchSelected=new Map();dispatchMessage();renderDispatches(po.dispatches||[]);directSection&&(directSection.hidden=!po.can_cancel);if(directSection&&!directSection.hidden){if(openOrdersMode&&directPageLink){directPageLink.href=po.direct_cancel_page_url||'#';}else{populateLineSelect(directLine,(po.lines||[]).filter(row=>Number(row.cancellable_qty)>0),'cancellable_qty');if(directType)directType.value='FULL';if(directQtyWrap)directQtyWrap.hidden=true;const directQty=document.getElementById('directCancelQty'),directRemarks=document.getElementById('directCancelRemarks');if(directQty)directQty.value='';if(directRemarks)directRemarks.value='';syncDirectLine();}}}
   }
-  async function loadPo(url,{open=true}={}){const readyLink=document.getElementById('readyStageFromView');if(readyLink){readyLink.hidden=true;readyLink.href='#';}if(open)setModal(poModal,true);loading.hidden=false;content.hidden=true;clearError();try{const data=await fetchJson(url,{cache:'no-store'});if(historyReadOnly&&data.po){data.po.can_edit=false;data.po.can_send=false;data.po.can_dispatch=false;data.po.can_cancel=false;if(data.po.supplier_review){data.po.supplier_review.can_record=false;data.po.supplier_review.can_confirm=false;data.po.supplier_review.can_correct=false;}}fillPo(data.po);content.querySelectorAll('.apex-workflow').forEach(n=>n.remove());window.ApexWorkflow?.mount(content,data.workflow);updatePoListRow(data.po);const editControls=document.getElementById('poEditControls');if(editControls)editControls.hidden=true; /* All quantity revisions use the per-line Purchase Orders action. */content.hidden=false;currentDetailsUrl=url;}catch(e){showError(e.message);}finally{loading.hidden=true;}}
+  async function loadPo(url,{open=true}={}){const readyLink=document.getElementById('readyStageFromView');if(readyLink){readyLink.hidden=true;readyLink.href='#';}if(open)setModal(poModal,true);loading.hidden=false;content.hidden=true;clearError();try{const data=await fetchJson(url,{cache:'no-store'});if(data.po?.raw_url){window.location.assign(data.po.raw_url);return;}if(historyReadOnly&&data.po){data.po.can_edit=false;data.po.can_send=false;data.po.can_dispatch=false;data.po.can_cancel=false;if(data.po.supplier_review){data.po.supplier_review.can_record=false;data.po.supplier_review.can_confirm=false;data.po.supplier_review.can_correct=false;}}fillPo(data.po);content.querySelectorAll('.apex-workflow').forEach(n=>n.remove());window.ApexWorkflow?.mount(content,data.workflow);updatePoListRow(data.po);const editControls=document.getElementById('poEditControls');if(editControls)editControls.hidden=true; /* All quantity revisions use the per-line Purchase Orders action. */content.hidden=false;currentDetailsUrl=url;}catch(e){showError(e.message);}finally{loading.hidden=true;}}
   document.addEventListener('click',event=>{const b=event.target.closest('.po-details-trigger');if(!b)return;event.preventDefault();historyReadOnly=b.dataset.historyReadOnly==='1';currentUpdateUrl=b.dataset.updateUrl;currentDispatchUrl=b.dataset.dispatchUrl;loadPo(b.dataset.detailsUrl);});const autoOpenPoId=new URLSearchParams(window.location.search).get('open');if(autoOpenPoId){const row=document.querySelector(`[data-po-row="${CSS.escape(autoOpenPoId)}"] .po-details-trigger`);if(row)setTimeout(()=>row.click(),80);}
   sendBtn?.addEventListener('click',()=>{clearError();if(!current?.email_url){showError('PO Email page is unavailable.');return;}if(window.ApexPoEmailDialog){window.ApexPoEmailDialog.open(current.email_url);}else{window.location.href=current.email_url;}});
   savePo?.addEventListener('click',async()=>{clearError();try{const data=await fetchJson(currentUpdateUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ordered_qty:current.line_count===1?ordered.value:current.progress.original_ordered,supplier_email:supplier.value,edit_reason:document.getElementById('modalPoEditReason').value})});closePo();successReload(data.message);}catch(e){showError(e.message);}});

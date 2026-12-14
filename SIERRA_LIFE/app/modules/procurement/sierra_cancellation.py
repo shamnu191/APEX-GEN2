@@ -146,7 +146,7 @@ def finish_cancellation_document(po, actor_id, *, reason, cancellation_ref):
     from SIERRA_LIFE.app.modules.factory.proposals import invalidate_factory_proposals
     invalidate_factory_proposals(po, actor_id, f"Approved cancellation {cancellation_ref}: {reason}")
     from SIERRA_LIFE.app.modules.factory.routing import FACTORY_PERMISSION, CONFIRMED_PERMISSION, factory_recipient_ids
-    recipients = factory_recipient_ids(po.supplier_id, permission_keys=(FACTORY_PERMISSION,CONFIRMED_PERMISSION))
+    recipients = factory_recipient_ids(po.supplier_id, po_id=po.id, permission_keys=(FACTORY_PERMISSION,CONFIRMED_PERMISSION))
     active_qty = current_supplier_order_snapshot(po.id).active_qty
     emit_event(event_code="FACTORY_ORDER_CANCELLED", user_ids=recipients,
         message=(

@@ -64,14 +64,20 @@
       const level = this.changes[workspace][row.dataset.accessRow];
       return level ? {level, view: level !== 'none', edit: level === 'edit', mixed: false} : this.baseLevel(row, workspace);
     }
-    writable(workspace) { return !this.roleProtected && this.snapshot.can_edit !== false && this.state(workspace).writable !== false; }
+    writable(workspace, row = null) {
+      if (this.snapshot.can_edit === false || this.state(workspace).writable === false) return false;
+      if (!this.roleProtected && !this.snapshot.protected_admin) return true;
+      if (!this.roleProtected || !this.snapshot.protected_admin) return false;
+      const allowed = this.snapshot.editable_admin_submodules?.[workspace] || [];
+      return row ? allowed.includes(row.dataset.accessRow) : allowed.length > 0;
+    }
     syncRow(row, workspace) {
       const {view, edit} = this.controls(row, workspace);
       if (!view || !edit) return;
       const level = this.currentLevel(row, workspace);
       edit.checked = !!level.edit; view.checked = !!level.view || edit.checked;
       edit.indeterminate = !!level.mixed;
-      edit.disabled = this.busy || !this.editing || !this.writable(workspace);
+      edit.disabled = this.busy || !this.editing || !this.writable(workspace, row);
       view.disabled = edit.disabled || edit.checked;
       const flag = row.querySelector(`[data-access-review="${workspace}"]`);
       if (flag) flag.hidden = !level.mixed;
@@ -85,7 +91,7 @@
     }
     change(input) {
       const row = input.closest('[data-access-row]'), workspace = input.dataset.accessWorkspace;
-      if (!row || !this.editing || !this.writable(workspace) || this.busy) return;
+      if (!row || !this.editing || !this.writable(workspace, row) || this.busy) return;
       const {view, edit} = this.controls(row, workspace);
       edit.indeterminate = false;
       if (edit.checked) view.checked = true;
@@ -111,7 +117,7 @@
       const note = this.root.querySelector('[data-access-admin-note]');
       note.hidden = !this.roleProtected && !this.snapshot.protected_admin;
       note.textContent = this.snapshot.protected_admin
-        ? this.roleProtected ? 'Protected Administrator access remains in effect. The selections below retain separately assigned submodule access.' : 'Save the Administrator role change before editing ordinary submodule grants. Existing saved grants remain preserved.'
+        ? this.roleProtected ? 'Administrator role access remains protected. Sierra Life Quarantine is separately assigned here.' : 'Save the Administrator role change before editing ordinary submodule grants. Existing saved grants remain preserved.'
         : 'Administrator is selected. Save Access to apply this role. Ordinary submodule editing is paused and existing saved grants remain preserved.';
     }
     invalidateOperation() { this.operationKey = null; }
@@ -243,7 +249,7 @@
     }
     requestBulk(workspace, mode) {
       if (!this.editing || !this.writable(workspace) || this.busy) return;
-      const rows = this.rows.filter(row => !!this.controls(row, workspace).view);
+      const rows = this.rows.filter(row => !!this.controls(row, workspace).view && this.writable(workspace, row));
       const action = mode === 'clear' ? 'Clear access to' : mode === 'edit' ? 'Grant Edit access to' : 'Grant View access to';
       this.confirm(`${LABELS[workspace]} — ${mode === 'clear' ? 'Clear All' : mode === 'edit' ? 'Edit All' : 'View All'}`, `${action} all ${rows.length} available submodules in ${LABELS[workspace]}, including rows hidden by the current filter? The other workspace will remain unchanged. These changes are saved only when you select Save Access.`, () => {
         rows.forEach(row => {
