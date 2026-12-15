@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, jsonify, redirect, render_template, request, send_file, url_for
 from hashlib import sha256
 import json
 from flask_login import current_user, login_required
@@ -17,6 +17,7 @@ from SIERRA_LIFE.app.modules.home.customization import (
     save_layout as save_dashboard_layout,
     validate_widget_spec,
     widget_payload,
+    widget_registry,
 )
 from SIERRA_LIFE.app.modules.home.services import _dashboard_permission_map
 
@@ -43,11 +44,16 @@ def _widget_html(widget):
 def _check_home_scope():
     # An old tab must not load or change the new account's layout when another
     # tab signs in. This optional client hint can only narrow session access.
+    if request.endpoint not in {"home.dashboard", "home.display_preferences"}:
+        # Keep speculative navigation from initiating dashboard reads.
+        if any("prefetch" in request.headers.get(header, "").lower()
+               for header in ("Sec-Purpose", "Purpose", "X-Moz")):
+            return "", 204
     scope = request.headers.get("X-APEX-Home-Scope")
     if scope and current_user.is_authenticated:
         from SIERRA_LIFE.app.core.workspaces import current_workspace
         if scope != f"{current_workspace()}/{current_user.id}":
-            return jsonify(ok=False, error="Your workspace or account changed. Reopen Home."), 409
+            return jsonify(ok=False, error="Your workspace or account changed. Reopen the page."), 409
 
 
 @bp.after_request
@@ -68,9 +74,7 @@ def dashboard():
         if not requested_user or requested_user != login_presentation(current_user)["shared_login_id"]:
             abort(403)
     if request.headers.get("X-APEX-Workspace-Preview") == "1":
-        # Same-origin preflight uses the actual Home template and marker. The
-        # destination authenticates the session and resolves the shared ID.
-        # Only the following navigation constructs a dashboard and its data.
+        # Verify the shared principal without building navigation or Analytics.
         from SIERRA_LIFE.app.core.identity_presentation import login_presentation
         from SIERRA_LIFE.app.core.workspaces import current_workspace, workspace_entitled
         workspace = current_workspace()
@@ -81,8 +85,27 @@ def dashboard():
         principal_id = login_presentation(current_user)["shared_login_id"]
         if not principal_id:
             abort(403)
-        return current_app.jinja_env.get_template("home/dashboard.html").render(
-            workspace_preview=True, workspace_key=workspace, shared_login_id=principal_id)
+        return current_app.jinja_env.get_template("home/_preview.html").render(
+            workspace_key=workspace, shared_login_id=principal_id)
+    # Legacy profile links explicitly requested dashboard editing. A secure
+    # workspace handoff always lands on Home, even with stale query parameters.
+    if requested_user is None:
+        actions = {key: "1" for key in ("edit", "reset")
+                   if request.args.get(key, "").strip().lower() in {"1", "true", "yes"}}
+        if actions:
+            return redirect(url_for("home.analytics", **actions))
+    from flask import g
+    g.rendering_launcher = True
+    try:
+        return render_template("home/launcher.html")
+    finally:
+        g.rendering_launcher = False
+
+
+@bp.get("/analytics", strict_slashes=False)
+@login_required
+def analytics():
+    """Only an explicit visit loads the current user's authorized layout."""
     context = build_custom_dashboard_context(current_user)
     context["widget_specs"] = [_browser_spec(spec) for spec in context["widget_specs"]]
     context["widget_data_url"] = url_for("home.widget_data")
@@ -102,7 +125,7 @@ def widget_data():
         specs, _ = dashboard_specs(current_user, perms=perms, storage_ready=True)
         spec = next((row for row in specs if row["instance_key"] == instance), None)
         if spec is None:
-            return jsonify(ok=False, error="This widget is no longer on your Home."), 404
+            return jsonify(ok=False, error="This widget is no longer on your Analytics dashboard."), 404
         widget = widget_payload(current_user, spec, perms=perms)
         response = jsonify(ok=True, html=_widget_html(widget))
         if spec['widget_key'] == 'attention_required':
@@ -115,7 +138,7 @@ def widget_data():
         return jsonify(ok=False, error="This widget is no longer available in your current scope."), 403
     except Exception as exc:
         db.session.rollback()
-        current_app.logger.warning("Home widget load failed user_id=%s error_type=%s", current_user.id, type(exc).__name__)
+        current_app.logger.warning("Analytics widget load failed user_id=%s error_type=%s", current_user.id, type(exc).__name__)
         return jsonify(ok=False, error="Unable to load this widget. Retry this widget to try again."), 503
 
 
@@ -135,7 +158,7 @@ def widget_options():
         return jsonify(ok=False, error=str(exc)), 403
     except Exception as exc:
         db.session.rollback()
-        current_app.logger.warning("Home filter load failed user_id=%s error_type=%s", current_user.id, type(exc).__name__)
+        current_app.logger.warning("Analytics filter load failed user_id=%s error_type=%s", current_user.id, type(exc).__name__)
         return jsonify(ok=False, error="Unable to load these filter options. Search again to retry."), 503
 
 
@@ -155,11 +178,11 @@ def widget_catalog():
 @login_required
 def save_layout():
     if not dashboard_storage_ready():
-        return jsonify({"ok": False, "error": "Dashboard customization requires the latest database migration. Run flask db upgrade, then refresh Home."}), 503
+        return jsonify({"ok": False, "error": "Dashboard customization requires the latest database migration. Run flask db upgrade, then refresh Analytics."}), 503
     payload = request.get_json(silent=True) or {}
     try:
         widgets = save_dashboard_layout(current_user, payload.get("widgets"))
-        return jsonify({"ok": True, "message": "Home dashboard saved.", "widgets": [_browser_spec(spec) for spec in widgets]})
+        return jsonify({"ok": True, "message": "Analytics dashboard saved.", "widgets": [_browser_spec(spec) for spec in widgets]})
     except PermissionError as exc:
         db.session.rollback()
         return jsonify({"ok": False, "error": str(exc)}), 403
@@ -168,23 +191,23 @@ def save_layout():
         return jsonify({"ok": False, "error": str(exc)}), 400
     except Exception:
         db.session.rollback()
-        return jsonify({"ok": False, "error": "Unable to save Home. Your previous layout was kept."}), 500
+        return jsonify({"ok": False, "error": "Unable to save Analytics. Your previous layout was kept."}), 500
 
 
 @bp.post("/layout/reset")
 @login_required
 def reset_layout():
     if not dashboard_storage_ready():
-        return jsonify({"ok": False, "error": "Dashboard customization requires the latest database migration. Run flask db upgrade, then refresh Home."}), 503
+        return jsonify({"ok": False, "error": "Dashboard customization requires the latest database migration. Run flask db upgrade, then refresh Analytics."}), 503
     try:
         reset_dashboard_layout(current_user)
         context = build_custom_dashboard_context(current_user)
-        return jsonify(ok=True, message="Home dashboard reset to the permission-aware default.",
+        return jsonify(ok=True, message="Analytics dashboard reset to the permission-aware default.",
             widgets=[_browser_spec(spec) for spec in context['widget_specs']],
             html=current_app.jinja_env.get_template('home/_widget_list.html').render(widgets=context['widgets'], edit_markup=True))
     except Exception:
         db.session.rollback()
-        return jsonify({"ok": False, "error": "Unable to reset Home. Your current layout was kept."}), 500
+        return jsonify({"ok": False, "error": "Unable to reset Analytics. Your current layout was kept."}), 500
 
 
 @bp.post("/widget/preview")
@@ -211,7 +234,7 @@ def widget_preview():
 @login_required
 def widget_configure():
     if not dashboard_storage_ready():
-        return jsonify({"ok": False, "error": "Apply requires the latest dashboard migration. Run flask db upgrade, then refresh Home."}), 503
+        return jsonify({"ok": False, "error": "Apply requires the latest dashboard migration. Run flask db upgrade, then refresh Analytics."}), 503
     try:
         widget, identity_map = configure_widget(current_user, request.get_json(silent=True) or {})
         html = _widget_html(widget)
@@ -311,7 +334,12 @@ def analytics_excel():
         perms = _dashboard_permission_map(current_user)
         specs, _customized = dashboard_specs(current_user, perms=perms)
         widgets = []
+        registry = widget_registry(current_user)
         for spec in specs:
+            # The report contains KPI and chart data. Do not refresh a task
+            # queue, attention summary or shortcut while generating a workbook.
+            if registry[spec["widget_key"]].widget_type in {"LIST", "TASK", "SHORTCUT", "QUICK_LINK"}:
+                continue
             widget = widget_payload(current_user, spec, perms=perms)
             if widget.get("data", {}).get("kind") in {"chart", "kpi"}:
                 widgets.append(widget)
@@ -323,7 +351,7 @@ def analytics_excel():
     except ValueError as exc:
         db.session.rollback(); return jsonify({"ok": False, "error": str(exc)}), 400
     except Exception:
-        db.session.rollback(); return jsonify({"ok": False, "error": "Unable to generate the Home Analytics report."}), 500
+        db.session.rollback(); return jsonify({"ok": False, "error": "Unable to generate the Analytics report."}), 500
 
 
 def _public_preferences(prefs):

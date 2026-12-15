@@ -15,11 +15,11 @@
             <a class="nav-item nav-main{% if module.active %} active{% endif %}" href="{{ workspace_url_for(module.landing_endpoint, **module.landing_kwargs) }}" title="{{ module.name }}" data-tooltip="{{ module.name }}"{% if module.active %} aria-current="page"{% endif %}>
               <span class="nav-icon">{{ nav_icon(module.icon) }}</span><span class="nav-label">{{ module.name }}</span>
             </a>
-            {% if current_user.sidebar_structure_mode == 'EXPANDABLE' %}
+            {% if current_user.sidebar_structure_mode == 'EXPANDABLE' and module.key != 'analytics' %}
             <button type="button" class="apex-sidebar-expander" aria-label="Toggle {{ module.name }} pages" aria-controls="sidebar-children-{{ module.key }}" aria-expanded="{{ 'true' if module.active else 'false' }}" data-sidebar-expander><span aria-hidden="true">⌄</span></button>
             {% endif %}
           </div>
-          {% if current_user.sidebar_structure_mode == 'EXPANDABLE' %}
+          {% if current_user.sidebar_structure_mode == 'EXPANDABLE' and module.key != 'analytics' %}
           <div class="apex-sidebar-children" id="sidebar-children-{{ module.key }}" {% if not module.active %}hidden{% endif %}>
             {% for link in module.links %}
             <a class="apex-sidebar-child{% if link.active %} active{% endif %}" href="{{ workspace_url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}" title="{{ link.label }}" {% if link.active %}aria-current="page"{% endif %}>{{ nav_icon(link.icon) }} <span>{{ link.label }}</span></a>

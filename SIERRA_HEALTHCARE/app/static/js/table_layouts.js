@@ -57,7 +57,7 @@
   async function readConfiguration(url){
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
     try{
-      const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:controller.signal});
+      const response=await fetch(url,{credentials:'same-origin',cache:'no-cache',headers:{Accept:'application/json'},signal:controller.signal});
       const isJson=(response.headers.get('Content-Type')||'').includes('application/json');
       return {response,data:isJson&&!response.redirected&&![401,403].includes(response.status)?await response.json():null};
     }catch(error){

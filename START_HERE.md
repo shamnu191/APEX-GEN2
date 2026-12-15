@@ -1,4 +1,26 @@
-# APEX GEN2 0328 — Stock UOM, raw material synchronization and performance
+# APEX GEN2 0331 — DigitalOcean package
+
+Read [DigitalOcean deployment and independent package checks](DIGITALOCEAN_DEPLOY.md) first. No application or schema changes were made in packaging; 0331 retains all 0330 and 0329 performance changes.
+
+# APEX GEN2 0331 — Original top bar and compact Home
+
+Healthcare and Life Home use the shared application top bar again. The compact module cards retain the expansion, pinning and direct links introduced in 0330. Analytics remains on demand.
+
+No new schema revision is needed over 0330. Keep the existing deployment checks. For upgrades from 0329 or earlier follow the migration instructions below.
+
+# APEX GEN2 0330 — Aurora Home and on-demand Analytics
+
+This release continues the complete 0329 app. Home now opens the authorized module launcher. Select **Analytics** to open the saved dashboard. The stars on Home pin main modules within their groups. Quick Modules and saved dashboard shortcuts retain their own configuration.
+
+Upgrade **both** databases before starting the new service. Keep the existing database identities, profiles, signing keys, storage and login configuration. Use the local updater or run `python -m deploy.predeploy_gate --migrate` in the existing DigitalOcean PRE_DEPLOY job. The current Healthcare head for either history is `20261215_0330_sync`. The Life head is `life_0047_sync`.
+
+Read [0330 changes and verification](docs/RELEASE_0330.md) and [deployment instructions](DIGITALOCEAN_DEPLOY.md). Older notes below document their respective versions.
+
+## Retained 0329 changes
+
+0329 continues the complete 0328 DigitalOcean package. No new database revision is required when both 0328 heads are already installed. Browser persistence is limited to approved master and historical display windows; operational records are fetched live. Existing saved preferences and stock/financial workflows are retained. See [0329 release notes](docs/RELEASE_0329.md) for the workload controls, deployment instructions and verification limitations.
+
+## Retained 0328 changes
 
 This application upgrades the full 0327 build (including its performance and Sierra Life catalog recovery changes). Keep both existing PostgreSQL databases, their original instance identities, uploads and signing keys. Back up both workspaces. Use the existing local updater or run `python -m deploy.predeploy_gate --migrate` in the DigitalOcean PRE_DEPLOY job. Healthcare local and cloud histories end at `20261215_0328_stock`. The separate Life history ends at `life_0046_stock`. The new numeric receipt column migrations may require exclusive table locks; take backups and drain old workers before applying them.
 

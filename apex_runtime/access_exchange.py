@@ -184,6 +184,7 @@ def _deliver_one(event_id, *, fail_after_apply=False):
         # Both the local revision fence and outbox acknowledgement commit in
         # the same transaction. An interrupted commit is safe to replay.
         apply_life_ack(row, value['result'])
+        row.retry_after = None
         row.result_payload = value['result']; row.attempts += 1
         row.acknowledged_at = now(); row.last_error = None if value['result']['ok'] else str(value['result'].get('error') or 'Life rejected this access change.')[:400]
         session.commit()
@@ -205,7 +206,9 @@ def _deliver_one(event_id, *, fail_after_apply=False):
                 session.rollback()
                 return {'pending': False, 'event_id': event_id, 'result': result}
             if row:
+                from .order_delivery import retry_time
                 row.attempts += 1
+                row.retry_after = retry_time(row.attempts, now())
                 row.last_error = message[:400]
                 session.commit()
             else:

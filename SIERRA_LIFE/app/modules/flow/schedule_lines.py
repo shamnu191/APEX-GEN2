@@ -379,19 +379,60 @@ def apply(po, plan, peer, event_id):
 
 
 def publish_existing(limit=20):
-    """Bounded migration queue, drained by the existing outbox worker."""
-    from .common import serialize
+    """Only outstanding migration rows can require the FactoryFlow writer lock.
+
+    Probe before locking, then claim under the normal writer lock order. A
+    competing writer defers this short batch instead of blocking a thread.
+    Queue state and each affected PO's signed projection commit atomically.
+    """
     from . import bridge
-    serialize()
-    rows=list(db.session.scalars(select(ScheduleReconciliation).where(ScheduleReconciliation.state=='QUEUED')
-        .order_by(ScheduleReconciliation.id).limit(max(1,min(limit,100))).with_for_update(skip_locked=True)))
+    queued = ScheduleReconciliation.state == 'QUEUED'
+    if not db.session.scalar(select(ScheduleReconciliation.id).where(queued)
+                             .order_by(ScheduleReconciliation.id).limit(1)):
+        db.session.rollback()
+        return 0
+    if not db.session.scalar(select(func.pg_try_advisory_xact_lock(309110))):
+        db.session.rollback()
+        return 0
+    rows = list(db.session.scalars(select(ScheduleReconciliation).where(queued)
+        .order_by(ScheduleReconciliation.id).limit(max(1,min(limit,20))).with_for_update(skip_locked=True)))
     if not rows:
-        db.session.rollback();return 0
-    works={w.id:w for w in db.session.scalars(select(Work).where(Work.id.in_([r.work_id for r in rows])).with_for_update())}
+        db.session.rollback()
+        return 0
+    ids = [r.work_id for r in rows]
+    works = {w.id:w for w in db.session.scalars(select(Work).where(Work.id.in_(ids))
+             .order_by(Work.id).with_for_update())}
+    mapped = set(db.session.scalars(select(ScheduleLine.work_id).where(ScheduleLine.work_id.in_(ids))))
+    reviewed = set(db.session.scalars(select(ScheduleAmendment.source_work_id).where(
+        ScheduleAmendment.source_work_id.in_(ids), ScheduleAmendment.status == 'REVIEW_REQUIRED')))
+    orders = defaultdict(list)
     for row in rows:
-        w=works[row.work_id]
-        row.state='SENT';row.published_at=utcnow()
-        pending(w)
-        bridge.publish(w.po_id)
+        w = works[row.work_id]
+        if w.error == REVIEW or w.id in reviewed:
+            row.state = 'REVIEW_REQUIRED'
+            row.reason = row.reason or REVIEW
+        elif w.id in mapped:
+            row.state = 'SYNCED'
+        else:
+            orders[w.po_id].append(row)
+    from ..procurement.confirmation_rules import ConfirmationConflictError
+    for po_id, group in sorted(orders.items()):
+        try:
+            # Isolate an incomplete historical mapping. Never label a row SENT
+            # without a signed projection or an identical existing revision.
+            with db.session.begin_nested():
+                for row in group:
+                    pending(works[row.work_id])
+                db.session.flush()
+                if not bridge._emit(db.session(), po_id):
+                    raise ConfirmationConflictError('Missing original customer order or line mapping.')
+                db.session.info.get('flow_publish', set()).discard(po_id)
+                for row in group:
+                    row.state = 'SENT'
+                    row.published_at = utcnow()
+        except ConfirmationConflictError as exc:
+            for row in group:
+                row.state = 'REVIEW_REQUIRED'
+                row.reason = str(exc)
     db.session.commit()
     return len(rows)

@@ -1,11 +1,10 @@
-{% extends 'home/_preview.html' if workspace_preview|default(false) else 'layouts/base.html' %}
+{% extends 'layouts/base.html' %}
 {% from 'components/aurora_icons.html' import aurora_icon %}
-{% block title %}Home · {{ app_name }}{% endblock %}
-{% block page_heading %}Home{% endblock %}
+{% block title %}Analytics · {{ app_name }}{% endblock %}
+{% block page_heading %}Analytics{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}?v=20261201-0246-dynamic"><link rel="stylesheet" href="{{ url_for('static',filename='css/home_metric_parameters.css') }}?v=20261022-release-v1">{% endblock %}
 {% block content %}
-<div class="smart-home" id="smartHomeRoot" data-workspace-home="{{ workspace_key }}" data-start-edit="{{ '1' if start_edit_mode else '0' }}" data-start-reset="{{ '1' if start_reset_prompt else '0' }}">
-  {% if not workspace_preview|default(false) %}
+<div class="smart-home" id="smartHomeRoot" data-analytics-workspace="{{ workspace_key }}" data-start-edit="{{ '1' if start_edit_mode else '0' }}" data-start-reset="{{ '1' if start_reset_prompt else '0' }}">
   <section class="smart-home-welcome" aria-labelledby="smartHomeWelcome">
     <div class="aurora-welcome-landscape" aria-hidden="true"><i></i><i></i><i></i></div>
     <div class="ref-welcome-copy">
@@ -17,7 +16,7 @@
       <div class="smart-home-date" aria-label="Current business date"><span>{{ business_now.strftime('%A') }}</span><strong>{{ business_now.strftime('%d %B %Y') }}</strong><small>{{ identity.role_label }}</small></div>
       <div class="aurora-home-actions">
         <a class="btn btn-secondary" id="downloadAnalyticsReport" href="{{ url_for('home.analytics_excel') }}"><span aria-hidden="true">{{ nav_icon('reports') }}</span> Download Analytics Report</a>
-        <button class="btn btn-secondary" id="customizeHomeButton" type="button"{% if not dashboard_storage_ready %} disabled title="Apply the latest database migration to enable dashboard customization"{% endif %}><span aria-hidden="true">{{ nav_icon('settings') }}</span> Customize Home</button>
+        <button class="btn btn-secondary" id="customizeHomeButton" type="button"{% if not dashboard_storage_ready %} disabled title="Apply the latest database migration to enable dashboard customization"{% endif %}><span aria-hidden="true">{{ nav_icon('settings') }}</span> Customize Analytics</button>
       </div>
     </div>
   </section>
@@ -27,19 +26,17 @@
     <div class="smart-edit-toolbar-actions"><button class="btn btn-secondary" type="button" id="addWidgetButton">+ Add Widget</button><button class="btn btn-primary" type="button" id="saveHomeButton">Save Layout</button><button class="btn btn-ghost" type="button" id="cancelHomeButton">Cancel</button><button class="btn btn-danger" type="button" id="resetHomeButton">Reset to Default</button></div>
   </section>
 
-  {% if not dashboard_storage_ready %}<div class="smart-home-message is-warning" role="status"><strong>Home is available in default mode.</strong> {{ dashboard_storage_message }}</div>{% endif %}
+  {% if not dashboard_storage_ready %}<div class="smart-home-message is-warning" role="status"><strong>Analytics is available in default mode.</strong> {{ dashboard_storage_message }}</div>{% endif %}
   <div class="smart-home-message" id="smartHomeMessage" hidden></div>
   <section class="smart-dashboard-grid" id="smartDashboardGrid" aria-label="Personal dashboard widgets">
     {% for widget in widgets %}{% include 'home/_widget.html' %}{% endfor %}
     <button class="smart-add-slot" id="smartAddSlot" type="button" hidden>+ Add Widget</button>
   </section>
-  {% endif %}
 </div>
 
-{% if not workspace_preview|default(false) %}
 <div class="erp-modal" id="widgetCatalogModal" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="widgetCatalogTitle">
   <div class="erp-modal-backdrop" data-widget-catalog-close></div><div class="erp-modal-card smart-catalog-card">
-    <header class="erp-modal-header"><div><p class="eyebrow">CUSTOMIZE HOME</p><h2 id="widgetCatalogTitle">Add Widget</h2><p>Only widgets inside your current permission scope are shown.</p></div><button class="modal-close-button" type="button" data-widget-catalog-close aria-label="Close">×</button></header>
+    <header class="erp-modal-header"><div><p class="eyebrow">CUSTOMIZE ANALYTICS</p><h2 id="widgetCatalogTitle">Add Widget</h2><p>Only widgets inside your current permission scope are shown.</p></div><button class="modal-close-button" type="button" data-widget-catalog-close aria-label="Close">×</button></header>
     <div class="erp-modal-body smart-catalog-body"><label class="smart-catalog-search"><span>⌕</span><input id="widgetCatalogSearch" type="search" placeholder="Search widgets or modules" autocomplete="off"></label><div id="widgetCatalogGroups"></div></div>
     <footer class="erp-modal-footer"><div class="smart-catalog-limit">Maximum {{ dashboard_max_widgets }} active widgets, plus Quick Links.</div><button class="btn btn-secondary" type="button" data-widget-catalog-close>Close</button></footer>
   </div>
@@ -85,6 +82,5 @@ window.APEX_DASHBOARD_CONFIG={{ {
 </script>
 <script src="{{ url_for('static',filename='js/attention_configure.js') }}?v=0311" async data-module-optional></script>
 <script src="{{ url_for('static', filename='js/dashboard_analytics.js') }}?v=0312" async data-module-optional></script>
-<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=0327" async data-module-optional></script>
-{% endif %}
+<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=0330" async data-module-optional></script>
 {% endblock %}

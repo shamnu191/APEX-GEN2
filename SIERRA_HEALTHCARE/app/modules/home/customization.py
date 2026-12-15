@@ -57,7 +57,7 @@ CHART_TYPES = ("LINE", "BAR", "GROUPED_BAR", "STACKED_BAR", "PERCENT_STACKED_BAR
 def dashboard_storage_ready() -> bool:
     """Return whether the additive per-user dashboard preference schema exists.
 
-    Home must remain usable when a code update is started before Alembic has
+    Analytics must remain usable when a code update is started before Alembic has
     been upgraded.  The dashboard can render its permission-aware default
     layout without these preference tables; only Save/Reset require them.
     """
@@ -82,7 +82,7 @@ def dashboard_storage_ready() -> bool:
         return ready
     except Exception:
         # Do not convert a missed preference migration into a post-login 500.
-        # Other canonical Home queries will still surface a genuine database
+        # Other canonical Analytics queries will still surface a genuine database
         # outage rather than being silently hidden here.
         db.session.rollback()
         return False
@@ -454,7 +454,7 @@ def authorized_catalog(user, perms: dict[str, bool] | None = None) -> list[dict]
 
 
 def _default_widget_keys(user, perms, identity) -> list[str]:
-    """Build a permission-aware default Home without treating any analytics slot as permanent.
+    """Build a permission-aware default Analytics without treating any analytics slot as permanent.
 
     Role labels are used only as a preference hint after permission checks; the
     actual widget availability remains permission/scope driven.
@@ -479,7 +479,7 @@ def _default_widget_keys(user, perms, identity) -> list[str]:
 
     keys = [key for key in candidates if key in widget_registry(user) and widget_authorized(user, widget_registry(user)[key], perms)]
 
-    # Pick two authorized complementary analytics for the default Home only.
+    # Pick two authorized complementary analytics for the default Analytics only.
     analytics_candidates: list[str] = []
     if profile is not None or perms.get("operations_order_tracking"):
         analytics_candidates.extend(["po_quantity_status", "item_requirement_vs_available", "operations_multi_series", "item_demand"])
@@ -567,19 +567,18 @@ def _spec_from_definition(definition: WidgetDefinition, *, position: int, perms:
 
 def dashboard_specs(user, perms=None, identity=None, *, storage_ready: bool | None = None) -> tuple[list[dict], bool]:
     perms = perms or _dashboard_permission_map(user)
-    identity = identity or dashboard_identity(user, perms)
     if storage_ready is None:
         storage_ready = dashboard_storage_ready()
     if not storage_ready:
-        specs = [_spec_from_definition(widget_registry(user)[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)]
+        specs = [_spec_from_definition(widget_registry(user)[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity or dashboard_identity(user, perms)), 1)]
         return specs, False
     layout = db.session.execute(select(UserDashboardLayout).where(UserDashboardLayout.user_id == int(user.id))).scalar_one_or_none()
-    if has_request_context() and request.endpoint == "home.dashboard":
-        # Share the already-read UI settings with the launcher context for
+    if has_request_context() and request.endpoint == "home.analytics":
+        # Share UI settings with the launcher context for
         # this render only. Nothing here participates in authorization.
         setattr(g, f"presentation_preferences_{user.id}", (layout.ui_preferences if layout else None) or {})
     if layout is None or not layout.widgets:
-        specs = [_spec_from_definition(widget_registry(user)[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)]
+        specs = [_spec_from_definition(widget_registry(user)[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity or dashboard_identity(user, perms)), 1)]
         return specs, False
     specs = []
     for row in _ordered_widget_rows(layout):
@@ -603,7 +602,7 @@ def dashboard_specs(user, perms=None, identity=None, *, storage_ready: bool | No
     # Do not mutate saved layouts on a read or discard other valid widgets.
     if not specs and all(_retired_life_widget(row.widget_key) for row in layout.widgets):
         return [_spec_from_definition(widget_registry(user)[key], position=i, perms=perms)
-                for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)], False
+                for i, key in enumerate(_default_widget_keys(user, perms, identity or dashboard_identity(user, perms)), 1)], False
     return specs[:MAX_TOTAL_WIDGETS], True
 
 
@@ -808,7 +807,7 @@ def _kpi_payload(service: DashboardDataService, definition: WidgetDefinition) ->
 
 
 def _quick_links_payload(user) -> dict:
-    """Home Quick Links honor stable, user-pinned shortcuts across rename/move."""
+    """Analytics Quick Links honor stable, user-pinned shortcuts across rename/move."""
     from SIERRA_HEALTHCARE.app.core.navigation import quick_launcher_modules
     links = []
     for destination in quick_launcher_modules(user, limit=8):
@@ -1309,23 +1308,8 @@ def build_custom_dashboard_context(user) -> dict:
     widgets = []
     for spec in specs:
         definition = registry[spec["widget_key"]]
-        # Quick links and configured shortcuts use the same independent,
-        # permission-checked fragment endpoint as other optional widgets.
-        if definition.key == "attention_required":
-            # A valid per-user summary can render immediately. Never start
-            # business aggregates, resolve missed events or wait on a rebuild
-            # in the shell. A cache failure is isolated to the deferred card.
-            from .attention import attention_payload
-            try:
-                cached = attention_payload(user, cache_only=True)
-            except Exception:
-                from flask import current_app
-                current_app.logger.warning("Home summary cache unavailable. Deferring authorized widget.")
-                db.session.rollback()
-                cached = None
-            if cached is not None:
-                widgets.append({"definition": asdict(definition), "spec": spec, "data": cached})
-                continue
+        # The fragment endpoint owns the summary cache. The shell never
+        # reads it for an unseen widget or waits for a business query.
         widgets.append({"definition": asdict(definition), "spec": spec,
                         "data": {"kind": "loading", "on_demand": bool(
                             definition.chart_types or definition.widget_type not in
@@ -1337,7 +1321,7 @@ def build_custom_dashboard_context(user) -> dict:
             "widget_catalog": authorized_catalog(user, perms), "dashboard_options": {},
             "dashboard_max_widgets": MAX_ACTIVE_WIDGETS, "dashboard_storage_ready": storage_ready,
             "dashboard_storage_message": None if storage_ready else
-                "Dashboard customization storage is not upgraded yet. Home is using the permission-aware default layout until the latest database migration is applied."}
+                "Dashboard customization storage is not upgraded yet. Analytics is using the permission-aware default layout until the latest database migration is applied."}
 
 
 def dashboard_filter_options(user, widget_key, kind, query="", selected_id=None):
@@ -1518,16 +1502,16 @@ def validate_widget_spec(user, raw: dict, position: int, perms=None) -> dict:
 def save_layout(user, widgets: list[dict]) -> list[dict]:
     _lock_dashboard_user(user)
     if not isinstance(widgets,list): raise ValueError("Dashboard widgets must be a list.")
-    if not widgets: raise ValueError("Keep at least one Home widget.")
+    if not widgets: raise ValueError("Keep at least one Analytics widget.")
     if len(widgets)>MAX_TOTAL_WIDGETS: raise ValueError("Dashboard layout contains too many widget entries.")
     keys=[str(row.get("widget_key") or "").strip() for row in widgets if isinstance(row,dict)]
     data_widget_count=sum(1 for key in keys if key in widget_registry(user) and widget_registry(user)[key].widget_type != "QUICK_LINK")
-    if data_widget_count>MAX_ACTIVE_WIDGETS: raise ValueError(f"Home supports a maximum of {MAX_ACTIVE_WIDGETS} active widgets. Quick Links does not count toward this limit.")
+    if data_widget_count>MAX_ACTIVE_WIDGETS: raise ValueError(f"Analytics supports a maximum of {MAX_ACTIVE_WIDGETS} active widgets. Quick Links does not count toward this limit.")
     counts: dict[str, int] = {}
     for key in keys:
         counts[key] = counts.get(key, 0) + 1
     duplicated_singletons = [key for key, count in counts.items() if count > 1 and key in widget_registry(user) and not widget_registry(user)[key].allow_multiple]
-    if duplicated_singletons: raise ValueError("This Home widget supports only one instance: " + ", ".join(widget_registry(user)[key].title for key in duplicated_singletons))
+    if duplicated_singletons: raise ValueError("This Analytics widget supports only one instance: " + ", ".join(widget_registry(user)[key].title for key in duplicated_singletons))
     perms=_dashboard_permission_map(user); validated=[validate_widget_spec(user,raw,i,perms) for i,raw in enumerate(widgets,1)]
     previous_specs, _ = dashboard_specs(user, perms=perms)
     previous_by_instance = {spec["instance_key"]: spec for spec in previous_specs}
@@ -1554,7 +1538,7 @@ def save_layout(user, widgets: list[dict]) -> list[dict]:
         if instance.startswith("db-"):
             row = existing.get(instance)
             if row is None or row.widget_key != spec["widget_key"]:
-                raise ValueError("A saved widget has changed. Refresh Home before saving.")
+                raise ValueError("A saved widget has changed. Refresh Analytics before saving.")
             retained.add(instance)
     for instance, row in existing.items():
         if instance not in retained:
@@ -1633,7 +1617,7 @@ def saved_widget_spec(user, raw, *, perms=None):
     instance = str(raw.get("instance_key") or "")
     match = next((spec for spec in specs if spec["instance_key"] == instance), None)
     if match is None or match["widget_key"] != raw.get("widget_key"):
-        raise ValueError("This widget has changed or is not saved. Apply its configuration or reload Home first.")
+        raise ValueError("This widget has changed or is not saved. Apply its configuration or reload Analytics first.")
     return validate_widget_spec(user, match, match["position"], perms)
 
 
@@ -1657,7 +1641,7 @@ def configure_widget(user, raw):
             db.session.flush()
     is_new = previous is None
     if is_new and not instance.startswith("draft-"):
-        raise ValueError("This widget has changed. Reload Home before applying its configuration.")
+        raise ValueError("This widget has changed. Reload Analytics before applying its configuration.")
     if previous is not None and previous["widget_key"] != raw.get("widget_key"):
         raise ValueError("Widget identity does not match its saved configuration.")
     if previous is not None:
@@ -1671,9 +1655,9 @@ def configure_widget(user, raw):
         if definition is None or not widget_authorized(user, definition, perms):
             raise PermissionError("This widget is outside your current permissions.")
         if len(all_rows) >= MAX_TOTAL_WIDGETS or (definition.widget_type != "QUICK_LINK" and sum(widget_registry(user).get(row_key(row), definition).widget_type != "QUICK_LINK" for row in all_rows) >= MAX_ACTIVE_WIDGETS):
-            raise ValueError("Save your layout changes before adding another widget; Home has reached its widget limit.")
+            raise ValueError("Save your layout changes before adding another widget; Analytics has reached its widget limit.")
         if not definition.allow_multiple and any(row_key(row) == definition.key for row in all_rows):
-            raise ValueError("This widget already exists in your saved Home.")
+            raise ValueError("This widget already exists on your Analytics dashboard.")
         position = len(existing) + 1
         if position > MAX_TOTAL_WIDGETS:
             raise ValueError("Save your layout changes before adding another widget.")
@@ -1701,7 +1685,7 @@ def configure_widget(user, raw):
     else:
         row = next((row for row in layout.widgets if f"db-{row.id}" == target_instance), None)
         if row is None:
-            raise ValueError("This widget has changed. Reload Home before applying its configuration.")
+            raise ValueError("This widget has changed. Reload Analytics before applying its configuration.")
         for key in CONFIG_WIDGET_FIELDS:
             setattr(row, key, spec.get(key))
     db.session.flush()

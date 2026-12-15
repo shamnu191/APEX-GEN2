@@ -11,7 +11,7 @@
       <a href="{{ workspace_home_url }}"{% if request.endpoint in ('home.dashboard','workspaces.life_home') %} aria-current="page"{% endif %}>Home</a>
       {% if aurora_nav.active %}
         <span aria-hidden="true">/</span>
-        {% if request.endpoint == 'auth.module_hub' %}<strong aria-current="page">{{ aurora_nav.active.name }}</strong>
+        {% if request.endpoint in ('auth.module_hub', 'home.analytics') %}<strong aria-current="page">{{ aurora_nav.active.name }}</strong>
         {% else %}<a href="{{ workspace_url_for(aurora_nav.active.landing_endpoint, **aurora_nav.active.landing_kwargs) }}" title="Open {{ aurora_nav.active.name }}{% if aurora_nav.active.landing_endpoint == 'auth.module_hub' %} submodules{% endif %}">{{ aurora_nav.active.name }}</a><span aria-hidden="true">/</span><strong aria-current="page">{{ current_page_title }}</strong>{% endif %}
       {% elif request.endpoint not in ('home.dashboard','workspaces.life_home') %}<span aria-hidden="true">/</span><strong aria-current="page">{{ current_page_title }}</strong>{% endif %}
     </nav>

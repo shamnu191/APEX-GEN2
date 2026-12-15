@@ -14,6 +14,20 @@ bp=Blueprint('table_layouts',__name__,url_prefix='/ui/table-layouts',template_fo
 @bp.after_request
 def private_response(response):
     response.headers['Cache-Control']='no-store, private'
+    # Presentation-only responses may use the browser's private HTTP cache.
+    # The existing route always resolves live user/table permissions before
+    # comparing the representation. A 304 is never an authorization shortcut.
+    if (request.endpoint in {'table_layouts.configuration','table_layouts.personal_configuration'}
+            and request.method == 'GET' and response.status_code == 200 and response.is_json):
+        from hashlib import sha256
+        from flask import g
+        scope = (g.get('apex_verified_identity'), current_app.config.get('APPLICATION_WORKSPACE'),
+                 str(current_user.id), getattr(current_user, 'auth_version', None))
+        tag = sha256(repr(scope).encode() + response.get_data()).hexdigest()
+        response.headers['Cache-Control']='private, no-cache, must-revalidate'
+        response.vary.add('Cookie')
+        response.set_etag(tag)
+        response.make_conditional(request)
     return response
 
 @bp.get('/')

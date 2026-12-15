@@ -51,7 +51,15 @@
   let leaving = false;
   const cancelWidgetLoad = instance => {
     const active = widgetRequests.get(instance);
-    if (active) { widgetRequests.delete(instance); active.controller.abort(); }
+    if (!active) return;
+    widgetRequests.delete(instance);
+    active.controller.abort();
+    const node = widgetNode(instance);
+    node?.removeAttribute('aria-busy');
+    node?.querySelectorAll('[data-widget-refresh]').forEach(button => {
+      button.disabled = false;
+      if (button.dataset.beforeRead) button.textContent = button.dataset.beforeRead;
+    });
   };
 
   const escapeHtml = value => String(value ?? '').replace(/[&<>'"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
@@ -114,9 +122,10 @@
     if (!document.querySelector('.erp-modal.open')) document.body.classList.remove('modal-open');
   };
   const api = async (url, optionsArg = {}) => {
+    if (leaving) throw new DOMException('Page closed', 'AbortError');
     const method = String(optionsArg.method || 'GET').toUpperCase();
     const headers = {Accept: 'application/json', ...(optionsArg.headers || {}),
-      'X-APEX-Home-Scope': root.dataset.workspaceHome + '/' + document.body.dataset.sidebarUser};
+      'X-APEX-Home-Scope': root.dataset.analyticsWorkspace + '/' + document.body.dataset.sidebarUser};
     if (method !== 'GET') {
       headers['Content-Type'] = 'application/json';
       if (csrf) headers['X-CSRFToken'] = csrf;
@@ -142,7 +151,7 @@
       catalogByKey.clear();
       data.catalog.forEach(def => catalogByKey.set(def.key, def));
       // Only navigation presentation changes here: retain widget IDs, order,
-      // geometry and filters, and do not re-query any metric or reload Home.
+      // geometry and filters, and do not re-query any metric or reload Analytics.
       specs.forEach(spec => {
         const node = widgetNode(spec.instance_key);
         const link = node?.querySelector('[data-module-widget-link]');
@@ -252,7 +261,10 @@
     const requestState = {controller, promise: null};
     node.setAttribute('aria-busy', 'true');
     const demand = node.querySelector('[data-widget-refresh]');
-    if (demand && node.dataset.widgetDemand === '1') demand.textContent = 'Loading…';
+    if (demand && node.dataset.widgetDemand === '1') {
+      demand.dataset.beforeRead = demand.textContent;
+      demand.textContent = 'Loading…';
+    }
     node.querySelectorAll('[data-widget-refresh]').forEach(button => { button.disabled = true; });
     requestState.promise = (async () => {
       try {
@@ -275,9 +287,22 @@
     widgetRequests.set(instance, requestState);
     return requestState.promise;
   };
+  let observingCount = false;
   const drainWidgets = () => {
-    if (leaving || document.hidden) return;
-    while (activeWidgets < 2 && deferredQueue.length) {
+    if (leaving || document.hidden || !deferredQueue.length) return;
+    // The existing server grants two optional reads per four-thread worker.
+    // Start rendering immediately. If the notification badge is already
+    // using one slot, release the second widget as soon as that read ends.
+    const activity = window.ApexActivityCenter;
+    const sharing = activity?.counting && typeof activity.whenCountSettles === 'function';
+    if (sharing && !observingCount) {
+      observingCount = true;
+      activity.whenCountSettles(() => {
+        observingCount = false;
+        drainWidgets();
+      });
+    }
+    while (activeWidgets < (sharing ? 1 : 2) && deferredQueue.length) {
       const {instance, manual} = deferredQueue.shift();
       const node = widgetNode(instance);
       if (!node || widgetRequests.has(instance)) continue;
@@ -345,8 +370,8 @@
   const addWidget = async key => {
     const def = catalogByKey.get(key);
     if (!def) return showMessage('That widget is no longer available for your account.', 'error');
-    if (def.widget_type !== 'QUICK_LINK' && dataWidgetCount() >= Number(cfg.maxWidgets || 12)) return showMessage(`Home supports a maximum of ${cfg.maxWidgets || 12} active widgets. Quick Links does not count toward this limit.`, 'error');
-    if (!def.allow_multiple && findInstancesByKey(key).length) return showMessage('That widget is already on your Home.', 'error');
+    if (def.widget_type !== 'QUICK_LINK' && dataWidgetCount() >= Number(cfg.maxWidgets || 12)) return showMessage(`Analytics supports a maximum of ${cfg.maxWidgets || 12} active widgets. Quick Links does not count toward this limit.`, 'error');
+    if (!def.allow_multiple && findInstancesByKey(key).length) return showMessage('That widget is already on your Analytics dashboard.', 'error');
     const spec = {
       id: null,
       instance_key: nextInstanceKey(key),
@@ -396,7 +421,7 @@
   };
 
   const removeWidget = instance => {
-    if (specs.length <= 1) return showMessage('Keep at least one Home widget.', 'error');
+    if (specs.length <= 1) return showMessage('Keep at least one Analytics widget.', 'error');
     const spec = findSpec(instance), def = definitionForSpec(spec);
     specs = specs.filter(row => row.instance_key !== instance);
     cancelWidgetLoad(instance);
@@ -853,25 +878,25 @@
         syncGridOrder(); queueDeferredWidgets();
       }
       setEditMode(false);
-      showMessage(data.message || 'Home saved.', 'success');
+      showMessage(data.message || 'Analytics saved.', 'success');
     } catch (error) {
-      showMessage(error.message || 'Unable to save Home.', 'error');
+      showMessage(error.message || 'Unable to save Analytics.', 'error');
     } finally {
       saveButton.disabled = false; saveButton.textContent = 'Save Layout';
     }
   };
   const resetLayout = async () => {
-    if (!window.erpConfirm) return showMessage('Custom confirmation service is unavailable; Home was not reset.', 'error');
-    const approved = await window.erpConfirm({title:'Reset Home to Default?', message:'Your personal widget layout and saved analytics filters will be cleared. ERP business data is not affected.', detail:'The permission-aware default Home will be restored for your account only.', confirmText:'Reset Home', cancelText:'Keep Current Home'});
+    if (!window.erpConfirm) return showMessage('Custom confirmation service is unavailable; Analytics was not reset.', 'error');
+    const approved = await window.erpConfirm({title:'Reset Analytics to Default?', message:'Your personal widget layout and saved analytics filters will be cleared. ERP business data is not affected.', detail:'Your account will use the default layout for your permissions.', confirmText:'Reset Analytics', cancelText:'Keep Current Layout'});
     if (!approved) return;
     resetButton.disabled = true;
     try {
       const data = await api(cfg.resetUrl, {method:'POST', body:'{}'});
-      showMessage(data.message || 'Home reset.', 'success');
-      if (!Array.isArray(data.widgets) || typeof data.html !== 'string') throw Error('The default Home layout could not be displayed.');
+      showMessage(data.message || 'Analytics reset.', 'success');
+      if (!Array.isArray(data.widgets) || typeof data.html !== 'string') throw Error('The default Analytics layout could not be displayed.');
       const fragment = document.createElement('div'); fragment.innerHTML = data.html;
       const markup = new Map([...fragment.querySelectorAll('.smart-widget')].map(node => [node.dataset.widgetInstance, node.outerHTML]));
-      if (data.widgets.some(spec => !markup.has(spec.instance_key))) throw Error('The default Home layout is incomplete.');
+      if (data.widgets.some(spec => !markup.has(spec.instance_key))) throw Error('The default Analytics layout is incomplete.');
       for (const instance of widgetRequests.keys()) cancelWidgetLoad(instance);
       deferredQueue.splice(0);
       initialSpecs.splice(0, initialSpecs.length, ...deepCopy(data.widgets));
@@ -881,7 +906,7 @@
       const clean = new URL(location.href); clean.searchParams.delete('reset'); clean.searchParams.delete('edit');
       history.replaceState(history.state, '', clean.pathname + clean.search + clean.hash);
     } catch (error) {
-      showMessage(error.message || 'Unable to reset Home.', 'error');
+      showMessage(error.message || 'Unable to reset Analytics.', 'error');
     } finally { resetButton.disabled = false; }
   };
 
@@ -889,13 +914,18 @@
     const spec = findSpec(instance); if (!spec) return;
     const original = button.textContent; button.disabled = true; button.textContent = 'Preparing…';
     try {
-      const headers = {'Content-Type':'application/json'}; if (csrf) headers['X-CSRFToken'] = csrf;
-      const response = await fetch(cfg.excelUrl, {method:'POST', credentials:'same-origin', cache:'no-store', headers, body:JSON.stringify({...deepCopy(spec), position:1})});
+      const headers = {'Content-Type':'application/json',
+        'X-APEX-Home-Scope':root.dataset.analyticsWorkspace + '/' + document.body.dataset.sidebarUser};
+      if (csrf) headers['X-CSRFToken'] = csrf;
+      const response = await fetch(cfg.excelUrl, {method:'POST', signal:pageReads.signal, credentials:'same-origin', cache:'no-store', headers, body:JSON.stringify({...deepCopy(spec), position:1})});
+      if (response.redirected || response.headers.get('Content-Type')?.includes('text/html')) {
+        throw new Error('Sign in again before downloading this report.');
+      }
       if (!response.ok) { const err = await response.json().catch(() => ({})); throw new Error(err.error || `Excel export failed (HTTP ${response.status}).`); }
       const blob = await response.blob(); const disposition = response.headers.get('Content-Disposition') || '';
       const match = disposition.match(/filename\*?=(?:UTF-8''|\")?([^\";]+)/i); const filename = match ? decodeURIComponent(match[1].replace(/\"/g,'')) : 'APEX_Analytics.xlsx';
       const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href=url; a.download=filename; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
-    } catch (error) { showMessage(error.message || 'Unable to generate Excel.', 'error'); }
+    } catch (error) { if (error.name !== 'AbortError') showMessage(error.message || 'Unable to generate Excel.', 'error'); }
     finally { button.disabled = false; button.textContent = original; }
   };
   const renderDetail = detail => {

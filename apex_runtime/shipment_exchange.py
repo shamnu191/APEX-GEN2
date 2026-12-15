@@ -175,15 +175,29 @@ def _deliver_one(event_id, *, fail_after_apply=False):
         result = row.result_payload
         session.rollback()
         return {"status": "duplicate", "event_id": event_id, "result": result, "pending": False}
-    row.attempts += 1
+    # Do not hold a database lock or a web pool slot during signed I/O.
+    # A simultaneous interactive retry can only replay the same inbox result.
+    envelope, signature = row.payload, row.signature
+    session.rollback()
     try:
         remote = import_module(package + ".federation.transport").remote_call
-        response = remote("events", {"envelope": row.payload, "signature": row.signature})
+        response = remote("events", {"envelope": envelope, "signature": signature})
         if response.get("event_id") != event_id or response.get("status") not in {"delivered", "duplicate"} or not isinstance(response.get("result"), dict):
             raise RuntimeError("The destination did not acknowledge the shipment operation.")
         if fail_after_apply:
             raise RuntimeError("Simulated lost shipment acknowledgement after destination commit.")
         result = response["result"]
+        row = session.scalar(select(models.IntercompanyOutbox).where(
+            models.IntercompanyOutbox.event_id == event_id).with_for_update()
+            .execution_options(populate_existing=True))
+        if row is None or row.signature != signature or row.payload != envelope:
+            raise RuntimeError("Shipment event changed before acknowledgement.")
+        if row.acknowledged_at:
+            result = row.result_payload
+            session.rollback()
+            return {"status": "duplicate", "event_id": event_id, "result": result, "pending": False}
+        row.attempts += 1
+        row.retry_after = None
         with session.begin_nested():
             _handler(package, workspace).apply_ack(session, row.payload, result)
         row.result_payload = result
@@ -197,7 +211,9 @@ def _deliver_one(event_id, *, fail_after_apply=False):
         session.rollback()
         row = session.scalar(select(models.IntercompanyOutbox).where(models.IntercompanyOutbox.event_id == event_id).with_for_update())
         if row and not row.acknowledged_at:
+            from .order_delivery import retry_time
             row.attempts += 1
+            row.retry_after = retry_time(row.attempts, import_module(package + ".core.timezone").utcnow())
             row.last_error = (str(error)[:400] if isinstance(error, (ValueError, RuntimeError)) else
                               type(error).__name__ + ": shipment synchronization remains pending; retry the existing operation.")
             session.commit()

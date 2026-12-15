@@ -37,10 +37,10 @@ envs:
   # APEX 0272: preserve reviewed bounded upload and database timeout defaults.
   - key: DB_POOL_TIMEOUT
     scope: RUN_TIME
-    value: "30"
+    value: "5"
   - key: DB_CONNECT_TIMEOUT
     scope: RUN_TIME
-    value: "15"
+    value: "5"
   - key: APEX_IMPORT_UPLOAD_SECONDS
     scope: RUN_TIME
     value: "55"

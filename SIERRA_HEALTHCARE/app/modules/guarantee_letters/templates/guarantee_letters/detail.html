@@ -1,7 +1,7 @@
 {% extends 'layouts/base.html' %}{% block content %}
-<link rel="stylesheet" href="{{ url_for('static',filename='css/workflow0216.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/guarantee_letters_0321.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/workflow0216.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/guarantee_letters_0321.css') }}?v=0330">
 <section class="wf-page gl-page" id="glWorkspace" data-gl-mode="detail" data-gl-base="{{ url_for('guarantee_letters.index') }}" data-actor="{{ current_user.id }}">
 <a class="btn btn-secondary" id="glBackRegister" href="{{ url_for('guarantee_letters.index') }}">← GL Created</a><div class="wf-error" id="glError" hidden role="alert"></div><div id="glPreview">{% include 'guarantee_letters/_preview.html' %}</div>
 {% include 'guarantee_letters/_popup.html' %}
-</section><script src="{{ url_for('static',filename='js/guarantee_letters_0321.js') }}?v=0321" defer></script>
+</section><script src="{{ url_for('static',filename='js/guarantee_letters_0321.js') }}?v=0330" defer></script>
 {% endblock %}

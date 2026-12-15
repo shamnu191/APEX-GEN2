@@ -191,17 +191,19 @@ def install(combined):
             active = False
             for workspace, app in workspaces:
                 try:
-                    with app.app_context():
-                        check = app.extensions.get("apex_schema_check")
-                        if check is None or not check.verified():
+                    from .traffic_control import background_slot
+                    with background_slot(app) as admitted:
+                        if not admitted:
                             continue
-                        engine = _source(workspace == "life").db.engine
-                        if engine.pool.checkedout() >= engine.pool.size():
-                            continue
-                        active |= bool(refresh(workspace, engine))
+                        with app.app_context():
+                            check = app.extensions.get("apex_schema_check")
+                            if check is None or not check.verified():
+                                continue
+                            engine = _source(workspace == "life").db.engine
+                            active |= bool(refresh(workspace, engine, limit=128))
                 except Exception as exc:
                     log.warning("%s stock verification deferred (%s).", workspace, type(exc).__name__)
-            time.sleep(0.5 if active else 12)
+            time.sleep(1 if active else 12)
 
     combined._stock_worker = threading.Thread(target=run, daemon=True, name="apex-stock-verifier")
     combined._stock_worker.start()

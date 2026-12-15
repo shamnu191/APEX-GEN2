@@ -443,6 +443,16 @@ def install_windows(app):
                 fields=[],sources=sorted(set(sources + dependencies)),authorization='Life grants, line and customer scope',read_only=True,
                 page=True,requires_window_authorization=True))
 
+    # Only label/unit/BOM master pickers; never material availability or stock.
+    if 'flow.master_lookup' in app.view_functions:
+        register_dataset(app, 'life', dict(key='flow.master_lookup', endpoint='flow.master_lookup',
+            methods=['GET'], format='json', fields=['results','more','id','code','name','symbol','display',
+                'label','text','kind','is_custom','source_standard','source_revision','unit','units',
+                'source','conversion','factor'], sources=['items','suppliers','flow_item','flow_conversion',
+                'item_measurement_units','item_measurement_unit_aliases'],
+            authorization='Current Life master/BOM permissions and exact picker path', read_only=True,
+            page=False, requires_window_authorization=True))
+
 
 
 def require_parent_visibility(actor, po_id):

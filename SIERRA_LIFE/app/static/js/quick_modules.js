@@ -534,7 +534,7 @@
     if (ownerBlocked) return Promise.resolve();
     if (!hasSavedState) return refresh(restorePosition);
     if (checkFlight) return checkFlight;
-    if (!force && Date.now() - checkedAt < 15000) return Promise.resolve();
+    if (!force && catalogFresh && !cache?.read()?.needs_check) return Promise.resolve();
     const epoch = lifecycle;
     const url = new URL(urls.state, location.href);
     url.searchParams.set('check', '1');
@@ -728,7 +728,7 @@
     if (ignoreClick && event.detail !== 0) { ignoreClick = false; return; }
     ignoreClick = false;
     if (opened) close();
-    else { opened = true; draw(); void checkCurrent(true); }
+    else { opened = true; draw(); if (!catalogFresh || cache?.read()?.needs_check) void checkCurrent(); }
   });
   toggle.addEventListener('keydown', event => {
     if (ownerBlocked || !hasSavedState || loading || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
@@ -743,7 +743,7 @@
   });
   gear.addEventListener('click', async () => {
     if (ownerBlocked || saving || loading || !catalogFresh) return;
-    await checkCurrent();
+    if (cache?.read()?.needs_check) await checkCurrent();
     if (ownerBlocked || !opened || saving || loading || !catalogFresh) return;
     editing = true;
     draft = [...keys];
@@ -852,6 +852,7 @@
       position = {...savedPosition};
       checkedAt = restored.checked_at || 0;
       checkedCatalogRevision = restored.validated_catalog_revision || '';
+      catalogFresh = true;
     } else catalogFresh = false;
   } catch (_) { return; }
   dock.dataset.initialized = 'true';
@@ -863,8 +864,8 @@
     if (event.key !== cache.key || !event.newValue) return;
     const latest = cache.read();
     if (!latest) return;
-    if (latest.needs_check) { void checkCurrent(true, !opened); return; }
-    applyShortcuts(latest);
+    if (latest.validated_catalog_revision !== cache.metadata.catalog_revision) { void checkCurrent(true, !opened); return; }
+    applyShortcuts({...latest, needs_check:false});
     adoptPosition(latest, !opened);
     draw();
   });

@@ -5,7 +5,7 @@ const $=id=>document.getElementById(id),base=root.dataset.glBase,mode=root.datas
 const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';
 const MAX=9223372036854775807n;
 let step=1,po=null,lines=new Map(),review=null,busy=false,pending=null,linkId=null,parentReview=null;
-let poQuery='',lineQuery='',batchQuery='',batchPage=1,batchSize=10,previewSequence=0;
+let poQuery='',lineQuery='',batchQuery='',batchPage=1,batchSize=10;
 const err=(error,popup=false)=>{const box=$(popup?'glPopupError':'glError');box.textContent=error.message||String(error);box.hidden=false;};
 const clearError=()=>{for(const id of ['glError','glPopupError']){const e=$(id);if(e){e.hidden=true;e.textContent='';}}};
 const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=String(text);if(cls)n.className=cls;return n;};
@@ -133,14 +133,144 @@ $('glCompletionForm').addEventListener('submit',event=>{event.preventDefault();c
 $('glPopupCancel').onclick=closePopup;$('glPopupClose').onclick=closePopup;
 for(const id of ['glASNNumber','glASNStatus','glDeliveryDate','glProforma'])$(id).addEventListener('input',()=>{if(!pending){resetParentReview();popupDateRule();}else err(Error('The previous save is awaiting confirmation. Retry Confirm using its original values.'),true);});
 root.addEventListener('click',guard(async event=>{
- const add=event.target.closest('[data-gl-add]');if(add){openPopup(add.dataset.glAdd,add.dataset.proforma||'');return;}
- const card=event.target.closest('[data-gl-select]');if(card){
-  const sequence=++previewSequence;const response=await fetch(base+encodeURIComponent(card.dataset.glSelect)+'/preview',{credentials:'same-origin',headers:{'X-APEX-Preview':'1'}});if(!response.ok)throw Error('This GL is no longer available in your authorized scope.');const html=await response.text();if(sequence!==previewSequence)return;
-  $('glPreview').innerHTML=html;for(const c of root.querySelectorAll('[data-gl-select]'))c.setAttribute('aria-pressed',String(c===card));return;
- }
+ const add=event.target.closest('[data-gl-add]');if(add){
+  if(pending&&pending.path!==add.dataset.glAdd+'/add-asn'){
+   err(Error('An earlier ASN save has an unknown outcome. Reopen the original GL before retrying.'));return;
+  }
+  openPopup(add.dataset.glAdd,add.dataset.proforma||'');return;}
  const cancel=event.target.closest('[data-gl-void]');if(cancel){const reason=window.prompt('Authorized GL void reason. Any linked ASN remains unchanged.');if(reason===null)return;await api(cancel.dataset.glVoid+'/void',{reason,request_key:key()});window.location.reload();}
 }));
-if(mode==='register'){$('glViewToggle').onclick=()=>{const table=$('glTableView'),show=table.hidden;table.hidden=!show;$('glCardView').hidden=show;$('glViewToggle').textContent=show?'Card view':'Table view';};const selected=new URLSearchParams(window.location.search).get('gl');if(selected)root.querySelector('[data-gl-select="'+CSS.escape(selected)+'"]')?.click();}
+// A selection owns both its request and the controls in the right pane.
+// Never reuse a response across selections, including A → B → A.
+let activePreview=null;
+function stopPreview(){
+ const active=activePreview;
+ activePreview=null;
+ if(!active)return;
+ cancelAnimationFrame(active.frame);
+ clearTimeout(active.timer);
+ active.controller.abort();
+}
+function previewFailure(status){
+ if(status===401)return ['Your session has expired or requires attention. Sign in again to view this GL.',false];
+ if(status===403)return ['You do not have permission to view this GL or all of its Sales PO lines.',false];
+ if(status===404||status===410)return ['This GL could not be found. Check the current register.',false];
+ if([408,504,522,524].includes(status))return ['The server took too long to return the GL.',true];
+ if(status===429||status===503)return ['The server is busy or unavailable. Please retry shortly.',true];
+ if(status>=500)return ['The server could not load this GL (HTTP '+status+').',true];
+ if(status===409)return ['The workspace or database is temporarily unavailable. Reopen Healthcare if this continues.',true];
+ if(status)return ['The preview request was rejected (HTTP '+status+').',false];
+ return ['Connection lost while loading the GL. Check your connection and retry.',true];
+}
+function showPreviewError(active,[message,retryable]){
+ if(activePreview!==active||active.failed)return;
+ const panel=$('glPreview'),box=node('div',null,'gl-preview-message'),text=node('p',message);
+ box.setAttribute('role','alert');box.append(text);
+ if(retryable){
+  const retry=node('button','Retry','btn btn-secondary');
+  retry.type='button';retry.id='glRetry-'+active.id;
+  retry.onclick=()=>{if(activePreview===active)selectLetter(active.card,true);};
+  box.append(retry);
+ }
+ panel.setAttribute('aria-busy','false');panel.replaceChildren(box);
+ active.failed=true;
+}
+// All authorized lines arrive together in one immutable document fragment.
+// Keep large letters off the live layout tree until the user opens a range.
+// Direct detail and PDF output always include the full document.
+function prepareLines(record,id){
+ const table=record.querySelector('.gl-lines'),body=table?.tBodies[0],size=40;
+ if(!body||body.rows.length<=size)return;
+ const lines=Array.from(body.rows),controls=node('div',null,'gl-pager');
+ const prev=node('button','Previous','btn btn-ghost'),next=node('button','Next','btn btn-ghost');
+ const range=node('span');range.setAttribute('aria-live','polite');
+ controls.id='glLinePages-'+id;
+ prev.id='glLinePrevious-'+id;next.id='glLineNext-'+id;
+ prev.type=next.type='button';controls.append(prev,range,next);
+ let offset=0;
+ function show(start){
+  offset=start;
+  const end=Math.min(offset+size,lines.length);
+  body.replaceChildren(...lines.slice(offset,end));
+  range.textContent='Rows '+(offset+1)+'–'+end+' of '+lines.length;
+  prev.disabled=!offset;next.disabled=end===lines.length;
+ }
+ prev.onclick=()=>show(offset-size);
+ next.onclick=()=>show(offset+size);
+ table.parentNode.before(controls);show(0);
+}
+async function readPreview(active){
+ if(activePreview!==active)return;
+ const {controller,id,card}=active;
+ active.timer=setTimeout(()=>{
+  controller.abort();
+  showPreviewError(active,previewFailure(408));
+ },15000);
+ try{
+  const response=await fetch(card.dataset.previewUrl,{
+   method:'GET',signal:controller.signal,cache:'no-store',credentials:'same-origin',mode:'same-origin',
+   redirect:'manual',erpSkipLoading:true,apexSkipBusinessCache:true,headers:{'X-APEX-Preview':'1','Accept':'text/html'}
+  });
+  if(activePreview!==active||active.failed)return;
+  if(response.type==='opaqueredirect'||response.redirected)return showPreviewError(active,previewFailure(401));
+  if(!response.ok)return showPreviewError(active,previewFailure(response.status));
+  const unexpected=['The server returned an unexpected GL preview. Please retry.',true];
+  if(response.status!==200||!/^text\/html(?:\s*;|$)/i.test(response.headers.get('Content-Type')||'')||
+     response.headers.get('X-APEX-Preview-Record')!=='gl:'+id||
+     response.headers.get('X-APEX-Workspace')!=='healthcare')return showPreviewError(active,unexpected);
+  const html=await response.text();
+  if(activePreview!==active||active.failed)return;
+  if(controller.signal.aborted)return showPreviewError(active,previewFailure(408));
+  const fragment=document.createElement('template');
+  fragment.innerHTML=html;
+  const record=fragment.content.firstElementChild;
+  if(fragment.content.childElementCount!==1||!record?.matches('article.gl-saved')||
+     record.dataset.glId!==id||record.id!=='glSaved-'+id||fragment.content.querySelector('script')){
+   return showPreviewError(active,unexpected);
+  }
+  const panel=$('glPreview');
+  prepareLines(record,id);
+  panel.replaceChildren(record);panel.setAttribute('aria-busy','false');
+ }catch(error){
+  if(activePreview===active)showPreviewError(active,previewFailure(controller.signal.aborted?408:0));
+ }finally{clearTimeout(active.timer);}
+}
+function selectLetter(card,retry=false){
+ if(activePreview?.card===card&&!retry&&!activePreview.failed)return;
+ const id=card.dataset.glSelect,panel=$('glPreview');
+ activePreview?.card.setAttribute('aria-pressed','false');
+ stopPreview();
+ const active=activePreview={card,id,controller:new AbortController()};
+ card.setAttribute('aria-pressed','true');
+ const message=node('p','Loading '+card.querySelector('strong').textContent+'…','gl-preview-message');
+ message.setAttribute('role','status');
+ panel.setAttribute('aria-busy','true');panel.replaceChildren(message);panel.scrollTop=0;
+ // Coalesce multiple keyboard/pointer selections within one paint.
+ active.frame=requestAnimationFrame(()=>readPreview(active));
+}
+if(mode==='register'){
+ $('glCards').addEventListener('click',event=>{
+  const card=event.target.closest('[data-gl-select]');
+  if(card)selectLetter(card);
+ });
+ $('glViewToggle').onclick=()=>{
+  const table=$('glTableView'),show=table.hidden;
+  if(show&&$('glTableTemplate'))table.replaceChildren($('glTableTemplate').content);
+  table.hidden=!show;$('glCardView').hidden=show;
+  $('glViewToggle').textContent=show?'Card view':'Table view';
+ };
+ const selected=new URLSearchParams(window.location.search).get('gl');
+ if(selected&&/^\d+$/.test(selected)){
+  const card=$('glCard-'+selected);
+  if(card)selectLetter(card);
+ }
+ window.addEventListener('pagehide',()=>{
+  stopPreview();$('glPreview').replaceChildren();
+ });
+ window.addEventListener('pageshow',event=>{
+  if(event.persisted){const card=$('glCards').querySelector('[aria-pressed=true]');if(card)selectLetter(card);}
+ });
+}
 if(mode==='create'){
  $('glPOSearchForm').onsubmit=event=>{event.preventDefault();poQuery=$('glPOSearch').value;guard(()=>loadPOs())();};
  $('glLineSearchForm').onsubmit=event=>{event.preventDefault();lineQuery=$('glLineSearch').value;guard(()=>loadLines())();};

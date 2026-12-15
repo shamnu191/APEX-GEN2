@@ -478,6 +478,9 @@ def create_app(config_class=Config):
         launcher_preference = launcher_settings(current_user) if current_user.is_authenticated else {"position": "CENTER", "design": "MODERN", "version": 0}
         from SIERRA_LIFE.app.core.quick_modules import bootstrap as quick_modules_settings
         quick_modules_preference = quick_modules_settings(current_user, request.endpoint, modules=nav_modules) if current_user.is_authenticated and not current_user.must_change_password else None
+        from apex_runtime.aurora_home import launcher_cards
+        home_cards = (launcher_cards(nav_modules, quick_modules_preference)
+                      if getattr(g, "rendering_launcher", False) and quick_modules_preference else ())
         return {
             "app_name": workspace["workspace_name"] if current_user.is_authenticated else "APEX Gen2",
             "nav_icon": render_icon,
@@ -485,7 +488,7 @@ def create_app(config_class=Config):
             "appearance_theme": appearance_theme,
             "navigation_launcher_mode": nav_mode == "MODULE_LAUNCHER",
             "launcher_preference": launcher_preference,
-            "quick_modules_state": quick_modules_preference,
+            "quick_modules_state": quick_modules_preference, "home_cards": home_cards,
             "navigation_modules": nav_modules,
             "quick_navigation_modules": quick_nav_modules,
             "sidebar_navigation_sections": sidebar_nav_sections,

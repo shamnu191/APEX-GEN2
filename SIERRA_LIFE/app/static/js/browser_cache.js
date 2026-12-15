@@ -1,4 +1,4 @@
-/* APEX centralized trusted-device business cache, build 0311.
+/* APEX centralized trusted-device business cache, build 0329: master/history windows only.
  * IndexedDB contains authorized read-only query windows. Every reuse first checks
  * the live authorization context. PostgreSQL transactions remain authoritative.
  * Only explicitly registered read policies can be persisted; writes are never
@@ -11,7 +11,7 @@
   const sessionUrl = config.sessionUrl || '/ui/browser-cache/session';
   const lookupBase = config.lookupBase || '/ui/browser-cache/lookup/';
   const logoutPath = config.logoutPath || '/auth/logout';
-  const DB_NAME = 'apex-gen2-approved-lookups', DB_VERSION = 2;
+  const DB_NAME = 'apex-gen2-approved-lookups', DB_VERSION = 3;
   const CAPACITIES_MB = Object.freeze([10,25,50,100,250,500,1024,2048,5120,10240]);
   const DEFAULT_MB = 10240, MAX_AGE = 24 * 60 * 60 * 1000;
   const nativeFetch = window.fetch.bind(window);
@@ -106,7 +106,7 @@
         if(signal?.aborted||endingSession||start!==epoch)throw abortError();
         try{
           const response=await nativeFetch(input,{...options,signal});
-          if(![502,503,504].includes(response.status)||i||response.headers.has('Retry-After')||
+          if(![502,503,504].includes(response.status)||i||(response.headers.has('Retry-After') && response.headers.get('X-APEX-Admission')!=='optional')||
              response.redirected||document.hidden||response.headers.get('X-APEX-Retry')==='never')return response;
           await response.body?.cancel().catch(()=>{});
         }catch(error){
@@ -114,7 +114,7 @@
              navigator.onLine===false||document.hidden)throw error;
         }
         stats.transientRetries++;
-        await new Promise(resolve=>setTimeout(resolve,140+Math.floor(Math.random()*100)));
+        await new Promise(resolve=>setTimeout(resolve,700+Math.floor(Math.random()*200)));
       }
     };
     if(registered)return attempt(options.signal);
@@ -219,8 +219,17 @@
   async function retainOnly(ctx) {
     const active = partition(ctx);
     if (retainedPartition === active) return;
+    // The marker is only a storage-maintenance hint. A window still requires
+    // the exact signed partition, checksum, age and live server authorization.
+    const ownerMarker='apex.cache.retained-owner.0329', scopeMarker='apex.cache.retained-scope.0329.'+ctx.workspace;
+    try {
+      if(localStorage.getItem(ownerMarker)===ownerKey(ctx) && localStorage.getItem(scopeMarker)===active){
+        retainedPartition=active;return;
+      }
+    }catch(_){}
     await sweep(row => row.owner!==ownerKey(ctx) || (row.workspace===ctx.workspace && row.partition!==active) || Date.now()-Number(row.validatedAt||0)>MAX_AGE);
     retainedPartition = active;
+    if(!storageFailed){try{localStorage.setItem(ownerMarker,ownerKey(ctx));localStorage.setItem(scopeMarker,active);}catch(_){}}
   }
   async function metadataUsage() {
     return await storage((_store,done,_metadata,accounting) => {
@@ -357,7 +366,7 @@
   }
   function requestError(message, status) { const error = Error(message); error.status = status; return error; }
   async function fetchBounded(url, headers = {}) {
-    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 7000);
+    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), url===sessionUrl?1800:7000);
     try {
       const response = await networkFetch(url, {credentials:'same-origin',cache:'no-store',erpSkipLoading:true,
         headers:{Accept:'application/json',...headers,'X-APEX-Workspace':workspace}, signal:controller.signal});
@@ -491,6 +500,9 @@
     const checkAbort = () => { if (options.signal?.aborted) throw new DOMException('Lookup cancelled.','AbortError'); };
     try {
       checkAbort(); const params = safeParams(dataset,supplied);
+      if (!context && !contextFlight && typeof options.fallback==='function' && !document.cookie.split(';').some(v=>v.trim()==='apex_business_cache_'+workspace+'=1')) {
+        stats.liveRequests++; try {const data=await options.fallback();checkAbort();return data;}catch(error){error.liveLookupAttempted=true;throw error;}
+      }
       // The lazy context only locates a private partition. It never grants
       // permission to display it. EVERY result below must first pass the current
       // server authorization on /lookup (or its existing live workflow endpoint).
@@ -584,7 +596,7 @@
     if(url.origin!==location.origin || url.username || url.password)return null;
     if(url.pathname===new URL(sessionUrl,location.href).pathname || url.pathname.startsWith(new URL(lookupBase,location.href).pathname))return null;
     for(const policy of businessPolicies(authorized)){
-      if(!policy.methods.includes(method))continue;
+      if(!policy.methods.includes(method) || (policy.facets_only && url.searchParams.get('_facets')!=='1'))continue;
       let patterns=policy.patterns||policy.endpoints||[policy.pattern||policy.path_regex||policy.path];
       if(!Array.isArray(patterns))patterns=[patterns];
       for(const entry of patterns){
@@ -749,8 +761,8 @@
         for(const policy of businessPolicies())if(groups.has(policy.dependency_group))names.add(policy.dataset);
       }
       if(names.size){
-        await invalidate([...names]);
-        if(groups.size)setTimeout(()=>void checkWatchedRevisions(),0);
+        void invalidate([...names]).catch(()=>{});
+        
       }
     }
     return response;
@@ -760,7 +772,7 @@
     const response=await fetchBusiness(url,options,true);
     if(!response.ok){let data;try{data=await response.json();}catch(_){}
       throw requestError(data?.error||data?.message||`The request failed (HTTP ${response.status}).`,response.status);}
-    if(options.watch)registerWatch(url,options,response);
+    // No background watcher: this response is current at its authorized read.
     return response.json();
   }
   async function fetchBusiness(input,options={},explicit=false) {
@@ -772,15 +784,15 @@
     const requestHeaders=new Headers(options.headers||source?.headers||{});
     const nativeOptions={...options};
     for(const key of ['onCached','onUpdated','cacheMode','watch'])delete nativeOptions[key];
-    const live=()=>networkFetch(input,nativeOptions).then(response=>observeResponse(response,method));
-    if(!publicPolicy || (method!=='GET' && !explicit) || requestHeaders.has('Authorization') || options.apexSkipBusinessCache)return live();
+    const live=()=>networkFetch(input, url.origin===location.origin && method==='GET' && !/\/static\//.test(url.pathname) && !/\/ui\/table-layouts\/(?:personal\/)?config$/.test(url.pathname) ? {...nativeOptions,cache:'no-store'} : nativeOptions).then(response=>observeResponse(response,method));
+    if(!publicPolicy || (!context && !contextFlight && !document.cookie.split(';').some(v=>v.trim()==='apex_business_cache_'+workspace+'=1')) || (method!=='GET' && !explicit) || requestHeaders.has('Authorization') || options.apexSkipBusinessCache)return live();
     throwIfAborted(signal);stats.businessReads+=1;
     let ctx;
     try{
       // A default read keeps its local body private until the original route
       // performs fresh authorization and validates the exact query receipt.
       // Early preview callbacks additionally require a fresh session context.
-      ctx=typeof options.onCached==='function'?await getContext():(contextFlight?await contextFlight:context||await getContext());
+      ctx=contextFlight?await contextFlight:context||await getContext();
     }catch(error){
       if([401,403].includes(error.status))throw error;
       // A failed context never exposes a stored record. The normal route can
@@ -810,10 +822,6 @@
     let row=await validBusinessWindow(await readWindow(key),key,ctx,policy);check();
     if(row){
       stats.businessHits+=1;cacheIndicator('cached',row.validatedAt);
-      if(!ctx.requires_window_authorization && !policy.requires_window_authorization && typeof options.onCached==='function'){
-        const preview=await displayPayload(row.payload,ctx);check();
-        options.onCached(preview,{state:'cached',dataset:policy.dataset,refreshed_at:new Date(row.validatedAt).toISOString()});
-      }
     }else stats.businessMisses+=1;
     const execute=async(sharedSignal)=>{
       throwIfAborted(sharedSignal);
@@ -937,53 +945,9 @@
   window.fetch=function(input,init){return fetchBusiness(input,init||{},false);};
 
   const watchedReads=new Map();
-  let watchFlight=null;
-  function watchKey(url,options){return JSON.stringify([new URL(url,location.href).href,options.method||'GET',options.body||'']);}
-  function registerWatch(url,options,response){
-    const dataset=response.headers.get('X-APEX-Business-Dataset'),revision=response.headers.get('X-APEX-Business-Revision');
-    if(!dataset || !revision || options.signal?.aborted || typeof options.onUpdated!=='function')return;
-    const key=watchKey(url,options);
-    watchedReads.set(key,{url,options:{...options,onCached:undefined,watch:false},dataset,revision});
-    options.signal?.addEventListener('abort',()=>watchedReads.delete(key),{once:true});
-  }
-  function unwatch(url){
-    const resolved=new URL(url,location.href).href;
-    for(const [key,entry] of watchedReads)if(new URL(entry.url,location.href).href===resolved)watchedReads.delete(key);
-  }
-  async function checkWatchedRevisions(){
-    if(watchFlight || !watchedReads.size || !enabled || storageFailed || endingSession || document.visibilityState==='hidden' || navigator.onLine===false)return;
-    watchFlight=(async()=>{
-      const groups=[...new Set([...watchedReads.values()].map(entry=>entry.dataset))];
-      for(let offset=0;offset<groups.length;offset+=32){
-        const url=new URL(config.revisionsUrl||sessionUrl.replace(/\/session\/?$/,'/revisions'),location.href);
-        for(const dataset of groups.slice(offset,offset+32))url.searchParams.append('dataset',dataset);
-        const {data}=await fetchBounded(url);
-        if(!context || data.scope!==context.scope || data.workspace!==context.workspace || String(data.schema)!==String(context.schema)){
-          context=null;enabled=false;await clearData(false);event('apex:business-cache-invalidated',{reason:'authorization'});return;
-        }
-        const changed=[];
-        for(const [key,entry] of watchedReads){
-          const revision=data.revisions?.[entry.dataset];
-          if(revision==null || String(revision)===entry.revision)continue;
-          changed.push(entry.dataset);
-          try{
-            const response=await fetchBusiness(entry.url,entry.options,true);
-            if(response.ok && watchedReads.get(key)===entry){
-              const next=response.headers.get('X-APEX-Business-Revision');if(next)entry.revision=next;
-            }
-          }catch(error){if(error.name!=='AbortError')event('apex:business-cache-sync-error',{dataset:entry.dataset,message:error.message});}
-        }
-        if(changed.length)event('apex:business-cache-invalidated',{reason:'remote-change',datasets:[...new Set(changed)]});
-      }
-    })().catch(async error=>{
-      if([401,403].includes(error.status)){context=null;enabled=false;await clearData(false);event('apex:workspace-access-revoked',{workspace,status:error.status});}
-    }).finally(()=>{watchFlight=null;});
-    await watchFlight;
-  }
-  const watchTimer=window.setInterval(()=>void checkWatchedRevisions(),30000);
-  listen(window,'focus',()=>void checkWatchedRevisions());
-  listen(document,'visibilitychange',()=>{if(document.visibilityState==='visible')void checkWatchedRevisions();});
-
+  // Compatibility for callers from older module scripts. No polling or
+  // background record refresh is performed by the browser cache.
+  function unwatch(_url) {}
   function navigationHint(value) {
     try {
       const path=workspace==='life'?'/life':'/';
@@ -995,7 +959,7 @@
     // business module globals. The replacement document starts normal scripts
     // once, while the validated IndexedDB windows remain on this trusted device.
     endingSession=true;epoch+=1;enabled=false;lifecycle.abort();
-    clearInterval(watchTimer);watchedReads.clear();businessPending.clear();pending.clear();
+    watchedReads.clear();businessPending.clear();pending.clear();
     try{channel?.close();}catch(_){}
     try{const db=await databaseFlight;db?.close();}catch(_){}
     databaseFlight=null;contextFlight=null;context=null;contextETag='';
@@ -1017,7 +981,7 @@
   async function invalidate(datasets = [...Object.keys(FIELDS),...businessPolicies().map(policy=>policy.dataset)],broadcast = true,identity = null) {
     const requested=typeof datasets==='string'?[datasets]:Array.isArray(datasets)?datasets:[];
     if(!requested.length)return;
-    if(!context){try{await getContext();}catch(_){return;}}
+    if(!context)return; // No cache bootstrap solely to invalidate an unused window.
     const active={workspace,owner:ownerKey(context),deployment:String(context.deployment)};
     if(identity && (identity.workspace!==active.workspace || identity.owner!==active.owner || identity.deployment!==active.deployment))return;
     const names = [...new Set(requested.filter(name => typeof name==='string' && (Object.hasOwn(FIELDS,name) || businessPolicies().some(policy=>policy.dataset===name))))];
@@ -1071,7 +1035,7 @@
       else if (storageFailed) status.textContent=storageMessage;
       else if (!enabled) status.textContent='Local business-data storage is off. APEX uses current online records.';
       else if(storageMessage)status.textContent=storageMessage;
-      else status.textContent='Enabled on this trusted device. Cached records are read-only and verified against current authorization.';
+      else status.textContent='Enabled for master data and approved history only. Operational quantities and transactions are always live.';
     }
     const usageLabel=document.getElementById('browserCacheUsage');
     if(usageLabel && !controlFlight){
@@ -1128,6 +1092,9 @@
     });
   },true);
   async function boot() {
+    const upgrade=()=>{void dbOpen();};
+    if ('requestIdleCallback' in window) window.requestIdleCallback(upgrade,{timeout:3000});
+    else setTimeout(upgrade,1000);
     document.getElementById('browserCacheTrusted')?.addEventListener('change',async ev=>{
       const input=ev.target;input.disabled=true;
       try{await setEnabled(input.checked);}catch(error){const status=document.getElementById('browserCacheStatus');if(status)status.textContent=error.message;}

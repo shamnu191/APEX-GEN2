@@ -1,17 +1,71 @@
-# APEX GEN2 0328 — DigitalOcean configuration
+# APEX GEN2 0331 — DigitalOcean-ready package review
 
-## Upgrade from 0327 (or an earlier supported revision)
+**Package:** 15 December 2026. Complete original 0331 application, based on 0330 and 0329.
+No application code, UI, assets, configuration defaults, or migrations were changed by this packaging pass.
+
+## Deploy to the existing App Platform application
+
+Back up both existing PostgreSQL databases as a pair. Rehearse on a restored isolated pair before the production rollout. Retain the existing repository, one web service, database names/URLs, signing keys, workspace identities, uploaded files and runtime credentials; do not replace the live App Platform spec wholesale with the example. Keep the existing PRE_DEPLOY migration job:
+
+- PRE_DEPLOY job: `python -m deploy.predeploy_gate --migrate`, with `APEX_AUTO_MIGRATE=true` **on this job only**.
+- Web command: `gunicorn --config gunicorn.conf.py run:app`, port 8080, with auto-migration disabled.
+- Healthcare cloud head: `20261215_0330_sync`. Life head: `life_0047_sync`. Build 0331 has no additional migration over 0330.
+- Keep both existing connection pools, worker/thread settings, readiness `/readyz` and liveness `/healthz`. Preserve production settings, including `HEALTHCARE_MIGRATION_PROFILE=cloud` and `INTERCOMPANY_AUTODELIVER=true`.
+- 0330 introduced one dedicated autocommit LISTEN connection per workspace per web process. Allow for these two additional database connections; use direct or session-preserving endpoints for reliable notifications. Do not use a transaction-pooled endpoint for the listeners. The durable recovery scan covers missed signals. Drain older workers during the upgrade; schedule a quiet window for index/trigger installation.
+- Run `python -m deploy.predeploy_gate --check --require-pairing` after the migration and monitor the signed delivery queues.
+
+## Performance review
+
+0331 retains 0329's selective browser cache, on-demand module navigation, bounded background workload and short defaults for database acquisition/connect waits. Transactional operational data remains live; browser capacity remains a maximum, not a download reservation. The lightweight 0330 Home launcher renders again with the original shared top bar and compact cards. Analytics data and widget calculations are loaded only on explicit Analytics entry. Schedule reconciliation and the signed intercompany delivery worker use committed PostgreSQL NOTIFY signals, pending-work queue heads, retry deadlines and a 90-second missed-signal recovery check. The new schedule publisher checks for pending work before attempting the nonblocking workflow lock. Other essential maintenance tasks remain scheduled.
+
+The supplied 0330 release notes report zero idle SQL and schedule locks from the delivery workers during a 16-second post-backlog observation, versus 4 Healthcare and 8 Life SQL statements per earlier idle pass (one Life lock per pass). They report warm Invoice Excel Upload browser display median 924 ms, server 55–150 ms, and warm workspace switch medians 701 ms Healthcare and 1,432 ms Life. These are inherited 0330 isolated-environment measurements, not 0331 production benchmarks. A restored-pair staging test is needed for actual latency, concurrency, network conditions, listener delivery, and upgrade behavior.
+
+## Independent preparation checks
+
+- Input archive integrity verified; all 3,337 original files retained.
+- All 1,867 Python files and 368 application static/js files passed syntax checks.
+- All 668 reviewed migration-manifest entries and all five migration graphs verified. All 663 earlier 0328 manifest entries retain their original SHA-256 hashes.
+- Actual offline deployment asset validators passed for the approved invoice PDF fonts, Excel templates, Life UOM catalog and cache registry.
+- Selective cache default-deny policy, optional/heavy request admission, empty-queue behavior, pending-schedule dispatch and retry deadline logic passed isolated source-level checks (database/dispatch mocked for queue checks). These do not measure actual PostgreSQL or network latency.
+- No dependency installation, Docker build, live PostgreSQL migration, browser benchmark or deployment performed. The full source-only gate cannot import SQLAlchemy in this preparation environment; its independent manifest and asset checks passed separately. The Dockerfile retains the installed-dependency source-only gate before image startup.
+- HTTP 522 has not been reproduced here or proven resolved. If it recurs, collect the failed URL, exact UTC timestamp, CF-Ray and app-instance logs. The worker diagnostics identify capacity saturation and slow completed requests, but do not log every request's arrival. Check ingress connectivity separately; test local liveness and request timing on the affected instance during the failure.
+
+The original release and deployment history follows.
+
+# APEX GEN2 0331 — Original top bar and compact Home
+
+Healthcare and Life Home use the shared application top bar again. The compact module cards retain the expansion, pinning and direct links introduced in 0330. Analytics remains on demand.
+
+No new schema revision is needed over 0330. Keep the existing deployment checks. For upgrades from 0329 or earlier follow the migration instructions below.
+
+# APEX GEN2 0330 — DigitalOcean deployment
+
+## Upgrade from 0329
+
+This build requires one new forward migration per database. Back up both, preserve their existing identities, and rehearse the upgrade on a separate restored pair. Drain older workers during the change so the former five-second scheduler cannot keep running alongside the listeners. Run the existing PRE_DEPLOY job with `APEX_AUTO_MIGRATE=true`. Keep that option off for the web component. If either history stops, resolve the reported cause and rerun the gate before deploying. Never stamp or reset a history to bypass a failure.
+
+The migrations add a nullable Home pin list to each workspace's existing Quick Modules preference owner, transaction notification triggers and queue indexes. Plan for the lock needed to install them. The worker uses one dedicated PostgreSQL session per database per web process in addition to its existing pools. Allow for those two connections per process in the server connection budget. Use direct or session-preserving PostgreSQL endpoints for reliable LISTEN delivery. Transaction pooling cannot reliably retain subscriptions. Keep `INTERCOMPANY_AUTODELIVER=true` and the existing service and intercompany signing keys. A committed event remains in its own outbox until acknowledged. A missed wake-up is recovered from the database.
+
+Check [release notes and measurements](docs/RELEASE_0330.md). After the gate succeeds, verify both workspace switches, the saved Analytics layout, the Home pins and an authorized GL preview. Monitor `apex_sync` and outstanding signed deliveries after deployment. Investigate the DigitalOcean ingress separately if another HTTP 522 occurs.
+
+## Inherited 0329 settings
+
+0329 is a source-only update over the complete 0328 DigitalOcean package. Keep both existing database URLs, signing keys, identities, assets and migration histories. Use the same PRE_DEPLOY gate; an already migrated pair has no new revision. Keep the existing instance size, Gunicorn workers/threads and pool size/overflow. The new defaults for pool acquisition and connection timeouts are 5 seconds each (previous defaults 30 and 15); explicit environment overrides still take precedence. Review existing values before deploying. See [0329 release notes](docs/RELEASE_0329.md) for the origin diagnostics and the unverified 522/latency acceptance criteria.
+
+
+
+## Additional requirements when upgrading from 0327 or earlier
 
 Back up both databases, preserve their original identities, keep the same secrets and select the existing Healthcare migration profile. Drain old web and background workers for the upgrade. Run the PRE_DEPLOY command before serving traffic. If only one history advances, address the failed step and rerun the same gate. Do not stamp, reset or reverse either database.
 
-| History | Previous head | Final head |
+| History | 0327 head | 0328 intermediate head |
 | --- | --- | --- |
 | Healthcare local or cloud | `20261215_0327_perf` | `20261215_0328_stock` |
 | Sierra Life | `life_0045_perf` | `life_0046_stock` |
 
 Use the standard startup gate and check `/readyz` after deploying. Paired installations can also run `python -m deploy.predeploy_gate --require-pairing`. Keep `INTERCOMPANY_AUTODELIVER=true` for catalog recovery. If the scheduled worker overlaps briefly with a legacy publisher, only the new publisher can consume the recovery entries. Review intercompany errors in Admin if there is no progress. A new installation must complete the existing pairing procedure.
 
-0328 adds independent Healthcare Stock UOM, signed raw-material and supplier synchronization, and exact decimal metric receiving. The 0327 performance changes remain included. No new external service is required. Leave pool and Gunicorn settings unchanged. CSV output uses private temporary disk space during each download. See [0328 release notes](docs/RELEASE_0328.md) for stock UOM and migration requirements, and [0327 performance notes](docs/RELEASE_0327.md) for pool sizing, background work and benchmark limitations.
+0328 adds independent Healthcare Stock UOM, signed raw-material and supplier synchronization, and exact decimal metric receiving. The 0327 performance changes remain included. No new external service is required. For the 0328 upgrade, retain the existing pool sizes and Gunicorn capacity. See the 0329 section above for bounded acquisition and connection timeouts. CSV output uses private temporary disk space during each download. See [0328 release notes](docs/RELEASE_0328.md) for stock UOM and migration requirements, and [0327 performance notes](docs/RELEASE_0327.md) for pool sizing, background work and benchmark limitations.
 
 ## Existing DigitalOcean installation
 
@@ -22,8 +76,8 @@ Use the existing repository and one App Platform web service. The complete appli
 | Healthcare database | `defaultdb` through `DATABASE_URL` |
 | Life database | `apex_sierra_life` through `SIERRA_LIFE_DATABASE_URL` |
 | Healthcare migration profile | `HEALTHCARE_MIGRATION_PROFILE=cloud` |
-| Healthcare cloud head | `20261215_0328_stock` |
-| Life head | `life_0046_stock` |
+| Healthcare cloud head | `20261215_0330_sync` |
+| Life head | `life_0047_sync` |
 | PRE_DEPLOY command | `python -m deploy.predeploy_gate --migrate` |
 | Job-only migration setting | `APEX_AUTO_MIGRATE=true` |
 | Web command | `gunicorn --config gunicorn.conf.py run:app` |
@@ -50,7 +104,7 @@ For an eligible NUPCO PO, the existing approved recipient context is used withou
 
 ## Verification scope
 
-The inherited 0327 release notes describe isolated functional and performance benchmarks. For this 0328 DigitalOcean package, migration sources and bundled deployment assets were checked offline. The new 0328 migrations, live production database contents, real Microsoft OAuth credentials, Docker runtime and DigitalOcean infrastructure were not exercised during package preparation. Rehearse the upgrade on restored copies of both production databases before rollout.
+See the 0330 release notes for the scope of isolated validation. The live production data, Docker runtime, Microsoft OAuth credentials and DigitalOcean infrastructure were outside that environment.
 
 See [0326 changes and measured verification](docs/RELEASE_0326.md) and [factory operations](docs/FactoryFlow-Operations.md).
 

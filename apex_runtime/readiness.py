@@ -21,11 +21,12 @@ class SchemaCheck:
             self.engine = app.extensions['sqlalchemy'].engine
         self.database = os.getenv('HEALTHCARE_EXPECTED_DATABASE' if workspace == 'healthcare'
                                   else 'LIFE_EXPECTED_DATABASE') or self.engine.url.database
-        self.key = ('0328', workspace, self.database, head, id(self.engine))
+        self.key = ('0331', workspace, self.database, head, id(self.engine))
         self.lock = Lock()
         self.generation = self.until = self.retry = 0
         self.job = self.instance = None
         self.hits = self.probes = self.failures = 0
+        self.last_http_use = 0.0
         self.table = 'alembic_version' if workspace == 'healthcare' else 'alembic_version_life'
         event.listen(self.engine, 'handle_error', self.on_error)
 
@@ -105,6 +106,7 @@ def install(app, workspace):
     def ready():
         if request.endpoint in {'static','versioned_static'}:
             return
+        check.last_http_use = monotonic()
         g.apex_verified_identity = check.verified()
         if not g.apex_verified_identity:
             raise ServiceUnavailable('The workspace database or migration version could not be verified. '
@@ -116,8 +118,8 @@ def install(app, workspace):
 def databases_ready(applications):
     deadline = monotonic() + LIMIT
     checks = [app.extensions['apex_schema_check'] for app in applications.values()]
-    # Parallel, fresh probes for the orchestrator, shared across overlapping calls.
-    jobs = [check.begin(LEASE) for check in checks]
+    # Reuse the same short verified lease; expired/invalidated states probe both independently.
+    jobs = [check.begin() for check in checks]
     ids = [check.result(job, deadline) for check, job in zip(checks, jobs)]
     if len(ids) != 2 or not all(ids):
         return False
@@ -136,7 +138,9 @@ def start(combined):
         next_sample = monotonic()+45
         while not pause.wait(1.5):
             for check in checks:
-                check.begin(2)
+                if (monotonic()-check.last_http_use < 10
+                        and check.engine.pool.checkedout() < check.engine.pool.size()):
+                    check.begin(2)
             if monotonic() >= next_sample:
                 next_sample = monotonic()+45
                 for check in checks:

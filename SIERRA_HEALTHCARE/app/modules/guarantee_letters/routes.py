@@ -67,7 +67,11 @@ def detail(letter_id):
 
 @bp.get('/<int:letter_id>/preview')
 def preview(letter_id):
-    response=current_app.make_response(render_template('guarantee_letters/_preview.html',row=queries.detail(current_user,letter_id),rights=rights(current_user)))
+    # Explicit context only. Flask render_template would run all global
+    # processors, including navigation, shortcuts and preferences, on each click.
+    row = queries.detail(current_user, letter_id)
+    template = current_app.jinja_env.get_template('guarantee_letters/_preview.html')
+    response = current_app.make_response(template.render(row=row, rights=rights(current_user)))
     response.headers['X-APEX-Preview-Record']='gl:'+str(letter_id)
     return response
 

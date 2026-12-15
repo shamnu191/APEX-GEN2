@@ -1,7 +1,7 @@
 from flask import Blueprint, jsonify, make_response, request
 from flask_login import current_user
 
-from .services import DATASETS, LookupError, cache_context, lookup_window, normalized_params, reconcile_window
+from .services import DATASETS, LookupError, cache_context, lookup_window, normalized_params, reconcile_window, lookup_revision, unchanged_lookup
 
 bp = Blueprint("browser_cache", __name__, url_prefix="/ui/browser-cache")
 
@@ -31,11 +31,20 @@ def lookup(dataset):
         return jsonify(ok=False, error="This lookup is not authorized.", purge=True), 403
     try:
         params = normalized_params(dataset, request.args)
-        records, metadata = lookup_window(dataset, params, user=current_user)
-        result, valid_cursor = reconcile_window(dataset, params, context, records, metadata, request.args.get("cursor", ""))
+        cursor = request.args.get("cursor", "")
+        revision = lookup_revision(dataset)
+        unchanged = unchanged_lookup(dataset, params, context, cursor, revision, request.if_none_match)
+        if unchanged:
+            result, valid_cursor = {"etag": unchanged}, True
+        else:
+            records, metadata = lookup_window(dataset, params, user=current_user)
+            # Do not certify a window with a clock that changed during its read.
+            if revision and lookup_revision(dataset) != revision:
+                revision = None
+            result, valid_cursor = reconcile_window(dataset, params, context, records, metadata, cursor, revision=revision)
     except LookupError as exc:
         return jsonify(ok=False, error=str(exc)), 400
-    if valid_cursor and request.if_none_match.contains(result["etag"]):
+    if unchanged:
         response = make_response("", 304)
     else:
         response = jsonify(result)

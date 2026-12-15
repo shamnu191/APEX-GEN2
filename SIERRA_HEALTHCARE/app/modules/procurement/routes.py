@@ -1891,40 +1891,9 @@ def shortfall_orders():
 
 @bp.get("/analytics")
 @login_required
-@procurement_view_required
 def procurement_analytics():
-    from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
-    per_page=list_size()
-    """Authorized supply pipeline overview, bounded at 10 rows per page."""
-    from SIERRA_HEALTHCARE.app.modules.home.customization import validate_widget_spec
-    from SIERRA_HEALTHCARE.app.modules.home.services import _dashboard_permission_map
-    from SIERRA_HEALTHCARE.app.modules.home.planning_analytics import procurement_pipeline_statement, procurement_payload
-    from SIERRA_HEALTHCARE.app.core.pagination import Page
-    from math import ceil
-
-    perms = _dashboard_permission_map(current_user)
-    raw = {"widget_key": "procurement_pipeline"}
-    raw.update({key: value for key in ("warehouse_id", "supplier_id", "item_type_id", "item_id")
-                if (value := request.args.get(key, "").strip())})
-    try:
-        spec = validate_widget_spec(current_user, raw, 1, perms)
-    except (PermissionError, ValueError):
-        abort(403)
-    stmt = procurement_pipeline_statement(current_user, spec)
-    source = stmt.subquery("procurement_page_source")
-    sorted_stmt = select(source).order_by(source.c.procurement_gap.desc(), source.c.item_name.asc(), source.c.item_id.asc())
-    total = int(db.session.execute(select(func.count()).select_from(source)).scalar_one())
-    pages = max(1, ceil(total / per_page))
-    try:
-        page_no = max(1, int(request.args.get("page", 1)))
-    except (ValueError, TypeError):
-        page_no = 1
-    page_no = min(page_no, pages)
-    rows = db.session.execute(sorted_stmt.limit(per_page).offset((page_no-1)*per_page)).all()
-    page = Page(items=rows, page=page_no, per_page=per_page, total=total)
-    summary = procurement_payload(current_user, spec)
-    return render_template("procurement/analytics.html", pipeline_page=page, pipeline_summary=summary,
-                           pipeline_spec=spec)
+    """Old saved page addresses now lead to the personal dashboard."""
+    return redirect(url_for("home.analytics"))
 
 
 @bp.get("/analytics.xlsx")

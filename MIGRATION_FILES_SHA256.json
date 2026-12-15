@@ -224,6 +224,7 @@
   "SIERRA_HEALTHCARE/migrations/versions/20261215_0326_catalog.py": "12aeb4a75adcacc46ffa7a3e6e448f2c941915908da3e5109e1203f83f73cff9",
   "SIERRA_HEALTHCARE/migrations/versions/20261215_0327_perf.py": "d4a17cef5f473cd39486af08b1b7e730972b6f77c6deb96964879a9b71975ed2",
   "SIERRA_HEALTHCARE/migrations/versions/20261215_0328_stock.py": "7d21750cfb300d46dab487ef3bd7fec70d81a4c5089600ae97d5f7da5f19c615",
+  "SIERRA_HEALTHCARE/migrations/versions/20261215_0330_sync.py": "d1b4c51e18458bb88d56ca8ca251771459c247d11b241fea5696a4ef94a83351",
   "SIERRA_HEALTHCARE/migrations_life/env.py": "6b159ec8edd093b50b84a7680892d49945a1e2252e4ab1293c41412a832cb6c4",
   "SIERRA_HEALTHCARE/migrations_life/schema/life_0001_business.sql": "0a208dc384dee39cfe95aa5f0102ec606e79de1ce01ccd3d95a85562a074078a",
   "SIERRA_HEALTHCARE/migrations_life/schema/life_0001_extensions.sql": "654219d213b9ca2863cacc4e7cf951c4a7fae093734b8bc773c7e9c9e1c37ac8",
@@ -418,6 +419,7 @@
   "SIERRA_LIFE/migrations_life/versions/life_0044_catalog.py": "dc972e6d24ff2b7cac790f40e4dc1d569e64c1831dddb9682fb9c8e299a0b0d6",
   "SIERRA_LIFE/migrations_life/versions/life_0045_perf.py": "a66b7a1d2b96370a4bb72f22d21e2a5275c76326cfaa8f38047f909f4a38c4d0",
   "SIERRA_LIFE/migrations_life/versions/life_0046_stock.py": "fb0f48c5c43cb7324fd5b5a7c9fe5f552a9e128c1a3764b414d86ceb8bb57eb4",
+  "SIERRA_LIFE/migrations_life/versions/life_0047_sync.py": "ab4db709e6454c78bb382a437c49bb9f4a618a133d7e263145adc2f28ebd0b62",
   "apex_runtime/access_migration_0295.py": "98e32614a2a301b2837094c65157b0730c29ce03876a5477a1034bc084b1c577",
   "apex_runtime/attention_0327.py": "545e3ff7686fc798ca8477fb3276410a8855e51bdcea52cdd74599a69ce20749",
   "apex_runtime/business_cache_migration_0304.py": "ca3966731e0e0cc3a5fc07630bb6cc0a441c780c454befbb6a9e9f8280819dec",
@@ -426,5 +428,6 @@
   "apex_runtime/pairing_migration_0305.py": "83b94520849d93b43e1ac0cf0dbc14bda7f0c26d84b264e14af66e661c8785e9",
   "apex_runtime/performance_0327.py": "3e7a694fdc892025365667089feffc54970c596dc73e44fc440ebe4e9969d85a",
   "apex_runtime/report_indexes_0327.py": "38251e3ad634fe60193605349c782fc370e011a41013560dbb93008451710c47",
+  "apex_runtime/signal_schema_0330.py": "439017b7c62316b9c2763c45f9a24b0bf55f004eec72cfd98459c95556053557",
   "apex_runtime/stock_projection_0327.py": "9453384fefc2f7288f5e252f776990b23b287da065f695b83af07e5c3b25c1b1"
 }

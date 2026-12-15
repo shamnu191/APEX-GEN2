@@ -52,11 +52,13 @@ def install_asset_cache(app):
     @app.after_request
     def private_operational_responses(response):
         # Public build identity only; never database names, credentials or user data.
-        response.headers["X-APEX-Release"] = "0328"
+        response.headers["X-APEX-Release"] = "0331"
         response.headers["X-APEX-Asset-Revision"] = app.extensions["apex_asset_manifest"]["version"]
         # This includes login/redirect/error pages and downloads. Private data is
         # only persisted by the explicit, opt-in IndexedDB lookup allowlist.
-        if request.endpoint not in {"static", "versioned_static"}:
+        presentation = (request.endpoint in {'table_layouts.configuration','table_layouts.personal_configuration'}
+                        and response.status_code in (200,304) and response.headers.get('ETag'))
+        if request.endpoint not in {"static", "versioned_static"} and not presentation:
             response.headers["Cache-Control"] = "no-store, private"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"

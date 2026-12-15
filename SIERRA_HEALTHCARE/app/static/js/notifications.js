@@ -1090,7 +1090,14 @@
     void loadPreference();
   }
 
-  window.ApexActivityCenter = Object.freeze({workspace, userId: user, refresh: () => invalidate()});
+  window.ApexActivityCenter = Object.freeze({
+    workspace, userId: user, refresh: () => invalidate(),
+    // Capacity hint only. Never initiate a count or expose its response.
+    get counting() { return countPromise !== null; },
+    whenCountSettles(callback) {
+      if (countPromise) countPromise.then(() => callback(), () => callback());
+    }
+  });
   renderBadge(null);
   // A handoff has just reauthorized this account and workspace. Only a
   // fresh empty badge can be reused. Positive counts and ordinary redirects

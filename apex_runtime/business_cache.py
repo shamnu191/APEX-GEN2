@@ -23,7 +23,7 @@ from flask_wtf.csrf import generate_csrf
 from itsdangerous import BadData, URLSafeTimedSerializer
 from sqlalchemy import bindparam, event, text
 
-SCHEMA = '0328.1'
+SCHEMA = '0329.1'
 MAX_CURSOR = 6000  # below Gunicorn/ingress per-header limits
 MAX_ROWS = 500
 MAX_AGE = 86400
@@ -54,7 +54,7 @@ def _signer():
     return URLSafeTimedSerializer(current_app.secret_key, salt='apex-business-display-0304')
 
 
-def _policies(workspace, app=None):
+def _registered_policies(workspace, app=None):
     policies = registry()['workspaces'][workspace]['policies']
     if workspace == 'healthcare':
         # These local records are independently persistent. Do not rely on a
@@ -138,6 +138,17 @@ def _policies(workspace, app=None):
     return policies
 
 
+def _policies(workspace, app=None):
+    from .selective_cache import select_policies
+    owner = app or (current_app._get_current_object() if has_app_context() else None)
+    if owner is not None and 'apex_selective_policies' in owner.extensions:
+        return owner.extensions['apex_selective_policies']
+    result = select_policies(_registered_policies(workspace, owner), workspace)
+    if owner is not None and owner.extensions.get('apex_business_cache_installed'):
+        owner.extensions['apex_selective_policies'] = result
+    return result
+
+
 def register_dataset(app, workspace, policy):
     """Code-owned registration for a future approved read, before ``install``.
 
@@ -219,7 +230,7 @@ def _security_versions(namespace, workspace):
     db = _module(namespace, 'extensions').db
     sources = set(registry()['workspaces'][workspace]['security_sources']) - {
         'users','user_module_permissions','user_submodule_grants','user_workspace_access_states'}
-    if workspace=='life' and 'flow.orders' in _policies(workspace):
+    if workspace=='life':
         sources.update(('flow_profile','flow_team_access','flow_customer_access','flow_line','flow_item'))
     # Account flags are already read from this user's current login; hash only
     # this user's canonical grants, not every user's login/theme timestamps.
@@ -252,17 +263,19 @@ def augment_context(context, namespace, workspace):
     result['deployment_family']=hmac.new(family_key.encode(),family_origin.encode(),hashlib.sha256).hexdigest()[:32]
     # Staff status does not imply unrestricted record ownership (Tasks, for
     # example). Every non-admin waits for the original window authorization.
-    result['requires_window_authorization'] = (workspace == 'life' or not
-        getattr(current_user,'is_admin',False))
+    result['requires_window_authorization'] = True
     result['csrf_token'] = generate_csrf()  # ephemeral; client NEVER persists context
     try:
         security = _security_versions(namespace, workspace)
         db = _module(namespace, 'extensions').db
-        identity = db.session.execute(text('SELECT workspace, instance_id::text FROM apex_database_identity WHERE id=1')).one()
-        if identity[0]!=workspace:
-            raise RuntimeError('Business cache workspace identity does not match.')
-        result['database_identity']=identity[1]
-        result['deployment']=_hash([result['deployment'],identity[1]])[:32]
+        identity = g.get('apex_verified_identity')
+        if not identity:
+            row = db.session.execute(text('SELECT workspace, instance_id::text FROM apex_database_identity WHERE id=1')).one()
+            if row[0] != workspace:
+                raise RuntimeError('Business cache workspace identity does not match.')
+            identity = row[1]
+        result['database_identity']=str(identity)
+        result['deployment']=_hash([result['deployment'],str(identity)])[:32]
     except Exception:
         # A rolled-back savepoint leaves the request's read session usable on
         # deployments not yet migrated. Ordinary online business reads continue.
@@ -312,6 +325,7 @@ def public_policies(app, workspace):
             result.append({'dataset':p['key'],'pattern':'^'+pattern+'$',
                            'methods':p['methods'],'schema':304,'format':p['format'],
                            'max_bytes':p['max_bytes'],'page':bool(p.get('page')),
+                           'facets_only':bool(p.get('facets_only')),
                            'dependency_group':p.get('sources_profile',p['key']),
                            'requires_window_authorization':bool(p.get('requires_window_authorization'))})
     app.extensions['apex_business_cache_public'] = result
@@ -564,6 +578,7 @@ def install(app, db, namespace, workspace):
     requests and changed revisions always execute every original record guard.
     """
     policies=_policies(workspace,app)
+    app.extensions['apex_selective_policies'] = policies
     _install_commit_invalidation(app,db,workspace,policies)
     for policy in policies.values():
         endpoint=policy['endpoint']
@@ -578,10 +593,8 @@ def install(app, db, namespace, workspace):
                 effective_policy=_query_policy(policy)
                 return execute(view,effective_policy,*args,**kwargs)
             def execute(view,policy,*args,**kwargs):
-                shell=_navigation_shell(namespace,workspace,policy)
-                if shell is not None:
-                    return shell
                 if (request.method not in policy['methods'] or request.headers.get('X-APEX-Business-Read')!='1'
+                    or (policy.get('facets_only') and request.args.get('_facets')!='1')
                     or not _can_read(namespace,workspace,policy['endpoint'],request.method)):
                     return view(*args,**kwargs)
                 try:
@@ -612,6 +625,10 @@ def install(app, db, namespace, workspace):
                 if response.status_code!=200 or response.is_streamed or response.direct_passthrough:
                     return response
                 body=response.get_data()
+                # Never persist a whole authenticated document, including its
+                # live navigation, CSRF fields, notifications and user shell.
+                if response.mimetype=='text/html' and re.search(br'<!doctype|<html(?:\s|>)',body[:4096],re.I):
+                    return response
                 if len(body)>policy['max_bytes']:
                     return response
                 try:
@@ -632,6 +649,8 @@ def install(app, db, namespace, workspace):
                     if response.is_json:
                         catalog=registry()['workspaces'][workspace]
                         allowed=set(policy['fields']) if 'fields' in policy else set(catalog['common_fields'])|set(catalog['fields'][policy['fields_profile']])
+                        if policy['endpoint']=='items.item_details':
+                            allowed.update(('stock_uom','stock_label','stock_confirmed','factory_order_uom','catalog_product'))
                         payload=_safe_json(response.get_json(),allowed)
                         if isinstance(payload,dict) and payload.get('ok') is False:
                             return response
@@ -701,8 +720,10 @@ def _install_commit_invalidation(app,db,workspace,policies):
     transaction; clock-based synchronization remains authoritative.
     """
     marker='apex_business_sources_'+workspace
+    sources=sorted(set().union(*(set(p['sources']) for p in policies.values())))
     def active(session):
         return (has_request_context() and current_app._get_current_object() is app
+                and request.method not in {'GET','HEAD','OPTIONS'}
                 and request.cookies.get('apex_business_cache_'+workspace)=='1'
                 and not session.in_nested_transaction())
     def before_commit(session):
@@ -715,11 +736,11 @@ def _install_commit_invalidation(app,db,workspace,policies):
             # This savepoint belongs to the Connection, not a nested Session
             # commit. It cannot publish an invalidation or recurse these hooks.
             with connection.begin_nested():
-                if not connection.scalar(text("SELECT to_regclass('public.browser_cache_pending') IS NOT NULL")):
-                    return
                 names=set(connection.scalars(text('''SELECT s.source_table FROM browser_cache_pending p
                     JOIN browser_cache_sources s ON s.id=p.source_id
-                    WHERE p.transaction_id=txid_current_if_assigned()''')))
+                    WHERE p.transaction_id=txid_current_if_assigned()
+                    AND s.source_table IN :sources''').bindparams(bindparam('sources', expanding=True)),
+                    {'sources': sources}))
             if names:
                 session.info[marker]=names
         except Exception as exc:

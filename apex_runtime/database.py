@@ -63,6 +63,7 @@ def source_digest(workspace):
     paths=[p for p in root.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix not in {'.pyc','.pyo'}]
     if workspace=='life':paths+=list((root.parent/'migrations/schema').glob('*.sql'))
     paths += sorted((ROOT/'apex_runtime').glob('*_0327.py'))
+    paths += [ROOT/"apex_runtime/signal_schema_0330.py"]
     paths += [ROOT/'apex_runtime/database.py', ROOT/'apex_runtime/migration_integrity.py']
     paths += list((root.parent/'tools').glob('*.py'))
     for path in sorted(paths):

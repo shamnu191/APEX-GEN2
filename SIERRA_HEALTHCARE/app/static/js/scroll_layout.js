@@ -2,7 +2,7 @@
 (() => {
   'use strict';let queued=false;
   const main=document.getElementById('apexMainContent');if(!main)return;
-  const configurations=[['#dnSplit','.iv-index','.iv-records','.iv-detail'],['.aw-split','.aw-index','.aw-card-list','.aw-detail'],['.ar-split','.ar-queue','.ar-list','.ar-detail'],['.wf-grid','.wf-queue-frame','.wf-queue','#asnPreview, #commitmentPreview, #icPreview'],['.osh-list-layout','.osh-queue','.sc-native-list','.osh-preview']];
+  const configurations=[['#dnSplit','.iv-index','.iv-records','.iv-detail'],['.aw-split','.aw-index','.aw-card-list','.aw-detail'],['.ar-split','.ar-queue','.ar-list','.ar-detail'],['.wf-grid','.wf-queue-frame','.wf-queue','#asnPreview, #commitmentPreview, #icPreview, #glPreview'],['.osh-list-layout','.osh-queue','.sc-native-list','.osh-preview']];
   const observer=new ResizeObserver(schedule),observed=new WeakSet();
   function watch(node){if(node&&!observed.has(node)){observed.add(node);observer.observe(node);}}
   function layout(){

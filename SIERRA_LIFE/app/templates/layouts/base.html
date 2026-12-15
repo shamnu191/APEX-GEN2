@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en" data-theme="{{ appearance_theme|lower }}" data-workspace="{{ workspace_key|default('healthcare') }}">
 <head>
-  <meta name="apex-release" content="0328">
+  <meta name="apex-release" content="0331">
   {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/preview_guard.js') }}" data-preview-module="{{ url_for('static',filename='js/preview_loading.js') }}"></script>{% endif %}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -92,7 +92,7 @@
   {% if current_user.is_authenticated %}{% include 'components/activity_panels.html' %}{% endif %}
   {% if current_user.is_authenticated %}
   <script>window.APEX_BROWSER_CACHE_CONFIG={{ {'sessionUrl':workspace_url_for('browser_cache.session_context'),'lookupBase':url_for('browser_cache.lookup',dataset='__dataset__')|replace('__dataset__',''),'logoutPath':url_for('auth.logout'),'workspace':workspace_key,'businessPolicies':business_cache_public_policies|default([]),'revisionsUrl':workspace_url_for('browser_cache.business_revisions')}|tojson }};</script>
-  <script src="{{ url_for('static', filename='js/browser_cache.js') }}?v=0328" defer></script>
+  <script src="{{ url_for('static', filename='js/browser_cache.js') }}?v=0329" defer></script>
   {% endif %}
   <script src="{{ url_for('static', filename='js/explicit_results.js') }}?v=0281" defer></script>
   <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0282" defer></script>
@@ -119,7 +119,7 @@
   {% if request.endpoint == 'procurement.request_cancellation_page' %}<script src="{{ url_for('static', filename='js/request_cancellation.js') }}?v=0122" defer></script>{% endif %}
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/apex_reference_ui.js') }}?v=20261024-reference-1" defer></script>{% endif %}
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/workspace_overlays.js') }}?v=0116-item-lookup" defer></script>{% endif %}
-  {% if current_user.is_authenticated %}<span id="apexTableLayouts" hidden data-config-url="{{ central_table_config_url|default(workspace_url_for('table_layouts.configuration')) }}" data-personal-config-url="{{ workspace_url_for('table_layouts.personal_configuration') }}" data-save-base="{{ central_table_save_base|default(url_for('table_layouts.manager')) }}"></span><script src="{{ url_for('static', filename='js/table_layouts.js') }}?v=0282" defer></script>{% endif %}
+  {% if current_user.is_authenticated %}<span id="apexTableLayouts" hidden data-config-url="{{ central_table_config_url|default(workspace_url_for('table_layouts.configuration')) }}" data-personal-config-url="{{ workspace_url_for('table_layouts.personal_configuration') }}" data-save-base="{{ central_table_save_base|default(url_for('table_layouts.manager')) }}"></span><script src="{{ url_for('static', filename='js/table_layouts.js') }}?v=0329" defer></script>{% endif %}
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/table_viewport.js') }}?v=0282" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/upload_error_downloads.js') }}?v=20261024" defer></script>
 {% if current_user.is_authenticated %}<span id="displayPreferences" hidden data-endpoint="{{ request.endpoint }}" data-url="{{ url_for('home.display_preferences') }}"></span><script src="{{ url_for('static',filename='js/controlled_display.js') }}?v=20261027-flow" defer></script>{% endif %}
@@ -137,7 +137,7 @@
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/list_pagination.js') }}?v=0230" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/scroll_layout.js') }}?v=0314" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/data_table_borders.js') }}" defer></script>{% endif %}
-{% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/quick_modules.js') }}?v=0283" {% if request.endpoint == 'home.dashboard' %}async data-module-optional{% else %}defer{% endif %}></script>{% endif %}
+{% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/quick_modules.js') }}?v=0329" {% if request.endpoint == 'home.dashboard' %}async data-module-optional{% else %}defer{% endif %}></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/lazy_sections.js') }}?v=0281" defer></script>{% endif %}
 {% if page_info_configuration %}<script src="{{ url_for('static',filename='js/page_info.js') }}?v=0314" defer></script><script src="{{ url_for('static',filename='js/initial_render.js') }}?v=0282" defer></script>{% endif %}
 </body>

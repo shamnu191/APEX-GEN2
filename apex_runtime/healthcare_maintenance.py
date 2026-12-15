@@ -95,24 +95,32 @@ def start(application):
     stop = threading.Event()
     def work():
         while not stop.is_set():
+            from .traffic_control import background_slot
+            deferred = False
             try:
-                check=app.extensions.get("apex_schema_check")
-                if check is None or check.verified():
-                    run_cycle(app)
+                with background_slot(app) as admitted:
+                    check=app.extensions.get("apex_schema_check")
+                    if admitted and (check is None or check.verified()):
+                        run_cycle(app)
+                    else:
+                        deferred = True
             except Exception as error:
                 # Never log connection strings or SQL parameter values.
                 _LOG.warning('Healthcare response maintenance deferred (%s); will retry.', type(error).__name__)
             life = application.applications.get('life') if hasattr(application, 'applications') else None
             if life is not None and not life.config.get('TESTING'):
                 try:
-                    check=life.extensions.get("apex_schema_check")
-                    if check is None or check.verified():
-                        run_life_stock_cycle(life)
+                    with background_slot(life) as admitted:
+                        check=life.extensions.get("apex_schema_check")
+                        if admitted and (check is None or check.verified()):
+                            run_life_stock_cycle(life)
+                        else:
+                            deferred = True
                 except Exception as error:
                     _LOG.warning('Life stock maintenance deferred (%s); will retry.', type(error).__name__)
             from apex_runtime.business_dates import seconds_to_midnight
             backlog = app.extensions.get('asn_overdue_backlog_0235') or app.extensions.get('drq_overdue_backlog_0270')
-            stop.wait(min(1 if backlog else interval,seconds_to_midnight()))
+            stop.wait(min(3 if deferred else (1 if backlog else interval),seconds_to_midnight()))
     thread = threading.Thread(target=work, name='apex-healthcare-response-expiry', daemon=True)
     app.extensions['response_maintenance_0216'] = {'thread': thread, 'stop': stop}
     thread.start()

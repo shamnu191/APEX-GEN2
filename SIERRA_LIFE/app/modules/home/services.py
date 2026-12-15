@@ -948,9 +948,9 @@ def smart_home_attention(user, perms: dict[str, bool]) -> tuple[dict, ...]:
             no_req = int(expiry.get("no_requirement_items") or 0)
             risk_qty = int(expiry.get("risk_qty") or 0)
             if no_req:
-                rows.append({"label": "Near-expiry items with no requirement", "count": no_req, "detail": "Stock expires within 30 days with no current open requirement.", "tone": "danger", "icon": "warning", "endpoint": "home.dashboard", "params": {}})
+                rows.append({"label": "Near-expiry items with no requirement", "count": no_req, "detail": "Stock expires within 30 days with no current open requirement.", "tone": "danger", "icon": "warning", "endpoint": "home.analytics", "params": {}})
             elif risk_qty:
-                rows.append({"label": "Near-expiry risk quantity", "count": risk_qty, "detail": "Available stock expiring within 30 days exceeds current requirement.", "tone": "warning", "icon": "warning", "endpoint": "home.dashboard", "params": {}})
+                rows.append({"label": "Near-expiry risk quantity", "count": risk_qty, "detail": "Available stock expiring within 30 days exceeds current requirement.", "tone": "warning", "icon": "warning", "endpoint": "home.analytics", "params": {}})
         except Exception:
             # Attention remains best-effort; the Expiry Watch widget itself will
             # surface a controlled widget error without breaking Home.

@@ -1,8 +1,8 @@
 <section class="panel profile-section-card" id="browserCachePreferences" aria-labelledby="browserCacheHeading" data-business-cache-control="preferences">
-  <div class="profile-section-head"><div><p class="eyebrow">THIS BROWSER</p><h3 id="browserCacheHeading">Business Data Cache</h3><p>Reuse previously viewed, authorized ERP records on this trusted device. APEX checks for current permissions and changes before using saved data.</p></div></div>
+  <div class="profile-section-head"><div><p class="eyebrow">THIS BROWSER</p><h3 id="browserCacheHeading">Business Data Cache</h3><p>Reuse authorized master data, dropdowns and approved historical views on this trusted device. Inventory, orders, invoices and operational transactions always load live.</p></div></div>
   <div class="profile-preference-block">
     <label class="browser-cache-trusted"><input type="checkbox" id="browserCacheTrusted" disabled> <strong>Enable on this trusted device</strong></label>
-    <p class="cell-secondary">Leave this off on shared computers. Saved quantities, references and statuses are read-only display snapshots. Transactions always validate current PostgreSQL records online.</p>
+    <p class="cell-secondary">Leave this off on shared computers. Only approved non-operational views are saved. Each reuse is verified against current permissions and source versions. Transactions always validate live PostgreSQL records.</p>
     <div class="form-group">
       <label for="browserCacheCapacity">Maximum local cache size</label>
       <select id="browserCacheCapacity" name="browser_cache_capacity_mb" disabled>

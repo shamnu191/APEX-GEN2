@@ -383,6 +383,26 @@ def _quick_modules_api(action=None):
         return _quick_modules_json({"ok": False, "message": "Quick Modules could not be saved. Try again." if action else "Quick Modules could not be loaded. Try again."}, 503)
 
 
+@bp.post("/my-profile/quick-modules-state/home-pin")
+@login_required
+def home_pins():
+    from sqlalchemy.exc import SQLAlchemyError
+    from SIERRA_LIFE.app.core.quick_modules import QuickModulesError, set_home_pin, validate_payload
+    if current_user.must_change_password or request.headers.get("X-APEX-Quick-Modules-User") != str(current_user.id):
+        return _quick_modules_json({"ok": False, "message": "Account changed. Reopen Home."}, 409)
+    try:
+        payload = validate_payload(request.get_json(silent=True), ("key", "pinned"))
+        pins = set_home_pin(current_user, payload["key"], payload["pinned"])
+        db.session.commit()
+        return _quick_modules_json({"ok": True, "pins": pins})
+    except QuickModulesError as error:
+        db.session.rollback()
+        return _quick_modules_json({"ok": False, "message": str(error)}, error.status_code)
+    except SQLAlchemyError:
+        db.session.rollback()
+        return _quick_modules_json({"ok": False, "message": "Could not save this pin. Please try again."}, 503)
+
+
 @bp.get("/my-profile/quick-modules-state")
 @login_required
 def quick_modules_state():

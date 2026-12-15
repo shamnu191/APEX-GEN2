@@ -2,7 +2,8 @@
 from collections import defaultdict
 from datetime import date
 from sqlalchemy import select, func, or_, exists
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import joinedload, selectinload, load_only
+from werkzeug.exceptions import NotFound
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.delivery_cost_access import item_cost_visibility_predicate
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
@@ -123,26 +124,36 @@ def source_positions(item_ids,identities=None,*,limit=10000):
 def visible_letters(user):
     # Every printed line must remain in this viewer's Sales scope; a partially
     # authorized letter cannot leak another line through its PDF or preview.
-    permitted=line_statement(user).with_only_columns(OperationsOrderLine.id).order_by(None)
+    # Correlate to each printed line. This lets PostgreSQL probe the PO-line
+    # primary key instead of materializing every authorized operation for one GL.
+    permitted = (line_statement(user).with_only_columns(OperationsOrderLine.id)
+                 .where(OperationsOrderLine.id == GuaranteeLetterLine.operations_entry_id)
+                 .correlate(GuaranteeLetterLine))
     hidden=exists(select(GuaranteeLetterLine.id).where(GuaranteeLetterLine.letter_id==GuaranteeLetter.id,
-        ~GuaranteeLetterLine.operations_entry_id.in_(permitted)))
+        ~exists(permitted)))
     return select(GuaranteeLetter).where(~hidden)
 
 
-def get_letter(user,letter_id,*,lock=False,details=True):
+def get_letter(user,letter_id,*,lock=False,details=True,display=False):
     require(user)
     stmt=visible_letters(user).where(GuaranteeLetter.id==identity(letter_id,'GL'))
     if lock:stmt=stmt.with_for_update(of=GuaranteeLetter)
-    if details:stmt=stmt.options(selectinload(GuaranteeLetter.lines),selectinload(GuaranteeLetter.asn_link))
+    if display:
+        stmt = stmt.options(selectinload(GuaranteeLetter.lines))
+    elif details:
+        stmt = stmt.options(selectinload(GuaranteeLetter.lines),selectinload(GuaranteeLetter.asn_link))
     row=db.session.scalar(stmt.execution_options(populate_existing=lock))
-    if row is None:raise PermissionError('This GL is unavailable in your authorized Healthcare scope.')
+    if row is None:
+        if display and not db.session.scalar(select(exists().where(GuaranteeLetter.id == letter_id))):
+            raise NotFound()
+        raise PermissionError('This GL is unavailable in your authorized Healthcare scope.')
     return row
 
 
-def cards(headers):
+def cards(headers, *, with_lines=False):
     headers=list(headers);ids=[h.id for h in headers]
     if not ids:return []
-    counts={r.letter_id:r for r in db.session.execute(select(GuaranteeLetterLine.letter_id,
+    counts={} if with_lines else {r.letter_id:r for r in db.session.execute(select(GuaranteeLetterLine.letter_id,
         func.count(func.distinct(GuaranteeLetterLine.operations_entry_id)).label('line_count'),
         func.count(func.distinct(GuaranteeLetterLine.item_id)).label('item_count'),func.count().label('batch_count'))
         .where(GuaranteeLetterLine.letter_id.in_(ids)).group_by(GuaranteeLetterLine.letter_id))}
@@ -157,8 +168,14 @@ def cards(headers):
     result=[]
     for h in headers:
         link=links.get(h.id);n=counts.get(h.id);when=dates.get(link.asn_id) if link else None
+        if with_lines:
+            line_count = len({line.operations_entry_id for line in h.lines})
+            item_count = len({line.item_id for line in h.lines})
+            batch_count = len(h.lines)
+        else:
+            line_count, item_count, batch_count = (n.line_count,n.item_count,n.batch_count) if n else (0,0,0)
         result.append(dict(id=str(h.id),reference=h.reference,po_number=h.po_number,issue_date=h.issue_date.isoformat(),
-            creator=h.creator_name,line_count=n.line_count if n else 0,item_count=n.item_count if n else 0,batch_count=n.batch_count if n else 0,
+            creator=h.creator_name,line_count=line_count,item_count=item_count,batch_count=batch_count,
             document_status=h.document_status,asn_id=str(link.asn_id) if link else None,asn_number=link.asn_number if link else None,
             proforma_number=link.proforma_number if link else h.proforma_number,booking_status=states.get(link.asn_id) if link else 'No ASN',
             delivery_date=when.isoformat() if when else None))
@@ -191,6 +208,11 @@ def register(user,args):
         stmt=stmt.where(GuaranteeLetter.id.in_(select(GuaranteeLetterASN.letter_id).join(states,states.c.id==GuaranteeLetterASN.asn_id).where(states.c.status==filter_value(status))))
     from SIERRA_HEALTHCARE.app.core.list_pagination import pagination
     stmt,info=page_info(stmt.order_by(GuaranteeLetter.id.desc()),args.get('page'),args.get('per_page'),maximum=pagination.maximum())
+    stmt = stmt.options(load_only(
+        GuaranteeLetter.id, GuaranteeLetter.reference, GuaranteeLetter.po_number,
+        GuaranteeLetter.issue_date, GuaranteeLetter.creator_name,
+        GuaranteeLetter.document_status, GuaranteeLetter.proforma_number,
+    ))
     return {'rows':cards(db.session.scalars(stmt)),**info}
 
 
@@ -201,7 +223,7 @@ def line_payload(row):
 
 
 def detail(user,letter_id):
-    letter=get_letter(user,letter_id)
-    return {**cards([letter])[0], 'recipient':letter.recipient,'attention':letter.attention,'template_version':letter.template_version,
+    letter=get_letter(user,letter_id,display=True)
+    return {**cards([letter],with_lines=True)[0], 'recipient':letter.recipient,'attention':letter.attention,'template_version':letter.template_version,
         'wording':letter.wording,'closing_wording':letter.closing_wording,'lines':[line_payload(line) for line in letter.lines],
         'void_reason':letter.void_reason}

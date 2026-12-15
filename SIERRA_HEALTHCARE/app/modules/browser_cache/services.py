@@ -187,7 +187,7 @@ def _signer():
     return URLSafeTimedSerializer(current_app.secret_key, salt="apex-approved-lookup-window-0125")
 
 
-def reconcile_window(dataset, params, context, records, metadata, cursor=""):
+def reconcile_window(dataset, params, context, records, metadata, cursor="", *, revision=None):
     """Pure bounded reconciliation. A cursor never grants access to any row."""
     identity = {key: context[key] for key in ("user_id", "deployment", "workspace", "scope", "schema", "dataset_version")}
     identity.update(dataset=dataset, query=_digest(params))
@@ -210,5 +210,33 @@ def reconcile_window(dataset, params, context, records, metadata, cursor=""):
                 "records": [row for row in records if previous is None or previous.get(str(row["id"])) != hashes[str(row["id"])]],
                 "removed": [key for key in previous or {} if key not in hashes], "order": order,
                 "meta": metadata, "etag": etag, "reset": bool(cursor and previous is None),
-                "cursor": _signer().dumps({"identity": signature, "rows": hashes})}
+                "cursor": _signer().dumps({"identity": signature, "rows": hashes, "revision": revision, "etag": etag})}
     return response, previous is not None
+
+
+def lookup_revision(dataset):
+    # Only the four bounded, label-only datasets use this fast path. The
+    # owning workspace's permission context is checked separately every time.
+    from apex_runtime.selective_cache import LOOKUP_SOURCES
+    from apex_runtime.business_cache import _revision
+    try:
+        with db.session.begin_nested():
+            return _revision(db, {'sources': LOOKUP_SOURCES[dataset]})
+    except Exception:
+        return None
+
+
+def unchanged_lookup(dataset, params, context, cursor, revision, etags):
+    if not revision or not cursor or len(cursor) > 8192:
+        return None
+    identity = {key: context[key] for key in ('user_id','deployment','workspace','scope','schema','dataset_version')}
+    identity.update(dataset=dataset, query=_digest(params))
+    try:
+        value = _signer().loads(cursor, max_age=CURSOR_MAX_AGE)
+        if (isinstance(value, dict) and value.get('identity') == _digest(identity)
+                and value.get('revision') == revision and isinstance(value.get('etag'), str)
+                and etags.contains(value['etag'])):
+            return value['etag']
+    except BadData:
+        pass
+    return None

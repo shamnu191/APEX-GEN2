@@ -1,0 +1,159 @@
+/* Shared ERP header and menus stay outside the launcher. */
+#apexHomeLauncher{--ink:#1d3850;--text2:#4d687d;--muted:#7a8c9b;--green:#008c72;--green-dark:#006e5d;--line:#deeaed;--line2:#cbdfe0;--shadow:0 8px 30px #2749590c;--bg:#f1f6f8;font-family:Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;font-size:13px;color:var(--ink)}
+
+#apexHomeLauncher .ico{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none;flex:none}
+#apexHomeLauncher button,#apexHomeLauncher select,#apexHomeLauncher input{font:inherit;color:inherit}
+#apexHomeLauncher button{cursor:pointer}
+#apexHomeLauncher button:disabled{opacity:.48;cursor:not-allowed}
+#apexHomeLauncher button:focus-visible,#apexHomeLauncher select:focus-visible,#apexHomeLauncher input:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+#apexHomeLauncher [hidden]{display:none!important}
+#apexHomeLauncher h1,#apexHomeLauncher h2,#apexHomeLauncher h3,#apexHomeLauncher h4,#apexHomeLauncher p{margin:0}
+#apexHomeLauncher .page{max-width:1500px;margin:auto;padding:27px 34px 58px}
+#apexHomeLauncher .welcome{position:relative;isolation:isolate;overflow:hidden;min-height:206px;border-radius:21px;border:1px solid #d6e7e7;background:linear-gradient(110deg,#e1f4ed 0%,#f5faf9 53%,#e9e9f9 100%);box-shadow:0 18px 45px -32px #40586d65;display:flex;align-items:center;justify-content:space-between}
+#apexHomeLauncher .welcome:after{content:"";position:absolute;top:-240px;right:-84px;height:600px;width:600px;border-radius:50%;border:1px solid #fff9;box-shadow:0 0 0 65px #fff3,0 0 0 135px #fff2;z-index:-1}
+#apexHomeLauncher .hero-text{padding:31px 40px;max-width:680px}
+#apexHomeLauncher .eyebrow{display:flex;align-items:center;gap:8px;text-transform:uppercase;font-size:10px;font-weight:850;letter-spacing:.17em;color:#008871}
+#apexHomeLauncher .eyebrow i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#07a98c;box-shadow:0 0 0 4px #b8e9d8}
+#apexHomeLauncher .welcome h1{font-size:clamp(28px,3vw,39px);font-weight:810;line-height:1.19;letter-spacing:-.043em;margin:12px 0 9px}
+#apexHomeLauncher .welcome h1 em{font-style:normal;color:#008c72}
+#apexHomeLauncher .hero-description{max-width:510px;font-size:12px;line-height:1.65;color:#607b8d}
+#apexHomeLauncher .pills{margin-top:16px;display:flex;gap:8px;flex-wrap:wrap}
+#apexHomeLauncher .pill{display:flex;gap:7px;align-items:center;background:#fff9;border:1px solid #d7e8e5;color:#4f6d7c;padding:7px 10px;border-radius:9px;font-size:10px;font-weight:740}
+#apexHomeLauncher .pill .ico{width:14px;height:14px;color:#008c72}
+#apexHomeLauncher .hero-art{position:relative;height:206px;width:34%;min-width:340px;flex:none}
+#apexHomeLauncher .float-card{position:absolute;display:flex;gap:12px;align-items:center;background:#fffefef7;border:1px solid #fff;border-radius:14px;padding:13px 15px;box-shadow:0 14px 30px #29526821}
+#apexHomeLauncher .float-card strong{display:block;font-size:12px}
+#apexHomeLauncher .float-card small{display:block;margin-top:3px;color:#8193a3;font-size:10px}
+#apexHomeLauncher .float-icon{height:42px;width:42px;display:grid;place-items:center;background:#dff4eb;color:#008c72;border-radius:12px}
+#apexHomeLauncher .float-icon .ico{width:23px;height:23px}
+#apexHomeLauncher .float-card.a{top:27px;left:11px;transform:rotate(-7deg)}
+#apexHomeLauncher .float-card.b{top:83px;left:126px;transform:rotate(6deg);z-index:3}
+#apexHomeLauncher .float-card.c{top:141px;left:30px;transform:rotate(-3deg)}
+#apexHomeLauncher .float-card.b .float-icon{color:#587ba8;background:#ebf0fd}
+#apexHomeLauncher .float-card.c .float-icon{color:#8074b0;background:#f1edff}
+#apexHomeLauncher .section-heading{display:flex;justify-content:space-between;align-items:end;gap:15px;margin:29px 0 16px}
+#apexHomeLauncher .eyebrow-sm{color:#00866d;letter-spacing:.13em;font-weight:900;font-size:9px;text-transform:uppercase;margin-bottom:6px}
+#apexHomeLauncher .section-heading h2{font-size:23px;letter-spacing:-.03em;font-weight:810}
+#apexHomeLauncher .section-heading p{color:#74899b;font-size:12px;margin-top:5px}
+#apexHomeLauncher .overview-note{display:flex;align-items:center;gap:8px;font-size:11px;color:#8192a0}
+#apexHomeLauncher .overview-note .ico{width:15px;height:15px;color:#008c72}
+#apexHomeLauncher .toolrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+#apexHomeLauncher .search-box{min-width:250px;max-width:430px;flex:1;display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #d8e5e9;border-radius:11px;height:43px;padding:0 12px;box-shadow:0 2px 8px #28405208}
+#apexHomeLauncher .search-box>.ico{color:#7f98a7}
+#apexHomeLauncher .search-box input{width:100%;border:0;background:transparent;outline:0;font-size:12px}
+#apexHomeLauncher .search-box input::placeholder{color:#9aaab4}
+#apexHomeLauncher .search-box kbd{border:1px solid #e3ebee;background:#f5f8f9;border-radius:5px;font-size:10px;color:#8399a8;padding:3px 6px}
+#apexHomeLauncher .chips{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+#apexHomeLauncher .chip{border:1px solid transparent;background:transparent;color:#6c8495;border-radius:9px;font-size:11px;font-weight:750;padding:10px 11px}
+#apexHomeLauncher .chip.active{background:#e0f3e9;border-color:#bde3d5;color:#007b67}
+#apexHomeLauncher .chip:hover{background:#ffffffb9}
+#apexHomeLauncher .all-toggle{display:flex;align-items:center;gap:7px;margin-left:auto;white-space:nowrap;border:1px solid #cbdedb;background:#fff;border-radius:10px;color:#007b68;padding:10px 13px;font-size:11px;font-weight:850;box-shadow:0 2px 8px #27544809}
+#apexHomeLauncher .all-toggle:hover{background:#eaf8f3;border-color:#9bcdbe}
+#apexHomeLauncher .all-toggle .ico{width:16px;height:16px;transition:transform .3s}
+#apexHomeLauncher .all-toggle[data-expanded="true"] .ico{transform:rotate(180deg)}
+#apexHomeLauncher .subnote{margin:5px 0 22px;font-size:11px;color:#8899a7}
+#apexHomeLauncher .group{margin-top:25px}
+#apexHomeLauncher .group-header{display:flex;gap:10px;align-items:center;margin-bottom:13px}
+#apexHomeLauncher .group-header h3{font-size:13px;font-weight:860;color:#304d63}
+#apexHomeLauncher .group-count{font-size:10px;font-weight:750;color:#7b92a2;background:#e5eef1;border-radius:6px;padding:3px 7px}
+#apexHomeLauncher .group-header:after{content:"";flex:1;height:1px;background:#dce6eb;margin-left:6px}
+#apexHomeLauncher .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+#apexHomeLauncher .main-card{position:relative;isolation:isolate;background:#fff;border:1px solid #e0eaee;border-radius:17px;overflow:hidden;box-shadow:var(--shadow);transition:border-color .25s,box-shadow .25s,transform .25s;min-width:0}
+#apexHomeLauncher .main-card:before{content:"";position:absolute;z-index:-1;right:-38px;top:-79px;border-radius:50%;height:166px;width:166px;background:var(--tile-bg,#eaf8f1);opacity:.67;transition:transform .3s}
+#apexHomeLauncher .main-card:hover{border-color:#b2d9d0;box-shadow:0 14px 29px -13px #2d5b5c26;transform:translateY(-2px)}
+#apexHomeLauncher .main-card:hover:before{transform:scale(1.13)}
+#apexHomeLauncher .main-card.expanded{border-color:#99d4c4;box-shadow:0 18px 38px -18px #187c6931}
+#apexHomeLauncher .main-card.expanded:before{transform:scale(1.2)}
+#apexHomeLauncher .main-inner{padding:18px 19px 15px}
+#apexHomeLauncher .main-upper{display:flex;align-items:start;justify-content:space-between;gap:12px}
+#apexHomeLauncher .module-icon{display:grid;place-items:center;height:49px;width:49px;background:var(--tile-bg,#e8f6f0);color:var(--tile-color,#008c72);border-radius:14px}
+#apexHomeLauncher .module-icon .ico{width:25px;height:25px}
+#apexHomeLauncher .star{height:31px;width:31px;border-radius:9px;border:1px solid #e0e9ed;background:#fffdfd;color:#b4c0c8;display:grid;place-items:center}
+#apexHomeLauncher .star .ico{width:16px;height:16px}
+#apexHomeLauncher .star.pinned{background:#fff7e9;border-color:#eddbbc;color:#c79239}
+#apexHomeLauncher .star.pinned .ico{fill:#eac782}
+#apexHomeLauncher .module-title{font-size:17px;font-weight:850;letter-spacing:-.02em;line-height:1.25;margin-top:17px;display:flex;align-items:center;gap:7px}
+#apexHomeLauncher .module-desc{font-size:11px;line-height:1.55;color:#72899c;min-height:32px;max-width:95%;margin-top:6px}
+#apexHomeLauncher .card-footer{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid #edf2f4;margin-top:15px;padding-top:12px}
+#apexHomeLauncher .subcount{color:#8b9cab;font-weight:680;font-size:10px;white-space:nowrap}
+#apexHomeLauncher .expand-btn{display:flex;align-items:center;gap:6px;border:0;background:#e9f7f0;color:#007f67;border-radius:8px;padding:8px 10px;font-size:11px;font-weight:850;white-space:nowrap}
+#apexHomeLauncher .expand-btn:hover{background:#d4f1e4}
+#apexHomeLauncher .expand-btn .ico{width:16px;height:16px;transition:transform .32s cubic-bezier(.2,.9,.25,1)}
+#apexHomeLauncher .main-card.expanded .expand-btn .ico{transform:rotate(180deg)}
+#apexHomeLauncher .main-card.expanded .expand-btn{background:#d6f2e6}
+#apexHomeLauncher .sub-panel{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .36s cubic-bezier(.18,.77,.24,1),opacity .27s ease}
+#apexHomeLauncher .main-card.expanded .sub-panel{grid-template-rows:1fr;opacity:1}
+#apexHomeLauncher .sub-panel-in{min-height:0;overflow:hidden}
+#apexHomeLauncher .sub-head{border-top:1px solid #dfeee9;padding:13px 17px 5px;display:flex;align-items:center;justify-content:space-between;gap:8px;background:linear-gradient(180deg,#f6fbf9,#fff)}
+#apexHomeLauncher .sub-head span{font-size:9px;font-weight:900;letter-spacing:.12em;text-transform:uppercase;color:#568b79}
+#apexHomeLauncher .sub-head small{font-size:10px;color:#879dad}
+#apexHomeLauncher .sub-list{display:grid;gap:6px;padding:7px 12px 15px;background:linear-gradient(180deg,#fff,#fafdfe)}
+#apexHomeLauncher .sub-entry{width:100%;display:flex;align-items:center;gap:10px;text-align:left;border:1px solid #e4ecee;background:#fff;border-radius:9px;padding:10px 11px;transition:transform .16s,border-color .16s,background .16s}
+#apexHomeLauncher .sub-entry:hover{transform:translateX(3px);border-color:#aedfd0;background:#f4fcf8}
+#apexHomeLauncher .sub-icon{height:32px;width:32px;border-radius:9px;background:#e9f5f0;color:#008c72;display:grid;place-items:center;flex:none}
+#apexHomeLauncher .sub-icon .ico{height:16px;width:16px}
+#apexHomeLauncher .sub-entry .detail{display:grid;gap:3px;flex:1;min-width:0}
+#apexHomeLauncher .sub-entry .detail strong{font-size:11px;color:#284b62;font-weight:800}
+#apexHomeLauncher .sub-entry .detail small{font-size:10px;color:#8497a5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#apexHomeLauncher .sub-entry>.ico{width:15px;height:15px;color:#89a9a0}
+#apexHomeLauncher .main-card.expanded .sub-entry{animation:homeSubEntryIn .35s backwards;animation-delay:calc(var(--i)*35ms)}
+@keyframes homeSubEntryIn{from{opacity:0;transform:translateY(-8px)}
+to{opacity:1;transform:translateY(0)}
+}
+#apexHomeLauncher .not-found{text-align:center;background:#fff;border:1px solid #e0e9eb;border-radius:17px;padding:45px;color:#768d9b}
+#apexHomeLauncher .not-found strong{display:block;color:#3d6070;font-size:16px;margin:10px}
+#apexHomeLauncher .foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:#92a0ab;font-size:10px;border-top:1px solid #dce6eb;margin-top:32px;padding-top:16px}
+#apexHomeLauncher .foot .left{display:flex;align-items:center;gap:7px}
+#apexHomeLauncher .foot .ico{width:14px;height:14px;color:#008c72}
+#apexHomeLauncher .toast{position:fixed;right:20px;bottom:20px;border:1px solid #b7ded0;background:#fff;border-radius:11px;box-shadow:0 8px 24px #21495e24;padding:12px 14px;z-index:60;font-size:12px;color:#007864;display:flex;align-items:center;gap:9px}
+
+@media(max-width:1120px){
+#apexHomeLauncher .page{padding:22px}
+#apexHomeLauncher .grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#apexHomeLauncher .hero-art{min-width:280px}
+#apexHomeLauncher .float-card.b{left:94px}
+#apexHomeLauncher .welcome h1{font-size:31px}
+}
+@media(max-width:730px){
+#apexHomeLauncher .page{padding:15px 11px 30px}
+#apexHomeLauncher .welcome{min-height:0}
+#apexHomeLauncher .hero-text{padding:26px 20px}
+#apexHomeLauncher .hero-art{display:none}
+#apexHomeLauncher .welcome h1{font-size:29px}
+#apexHomeLauncher .section-heading{align-items:start}
+#apexHomeLauncher .overview-note{display:none}
+#apexHomeLauncher .toolrow{gap:8px}
+#apexHomeLauncher .search-box{max-width:none;flex-basis:100%}
+#apexHomeLauncher .chips{order:2;width:100%;overflow-x:auto;flex-wrap:nowrap}
+#apexHomeLauncher .chips .chip{white-space:nowrap}
+#apexHomeLauncher .all-toggle{margin-left:auto}
+#apexHomeLauncher .grid{grid-template-columns:1fr}
+#apexHomeLauncher .main-inner{padding:16px}
+#apexHomeLauncher .module-title{margin-top:13px}
+#apexHomeLauncher .module-desc{min-height:0}
+#apexHomeLauncher .foot{margin-top:22px}
+}
+@media(prefers-reduced-motion:reduce){
+#apexHomeLauncher *,#apexHomeLauncher *:before,#apexHomeLauncher *:after{animation:none!important;transition:none!important}
+}
+#apexHomeLauncher .page {width:100%;padding:14px 10px 32px}
+#apexHomeLauncher .grid {gap:10px}
+#apexHomeLauncher .main-card {border-radius:13px;min-width:0}
+#apexHomeLauncher .main-inner {display:grid;grid-template-columns:34px minmax(0,1fr) 29px;grid-template-rows:19px 16px auto;gap:1px 9px;padding:9px 12px 8px}
+#apexHomeLauncher .main-upper {display:contents}
+#apexHomeLauncher .module-icon {grid-area:1/1/3/2;width:34px;height:34px;border-radius:10px}
+#apexHomeLauncher .module-icon .ico {width:19px;height:19px}
+#apexHomeLauncher .star {grid-area:1/3/3/4;width:29px;height:29px;padding:0;align-self:center}
+#apexHomeLauncher .module-title {grid-area:1/2;margin:0;font-size:14px;display:block;color:var(--ink)}
+#apexHomeLauncher .module-desc {grid-area:2/2;max-width:100%;margin:0;min-height:0;line-height:15px}
+#apexHomeLauncher .module-title,#apexHomeLauncher .module-desc {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#apexHomeLauncher .card-footer {grid-column:1/-1;margin-top:5px;padding:5px 0 0;background:transparent}
+#apexHomeLauncher .expand-btn {padding:5px 9px;line-height:16px}
+#apexHomeLauncher a {text-decoration:none}
+#apexHomeLauncher .sub-entry {color:inherit}
+#apexHomeLauncher .sub-entry:focus-visible,#apexHomeLauncher .expand-btn:focus-visible {outline:2px solid var(--green)}
+@media(max-width:730px){
+ #apexHomeLauncher .page {padding:8px 0 24px}
+ #apexHomeLauncher .main-inner {padding:8px;column-gap:6px}
+ #apexHomeLauncher .module-title {font-size:13px}
+}

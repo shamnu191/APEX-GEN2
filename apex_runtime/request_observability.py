@@ -7,6 +7,7 @@ from time import monotonic
 
 from flask import g, has_request_context, request
 from sqlalchemy import event
+from .traffic_control import background_metrics
 
 
 def install_request_observability(app, db):
@@ -87,16 +88,24 @@ def install_request_observability(app, db):
         # acquired merely to register this listener.
         @event.listens_for(db.engine,'before_cursor_execute')
         def query_started(conn,cursor,statement,parameters,context,many):
-            if has_request_context():
+            metrics=background_metrics.get()
+            if has_request_context() or metrics is not None:
                 context.apex_start=monotonic()
+            if has_request_context():
                 g.apex_sql_count=g.get('apex_sql_count',0)+1
+            if metrics is not None:
+                metrics['queries']+=1
 
         @event.listens_for(db.engine,'after_cursor_execute')
         def query_finished(conn,cursor,statement,parameters,context,many):
-            if has_request_context() and hasattr(context,'apex_start'):
+            if hasattr(context,'apex_start'):
                 elapsed=monotonic()-context.apex_start
-                g.apex_sql=g.get('apex_sql',0.)+elapsed
-                g.apex_slowest=max(g.get('apex_slowest',0.),elapsed)
+                if has_request_context():
+                    g.apex_sql=g.get('apex_sql',0.)+elapsed
+                    g.apex_slowest=max(g.get('apex_slowest',0.),elapsed)
+                metrics=background_metrics.get()
+                if metrics is not None:
+                    metrics['sql']+=elapsed
 
         @event.listens_for(db.engine,'checkout')
         def checked_out(connection,record,proxy):
@@ -126,9 +135,14 @@ class MeasuredPool(QueuePool):
         try:
             return super().connect()
         finally:
+            elapsed=monotonic()-started
             if has_request_context():
-                g.apex_acquire = g.get('apex_acquire',0.) + monotonic()-started
+                g.apex_acquire = g.get('apex_acquire',0.) + elapsed
                 g.apex_connections = g.get('apex_connections',0)+1
+            metrics=background_metrics.get()
+            if metrics is not None:
+                metrics['pool']+=elapsed
+                metrics['acquisitions']+=1
 
 
 class _ObservedStream:
@@ -153,6 +167,9 @@ class _ObservedStream:
             if close:
                 close()
         finally:
+            release = self.info.pop('admission_release', None)
+            if release:
+                release()
             elapsed = monotonic()-self.started
             if elapsed>2 or self.info.get('measure'):
                 log = logging.getLogger('apex.http')
@@ -171,7 +188,13 @@ def observe_stream(application, environ, start_response):
     def begin(status,headers,exc_info=None):
         info['status']=status[:3]
         return start_response(status,headers,exc_info)
-    return _ObservedStream(application(environ,begin),info,start)
+    try:
+        return _ObservedStream(application(environ,begin),info,start)
+    except BaseException:
+        release = info.pop('admission_release', None)
+        if release:
+            release()
+        raise
 
 
 def sample_backend_activity(check):
@@ -189,9 +212,9 @@ def sample_backend_activity(check):
                     ('apex_gen2_healthcare','apex_gen2_life')""").one()
         log = check.app.logger.warning if any(counts[2:]) else check.app.logger.info
         log('apex_activity workspace=%s clients=%d active=%d idle_tx=%d lock_waits=%d '
-            'long_tx=%d pool_out=%d schema_hits=%d probes=%d failures=%d',
-            check.workspace, *counts, check.engine.pool.checkedout(),
-            check.hits, check.probes, check.failures)
+            'long_tx=%d pool_out=%d pool_size=%d pool_overflow=%d schema_hits=%d probes=%d failures=%d',
+            check.workspace, *counts, check.engine.pool.checkedout(), check.engine.pool.size(),
+            check.engine.pool.overflow(), check.hits, check.probes, check.failures)
     except Exception as exc:
         check.app.logger.info('apex_activity skipped workspace=%s type=%s',
                               check.workspace,type(exc).__name__)

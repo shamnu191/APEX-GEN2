@@ -414,10 +414,12 @@ def start_delivery_refresh(combined):
             _wake.clear()
             start = monotonic()
             try:
-                if check.engine.pool.checkedout() >= check.engine.pool.size() or not check.verified():
-                    delay = 2
-                    continue
-                size = drain_delivery_actions(app)
+                from .traffic_control import background_slot
+                with background_slot(app) as admitted:
+                    if not admitted or not check.verified():
+                        delay = 2
+                        continue
+                    size = drain_delivery_actions(app, limit=16)
                 delay = .5 if size else 12
                 if size:
                     app.logger.info('apex_delivery_actions refreshed=%d elapsed_ms=%d',

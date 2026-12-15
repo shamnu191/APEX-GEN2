@@ -6,6 +6,7 @@ are always resolved from that registry at request time, never from stored input.
 from __future__ import annotations
 
 from sqlalchemy import BigInteger, CheckConstraint, DateTime, Float, ForeignKey, Identity, Integer, String, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
@@ -27,6 +28,8 @@ class UserQuickModulesPreference(db.Model):
     workspace_key: Mapped[str] = mapped_column(String(16), nullable=False, default="healthcare", server_default="healthcare")
     side: Mapped[str] = mapped_column(String(5), nullable=False, default="right", server_default="right")
     vertical_position: Mapped[float] = mapped_column(Float, nullable=False, default=0.5, server_default="0.5")
+    # Separate from the two shortcut channels, both in storage and on save.
+    launcher_pins: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True, deferred=True)
     shortcuts_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     position_version: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

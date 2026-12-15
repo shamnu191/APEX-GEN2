@@ -136,7 +136,30 @@ def bootstrap(user, current_endpoint=None, *, modules=None):
         str(user.id),int(getattr(user,'auth_version',1) or 1)]).encode()).hexdigest()
     _, page = _page_context()
     page_args = {"page": page} if page else {}
+    # Piggyback the two indexed scalar versions on the already authenticated
+    # document. Do not retrieve the shortcut rows or send a separate browser
+    # version probe for every page. A metadata failure leaves navigation usable.
+    saved_versions = None
+    home = request.endpoint == "home.dashboard" if has_request_context() else False
+    pins = []
+    if modules is not None:
+        try:
+            with db.session.connection().begin_nested():
+                row = db.session.execute(select(
+                    UserQuickModulesPreference.shortcuts_version,
+                    UserQuickModulesPreference.position_version,
+                    *([UserQuickModulesPreference.launcher_pins] if home else []),
+                ).where(UserQuickModulesPreference.user_id == user.id,
+                    UserQuickModulesPreference.workspace_key == current_workspace())).one_or_none()
+                if home and row:
+                    keys = {module["key"] for module in modules}
+                    pins = [key for key in (row.launcher_pins or []) if key in keys]
+                saved_versions = [int(row.shortcuts_version), int(row.position_version)] if row else [0, 0]
+        except Exception as exc:
+            current_app.logger.info('Quick Modules version unavailable: %s', type(exc).__name__)
     return {
+        **({"pins": pins} if home else {}),
+        "saved_versions": saved_versions,
         "cache_schema": 2,
         # This revision is public UI metadata, never a session credential. A
         # global signout/password change advances it in the existing login flow.
@@ -273,3 +296,17 @@ def validate_payload(payload, expected_fields):
     if not isinstance(payload, dict) or set(payload) != set(expected_fields):
         raise QuickModulesError("Send only the required Quick Modules fields.")
     return payload
+
+
+def set_home_pin(user, key, pinned):
+    """Serialize one idempotent star change and preserve all other choices."""
+    allowed = {m["key"] for m in effective_module_catalog(user)}
+    if not isinstance(key, str) or key not in allowed or type(pinned) is not bool:
+        raise QuickModulesForbidden("Choose a module from your current workspace.")
+    preference = _locked_preference(user)
+    pins = list(preference.launcher_pins or [])
+    if pinned != (key in pins):
+        pins = pins + [key] if pinned else [item for item in pins if item != key]
+        preference.launcher_pins = pins
+        db.session.flush()
+    return [item for item in pins if item in allowed]

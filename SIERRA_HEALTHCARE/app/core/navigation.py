@@ -258,6 +258,7 @@ PAGE_TITLE_OVERRIDES: dict[str, str] = {
     "delivery_requests.celiac_request_page": "Celiac Delivery Request",
     "delivery_requests.select_celiac_po": "Select Celiac Purchase Order",
     "home.dashboard": "Home",
+    "home.analytics": "Analytics",
     "auth.my_profile": "My Profile",
     "auth.quick_modules_page": "Quick Modules",
     "auth.notification_preferences_page": "Notifications",
@@ -366,14 +367,25 @@ def _nav_overrides():
     return mains, children
 
 
+def _launcher_definitions(modules):
+    # Keep the permission registry for independent procurement reports intact.
+    # The personal dashboard inherits the former destination key so old shortcuts
+    # and display settings continue to resolve, even without procurement access.
+    return tuple(replace(module, direct_endpoint="home.analytics", links=(
+        _link("Analytics", "analytics", None, "home.analytics", self_service=True,
+              key="procurement.procurement_analytics", description=module.description,
+              active_endpoints=("home.attention_queue", "home.analytics")),))
+        if module.key == "analytics" else module for module in modules)
+
+
 def workspace_module_definitions(workspace: str | None = None) -> tuple[ModuleDefinition, ...]:
     """Static, extensible registry for one workspace, never a permission grant."""
     from SIERRA_HEALTHCARE.app.core.workspaces import current_workspace, endpoint_workspace
     key = workspace or current_workspace()
     if key == "life":
         from SIERRA_HEALTHCARE.app.independent.registry import life_definitions
-        return life_definitions()
-    return tuple(replace(module, links=tuple(link for link in module.links
+        return _launcher_definitions(life_definitions())
+    return _launcher_definitions(replace(module, links=tuple(link for link in module.links
         if any(endpoint_workspace(endpoint) in (None, key) for _, endpoint in link.candidates)))
         for module in MODULE_REGISTRY if key in module.workspaces)
 
@@ -402,10 +414,18 @@ def _build_effective_module_catalog(user, current_endpoint: str | None = None, *
     definitions = tuple(module for module in workspace_module_definitions(workspace_key) if module.enabled)
     definitions_by_key = {module.key: module for module in definitions}
     main_overrides, sub_overrides = _nav_overrides()
+    # Home follows the registry's original visual grouping. An explicit
+    # administration order takes precedence for the entire affected group.
+    ordered_groups = {m.group for m in definitions
+                      if (main_overrides.get(m.key) or (None, None))[1] is not None}
+    visual_order = {m.key: i for i, m in enumerate(definitions)}
     names = {m.key: ((main_overrides.get(m.key) or (None, None))[0] or m.name) for m in definitions}
+    if names.get("analytics", "").strip().casefold() == "procurement analytics":
+        names["analytics"] = "Analytics"
     modules = {m.key: {
         "key": m.key, "name": names[m.key], "icon": m.icon,
         "description": "Users and workspace settings" if m.key == "admin" and workspace_key == "life" else m.description,
+        "home_order": None if m.group in ordered_groups else visual_order[m.key],
         "group": m.group, "launcher_order": int((main_overrides.get(m.key) or (None, None))[1]) if (main_overrides.get(m.key) or (None, None))[1] is not None else m.launcher_order,
         "sidebar_section": m.sidebar_section, "sidebar_section_icon": m.sidebar_section_icon,
         "sidebar_order": m.sidebar_order, "landing_endpoint": "auth.module_hub",
@@ -437,6 +457,12 @@ def _build_effective_module_catalog(user, current_endpoint: str | None = None, *
             # Invoicing belongs to Operations; retain its stable legacy keys for
             # saved shortcuts without resurrecting a duplicate top-level module.
             effective_parent = default_parent if m.key == "invoices" else parent_override if valid_parent else default_parent
+            if destination == "home.analytics":
+                # Keep the single direct entry present even if a discontinued
+                # procurement report used to be assigned to a different hub.
+                effective_parent = "analytics"
+                if str(display_override or "").strip().casefold() == "procurement analytics":
+                    display_override = None
             modules[effective_parent]["links"].append({
                 "key": key, "label": display_override or link.label, "icon": link.icon,
                 "description": link.description or f"Open {display_override or link.label}",

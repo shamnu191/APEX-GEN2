@@ -47,3 +47,46 @@ def on_starting(server):
     result = subprocess.run([sys.executable, '-m', 'deploy.predeploy_gate', '--check'], cwd=ROOT)
     if result.returncode:
         raise RuntimeError('Both database schemas must pass the read-only deployment check before web startup.')
+
+# 0329: low-volume worker saturation diagnostics. These are measured once a
+# request reaches the worker, not a claim to observe Cloudflare's accept queue.
+from threading import Lock
+from time import monotonic
+import resource
+
+_inflight_lock = Lock()
+_inflight = {}
+_last_busy = 0.0
+
+
+def post_worker_init(worker):
+    worker.log.info('apex_worker_ready pid=%d threads=%d workers=%d rss_kib=%d',
+                    os.getpid(), threads, workers, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+
+
+def pre_request(worker, req):
+    global _last_busy
+    now = monotonic()
+    with _inflight_lock:
+        _inflight[id(req)] = now
+        count = len(_inflight)
+        busy = count == threads and now-_last_busy >= 5
+        if busy:
+            _last_busy = now
+    if busy:
+        worker.log.info('apex_worker_busy pid=%d active=%d capacity=%d', os.getpid(), count, threads)
+
+
+def post_request(worker, req, environ, resp):
+    with _inflight_lock:
+        started = _inflight.pop(id(req), None)
+        count = len(_inflight)
+    if started is not None and monotonic()-started >= 2:
+        info = (environ or {}).get('apex.http') or {}
+        worker.log.info('apex_worker_request pid=%d request=%s elapsed_ms=%d active_after=%d rss_kib=%d',
+                        os.getpid(), info.get('id','-'), round((monotonic()-started)*1000),
+                        count, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+
+
+def worker_abort(worker):
+    worker.log.warning('apex_worker_abort pid=%d active=%d', os.getpid(), len(_inflight))

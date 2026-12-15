@@ -7,7 +7,10 @@ from SIERRA_LIFE.app.modules.home.models import UserDashboardLayout
 
 
 def read_preferences(user):
-    value=db.session.execute(select(UserDashboardLayout.ui_preferences).where(UserDashboardLayout.user_id==user.id)).scalar_one_or_none()
+    # Shared presentation settings live on the same owner as the Analytics
+    # layout. Ordinary pages never need its private widget ordering.
+    public_settings = UserDashboardLayout.ui_preferences.op("-")("_widget_order")
+    value=db.session.execute(select(public_settings).where(UserDashboardLayout.user_id==user.id)).scalar_one_or_none()
     return value or {}
 
 

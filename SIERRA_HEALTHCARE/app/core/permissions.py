@@ -15,7 +15,7 @@ class PermissionDefinition:
 # Stable internal keys. Display labels may change without changing persisted access.
 PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition('warehouse_gl','GL — View / Create','WAREHOUSE'),
-    PermissionDefinition('gl_print','GL — Preview / Print','WAREHOUSE'),
+    PermissionDefinition('gl_print','GL — Print / Download','WAREHOUSE'),
     PermissionDefinition('gl_void','GL — Void Document','WAREHOUSE'),
     PermissionDefinition('inventory_expired_return', 'Expired Return — View', 'WAREHOUSE'),
     PermissionDefinition('inventory_expired_return_create', 'Expired Return — Create / Review', 'WAREHOUSE'),
@@ -170,9 +170,12 @@ def _policy(endpoint: str, *, view: Iterable[str] = (), get_edit: Iterable[str] 
 
 
 _ENDPOINT_POLICIES["home.dashboard"] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
-for ep in ("home.save_layout", "home.reset_layout", "home.widget_preview", "home.widget_configure"):
+for ep in ("auth.home_pins", "home.widget_details", "home.widget_excel", "home.save_layout", "home.reset_layout", "home.widget_preview", "home.widget_configure"):
     _ENDPOINT_POLICIES[ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
-for ep in ("home.item_lookup", "home.widget_catalog", "home.widget_data", "home.widget_options"):
+# The former Procurement Analytics document is now only a redirect.
+# Its authorized export remains protected by its original Procurement policy.
+for ep in ("home.analytics", "home.analytics_excel", "procurement.procurement_analytics",
+           "home.item_lookup", "home.widget_catalog", "home.widget_data", "home.widget_options"):
     _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 
 # Authenticated self-service account pages. These routes never accept another
@@ -788,11 +791,10 @@ _policy('procurement.factory_delivery_request',edit=('procurement_my_orders',))
 _policy('procurement.factory_delivery_view',view=('procurement_my_orders','procurement_purchase_orders','procurement_open_orders','procurement_pending_orders',))
 
 # Warehouse GL rights never grant canonical ASN creation/allocation rights.
-for _ep in ('index','records','orders','lines','batches','detail'):
+for _ep in ('index','records','orders','lines','batches','detail','preview'):
     _policy('guarantee_letters.'+_ep,view=('warehouse_gl',))
 _policy('guarantee_letters.new',get_edit=('warehouse_gl',))
 for _ep in ('review','asn_review','saved_asn_review','create','add_asn'):
     _policy('guarantee_letters.'+_ep,edit=('warehouse_gl',))
-for _ep in ('preview','download'):
-    _policy('guarantee_letters.'+_ep,view=('gl_print',))
+_policy('guarantee_letters.download',view=('gl_print',))
 _policy('guarantee_letters.void',edit=('gl_void',))

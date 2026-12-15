@@ -106,4 +106,7 @@ def create_application(overrides=None):
     transport = LocalTransport(applications)
     for application in applications.values():
         application.extensions['apex_transport'] = transport
-    return CombinedApplication(applications)
+    combined = CombinedApplication(applications)
+    from .traffic_control import install as install_traffic_control
+    install_traffic_control(combined)
+    return combined

@@ -37,3 +37,19 @@
 @media(max-width:900px){
   .gl-page[data-gl-mode="register"] #glCardView{grid-template-columns:minmax(0,1fr)}
 }
+/* Keep card geometry stable while the preview and its document scroll independently. */
+#glCards{grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content}
+#glCards .gl-card{width:100%;height:auto;min-height:0;text-align:left;cursor:pointer;touch-action:manipulation}
+#glCards .gl-card *{pointer-events:none}
+#glCards .gl-card:hover{border-color:#75b6ac}
+#glCards .gl-card[aria-pressed=true]{border-color:#078974;background:#e9f8f3;box-shadow:inset 3px 0 0 #078974}
+#glCards .gl-card:focus-visible{outline:2px solid #078974;outline-offset:1px}
+#glCards .gl-card-meta{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:3px 8px;color:#4f687d}
+#glCards .gl-card-meta time{white-space:nowrap}
+#glCards .gl-void{color:#a82e44;font-weight:700}
+#glPreview{overflow-anchor:none}
+#glPreview .gl-preview-message{margin:0;padding:16px;border:1px solid #d5e3ed;border-radius:10px;font-size:13px;color:#4f687d}
+#glPreview .gl-preview-message p{margin:0 0 12px}
+#glPreview .gl-preview-message[role=alert]{background:#fff9ef;border-color:#f4d4ac;color:#804311}
+#glPreview .gl-lines :is(th,td)+:is(th,td){border-inline-start:1px solid var(--apex-border,#d5e3ed)}
+#glPreview .gl-pager{flex-wrap:wrap}

@@ -374,7 +374,7 @@ def build_home_workbook(user, widgets: list[dict]):
     wb=Workbook(write_only=True); configure_report_calculation(wb); wb.remove(wb.active) if wb.worksheets else None
     # Executive dashboard is deliberately compact: one row per selected business widget.
     exec_ws=wb.create_sheet("Executive Dashboard"); exec_ws.sheet_view.showGridLines=False
-    _append_title(exec_ws,"APEX Analytics Workspace","User-selected authorized Home analytics")
+    _append_title(exec_ws,"APEX Analytics Workspace","User-selected authorized analytics")
     exec_ws.append([_cell(exec_ws,"Widget",font=Font(bold=True,color=WHITE),fill=_BLUE_FILL),_cell(exec_ws,"Selected Results",font=Font(bold=True,color=WHITE),fill=_BLUE_FILL),_cell(exec_ws,"Scope / Period",font=Font(bold=True,color=WHITE),fill=_BLUE_FILL)])
     for widget in widgets:
         data=widget.get("data") or {}; definition=widget.get("definition") or {}; spec=widget.get("spec") or {}

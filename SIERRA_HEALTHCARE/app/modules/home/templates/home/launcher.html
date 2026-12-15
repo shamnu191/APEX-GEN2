@@ -1,0 +1,26 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Home · {{ workspace_name }} · APEX GEN2{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_home_0330.css') }}">
+{% endblock %}
+{% block content %}
+<div id="apexHomeLauncher" data-workspace-home="{{ workspace_key }}">
+<div class="page">
+ <section class="welcome">
+   <div class="hero-text"><div class="eyebrow"><i></i><span id="workspaceEyebrow">{{ workspace_name|upper }} · HOME</span></div><h1>Your workspace. <em>Beautifully simple.</em></h1><p class="hero-description" id="welcomeSubtitle">Welcome to your {{ 'Factory and Warehouse' if workspace_key == 'life' else 'Healthcare' }} workspace. Everything you need, without extra dashboard clutter.</p><div class="pills"><span class="pill"><span data-icon="shield"></span><span id="rolePill">{{ 'Administrator' if current_user.is_admin else shared_login_display_name }}</span></span><span class="pill"><span data-icon="grid"></span><span id="moduleCountPill">{{ home_cards|length }} main modules</span></span></div></div>
+   <div class="hero-art" aria-hidden="true"><div class="float-card a"><span class="float-icon"><span data-icon="package"></span></span><div><strong>Inventory</strong><small>Stock &amp; batches</small></div></div><div class="float-card b"><span class="float-icon"><span data-icon="workflow"></span></span><div><strong>Operations</strong><small>Daily workflows</small></div></div><div class="float-card c"><span class="float-icon"><span data-icon="factory"></span></span><div><strong>Factory</strong><small>Production cycle</small></div></div></div>
+ </section>
+ <div class="section-heading"><div><div class="eyebrow-sm">PERSONALIZED MODULE LAUNCHER</div><h2>Explore your main modules</h2><p>Select a module to reveal its authorized submodules.</p></div><span class="overview-note"><span data-icon="sparkles"></span>Smooth, quick access to your workspace</span></div>
+ <div class="toolrow"><label class="search-box"><span data-icon="search"></span><input type="search" id="moduleSearch" autocomplete="off" aria-label="Search modules and submodules" placeholder="Search main modules or pages..."><kbd>/</kbd></label><div class="chips" id="categories"><button class="chip active" data-group="ALL">All</button><button class="chip" data-group="OPERATIONS">Operations</button><button class="chip" data-group="PROCUREMENT">Procurement</button><button class="chip" data-group="ADMINISTRATION">Master Data</button><button class="chip" data-group="MANAGEMENT">Management</button></div><button class="all-toggle" id="expandAll" data-expanded="false"><span data-icon="layers"></span><span id="expandAllText">Expand All</span><span data-icon="chevron"></span></button></div>
+ <p class="subnote">Main modules only by default · Click <strong>View Submodules</strong> to smoothly expand a module card.</p>
+ <div id="homeModules" aria-live="polite"></div>
+ <footer class="foot"><span class="left"><span data-icon="shield"></span> In APEX, access is determined by your existing user and workspace permissions.</span><span>{{ workspace_name }}</span></footer>
+</div>
+<div class="toast" id="homePinNotice" hidden role="status"></div>
+<noscript><a href="{{ workspace_url_for('auth.modules_page') }}">All Modules</a></noscript>
+</div>
+<script type="application/json" id="apexHomeData">{{ {'modules':home_cards, 'pinUrl':workspace_url_for('auth.home_pins')}|tojson }}</script>
+{% endblock %}
+{% block extra_scripts %}
+<script defer src="{{ url_for('static',filename='js/aurora_home_0330.js') }}"></script>
+{% endblock %}

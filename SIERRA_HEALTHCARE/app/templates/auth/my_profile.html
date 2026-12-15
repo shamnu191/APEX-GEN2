@@ -72,7 +72,7 @@
 
     <div class="profile-preference-block profile-quick-summary" aria-labelledby="quickModulesHeading">
       <div class="profile-quick-summary-copy">
-        <div class="profile-preference-copy"><p class="eyebrow">QUICK MODULES</p><h4 id="quickModulesHeading">Home quick shortcuts</h4><p>Choose the authorized shortcuts available to your Home dashboard. The top launcher always shows all your main modules.</p></div>
+        <div class="profile-preference-copy"><p class="eyebrow">QUICK MODULES</p><h4 id="quickModulesHeading">Analytics shortcuts</h4><p>Choose the authorized shortcuts available to your Analytics dashboard. The top launcher always shows all your main modules.</p></div>
         <span class="quick-module-count">{{ quick_module_selected_count }} selected · display up to {{ quick_module_display_count }}</span>
       </div>
       <a class="btn btn-secondary" href="{{ workspace_url_for('auth.quick_modules_page') }}">Customize Quick Modules</a>
@@ -135,10 +135,10 @@
   {% endif %}
 
   <section class="panel profile-section-card profile-home-dashboard-card" aria-labelledby="profileHomeDashboardHeading">
-    <div class="profile-section-head"><div><p class="eyebrow">HOME DASHBOARD</p><h3 id="profileHomeDashboardHeading">Personal Home</h3><p>Customize the widgets, analytics and layout shown on your own APEX Gen2 Home.</p></div></div>
+    <div class="profile-section-head"><div><p class="eyebrow">ANALYTICS</p><h3 id="profileHomeDashboardHeading">Personal Analytics</h3><p>Customize the widgets, analytics and layout shown on your own Analytics dashboard.</p></div></div>
     <div class="profile-account-actions">
-      <div><strong>My Smart Home</strong><span>Only modules and business data inside your current authorization scope are available.</span></div>
-      <div class="profile-email-actions"><a class="btn btn-primary" href="{{ workspace_url_for('home.dashboard', edit=1) }}">Customize Home</a><a class="btn btn-secondary" href="{{ workspace_url_for('home.dashboard', edit=1, reset=1) }}">Reset Home to Default</a></div>
+      <div><strong>My Analytics</strong><span>Only modules and business data inside your current authorization scope are available.</span></div>
+      <div class="profile-email-actions"><a class="btn btn-primary" href="{{ workspace_url_for('home.analytics', edit=1) }}">Customize Analytics</a><a class="btn btn-secondary" href="{{ workspace_url_for('home.analytics', edit=1, reset=1) }}">Reset Analytics to Default</a></div>
     </div>
   </section>
 

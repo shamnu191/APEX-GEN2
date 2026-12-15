@@ -116,6 +116,10 @@ from .lifecycle import delivery_lifecycle, delivery_status_presentation, request
 
 @bp.app_context_processor
 def delivery_timing_template_context():
+    from flask import g
+    if getattr(g, "rendering_launcher", False):
+        # The standalone launcher has no delivery timer or operational alert controls.
+        return {}
     from .attention import client_config
     return {"request_stock_visible": can_view_request_stock,
             "delivery_attention_config": client_config(current_user),

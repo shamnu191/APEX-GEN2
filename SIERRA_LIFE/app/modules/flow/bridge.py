@@ -299,7 +299,8 @@ def _snapshot(po_id):
     for row in works:
         src = source.get(row.po_line_id)
         if not src:
-            raise ValueError('The linked customer line has not been authenticated.')
+            from ..procurement.confirmation_rules import ConfirmationConflictError
+            raise ConfirmationConflictError('The linked customer line has not been authenticated.')
         qty = execution[row.id]
         ship = shipping_rows[row.id]
         change = changes.get(row.id)
@@ -456,11 +457,31 @@ def _drain(session):
         _emit(session, po_id)
 
 
+_PENDING_KEYS = ('flow_publish', 'flow_verify', 'flow_sent', 'flow_delivery_changed')
+
+
+@event.listens_for(IsolatedSession, 'after_transaction_create')
+def _remember_publications(session, transaction):
+    if transaction.nested:
+        from copy import deepcopy
+        transaction._apex_pending = {key:deepcopy(session.info[key]) for key in _PENDING_KEYS
+                                     if key in session.info}
+
+
+@event.listens_for(IsolatedSession, 'after_rollback')
+def _restore_publications(session):
+    nested = session.get_nested_transaction()
+    if nested is not None:
+        for key in _PENDING_KEYS:
+            session.info.pop(key, None)
+        session.info.update(nested._apex_pending)
+
+
 @event.listens_for(IsolatedSession, 'after_commit')
 @event.listens_for(IsolatedSession, 'after_rollback')
 def _clear(session):
     if not session.in_nested_transaction():
-        for key in ('flow_publish','flow_verify','flow_sent','flow_delivery_changed'):
+        for key in _PENDING_KEYS:
             session.info.pop(key, None)
 
 

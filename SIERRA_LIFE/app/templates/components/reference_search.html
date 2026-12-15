@@ -9,10 +9,10 @@
   <div class="ref-search-results" id="refModuleSearchResults" hidden>
     <div class="ref-search-heading"><strong>Go to a page</strong><span>Available to your account</span></div>
     <nav class="ref-search-options" aria-label="Module search results">
-      <a class="ref-search-option" href="{{ workspace_home_url }}" data-ref-search="Home Dashboard"><span class="ref-search-icon">{{ nav_icon('home') }}</span><span><strong>Home</strong><small>Personal workspace</small></span><span class="ref-search-arrow" aria-hidden="true">↗</span></a>
+      <a class="ref-search-option" href="{{ workspace_home_url }}" data-ref-search="Home Module Launcher"><span class="ref-search-icon">{{ nav_icon('home') }}</span><span><strong>Home</strong><small>Personal workspace</small></span><span class="ref-search-arrow" aria-hidden="true">↗</span></a>
       {% for section in sidebar_navigation_sections %}{% for module in section.modules %}
-      <a class="ref-search-option" href="{{ workspace_url_for('auth.module_hub', module_key=module.key) }}" data-ref-search="{{ module.name }}"><span class="ref-search-icon">{{ nav_icon(module.icon) }}</span><span><strong>{{ module.name }}</strong><small>Module overview</small></span><span class="ref-search-arrow" aria-hidden="true">↗</span></a>
-      {% for link in module.links %}
+      <a class="ref-search-option" href="{{ workspace_url_for(module.landing_endpoint, **module.landing_kwargs) }}" data-ref-search="{{ module.name }}{% if module.key == 'analytics' %} Analytics Dashboard{% endif %}"><span class="ref-search-icon">{{ nav_icon(module.icon) }}</span><span><strong>{{ module.name }}</strong><small>{{ 'Personal dashboard' if module.key == 'analytics' else 'Module overview' }}</small></span><span class="ref-search-arrow" aria-hidden="true">↗</span></a>
+      {% for link in module.links if link.endpoint != 'home.analytics' %}
       <a class="ref-search-option" href="{{ workspace_url_for(link.endpoint) }}{% if link.fragment %}#{{ link.fragment }}{% endif %}" data-ref-search="{{ module.name }} {{ link.label }}"><span class="ref-search-icon">{{ nav_icon(link.icon) }}</span><span><strong>{{ link.label }}</strong><small>{{ module.name }}</small></span><span class="ref-search-arrow" aria-hidden="true">↗</span></a>
       {% endfor %}{% endfor %}{% endfor %}
     </nav>

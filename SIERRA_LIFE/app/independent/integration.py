@@ -258,7 +258,8 @@ def register_capture():
         watched = session.info.setdefault('intercompany_objects', [])
         for obj in session.new | session.dirty:
             if getattr(obj, '__tablename__', '') in (ORDER_TABLES | FACTORY_TABLES | {'warehouse_receipts'}) - {'factory_response_draft_lines'}:
-                watched.append(obj)
+                if obj in session.new or session.is_modified(obj, include_collections=False):
+                    watched.append(obj)
     @event.listens_for(IsolatedSession, 'before_commit')
     def capture(session):
         if session.info.get('integration_suppress') or session.in_nested_transaction(): return
@@ -274,7 +275,15 @@ def register_capture():
         for po_id in sorted(orders): enqueue_order(session, po_id, changed)
     @event.listens_for(IsolatedSession, 'after_rollback')
     def forget(session):
-        if not session.in_nested_transaction(): session.info.pop('intercompany_objects', None)
+        nested = session.get_nested_transaction()
+        if nested is None:
+            session.info.pop('intercompany_objects', None)
+        else:
+            del session.info.get('intercompany_objects', [])[getattr(nested, '_apex_watch_start', 0):]
+    @event.listens_for(IsolatedSession, 'after_transaction_create')
+    def mark_savepoint(session, transaction):
+        if transaction.nested:
+            transaction._apex_watch_start = len(session.info.get('intercompany_objects', []))
     @event.listens_for(IsolatedSession, 'after_commit')
     def clear_committed(session):
         if not session.in_nested_transaction(): session.info.pop('intercompany_objects', None)
@@ -528,92 +537,48 @@ def _apply(envelope, signature):
     return 'delivered'
 
 
-def dispatch_pending(limit=50, *, fail_after_apply=False, manual=False):
-    """Bounded worker; duplicate delivery after a lost acknowledgement is safe."""
+
+def dispatch_pending(limit=50, *, fail_after_apply=False, manual=False, jobs=None):
+    """Run only signaled work. CLI/manual callers retain full bounded recovery."""
     from flask import has_request_context
     if has_request_context():
         from concurrent.futures import ThreadPoolExecutor
         application = current_app._get_current_object()
         def isolated_delivery():
             with application.app_context():
-                return dispatch_pending(limit, fail_after_apply=fail_after_apply, manual=manual)
+                return dispatch_pending(limit, fail_after_apply=fail_after_apply, manual=manual, jobs=jobs)
         with ThreadPoolExecutor(max_workers=1) as pool:
             return pool.submit(isolated_delivery).result()
-    # Recover bounded reminder status after historical dispatch backfill as well
-    # as current changes. This worker owns independent local transactions.
-    from ..modules.flow.delivery_repair import reconcile_existing
-    try:
-        reconcile_existing(min(25,max(1,limit)))
-    except Exception:
-        current_app.logger.exception('Historical dispatch request identity reconciliation paused; existing delivery remains available.')
-    from ..modules.flow.delivery import publish_pending_status
-    publish_pending_status(min(10,max(1,limit)))
-    results = {'delivered': 0, 'failed': 0}
+    import sys
     from apex_runtime import order_delivery
-    for source_name in (target(),):
-        if source_name=='life':
-            try:
-                from SIERRA_LIFE.app.modules.flow.catalog import retry_pending
-                retry_pending(limit)
-            except Exception:
-                db.session.rollback()
-                current_app.logger.exception('Signed product retry deferred. Existing deliveries remain available.')
-                results['failed'] += 1
-            finally:
-                db.session.info.pop('integration_suppress',None)
-            try:
-                from SIERRA_LIFE.app.modules.flow.bridge import publish_reference_backfill
-                publish_reference_backfill(min(limit,10))
-            except Exception:
-                db.session.rollback()
-                current_app.logger.exception('Item reference publication deferred for review.')
-                results['failed'] += 1
-            try:
-                from SIERRA_LIFE.app.modules.flow.schedule_lines import publish_existing
-                publish_existing(min(limit,20))
-            except Exception:
-                db.session.rollback()
-                current_app.logger.exception('Schedule reconciliation publishing halted; existing deliveries remain available.')
-                results['failed'] += 1
+    results = {'delivered': 0, 'failed': 0}
+
+    def prepare(key, operation, *args):
+        if jobs is not None and key not in jobs:
+            return
         try:
-            with new_session(source_name) as source:
-                ids = list(source.execute(order_delivery.pending(IntercompanyOutbox, limit, manual)))
+            count = operation(*args)
+            if jobs is not None and count:
+                results['prepared'] = results.get('prepared', 0) + count
         except Exception:
-            current_app.logger.exception('Intercompany source queue unavailable: %s', source_name)
+            db.session.rollback()
+            current_app.logger.exception('Intercompany %s publication deferred. Other queues remain available.', key)
             results['failed'] += 1
-            continue
-        for identifier, event_id, protocol in ids:
-            if protocol == 'access-v1':
-                from apex_runtime.access_exchange import deliver_event
-                acknowledgement = deliver_event(event_id, fail_after_apply=fail_after_apply)
-                results['failed' if acknowledgement['pending'] else 'delivered'] += 1
-                continue
-            if protocol == 'shipment-v1':
-                from apex_runtime.shipment_exchange import deliver_event
-                acknowledgement = deliver_event(event_id, fail_after_apply=fail_after_apply)
-                results['failed' if acknowledgement['pending'] else 'delivered'] += 1
-                continue
-            with new_session(source_name) as source:
-                row = source.scalar(select(IntercompanyOutbox).where(IntercompanyOutbox.id==identifier).with_for_update(skip_locked=True))
-                if row is None or not order_delivery.ready(source, IntercompanyOutbox, row, utcnow(), manual):
-                    continue
-                row.attempts += 1
-                try:
-                    from SIERRA_LIFE.app.federation.transport import remote_call
-                    payload = {'envelope': row.payload, 'signature': row.signature}
-                    if protocol is None:
-                        from .return_orders import delivery_packet
-                        payload = delivery_packet(source, row)
-                    acknowledgement = remote_call('events', payload)
-                    if acknowledgement.get('event_id') != row.event_id or acknowledgement.get('status') not in {'delivered','duplicate'}:
-                        raise ValueError('Invalid delivery acknowledgement; retry is required.')
-                    if fail_after_apply: raise RuntimeError('Simulated lost acknowledgement after destination commit.')
-                    row.acknowledged_at = utcnow()
-                    row.retry_after = row.last_error = None
-                    row.review_required = False
-                    results['delivered'] += 1
-                except Exception as exc:
-                    order_delivery.failed(row, exc, utcnow())
-                    results['failed'] += 1
-                source.commit()
+        finally:
+            db.session.info.pop('integration_suppress', None)
+
+
+    from ..modules.flow.delivery_repair import reconcile_existing
+    from ..modules.flow.delivery import publish_pending_status
+    from ..modules.flow.catalog import retry_pending
+    from ..modules.flow.bridge import publish_reference_backfill
+    from ..modules.flow.schedule_lines import publish_existing
+    prepare('repair', reconcile_existing, min(25,max(1,limit)))
+    prepare('projection', publish_pending_status, min(10,max(1,limit)))
+    prepare('catalog_retry', retry_pending, limit)
+    prepare('reference', publish_reference_backfill, min(limit,10))
+    prepare('schedule', publish_existing, min(limit,20))
+
+    if jobs is None or 'outbox' in jobs or results.get('prepared'):
+        order_delivery.deliver(sys.modules[__name__], limit, manual, fail_after_apply, results)
     return results

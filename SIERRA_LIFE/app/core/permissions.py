@@ -137,9 +137,12 @@ def _policy(endpoint: str, *, view: Iterable[str] = (), get_edit: Iterable[str] 
 
 
 _ENDPOINT_POLICIES["home.dashboard"] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
-for ep in ("home.save_layout", "home.reset_layout", "home.widget_preview", "home.widget_configure"):
+for ep in ("auth.home_pins", "home.widget_details", "home.widget_excel", "home.save_layout", "home.reset_layout", "home.widget_preview", "home.widget_configure"):
     _ENDPOINT_POLICIES[ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
-for ep in ("home.item_lookup", "home.widget_catalog", "home.widget_data", "home.widget_options"):
+# The former Procurement Analytics document is now only a redirect.
+# Its authorized export remains protected by its original Procurement policy.
+for ep in ("home.analytics", "home.analytics_excel", "procurement.procurement_analytics",
+           "home.item_lookup", "home.widget_catalog", "home.widget_data", "home.widget_options"):
     _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 
 # Authenticated self-service account pages. These routes never accept another

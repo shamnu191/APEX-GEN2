@@ -5,3 +5,7 @@ def start_services(combined):
     readiness.start(combined)
     start_delivery_refresh(combined)
     stock_projection.install(combined)
+    # The signed transport and both destinations are in place. Start from
+    # both local and WSGI server entry points, independently of page traffic.
+    for application in combined.applications.values():
+        application.extensions['apex_start_intercompany']()

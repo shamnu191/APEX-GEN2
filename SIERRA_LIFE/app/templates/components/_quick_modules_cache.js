@@ -47,7 +47,7 @@
           !Array.isArray(value.keys) || value.keys.length > 500 ||
           value.keys.some(entry => typeof entry !== 'string' || !entry || entry.length > 180) ||
           !Number.isFinite(value.checked_at) || value.checked_at > Date.now() + 60000 ||
-          Date.now() - value.checked_at > 7 * 24 * 60 * 60 * 1000) return null;
+          (!Array.isArray(metadata.saved_versions) && Date.now() - value.checked_at > 7 * 24 * 60 * 60 * 1000)) return null;
       return value;
     } catch (_) { return null; }
   }
@@ -60,11 +60,16 @@
       position: {...value.position}, shortcuts_version: value.shortcuts_version,
       position_version: value.position_version, checked_at: value.checked_at,
       validated_catalog_revision: value.catalog_revision,
-      needs_check: value.catalog_revision !== metadata.catalog_revision || Date.now() - value.checked_at > 60000};
+      needs_check: value.catalog_revision !== metadata.catalog_revision ||
+        (Array.isArray(metadata.saved_versions)
+          ? value.shortcuts_version !== metadata.saved_versions[0] || value.position_version !== metadata.saved_versions[1]
+          : Date.now() - value.checked_at > 60000)};
   }
   function adopt(value) {
     if (!validOwner(value) || value.workspace !== metadata.workspace || value.user_id !== metadata.user_id) return false;
     metadata = {...metadata, ...value};
+    if (version(value.shortcuts_version) && version(value.position_version) && !value.needs_check)
+      metadata.saved_versions = [value.shortcuts_version, value.position_version];
     return true;
   }
   function write(value, checked = true) {
@@ -83,6 +88,7 @@
       shortcuts_version: Math.max(value.shortcuts_version, previous?.shortcuts_version || 0),
       position_version: Math.max(value.position_version, previous?.position_version || 0),
       checked_at: checked ? Date.now() : (previous?.checked_at || 0)};
+    if (checked) metadata.saved_versions = [result.shortcuts_version, result.position_version];
     try { localStorage.setItem(key, JSON.stringify(result)); return true; } catch (_) { return false; }
   }
   function markChecked(value) {
@@ -90,6 +96,7 @@
     if (!previous || value.workspace !== metadata.workspace || value.user_id !== metadata.user_id ||
         value.cache_scope !== metadata.cache_scope || value.catalog_revision !== metadata.catalog_revision ||
         value.shortcuts_version !== previous.shortcuts_version || value.position_version !== previous.position_version) return;
+    metadata.saved_versions = [value.shortcuts_version, value.position_version];
     write(previous);
   }
   function prepare(dock) {
