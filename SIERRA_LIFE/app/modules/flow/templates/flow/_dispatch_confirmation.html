@@ -1,0 +1,26 @@
+<div id="dispatch-confirm-config" hidden data-review-url="{{url_for('flow.shipping_review')}}" data-submit-url="{{url_for('flow.shipping_dispatch')}}" data-history-url="{{url_for('flow.dispatched')}}" data-owner="{{current_user.id}}"></div>
+<div id="dispatch-result" class="dispatch-result" role="status" aria-live="polite" hidden></div>
+<dialog id="dispatch-confirm-dialog" class="ff-dispatch-dialog dispatch-confirm-dialog" aria-labelledby="dispatch-confirm-title" aria-describedby="dispatch-confirm-description">
+  <form id="dispatch-confirm-form" novalidate>
+    <header class="dispatch-confirm-header">
+      <div><h3 id="dispatch-confirm-title">{{tr('Confirm Dispatch','تأكيد الإرسال')}}</h3><p id="dispatch-confirm-reference"></p></div>
+      <button id="dispatch-confirm-close" type="button" class="ff-secondary" aria-label="{{tr('Close dispatch confirmation','إغلاق تأكيد الإرسال')}}">×</button>
+    </header>
+    <p id="dispatch-confirm-description" class="ff-muted">{{tr('Confirm eligible batches and quantities. Healthcare selects its receiving warehouse on arrival.','أكد الدفعات والكميات المؤهلة. يحدد مستودع هيلث كير موقع الاستلام عند الوصول.')}}</p>
+    <div id="dispatch-confirm-search-tools" class="dispatch-confirm-search" hidden>
+      <label for="dispatch-confirm-search">{{tr('Find another batch','البحث عن دفعة أخرى')}}</label>
+      <input id="dispatch-confirm-search" type="search" maxlength="120" placeholder="{{tr('Batch number','رقم الدفعة')}}">
+      <button id="dispatch-confirm-search-button" type="button" class="ff-secondary">{{tr('Search','بحث')}}</button>
+      <small id="dispatch-confirm-search-hint"></small>
+    </div>
+    <p id="dispatch-confirm-loading" role="status" hidden>{{tr('Checking current stock…','جار التحقق من المخزون الحالي…')}}</p>
+    <div id="dispatch-confirm-items" class="dispatch-confirm-items"></div>
+    <div id="dispatch-confirm-totals" class="dispatch-confirm-totals" role="status" aria-live="polite"></div>
+    <p id="dispatch-confirm-error" class="ff-error" role="alert" hidden></p>
+    <footer class="dispatch-confirm-footer">
+      <button id="dispatch-confirm-fefo" type="button" class="ff-secondary" hidden>{{tr('Reset suggestion','استعادة الاقتراح')}}</button>
+      <button id="dispatch-confirm-back" type="button" class="ff-secondary">{{tr('Back','رجوع')}}</button>
+      <button id="dispatch-confirm-submit" type="submit" class="ff-btn" disabled>{{tr('Confirm Dispatch','تأكيد الإرسال')}}</button>
+    </footer>
+  </form>
+</dialog>

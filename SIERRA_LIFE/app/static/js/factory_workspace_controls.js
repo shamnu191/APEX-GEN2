@@ -7,7 +7,7 @@
   const config=JSON.parse(source.textContent),settings=config.settings||{},pending=new Map();
   const fields={
     'flow.production':[['item','Item name'],['line','Order and production line'],['due','Delivery date'],['progress','Production progress']],
-    'flow.quality':[['item','Item name'],['production','Production reference'],['expiry','Expiry date'],['quantity','Quarantine and released quantities'],['progress','Quality progress']]
+    'flow.quality':[['item','Item code'],['production','Production reference'],['expiry','Holding days'],['quantity','Released quantity'],['progress','Quality progress']]
   };
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const prefs=screen=>settings[screen]||{};
@@ -48,7 +48,7 @@
   function applyCards(page,screen){
     const setting=prefs(screen),chosen=setting.card_fields||fields[screen]?.map(([key])=>key)||[];
     for(const card of page.querySelectorAll('.aw-card-list>.aw-record')){
-      const reference=card.querySelector('.record-top>strong');if(reference)reference.hidden=setting.reference_visible===false;
+      const reference=card.querySelector('.record-top>strong');if(reference)reference.hidden=screen!=='flow.quality'&&setting.reference_visible===false;
       for(const node of card.querySelectorAll('[data-pq-card-field]'))node.hidden=!chosen.includes(node.dataset.pqCardField);
       if(setting.card_widths){
         let wrap=card.querySelector('.record-custom-fields');if(!wrap){wrap=document.createElement('div');wrap.className='record-custom-fields';card.append(wrap);}
@@ -59,7 +59,7 @@
   }
   function cardEditor(panel,page,screen,rail,name){
     const setting=prefs(screen),options=fields[screen];let sequence=0,rows=[];
-    panel.innerHTML=`<label class="factory-reference-choice"><input id="${name}CardReference" type="checkbox" ${setting.reference_visible===false?'':'checked'}>Show ${screen==='flow.production'?'Production':'Batch'} Reference</label><div class="factory-card-fields"></div><div class="factory-card-actions"><button type="button" class="secondary" data-add-card-field>+ Add Field</button><button type="button" class="secondary" data-save-card-options>Save My Cards</button><small>Arrange fields with the arrows · width 30–360 px</small></div>`;
+    panel.innerHTML=`<label class="factory-reference-choice"><input id="${name}CardReference" type="checkbox" ${screen==='flow.quality'?'checked disabled':setting.reference_visible===false?'':'checked'}>Show ${screen==='flow.production'?'Production':'Batch'} Reference</label><div class="factory-card-fields"></div><div class="factory-card-actions"><button type="button" class="secondary" data-add-card-field>+ Add Field</button><button type="button" class="secondary" data-save-card-options>Save My Cards</button><small>Arrange fields with the arrows · width 30–360 px</small></div>`;
     const grid=panel.querySelector('.factory-card-fields'),add=panel.querySelector('[data-add-card-field]'),saveButton=panel.querySelector('[data-save-card-options]');
     function sync(){const chosen=new Set(rows.map(row=>row.select.value));rows.forEach((row,index)=>{row.caption.textContent='Field '+(index+1);row.up.disabled=index===0;row.down.disabled=index===rows.length-1;row.remove.disabled=rows.length===1;for(const option of row.select.options)option.disabled=option.value!==row.select.value&&chosen.has(option.value);grid.append(row.node);});add.disabled=rows.length>=options.length;}
     function append(key,width=140){

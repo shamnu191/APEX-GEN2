@@ -30,7 +30,7 @@ CATALOG = {
  "inventory.list_inventory": ("inventory_id", ["inventory_id","item","available"], "po_number batch exp on_hand booked held_stock locations"),
  "inventory.pending_allocation": ("receipt", ["receipt","item","good_qty"], "source po_shipment batch_progress"),
  "inventory.movement_history": ("reference", ["reference","item","movement_amount"], "date po batch from to movement_type done_by"),
- "shipments.upcoming_shipments": ("shipment_id", ["shipment_id","supplier","products"], "bl_no po_id transport eta"),
+ "shipments.upcoming_shipments": ("shipment_id", ["shipment_id","po_id","supplier_reference"], "bl_no supplier products transport eta"),
  "factory.order_requests": ("po_number", ["po_number","supplier","item_count"], "po_date eta"),
  "factory.confirmed_orders": ("po_number", ["po_number","supplier","confirmed_qty"], "ordered_qty eta"),
  "operations.order_tracking": ("reference", ["reference","item_count","po_type"], "po_type marketplace_asn_po delivery_mode facility_name facility_type area schedule_date tender ordered_qty invoiced_qty remaining_qty po_date po_value created_date stock_availability"),

@@ -43,6 +43,10 @@ def _diagnostic(warehouse, query, *, source_location_id=None, free_only=False):
 def location_lookup_page(warehouse, *, query="", page=1, receipt=False,
                          relocation=False, source_location_id=None, free_only=False):
     """No side effects, no Location creation, no stock/eligibility updates."""
+    from ..warehouses.destinations import protected_quarantine
+    if protected_quarantine(warehouse):
+        return {"ok": False, "results": [], "total": 0, "pages": 0, "exact_match_id": None,
+                "message": "Select an active physical warehouse."}
     query = str(query or "").strip()[:512]
     try:
         page = max(1, int(page or 1))

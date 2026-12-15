@@ -1,24 +1,17 @@
-# APEX GEN2 0321 — DigitalOcean configuration
+# APEX GEN2 0328 — DigitalOcean configuration
 
+## Upgrade from 0327 (or an earlier supported revision)
 
-## MDOR deployment preparation — Build 0321
+Back up both databases, preserve their original identities, keep the same secrets and select the existing Healthcare migration profile. Drain old web and background workers for the upgrade. Run the PRE_DEPLOY command before serving traffic. If only one history advances, address the failed step and rerun the same gate. Do not stamp, reset or reverse either database.
 
-The original complete application and both migration manifests are preserved. The deployment-only source gate now also verifies the exact approved Guarantee Letter PDF by SHA-256 before either database is changed, including at Docker image build time. Existing UOM, font, Excel and business-cache checks and private review-file exclusions remain in effect. The gate reports Build 0321 rather than its stale 0319 label. Do not replace the approved artwork or relax the integrity checks.
-
-From a fully migrated 0309 deployment, the complete forward path contains six Healthcare cloud revisions and thirteen Life revisions; from 0320 it contains two Healthcare and three Life revisions. Verify both actual heads before deploying. The existing strict schema readiness checks can temporarily reject traffic from the old build after a schema upgrade; the migration window is not guaranteed to be zero downtime. Schedule this release outside working hours and retain the normal PRE_DEPLOY safety checks. No changes to existing production environment variables, instance sizing, Dockerfile, database names or application business logic are required for MDOR preparation. Full production startup and migrations require rehearsal against the separately restored database pair; local MDOR static checks do not certify live production deployment.
-
-## Upgrade from the complete 0320 build
-
-This release adds actual approved schedule lines in both workspaces, independent Quarantine controls, release to Pending Allocation, exact-source dispatch and material usage, audited Life inventory status/name projections, and the Healthcare Warehouse GL register with optional canonical ASN linkage. The 0320 unified Healthcare invoice workflow is retained.
-
-A fully migrated 0320 installation applies **two Healthcare** revisions and **three Sierra Life** revisions:
-
-| Workspace/history | New revisions, in order | Final head |
+| History | Previous head | Final head |
 | --- | --- | --- |
-| Healthcare local or cloud | `20261214_0321_schedule_lines`, `20261214_0321_gl_asn` | `20261214_0321_gl_asn` |
-| Sierra Life | `life_0034_inventory_labels`, `life_0035_schedule_lines`, `life_0036_factory_controls` | `life_0036_factory_controls` |
+| Healthcare local or cloud | `20261215_0327_perf` | `20261215_0328_stock` |
+| Sierra Life | `life_0045_perf` | `life_0046_stock` |
 
-Each workspace keeps its own sessions, transactions and migration history. Already-applied migration bytes remain unchanged. No stock reset, user recreation, peer overwrite or Factory history transition is part of this upgrade. The historical raw-receipt correction changes only records supported by exact receipt/audit provenance. Genuine holds and ambiguous historical schedule attribution remain protected for review.
+Use the standard startup gate and check `/readyz` after deploying. Paired installations can also run `python -m deploy.predeploy_gate --require-pairing`. Keep `INTERCOMPANY_AUTODELIVER=true` for catalog recovery. If the scheduled worker overlaps briefly with a legacy publisher, only the new publisher can consume the recovery entries. Review intercompany errors in Admin if there is no progress. A new installation must complete the existing pairing procedure.
+
+0328 adds independent Healthcare Stock UOM, signed raw-material and supplier synchronization, and exact decimal metric receiving. The 0327 performance changes remain included. No new external service is required. Leave pool and Gunicorn settings unchanged. CSV output uses private temporary disk space during each download. See [0328 release notes](docs/RELEASE_0328.md) for stock UOM and migration requirements, and [0327 performance notes](docs/RELEASE_0327.md) for pool sizing, background work and benchmark limitations.
 
 ## Existing DigitalOcean installation
 
@@ -29,8 +22,8 @@ Use the existing repository and one App Platform web service. The complete appli
 | Healthcare database | `defaultdb` through `DATABASE_URL` |
 | Life database | `apex_sierra_life` through `SIERRA_LIFE_DATABASE_URL` |
 | Healthcare migration profile | `HEALTHCARE_MIGRATION_PROFILE=cloud` |
-| Healthcare cloud head | `20261214_0321_gl_asn` |
-| Life head | `life_0036_factory_controls` |
+| Healthcare cloud head | `20261215_0328_stock` |
+| Life head | `life_0046_stock` |
 | PRE_DEPLOY command | `python -m deploy.predeploy_gate --migrate` |
 | Job-only migration setting | `APEX_AUTO_MIGRATE=true` |
 | Web command | `gunicorn --config gunicorn.conf.py run:app` |
@@ -39,7 +32,7 @@ Use the existing repository and one App Platform web service. The complete appli
 
 Keep `APEX_ENV=production`, `HEALTHCARE_EXPECTED_DATABASE=defaultdb` and `LIFE_EXPECTED_DATABASE=apex_sierra_life` when these are the verified database names. Preserve the reviewed signing keys, database instance UUIDs, reciprocal peer records, secure cookie/proxy settings and existing connection-pool limits. See `deploy/app.yaml.example` for the retained App Platform structure. No new mandatory environment variable, runtime dependency, extra database or service is introduced.
 
-Back up both authoritative databases and rehearse on an isolated restored pair. The additive migrations require normal migration locks; do not stamp a revision or bypass readiness. Deploy through the existing PRE_DEPLOY process and then run the read-only check:
+Back up both authoritative databases and rehearse on an isolated restored pair. 0328 changes raw-material receipt quantity column types; these ALTER TABLE operations can require exclusive locks. Schedule the upgrade during a quiet maintenance window, with old workers drained. Do not stamp a revision or bypass readiness. Deploy through the existing PRE_DEPLOY process and then run the read-only check:
 
 ```bash
 python -m deploy.predeploy_gate --check --require-pairing
@@ -57,9 +50,9 @@ For an eligible NUPCO PO, the existing approved recipient context is used withou
 
 ## Verification scope
 
-The release verification used the actual application and full Healthcare cloud/Life migrations on isolated PostgreSQL, including an upgrade from 0320 with historical receipts, signed permission/schedule/dispatch transport, concurrency, canonical booking, cache replay and rendered PDFs. The release notes report measured fixture sizes and results. Production database contents, live SSO, DigitalOcean infrastructure and real network latency have not been changed or certified by this package preparation.
+The inherited 0327 release notes describe isolated functional and performance benchmarks. For this 0328 DigitalOcean package, migration sources and bundled deployment assets were checked offline. The new 0328 migrations, live production database contents, real Microsoft OAuth credentials, Docker runtime and DigitalOcean infrastructure were not exercised during package preparation. Rehearse the upgrade on restored copies of both production databases before rollout.
 
-See [0321 changes and measured verification](docs/RELEASE_0321.md) and [factory operations](docs/FactoryFlow-Operations.md).
+See [0326 changes and measured verification](docs/RELEASE_0326.md) and [factory operations](docs/FactoryFlow-Operations.md).
 
 ## Earlier releases • historical notes
 

@@ -79,6 +79,14 @@
   let itemTypeController = null, itemTypesLoadedFor = null;
 
   const supplierIdInput = document.getElementById('modalSupplierId');
+  const orderUnit = document.getElementById('modalFactoryOrderUom');
+  function showOrderUnit(visible) {
+    if (!orderUnit) return;
+    const field = orderUnit.closest('label');
+    field.hidden = !visible;
+    field.style.display = visible ? '' : 'none';
+    orderUnit.disabled = !visible || !enableEdit?.checked;
+  }
   const supplierSearch = document.getElementById('modalSupplierSearch');
   const supplierSearchButton = document.getElementById('modalSupplierSearchButton');
   const supplierResults = document.getElementById('modalSupplierResults');
@@ -108,6 +116,9 @@
     if(supplierIdInput) supplierIdInput.value = item.supplier_id ? String(item.supplier_id) : '';
     if(supplierSearch) supplierSearch.value = item.supplier_name || '';
     selectedSupplierName = item.supplier_name || '';
+    byId('stockUnit')?.restore?.(item);
+    if (orderUnit) orderUnit.value = item.factory_order_uom || 'H87';
+    showOrderUnit(item.catalog_product);
     setText('modalSupplierEmail', item.supplier_email);
     setText('modalSupplierRep', item.supplier_rep_name);
     setText('modalSupplierContact', item.supplier_contact_number);
@@ -137,6 +148,8 @@
     const editing=Boolean(originalItem?.can_edit&&enabled); if(enableEdit)enableEdit.checked=editing;
     editableInputs.forEach(input=>{input.readOnly=!editing;input.classList.toggle('is-editable',editing);});
     if(itemTypeSelect){itemTypeSelect.disabled=!editing;itemTypeSelect.classList.toggle('is-editable',editing);}
+    if(byId('stockUnit'))byId('stockUnit').disabled=!editing;
+    if(orderUnit)orderUnit.disabled=!editing||orderUnit.closest("label").hidden;
     if(itemTypeSearchTools)itemTypeSearchTools.hidden=!editing;
     if(editing && itemTypesLoadedFor !== currentItemId)searchItemTypes();
     if(!editing){itemTypeController?.abort();itemTypeController=null;if(itemTypeSearchButton)itemTypeSearchButton.disabled=false;}
@@ -161,7 +174,7 @@
     clearMessages();supplierController?.abort();supplierController=new AbortController();const controller=supplierController;
     if(supplierSearchButton){supplierSearchButton.disabled=true;supplierSearchButton.textContent='Searching…';}
     try{const r=await fetch(`${supplierLookupUrl}?q=${encodeURIComponent(q)}`,{credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},signal:controller.signal});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.message||'Unable to search Suppliers.');supplierResults.innerHTML='';const rows=data.results||[];
-      if(!rows.length)supplierResults.innerHTML='<div class="lookup-empty">No matching active Suppliers</div>';else rows.forEach(row=>{const b=document.createElement('button');b.type='button';b.className='lookup-option supplier-option-card';b.innerHTML=`<span><strong>${escapeHtml(row.supplier_name)}</strong><small>${escapeHtml(row.supplier_email||'')}${row.rep_name?' · '+escapeHtml(row.rep_name):''}</small></span><span>Select</span>`;b.addEventListener('click',()=>{if(supplierIdInput)supplierIdInput.value=String(row.supplier_id);supplierSearch.value=row.supplier_name||'';selectedSupplierName=supplierSearch.value;setText('modalSupplierEmail',row.supplier_email);setText('modalSupplierRep',row.rep_name);setText('modalSupplierContact',row.contact_number);setText('modalSupplierAddress',row.address);dirty=true;hideSupplierResults();});supplierResults.append(b);});supplierResults.hidden=false;
+      if(!rows.length)supplierResults.innerHTML='<div class="lookup-empty">No matching active Suppliers</div>';else rows.forEach(row=>{const b=document.createElement('button');b.type='button';b.className='lookup-option supplier-option-card';b.innerHTML=`<span><strong>${escapeHtml(row.supplier_name)}</strong><small>${escapeHtml(row.supplier_email||'')}${row.rep_name?' · '+escapeHtml(row.rep_name):''}</small></span><span>Select</span>`;b.addEventListener('click',()=>{if(supplierIdInput)supplierIdInput.value=String(row.supplier_id);supplierSearch.value=row.supplier_name||'';selectedSupplierName=supplierSearch.value;showOrderUnit(row.catalog_product);setText('modalSupplierEmail',row.supplier_email);setText('modalSupplierRep',row.rep_name);setText('modalSupplierContact',row.contact_number);setText('modalSupplierAddress',row.address);dirty=true;hideSupplierResults();});supplierResults.append(b);});supplierResults.hidden=false;
     }catch(e){if(e?.name!=='AbortError')showError(e.message||'Unable to search Suppliers.');}finally{if(supplierController===controller)supplierController=null;if(supplierSearchButton){supplierSearchButton.disabled=false;supplierSearchButton.textContent='Search';}}
   }
   async function searchItemTypes(){
@@ -187,26 +200,32 @@
   itemTypeSearch?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();searchItemTypes();}});
 
   async function openItem({itemId,detailsUrl,updateUrl,removeUrl}){currentItemId=itemId;currentDetailsUrl=detailsUrl;currentUpdateUrl=updateUrl;currentRemoveUrl=removeUrl||`/items/${itemId}/remove`;openShell();detailsController?.abort();detailsController=new AbortController();const controller=detailsController;const timeoutId=window.setTimeout(()=>controller.abort(),12000);try{const response=await fetch(detailsUrl,{headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store',signal:controller.signal});const contentType=response.headers.get('content-type')||'';if(!response.ok){if(response.status===403)throw new Error('You do not have permission to view this Item.');if(response.status===404)throw new Error('This Item no longer exists.');throw new Error(`Unable to load Item details (HTTP ${response.status}).`);}if(!contentType.includes('application/json'))throw new Error('Item details returned an invalid response.');const payload=await response.json();if(!payload?.ok||!payload?.item)throw new Error(payload?.message||'Unable to load Item details.');originalItem=cloneItem(payload.item);fillItem(originalItem);if(editControls)editControls.hidden=!originalItem.can_edit;if(form)form.hidden=false;setEditMode(false);}catch(error){if(error?.name==='AbortError'){if(modal.classList.contains('open'))showError('Item details took too long to load. Close this popup and try again.');}else showError(error?.message||'Unable to load Item details.');if(form)form.hidden=true;}finally{window.clearTimeout(timeoutId);if(detailsController===controller)detailsController=null;if(loading)loading.hidden=true;}}
-  function updateVisibleRow(item){const row=document.querySelector(`[data-item-row="${CSS.escape(String(item.id))}"]`);if(!row)return;const values={item_ref:item.item_ref,item_code:item.item_code,nupco_code:item.nupco_code,item_name:item.item_name,item_type:item.item_type,supplier_name:item.supplier_name};Object.entries(values).forEach(([key,value])=>{const cell=row.querySelector(`[data-row-field="${key}"]`);if(cell){cell.textContent=value||'';cell.title=value||'';}});row.classList.toggle('row-inactive',!item.is_active);const badge=row.querySelector('[data-row-status]');if(badge){badge.textContent=item.is_active?'Active':'Inactive';badge.classList.toggle('active',!!item.is_active);badge.classList.toggle('inactive',!item.is_active);}}
+  function updateVisibleRow(item){const row=document.querySelector(`[data-item-row="${CSS.escape(String(item.id))}"]`);if(!row)return;const values={item_ref:item.item_ref,item_code:item.item_code,nupco_code:item.nupco_code,item_name:item.item_name,item_type:item.item_type,stock_label:item.stock_label,supplier_name:item.supplier_name};Object.entries(values).forEach(([key,value])=>{const cell=row.querySelector(`[data-row-field="${key}"]`);if(cell){cell.textContent=value||'';cell.title=value||'';}});row.classList.toggle('row-inactive',!item.is_active);const badge=row.querySelector('[data-row-status]');if(badge){badge.textContent=item.is_active?'Active':'Inactive';badge.classList.toggle('active',!!item.is_active);badge.classList.toggle('inactive',!item.is_active);}}
   async function saveChanges(){
     clearMessages();if(!originalItem?.can_edit||!enableEdit?.checked)return showError('Enable Edit before saving changes.');if(!form?.reportValidity())return;if(!supplierIdInput?.value)return showError('Select a Supplier from the Supplier Master search results.');if(!itemTypeSelect?.value)return showError('Select an Item Type.');
     const payload=new FormData();payload.set('item_code',byId('modalItemCode').value);payload.set('nupco_code',byId('modalNupcoCode').value);payload.set('item_name',byId('modalItemName').value);payload.set('item_type_id',itemTypeSelect.value);payload.set('supplier_id',supplierIdInput.value);payload.set('is_active',activeInput?String(activeInput.checked):String(Boolean(originalItem?.is_active)));payload.set('edit_reason',editReason?.value.trim()||'');payload.set('edit_enabled','true');if(removeProductImage?.checked)payload.set('remove_product_image','true');const replacementImage=productImageInput?.files?.[0];if(replacementImage)payload.set('product_image',replacementImage,replacementImage.name);
+    if(byId('stockSelected')?.value)payload.set('stock_uom',byId('stockSelected').value);
+    if(orderUnit && !orderUnit.disabled && orderUnit.value !== originalItem.factory_order_uom) {
+      payload.set('factory_order_uom',orderUnit.value);
+    }
     if(saveButton){saveButton.disabled=true;saveButton.textContent='Saving…';}saveController?.abort();saveController=new AbortController();const controller=saveController;const timeoutId=window.setTimeout(()=>controller.abort(),20000);
     try{const response=await fetch(currentUpdateUrl,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','X-CSRFToken':csrfToken},body:payload,signal:controller.signal});const result=await response.json().catch(()=>({}));if(!response.ok){if(response.status===403)throw new Error('You do not have Edit permission for this Item.');throw new Error(result.message||`Unable to save Item changes (HTTP ${response.status}).`);}if(!result?.ok||!result?.item)throw new Error(result?.message||'Unable to save Item changes.');originalItem=cloneItem(result.item);fillItem(originalItem);updateVisibleRow(originalItem);void window.ApexBrowserCache?.invalidate(['sales_items','inventory_items']);dirty=false;forceClose();window.erpPhase4?.toast?.(result.message||'Item updated successfully.');}catch(error){if(error?.name==='AbortError'){if(modal.classList.contains('open'))showError('Saving took too long. Please try again.');}else showError(error?.message||'Unable to save Item changes.');}finally{window.clearTimeout(timeoutId);if(saveController===controller)saveController=null;if(saveButton){saveButton.disabled=false;saveButton.textContent='Save Changes';}}
   }
   function showRemoveConfirm(){clearMessages();if(!originalItem?.can_remove||!originalItem?.is_active)return showError('This Item cannot be removed.');setEditMode(false);if(removalConfirm)removalConfirm.hidden=false;removalReason?.focus();}
   async function confirmRemoval(){clearMessages();const reason=removalReason?.value.trim()||'',password=removalPassword?.value||'';if(!reason)return showError('Reason for removal is required.');if(!password)return showError('Current Password is required.');if(confirmRemove){confirmRemove.disabled=true;confirmRemove.textContent='Removing…';}removeController?.abort();removeController=new AbortController();const controller=removeController;const timeoutId=window.setTimeout(()=>controller.abort(),12000);try{const response=await fetch(currentRemoveUrl,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrfToken},body:JSON.stringify({reason,password}),signal:controller.signal});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.message||`Unable to remove Item (HTTP ${response.status}).`);if(!result?.ok||!result?.item)throw new Error(result?.message||'Unable to remove Item.');updateVisibleRow(result.item);void window.ApexBrowserCache?.invalidate(['sales_items','inventory_items']);forceClose();window.erpPhase4?.toast?.(result.message||'Item removed from future use.');}catch(error){if(error?.name==='AbortError')showError('Removal took too long. Please try again.');else showError(error?.message||'Unable to remove Item.');}finally{window.clearTimeout(timeoutId);if(removeController===controller)removeController=null;if(confirmRemove){confirmRemove.disabled=false;confirmRemove.textContent='Confirm Remove Item';}if(removalPassword)removalPassword.value='';}}
 
-  document.addEventListener('click',event=>{const button=event.target.closest('.item-details-trigger');if(!button)return;event.preventDefault();openItem({itemId:Number(button.dataset.itemId),detailsUrl:button.dataset.detailsUrl,updateUrl:button.dataset.updateUrl,removeUrl:button.dataset.removeUrl});});
+  document.addEventListener('click',event=>{const button=event.target.closest('.item-details-trigger');if(!button)return;event.preventDefault();openItem({itemId:button.dataset.itemId,detailsUrl:button.dataset.detailsUrl,updateUrl:button.dataset.updateUrl,removeUrl:button.dataset.removeUrl});});
   modal.querySelectorAll('[data-modal-close]').forEach(button=>button.addEventListener('click',requestClose));
   enableEdit?.addEventListener('change',()=>{clearMessages();if(enableEdit.checked)setEditMode(true);else{if(originalItem)fillItem(originalItem);setEditMode(false);dirty=false;}});
+  byId('stockUnit')?.addEventListener('change',()=>dirty=true);
+  orderUnit?.addEventListener('change',()=>dirty=true);
   editableInputs.forEach(el=>el.addEventListener('input',()=>{if(enableEdit?.checked)dirty=true;})); itemTypeSelect?.addEventListener('change',()=>dirty=true); activeInput?.addEventListener('change',()=>dirty=true); editReason?.addEventListener('input',()=>dirty=true);
-  supplierSearch?.addEventListener('input',()=>{if(!enableEdit?.checked)return;if(supplierSearch.value!==selectedSupplierName){if(supplierIdInput)supplierIdInput.value='';dirty=true;}hideSupplierResults();}); supplierSearch?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();searchSuppliers();}});supplierSearchButton?.addEventListener('click',searchSuppliers);
+  supplierSearch?.addEventListener('input',()=>{if(!enableEdit?.checked)return;if(supplierSearch.value!==selectedSupplierName){if(supplierIdInput)supplierIdInput.value='';showOrderUnit(false);dirty=true;}hideSupplierResults();}); supplierSearch?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();searchSuppliers();}});supplierSearchButton?.addEventListener('click',searchSuppliers);
   cancelButton?.addEventListener('click',requestClose);saveButton?.addEventListener('click',saveChanges);
   productImageInput?.addEventListener('change',()=>{dirty=true;clearProductImageObjectUrl();const file=productImageInput.files?.[0];if(!file)return resetProductImageEditor(originalItem);if(!/^image\/(jpeg|png|webp)$/i.test(file.type||'')){productImageInput.value='';paintProductImage(originalItem?.product_image_url||null);return showError('Choose a JPG, JPEG, PNG or WEBP Product Image.');}if(removeProductImage)removeProductImage.checked=false;productImageObjectUrl=URL.createObjectURL(file);paintProductImage(productImageObjectUrl,'New Product Image selected');});
   removeProductImage?.addEventListener('change',()=>{dirty=true;if(!removeProductImage.checked)return resetProductImageEditor(originalItem);clearProductImageObjectUrl();if(productImageInput)productImageInput.value='';paintProductImage(null,'Product Image will be removed after Save Changes');});
   removeButton?.addEventListener('click',showRemoveConfirm);cancelRemove?.addEventListener('click',hideRemovalConfirm);confirmRemove?.addEventListener('click',confirmRemoval);document.addEventListener('keydown',event=>{if(event.key==='Escape'&&modal.classList.contains('open'))requestClose();});
-  const autoOpenId=Number(document.getElementById('itemListPanel')?.dataset.autoOpenItem||0);if(autoOpenId>0){const existingButton=document.querySelector(`.item-details-trigger[data-item-id="${CSS.escape(String(autoOpenId))}"]`);if(existingButton)existingButton.click();else openItem({itemId:autoOpenId,detailsUrl:`/items/${autoOpenId}/details`,updateUrl:`/items/${autoOpenId}/update`,removeUrl:`/items/${autoOpenId}/remove`});}
+  const autoOpenId=document.getElementById('itemListPanel')?.dataset.autoOpenItem;if(/^[1-9][0-9]{0,18}$/.test(autoOpenId)){const existingButton=document.querySelector(`.item-details-trigger[data-item-id="${CSS.escape(String(autoOpenId))}"]`);if(existingButton)existingButton.click();else openItem({itemId:autoOpenId,detailsUrl:`/items/${autoOpenId}/details`,updateUrl:`/items/${autoOpenId}/update`,removeUrl:`/items/${autoOpenId}/remove`});}
 })();
 
 // Warehouse-based Location Master permission-aware popup.
@@ -1440,10 +1459,87 @@
 (() => {
   'use strict';
   let modal=null, resolver=null, filteredUrl='', fullUrl='', returnFocus=null, generation=0;
+  // Keep the file in the native download manager. Only the small progress
+  // record crosses fetch, so a large CSV never becomes a JavaScript Blob.
+  const trackCsv=file=>{
+    const bytes=crypto.getRandomValues(new Uint8Array(16));
+    const job=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+    file.searchParams.set('csv_job',job);
+    const status=new URL(file.href);
+    status.search='';
+    status.searchParams.set('csv_job',job);
+    status.searchParams.set('csv_status','1');
+    const box=document.createElement('aside');
+    box.id='erpCsvJob-'+job;
+    box.className='erp-csv-progress';
+    const message=document.createElement('span');
+    message.setAttribute('role','status');
+    message.textContent='Preparing CSV…';
+    const meter=document.createElement('progress');
+    meter.setAttribute('aria-label','Preparing CSV');
+    const action=document.createElement('button');
+    action.type='button';action.className='btn btn-ghost';action.textContent='Cancel';
+    box.append(meter,message,action);
+    let tray=document.getElementById('erpCsvProgressTray');
+    if(!tray){
+      tray=document.createElement('div');tray.id='erpCsvProgressTray';
+      tray.style.cssText='position:fixed;inset-inline-end:1rem;bottom:1rem;z-index:1200;display:grid;gap:.4rem;max-width:calc(100vw - 2rem)';
+      document.body.appendChild(tray);
+    }
+    box.style.cssText='display:flex;gap:.65rem;align-items:center;padding:.65rem .85rem;background:Canvas;color:CanvasText;border:1px solid #9ca9b5;border-radius:.6rem;box-shadow:0 3px 14px #0002';
+    meter.style.width='3.25rem';tray.appendChild(box);
+    let done=false, timer, failures=0, generation=0;
+    const started=Date.now();
+    const finish=(text,success=false)=>{
+      if(done)return;
+      done=true;clearTimeout(timer);meter.remove();message.textContent=text;
+      action.disabled=false;action.textContent='Dismiss';action.onclick=()=>box.remove();
+      if(success)setTimeout(()=>box.remove(),6000);
+    };
+    const check=async(cancel=false)=>{
+      if(done)return;
+      clearTimeout(timer);const attempt=++generation;
+      if(cancel){action.disabled=true;message.textContent='Cancelling preparation…';}
+      const controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),10000);
+      try{
+        const response=await fetch(status.href,{credentials:'same-origin',cache:'no-store',
+          method:cancel?'POST':'GET',signal:controller.signal,headers:{Accept:'application/json',
+            'X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content||''}});
+        if(done||generation!==attempt)return;
+        if(response.redirected||response.status===401)return finish('Your session expired. Sign in again.');
+        if(response.status===403)return finish('CSV access is no longer available.');
+        if(!response.ok)throw new Error();
+        const state=await response.json();
+        if(done||generation!==attempt)return;
+        const count=Number(state.rows||0).toLocaleString();
+        if(state.phase==='ready')return finish('CSV ready · '+count+' rows. Check browser downloads.',true);
+        if(state.phase==='cancelled')return finish('CSV preparation cancelled.',true);
+        if(state.phase==='denied')return finish('Access changed. Reopen this register.');
+        if(state.phase==='busy')return finish('Two reports are already being prepared. Try again shortly.');
+        if(state.phase==='failed')return finish('CSV preparation failed. Reopen the register and try again.');
+        if(state.phase==='starting'&&Date.now()-started>30000)return finish('CSV preparation did not start. Check your filters and session.');
+        message.textContent=state.rows?'Preparing CSV · '+count+' rows…':'Preparing CSV…';
+        failures=0;
+      }catch(_){
+        if(done||generation!==attempt)return;
+        if(++failures>=3)return finish('Cannot verify CSV preparation. Check browser downloads.');
+        message.textContent=cancel?'Cancellation could not be confirmed.':'Checking CSV progress…';
+      }finally{clearTimeout(timeout);}
+      if(!done&&generation===attempt){
+        action.disabled=false;
+        if(Date.now()-started>300000)return finish('Progress monitoring timed out. Check browser downloads.');
+        timer=setTimeout(check,1000*(1+failures));
+      }
+    };
+    action.onclick=()=>check(true);
+    timer=setTimeout(check,600);
+  };
+
   const isOpen=()=>Boolean(modal?.classList.contains('open'));
   const isTopModal=()=>isOpen()&&![...document.querySelectorAll('.erp-modal.open')].some(other=>other!==modal&&Number(other.style.zIndex||0)>Number(modal.style.zIndex||0));
   const initialFocus=()=>modal?.querySelector('input[name="erpExportScope"]:checked')||modal?.querySelector('.erp-export-choice-card');
-  const tabStops=()=>[...modal.querySelectorAll('button,input,[href],[tabindex]')].filter(el=>
+  const tabStops=()=>[...modal.querySelectorAll('button,input,select,[href],[tabindex]')].filter(el=>
     !el.disabled&&el.tabIndex>=0&&el.getClientRects().length&&
     (!el.matches('input[type="radio"]')||el.checked));
   const close=(value)=>{
@@ -1463,6 +1559,7 @@
     modal.innerHTML=`<div class="erp-modal-backdrop" data-export-choice-close></div>
       <div class="erp-modal-card erp-export-choice-card" role="dialog" aria-modal="true" aria-labelledby="erpExportChoiceTitle" aria-describedby="erpExportChoiceSubtitle" tabindex="-1">
         <header class="erp-modal-header erp-export-choice-header"><div><h2 id="erpExportChoiceTitle">Export Excel</h2><p class="erp-export-choice-subtitle" id="erpExportChoiceSubtitle">Choose which records you want to export.</p></div><button class="modal-close-button" type="button" data-export-choice-close aria-label="Close Excel Export">×</button></header>
+        <label class="erp-export-csv-report" hidden>CSV report<select id="erpCsvDataset"></select></label>
         <div class="erp-modal-body erp-export-choice-body" role="radiogroup" aria-label="Records to export">
           <label class="export-choice-option selected"><input type="radio" name="erpExportScope" value="filtered" checked><span class="export-choice-copy"><strong>Filtered Data</strong><small>Export all authorized records matching the current search and filters.</small></span></label>
           <label class="export-choice-option"><input type="radio" name="erpExportScope" value="full"><span class="export-choice-copy"><strong>Full Data</strong><small>Export all records you are authorized to access.</small></span></label>
@@ -1492,6 +1589,16 @@
       const scope=modal.querySelector('input[name="erpExportScope"]:checked')?.value||'filtered';
       const url=scope==='full'?fullUrl:filteredUrl,openedGeneration=generation;
       if(!url)return;
+      if(modal.dataset.format==='csv'){
+        // Keep the response in the browser's native download manager. Even
+        // a multi-million-line result needs no JS Blob, object URL or fetch.
+        const file=new URL(url,location.href),dataset=modal.querySelector('#erpCsvDataset').value;
+        if(dataset)file.searchParams.set('dataset',dataset);
+        trackCsv(file);
+        const link=document.createElement('a');
+        link.href=file.href;link.download='';link.hidden=true;
+        document.body.appendChild(link);link.click();link.remove();close(true);return;
+      }
       if(window.erpFileDownload){
         const ok=await window.erpFileDownload.download(url,{trigger:button,label:'Exporting…',fallbackFilename:'ERP_Export.xlsx'});
         // Cancel and reopen must not let an older download close the new chooser.
@@ -1501,10 +1608,17 @@
     return modal;
   };
   const stripFilters=url=>{try{const u=new URL(url,location.href);u.search='';return u.toString();}catch(_){return url;}};
-  const choose=({filtered,full,filteredDescription,fullDescription,trigger}={})=>{
+  const choose=({filtered,full,filteredDescription,fullDescription,trigger,csv=false,datasets}={})=>{
     const focusTarget=trigger instanceof HTMLElement?trigger:document.activeElement;
     const m=ensureModal();if(isOpen())close(false);
     generation+=1;returnFocus=focusTarget;filteredUrl=filtered||'';fullUrl=full||stripFilters(filteredUrl);
+    m.dataset.format=csv?'csv':'xlsx';
+    const caption=csv?'Download CSV':'Export Excel';
+    m.querySelector('#erpExportChoiceTitle').textContent=caption;
+    m.querySelector('.modal-close-button').setAttribute('aria-label',csv?'Close CSV download':'Close Excel Export');
+    const report=m.querySelector('#erpCsvDataset');
+    report.replaceChildren(...Object.entries(csv&&datasets||{}).map(([key,label])=>new Option(label,key)));
+    report.parentElement.hidden=!report.length;
     const filteredText=m.querySelector('input[value="filtered"]')?.closest('.export-choice-option')?.querySelector('small');
     const fullText=m.querySelector('input[value="full"]')?.closest('.export-choice-option')?.querySelector('small');
     if(filteredText)filteredText.textContent=filteredDescription||'Export all authorized records matching the current search and filters.';
@@ -1512,12 +1626,13 @@
     const radio=m.querySelector('input[value="filtered"]');if(radio)radio.checked=true;
     m.querySelectorAll('.export-choice-option').forEach(option=>option.classList.toggle('selected',Boolean(option.querySelector('input:checked'))));
     const button=m.querySelector('#erpExportChoiceDownload');
-    if(button&&button.dataset.erpDownloadBusy!=='1'){button.disabled=false;button.removeAttribute('aria-disabled');button.textContent='Export Excel';}
+    if(button&&button.dataset.erpDownloadBusy!=='1'){button.disabled=false;button.removeAttribute('aria-disabled');button.textContent=caption;}
     m.classList.add('open');m.setAttribute('aria-hidden','false');document.body.classList.add('modal-open');
     window.apexModalSystem?.discover(m);
     requestAnimationFrame(()=>{if(isTopModal())initialFocus()?.focus({preventScroll:true});});
     return new Promise(resolve=>{resolver=resolve;});
   };
+  window.erpCsvDownload=Object.freeze({choose:options=>choose({...options,csv:true})});
   window.erpExcelExport=Object.freeze({choose,stripFilters});
   document.addEventListener('click',event=>{
     if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;

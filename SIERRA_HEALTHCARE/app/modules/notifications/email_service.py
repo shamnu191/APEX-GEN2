@@ -554,13 +554,11 @@ def _prepare_immediate_payload(*, recipient_user_id, event_code, event_key, sour
                       for file in attachments)
         subject = validate_content(payload.subject, payload.text_body, payload.html_body, files)
         sender = current_sender()
-        keys = ('MAIL_SERVER', 'MAIL_PORT', 'MAIL_USERNAME', 'MAIL_PASSWORD',
-                'MAIL_USE_TLS', 'ERP_MAIL_USE_SSL', 'MAIL_TIMEOUT')
-        settings = tuple((key, current_app.config.get(key)) for key in keys)
-        error = configuration_error(sender, dict(settings))
-        if error or sender.provider != 'SMTP':
+        from apex_runtime.immediate_email import sender_settings
+        settings, error = sender_settings(sender, current_app.config, configuration_error)
+        if error:
             _preparation_failure(event_code=event_code, source_type=source_type, source_id=source_id,
-                recipient_user_id=recipient_user_id, code='SMTP_SENDER_CONFIGURATION_INVALID')
+                recipient_user_id=recipient_user_id, code=error)
             return None
         identity = event_identity(workspace=current_app.config['APPLICATION_WORKSPACE'],
             event_code=event_code, event_key=event_key, source_type=source_type, source_id=source_id,
@@ -570,7 +568,7 @@ def _prepare_immediate_payload(*, recipient_user_id, event_code, event_key, sour
             source_type=str(source_type), source_id=str(source_id) if source_id is not None else None,
             recipient_id=str(recipient_user_id) if recipient_user_id is not None else None,
             identity=identity, sender=SenderSnapshot(bool(sender.enabled), str(sender.provider),
-                str(sender.sender_email), str(sender.display_name)), settings=settings,
+                str(sender.sender_email), str(sender.display_name or '')), settings=settings,
             to=tuple(primary), cc=tuple(copies), subject=subject, text_body=str(payload.text_body),
             html_body=str(payload.html_body) if payload.html_body else None, attachments=files,
             transport=submit_message, logger=current_app.logger,
@@ -589,7 +587,7 @@ def queue_event_email(
     source_id: int | None, target_action: str, task_id: int | None = None,
     task_message_id: int | None = None,
 ) -> str | None:
-    """Compatibility name: prepare this new event for immediate outer-commit SMTP.
+    """Compatibility name: prepare this new event for immediate post-commit submission.
 
     No email delivery/outbox/history record is inserted. The owning business
     transaction controls sending; a returned identity means staged, never sent.

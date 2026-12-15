@@ -17,6 +17,7 @@ from ..items.models import Item, MeasurementUnit
 from ..locations.models import Location
 from ..locations.selection import approved_aisle_clause, storage_eligible
 from ..warehouses.models import Warehouse
+from ..warehouses.destinations import protected_quarantine, destination_warehouse_clause
 from .material_models import RawLot
 from .master_models import FactoryItem
 
@@ -63,8 +64,7 @@ def physical_clause(location=Location, warehouse=Warehouse):
             location.allocation_eligible, purpose.in_(('', 'TEMPORARY_STORAGE_DESIGNATION')))
     else:
         aisle = approved_aisle_clause()
-    return and_(location.is_active, warehouse.is_active,
-        warehouse.warehouse_code != 'SL-QUARANTINE',
+    return and_(location.is_active, destination_warehouse_clause(warehouse),
         or_(location.location_kind == 'PHYSICAL', aisle))
 
 
@@ -172,7 +172,7 @@ def eligible(lot, position, receipt, location, warehouse):
             and receipt.sfda_status in ('CLEARED', 'NOT_RECORDED', 'NOT_APPLICABLE')
             and (not receipt.exp_date or receipt.exp_date >= business_today())
             and location.is_active and warehouse.is_active
-            and warehouse.warehouse_code != 'SL-QUARANTINE'
+            and not protected_quarantine(warehouse)
             and (location.location_kind == 'PHYSICAL' or storage_eligible(location))
             and position.material_profile_valid is True):
         return False

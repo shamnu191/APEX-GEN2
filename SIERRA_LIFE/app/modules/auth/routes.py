@@ -20,6 +20,8 @@ from SIERRA_LIFE.app.modules.auth.forms import ChangePasswordForm, ForgotPasswor
 from SIERRA_LIFE.app.modules.auth.identity import resolve_login_identifier
 
 bp = Blueprint("auth", __name__)
+from apex_runtime.auth_screens import install_auth_screen_handlers
+install_auth_screen_handlers(bp, login_form_factory=LoginForm)
 
 
 @bp.route("/login", methods=["GET", "POST"])
@@ -48,6 +50,16 @@ def login():
         flash("Invalid email/username or password.", "error")
 
     return render_template("auth/login.html", form=form)
+
+
+@bp.post("/password-reset/back-to-login")
+def back_to_login():
+    from SIERRA_LIFE.app.federation.sessions import forget_authentication, clear_cookie_response
+    from SIERRA_LIFE.app.federation.transport import origin
+    forget_authentication()
+    logout_user()
+    session.pop("federation_after_login", None)
+    return clear_cookie_response(redirect(origin("healthcare") + "/login"))
 
 
 def _email_callback_uris() -> dict[str, str]:

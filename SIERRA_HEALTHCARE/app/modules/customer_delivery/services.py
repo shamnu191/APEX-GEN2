@@ -1127,6 +1127,8 @@ def confirm_delivery(user,payload,commit=False,_holding_sources=None,_physical_l
     result={'ok':True,'transfer_ids':[str(t.id) for t in transfers],'transfers':[{'id':str(t.id),'reference':t.transfer_ref} for t in transfers],
         'shipment_ids':[str(s.id) for s in shipments],'message':'Customer delivery confirmed.'}
     action.result=result;db.session.flush()
+    # Only derived recipient action flags can be rebuilt asynchronously.
+    db.session.info['refresh_delivery_actions'] = True
     if commit:db.session.commit()
     return result
 

@@ -1,0 +1,11 @@
+{% macro unit_field(field_id, style) %}
+<label class="{{style}}" id="{{field_id}}Field" hidden style="display:none">
+  <span>Order UOM</span>
+  <select id="{{field_id}}" name="factory_order_uom" disabled>
+    <option value="H87">Piece (PCS)</option>
+    <option value="XCT">Carton (XCT)</option>
+    <option value="XPK">Pack (XPK)</option>
+    <option value="XBX">Box (XBX)</option>
+  </select>
+</label>
+{% endmacro %}

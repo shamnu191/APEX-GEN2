@@ -26,7 +26,10 @@
 
   const POLL_MS = 120000;
   const VISIBLE_MS = 6000;
-  const namespace = 'apex:notifications:0255:' + workspace + ':' + user;
+  const access=(()=>{try{return JSON.parse($('apexQuickModulesState')?.textContent||'null');}catch(_){return null;}})();
+  const validOwnerScope=access?.workspace===workspace&&access.cache_scope&&access.catalog_revision;
+  const namespace=['apex','notifications','0327',workspace,user,
+    validOwnerScope?access.cache_scope:'session',validOwnerScope?access.catalog_revision:performance.timeOrigin].join(':');
   const owner = crypto.randomUUID?.() || Date.now() + '-' + Math.random();
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(namespace) : null;
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -1089,8 +1092,14 @@
 
   window.ApexActivityCenter = Object.freeze({workspace, userId: user, refresh: () => invalidate()});
   renderBadge(null);
-  // A new document may follow a committed regular form POST/redirect.
-  // Its initial count must be fresh even when another page cached an older one.
-  void refreshCount(true);
+  // A handoff has just reauthorized this account and workspace. Only a
+  // fresh empty badge can be reused. Positive counts and ordinary redirects
+  // always load live to account for committed changes and time transitions.
+  const recent=cfg.handoff&&validOwnerScope?sharedCount():null;
+  if(recent?.data?.ready===true&&recent.data.pending_count===0&&
+      recent.data.groups.length===0&&Date.now()-recent.at<8000){
+    applyCount(recent.data,recent.at);
+    nextPollAt=Math.min(nextPollAt,recent.at+8000);
+  }else void refreshCount(true);
   schedule();
 })();

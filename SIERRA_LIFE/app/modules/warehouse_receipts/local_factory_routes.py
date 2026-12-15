@@ -16,6 +16,7 @@ from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder, PurchaseOr
 from SIERRA_LIFE.app.modules.procurement.receiving_balance import receipt_lineage_statement
 from SIERRA_LIFE.app.modules.shipments.models import WarehouseReceipt
 from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
+from ..warehouses.destinations import destination_warehouse_clause
 from .local_factory import (WarehouseReceiptValidationError, local_receiving_po, local_receiving_quantities,
     receive_local_factory_lines, require_receiving_actor, local_receiving_lines_statement,
     local_receiving_capacity_statement)
@@ -72,7 +73,7 @@ def local_orders():
 @edit_required
 def warehouse_lookup():
     q=request.args.get("q", "").strip()[:160]
-    stmt=select(Warehouse).where(Warehouse.is_active.is_(True))
+    stmt=select(Warehouse).where(destination_warehouse_clause())
     if q:
         needle="%"+q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
         stmt=stmt.where(or_(Warehouse.warehouse_code.ilike(needle,escape="\\"),Warehouse.warehouse_name.ilike(needle,escape="\\")))

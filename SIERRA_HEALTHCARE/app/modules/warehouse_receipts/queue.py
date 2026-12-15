@@ -165,9 +165,14 @@ def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, op
     current_ids = list(db.session.scalars(shipments.with_only_columns(Shipment.id)
         .where(Shipment.id.in_(shipment_ids)).order_by(None))) if shipment_ids else []
     shipment_rows = shipment_card_rows(current_ids)
-    factory_rows = {row['dispatch_line_id']: row for row in db.session.execute(
+    factory_rows = {row['dispatch_line_id']: dict(row) for row in db.session.execute(
         select(incoming).where(incoming.c.dispatch_line_id.in_(dispatch_ids))
     ).mappings()} if dispatch_ids else {}
+    if factory_rows:
+        from ..procurement.factory_progress import life_line_references
+        refs = life_line_references([row["line_id"] for row in factory_rows.values()])
+        for row in factory_rows.values():
+            row["life_line_reference"] = refs.get(row["line_id"])
     handover_rows = incoming_shipment_cards(handover_ids)
     # A receipt committed by another user can remove a pending record between
     # the bounded key query and hydration under READ COMMITTED. Refresh once,

@@ -5,7 +5,7 @@
 {% if healthcare %}<input type="hidden" id="ship-action" name="action" value="dispatch">{% endif %}
 <input type="hidden" name="source_positions" id="ship-source-positions" value="[]">
 <div class="ff-scroll">
-<table data-layout-key="flow.ship_stock" data-layout-workspaces="life" data-layout-module="Warehouse" data-layout-submodule-id="flow.shipping" data-layout-label="Stock preparation" data-layout-permissions="flow_shipping"
+<table data-layout-key="flow.ship_stock" data-layout-provider="SIERRA_LIFE.app.modules.flow.table_columns:SHIP_STOCK_COLUMNS" data-layout-workspaces="life" data-layout-module="Warehouse" data-layout-submodule-id="flow.shipping" data-layout-label="Ready to Dispatch" data-layout-permissions="flow_shipping"
        class="ff-table" id="ship-stock">
 <thead><tr><th data-layout-column="child_order_line" data-layout-label="Child order · line" data-layout-width="208" data-layout-required="true">{{ tr('Child order · line','أمر الإنتاج · البند') }}</th>
 <th data-layout-column="product" data-layout-label="Product" data-layout-width="208">{{ tr('Product','المنتج') }}</th>
@@ -19,7 +19,7 @@
 <tbody>
 {% for a in rows.items %}{% set b=lots[a.batch_id] %}{% set free=a.placeable_qty if a.placeable_qty is not none else a.released_qty-a.ready_qty-a.dispatched_qty %}
 <tr id="pick-allocation-{{ a.id }}" data-allocation-id="{{a.id}}" data-item="{{a.work.item.item_name}}" data-batch="{{b.batch_number}}" data-mfg="{{b.mfg_date}}" data-exp="{{b.exp_date}}">
-<td>{{ a.work.child.reference }} · {{a.work.po_line.line_number}}</td>
+<td>{{ a.work.item_line_reference }} · {{a.work.po_line.line_number}}</td>
 <td>{{ a.work.item.item_name }}<br><small>{{ a.work.item.item_code }} · {{a.work.item.uom_display}}</small></td>
 <td>{{schedules[a.schedule_id].due_date if a.schedule_id in schedules else a.work.due_date or '—'}}</td>
 <td><strong>{{ b.batch_number }}</strong></td>

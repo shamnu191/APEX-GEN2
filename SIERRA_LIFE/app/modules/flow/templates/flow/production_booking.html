@@ -2,8 +2,8 @@
 {% block flow %}
 <section class="ff-card" id="production-booking">
 <header class="ff-toolbar"><h1>{{tr('Add to Production','إضافة للإنتاج')}}</h1>
-<span>{{w.child.reference}} · {{w.item.item_name}} · <bdi>{{schedule.due_date}}</bdi></span>
-<a class="ff-secondary" id="booking-back" href="{{url_for('flow.order_detail',work_id=w.id)}}">{{tr('Order','الطلب')}}</a></header>
+<span>Life PO {{w.item_line_reference}} · {{w.item.item_name}} · <bdi>{{schedule.due_date}}</bdi></span>
+<a class="ff-secondary" id="booking-back" href="{{url_for('operations.order_tracking',work_id=w.id)}}">{{tr('Order','الطلب')}}</a></header>
 <form class="ff-toolbar" id="booking-quantity">
 <label>{{tr('Quantity','الكمية')}} · {{w.item.uom_display}}<input id="booking-qty" name="qty" type="number" min="1" max="{{remaining}}" value="{{amount}}" required></label>
 <button id="booking-recalculate" class="ff-secondary">{{tr('Recalculate','إعادة الحساب')}}</button>
@@ -39,4 +39,4 @@
 <button id="booking-submit" style="margin-inline-start:auto" class="ff-btn" {{'disabled' if not can_book}}>{{tr('Confirm Booking & Add to Production','تأكيد الحجز والإضافة للإنتاج')}}</button></div>
 </form></section>
 {% endblock %}
-{% block scripts_flow %}<script src="{{url_for('static',filename='js/production_orders.js')}}?v=0312" defer></script>{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/production_orders.js')}}?v=0324" defer></script>{% endblock %}

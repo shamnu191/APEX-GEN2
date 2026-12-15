@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  {% include 'components/quick_modules_bootstrap.html' %}
+  {% include 'workspaces/_switch_bootstrap.html' %}
+  <title>{% block title %}Sign in · APEX Gen2{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/apex-app-icon-192.png') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=20261002-surface-dispatch-batch-v1">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_auth.css') }}?v=0123">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_switch.css') }}?v=0128">
+</head>
+<body class="login-page aurora-auth" id="apexAuthScreen" data-auth-screen="{% block auth_screen %}login{% endblock %}" data-workspace-user-id="" data-workspace="">
+  <div class="login-backdrop"></div>
+  <main class="login-shell">
+    {% from 'components/aurora_icons.html' import aurora_icon %}
+    <section class="login-visual" aria-labelledby="auroraWelcome">
+      <div class="login-badge">APEX GEN2 · AURORA</div>
+      <h1 id="auroraWelcome">A clearer view.<br>A smoother day.</h1>
+      <p>Your people, stock and operations.<br>Connected in one workspace.</p>
+      <div class="aurora-login-orbit" aria-hidden="true">
+        <span class="aurora-login-tile">{{ aurora_icon('inventory') }}</span>
+        <span class="aurora-login-tile">{{ aurora_icon('procurement') }}</span>
+        <span class="aurora-login-tile">{{ aurora_icon('delivery') }}</span>
+        <span class="aurora-login-tile">{{ aurora_icon('tasks') }}</span>
+      </div>
+      <div class="aurora-login-caption">Everything in its place. More room to focus.</div>
+    </section>
+    <section class="login-card" id="apexAuthCard">
+      <div class="login-product-logo-wrap"><img class="login-product-logo" src="{{ url_for('static', filename='brand/apex-gen2-logo.svg') }}" alt="APEX Gen2"></div>
+      {% block auth_card %}{% endblock %}
+    </section>
+  </main>
+  {% include 'workspaces/_switch.html' %}
+  <script src="{{ url_for('static',filename='js/workspace_switch.js') }}?v=0325" defer></script>
+</body>
+</html>

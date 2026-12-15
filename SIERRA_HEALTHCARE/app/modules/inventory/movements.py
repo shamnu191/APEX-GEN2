@@ -20,6 +20,7 @@ from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder
 from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOutLine, TransferOutReturn, TransferOutReturnLine
 
 PHYSICAL_ACTIVITY_TYPES = (
+    "RAW_DISPATCH",
     "RECEIVED", "WAREHOUSE_RECEIPT", "ALLOCATION_PLACEMENT", "TRANSFER_OUT",
     "TRANSFER_RETURN", "REMOVED", "RELOCATION", "DAMAGE", "ADMIN_INVENTORY_RESET", "ADMIN_ITEM_REMOVAL", "EXPIRED_CLEARANCE",
 )
@@ -39,6 +40,8 @@ def _metadata_locations(metadata: dict) -> str:
 
 
 def movement_type_label(activity: StockActivity) -> str:
+    if activity.activity_type in ("RAW_DISPATCH", "RAW_RECEIPT"):
+        return "RAW MATERIAL DISPATCH" if activity.activity_type == "RAW_DISPATCH" else "RAW MATERIAL RECEIPT"
     metadata = activity.activity_metadata or {}
     key = str(activity.activity_type or "").upper()
     if key == "RECEIVED":
@@ -91,6 +94,10 @@ def movement_reference(activity: StockActivity) -> str:
 
 
 def movement_from_to(activity: StockActivity) -> tuple[str, str]:
+    if activity.activity_type == 'RAW_DISPATCH':
+        return _location_label(activity.from_location), 'Sierra Life'
+    if activity.activity_type == 'RAW_RECEIPT':
+        return 'Sierra Healthcare', _location_label(activity.to_location)
     metadata = activity.activity_metadata or {}
     key = str(activity.activity_type or "").upper()
     from_location = _location_label(activity.from_location)

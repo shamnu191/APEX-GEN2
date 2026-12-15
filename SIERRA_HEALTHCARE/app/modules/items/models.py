@@ -23,6 +23,8 @@ class Item(db.Model):
     item_code: Mapped[str] = mapped_column(String(100), nullable=False)
     nupco_code: Mapped[str] = mapped_column(String(64), nullable=False)
     item_name: Mapped[str] = mapped_column(String(300), nullable=False)
+    stock_uom: Mapped[str | None] = mapped_column(String, nullable=True)
+    stock_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     factory_order_uom: Mapped[str] = mapped_column(String(3), nullable=False, default="H87", server_default="H87")
     item_type: Mapped[str] = mapped_column(String(32), nullable=False)
     item_type_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("item_types.id", ondelete="RESTRICT"), nullable=False, index=True)

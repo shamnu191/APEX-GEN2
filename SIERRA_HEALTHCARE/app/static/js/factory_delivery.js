@@ -8,7 +8,7 @@
   const tr = (root, en, ar) => root.dir === 'rtl' ? ar : en;
   const options = {credentials:'same-origin', cache:'no-store', redirect:'error', erpSkipLoading:true};
   const headers = {Accept:'application/json'};
-  const pending = new WeakMap(), warehouseSearches = new WeakMap();
+  const pending = new WeakMap();
   const control = (root, id) => root.querySelector('#' + CSS.escape(id));
   const message = (root, text, ok=false) => {
     const output = root.querySelector('[data-factory-message]');
@@ -19,11 +19,6 @@
   function expand(root, button, expanded) {
     const target = control(root, button.getAttribute('aria-controls'));
     if (target) {
-      const select = expanded && target.querySelector('select[name=warehouse_id]');
-      if (select && select.options.length===1) {
-        const options = root.querySelector('[data-warehouse-options]');
-        if (options) select.append(options.content.cloneNode(true));
-      }
       target.hidden = !expanded;
       button.setAttribute('aria-expanded', String(expanded));
     }
@@ -39,8 +34,6 @@
       }
       fresh.value = input.value;
     }
-    // Reusing a draft after a lost response must retain its idempotency key.
-    if (form.elements.request_key) replacement.elements.request_key.value = form.elements.request_key.value;
     replacement.dataset.dirty = '1';
   }
 
@@ -111,7 +104,7 @@
   const failure = root => tr(root, 'Could not save. Check the values and your permissions.', 'تعذّر الحفظ. تحقق من القيم والصلاحيات.');
   document.addEventListener('submit', async event => {
     const form = event.target;
-    if (!form.matches('[data-factory-delivery],[data-factory-decision],[data-factory-language]')) return;
+    if (!form.matches('[data-factory-decision],[data-factory-language]')) return;
     event.preventDefault();
     const root = form.closest(selector);
     const button = event.submitter;
@@ -130,7 +123,6 @@
     if (button?.name) data.set(button.name,button.value);
     const params = new URL(root.dataset.factoryRefresh,location.href).searchParams;
     for (const key of ['mode','delivery_page','delivery_size']) data.set(key,params.get(key));
-    if (form.hasAttribute('data-factory-delivery')) data.set('delivery_page','1');
     out.textContent = '';
     const buttons = root.querySelectorAll('button[type=submit]:enabled');
     buttons.forEach(b => { b.disabled = true; });
@@ -148,8 +140,7 @@
       }
       if (!response.ok) throw new Error();
       const result = await response.json();
-      const fresh = update(root,result.html,form);
-      if (fresh && form.hasAttribute('data-factory-delivery')) message(fresh,tr(fresh,'Delivery request queued.','أُرسل طلب التسليم للمزامنة.'),true);
+      update(root,result.html,form);
     } catch (_) {
       out.textContent = failure(root);
     } finally {
@@ -157,30 +148,6 @@
       pending.delete(root);
     }
   }, true);
-
-  async function warehouses(form) {
-    const root = form.closest(selector), search = form.querySelector('[data-delivery-search]');
-    const url = new URL(root.dataset.factoryRefresh,location.href);
-    url.searchParams.set('warehouses','1');url.searchParams.set('q',search.value.trim());
-    const previous = warehouseSearches.get(form);
-    if (previous?.url === url.href) return;
-    previous?.controller.abort();
-    const request = {url:url.href,controller:new AbortController()};
-    warehouseSearches.set(form, request);
-    const output = form.querySelector('[data-factory-error]');
-    try {
-      const result = await fetch(url,{...options,headers,signal:request.controller.signal});
-      if (!result.ok) throw new Error();
-      const data = await result.json();
-      if (!form.isConnected || warehouseSearches.get(form)!==request) return;
-      form.elements.warehouse_id.replaceChildren(new Option('—',''),...data.rows.map(w=>new Option(w.label,w.id)));
-      output.textContent = data.rows.length ? '' : tr(root,'No matching warehouse.','لا يوجد مستودع مطابق.');
-    } catch (err) {
-      if (err.name!=='AbortError') output.textContent = tr(root,'Warehouse search unavailable.','بحث المستودعات غير متاح.');
-    } finally {
-      if (warehouseSearches.get(form)===request) warehouseSearches.delete(form);
-    }
-  }
 
   const editing = root => root.querySelector('form[data-dirty],input:focus,select:focus,textarea:focus');
   async function read(root, page, size) {
@@ -209,20 +176,16 @@
   }
 
   document.addEventListener('click',event => {
-    const node = event.target.closest('[data-factory-toggle],[data-delivery-find],[data-delivery-page]');
+    const node = event.target.closest('[data-factory-toggle],[data-delivery-page]');
     if (!node) return;
     const root = node.closest(selector);
     if (!root) return;
     if (node.hasAttribute('data-factory-toggle')) expand(root,node,node.getAttribute('aria-expanded')!=='true');
-    else if (node.hasAttribute('data-delivery-find')) warehouses(node.form);
     else read(root,node.dataset.deliveryPage);
   });
   document.addEventListener('keydown',event => {
     if (event.key!=='Enter') return;
-    if (event.target.matches('[data-delivery-search]')) {
-      event.preventDefault();
-      warehouses(event.target.form);
-    } else if (event.target.matches('[data-delivery-size]')) {
+    if (event.target.matches('[data-delivery-size]')) {
       event.preventDefault();
       if (event.target.reportValidity()) read(event.target.closest(selector),1,event.target.value);
     } else if (event.target.closest('[data-factory-decision]') && event.target.matches('input')) {

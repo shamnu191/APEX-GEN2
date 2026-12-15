@@ -1,1 +1,39 @@
 .gl-page{margin:12px auto;padding:18px;max-width:1680px;border-radius:12px}.gl-page h1{font-size:22px;margin:3px 0}.gl-page h2{font-size:17px;margin:3px 0}.gl-page h3{font-size:14px}.gl-page .eyebrow{font-size:11px;margin:0}.gl-heading,.gl-card-top,.gl-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.gl-actions,.gl-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.gl-actions{justify-content:flex-end}.gl-toolbar{margin:14px 0;align-items:flex-end}.gl-toolbar label{min-width:240px}.gl-page input:not([type=checkbox]),.gl-page select{padding:8px 10px;min-height:34px}.gl-filters{display:grid;grid-template-columns:minmax(190px,2fr) repeat(4,minmax(115px,1fr)) auto;gap:9px;align-items:end;margin:18px 0}.gl-filters label{font-size:12px}.gl-card{padding:12px;gap:7px}.gl-card>span:not(:first-child){font-size:12px}.gl-card .wf-badge{padding:3px 6px}.gl-page .wf-grid{gap:15px;grid-template-columns:minmax(270px,30%) minmax(0,1fr)}.gl-saved{border:1px solid #d5e3ed;border-radius:10px;padding:15px}.gl-saved .gl-actions{gap:6px}.gl-saved .btn{font-size:12px;padding:7px 10px}.gl-facts{display:grid;grid-template-columns:repeat(3,minmax(100px,1fr));gap:12px;margin:18px 0}.gl-facts dt{font-size:11px;color:#64758b}.gl-facts dd{font-size:13px;margin:4px 0 0;overflow-wrap:anywhere}.gl-recipient{font-size:12px;color:#64758b}.gl-lines td:first-child{min-width:215px;white-space:normal;overflow-wrap:anywhere}.gl-page .wf-table{font-size:12px;min-width:680px}.gl-page .wf-table th,.gl-page .wf-table td{padding:9px}.gl-page .wf-table .gl-quantity{width:100px;min-width:80px;text-align:right}.gl-dialog{width:min(580px,calc(100vw - 32px));padding:20px;border:1px solid #c9d8e6;border-radius:12px;color:#203b55;box-shadow:0 20px 80px #182f4a44}.gl-dialog::backdrop{background:#17324d65}.gl-dialog-heading{margin-bottom:18px}.gl-fields{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:15px 0 20px}.gl-fields label{font-size:12px;gap:5px}.gl-fields small{font-weight:400;color:#667e91}.gl-existing{padding:12px;background:#f7fafc;border:1px solid #dce5ed;border-radius:8px;margin:14px 0;font-size:12px}.gl-check{display:flex!important;align-items:center;gap:8px!important;margin-top:12px}.gl-steps{display:flex;list-style:none;gap:8px;padding:0;margin:20px 0}.gl-steps li{flex:1;border-bottom:2px solid #dce5ed;padding:9px;font-size:12px;color:#64788c}.gl-steps [aria-current=step]{border-color:#217895;color:#174b68;font-weight:600}.gl-summary{font-size:12px;color:#5b7288;white-space:pre-wrap}.gl-po-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}.gl-po-choice{text-align:left;border:1px solid #cbddea;padding:14px;border-radius:8px;background:#f8fbfd;cursor:pointer}.gl-po-choice[aria-pressed=true]{border-color:#3194cf;background:#edf7ff}.gl-pager{display:flex;justify-content:flex-end;gap:7px;align-items:center;margin:12px 0;font-size:12px}.gl-pager input{width:58px!important;text-align:center}.gl-pager .gl-page-size{margin-left:14px}.gl-page .wf-error{padding:10px;font-size:12px}.gl-page details{font-size:12px}.gl-page details p{max-width:900px;line-height:1.6}.gl-review-head{margin:12px 0}.gl-page button:disabled{opacity:.55;cursor:not-allowed}.gl-dialog [hidden],.gl-page [hidden]{display:none!important}.gl-page .wf-table td{overflow-wrap:anywhere}.gl-success{padding:18px;border:1px solid #b3d9cc;border-radius:10px;background:#f2faf7}.gl-success p{font-size:13px}@media(max-width:1000px){.gl-filters{grid-template-columns:repeat(3,minmax(120px,1fr))}.gl-page .wf-grid{grid-template-columns:1fr}.gl-facts{grid-template-columns:repeat(2,1fr)}.gl-heading{align-items:flex-start;flex-wrap:wrap}}@media(max-width:600px){.gl-fields,.gl-filters{grid-template-columns:1fr}.gl-page{padding:12px}.gl-steps{gap:3px}.gl-steps li{padding:6px 2px}.gl-toolbar label{min-width:170px}}
+.gl-page[data-gl-mode="register"] #glCardView{
+  grid-template-columns:minmax(230px,min(30%,340px)) minmax(0,1fr);
+  align-items:start;gap:12px;min-width:0;
+}
+.gl-page[data-gl-mode="register"] :is(.wf-queue-frame,#glCards,#glPreview){min-width:0;max-width:100%}
+.gl-page[data-gl-mode="register"] #glCards{gap:6px;padding:8px;box-sizing:border-box;overflow-x:hidden}
+.gl-page[data-gl-mode="register"] .gl-card{
+  grid-template-columns:minmax(0,1fr);gap:4px;padding:9px 10px;
+  min-width:0;max-width:100%;box-sizing:border-box;white-space:normal;
+  line-height:1.35;overflow-wrap:anywhere;
+}
+.gl-page[data-gl-mode="register"] .gl-card>span{min-width:0;max-width:100%}
+.gl-page[data-gl-mode="register"] .gl-card-top{
+  display:grid;grid-template-columns:minmax(0,1fr) fit-content(42%);
+  align-items:start;gap:6px;width:100%;
+}
+.gl-page[data-gl-mode="register"] .gl-card-top strong{min-width:0;overflow-wrap:anywhere;font-size:13px}
+.gl-page[data-gl-mode="register"] .gl-card .wf-badge{
+  max-width:100%;font-size:10px;line-height:1.2;white-space:normal;
+  overflow-wrap:anywhere;text-align:center;box-sizing:border-box;
+}
+.gl-page[data-gl-mode="register"] .gl-card>span:not(:first-child){font-size:11px}
+.gl-page[data-gl-mode="register"] .gl-saved{min-width:0;padding:12px;box-sizing:border-box}
+.gl-page[data-gl-mode="register"] .gl-saved .gl-heading{flex-wrap:wrap;align-items:flex-start;gap:8px}
+.gl-page[data-gl-mode="register"] .gl-saved .gl-heading>div{min-width:0;max-width:100%}
+.gl-page[data-gl-mode="register"] .gl-saved h2{overflow-wrap:anywhere}
+.gl-page[data-gl-mode="register"] .gl-facts{
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px 12px;margin:12px 0;
+}
+.gl-page[data-gl-mode="register"] .gl-facts>div{min-width:0}
+.gl-page[data-gl-mode="register"] .gl-lines{min-width:0;width:100%;table-layout:auto}
+.gl-page[data-gl-mode="register"] .gl-lines :is(th,td){padding:7px 6px}
+.gl-page[data-gl-mode="register"] .gl-lines th{white-space:normal;font-size:10px}
+.gl-page[data-gl-mode="register"] .gl-lines td:first-child{min-width:0;width:27%;white-space:normal}
+.gl-page[data-gl-mode="register"] .gl-lines td:not(.num){overflow-wrap:anywhere}
+@media(max-width:900px){
+  .gl-page[data-gl-mode="register"] #glCardView{grid-template-columns:minmax(0,1fr)}
+}

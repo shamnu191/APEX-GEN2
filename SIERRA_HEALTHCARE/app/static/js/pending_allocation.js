@@ -71,6 +71,16 @@
     const batchTotal = placementMode ? cards.reduce((sum, card) => sum + locationTotal(card), 0)
       : cards.reduce((sum, card) => sum + batchQty(card), 0);
     const remaining = goodQty - batchTotal;
+    if (placementMode) {
+      const over = cards.find(card => locationTotal(card) > batchQty(card));
+      if (over) {
+        showError('Allocation exceeds the available good quantity of ' + money(batchQty(over)) + ' for this batch.');
+        error.dataset.overage = 'true';
+      } else if (error.dataset.overage) {
+        delete error.dataset.overage;
+        showError('');
+      }
+    }
     totalEl.textContent = money(batchTotal); remainingEl.textContent = money(remaining);
     remainingCard.classList.toggle('quantity-negative', remaining < 0);
     remainingEl.classList.toggle('quantity-negative-text', remaining < 0);

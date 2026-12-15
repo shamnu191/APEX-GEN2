@@ -15,7 +15,7 @@ from ..procurement.confirmation_rules import idempotency_key
 from ...independent.models import LifeCustomerOrder, LifeCustomer
 from . import bp
 from .common import audit, can, page, require, serialize, tr, work_for, work_scope
-from .models import Work, Schedule, Child
+from .models import Work, Schedule, Child, TeamAccess
 from .master_models import BomEntry, ProductionLine
 from .material_models import MaterialUsage, RawLot, Reservation, Requirement
 from .production_models import Batch, BatchAllocation
@@ -87,13 +87,25 @@ def validate_schedule_revision(work_id, rows):
                             'ألغ حجوزات الإنتاج غير المبدوءة قبل تقليل التاريخ أو الكمية المعتمدة.'))
 
 
+@bp.app_template_global()
+def can_book_production(line_id):
+    """Only the booking itself is delegated to editors assigned to this line."""
+    return bool(line_id and can(('production', 'planner', 'orders', 'confirmed'), True, line_id))
+
+
 def _schedule(sid,edit=False):
     query=select(Schedule).join(Work,Work.id==Schedule.work_id).where(
         Schedule.id==ops._whole(sid,minimum=1),work_scope())
     s=db.session.scalar(query.with_for_update(of=Schedule) if edit else query)
     if not s:abort(404)
     w=work_for(s.work_id,edit)
-    require(('production','planner'),edit=edit,line_id=w.line_id)
+    if not can_book_production(w.line_id):
+        abort(403)
+    if edit:
+        membership = select(TeamAccess.id).join(ProductionLine, ProductionLine.id == TeamAccess.line_id).where(
+            TeamAccess.line_id == w.line_id, TeamAccess.user_id == current_user.id, TeamAccess.active, ProductionLine.active)
+        if not db.session.scalar(membership.with_for_update(read=True)):
+            abort(403)
     if s.status!='APPROVED' or w.status!='CONFIRMED' or not w.bom_id or w.error or not w.line or not w.line.active:
         raise ValueError(tr('Review the approved schedule, line and BOM.', 'راجع الموعد والخط والمكونات المعتمدة.'))
     if not w.item.is_active or not w.bom.approved_at or w.bom.status not in ('APPROVED','RETIRED'):
@@ -144,12 +156,9 @@ def _lots(w,needs,*,lock=True):
     return result
 
 
-def preview(sid,qty,*,selected=None):
-    if selected is None:
-        s,w=_schedule(sid)
-        remaining=_remaining(s,w)
-    else:
-        s,w,remaining=selected
+def preview(sid,qty):
+    s,w=_schedule(sid)
+    remaining=_remaining(s,w)
     qty=ops._whole(qty,remaining,minimum=1)
     needs=_needs(w,qty);lots=_lots(w,needs,lock=False)
     totals=defaultdict(D)
@@ -455,14 +464,17 @@ def production_booking(schedule_id):
             data['method']=request.form.get('booking_method','FEFO')
             data['lots']={k[4:]:v for k,v in request.form.items() if k.startswith('lot_') and v.strip()}
         o=book(data);db.session.commit()
-        return jsonify(ok=True,url=url_for('flow.production_order',order_id=o.id),id=str(o.id))
+        production_access = can('production', line_id=o.line_id)
+        target = (url_for('flow.production_order', order_id=o.id) if production_access
+                  else url_for('operations.order_tracking', work_id=o.work_id))
+        return jsonify(ok=True, url=target, id=str(o.id), production_access=production_access)
     s,w=_schedule(schedule_id)
     from .material_refresh import ensure_current
     ensure_current(work_ids=[w.id],commit=True)
     remaining=_remaining(s,w)
     count=request.args.get('qty',min(w.can_produce,remaining) or remaining,type=int)
     if remaining<=0:raise ValueError('The approved schedule is fully committed.')
-    s,w,remaining,needs,lots,shortage=preview(schedule_id,count,selected=(s,w,remaining))
+    s,w,remaining,needs,lots,shortage=preview(schedule_id,count)
     from .floor_routes import _qty
     projected=defaultdict(list);available=defaultdict(D)
     automatic={};left={mid:n for mid,(entry,n) in needs.items()}
@@ -471,7 +483,7 @@ def production_booking(schedule_id):
         if index<500:projected[rec.item_id].append((lot,pos,rec,loc,wh,free))
         automatic[lot.id]=min(free,left[rec.item_id]);left[rec.item_id]-=automatic[lot.id]
     return render_template('flow/production_booking.html',title=tr('Add to Production','إضافة للإنتاج'),schedule=s,w=w,remaining=remaining,
-        amount=count,needs=needs,automatic=automatic,projected=projected,available=available,fmt=_qty,can_book=not any(shortage.values()) and can(('production','planner'),True,w.line_id),lots=lots[:500],truncated=len(lots)>500,shortage=shortage,key=uuid4().hex)
+        amount=count,needs=needs,automatic=automatic,projected=projected,available=available,fmt=_qty,can_book=not any(shortage.values()) and can_book_production(w.line_id),lots=lots[:500],truncated=len(lots)>500,shortage=shortage,key=uuid4().hex)
 
 
 def order_queue(selected=None):
@@ -489,7 +501,7 @@ def _legacy_order_queue(selected=None):
     term=request.args.get('q','').strip()[:120]
     if term:
         filters=[col.icontains(term,autoescape=True) for col in
-                 (Item.item_name,Item.item_code,Child.reference,ProductionLine.name)]
+                 (Item.item_name,Item.item_code,Work.item_line_reference,ProductionLine.name)]
         key=term.upper().removeprefix('PRD-')
         if key.isdecimal() and len(key)<=19 and int(key)<2**63:filters.append(Order.id==int(key))
         q=q.where(or_(*filters))

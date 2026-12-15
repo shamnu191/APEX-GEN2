@@ -173,15 +173,21 @@ def local_dispatch_totals_by_po_line(*, line_ids=None, po_ids=None):
 
 def dispatch_line_payloads(po_id, line_ids):
     """Page-bounded canonical quantities for Factory detail and dispatch forms."""
+    return dispatch_line_payloads_many((int(po_id),), line_ids)
+
+
+def dispatch_line_payloads_many(po_ids, line_ids):
+    """The same authoritative projection for a bounded multi-order selection."""
+    po_ids = tuple(sorted({int(value) for value in po_ids}))
     ids = tuple(int(value) for value in line_ids)
-    if not ids:
+    if not ids or not po_ids:
         return {}
-    quantities = (confirmation_lines_statement((int(po_id),)).where(PurchaseOrderLine.id.in_(ids))
+    quantities = (confirmation_lines_statement(po_ids).where(PurchaseOrderLine.id.in_(ids))
         .add_columns(SupplierResponseLine.ordered_qty.label("response_ordered"))
         .subquery("factory_dispatch_quantities"))
-    commitments = commitment_totals_by_po_line(ids, (int(po_id),))
-    receipts = receipt_totals_by_po_line(ids, (int(po_id),))
-    dispatched = local_dispatch_totals_by_po_line(line_ids=ids, po_ids=(int(po_id),))
+    commitments = commitment_totals_by_po_line(ids, po_ids)
+    receipts = receipt_totals_by_po_line(ids, po_ids)
+    dispatched = local_dispatch_totals_by_po_line(line_ids=ids, po_ids=po_ids)
     from SIERRA_LIFE.app.modules.procurement.ready_queries import raw_ready_by_po_line
     ready = raw_ready_by_po_line(ids)
     statement = (select(quantities, func.coalesce(commitments.c.committed, 0).label("committed"),

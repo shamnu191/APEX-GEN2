@@ -26,6 +26,9 @@
           <small class="field-help-inline" id="supplierSelectedContact">{% if item and item.supplier %}{{ item.supplier.email }}{% else %}Select an active Supplier from Supplier Master.{% endif %}</small>
           {% for e in form.supplier_id.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
         </div>
+        {% from 'items/_factory_order_uom.html' import unit_field %}
+        {{ unit_field('factoryOrderUom', 'field') }}
+{% set modal = false %}{% include 'items/_stock.html' %}
         <div class="field field-wide item-image-field">
           <span>Product Image <small class="field-help-inline">Optional · JPG/JPEG/PNG/WEBP · automatically optimized to PNG (max 500 KB)</small></span>
           <div class="item-image-upload-row">
@@ -43,5 +46,5 @@
 {% endblock %}
 {% block extra_scripts %}
 <script src="{{ url_for('static', filename='js/item_product_image.js') }}?v=20260911-png500-v1" defer></script>
-<script src="{{ url_for('static', filename='js/item_supplier_lookup.js') }}?v=20260918-master-v1" defer></script>
+<script src="{{ url_for('static', filename='js/item_supplier_lookup.js') }}?v=0326" defer></script>
 {% endblock %}

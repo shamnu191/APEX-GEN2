@@ -23,4 +23,6 @@ class ItemType(db.Model):
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
 
+    raw_material: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+
     items = relationship("Item", back_populates="item_type_master")

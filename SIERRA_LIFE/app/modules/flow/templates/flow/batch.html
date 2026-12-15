@@ -7,7 +7,7 @@
 {% set post=url_for('flow.batch_action') %}
 {% set qa = mode=='quality' and can('quality',edit=true,line_id=b.line_id) %}
 {% set run = mode=='production' and can('production',edit=true,line_id=b.line_id) and b.status!='COMPLETED' %}
-{% set correction = mode=='finished' and b.slot_id and can('finished',edit=true) and can('materials',edit=true,line_id=b.line_id) %}
+{% set correction = false %}
 {% set label, color=status(b) %}
 {% set back=url_for(endpoint,q=request.args.get('q',''),line_id=request.args.get('line_id',''),state=request.args.get('state'),sort=request.args.get('sort'),page=request.args.get('list_page',1),size=request.args.get('list_size',10),legacy=1 if mode=='production' else none) %}
 <section class="ff-card floor-card" id="ff-batch-{{b.id}}">
@@ -24,29 +24,22 @@
   </div>
   {% if b.status=='COMPLETED' and b.produced_qty %}{{stats(b)}}{% endif %}
   {% if b.remarks %}<span>{{b.remarks}}</span>{% endif %}
-  {% set ship=mode=='finished' and can('shipping',edit=true,line_id=b.line_id) and eligible_lot(b) %}
-  {% if ship and b.allocations|length==1 %}{% set a=b.allocations[0] %}
-    {% if a.work.status=='CONFIRMED' and a.released_qty>a.ready_qty+a.dispatched_qty %}
-      <div><a id="ff-batch-ship-{{a.id}}" class="ff-btn" href="{{url_for('flow.shipping',work_id=a.work_id,batch_id=b.id)}}">{{tr('Deliver','تسليم')}} · <bdi>{{a.work.child.reference}}</bdi></a></div>
-    {% endif %}
-  {% endif %}
-  <details id="ff-batch-origin-{{b.id}}" {{'open' if ship and b.allocations|length>1}}>
+  <details id="ff-batch-origin-{{b.id}}">
     <summary>{{tr('Production and order allocations','الإنتاج وتخصيصات الطلبات')}}</summary>
     <div class="ff-toolbar">
       <span>{{actor_name(b.operator)}} · {{fmt(b.started_at or b.quarantine_at)}}{% if b.completed_at and b.slot_id %} → {{fmt(b.completed_at)}}{% endif %}</span>
       <span>{{tr('Planned','المخطط')}} {{b.planned_qty}}</span>
       {% if b.status=='COMPLETED' %}<span>{{tr('Production loss','فاقد الإنتاج')}} {{b.loss_qty}}</span>{% endif %}
       {% if b.production_order_id and can('production') %}<a id="batch-production-order-{{b.id}}" href="{{url_for('flow.production_order',order_id=b.production_order_id)}}">{{tr('Production / actual material history','الإنتاج / سجل المواد الفعلية')}}</a>{% endif %}
-      {% if mode!='quality' and b.status=='COMPLETED' and b.produced_qty and can('quality') %}<a href="{{url_for('flow.quality',batch_id=b.id)}}">{{tr('Quarantine & Quality','الحجر والجودة')}}</a>{% endif %}
+      {% if mode not in ('quality','finished') and b.status=='COMPLETED' and b.produced_qty and can('quality') %}<a href="{{url_for('flow.quality',batch_id=b.id)}}">{{tr('Quarantine & Quality','الحجر والجودة')}}</a>{% endif %}
       {% if mode!='finished' and b.status=='COMPLETED' and b.produced_qty and can('finished') %}<a href="{{url_for('flow.finished',batch_id=b.id)}}">{{tr('Finished Products Inventory','مخزون المنتجات النهائية')}}</a>{% endif %}
     </div>
     {% if b.allocations %}
     <div class="ff-scroll"><table class="ff-table" id="ff-batch-allocation-table">
-      <thead><tr><th>{{tr('Child order · Line','أمر فرعي · البند')}}</th><th>{{tr('Planned','المخطط')}}</th><th>{{tr('Produced','المنتج')}}</th><th>{{tr('Released','المفرج')}}</th><th>{{tr('Reserved','المحجوز')}}</th><th>{{tr('Dispatched','المرسل')}}</th>{% if ship and b.allocations|length>1 %}<th>{{tr('Action','الإجراء')}}</th>{% endif %}</tr></thead>
+      <thead><tr><th>{{tr('Child order · Line','أمر فرعي · البند')}}</th><th>{{tr('Planned','المخطط')}}</th><th>{{tr('Produced','المنتج')}}</th><th>{{tr('Released','المفرج')}}</th><th>{{tr('Reserved','المحجوز')}}</th><th>{{tr('Dispatched','المرسل')}}</th></tr></thead>
       <tbody>{% for a in b.allocations %}
-        <tr id="ff-batch-allocation-{{a.id}}"><td><bdi>{{a.work.child.reference}} · {{a.work.po_line.line_number}}</bdi></td>
+        <tr id="ff-batch-allocation-{{a.id}}"><td><bdi>{{a.work.item_line_reference}} · {{a.work.po_line.line_number}}</bdi></td>
           <td>{{a.planned_qty}}</td><td>{{a.produced_qty}}</td><td>{{a.released_qty}}</td><td>{{a.ready_qty}}</td><td>{{a.dispatched_qty}}</td>
-          {% if ship and b.allocations|length>1 %}<td>{% if a.work.status=='CONFIRMED' and a.released_qty>a.ready_qty+a.dispatched_qty %}<a id="ff-batch-ship-{{a.id}}" class="ff-btn" href="{{url_for('flow.shipping',work_id=a.work_id,batch_id=b.id)}}">{{tr('Deliver','تسليم')}}</a>{% endif %}</td>{% endif %}
         </tr>
       {% endfor %}</tbody>
     </table></div>
@@ -131,8 +124,8 @@
     <h3>{{tr('Record actual output','تسجيل الإنتاج الفعلي')}}</h3>
     <div class="floor-grid">
       {% for a in b.allocations %}
-      <label>{{a.work.child.reference}} / {{a.work.po_line.line_number}} · {{tr('Produced','المنتج')}} ≤ {{a.planned_qty}}
-      <input name="output_{{a.id}}" type="number" min="0" max="{{a.planned_qty}}" step="1" data-review="{{a.work.child.reference}} / {{a.work.po_line.line_number}}" required></label>
+      <label>{{a.work.item_line_reference}} / {{a.work.po_line.line_number}} · {{tr('Produced','المنتج')}} ≤ {{a.planned_qty}}
+      <input name="output_{{a.id}}" type="number" min="0" max="{{a.planned_qty}}" step="1" data-review="{{a.work.item_line_reference}} / {{a.work.po_line.line_number}}" required></label>
       {% endfor %}
       <label>{{tr('Production waste or rejects','فاقد الإنتاج أو المرفوض')}}<input name="loss_qty" type="number" min="0" max="{{b.planned_qty}}" value="0" step="1" data-review="{{tr('Loss','الفاقد')}}" required></label>
     </div>
@@ -196,34 +189,8 @@
   </form></details>
   {% endif %}
 </section>
-{% if b.quarantine_qty and can('release',edit=true,line_id=b.line_id) %}
-<section class="ff-card floor-card" id="ff-release-{{b.id}}">
-  {% set blocked = not eligible_lot(b) %}
-  <h3>{{tr('Quality decision','قرار الجودة') if blocked else tr('Release to Inventory','الإفراج للمخزون')}}</h3>
-  {% if blocked %}<p class="ff-error">{{tr('Release blocked. Review holds, tests and expiry. You may reject affected units.','الإفراج محظور. راجع الحجز والفحوصات والصلاحية والإثباتات. يمكن رفض الوحدات المتأثرة.')}}</p>{% endif %}
-  <form method="post" action="{{post}}" data-floor-confirm="{{b.batch_number}} · {{tr('Record this decision? Released units become eligible for dispatch.','تسجيل هذا القرار؟ تصبح الوحدات المفرج عنها مؤهلة للإرسال.')}}">
-    {{token('decide',b)}}
-    {% for a in b.allocations if b.slot_id or b.production_order_id %}
-      {% set left=a.produced_qty-a.released_qty-a.rejected_qty %}
-      {% if left %}
-      <div class="floor-grid">
-        <strong>{{a.work.child.reference}} / {{a.work.po_line.line_number}} · {{left}}</strong>
-        <label>{{tr('Release','إفراج')}}<input name="release_{{a.id}}" type="number" min="0" max="{{left}}" step="1" value="0" data-review="{{a.work.po_line.line_number}} · {{tr('Release','إفراج')}}" {{'disabled' if blocked}}></label>
-        <label>{{tr('Reject','رفض')}}<input name="reject_{{a.id}}" type="number" min="0" max="{{left}}" step="1" value="0" data-review="{{a.work.po_line.line_number}} · {{tr('Reject','رفض')}}"></label>
-      </div>
-      {% endif %}
-    {% else %}
-      <div class="floor-grid">
-        <label>{{tr('Release','إفراج')}}<input name="release" type="number" min="0" max="{{b.quarantine_qty}}" value="0" data-review="{{tr('Release','إفراج')}}" {{'disabled' if blocked}}></label>
-        <label>{{tr('Reject','رفض')}}<input name="reject" type="number" min="0" max="{{b.quarantine_qty}}" value="0" data-review="{{tr('Reject','رفض')}}"></label>
-      </div>
-    {% endfor %}
-    <input type="hidden" id="ff-quality-request-{{b.id}}" name="request_key" value="{{quality_request_key}}"><p class="ff-muted">{{tr('Released quantity goes to Pending Allocation for physical warehouse placement.','تنتقل الكمية المفرج عنها إلى التخصيص المعلق لتحديد موقع التخزين.')}}</p>
-    {% if not blocked %}<label class="floor-tick"><input type="checkbox" name="verified" value="1">{{tr('I verified the actual quarantine period, all required checks and release requirements.','تحققت من مدة الحجر الفعلية وجميع الفحوصات الإلزامية والمستندات ومتطلبات الإفراج.')}}</label>{% endif %}
-    {{notes(tr('Quality remarks','ملاحظات الجودة'))}}
-    <div><button class="ff-btn">{{tr('Record decision','تسجيل القرار')}}</button></div>
-  </form>
-</section>
+{% if b.quarantine_qty and can('release',line_id=b.line_id) %}
+<a id="ff-review-qa-{{b.id}}" class="ff-btn" href="{{url_for('flow.quality',batch_id=b.id)}}">{{tr('Review QA approval and release','مراجعة موافقة الجودة والإفراج')}}</a>
 {% endif %}
 {% if decisions %}
 <details id="ff-batch-decisions-{{b.id}}" class="ff-card"><summary>{{tr('Latest Quality decisions','أحدث قرارات الجودة')}}</summary>
@@ -231,20 +198,7 @@
 </details>
 {% endif %}
 {% endif %}
-{% if mode=='finished' and not b.slot_id and not b.production_order_id and not b.held and b.released_qty>b.allocations|sum(attribute='released_qty') and can('finished',edit=true) and can('materials',edit=true,line_id=b.line_id) %}
-<section class="ff-card floor-card">
-<h3>{{tr('Assign released opening stock','تخصيص الرصيد الافتتاحي المفرج عنه')}} · {{b.released_qty-b.allocations|sum(attribute='released_qty')}}</h3>
-<form method="get" action="{{url_for(endpoint)}}"><input type="hidden" name="batch_id" value="{{b.id}}"><div class="floor-grid"><label>{{tr('Find confirmed child order','بحث عن طلب فرعي مؤكد')}}<input name="order" value="{{request.args.get('order','')}}"></label><button class="ff-btn ff-secondary">{{tr('Search','بحث')}}</button></div></form>
-{% if needs %}
-<form method="post" action="{{post}}" data-floor-confirm="{{b.batch_number}} · {{tr('Assign released stock to the selected confirmed order?','تخصيص المخزون للطلب المؤكد المحدد؟')}}">
-  {{token('assign',b)}}<div class="floor-grid">
-  <label>{{tr('Order and line','الطلب والبند')}}<select name="work_id" required>{% for w in needs %}<option value="{{w.id}}">{{w.child.reference}} / {{w.po_line.line_number}} · {{w.confirmed-w.produced}}</option>{% endfor %}</select></label>
-  <label>{{tr('Quantity','الكمية')}}<input name="qty" type="number" min="1" required data-review="{{tr('Quantity','الكمية')}}"></label>
-  <label>{{tr('Reason','السبب')}}<input name="remarks" required></label><button class="ff-btn">{{tr('Assign','تخصيص')}}</button></div>
-</form>
-{% else %}{{tr('No matching confirmed orders.','لا توجد طلبات مؤكدة مطابقة.')}}{% endif %}
-</section>
-{% endif %}
+
 {% if mode!='quality' and can(('production','quality','release'),line_id=b.line_id) %}{{attachments('batch',b.id)}}{% endif %}
 <details id="ff-batch-history-{{b.id}}" class="ff-card" {{'open' if request.args.get('page')}}>
 <summary>{{tr('Batch history','سجل الدفعة')}}</summary>
@@ -255,7 +209,7 @@
 </details>
 </div>
 {% endblock %}
-{% block scripts_flow %}<script src="{{url_for('static',filename='js/quality_release_destination.js')}}?v=0318" defer></script>{{script()}}
+{% block scripts_flow %}{{script()}}
 <script>
 (()=>{function bindDates(){
   document.querySelectorAll('#ff select[data-usage-unit]').forEach(select=>{

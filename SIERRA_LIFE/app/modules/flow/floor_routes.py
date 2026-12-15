@@ -36,7 +36,7 @@ def _event_label(value):
         'Quality hold cleared': 'رفع حجز الجودة', 'Quality investigation': 'تحقيق الجودة',
         'Quality rework': 'إعادة العمل للجودة', 'Quality estimate updated': 'تحديث تقدير الإفراج',
         'Quality test pending': 'فحص معلق', 'Quality test failed': 'فشل الفحص',
-        'Quality test passed': 'نجاح الفحص', 'Quality release': 'إفراج الجودة',
+        'Quality release approved': 'تأكيد الإفراج', 'Quality test passed': 'نجاح الفحص', 'Quality release': 'إفراج الجودة',
         'Quality rejection': 'رفض الجودة', 'Additional material issued': 'صرف مواد إضافية',
     }.get(value, value))
 
@@ -56,7 +56,7 @@ def production():
 
 @bp.get('/quality')
 def quality():
-    if request.args.get('state') != 'CHECKS':
+    if request.args.get('state') != 'CHECKS' or request.args.get('batch_id'):
         from .production_workspace import workspace
         return workspace('quality')
     return _queue('quality', ops.QA, tr('Quarantine & Quality', 'الحجر والجودة'))
@@ -64,10 +64,11 @@ def quality():
 
 @bp.get('/finished')
 def finished():
-    return _queue('finished', ops.GOODS, tr('Finished Products Inventory', 'مخزون المنتجات النهائية'))
+    from .finished_workspace import workspace
+    return workspace()
 
 
-def _status(b):
+def _status(b, approved=0):
     if b.status == 'RUNNING':
         return tr('Under production', 'قيد الإنتاج'), 'ff-warn'
     if b.status == 'PAUSED':
@@ -79,8 +80,9 @@ def _status(b):
     if b.exp_date <= ops.today():
         return tr('Expired', 'منتهي الصلاحية'), 'ff-error'
     if b.quarantine_qty:
-        return (tr('Partially released', 'إفراج جزئي') if b.released_qty else
-                tr('In quarantine', 'في الحجر')), 'ff-warn'
+        if approved:
+            return tr('QA Approved', 'اعتماد الجودة'), 'ff-ok'
+        return tr('Pending QA Approval', 'بانتظار موافقة الجودة'), 'ff-warn'
     if not b.released_qty:
         return tr('Rejected', 'مرفوض'), 'ff-error'
     if b.dispatched_qty == b.released_qty:
@@ -102,7 +104,10 @@ def _queue(mode, role, title):
     require(role)
     args = request.args
     batch_id = args.get('batch_id', type=int)
-    common = dict(mode=mode, title=title, eligible_lot=_eligible_lot, fmt=_format_time, event_label=_event_label, status=_status, today=ops.today(),
+    from .production_workspace import qa_balances
+    approved = {}
+    common = dict(mode=mode, title=title, eligible_lot=_eligible_lot, fmt=_format_time, event_label=_event_label,
+                  approved=approved, status=lambda b: _status(b, approved.get(b.id, 0)), today=ops.today(),
                   qty=_qty, endpoint='flow.' + mode, quality_request_key=uuid4().hex)
     if batch_id:
         b = ops.read_batch(batch_id, role)
@@ -129,11 +134,12 @@ def _queue(mode, role, title):
                 q = q.where(Work.po_id == b.allocations[0].work.po_id)
             ref = args.get('order', '').strip()[:100]
             if ref:
-                q = q.join(Child).where(Child.reference.ilike('%' + ref + '%'))
+                q = q.join(Child).where(Work.item_line_reference.ilike('%' + ref + '%'))
             needs = list(db.session.scalars(q.options(joinedload(Work.child), joinedload(Work.po_line))
                                    .order_by(Work.due_date.asc().nullslast(), Work.id).limit(25)))
         from .usage_units import options
         measures, previous = options(usage)
+        approved.update(qa_balances([b]))
         return render_template('flow/batch.html', usage_units=measures, previous_input=previous, b=b, history=history, docs=docs,
                                usage=usage, decisions=decisions, needs=needs, **common)
 
@@ -153,7 +159,7 @@ def _queue(mode, role, title):
     else:
         states.update(QUARANTINE=tr('Quarantine', 'الحجر'), HELD=tr('On hold', 'محجوز'),
                       PENDING=tr('Tests pending', 'فحوصات معلقة'), FAILED=tr('Failed tests', 'فحوصات راسبة'),
-                      REVIEW=tr('Awaiting decision', 'بانتظار القرار'),
+                      PENDING_QA=tr('Pending QA Approval','بانتظار موافقة الجودة'), REVIEW=tr('QA Approved', 'اعتماد الجودة'),
                       RELEASED=tr('Released', 'مفرج عنه'), OPENING=tr('Opening stock', 'الرصيد الافتتاحي'))
     if mode == 'quality':
         states['CHECKS'] = tr('Product checks', 'فحوصات المنتج')
@@ -166,7 +172,7 @@ def _queue(mode, role, title):
         stmt = (select(Slot).join(Work, Work.id == Slot.work_id).join(Item, Item.id == Work.item_id)
                 .join(Child, Child.id == Work.child_id).where(work_scope(), Slot.status == 'CONFIRMED'))
         if q:
-            stmt = stmt.where(or_(Item.item_code.ilike(term), Item.item_name.ilike(term), Child.reference.ilike(term)))
+            stmt = stmt.where(or_(Item.item_code.ilike(term), Item.item_name.ilike(term), Work.item_line_reference.ilike(term)))
         if work:
             stmt = stmt.where(Slot.id.in_(select(SlotPart.slot_id).where(SlotPart.work_id == work)))
         if slot_id:
@@ -208,13 +214,17 @@ def _queue(mode, role, title):
             stmt = stmt.where(Batch.allocations.any(BatchAllocation.work_id == work))
         if q:
             related = (select(BatchAllocation.batch_id).join(Work, Work.id == BatchAllocation.work_id)
-                       .join(Child, Child.id == Work.child_id).where(Child.reference.ilike(term)))
+                       .join(Child, Child.id == Work.child_id).where(Work.item_line_reference.ilike(term)))
             stmt = stmt.where(or_(Item.item_code.ilike(term), Item.item_name.ilike(term),
                                   Batch.batch_number.ilike(term), Batch.id.in_(related)))
         waiting = Batch.produced_qty > Batch.released_qty + Batch.rejected_qty
-        criteria = dict(RUNNING=Batch.status == 'RUNNING', PAUSED=Batch.status == 'PAUSED',
+        from .production_workspace import _qa_totals
+        approved_sum = _qa_totals().where(ops.QualityApproval.batch_id==Batch.id).correlate(Batch).subquery()
+        approved_qty = func.coalesce(select(approved_sum.c.qty).scalar_subquery(),0)
+        criteria = dict(PENDING_QA=Batch.produced_qty > Batch.released_qty + Batch.rejected_qty + approved_qty,
+                        RUNNING=Batch.status == 'RUNNING', PAUSED=Batch.status == 'PAUSED',
                         COMPLETED=Batch.status == 'COMPLETED', HELD=Batch.held, QUARANTINE=waiting,
-                        REVIEW=waiting & ~Batch.held & ~Batch.checks.any(QualityCheck.status != 'PASSED')
+                        REVIEW=waiting & ops.outstanding_approvals().where(ops.QualityApproval.batch_id == Batch.id).exists() & ~Batch.held & ~Batch.checks.any(QualityCheck.status != 'PASSED')
                         & (Batch.exp_date > ops.today()),
                         RELEASED=Batch.released_qty > 0, OPENING=Batch.slot_id.is_(None) & Batch.production_order_id.is_(None),
                         FAILED=Batch.checks.any(QualityCheck.status == 'FAILED'),
@@ -223,6 +233,7 @@ def _queue(mode, role, title):
             stmt = stmt.where(criteria[state])
         stmt = stmt.options(joinedload(Batch.item).joinedload(Item.uom), joinedload(Batch.line),
             joinedload(Batch.location).joinedload(Location.warehouse),
+            joinedload(Batch.released_position).joinedload(InventoryReceiptLocation.location),
             selectinload(Batch.allocations).joinedload(BatchAllocation.work).joinedload(Work.child),
             selectinload(Batch.checks))
         if mode == 'production':
@@ -230,6 +241,7 @@ def _queue(mode, role, title):
         elif mode == 'quality':
             stmt = stmt.order_by(waiting.desc())
         rows = page(stmt.order_by(Batch.id.asc() if args.get('sort') == 'oldest' else Batch.id.desc()))
+        approved.update(qa_balances(rows.items))
     return render_template('flow/batches.html', rows=rows, tasks=tasks, products=batches,
                            now=utcnow(), reserved=reserved, slot_ready=slot_ready, slot_orders=slot_orders,
                            line=line, lines=lines, q=q, states=states, state=state, **common)
@@ -239,7 +251,7 @@ def _queue(mode, role, title):
 def batch_locations():
     require(('production', 'materials'), edit=True)
     term = '%' + request.args.get('q', '').strip()[:90] + '%'
-    rows = db.session.scalars(select(Location).join(Warehouse).where(Warehouse.is_active, Location.is_active,
+    rows = db.session.scalars(select(Location).join(Warehouse).where(ops.destination_warehouse_clause(), Location.is_active,
         or_(Location.location_kind == 'PHYSICAL', (Location.location_kind == 'AISLE') & Location.allocation_eligible),
         or_(Warehouse.warehouse_code.ilike(term), Location.location_ref.ilike(term), Location.rack.ilike(term),
             Location.level.ilike(term), Location.aisle_name.ilike(term)))

@@ -21,6 +21,10 @@ LOCAL_TREES = (
 )
 CLOUD_TREE = "SIERRA_HEALTHCARE/migrations_cloud"
 SHARED_INPUTS = (
+    "apex_runtime/attention_0327.py",
+    "apex_runtime/performance_0327.py",
+    "apex_runtime/report_indexes_0327.py",
+    "apex_runtime/stock_projection_0327.py",
     "apex_runtime/pairing_migration_0305.py",
     "apex_runtime/access_migration_0295.py",
     "apex_runtime/catalog_data/access_0295.json",

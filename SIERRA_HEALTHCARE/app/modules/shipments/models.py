@@ -93,6 +93,7 @@ class Shipment(db.Model):
 
 class ShipmentLine(db.Model):
     __tablename__ = "shipment_lines"
+    stock_uom: Mapped[str | None] = mapped_column(String, nullable=True)
     __table_args__ = (
         UniqueConstraint("dispatch_line_id", name="uq_shipment_lines_dispatch_line"),
         UniqueConstraint("shipment_id", "purchase_order_line_id", name="uq_shipment_lines_shipment_po_line"),

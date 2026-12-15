@@ -38,6 +38,8 @@ def apply_acknowledgements(session,po_id,rows,resolve,source_instance,origin_loo
         values.update(batch_number=row.get('batch_number'),
             mfg_date=date.fromisoformat(row['mfg_date']) if row.get('mfg_date') else None,
             exp_date=date.fromisoformat(row['exp_date']) if row.get('exp_date') else None)
+        if 'receipt_reference' in row:
+            values['source_receipt_reference'] = str(row['receipt_reference'])[:32] if row['receipt_reference'] else None
         record=existing.get(external)
         if record:
             for key,value in values.items():setattr(record,key,value)

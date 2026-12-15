@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Unable to open workspace · APEX GEN2</title>
+  <style>
+    body{font:1rem/1.5 system-ui;color:#162f40;background:#f3f6f6}
+    main{max-width:32rem;margin:12vh auto;padding:2rem;border-radius:1.2rem;background:white}
+    h1{font-size:1.45rem} a{display:inline-block;color:#075d6b;padding:.6rem 1rem .6rem 0}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Unable to open workspace</h1>
+    <p>{% if denied %}Your account or workspace access changed. Sign in again or ask your administrator to check your access.{% else %}The workspace is temporarily unavailable. Retry or return to your previous workspace.{% endif %}</p>
+    <a id="workspaceTransitionRetry" href="">Retry</a>
+    <a id="workspaceTransitionReturn" href="{{ return_url }}">Return</a>
+    <a id="workspaceTransitionLogin" href="{{ login_url }}">Sign in</a>
+  </main>
+  <script>try{sessionStorage.removeItem('apex-workspace-transition-v1')}catch(_){}</script>
+</body>
+</html>

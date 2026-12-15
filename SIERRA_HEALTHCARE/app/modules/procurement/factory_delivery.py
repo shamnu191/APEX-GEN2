@@ -8,7 +8,7 @@ from ...extensions import db
 from ...core.timezone import utcnow,business_today
 from ...core.audit import add_audit_event
 from ...independent import integration
-from .models import PurchaseOrder,PurchaseOrderLine,PurchaseOrderDispatch
+from .models import PurchaseOrder,PurchaseOrderLine,PurchaseOrderDispatch,PurchaseOrderDispatchLine
 from ..warehouses.models import Warehouse
 from ..factory.proposals import can_decide_factory_proposal
 from ..delivery_requests.access import can_access_order_request
@@ -27,8 +27,17 @@ class FactoryDeliveryRequest(db.Model):
     reason=db.Column(db.String(500))
     key=db.Column(db.String(64),nullable=False,unique=True)
     state=db.Column(db.String(12),nullable=False,default='QUEUED')
+    # Local immutable source snapshots. External identifiers are sent as text;
+    # the only foreign keys here belong to the Healthcare database.
+    item_id=db.Column(db.BigInteger,db.ForeignKey('items.id'))
+    issued_version=db.Column(db.BigInteger)
+    outbox_id=db.Column(db.BigInteger,db.ForeignKey('intercompany_outbox.id'),unique=True)
+    recovery_event_id=db.Column(db.BigInteger,db.ForeignKey('intercompany_outbox.id'),unique=True)
+    recovery_checked=db.Column(db.Boolean,nullable=False,default=True,server_default=db.false())
+    recovery_note=db.Column(db.String(300))
     created_at=db.Column(db.DateTime(timezone=True),nullable=False,default=utcnow)
-    __table_args__=(db.CheckConstraint("qty>0 AND state IN ('QUEUED','ACCEPTED','REJECTED','CANCELLED')"),)
+    __table_args__=(db.CheckConstraint("qty>0 AND state IN ('QUEUED','ACCEPTED','REJECTED','CANCELLED')"),
+        db.Index('ix_customer_delivery_recovery','id',postgresql_where=db.text('NOT recovery_checked')))
 
 class Destination(db.Model):
     __tablename__='factory_dispatch_destination'
@@ -45,31 +54,55 @@ def warehouse_options():
     return list(db.session.scalars(stmt.order_by(Warehouse.warehouse_code).limit(50)))
 
 
-def _free(row, queued):
-    """Same eligibility for the preview and the locked transaction."""
-    reserved = sum(int(r['remaining']) for r in row.get('delivery_requests', []) if r['state']=='ACCEPTED')
-    return max(0, int(row.get('available_delivery', 0)) - int(queued) - reserved)
+def _free(row, pending, known_dispatched=0):
+    """A request commits approved demand, not physical stock.
+
+    The same calculation is used in the preview and under the source PO lock.
+    Outstanding accepted requests are subtracted once; dispatched quantities
+    already include their fulfilled portion. Stock is checked only by dispatch.
+    """
+    if row.get('status') in ('CANCELLED','REJECTED','COMPLETED'):
+        return 0
+    outstanding = max(0, int(row.get('confirmed', 0)) - max(int(row.get('dispatched', 0)),int(known_dispatched)))
+    return max(0, outstanding - int(pending))
+
+
+def request_body(row, po, line, warehouse):
+    """Allowlisted immutable source terms for one signed request identity."""
+    return dict(kind='delivery_request',actor=str(row.actor_id),request_id=str(row.id),
+        request_reference='#'+str(row.id),po_reference=po.po_ref,
+        line_id=str(row.line_id),line_number=line.line_number,
+        item_id=str(row.item_id or line.item_id),qty=str(row.qty),
+        warehouse_id=str(row.warehouse_id),
+        destination=f'{warehouse.warehouse_code} · {warehouse.warehouse_name}',
+        desired=str(row.desired),reason=row.reason or '',
+        requested_at=row.created_at.isoformat())
+
+
+def dispatched_by_line(session,po_id,line_ids=None):
+    """Locally received canonical shipments can precede the flow snapshot."""
+    stmt=select(PurchaseOrderDispatchLine.purchase_order_line_id,
+        func.sum(PurchaseOrderDispatchLine.dispatched_qty)).join(PurchaseOrderDispatch,
+            PurchaseOrderDispatch.id==PurchaseOrderDispatchLine.dispatch_id).where(
+            PurchaseOrderDispatchLine.purchase_order_id==po_id,PurchaseOrderDispatch.is_active)
+    if line_ids is not None:stmt=stmt.where(PurchaseOrderDispatchLine.purchase_order_line_id.in_(line_ids))
+    return {str(key):int(qty) for key,qty in session.execute(stmt.group_by(
+        PurchaseOrderDispatchLine.purchase_order_line_id))}
 
 
 def context(po, lines, can_request):
     params = request.form if request.method == 'POST' else request.args
     size = max(1, min(100, params.get('delivery_size', 10, type=int)))
     dr = FactoryDeliveryRequest
-    # One indexed scan computes both the pager and pending quantities, including
-    # requests on other pages that the factory has not yet acknowledged.
-    grouped = db.session.execute(select(dr.line_id, func.count(dr.id),
-        func.sum(dr.qty).filter(dr.state == 'QUEUED')).where(dr.po_id == po.id).group_by(dr.line_id)).all()
-    total = sum(count for _, count, _ in grouped)
-    queued = {str(line): qty or 0 for line, _, qty in grouped}
-    free = {key: _free(row, queued.get(key, 0)) for key, row in lines.items()} if can_request else {}
+    # Local signed acknowledgements are authoritative even while the larger
+    # factory snapshot is in transit. Count every page and each request once.
+    total = int(db.session.scalar(select(func.count(dr.id)).where(dr.po_id == po.id)))
     pages = max(1, (total + size - 1) // size)
     page = max(1, min(pages, params.get('delivery_page', 1, type=int)))
     rows = db.session.scalars(select(dr).where(dr.po_id == po.id).order_by(dr.id.desc())
         .limit(size).offset((page-1)*size)).all() if total else []
-    return dict(delivery_rows=rows, delivery_key=uuid4().hex, delivery_free=free,
-        delivery_warehouses=warehouse_options() if any(free.values()) else [],
-        delivery_page=page, delivery_size=size, delivery_pages=pages, delivery_total=total,
-        delivery_min_date=business_today())
+    return dict(delivery_rows=rows,delivery_page=page,delivery_size=size,
+                delivery_pages=pages,delivery_total=total)
 
 
 def reconcile(po_id,body):
@@ -80,12 +113,14 @@ def reconcile(po_id,body):
             r=requests.get(int(value['id']))
             if r and r.line_id==int(line['line_id']) and value['state'] in ('ACCEPTED','REJECTED','CANCELLED'):
                 r.state=value['state']
+                if 'recovery_note' in value:
+                    r.recovery_note=str(value['recovery_note'] or '')[:300] or None
                 if 'fulfilled' in value:
                     done=int(value['fulfilled'])
                     if not 0<=done<=r.qty or int(value['qty'])!=r.qty:
                         raise ValueError('Invalid signed delivery fulfillment quantity.')
                     r.fulfilled_qty=done
-    loads={x['ref']:x for line in body['lines'] for x in line['loads'] if x.get('dispatched') and x.get('warehouse_id')}
+    loads={x['ref']:x for line in body['lines'] for x in line.get('loads',[]) if x.get('dispatched') and x.get('warehouse_id')}
     if not loads:return
     dispatches=list(db.session.scalars(select(PurchaseOrderDispatch).where(PurchaseOrderDispatch.purchase_order_id==po_id,PurchaseOrderDispatch.dispatch_ref.in_(loads))))
     old={d.dispatch_id:d for d in db.session.scalars(select(Destination).where(Destination.dispatch_id.in_([d.id for d in dispatches])))}
@@ -100,47 +135,16 @@ def reconcile(po_id,body):
 
 
 def submit(po_id):
-    from .factory_progress import Progress
-    po=db.session.scalar(select(PurchaseOrder).where(PurchaseOrder.id==po_id).with_for_update())
-    if not po or not can_decide_factory_proposal(current_user,po) or not can_access_order_request(current_user,po):abort(403)
-    progress=db.session.scalar(select(Progress).where(Progress.po_id==po_id).with_for_update())
-    key=request.form.get('request_key','')
-    if not 33<len(key)<=64 or any(c not in '0123456789abcdef-' for c in key):abort(400)
-    prior=db.session.scalar(select(FactoryDeliveryRequest).where(FactoryDeliveryRequest.key==key))
-    if prior:
-        if (prior.po_id!=po_id or prior.actor_id!=current_user.id or
-            any(str(getattr(prior,k))!=request.form.get(k,'') for k in ('line_id','qty','warehouse_id','desired')) or
-            (prior.reason or '')!=request.form.get('reason','').strip()):abort(409)
-        if request.accept_mimetypes.best=='application/json':
-            from .factory_progress import panel
-            return jsonify(ok=True,html=panel(po,request.form.get('mode','full')))
-        return redirect(url_for('procurement.my_order_details',po_id=po_id))
-    try:
-        line_id=int(request.form['line_id']);qty=int(request.form['qty']);wid=int(request.form['warehouse_id'])
-        desired=date.fromisoformat(request.form['desired']);reason=request.form.get('reason','').strip()
-    except (ValueError,KeyError):abort(400)
-    row=next((r for r in (progress.snapshot or {}).get('lines',[]) if r['line_id']==str(line_id)),None) if progress else None
-    wh=db.session.scalar(select(Warehouse).where(Warehouse.id==wid,Warehouse.is_active))
-    if not row or not wh or qty<=0 or qty>=2**63 or desired<business_today() or len(reason)>500:abort(400)
-    if progress.issued_version!=po.issued_version or po.document_version!=po.issued_version or po.status=='CANCELLED':abort(409)
-    existing=int(db.session.scalar(select(func.coalesce(func.sum(FactoryDeliveryRequest.qty),0)).where(FactoryDeliveryRequest.po_id==po_id,FactoryDeliveryRequest.line_id==line_id,FactoryDeliveryRequest.state=='QUEUED')))
-    free=_free(row,existing)
-    if qty>free:abort(409,description='Released quantity changed. Refresh the PO before requesting delivery.')
-    r=FactoryDeliveryRequest(po_id=po_id,line_id=line_id,warehouse_id=wid,actor_id=current_user.id,qty=qty,desired=desired,reason=reason,key=key)
-    db.session.add(r);db.session.flush()
-    instance=integration.database_identity(db.session.connection(),'healthcare')
-    queue(integration,db.session(),customer_instance=instance,customer_po=po_id,version=po.issued_version,
-        body=dict(kind='delivery_request',actor=str(current_user.id),request_id=str(r.id),line_id=str(line_id),qty=str(qty),
-                  warehouse_id=str(wid),destination=f'{wh.warehouse_code} · {wh.warehouse_name}',desired=str(desired),reason=reason))
-    add_audit_event(module='procurement',action='factory_delivery_requested',entity_type='purchase_order',entity_id=po_id,
-        reference=po.po_ref,summary='Delivery requested from released factory stock.',metadata={'request':str(r.id),'line':str(line_id),'quantity':str(qty)})
-    progress.updated_at=utcnow()
-    db.session.commit()
-    if request.accept_mimetypes.best=='application/json':
-        from .factory_progress import panel
-        return jsonify(ok=True,html=panel(po,request.form.get('mode','full')))
-    flash('Delivery requested. Waiting for the factory acknowledgement.','success')
-    return redirect(url_for('procurement.my_order_details',po_id=po_id))
+    """Retired creation endpoint retained for stale clients and bookmarks."""
+    if not 0 < po_id < 2**63:
+        abort(404)
+    po = db.session.get(PurchaseOrder,po_id)
+    if not po or not can_decide_factory_proposal(current_user,po) or not can_access_order_request(current_user,po):
+        abort(403)
+    message = "Request Delivery for Sierra Life is currently unavailable. Existing requests remain in order history."
+    if request.is_json or request.accept_mimetypes.best == "application/json" or request.headers.get('X-Requested-With'):
+        return jsonify(ok=False, error=message, message=message), 410
+    return message, 410, {"Content-Type":"text/plain; charset=utf-8"}
 
 
 def apply_destinations(po_id,peer,records,resolve):
@@ -177,22 +181,26 @@ def receive_status(po, body, peer, event_id):
         if (not all(0<x<2**63 for x in (key,line_id,qty)) or not 0<=done<=qty
                 or key in normalized or state not in ('ACCEPTED','REJECTED','CANCELLED')):
             raise ValueError('Invalid delivery status identity or quantity.')
-        normalized[key]=(line_id,qty,done,state)
+        note=value.get('recovery_note','')
+        if not isinstance(note,str) or len(note)>300:
+            raise ValueError('Invalid dispatch request review note.')
+        normalized[key]=(line_id,qty,done,state,note or None)
     rows=list(db.session.scalars(select(FactoryDeliveryRequest).where(
         FactoryDeliveryRequest.po_id==po.id,FactoryDeliveryRequest.id.in_(normalized))
         .order_by(FactoryDeliveryRequest.id).with_for_update()))
     if {r.id for r in rows}!=set(normalized):
         raise ValueError('The original Healthcare delivery request is unavailable.')
     for row in rows:
-        line_id,qty,done,state=normalized[row.id]
+        line_id,qty,done,state,_=normalized[row.id]
         if row.line_id!=line_id or row.qty!=qty:
             raise ValueError('Delivery status does not match its original Healthcare PO line and quantity.')
     changes=[]
     for row in rows:
-        _,_,done,state=normalized[row.id]
-        if row.fulfilled_qty!=done or row.state!=state:
+        _,_,done,state,note=normalized[row.id]
+        if row.fulfilled_qty!=done or row.state!=state or row.recovery_note!=note:
             changes.append(dict(request_id=str(row.id),previous=str(row.fulfilled_qty),fulfilled=str(done),state=state))
             row.fulfilled_qty,row.state=done,state
+            row.recovery_note=note
     if changes:
         progress=db.session.scalar(select(Progress).where(Progress.po_id==po.id).with_for_update())
         if progress:
@@ -201,9 +209,10 @@ def receive_status(po, body, peer, event_id):
                 for value in line.get('delivery_requests',[]):
                     terms=normalized.get(int(value['id']))
                     if terms:
-                        _,qty,done,state=terms
+                        _,qty,done,state,note=terms
                         value.update(state=state,fulfilled=str(done),remaining=str(qty-done),
-                            dispatch_state='DISPATCHED' if done==qty else 'PARTIAL' if done else 'PENDING')
+                            dispatch_state='DISPATCHED' if done==qty else 'PARTIAL' if done else 'PENDING',
+                            recovery_note=note or '')
             progress.snapshot=snapshot
             progress.updated_at=utcnow()
         add_audit_event(module='procurement',action='factory_delivery_status_received',entity_type='purchase_order',

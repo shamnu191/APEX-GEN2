@@ -10,7 +10,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError, DBAPIError
 from openpyxl import load_workbook
 
-from SIERRA_HEALTHCARE.app.core.excel import excel_report_filename, xlsx_response_bytes
+from SIERRA_HEALTHCARE.app.core.excel import xlsx_response_bytes
 from SIERRA_HEALTHCARE.app.core.import_identifiers import nupco_identifier
 from SIERRA_HEALTHCARE.app.core.pagination import paginate
 from SIERRA_HEALTHCARE.app.core.security import module_permissions, permission_required
@@ -743,23 +743,44 @@ def excel_template():
     )
 
 
-@bp.get("/export.xlsx")
+@bp.get("/export.xlsx")  # Compatibility for existing links, now served as CSV.
+@bp.route("/export.csv", methods=["GET", "POST"])
 @login_required
 @invoices_view_required
 def export_invoices():
-    from .operations_services import export_data, normalize_sublist
+    from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
+    from SIERRA_HEALTHCARE.app.core.csv_reports import csv_control, csv_download
+    from .csv_export import HEADERS, export_rows
+    from .operations_services import normalize_sublist, permissions, require_permission
     from .operations_routes import filters
+
     try:
-        selected_filters=filters()
-        output=export_data(current_user,selected_filters)
+        require_permission(current_user, "export")
+        control = csv_control()
+        if control is not None:
+            return control
+        money = not permissions(current_user)["money_hidden"]
+        selected = filters()
+        sublist = normalize_sublist(selected.get("sublist"))
+        scope = "full" if request.args.get("scope") == "full" else "filtered"
+        if scope == "full":
+            selected = {"sublist": sublist, "sort": selected.get("sort")}
+        else:
+            for key in ("page", "per_page", "selected"):
+                selected.pop(key, None)
+        dataset = request.args.get("dataset", "register")
+        rows = export_rows(current_user, selected, dataset, money)
     except PermissionError as exc:
-        return jsonify(ok=False,error=str(exc)),403
+        return jsonify(ok=False, error=str(exc)), 403
     except InvoiceValidationError as exc:
-        return jsonify(ok=False,error=str(exc)),400
-    filename=('APEX_Cancelled_Invoices.xlsx' if normalize_sublist(selected_filters.get('sublist'))=='cancelled'
-        else excel_report_filename("Operations_Invoices"))
-    return send_file(output,as_attachment=True,download_name=filename,
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",max_age=0)
+        return jsonify(ok=False, error=str(exc)), 400
+
+    name = "APEX_Cancelled_Invoices" if sublist == "cancelled" else "APEX_Invoices"
+    add_audit_event(module="INVOICES", action="invoices_exported", entity_type="invoice_export",
+                    summary=f"Invoices {dataset} CSV download requested.", actor_id=current_user.id,
+                    metadata={"format": "CSV", "scope": scope, "dataset": dataset, "filters": selected,
+                              "financial_values_visible": money, "columns": HEADERS[dataset]})
+    return csv_download(f"{name}_{dataset}", HEADERS[dataset], rows, permission="invoices")
 
 
 @bp.get("/bulk-template.xlsx")

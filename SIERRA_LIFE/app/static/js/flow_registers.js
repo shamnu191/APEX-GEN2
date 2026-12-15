@@ -8,7 +8,7 @@
   const failure=tr('Check your access and try again.','تحقق من الصلاحيات وحاول مجدداً.');
   const saved=tr('Saved. Refresh to view the latest records.','تم الحفظ. حدّث لعرض أحدث السجلات.');
   const master=byId('ff-master-dialog'), review=byId('shortages-dialog');
-  let busy=false, editorUrl='', registerDirty=false;
+  let busy=false, editorUrl='', registerDirty=false, editorDirty=false;
   const chosen=new Set();
   function notify(message,error=false,target) {
     byId('ff-register-message')?.remove();
@@ -148,10 +148,15 @@
     queueMicrotask(restore);
     return true;
   }
-  async function loadEditor(url){
-    const doc=await request(url);
+  async function loadEditor(url,signal){
+    const current=master?.querySelector('[data-master-editor]');
+    const doc=await request(url,null,null,signal);
+    if(signal&&(signal.aborted||!master?.open||!current?.isConnected||editorDirty||
+                editorUrl!==url||backgroundBlocked()))return;
     const area=doc.querySelector('[data-master-editor]');
     if(!area)throw new Error(failure);
+    if(signal&&area.id!==current.id)throw new Error(failure);
+    editorDirty=false;
     editorUrl=url;
     if(master){
       area.querySelector('#ff-back-to-master').textContent=tr('Close','إغلاق');
@@ -235,7 +240,6 @@
         form.getAttribute('id')==='procurement-confirm'&&review?'submit':
         form.getAttribute('id')==='ff-item-save'?'save':
         form.matches('#ff-conversion-panel form')?'rate':
-        form.matches('#ff-sync-issues form')?'retry':
         form.matches('[data-material-plan]')?'plan':
         form.matches('[data-material-supply]')?'supply':null;
     if(!operation)return;
@@ -276,12 +280,19 @@
   if(!grid()?.dataset.materialLive)return;
   let timer, liveFlight=null, stopped=false, paused=false, interval=5000;
   const protectDraft=event=>{
+    if(event.target.closest('[data-master-editor]'))editorDirty=true;
     if(event.target.closest('[data-material-plan],[data-material-supply]'))registerDirty=true;
   };
+  // Adding/removing a recipe row can be a button-only edit.
+  master?.addEventListener('click',event=>{
+    if(event.target.closest('button')&&event.target.closest('[data-master-editor]'))editorDirty=true;
+  });
   root.addEventListener('input',protectDraft);
   root.addEventListener('change',protectDraft);
   function backgroundBlocked(){
-    return registerDirty||root.querySelector('dialog[open]')||
+    const dialog=root.querySelector('dialog[open]');
+    return registerDirty||(dialog&&(dialog!==master||!editorUrl||editorDirty||
+      !byId('ff-master-finished')||dialog.querySelector('input:focus,textarea:focus,select:focus'))) ||
       (grid()?.contains(document.activeElement)&&document.activeElement.matches('input,textarea,select'));
   }
   function showLiveChanges(){
@@ -301,6 +312,8 @@
       dialog.replaceChildren();
     }
     root.querySelector(filters)?.replaceChildren();
+    byId('ff-master-issues')?.replaceChildren();
+    byId('ff-export-finished')?.remove();
     grid()?.replaceChildren();
     notify(tr('Access changed. Check your permissions before continuing.','تغيرت الصلاحيات. تحقق من صلاحياتك قبل المتابعة.'),true);
   }
@@ -332,6 +345,10 @@
         return;
       }
       busy=true;ownsBusy=true;
+      // Reload only the same pristine item. A failed fetch leaves the previous
+      // revision intact so a later tick can recover without a manual reload.
+      if(master?.open&&editorUrl)await loadEditor(editorUrl,controller.signal);
+      if(controller.signal.aborted||backgroundBlocked())return;
       const applied=await refresh(location.href,false,false,controller.signal);
       if(applied){
         if(byId('ff-live-notice'))byId('ff-live-notice').hidden=true;

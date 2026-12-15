@@ -173,6 +173,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         links=(
             _link("GL", "file", "warehouse_gl", "guarantee_letters.index", active_prefixes=("guarantee_letters.",), key="guarantee_letters.index"),
             _link("Warehouse Receipt", "receiving", "warehouse_receipt", "warehouse_receipts.list_receipts", description="Confirm receipt of incoming shipments", active_prefixes=("warehouse_receipts.", "local_factory_receiving."), key='warehouse_receipts.list_receipts'),
+            _link("Raw Material Request", "delivery", "raw_material_request", "raw.requests", description="Sierra Healthcare to Sierra Life raw material transfers", active_endpoints=('raw.detail',), key="raw.requests"),
             _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer"), key='delivery_requests.list_requests'),
             _link("Damage Reports", "warning", "damage_reports", "damage_reports.list_reports", active_prefixes=("damage_reports.",), key='damage_reports.list_reports'),
             _link("Shortage Report", "shortage", "shortage_reports", "shortage_reports.list_reports", active_prefixes=("shortage_reports.",), key='shortage_reports.list_reports'),

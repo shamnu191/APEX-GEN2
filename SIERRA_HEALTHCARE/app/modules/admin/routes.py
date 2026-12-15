@@ -191,12 +191,16 @@ def _username_error(username: str, *, exclude_user_id: int | None = None) -> str
     return None
 
 
-def _matrix_payload(data):
+def _matrix_payload(data, *, existing_user=None):
     payload = data.get("access_matrix")
     if not isinstance(payload, dict):
         raise ValueError("Open the unified User Access matrix before saving account permissions.")
     changes = payload.get('changes')
-    if data.get('is_admin') is True and isinstance(changes, dict) and any(changes.values()):
+    # Enabling the role and changing ordinary grants remain separate reviewed
+    # actions. An existing Administrator, however, may change the explicit Life
+    # Quarantine grant; _stage enforces that exact exception under the user lock.
+    enabling_admin = data.get('is_admin') is True and not bool(existing_user and existing_user.is_admin)
+    if enabling_admin and isinstance(changes, dict) and any(changes.values()):
         raise ValueError('Save or discard the unsaved submodule selections before enabling Administrator. Saved ordinary grants will remain preserved.')
     return payload
 
@@ -609,7 +613,7 @@ def update_user(user_id: int):
     account = None
     commit_started = False
     try:
-        access_result = stage_update(user, current_user, _matrix_payload(data))
+        access_result = stage_update(user, current_user, _matrix_payload(data, existing_user=user))
         if access_result.get('replayed'):
             account = _account_data(user)
             db.session.rollback()

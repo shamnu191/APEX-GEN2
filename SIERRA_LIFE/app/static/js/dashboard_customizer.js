@@ -45,6 +45,8 @@
   let detailRequest = null;
   const savedMarkup = new Map([...grid.querySelectorAll('.smart-widget')].map(node => [node.dataset.widgetInstance, node.outerHTML]));
   const deferredQueue = [];
+  let visibleCards;
+  let pageReads = new AbortController();
   let activeWidgets = 0;
   let leaving = false;
   const cancelWidgetLoad = instance => {
@@ -113,7 +115,7 @@
       headers['Content-Type'] = 'application/json';
       if (csrf) headers['X-CSRFToken'] = csrf;
     }
-    const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store', ...optionsArg, method, headers});
+    const response = await fetch(url, {erpSkipLoading:true, signal:pageReads.signal, credentials: 'same-origin', cache: 'no-store', ...optionsArg, method, headers});
     const data = await response.json().catch(() => null);
     if (!response.ok || !data || data.ok === false) {
       const status = response.redirected && !data ? 401 : response.status;
@@ -215,13 +217,9 @@
 
   const readWidget = async (instance, signal) => {
     const url = `${cfg.widgetDataUrl}?instance_key=${encodeURIComponent(instance)}`;
-    try { return await api(url, {signal}); }
-    catch (error) {
-      // One transient retry per deferred read. Never replay a POST or an
-      // authorization failure, and never restore a failed widget on focus.
-      if (signal.aborted || leaving || ![502, 503, 504].includes(error.status)) throw error;
-      return api(url, {signal});
-    }
+    // The shared fetch layer owns one transient retry for widget GETs.
+    // Never multiply attempts here or retry a failed preview POST.
+    return api(url, {signal});
   };
   const widgetFailure = (instance, error) => {
     const node = widgetNode(instance);
@@ -236,6 +234,7 @@
     if (!state) { state = document.createElement('div'); state.className = 'smart-empty-state compact smart-widget-load-state'; node.append(state); }
     state.setAttribute('role', 'alert');
     state.innerHTML = `<strong>Unable to load widget</strong><small>${escapeHtml(messageText)}</small><button id="home_widget_retry_${escapeHtml(instance)}" type="button" class="btn btn-secondary btn-small" data-widget-refresh>Retry</button>`;
+    node.dataset.widgetDemand = '1';
     if (expired) savedMarkup.set(instance, node.outerHTML);
   };
   const loadWidget = (instance, deferred = false) => {
@@ -246,6 +245,8 @@
     const controller = new AbortController();
     const requestState = {controller, promise: null};
     node.setAttribute('aria-busy', 'true');
+    const demand = node.querySelector('[data-widget-refresh]');
+    if (demand && node.dataset.widgetDemand === '1') demand.textContent = 'Loading…';
     node.querySelectorAll('[data-widget-refresh]').forEach(button => { button.disabled = true; });
     requestState.promise = (async () => {
       try {
@@ -271,18 +272,56 @@
   const drainWidgets = () => {
     if (leaving || document.hidden) return;
     while (activeWidgets < 2 && deferredQueue.length) {
-      const instance = deferredQueue.shift();
-      if (widgetNode(instance)?.dataset.widgetDeferred !== '1') continue;
+      const {instance, manual} = deferredQueue.shift();
+      const node = widgetNode(instance);
+      if (!node || widgetRequests.has(instance)) continue;
+      const deferred = node.dataset.widgetDeferred === '1';
+      if (!manual) {
+        if (!deferred || node.dataset.widgetDemand === '1') continue;
+        const rect = node.getBoundingClientRect();
+        if (rect.bottom <= 0 || rect.top >= window.innerHeight || !rect.width) continue;
+      }
+      visibleCards?.unobserve(node);
       activeWidgets += 1;
-      loadWidget(instance, true).finally(() => { activeWidgets -= 1; drainWidgets(); });
+      loadWidget(instance, deferred).finally(() => { activeWidgets -= 1; drainWidgets(); });
     }
   };
+  const enqueue = (node, manual = false) => {
+    const instance = node?.dataset.widgetInstance;
+    if (leaving || !instance || widgetRequests.has(instance)) return;
+    const pending = deferredQueue.find(row => row.instance === instance);
+    if (pending) { pending.manual ||= manual; return; }
+    if (manual || node.dataset.widgetKey === 'attention_required') deferredQueue.unshift({instance, manual});
+    else deferredQueue.push({instance, manual});
+  };
+  if ('IntersectionObserver' in window) visibleCards = new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) enqueue(entry.target);
+    drainWidgets();
+  });
   const queueDeferredWidgets = () => {
-    grid.querySelectorAll('[data-widget-deferred="1"]').forEach(node => {
-      const instance = node.dataset.widgetInstance;
-      if (!deferredQueue.includes(instance) && !widgetRequests.has(instance)) deferredQueue.push(instance);
+    if (leaving || document.hidden) return;
+    visibleCards?.disconnect();
+    grid.querySelectorAll('[data-widget-deferred="1"]:not([data-widget-demand="1"])').forEach(node => {
+      if (visibleCards) visibleCards.observe(node);
+      else enqueue(node);
     });
     drainWidgets();
+  };
+  if (!visibleCards) window.addEventListener('scroll', queueDeferredWidgets, {passive:true});
+  const stopReads = () => {
+    leaving = true;
+    visibleCards?.disconnect();
+    deferredQueue.length = 0;
+    pageReads.abort();
+    for (const instance of widgetRequests.keys()) cancelWidgetLoad(instance);
+    for (const controller of optionRequests.values()) controller.abort();
+    detailRequest?.abort(); itemRequest?.abort();
+  };
+  const resumeReads = () => {
+    if (!leaving) return;
+    pageReads = new AbortController();
+    leaving = false;
+    queueDeferredWidgets();
   };
   const restoreLayout = () => {
     for (const instance of widgetRequests.keys()) cancelWidgetLoad(instance);
@@ -888,7 +927,7 @@
     else if (button.matches('[data-widget-excel]')) downloadWidgetExcel(instance, button);
     else if (button.matches('[data-widget-details]')) openWidgetDetails(instance, button);
     else if (button.matches('[data-widget-refresh]')) {
-      await loadWidget(instance, node?.dataset.widgetDeferred === '1');
+      enqueue(node, true); drainWidgets();
     }
   });
 
@@ -949,19 +988,29 @@
   document.addEventListener('apex:home-widget-refresh', event => {
     const key = event.detail?.key;
     if (typeof key !== 'string') return;
-    for (const spec of specs) if (spec.widget_key === key) void loadWidget(spec.instance_key);
+    for (const spec of specs) if (spec.widget_key === key) enqueue(widgetNode(spec.instance_key), true);
+    drainWidgets();
   });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) drainWidgets(); });
-  window.addEventListener('pageshow', event => { if (event.persisted) { leaving = false; queueDeferredWidgets(); } });
-  window.addEventListener('pagehide', () => { leaving = true; for (const instance of widgetRequests.keys()) cancelWidgetLoad(instance); for (const controller of optionRequests.values()) controller.abort(); itemRequest?.abort(); detailRequest?.abort(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) queueDeferredWidgets(); });
+  window.addEventListener('pageshow', event => { if (event.persisted) resumeReads(); });
+  window.addEventListener('apex:workspace-transition-start', stopReads);
+  window.addEventListener('apex:workspace-transition-return', resumeReads);
+  window.addEventListener('pagehide', stopReads);
   renderCatalog('');
   syncGridOrder();
-  queueDeferredWidgets();
-  if (root.dataset.startEdit === '1') setEditMode(true);
-  if (root.dataset.startReset === '1') {
-    root.dataset.startReset = '0';
-    const clean = new URL(location.href); clean.searchParams.delete('reset');
-    history.replaceState(history.state, '', clean.pathname + clean.search + clean.hash);
-    setEditMode(true); window.setTimeout(resetLayout, 50);
-  }
+  // Download independently of navigation. The edit/reset controls use
+  // the shared dialog service registered by the deferred shell scripts.
+  const startDashboard = () => {
+    requestAnimationFrame(() => requestAnimationFrame(queueDeferredWidgets));
+    if (root.dataset.startEdit === '1') setEditMode(true);
+    if (root.dataset.startReset === '1') {
+      root.dataset.startReset = '0';
+      const clean = new URL(location.href); clean.searchParams.delete('reset');
+      history.replaceState(history.state, '', clean.pathname + clean.search + clean.hash);
+      setEditMode(true); window.setTimeout(resetLayout, 50);
+    }
+  };
+  if (document.readyState === 'loading' || (root.dataset.startReset === '1' && !window.erpConfirm && document.readyState !== 'complete')) {
+    document.addEventListener('DOMContentLoaded', startDashboard, {once: true});
+  } else startDashboard();
 })();

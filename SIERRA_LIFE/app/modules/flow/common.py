@@ -76,7 +76,8 @@ def can(role, edit=False, line_id=None):
         cache[role,edit] = bool(allowed)
     if not cache[role,edit]:
         return False
-    if line_id is not None and role not in ('masters','bom','raw','lines','admin','quality','release'):
+    if line_id is not None and role not in ('masters','bom','raw','lines','admin','quality','release',
+                                          'shipping','dispatch_requests','dispatched'):
         # Module privileges and operational line membership are independent.
         # An Administrator has no implicit factory production-line assignment.
         return int(line_id) in _team()
@@ -197,6 +198,35 @@ def unrestricted_quality_opening(uid=None):
                    .correlate_except(Profile))
 
 
+def warehouse_work_scope(uid=None):
+    """Warehouse authority follows the actual order/customer, never line staff.
+
+    A signed Healthcare order remains in its reviewed peer scope. Explicit
+    customer restrictions still narrow that scope; other customer orders also
+    retain their existing supplier restrictions. Callers check the appropriate
+    shipping/request/read grant independently before using this predicate.
+    """
+    if uid is None and has_request_context() and hasattr(g, 'flow_warehouse_predicate'):
+        return g.flow_warehouse_predicate
+    authorized = (select(PurchaseOrder.id)
+        .join(LifeCustomerOrder, LifeCustomerOrder.purchase_order_id == PurchaseOrder.id)
+        .where(factory_customer_scope(uid), customer_scope(LifeCustomerOrder.customer_id, uid))
+        .distinct().correlate_except(PurchaseOrder, LifeCustomerOrder))
+    predicate = Work.po_id.in_(authorized)
+    if uid is None and has_request_context():
+        g.flow_warehouse_predicate = predicate
+    return predicate
+
+
+def unrestricted_warehouse_opening(uid=None):
+    """Unattributed opening stock is visible only without a restricted scope."""
+    # NULL supplier cannot satisfy an assigned supplier grant. This preserves
+    # explicit current and historical supplier boundaries until an approved
+    # customer schedule provides the stock's authoritative order attribution.
+    uid = current_user.id if uid is None else uid
+    return and_(unrestricted_quality_opening(uid), _membership_scope(uid, None))
+
+
 def effective_work_line():
     """Read-only routing for pre-upgrade setup rows with no saved line yet.
 
@@ -230,7 +260,7 @@ def work_scope(uid=None):
 def invalidate_scope():
     """Refresh this request after an explicit staff/master configuration write."""
     if has_request_context():
-        for name in ('flow_team','flow_restricted','flow_rights','flow_work_predicate'):
+        for name in ('flow_team','flow_restricted','flow_rights','flow_work_predicate','flow_warehouse_predicate'):
             g.pop(name,None)
 
 
@@ -322,6 +352,18 @@ def _flush_events(session):
             elif limits and limits['line']:
                 audience = audience.where(unrestricted_quality_opening(User.id))
             recipients = list(session.scalars(audience))
+        elif key == 'flow_shipping' and limits:
+            from ...core.models import User
+            from apex_runtime.submodule_access import activity_user_condition
+            from ...core.security import administrator_user_condition
+            audience = select(User.id).where(User.is_active, or_(administrator_user_condition(),
+                activity_user_condition('life', key, 'view', user_id_column=User.id)))
+            if limits['work']:
+                audience = audience.where(exists(select(Work.id).where(Work.id.in_(limits['work']),
+                    warehouse_work_scope(User.id)).correlate(User)))
+            else:
+                audience = audience.where(unrestricted_warehouse_opening(User.id))
+            recipients = list(session.scalars(audience))
         elif limits:
             # One set query per event category, independent of changed row
             # count. No role (including Administrator) skips current staffing.
@@ -382,6 +424,8 @@ def install_windows(app):
             if name in ('finished_products','raw_materials','materials','shortage_report','raw_supply',
                         'raw_usage','production','quality','finished','orders','planning','shipping','dispatched','dispatch_requests'):
                 dependencies.append('item_measurement_units')
+            if name=='quality':
+                dependencies.extend(('inventory_receipts','inventory_receipt_locations'))
             if name=='orders':dependencies.extend(('life_customers','life_customer_orders'))
             if name in ('orders','materials','shortage_report','production','quality','finished'):
                 dependencies.extend(('locations','warehouses'))
@@ -390,6 +434,11 @@ def install_windows(app):
                 dependencies.extend(('stock_activities','inventory_stock_removals'))
             if name in ('orders','materials','shortage_report','raw_supply','raw_usage','production','planning'):
                 dependencies.extend(CACHE_COMMITMENT_SOURCES | CACHE_SUPPLY_SOURCES)
+            if name in ('finished','shipping','dispatch_requests','dispatched'):
+                from .live import _WAREHOUSE
+                dependencies.extend(_WAREHOUSE)
+                dependencies.extend(CACHE_COMMITMENT_SOURCES)
+                dependencies.extend(('locations','warehouses'))
             register_dataset(app,'life',dict(key=endpoint,endpoint=endpoint,methods=['GET'],format='html',
                 fields=[],sources=sorted(set(sources + dependencies)),authorization='Life grants, line and customer scope',read_only=True,
                 page=True,requires_window_authorization=True))

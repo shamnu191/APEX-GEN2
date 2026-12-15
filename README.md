@@ -1,3 +1,84 @@
+# APEX GEN2 0328 — Stock UOM, raw material synchronization and performance
+
+This application upgrades the full 0327 build (including its performance and Sierra Life catalog recovery changes). Keep both existing PostgreSQL databases, their original instance identities, uploads and signing keys. Back up both workspaces. Use the existing local updater or run `python -m deploy.predeploy_gate --migrate` in the DigitalOcean PRE_DEPLOY job. Healthcare local and cloud histories end at `20261215_0328_stock`. The separate Life history ends at `life_0046_stock`. The new numeric receipt column migrations may require exclusive table locks; take backups and drain old workers before applying them.
+
+Healthcare Item Master now includes Stock UOM independent of Factory Order UOM. Existing raw materials initially have no stock unit; other item types default to PCS. Authorized users assign raw-material stock units without rescaling historical quantities. Signed raw-material and supplier synchronization preserves existing links and established units; metric receipt quantities support exact decimals. See [0328 release notes](docs/RELEASE_0328.md).
+
+Keep automatic signed intercompany delivery enabled. The Healthcare worker rechecks items whose supplier name contains Sierra Life and prior publications in batches. Reopen **Sierra Life → Master Data → Finished Products** to see the result. Allow the signed update to arrive. An open editor protects unsaved changes. Close and reopen the existing item after saving your draft. Do not recreate products, recipes or receipts.
+
+Use **Warehouse → Ready to Dispatch** to confirm eligible quantities. **Factory → Finished Products** remains the production tracking screen. The 0326 pause on new Healthcare Procurement factory delivery submissions remains in effect.
+
+See [0327 results and limitations](docs/RELEASE_0327.md) and [deployment](DIGITALOCEAN_DEPLOY.md).
+
+## Changes in 0326
+
+In either workspace, open Inventory → Pending Allocation, select a received item and use **Select Location & Allocate**. The queue includes the linked receipt, order and shipment details. Place only the remaining physical quantity. Existing stock needs no new receipt.
+
+Healthcare publishes items whose supplier name contains “Sierra Life” in any letter case. Item Code, Item Name, Order UOM and the item’s active status follow Healthcare. Net Weight, Content UOM, Production Line, conversions and BOMs stay in Life. Background recovery uses the saved identities. Keep both databases and their signing configuration intact.
+
+See the [0326 release notes and verification scope](docs/RELEASE_0326.md).
+
+## Operating changes retained from 0325
+
+1. Healthcare procurement assigns the PO number at save. The Life parent and Customer PO Reference remain separate. The permanent Life item suffix follows its original line through schedule splits and partial deliveries.
+2. For Sierra Life orders, Healthcare Open Orders shows Ordered → Under Production → Under Quarantine → Produced → Received. Confirmed receipts include damaged stock and exclude shortages. Received overlaps Produced. The total is separate from the stage balances. Only physical release counts as Produced. A QA approval leaves the goods in quarantine.
+3. New factory Request Delivery submissions are paused in Healthcare Procurement. Existing signed requests, Warehouse dispatch, customer delivery workflows and historical evidence stay in place.
+4. Assigned staff with order confirmation rights can book approved schedules for their own production lines. In Life Quarantine, use **QA Approved** for the QA approval and **Release to Inventory** for physical release. Pending Allocation is the next step. Warehouse selects a usable location before dispatch. Historical approvals are never inferred from old labels.
+5. For a Healthcare receipt previously followed by a 404, open receipt history or the original completed link and check the saved reference. Do not confirm a saved receipt again. A partial receipt shows the balance for the next delivery. Only unplaced good stock remains in Pending Allocation.
+6. Use **Download CSV** on Healthcare Sales Orders and active or cancelled invoices. Invoice detail files are available separately with the selected scope.
+
+7. For materials from Healthcare, use Life Inventory → Raw Material Delivery Request. Verify each Life item and matching stock unit before dispatch. Healthcare Warehouse → Raw Material Request posts the physical issue. In Life Warehouse Receipt, confirm actual goods and place them immediately or later in Pending Allocation.
+8. Open Life Master Data → Finished Products for the recovery counts and unresolved identity conflicts. Workspace entry runs independently of the reconciliation worker.
+
+Read the [0325 release notes](docs/RELEASE_0325.md), [factory operating sequence](docs/FactoryFlow-Operations.md) and [DigitalOcean instructions](DIGITALOCEAN_DEPLOY.md).
+
+## Earlier release notes
+
+The 0325 workflow above supersedes earlier directions for creating factory requests, direct QA release and report downloads.
+
+# APEX GEN2 0323 — Finished Products and Warehouse dispatch repair
+
+This complete application continues the delivered **APEX 0322** package. It preserves one shared login, the independent Healthcare and Sierra Life PostgreSQL databases, separate transactions and migration histories, signed intercompany synchronization and permanent BIGINT identities.
+
+- **Factory → Finished Products** is information only. It displays production, order, batch and date references; produced, quarantined, released, pending allocation, ready, dispatched and received quantities; and the production-to-receipt lifecycle. Delivery, stock correction and Warehouse action buttons are removed from this tracker. The separate Master Data product/BOM configuration remains available under its existing permissions.
+- **Warehouse eligibility** reads the original controlled receipt and actual physical locations. Already released stock remains eligible when a later production-line or BOM setup problem blocks future production. Identity conflicts, unissued order revisions, quarantine, expiry, holds, missing physical placement and insufficient authoritative order capacity still block dispatch.
+- **Healthcare factory requests** can express outstanding approved demand before stock is available. Sierra Life retains the signed source identities and displays the request even with zero eligible stock. Requests and Ready to Dispatch share the same stock projection; the request itself is not an extra reservation.
+- **Existing records** use the original production, receipt, allocation and signed event identities. Bounded recovery checks original authenticated request evidence before repairing supported historical failures. Ambiguous or superseded requests remain for review; explicit cancellations and business rejections are preserved.
+- **Warehouse operations** retain editable batch selection, partial and multiple-item confirmation, atomic stock posting and retry-safe dispatch. Dispatched remains a tracking view; signed Healthcare receipt acknowledgement updates arrival without another Life confirmation.
+- **Refresh and cache** follow physical stock, holds, removals, preparation, request and receipt changes. Pagination and committed search remain server-side, and transactions always revalidate live PostgreSQL balances.
+
+## Upgrade from 0322
+
+Apply the additive Healthcare revision `20261214_0323_dispatch` in the selected local or cloud history and Sierra Life revision `life_0038_dispatch_repair`. Use the existing updater or `python -m deploy.predeploy_gate --migrate`. Preserve the current database URLs, instance identities, reviewed pairing, signing keys, users and uploads. No new runtime dependency, service or database is required.
+
+Read [0323 changes and measured verification](docs/RELEASE_0323.md), [the operating sequence](docs/FactoryFlow-Operations.md) and [DigitalOcean deployment instructions](DIGITALOCEAN_DEPLOY.md). Administrator Quarantine access, Release to Inventory, password recovery, GL layout and previous approved functions are retained.
+
+## Earlier releases — historical notes
+
+The current operating sequence supersedes older Factory delivery buttons and duplicate Life Delivery Request navigation. The following descriptions retain their original release context.
+
+# APEX GEN2 0322 — Quarantine access, compact dispatch and password recovery
+
+This complete production application continues the exact **APEX 0321** package. It retains one shared login, Healthcare `defaultdb`, Life `apex_sierra_life`, independent transactions and migration histories, signed intercompany events and permanent record identities.
+
+- **Administrator Quarantine:** the full account-save payload now accepts the independently assigned Quarantine View/Edit exception for existing Administrators. Other protected-role changes retain their existing restrictions. Quarantine and authorized warehouse operations do not require manufacturing-line staffing; production still does.
+- **Life Dispatch Request:** one canonical signed request list replaces the redundant Life Delivery Request entry points. Historical rows and references remain stored. Healthcare Delivery Request keeps its existing workflow.
+- **Ready to Dispatch:** eligible placed stock and approved prepared quantities use the same live selection as Dispatch Request. Select items across ready records, adjust quantities, review editable FEFO batches and choose **Confirm Dispatch** once. The source orders, requests, batches and stock positions retain their individual identities. Partial quantities remain available, and the original operation identity makes a repeated confirmation safe.
+- **Dispatched:** monitoring shows dispatched, received and outstanding quantities, synchronization state, and the signed Healthcare receipt reference. Life dispatch does not post Healthcare stock. Healthcare chooses its destination warehouse and completes the existing receipt process.
+- **Release to Inventory:** this Quarantine action still enters Pending Allocation. Actual location allocation remains required before dispatch.
+- **Password recovery:** login and reset screens share the existing APEX visual shell. Submitted credentials are verified before a reset decision; consumed one-time passwords stay on the normal login with the standard error. Password changes atomically invalidate earlier credentials and completed reset authorization. **Back to Login** closes the current browser recovery context and preserves any legitimate pending reset requirement.
+- **GL:** the installed Warehouse **Guarantee Letter** register has a compact, wrapping split pane. This build contains no separate General Ledger module; accounting, document and ASN calculations are unchanged.
+
+## Upgrade from 0321
+
+Apply the additive Life revision `life_0037_dispatch_confirmation` through the existing updater or DigitalOcean PRE_DEPLOY job. Healthcare local/cloud remains at `20261214_0321_gl_asn`; Life advances to `life_0037_dispatch_confirmation`. Keep the existing URLs, permanent database identities, reviewed pairing, signing keys, accounts and uploads. No new mandatory environment variable, runtime dependency or service is required.
+
+Read [0322 changes and measured verification](docs/RELEASE_0322.md), [the current operating sequence](docs/FactoryFlow-Operations.md) and [DigitalOcean deployment instructions](DIGITALOCEAN_DEPLOY.md). This package is prepared and verified against isolated databases; it has not been deployed to the live ERP.
+
+## Earlier releases — historical notes
+
+The 0322 instructions above supersede older dispatch forms and Life Delivery Request navigation. Earlier release descriptions below retain their historical context.
+
 # APEX GEN2 0321 — Inventory, schedule lines, Quarantine, dispatch and GL
 
 This complete production application continues **APEX 0320**. It preserves the unified Healthcare Create Invoice workflow, the DOE action on eligible cancelled Sales PO lines, the existing two PostgreSQL workspaces and shared login.

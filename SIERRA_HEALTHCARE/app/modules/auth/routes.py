@@ -1,6 +1,7 @@
 from flask import Blueprint, abort, flash, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 from sqlalchemy import func, select
+from sqlalchemy.orm import lazyload
 
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.models import User, UserQuickModule
@@ -18,8 +19,13 @@ from SIERRA_HEALTHCARE.app.modules.email_connections.services import configured_
 from SIERRA_HEALTHCARE.app.modules.notifications.preferences import configurable_categories_for_user, preferences_for_page, save_user_preferences
 from SIERRA_HEALTHCARE.app.modules.auth.forms import ChangePasswordForm, ForgotPasswordForm, LoginForm
 from SIERRA_HEALTHCARE.app.modules.auth.identity import resolve_login_identifier
+from SIERRA_HEALTHCARE.app.modules.auth.session_flow import (
+    close_browser_password_session, discard_browser_authentication,
+    install_auth_screen_handlers, password_changed_response,
+)
 
 bp = Blueprint("auth", __name__)
+install_auth_screen_handlers(bp, login_form_factory=LoginForm)
 
 
 def _workspace_choices(user):
@@ -34,7 +40,7 @@ def _selected_home(target):
     # through the one-time SSO exchange and checks its local permission revision.
     session["workspace_choice_pending"] = False
     session["active_workspace"] = target
-    return url_for("workspaces.life_home" if target == "life" else "workspaces.healthcare_home")
+    return url_for("workspaces.life_home" if target == "life" else "home.dashboard")
 
 
 def authenticated_landing_url(user):
@@ -48,12 +54,16 @@ def authenticated_landing_url(user):
     preferred = session.get("active_workspace")
     if session.get("workspace_choice_pending") or preferred not in choices:
         return url_for("auth.choose_workspace")
-    return url_for("workspaces.life_home" if preferred == "life" else "workspaces.healthcare_home")
+    return url_for("workspaces.life_home" if preferred == "life" else "home.dashboard")
 
 
 @bp.route("/login", methods=["GET", "POST"])
 def login():
-    if current_user.is_authenticated:
+    # An explicit credential submission always authenticates those credentials.
+    # A previous browser/reset session may never bypass this check.
+    if request.method == "POST":
+        discard_browser_authentication()
+    elif current_user.is_authenticated and not current_user.must_change_password:
         return redirect(authenticated_landing_url(current_user))
     form = LoginForm()
     if form.validate_on_submit():
@@ -86,8 +96,20 @@ def login():
             return response
         add_audit_event(module="auth", action="login_failed", summary="Invalid login attempt.")
         db.session.commit()
-        flash("Invalid email/username or password.", "error")
+        flash("Incorrect username or password.", "error")
     return render_template("auth/login.html", form=form)
+
+
+@bp.post("/password-reset/back-to-login")
+def back_to_login():
+    # No login requirement: expired/revoked recovery sessions must also exit.
+    try:
+        return close_browser_password_session()
+    except Exception:
+        db.session.rollback()
+        return render_template("auth/reset_unavailable.html", reset_message=(
+            "Your reset session could not be closed. Try Back to Login again."
+        )), 503
 
 
 @bp.get("/choose-workspace")
@@ -635,19 +657,24 @@ def _own_password_form(*, forced=False):
     if not current_user.is_active or current_user.access_status != "ACTIVE":
         abort(403)
     form = ChangePasswordForm()
+    password_saved = None
     if form.validate_on_submit():
         try:
             user = db.session.execute(
-                select(User).where(User.id == current_user.id)
+                select(User).where(User.id == current_user.id).options(lazyload('*'))
                 .with_for_update().execution_options(populate_existing=True)
             ).scalar_one_or_none()
             if not user or not user.is_active or user.access_status != "ACTIVE":
                 db.session.rollback()
                 abort(403)
-            if int(session.get("auth_version", 0)) != int(user.auth_version or 1):
+            from SIERRA_HEALTHCARE.app.federation.models import FederationLoginSession
+            from SIERRA_HEALTHCARE.app.federation.sessions import credential_valid, token_digest
+            digest = token_digest(session.get("central_session_token"))
+            credential = db.session.get(FederationLoginSession, digest) if digest else None
+            if (int(session.get("auth_version", 0)) != int(user.auth_version or 1)
+                    or not credential_valid(credential, user)):
                 db.session.rollback()
-                logout_user()
-                session.pop("auth_version", None)
+                discard_browser_authentication()
                 flash("Your account session changed. Sign in again.", "error")
                 return redirect(workspace_url_for("auth.login"))
             if not verify_current_password(user, form.current_password.data):
@@ -661,26 +688,16 @@ def _own_password_form(*, forced=False):
                 else:
                     user.set_password(form.new_password.data)
                     user.must_change_password = False
-                    from SIERRA_HEALTHCARE.app.federation.sessions import revoke_user_credentials, issue_credential, bind_central_credential
+                    from SIERRA_HEALTHCARE.app.federation.sessions import revoke_user_credentials, issue_credential
                     revoke_user_credentials(db.session, user)
                     token = issue_credential(db.session, user)
                     add_audit_event(module="auth", action="password_changed",
                         summary="User changed their own password.", actor_id=user.id,
                         entity_type="user", entity_id=user.id)
                     db.session.commit()
-                    bind_central_credential(user, token)
-                    flash("Password changed successfully.", "success")
-                    from SIERRA_HEALTHCARE.app.core.workspaces import access_state
-                    access = access_state(user)
-                    if (forced or session.get("workspace_choice_pending")) and (access['healthcare'] or access['life']):
-                        session["workspace_choice_pending"] = True
-                        return redirect(authenticated_landing_url(user))
-                    if not access['healthcare'] and access['life']:
-                        from SIERRA_HEALTHCARE.app.federation.transport import origin
-                        return redirect(origin("life") + "/auth/start?next=/my-profile")
-                    session.pop("workspace_choice_pending", None)
-                    return redirect(workspace_url_for("auth.my_profile"))
-            db.session.rollback()
+                    password_saved = (user, token)
+            if password_saved is None:
+                db.session.rollback()
         except Exception as exc:
             db.session.rollback()
             # Preserve explicit access denials; never expose DB statements or passwords.
@@ -688,6 +705,15 @@ def _own_password_form(*, forced=False):
             if isinstance(exc, HTTPException):
                 raise
             flash("Unable to confirm the password change. Sign in again or contact your administrator.", "error")
+    if password_saved is not None:
+        # Post-commit navigation cannot report that a saved password rolled back.
+        try:
+            return password_changed_response(*password_saved, forced=forced)
+        except Exception:
+            discard_browser_authentication()
+            flash("Your password was saved. Sign in with your new password to continue.", "success")
+            from SIERRA_HEALTHCARE.app.federation.sessions import clear_cookie_response
+            return clear_cookie_response(redirect(url_for("auth.login")))
     template = "auth/change_password.html" if forced else "auth/admin_self_password.html"
     return render_template(template, form=form, forced=forced)
 

@@ -124,14 +124,14 @@ class ImmediateEmailExecutor:
                 attachments=email.attachments, message_id=email.identity,
             )
             if result.success:
-                _log(email, 'info', 'accepted by SMTP provider',
+                _log(email, 'info', 'accepted by ERP provider',
                      detail='Provider acceptance is not proof of inbox delivery.')
             else:
                 _log(email, 'warning', 'submission failed',
-                     error_code=getattr(result, 'error_code', None) or 'SMTP_SUBMISSION_FAILED',
-                     exception_type=getattr(result, 'exception_type', None), detail=result.error)
+                     error_code=getattr(result, 'error_code', None) or ('GRAPH_SUBMISSION_FAILED' if email.sender.provider == 'MICROSOFT_APP' else 'SMTP_SUBMISSION_FAILED'),
+                     exception_type=getattr(result, 'exception_type', None), detail=None)
         except Exception as exc:
-            _log(email, 'error', 'submission failed', error_code='SMTP_EXECUTION_ERROR',
+            _log(email, 'error', 'submission failed', error_code='ERP_PROVIDER_EXECUTION_ERROR',
                  exception_type=type(exc).__name__)
         finally:
             self._slots.release()
@@ -229,3 +229,37 @@ def stage_email(session, email):
         return False
     state['scopes'].setdefault(scope, {})[email.identity] = email
     return True
+
+
+def sender_settings(sender, config, validate):
+    """Snapshot only the chosen provider's secrets, never a personal account."""
+    if sender is None:
+        return (), 'ERP_SENDER_MISSING'
+    if not sender.enabled:
+        return (), 'ERP_SENDER_DISABLED'
+    if sender.provider == 'MICROSOFT_APP':
+        required = ('ERP_EMAIL_TENANT_ID', 'ERP_EMAIL_CLIENT_ID', 'ERP_EMAIL_CLIENT_SECRET')
+        optional = ()
+    elif sender.provider == 'SMTP':
+        required = ('MAIL_SERVER', 'MAIL_USERNAME', 'MAIL_PASSWORD')
+        optional = ('MAIL_PORT', 'MAIL_USE_TLS', 'ERP_MAIL_USE_SSL', 'MAIL_TIMEOUT')
+    else:
+        return (), 'ERP_PROVIDER_UNSUPPORTED'
+    for key in required:
+        if not str(config.get(key) or '').strip():
+            return (), key + '_MISSING'
+    settings = {k: config[k] for k in required + optional if k in config}
+    if sender.provider == 'SMTP':
+        if not (settings.get('ERP_MAIL_USE_SSL') or settings.get('MAIL_USE_TLS', True)):
+            return (), 'SMTP_TLS_REQUIRED'
+        try:
+            if not 1 <= int(settings.get('MAIL_PORT', 587)) <= 65535:
+                return (), 'SMTP_PORT_INVALID'
+            if int(settings.get('MAIL_TIMEOUT', 20)) <= 0:
+                return (), 'SMTP_TIMEOUT_INVALID'
+        except (ValueError, TypeError, OverflowError):
+            return (), 'SMTP_PORT_OR_TIMEOUT_INVALID'
+    reason = validate(sender, settings)
+    if reason:
+        return (), ('ERP_TENANT_INVALID' if 'tenant' in reason.lower() else 'ERP_SENDER_IDENTITY_INVALID')
+    return tuple(settings.items()), None

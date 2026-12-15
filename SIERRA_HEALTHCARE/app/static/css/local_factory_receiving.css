@@ -88,3 +88,8 @@ body.apex-ref-ui #localFactoryReceiving .local-receiving-lines thead th:last-chi
 }
 .local-batch-actions .btn{display:block;white-space:nowrap;margin:0 auto 6px}
 .local-batch-actions small{display:block;font-size:11px;color:var(--muted);line-height:1.5}
+
+#localFactoryReceiving dialog.local-allocations{min-width:0;width:min(42rem,92vw);max-width:92vw;padding:1.5rem;border:1px solid var(--apex-border);border-radius:16px;background:var(--apex-surface);color:inherit;white-space:normal}
+#localFactoryReceiving dialog.local-allocations::backdrop{background:rgba(15,34,50,.45)}
+#localFactoryReceiving dialog.local-allocations>strong{font-size:1.25rem;overflow-wrap:anywhere}
+#localFactoryReceiving dialog.local-allocations .local-location-row{grid-template-columns:minmax(8em,1fr) minmax(4em,8em) auto}

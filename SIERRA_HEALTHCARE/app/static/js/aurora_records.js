@@ -32,6 +32,7 @@
   const product = r => [r.item_name,r.item_code,r.nupco_code].filter(Boolean).join(' · ');
   function renderJSON(kind,data) {
     let summary='',detail='';const d=data.shipment||data.transfer||data.holding||data.inventory||data.po||data.movement||data.status||data;
+    if(kind==='factory_receipts'&&d.kind==='local_factory')kind='receipts';
     if (kind==='summary'||kind==='analysis') {
       detail=(data.rows||[]).length?previewTable(kind==='analysis'?'inventory.analysis_preview_positions':'inventory.summary_preview_positions',data.rows,{on_hand_qty:r=>r.on_hand_qty??r.qty}):'<h3>Stock by batch and location</h3><p class="ar-note">No current non-expired stock.</p>';
       if(kind==='analysis'&&data.overview_metrics){summary=`<div class="ar-facts ia-overview-metrics">${data.overview_metrics.map(m=>`<div class="ar-fact" data-analysis-metric="${esc(m.key)}"><small>${esc(m.label)}</small><strong>${esc(m.value)}</strong></div>`).join('')}</div><p class="ar-note">${esc(data.scope_note)}</p>${data.cycle_scope_note?`<p class="ar-note">${esc(data.cycle_scope_note)}</p>`:''}`;}
@@ -47,7 +48,7 @@
       const sources=lines.flatMap(line=>(line.dispatch_options||[])
         .filter(source=>!line.selected_dispatch_id||String(source.id)===String(line.selected_dispatch_id))
         .map(source=>({...source,line})));
-      summary=facts([['PO Reference',d.po_ref],['Factory Dispatch',sources.map(source=>source.dispatch_ref).join(' · ')],
+      summary=facts([['PO Reference',d.po_ref],['Supplier Reference',d.supplier_reference||'—'],['Factory Dispatch',sources.map(source=>source.dispatch_ref).join(' · ')],
         ['Awaiting Receipt',sources.reduce((total,source)=>total+BigInt(source.remaining_qty||0),0n).toString()]]);
       const batches=sources.flatMap(source=>(source.batches?.length?source.batches:[{}]).map(batch=>({
         ...batch,dispatch:source.dispatch_ref,item:product(source.line),po_line:source.line.line_number,
@@ -67,7 +68,15 @@
       summary=steps(d.steps||[])+facts([['Shipment Quantity',d.shipment_qty],['Good Received',d.good_received_qty],['Damage / Missing',`${fmt(d.damage_qty)} / ${fmt(d.missing_qty)}`],['Remaining',d.remaining_qty]]);
       const batches=(d.lines||[]).flatMap(l=>(l.batches?.length?l.batches:[{}]).map(b=>({...b,item:product(l),batch:b.batch_number||'Not recorded',expected:b.qty??l.shipment_qty,good:l.good_received_qty,status:l.receiving_status_label})));
       detail=previewTable('warehouse.receipt_preview_batches',batches);
-      summary+=facts([['Supplier',d.supplier],['Arrival',d.warehouse_arrival_date],['BL Number',d.bl_number],['SFDA',d.sfda_status_label]]);
+      if(d.kind==='local_factory'){
+        summary=facts([['PO Reference',d.po_ref],['Supplier Reference',d.supplier_reference||'—'],['Life Item Line',d.life_line_reference||'—'],
+          ['Dispatch',d.dispatch_ref],['Dispatched',d.shipment_qty],['Good Received',d.good_received_qty],['Damage',d.damage_qty],['Remaining',d.remaining_qty]]);
+        if(!d.lines?.some(line=>line.batches?.length))detail='';
+        if(d.receipts?.length)detail+=previewTable('warehouse.factory_preview_history',d.receipts);
+        detail+='<p class="ar-note"><a href="'+esc(safe(d.history_url))+'">View complete receipt history</a></p>';
+      }else{
+        summary+=facts([['Supplier',d.supplier],['Supplier Reference',d.supplier_reference||'—'],['Arrival',d.warehouse_arrival_date],['BL Number',d.bl_number],['SFDA',d.sfda_status_label]]);
+      }
       if(d.kind==='intercompany'){
         const verification=d.verification||{},items=verification.items||[],counts=verification.counts||{};
         summary+=facts([['Source Workspace','Sierra Life'],['Arrival Location','Sierra Healthcare Warehouse'],['Item Verification',String(counts.matched??verification.matched_items??items.filter(item=>item.status==='MATCHED').length)+' of '+String(counts.total??verification.total_items??items.length)+' items matched']]);
@@ -111,7 +120,7 @@
       detail=previewTable('procurement.request_preview_lines',d.lines,{product,ordered_qty:r=>r.ordered_qty_exact??r.ordered_qty,confirmed_qty:r=>r.confirmed_qty_exact??r.confirmed_qty,waiting_qty:r=>r.waiting_qty_exact??r.waiting_qty});
 
     } else if(kind==='shipments') {
-      summary=steps(d.steps||[])+facts([['BL Number',d.bl_number],['Transport',d.transport_mode||d.mode],['ETD',d.dispatch_date],['ETA',d.expected_arrival_date||d.eta]]);
+      summary=steps(d.steps||[])+facts([['Supplier Reference',d.supplier_reference||'—'],['BL Number',d.bl_number],['Transport',d.transport_mode||d.mode],['ETD',d.dispatch_date],['ETA',d.expected_arrival_date||d.eta]]);
       detail=previewTable('shipments.preview_lines',d.lines,{product,shipped_qty:r=>r.shipped_qty??r.quantity});
     } else if(kind==='procurement') {
       const review=d.supplier_review||{},lines=review.lines||[];
@@ -296,6 +305,7 @@
     async function select(index,{force=false,preserveScroll=false}={}){
       const selectedRecord=records[index];
       if(!selectedRecord)return;
+      if(!force&&index===current&&detail.getAttribute('aria-busy')==='true'&&controller&&!controller.signal.aborted)return;
       if(config.approvalPreview&&!force&&index===current&&(detail.getAttribute('aria-busy')==='true'||detail.dataset.approvalReady===String(selectedRecord.row.dataset.drqRequestId)))return;
       const previousOffset=preserveScroll?detail.scrollTop:0;
       const retainInformation=Boolean(config.approvalPreview&&preserveScroll&&index===current&&detail.querySelector('[data-drq-approval-preview]'));
@@ -314,13 +324,20 @@
         detail.classList.add('drq-compact-host-0202');
         detail.innerHTML=`<article class="drq-preview-0206 drq-preview-0282" id="drqPreviewLoading-${esc(rec.row.dataset.drqRequestId||rec.ref)}" aria-busy="true"><header class="drq-preview-header-0202"><div class="drq-preview-identity-0282"><h2>${esc(rec.ref)}</h2></div><nav class="drq-preview-navigation-0202" aria-label="Request navigation"><button type="button" id="drqPreviewPrevious" data-prev aria-label="Previous request" ${index===0?'disabled':''}>‹</button><button type="button" id="drqPreviewNext" data-next aria-label="Next request" ${index===records.length-1?'disabled':''}>›</button></nav></header><section class="drq-information-0282" aria-hidden="true"><div class="drq-information-core-0282">${Array.from({length:5},()=>'<div class="drq-information-field-0282"><span class="apex-aurora-skeleton short"></span><span class="apex-aurora-skeleton"></span></div>').join('')}</div><div class="drq-information-dates-0282"><div class="drq-information-field-0282"><span class="apex-aurora-skeleton"></span></div><div class="drq-information-field-0282"><span class="apex-aurora-skeleton"></span></div></div></section><div id="arOverview" role="status">${window.ApexPreview?.skeletonHTML()||'<p class="ar-loading">Loading the selected request…</p>'}</div></article>`;
       }else{
-      detail.innerHTML=`<header class="ar-detail-head"><div><span class="ar-eyebrow">${esc(config.title)} · Record Details</span><h2>${esc(config.name?rec.val(config.name):rec.ref)}</h2><p class="ar-detail-subtitle">${esc(config.queue.map(rec.val).join(' · '))}</p></div><div class="ar-navigation"><button type="button" data-prev aria-label="Previous record" ${index===0?'disabled':''}>‹</button><button type="button" data-next aria-label="Next record" ${index===records.length-1?'disabled':''}>›</button></div></header>${rec.statusText?`<p><span class="ar-pill ${esc(rec.statusClass)}">${esc(rec.statusText)}</span></p>`:''}${config.facts.length?facts(config.facts.filter(k=>rec.fields[k]).map(k=>[rec.fields[k].label,rec.fields[k].value])):''}<div class="ar-tabs" role="tablist" aria-label="Record sections"><button type="button" role="tab" id="arOverviewTab" aria-selected="true" aria-controls="arOverview">Overview</button><button type="button" role="tab" id="arMetadataTab" aria-selected="false" aria-controls="arMetadata">All Record Fields</button></div><div class="ar-detail-body"><div role="tabpanel" id="arOverview" aria-labelledby="arOverviewTab">${window.ApexPreview?.skeletonHTML()||'<div class="ar-loading" role="status">Loading record details…</div>'}</div><div role="tabpanel" id="arMetadata" aria-labelledby="arMetadataTab" hidden><div class="ar-metadata">${Object.entries(rec.fields).filter(([k])=>k!=='action').map(([,f])=>fact(f.label,f.value)).join('')}</div></div></div>`;
+      detail.innerHTML=`<header class="ar-detail-head"><div><span class="ar-eyebrow">${esc(config.title)} · Record Details</span><h2>${esc(config.name?rec.val(config.name):rec.ref)}</h2><p class="ar-detail-subtitle">${esc((config.kind==='allocation'?['receipt','good_qty']:config.queue).map(rec.val).join(' · '))}</p></div><div class="ar-navigation"><button type="button" data-prev aria-label="Previous record" ${index===0?'disabled':''}>‹</button><button type="button" data-next aria-label="Next record" ${index===records.length-1?'disabled':''}>›</button></div></header>${rec.statusText?`<p><span class="ar-pill ${esc(rec.statusClass)}">${esc(rec.statusText)}</span></p>`:''}${config.facts.length?facts(config.facts.filter(k=>rec.fields[k]).map(k=>[rec.fields[k].label,rec.fields[k].value])):''}<div class="ar-tabs" role="tablist" aria-label="Record sections"><button type="button" role="tab" id="arOverviewTab" aria-selected="true" aria-controls="arOverview">Overview</button><button type="button" role="tab" id="arMetadataTab" aria-selected="false" aria-controls="arMetadata">All Record Fields</button></div><div class="ar-detail-body"><div role="tabpanel" id="arOverview" aria-labelledby="arOverviewTab">${window.ApexPreview?.skeletonHTML()||'<div class="ar-loading" role="status">Loading record details…</div>'}</div><div role="tabpanel" id="arMetadata" aria-labelledby="arMetadataTab" hidden><div class="ar-metadata">${Object.entries(rec.fields).filter(([k])=>k!=='action').map(([,f])=>fact(f.label,f.value)).join('')}</div></div></div>`;
       }
       if(config.kind==='holdings'){detail.querySelector('[data-prev]').id='whhPreviewPrevious';detail.querySelector('[data-next]').id='whhPreviewNext';}
       if(!retainInformation){detail.querySelector('[data-prev]').onclick=()=>select(index-1);detail.querySelector('[data-next]').onclick=()=>select(index+1);if(config.kind!=='requests')detail.append(renderActions(rec));}
       const tabs=[...detail.querySelectorAll('[role=tab]')];function show(tab){tabs.forEach(b=>{const on=b===tab;b.setAttribute('aria-selected',String(on));detail.querySelector('#'+b.getAttribute('aria-controls')).hidden=!on;});}tabs.forEach((b,i)=>{b.onclick=()=>show(b);b.onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const n=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length;tabs[n].focus();show(tabs[n]);}};});
       const host=detail.querySelector('#arOverview')||detail.querySelector('[data-preview-refresh]');const activeController=controller;let timedOut=false;const timeout=setTimeout(()=>{timedOut=true;activeController.abort();},30000);
       try{
+        // Read-only users can review the same receipt and batches without opening the edit route.
+        const snapshot=config.kind==='allocation'&&rec.row.querySelector('template[data-allocation-preview]');
+        if(snapshot){
+          const view=renderPage(snapshot.innerHTML,config.kind);
+          host.innerHTML=view.summary+view.detail;
+          return;
+        }
         if(!rec.url){detail.setAttribute('aria-busy','false');host.innerHTML='<p class="ar-note">Use the record fields above to review this entry.</p>';return;}
         const url=new URL(safe(rec.url));
         if(config.kind==='open_orders'&&rec.row.dataset.factoryProgress==='1')url.searchParams.set('factory_preview','1');

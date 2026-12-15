@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from apex_runtime.inventory_batches import bounded_read
+from apex_runtime.placement_details import placement_details
 from SIERRA_HEALTHCARE.app.core.timezone import business_today
 
 import json
@@ -193,7 +194,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
         "inventory_ref": receipt.display_reference,
         "item_id": receipt.item_id,
         "item_code": receipt.item.item_code,
-        "item_name": receipt.item.item_name,
+        "item_name": receipt.item.item_name, "stock_uom":receipt.stock_uom or receipt.item.stock_uom,
         "batch": receipt.batch,
         "received_qty": str(received_qty),
         "transferred_out_qty": transferred_out_qty,
@@ -1133,6 +1134,24 @@ def allocate_direct_batch_route(batch_id: int):
     )
 
 
+def _life_placement_rows(lines):
+    """Limit the placement-only presentation to Sierra Life physical receipts."""
+    from ..procurement.models import PurchaseOrder
+    from ..procurement.local_routing import sierra_supplier_condition
+    from ..procurement.factory_progress import Progress
+    from ..suppliers.models import Supplier
+
+    local = {line.id:line.receipt.purchase_order_id for line in lines
+             if line.receipt.source_type == INBOUND_SOURCE_PURCHASE and not line.receipt.shipment_id
+             and line.receipt.purchase_order_id and line.warehouse_receipt_id}
+    approved = set(db.session.scalars(
+        select(PurchaseOrder.id).join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
+        .outerjoin(Progress, Progress.po_id == PurchaseOrder.id)
+        .where(PurchaseOrder.id.in_(set(local.values())),
+               db.or_(sierra_supplier_condition(), Progress.po_id.is_not(None))))) if local else set()
+    return {line.id for line in lines if line.receipt.incoming_handover_id or local.get(line.id) in approved}
+
+
 @bp.get("/pending-allocation")
 @login_required
 @inventory_view_required
@@ -1154,8 +1173,10 @@ def pending_allocation():
         if batch.inventory_receipt_id is not None
     ]
     placement_states = unallocated_placement_state_for_batches(purchase_batch_ids, operational=True) if purchase_batch_ids else {}
+    life_ids = _life_placement_rows(allocation_page.items)
     return render_template(
-        "inventory/pending_allocation.html", allocation_page=allocation_page, q=q, source_filter=source,
+        "inventory/pending_allocation.html",
+        placement_details=placement_details(allocation_page.items, life_placement_ids=life_ids), life_placement_ids=life_ids, allocation_page=allocation_page, q=q, source_filter=source,
         placement_states=placement_states,
         inventory_permissions=module_permissions(current_user, "pending_allocation"),
     )
@@ -1243,8 +1264,10 @@ def allocate_pending_line(line_id: int):
             flash("This Good receipt line has no stock remaining at the Unallocated position.", "success")
             return redirect(url_for("inventory.pending_allocation"))
     _, yesterday, tomorrow = business_date_bounds()
+    life_ids = _life_placement_rows([line])
     return render_template(
         "inventory/pending_allocate.html",
+        placement_details=placement_details([line], life_placement_ids=life_ids), life_placement=bool(life_ids),
         line=line, inbound=inbound, existing_batches=existing_batches,
         placement_states=placement_states, placement_target_qty=placement_target_qty,
         placement_warehouse_id=placement_warehouse_id,
@@ -1282,11 +1305,10 @@ def allocate_pending_batch(batch_id: int):
             return redirect(url_for("inventory.pending_allocation"))
         except InventoryValidationError as exc:
             flash(str(exc), "error")
-    return render_template(
-        "inventory/pending_allocate.html", form=form, batch=batch,
-        allocation_rows=_allocation_rows_for_render(allocations), location_lookup_url=url_for("inventory.lookup_locations"), warehouses=active_warehouses(),
-        selected_warehouse_id=selected_warehouse_id,
-    )
+    elif request.method == "POST":
+        flash("Check the batch, location and quantity before submitting again.", "error")
+    # Legacy batch bookmarks must open the complete, current line form.
+    return redirect(url_for("inventory.allocate_pending_line", line_id=batch.inbound_receipt_line_id))
 
 
 @bp.get("/lookup/item-suppliers")

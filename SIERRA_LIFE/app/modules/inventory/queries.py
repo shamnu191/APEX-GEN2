@@ -848,7 +848,10 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
         PurchaseOrderDispatchLine.purchase_order_line_id == InboundReceiptLine.purchase_order_line_id,
         PurchaseOrderDispatchLine.item_id == InboundReceiptLine.item_id,
         PurchaseOrderDispatch.id == WarehouseReceipt.dispatch_id,
-        PurchaseOrderDispatch.purchase_order_id == InboundReceipt.purchase_order_id,
+        # Consolidated local dispatches carry the exact PO on each
+        # dispatch line. A populated header must still agree with it.
+        or_(PurchaseOrderDispatch.purchase_order_id.is_(None),
+            PurchaseOrderDispatch.purchase_order_id == InboundReceipt.purchase_order_id),
         PurchaseOrderDispatch.transport_mode == "LOCAL",
         InventoryReceipt.dispatch_id == WarehouseReceipt.dispatch_id,
         or_(InboundReceipt.dispatch_id.is_(None), WarehouseReceipt.dispatch_id == InboundReceipt.dispatch_id),
@@ -908,16 +911,16 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
                 # Purchase Good Qty is already in canonical Inventory. An old
                 # receipt status, short batch sum or spent/fully placed source
                 # must not resurrect a completed record in the Pending queue.
-                (InboundReceipt.source_type == "PURCHASE") & unallocated_current,
+                InboundReceipt.source_type.in_(("PURCHASE","RAW_TRANSFER")) & unallocated_current,
                 (InboundReceipt.source_type == "FACTORY") & unallocated_current & factory_visible,
                 (InboundReceipt.source_type == "DIRECT") & or_(
                     batch_qty < InboundReceiptLine.good_qty, unallocated_batch
                 ),
             ),
-            or_(InboundReceipt.source_type.in_(("DIRECT", "FACTORY")), Shipment.status == "RECEIVED_IN_WAREHOUSE", local_received),
+            or_(InboundReceipt.source_type.in_(("DIRECT", "FACTORY", "RAW_TRANSFER")), Shipment.status == "RECEIVED_IN_WAREHOUSE", local_received),
         )
         .options(
-            joinedload(InboundReceiptLine.item),
+            joinedload(InboundReceiptLine.item).joinedload(Item.uom),
             joinedload(InboundReceiptLine.receipt),
             joinedload(InboundReceiptLine.warehouse_receipt).joinedload(WarehouseReceipt.purchase_order),
             joinedload(InboundReceiptLine.shipment_line).joinedload(ShipmentLine.purchase_order),
@@ -925,12 +928,47 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             selectinload(InboundReceiptLine.batches).joinedload(InboundReceiptBatch.inventory_receipt),
         )
     )
-    if source_type in {"PURCHASE", "DIRECT", "FACTORY"}:
+    if source_type in {"PURCHASE", "DIRECT", "FACTORY", "RAW_TRANSFER"}:
         stmt = stmt.where(InboundReceipt.source_type == source_type)
     q = (search or "").strip()
     if q:
         pattern = f"%{q}%"
+        from ..procurement.models import SupplierResponse
+        # Related labels are searchable without joining one-to-many lots to
+        # the paginated line query or changing its eligibility conditions.
+        dispatch_ids = select(PurchaseOrderDispatch.id).where(PurchaseOrderDispatch.dispatch_ref.ilike(pattern))
+        wr_ids = select(WarehouseReceipt.id).where(or_(
+            WarehouseReceipt.receipt_ref.ilike(pattern), WarehouseReceipt.dispatch_id.in_(dispatch_ids)))
+        receipt_lines = select(InboundReceiptBatch.inbound_receipt_line_id).where(
+            InboundReceiptBatch.warehouse_receipt_id.in_(wr_ids))
+        from ..flow.models import Work
+        from ..flow.production_models import BatchAllocation
+        from sqlalchemy import column, table
+        parts = table('raw_parts', column('inbound_line_id'), column('receipt_id'))
+        received = table('raw_receipts', column('id'), column('dispatch_id'), column('reference'))
+        issues = table('raw_dispatches', column('id'), column('request_id'), column('reference'))
+        requests = table('raw_requests', column('id'), column('reference'))
+        raw_matches = (select(parts.c.inbound_line_id).select_from(parts)
+            .join(received, received.c.id == parts.c.receipt_id)
+            .join(issues, issues.c.id == received.c.dispatch_id)
+            .join(requests, requests.c.id == issues.c.request_id)
+            .where(or_(received.c.reference.ilike(pattern), issues.c.reference.ilike(pattern),
+                       requests.c.reference.ilike(pattern))))
+        fg_matches = (select(InboundReceiptBatch.inbound_receipt_line_id).select_from(InboundReceiptBatch)
+            .join(InventoryReceiptLocation, InventoryReceiptLocation.receipt_id == InboundReceiptBatch.inventory_receipt_id)
+            .join(FactoryBatch, FactoryBatch.inventory_position_id == InventoryReceiptLocation.id)
+            .join(BatchAllocation, BatchAllocation.batch_id == FactoryBatch.id)
+            .join(Work, Work.id == BatchAllocation.work_id)
+            .where(FactoryBatch.managed_quarantine, FactoryBatch.released_position_id.is_not(None),
+                   Work.item_line_reference.ilike(pattern)))
+        ref_match = or_(InboundReceiptLine.id.in_(raw_matches), InboundReceiptLine.id.in_(fg_matches))
         stmt = stmt.where(or_(
+            ref_match, PurchaseOrder.supplier_name_snapshot.ilike(pattern),
+            PurchaseOrder.supplier_id.in_(select(Supplier.id).where(Supplier.name.ilike(pattern))),
+            PurchaseOrder.id.in_(select(SupplierResponse.purchase_order_id).where(
+                SupplierResponse.supplier_reference.ilike(pattern))),
+            Shipment.dispatch_id.in_(dispatch_ids), InboundReceipt.dispatch_id.in_(dispatch_ids),
+            InboundReceiptLine.warehouse_receipt_id.in_(wr_ids), InboundReceiptLine.id.in_(receipt_lines),
             InboundReceipt.receipt_ref.ilike(pattern),
             Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern),
             PurchaseOrder.po_ref.ilike(pattern), Shipment.shipment_ref.ilike(pattern),

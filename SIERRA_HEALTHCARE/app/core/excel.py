@@ -1117,7 +1117,7 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
     wb = Workbook()
     ws = wb.active
     ws.title = "Items"
-    headers = ["Item Code", "NUPCO Code", "Item Name", "Supplier", "Item Type"]
+    headers = ["Item Code", "NUPCO Code", "Item Name", "Supplier", "Item Type","Stock UOM"]
     _template_header(ws, headers)
 
     supplier_rows = [
@@ -1140,7 +1140,12 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
     _named_range(wb, "ACTIVE_SUPPLIERS", suppliers_ws.title, "B", len(supplier_rows) + 1)
     _named_range(wb, "ACTIVE_ITEM_TYPES", types_ws.title, "D", len(item_type_rows) + 1)
 
-    widths = {"A": 20, "B": 20, "C": 38, "D": 34, "E": 30}
+    from apex_runtime.stock_units import catalog
+    options=[[code,name] for code,(name,_) in catalog()[0].items()]
+    units=_helper_sheet(wb,"_STOCK_UNITS",["Code","Unit"],options)
+    _named_range(wb,"STOCK_UNITS",units.title,"A",len(options)+1)
+    _list_validation(ws,f"F2:F{TEMPLATE_INPUT_ROWS+1}","=STOCK_UNITS",title="Stock UOM",message="Select a stock unit code.",allow_blank=True)
+    widths = {"A": 20, "B": 20, "C": 38, "D": 34, "E": 30,"F":20}
     for col, width in widths.items():
         ws.column_dimensions[col].width = width
     for row in range(2, TEMPLATE_INPUT_ROWS + 2):

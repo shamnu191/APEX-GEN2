@@ -126,7 +126,7 @@ def source_lines(po_id):
         return rows
     # Called explicitly by authorized initialization of a reviewed pre-upgrade PO.
     # Do not infer any remote identity from numeric equality or a display name.
-    line_map, item_map = (IntercompanyMapping.__table__.alias(label) for label in ('lines', 'items'))
+    line_map, item_map = (IntercompanyMapping.__table__.alias(label) for label in ('mapped_lines', 'mapped_items'))
     historical = db.session.execute(select(PurchaseOrderLine.id, Item.id, Item.item_code, Item.item_name,
         line_map.c.external_id, item_map.c.external_id, line_map.c.origin_instance)
         .join(Item, Item.id == PurchaseOrderLine.item_id)
@@ -335,6 +335,8 @@ def _snapshot(po_id):
             status='PENDING_PRODUCTION'
         lines.append(dict(line_id=str(src.source_line_id), item_id=str(src.source_item_id),
             **schedule_state[row.id],
+            item_line_reference=row.item_line_reference, effective_ordered=str(row.ordered),
+            rejected_qty=str(qty.get('rejected',0)),
             number=row.po_line.line_number, code=src.item_code, name=src.item_name,
             child=row.child.reference if row.child else '', line=row.line.name if row.line else '',
             ordered=str(row.requested_qty), confirmed=str(row.confirmed), unconfirmed=str(max(0,row.requested_qty-row.confirmed)),
@@ -366,7 +368,7 @@ def _emit(session, po_id):
     digest = sha256(integration.canonical([str(po.issued_version), snapshot])).hexdigest()
     sent = session.info.setdefault('flow_sent', {})
     if sent.get(po_id) == digest:
-        return
+        return True
     # The PO row stays locked until commit. Priority re-netting may touch many
     # internal reservations without changing anything the customer can see.
     # Compare only an indexed stream's latest digest, never fetch its full JSON.
@@ -376,10 +378,55 @@ def _emit(session, po_id):
         .where(outbox.stream == stream).order_by(outbox.revision.desc()).limit(1))
     if last == digest:
         sent[po_id] = digest
-        return
+        return True
     queue(integration, session, customer_instance=link.source_instance, customer_po=mapping.external_id,
           version=po.issued_version, body=snapshot)
     sent[po_id] = digest
+    return True
+
+
+def publish_reference_backfill(limit=10):
+    """Re-publish only affected pre-upgrade orders through the local outbox."""
+    from .models import Work
+    from .common import serialize
+    from ...independent.models import IntercompanyPeer, LifeCustomer
+    # Never let unrelated purchasing records or incomplete historical mappings
+    # consume the entire window. Repaired mappings become eligible automatically.
+    ids = list(db.session.scalars(select(Work.po_id)
+        .join(PurchaseOrder, PurchaseOrder.id==Work.po_id)
+        .join(LifeCustomerOrder, LifeCustomerOrder.purchase_order_id==Work.po_id)
+        .join(LifeCustomer, LifeCustomer.id==LifeCustomerOrder.customer_id)
+        .join(IntercompanyPeer, IntercompanyPeer.instance_id==LifeCustomerOrder.source_instance)
+        .join(IntercompanyMapping, db.and_(IntercompanyMapping.local_id==Work.po_id,
+             IntercompanyMapping.origin_instance==LifeCustomerOrder.source_instance,
+             IntercompanyMapping.table_name=='purchase_orders'))
+        .where(Work.reference_pending,PurchaseOrder.issued_version>0,
+               LifeCustomer.intercompany.is_(True), IntercompanyPeer.workspace=='healthcare',
+               db.func.btrim(LifeCustomerOrder.customer_order_reference)!='')
+        .distinct().order_by(Work.po_id).limit(max(1,min(limit,25)))))
+    db.session.rollback()
+    count = 0
+    for pid in ids:
+        # Each PO owns one short transaction. A missing mapping or unavailable
+        # projection never clears publication for an unsent order.
+        try:
+            serialize()
+            po = db.session.scalar(select(PurchaseOrder).where(PurchaseOrder.id==pid)
+                .with_for_update(skip_locked=True))
+            if (not po or not po.issued_version or not db.session.scalar(select(Work.id)
+                    .where(Work.po_id==pid,Work.reference_pending).limit(1))
+                    or not _emit(db.session(),pid)):
+                db.session.rollback()
+                continue
+            db.session.execute(db.update(Work).where(Work.po_id==pid,Work.reference_pending)
+                .values(reference_pending=False,updated_at=Work.updated_at))
+            db.session.commit()
+            count += 1
+        except Exception:
+            db.session.rollback()
+            from flask import current_app
+            current_app.logger.exception('Signed item reference publication deferred for Life PO %s',pid)
+    return count
 
 
 def publish(po_id, immediate=False):
@@ -417,7 +464,7 @@ def _clear(session):
             session.info.pop(key, None)
 
 
-def incoming(customer_po, version, body, peer, event_id):
+def incoming(customer_po, version, body, peer, event_id,*,request_authority=None):
     """Signed decision from the original requester. No direct cross-DB access."""
     from flask import has_request_context, request
     if has_request_context():
@@ -445,11 +492,19 @@ def incoming(customer_po, version, body, peer, event_id):
         apply(po,body['schedule_amendment'],peer,event_id)
         publish(po.id)
         return
+    if body.get('kind')=='delivery_request_reconcile':
+        from .delivery_repair import receive as reconcile_delivery
+        reconcile_delivery(po,body,peer,event_id,customer_po,version)
+        publish(po.id)
+        return
     if body.get('kind')=='delivery_request':
-        if version!=po.issued_version or po.document_version!=po.issued_version:
-            raise ValueError('Delivery request PO revision changed.')
+        # The source request is immutable, and the exact original line/item is
+        # checked by incoming. A later PO revision must not permanently block
+        # this older reminder or every later message in the same signed stream.
+        # Live dispatch still requires the current issued revision and stock.
         from .delivery import incoming as receive_delivery
-        receive_delivery(po,body,peer,event_id)
+        receive_delivery(po,body,peer,event_id,customer_po=customer_po,version=version,
+            authority=request_authority)
         publish(po.id)
         return
     authorized = db.session.scalar(select(LifeIdentity.healthcare_identity_id).where(

@@ -386,7 +386,7 @@
 #pq-workspace.pq-workspace .q-list-tools{padding:10px 12px;border-bottom:1px solid var(--apex-border);display:grid;gap:7px}
 #pq-workspace.pq-workspace .q-list-tools input,#pq-workspace.pq-workspace .q-list-tools select{width:100%;font-size:11px}
 #pq-workspace.pq-workspace .q-card-meta{font-size:10px;color:var(--apex-text-muted);margin:5px 0 0}
-#pq-workspace.pq-workspace .q-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:white;border:1px solid var(--apex-border);border-radius:11px;overflow:hidden;margin-bottom:12px}
+#pq-workspace.pq-workspace .q-summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:white;border:1px solid var(--apex-border);border-radius:11px;overflow:hidden;margin-bottom:12px}
 #pq-workspace.pq-workspace .q-summary button{background:transparent;border:0;border-radius:0;border-right:1px solid var(--apex-border);text-align:left;padding:10px 14px}
 #pq-workspace.pq-workspace .q-summary button:last-child{border:0}
 #pq-workspace.pq-workspace .q-summary button.active{background:#edf8f4;box-shadow:inset 0 -2px #008c72}
@@ -396,7 +396,7 @@
 #pq-workspace.pq-workspace .q-identity{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;border:1px solid #e0e9ef;border-radius:9px;padding:10px 12px;margin:9px 0}
 #pq-workspace.pq-workspace .q-identity small{display:block;font-size:10px}
 #pq-workspace.pq-workspace .q-identity strong{font-size:12px;overflow-wrap:anywhere}
-#pq-workspace.pq-workspace .q-metrics{grid-template-columns:repeat(4,1fr)}
+#pq-workspace.pq-workspace .q-metrics{grid-template-columns:repeat(3,1fr)}
 #pq-workspace.pq-workspace .q-metrics .metric:first-child strong{font-size:21px;line-height:1.3}
 #pq-workspace.pq-workspace .q-wait strong{color:#a4792d}
 #pq-workspace.pq-workspace .q-reject strong{color:#bc3f58}
@@ -597,3 +597,20 @@ body.apex-ref-ui.aurora-ui #apexMainContent:has(#pq-workspace){display:flex!impo
 .quality-destination{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}.quality-destination-field{display:grid;gap:5px;min-width:0}.quality-destination-field select,.quality-destination-field input{max-width:100%;min-width:0}.quality-destination-pager{display:flex;align-items:center;justify-content:flex-end;gap:6px}.quality-destination>p{grid-column:1/-1;margin:0}.quality-destination-pager button{padding:2px 9px}@media(max-width:600px){.quality-destination{grid-template-columns:1fr}}
 /* Actual material reconciliation stays within the compact completion dialog. */
 .completion-extra{padding:8px;border:1px solid #dde8e9;border-radius:8px;background:#f8fbfa}.completion-extra .ff-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-block:6px}.completion-extra .table-wrap{overflow:auto}.completion-extra [data-extra-size]{width:64px}.completion-extra input[data-extra-lot]{width:110px}.completion-extra [data-extra-summary]{font-size:12px}
+
+#pq-workspace.pq-workspace .q-actions{display:flex;flex-wrap:wrap;gap:6px}
+#pq-workspace.pq-workspace .q-parts button[hidden],#pq-workspace.pq-workspace .q-parts input[type=hidden]{display:none}
+@media(max-width:1100px){#pq-workspace.pq-workspace .q-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:620px){#pq-workspace.pq-workspace .q-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+#pq-workspace .q-batch-id,#pq-workspace .q-dates,#pq-workspace .q-balances{font-size:12px;line-height:1.5;white-space:normal;overflow-wrap:anywhere;margin-top:4px}
+#pq-workspace .q-batch-id bdi,#pq-workspace .q-lot-identity bdi{font-size:13px;font-weight:700;color:#145978}
+#pq-workspace .q-balances{display:flex;flex-wrap:wrap;gap:4px 12px;color:#335774}
+#pq-workspace .q-balances strong{display:block;font-size:13px}
+#pq-workspace .q-lot-identity{padding:10px 12px;background:#f4f9fc;border-radius:9px;border:1px solid #dae7ef;line-height:1.65;overflow-wrap:anywhere}
+#pq-workspace .q-lot-identity>strong{display:block;font-size:16px;color:#193c54}
+#pq-workspace .q-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(94px,1fr));gap:5px;margin:8px 0}
+#pq-workspace .q-totals>div{border:1px solid #dde8ee;border-radius:8px;padding:7px 9px;display:flex;flex-direction:column;justify-content:space-between;overflow-wrap:anywhere}
+#pq-workspace .q-totals strong{font-size:16px;color:#16334a}
+#pq-workspace .q-applied{margin-block:6px 10px;color:#087665;font-size:13px}
+#pq-workspace .q-dialog .table-wrap td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:125px}

@@ -3,7 +3,7 @@ import hashlib
 import secrets
 from datetime import timedelta
 from urllib.parse import urlencode
-from flask import Blueprint,abort,g,redirect,request,session,url_for,current_app
+from flask import jsonify, Blueprint,abort,g,redirect,request,session,url_for,current_app
 from flask_login import current_user,login_required,login_user,logout_user
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
@@ -30,6 +30,14 @@ def authorize():
     if WORKSPACE!='healthcare':abort(404)
     state_arg=request.args.get('state','');challenge=request.args.get('challenge','')
     if len(state_arg)<32 or len(state_arg)>100 or len(challenge)!=64 or any(c not in '0123456789abcdef' for c in challenge):abort(400)
+    expected_user = request.headers.get("X-APEX-Entry-User")
+    if expected_user is not None:
+        if not current_user.is_authenticated or expected_user != str(current_user.id):
+            return jsonify(ok=False, message="Your session expired or account changed. Please sign in.",
+                           login_url=url_for("auth.login")), 401
+        if current_user.must_change_password:
+            return jsonify(ok=False, message="Change your password before switching workspaces.",
+                           login_url=url_for("auth.change_password")), 401
     if not current_user.is_authenticated:
         session['federation_after_login']=request.full_path
         return redirect(url_for('auth.login'))

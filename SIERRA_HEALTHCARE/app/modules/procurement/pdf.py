@@ -18,7 +18,7 @@ from sqlalchemy.orm import joinedload, selectinload
 
 from SIERRA_HEALTHCARE.app.core.timezone import format_business_date
 from SIERRA_HEALTHCARE.app.extensions import db
-from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderLine
+from SIERRA_HEALTHCARE.app.modules.procurement.models import FactoryIssuedUnit, PurchaseOrder, PurchaseOrderLine
 from SIERRA_HEALTHCARE.app.modules.procurement.supplier_order import SupplierOrderSnapshot, current_supplier_order_snapshot
 
 
@@ -325,10 +325,12 @@ def _items_table(po: PurchaseOrder, styles, supplier_order: SupplierOrderSnapsho
         display_rows = [(line.item, int(line.active_qty)) for line in supplier_order.lines]
         display_ids = [line.purchase_order_line_id for line in supplier_order.lines]
     line_numbers={int(line.id):str(getattr(line,"line_number",None) or index) for index,line in enumerate(po.lines or [],1)}
+    issued_units = dict(db.session.execute(select(FactoryIssuedUnit.item_id, FactoryIssuedUnit.unit).where(
+        FactoryIssuedUnit.po_id == po.id)).all()) if factory_order and po.id else {}
     for index, (item, active_qty) in enumerate(display_rows, 1):
         line_id = int(display_ids[index-1])
         description = _safe(getattr(item, "item_name", None))
-        unit = getattr(item, "factory_order_uom", None) if factory_order else None
+        unit = issued_units.get(item.id, getattr(item, "factory_order_uom", None)) if factory_order else None
         row = [
             Paragraph(line_numbers.get(int(display_ids[index-1]),str(index)), styles["table_body_center"]),
             Paragraph(_safe(getattr(item, "item_code", None)), styles["table_code"] if factory_document else styles["table_body"]),

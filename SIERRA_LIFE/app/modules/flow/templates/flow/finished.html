@@ -1,0 +1,83 @@
+{% extends 'flow/base.html' %}
+{% from 'flow/macros.html' import pager with context %}
+{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_finished.css')}}?v=0323">{% endblock %}
+{% block flow %}
+<header class="ff-toolbar" id="ff-finished-heading"><h2>{{title}}</h2><span class="ff-muted">{{tr('Production and delivery tracking','متابعة الإنتاج والتسليم')}}</span></header>
+<form id="ff-finished-filter" data-ff-filters method="get" action="{{url_for('flow.finished')}}" class="ff-card finished-filter">
+  <input type="hidden" name="size" value="{{rows.per_page}}">
+  <label>{{tr('Search','بحث')}}<input id="ff-finished-search" name="q" value="{{q}}" placeholder="{{tr('Item, batch or order reference','صنف أو دفعة أو مرجع الطلب')}}"></label>
+  <label>{{tr('Production Line','خط الإنتاج')}}<select id="ff-finished-line" name="line_id"><option value="">{{tr('All assigned lines','جميع الخطوط المخصصة')}}</option>{% for row in lines %}<option value="{{row.id}}" {{'selected' if line==row.id}}>{{row.name}}</option>{% endfor %}</select></label>
+  <label>{{tr('View','العرض')}}<select id="ff-finished-state" name="state">{% for key,value in states.items() %}<option value="{{key}}" {{'selected' if state==key}}>{{value}}</option>{% endfor %}</select></label>
+  <label>{{tr('Sort','الترتيب')}}<select id="ff-finished-sort" name="sort"><option value="newest">{{tr('Newest','الأحدث')}}</option><option value="oldest" {{'selected' if request.args.get('sort')=='oldest'}}>{{tr('Oldest','الأقدم')}}</option></select></label>
+  <div class="ff-toolbar"><button type="submit" id="ff-finished-search-button" class="ff-btn">{{tr('Search','بحث')}}</button><a id="ff-finished-clear" href="{{url_for('flow.finished')}}">{{tr('Clear','مسح')}}</a></div>
+</form>
+<div id="ff-watch" data-live-url="{{url_for('flow.live_revision',view='finished')}}" data-revision="{{ff_version('finished')}}">
+{% if selected %}
+{% set row=selected %}
+<section class="ff-card" id="ff-finished-detail-{{row.id}}" data-finished-batch="{{row.id}}">
+  <header class="ff-toolbar"><div class="finished-title"><h3>{{row.item}}</h3><small>{{row.item_code}} · {{row.unit}} · {{row.line}}</small></div><span id="ff-finished-status-{{row.id}}" class="ff-badge {{row.color}}">{{row.status}}</span><a id="ff-finished-back" class="ff-secondary" href="{{link(batch_id=none,source_page=none,source_size=none)}}#ff-lot-{{row.id}}">{{tr('Back to list','العودة للقائمة')}}</a></header>
+  <dl class="finished-identities" id="ff-finished-identities-{{row.id}}">
+    {% for key,en,ar,value in [('production','Production Reference','مرجع الإنتاج',row.production_ref),('order','Sales Order Reference','مرجع أمر البيع',row.sales_order_ref),('po','Sales PO Reference','مرجع طلب البيع',row.sales_po_ref),('batch','Batch Number','رقم الدفعة',row.batch),('mfg','Manufacturing Date','تاريخ التصنيع',row.mfg|business_date),('exp','Expiry Date','تاريخ الانتهاء',row.exp|business_date)] %}<div id="ff-finished-{{key}}-{{row.id}}"><dt>{{tr(en,ar)}}</dt><dd><bdi>{{value or '—'}}</bdi>{% if key=='order' and row.order_count>1 %}<small> + {{row.order_count-1}}</small>{% elif key=='po' and row.po_count>1 %}<small> + {{row.po_count-1}}</small>{% endif %}</dd></div>{% endfor %}
+  </dl>
+  <ol class="finished-cycle" id="ff-finished-cycle-{{row.id}}" aria-label="{{tr('Production and delivery lifecycle','مراحل الإنتاج والتسليم')}}">
+    {% for key,en,ar,value in [('produced','Production Completed','اكتمل الإنتاج',row.produced),('quarantine','Quarantine','الحجر',row.quarantine),('released','Released to Inventory','مفرج للمخزون',row.released),('pending','Pending Allocation','بانتظار التخصيص',row.pending),('placed','Warehouse Allocation','التخصيص بالمستودع',row.placed),('ready','Ready to Dispatch','جاهز للإرسال',row.ready),('dispatched','Dispatched','تم الإرسال',row.dispatched),('received','Received at Healthcare','مستلم لدى سييرا هيلثكير',row.received)] %}
+    <li id="ff-finished-stage-{{key}}-{{row.id}}" class="{{'has-quantity' if value else ''}}"><span>{{tr(en,ar)}}</span><strong data-finished-quantity="{{key}}">{{'{:,}'.format(value)}}</strong>{% if not loop.last %}<span class="finished-arrow" aria-hidden="true">{{'←' if rtl else '→'}}</span>{% endif %}</li>
+    {% endfor %}
+  </ol>
+  {% if row.damage or row.rejected %}<div class="ff-toolbar finished-discrepancy">{% if row.damage %}<span>{{tr('Received damaged','المستلم التالف')}}: <strong>{{'{:,}'.format(row.damage)}}</strong></span>{% endif %}{% if row.rejected %}<span>{{tr('Quality rejected','المرفوض من الجودة')}}: <strong>{{'{:,}'.format(row.rejected)}}</strong></span>{% endif %}</div>{% endif %}
+  {% if row.receipt_review %}<p id="ff-finished-receipt-review-{{row.id}}" class="ff-badge ff-warn">{{tr('An older receipt needs exact batch attribution. Received Qty includes only reconciled batch receipts.','يتطلب استلام سابق ربطًا دقيقًا بالدفعة. الكمية المستلمة تشمل الاستلامات المرتبطة بهذه الدفعة فقط.')}}</p>{% endif %}
+</section>
+<section class="ff-card" id="ff-finished-sources-{{row.id}}">
+  <h3>{{tr('Order references','مراجع الطلبات')}}</h3>
+  <div class="ff-scroll" data-ff-scroll id="ff-finished-sources-scroll"><table class="ff-table" id="ff-finished-sources-table"><thead><tr><th>{{tr('Sales Order','أمر البيع')}}</th><th>{{tr('Sales PO','طلب البيع')}}</th><th>{{tr('Healthcare PO','طلب سييرا هيلثكير')}}</th><th>{{tr('Life item reference','مرجع البند')}}</th><th class="numeric-cell">{{tr('Produced Qty','الكمية المنتجة')}}</th><th class="numeric-cell">{{tr('Released Qty','الكمية المفرج عنها')}}</th></tr></thead><tbody>
+  {% for source in sources.rows %}<tr id="ff-finished-source-{{source.id}}" data-work-id="{{source.work_id}}"><td><bdi>{{source.sales_order}}</bdi></td><td><bdi>{{source.sales_po}}</bdi></td><td><bdi>{{source.customer_po}}</bdi></td><td><bdi>{{source.child}}</bdi></td><td class="numeric-cell">{{'{:,}'.format(source.produced)}}</td><td class="numeric-cell">{{'{:,}'.format(source.released)}}</td></tr>{% else %}<tr><td colspan="6">{{tr('No order allocation recorded','لا يوجد تخصيص مسجل لطلب')}}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <div class="ff-toolbar ff-pager" id="ff-finished-source-pages"><span>{{sources.total}} {{tr('records','سجل')}}</span>{% if sources.page>1 %}<a href="{{link(source_page=sources.page-1)}}">{{tr('Previous','السابق')}}</a>{% endif %}<span>{{sources.page}} / {{sources.pages or 1}}</span>{% if sources.page<sources.pages %}<a href="{{link(source_page=sources.page+1)}}">{{tr('Next','التالي')}}</a>{% endif %}<form method="get" action="{{url_for('flow.finished')}}">{% for key,value in request.args.items() if key not in ('source_size','source_page') %}<input type="hidden" name="{{key}}" value="{{value}}">{% endfor %}<label>{{tr('Rows','صفوف')}} <input type="number" name="source_size" value="{{sources.size}}" min="1" max="100" aria-label="{{tr('Source rows — Enter to apply','عدد صفوف المصادر — اضغط إدخال')}}"></label></form></div>
+</section>
+<section class="ff-card" id="ff-finished-dispatches-{{row.id}}">
+  <h3>{{tr('Recent dispatch and receipt history','سجل الإرسال والاستلام الأخير')}}</h3>
+  <div class="ff-scroll" data-ff-scroll id="ff-finished-dispatch-scroll"><table class="ff-table" id="ff-finished-dispatch-table"><thead><tr><th>{{tr('Dispatch Reference','مرجع الإرسال')}}</th><th>{{tr('Dispatch Date','تاريخ الإرسال')}}</th><th class="numeric-cell">{{tr('Dispatched Qty','الكمية المرسلة')}}</th><th class="numeric-cell">{{tr('Received Qty','الكمية المستلمة')}}</th><th>{{tr('Healthcare Receipt','استلام سييرا هيلثكير')}}</th><th>{{tr('Status','الحالة')}}</th></tr></thead><tbody>
+  {% for dispatch in dispatches %}<tr id="ff-finished-dispatch-{{row.id}}-{{dispatch.id}}"><td><bdi>{{dispatch.reference}}</bdi></td><td>{{dispatch.date|business_date}}</td><td class="numeric-cell">{{'{:,}'.format(dispatch.qty)}}</td><td class="numeric-cell">{{'{:,}'.format(dispatch.received)}}</td><td><bdi>{{dispatch.receipt_refs}}</bdi></td><td>{{tr('Received at Healthcare','مستلم لدى سييرا هيلثكير') if dispatch.received>=dispatch.qty else (tr('Partially received','مستلم جزئيًا') if dispatch.received else tr('Pending Arrival','بانتظار الوصول'))}}{% if dispatch.damage %}<small>{{tr('Damaged','تالف')}} {{dispatch.damage}}</small>{% endif %}{% if dispatch.receipt_review %}<small>{{tr('Receipt attribution review','مراجعة ربط الاستلام')}}</small>{% endif %}</td></tr>{% else %}<tr><td colspan="6">{{tr('No completed dispatch yet','لا يوجد إرسال مكتمل بعد')}}</td></tr>{% endfor %}
+  </tbody></table></div>
+  <small class="ff-muted">{{tr('Latest 20 dispatch records; lifecycle totals include all linked records.','آخر ٢٠ سجل إرسال؛ إجماليات المراحل تشمل جميع السجلات المرتبطة.')}}</small>
+</section>
+{% if history %}<details class="ff-card" id="ff-finished-history-{{row.id}}"><summary>{{tr('Recent production history','سجل الإنتاج الأخير')}}</summary><div class="finished-history">{% for event in history %}<div id="ff-finished-event-{{event.id}}"><strong>{{event.action}}</strong><time>{{event.created_at|business_date}}</time><span>{{event.remarks}}</span></div>{% endfor %}</div></details>{% endif %}
+{% else %}
+<section class="ff-card" id="ff-batch-register">
+<div class="ff-scroll" data-ff-scroll id="ff-finished-register-scroll">
+<table class="ff-table erp-table finished-register" id="ff-finished-register" data-layout-key="flow.finished_register" data-layout-workspaces="life" data-layout-module="Factory" data-layout-submodule-id="flow.finished" data-layout-permissions="flow_finished" data-layout-label="Finished Products" data-layout-defaults="source">
+<thead><tr>
+  <th data-layout-column="product" data-layout-label="Item Name" data-layout-required="true" data-layout-width="220">{{tr('Item Name','اسم الصنف')}}</th>
+  <th data-layout-column="batch" data-layout-label="Batch Number" data-layout-required="true" data-layout-width="115">{{tr('Batch Number','رقم الدفعة')}}</th>
+  <th data-layout-column="production_ref" data-layout-label="Production Reference" data-layout-width="105">{{tr('Production Reference','مرجع الإنتاج')}}</th>
+  <th data-layout-column="sales_order_ref" data-layout-label="Sales Order Reference" data-layout-width="115">{{tr('Sales Order Reference','مرجع أمر البيع')}}</th>
+  <th data-layout-column="sales_po_ref" data-layout-label="Sales PO Reference" data-layout-width="115">{{tr('Sales PO Reference','مرجع طلب البيع')}}</th>
+  <th data-layout-column="mfg" data-layout-label="Manufacturing Date" data-layout-width="88">{{tr('MFG','التصنيع')}}</th>
+  <th data-layout-column="expiry" data-layout-label="Expiry Date" data-layout-width="88">{{tr('EXP','الانتهاء')}}</th>
+  <th data-layout-column="produced" data-layout-label="Produced Qty" data-layout-width="72" class="numeric-cell">{{tr('Produced Qty','الكمية المنتجة')}}</th>
+  <th data-layout-column="quarantine" data-layout-label="Quarantine Qty" data-layout-width="78" class="numeric-cell">{{tr('Quarantine Qty','كمية الحجر')}}</th>
+  <th data-layout-column="stock" data-layout-label="Released Qty" data-layout-width="72" class="numeric-cell">{{tr('Released Qty','المفرج عنها')}}</th>
+  <th data-layout-column="pending_allocation" data-layout-label="Pending Allocation Qty" data-layout-width="88" class="numeric-cell">{{tr('Pending Allocation Qty','بانتظار التخصيص')}}</th>
+  <th data-layout-column="balance" data-layout-label="Ready to Dispatch Qty" data-layout-width="88" class="numeric-cell">{{tr('Ready to Dispatch Qty','جاهز للإرسال')}}</th>
+  <th data-layout-column="removed" data-layout-label="Dispatched Qty" data-layout-width="78" class="numeric-cell">{{tr('Dispatched Qty','الكمية المرسلة')}}</th>
+  <th data-layout-column="received" data-layout-label="Received Qty" data-layout-width="78" class="numeric-cell">{{tr('Received Qty','الكمية المستلمة')}}</th>
+  <th data-layout-column="status" data-layout-label="Current Status" data-layout-width="135">{{tr('Current Status','الحالة الحالية')}}</th>
+</tr></thead><tbody>
+{% for batch in rows.items %}{% set item=summaries[batch.id] %}
+<tr id="ff-lot-{{item.id}}" data-finished-batch="{{item.id}}">
+  <td><a id="ff-review-batch-{{item.id}}" href="{{link(batch_id=item.id,source_page=none)}}">{{item.item}}</a><small>{{item.item_code}} · {{item.unit}}</small></td>
+  <td><bdi>{{item.batch}}</bdi></td><td><bdi>{{item.production_ref}}</bdi></td>
+  <td><bdi>{{item.sales_order_ref}}</bdi>{% if item.order_count>1 %}<small>+ {{item.order_count-1}}</small>{% endif %}</td>
+  <td><bdi>{{item.sales_po_ref}}</bdi>{% if item.item_ref %}<small>{{item.item_ref}}{% if item.item_ref_count>1 %} +{{item.item_ref_count-1}}{% endif %}</small>{% endif %}{% if item.po_count>1 %}<small>+ {{item.po_count-1}}</small>{% endif %}</td>
+  <td>{{item.mfg|business_date}}</td><td>{{item.exp|business_date}}</td>
+  {% for key in ['produced','quarantine','released','pending','ready','dispatched','received'] %}<td class="numeric-cell" data-finished-quantity="{{key}}">{{'{:,}'.format(item[key])}}</td>{% endfor %}
+  <td><span class="ff-badge {{item.color}}">{{item.status}}</span></td>
+</tr>
+{% else %}<tr><td colspan="15">{{tr('No matching completed batches','لا توجد دفعات مكتملة مطابقة')}}</td></tr>{% endfor %}
+</tbody></table></div>
+{{pager(rows)}}
+</section>
+{% endif %}
+</div>
+{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_finished.js')}}?v=0323" defer></script>{% endblock %}

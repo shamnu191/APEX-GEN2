@@ -14,7 +14,7 @@
   const DB_NAME = 'apex-gen2-approved-lookups', DB_VERSION = 2;
   const CAPACITIES_MB = Object.freeze([10,25,50,100,250,500,1024,2048,5120,10240]);
   const DEFAULT_MB = 10240, MAX_AGE = 24 * 60 * 60 * 1000;
-  const networkFetch = window.fetch.bind(window);
+  const nativeFetch = window.fetch.bind(window);
   const lifecycle = new AbortController();
   const listen=(target,name,fn,options={})=>target.addEventListener(name,fn,{...(typeof options==='boolean'?{capture:options}:options),signal:lifecycle.signal});
   let contextETag='',contextTokenUpdatedAt=0;
@@ -43,7 +43,7 @@
   let context = null, contextFlight = null, databaseFlight = null, storageFailed = false;
   let storageMessage = '', epoch = 0, endingSession = false, enabled = false, lastRefresh = 0;
   let channel = null;
-  const stats = {businessReads:0,businessHits:0,businessMisses:0,businessDeltas:0,businessNotModified:0,evictions:0,lookups:0, cacheReuses:0, snapshots:0, deltas:0, notModified:0, shared:0,
+  const stats = {transientRetries:0,businessReads:0,businessHits:0,businessMisses:0,businessDeltas:0,businessNotModified:0,evictions:0,lookups:0, cacheReuses:0, snapshots:0, deltas:0, notModified:0, shared:0,
     liveRequests:0, onlineFallbacks:0, storageFailures:0, responseBytes:0};
   try { channel = new BroadcastChannel('apex-gen2-lookup-cache'); } catch (_) {}
   const event = (name, detail = {}) => window.dispatchEvent(new CustomEvent(name, {detail}));
@@ -51,6 +51,79 @@
   const copy = value => JSON.parse(JSON.stringify(value));
   const partition = ctx => JSON.stringify([String(ctx.deployment),String(ctx.user_id),String(ctx.workspace),String(ctx.schema),
     String(ctx.dataset_version),String(ctx.scope)]);
+  // Only allowlisted, scoped reads can share the underlying transfer. Each
+  // subscriber can leave independently. No completed response is cached here.
+  const directReads=new Map();
+  const abortError=()=>new DOMException('Read cancelled.','AbortError');
+  function shareRead(map,key,signal,start) {
+    if(signal?.aborted)return Promise.reject(abortError());
+    let slot=map.get(key);
+    if(!slot){
+      const controller=new AbortController();
+      slot={controller,users:0};
+      map.set(key,slot);
+      slot.task=Promise.resolve().then(()=>start(controller.signal)).finally(()=>{
+        if(map.get(key)===slot)map.delete(key);
+      });
+    }else stats.shared++;
+    slot.users++;
+    return new Promise((resolve,reject)=>{
+      let done=false;
+      const finish=(fn,value)=>{
+        if(done)return;
+        done=true;signal?.removeEventListener('abort',leave);
+        if(--slot.users===0&&map.get(key)===slot){
+          map.delete(key);slot.controller.abort();
+        }
+        fn(value);
+      };
+      const leave=()=>finish(reject,abortError());
+      signal?.addEventListener('abort',leave,{once:true});
+      slot.task.then(value=>finish(resolve,value),error=>finish(reject,error));
+    });
+  }
+  function stopReads(){
+    for(const map of [directReads,businessPending]){
+      for(const slot of map.values())slot.controller.abort();
+      map.clear();
+    }
+  }
+  for(const name of ['pagehide','apex:workspace-transition-start','apex:workspace-access-revoked'])
+    listen(window,name,stopReads);
+  lifecycle.signal.addEventListener('abort',stopReads,{once:true});
+  async function networkFetch(input,options={}){
+    const url=new URL(input instanceof Request?input.url:input,location.href);
+    const headers=new Headers(options.headers);
+    const method=String(options.method||'GET').toUpperCase();
+    const registered=headers.has('X-APEX-Business-Read');
+    const safe=registered||headers.get('X-APEX-Preview')==='record'||url.searchParams.get('_facets')==='1'||
+      /\/(?:notifications\/api\/count|my-profile\/quick-modules-(?:state|revision)|ui\/browser-cache\/(?:session|revisions|lookup\/[\w-]+)|home\/(?:display-preferences|widget\/data)|(?:table-layouts|table-customization)\/(?:config|state))\/?$/.test(url.pathname);
+    if(input instanceof Request||!safe||method!=='GET'||url.origin!==location.origin||
+       options.body!=null||headers.has('Authorization')||options.keepalive)return nativeFetch(input,options);
+    const start=epoch;
+    const attempt=async signal=>{
+      for(let i=0;i<2;i++){
+        if(signal?.aborted||endingSession||start!==epoch)throw abortError();
+        try{
+          const response=await nativeFetch(input,{...options,signal});
+          if(![502,503,504].includes(response.status)||i||response.headers.has('Retry-After')||
+             response.redirected||document.hidden||response.headers.get('X-APEX-Retry')==='never')return response;
+          await response.body?.cancel().catch(()=>{});
+        }catch(error){
+          if(i||!(error instanceof TypeError)||options.redirect==='error'||signal?.aborted||
+             navigator.onLine===false||document.hidden)throw error;
+        }
+        stats.transientRetries++;
+        await new Promise(resolve=>setTimeout(resolve,140+Math.floor(Math.random()*100)));
+      }
+    };
+    if(registered)return attempt(options.signal);
+    const key=JSON.stringify([workspace,start,context?partition(context):'',url.href,
+      [...headers],options.credentials,options.redirect,options.cache,options.mode]);
+    const response=await shareRead(directReads,key,options.signal,attempt);
+    if(start!==epoch||endingSession||options.signal?.aborted)throw abortError();
+    return response.clone();
+  }
   const ownerKey = ctx => JSON.stringify([String(ctx.deployment_family||ctx.deployment),String(ctx.shared_user_id||ctx.user_id)]);
   const preferenceKey = ctx => `apex.lookup-cache.trusted.${encodeURIComponent(ctx.deployment)}.${ctx.user_id}`;
   const trusted = ctx => {
@@ -742,7 +815,8 @@
         options.onCached(preview,{state:'cached',dataset:policy.dataset,refreshed_at:new Date(row.validatedAt).toISOString()});
       }
     }else stats.businessMisses+=1;
-    const execute=async()=>{
+    const execute=async(sharedSignal)=>{
+      throwIfAborted(sharedSignal);
       const headers=new Headers(requestHeaders);
       headers.set('X-APEX-Business-Read','1');headers.set('X-APEX-Workspace',workspace);
       headers.set('X-APEX-Business-Scope',String(ctx.scope));
@@ -750,6 +824,8 @@
       if(row?.etag)headers.set('If-None-Match',row.etag);
       if(row?.cursor)headers.set('X-APEX-Business-Cursor',row.cursor);
       const controller=new AbortController();
+      const cancel=()=>controller.abort();
+      sharedSignal.addEventListener("abort",cancel,{once:true});
       const timer=setTimeout(()=>controller.abort(),Math.min(30000,Math.max(5000,Number(policy.timeout_ms)||15000)));
       const send=()=>networkFetch(url.href,{...nativeOptions,method,body:body||undefined,headers,credentials:'same-origin',cache:'no-store',signal:controller.signal});
       try{
@@ -836,14 +912,10 @@
           payload,format,headers:responseHeaders(response),cursor,etag,
           url:url.href,validatedAt:Date.now(),accessed:Date.now()};
         checkData();await writeWindow(next,ctx,startEpoch,startDatasetEpoch);return {row:next};
-      }finally{clearTimeout(timer);}
+      }finally{clearTimeout(timer);sharedSignal.removeEventListener("abort",cancel);}
     };
-    if(!businessPending.has(key)){
-      const task=execute();businessPending.set(key,task);
-      task.finally(()=>{if(businessPending.get(key)===task)businessPending.delete(key);}).catch(()=>{});
-    }else stats.shared+=1;
     try{
-      const outcome=await businessPending.get(key);
+      const outcome=await shareRead(businessPending,key+'\n'+startEpoch+'\n'+startDatasetEpoch,signal,execute);
       if(outcome.contextChanged){
         throwIfAborted(signal);
         if(endingSession || partition(context||{})!==outcome.contextPartition)throw requestError('Permissions changed during this request. Search again.',409);
@@ -927,7 +999,7 @@
     try{channel?.close();}catch(_){}
     try{const db=await databaseFlight;db?.close();}catch(_){}
     databaseFlight=null;contextFlight=null;context=null;contextETag='';
-    window.fetch=networkFetch;
+    window.fetch=nativeFetch;
     delete window.ApexBrowserCache;
   }
   async function clearData(broadcast = true) {
@@ -951,7 +1023,7 @@
     const names = [...new Set(requested.filter(name => typeof name==='string' && (Object.hasOwn(FIELDS,name) || businessPolicies().some(policy=>policy.dataset===name))))];
     if(!names.length)return;
     for(const name of names)datasetEpochs.set(name,(datasetEpochs.get(name)||0)+1);
-    for(const queue of [pending,businessPending])for(const key of queue.keys())if(names.some(name=>key.includes(`\n${name}\n`)))queue.delete(key);
+    for(const queue of [pending,businessPending])for(const key of queue.keys())if(names.some(name=>key.includes(`\n${name}\n`))){queue.get(key)?.controller?.abort();queue.delete(key);}
     await sweep(row=>{
       let deployment=row.deployment;
       if(!deployment){try{deployment=JSON.parse(row.partition)[0];}catch(_){return false;}}

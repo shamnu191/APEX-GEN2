@@ -12,7 +12,7 @@ import json
 import math
 from urllib.parse import urlsplit
 
-from flask import current_app, has_request_context, request
+from flask import current_app, g, has_request_context, request
 from sqlalchemy import select
 from werkzeug.exceptions import HTTPException
 from werkzeug.routing import BuildError
@@ -131,13 +131,16 @@ def bootstrap(user, current_endpoint=None, *, modules=None):
                       for row in destinations]
     revision = hashlib.sha256(json.dumps(stable_catalog, sort_keys=True,
         separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+    instance = g.get('apex_verified_identity') if has_request_context() else None
+    owner_scope = hashlib.sha256(json.dumps(['0327',current_workspace(),instance,
+        str(user.id),int(getattr(user,'auth_version',1) or 1)]).encode()).hexdigest()
     _, page = _page_context()
     page_args = {"page": page} if page else {}
     return {
         "cache_schema": 2,
         # This revision is public UI metadata, never a session credential. A
         # global signout/password change advances it in the existing login flow.
-        "cache_scope": str(int(getattr(user, "auth_version", 1) or 1)),
+        "cache_scope": owner_scope,
         "catalog_revision": revision,
         "workspace": current_workspace(),
         "user_id": str(user.id),

@@ -185,6 +185,12 @@
     const headers=[...source.querySelectorAll('thead tr:last-child th')].map((th,i)=>({key:th.dataset.layoutColumn||String(i),label:text(th)}));
     const readRecords=()=>window.ApexSideCards.tableRecords(source,config).map(record=>{
       const {row,fields,val}=record;
+      if(config.kind==='receipts'&&row.dataset.source==='RAW_TRANSFER'){
+        // The common table uses shipping-specific labels for international deliveries.
+        const labels={shipment:'Dispatch',bl_no:'Source',po_dispatch:'Request',
+          shipment_qty:'Dispatched Qty',warehouse_arrival:'Dispatch Date'};
+        for(const [key,label] of Object.entries(labels))if(fields[key])fields[key].label=label;
+      }
       // A linked field can precede the record action in the source row.
       const action=row.querySelector('button[data-details-url]')||row.querySelector('button[data-whh-view]')||row.querySelector('a[href]');
       let url=action?.dataset.previewUrl||action?.dataset.detailsUrl;if(!url&&action?.dataset.whhView)url=document.querySelector('#whhPanel').dataset.baseUrl.replace(/\/$/,'')+'/'+encodeURIComponent(action.dataset.whhView)+'/details';
@@ -196,7 +202,7 @@
     const kpis=document.createElement('section');kpis.id='aurora-record-summary-'+config.kind;kpis.className='ar-kpis';kpis.setAttribute('aria-label','Record totals');
     if(config.kind==='procurement'&&config.sums.length)config.sums[0][0]=headers.find(h=>h.key==='total_qty')?.label||'Order Quantity';
     function pageSum(key){
-      if(config.kind!=='inventory'&&config.kind!=='movement'){
+      if(config.kind!=='inventory'&&config.kind!=='movement'&&config.kind!=='allocation'){
         return records.reduce((n,r)=>{const v=r.val(key).replace(/,/g,'');return /^-?\d+$/.test(v)?n+BigInt(v):n;},0n).toString();
       }
       const units=new Map();
@@ -247,15 +253,28 @@
     function remember(rec){try{window.ApexWorkspaceStorage.session.setItem('apex139RecordNavigation',JSON.stringify({actor:config.actor,workspace:document.querySelector('[data-page-navigation]')?.dataset.workspace||'',time:Date.now(),list:location.pathname+location.search,label:config.title,urls:records.filter(r=>r.action?.tagName==='A').map(r=>({url:new URL(r.action.href).pathname+new URL(r.action.href).search})),current:rec.action?.href}));}catch{}}
     async function select(index){
       const selectedRecord=records[index];
+      if(!selectedRecord||(index===current&&detail.getAttribute('aria-busy')==='true'&&controller&&!controller.signal.aborted))return;
       if(selectedRecord?.url){const selectedURL=new URL(selectedRecord.url,location.href),pageURL=new URL(location.href);pageURL.searchParams.set('queue_selected',selectedURL.pathname+selectedURL.search);history.replaceState(history.state,'',pageURL.pathname+pageURL.search);
         const nav=document.querySelector('[data-page-navigation]');if(nav){try{const key='apex141ListState:'+nav.dataset.actor+':'+nav.dataset.workspace;const saved=JSON.parse(window.ApexWorkspaceStorage.session.getItem(key)||'{}');saved[location.pathname]={url:location.pathname+location.search,time:Date.now()};window.ApexWorkspaceStorage.session.setItem(key,JSON.stringify(saved));}catch(_){}}}
       current=index;detail.classList.remove('drq-compact-host-0202');detail.setAttribute('aria-busy','true');detail.scrollTop=0;controller?.abort();controller=new AbortController();const ticket=++revision,rec=records[index];Object.values(rec.fields).forEach(f=>f.value=text(f.node));rec.statusText=text(rec.fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||rec.fields[config.status]?.node);
       list.querySelectorAll('.ar-record').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
-      detail.innerHTML=`<header class="ar-detail-head"><div><span class="ar-eyebrow">${esc(config.title)} · Record Details</span><h2>${esc(config.name?rec.val(config.name):rec.ref)}</h2><p class="ar-detail-subtitle">${esc(config.queue.map(rec.val).join(' · '))}</p></div><div class="ar-navigation"><button type="button" data-prev aria-label="Previous record" ${index===0?'disabled':''}>‹</button><button type="button" data-next aria-label="Next record" ${index===records.length-1?'disabled':''}>›</button></div></header>${rec.statusText?`<p><span class="ar-pill ${esc(rec.statusClass)}">${esc(rec.statusText)}</span></p>`:''}${config.facts.length?facts(config.facts.filter(k=>rec.fields[k]).map(k=>[rec.fields[k].label,rec.fields[k].value])):''}<div class="ar-tabs" role="tablist" aria-label="Record sections"><button type="button" role="tab" id="arOverviewTab" aria-selected="true" aria-controls="arOverview">Overview</button><button type="button" role="tab" id="arMetadataTab" aria-selected="false" aria-controls="arMetadata">All Record Fields</button></div><div class="ar-detail-body"><div role="tabpanel" id="arOverview" aria-labelledby="arOverviewTab">${window.ApexPreview?.skeletonHTML()||'<div class="ar-loading" role="status">Loading record details…</div>'}</div><div role="tabpanel" id="arMetadata" aria-labelledby="arMetadataTab" hidden><div class="ar-metadata">${Object.entries(rec.fields).filter(([k])=>k!=='action').map(([,f])=>fact(f.label,f.value)).join('')}</div></div></div>`;
+      detail.innerHTML=`<header class="ar-detail-head"><div><span class="ar-eyebrow">${esc(config.title)} · Record Details</span><h2>${esc(config.name?rec.val(config.name):rec.ref)}</h2><p class="ar-detail-subtitle">${esc((config.kind==='allocation'?['receipt','good_qty']:config.queue).map(rec.val).join(' · '))}</p></div><div class="ar-navigation"><button type="button" data-prev aria-label="Previous record" ${index===0?'disabled':''}>‹</button><button type="button" data-next aria-label="Next record" ${index===records.length-1?'disabled':''}>›</button></div></header>${rec.statusText?`<p><span class="ar-pill ${esc(rec.statusClass)}">${esc(rec.statusText)}</span></p>`:''}${config.facts.length?facts(config.facts.filter(k=>rec.fields[k]).map(k=>[rec.fields[k].label,rec.fields[k].value])):''}<div class="ar-tabs" role="tablist" aria-label="Record sections"><button type="button" role="tab" id="arOverviewTab" aria-selected="true" aria-controls="arOverview">Overview</button><button type="button" role="tab" id="arMetadataTab" aria-selected="false" aria-controls="arMetadata">All Record Fields</button></div><div class="ar-detail-body"><div role="tabpanel" id="arOverview" aria-labelledby="arOverviewTab">${window.ApexPreview?.skeletonHTML()||'<div class="ar-loading" role="status">Loading record details…</div>'}</div><div role="tabpanel" id="arMetadata" aria-labelledby="arMetadataTab" hidden><div class="ar-metadata">${Object.entries(rec.fields).filter(([k])=>k!=='action').map(([,f])=>fact(f.label,f.value)).join('')}</div></div></div>`;
       detail.querySelector('[data-prev]').onclick=()=>select(index-1);detail.querySelector('[data-next]').onclick=()=>select(index+1);detail.append(renderActions(rec));
       const tabs=[...detail.querySelectorAll('[role=tab]')];function show(tab){tabs.forEach(b=>{const on=b===tab;b.setAttribute('aria-selected',String(on));detail.querySelector('#'+b.getAttribute('aria-controls')).hidden=!on;});}tabs.forEach((b,i)=>{b.onclick=()=>show(b);b.onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const n=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length;tabs[n].focus();show(tabs[n]);}};});
       const host=detail.querySelector('#arOverview');const activeController=controller;let timedOut=false;const timeout=setTimeout(()=>{timedOut=true;activeController.abort();},30000);
       try{
+        const rawPreview=config.kind==='receipts'&&rec.row.querySelector('template[data-raw-receiving]');
+        if(rawPreview){
+          host.replaceChildren(rawPreview.content.cloneNode(true));
+          return;
+        }
+        // Read-only users can review the same receipt and batches without opening the edit route.
+        const snapshot=config.kind==='allocation'&&rec.row.querySelector('template[data-allocation-preview]');
+        if(snapshot){
+          const view=renderPage(snapshot.innerHTML,config.kind);
+          host.innerHTML=view.summary+view.detail;
+          return;
+        }
         if(!rec.url){detail.setAttribute('aria-busy','false');host.innerHTML='<p class="ar-note">Use the record fields above to review this entry.</p>';return;}
         const url=new URL(safe(rec.url));if(config.kind==='summary'||config.kind==='analysis'){new URLSearchParams(location.search).forEach((v,k)=>url.searchParams.set(k,v));url.searchParams.set('_stock','0');}
         const response=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,signal:controller.signal,headers:{'X-Requested-With':'XMLHttpRequest','X-APEX-Preview':'record'}});if(!response.ok)throw Error(`Record details could not be loaded (HTTP ${response.status}). Retry or open the full record.`);if(response.redirected)throw Error('Your session has expired. Sign in again to view this record.');

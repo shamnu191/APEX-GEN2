@@ -83,9 +83,13 @@ def init_databases(app):
         with connection.cursor() as cursor:
             cursor.execute("select to_regclass('public.apex_database_identity')")
             if cursor.fetchone()[0]:
-                cursor.execute('select workspace from apex_database_identity where id=1')
+                cursor.execute('select workspace, instance_id::text, current_database() from public.apex_database_identity where id=1')
                 row=cursor.fetchone()
-                if not row or row[0]!=target():
+                check=app.extensions.get('apex_schema_check')
+                if not row or row[0]!=target() or (check and
+                        ((check.instance and row[1]!=check.instance) or row[2]!=check.database)):
+                    if check:
+                        check.invalidate()
                     connection.rollback()
                     raise RuntimeError('The configured database belongs to the other application. No application operation was run.')
         connection.rollback()
@@ -93,7 +97,11 @@ def init_databases(app):
     def require_runtime_identity():
         from flask import request
         if request.endpoint in {'static','versioned_static'}:return
-        with own_engine.connect() as connection:database_identity(connection,target())
+        # Combined requests have already passed this engine's pinned
+        # instance, database name, workspace and migration check.
+        if not g.get('apex_verified_identity'):
+            with own_engine.connect() as connection:
+                database_identity(connection,target())
         g.database_owner_verified=True
     # No second engine or second database credentials exist in either runtime.
     @app.teardown_request

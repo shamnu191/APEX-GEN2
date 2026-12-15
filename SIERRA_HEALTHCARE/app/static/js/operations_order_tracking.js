@@ -23,13 +23,20 @@
   document.getElementById('opsResetColumns')?.addEventListener('click',()=>document.querySelectorAll('#opsColumnList input').forEach(el=>el.checked=el.disabled||defaults.includes(el.value)));
   document.getElementById('opsApplyColumns')?.addEventListener('click',()=>{const keys=[...document.querySelectorAll('#opsColumnList input:checked')].map(el=>el.value);applyColumns(keys.length?keys:defaults,true,false);columnPanel.hidden=true;});
 
-  // Same existing export endpoint and query contract, presented by the ERP chooser.
+  // Preserve the displayed sort across both scopes and exclude pagination.
   document.getElementById('opsExportButton')?.addEventListener('click',event=>{
     event.stopPropagation();closePopovers(null);
     const filtered=new URL(window.OPS_EXPORT_URL,location.origin),full=new URL(window.OPS_EXPORT_URL,location.origin);
-    new URLSearchParams(location.search).forEach((value,key)=>{if(!['page','columns','mode','scope'].includes(key))filtered.searchParams.set(key,value);});
+    new URLSearchParams(location.search).forEach((value,key)=>{
+      if(!['page','po_page','item_page','columns','mode','scope'].includes(key))filtered.searchParams.set(key,value);
+      if(['sort','dir','queue_order'].includes(key))full.searchParams.set(key,value);
+    });
+    const view=document.querySelector('.operations-fullscreen-shell')?'full':'split';
+    for(const url of [filtered,full])url.searchParams.set('view',view);
     filtered.searchParams.set('scope','filtered');full.searchParams.set('scope','full');
-    window.erpExcelExport.choose({filtered:filtered.toString(),full:full.toString(),trigger:event.currentTarget});
+    window.erpCsvDownload.choose({filtered:filtered.href,full:full.href,trigger:event.currentTarget,
+      filteredDescription:'All matching order lines across every page.',
+      fullDescription:'All Sales Order lines you can access.'});
   });
   document.addEventListener('click',e=>{if(!e.target.closest('.ops-popover-wrap'))closePopovers(null);});
 

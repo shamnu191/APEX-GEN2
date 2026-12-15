@@ -46,6 +46,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("locations", "Location Master", "MASTER DATA"),
     PermissionDefinition("inventory", "Inventory", "WAREHOUSE"),
     PermissionDefinition("direct_stock_entry", "Direct Stock Entry", "WAREHOUSE"),
+    PermissionDefinition("raw_delivery_request", "Raw Material Delivery Request", "WAREHOUSE"),
     PermissionDefinition("pending_allocation", "Pending Allocation", "WAREHOUSE"),
     PermissionDefinition("warehouse_stock_holdings", "Holded Stock by Warehouse", "WAREHOUSE"),
     PermissionDefinition("warehouse_holding_create", "Warehouse Holding — Create", "WAREHOUSE"),
@@ -235,6 +236,10 @@ _policy("inventory.add_receipt", view=("direct_stock_entry",), edit=("direct_sto
 _policy("inventory.lookup_items", get_edit=("direct_stock_entry", "inventory"))
 _policy("inventory.lookup_item_suppliers", get_edit=("direct_stock_entry", "inventory"))
 _policy("inventory.lookup_picker_items", get_edit=("direct_stock_entry", "inventory"))
+_policy("raw.delivery", view=("raw_delivery_request",), edit=("raw_delivery_request",))
+_policy("raw.mapping", get_edit=("raw_delivery_request",), edit=("raw_delivery_request",))
+_policy("raw.receipt", view=("warehouse_receipt",), edit=("warehouse_receipt",))
+_policy("raw.locations", get_edit=("warehouse_receipt",))
 for ep in ("inventory.pending_allocation",):
     _policy(ep, view=("pending_allocation",))
 for ep in ("inventory.allocate_direct_batch_route", "inventory.allocate_pending_line", "inventory.allocate_pending_batch"):
@@ -461,6 +466,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("locations", "locations.list_locations"),
         ("inventory", "inventory.list_inventory"),
         ("direct_stock_entry", "inventory.add_receipt"),
+        ("raw_delivery_request", "raw.delivery"),
         ("pending_allocation", "inventory.pending_allocation"),
         ("warehouse_receipt", "warehouse_receipts.list_receipts"),
         ("warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings"),
@@ -600,7 +606,8 @@ for _ep in ('flow.procurement_preview','flow.procurement_submit'):_policy(_ep,ed
 _policy('flow.delivery_destinations',view=('flow_shipping',))
 
 
-_policy('flow.production_booking',view=('flow_production','flow_planner'),edit=('flow_production','flow_planner'))
+_booking_editors=('flow_production','flow_planner','factory_order_requests','factory_confirmed_orders')
+_policy('flow.production_booking',get_edit=_booking_editors, edit=_booking_editors)
 _policy('flow.production_order',view=('flow_production',),edit=('flow_production',))
 _policy('flow.production_ui_data',view=('flow_production',))
 _policy('flow.quality_ui_data',view=('flow_quality',))
@@ -618,3 +625,5 @@ _policy('flow.production_extra_stock',get_edit=('flow_production',))
 _policy('flow.shipping_positions',get_edit=('flow_shipping',))
 _policy('flow.shipping_connect',get_edit=('flow_shipping',),edit=('flow_shipping',))
 _policy('flow.shipping_detail',view=('flow_shipping','flow_dispatched'),edit=('flow_shipping',))
+_policy('flow.shipping_review',get_edit=('flow_shipping',),edit=('flow_shipping',))
+_policy('flow.shipping_dispatch',edit=('flow_shipping',))

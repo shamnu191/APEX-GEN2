@@ -177,11 +177,13 @@ def process_pending_new_pos():
 def dispatch_before_business_request():
     """Called after successful isolated authentication, before User hydration.
 
+    The independent notification poll handles pending delivery. Never put
+    this optional batch on Home or its widget requests.
     Do not resolve current_user here: its loader is the caller. No business
     session is committed, rolled back, closed or queried by this callback.
     """
     if (has_request_context() and request.method == 'GET'
-            and (request.endpoint or '').startswith(('home.', 'notifications.'))):
+            and (request.endpoint or '').startswith('notifications.')):
         process_pending_new_pos()
 
 

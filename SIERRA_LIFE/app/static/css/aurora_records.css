@@ -34,3 +34,48 @@ body.apex-ref-ui .ar-filter form>label>span{min-height:14px;line-height:1.4}
 
 /* Batch/location read pages: compact numeric size control at bottom right. */
 .inventory-batch-pagination{display:flex;align-items:center;justify-content:flex-end;gap:.5rem;flex-wrap:wrap;padding:.6rem 0}.inventory-batch-pagination>span{margin-right:auto;font-size:.8rem}.inventory-batch-pagination label{display:flex;align-items:center;gap:.35rem;font-size:.8rem}.inventory-batch-pagination input{width:4.5rem;padding:.3rem}.inventory-batch-browser [data-location-host]{padding:.6rem;border-left:2px solid var(--border-color,#d8e0e8)}.inventory-batch-browser td{vertical-align:middle}
+
+/* Pending Allocation uses the standard card grid. Let long names and receipt
+   references increase the row height within the user's preferred widths. */
+body.apex-ref-ui .ar-workspace[data-kind="allocation"] .sc-split .sc-list > .sc-record {
+  height: auto !important;
+  max-height: none !important;
+  grid-template-rows: auto !important;
+}
+body.apex-ref-ui .ar-workspace[data-kind="allocation"] .sc-split :is(.sc-fields-viewport,.sc-asn-info) {
+  height: auto;
+}
+body.apex-ref-ui .ar-workspace[data-kind="allocation"] .sc-split .sc-record :is(.sc-asn-field[data-card-field="item"],.sc-asn-field[data-card-field="receipt"]) > span,
+body.apex-ref-ui .ar-workspace[data-kind="allocation"] :is(.ar-detail-head h2,.ar-detail-subtitle,.ar-fact strong,.sc-allocation-identity),
+#pendingLineAllocationPage .allocation-source-summary strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-height: none;
+}
+body.apex-ref-ui .ar-workspace[data-kind="allocation"] .sc-allocation-identity {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  color: var(--apex-text);
+  font-size: var(--sc-card-font,11px);
+  font-weight: 650;
+}
+body.apex-ref-ui .ar-workspace[data-kind="allocation"] .apex-queue-sort-head .apex-queue-order select {
+  width: auto !important;
+  min-width: 92px !important;
+  max-width: none;
+  padding-inline: 8px !important;
+}
+body.apex-ref-ui .sc-split .sc-list[data-wrap-allocation] .sc-asn-info {
+  width: 100%;
+  grid-template-columns: minmax(0,1fr) auto;
+}
+body.apex-ref-ui .sc-split .sc-list[data-wrap-allocation] .sc-asn-field[data-card-field="item"] {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  padding-inline: 0;
+  border-inline: 0;
+}
+body.apex-ref-ui .sc-split .sc-list[data-wrap-allocation] .sc-asn-field[data-card-field="good_qty"] {
+  grid-column: 2;
+  grid-row: 1;
+}

@@ -11,6 +11,23 @@ from ...extensions import db
 from ...core.timezone import utcnow
 
 
+class DispatchConfirmation(db.Model):
+    """One reviewed confirmation, with canonical per-PO dispatch identities.
+
+    This is an idempotency/audit boundary, never an inventory balance. The
+    existing Ready, Dispatch and stock movement rows remain authoritative.
+    """
+    __tablename__ = 'flow_dispatch_confirmation'
+    id = Column(BigInteger, Identity(), primary_key=True)
+    request_key = Column(String(80), nullable=False, unique=True)
+    payload_sha256 = Column(String(64), nullable=False)
+    actor_id = Column(BigInteger, ForeignKey('users.id'), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    __table_args__ = (
+        CheckConstraint('length(request_key) BETWEEN 16 AND 80', name='ck_flow_dispatch_confirmation_key'),
+    )
+
+
 class Load(db.Model):
     __tablename__ = 'flow_load'
     __table_args__ = (
@@ -26,6 +43,7 @@ class Load(db.Model):
     work_id = Column(BigInteger, ForeignKey('flow_work.id'), nullable=False)
     ready_id = Column(BigInteger, ForeignKey('ready_to_ship.id'), unique=True, nullable=False)
     dispatch_id = Column(BigInteger, ForeignKey('purchase_order_dispatches.id'), unique=True)
+    confirmation_id = Column(BigInteger, ForeignKey('flow_dispatch_confirmation.id'), index=True)
     delivery_request_id = Column(BigInteger, ForeignKey('flow_delivery_request.id'), index=True)
     destination_warehouse_id = Column(BigInteger)
     version = Column(BigInteger, nullable=False)
@@ -71,7 +89,12 @@ class LoadLine(db.Model):
     rejected = Column(BigInteger, nullable=False, default=0)
     issue = Column(Text)
     ready_line = relationship('ReadyToShipLine')
-    picks = relationship('LoadPick', order_by='LoadPick.id')
+    picks = relationship('LoadPick', order_by='LoadPick.id', lazy='selectin')
+
+    @property
+    def current_qty(self):
+        """Original staging less explicitly re-attributed prepared quantities."""
+        return sum(pick.current_qty for pick in self.picks)
 
 
 class LoadPick(db.Model):
@@ -85,6 +108,12 @@ class LoadPick(db.Model):
     allocation_id = Column(BigInteger, ForeignKey('flow_batch_allocation.id'), index=True, nullable=False)
     qty = Column(BigInteger, nullable=False)
     positions = relationship('LoadPickPosition', order_by='LoadPickPosition.id')
+    transfers = relationship('PreparedPickTransfer', foreign_keys='PreparedPickTransfer.source_pick_id',
+                             lazy='selectin', order_by='PreparedPickTransfer.id')
+
+    @property
+    def current_qty(self):
+        return self.qty - sum(row.qty for row in self.transfers)
 
 
 class LoadPickPosition(db.Model):
@@ -95,5 +124,43 @@ class LoadPickPosition(db.Model):
     position_id = Column(BigInteger, ForeignKey('inventory_receipt_locations.id'), nullable=False, index=True)
     qty = Column(BigInteger, nullable=False)
     position = relationship('InventoryReceiptLocation')
+    releases = relationship('PreparedPositionRelease', lazy='selectin', order_by='PreparedPositionRelease.id')
     __table_args__ = (UniqueConstraint('pick_id', 'position_id', name='uq_flow_load_pick_position'),
                      CheckConstraint('qty>0'))
+
+    @property
+    def current_qty(self):
+        return self.qty - sum(row.qty for row in self.releases)
+
+
+class PreparedPickTransfer(db.Model):
+    """Exact prepared quantity moved to a subsequent confirmed dispatch pick.
+
+    The original pick and source selection are retained. Its canonical Ready
+    release records the reduced reservation; the target pick records the actual
+    dispatch. Unselected quantities and their identities remain unchanged.
+    """
+    __tablename__ = 'flow_prepared_pick_transfer'
+    id = Column(BigInteger, Identity(), primary_key=True)
+    source_pick_id = Column(BigInteger, ForeignKey('flow_load_pick.id'), nullable=False, index=True)
+    target_pick_id = Column(BigInteger, ForeignKey('flow_load_pick.id'), nullable=False, index=True)
+    ready_release_id = Column(BigInteger, ForeignKey('ready_to_ship_releases.id'), nullable=False, index=True)
+    qty = Column(BigInteger, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    __table_args__ = (
+        UniqueConstraint('source_pick_id', 'target_pick_id', name='uq_flow_prepared_pick_transfer'),
+        CheckConstraint('qty>0 AND source_pick_id<>target_pick_id', name='ck_flow_prepared_pick_transfer'),
+    )
+
+
+class PreparedPositionRelease(db.Model):
+    """Permanent release of a selected part of an older position reservation."""
+    __tablename__ = 'flow_prepared_position_release'
+    id = Column(BigInteger, Identity(), primary_key=True)
+    transfer_id = Column(BigInteger, ForeignKey('flow_prepared_pick_transfer.id'), nullable=False, index=True)
+    source_position_id = Column(BigInteger, ForeignKey('flow_load_pick_position.id'), nullable=False, index=True)
+    qty = Column(BigInteger, nullable=False)
+    __table_args__ = (
+        UniqueConstraint('transfer_id', 'source_position_id', name='uq_flow_prepared_position_release'),
+        CheckConstraint('qty>0', name='ck_flow_prepared_position_release'),
+    )

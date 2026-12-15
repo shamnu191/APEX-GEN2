@@ -51,6 +51,9 @@ def approved_aisle_clause():
 
 def destination_location_clause(warehouse, *, relocation: bool = False, receipt: bool = False):
     """Keep the prior rack/rackless scopes and add eligible saved aisle IDs."""
+    from ..warehouses.destinations import protected_quarantine
+    if protected_quarantine(warehouse):
+        return false()
     scope = and_(Location.warehouse_id == warehouse.id, Location.is_active.is_(True))
     rack_position = and_(Location.location_kind == LOCATION_KIND_PHYSICAL,
                          Location.rack.is_not(None), Location.level.is_not(None))

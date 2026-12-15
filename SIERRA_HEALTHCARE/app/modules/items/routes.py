@@ -104,16 +104,20 @@ def _load_preview(token: str) -> list[dict]:
 
 
 def _item_payload(item: Item, *, can_edit: bool) -> dict:
+    from apex_runtime.product_supplier import matches_catalog
     return {
-        "id": item.id,
+        "id": str(item.id),
+        "stock_uom": item.stock_uom, "stock_label": stock_label(item.stock_uom), "stock_confirmed":item.stock_confirmed,
+        "factory_order_uom": item.factory_order_uom,
+        "catalog_product": bool(item.supplier and matches_catalog(item.supplier.name)),
         "item_ref": item.item_ref,
         "item_code": item.item_code,
         "nupco_code": item.nupco_code,
         "item_name": item.item_name,
         "item_type": item.item_type_master.code if item.item_type_master else item.item_type,
-        "item_type_id": item.item_type_id,
+        "item_type_id": str(item.item_type_id) if item.item_type_id else None,
         "item_type_name": item.item_type_master.name if item.item_type_master else item.item_type,
-        "supplier_id": item.supplier_id,
+        "supplier_id": str(item.supplier_id),
         "supplier_name": item.supplier.name if item.supplier else item.manufacturer,
         "supplier_email": item.supplier.email if item.supplier else item.email,
         "supplier_rep_name": item.supplier.rep_name if item.supplier and item.supplier.rep_name else "",
@@ -166,6 +170,35 @@ def list_items():
     )
 
 
+from apex_runtime.stock_units import catalog as stock_catalog, label as standard_label
+from sqlalchemy import text as unit_query
+
+def stock_label(code):
+    if str(code).startswith('CUS-'):
+        from flask import g
+        names=getattr(g,'_stock_custom_names',{})
+        if code not in names:
+            names[code]=db.session.scalar(unit_query("SELECT name FROM stock_custom_units WHERE code=:code"),dict(code=code)) or code
+            g._stock_custom_names=names
+        return names[code]
+    return standard_label(code)
+
+@bp.context_processor
+def stock_context():
+    return dict(stock_label=stock_label,stock_common=list(stock_catalog()[0].items())[:16],
+        raw_type_ids=[str(i) for i in db.session.scalars(select(ItemType.id).where(ItemType.raw_material))])
+
+@bp.get("/lookup/stock-units")
+@login_required
+@item_view_required
+def stock_lookup():
+    from itertools import islice
+    q=request.args.get('q','')[:100].strip().casefold()
+    entries=list(islice(([code,name] for code,(name,index) in stock_catalog()[0].items()
+        if q in index),40))
+    custom=db.session.execute(unit_query("SELECT code,name FROM stock_custom_units WHERE strpos(identity_key,:q)>0 ORDER BY id LIMIT 10"),dict(q=q))
+    return dict(rows=entries+[[c,n+' — Custom'] for c,n in custom])
+
 @bp.get("/lookup/item-types")
 @login_required
 @item_edit_required
@@ -183,6 +216,7 @@ def lookup_item_types():
 @login_required
 @item_edit_required
 def lookup_suppliers():
+    from apex_runtime.product_supplier import matches_catalog
     q = request.args.get("q", "").strip()
     if not q:
         return jsonify(results=[])
@@ -194,7 +228,7 @@ def lookup_suppliers():
         ).order_by(Supplier.name.asc(), Supplier.id.asc()).limit(20)
     ).scalars())
     return jsonify(results=[{
-        "supplier_id": row.id, "supplier_ref": row.supplier_ref, "supplier_name": row.name,
+        "supplier_id": str(row.id), "catalog_product": matches_catalog(row.name), "supplier_ref": row.supplier_ref, "supplier_name": row.name,
         "supplier_email": row.email, "rep_name": row.rep_name or "", "contact_number": row.contact_number or "", "address": row.address or "",
     } for row in rows])
 
@@ -217,6 +251,7 @@ def add_item():
                 item_name=form.item_name.data,
                 item_type_id=form.item_type_id.data,
                 supplier_id=form.supplier_id.data,
+                stock_uom=request.form.get("stock_uom"), factory_order_uom=request.form.get("factory_order_uom"),
                 product_image_path=saved_image,
             )
             flash(f"Item {item.item_ref} created successfully.", "success")
@@ -274,6 +309,7 @@ def update_item_popup(item_id: int):
             item_name=data.get("item_name"),
             item_type_id=data.get("item_type_id", item.item_type_id),
             supplier_id=data.get("supplier_id", item.supplier_id),
+            stock_uom=data.get("stock_uom"), factory_order_uom=data.get("factory_order_uom"),
             is_active=item.is_active if "is_active" not in data else _parse_boolean(data.get("is_active")),
             edit_reason=data.get("edit_reason"),
         )
@@ -319,6 +355,7 @@ def edit_item(item_id: int):
             item_name=request.form.get("item_name"),
             item_type_id=request.form.get("item_type_id", item.item_type_id),
             supplier_id=request.form.get("supplier_id", item.supplier_id),
+            stock_uom=request.form.get("stock_uom"), factory_order_uom=request.form.get("factory_order_uom"),
             is_active=item.is_active,
             edit_reason=request.form.get("edit_reason"),
         )
@@ -485,6 +522,7 @@ def export_items():
             item.item_code,
             item.nupco_code,
             item.item_name,
+            item.stock_uom, item.factory_order_uom,
             item.item_type_master.code if item.item_type_master else item.item_type,
             item.supplier.name if item.supplier else item.manufacturer,
             item.supplier.email if item.supplier else item.email,
@@ -500,6 +538,7 @@ def export_items():
             "Item Code",
             "NUPCO Code",
             "Item Name",
+            "Stock UOM", "Factory Order UOM",
             "Item Type",
             "Supplier",
             "Supplier Email (Current)",

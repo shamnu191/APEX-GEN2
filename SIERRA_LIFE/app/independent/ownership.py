@@ -100,6 +100,7 @@ def controlled_material_projection(*, read_refresh=False):
         'inventory.allocate_direct_batch_route': 'pending_allocation',
         'inventory.allocate_pending_batch': 'pending_allocation',
         'inventory.allocate_pending_line': 'pending_allocation',
+        'raw.receipt': 'warehouse_receipt',
         'warehouse_receipts.confirm_receipt': 'warehouse_receipt',
         'warehouse_receipts.confirm_allocation': 'warehouse_receipt',
         'warehouse_map.relocate_stock_api': 'inventory',

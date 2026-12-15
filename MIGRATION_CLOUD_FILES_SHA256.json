@@ -219,9 +219,19 @@
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261213_0318_inventory_batches.py": "a9c2e86a4ff2ed36cc2769c69207b111399637905f798e36667c92d2692ba6ba",
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261214_0321_gl_asn.py": "3914fe49d74286c7edf70b9381da1c727f3e10eb88180b15f5f867e96eb2ab07",
   "SIERRA_HEALTHCARE/migrations_cloud/versions/20261214_0321_schedule_lines.py": "6c704546f712633f0d3e6dfa8521360923ec155ffc7adb0bc4a6078f5aad8a51",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261214_0323_dispatch.py": "abe66e1590ed3fc6f596ee87e621424492c62146ef190c2226707ab2d43a8f2d",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261215_0325_catalog.py": "f92057d51360e933abdbac0bd3efd4764d1a4ff12d1f9a0d4408a76385cad9e9",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261215_0325_raw.py": "2d3ef0c4ca540805a402bda17312d03ed8dc0f4886d89a6706d538cab3878f41",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261215_0326_catalog.py": "12aeb4a75adcacc46ffa7a3e6e448f2c941915908da3e5109e1203f83f73cff9",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261215_0327_perf.py": "d4a17cef5f473cd39486af08b1b7e730972b6f77c6deb96964879a9b71975ed2",
+  "SIERRA_HEALTHCARE/migrations_cloud/versions/20261215_0328_stock.py": "7d21750cfb300d46dab487ef3bd7fec70d81a4c5089600ae97d5f7da5f19c615",
   "apex_runtime/access_migration_0295.py": "98e32614a2a301b2837094c65157b0730c29ce03876a5477a1034bc084b1c577",
+  "apex_runtime/attention_0327.py": "545e3ff7686fc798ca8477fb3276410a8855e51bdcea52cdd74599a69ce20749",
   "apex_runtime/business_cache_migration_0304.py": "ca3966731e0e0cc3a5fc07630bb6cc0a441c780c454befbb6a9e9f8280819dec",
   "apex_runtime/catalog_data/access_0295.json": "86dfd8168a4daca3bb07cf1d1c6807df9ca8f315d7de5e481deb00bebd7513c8",
   "apex_runtime/catalog_data/business_cache_sources_0304.json": "6039eafcfeef31eef6bfb1c8af1fdf3c1e8e7afd3ab3b4aa7d49852852b7def5",
-  "apex_runtime/pairing_migration_0305.py": "83b94520849d93b43e1ac0cf0dbc14bda7f0c26d84b264e14af66e661c8785e9"
+  "apex_runtime/pairing_migration_0305.py": "83b94520849d93b43e1ac0cf0dbc14bda7f0c26d84b264e14af66e661c8785e9",
+  "apex_runtime/performance_0327.py": "3e7a694fdc892025365667089feffc54970c596dc73e44fc440ebe4e9969d85a",
+  "apex_runtime/report_indexes_0327.py": "38251e3ad634fe60193605349c782fc370e011a41013560dbb93008451710c47",
+  "apex_runtime/stock_projection_0327.py": "9453384fefc2f7288f5e252f776990b23b287da065f695b83af07e5c3b25c1b1"
 }

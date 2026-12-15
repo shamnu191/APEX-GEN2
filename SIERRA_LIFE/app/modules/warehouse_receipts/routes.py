@@ -16,6 +16,7 @@ from SIERRA_LIFE.app.modules.locations.models import Location, LOCATION_KIND_PHY
 from SIERRA_LIFE.app.modules.locations.display import format_location_display, location_display_name
 from SIERRA_LIFE.app.modules.locations.selection import destination_location_clause, search_tokens
 from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
+from ..warehouses.destinations import destination_warehouse_clause, protected_quarantine
 from SIERRA_LIFE.app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, sfda_status_label
 from SIERRA_LIFE.app.modules.inventory.balances import inventory_location_balance_subquery
 from SIERRA_LIFE.app.modules.shipments.models import SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_CLEARED_PORT, SHIPMENT_RECEIVED_WAREHOUSE, ShipmentLine, ShipmentLineBatch, WarehouseReceipt
@@ -279,7 +280,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         "receipts": _receipt_history(all_receipts, can_allocate=False),
         "warehouses": [
             {"id": int(row.id), "code": row.warehouse_code, "name": row.warehouse_name}
-            for row in db.session.execute(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code.asc(),Warehouse.id.asc())).scalars()
+            for row in db.session.execute(select(Warehouse).where(destination_warehouse_clause()).order_by(Warehouse.warehouse_code.asc(),Warehouse.id.asc())).scalars()
         ],
     }
 
@@ -330,7 +331,7 @@ def lookup_locations():
     if warehouse_id is None or warehouse_id <= 0:
         return jsonify({"ok": False, "message": "Select a receiving Warehouse."}), 400
     warehouse = db.session.get(Warehouse, warehouse_id)
-    if warehouse is None or not warehouse.is_active:
+    if warehouse is None or not warehouse.is_active or protected_quarantine(warehouse):
         return jsonify({"ok": False, "message": "Select an active receiving Warehouse."}), 400
     data = location_lookup_page(warehouse, query=request.args.get("q", ""),
                                page=request.args.get("page", 1, type=int), receipt=True)

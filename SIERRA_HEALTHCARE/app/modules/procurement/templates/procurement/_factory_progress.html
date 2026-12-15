@@ -3,7 +3,7 @@
 {% macro uom(row) -%}{{ ft(row.unit or row.uom or '—') }}{%- endmacro %}
 {% macro label(value) -%}{{ ft(value|replace('_',' ')|title) }}{%- endmacro %}
 {% macro product(row) -%}
-  <strong>{{ row.name }}</strong><small><bdi>{{ row.number }} · {{ row.code }}</bdi> · {{ uom(row) }}</small>
+  <strong>{{ row.name }}</strong><small><bdi>{% if row.item_line_reference %}{{row.item_line_reference}} · {% endif %}{{ row.number }} · {{ row.code }}</bdi> · {{ uom(row) }}</small>
 {%- endmacro %}
 {% macro csrf(id) -%}
   <input id="{{id}}-csrf" type="hidden" name="csrf_token" value="{{csrf_token()}}">
@@ -25,10 +25,10 @@
   {% endif %}
 {% endmacro %}
 <section dir="{{ 'rtl' if factory_rtl else 'ltr' }}" lang="{{ 'ar' if factory_rtl else 'en' }}" class="hc-factory" id="{{root}}"
-         data-customer-po="{{po.id}}" data-customer-stage="{{customer_stage}}" data-customer-label="{{label(customer_stage)}}" data-history-title="{{ft('Order details and history')}}" data-factory-revision="{{progress.updated_at.isoformat()}}" data-factory-refresh="{{url_for('procurement.factory_delivery_view',po_id=po.id,mode=mode,delivery_page=delivery_page,delivery_size=delivery_size)}}">
+         data-customer-po="{{po.id}}" data-customer-stage="{{customer_stage}}" data-customer-label="{% for part in card_parts %}{{ft(part)}}{{' · ' if not loop.last}}{% endfor %}" data-history-title="{{ft('Order details and history')}}" data-factory-revision="{{panel_revision}}" data-factory-refresh="{{url_for('procurement.factory_delivery_view',po_id=po.id,mode=mode,delivery_page=delivery_page,delivery_size=delivery_size)}}">
   <header class="hc-reference">
     <strong>{{ft('Factory PO')}} · <bdi>{{ snapshot.parent if snapshot else ft('Order sent') }}</bdi></strong>
-    {% if snapshot %}<span data-factory-state>{{label(customer_stage)}}</span>{% endif %}
+    {% if snapshot %}<span data-factory-state>{% for part in card_parts %}{{ft(part)}}{{' · ' if not loop.last}}{% endfor %}</span>{% endif %}
     {% if mode=='full' %}
     <form id="{{root}}-language" data-factory-language method="post" action="{{url_for('procurement.factory_language',po_id=po.id)}}">
       {{csrf(root ~ '-language')}}
@@ -37,21 +37,43 @@
     {% endif %}
   </header>
   <span id="{{root}}-message" role="status" data-factory-message></span>
-  {% if not snapshot %}{{ft('Waiting for the factory to acknowledge the order.')}}
-  {% else %}
-    {% if not fresh %}<p>{{ft('Last acknowledged factory revision')}} {{progress.issued_version}}. {{ft('Decisions are unavailable on this revision.')}}</p>
-    {% elif proposals and not own %}<p>{{ft('Only the original authorized requester can decide on the current order.')}}</p>{% endif %}
-
-    {% if tracked %}
-    <ol class="hc-lifecycle" id="{{root}}-cycle" aria-label="{{ft('Progress')}}">
+  {% if fresh %}
+    <ol class="hc-lifecycle hc-production" id="{{root}}-cycle" aria-label="{{ft('Progress')}}">
       {% for key,stage in stages %}
-      <li id="{{root}}-cycle-{{key}}" class="{{'hc-observed' if totals.values()|selectattr(key)|list}}">
+      <li id="{{root}}-cycle-{{key}}" class="{{'hc-observed' if totals.values()|selectattr(key)|list or (not snapshot and key=='waiting')}}">
         <span>{{ft(stage)}}</span>
         {% for unit,values in totals.items() %}<b><bdi>{{amount(values[key])}}</bdi> {{ft(unit)}}</b>{% endfor %}
       </li>
       {% endfor %}
     </ol>
+    {% if cycle_rows %}
+    <div class="hc-table-wrap"><table class="erp-table hc-table hc-production-lines" id="{{root}}-production-lines">
+      <thead><tr><th>{{ft('Item')}}</th><th>{{ft('Order Total')}}</th>
+        {% for key,stage in stages %}<th>{{ft(stage)}}</th>{% endfor %}
+        <th>{{ft('Received')}}</th>
+      </tr></thead>
+      <tbody>
+        {% for row in cycle_rows %}
+        <tr id="{{root}}-production-line-{{row.line_id}}">
+          <td data-caption="{{ft('Item')}}">{{product(row)}}</td>
+          <td data-caption="{{ft('Order Total')}}"><strong>{{amount(row.total)}}</strong></td>
+          {% for key,stage in stages %}<td data-caption="{{ft(stage)}}">{{amount(row[key])}}</td>{% endfor %}
+          <td data-caption="{{ft('Received')}}"><strong>{{amount(row.received)}}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table></div>
+    <div class="hc-line-meta" id="{{root}}-fulfillment">
+      {% for unit,values in totals.items() %}{% for key,stage in fulfillment %}
+      <span>{{ft(stage)}} <b>{{amount(values[key])}} {{ft(unit)}}</b></span>
+      {% endfor %}{% endfor %}
+    </div>
     {% endif %}
+  {% endif %}
+  {% if not snapshot %}{{ft('Waiting for the factory to acknowledge the order.')}}
+  {% else %}
+    {% if not fresh %}<p>{{ft('Last acknowledged factory revision')}} {{progress.issued_version}}. {{ft('Decisions are unavailable on this revision.')}}</p>
+    {% elif proposals and not own %}<p>{{ft('Only the original authorized requester can decide on the current order.')}}</p>{% endif %}
 
     {% if proposals.values()|selectattr('type','equalto','change')|list %}
     <div class="hc-table-wrap"><table id="{{root}}-compare" class="erp-table hc-table hc-compare">
@@ -100,19 +122,15 @@
     {% endfor %}
 
     {% if tracked %}
-    {% set show_delivery=delivery_free.values()|select|list %}
-    {% if show_delivery %}
-      <template id="{{root}}-warehouse-options" data-warehouse-options>{% for wh in delivery_warehouses %}<option value="{{wh.id}}">{{wh.warehouse_code}} · {{wh.warehouse_name}}</option>{% endfor %}</template>
-    {% endif %}
     <div class="hc-table-wrap"><table id="{{root}}-items" class="erp-table hc-table hc-items">
       <thead><tr>
         <th>{{ft('Item')}}</th><th>{{ft('Status')}}</th><th>{{ft('Confirmed')}}</th><th>{{ft('Schedule')}}</th>
-        <th>{{ft('Received')}}</th><th>{{ft('Outstanding')}}</th>{% if show_delivery %}<th>{{ft('Delivery')}}</th>{% endif %}
+        <th>{{ft('Received')}}</th><th>{{ft('Outstanding')}}</th>
       </tr></thead>
       {% for row in tracked %}
         {% set rid=root ~ '-item-' ~ row.line_id %}
         {% set schedules=row.schedules|selectattr('status','equalto','APPROVED')|list %}
-        {% set free=delivery_free.get(row.line_id,0) %}
+
         <tbody id="{{rid}}">
           <tr>
             <td><button type="button" id="{{rid}}-summary" class="hc-toggle" aria-expanded="false" aria-controls="{{rid}}-progress" data-factory-toggle><span>{{product(row)}}</span></button></td>
@@ -121,34 +139,16 @@
             <td data-caption="{{ft('Schedule')}}">{% if schedules %}<bdi>{{schedules[0].date}}</bdi>{% if schedules|length>1 %} <bdi>+{{schedules|length-1}}</bdi>{% endif %}{% else %}—{% endif %}</td>
             <td data-caption="{{ft('Received')}}">{{amount(row.received)}}</td>
             <td data-caption="{{ft('Outstanding')}}">{{amount(row.outstanding)}}</td>
-            {% if show_delivery %}<td class="hc-request">{% if free %}<button type="button" id="{{rid}}-delivery-toggle" class="btn btn-primary" aria-expanded="false" aria-controls="{{rid}}-delivery" data-factory-toggle>{{ft('Request Delivery')}}</button>{% else %}—{% endif %}</td>{% endif %}
+
           </tr>
-          {% if free %}
-          <tr id="{{rid}}-delivery" class="hc-child" hidden><td colspan="7">
-            <form data-factory-delivery id="{{rid}}-delivery-form" method="post" action="{{url_for('procurement.factory_delivery_request',po_id=po.id)}}">
-              {{csrf(rid ~ '-delivery')}}
-              <input id="{{rid}}-delivery-key" type="hidden" name="request_key" value="{{delivery_key}}-{{row.line_id}}">
-              <input id="{{rid}}-delivery-line" type="hidden" name="line_id" value="{{row.line_id}}">
-              <label>{{ft('Quantity')}} · {{amount(free)}} {{uom(row)}} {{ft('Available')}}<input id="{{rid}}-delivery-qty" name="qty" type="number" min="1" max="{{free}}" required></label>
-              <div class="hc-find"><label>{{ft('Search warehouses')}}<input id="{{rid}}-warehouse-search" type="search" data-delivery-search></label>
-                <button id="{{rid}}-warehouse-find" type="button" class="btn btn-secondary" data-delivery-find>{{ft('Search')}}</button>
-              </div>
-              <label>{{ft('Warehouse')}}<select id="{{rid}}-delivery-warehouse" name="warehouse_id" required><option value="">—</option></select></label>
-              <label>{{ft('Desired date')}}<input id="{{rid}}-delivery-date" name="desired" type="date" min="{{delivery_min_date}}" required></label>
-              <label class="hc-remark">{{ft('Remarks')}}<input id="{{rid}}-delivery-reason" name="reason" maxlength="500"></label>
-              <button id="{{rid}}-delivery-submit" type="submit" class="btn btn-primary">{{ft('Request Delivery')}}</button>
-              <span id="{{rid}}-delivery-message" role="alert" data-factory-error></span>
-            </form>
-          </td></tr>
-          {% endif %}
-          <tr id="{{rid}}-progress" class="hc-child" hidden><td colspan="{{7 if show_delivery else 6}}">
+          <tr id="{{rid}}-progress" class="hc-child" hidden><td colspan="6">
             <div class="hc-line-meta">
               <strong>{{row.child or ft('Setup required')}} {{row.line}}</strong>
               <span>{{ft('Materials')}} · {{label(row.material)}}</span>
-              {% for key,caption in [('ordered','Ordered'),('unconfirmed','Unconfirmed'),('produced','Produced'),('ready','Staged')] %}
+              {% for key,caption in [('ordered','Ordered'),('unconfirmed','Unconfirmed'),('produced','Gross output'),('ready','Staged')] %}
                 <span>{{ft(caption)}} <b>{{amount(row[key])}}</b></span>
               {% endfor %}
-              {% if row.line_id in delivery_free and row.available_delivery is defined %}<span>{{ft('Available to request')}} <b>{{amount(free)}}</b></span>{% endif %}
+
             </div>
             {% set schedule_columns=['Schedule','Quantity','To add','Pending Production','In production','Quarantine','Released','Dispatched','Received'] %}
             <div class="hc-table-wrap"><table id="{{rid}}-schedules" class="erp-table hc-table hc-schedules">
@@ -201,6 +201,7 @@
     </table></div>
     {% endif %}
 
+  {% endif %}
     {% if delivery_total %}
       <details id="{{root}}-deliveries">
         <summary id="{{root}}-deliveries-toggle">{{ft('Delivery requests')}} · {{delivery_total}}</summary>
@@ -210,8 +211,8 @@
           {% for dr in delivery_rows %}
             {% set row=lines.get(dr.line_id|string) %}
             <tr id="{{root}}-item-{{dr.line_id}}-delivery-history-{{dr.id}}">
-              <td>{{row.name if row else '—'}}</td><td data-caption="{{ft('Reference')}}">#{{dr.id}}</td><td data-caption="{{ft('Quantity')}}">{{amount(dr.qty)}} {{uom(row) if row else ''}}</td>
-              <td data-caption="{{ft('Desired date')}}">{{dr.desired}}</td><td data-caption="{{ft('Status')}}">{{ft('Dispatched') if dr.state=='ACCEPTED' and dr.fulfilled_qty>=dr.qty else ft('Partially Dispatched') if dr.state=='ACCEPTED' and dr.fulfilled_qty else ft('Pending') if dr.state=='ACCEPTED' else label(dr.state)}}{% if dr.fulfilled_qty %}<small>{{amount(dr.fulfilled_qty)}} / {{amount(dr.qty)}}</small>{% endif %}</td><td data-caption="{{ft('Remarks')}}">{{dr.reason or '—'}}</td>
+              <td>{{product(row) if row else '—'}}</td><td data-caption="{{ft('Reference')}}">#{{dr.id}}</td><td data-caption="{{ft('Quantity')}}">{{amount(dr.qty)}} {{uom(row) if row else ''}}</td>
+              <td data-caption="{{ft('Desired date')}}">{{dr.desired}}</td><td data-caption="{{ft('Status')}}">{{ft('Review Required') if dr.recovery_note else ft('Dispatched') if dr.state=='ACCEPTED' and dr.fulfilled_qty>=dr.qty else ft('Partially Dispatched') if dr.state=='ACCEPTED' and dr.fulfilled_qty else ft('Pending') if dr.state=='ACCEPTED' else label(dr.state)}}{% if dr.fulfilled_qty %}<small>{{amount(dr.fulfilled_qty)}} / {{amount(dr.qty)}}</small>{% endif %}{% if dr.recovery_note %}<small class="text-danger">{{dr.recovery_note}}</small>{% endif %}</td><td data-caption="{{ft('Remarks')}}">{{dr.reason or '—'}}</td>
             </tr>
           {% endfor %}
           </tbody>
@@ -224,5 +225,4 @@
         </div>
       </details>
     {% endif %}
-  {% endif %}
 </section>

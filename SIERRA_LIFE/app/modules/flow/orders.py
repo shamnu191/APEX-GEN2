@@ -66,6 +66,13 @@ def _work_state(w):
                 bom_id=w.bom_id,line_id=w.line_id,child_id=w.child_id,priority=w.priority)
 
 
+def original_order(line, source_line_id):
+    number = str(line.line_number)
+    return (line.added_version, 0 if number.isascii() and number.isdigit() else 1,
+            int(number) if number.isascii() and number.isdigit() else 0,
+            number, source_line_id or line.id)
+
+
 def intake(po_id, *, retry=False, work_id=None):
     """Idempotent inside the signed inbox transaction. Never commit a peer session."""
     serialize()
@@ -104,12 +111,20 @@ def intake(po_id, *, retry=False, work_id=None):
     from . import order_units
     units = match_values({src.uom for src in sources.values()})
     rates = order_units.approved_rates(item_ids, units)
+    # The parent is locked. Existing, closed and cancelled lines keep their
+    # numbers. A schedule descendant shares its original item reference.
+    last = max((w.item_sequence for w in existing.values()), default=0)
+    sequences = {line.id: seq for seq, line in enumerate(
+        sorted((line for line in lines if line.id not in existing), key=lambda line: original_order(
+            line, getattr(sources.get(line.id), 'source_line_id', None))), last+1)}
     processed = []
     for p in lines:
         old = existing.get(p.id)
         if old and old.status in CLOSED:
             continue
-        w = old or Work(po_id=po.id,po_line_id=p.id,item_id=p.item_id,requested_qty=int(p.ordered_qty),ordered=int(p.ordered_qty),
+        w = old or Work(po_id=po.id,po_line_id=p.id,item_id=p.item_id,
+                        item_root_line_id=p.id,item_sequence=sequences[p.id],
+                        item_line_reference=f'{po.po_ref}-{sequences[p.id]}',requested_qty=int(p.ordered_qty),ordered=int(p.ordered_qty),
                         confirmed=0,produced=0,status='SETUP',priority=0)
         before = _work_state(w) if old else None
         qty = int(p.ordered_qty) - int(cancelled.get(p.id,0))
@@ -320,7 +335,7 @@ def filtered(queue,exclude=None):
     keyword=request.args.get('q','').strip()[:120]
     if keyword:
         q=q.where(or_(*(x.icontains(keyword,autoescape=True) for x in
-            (PO.po_ref,Child.reference,Item.item_code,Item.item_name)), PO.id.in_(select(
+            (PO.po_ref,Work.item_line_reference,Item.item_code,Item.item_name)), PO.id.in_(select(
                 LifeCustomerOrder.purchase_order_id).where(LifeCustomerOrder.customer_order_reference.icontains(keyword,autoescape=True)))))
     for field in ('po_id','line_id','child_id','item_id'):
         if field!=exclude and request.args.get(field,type=int):

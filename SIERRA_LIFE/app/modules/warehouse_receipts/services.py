@@ -37,6 +37,7 @@ from SIERRA_LIFE.app.modules.inventory.services import (
 )
 from SIERRA_LIFE.app.modules.locations.services import ensure_unallocated_location
 from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
+from ..warehouses.destinations import destination_warehouse_clause
 from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder
 from SIERRA_LIFE.app.modules.procurement.services import po_progress, refresh_po_status
 from SIERRA_LIFE.app.modules.shipments.models import (
@@ -1037,7 +1038,7 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
             warehouse_pk=int(warehouse_id)
         except (TypeError,ValueError):
             raise WarehouseReceiptValidationError("Receiving Warehouse is required.") from None
-        warehouse=db.session.execute(select(Warehouse).where(Warehouse.id==warehouse_pk,Warehouse.is_active.is_(True)).with_for_update()).scalar_one_or_none()
+        warehouse=db.session.execute(select(Warehouse).where(Warehouse.id==warehouse_pk,destination_warehouse_clause()).with_for_update()).scalar_one_or_none()
         if warehouse is None: raise WarehouseReceiptValidationError("Select an active receiving Warehouse.")
         if shipment.arrival_warehouse_id is None:
             shipment.arrival_warehouse_id = warehouse.id

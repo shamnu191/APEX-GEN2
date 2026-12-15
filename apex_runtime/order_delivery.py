@@ -23,13 +23,15 @@ def pending(model, limit, manual):
         eligible.extend((
             row.review_required.is_(False),
             or_(row.retry_after.is_(None), row.retry_after <= func.now()),
-            ~exists(select(1).where(
+            # Catalog snapshots have an independent, signed revision fence
+            # per item. An old failed page must never block a fresher page.
+            or_(row.payload['protocol'].astext == 'catalog-v1', ~exists(select(1).where(
                 earlier.stream == row.stream, earlier.revision < row.revision,
                 earlier.acknowledged_at.is_(None),
                 # Let an attempted predecessor be selected by the pending
                 # delivery index before any newer unattempted revisions.
                 earlier.attempts > 0
-            ).correlate(outbox))
+            ).correlate(outbox)))
         ))
     return (select(row.id, row.event_id, row.payload['protocol'].astext.label('protocol'))
             .where(*eligible).order_by(*([row.id] if manual else [row.attempts, row.id])).limit(limit))
@@ -40,6 +42,8 @@ def ready(source, model, row, now, manual):
     if row.acknowledged_at or (not manual and (
             row.review_required or (row.retry_after and row.retry_after > now))):
         return False
+    if (row.payload or {}).get('protocol') == 'catalog-v1':
+        return True
     return row.revision == 1 or source.scalar(select(model.id).where(
         model.stream == row.stream, model.revision < row.revision,
         model.acknowledged_at.is_(None)).limit(1)) is None

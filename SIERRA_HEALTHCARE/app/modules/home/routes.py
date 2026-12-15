@@ -62,6 +62,11 @@ def _private_home_response(response):
 @bp.get("/")
 @login_required
 def dashboard():
+    requested_user = request.args.get("entry_user")
+    if requested_user is not None:
+        from SIERRA_HEALTHCARE.app.core.identity_presentation import login_presentation
+        if not requested_user or requested_user != login_presentation(current_user)["shared_login_id"]:
+            abort(403)
     if request.headers.get("X-APEX-Workspace-Preview") == "1":
         # Same-origin preflight uses the actual Home template and marker. The
         # destination authenticates the session and resolves the shared ID.
@@ -94,12 +99,14 @@ def widget_data():
     instance = str(request.args.get("instance_key") or "")[:200]
     try:
         perms = _dashboard_permission_map(current_user)
-        specs, _ = dashboard_specs(current_user, perms=perms)
+        specs, _ = dashboard_specs(current_user, perms=perms, storage_ready=True)
         spec = next((row for row in specs if row["instance_key"] == instance), None)
         if spec is None:
             return jsonify(ok=False, error="This widget is no longer on your Home."), 404
         widget = widget_payload(current_user, spec, perms=perms)
         response = jsonify(ok=True, html=_widget_html(widget))
+        if spec['widget_key'] == 'attention_required':
+            db.session.commit()
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Vary"] = "Cookie"
         return response
@@ -349,7 +356,9 @@ def attention_queue():
     from SIERRA_HEALTHCARE.app.modules.home.attention import allowed_categories,queue_statement,record_url
     definition=next((r for r in allowed_categories(current_user) if r['key']==category),None)
     if definition is None:abort(403)
-    stmt=queue_statement(current_user,category).subquery()
+    # Use one identity per business record, as in the indexed summary.
+    queue=queue_statement(current_user,category)
+    stmt=queue.distinct(queue.selected_columns.id).subquery()
     from sqlalchemy import select,func
     total=db.session.execute(select(func.count()).select_from(stmt)).scalar_one()
     page_number=max(1,request.args.get('page',1,type=int) or 1)

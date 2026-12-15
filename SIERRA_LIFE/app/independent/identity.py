@@ -24,7 +24,7 @@ def checked_actor(session, principal):
     return mapping, actor
 
 
-def local_actor(session, principal, *, existing_id=None):
+def local_actor(session, principal, *, existing_id=None, remember_legacy=True):
     from apex_runtime.identity_binding import principal_stamp, IdentityConflict
     from apex_runtime.identity_repair import lock_identity
     # Existing browser sessions may never create a replacement actor. Stable
@@ -68,8 +68,9 @@ def local_actor(session, principal, *, existing_id=None):
     actor.email = principal.email
     from SIERRA_LIFE.app.core.identity_presentation import remember_display_name
     remember_display_name(actor, principal)
-    from apex_runtime.user_access import remember_life_legacy
-    remember_life_legacy(session, actor, principal)
+    if remember_legacy:
+        from apex_runtime.user_access import remember_life_legacy
+        remember_life_legacy(session, actor, principal)
     return actor
 
 

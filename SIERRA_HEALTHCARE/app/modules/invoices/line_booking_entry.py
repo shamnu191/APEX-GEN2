@@ -158,9 +158,30 @@ def lock_selected_sources(raw):
     lock_booking_sources([('booking', header) for header in headers])
 
 
-def validate_selections(user, rows, raw, *, lock=False):
+def invoice_selections(rows, raw, *, direct=False):
+    """Validate normalized invoice identities before looking up or locking a booking.
+
+    Manual entry authorizes the no-PO mode and normalizes those rows to item
+    IDs. These IDs can never become PO line IDs, even when the numbers match.
+    """
+    lines = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise InvoiceValidationError('Invalid invoice line.')
+        if row.get('operations_line_id') is None:
+            _positive(row.get('item_id'), 'item or required Sales PO line')
+        else:
+            lines.append(_positive(row['operations_line_id'], 'Sales PO line'))
+    if lines and len(lines) != len(rows):
+        raise InvoiceValidationError('Choose either Sales PO lines or Direct Customers items without a PO.')
+    if (direct or not lines) and raw is not None and raw != []:
+        raise InvoiceValidationError('Direct Customers booking connections use their existing workflow.')
+    return parse_selections(raw, lines)
+
+
+def validate_selections(user, rows, raw, *, lock=False, direct=False):
     """Returns trusted credits and exact allocation rows for the saved invoice."""
-    selected = parse_selections(raw, [row['operations_line_id'] for row in rows])
+    selected = invoice_selections(rows, raw, direct=direct)
     if not selected:
         return {}, []
     ids = [row['booking_id'] for row in selected]

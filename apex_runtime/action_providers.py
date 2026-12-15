@@ -223,7 +223,7 @@ def register_defaults(register):
         ('sales','Reply to Warehouse / revise returned requests','delivery_requests.operations_requests','delivery_requests.operations_request_details'),
         ('approval','Approve Delivery Requests','delivery_requests.approval_list','delivery_requests.approval_details'),
         ('warehouse','Review / prepare Warehouse response','delivery_requests.list_requests','delivery_requests.request_details')):
-        add('delivery_requests.'+group,'delivery_requests','Delivery Requests',label,partial(drq,group=group),endpoint,detail,'request_id',{'delivery_request':'id'},permission=('operations_delivery_request' if group=='sales' else 'delivery_request_approval' if group=='approval' else 'warehouse_delivery_requests',))
+        add('delivery_requests.'+group,'delivery_requests','Delivery Requests',label,partial(drq,group=group),endpoint,detail,'request_id',{'delivery_request':'id'},workspaces=HC,permission=('operations_delivery_request' if group=='sales' else 'delivery_request_approval' if group=='approval' else 'warehouse_delivery_requests',))
     for kind,label,endpoint,detail,arg,targets in (
         ('confirmation','Record Supplier confirmations',('procurement.pending_orders','procurement.purchase_orders'),None,'open',{'purchase_order':'id'}),
         ('proposal','Review Factory quantity proposals',('procurement.my_orders','procurement.purchase_orders','procurement.pending_orders','procurement.open_orders'),'factory_proposals.proposal_details','proposal_id',{'purchase_order':'parent_id'}),

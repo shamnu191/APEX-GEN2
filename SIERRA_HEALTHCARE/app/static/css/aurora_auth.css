@@ -8,3 +8,8 @@ body.aurora-auth{--text:#172b43;--muted:#63788d;--border:#dbe6ec;--surface:#fff;
 @media(max-width:800px){.aurora-auth .login-shell{grid-template-columns:1fr;max-width:480px;min-height:0}.aurora-auth .login-visual,.aurora-auth .login-brand{display:none}.aurora-auth .login-card{padding:38px 30px}.aurora-auth{padding:20px 16px}}
 @media(prefers-reduced-motion:no-preference){.aurora-auth .login-shell{animation:aurora-access-in .5s ease-out both}@keyframes aurora-access-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}}
 @media print{.aurora-auth{background:#fff;padding:0}.aurora-auth .login-shell{box-shadow:none}}
+
+/* Keep all security steps inside the unchanged Aurora login shell. */
+.aurora-auth .login-back-form{margin:16px 0 0;display:grid;gap:0}
+.aurora-auth .login-back-form .btn-secondary{min-height:42px;border:1px solid #dce6ef;border-radius:10px;background:#f8fafc;color:#40546a;font:inherit;font-size:12px;cursor:pointer}
+.aurora-auth .login-back-form+.login-help-link{margin-top:14px}

@@ -2,8 +2,8 @@
 {% block flow %}
 <div id="ff-watch" data-record="{{w.id}}-{{w.updated_at.isoformat()}}" data-live-url="{{url_for('flow.live_revision',view='orders')}}" data-revision="{{ff_version('orders')}}">
 {% set r=ff_review([w])[w.id] %}
-<section class="ff-card"><div class="ff-toolbar"><a id="ff-back-request" href="{{url_for('flow.orders',po_id=w.po_id)}}">{{w.po.customer_po_reference}} · {{w.po.po_ref}}</a><b>{{w.child.reference if w.child else '—'}} · #{{w.po_line.line_number}}</b><span class="ff-badge">{{label(w.status)}}</span></div>
-<h1>{{w.item.item_name}} <small>{{w.item.item_code}}{{ff_order_unit(w.item)}}</small></h1>
+<section class="ff-card"><div class="ff-toolbar"><a id="ff-back-request" href="{{url_for('flow.orders',po_id=w.po_id)}}">{{tr('Customer PO Reference','مرجع طلب العميل')}} {{w.po.customer_po_reference}} · {{w.po.po_ref}}</a><b>{{w.item_line_reference}} · #{{w.po_line.line_number}}</b>{% if w.child %}<small>{{tr('Routing group','مجموعة التوجيه')}} · {{w.child.reference}}</small>{% endif %}<span class="ff-badge">{{label(w.status)}}</span></div>
+<h1>Life PO {{w.item_line_reference}} · {{w.item.item_name}} <small>{{w.item.item_code}}{{ff_order_unit(w.item)}}</small></h1>
 {% include 'flow/order_unit.html' %}
 <div class="ff-fields">{% for en,ar,value in [('Requested','المطلوب',w.requested_qty),('Requested date','التاريخ المطلوب',w.po.order_planned_etd|business_date if w.po.order_planned_etd else '—'),('Approved','المعتمد',w.confirmed),('Can produce now','يمكن إنتاجه الآن',w.can_produce),('Material shortage','نقص المواد',r.shortage if r.shortage is not none else '—')] %}<div class="ff-stat"><small>{{tr(en,ar)}}</small><b>{{value}}</b></div>{% endfor %}</div>
 <details id="ff-review-bom-{{w.id}}"><summary>{{tr('Raw material coverage','تغطية المواد الخام')}} · {{tr('BOM','التركيبة')}} {{w.bom.version if w.bom else '—'}}</summary>{% include 'flow/order_materials.html' %}</details>

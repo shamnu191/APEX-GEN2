@@ -1,6 +1,7 @@
 {# One Notification Center. Counts and reminder groups use indexed notification state. #}
 <script id="apexActivityConfig" type="application/json">{{ {
   'workspace': workspace_key,
+  'handoff': request.endpoint == 'home.dashboard' and request.args.get('entry_user') == shared_login_id|string,
   'user_id': shared_login_id|string,
   'count_url': workspace_url_for('notifications.count_api'),
   'feed_url': workspace_url_for('notifications.feed_api'),

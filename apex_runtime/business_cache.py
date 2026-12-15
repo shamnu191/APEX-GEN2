@@ -23,7 +23,7 @@ from flask_wtf.csrf import generate_csrf
 from itsdangerous import BadData, URLSafeTimedSerializer
 from sqlalchemy import bindparam, event, text
 
-SCHEMA = '0321.1'
+SCHEMA = '0328.1'
 MAX_CURSOR = 6000  # below Gunicorn/ingress per-header limits
 MAX_ROWS = 500
 MAX_AGE = 86400
@@ -68,9 +68,18 @@ def _policies(workspace, app=None):
                         'procurement.open_orders', 'procurement.po_details')
         }
         for endpoints, sources in (
+            (('inventory.pending_allocation',),
+             ('supplier_responses', 'purchase_orders', 'purchase_order_lines',
+              'purchase_order_dispatches', 'customer_factory_progress')),
+            (tuple(key for key in policies if key.startswith(('warehouse_receipts.', 'local_factory_receiving.', 'shipments.'))),
+             ('supplier_responses','customer_factory_progress','purchase_order_lines','purchase_orders')),
             (('procurement.purchase_orders', 'procurement.po_details', 'procurement.open_orders',
               'shipments.upcoming_shipments', 'warehouse_receipts.list_receipts'),
-             ('customer_factory_schedule_amendment', 'customer_factory_schedule_line')),
+             ('customer_factory_schedule_amendment', 'customer_factory_schedule_line', 'customer_factory_progress')),
+            (('procurement.my_orders', 'procurement.my_order_details', 'procurement.my_order_preview',
+              'procurement.pending_orders', 'procurement.open_orders', 'procurement.po_details',
+              'procurement.factory_delivery_view', 'procurement.purchase_orders'),
+             ('warehouse_receipts','purchase_order_dispatches','purchase_order_dispatch_lines')),
             (('asn_booking.index', 'asn_booking.details', 'operations.booked_qty'),
              ('healthcare_guarantee_letter_asns', 'healthcare_guarantee_letter_asn_allocations')),
             (('warehouse_receipts.list_receipts', 'local_factory_receiving.local_order_details'),
@@ -84,6 +93,18 @@ def _policies(workspace, app=None):
         policies = {key: dict(policy, sources=sorted(set(policy['sources']) |
                     set(dependencies.get(key, ())))) if key in dependencies else policy
                     for key, policy in policies.items()}
+    if workspace == 'healthcare':
+        policies = {k: dict(v, sources=sorted(set(v['sources']) | {'raw_lots'}))
+                    if 'inventory_receipt_locations' in v['sources'] else v for k, v in policies.items()}
+    if workspace == 'life':
+        dependencies = {
+            'warehouse_receipts.list_receipts': {'raw_requests','raw_lines','raw_dispatches','raw_lots'},
+            'inventory.pending_allocation': {'flow_source_line','flow_work','flow_batch','flow_batch_allocation','raw_parts','raw_receipts','raw_lots','raw_links',
+                                             'raw_requests','raw_dispatches','supplier_responses','purchase_orders',
+                                             'purchase_order_lines','purchase_order_dispatches'}
+        }
+        policies = {key: dict(policy, sources=sorted(set(policy['sources']) | dependencies[key]))
+                    if key in dependencies else policy for key,policy in policies.items()}
     app=app or (current_app if has_app_context() else None)
     if app is not None:
         extra=app.extensions.get('apex_business_cache_registered',{}).get(workspace,{})
@@ -273,6 +294,11 @@ def public_policies(app, workspace):
         return cached
     result = []
     for p in _policies(workspace,app).values():
+        if p.get('live_transfer'):
+            # A peer stock window and its single-use submission key cannot
+            # be reconstructed from a local cached page. Keep dependency
+            # registration and the authorized local revision feed.
+            continue
         if p['endpoint'] not in app.view_functions:
             continue
         for rule in app.url_map.iter_rules(p['endpoint']):
@@ -541,6 +567,8 @@ def install(app, db, namespace, workspace):
     _install_commit_invalidation(app,db,workspace,policies)
     for policy in policies.values():
         endpoint=policy['endpoint']
+        if policy.get('live_transfer'):
+            continue
         if endpoint not in app.view_functions:
             continue
         original=app.view_functions[endpoint]

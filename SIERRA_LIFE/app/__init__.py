@@ -211,6 +211,8 @@ def create_app(config_class=Config):
     app.register_blueprint(minimum_stock_bp)
     app.register_blueprint(shipments_bp)
     app.register_blueprint(warehouse_receipts_bp)
+    from apex_runtime.raw_transfer import install as install_raw_transfer
+    install_raw_transfer(app, 'life')
     from SIERRA_LIFE.app.modules.warehouse_receipts.local_factory_routes import bp as local_factory_receiving_bp
     app.register_blueprint(local_factory_receiving_bp)
     app.register_blueprint(delivery_requests_bp)
@@ -273,8 +275,21 @@ def create_app(config_class=Config):
         if not current_user.is_authenticated:
             return None
         if current_user.must_change_password:
+            if endpoint == "workspaces.prepare_switch" or request.headers.get("X-APEX-Entry-User"):
+                from flask import jsonify
+                return jsonify(ok=False, message="Change your password before switching workspaces.",
+                               login_url=url_for("auth.change_password")), 401
             return redirect(url_for("auth.change_password"))
         from apex_runtime.submodule_access import endpoint_access
+        if endpoint.startswith('delivery_requests.'):
+            # A historical bookmark may lead to the remaining authorized
+            # workflow, but never reinterpret a legacy request ID as a new ID.
+            if not endpoint_access(current_user, 'life', 'flow.dispatch_requests', method='GET'):
+                abort(403)
+            if request.method not in ('GET', 'HEAD'):
+                from flask import jsonify
+                return jsonify(ok=False, message='Sierra Life uses Dispatch Request. Reload that module before confirming dispatch.'), 410
+            return redirect(url_for('flow.dispatch_requests'), code=303)
         if not endpoint_access(current_user, "life", endpoint, method=request.method):
             abort(403)
         rules = endpoint_policy(endpoint, request.method)
@@ -284,7 +299,9 @@ def create_app(config_class=Config):
 
     @app.before_request
     def persist_inflight_sidebar_preference():
-        if request.method != "GET" or request.endpoint in {"static", "versioned_static"} or not current_user.is_authenticated:
+        if (request.method != "GET" or request.endpoint in {"static", "versioned_static"}
+                or (request.endpoint or "").startswith(("federation.", "federation_api.", "workspaces."))
+                or not current_user.is_authenticated):
             return None
         cookie = request.cookies.get(f"apex_sidebar_{current_user.id}")
         if not cookie:
@@ -443,7 +460,10 @@ def create_app(config_class=Config):
         nav_mode = normalize_navigation_mode(getattr(current_user, "navigation_mode", NAV_MODE_SIDEBAR)) if current_user.is_authenticated else NAV_MODE_SIDEBAR
         appearance_theme = normalize_appearance_theme(getattr(current_user, "appearance_theme", APPEARANCE_LIGHT)) if current_user.is_authenticated else APPEARANCE_LIGHT
         nav_modules = launcher_modules(current_user, request.endpoint) if current_user.is_authenticated else tuple()
-        quick_nav_modules = quick_launcher_modules(current_user, request.endpoint) if current_user.is_authenticated else tuple()
+        # Home obtains saved shortcuts from its independent widget and
+        # Quick Modules endpoints. Avoid a second synchronous preference read.
+        quick_nav_modules = (quick_launcher_modules(current_user, request.endpoint)
+                             if current_user.is_authenticated and request.endpoint != "home.dashboard" else tuple())
         sidebar_nav_sections = sidebar_sections(current_user, request.endpoint) if current_user.is_authenticated else tuple()
         all_nav_modules = all_modules_navigation(current_user, request.endpoint) if current_user.is_authenticated else tuple()
         page_title = current_page_title(current_user, request.endpoint) if current_user.is_authenticated else "Home"

@@ -3,7 +3,7 @@ import hashlib
 import secrets
 from datetime import timedelta
 from urllib.parse import urlencode
-from flask import Blueprint,abort,g,redirect,request,session,url_for,current_app
+from flask import jsonify, Blueprint,abort,g,redirect,request,session,url_for,current_app
 from flask_login import current_user,login_required,login_user,logout_user
 from SIERRA_LIFE.app.extensions import db
 from SIERRA_LIFE.app.core.timezone import utcnow
@@ -18,9 +18,37 @@ bp=Blueprint('federation',__name__)
 def local_next(value):
     return value if isinstance(value,str) and value.startswith('/') and not value.startswith('//') and '\\' not in value and '\r' not in value and '\n' not in value else '/home/'
 
+def _entry_ready(shared_id):
+    """Only after signed introspection/exchange and local access checks."""
+    from SIERRA_LIFE.app.independent.models import LifeFactoryCutover
+    if db.session.get(LifeFactoryCutover, 1) is None:
+        return jsonify(ok=False, message="Sierra Life is not ready. Contact your administrator."), 503
+    response = jsonify(ok=True, workspace="life", user_id=str(shared_id),
+                       destination_url=url_for("home.dashboard"))
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 @bp.get('/auth/start')
 def start():
     if WORKSPACE!='life':abort(404)
+    expected = request.headers.get("X-APEX-Entry-User")
+    if expected is not None:
+        if not expected.isascii() or not expected.isdecimal() or len(expected) > 19:
+            abort(400)
+        # Flask-Login validates the server-side credential against Healthcare
+        # and verifies the Life actor, binding, grants and revision on this GET.
+        if current_user.is_authenticated:
+            principal_id = getattr(getattr(g, "shared_identity", None), "id", None)
+            if str(principal_id) != expected:
+                return jsonify(ok=False, message="Your signed-in account changed. Sign in again.",
+                               login_url=origin("healthcare") + "/login"), 401
+            if not g.shared_identity_access.get("life"):
+                return jsonify(ok=False, message="Sierra Life access is no longer available."), 403
+            return _entry_ready(principal_id)
+        session["sso_entry_user"] = expected
+    else:
+        session.pop("sso_entry_user", None)
     verifier=secrets.token_urlsafe(48);nonce=secrets.token_urlsafe(32)
     session['sso_verifier']=verifier;session['sso_state']=nonce;session['sso_next']=local_next(request.args.get('next'))
     return redirect(origin('healthcare')+'/auth/authorize?'+urlencode({'state':nonce,'challenge':digest(verifier)}))
@@ -52,15 +80,21 @@ def callback():
     if WORKSPACE!='life':abort(404)
     expected=session.pop('sso_state',None);verifier=session.pop('sso_verifier',None)
     if not expected or not verifier or not secrets.compare_digest(expected,request.args.get('state','')):abort(400)
+    entry_user = session.pop("sso_entry_user", None)
+    if entry_user != request.headers.get("X-APEX-Entry-User"):
+        abort(400)
     value=remote_call('identity/session/exchange',{'code':request.args.get('code',''),
         'verifier':verifier,'token':session.get('federation_token')})
     p=principal(value['user'])
+    if entry_user is not None and entry_user != str(p.id):
+        return jsonify(ok=False, message="Your signed-in account changed. Sign in again.",
+                       login_url=origin("healthcare") + "/login"), 401
     from SIERRA_LIFE.app.independent.identity import local_actor
     from apex_runtime.identity_binding import IdentityConflict
     try:
-        actor=local_actor(db.session,p)
+        actor=local_actor(db.session,p,remember_legacy=False)
         from apex_runtime.user_access import local_life_authorized
-        if not local_life_authorized(actor,p):
+        if not local_life_authorized(actor,p,record_legacy=True):
             db.session.rollback()
             abort(403, description="Current Life business access is not authorized.")
         db.session.commit()
@@ -71,6 +105,8 @@ def callback():
     login_user(actor,remember=False,fresh=True);session['auth_version']=p.auth_version;session['federation_token']=value['token']
     from .sessions import persist_browser_session
     persist_browser_session();session['active_workspace']='life'
+    if entry_user is not None:
+        return _entry_ready(p.id)
     if current_app.config.get('APEX_COMBINED') and not (destination == '/life' or destination.startswith('/life/')):
         destination='/life'+destination
     response=redirect(destination);response.headers['Referrer-Policy']='no-referrer';response.headers['Cache-Control']='no-store'

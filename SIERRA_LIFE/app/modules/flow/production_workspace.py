@@ -9,6 +9,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from flask import abort, jsonify, render_template, request, url_for
+from apex_runtime.workflow import safe_output
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -16,7 +17,7 @@ from ...core.models import AuditEvent, User
 from ...core.identity_presentation import actor_label
 from ...extensions import db
 from ...independent.models import LifeCustomer, LifeCustomerOrder
-from ..inventory.models import InventoryReceipt, InventoryReceiptLocation
+from ..inventory.models import InventoryReceipt, InventoryReceiptLocation, STOCK_ISSUE_ACTIVE
 from ..items.models import Item
 from ..locations.models import Location
 from ..warehouses.models import Warehouse
@@ -27,6 +28,7 @@ from .material_models import RawLot
 from .models import Child, Work
 from .production_models import Batch, BatchAllocation, ProductionEvent, QualityCheck, QualityDecision
 from .production_order_models import ProductionBooking, ProductionOrder
+from .qa_models import QualityApproval, QualityApprovalPart
 
 
 def _id(value):
@@ -65,6 +67,8 @@ def _batch_options():
             joinedload(Batch.location).joinedload(Location.warehouse),
             joinedload(Batch.released_position).joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
             joinedload(Batch.inventory_position).joinedload(InventoryReceiptLocation.receipt)
+                .joinedload(InventoryReceipt.stock_removal),
+            joinedload(Batch.inventory_position).joinedload(InventoryReceiptLocation.receipt)
                 .selectinload(InventoryReceipt.allocations).joinedload(InventoryReceiptLocation.location)
                 .joinedload(Location.warehouse),
             parts.joinedload(Work.child), parts.joinedload(Work.po_line), selectinload(Batch.checks)]
@@ -82,14 +86,54 @@ def _blockers(b):
         blockers.append(tr('Complete and pass all Quality checks.', 'أكمل جميع فحوصات الجودة بنجاح.'))
     if not b.location or not b.location.is_active or not b.location.warehouse or not b.location.warehouse.is_active:
         blockers.append(tr('Review the inactive storage location.', 'راجع موقع التخزين غير النشط.'))
+    receipt = b.inventory_position.receipt if b.inventory_position else None
+    if not receipt or receipt.stock_removal or (receipt.stock_issue_status != STOCK_ISSUE_ACTIVE or
+                       not receipt.stock_issue_is_control or receipt.sfda_status != 'CLEARED'):
+        blockers.append(tr('Factory receipt is blocked.', 'إيصال المصنع محظور.'))
+    if b.released_position and b.managed_quarantine and (
+            not b.released_position.location.is_active or not b.released_position.location.warehouse.is_active):
+        blockers.append(tr('Review the inactive release position.', 'راجع موقع الإفراج غير النشط.'))
     # Released stock awaits a separate, explicit Warehouse placement.
     return blockers
 
 
-def _batch_data(b, full=False):
+def _qa_totals():
+    return ops.outstanding_approvals().with_only_columns(
+        QualityApproval.batch_id.label('batch'),
+        func.sum(QualityApprovalPart.approved_qty - QualityApprovalPart.used_qty).label('qty')
+        ).group_by(QualityApproval.batch_id)
+
+
+def qa_balances(rows):
+    ids = [b.id for b in rows if b.quarantine_qty > 0]
+    return {key: int(qty) for key, qty in db.session.execute(_qa_totals().where(
+        QualityApproval.batch_id.in_(ids)))} if ids else {}
+
+
+def _batch_page(rows):
+    totals = qa_balances(rows)
+    return [_batch_data(b, approved=int(totals.get(b.id, 0))) for b in rows]
+
+
+def _batch_data(b, full=False, approved=0):
     from .floor_routes import _status
+    by_part = defaultdict(int)
+    if full:
+        recent = select(QualityApproval.id).where(QualityApproval.batch_id == b.id).order_by(
+            QualityApproval.id.desc()).limit(50)
+        outstanding = QualityApproval.voided_at.is_(None) & QualityApproval.parts.any(
+            QualityApprovalPart.used_qty < QualityApprovalPart.approved_qty)
+        approvals = list(db.session.scalars(select(QualityApproval).where(
+            QualityApproval.batch_id == b.id, or_(outstanding, QualityApproval.id.in_(recent)))
+            .options(joinedload(QualityApproval.approver), selectinload(QualityApproval.parts))
+            .order_by(QualityApproval.id.desc()).execution_options(populate_existing=True)))
+        for row in approvals:
+            if row.voided_at is None:
+                for part in row.parts:
+                    by_part[part.allocation_id] += part.approved_qty - part.used_qty
+        approved = sum(by_part.values())
     works = [a.work for a in b.allocations]
-    children = list(dict.fromkeys(w.child.reference for w in works if w.child))
+    children = list(dict.fromkeys(w.item_line_reference for w in works))
     released_location = b.released_position.location if b.released_position else None
     pending_qty = (int(b.released_position.quantity or 0) if released_location and
                    released_location.location_kind == 'UNALLOCATED' else 0)
@@ -107,6 +151,7 @@ def _batch_data(b, full=False):
     pending_url = (url_for('inventory.pending_allocation', source='FACTORY', q='FGR-' + str(b.id))
                    if pending_qty and module_permissions(current_user, 'pending_allocation').view else None)
     loc = b.location
+    blockers = _blockers(b)
     result = dict(id=str(b.id), batch=b.batch_number, item=b.item.item_name,
                   itemCode=b.item.item_code, unit=b.item.uom_display, line=b.line.name,
                   lineId=str(b.line_id), productionId=_id(b.production_order_id),
@@ -115,6 +160,7 @@ def _batch_data(b, full=False):
                   qualityUrl=url_for('flow.quality', batch_id=b.id),
                   child=' · '.join(children), customerRef='', slotId=_id(b.slot_id),
                   qty=_number(b.produced_qty), loss=_number(b.loss_qty),
+                  pendingQA=_number(b.quarantine_qty - approved), approvedQty=_number(approved),
                   quarantine=_number(b.quarantine_qty), released=_number(b.released_qty), rejected=_number(b.rejected_qty),
                   mfg=_date(b.mfg_date), exp=_date(b.exp_date),
                   location='Quarantine' if b.managed_quarantine else (loc.display_name if loc else ''),
@@ -125,14 +171,14 @@ def _batch_data(b, full=False):
                   managedQuarantine=bool(b.managed_quarantine),
                   needsLocation=False, requestKey=uuid4().hex,
                   pendingAllocationQty=_number(pending_qty), pendingAllocationUrl=pending_url,
-                  revision=b.revision, status=_status(b)[0],
+                  revision=b.revision, status=_status(b, approved if not blockers else 0)[0],
                   holdingDays=b.holding_days, today=ops.today().isoformat(),
                   actionUrl=url_for('flow.batch_action'),
                   allocationMode='parts' if b.slot_id or b.production_order_id else 'opening',
                   permissions=dict(inspect=can('quality', edit=True, line_id=b.line_id),
                                    release=can('release', edit=True, line_id=b.line_id),
                                    production=can('production', line_id=b.line_id)),
-                  blockers=_blockers(b),
+                  blockers=blockers,
                   qa=dict(since=_time(b.quarantine_at), held=bool(b.held), estimate=_date(b.expected_release_date)))
     if not full:
         return result
@@ -141,10 +187,18 @@ def _batch_data(b, full=False):
         .where(LifeCustomerOrder.purchase_order_id.in_({w.po_id for w in works}))).all() if works else []
     result['customerRef'] = ' · '.join(dict.fromkeys(x[1] for x in customer if x[1]))
     result['customer'] = ' · '.join(dict.fromkeys(x[0] for x in customer if x[0]))
-    result['allocations'] = [dict(id=str(a.id), reference=a.work.child.reference if a.work.child else 'FW-' + str(a.work_id),
+    result['allocations'] = [dict(id=str(a.id), reference=a.work.item_line_reference,
         line=str(getattr(a.work.po_line, 'line_number', '') or ''), produced=_number(a.produced_qty),
         released=_number(a.released_qty), rejected=_number(a.rejected_qty),
+        approvedQty=_number(by_part[a.id]),
+        pendingQA=_number(a.produced_qty - a.released_qty - a.rejected_qty - by_part[a.id]),
         quarantine=_number(a.produced_qty - a.released_qty - a.rejected_qty)) for a in b.allocations]
+    result['qa']['approvals'] = [dict(id=str(row.id), revision=row.revision,
+        actor=actor_label(row.approver), time=_time(row.created_at), remarks=row.remarks,
+        voided=_time(row.voided_at), voidReason=row.void_reason, parts=[dict(
+            allocation=str(p.allocation_id or 'opening'), qty=_number(p.approved_qty), used=_number(p.used_qty),
+            available=_number(0 if row.voided_at else p.approved_qty - p.used_qty)) for p in row.parts])
+        for row in approvals]
     docs = {d.id: d for d in files('batch', b.id)}
     result['qa']['documents'] = [dict(id=str(d.id), name=d.filename,
         url=url_for('flow.download', doc_id=d.id)) for d in docs.values()]
@@ -157,7 +211,7 @@ def _batch_data(b, full=False):
         .options(joinedload(QualityDecision.approver)).order_by(QualityDecision.id.desc()).limit(50)))
     result['qa']['decisions'] = [dict(id=str(d.id), release=_number(d.released_qty), reject=_number(d.rejected_qty),
         remaining=_number(d.remaining_qty), actor=actor_label(d.approver),
-        time=_time(d.created_at), remarks=d.remarks, verified=d.verified, breakdown=d.breakdown) for d in decisions]
+        time=_time(d.created_at), remarks=d.remarks, verified=d.verified, breakdown=safe_output(d.breakdown)) for d in decisions]
     events = list(db.session.scalars(select(ProductionEvent).where(ProductionEvent.batch_id == b.id)
         .options(joinedload(ProductionEvent.actor)).order_by(ProductionEvent.id.desc()).limit(50)))
     result['qa']['events'] = [dict(id=str(e.id), title=e.action, time=_time(e.created_at), detail=e.remarks,
@@ -169,7 +223,7 @@ def _batch_data(b, full=False):
 def _order_data(o, full=False):
     editable = can('production', edit=True, line_id=o.line_id)
     result = dict(id=str(o.id), reference='PRD-' + str(o.id), item=o.work.item.item_name,
-        itemCode=o.work.item.item_code, child=o.work.child.reference if o.work.child else '',
+        itemCode=o.work.item.item_code, child=o.work.item_line_reference,
         customer='', customerRef='', line=o.line.name, lineId=str(o.line_id),
         due=_date(o.schedule.due_date), unit=o.work.item.uom_display,
         qty=_number(o.qty), produced=_number(o.produced_qty), loss=_number(o.loss_qty),
@@ -229,7 +283,7 @@ def _order_data(o, full=False):
     bpager = db.paginate(base.options(*_batch_options()).order_by(Batch.id.desc()),
         page=max(1, request.args.get('batch_page', 1, type=int)),
         per_page=max(1, min(100, request.args.get('batch_size', 10, type=int))), error_out=False)
-    result['batches'] = [_batch_data(b) for b in bpager.items]
+    result['batches'] = _batch_page(bpager.items)
     result['batchPagination'] = _pagination(bpager)
     totals = db.session.execute(select(func.coalesce(func.sum(Batch.produced_qty), 0),
         func.coalesce(func.sum(Batch.produced_qty - Batch.released_qty - Batch.rejected_qty), 0),
@@ -274,7 +328,7 @@ def production_data(selected=None):
     if line:
         q = q.where(ProductionOrder.line_id == line)
     if term:
-        criteria = [col.icontains(term, autoescape=True) for col in (Item.item_name, Item.item_code, Child.reference, ProductionLine.name)]
+        criteria = [col.icontains(term, autoescape=True) for col in (Item.item_name, Item.item_code, Work.item_line_reference, ProductionLine.name)]
         key = term.upper().removeprefix('PRD-')
         if key.isdecimal() and len(key) <= 19 and int(key) < 2 ** 63:
             criteria.append(ProductionOrder.id == int(key))
@@ -295,35 +349,43 @@ def production_data(selected=None):
         filters=dict(q=term, state=state, sort=sort, line_id=_id(line)), today=ops.today().isoformat())
 
 
-def _quality_criteria():
+def _quality_criteria(approved):
     waiting = Batch.produced_qty > Batch.released_qty + Batch.rejected_qty
     active_storage = Batch.location.has(and_(Location.is_active, Location.warehouse.has(Warehouse.is_active)))
     active_destination = or_(~Batch.managed_quarantine, Batch.released_position_id.is_(None),
         Batch.released_position.has(InventoryReceiptLocation.location.has(
             and_(Location.is_active, Location.warehouse.has(Warehouse.is_active)))))
+    controlled = Batch.inventory_position.has(InventoryReceiptLocation.receipt.has(and_(
+        InventoryReceipt.stock_issue_status == STOCK_ISSUE_ACTIVE, InventoryReceipt.stock_issue_is_control,
+        InventoryReceipt.sfda_status == 'CLEARED', ~InventoryReceipt.stock_removal.has())))
     return dict(QUARANTINE=waiting, HELD=Batch.held,
-        REVIEW=waiting & ~Batch.held & ~Batch.checks.any(QualityCheck.status != 'PASSED') &
+        PENDING_QA=Batch.produced_qty - Batch.released_qty - Batch.rejected_qty > approved,
+        REVIEW=waiting & (approved > 0) & controlled & ~Batch.held & ~Batch.checks.any(QualityCheck.status != 'PASSED') &
             (Batch.exp_date > ops.today()) & Item.is_active & active_storage & active_destination,
         RELEASED=Batch.released_qty > 0, REJECTED=Batch.rejected_qty > 0,
         PENDING=Batch.checks.any(QualityCheck.status == 'PENDING'), FAILED=Batch.checks.any(QualityCheck.status == 'FAILED'),
         OPENING=Batch.slot_id.is_(None) & Batch.production_order_id.is_(None))
 
 
-def _quality_counts(ids, criteria):
-    """One filtered aggregate pass and one UOM lookup for all four cards."""
+def _quality_counts(ids, criteria, totals_by_batch, approved):
+    """One filtered aggregate pass and one UOM lookup for all cards."""
     from ..items.models import MeasurementUnit
-    groups = (('quarantine', 'QUARANTINE'), ('ready', 'REVIEW'),
-              ('held', 'HELD'), ('released', 'RELEASED'))
+    groups = (('quarantine', 'QUARANTINE'), ('pendingQA', 'PENDING_QA'), ('ready', 'REVIEW'),
+              ('held', 'HELD'), ('released', 'RELEASED'), ('rejected', 'REJECTED'))
     dispatched = select(func.coalesce(func.sum(BatchAllocation.dispatched_qty), 0)).where(
         BatchAllocation.batch_id == Batch.id).correlate(Batch).scalar_subquery()
     columns = []
     for _, code in groups:
         quantity = (Batch.released_qty if code == 'RELEASED' else
+                    Batch.rejected_qty if code == 'REJECTED' else
+                    approved if code == 'REVIEW' else
+                    Batch.produced_qty - Batch.released_qty - Batch.rejected_qty - approved if code == 'PENDING_QA' else
                     Batch.produced_qty - Batch.rejected_qty - dispatched if code == 'HELD' else
                     Batch.produced_qty - Batch.released_qty - Batch.rejected_qty)
         columns.extend((func.count(Batch.id).filter(criteria[code]),
                         func.coalesce(func.sum(quantity).filter(criteria[code]), 0)))
-    totals = db.session.execute(select(Item.uom_id, *columns).join(Item, Item.id == Batch.item_id)
+    totals = db.session.execute(select(Item.uom_id, *columns).select_from(Batch).join(Item, Item.id == Batch.item_id)
+        .outerjoin(totals_by_batch, totals_by_batch.c.batch == Batch.id)
         .where(Batch.id.in_(ids)).group_by(Item.uom_id)).all()
     ids = {row[0] for row in totals if row[0]}
     units = {u.id: u for u in db.session.scalars(select(MeasurementUnit).where(MeasurementUnit.id.in_(ids)))} if ids else {}
@@ -341,7 +403,9 @@ def quality_data(selected=None):
     term = request.args.get('q', '').strip()[:120]
     line = request.args.get('line_id', type=int)
     state = request.args.get('state', 'QUARANTINE').upper()
-    criteria = _quality_criteria()
+    totals_by_batch = _qa_totals().subquery()
+    approved = func.coalesce(totals_by_batch.c.qty, 0)
+    criteria = _quality_criteria(approved)
     if state not in criteria and state not in ('', 'ALL'):
         state = 'QUARANTINE'
     sort = 'oldest' if request.args.get('sort') == 'oldest' else 'newest'
@@ -353,7 +417,7 @@ def quality_data(selected=None):
         q = q.where(Batch.allocations.any(BatchAllocation.work_id == work))
     if term:
         parts = select(BatchAllocation.batch_id).join(Work, Work.id == BatchAllocation.work_id).join(Child, Child.id == Work.child_id)
-        related = parts.where(Child.reference.icontains(term, autoescape=True))
+        related = parts.where(Work.item_line_reference.icontains(term, autoescape=True))
         terms = [Item.item_name.icontains(term, autoescape=True), Item.item_code.icontains(term, autoescape=True),
                  Batch.batch_number.icontains(term, autoescape=True), Batch.id.in_(related)]
         key = term.upper().removeprefix('PRD-')
@@ -363,7 +427,9 @@ def quality_data(selected=None):
     # Counts/quantities respect the same authorization and committed filters,
     # while category cards remain useful when one category is selected.
     ids = q.with_only_columns(Batch.id)
-    counts = _quality_counts(ids, criteria)
+    counts = _quality_counts(ids, criteria, totals_by_batch, approved)
+    if state in ('PENDING_QA', 'REVIEW'):
+        q = q.outerjoin(totals_by_batch, totals_by_batch.c.batch == Batch.id)
     if state in criteria:
         q = q.where(criteria[state])
     rows = page(q.options(*_batch_options()).order_by(Batch.id.asc() if sort == 'oldest' else Batch.id.desc()))
@@ -373,7 +439,7 @@ def quality_data(selected=None):
         abort(404)
     lines = db.session.scalars(select(ProductionLine).where(ProductionLine.id.in_(
         select(Batch.line_id).where(ops.visible_batches('quality'), ~Batch.is_run))).order_by(ProductionLine.name))
-    return dict(rows=[_batch_data(r) for r in rows.items], selected=_batch_data(b, True) if b else None,
+    return dict(rows=_batch_page(rows.items), selected=_batch_data(b, True) if b else None,
         pagination=_pagination(rows), counts=counts, lines=[dict(id=str(l.id), name=l.name) for l in lines],
         filters=dict(q=term, line_id=_id(line), state=state, sort=sort), today=ops.today().isoformat())
 

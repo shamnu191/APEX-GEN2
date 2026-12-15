@@ -57,7 +57,7 @@
     <span class="ff-muted">{{tr('Order UOM','وحدة الطلب')}}</span><strong id="ff-order-uom">{{item.uom_export_value}}</strong>
     <span id="ff-product-active" class="ff-badge {{'ff-ok' if item.is_active else 'ff-warn'}}">{{tr('Active','نشط') if item.is_active else tr('Inactive','غير نشط')}}</span>
   </div>
-  {% if not can_configure %}<p id="ff-review-product" class="ff-warn">{{tr('Configuration is unavailable. Check the active Healthcare item, its unit and synchronization notices.','الإعداد غير متاح. راجع تفعيل الصنف ووحدته في الرعاية الصحية وتنبيهات المزامنة.')}}</p>{% endif %}
+  {% if not can_configure %}<p id="ff-review-product" class="ff-warn">{{configuration_notice}}</p>{% endif %}
   {% if versions and versions.items %}
     <details id="ff-bom-history" {{'open' if request.args.get('page') or request.args.get('version')}}>
       <summary>{{tr('BOM history','سجل الإصدارات')}} · {{versions.total}}</summary>

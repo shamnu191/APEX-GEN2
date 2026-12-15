@@ -1,6 +1,7 @@
 /* 0304 shared cascading metadata filters. Search alone loads business results. */
 (()=>{
   'use strict';
+  if(window.ApexSmartFilters)return;
   const read=async(url,options={})=>{
     if(window.ApexBrowserCache?.read)return window.ApexBrowserCache.read(url,options);
     const response=await fetch(url,{credentials:'same-origin',headers:{Accept:'application/json',...(options.headers||{})},cache:'no-store',redirect:'error',erpSkipLoading:true,...options});
@@ -40,27 +41,35 @@
   };
   const parameters=current=>{
     const params=new URLSearchParams(location.search);
-    // Draft controls supply metadata scope only; the URL/search result remains committed.
-    const forms=new Set(current.map(control=>control.form).filter(form=>form?.method?.toLowerCase()==='get'));
-    for(const form of forms){const data=new FormData(form),keys=new Set(data.keys());for(const key of keys){if(/csrf|password|token|secret/i.test(key))continue;params.delete(key);for(const value of data.getAll(key))if(typeof value==='string')params.append(key,value);}}
-    for(const control of controls()){const key=keyFor(control);params.delete(key);for(const value of selected(control))params.append(key,value);}
+    // Free text belongs to the committed URL until Enter or Search.
+    const keys=new Set();
+    for(const control of document.querySelectorAll('form[method="get"] input:is([type=date],[type=checkbox],[type=radio]),'+filterSelector)){
+      const key=keyFor(control);
+      if(!key||control.disabled||excluded.has(key)||/csrf|password|token|secret/i.test(key)||control.closest('.modal,dialog'))continue;
+      if(!control.matches('select,input:is([type=date],[type=checkbox],[type=radio])'))continue;
+      if(!keys.has(key)){params.delete(key);keys.add(key);}
+      if(['checkbox','radio'].includes(control.type)&&!control.checked)continue;
+      for(const value of selected(control))params.append(key,value);
+    }
     params.set('_facets','1');params.set('_smart','1');params.set('_facet_fields',[...new Set(current.map(keyFor))].sort().join(','));
-    ['page','per_page','po_page','item_page','invoice_page','invoice_item_page','po_id','selected_invoice','format','queue_order','sort','dir','direction'].forEach(key=>params.delete(key));
+    ['page','per_page','po_page','item_page','invoice_page','invoice_item_page','po_id','selected_invoice','queue_selected','open_inventory','open_activity','open_shipment','open_transfer','open_incoming','format','queue_order','sort','dir','direction'].forEach(key=>params.delete(key));
     params.sort();return params;
   };
-  const refresh=async(force=false)=>{
-    clearTimeout(timer);const current=controls().filter(isVisible);if(!current.length)return;
+  const ranks=[['area_id','area','cf_area'],['facility_id','facility_name','hospital','cf_hospital'],['po_type_id','tender_type_id','type','cf_type','cf_po_type'],['item_type_id','item_type','cf_item_type'],['item_id','product_id']];
+  const rank=el=>{const index=ranks.findIndex(group=>group.includes(keyFor(el)));return index<0?99:index;};
+  let ancestor=-1;
+  const visibleScope=(level)=>controls().filter(el=>isVisible(el)&&rank(el)>level);
+  const refresh=async(force=false,level=-1)=>{
+    clearTimeout(timer);timer=null;const current=visibleScope(level);if(!current.length)return;
     const replaced=current.length!==lastControls.size||current.some(el=>!lastControls.has(el));lastControls=new Set(current);
     const params=parameters(current),signature=params.toString();if(!force&&signature===last&&(!replaced||signature===pending))return;
     last=signature;controller?.abort();controller=new AbortController();const turn=++serial;pending=signature;
     try{
       const data=await read((configured?.dataset.smartFilterUrl||location.pathname)+'?'+signature,{signal:controller.signal});
       if(!data?.ok||!data.options)throw new Error(data?.message||'Filter choices could not be refreshed.');
-      if(turn!==serial||signature!==parameters(controls().filter(isVisible)).toString())return;
+      if(turn!==serial||signature!==parameters(visibleScope(level)).toString())return;
       let removed=0,pruned=false;applying=true;
-      const ranks=[['area_id','area','cf_area'],['facility_id','facility_name','hospital','cf_hospital'],['po_type_id','tender_type_id','type','cf_type','cf_po_type'],['item_type_id','item_type','cf_item_type'],['item_id','product_id']];
-      const rank=el=>{const index=ranks.findIndex(group=>group.includes(keyFor(el)));return index<0?99:index;};
-      for(const el of controls().sort((a,b)=>rank(a)-rank(b))){
+      for(const el of current.sort((a,b)=>rank(a)-rank(b))){
         const key=keyFor(el),values=data.options[key];if(!Array.isArray(values))continue;
         const before=selected(el),complete=typeof data.complete?.[key]==='boolean'?data.complete[key]:!data.truncated;
         if(el.tagName==='SELECT'){
@@ -87,20 +96,22 @@
       showStatus(removed?'Incompatible selections were cleared. Press Search to apply your filters.':data.truncated?'Refine the filters to see additional options.':'');
       document.dispatchEvent(new CustomEvent('apex:facets-updated',{detail:{metadataOnly:true,hasMatches:data.has_matches,endpoint}}));
       if(pruned){last='';timer=setTimeout(()=>refresh(),0);}
-    }catch(error){if(error.name!=='AbortError'){last='';showStatus('Filter choices could not be refreshed. Your selections are retained.',true);}}
+    }catch(error){if(turn===serial&&error.name!=='AbortError'){last='';showStatus('Filter choices could not be refreshed. Your selections are retained.',true);}}
     finally{applying=false;if(turn===serial)pending='';}
   };
-  const check=()=>{if(controls().some(isVisible))void refresh();else if(pending){serial++;controller?.abort();pending='';last='';showStatus('');}};
+  const check=()=>{if(document.hidden)return;if(controls().some(isVisible))void refresh();else if(pending){serial++;controller?.abort();pending='';last='';showStatus('');}};
   const changed=event=>{
     if(applying)return;const control=event.target;
     if(!control.matches(filterSelector)&&!control.closest('form[method="get"]'))return;
-    if(control.closest('.modal,dialog')||['submit','button','password','file'].includes(control.type))return;
+    if(control.closest('.modal,dialog')||!control.matches('select,input:is([type=date],[type=checkbox],[type=radio])')||excluded.has(keyFor(control)))return;
+    const level=rank(control)===99?-1:rank(control);
+    ancestor=timer?Math.min(ancestor,level):level;
     // Cancel immediately, before debouncing, so an old response cannot put back an invalid value.
-    serial++;controller?.abort();pending='';last='';clearTimeout(timer);timer=setTimeout(check,180);
+    serial++;controller?.abort();pending='';last='';clearTimeout(timer);timer=setTimeout(()=>{timer=null;void refresh(false,ancestor);},70);
   };
   window.ApexFacets={refresh:()=>{last='';check();}};
-  document.addEventListener('input',changed);document.addEventListener('change',changed);
-  document.addEventListener('focusin',event=>{if(event.target.matches(filterSelector))void refresh();});
+  document.addEventListener('change',changed);
+
   document.addEventListener('toggle',event=>{if(event.target.matches('details'))check();},true);
   document.addEventListener('apex:layout-sections-changed',check);document.addEventListener('apex:results-updated',check);
   for(const name of ['pagehide','apex:workspace-transition-start','apex:workspace-access-revoked'])window.addEventListener(name,()=>{serial++;controller?.abort();clearTimeout(timer);pending='';});

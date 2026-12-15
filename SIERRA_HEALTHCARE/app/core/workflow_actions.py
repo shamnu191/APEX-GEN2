@@ -25,9 +25,29 @@ def authorize(user,key,edit=False):
     rights=module_permissions(user,key)
     if not (rights.edit if edit else rights.view):raise PermissionError('You do not have permission for this action.')
 
+def action_digest(kind,payload):
+    return hashlib.sha256(json.dumps({'kind':kind,**payload},sort_keys=True,separators=(',',':'),default=str).encode()).hexdigest()
+
+
+def action_outcome(user,kind,payload):
+    # Same principal, scope, token, lock and digest as the original transaction.
+    # Never create a request or block a stock posting from an outcome lookup.
+    token=request_token(payload.get('request_key'))
+    if not db.session.scalar(select(func.pg_try_advisory_xact_lock(
+            func.hashtextextended(f'healthcare-action:{user.id}:{token}',0)))):
+        return 'pending',None
+    old=db.session.scalar(select(HealthcareWorkflowAction).where(
+        HealthcareWorkflowAction.actor_id==user.id,HealthcareWorkflowAction.request_key==token))
+    if not old:
+        return 'unconfirmed',None
+    if old.kind!=kind or old.request_hash!=action_digest(kind,payload):
+        raise ValueError('This confirmation key belongs to different values. Review Transfer Out history.')
+    return 'confirmed',old.result
+
+
 def begin_action(user,kind,payload):
     token=request_token(payload.get('request_key'))
-    digest=hashlib.sha256(json.dumps({'kind':kind,**payload},sort_keys=True,separators=(',',':'),default=str).encode()).hexdigest()
+    digest=action_digest(kind,payload)
     db.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f'healthcare-action:{user.id}:{token}',0))))
     old=db.session.scalar(select(HealthcareWorkflowAction).where(HealthcareWorkflowAction.actor_id==user.id,HealthcareWorkflowAction.request_key==token))
     if old:

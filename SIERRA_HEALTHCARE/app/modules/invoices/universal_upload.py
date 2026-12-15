@@ -274,6 +274,33 @@ def _line_options():
 
 
 def _resolve_lines(raw_rows, user):
+    """Resolve repeated PO identities once per validation, never across requests.
+
+    The Excel cell type is part of the key. A numeric alias and a literal
+    with leading zeros must still undergo different ambiguity checks. Leave
+    every occurrence, Excel row number, amount and error in the business plan.
+    The locked revalidation constructs its own fresh map.
+    """
+    distinct, aliases = {}, {}
+    for row in raw_rows:
+        po, line = row.get('po_number'), row.get('line_number')
+        if not po or not line:
+            continue
+        numeric = row.get('_numeric_identity') or ()
+        key = (po, line, 'po_number' in numeric, 'line_number' in numeric)
+        canonical = distinct.setdefault(key, row)
+        if canonical is not row:
+            aliases[row['excel_row']] = canonical['excel_row']
+    resolved, issues = _resolve_identities(distinct.values(), user)
+    for number, first in aliases.items():
+        if first in resolved:
+            resolved[number] = resolved[first]
+        else:
+            issues[number] = issues[first]
+    return resolved, issues
+
+
+def _resolve_identities(raw_rows, user):
     """Indexed exact identities, with bounded numeric/legacy alias resolution.
 
     Normalize PO headers once. Ordinary text lines use the existing unique

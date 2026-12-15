@@ -52,6 +52,7 @@
     <a class="btn btn-secondary ops-fullscreen-control" href="{{ url_for('operations.order_tracking', **request.args.to_dict()) }}">← Back</a>
   <button type="button" class="btn btn-secondary btn-small" data-apply-ops-filters>Apply Column Filters</button>
     {{ columns_control('btn btn-secondary ops-fullscreen-control') }}
+    <button class="btn btn-secondary ops-fullscreen-control" type="button" id="opsExportButton" aria-haspopup="dialog">Download CSV</button>
   </div>
   <section class="panel operations-panel operations-full-view-panel">
 {% else %}
@@ -63,7 +64,7 @@
     {% if operations_permissions.edit or delivery_request_permissions.edit %}<a class="btn btn-secondary ops-title-action" href="{{ url_for('delivery_requests.request_page') }}">Request for Delivery</a>{% endif %}
     {% if operations_permissions.edit and not sales_restricted %}<a class="btn btn-secondary ops-title-action" href="{{ url_for('historical_openings.workspace') }}">Upload Excel</a>{% endif %}
     {{ columns_control() }}
-    <button class="btn btn-secondary ops-title-action" type="button" id="opsExportButton" aria-haspopup="dialog">Export Excel</button>
+    <button class="btn btn-secondary ops-title-action" type="button" id="opsExportButton" aria-haspopup="dialog">Download CSV</button>
     <a class="btn btn-secondary ops-title-action" href="{{ url_for('operations.full_view', **dict(request.args.to_dict(), page=1)) }}">Full View</a>
   </div>
 </section>

@@ -486,7 +486,7 @@ def prepare_purchase_order(
 ) -> PurchaseOrder:
     """Create through the established service, with atomic numbering and retries.
 
-    A new Create PO always needs an explicit numbering choice and one stable
+    A new Create PO uses automatic numbering and one stable
     client-generated request key. Historical rows and update editors are never
     renumbered. The caller's actor is resolved and authorized in this database.
     """

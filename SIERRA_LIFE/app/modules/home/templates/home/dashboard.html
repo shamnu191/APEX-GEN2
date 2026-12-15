@@ -83,8 +83,8 @@ window.APEX_DASHBOARD_CONFIG={{ {
   'analyticsExcelUrl': url_for('home.analytics_excel')
 }|tojson }};
 </script>
-<script src="{{ url_for('static',filename='js/attention_configure.js') }}?v=0311" defer></script>
-<script src="{{ url_for('static', filename='js/dashboard_analytics.js') }}?v=0312" defer></script>
-<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=0312" defer></script>
+<script src="{{ url_for('static',filename='js/attention_configure.js') }}?v=0311" async data-module-optional></script>
+<script src="{{ url_for('static', filename='js/dashboard_analytics.js') }}?v=0312" async data-module-optional></script>
+<script src="{{ url_for('static', filename='js/dashboard_customizer.js') }}?v=0327" async data-module-optional></script>
 {% endif %}
 {% endblock %}

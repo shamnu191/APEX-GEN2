@@ -1,11 +1,13 @@
 """Healthcare Procurement projection. Never queries the Sierra Life database."""
+from collections import defaultdict
 from datetime import date
+from hashlib import sha256
 from io import BytesIO
 
 from flask import abort, flash, jsonify, redirect, render_template, request, send_file, url_for
 from flask_login import current_user
 from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import JSONB, JSONPATH, insert
+from sqlalchemy.dialects.postgresql import JSONB, insert
 
 from apex_runtime.flow_exchange import actions, queue
 from ...core.audit import add_audit_event
@@ -59,6 +61,35 @@ def install_progress_sources():
         policy = workspace['policies'].get(key)
         if policy and Progress.__tablename__ not in policy['sources']:
             policy['sources'].append(Progress.__tablename__)
+
+
+def _line_references(ids=None):
+    """Signed Life references are display values, never transaction keys."""
+    from sqlalchemy import column, true
+    from sqlalchemy.dialects.postgresql import JSONB
+    line=func.jsonb_array_elements(Progress.snapshot['lines']).table_valued(
+        column('value', JSONB)).lateral('signed_life_line')
+    value=line.c.value
+    stmt=(select(PurchaseOrderLine.id.label('line_id'),value['item_line_reference'].astext.label('reference'))
+          .select_from(PurchaseOrderLine)
+          .join(Progress,Progress.po_id==PurchaseOrderLine.purchase_order_id)
+          .join(line,true())
+          .where(value['line_id'].astext==db.cast(PurchaseOrderLine.id,db.String),
+                 value['item_id'].astext==db.cast(PurchaseOrderLine.item_id,db.String),
+                 value['item_line_reference'].astext.is_not(None)))
+    if ids is not None:
+        stmt=stmt.where(PurchaseOrderLine.id.in_(ids))
+    return stmt
+
+
+def life_line_references(po_line_ids):
+    ids=tuple(set(po_line_ids))
+    return dict(db.session.execute(_line_references(ids)).all()) if ids else {}
+
+
+def life_line_search(term):
+    rows=_line_references().subquery()
+    return select(rows.c.line_id).where(rows.c.reference.icontains(str(term).strip()[:160],autoescape=True))
 
 
 def register(conn, po_id, version):
@@ -123,11 +154,11 @@ def incoming(po_id, version, body, peer, event_id):
     progress.issued_version = version
     progress.updated_at = utcnow()
     if not identical:
-        previous_released={r['line_id']:int(r['released']) for r in previous_body.get('lines',[])}
+        previous_released={r['line_id']:int(r['released']) for r in previous_body.get('lines',[]) if 'released' in r}
         previous_available={r['line_id']:int(r.get('available_delivery',0)) for r in previous_body.get('lines',[])}
         release_notified=False
         for row in body['lines']:
-            newly=max(0,int(row['released'])-previous_released.get(row['line_id'],0))
+            newly=max(0,int(row['released'])-previous_released.get(row['line_id'],int(row['released']) if row['line_id'] in previous_available else 0))
             placed=max(0,int(row.get('available_delivery',0))-previous_available.get(row['line_id'],0))
             if newly or placed:
                 release_notified=True
@@ -219,45 +250,90 @@ def decision(po_id):
     return redirect(url_for('procurement.my_order_details',po_id=po_id,_anchor=f'factory-full-{po_id}'))
 
 
-_STAGES = (('confirmed','Confirmed'), ('pending_production','Pending Production'),
-           ('under_production','Under Production'), ('quarantine','Quarantine'),
-           ('released','Released'), ('dispatched','Dispatched'), ('received','Received'))
+_CYCLE = (('waiting','Ordered'), ('under_production','Under Production'),
+          ('quarantine','Under Quarantine'), ('released','Produced'))
+_STAGES = _CYCLE + (('confirmed','Confirmed'), ('dispatched','Dispatched'), ('received','Received'))
 
 
-def _stage(statuses, pending, queued, complete):
-    """Customer status follows acknowledged lines, including partial POs."""
+def _production(rows, *, current, cancelled=False, pending=False, queued=False, incomplete=False):
+    """Same signed quantities for the list and preview. Gross includes scrap
+    and unreleased output. Only physical release counts as produced here."""
+    if cancelled or not current:
+        return [], ['Cancelled' if cancelled else 'Awaiting Acknowledgment']
+    balances = []
+    states = set()
+    for row in rows:
+        states.add(row['status'])
+        if row['status'] in ('CANCELLED','REJECTED'):
+            continue
+        total = int(row.get('effective_ordered') or row['ordered'])
+        if not total:
+            continue
+        # Older reports with no execution evidence keep an unknown balance.
+        stages = [int(row[key]) if row.get(key) is not None else None
+                  for key in ('under_production','quarantine','released')]
+        waiting = None if None in stages else max(0,total-sum(stages))
+        balances.append(dict(row, total=total, waiting=waiting))
+    if any(int(r.get('under_production') or 0) for r in balances):
+        state = 'Under Production'
+    elif any(int(r.get('quarantine') or 0) for r in balances):
+        state = 'Under Quarantine'
+    elif balances and not incomplete and all(int(r.get('released') or 0)>=r['total'] for r in balances):
+        state = 'Produced'
+    elif any(int(r.get('released') or 0) for r in balances):
+        state = 'Partially Produced'
+    elif not balances and states and states <= {'CANCELLED','REJECTED'}:
+        state = 'Cancelled' if 'CANCELLED' in states else 'Rejected'
+    else:
+        state = 'Ordered'
+    parts = [state]
     if pending:
-        return 'ACTION_REQUIRED'
-    if queued:
-        return 'AWAITING_ACKNOWLEDGMENT'
-    if not statuses:
-        return 'ORDER_SENT'
-    if len(statuses) > 1 or 'DISCREPANCY' in statuses:
-        return 'MIXED_PROGRESS'
-    status = next(iter(statuses))
-    if status == 'COMPLETED' and not complete:
-        return 'MIXED_PROGRESS'
-    return status
+        parts.append('Action Required')
+    elif queued or incomplete:
+        parts.append('Awaiting Acknowledgment')
+    for code in ('DISCREPANCY','QUALITY_HOLD','SHIPMENT_APPROVAL','CANCELLED','REJECTED'):
+        if code in states and code.title().replace('_',' ') not in parts:
+            parts.append(code.title().replace('_',' '))
+    return balances, parts
+
+
+def _expected_count():
+    return (select(func.count(PurchaseOrderLine.id))
+            .where(PurchaseOrderLine.purchase_order_id==PurchaseOrder.id,
+                   PurchaseOrderLine.added_version<=PurchaseOrder.issued_version)
+            .correlate(PurchaseOrder).scalar_subquery())
 
 
 def card_states(ids):
-    """Only the visible page's stage fields, never its batch or dispatch JSON."""
-    ids = tuple(ids)
+    """Project only the line fields needed by this page, excluding histories."""
+    from sqlalchemy import column, true
+    from itertools import groupby
+    ids=tuple(ids)
     if not ids:
         return {}
-    rows = db.session.execute(select(Progress.po_id, Progress.pending, Progress.complete,
-        (Progress.queued != {}).label('queued'),
-        func.jsonb_path_query_array(Progress.snapshot, db.cast('$.lines[*].status', JSONPATH)).label('states'),
-        func.jsonb_path_query_array(Progress.snapshot, db.cast('$.lines[*].under_production', JSONPATH)).label('started'))
-        .where(Progress.po_id.in_(ids)))
-    states = {}
-    for row in rows:
-        stage = _stage(set(row.states or []), row.pending, row.queued, row.complete)
-        started = row.started or []
-        states[row.po_id] = dict(status=stage, label=stage.replace('_',' ').title(),
-            started=str(sum(map(int,started))) if started and len(started) == len(row.states) else '—')
+    line=func.jsonb_array_elements(Progress.snapshot['lines']).table_valued(
+        column('value',JSONB)).lateral('cycle_line')
+    keys=('status','ordered','effective_ordered','under_production','quarantine','released','unit','uom')
+    fresh=(PurchaseOrder.document_version==PurchaseOrder.issued_version) & (
+        PurchaseOrder.issued_version==Progress.issued_version)
+    page=(select(Progress.po_id,Progress.pending, (Progress.queued!={}).label('queued'),
+                 PurchaseOrder.status.label('po_status'),fresh.label('current_revision'),
+                 _expected_count().label('expected'),
+                 *(line.c.value[key].astext.label(key) for key in keys))
+          .select_from(Progress).join(PurchaseOrder,PurchaseOrder.id==Progress.po_id)
+          .outerjoin(line,true()).where(Progress.po_id.in_(ids)).order_by(Progress.po_id))
+    states={}
+    for pid, group in groupby(db.session.execute(page).mappings(), key=lambda r:r['po_id']):
+        rows=list(group)
+        info=rows[0]
+        signed=[r for r in rows if r['status']]
+        balances,parts=_production(signed,current=info['current_revision'],cancelled=info['po_status']=='CANCELLED',
+            pending=info['pending'],queued=info['queued'],incomplete=bool(signed and len(signed)!=info['expected']))
+        totals=_quantities(balances)
+        started=' · '.join(f"{v['under_production']:,} {unit}" if v['under_production'] is not None else '—'
+                         for unit,v in totals.items()) or '—'
+        states[pid]=dict(status=parts[0].replace(' ','_').upper(), label=' · '.join(parts), started=started)
     return states
-
 
 def _quantities(lines):
     # Never add unlike units or report missing legacy observations as zero.
@@ -284,7 +360,85 @@ def _date_difference(requested, offered):
         return None
 
 
-def panel(po, mode='preview', *, progress=None):
+def receipt_projection(po_ids):
+    """Canonical physical confirmations, once per receipt, scoped to the authorized POs.
+
+    No signed copy, inventory position, movement or placement participates.
+    Retain the existing legacy line resolution and validate every explicit
+    dispatch link against its parent, line and product.
+    """
+    from ..shipments.models import WarehouseReceipt as Receipt
+    from ..factory.dispatch_models import FactoryDispatchLineBatch as Lot
+    from .models import PurchaseOrderDispatch as Dispatch, PurchaseOrderDispatchLine as Part
+    from .receiving_balance import receipt_lineage_statement
+    lineage = receipt_lineage_statement(po_ids=po_ids, trace=True).subquery()
+    r = lineage.c
+    source_lots = select(Lot.id).where(Lot.dispatch_line_id == r.dispatch_line_id)
+    matching_lot = source_lots.where(Lot.batch_number == Receipt.batch,
+                                     Lot.mfg_date == Receipt.mfg_date, Lot.exp_date == Receipt.exp_date)
+    records = db.session.execute(
+        select(r.po_id, r.line_id, r.receipt_id, r.received, r.good, r.damage,
+               Receipt.missing_qty, Receipt.batch, Receipt.mfg_date, Receipt.exp_date,
+               Dispatch.dispatch_ref, r.dispatch_line_id)
+        .select_from(lineage)
+        .join(Receipt, Receipt.id == r.receipt_id)
+        .join(PurchaseOrderLine, db.and_(PurchaseOrderLine.id == r.line_id,
+              PurchaseOrderLine.purchase_order_id == r.po_id))
+        .outerjoin(Part, Part.id == r.dispatch_line_id)
+        .outerjoin(Dispatch, Dispatch.id == func.coalesce(r.dispatch_id, Part.dispatch_id))
+        .where(db.or_(~source_lots.exists(), matching_lot.exists()),
+               db.or_(r.dispatch_line_id.is_(None),
+                      db.and_(Part.purchase_order_id == r.po_id, Part.purchase_order_line_id == r.line_id,
+                              Part.item_id == PurchaseOrderLine.item_id, Part.dispatch_id == Dispatch.id)),
+               db.or_(db.and_(r.dispatch_id.is_(None), r.dispatch_line_id.is_(None)),
+                      db.and_(db.or_(r.dispatch_line_id.is_not(None), Dispatch.purchase_order_id == r.po_id),
+                              Dispatch.is_active.is_(True))))
+        .order_by(r.po_id, r.line_id, r.receipt_id))
+    by_order = defaultdict(list)
+    for row in records:
+        by_order[row.po_id].append(row)
+    return by_order
+
+
+def panel_revision(progress, receipts):
+    # Include corrections and reversals, even while an acknowledgement is in transit.
+    stamp = sha256()
+    for row in receipts:
+        stamp.update(repr(tuple(row)).encode('utf-8'))
+    return progress.updated_at.isoformat() + '-' + stamp.hexdigest()
+
+
+def confirmed_rows(rows, receipts):
+    """Overlay local quantities without mutating the authenticated snapshot."""
+    totals = defaultdict(int)
+    batches = defaultdict(int)
+    loads = defaultdict(lambda: dict(received=0, good=0, damage=0, missing=0))
+    for r in receipts:
+        line = str(r.line_id)
+        totals[line] += int(r.received)
+        batches[line,r.batch,str(r.mfg_date),str(r.exp_date)] += int(r.received)
+        load = loads[line,r.dispatch_ref]
+        load['received'] += int(r.received)
+        load['good'] += int(r.good)
+        load['damage'] += int(r.damage)
+        load['missing'] += int(r.missing_qty)
+    result = []
+    for row in rows:
+        line = str(row['line_id'])
+        lots = [dict(b, received_known=True,
+                     received=str(batches[line,b.get('number'),str(b.get('mfg')),str(b.get('exp'))]))
+                for b in row.get('batches', [])]
+        shipments = [dict(load, **{k:str(v) for k,v in loads[line,load['ref']].items()})
+                     for load in row.get('loads', [])]
+        schedules = row.get('schedules', [])
+        if len(schedules) == 1:
+            schedules = [dict(schedules[0], received=str(totals[line]), received_known=True)]
+        result.append(dict(row, received=str(totals[line]), batches=lots,
+                           schedules=schedules, loads=shipments))
+    return result
+
+
+def panel(po, mode='preview', *, progress=None, receipts=None):
     """Called only after the existing PO details authorization."""
     if progress is None:
         progress = db.session.scalar(select(Progress).where(Progress.po_id == po.id))
@@ -293,18 +447,36 @@ def panel(po, mode='preview', *, progress=None):
     fresh = po.document_version == po.issued_version == progress.issued_version and po.status!='CANCELLED'
     own = can_decide_factory_proposal(current_user,po) and module_permissions(current_user,'procurement_my_orders').view
     projected=(progress.snapshot or {}).get('lines', [])
-    lines = {r['line_id']: r for r in factory_schedule_lines.display_rows(po.id,projected)}
+    if receipts is None:
+        receipts = receipt_projection([po.id])[po.id]
+    displayed = factory_schedule_lines.display_rows(po.id,projected)
+    lines = {r['line_id']: r for r in confirmed_rows(displayed,receipts)}
     # A pending first offer appears once, in the comparison. A later revision
     # does not hide a line's existing commitments or shipment evidence.
     tracked = [r for r in lines.values() if not r.get('offer') or int(r['confirmed']) or r.get('loads')
                or r.get('batches') or r.get('delivery_requests')]
-    stage = _stage({r['status'] for r in lines.values()}, progress.pending, progress.queued, progress.complete)
+    expected = db.session.scalar(select(_expected_count()).select_from(PurchaseOrder).where(PurchaseOrder.id==po.id)) if fresh and projected else 0
+    balances, parts = _production(projected, current=fresh, cancelled=po.status=='CANCELLED',
+        pending=progress.pending,queued=progress.queued, incomplete=bool(projected and len(projected)!=expected))
+    # During a schedule split, the signed production cycle can still have
+    # one original line while the local ledger already has separate lines.
+    # Group only descendants not yet represented in the signed cycle.
+    cycle_ids = {row['line_id'] for row in balances}
+    received = defaultdict(int)
+    for key,row in lines.items():
+        target = key if key in cycle_ids else row.get('source_line_id')
+        received[target] += int(row['received'])
+    for row in balances:
+        row['received'] = str(received[row['line_id']])
+    stage=parts[0].upper().replace(' ','_')
     from .factory_delivery import context
     return render_template('procurement/_factory_progress.html', po=po,
         mode='full' if mode=='full' else 'preview', progress=progress, snapshot=progress.snapshot,
-        customer_stage=stage, proposals=actions(progress.snapshot), lines=lines, tracked=tracked, stages=_STAGES,
-        totals=_quantities(lines.values()), date_difference=_date_difference, own=own, fresh=fresh,
-        **context(po, lines, own and fresh), **labels(current_user))
+        customer_stage=stage, proposals=actions(progress.snapshot), lines=lines, tracked=tracked, stages=_CYCLE,
+        cycle_rows=balances, card_parts=parts, fulfillment=_STAGES[4:],
+        panel_revision=panel_revision(progress,receipts),
+        totals=_quantities(balances), date_difference=_date_difference, own=own, fresh=fresh,
+        **context(po, lines, False), **labels(current_user))
 
 
 def _scope(user):
@@ -329,21 +501,23 @@ def export(user):
     stmt = stmt.order_by(PurchaseOrder.id if request.args.get('sort')=='oldest' else PurchaseOrder.id.desc())
     book = Workbook(write_only=True)
     sheet = book.create_sheet('Factory progress')
-    sheet.append(['Healthcare PO','Requested ETD','Sierra Life PO','Child order','Line','PO line','Item code',
-        'Item','Status','Material readiness','Ordered','Confirmed','Unconfirmed','Produced','Quarantine',
+    sheet.append(['Healthcare PO','Requested ETD','Sierra Life PO','Life item reference','Routing group','Line','PO line','Item code',
+        'Item','Status','Material readiness','Ordered','Confirmed','Unconfirmed','Gross output','Quarantine',
         'Released','Ready','Dispatched','Received','Outstanding','Schedules','Proposal','Loads','Discrepancy'])
     for window in db.session.execute(stmt.execution_options(yield_per=100)).partitions(100):
         display_context=factory_schedule_lines.display_context([r[0] for r in window])
+        posted = receipt_projection([r[0] for r in window])
         for po_id,reference,requested,snapshot in window:
-            for line in factory_schedule_lines.display_rows(po_id,snapshot['lines'],context=display_context):
-                cells = [reference, requested, snapshot['parent']]
+            displayed = factory_schedule_lines.display_rows(po_id,snapshot['lines'],context=display_context)
+            for line in confirmed_rows(displayed,posted[po_id]):
+                cells = [reference, requested, snapshot['parent'], line.get('item_line_reference','')]
                 cells.extend(line[key] for key in ('child','line','number','code','name','status','material'))
                 for name in ('ordered','confirmed','unconfirmed','produced','quarantine','released','ready','dispatched','received','outstanding'):
                     qty = line[name]
                     cells.append(qty if len(qty)>15 else int(qty))
                 cells.extend([' | '.join(f"{s['date']} × {s['qty']} ({s['status']})" for s in line['schedules']),
                     (line['offer'] or {}).get('kind',''),
-                    ' | '.join(f"{l['ref']} · {l['qty']} · {l['status']} · ETA {l['eta']}" for l in line['loads']),
+                    ' | '.join(f"{l['ref']} · {l['qty']} · {l['status']} · ETA {l['eta']}" for l in line.get('loads',[])),
                     'Yes' if line['discrepancy'] else 'No'])
                 result = []
                 for value in cells:
@@ -364,6 +538,7 @@ def export(user):
 # Only customer-shared factory data is localized here. Names and references
 # remain verbatim in both directions, and no signed message depends on a label.
 _AR = {
+    'Order total':'إجمالي الطلب','Order Total':'إجمالي الطلب','Under Quarantine':'قيد الحجر','Gross output':'إجمالي الإنتاج','Partially Produced':'منتج جزئياً',
     'Factory PO':'أمر المصنع','Action Required':'إجراء مطلوب','Order Sent':'تم إرسال الطلب',
     'Mixed Progress':'تقدم مختلط','Awaiting Acknowledgment':'بانتظار التأكيد',
     'Staged':'مجهز للشحن','Available to request':'متاح للطلب',

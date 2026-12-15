@@ -3,7 +3,7 @@
   if (!page || !window.erpPhase4) return;
   const { fetchJson, escapeHtml } = window.erpPhase4;
   const rawMaterial = page.dataset.rawMaterial === '1';
-  const zero = rawMaterial ? 0n : 0;
+  const zero = 0n;
   const batchBox = document.getElementById('pendingBatchRows');
   const addBatch = document.getElementById('pendingAddBatch');
   const confirm = document.getElementById('pendingConfirmAllocation');
@@ -27,15 +27,15 @@
   // decides whether a fractional split exceeds the remaining stock.
   const intValue = value => {
     const input = String(value ?? '').trim();
-    if (!rawMaterial) return /^\d+$/.test(input) ? Number(input) : NaN;
+    if (!rawMaterial) return /^\d{1,19}$/.test(input) ? BigInt(input) : null;
     if (!/^(?:\d{1,19}(?:\.\d{0,9})?|\.\d{1,9})$/.test(input)) return null;
     const [whole, fraction = ''] = input.split('.');
     return BigInt(whole || '0') * 1000000000n + BigInt(fraction.padEnd(9, '0'));
   };
-  const valid = value => rawMaterial ? typeof value === 'bigint' : Number.isFinite(value);
+  const valid = value => typeof value === 'bigint';
   const goodQty = intValue(page.dataset.goodQty || '0') || zero;
   const money = value => {
-    if (!rawMaterial) return Number(value || 0).toLocaleString('en-US');
+    if (!rawMaterial) return (value || zero).toLocaleString('en-US');
     const qty = value || 0n, negative = qty < 0n, absolute = negative ? -qty : qty;
     const fraction = String(absolute % 1000000000n).padStart(9, '0').replace(/0+$/, '');
     return `${negative ? '-' : ''}${(absolute / 1000000000n).toLocaleString('en-US')}${fraction ? '.' + fraction : ''}`;
@@ -163,7 +163,7 @@
     return '';
   }
 
-  if (placementMode && warehouseFilter && placementWarehouseId) { warehouseFilter.value = placementWarehouseId; warehouseFilter.disabled = true; }
+  if (placementMode && warehouseFilter && placementWarehouseId && [...warehouseFilter.options].some(o => o.value===placementWarehouseId)) { warehouseFilter.value = placementWarehouseId; warehouseFilter.disabled = true; }
 
   warehouseFilter?.addEventListener('change', () => {
     document.querySelectorAll('.pending-location-id').forEach(el => { el.value = ''; });

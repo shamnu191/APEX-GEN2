@@ -106,7 +106,10 @@
         return identity?`${identity}: ${problem}`:problem;
       }).filter(value=>value&&!text.includes(value));
       if(strings.length)text+='\n'+[...new Set(strings)].join('\n');
-      throw new Error(String(text));
+      const problem=new Error(String(text));
+      problem.status=response.status;
+      problem.indeterminate=!response.redirected&&(response.status>=500||response.ok&&!data);
+      throw problem;
     }
     return data;
   }
@@ -901,6 +904,10 @@
     const stats = [['Selected Requested Items',String(selectedLines().length),''],['Original Requested Qty',fmt(originalTotal),''],['Actual Delivery Qty',fmt(physical),''],['Covered Qty',fmt(covered),'is-covered'],['Uncovered Qty',fmt(max(0n,originalTotal-covered)),'is-uncovered']];
     const validation=preparationProblems(), allPrepared = validation.length===0;
     stage.innerHTML = `<div class="sr-panel-body">${header(directMode?'Review & Confirm Transfer Out':'Review & Send',directMode?'Review the connected documents, coverage and actual stock before confirming delivery.':'Review each proposed product and its batches before sending the Warehouse response.')}${validation.length?`<div class="sr-info" role="alert"><strong>Review these selections before sending</strong>${validation.map(error=>`<p>${esc(error)}</p>`).join('')}</div>`:''}${changedSelectionsMarkup(false)}<div class="sr-stats sr-review-stats">${stats.map(([label,value,cls])=>`<div class="sr-stat ${cls}"><small>${label}</small><strong>${value}</strong></div>`).join('')}</div>${reviewTimingMarkup()}${table('review',reviewRows(plans,'review',true),'sr-review-table','Final Warehouse response review')}<label class="sr-field sr-remarks"><span>${directMode?'Delivery Remarks':'Warehouse Reply Remarks'}</span><textarea id="srWarehouseRemarks" maxlength="2000" rows="3" placeholder="Add any applicable Warehouse remarks">${esc(state.warehouseRemarks)}</textarea></label></div>${foot(`<span class="sr-footer-note">Review the items, quantities and confirmed delivery timing.</span>${button('summary-pdf',state.pdfBusy?'Generating PDF…':'Summary PDF','secondary',`id="srSummaryPdf"${state.busy||state.pdfBusy||!allPrepared||!plans.length?' disabled':''}`)}${button('send-response',state.busy ? (directMode?'Confirming…':'Sending…') : (directMode?'Confirm Transfer Out':'Send Warehouse Response'),'primary',`id="srSendResponse"${state.busy || state.pdfBusy || !allPrepared || !plans.length ? ' disabled' : ''}`)}`)}`;
+    if(uncertainDelivery){
+      const check=stage.querySelector('[data-action="send-response"]');
+      if(check)check.textContent='Check confirmation status';
+    }
     if (state.busy || state.pdfBusy) stage.querySelectorAll('button,textarea').forEach(el=>el.disabled=true);
   }
   function clearComposer() {
@@ -1101,6 +1108,27 @@
       if(!disposed&&current===generation){state.pdfBusy=false;renderReview();}
     }
   }
+  let uncertainDelivery=null;
+  async function checkConfirmation(body) {
+    const result=await jsonRequest(getUrl('outcome'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf},body});
+    if(result.status==='confirmed')return result;
+    if(result.status==='unconfirmed'){
+      uncertainDelivery=null;
+      throw Error('No completed transfer was found. Review the quantities before confirming again with the same request key.');
+    }
+    throw Error('Confirmation is still processing. Check again before changing this delivery.');
+  }
+  async function submitReview(content){
+    const body=JSON.stringify(content);
+    if(uncertainDelivery)return checkConfirmation(uncertainDelivery);
+    try{
+      return await jsonRequest(getUrl('send'),{method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf},body});
+    }catch(error){
+      if(!directMode||!(cfg?.urls?.outcome||bootstrap.urls?.outcome)||(!error.indeterminate&&error.status))throw error;
+      uncertainDelivery=body;
+      return checkConfirmation(body);
+    }
+  }
   async function sendResponse() {
     if (state.busy || state.pdfBusy || state.step !== 4 || !state.prepared.size) return;
     const errors=preparationProblems();if(errors.length){message(errors.join('\n'),true);return;}
@@ -1111,7 +1139,7 @@
     state.busy = true;message();renderReview();root.setAttribute('aria-busy','true');
     const current = generation;
     try {
-      const result = await jsonRequest(getUrl('send'), {method:'POST',headers:{'Content-Type':'application/json','X-CSRFToken':csrf},body:JSON.stringify(content)});
+      const result = await submitReview(content);
       if (disposed || current !== generation) return;
       // The canonical successful response owns all persistence and commitments.
       const destination = result.redirect_url || result.url || cfg.urls.details;

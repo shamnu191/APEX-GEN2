@@ -141,7 +141,9 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
     all_receipts = list(shipment.warehouse_receipts or [])
     live_unallocated = _unallocated_qty_by_inventory_receipt(all_receipts)
     progress = receiving_progress_for_shipment(shipment, live_unallocated=live_unallocated)
+    from ..shipments.queries import shipment_references
     ship_lines = list(shipment.lines or [])
+    reference_map, reference_pairs, supplier_reference = shipment_references(shipment, ship_lines)
 
     po_refs: list[str] = []
     line_rows: list[dict] = []
@@ -157,6 +159,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         line_rows.append({
             "id": line.id,
             "purchase_order_id": line.purchase_order_id,
+            "supplier_reference": reference_map.get(line.purchase_order_id, "—"),
             "po_ref": po_ref,
             "purchase_order_line_id": line.purchase_order_line_id,
             "item_id": line.item_id,
@@ -198,6 +201,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
             "id": None,
             "purchase_order_id": shipment.purchase_order_id,
             "po_ref": po_ref,
+            "supplier_reference": supplier_reference,
             "purchase_order_line_id": shipment.dispatch.purchase_order_line_id,
             "item_id": shipment.item_id,
             "item_code": shipment.item.item_code,
@@ -253,6 +257,8 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         "shipment_ref": shipment.shipment_ref,
         "dispatch_ref": shipment.dispatch.dispatch_ref,
         "po_ref": po_display,
+        "supplier_reference": supplier_reference,
+        "supplier_references": reference_pairs,
         "supplier": supplier_name,
         "bl_number": shipment.bl_number,
         "container_number": shipment.container_number,
@@ -288,7 +294,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         "details_url": f"/warehouse-receipts/{shipment.id}/details",
         "receipts": _receipt_history(all_receipts, can_allocate=False),
         "warehouses": [
-            {"id": int(row.id), "code": row.warehouse_code, "name": row.warehouse_name}
+            {"id": str(row.id), "code": row.warehouse_code, "name": row.warehouse_name}
             for row in db.session.execute(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code.asc(),Warehouse.id.asc())).scalars()
         ],
     }
@@ -345,6 +351,12 @@ def lookup_locations():
         return jsonify({"ok": False, "message": "Select an active receiving Warehouse."}), 400
     data = location_lookup_page(warehouse, query=request.args.get("q", ""),
                                page=request.args.get("page", 1, type=int), receipt=True)
+    # Match the centralized receipt_locations cache on a live lookup fallback.
+    # Parsing a BIGINT as a browser Number first can select a neighboring location.
+    data["warehouse_id"] = str(warehouse.id)
+    for location in data["results"]:
+        location["id"] = str(location["id"])
+        location["warehouse_id"] = str(location["warehouse_id"])
     response = jsonify(data)
     response.headers["Cache-Control"] = "no-store, private"
     return response

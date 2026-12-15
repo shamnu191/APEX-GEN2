@@ -1,6 +1,6 @@
 {% extends 'flow/base.html' %}
 {% from 'flow/macros.html' import pager with context %}
-{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_dispatch.css')}}?v=0318">{% endblock %}
+{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_dispatch.css')}}?v=0323">{% endblock %}
 {% block flow %}
 <form id="dispatch-request-filter" data-ff-filters class="ff-toolbar" method="get">
 <input type="hidden" name="size" value="{{rows.per_page}}">
@@ -9,19 +9,25 @@
 <button id="dispatch-request-search-button" class="ff-btn ff-secondary">{{tr('Search','بحث')}}</button>
 </form>
 <section id="ff-watch" class="ff-card" data-owner="{{current_user.id}}" data-live-url="{{url_for('flow.live_revision',view='dispatch_requests')}}" data-revision="{{ff_version('dispatch_requests')}}">
-<div class="ff-toolbar"><h2>{{title}}</h2><span class="ff-muted">{{tr('Actual delivery requests','طلبات التسليم الفعلية')}}</span></div>
+<div class="ff-toolbar"><h2>{{title}}</h2><span class="ff-muted">{{tr('Healthcare Dispatch Requests','طلبات الإرسال من هيلث كير')}}</span></div>
 <div class="ff-scroll" id="dispatch-request-scroll" data-ff-scroll>
 <table class="ff-table" id="dispatch-request-table" data-layout-key="flow.dispatch_requests" data-layout-workspaces="life" data-layout-module="Warehouse" data-layout-submodule-id="flow.dispatch_requests" data-layout-label="Dispatch Request" data-layout-permissions="flow_dispatch_requests">
-<thead><tr>{% for key,en,ar in [('po','Sales PO / line','طلب البيع / البند'),('item','Item','الصنف'),('batch','Batch','الدفعة'),('requested','Requested Qty','الكمية المطلوبة'),('date','Request date','تاريخ الطلب'),('fulfilled','Dispatched Qty','الكمية المرسلة'),('outstanding','Outstanding Qty','الكمية المتبقية'),('status','Status','الحالة'),('action','Action','الإجراء')] %}<th data-layout-column="{{key}}" data-layout-required="true">{{tr(en,ar)}}</th>{% endfor %}</tr></thead>
-<tbody>{% for row,left in values %}{% set work=works[row.work_id] %}<tr id="dispatch-request-{{row.id}}" class="{{'ff-request-pending' if row.state=='ACCEPTED' and left>0}}">
-<td>{{work.po.po_ref}} · {{work.po_line.line_number}}<br><small>#{{row.source_id}}</small></td>
+<thead><tr>{% for key,en,ar in [('reference','Healthcare Request','طلب هيلث كير'),('po','Sales PO / line','طلب البيع / البند'),('item','Item','الصنف'),('batch','Batch','الدفعة'),('requested','Requested Qty','الكمية المطلوبة'),('available','Available Qty','الكمية المتاحة'),('date','Request date','تاريخ الطلب'),('fulfilled','Dispatched Qty','الكمية المرسلة'),('outstanding','Outstanding Qty','الكمية المتبقية'),('status','Status','الحالة'),('action','Action','الإجراء')] %}<th data-layout-column="{{key}}" data-layout-required="true">{{tr(en,ar)}}</th>{% endfor %}</tr></thead>
+<tbody>{% for row,left in values %}{% set work=works[row.work_id] %}{% set free=availability.get(row.id,0) %}{% set ref=row.source_reference or ('#' ~ row.source_id) %}{% set sales=sales_refs.get(work.id) %}{% set po_ref=sales[1] if sales else row.source_po_reference or work.po.po_ref %}
+<tr id="dispatch-request-{{row.id}}" data-source-request-id="{{row.source_id}}" data-source-po-id="{{row.source_po_id or ''}}" data-source-po-line-id="{{row.source_line_id or ''}}" data-source-item-id="{{row.source_item_id or ''}}" data-work-id="{{work.id}}" class="{{'ff-request-pending' if row.state=='ACCEPTED' and left>0}}">
+<td>{% if can_ship and free>0 %}<button type="button" class="dispatch-reference-button" id="dispatch-request-reference-{{row.id}}" data-open-dispatch-request="{{row.id}}" data-request-reference="{{po_ref}} · {{ref}}">{{ref}}</button>{% else %}{{ref}}{% endif %}<small>{{row.source_po_reference or work.po.po_ref}} · {{row.source_line_number or work.po_line.line_number}}</small></td>
+<td><strong>{{work.item_line_reference}}</strong><br>{{po_ref}} · {{sales[2] if sales else work.po_line.line_number}}{% if sales %}<small>{{sales[0]}}</small>{% endif %}</td>
 <td>{{work.item.item_code}}<br>{{work.item.item_name}}</td><td>{{batches[row.batch_id].batch_number if row.batch_id else '—'}}</td>
-<td>{{row.qty}}</td><td>{{row.created_at|business_date}}</td><td>{{row.qty-left}}</td><td><strong>{{left if row.state=='ACCEPTED' else '—'}}</strong></td>
-<td><span class="ff-badge">{{request_status(row,left)}}</span></td>
-<td>{% if can_ship and row.state=='ACCEPTED' and left>0 %}<a id="dispatch-request-open-{{row.id}}" class="ff-btn ff-secondary" href="{{url_for('flow.shipping',po_id=work.po_id,work_id=work.id,delivery_request_id=row.id,**({'batch_id':row.batch_id} if row.batch_id else {}))}}">{{tr('Ready to Dispatch','جاهز للإرسال')}}</a>{% endif %}</td>
-</tr>{% else %}<tr><td colspan="9">{{tr('No matching delivery requests.','لا توجد طلبات تسليم مطابقة.')}}</td></tr>{% endfor %}</tbody>
+<td>{{row.qty}}</td><td id="dispatch-request-available-{{row.id}}">{{free}}</td><td>{{(row.source_requested_at or row.created_at)|business_date}}</td><td>{{row.qty-left}}</td><td><strong>{{left}}</strong></td>
+<td><span class="ff-badge">{{request_status(row,left)}}</span>{% if row.recovery_note %}<small>{{row.recovery_note}}</small>{% elif row.state=='ACCEPTED' and left>0 and free==0 %}<small>{{tr('Awaiting eligible stock','بانتظار مخزون مؤهل')}}</small>{% endif %}</td>
+<td>{% if can_ship and free>0 %}<button type="button" id="dispatch-request-open-{{row.id}}" class="ff-btn ff-secondary" data-open-dispatch-request="{{row.id}}" data-request-reference="{{po_ref}} · {{ref}}">{{tr('Confirm Dispatch','تأكيد الإرسال')}}</button>{% endif %}</td>
+</tr>{% else %}<tr><td colspan="11">{{tr('No matching dispatch requests.','لا توجد طلبات إرسال مطابقة.')}}</td></tr>{% endfor %}</tbody>
 </table></div>{{pager(rows)}}
 </section>
+{% if can_ship %}{% include 'flow/_dispatch_confirmation.html' %}{% endif %}
 {% endblock %}
 
-{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_shipping_nav.js')}}?v=0318" defer></script>{% endblock %}
+{% block scripts_flow %}
+<script src="{{url_for('static',filename='js/flow_shipping_nav.js')}}?v=0323" defer></script>
+<script src="{{url_for('static',filename='js/flow_dispatch_confirm.js')}}?v=0323" defer></script>
+{% endblock %}

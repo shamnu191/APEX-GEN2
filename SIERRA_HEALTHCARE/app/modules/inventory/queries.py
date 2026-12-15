@@ -841,7 +841,10 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
         PurchaseOrderDispatchLine.purchase_order_line_id == InboundReceiptLine.purchase_order_line_id,
         PurchaseOrderDispatchLine.item_id == InboundReceiptLine.item_id,
         PurchaseOrderDispatch.id == WarehouseReceipt.dispatch_id,
-        PurchaseOrderDispatch.purchase_order_id == InboundReceipt.purchase_order_id,
+        # Consolidated local dispatches carry the exact PO on each
+        # dispatch line. A populated header must still agree with it.
+        or_(PurchaseOrderDispatch.purchase_order_id.is_(None),
+            PurchaseOrderDispatch.purchase_order_id == InboundReceipt.purchase_order_id),
         PurchaseOrderDispatch.transport_mode == "LOCAL",
         InventoryReceipt.dispatch_id == WarehouseReceipt.dispatch_id,
         or_(InboundReceipt.dispatch_id.is_(None), WarehouseReceipt.dispatch_id == InboundReceipt.dispatch_id),
@@ -914,7 +917,7 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             joinedload(InboundReceiptLine.item),
             joinedload(InboundReceiptLine.receipt),
             joinedload(InboundReceiptLine.receipt).joinedload(InboundReceipt.incoming_handover)
-                .load_only(IncomingShipment.id, IncomingShipment.source_reference),
+                .load_only(IncomingShipment.id, IncomingShipment.source_reference, IncomingShipment.dispatch_reference),
             joinedload(InboundReceiptLine.warehouse_receipt).joinedload(WarehouseReceipt.purchase_order),
             joinedload(InboundReceiptLine.warehouse_receipt).joinedload(WarehouseReceipt.incoming_batch)
                 .load_only(IncomingShipmentBatch.id, IncomingShipmentBatch.line_id)
@@ -930,7 +933,26 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
     q = (search or "").strip()
     if q:
         pattern = f"%{q}%"
+        from ..procurement.models import SupplierResponse
+        # Related labels are searchable without joining one-to-many lots to
+        # the paginated line query or changing its eligibility conditions.
+        dispatch_ids = select(PurchaseOrderDispatch.id).where(PurchaseOrderDispatch.dispatch_ref.ilike(pattern))
+        wr_ids = select(WarehouseReceipt.id).where(or_(
+            WarehouseReceipt.receipt_ref.ilike(pattern), WarehouseReceipt.dispatch_id.in_(dispatch_ids)))
+        receipt_lines = select(InboundReceiptBatch.inbound_receipt_line_id).where(
+            InboundReceiptBatch.warehouse_receipt_id.in_(wr_ids))
+        from ..procurement.factory_progress import life_line_search
+        ref_match = func.coalesce(ShipmentLine.purchase_order_line_id, InboundReceiptLine.purchase_order_line_id,
+            select(WarehouseReceipt.purchase_order_line_id).where(
+                WarehouseReceipt.id == InboundReceiptLine.warehouse_receipt_id).scalar_subquery()
+        ).in_(life_line_search(q))
         stmt = stmt.where(or_(
+            ref_match, PurchaseOrder.supplier_name_snapshot.ilike(pattern),
+            PurchaseOrder.supplier_id.in_(select(Supplier.id).where(Supplier.name.ilike(pattern))),
+            PurchaseOrder.id.in_(select(SupplierResponse.purchase_order_id).where(
+                SupplierResponse.supplier_reference.ilike(pattern))),
+            Shipment.dispatch_id.in_(dispatch_ids), InboundReceipt.dispatch_id.in_(dispatch_ids),
+            InboundReceiptLine.warehouse_receipt_id.in_(wr_ids), InboundReceiptLine.id.in_(receipt_lines),
             InboundReceipt.receipt_ref.ilike(pattern),
             Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern),
             PurchaseOrder.po_ref.ilike(pattern), Shipment.shipment_ref.ilike(pattern),

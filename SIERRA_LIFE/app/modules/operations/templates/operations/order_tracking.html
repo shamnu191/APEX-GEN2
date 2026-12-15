@@ -60,7 +60,6 @@
   <div class="operations-hero-actions">
     <a class="btn btn-secondary ops-title-action" href="{{ url_for('operations.sales_approvals') }}">Order Approvals</a>
     {% if sales_restricted and sales_order_request_allowed %}<a class="btn btn-primary ops-title-action" href="{{ url_for('operations.order_tracking_add_entry') }}">Request to Add PO</a>{% elif operations_permissions.edit %}<a class="btn btn-primary ops-title-action" href="{{ url_for('operations.order_tracking_add_entry') }}">＋ Add or Edit Entry</a>{% endif %}
-    {% if operations_permissions.edit or delivery_request_permissions.edit %}<a class="btn btn-secondary ops-title-action" href="{{ url_for('delivery_requests.request_page') }}">Request for Delivery</a>{% endif %}
     {% if operations_permissions.edit and not sales_restricted %}<a class="btn btn-secondary ops-title-action" href="{{ url_for('historical_openings.workspace') }}">Upload Excel</a>{% endif %}
     {{ columns_control() }}
     <button class="btn btn-secondary ops-title-action" type="button" id="opsExportButton" aria-haspopup="dialog">Export Excel</button>

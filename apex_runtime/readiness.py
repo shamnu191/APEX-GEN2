@@ -1,62 +1,145 @@
-"""Fail closed on an unprepared workspace without blocking the other workspace."""
-from flask import request
+"""Bounded per-engine schema leases. No session, user or grant data is shared."""
 import os
+from threading import Event, Lock, Thread
+from time import monotonic
 from uuid import UUID
-from sqlalchemy import text
-from werkzeug.exceptions import ServiceUnavailable
+
 from alembic.script import ScriptDirectory
+from flask import g, request
+from sqlalchemy import event, text
+from werkzeug.exceptions import ServiceUnavailable
 from .database import migration_config
 
+LEASE = 5.0
+LIMIT = 1.8
+
+
+class SchemaCheck:
+    def __init__(self, app, workspace, head):
+        self.app, self.workspace, self.head = app, workspace, head
+        with app.app_context():
+            self.engine = app.extensions['sqlalchemy'].engine
+        self.database = os.getenv('HEALTHCARE_EXPECTED_DATABASE' if workspace == 'healthcare'
+                                  else 'LIFE_EXPECTED_DATABASE') or self.engine.url.database
+        self.key = ('0328', workspace, self.database, head, id(self.engine))
+        self.lock = Lock()
+        self.generation = self.until = self.retry = 0
+        self.job = self.instance = None
+        self.hits = self.probes = self.failures = 0
+        self.table = 'alembic_version' if workspace == 'healthcare' else 'alembic_version_life'
+        event.listen(self.engine, 'handle_error', self.on_error)
+
+    def on_error(self, context):
+        code = getattr(context.original_exception, 'sqlstate', '') or ''
+        if (context.is_disconnect or code.startswith('08') or
+                code in ('42P01','42703','42883','3F000','3D000','57P01','57P02','57P03')):
+            self.invalidate()
+
+    def invalidate(self):
+        with self.lock:
+            self.generation += 1
+            self.until = self.retry = 0
+
+    def _probe(self, job, generation, start):
+        verified = None
+        try:
+            with self.engine.connect() as conn:
+                conn.exec_driver_sql("SET LOCAL statement_timeout = '1200ms'")
+                row = conn.execute(text(
+                    'SELECT current_database() AS dbname, workspace, instance_id::text AS identity, '
+                    '(SELECT array_agg(version_num) FROM public.' + self.table + ') AS heads '
+                    'FROM public.apex_database_identity WHERE id=1')).one()
+                if (row.dbname == self.database and row.workspace == self.workspace and
+                        row.heads == [self.head]):
+                    verified = str(UUID(row.identity))
+        except Exception:
+            # Failure logging must never include driver or credential details.
+            verified = None
+        finally:
+            now = monotonic()
+            with self.lock:
+                ok = (verified and generation == self.generation and now - start < LIMIT
+                      and (self.instance is None or self.instance == verified))
+                if ok:
+                    self.instance = verified
+                    self.until, self.retry = now + LEASE, 0
+                else:
+                    self.until, self.retry = 0, now + .35
+                    self.failures += 1
+                self.job = None
+                job.set()
+            if not ok or now - start > .4:
+                self.app.logger.warning('apex_schema workspace=%s verified=%s elapsed_ms=%d',
+                                        self.workspace, bool(ok), round((now-start)*1000))
+
+    def begin(self, lead=0):
+        with self.lock:
+            now = monotonic()
+            if self.until > now + lead or now < self.retry:
+                self.hits += 1
+                return None
+            if self.job is None:
+                self.probes += 1
+                self.job = Event()
+                Thread(target=self._probe, args=(self.job, self.generation, now),
+                       daemon=True, name='schema-' + self.workspace).start()
+            return self.job
+
+    def result(self, job, deadline):
+        if job is not None and not job.wait(max(0, deadline - monotonic())):
+            self.invalidate()
+            return None
+        with self.lock:
+            return self.instance if monotonic() < self.until else None
+
+    def verified(self):
+        deadline = monotonic()+LIMIT
+        return self.result(self.begin(), deadline)
+
+
 def install(app, workspace):
-    expected=ScriptDirectory.from_config(migration_config(workspace)).get_current_head()
-    version='alembic_version' if workspace=='healthcare' else 'alembic_version_life'
+    expected = ScriptDirectory.from_config(migration_config(workspace)).get_current_head()
     app.extensions['apex_schema_head'] = expected
+    check = app.extensions['apex_schema_check'] = SchemaCheck(app, workspace, expected)
+
     def ready():
-        if request.endpoint in {'static','versioned_static'}:return
-        with app.extensions['sqlalchemy'].engine.connect() as c:
-            if not c.scalar(text('SELECT to_regclass(:table)'),{'table':'public.'+version}):
-                raise ServiceUnavailable('This workspace schema is not prepared. An Administrator must review and apply its database migrations.')
-            revisions=list(c.scalars(text('SELECT version_num FROM '+version)))
-            if revisions!=[expected]:
-                raise ServiceUnavailable('This workspace has pending or incompatible migrations. Run its read-only database check and reviewed migration procedure.')
-    app.before_request_funcs.setdefault(None,[]).insert(0,ready)
+        if request.endpoint in {'static','versioned_static'}:
+            return
+        g.apex_verified_identity = check.verified()
+        if not g.apex_verified_identity:
+            raise ServiceUnavailable('The workspace database or migration version could not be verified. '
+                                     'Retry shortly. If this continues, review deployment readiness.')
+    hooks=app.before_request_funcs.setdefault(None,[])
+    hooks.insert(1 if hooks and hooks[0].__name__=='start_request_timing' else 0, ready)
 
 
 def databases_ready(applications):
-    """Read-only load-balancer probe; schema metadata is verified at startup.
-
-    Do not send readiness probes through Flask's business request hooks: those
-    hooks may launch the outbox worker. No business row or integration state is
-    created by this endpoint, and exception details never enter its response.
-    """
-    identities = set()
-    try:
-        for workspace, app in applications.items():
-            version = 'alembic_version' if workspace == 'healthcare' else 'alembic_version_life'
-            expected = app.extensions['apex_schema_head']
-            expected_database = os.getenv('HEALTHCARE_EXPECTED_DATABASE' if workspace == 'healthcare' else 'LIFE_EXPECTED_DATABASE')
-            with app.app_context():
-                with app.extensions['sqlalchemy'].engine.connect() as connection:
-                    connection.execute(text('SET TRANSACTION READ ONLY'))
-                    connection.execute(text("SET LOCAL statement_timeout = '5s'"))
-                    actual_database = connection.scalar(text('SELECT current_database()'))
-                    if expected_database and actual_database != expected_database:
-                        return False
-                    if not connection.scalar(text('SELECT to_regclass(:table)'), {'table': 'public.' + version}):
-                        return False
-                    revisions = list(connection.scalars(text('SELECT version_num FROM public.' + version)))
-                    if revisions != [expected]:
-                        return False
-                    identity = connection.execute(text(
-                        'SELECT workspace, instance_id::text FROM public.apex_database_identity WHERE id=1'
-                    )).one_or_none()
-                    if not identity or identity.workspace != workspace:
-                        return False
-                    instance = str(UUID(identity.instance_id))
-                    if instance in identities:
-                        return False
-                    identities.add(instance)
-        return len(identities) == 2
-    except Exception:
-        # Provider/SQL exceptions can include credentials or server details.
+    deadline = monotonic() + LIMIT
+    checks = [app.extensions['apex_schema_check'] for app in applications.values()]
+    # Parallel, fresh probes for the orchestrator, shared across overlapping calls.
+    jobs = [check.begin(LEASE) for check in checks]
+    ids = [check.result(job, deadline) for check, job in zip(checks, jobs)]
+    if len(ids) != 2 or not all(ids):
         return False
+    if ids[0] == ids[1]:
+        for check in checks:
+            check.invalidate()
+        return False
+    return True
+
+
+def start(combined):
+    checks = [app.extensions['apex_schema_check'] for app in combined.applications.values()]
+    def refresh():
+        from .request_observability import sample_backend_activity
+        pause = Event()
+        next_sample = monotonic()+45
+        while not pause.wait(1.5):
+            for check in checks:
+                check.begin(2)
+            if monotonic() >= next_sample:
+                next_sample = monotonic()+45
+                for check in checks:
+                    if check.until > monotonic() and check.engine.pool.checkedout() < check.engine.pool.size():
+                        sample_backend_activity(check)
+    Thread(target=refresh, daemon=True, name='apex-readiness').start()

@@ -180,7 +180,13 @@ def operate(operation,payload):
     if operation in {'identity/repair/status','identity/repair/apply','identity/repair/discover'}:
         from apex_runtime.identity_repair import life_response
         return life_response(operation, payload)
+    if operation in ('raw/available', 'raw/mapping'):
+        from apex_runtime.raw_transfer.stock import read_service
+        return read_service(here, operation, payload)
     if operation=='events':
+        if payload.get('envelope', {}).get('protocol') == 'raw-v1':
+            from apex_runtime.raw_transfer.exchange import receive
+            return receive(here, payload['envelope'], payload['signature'])
         if payload.get('envelope', {}).get('protocol') == 'catalog-v1':
             from SIERRA_LIFE.app.modules.flow.catalog import receive
             return receive(payload['envelope'],payload['signature'])
@@ -188,7 +194,13 @@ def operate(operation,payload):
             from apex_runtime.flow_exchange import receive
             from SIERRA_LIFE.app.independent import integration
             from SIERRA_LIFE.app.modules.flow.bridge import incoming
-            return receive(integration, payload['envelope'], payload['signature'], incoming)
+            def signed_incoming(po_id,version,body,peer,event_id):
+                authority=None
+                if body.get('kind')=='delivery_request' and payload.get('request_authority'):
+                    from SIERRA_LIFE.app.modules.flow.delivery_repair import request_authority
+                    authority=request_authority(payload['envelope'],payload['request_authority'])
+                return incoming(po_id,version,body,peer,event_id,request_authority=authority)
+            return receive(integration, payload['envelope'], payload['signature'], signed_incoming)
         if payload.get('envelope', {}).get('protocol') == 'access-v1':
             from apex_runtime.access_exchange import apply
             return apply(payload['envelope'],payload['signature'])

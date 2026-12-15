@@ -1,0 +1,29 @@
+<form id="ship-picks" data-compact-dispatch novalidate>
+  <div class="ff-toolbar dispatch-selection-bar" id="ship-selection-bar">
+    <p class="ff-muted" id="ship-selection-help">{{tr('Select items and quantities, then confirm the batches to dispatch.','حدد الأصناف والكميات ثم أكد الدفعات المطلوب إرسالها.')}}</p>
+    {% if can_edit %}<strong id="ship-total" role="status" aria-live="polite"></strong><button type="submit" id="ship-prepare" class="ff-btn" disabled>{{tr('Dispatch Selected','إرسال المحدد')}}</button>{% endif %}
+  </div>
+  <div class="ff-scroll" id="ship-ready-scroll" data-ff-scroll>
+    <table class="ff-table dispatch-ready-table" id="ship-stock" data-layout-key="flow.ship_stock" data-layout-provider="SIERRA_LIFE.app.modules.flow.table_columns:SHIP_STOCK_COLUMNS" data-layout-workspaces="life" data-layout-module="Warehouse" data-layout-submodule-id="flow.shipping" data-layout-label="Ready to Dispatch" data-layout-permissions="flow_shipping">
+      <thead><tr>
+        <th data-layout-column="selection" data-layout-label="Select" data-layout-width="46" data-layout-required="true">{% if can_edit %}<input type="checkbox" id="ship-all" aria-label="{{tr('Select all eligible items on this page','حدد جميع الأصناف المؤهلة في هذه الصفحة')}}" title="{{tr('Select all on this page','تحديد الكل في هذه الصفحة')}}">{% else %}{{tr('Select','حدد')}}{% endif %}</th>
+        <th data-layout-column="child_order_line" data-layout-label="Reference" data-layout-width="190" data-layout-required="true">{{tr('Reference','المرجع')}}</th>
+        <th data-layout-column="product" data-layout-label="Item Name" data-layout-width="280" data-layout-required="true">{{tr('Item Name','اسم الصنف')}}</th>
+        <th data-layout-column="available" data-layout-label="Ready Qty" data-layout-width="95">{{tr('Ready Qty','الكمية الجاهزة')}}</th>
+        <th data-layout-column="batch" data-layout-label="Batch" data-layout-width="165">{{tr('Batch','الدفعة')}}</th>
+        <th data-layout-column="pick_quantity" data-layout-label="Dispatch Qty" data-layout-width="125" data-layout-required="true">{{tr('Dispatch Qty','كمية الإرسال')}}</th>
+      </tr></thead>
+      <tbody>{% for row in ready_rows %}{% set source_id=row.source_key|replace(':','-') %}
+        <tr id="ship-ready-{{source_id}}" data-ready-source="{{row.source_key}}" data-allocation-id="{{row.allocation_id}}" data-prepared-pick-id="{{row.prepared_pick_id or ''}}" data-work-id="{{row.work_id}}" data-available="{{row.available}}" data-item="{{row.item_name}}" data-unit="{{row.uom}}" data-reference="{{row.reference}}">
+          <td>{% if can_edit and row.can_confirm %}<input id="ship-select-{{source_id}}" type="checkbox" data-ready-check="{{row.source_key}}" aria-label="{{tr('Select','حدد')}} {{row.item_name}} · {{row.batch}}">{% else %}<span aria-hidden="true">—</span>{% endif %}</td>
+          <td><strong>{{row.reference}}</strong>{% if row.request_reference %}<small class="dispatch-request-ref">{{tr('Dispatch Request','طلب الإرسال')}} {{row.request_reference}}</small>{% endif %}{% if row.prepared_pick_id %}<small>{{tr('Prepared stock','مخزون مجهز')}}</small>{% endif %}</td>
+          <td><strong>{{row.item_name}}</strong><small>{{row.item_code}}{% if row.uom %} · {{row.uom}}{% endif %}</small></td>
+          <td class="dispatch-number"><strong data-ready-available>{{row.available}}</strong>{% if row.uom %}<small>{{row.uom}}</small>{% endif %}</td>
+          <td>{{row.batch}}<small>{{tr('EXP','انتهاء')}} {{row.exp or '—'}}</small></td>
+          <td>{% if can_edit and row.can_confirm %}<input id="ship-qty-{{source_id}}" data-ready-qty="{{row.source_key}}" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="" placeholder="0" aria-label="{{tr('Dispatch quantity for','كمية الإرسال للصنف')}} {{row.item_name}} · {{row.batch}}"><small id="ship-remaining-{{source_id}}" data-ready-remaining>{{tr('Not selected','غير محدد')}}</small>{% elif can_edit and row.legacy_url %}<a id="ship-existing-{{source_id}}" class="ff-btn ff-secondary" href="{{row.legacy_url}}">{{tr('Open shipment','فتح الشحنة')}}</a>{% else %}<span class="ff-muted">{{tr('View only','عرض فقط')}}</span>{% endif %}</td>
+        </tr>
+      {% else %}<tr id="ship-ready-empty"><td colspan="6">{{tr('No eligible placed stock is awaiting dispatch.','لا يوجد مخزون موزع مؤهل بانتظار الإرسال.')}}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</form>
+{{pager(rows)}}

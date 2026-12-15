@@ -37,7 +37,13 @@
 #ff .ff-po-table>.ff-table{table-layout:fixed;width:100%;min-width:720px;white-space:normal}
 #ff .ff-po-table>.ff-table>thead>tr>th{font-size:10.5px;text-transform:uppercase;white-space:normal;line-height:1.35;padding:8px 6px;overflow-wrap:normal}
 #ff .ff-po-table>.ff-table>tbody>tr>td{padding:8px 6px;font-size:12px;white-space:normal;overflow-wrap:anywhere}
-#ff .ff-po-table [data-layout-column=line]{width:7%}
+#ff .ff-po-table [data-layout-column=line]{width:144px;min-width:128px}
+#ff .ff-po-table th[data-layout-column=line]{font-size:13px!important;text-transform:none!important}
+#ff .ff-life-lines{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 12px;align-items:baseline;min-width:0;overflow:visible;line-height:1.45;margin-block:3px}
+#ff .ff-life-po{font-family:inherit;font-size:14px!important;font-weight:650;line-height:1.45;display:block;white-space:normal!important;overflow-wrap:anywhere!important;color:var(--ink);max-width:100%}
+#ff #ff-po-preview .aw-panel-head>div:first-child{min-width:0}
+#ff #ff-po-list .aw-record{white-space:normal;max-height:none}
+#ff .ff-po-table .ff-life-po{min-width:0}
 #ff .ff-po-table [data-layout-column=item]{width:25%}
 #ff .ff-po-table [data-layout-column=action]{width:14%}
 #ff .ff-po-table [data-layout-column=schedule_date]{width:12%}

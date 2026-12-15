@@ -1,0 +1,4 @@
+<form id="apexBackToLoginForm" method="post" action="{{ url_for('auth.back_to_login') }}" class="login-back-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button id="apexBackToLogin" class="btn btn-secondary btn-full" type="submit">← Back to Login</button>
+</form>

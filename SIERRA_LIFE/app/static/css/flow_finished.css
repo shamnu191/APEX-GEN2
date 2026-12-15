@@ -1,0 +1,32 @@
+/* Information-only finished product register; retains the Aurora module shell. */
+#ff[data-screen="flow-finished"] .ff-card{min-width:0;margin-block:10px;padding:11px}
+#ff[data-screen="flow-finished"] .finished-filter{display:grid;grid-template-columns:minmax(220px,2fr) repeat(3,minmax(120px,1fr)) auto;gap:9px;align-items:end}
+#ff[data-screen="flow-finished"] :is(h2,h3){margin:0;font-size:16px}
+#ff[data-screen="flow-finished"] .ff-scroll{max-width:100%;overflow:auto}
+#ff[data-screen="flow-finished"] :is(th,td){padding:7px 8px;vertical-align:top;font-size:12px;line-height:1.35}
+#ff[data-screen="flow-finished"] th{white-space:normal;font-size:11px}
+#ff[data-screen="flow-finished"] td{overflow-wrap:anywhere}
+#ff[data-screen="flow-finished"] .numeric-cell{text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap}
+#ff[data-screen="flow-finished"] .finished-register{min-width:1340px;width:100%;table-layout:fixed}
+#ff[data-screen="flow-finished"] .finished-register td:first-child{width:220px}
+#ff[data-screen="flow-finished"] .finished-register :is(td,th):nth-child(2){width:115px}
+#ff[data-screen="flow-finished"] .finished-register small{display:block;color:var(--dim);margin-top:3px}
+#ff[data-screen="flow-finished"] .finished-register .ff-badge{display:inline-block;white-space:normal;text-align:start;font-size:11px;padding:3px 5px}
+#ff[data-screen="flow-finished"] .finished-title{flex:1;min-width:200px}
+#ff[data-screen="flow-finished"] .finished-title small{color:var(--dim)}
+#ff[data-screen="flow-finished"] .finished-identities{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+#ff[data-screen="flow-finished"] .finished-identities>div{padding:7px 9px;border:1px solid var(--edge);border-radius:8px;min-width:0}
+#ff[data-screen="flow-finished"] .finished-identities dt{font-size:11px;color:var(--dim)}
+#ff[data-screen="flow-finished"] .finished-identities dd{font-size:13px;font-weight:600;margin:4px 0 0;overflow-wrap:anywhere}
+#ff[data-screen="flow-finished"] .finished-cycle{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;list-style:none;padding:0;margin:10px 0}
+#ff[data-screen="flow-finished"] .finished-cycle li{position:relative;border-block-start:3px solid var(--edge);background:var(--apex-surface-muted);border-radius:7px;padding:8px 14px 8px 8px;min-width:0}
+#ff[data-screen="flow-finished"] .finished-cycle li.has-quantity{border-color:var(--apex-primary,#167982)}
+#ff[data-screen="flow-finished"] .finished-cycle li>span:first-child{display:block;min-height:30px;font-size:11px;line-height:1.3;overflow-wrap:anywhere;color:var(--dim)}
+#ff[data-screen="flow-finished"] .finished-cycle strong{font-size:16px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#ff[data-screen="flow-finished"] .finished-arrow{position:absolute;inset-inline-end:3px;top:8px;font-size:11px;color:var(--dim)}
+#ff[data-screen="flow-finished"] .finished-discrepancy{font-size:12px;color:var(--dim)}
+#ff[data-screen="flow-finished"] #ff-finished-source-pages form{margin-inline-start:auto}
+#ff[data-screen="flow-finished"] #ff-finished-source-pages input[type=number]{width:70px}
+#ff[data-screen="flow-finished"] .finished-history>div{display:grid;grid-template-columns:minmax(160px,1fr) 110px minmax(180px,2fr);gap:9px;border-bottom:1px solid var(--edge);padding:8px 0;font-size:12px;overflow-wrap:anywhere}
+@media(max-width:1100px){#ff[data-screen="flow-finished"] .finished-cycle{grid-template-columns:repeat(4,minmax(0,1fr))}#ff[data-screen="flow-finished"] .finished-filter{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){#ff[data-screen="flow-finished"] .finished-identities{grid-template-columns:repeat(2,minmax(0,1fr))}#ff[data-screen="flow-finished"] .finished-cycle{grid-template-columns:repeat(2,minmax(0,1fr))}#ff[data-screen="flow-finished"] .finished-filter{grid-template-columns:1fr}#ff[data-screen="flow-finished"] .finished-history>div{grid-template-columns:1fr}}

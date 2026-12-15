@@ -60,6 +60,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("inventory_entry_list", "Entry List — View", "WAREHOUSE"),
     PermissionDefinition("inventory", "Inventory", "WAREHOUSE"),
     PermissionDefinition("direct_stock_entry", "Direct Stock Entry", "WAREHOUSE"),
+    PermissionDefinition("raw_material_request", "Raw Material Request", "WAREHOUSE"),
     PermissionDefinition("pending_allocation", "Pending Allocation", "WAREHOUSE"),
     PermissionDefinition("warehouse_stock_holdings", "Move to Holding Area", "WAREHOUSE"),
     PermissionDefinition("warehouse_holding_create", "Move to Holding Area — Create", "WAREHOUSE"),
@@ -288,6 +289,8 @@ _policy("inventory.add_receipt", view=("direct_stock_entry",), edit=("direct_sto
 _policy("inventory.lookup_items", get_edit=("direct_stock_entry", "inventory"))
 _policy("inventory.lookup_item_suppliers", get_edit=("direct_stock_entry", "inventory"))
 _policy("inventory.lookup_picker_items", get_edit=("direct_stock_entry", "inventory"))
+_policy("raw.requests", view=("raw_material_request",), edit=("raw_material_request",))
+_policy("raw.detail", view=("raw_material_request",), edit=("raw_material_request",))
 for ep in ("inventory.pending_allocation",):
     _policy(ep, view=("pending_allocation",))
 for ep in ("inventory.allocate_direct_batch_route", "inventory.allocate_pending_line", "inventory.allocate_pending_batch"):
@@ -554,6 +557,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("inventory", "inventory.list_inventory"),
         ("inventory_entry_list", "inventory_entry_list.index"),
         ("direct_stock_entry", "inventory.add_receipt"),
+        ("raw_material_request", "raw.requests"),
         ("pending_allocation", "inventory.pending_allocation"),
         ("warehouse_receipt", "warehouse_receipts.list_receipts"),
         ("warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings"),
@@ -665,7 +669,7 @@ for ep in ("procurement_email.external_detail", "procurement_email.external_pdf"
     _policy(ep, view=_email_keys)
 for ep in ("procurement_email.create_external", "procurement_email.mark_external_sent"):
     _policy(ep, edit=_email_keys)
-for ep in ("local_factory_receiving.local_orders", "local_factory_receiving.local_order_details"):
+for ep in ("local_factory_receiving.local_orders", "local_factory_receiving.local_order_details", "local_factory_receiving.receipt_submission"):
     _policy(ep, view=("warehouse_receipt",))
 _policy("local_factory_receiving.receive_local_order", edit=("warehouse_receipt",))
 for ep in ("factory_access.details", "factory_access.lookup_users"):
@@ -675,6 +679,7 @@ _policy("factory_access.update_access", edit=("suppliers",))
 _policy("procurement_email.external_handoff", edit=_email_keys)
 
 _policy("local_factory_receiving.warehouse_lookup", get_edit=("warehouse_receipt",))
+_policy("local_factory_receiving.dispatch_lookup", get_edit=("warehouse_receipt",))
 
 for _ep in ('list_levels','template'):
     _policy('minimum_stock.' + _ep, view=('minimum_stock',))
@@ -739,6 +744,9 @@ for _ep,_key in (('api_gr','invoices_gr'),('api_workflow','invoices_workflow'),(
 _policy('invoices.api_cancellations',edit=('invoices_cancel_partial','invoices_cancel_full'))
 _policy('invoices.api_delete',edit=('invoices_cancel_full',))
 _policy('invoices.export_invoices',view=('invoices_export',))
+# POST only cancels an authenticated user's own in-progress download.
+_ENDPOINT_POLICIES['invoices.export_invoices']['POST'] = (('invoices_export', 'view'),)
+_ENDPOINT_POLICIES['operations.export_excel']['POST'] = (('operations_order_tracking', 'view'),)
 _policy('delivery_requests.reopen_request',edit=('operations_delivery_request','operations_order_tracking'))
 _ENDPOINT_POLICIES['delivery_requests.attention_required']={'GET':((AUTHENTICATED_SELF_SERVICE,'view'),)}
 _ENDPOINT_POLICIES['auth.update_delivery_request_alert']={'POST':((AUTHENTICATED_SELF_SERVICE,'edit'),)}

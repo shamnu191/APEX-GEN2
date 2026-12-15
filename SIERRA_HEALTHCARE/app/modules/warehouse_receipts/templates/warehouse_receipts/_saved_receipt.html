@@ -1,0 +1,11 @@
+{% if saved %}
+<section id="wrLocalSaved-{{ saved.inbound_receipt_id }}" class="panel" role="status" aria-live="polite">
+  <div class="panel-head">
+    <div><p class="eyebrow">Warehouse Receipt · Saved</p>
+      <h2>{{ saved.message }}</h2>
+      <p class="mono">{{ saved.receipt_refs|join(' · ') }}</p>
+    </div>
+    <a class="btn btn-secondary" href="#localReceiptHistory">View receiving history</a>
+  </div>
+</section>
+{% endif %}

@@ -1525,6 +1525,8 @@ def allocate_inbound_line(
                     PurchaseOrderDispatchLine.purchase_order_line_id == line.purchase_order_line_id,
                     PurchaseOrderDispatchLine.item_id == line.item_id,
                     PurchaseOrderDispatch.id == WarehouseReceipt.dispatch_id,
+                    or_(PurchaseOrderDispatch.purchase_order_id.is_(None),
+                        PurchaseOrderDispatch.purchase_order_id == inbound.purchase_order_id),
                     PurchaseOrderDispatch.transport_mode == "LOCAL",
                     InventoryReceipt.dispatch_id == WarehouseReceipt.dispatch_id,
                     True if inbound.dispatch_id is None else WarehouseReceipt.dispatch_id == inbound.dispatch_id,

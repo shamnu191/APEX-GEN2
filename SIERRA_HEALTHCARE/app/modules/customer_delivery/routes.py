@@ -31,8 +31,8 @@ def api(handler):
         except IntegrityError:
             db.session.rollback();return jsonify(ok=False,error='The source or stock changed. Review the current delivery before confirming again.'),409
         except SQLAlchemyError:
-            db.session.rollback();current_app.logger.exception('Customer delivery failed.')
-            return jsonify(ok=False,error='The delivery data service is temporarily unavailable. Nothing was confirmed.'),503
+            db.session.rollback();current_app.logger.warning('Customer delivery database operation was interrupted.')
+            return jsonify(ok=False,error='The delivery service is temporarily unavailable. Check confirmation status before retrying.'),503
     return wrapped
 
 
@@ -68,7 +68,7 @@ def prepare():
         'create_delivery_note_url':url_for('delivery_notes.add_note',**{k:v for k,v in context.items() if k in ('booking_header_id','request_id')}) if module_permissions(current_user,'delivery_notes').edit else False,
         'urls':{'data':url_for('customer_delivery.source_data'),'source_data':url_for('customer_delivery.source_data'),
             'sources':url_for('customer_delivery.sources'),'document_data':url_for('customer_delivery.document_data'),'stock':url_for('customer_delivery.stock'),
-            'summary_pdf':url_for('customer_delivery.summary_pdf'),'send':url_for('customer_delivery.confirm'),
+            'summary_pdf':url_for('customer_delivery.summary_pdf'),'send':url_for('customer_delivery.confirm'),'outcome':url_for('customer_delivery.confirm_outcome'),
             'details':url_for('transfer_out.list_transfers')}}
     return render_template('customer_delivery/prepare.html',response_config=config)
 
@@ -142,11 +142,34 @@ def summary_pdf():
     return send_file(out,mimetype='application/pdf',as_attachment=True,download_name='Customer_Delivery_Summary.pdf')
 
 
+@bp.post('/api/confirm/outcome')
+@login_required
+@edit_required
+@api
+def confirm_outcome():
+    from SIERRA_HEALTHCARE.app.core.workflow_actions import action_outcome, authorize
+    from .queries import authorized_transfer
+    authorize(current_user,'transfer_out',edit=True)
+    status,result=action_outcome(current_user,'customer_delivery_confirm',payload())
+    if status!='confirmed':
+        return jsonify(ok=True,status=status)
+    ids=[str(i) for i in result.get('transfer_ids',[])]
+    if not ids:
+        return jsonify(ok=True,status='pending')
+    for key in ids:
+        authorized_transfer(current_user,int(key))
+    return jsonify(ok=True,status=status,transfer_ids=ids,
+                   redirect_url=url_for('customer_delivery.details',transfer_id=int(ids[0])))
+
+
 @bp.post('/api/confirm')
 @login_required
 @edit_required
 @api
 def confirm():
+    from sqlalchemy import text
+    db.session.execute(text("SET LOCAL lock_timeout='4s'"))
+    db.session.execute(text("SET LOCAL statement_timeout='15s'"))
     result=services.confirm_delivery(current_user,payload(),commit=False)
     if result.get('transfer_ids'):result['redirect_url']=url_for('customer_delivery.details',transfer_id=int(result['transfer_ids'][0]))
     db.session.commit()

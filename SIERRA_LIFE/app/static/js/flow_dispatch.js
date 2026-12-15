@@ -7,13 +7,12 @@
   const tr = (en, ar) => root.dir === 'rtl' ? ar : en;
   let picks = byId('ship-picks');
   let inputs = [...(picks?.querySelectorAll('[data-free]') || [])];
-  const stage = byId('ship-stage');
-  stage?.addEventListener('change', () => stage.form.requestSubmit());
+  // Stage and text filters are draft values until Enter or Search is used.
 
   function sum() {
     picks = byId('ship-picks');
     inputs = [...(picks?.querySelectorAll('[data-free]') || [])];
-    if (!picks || !byId('ship-total') || !byId('ship-prepare')) return;
+    if (!picks || picks.matches('[data-compact-dispatch]') || !byId('ship-total') || !byId('ship-prepare')) return;
     const units = new Map();
     for (const el of inputs) {
       const n = /^\d+$/.test(el.value) ? BigInt(el.value) : 0n;
@@ -31,7 +30,7 @@
     byId('ship-prepare').disabled = !units.size || !!picks.dataset.saving;
   }
   root.addEventListener('click', event => {
-    if (!event.target.closest('#ship-all')) return;
+    if (!event.target.closest('#ship-all') || event.target.closest('[data-compact-dispatch]')) return;
     sum();
     inputs.forEach(el => { el.value = el.dataset.free; });
     sum();

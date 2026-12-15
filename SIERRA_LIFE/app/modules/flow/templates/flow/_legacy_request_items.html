@@ -5,10 +5,11 @@
 </div>
 <div class="ff-scroll ff-po-table" data-ff-scroll id="ff-order-scroll-{{active.header}}">
 <table id="ff-previous-review-{{active.header}}" class="ff-table erp-table" data-layout-defaults="source" data-layout-key="flow.previous_order_review" data-layout-label="Review PO Request" data-layout-workspaces="life" data-layout-module="Operations" data-layout-submodule-id="factory.order_requests" data-layout-permissions="factory_order_requests">
-<thead><tr>{% for key,en,ar in [('line','PO line','البند'),('item','Item','الصنف'),('request','Requested','المطلوب'),('confirmed','Confirmed','مؤكد'),('waiting','Waiting response','بانتظار الرد'),('status','Status','الحالة'),('action','Action','الإجراء')] %}<th data-layout-column="{{key}}" data-layout-label="{{en}}" data-layout-required="{{'true' if key in ('item','action') else 'false'}}">{{tr(en,ar)}}</th>{% endfor %}</tr></thead>
+<thead><tr>{% for key,en,ar in [('line','Life PO','أمر لايف'),('item','Item','الصنف'),('request','Requested','المطلوب'),('confirmed','Confirmed','مؤكد'),('waiting','Waiting response','بانتظار الرد'),('status','Status','الحالة'),('action','Action','الإجراء')] %}<th data-layout-column="{{key}}" data-layout-label="{{en}}" {% if key=="line" %}data-layout-fixed="true" data-layout-visible="true" data-layout-min-width="128" data-layout-width="148" data-layout-wrap="true"{% endif %} data-layout-required="{{'true' if key in ('line','item','action') else 'false'}}">{{tr(en,ar)}}</th>{% endfor %}</tr></thead>
 <tbody>{% for row in legacy_rows %}
 <tr id="ff-previous-line-{{row.purchase_order_line_id}}">
-  <td data-layout-column="line">{{row.line_number}}</td>
+  <td data-layout-column="line"><bdi class="ff-life-po">{{summary.mapping.get(row.purchase_order_line_id|int)}}</bdi>
+<small>{{tr('PO line','رقم البند')}} {{row.line_number}}</small></td>
   <td data-layout-column="item">{{row.item_name}}<small>{{row.item_code}}{% if row.nupco_code %} · {{row.nupco_code}}{% endif %}</small></td>
   <td data-layout-column="request" class="qty">{{'{:,}'.format(row.ordered_qty|int)}}</td>
   <td data-layout-column="confirmed" class="qty">{{'{:,}'.format(row.confirmed_qty|int) if row.response_recorded else '—'}}{% if row.eta %}<small>{{row.eta}}</small>{% endif %}</td>

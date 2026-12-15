@@ -4,7 +4,7 @@ from sqlalchemy import and_, case, exists, false, func, literal, or_, select, tr
 from SIERRA_HEALTHCARE.app.core.security import module_permissions
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
-from .models import PurchaseOrder, PurchaseOrderLine, PurchaseOrderDispatch, PurchaseOrderDispatchLine, SupplierResponseLine, PurchaseOrderCancellationRequest
+from .models import FactoryIssuedUnit, PurchaseOrder, PurchaseOrderLine, PurchaseOrderDispatch, PurchaseOrderDispatchLine, SupplierResponseLine, PurchaseOrderCancellationRequest
 from .ready_models import ReadyToShip, ReadyToShipLine, ReadyToShipRelease, ReadyDispatchAllocation
 from .local_routing import sierra_supplier_condition
 
@@ -13,8 +13,12 @@ FACTORY_PACK_UNITS = ('XCT', 'XPK', 'XBX')
 
 def order_unit_column():
     """Display the immutable order unit on the existing item/supplier join."""
-    return case((and_(sierra_supplier_condition(), Item.factory_order_uom.in_(FACTORY_PACK_UNITS)),
-                 Item.factory_order_uom), else_='PCS').label('unit')
+    issued = select(FactoryIssuedUnit.unit).where(
+        FactoryIssuedUnit.po_id == PurchaseOrderLine.purchase_order_id,
+        FactoryIssuedUnit.item_id == PurchaseOrderLine.item_id).correlate(PurchaseOrderLine).scalar_subquery()
+    unit = func.coalesce(issued, Item.factory_order_uom)
+    return case((and_(sierra_supplier_condition(), unit.in_(FACTORY_PACK_UNITS)),
+                 unit), else_='PCS').label('unit')
 
 
 def ready_record_scope(actor):

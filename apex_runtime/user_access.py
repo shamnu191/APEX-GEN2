@@ -246,13 +246,20 @@ def central_access_state(user, *, bootstrap=True, session=None):
         'life_access_status': state.status if state else 'UNVERIFIED'}
 
 
-def local_life_authorized(actor, principal):
+def local_life_authorized(actor, principal, *, record_legacy=False):
     workspace, package, db, models, core = _parts()
     if workspace != 'life' or not _active(principal) or not actor or not actor.is_active:
         return False
-    if principal.is_admin:
+    # Browser login and live authentication need both the legacy evidence
+    # and the current local grant revision. Use one fresh read in this
+    # transaction, never a value retained from another request.
+    if principal.is_admin and not record_legacy:
         return True
     state = _state(db.session, actor.id, 'life')
+    if record_legacy:
+        remember_life_legacy(db.session, actor, principal, state=state)
+    if principal.is_admin:
+        return True
     revision = int(state.revision) if state else 0
     if (not getattr(principal, 'life_access', False)
             or getattr(principal, 'life_access_status', 'UNVERIFIED') != 'READY'

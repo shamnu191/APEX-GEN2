@@ -492,7 +492,7 @@ def _review_selection(user, number, when, rows, metadata, *, lock=False, include
 
 
 def preview(user, payload, *, include_money=True):
-    if isinstance(payload, dict) and (payload.get('booking_source') or payload.get('booking_header_id')):
+    if isinstance(payload, dict) and (payload.get('booking_source') is not None or payload.get('booking_header_id') is not None):
         from .booking_creation import preview as booking_preview
         return booking_preview(user, payload, include_money=include_money)
     with financial_invoiceability():
@@ -505,9 +505,7 @@ def _preview(user, payload, *, include_money=True):
     if invoice_number_exists(number): raise InvoiceValidationError('Invoice Number already exists.')
     metadata = _direct_metadata(payload)
     from .line_booking_entry import validate_selections, credit_scope
-    if metadata and payload.get('line_bookings'):
-        raise InvoiceValidationError('Direct Customers booking connections use their existing workflow.')
-    credits, selections = validate_selections(user, rows, payload.get('line_bookings') if not metadata else None)
+    credits, selections = validate_selections(user, rows, payload.get('line_bookings'), direct=bool(metadata))
     with credit_scope(credits if not metadata else None):
         evidence = _review_selection(user, number, when, rows, metadata)
     if not metadata:
@@ -524,7 +522,7 @@ def _preview(user, payload, *, include_money=True):
 
 
 def create(user, payload):
-    if isinstance(payload, dict) and (payload.get('booking_source') or payload.get('booking_header_id')):
+    if isinstance(payload, dict) and (payload.get('booking_source') is not None or payload.get('booking_header_id') is not None):
         from .booking_creation import create as booking_create
         return booking_create(user, payload)
     with financial_invoiceability():
@@ -552,10 +550,8 @@ def _create(user, payload):
             return dict(action.result)
     key = int.from_bytes(sha256(('invoice-number:' + norm).encode()).digest()[:8], 'big', signed=True)
     db.session.execute(text('SELECT pg_advisory_xact_lock(:key)'), {'key': key})
-    from .line_booking_entry import validate_selections, credit_scope, lock_selected_sources
-    if metadata and payload.get('line_bookings'):
-        raise InvoiceValidationError('Direct Customers booking connections use their existing workflow.')
-    requested_connections = payload.get('line_bookings') if not metadata else None
+    from .line_booking_entry import validate_selections, credit_scope, lock_selected_sources, invoice_selections
+    requested_connections = invoice_selections(rows, payload.get('line_bookings'), direct=bool(metadata))
     lock_selected_sources(requested_connections)
     # Lock Sales PO / line identities first, as the existing invoice and booking
     # writers do. Then lock each exact booking row and recheck its remaining

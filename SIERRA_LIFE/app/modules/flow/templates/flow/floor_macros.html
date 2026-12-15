@@ -20,8 +20,15 @@
 {% endmacro %}
 
 {% macro stats(b) %}
-{% set free = b.released_qty-b.ready_qty-b.dispatched_qty if eligible_lot(b) else 0 %}
-{% set metrics=[(tr('Produced','المنتج'),b.produced_qty),(tr('Quarantine','الحجر'),b.quarantine_qty if not b.held else 0),(tr('On hold','محجوز'),b.quarantine_qty+b.released_qty-b.dispatched_qty if b.held else 0),(tr('Released','المفرج'),b.released_qty),(tr('Rejected','المرفوض'),b.rejected_qty),(tr('Allocated','المخصص'),b.ready_qty),(tr('Dispatched','المرسل'),b.dispatched_qty),(tr('Available','المتاح'),free)] %}
+{% set auth=approved.get(b.id,0) %}
+{% set pending=b.released_position.quantity if b.released_position and b.released_position.location.location_kind=='UNALLOCATED' else 0 %}
+{% set metrics=[(tr('Produced','المنتج'),b.produced_qty),
+    (tr('Quarantine','الحجر'),b.quarantine_qty),
+    (tr('Pending QA Approval','بانتظار موافقة الجودة'),b.quarantine_qty-auth),
+    (tr('QA Approved','اعتماد الجودة'),auth),
+    (tr('Released','المفرج'),b.released_qty),(tr('Rejected','المرفوض'),b.rejected_qty),
+    (tr('Pending Allocation','بانتظار التخصيص'),pending),
+    (tr('Reserved','المحجوز'),b.ready_qty),(tr('Dispatched','المرسل'),b.dispatched_qty)] %}
 <div class="ff-scroll ff-mobile-wrapper"><table id="ff-batch-stats-{{b.id}}" class="ff-table ff-batch-grid"><thead><tr>
 {% for label,n in metrics %}<th>{{label}}</th>{% endfor %}
 </tr></thead><tbody><tr>

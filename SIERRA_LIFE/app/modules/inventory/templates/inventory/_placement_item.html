@@ -1,0 +1,41 @@
+{# One set of receipt and lot fields for both the full form and the read-only preview. #}
+{% macro quantity(value, grouped=true) -%}
+  {%- set number = ('{:,f}' if grouped else '{:f}').format(value) if value is not integer else ('{:,}' if grouped else '{}').format(value) -%}
+  {{- number.rstrip('0').rstrip('.') if '.' in number else number -}}
+{%- endmacro %}
+
+{% macro field(label, value, mono=false) -%}
+  {% if value %}<div class="readonly-value"><span>{{ label }}</span><strong{% if mono %} class="mono"{% endif %}>{{ value }}</strong></div>{% endif %}
+{%- endmacro %}
+
+{% macro placement_item(line, info) -%}
+  <div class="readonly-summary-grid allocation-source-summary">
+    {{ field('Receipt', line.receipt.receipt_ref, true) }}
+    {{ field('Source', info.source) }}
+    {{ field('Supplier', info.supplier) }}
+    {{ field('Supplier Reference', info.supplier_ref, true) }}
+    {{ field('Healthcare PO Number' if info.life_ref else 'PO Number', info.po_ref, true) }}
+    {{ field('Life PO Item Line', info.life_ref, true) }}
+    {{ field('Shipment', info.shipment_ref, true) }}
+    {{ field('Dispatch', info.dispatch_ref, true) }}
+    {{ field('Request', info.request_ref, true) }}
+    {% if info.receipt_ref != line.receipt.receipt_ref %}{{ field('Warehouse Receipt', info.receipt_ref, true) }}{% endif %}
+    {{ field('Item', line.item.item_name) }}
+    {{ field('Item Code', line.item.item_code, true) }}
+    {{ field('Good Quantity', quantity(line.good_qty)) }}
+    {{ field('Stock Unit', info.unit) }}
+  </div>
+{%- endmacro %}
+
+{% macro lot_fields(lot, physical, state) -%}
+  <div class="pending-batch-fields">
+    <label><span>Batch Number</span><input class="readonly-input batch-code" type="text" value="{{ lot.batch }}" readonly></label>
+    <label><span>Batch Quantity</span><input class="readonly-input batch-qty" type="text" value="{{ quantity(lot.quantity, false) }}" readonly></label>
+    {% if physical %}
+      <label><span>Unallocated On Hand</span><input class="readonly-input" type="text" value="{{ quantity(state.on_hand_qty if state else 0, false) }}" readonly></label>
+      <label><span>Physical Quantity to Place</span><input class="readonly-input" type="text" value="{{ quantity(state.placeable_qty if state else 0, false) }}" readonly></label>
+    {% endif %}
+    <label><span>MFG</span><input class="readonly-input batch-mfg" type="date" value="{{ lot.mfg_date.isoformat() if lot.mfg_date else '' }}" readonly></label>
+    <label><span>EXP</span><input class="readonly-input batch-exp" type="date" value="{{ lot.exp_date.isoformat() if lot.exp_date else '' }}" readonly></label>
+  </div>
+{%- endmacro %}

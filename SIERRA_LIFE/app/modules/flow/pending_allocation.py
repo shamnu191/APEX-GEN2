@@ -21,7 +21,8 @@ from ...extensions import db
 from ..inventory.models import (InboundReceipt, InboundReceiptLine, InboundReceiptBatch,
                                 InventoryReceiptLocation, StockActivity)
 from ..locations.models import Location
-from .production_models import Batch
+from .models import Work
+from .production_models import Batch, BatchAllocation
 
 
 def protected_pending_location(quarantine_location):
@@ -68,6 +69,39 @@ def queue_release(batch, receipt, cumulative_released, *, existing_only=False):
                       'AWAITING_ALLOCATION' if pending == cumulative_released else 'PARTIALLY_ALLOCATED')
     db.session.flush()
     return inbound.lines[0]
+
+
+def factory_line_references(lines, *, unit_labels=None):
+    """Resolve authorized placement rows in one page-bounded identity lookup."""
+    owner = {(lot.inventory_receipt_id, line.item_id): line.id
+             for line in lines if line.receipt.source_type == 'FACTORY'
+             for lot in line.batches if lot.inventory_receipt_id}
+    if not owner:
+        return {}
+    from .bridge import SourceLine
+    rows = db.session.execute(
+        select(InventoryReceiptLocation.receipt_id, Batch.item_id, Work.item_line_reference, SourceLine.uom)
+        .select_from(Batch)
+        .join(InventoryReceiptLocation, InventoryReceiptLocation.id == Batch.inventory_position_id)
+        .join(BatchAllocation, BatchAllocation.batch_id == Batch.id)
+        .join(Work, Work.id == BatchAllocation.work_id)
+        .outerjoin(SourceLine, (SourceLine.po_line_id == Work.po_line_id) &
+                   (SourceLine.item_id == Batch.item_id) & (SourceLine.po_id == Work.po_id) &
+                   SourceLine.verified & ~SourceLine.conflict)
+        .where(InventoryReceiptLocation.receipt_id.in_([key[0] for key in owner]),
+               Batch.managed_quarantine, Batch.released_position_id.is_not(None))
+        .order_by(BatchAllocation.id))
+    refs = {}
+    units = {}
+    for receipt_id, item_id, reference, unit in rows:
+        line_id = owner.get((receipt_id, item_id))
+        if line_id and reference:
+            refs.setdefault(line_id, {})[reference] = None
+        if line_id and unit:
+            units.setdefault(line_id, set()).add('H87' if unit == 'PCS' else unit)
+    if unit_labels is not None:
+        unit_labels.update({key: next(iter(values)) for key, values in units.items() if len(values) == 1})
+    return {key: tuple(values) for key, values in refs.items()}
 
 
 def factory_line_batch(line, *, lock=False):

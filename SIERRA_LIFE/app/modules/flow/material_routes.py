@@ -214,7 +214,7 @@ def _material_recalculate(ids):
     # reads both demand and local supply without returning customer rows to them.
     with controlled_material_projection():
         reconcile(material_ids=ids)
-        if has_request_context() and (request.endpoint or '').startswith(('inventory.','warehouse_map.')):
+        if has_request_context() and (request.endpoint or '').startswith(('inventory.','warehouse_map.','raw.receipt')):
             for po_id in sorted(db.session.info.get('flow_publish',())):
                 publish(po_id,immediate=True)
 

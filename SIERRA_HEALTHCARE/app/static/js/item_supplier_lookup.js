@@ -11,7 +11,16 @@
   let selectedName = input.value || '';
   const escapeHtml = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const clearResult = () => { results.hidden = true; results.innerHTML = ''; };
+  const orderUnit = document.getElementById('factoryOrderUom');
+  function showUnit(visible) {
+    if (!orderUnit) return;
+    orderUnit.disabled = !visible;
+    const field = orderUnit.closest('label');
+    field.hidden = !visible;
+    field.style.display = visible ? '' : 'none';
+  }
   const choose = (row) => {
+    showUnit(row.catalog_product);
     hidden.value = String(row.supplier_id);
     input.value = row.supplier_name || '';
     selectedName = input.value;
@@ -39,7 +48,7 @@
       results.innerHTML = `<div class="lookup-empty">${escapeHtml(e.message || 'Unable to search Suppliers.')}</div>`; results.hidden = false;
     } finally { button.disabled=false; button.textContent='Search'; }
   };
-  input.addEventListener('input',()=>{ if (input.value !== selectedName) { hidden.value=''; if(contact)contact.textContent='Select an active Supplier from Supplier Master.'; } clearResult(); });
+  input.addEventListener('input',()=>{ if (input.value !== selectedName) { hidden.value='';showUnit(false); if(contact)contact.textContent='Select an active Supplier from Supplier Master.'; } clearResult(); });
   input.addEventListener('keydown',(e)=>{ if(e.key==='Enter'){ e.preventDefault(); search(); }});
   button.addEventListener('click',search);
   form.addEventListener('submit',(e)=>{ if(!hidden.value){ e.preventDefault(); input.focus(); if(contact)contact.textContent='Select a Supplier from the search results before saving.'; }});

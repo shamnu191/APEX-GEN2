@@ -1,0 +1,8 @@
+{% extends 'auth/_shell.html' %}
+{% block title %}Password Reset · APEX Gen2{% endblock %}
+{% block auth_screen %}reset-unavailable{% endblock %}
+{% block auth_card %}
+<div class="login-heading"><p class="eyebrow">Account security</p><h2>Return to login</h2><p>{{ reset_message }}</p></div>
+{% include 'auth/_back_to_login.html' %}
+<p class="login-security">Use your current valid credentials. Any required password change remains in place.</p>
+{% endblock %}

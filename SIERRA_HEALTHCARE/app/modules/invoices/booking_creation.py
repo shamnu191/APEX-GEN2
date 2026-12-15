@@ -36,12 +36,17 @@ from .services import InvoiceValidationError, canonical_financial_snapshot, invo
 
 
 def _source(payload):
+    if isinstance(payload, dict) and payload.get('line_bookings') not in (None, []):
+        raise InvoiceValidationError('Choose a booking source or individual line bookings, not both.')
     raw=payload.get('booking_source') if isinstance(payload,dict) else None
     if raw is None and isinstance(payload,dict) and payload.get('booking_header_id'):
         raw={'kind':'booking','id':payload['booking_header_id']}
     if not isinstance(raw,dict) or raw.get('kind') not in ('booking','request'):
         raise InvoiceValidationError('Select an active delivery booking.')
     kind=raw['kind']; identity=manual._identity(raw.get('id'),'Booking')
+    if payload.get('booking_header_id') is not None and (
+            kind != 'booking' or manual._identity(payload['booking_header_id'], 'Booking') != identity):
+        raise InvoiceValidationError('The selected booking references do not match.')
     order=raw.get('operations_order_id')
     order=manual._identity(order,'Sales PO') if order not in (None,'') else None
     if kind=='request' and order is not None:

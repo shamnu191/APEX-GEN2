@@ -6,6 +6,21 @@
  const config=JSON.parse(configNode.textContent);
  if(!config)return;
  let changing=false;
+ // Send each change with the version returned by the preceding save. These
+ // writes run independently of the server-side results refresh.
+ let saving=Promise.resolve();
+ async function saveOrder(order){
+  try{
+   const response=await fetch(config.save_url,{
+    method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,
+    headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRFToken':document.querySelector('meta[name=csrf-token]')?.content||''},
+    body:JSON.stringify({endpoint:config.endpoint,order,version:config.version}),signal:AbortSignal.timeout(8000)
+   });
+   if(!response.ok)return;
+   const result=await response.json();
+   if(result.ok&&Number.isSafeInteger(result.preference?.version))config.version=result.preference.version;
+  }catch(_){ /* The selected URL still applies when preferences are unavailable. */ }
+ }
  // Reset pagination only. An explicitly selected record/deep link stays intentional.
  const clearKeys=['page','po_page','invoice_page','item_page','invoice_item_page'];
  function nextURL(value){const u=new URL(location.href);u.searchParams.set('queue_order',value);clearKeys.forEach(k=>u.searchParams.delete(k));u.searchParams.set('page','1');return u;}
@@ -21,11 +36,16 @@
   main.querySelectorAll('form[method=get] [name=sort]').forEach(input=>input.addEventListener('change',()=>{input.form?.querySelector('input[name=queue_order]')?.remove();}));
   select.addEventListener('change',async()=>{
    if(changing)return;changing=true;select.disabled=true;const order=select.value;
-   // URL remains authoritative even if saving the optional UI preference fails.
-   try{void fetch(config.save_url,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,
-      headers:{'Content-Type':'application/json','Accept':'application/json','X-CSRFToken':document.querySelector('meta[name=csrf-token]')?.content||''},
-      body:JSON.stringify({endpoint:config.endpoint,order,version:config.version}),signal:AbortSignal.timeout(8000)}).catch(()=>{});}catch(_){ }
-   try{if(window.ApexResults?.supports()){const ok=await window.ApexResults.refresh(nextURL(order));if(ok)config.order=order;else select.value=config.order;}else location.assign(nextURL(order).href);}finally{changing=false;select.disabled=false;}
+   saving=saving.then(()=>saveOrder(order));
+   try{
+    if(window.ApexResults?.supports()){
+     const ok=await window.ApexResults.refresh(nextURL(order));
+     if(ok){config.order=order;preserveForms();}else select.value=config.order;
+    }else{
+     await saving;
+     location.assign(nextURL(order).href);
+    }
+   }finally{changing=false;select.disabled=false;}
   });
  }
  document.addEventListener('DOMContentLoaded',mount);

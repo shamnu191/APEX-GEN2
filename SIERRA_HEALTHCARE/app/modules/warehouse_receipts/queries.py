@@ -12,6 +12,7 @@ from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, Inv
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch
+from ..shipments.queries import supplier_reference_match
 from SIERRA_HEALTHCARE.app.modules.shipments.models import SHIPMENT_ARRIVED_WAREHOUSE, SHIPMENT_CLEARED_PORT, SHIPMENT_RECEIVED_WAREHOUSE, Shipment, ShipmentLine, ShipmentLineBatch, WarehouseReceipt
 from SIERRA_HEALTHCARE.app.modules.warehouse_receipts.services import (
     RECEIVING_ALLOCATED,
@@ -116,7 +117,7 @@ def warehouse_receipt_queue_statement(search: str = "", *, status: str = "", inc
             )
         )
         stmt = stmt.where(or_(
-            line_po_match, PurchaseOrderDispatch.dispatch_ref.ilike(pattern),
+            line_po_match, supplier_reference_match(pattern), PurchaseOrderDispatch.dispatch_ref.ilike(pattern),
             Shipment.shipment_ref.ilike(pattern), line_item_match, receipt_match,
             func.lower(Shipment.bl_number).like(identifier_prefix),
             func.lower(Shipment.container_number).like(identifier_prefix),
@@ -247,7 +248,7 @@ def warehouse_receipt_export_statement(search: str = "", *, status: str = ""):
         stmt = stmt.where(or_(
             WarehouseReceipt.receipt_ref.ilike(pattern),
             WarehouseDamageReport.damage_ref.ilike(pattern),
-            PurchaseOrder.po_ref.ilike(pattern),
+            PurchaseOrder.po_ref.ilike(pattern), supplier_reference_match(pattern),
             PurchaseOrderDispatch.dispatch_ref.ilike(pattern),
             Shipment.shipment_ref.ilike(pattern),
             func.lower(Shipment.bl_number).like(identifier_prefix),

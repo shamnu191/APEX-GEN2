@@ -551,7 +551,8 @@ def reset_user_password_secure(*, user: User, actor: User, reason: str | None = 
     temporary_password = generate_temporary_password()
     user.set_password(temporary_password)
     user.must_change_password = True
-    user.auth_version = int(user.auth_version or 1) + 1
+    from SIERRA_HEALTHCARE.app.federation.sessions import revoke_user_credentials
+    revoke_user_credentials(db.session, user)
     user.updated_at = utcnow()
     pending = list(db.session.execute(
         select(PasswordResetRequest).where(PasswordResetRequest.user_id == user.id, PasswordResetRequest.status == "PENDING").with_for_update()

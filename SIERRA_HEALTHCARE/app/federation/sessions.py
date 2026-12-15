@@ -47,7 +47,7 @@ def credential_valid(record, user, now=None):
 
 
 def lock_identity(store, user_id):
-    return store.scalar(select(User).where(User.id == user_id).with_for_update()
+    return store.scalar(select(User).options(lazyload('*')).where(User.id == user_id).with_for_update()
                         .execution_options(populate_existing=True))
 
 
@@ -226,7 +226,13 @@ def load_healthcare_user(user_id):
     after_validation = current_app.extensions.get('apex_after_auth_validation')
     if after_validation:
         after_validation()
-    user = db.session.get(User, identity, options=[lazyload(User.module_permissions)])
+    # Avoid eager-loading the shortcut collection and legacy permissions
+    # for handoff requests. Keep other business views' loading policy.
+    options = [lazyload(User.module_permissions)]
+    if (request.blueprint in {"home", "workspaces", "federation"}
+            or request.endpoint in {"auth.choose_workspace", "auth.enter_workspace"}):
+        options = [lazyload('*'), joinedload(User.sales_profile)]
+    user = db.session.get(User, identity, options=options)
     if (not account_entitled(user)
             or expected_version != int(user.auth_version or 1)):
         forget_authentication()

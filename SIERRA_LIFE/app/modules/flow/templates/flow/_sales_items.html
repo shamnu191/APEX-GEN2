@@ -5,7 +5,7 @@
 {% elif not s.remaining %}<span class="aw-badge">{{tr('Fully added','مضاف بالكامل')}}</span>
 {% elif w.status!='CONFIRMED' %}<small>{{tr('Awaiting approval','بانتظار الاعتماد')}}</small>
 {% elif not w.bom_id or w.error or not w.line or not w.line.active %}<small>{{problem(w.error) if w.error else tr('Review setup','راجع الإعداد')}}</small>
-{% elif can(('production','planner'),true,w.line_id) %}
+{% elif can_book_production(w.line_id) %}
 <a id="ff-sales-book-{{s.id}}" class="ff-btn" data-production-booking href="{{url_for('flow.production_booking',schedule_id=s.id)}}">{{tr('Add to Production','إضافة للإنتاج')}}</a>
 {% if not s.coverage %}<small>{{tr('Check materials','تحقق من المواد')}}</small>{% endif %}
 {% else %}<span class="ff-muted">{{tr('View only','للعرض فقط')}}</span>{% endif %}
@@ -21,11 +21,12 @@
 {% endfor %}
 <div class="ff-scroll ff-po-table" data-ff-scroll id="ff-sales-scroll-{{active.header}}">
 <table class="ff-table erp-table" data-layout-defaults="source" id="ff-sales-items-{{active.header}}" data-layout-key="flow.sales_orders" data-layout-label="Sales Orders" data-layout-module="Operations" data-layout-submodule-id="operations.order_tracking" data-layout-workspaces="life" data-layout-permissions="factory_order_requests factory_confirmed_orders flow_planner flow_production flow_shipping flow_reports">
-<thead><tr>{% for k,en,ar in [('line','PO Line','البند'),('item','Item','الصنف'),('approved','Approved','المعتمد'),('schedule_date','Schedule','التسليم'),('available','Can produce','المتاح للإنتاج'),('booked','Added','المضاف'),('remaining','Remaining','المتبقي'),('action','Action','الإجراء')] %}
-<th data-layout-column="{{k}}" data-layout-label="{{en}}" data-layout-required="{{'true' if k in ('line','item','action') else 'false'}}">{{tr(en,ar)}}</th>{% endfor %}</tr></thead>
+<thead><tr>{% for k,en,ar in [('line','Life PO','أمر لايف'),('item','Item','الصنف'),('approved','Approved','المعتمد'),('schedule_date','Schedule','التسليم'),('available','Can produce','المتاح للإنتاج'),('booked','Added','المضاف'),('remaining','Remaining','المتبقي'),('action','Action','الإجراء')] %}
+<th data-layout-column="{{k}}" data-layout-label="{{en}}" {% if k=="line" %}data-layout-fixed="true" data-layout-visible="true" data-layout-min-width="128" data-layout-width="148" data-layout-wrap="true"{% endif %} data-layout-required="{{'true' if k in ('line','item','action') else 'false'}}">{{tr(en,ar)}}</th>{% endfor %}</tr></thead>
 <tbody>{% for w in rows.items %}{% set r=review[w.id] %}{% set dates=r.schedules %}
-<tr id="ff-sales-work-{{w.id}}" data-work-id="{{w.id}}"><td data-layout-column="line">{{w.po_line.line_number}}</td>
-<td data-layout-column="item"><button type="button" id="ff-expand-{{w.id}}" class="ff-item-open" data-ff-expand="ff-extra-{{w.id}}" aria-expanded="false" aria-controls="ff-extra-{{w.id}}">{{w.item.item_name}}</button><small>{{w.item.item_code}} · {{w.item.uom_display}} · {{w.child.reference if w.child else '—'}}</small>{% if w.error in ['Schedule line synchronization pending','Schedule line reconciliation required'] %}<small id="ff-sales-sync-{{w.id}}" class="ff-warn">{{tr('Review Required · schedule attribution','مراجعة مطلوبة · ربط المواعيد') if w.error=='Schedule line reconciliation required' else tr('Synchronizing PO lines','تتم مزامنة بنود أمر الشراء')}}</small>{% endif %}</td>
+<tr id="ff-sales-work-{{w.id}}" data-work-id="{{w.id}}"><td data-layout-column="line"><bdi class="ff-life-po">{{w.item_line_reference}}</bdi>
+<small>{{tr('PO line','رقم البند')}} {{w.po_line.line_number}}</small>{% if w.confirmed %}<small>{{tr('Received','المستلم')}} {{'{:,}'.format(line_receipts.get(w.po_line_id,0))}} {{w.item.uom_display}}</small>{% endif %}</td>
+<td data-layout-column="item"><button type="button" id="ff-expand-{{w.id}}" class="ff-item-open" data-ff-expand="ff-extra-{{w.id}}" aria-expanded="false" aria-controls="ff-extra-{{w.id}}">{{w.item.item_name}}</button><small>{{w.item.item_code}} · {{w.item.uom_display}}</small>{% if w.error in ['Schedule line synchronization pending','Schedule line reconciliation required'] %}<small id="ff-sales-sync-{{w.id}}" class="ff-warn">{{tr('Review Required · schedule attribution','مراجعة مطلوبة · ربط المواعيد') if w.error=='Schedule line reconciliation required' else tr('Synchronizing PO lines','تتم مزامنة بنود أمر الشراء')}}</small>{% endif %}</td>
 <td data-layout-column="approved" class="qty">{{qty(w.confirmed)}}</td>
 <td data-layout-column="schedule_date">{% if dates|length==1 %}{{dates[0].date|business_date}}{% elif dates %}<button class="ff-item-open" type="button" id="ff-show-dates-{{w.id}}" data-ff-expand="ff-extra-{{w.id}}" aria-expanded="false">{{dates|length}} {{tr('dates','مواعيد')}}</button>{% else %}—{% endif %}</td>
 <td data-layout-column="available" class="qty">{{qty(r.coverage)}}</td>

@@ -31,14 +31,14 @@
 <a id="production-order-open-{{order.id}}" href="{{browse(order.id)}}" class="aw-record {{'is-selected' if order.id==o.id}}" data-production-card {% if order.id==o.id %}aria-current="true"{% endif %}>
 <div><strong>PRD-{{order.id}}</strong><span class="aw-badge {{'aw-neutral' if order.status in ('CANCELLED','PENDING') else 'aw-success'}}">{{stages[order.status]}}</span></div>
 <p>{{order.work.item.item_name}}</p>
-<footer><span>{{order.work.child.reference}}</span><bdi>{{order.schedule.due_date}}</bdi></footer>
+<footer><span>{{order.work.item_line_reference}}</span><bdi>{{order.schedule.due_date}}</bdi></footer>
 </a>
 {% else %}<p class="aw-empty">{{tr('No matching orders','لا توجد طلبات مطابقة')}}</p>{% endfor %}
 </div>{{production_pager(rows)}}
 </aside>
 <section id="production-preview" data-ff-scroll class="aw-panel aw-detail" aria-live="polite">
 {% if o %}
-<header class="aw-panel-head"><div><h2>PRD-{{o.id}} · {{o.work.item.item_name}}</h2><small>{% if customer %}{{customer.name}} · <bdi>{{customer.customer_order_reference}}</bdi> · {% endif %}{{o.work.child.reference}} · {{o.line.name}} · {{tr('Delivery','التسليم')}} <bdi>{{o.schedule.due_date}}</bdi></small></div>
+<header class="aw-panel-head"><div><h2>PRD-{{o.id}} · {{o.work.item.item_name}}</h2><small>{% if customer %}{{customer.name}} · <bdi>{{customer.customer_order_reference}}</bdi> · {% endif %}{{o.work.item_line_reference}} · {{o.line.name}} · {{tr('Delivery','التسليم')}} <bdi>{{o.schedule.due_date}}</bdi></small></div>
 <span class="aw-badge">{{stages[o.status]}}</span></header>
 <div id="production-order-{{o.id}}" class="production-body">
 <div class="ff-scroll ff-production-summary"><table class="ff-table erp-table" id="production-order-table" data-layout-key="flow.production_orders" data-layout-label="Production orders" data-layout-workspaces="life" data-layout-module="Factory" data-layout-submodule-id="flow.production" data-layout-permissions="flow_production">
@@ -57,4 +57,4 @@
 <div class="ff-toolbar"><a id="production-batch-history" href="{{url_for('flow.production',legacy='1')}}">{{tr('Earlier batches','الدفعات السابقة')}}</a>{% if can('planner') %}<a id="production-schedule-history" href="{{url_for('flow.production_schedule_history')}}">{{tr('Earlier schedules','المواعيد السابقة')}}</a>{% endif %}</div>
 </div></div>
 {% endblock %}
-{% block scripts_flow %}<script defer src="{{url_for('static',filename='js/production_orders.js')}}?v=0312"></script>{% endblock %}
+{% block scripts_flow %}<script defer src="{{url_for('static',filename='js/production_orders.js')}}?v=0324"></script>{% endblock %}

@@ -120,6 +120,7 @@ def workspace_config(workspace):
             return value
         except ValueError:
             raise RuntimeError(f'Invalid bounded connection pool setting: {key}.') from None
+    from .request_observability import MeasuredPool
     pool_size = bounded('DB_POOL_SIZE', 2, 20)
     if pool_size == 0:raise RuntimeError('DB_POOL_SIZE must be at least 1.')
     return {
@@ -129,7 +130,7 @@ def workspace_config(workspace):
         'APPLICATION_WORKSPACE': workspace,
         'FEDERATION_SERVICE_KEY': federation_key,
         'SQLALCHEMY_ENGINE_OPTIONS': {
-            'pool_size': pool_size, 'max_overflow': bounded('DB_MAX_OVERFLOW', 1, 10),
+            'poolclass': MeasuredPool, 'pool_size': pool_size, 'max_overflow': bounded('DB_MAX_OVERFLOW', 1, 10),
             'pool_timeout': bounded('DB_POOL_TIMEOUT', 30, 120, minimum=1), 'pool_recycle': 1800, 'pool_pre_ping': True,
             'connect_args': {'connect_timeout': bounded('DB_CONNECT_TIMEOUT', 15, 30, minimum=1), 'application_name': f'apex_gen2_{workspace}'},
         },

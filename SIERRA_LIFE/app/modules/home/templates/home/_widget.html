@@ -4,6 +4,7 @@
 {% set data = widget.data %}
 {% set title = data.title_override or definition.title %}
 <article id="home_widget_{{ spec.instance_key }}" class="smart-widget smart-widget-{{ data.kind }}"
+         data-widget-demand="{{ 1 if data.on_demand else 0 }}"
          data-widget-deferred="{{ 1 if data.kind == 'loading' else 0 }}"
          data-ref-chart="{{ data.chart_type|default('') }}" data-widget-key="{{ definition.key }}" data-widget-instance="{{ spec.instance_key }}"
          data-widget-width-span="{{ spec.width_span }}" data-widget-height-span="{{ spec.height_span }}"
@@ -22,7 +23,13 @@
   <span class="smart-resize-dimensions" data-widget-resize-dimensions aria-hidden="true"></span>
 
   {% if definition.chart_types %}<script type="application/json" data-widget-metric-options>{{ {'options': data.metric_options|default([]), 'selected': data.selected_metrics|default(none)}|tojson }}</script>{% endif %}
-  {% if data.kind == 'loading' %}
+  {% if data.kind == 'loading' and data.on_demand %}
+    <header class="smart-widget-head"><div><p class="eyebrow">ANALYTICS</p><h3>{{ title }}</h3></div></header>
+    <div class="smart-empty-state smart-widget-load-state">
+      <span class="smart-empty-icon">{{ aurora_icon(definition.icon) }}</span>
+      <button type="button" data-widget-refresh id="home_widget_load_{{ spec.instance_key }}" class="btn btn-secondary" aria-label="Load {{ title }}">Load analytics</button>
+    </div>
+  {% elif data.kind == 'loading' %}
     <header class="smart-widget-head"><div><p class="eyebrow">WIDGET</p><h3>{{ title }}</h3></div></header>
     <div class="smart-empty-state smart-widget-load-state" role="status"><span class="smart-empty-icon">{{ aurora_icon(definition.icon) }}</span><strong>Loading widget…</strong></div>
   {% elif data.kind == 'shortcut' %}

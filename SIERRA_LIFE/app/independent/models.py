@@ -121,6 +121,7 @@ class LifeReceiptAcknowledgement(db.Model):
     __tablename__ = 'life_receipt_acknowledgements'
     id = db.Column(BigInteger, Identity(), primary_key=True)
     source_receipt_id = db.Column(BigInteger, nullable=False, unique=True)
+    source_receipt_reference = db.Column(String(32))
     batch_number = db.Column(String(128))
     mfg_date = db.Column(db.Date)
     exp_date = db.Column(db.Date)

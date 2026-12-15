@@ -77,6 +77,11 @@ def module_permissions(user, module_name: str) -> ModulePermissions:
         return ModulePermissions()
     if WORKSPACE == "life" and (module_name.startswith("admin_") or module_name == "admin"):
         return ModulePermissions()
+    if WORKSPACE == "life" and module_name in {
+            "operations_delivery_request", "warehouse_delivery_requests", "delivery_request_approval"}:
+        # Historical grants remain stored. Life operates the signed Factory
+        # Dispatch Request only, including for an Administrator.
+        return ModulePermissions()
     if state.get("admin") and module_name != "flow_quality":
         return ModulePermissions(view=True, edit=True)
     resolver = current_app.config.get("PERMISSION_RESOLVER")

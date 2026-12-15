@@ -1,0 +1,123 @@
+{% extends 'layouts/base.html' %}
+{% block title %}{{ title }} · {{ app_name }}{% endblock %}
+{% block page_heading %}{{ title }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/raw_transfer.css') }}?v=0325">{% endblock %}
+{% block extra_scripts %}<script defer src="{{ url_for('static',filename='js/raw_transfer.js') }}?v=0325"></script>{% endblock %}
+{% macro unit(code) -%}{{ {'PENDING':'UOM pending',None:'UOM pending','KGM':'KG','GRM':'Grams','MLT':'ML','H87':'PCS','XCT':'Carton','XBX':'Box','XPK':'Pack'}.get(code,code) }}{%- endmacro %}
+{% macro secure() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="key" value="{{ token }}">{% endmacro %}
+{% macro page_url(n) %}{{ current_url(n) }}{% endmacro %}
+{% macro mapping(item, iid) %}
+{% if item.mapping and item.mapping.unit_code==item.unit_code %}<span class="rm-ok">{{ item.mapping.item_code }} · Verified</span>
+{% elif not item.unit_code %}UOM pending
+{% else %}Awaiting sync or incompatible Life unit{% endif %}
+{% endmacro %}
+{% macro dispatches(record) %}
+{% for d in record.dispatches %}
+<article id="rawDispatch-{{ d.id }}" class="rm-dispatch">
+  <header><b>{{ d.reference }}</b><time>{{ d.created_at.strftime('%d %b %Y') }}</time>
+    <span class="rm-cycle">Dispatched <svg width="19" height="14" viewBox="0 0 22 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1 12V2h12v10H7m6-7h5l3 4v3h-2M3 12H1m12 0h2"/><circle cx="5" cy="12" r="2"/><circle cx="17" cy="12" r="2"/></svg> → <b class="{{ 'rm-dim' if d.arrived }}">Pending Arrival at Life</b> → <b class="{{ 'rm-ok' if d.arrived else 'rm-dim' }}">{{ 'Receipt with shortage' if d.arrived and d.short else 'Received at Life' }}</b></span>
+    {% if d.syncing %}<small data-sync>Awaiting synchronization</small>{% endif %}
+    {% if d.short %}<strong class="rm-alert">Shortage reported</strong>{% elif d.receipts and not d.arrived %}<strong>Partially received</strong>{% endif %}
+  </header>
+  {% for t in d.lots %}<div class="rm-lot"><strong>{{ t.item_name }}</strong> · Batch {{ t.batch }} · MFG {{ t.mfg_date }} · EXP {{ t.exp_date }} · Received {{ t.received }} / {{ t.qty }} {{ unit(t.unit_code) }}{% if t.damaged %} · Damaged {{ t.damaged }}{% endif %}{% if t.missing %} · Missing {{ t.missing }}{% endif %}</div>{% endfor %}
+  {% for p in d.receipts %}<p><b>{{ p.reference }}</b> · {{ p.created_at.strftime('%d %b %Y') }} · {{ p.item_name }} · {{ p.batch }} · Good {{ p.good }} · Damaged {{ p.damage }} · Missing {{ p.missing }} {{ unit(p.unit_code) }}{% if p.reason %} · {{ p.reason }}{% endif %}{% if p.syncing %} <span data-sync>· Receipt sync pending</span>{% endif %}</p>{% endfor %}
+</article>
+{% else %}<p>Awaiting the first dispatch.</p>{% endfor %}
+{% endmacro %}
+{% block content %}
+<section class="panel rm" id="rawWorkspace">
+ <header class="rm-head">
+  <div><p class="eyebrow">{{ 'Inventory' if life and screen!='receipt' else 'Warehouse' }} · Sierra Healthcare → Sierra Life</p>
+  <h2>{{ title }}{% if screen in ['detail','receipt'] %} · {{ doc.reference }}{% endif %}</h2></div>
+  {% if screen=='receipt' %}<a class="btn btn-ghost" id="rawBack" href="{{ url_for('warehouse_receipts.list_receipts') }}">All receipts</a>
+  {% elif life %}<nav><a id="rawAvailable" class="btn {{ 'btn-primary' if screen=='available' else 'btn-ghost' }}" href="{{ url_for(module) }}">Available Materials</a><a class="btn {{ 'btn-primary' if screen=='history' else 'btn-ghost' }}" id="rawRequests" href="{{ url_for(module,view='requests') }}">Requests</a></nav>
+  {% elif screen=='detail' %}<a class="btn btn-ghost" id="rawBack" href="{{ url_for(module) }}">All requests</a>{% endif %}
+ </header>
+ {% if error %}<p class="rm-alert" role="alert">{{ error }} <a href="{{ current_url() }}">Retry</a></p>{% endif %}
+ {% if screen in ['history','available','mapping'] %}
+ <form id="rawSearch" method="get" class="rm-search">
+  {% if screen=='history' %}<input type="hidden" name="view" value="requests">{% elif screen=='mapping' %}<input type="hidden" name="unit" value="{{ item.unit_code }}">{% endif %}
+  <input id="rawQuery" type="search" name="q" value="{{ q }}" placeholder="{{ 'Request, dispatch, item or code' if screen=='history' else 'Item name or code' }}" aria-label="Search materials" maxlength="120">
+  <button type="submit" class="btn btn-secondary" id="rawFind">Search</button>
+  <small id="rawCount">{{ total }} {{ 'requests' if screen=='history' else 'materials' }}</small>
+ </form>
+ {% endif %}
+ {% if screen=='available' %}
+ <form id="rawSubmit" method="post" data-transfer>{{ secure() }}
+ <div class="table-wrap"><table id="rawMaterialTable" class="erp-table" data-layout-key="raw.delivery" data-layout-module="Inventory" data-layout-label="Raw Material Delivery Request" data-layout-workspaces="life" data-layout-permissions="raw_delivery_request" data-layout-defaults="source">
+ <thead><tr><th data-layout-column="select" data-layout-width="55" data-layout-required="true"><input id="rawSelectAll" type="checkbox" aria-label="Select all materials" {% if not edit %}disabled{% endif %}></th>
+ <th data-layout-column="name" data-layout-width="280" data-layout-required="true">Item Name</th><th data-layout-column="code">Item Code</th><th data-layout-column="unit">Unit</th><th data-layout-column="available">Available Qty</th><th data-layout-column="request" data-layout-required="true">Request Qty</th><th data-layout-column="mapping">Life material</th></tr></thead>
+ <tbody>{% for m in rows %}<tr id="rawItem-{{ m.id }}" data-pick><td><input type="checkbox" id="rawSelect-{{ m.id }}" name="selected" value="{{ m.id }}" aria-label="Select {{ m.item_name }}" {% if not edit or not m.available_qty|int %}disabled{% endif %}></td>
+ <td><strong>{{ m.item_name }}</strong></td><td>{{ m.item_code }}</td><td>{{ unit(m.unit_code) }}</td><td>{{ m.available_qty }}</td>
+ <td><input type="number" inputmode="numeric" min="1" max="{{ m.available_qty }}" name="qty_{{ m.id }}" id="rawQty-{{ m.id }}" placeholder="0" aria-label="{{ m.item_name }} request quantity" {% if not edit or not m.available_qty|int %}disabled{% endif %}></td>
+ <td>{{ mapping(m,m.id) }}</td></tr>{% endfor %}</tbody></table></div>
+ {% if not rows and not error %}<p>No eligible Healthcare materials match this search.</p>{% endif %}
+ {% if edit and rows %}<footer><small>Healthcare chooses batches at dispatch. Requests leave stock available.</small><button class="btn btn-primary" type="submit" id="rawConfirm">Submit Request</button></footer>{% endif %}
+ </form>
+ {% elif screen=='mapping' %}
+ <h3>Verify Life material · {{ item.item_name }} · {{ item.item_code }} · {{ item.unit_code }}</h3>
+ <p>Choose the exact active raw material. This permanent link uses the same stock unit in both workspaces.</p>
+ <form method="post" id="rawMapping" data-transfer>{{ secure() }}
+ {% for row in rows %}<label class="rm-choice"><input id="rawLink-{{ row.id }}" name="local" type="radio" value="{{ row.id }}" required> <b>{{ row.item_name }}</b> {{ row.item_code }} · {{ row.code }}</label>
+ {% else %}<p>No unlinked material with this stock unit matches. Check the existing Life item and its standard unit in Item Master.</p>{% endfor %}
+ {% if rows %}<footer><button id="rawVerify" type="submit" class="btn btn-primary">Confirm material link</button></footer>{% endif %}
+ </form>
+ {% elif screen=='history' %}
+ <div id="rawTracking" data-revision="{{ stamp }}">
+ {% for r in records %}
+ <article class="rm-record" id="rawRequest-{{ r.id }}">
+ <header><b>{{ r.reference }}</b><time>{{ r.created_at.strftime('%d %b %Y') }}</time><span class="rm-state">{{ r.status }}</span>{% if r.syncing %}<small data-sync>Awaiting synchronization</small>{% endif %}
+ {% if not life %}<a class="btn btn-secondary" id="rawOpen-{{ r.id }}" href="{{ url_for('raw.detail',rid=r.id) }}">Open request →</a>{% endif %}</header>
+ <div class="table-wrap"><table class="erp-table" id="rawLines-{{ r.id }}"><thead><tr><th>Item</th><th>Unit</th><th>Requested</th><th>Dispatched</th><th>Received</th><th>To dispatch</th>{% if life %}<th>Life material</th>{% endif %}</tr></thead>
+ <tbody>{% for x in r.lines %}<tr id="rawLine-{{ x.id }}"><td><strong>{{ x.item_name }}</strong> · {{ x.item_code }}</td><td>{{ unit(x.unit_code) }}</td><td>{{ x.qty }}</td><td>{{ x.dispatched }}</td><td>{{ x.received }}</td><td>{{ x.qty-x.dispatched }}</td>{% if life %}<td>{{ mapping(x,x.healthcare_item_id) }}</td>{% endif %}</tr>{% endfor %}</tbody></table></div>
+ <details id="rawTrace-{{ r.id }}"><summary>Dispatches & receipts · {{ r.dispatches|length }}</summary>{{ dispatches(r) }}</details>
+ </article>
+ {% else %}<p>No material requests match this view.</p>{% endfor %}
+ </div>
+ {% elif screen=='detail' %}
+ {% if not tracking_only %}
+ <form id="rawDispatchForm" method="post" data-transfer>{{ secure() }}
+ <header><span class="rm-state">{{ doc.status }}</span><span>{{ doc.created_at.strftime('%d %b %Y') }}</span><small>Earliest expiry first · Edit quantities to split batches</small></header>
+ <div class="table-wrap"><table class="erp-table" id="rawDispatchTable" data-layout-key="raw.requests" data-layout-module="Warehouse" data-layout-label="Raw Material Request" data-layout-workspaces="healthcare" data-layout-permissions="raw_material_request" data-layout-defaults="source">
+ <thead><tr><th data-layout-column="select" data-layout-required="true" data-layout-width="50"><input type="checkbox" id="rawSelectAll" aria-label="Select all suggested batches" {% if not edit %}disabled{% endif %}></th><th data-layout-column="item" data-layout-width="210" data-layout-required="true">Item</th><th data-layout-column="unit">Unit</th><th data-layout-column="qty">Requested</th><th data-layout-column="issued">Dispatched</th><th data-layout-column="available">Available</th><th data-layout-column="batch" data-layout-width="225" data-layout-required="true">Batch · FEFO</th><th data-layout-column="pick" data-layout-required="true">Dispatch Qty</th></tr></thead>
+ <tbody>
+ {% for x in doc.lines %}
+ {% for t in x.positions if x.dispatched<x.qty %}
+ {% set editable=edit and x.mapped %}
+ <tr data-pick id="rawPosition-{{ t.allocation_id }}"><td><input type="checkbox" name="selected" id="rawPick-{{ t.allocation_id }}" aria-label="Select {{ t.batch }}" value="{{ t.allocation_id }}" {% if not editable %}disabled{% endif %}>
+ <input type="hidden" name="line_{{ t.allocation_id }}" value="{{ x.id }}"><input type="hidden" name="seen_{{ t.allocation_id }}" value="{{ t.signature }}"></td>
+ <td><b>{{ x.item_name }}</b><small>{{ x.item_code }}{% if not x.mapped %} · Life unit pending or incompatible{% endif %}</small></td>
+ <td>{{ unit(x.unit_code) }}</td><td>{{ x.qty }}</td><td>{{ x.dispatched }}</td><td>{{ x.available }}</td>
+ <td><b>{{ t.batch }}</b> · {{ t.available_qty }}<small>{{ t.warehouse_code }} · {{ t.rack or t.main_location }} {{ t.level or '' }} · EXP {{ t.exp_date }}</small></td>
+ <td><input type="number" min="0" max="{{ [t.available_qty,x.qty-x.dispatched]|min }}" name="qty_{{ t.allocation_id }}" id="rawIssue-{{ t.allocation_id }}" value="{{ t.suggest }}" aria-label="Dispatch quantity for {{ t.batch }}" {% if not editable %}disabled{% endif %}></td></tr>
+ {% else %}<tr><td></td><td>{{ x.item_name }}</td><td>{{ unit(x.unit_code) }}</td><td>{{ x.qty }}</td><td>{{ x.dispatched }}</td><td>{{ x.available }}</td><td>{{ 'Fully dispatched' if x.dispatched==x.qty else ('Check stock UOM or Life mapping' if not x.mapped else 'Awaiting stock') }}</td><td>—</td></tr>
+ {% endfor %}{% endfor %}</tbody></table></div>
+ {% if edit and not error and ready %}<footer><button class="btn btn-primary" id="rawConfirm" type="submit">Confirm Dispatch</button></footer>{% endif %}
+ </form>
+ {% endif %}
+ <div id="rawTracking" data-revision="{{ stamp }}" data-status="{{ doc.status }}">{{ dispatches(doc) }}</div>
+ {% elif screen=='receipt' %}
+ <form id="rawReceiptForm" method="post" data-transfer data-lookup="{{ url_for('raw.locations') }}">{{ secure() }}
+ <header><b>Sierra Healthcare · {{ doc.request_ref }}</b><time>{{ doc.created_at.strftime('%d %b %Y') }}</time>
+ {% if edit and outstanding %}<label>Receiving warehouse <select id="rawWarehouse" name="warehouse_id" required><option value="">Select warehouse</option>{% for w in warehouses %}<option value="{{ w.id }}">{{ w.warehouse_code }} · {{ w.warehouse_name }}</option>{% endfor %}</select></label>{% endif %}</header>
+ {% for t in lots %}<article class="rm-record" id="rawLot-{{ t.id }}" data-pick>
+ <header>{% if edit and t.open_qty %}<input type="checkbox" name="selected" value="{{ t.id }}" id="rawArrived-{{ t.id }}" aria-label="Receive {{ t.batch }}" checked>{% endif %}
+ <strong>{{ t.life_name }}</strong> · {{ t.item_code }} · Batch {{ t.batch }} · MFG {{ t.mfg_date }} · EXP {{ t.exp_date }}</header>
+ <p>Dispatched {{ t.qty }} {{ unit(t.unit_code) }} · Already received {{ t.received }} · Awaiting arrival {{ t.open_qty }}</p>
+ {% if edit and t.open_qty %}<div class="rm-fields">
+ {% for field,label in [('good','Good'),('damage','Damaged'),('missing','Missing')] %}<label>{{ label }}<input type="number" id="raw-{{ field }}-{{ t.id }}" name="{{ field }}_{{ t.id }}" min="0" max="{{ t.open_qty }}" value="{{ t.open_qty if field=='good' else 0 }}"></label>{% endfor %}
+ <label>Discrepancy remarks<input type="text" id="rawReason-{{ t.id }}" name="reason_{{ t.id }}" maxlength="2000"></label>
+ <button type="button" class="btn btn-secondary" id="rawPlace-{{ t.id }}" data-place="{{ t.id }}">+ Allocate location</button></div>
+ <div id="rawAllocations-{{ t.id }}" data-allocations></div>{% endif %}
+ </article>{% endfor %}
+ {% if edit and outstanding %}<footer><small>Unplaced good stock goes to Pending Allocation. Leave later arrivals open by reducing the good quantity.</small><button type="submit" class="btn btn-primary" id="rawConfirm">Confirm Receipt</button></footer>{% endif %}
+ </form>
+ {% endif %}
+ <p id="rawNotice" role="alert" class="rm-alert" hidden></p>
+ {% if screen in ['available','mapping','history'] %}<footer class="rm-pagination" id="rawPages">
+ {% if page>1 %}<a class="btn btn-ghost" id="rawPrevious" href="{{ page_url(page-1) }}">← Previous</a>{% endif %}
+ <small>Page {{ page }} of {{ [pages,1]|max }}</small>
+ {% if page<pages %}<a class="btn btn-ghost" id="rawNext" href="{{ page_url(page+1) }}">Next →</a>{% endif %}
+ <label>Rows <input type="number" id="rawPageSize" name="size" value="{{ size }}" min="1" max="250" form="rawSearch"></label></footer>{% endif %}
+</section>
+{% endblock %}

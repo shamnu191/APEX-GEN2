@@ -87,9 +87,16 @@ def _filter(kind, *, permit_unclassified=True):
         from .catalog import linked
         stmt = stmt.where(FactoryItem.item_id.is_(None), ~delivery_cost_item_predicate(), ~linked(Item.id))
     else:
-        stmt = stmt.where(FactoryItem.kind == kind.upper(), item_cost_visibility_predicate(current_user))
+        stmt = stmt.where(FactoryItem.kind == kind.upper())
         if kind == 'finished':
-            stmt = stmt.where(configuration_scope(FactoryItem.line_id))
+            # Signed products keep their Healthcare names, including labels
+            # reserved for services in other modules.
+            from .catalog import CatalogState
+            stmt = stmt.where(configuration_scope(FactoryItem.line_id), or_(
+                item_cost_visibility_predicate(current_user),
+                exists(select(CatalogState.id).where(CatalogState.item_id==Item.id))))
+        else:
+            stmt = stmt.where(item_cost_visibility_predicate(current_user))
     if status in ('active', 'inactive'):
         stmt = stmt.where(Item.is_active.is_(status == 'active'))
     if kind == 'finished':
@@ -121,6 +128,12 @@ def _listing(kind):
     stmt = _filter(kind).options(joinedload(Item.uom))
     result = page(stmt.options(joinedload(Item.supplier)) if kind == 'raw' else stmt)
     ids = [i.id for i in result.items]
+    if kind=='raw' and ids:
+        from sqlalchemy import text
+        source_ids=dict(db.session.execute(text('SELECT life_item_id,healthcare_item_id FROM raw_links WHERE life_item_id=ANY(:ids)'),dict(ids=ids)).all())
+        for item in result.items:
+            if item.id in source_ids:
+                item.source_display_code=item.item_code.removesuffix(f'~RAW-{source_ids[item.id]}')
     profiles, versions = {}, defaultdict(dict)
     if kind == 'finished' and ids:
         status = select(FactoryItem.item_id,ProductionLine.name,Bom.status,Bom.version).outerjoin(
@@ -133,14 +146,15 @@ def _listing(kind):
                 versions[pk][stage] = version
     elif request.args.get('status','').lower() != 'unclassified' or not _can_edit(kind):
         profiles = dict.fromkeys(ids,True)
-    issues, total = [], 0
+    issues, total, recovery = [], 0, None
     issue_page = max(1,min(request.args.get('issue_page',1,type=int),1000000))
     if kind == 'finished' and unscoped_master():
-        from .catalog import conflicts
+        from .catalog import conflicts, recovery_counts
+        recovery=recovery_counts()
         issues, total = conflicts(page=issue_page, size=result.per_page, keyword=request.args.get('q','').strip()[:300])
     def issue_url(index):
         return _home('finished',**{**request.args.to_dict(),'issue_page':index})+'#ff-sync-issues'
-    return render_template('flow/master_list.html', issues=issues, issue_page=issue_page, total_issues=total, issue_url=issue_url, kind=kind, title=_title(kind), editable=_can_edit(kind),
+    return render_template('flow/master_list.html', issues=issues, recovery=recovery, issue_page=issue_page, total_issues=total, issue_url=issue_url, kind=kind, title=_title(kind), editable=_can_edit(kind),
                            records=result, profiles=profiles, versions=versions, home=_home(kind),
                            lines=_lines() if kind == 'finished' else [])
 
@@ -148,24 +162,6 @@ def _listing(kind):
 @bp.get('/finished-products')
 def finished_products():
     return _listing('finished')
-
-
-@bp.post('/finished-products/retry/<int:issue_id>')
-def retry_product(issue_id):
-    from .catalog import retry_conflict
-    if not unscoped_master():
-        abort(403)
-    reason = _text(request.form.get('reason'),500,'Reason')
-    retry_conflict(_id(issue_id))
-    from ...core.audit import add_audit_event
-    add_audit_event(module='FactoryFlow',action='catalog_rechecked',
-                    summary='Healthcare product conflict rechecked',
-                    entity_type='catalog',entity_id=issue_id,metadata={'reason':reason})
-    db.session.commit()
-    if request.headers.get('X-Apex-Material')=='retry':
-        return jsonify(ok=True,message=tr('Product checked against Healthcare.', 'تم التحقق من المنتج مع الرعاية الصحية.'))
-    flash(tr('Product checked against Healthcare.', 'تم التحقق من المنتج مع الرعاية الصحية.'),'success')
-    return redirect(_home('finished'))
 
 
 @bp.get('/raw-materials')
@@ -207,9 +203,13 @@ def master_lookup(kind, resource):
 
 
 def _read_item(pk, kind, *, lock=False):
-    row = db.session.scalar(select(Item).where(Item.id == pk, ~delivery_cost_item_predicate()).with_for_update()) if lock else db.session.get(Item, pk)
-    if not row or is_delivery_cost_label(row.item_name):
+    row = db.session.scalar(select(Item).where(Item.id == pk).with_for_update()) if lock else db.session.get(Item, pk)
+    if not row:
         abort(404)
+    if is_delivery_cost_label(row.item_name):
+        from .catalog import CatalogState
+        if kind!='finished' or not db.session.scalar(select(CatalogState.id).where(CatalogState.item_id==pk)):
+            abort(404)
     profile = db.session.scalar(select(FactoryItem).where(
         FactoryItem.item_id==pk, FactoryItem.kind==kind.upper(),
         configuration_scope(FactoryItem.line_id) if kind=='finished' else True))
@@ -263,8 +263,30 @@ def master_details(kind, item_id):
     return render_template('flow/master_form.html', format_qty=format_qty, kind=kind, title=_title(kind), home=_home(kind),
         item=item, profile=profile, latest=latest, draft=draft, selected=selected, versions=versions, entries=entries,
         lines=_lines() if kind == 'finished' else [], format_time=format_business_datetime,
-        rates=rates, options=options, units=units, content=content, can_configure=can_configure, editable=editable,
+        rates=rates, options=options, units=units, content=content, can_configure=can_configure,
+        configuration_notice=None if can_configure else _configuration_notice(item), editable=editable,
         can_approve=can('bom',edit=True) and can_configure and selected is not None and selected == draft)
+
+
+def _configuration_notice(item):
+    from .catalog import CatalogState, _ERRORS
+    state = db.session.scalar(select(CatalogState).where(CatalogState.item_id == item.id))
+    if state and state.problem:
+        return tr(*_ERRORS.get(state.problem, _ERRORS["mapping"]))
+    if not state or not state.verified_at:
+        return tr('Awaiting a signed Healthcare catalog update. Saved manufacturing details are retained.',
+                  'بانتظار تحديث موقّع لدليل الرعاية الصحية. تم الاحتفاظ بتفاصيل التصنيع المحفوظة.')
+    if not state.eligible:
+        return tr('Healthcare no longer lists this item under a supplier containing Sierra Life.',
+                  'لم يعد هذا الصنف مدرجاً في الرعاية الصحية تحت مورّد يتضمن اسمه Sierra Life.')
+    if state.source_active is False:
+        return tr('This item is inactive in Healthcare. Reactivate the existing item there to resume configuration.',
+                  'هذا الصنف غير نشط في الرعاية الصحية. أعد تفعيله هناك لاستئناف الإعداد.')
+    if item.uom_correction_required or not item.uom_id:
+        return tr('The signed order unit needs review in synchronization notices.',
+                  'راجع وحدة الطلب الموقّعة في تنبيهات المزامنة.')
+    return tr('Review the local item and its Healthcare mapping in synchronization notices.',
+              'راجع الصنف المحلي وربطه بالرعاية الصحية في تنبيهات المزامنة.')
 
 
 def can_configure_product(item):

@@ -171,8 +171,8 @@ def _normalize_rows(rows, *, production=False):
     return normalized
 
 
-def _validate_released_batches(rows, sources):
-    """The PO and dispatch lines are locked by the caller before this check."""
+def released_batch_balances(sources):
+    """Quantities by actual identity, across all receipts including earlier pages."""
     from ..factory.dispatch_models import FactoryDispatchLineBatch as Lot
     ids = tuple(sources)
     columns = (Lot.dispatch_line_id, Lot.batch_number, Lot.mfg_date, Lot.exp_date)
@@ -184,6 +184,30 @@ def _validate_released_batches(rows, sources):
     for d,b,m,e,q in db.session.execute(select(*columns, func.sum(physical))
             .where(WarehouseReceipt.dispatch_line_id.in_(ids)).group_by(*columns)):
         balances[d,b,m,e] = balances.get((d,b,m,e),0) - int(q)
+    return balances
+
+
+def outstanding_dispatch_lots(dispatch_line_ids):
+    """A lot may be split over several Ready allocations. Offer the physical balance once."""
+    from ..procurement.dispatch_batches import local_batch_payloads
+    from datetime import date
+    ids = tuple(dispatch_line_ids)
+    if not ids:
+        return {}
+    balances = released_batch_balances(ids)
+    grouped = {}
+    for source_id, lots in local_batch_payloads(ids).items():
+        for lot in lots:
+            key = (source_id, lot["batch_number"], date.fromisoformat(lot["mfg_date"]), date.fromisoformat(lot["exp_date"]))
+            remaining = balances.pop(key, 0)
+            if remaining > 0:
+                grouped.setdefault(source_id, []).append({**lot, "qty": str(remaining), "remaining_qty": str(remaining)})
+    return grouped
+
+
+def _validate_released_batches(rows, sources):
+    """The PO and dispatch lines are locked by the caller before this check."""
+    balances = released_batch_balances(sources)
     for r in rows:
         key = (r["dispatch_line_id"],r["batch"],r["mfg_date"],r["exp_date"])
         if r["good_qty"] + r["damage_qty"] > balances.get(key,0):
@@ -218,7 +242,7 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
             LocalFactoryReceiptSubmission.request_key == key)).scalar_one_or_none()
         if replay is not None:
             if replay.actor_id != actor_id or replay.payload_sha256 not in {digest, legacy_digest}:
-                raise WarehouseReceiptValidationError("This receipt token was used with different values. Reload the PO before receiving.")
+                raise WarehouseReceiptValidationError("This receipt was already saved with different values. Check the PO receiving history.")
             receipt_ids = tuple(db.session.execute(select(InboundReceiptLine.warehouse_receipt_id).where(
                 InboundReceiptLine.inbound_receipt_id == replay.inbound_receipt_id).order_by(InboundReceiptLine.id)).scalars())
             inbound = db.session.get(InboundReceipt, replay.inbound_receipt_id)
@@ -387,11 +411,12 @@ def incoming_dispatch_statement(q=''):
     """One actionable row per real, active LOCAL Dispatch line; no copy rows."""
     from ..procurement.factory_delivery import Destination
     values = local_dispatch_receipt_values().subquery('incoming_factory_dispatch')
-    stmt = (select(values,Warehouse.warehouse_name.label('destination_name'),Warehouse.warehouse_code.label('destination_code'), PurchaseOrder.po_ref, PurchaseOrderLine.line_number,
+    stmt = (select(values,Warehouse.warehouse_name.label('destination_name'),Warehouse.warehouse_code.label('destination_code'), PurchaseOrder.po_ref, SupplierResponse.supplier_reference, PurchaseOrderLine.line_number,
                    Supplier.name.label('supplier_name'), Item.item_code, Item.item_name)
         .select_from(values)
         .join(PurchaseOrder, PurchaseOrder.id == values.c.po_id)
         .join(PurchaseOrderLine, PurchaseOrderLine.id == values.c.line_id)
+        .outerjoin(SupplierResponse, SupplierResponse.purchase_order_id == PurchaseOrder.id)
         .join(Supplier, Supplier.id == PurchaseOrder.supplier_id)
         .join(Item, Item.id == values.c.item_id)
         .outerjoin(Destination,Destination.dispatch_id==values.c.dispatch_id)
@@ -399,6 +424,7 @@ def incoming_dispatch_statement(q=''):
         .where(values.c.remaining > 0, PurchaseOrder.status != 'CANCELLED'))
     if q:
         pattern = '%' + str(q).strip()[:300].replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
-        stmt = stmt.where(or_(*(col.ilike(pattern, escape='\\') for col in
-            (PurchaseOrder.po_ref, values.c.dispatch_ref, Item.item_code, Item.item_name, Supplier.name))))
+        from ..procurement.factory_progress import life_line_search
+        stmt = stmt.where(or_(PurchaseOrderLine.id.in_(life_line_search(q)), *(col.ilike(pattern, escape='\\') for col in
+            (PurchaseOrder.po_ref, SupplierResponse.supplier_reference, values.c.dispatch_ref, Item.item_code, Item.item_name, Supplier.name))))
     return stmt.order_by(values.c.dispatch_date.desc(), values.c.dispatch_line_id.desc())

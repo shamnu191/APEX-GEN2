@@ -136,6 +136,16 @@ def internal_movement_quantity_subquery(*, outgoing, name, allocation_ids=None):
 
 
 def inventory_location_balance_subquery(name: str = "inventory_location_balance", *, exclude_offer_id=None, as_of=None, exclude_booking_ids=(), receipt_ids=None, item_ids=None, allocation_ids=None, include_reservations=True, current_only=False):
+    """Standard displays use verified positions. Mutation and exclusion paths use live ledgers."""
+    from apex_runtime.stock_projection import projected_balance, read_enabled
+    scope = dict(receipt_ids=receipt_ids, item_ids=item_ids, allocation_ids=allocation_ids,
+                 include_reservations=include_reservations, current_only=current_only)
+    if read_enabled() and exclude_offer_id is None and as_of is None and not exclude_booking_ids:
+        return projected_balance(name, life=False, **scope)
+    return _ledger_location_balance_subquery(name, **scope, exclude_offer_id=exclude_offer_id, as_of=as_of, exclude_booking_ids=exclude_booking_ids)
+
+
+def _ledger_location_balance_subquery(name: str = "inventory_location_balance", *, exclude_offer_id=None, as_of=None, exclude_booking_ids=(), receipt_ids=None, item_ids=None, allocation_ids=None, include_reservations=True, current_only=False):
     """Canonical CURRENT balance for every exact Inventory location allocation.
 
     Historical Warehouse Allocation is immutable. Current stock is derived in
@@ -191,7 +201,13 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
         func.sum(StockActivity.quantity_out).label('quantity')).where(StockActivity.activity_type == 'EXPIRED_CLEARANCE',
             StockActivity.clearance_inventory_allocation_id.in_(allocation_ids) if allocation_ids is not None else True)
         .group_by(StockActivity.clearance_inventory_allocation_id).subquery(f'{name}_clearance_out'))
-    raw_remaining_qty = (InventoryReceiptLocation.quantity - transferred_qty + returned_qty
+    # Each immutable material dispatch lot is a physical issue at one exact position.
+    from sqlalchemy import table, column
+    raw = table('raw_lots', column('position_id', BigInteger), column('qty', BigInteger))
+    raw_out = (select(raw.c.position_id, func.sum(raw.c.qty).label('quantity'))
+        .where(raw.c.position_id.in_(allocation_ids) if allocation_ids is not None else True)
+        .group_by(raw.c.position_id).subquery(f'{name}_material_out'))
+    raw_remaining_qty = (InventoryReceiptLocation.quantity - func.coalesce(raw_out.c.quantity, 0) - transferred_qty + returned_qty
                          - func.coalesce(internal_out.c.quantity, 0) + func.coalesce(internal_in.c.quantity, 0)
                          - func.coalesce(reset_out.c.quantity, 0) - func.coalesce(clearance_out.c.quantity, 0))
     # Receipt retirement applies at the exact source as well as the receipt
@@ -238,6 +254,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
         .outerjoin(internal_out, internal_out.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(internal_in, internal_in.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(reset_out, reset_out.c.allocation_id == InventoryReceiptLocation.id)
+        .outerjoin(raw_out, raw_out.c.position_id == InventoryReceiptLocation.id)
         .outerjoin(clearance_out, clearance_out.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(transferred, transferred.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(returned, returned.c.allocation_id == InventoryReceiptLocation.id)

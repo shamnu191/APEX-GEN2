@@ -1121,6 +1121,8 @@ def prepare_order_preview():
     try:
         if payload is None or not hasattr(payload, "get"):
             raise ProcurementValidationError("Submit a valid Purchase Order request.")
+        if any(payload.get(key) not in (None, "") for key in ("po_ref", "po_number", "purchase_order_number")):
+            raise ProcurementValidationError("New Healthcare PO numbers are system generated.")
         po = prepare_purchase_order(
             requester_id=current_user.id, actor_id=current_user.id,
             supplier_id=payload.get("supplier_id"), supplier_name=payload.get("supplier_name"), supplier_email=payload.get("supplier_email"),
@@ -1132,7 +1134,7 @@ def prepare_order_preview():
             return jsonify(
                 ok=True,
                 message=f"Purchase Order {po.po_ref} created as Draft / Not Sent.",
-                po_id=po.id,
+                po_id=str(po.id),
                 po_ref=po.po_ref,
                 po_numbering_mode=po.po_numbering_mode,
                 replayed=bool(getattr(po, "_creation_replayed", False)),
@@ -2775,12 +2777,13 @@ def factory_delivery_view(po_id):
     try:po=authorized_proposal_po(current_user,po_id)
     except (PermissionError,LookupError):abort(403)
     if request.args.get('warehouses')=='1':
-        return jsonify(rows=[dict(id=str(w.id),label=f'{w.warehouse_code} · {w.warehouse_name}') for w in factory_delivery.warehouse_options()])
+        return jsonify(ok=False, message="Request Delivery for Sierra Life is currently unavailable."), 410
     progress=db.session.scalar(select(factory_progress.Progress).where(factory_progress.Progress.po_id==po_id))
     if not progress:abort(404)
-    etag=progress.updated_at.isoformat()
+    receipts=factory_progress.receipt_projection([po_id])[po_id]
+    etag=factory_progress.panel_revision(progress,receipts)
     if request.if_none_match.contains(etag):return '',304
-    response=jsonify(html=factory_progress.panel(po,request.args.get('mode'),progress=progress))
+    response=jsonify(html=factory_progress.panel(po,request.args.get('mode'),progress=progress,receipts=receipts))
     response.set_etag(etag)
     response.headers['Cache-Control']='private, no-store'
     return response

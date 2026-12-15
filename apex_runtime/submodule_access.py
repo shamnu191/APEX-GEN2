@@ -244,13 +244,19 @@ _INVENTORY_PAGES = {
 }
 _EXACT_OWNERS = {('inventory.' + name): (key,) for key, names in _INVENTORY_PAGES.items() for name in names}
 _EXACT_OWNERS.update({
+    'raw.receipt': ('warehouse_receipts.list_receipts',),
+    'raw.locations': ('warehouse_receipts.list_receipts',),
+    'raw.mapping': ('raw.delivery',),
+    'raw.detail': ('raw.requests',),
     'flow.shipping_detail': ('flow.shipping','flow.dispatched'),
     'flow.shipping_positions': ('flow.shipping',),
     'flow.shipping_connect': ('flow.shipping',),
+    'flow.shipping_review': ('flow.shipping',),
+    'flow.shipping_dispatch': ('flow.shipping',),
     'flow.production_extra_stock': ('flow.production',),
     'procurement.factory_delivery_request': ('procurement.my_orders',),
     'procurement.factory_delivery_view': ('procurement.my_orders','procurement.purchase_orders','procurement.open_orders','procurement.pending_orders'),
-    'flow.production_booking': ('flow.production','flow.planning'),
+    'flow.production_booking': ('flow.production','flow.planning','factory.order_requests','factory.confirmed_orders'),
     'flow.production_order': ('flow.production',),
     'flow.production_schedule_history': ('flow.planning','flow.production','flow.reports'),
     'flow.quality_warehouses': ('flow.quality',),
@@ -307,7 +313,7 @@ _FAMILY_OWNERS = {
 # These POSTs only read reports/validate drafts or save the current user's own
 # display state. Their existing service checks remain in force unchanged.
 _LEGACY_VIEW_ACTIONS = frozenset(('operations.propose_line_change',))
-_EDIT_FORMS = frozenset(('operations.order_tracking_add_entry',))
+_EDIT_FORMS = frozenset(('operations.order_tracking_add_entry','flow.shipping_review'))
 _READ_POSTS = frozenset((
     'customer_delivery.source_data', 'customer_delivery.document_data', 'customer_delivery.summary_pdf',
     'inventory.save_item_analysis_preferences', 'asn_booking.save_preferences',
@@ -478,6 +484,11 @@ def endpoint_access(user, workspace, endpoint, method='GET'):
     record-level service checks are never replaced by this function.
     """
     method = str(method or 'GET').upper()
+    # Life now has one canonical Dispatch Request workflow. Retired delivery
+    # screens cannot survive in a cached page, shortcut or a protected-admin
+    # exception; their historical rows and grant identities remain intact.
+    if workspace == 'life' and str(endpoint or '').startswith('delivery_requests.'):
+        return False
     if workspace=='life' and endpoint=='operations.order_tracking' and method in ('GET','HEAD'):
         if any(endpoint_access(user,workspace,ep,method) for ep in ('factory.confirmed_orders','factory.order_requests','flow.production','flow.planning','flow.shipping','flow.reports')):
             return True

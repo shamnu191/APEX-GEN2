@@ -1001,41 +1001,54 @@ def remove_line(line_id: int):
         raise
 
 
-@bp.get("/export.xlsx")
+@bp.get("/export.xlsx")  # Retain bookmarked routes, with the new CSV response.
+@bp.route("/export.csv", methods=["GET", "POST"])
 @login_required
 @operations_view_required
 def export_excel():
-    state = _query_state()
-    if request.args.get("scope") == "full":
-        state = {key: "" for key in state}
-    from SIERRA_HEALTHCARE.app.modules.operations.sales_po_export import HEADERS, iter_sales_po_rows, sales_po_workbook
-    from SIERRA_HEALTHCARE.app.modules.operations.sales_po_template_contract import EXPORT_FORMAT
-    from SIERRA_HEALTHCARE.app.core.excel import ExcelExportError
+    from SIERRA_HEALTHCARE.app.core.csv_reports import csv_control, csv_download
+    from SIERRA_HEALTHCARE.app.core.queue_sort import preference
+    from .line_ordering import po_line_ordering
+    from .models import OperationsOrder as Order
     from .register_queries import line_statement
-    rows = db.session.execute(
-        line_statement(state, user=current_user, eager=True)[0].execution_options(stream_results=True, max_row_buffer=1000)
-    ).scalars().yield_per(1000)
-    try:
-        output = sales_po_workbook(iter_sales_po_rows(rows, financial_visible=not _sales_order_view()))
-    except ExcelExportError as exc:
-        db.session.rollback()
-        return _error(str(exc), 422)
+    from .sales_po_export import HEADERS, csv_projection, iter_sales_po_rows
+
+    control = csv_control()
+    if control is not None:
+        return control
+    state = _query_state()
+    scope = "full" if request.args.get("scope") == "full" else "filtered"
+    if scope == "full":
+        state = {k: v if k in ("sort", "dir") else "" for k, v in state.items()}
+    money = not _sales_order_view()
+    statement, _ = line_statement(state, user=current_user)
+    statement = csv_projection(statement)
+    queue = request.args.get("queue_order")
+    if request.args.get("view") == "full":
+        queue = None
+    elif queue not in ("newest", "oldest"):
+        queue = state.get("sort")
+        if request.args.get("view") == "split" and not queue:
+            queue = preference("operations.order_tracking").get("order", "newest")
+    if queue in ("newest", "oldest"):
+        parents = ((Order.created_at.asc().nullslast(), Order.id.asc()) if queue == "oldest"
+                   else (Order.created_at.desc().nullslast(), Order.id.desc()))
+        statement = statement.order_by(None).order_by(*parents, *po_line_ordering())
+
+    def rows():
+        with db.session.execute(statement.execution_options(yield_per=500)) as result:
+            yield from iter_sales_po_rows(result.scalars(), financial_visible=money, chunk_size=500)
+
     add_audit_event(
-        module="operations",
-        action="operations_exported",
-        summary="Operations Sales Orders Excel report was exported.",
-        entity_type="operations_export",
-        metadata={"mode": request.args.get("mode", "visible"), "columns": list(HEADERS), "filters": state,
-                  "format": EXPORT_FORMAT, "financial_values_visible": not _sales_order_view()},
+        module="operations", action="operations_exported",
+        summary="Sales Orders CSV download requested.", entity_type="operations_export",
+        metadata={"mode": request.args.get("mode", "visible"), "columns": list(HEADERS),
+                  "filters": state, "queue_order": queue, "scope": scope,
+                  "action_required": request.args.get("action_required"),
+                  "format": "CSV", "financial_values_visible": money},
         actor_id=current_user.id,
     )
-    db.session.commit()
-    return send_file(
-        output,
-        as_attachment=True,
-        download_name=excel_report_filename("Sales_Orders"),
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    )
+    return csv_download("APEX_Sales_Orders", HEADERS, rows(), permission="operations_order_tracking")
 
 
 @bp.get("/template.xlsx")

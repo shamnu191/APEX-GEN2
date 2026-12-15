@@ -1,0 +1,66 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}{{ po.po_ref }} · Warehouse Receipt · {{ app_name }}{% endblock %}
+{% block page_heading %}Warehouse Receipt{% endblock %}
+{% block content %}
+{% include 'warehouse_receipts/_saved_receipt.html' %}
+<section class="panel items-panel warehouse-receipt-page" id="warehouseReceiptPanel">
+  <div class="panel-head items-panel-head">
+    <div><p class="eyebrow">Warehouse · {{ po.supplier_name_snapshot or 'Sierra Life' }}</p>
+      <h2>{{ po.po_ref }}{% if selected %} · {{ selected.dispatch_ref }}{% endif %}</h2>
+      <p>Supplier Reference · {{ supplier_ref }}</p>
+    </div>
+    <nav class="toolbar-actions">
+      {% if selected %}<a class="btn btn-secondary" href="{{ url_for('local_factory_receiving.local_order_details', po_id=po.id) }}">All PO lines</a>{% endif %}
+      <a class="btn btn-secondary" href="{{ url_for('warehouse_receipts.list_receipts') }}">Receiving Queue</a>
+      <a class="btn btn-secondary" href="{{ url_for('local_factory_receiving.local_orders', status='all') }}">Local Receipt History</a>
+    </nav>
+  </div>
+  {% if not selected %}
+  <form class="items-searchbar apex-filterbar" method="get"><div class="search-field">
+    <input type="search" name="q" value="{{ q }}" placeholder="Life line, item code, name or NUPCO">
+  </div><button class="btn btn-primary" type="submit">Search</button></form>
+  {% endif %}
+  <div class="table-wrap">
+    <table class="erp-table compact-table" id="wrLocalLines" data-layout-eligible="false">
+      <thead><tr><th>Life Item Line</th><th>Item</th><th>Received</th><th>Remaining</th><th>Dispatch</th></tr></thead>
+      <tbody>{% for line in lines %}
+        <tr id="wrLocalLine-{{ line.id }}">
+          <td><strong>{{ line.life_line_reference or '—' }}</strong><small class="cell-secondary">PO line {{ line.line_number }}</small></td>
+          <td>{{ line.item_name }}<small class="cell-secondary mono">{{ line.item_code }}</small></td>
+          <td>{{ '{:,}'.format(line.received_qty|int) }}</td>
+          <td>{{ '{:,}'.format(line.remaining_qty|int) }}</td>
+          <td class="action-cell">
+          {% for source in line.dispatch_options %}
+            <button type="button" id="wrLocalDispatch-{{ source.id }}" class="btn btn-row-action warehouse-receipt-trigger"
+              {% if selected and not saved and can_receive and not request.args.get('history_page') %}data-wr-local-open{% endif %}
+              data-details-url="{{ url_for('local_factory_receiving.local_order_details',po_id=po.id,dispatch_line_id=source.id,format='json') }}">
+              {{ 'Receive' if can_receive and line.remaining_qty|int else 'View' }} · {{ source.dispatch_ref }} · {{ '{:,}'.format(source.remaining_qty|int) }}
+            </button>
+          {% else %}{{ 'Received' if line.received_qty|int and not line.remaining_qty|int else 'No outstanding dispatch' }}{% endfor %}
+          {% if line.dispatch_has_next %}<a href="{{ url_for('warehouse_receipts.list_receipts',q=line.life_line_reference or po.po_ref) }}">All pending dispatches</a>{% endif %}
+          </td>
+        </tr>
+      {% else %}<tr><td colspan="5">No matching lines</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  {{ render_pagination(line_page,'items','local_factory_receiving.local_order_details',page_window=5,query_args=pagination_args) }}
+</section>
+<section class="panel" id="localReceiptHistory">
+  <div class="panel-head"><h2>Receiving History</h2></div>
+  <div class="warehouse-receipt-history">
+  {% for row in receipts %}
+    <article class="warehouse-history-card" id="wrLocalReceipt-{{ row.id }}">
+    {% for label,value in [('Receipt',row.receipt_ref),('PO',row.po_ref),('Life Item Line',row.life_line_reference),
+        ('Dispatch',row.dispatch_ref),('Item',row.item_name),('Batch',row.batch),('MFG',row.mfg_date),('EXP',row.exp_date),
+        ('Good',row.good_qty),('Damage',row.damage_qty),('Damage Ref',row.damage_ref),('Received',row.received_date),
+        ('SFDA at Receipt',row.sfda_status_label)] %}
+      <div><span>{{ label }}</span><strong>{{ value or '—' }}</strong></div>
+    {% endfor %}
+    </article>
+  {% else %}<div class="stock-empty-note">No receipt has been confirmed yet.</div>{% endfor %}
+  </div>
+  {{ render_pagination(history_page,'receipts','local_factory_receiving.local_order_details','history_page',page_window=5,query_args=history_args) }}
+</section>
+{% include 'warehouse_receipts/_receipt_modal.html' %}
+{% endblock %}

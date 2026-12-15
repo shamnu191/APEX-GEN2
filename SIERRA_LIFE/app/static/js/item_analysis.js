@@ -14,7 +14,7 @@
       <td>${escapeHtml(row.warehouse || '—')}</td><td>${escapeHtml(row.location || '—')}</td>
       <td class="quantity-cell">${qty(row.life_qty ?? row.on_hand_qty)}</td></tr>`).join('');
     return `<div class="item-analysis-detail-card"><div class="item-analysis-detail-title"><div><strong>Batch / Location Detail</strong><small>Current racked stock after production assignment</small></div></div>
-      <div class="table-wrap"><table data-layout-key="inventory.item_analysis_positions" class="erp-table item-analysis-detail-table" data-layout-module="Inventory" data-layout-workspaces="life"><thead><tr><th>Batch</th><th>MFG</th><th>EXP</th><th>Warehouse</th><th>Location</th><th class="quantity-cell">Quantity</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+      <div class="table-wrap"><table data-layout-key="inventory.item_analysis_positions" class="erp-table item-analysis-detail-table" data-layout-module="Inventory" data-layout-context="{&quot;kind&quot;:&quot;nested&quot;,&quot;label&quot;:&quot;Expanded item positions&quot;,&quot;template&quot;:&quot;inventory/item_analysis.html&quot;,&quot;blueprint&quot;:&quot;inventory&quot;,&quot;endpoint&quot;:&quot;inventory.item_analysis&quot;,&quot;mount&quot;:&quot;[data-detail-host]&quot;}" data-layout-permissions="inventory" data-layout-workspaces="life"><thead><tr><th data-layout-column="batch">Batch</th><th data-layout-column="mfg">MFG</th><th data-layout-column="exp">EXP</th><th data-layout-column="warehouse">Warehouse</th><th data-layout-column="location">Location</th><th data-layout-column="quantity" class="quantity-cell">Quantity</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
   };
 
   const cyclePicker = document.querySelector('[data-cycle-picker]');

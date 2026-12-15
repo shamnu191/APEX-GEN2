@@ -45,7 +45,7 @@
 
 </tr></thead><tbody>
 {% for l in load.lines %}{% set w=works[l.work_id] %}{% set v=views[l.id] %}
-<tr id="ship-line-{{ l.id }}" data-batches="{{v.batches}}"><td>{{ w.item.item_name }} · {{w.item.uom_display}}<br><small>{{ w.child.reference }} · {{ w.po_line.line_number }}</small></td>
+<tr id="ship-line-{{ l.id }}" data-batches="{{v.batches}}"><td>{{ w.item.item_name }} · {{w.item.uom_display}}<br><small>{{ w.item_line_reference }} · {{ w.po_line.line_number }}</small></td>
 <td>{{ v.batches }}</td><td>{{ label(v.status) }}{% if l.issue %}<br>{{ l.issue }}{% endif %}</td>
 <td>{{ v.qty }}</td><td>{{ v.received }}</td><td>{{ v.good }}</td><td>{{ v.damage }}</td><td>{{ v.missing }}</td><td>{{ v.disputed }}</td><td>{{ v.rejected }}</td></tr>
 {% endfor %}

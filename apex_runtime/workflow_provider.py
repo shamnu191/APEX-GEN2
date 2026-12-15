@@ -22,6 +22,9 @@ class WorkflowProvider:
         return str(ref)+' · '+str(name)
     def unit(self, row):
         item=getattr(row,'item',None)
+        if hasattr(item,'stock_uom'):
+            from apex_runtime.stock_units import label
+            return label(getattr(row,'stock_uom',None) or item.stock_uom)
         return getattr(row,'celiac_uom',None) or getattr(row,'uom',None) or getattr(item,'uom',None) or getattr(item,'unit',None) or 'PCS'
     def actor(self, identity):
         if not identity:return None
@@ -585,10 +588,36 @@ class WorkflowProvider:
     def inbound_line(self,identity):
         I=self.mod('modules.inventory.models');r=self.db.session.get(I.InboundReceiptLine,identity)
         if r is None:return None
-        ids=[b.inventory_receipt_id for b in r.batches if b.inventory_receipt_id]
-        placements=self.placed_by_receipt(ids)
-        qty=sum(min(b.quantity,max(0,placements.get(b.inventory_receipt_id,0))) for b in r.batches)
-        return workflow('inbound_line',identity,r.receipt.receipt_ref,[stage('received','Received',[self.row(r,max(0,r.received_qty-r.missing_qty),max(0,r.received_qty-r.missing_qty))],note='Good and damaged stock physically received; missing quantity excluded.'),stage('placed','Stock Placement',[self.row(r,r.good_qty,qty)],note='Only good stock requires normal inventory placement.'),self.event('completed','Fully Placed',qty>=r.good_qty)])
+        # Work only with the received line. In particular a production lot
+        # can still have unreleased quarantine stock on the same receipt.
+        life = self.package == 'SIERRA_LIFE.app'
+        from .placement_details import issued_units, unit_label
+        if life:
+            units = {}
+            if r.receipt.source_type == 'FACTORY':
+                self.mod('modules.flow.pending_allocation').factory_line_references([r], unit_labels=units)
+            unit = unit_label(units.get(r.id) or r.item.uom_display)
+        else:
+            po = ((r.shipment_line and r.shipment_line.purchase_order_id)
+                  or (r.warehouse_receipt and r.warehouse_receipt.purchase_order_id)
+                  or r.receipt.purchase_order_id)
+            unit = unit_label(r.stock_uom or r.item.stock_uom or 'UOM pending')
+        if r.receipt.source_type in ('PURCHASE', 'RAW_TRANSFER', 'FACTORY'):
+            lookup = self.mod('modules.inventory.services').unallocated_placement_state_for_batches
+            balances = lookup([b.id for b in r.batches if b.inventory_receipt_id],
+                              **({} if life else {'operational': True}))
+            pending = sum(balances[b.id]['placeable_qty'] if b.id in balances
+                          else (0 if b.inventory_receipt_id else b.quantity) for b in r.batches)
+            qty = max(0, min(r.good_qty, sum(b.quantity for b in r.batches)) - pending)
+        else:
+            qty = sum(b.quantity for b in r.batches if b.inventory_receipt_id)
+        def progress(done):
+            return line(r.id, self.label(r), r.good_qty, done, unit=unit)
+        return workflow('inbound_line',identity,r.receipt.receipt_ref,[
+            stage('received', 'Received', [progress(r.good_qty)], note='Good stock received for this line.'),
+            stage('placed', 'Stock Placement', [progress(qty)],
+                  note='Good quantity already placed or used. Remaining is the physical balance to place.'),
+            self.event('completed','Fully Placed',qty >= r.good_qty)])
 
     def expired(self,identity):
         I=self.mod('modules.inventory.models');r=self.db.session.get(I.InventoryReceipt,identity)

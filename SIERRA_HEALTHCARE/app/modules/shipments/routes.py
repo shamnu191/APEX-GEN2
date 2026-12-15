@@ -134,6 +134,8 @@ def _shipment_line_limits(shipment: Shipment) -> dict[int, dict]:
 def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict] | None = None) -> dict:
     """Serialize one Shipment without assuming a single PO or populated legacy header fields."""
     line_rows = list(shipment.lines or [])
+    from .queries import shipment_references
+    reference_map, reference_pairs, supplier_reference = shipment_references(shipment,line_rows)
     from SIERRA_HEALTHCARE.app.modules.shipments.batch_corrections import correction_payload
     batch_version, corrections = correction_payload(shipment, can_edit=can_edit)
     from SIERRA_HEALTHCARE.app.modules.procurement.ready_models import ReadyDispatchAllocation, ReadyToShip, ReadyToShipLine
@@ -155,6 +157,7 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
             "id": row.id,
             "purchase_order_id": row.purchase_order_id,
             "po_ref": po.po_ref if po else "",
+            "supplier_reference": reference_map.get(row.purchase_order_id, "—"),
             "purchase_order_line_id": row.purchase_order_line_id,
             "item_id": row.item_id,
             "item_code": item.item_code if item else "",
@@ -198,6 +201,7 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
             "nupco_code": shipment.item.nupco_code or "",
             "shipped_qty": int(shipment.shipped_qty or 0),
             "po_ref": po_display,
+            "supplier_reference": supplier_reference,
         }
     else:
         # Legacy/header-only rows may not have a line/item relationship. Keep the
@@ -209,6 +213,7 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
             "nupco_code": "",
             "shipped_qty": int(shipment.shipped_qty or 0),
             "po_ref": po_display,
+            "supplier_reference": supplier_reference,
         }
 
     dispatch = shipment.dispatch
@@ -231,6 +236,8 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
         "po_ref": po_display,
         "po_refs": po_refs,
         "po_count": len(po_refs),
+        "supplier_reference": supplier_reference,
+        "supplier_references": reference_pairs,
         "dispatch_id": shipment.dispatch_id,
         "dispatch_ref": dispatch.dispatch_ref if dispatch else "",
         "supplier": supplier_name,
@@ -643,14 +650,14 @@ def export_shipments():
                 [r.purchase_order_id for r in batch],
                 line_ids=[r.purchase_order_line_id for r in batch])
             for row in batch:
-                yield (row.po_ref, row.dispatch_ref, row.shipment_ref, row.bl_number or "", row.container_number or "",
+                yield (row.po_ref, (row.supplier_reference or "").strip() or "—", row.dispatch_ref, row.shipment_ref, row.bl_number or "", row.container_number or "",
                        row.item_code, row.item_name, int(row.shipped_qty), row.transport_mode.title(),
                        row.dispatch_date, row.expected_arrival_date, row.actual_port_arrival_date or "",
                        row.actual_warehouse_arrival_date or "", SHIPMENT_STATUS_LABELS.get(row.status,row.status.replace("_"," ").title()),
                        row.supplier_name, po_map.get(int(row.purchase_order_id),""), line_map.get(row.purchase_order_line_id,""), *summary_values(ready_map, row.purchase_order_line_id))
     output = supplement.xlsx(
         [
-            "PO ID", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "Item Name", "Dispatch Quantity",
+            "PO ID", "Supplier Reference", "Dispatch ID", "Shipment ID", "BL No", "Container Number", "Item Code", "Item Name", "Dispatch Quantity",
             "Transport Mode", "Dispatch Date", "ETA", "Actual Port Arrival",
             "Actual Warehouse Arrival", "Current Status", "Supplier", "PO Comments", "Line Comments", *SUMMARY_HEADERS,
         ],
@@ -664,7 +671,7 @@ def export_shipments():
         },
         summary_metrics=[
             ("SHIPMENT LINES", EXCEL_RECORD_COUNT),
-            ("TOTAL DISPATCH QUANTITY", '=SUM(H9:H1048576)/2'),
+            ("TOTAL DISPATCH QUANTITY", '=SUM(I9:I1048576)/2'),
         ],
         total_columns=["Dispatch Quantity"],
     )

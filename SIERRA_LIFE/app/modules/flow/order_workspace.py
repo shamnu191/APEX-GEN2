@@ -82,7 +82,7 @@ def _matches(sales,queue,exclude=None):
            .join(LifeCustomerOrder,LifeCustomerOrder.purchase_order_id==Work.po_id)
            .join(LifeCustomer,LifeCustomer.id==LifeCustomerOrder.customer_id)
            .where(or_(*(col.icontains(term,autoescape=True) for col in
-               (Item.item_name,Item.item_code,Child.reference,OperationsOrder.external_po_number,
+               (Item.item_name,Item.item_code,Work.item_line_reference,OperationsOrder.external_po_number,
                 OperationsOrder.operations_ref,LifeCustomerOrder.customer_order_reference,LifeCustomer.name)))))
     return q
 
@@ -108,13 +108,33 @@ def _cards(sales,queue):
     return _window(base.order_by(ids.c.header if request.args.get('sort')=='oldest' else ids.c.header.desc()),'page','size')
 
 
+def _legacy_references(ids):
+    # Pre-Flow historical requests contain no Work. The legacy scope admits
+    # only parents with every issued line authorized. Use the same original
+    # signed source ordering as intake, independent of sorting or pagination.
+    from .bridge import SourceLine
+    from .orders import original_order
+    lines = defaultdict(list)
+    for row in db.session.execute(select(POL.id, POL.purchase_order_id, POL.added_version,
+            POL.line_number, PO.po_ref, SourceLine.source_line_id)
+            .join(PO, PO.id == POL.purchase_order_id)
+            .outerjoin(SourceLine, SourceLine.po_line_id == POL.id)
+            .where(PO.id.in_(ids), POL.added_version <= PO.issued_version).order_by(POL.id)):
+        lines[row.purchase_order_id].append(row)
+    return {pid: {line.id: f'{line.po_ref}-{seq}' for seq,line in enumerate(
+        sorted(rows, key=lambda line: original_order(line, line.source_line_id)), 1)}
+        for pid,rows in lines.items()}
+
+
 def _summary(sales,queue,ids,legacy_ids=()):
     # Aggregate all authorized lines for the visible parent IDs, including lines
     # outside the preview window. Search determines parents, not their balances.
     if not ids:return {}
     stmt=_sales_scope() if sales else select(Work).where(work_scope())
     if not sales and queue=='requests':stmt=stmt.where(Work.status.in_(('PENDING','SETUP','PROPOSED')))
-    cols=[Work.po_id,func.count().label('count'),func.min(Work.due_date).label('due'),
+    from sqlalchemy.dialects.postgresql import aggregate_order_by
+    cols=[Work.po_id,func.array_agg(aggregate_order_by(Work.item_line_reference,Work.item_sequence)).label('refs'),
+          func.count().label('count'),func.min(Work.due_date).label('due'),
           func.count(func.distinct(effective_work_line())).label('teams'),func.min(ProductionLine.name).label('team'),
           func.bool_or(Work.status=='SETUP').label('setup'),func.bool_or(Work.status=='PROPOSED').label('review'),
           func.bool_or(Work.status=='PENDING').label('pending'),func.bool_or(Work.produced>0).label('started'),
@@ -141,11 +161,13 @@ def _summary(sales,queue,ids,legacy_ids=()):
             elif row.started or row.booked:status=tr('In progress','قيد التنفيذ')
             elif row.shortage:status=tr('Materials needed','مواد مطلوبة')
             else:status=tr('Confirmed','مؤكد')
-        result[row.po_id]=dict(row,status=status)
+        result[row.po_id]={**row, "refs":tuple(dict.fromkeys(row.refs)), "status":status}
     if legacy_ids:
         from ..factory.queries import order_summaries
+        legacy_refs=_legacy_references(legacy_ids)
         for po_id,values in order_summaries(current_user,legacy_ids).items():
-            result[po_id]=dict(status=values.get('current_status_label') or tr('Review','مراجعة'),
+            mapping=legacy_refs.get(po_id,{})
+            result[po_id]=dict(refs=tuple(mapping.values()),mapping=mapping,status=values.get('current_status_label') or tr('Review','مراجعة'),
                 count=values.get('item_count',0),due=values.get('earliest_eta'),teams=0,team=None,
                 shortage=bool(values.get('shortfall_lines')),legacy=True)
     return result
@@ -306,13 +328,20 @@ def order_workspace(sales=False,queue='requests'):
             cycle=_cycle(active.source)
             review=_sales_rows(rows.items)
         else:review=ff_review(rows.items)
+    line_receipts={}
+    if active and not active.legacy and rows.items:
+        line_receipts={line_id:int(total) for line_id,total in db.session.execute(
+            select(Ack.purchase_order_line_id,func.sum(Ack.received))
+            .where(Ack.purchase_order_id==active.source,
+                   Ack.purchase_order_line_id.in_([w.po_line_id for w in rows.items]))
+            .group_by(Ack.purchase_order_line_id))}
     layout=getattr(profile(),'layout',None) or {}
     fields=layout.get('sales_cards' if sales else 'cards',['customer','code'])
     name='flow/sales.html' if sales else 'flow/orders.html'
     if request.args.get('_ff_window')=='orders' and request.headers.get('X-Requested-With')=='XMLHttpRequest':name='flow/_po_window.html'
     # Operations also serves the older manual order list. Its generic card,
     # sort and filter installers must never mount over this scoped PO window.
-    return render_template(name,**view_context(),card_fields=fields,format_amount=_number,
+    return render_template(name,**view_context(),card_fields=fields,format_amount=_number,line_receipts=line_receipts,
         side_card_configuration=None,queue_sort_config=None,module_section_configuration=None,
         compact_module_navigation=None,
         title=tr('Sales Orders','أوامر البيع') if sales else tr('Review PO Request','مراجعة طلب الشراء'),

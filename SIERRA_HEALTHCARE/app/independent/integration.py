@@ -136,10 +136,22 @@ def order_graph(conn, po_id):
         added = 0
         for name, ids in missing.items():
             if not ids: continue
-            rows = conn.execute(select(tables[name]).where(tables[name].c.id.in_(ids))).mappings().all()
+            query = select(tables[name]).where(tables[name].c.id.in_(ids))
+            if name == 'items':
+                # Concurrent master changes must see a committed first issue
+                # before they freeze that PO's original unit.
+                query = query.order_by(tables[name].c.id).with_for_update(read=True)
+            rows = conn.execute(query).mappings().all()
             records.setdefault(name, {}).update({int(r.id): dict(r) for r in rows}); added += len(rows)
         if not added: break
     if sum(map(len, records.values())) > MAX_ROWS: raise ValueError('Order integration limit exceeded.')
+    if records.get('items'):
+        units = tables['factory_issued_units'].c
+        for item_id, unit in conn.execute(select(units.item_id, units.unit).where(units.po_id == po_id)):
+            if item_id in records['items']:
+                # The signed PO retains its own selling unit. A separate
+                # catalog event carries the current Healthcare item unit.
+                records['items'][item_id]['factory_order_uom'] = unit
     return records
 
 
@@ -501,10 +513,17 @@ def dispatch_pending(limit=50, *, fail_after_apply=False, manual=False):
             return pool.submit(isolated_delivery).result()
     results = {'delivered': 0, 'failed': 0}
     from apex_runtime import order_delivery
+    try:
+        from ..modules.procurement.factory_delivery_repair import reconcile_existing
+        reconcile_existing(min(25,max(1,limit)))
+    except Exception:
+        current_app.logger.exception('Historical dispatch request reconciliation paused; existing delivery remains available.')
+        results['failed'] += 1
     for source_name in (target(),):
         try:
-            from .catalog import enqueue_page
+            from .catalog import enqueue_page, enqueue_raw
             enqueue_page()
+            enqueue_raw()
         except Exception:
             # Backfill and order dispatch use independent transactions.
             current_app.logger.exception('Catalog publishing halted. Existing delivery remains available.')
@@ -535,6 +554,9 @@ def dispatch_pending(limit=50, *, fail_after_apply=False, manual=False):
                 try:
                     from SIERRA_HEALTHCARE.app.federation.transport import remote_call
                     payload = {'envelope': row.payload, 'signature': row.signature}
+                    if (row.payload or {}).get('protocol')=='flow-v1' and (row.payload or {}).get('body',{}).get('kind')=='delivery_request':
+                        from ..modules.procurement.factory_delivery_repair import delivery_packet
+                        payload=delivery_packet(source,row)
                     acknowledgement = remote_call('events', payload)
                     if acknowledgement.get('event_id') != row.event_id or acknowledgement.get('status') not in {'delivered','duplicate'}:
                         raise ValueError('Invalid delivery acknowledgement; retry is required.')
@@ -545,6 +567,12 @@ def dispatch_pending(limit=50, *, fail_after_apply=False, manual=False):
                     results['delivered'] += 1
                 except Exception as exc:
                     order_delivery.failed(row, exc, utcnow())
+                    if (row.payload or {}).get('body',{}).get('kind')=='delivery_request_reconcile':
+                        from ..modules.procurement.factory_delivery import FactoryDeliveryRequest
+                        original=source.scalar(select(FactoryDeliveryRequest).where(
+                            FactoryDeliveryRequest.recovery_event_id==row.id))
+                        if original:
+                            original.recovery_note='Original Dispatch Request reconciliation requires review: '+str(exc)[:220]
                     results['failed'] += 1
                 source.commit()
     return results

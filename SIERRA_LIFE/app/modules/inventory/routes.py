@@ -3,6 +3,7 @@ from __future__ import annotations
 from SIERRA_LIFE.app.core.identity_presentation import actor_label, prime_actor_names
 
 from apex_runtime.inventory_batches import bounded_read
+from apex_runtime.placement_details import placement_details
 
 import json
 import re
@@ -67,7 +68,7 @@ from SIERRA_LIFE.app.modules.locations.models import Location, LOCATION_KIND_PHY
 from SIERRA_LIFE.app.modules.locations.selection import destination_location_clause, search_tokens, normalized_location_key
 from SIERRA_LIFE.app.modules.locations.display import format_location_display, location_display_name
 from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
-from SIERRA_LIFE.app.modules.warehouses.services import active_warehouses
+from ..warehouses.destinations import allocation_warehouses, protected_quarantine
 
 bp = Blueprint("inventory", __name__, url_prefix="/inventory", template_folder="templates")
 
@@ -374,7 +375,7 @@ def _validate_allocation_warehouse(*, warehouse_id: int | None, allocations: lis
     if not warehouse_id:
         raise InventoryValidationError("Select a Warehouse.")
     warehouse = db.session.get(Warehouse, int(warehouse_id))
-    if warehouse is None or not warehouse.is_active:
+    if warehouse is None or not warehouse.is_active or protected_quarantine(warehouse):
         raise InventoryValidationError("Select an active Warehouse.")
 
     location_ids: set[int] = set()
@@ -1167,7 +1168,7 @@ def add_receipt():
         raw_key=request.form.get('raw_key') or secrets.token_hex(24),raw_error=raw_error,
         raw_units=_raw_direct_units([selected_item.id]).get(selected_item.id) if selected_item else None,
         raw_purchase_line=raw_purchase_line,
-        raw_warehouses=active_warehouses() if module_permissions(current_user,'direct_stock_entry').edit else [],
+        raw_warehouses=allocation_warehouses() if module_permissions(current_user,'direct_stock_entry').edit else [],
         raw_today=today(),raw_can=can,raw_tr=tr,raw_rtl=language()=='ar',
         direct_stock_permissions=module_permissions(current_user, "direct_stock_entry"),
     )
@@ -1196,7 +1197,7 @@ def allocate_direct_batch_route(batch_id: int):
             flash(str(exc), "error")
     return render_template(
         "inventory/direct_allocate.html", form=form, batch=batch, allocation_rows=_allocation_rows_for_render(allocations),
-        location_lookup_url=url_for("inventory.lookup_locations"), warehouses=active_warehouses(),
+        location_lookup_url=url_for("inventory.lookup_locations"), warehouses=allocation_warehouses(),
         selected_warehouse_id=selected_warehouse_id,
     )
 
@@ -1210,21 +1211,25 @@ def pending_allocation():
         return pending_facets(current_user)
     q=request.args.get("q", "").strip()
     source=request.args.get("source", "").strip().upper()
-    if source not in {"", "PURCHASE", "DIRECT", "FACTORY"}:
+    if source not in {"", "PURCHASE", "DIRECT", "FACTORY", "RAW_TRANSFER"}:
         source=""
     page=request.args.get("page", 1, type=int)
     allocation_page=paginate(pending_allocation_lines_statement(q, source_type=source), page=page)
     purchase_batch_ids = [
         int(batch.id)
         for line in allocation_page.items
-        if line.receipt.source_type in {"PURCHASE", "FACTORY"}
+        if line.receipt.source_type in {"PURCHASE", "FACTORY", "RAW_TRANSFER"}
         for batch in line.batches
         if batch.inventory_receipt_id is not None
     ]
     placement_states = unallocated_placement_state_for_batches(purchase_batch_ids) if purchase_batch_ids else {}
+    from ..flow.pending_allocation import factory_line_references
+    units = {}
+    refs = factory_line_references(allocation_page.items, unit_labels=units)
     return render_template(
-        "inventory/pending_allocation.html", allocation_page=allocation_page, q=q, source_filter=source,
-        placement_states=placement_states,
+        "inventory/pending_allocation.html",
+        placement_details=placement_details(allocation_page.items, life=True, factory_refs=refs, factory_units=units), allocation_page=allocation_page, q=q, source_filter=source,
+        placement_states=placement_states, factory_refs=refs,
         inventory_permissions=module_permissions(current_user, "pending_allocation"),
     )
 
@@ -1252,6 +1257,7 @@ def allocate_pending_line(line_id: int):
         # access an uninitialised ORM variable while constructing the response:
         # that previously produced HTTP 500 despite successfully moved stock.
         inbound_source_type = str(line.receipt.source_type)
+        product_name = line.item.item_name if inbound_source_type == 'FACTORY' else ''
         confirmed_good_qty = int(line.good_qty or 0)
         success_redirect_url = url_for("inventory.pending_allocation")
         data = request.get_json(silent=True) or {}
@@ -1287,8 +1293,9 @@ def allocate_pending_line(line_id: int):
             "ok": True,
             "message": ("This allocation request was already saved. No duplicate stock movement was created."
                         if already_processed else
+                        f"{product_name} · {placed_total:,} successfully placed." if product_name else
                         f"{placed_total:,} units successfully moved from Unallocated to physical Location(s)."
-                        if inbound_source_type in {INBOUND_SOURCE_PURCHASE, "FACTORY"} else
+                        if inbound_source_type in {INBOUND_SOURCE_PURCHASE, "FACTORY", "RAW_TRANSFER"} else
                         f"{confirmed_good_qty:,} Good units allocated across {len(refs)} Batch(es)."),
             "inventory_refs": refs,
             "redirect_url": success_redirect_url,
@@ -1303,24 +1310,30 @@ def allocate_pending_line(line_id: int):
     placement_states = {}
     placement_target_qty = int(line.good_qty or 0)
     placement_warehouse_id = None
-    if inbound.source_type in {"PURCHASE", "FACTORY"} and existing_batches and all(batch.inventory_receipt_id is not None for batch in existing_batches):
+    if inbound.source_type in {"PURCHASE", "FACTORY", "RAW_TRANSFER"} and existing_batches and all(batch.inventory_receipt_id is not None for batch in existing_batches):
         placement_states = unallocated_placement_state_for_batches([batch.id for batch in existing_batches])
         placement_target_qty = sum(state.get("placeable_qty") or 0 for state in placement_states.values())
         warehouse_ids = {int(state["warehouse_id"]) for state in placement_states.values() if state.get("warehouse_id")}
-        if inbound.source_type == "PURCHASE" and len(warehouse_ids) == 1:
-            placement_warehouse_id = next(iter(warehouse_ids))
+        if inbound.source_type in {"PURCHASE","RAW_TRANSFER"} and len(warehouse_ids) == 1:
+            candidate = db.session.get(Warehouse, next(iter(warehouse_ids)))
+            if candidate and candidate.is_active and not protected_quarantine(candidate):
+                placement_warehouse_id = candidate.id
         if not any((state.get("on_hand_qty") or 0) > 0 for state in placement_states.values()):
             flash("This Good receipt line has no stock remaining at the Unallocated position.", "success")
             return redirect(url_for("inventory.pending_allocation"))
     _, yesterday, tomorrow = business_date_bounds()
+    from ..flow.pending_allocation import factory_line_references
+    units = {}
+    refs = factory_line_references([line], unit_labels=units)
     return render_template(
         "inventory/pending_allocate.html",
+        placement_details=placement_details([line], life=True, factory_refs=refs, factory_units=units), factory_refs=refs,
         line=line, inbound=inbound, existing_batches=existing_batches,
         placement_states=placement_states, placement_target_qty=placement_target_qty,
         raw_material=raw_material,
         placement_warehouse_id=placement_warehouse_id,
         location_lookup_url=url_for("inventory.lookup_locations"),
-        warehouses=active_warehouses(),
+        warehouses=allocation_warehouses(),
         mfg_max=yesterday.isoformat(), exp_min=tomorrow.isoformat(),
     )
 
@@ -1353,11 +1366,10 @@ def allocate_pending_batch(batch_id: int):
             return redirect(url_for("inventory.pending_allocation"))
         except InventoryValidationError as exc:
             flash(str(exc), "error")
-    return render_template(
-        "inventory/pending_allocate.html", form=form, batch=batch,
-        allocation_rows=_allocation_rows_for_render(allocations), location_lookup_url=url_for("inventory.lookup_locations"), warehouses=active_warehouses(),
-        selected_warehouse_id=selected_warehouse_id,
-    )
+    elif request.method == "POST":
+        flash("Check the batch, location and quantity before submitting again.", "error")
+    # Legacy batch bookmarks must open the complete, current line form.
+    return redirect(url_for("inventory.allocate_pending_line", line_id=batch.inbound_receipt_line_id))
 
 
 @bp.get("/lookup/item-suppliers")
@@ -1499,7 +1511,7 @@ def lookup_locations():
     if not warehouse_id:
         return jsonify({"ok": True, "results": [], "message": "Select a Warehouse."})
     warehouse = db.session.get(Warehouse, warehouse_id)
-    if warehouse is None or not warehouse.is_active:
+    if warehouse is None or not warehouse.is_active or protected_quarantine(warehouse):
         return jsonify({"ok": False, "message": "Select an active Warehouse."}), 400
     truthy = {"1", "true", "yes", "on"}
     data = location_lookup_page(warehouse, query=request.args.get("q", ""),
@@ -1507,7 +1519,8 @@ def lookup_locations():
         source_location_id=request.args.get("source_location_id", type=int),
         relocation=str(request.args.get("relocation", "")).strip().lower() in truthy,
         free_only=str(request.args.get("free_only", "")).strip().lower() in truthy)
-    response = jsonify(data)
+    from apex_runtime.workflow import safe_output
+    response = jsonify(safe_output(data))
     response.headers["Cache-Control"] = "no-store, private"
     return response
 

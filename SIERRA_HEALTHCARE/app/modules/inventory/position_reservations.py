@@ -10,19 +10,36 @@ SQL query is issued. Caller holds the Inventory lot/location locks and owns comm
 """
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceiptLocation
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBatchAllocation, OperationsBatchAllocationLine
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
     DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine,
-    OFFER_ACTIVE_ALLOCATION_STATUSES, active_offer_stock_predicate,
+    OFFER_ACTIVE_ALLOCATION_STATUSES, active_offer_stock_predicate, active_offer_header_predicate,
 )
 
 
 class PositionReservationError(ValueError):
     """Physical stock/reservation state must be reconciled before moving."""
+
+
+def reservation_deadlines_statement(allocation_ids):
+    """Next timed offer release by exact stock position.
+
+    Manual holds and confirmed commitments change on owner writes. Only
+    temporary offers can expire without a write. Use the same header gate
+    as live reservation readers and retain the original database timestamp.
+    """
+    header, line, link = DeliveryRequestOffer, DeliveryRequestOfferLine, DeliveryRequestOfferAllocationLine
+    return (select(link.inventory_allocation_id, func.min(header.expires_at))
+            .select_from(link)
+            .join(line, line.id == link.offer_line_id)
+            .join(header, header.id == line.offer_id)
+            .where(link.inventory_allocation_id.in_(allocation_ids),
+                   active_offer_header_predicate(), header.expires_at.is_not(None))
+            .group_by(link.inventory_allocation_id))
 
 
 def locked_active_position_reservations(allocation_ids) -> tuple[list, list]:

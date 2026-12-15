@@ -1,29 +1,68 @@
 {% extends 'flow/base.html' %}
 {% from 'flow/macros.html' import pager with context %}
-{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_dispatch.css')}}?v=0321">{% endblock %}
+{% macro arrival_label(code,healthcare=true) %}{{tr('Pending Arrival','بانتظار الوصول') if code in ('DISPATCHED','IN_TRANSIT','PENDING_ARRIVAL') else (tr('Received at Healthcare','تم الاستلام في هيلث كير') if healthcare else tr('Received by customer','استلمه العميل')) if code=='RECEIVED' else label(code)}}{% endmacro %}
+{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_dispatch.css')}}?v=0322">{% endblock %}
 {% block flow %}
 <section class="ff-card" id="dispatched-register">
-<div class="ff-toolbar"><h2 id="dispatched-title">{{title}}</h2>{% if can('shipping') %}<a class="ff-btn ff-secondary" id="dispatched-ready" href="{{url_for('flow.shipping')}}">{{tr('Ready to Dispatch','جاهز للإرسال')}}</a>{% endif %}</div>
-<form id="dispatched-filter" class="ff-toolbar" method="get">
-<input id="dispatched-search" type="search" name="q" value="{{q}}" maxlength="120" placeholder="{{tr('Dispatch, PO, item or batch','الإرسال أو الطلب أو المنتج أو الدفعة')}}" aria-label="{{tr('Search dispatched goods','بحث الإرسال')}}">
-<select id="dispatched-state" name="state" aria-label="{{tr('Receiving status','حالة الاستلام')}}"><option value="">{{tr('All receiving states','جميع حالات الاستلام')}}</option>{% for code in ('DISPATCHED','IN_TRANSIT','PARTIAL_RECEIPT','RECEIVED','DISCREPANCY','CANCELLED') %}<option value="{{code}}" {{'selected' if state==code}}>{{label(code)}}</option>{% endfor %}</select>
-<input type="hidden" id="dispatched-filter-size" name="size" value="{{rows.per_page}}"><button id="dispatched-search-submit" class="ff-btn ff-secondary">{{tr('Search','بحث')}}</button>
-</form>
-<div id="ff-watch" data-owner="{{current_user.id}}" data-live-url="{{url_for('flow.live_revision',view='dispatched')}}" data-revision="{{ff_version('dispatched')}}">
-<div class="aw-split" id="dispatched-split"><aside class="ff-card" id="dispatched-index"><div id="dispatched-cards" data-ff-scroll>
-{% for load in rows.items %}<a id="dispatched-card-{{load.id}}" class="aw-record {{'is-selected' if selected and selected.id==load.id}}" href="{{url_for('flow.dispatched',selected=load.id,q=q,state=state,page=rows.page,size=rows.per_page)}}" {% if selected and selected.id==load.id %}aria-current="true"{% endif %}>
-<strong>{{load.dispatch.dispatch_ref}}</strong><small>{{pos[load.ready.purchase_order_id].po_ref}} · {{load.dispatch.dispatch_date}}</small><span>{{load.dispatch.dispatched_qty}} · {{label(statuses[load.id])}}</span></a>
-{% else %}<p class="ff-muted">{{tr('No confirmed dispatches match.','لا توجد إرساليات مؤكدة مطابقة.')}}</p>{% endfor %}
-</div>{{pager(rows)}}</aside>
-<section class="ff-card" id="dispatched-preview" data-ff-scroll>{% if selected %}{% set po=pos[selected.ready.purchase_order_id] %}
-<header class="ff-toolbar" id="dispatched-preview-heading"><h3>{{selected.dispatch.dispatch_ref}}</h3><span class="ff-badge">{{label(statuses[selected.id])}}</span></header>
-<p id="dispatched-reference">{{po.po_ref}} · {{po.life_customer_order.customer_order_reference if po.life_customer_order else ''}} · {{selected.destination}}</p>
-<div class="ff-toolbar" id="dispatched-summary"><span>{{tr('Dispatch date','تاريخ الإرسال')}} {{selected.dispatch.dispatch_date}}</span><strong>{{tr('Dispatched','المرسل')}} {{selected.dispatch.dispatched_qty}}</strong><span>{{tr('ETA','الوصول المتوقع')}} {{selected.eta}}</span></div>
-<div class="ff-scroll"><table id="dispatched-lines" class="ff-table" data-layout-key="flow.dispatched_lines" data-layout-workspaces="life" data-layout-module="Warehouse" data-layout-submodule-id="flow.dispatched" data-layout-label="Dispatched items and receiving" data-layout-permissions="flow_dispatched">
-<thead><tr><th data-layout-column="item" data-layout-label="Item" data-layout-width="280" data-layout-required="true">{{tr('Item','المنتج')}}</th><th data-layout-column="po_line" data-layout-label="PO line" data-layout-width="85">{{tr('PO line','بند الطلب')}}</th><th data-layout-column="quantity" data-layout-label="Dispatched" data-layout-width="80">{{tr('Qty','الكمية')}}</th><th data-layout-column="received" data-layout-label="Received" data-layout-width="80">{{tr('Received','المستلم')}}</th><th data-layout-column="status" data-layout-label="Receiving status" data-layout-width="140">{{tr('Receiving status','حالة الاستلام')}}</th></tr></thead><tbody>
-{% for line in selected.lines %}{% set w=works[line.work_id] %}{% set v=views[line.id] %}<tr id="dispatched-line-{{line.id}}"><td><strong>{{w.item.item_name}}</strong><small>{{w.item.item_code}} · {{w.item.uom_display}}</small><details id="dispatched-batches-{{line.id}}"><summary>{{tr('Batches and receipt details','الدفعات وتفاصيل الاستلام')}}</summary><p>{{v.batches}}</p><p>{{tr('Good','السليم')}} {{v.good}} · {{tr('Damaged','التالف')}} {{v.damage}} · {{tr('Missing','المفقود')}} {{v.missing}}{% if v.reason %} · {{v.reason}}{% endif %}</p></details></td><td>{{w.po_line.line_number}}</td><td>{{v.qty}}</td><td>{{v.received}}</td><td><span class="ff-badge">{{label(v.status)}}</span></td></tr>{% endfor %}
-</tbody></table></div>
-<details id="dispatched-transport"><summary>{{tr('Transport','النقل')}}</summary><p>{{selected.carrier or '—'}} · {{selected.driver or '—'}} · {{selected.vehicle or '—'}}</p></details>
-<a id="dispatched-detail-{{selected.id}}" class="ff-btn ff-secondary" href="{{url_for('flow.shipping_detail',load_id=selected.id,list_stage='sent')}}">{{tr('Shipment history','سجل الشحنة')}}</a>
-{% else %}<p class="ff-muted">{{tr('Select a dispatch to review its actual receiving status.','اختر الإرسالية لمراجعة حالة الاستلام الفعلية.')}}</p>{% endif %}</section></div></div></section>
+  <div class="ff-toolbar"><h2 id="dispatched-title">{{title}}</h2>{% if can('shipping') %}<a class="ff-btn ff-secondary" id="dispatched-ready" href="{{url_for('flow.shipping')}}">{{tr('Ready to Dispatch','جاهز للإرسال')}}</a>{% endif %}</div>
+  <form id="dispatched-filter" data-ff-filters class="ff-toolbar" method="get">
+    <input id="dispatched-search" type="search" name="q" value="{{q}}" maxlength="120" placeholder="{{tr('Dispatch, PO, item or batch','الإرسال أو الطلب أو المنتج أو الدفعة')}}" aria-label="{{tr('Search dispatched goods','بحث الإرسال')}}">
+    <select id="dispatched-state" name="state" aria-label="{{tr('Arrival status','حالة الوصول')}}"><option value="">{{tr('All arrival states','جميع حالات الوصول')}}</option>{% for code in ('PENDING_ARRIVAL','PARTIAL_RECEIPT','RECEIVED','DISCREPANCY','CANCELLED') %}<option value="{{code}}" {{'selected' if state==code or code=='PENDING_ARRIVAL' and state in ('DISPATCHED','IN_TRANSIT')}}>{{arrival_label(code)}}</option>{% endfor %}</select>
+    <input type="hidden" id="dispatched-filter-size" name="size" value="{{rows.per_page}}"><button id="dispatched-search-submit" class="ff-btn ff-secondary">{{tr('Search','بحث')}}</button>
+  </form>
+  <div id="ff-watch" data-owner="{{current_user.id}}" data-live-url="{{url_for('flow.live_revision',view='dispatched')}}" data-revision="{{ff_version('dispatched')}}">
+    <div class="aw-split" id="dispatched-split">
+      <aside class="ff-card" id="dispatched-index"><div id="dispatched-cards" data-ff-scroll>
+        {% for load in rows.items %}{% set summary=dispatch_summaries.get(load.id,{}) if dispatch_summaries is defined else {} %}
+        <a id="dispatched-card-{{load.id}}" class="aw-record {{'is-selected' if selected and selected.id==load.id}}" data-shipping-nav href="{{url_for('flow.dispatched',selected=load.id,q=q,state=state,page=rows.page,size=rows.per_page)}}" {% if selected and selected.id==load.id %}aria-current="true"{% endif %}>
+          <strong>{{load.dispatch.dispatch_ref}}</strong><small>{{pos[load.ready.purchase_order_id].po_ref}} · {{load.dispatch.dispatch_date}}</small>
+          <span class="dispatch-card-status">{{arrival_label(statuses[load.id],summary.get('healthcare',true))}}</span>
+          <small>{{tr('Dispatched','المرسل')}} {{summary.get('total_qty',load.dispatch.dispatched_qty)}}{% if 'received_qty' in summary %} · {{tr('Received','المستلم')}} {{summary.received_qty}}{% endif %}{% if 'item_count' in summary %} · {{summary.item_count}} {{tr('items','صنف')}}{% endif %}</small>
+          {% if summary.get('sync_pending') %}<small>{{tr('Synchronization pending','المزامنة معلقة')}}</small>{% endif %}
+        </a>
+        {% else %}<p class="ff-muted">{{tr('No confirmed dispatches match.','لا توجد إرساليات مؤكدة مطابقة.')}}</p>{% endfor %}
+      </div>{{pager(rows)}}</aside>
+      <section class="ff-card" id="dispatched-preview" data-ff-scroll>
+        {% if selected %}{% set po=pos[selected.ready.purchase_order_id] %}{% set summary=dispatch_summaries.get(selected.id,{}) if dispatch_summaries is defined else {} %}
+        {% set measured=namespace(received=0,items=[]) %}{% for line in selected.lines %}{% set measured.received=measured.received+(views[line.id].received|int) %}{% if works[line.work_id].item.id not in measured.items %}{% set measured.items=measured.items+[works[line.work_id].item.id] %}{% endif %}{% endfor %}
+        {% set healthcare=summary.get('healthcare',true) %}{% set total=summary.get('total_qty',selected.dispatch.dispatched_qty)|int %}{% set received_qty=summary.get('received_qty',measured.received)|int %}{% set outstanding=summary.get('outstanding_qty',[total-received_qty,0]|max)|int %}{% set arrived=selected.dispatch.is_active and total>0 and received_qty>=total %}
+        <header class="ff-toolbar" id="dispatched-preview-heading"><h3>{{selected.dispatch.dispatch_ref}}</h3><span class="ff-badge {{'ff-warn' if statuses[selected.id] in ('DISCREPANCY','CANCELLED','SETTLEMENT_PENDING') else 'ff-ok' if arrived}}">{{arrival_label(statuses[selected.id],healthcare)}}</span></header>
+        <p id="dispatched-reference">{{po.po_ref}}{% if po.life_customer_order and po.life_customer_order.customer_order_reference %} · {{po.life_customer_order.customer_order_reference}}{% endif %} · {{selected.destination}}</p>
+        {% if selected.dispatch.is_active %}
+        <div id="dispatched-arrival-cycle" class="dispatch-arrival-cycle" dir="{{'rtl' if rtl else 'ltr'}}" role="group" aria-label="{{tr('Dispatch arrival progress','تقدم وصول الإرسالية')}}">
+          <div class="dispatch-cycle-step is-complete" id="dispatched-cycle-sent"><span aria-hidden="true">✓</span><span>{{tr('Dispatched','تم الإرسال')}}</span></div>
+          <span class="dispatch-cycle-arrow" aria-hidden="true">→</span>
+          <div class="dispatch-cycle-step {{'is-complete' if arrived else 'is-current'}}" id="dispatched-cycle-transit" {% if not arrived %}aria-current="step"{% endif %}>
+            <svg viewBox="0 0 28 24" aria-hidden="true"><path d="M2 5h14v12H2zM16 9h5l5 5v3H16M4 17h2m5 0h7m5 0h3M21 9v5h5"/><circle cx="8.5" cy="18" r="2.5"/><circle cx="20.5" cy="18" r="2.5"/></svg>
+            <span>{{tr('Arrived','وصلت') if arrived else tr('Pending Arrival','بانتظار الوصول')}}</span>
+          </div>
+          <span class="dispatch-cycle-arrow" aria-hidden="true">→</span>
+          <div class="dispatch-cycle-step {{'is-complete' if arrived}}" id="dispatched-cycle-received" {% if arrived %}aria-current="step"{% endif %}><span aria-hidden="true">{{'✓' if arrived else '○'}}</span><span>{{tr('Received at Healthcare','تم الاستلام في هيلث كير') if healthcare else tr('Received by customer','استلمه العميل')}}</span></div>
+        </div>
+        {% endif %}
+        <div class="dispatch-summary-grid" id="dispatched-summary">
+          <div><small>{{tr('Dispatch date','تاريخ الإرسال')}}</small><strong>{{selected.dispatch.dispatch_date}}</strong></div>
+          <div><small>{{tr('Item count','عدد الأصناف')}}</small><strong>{{summary.get('item_count',measured.items|length)}}</strong></div>
+          <div><small>{{tr('Dispatched Qty','الكمية المرسلة')}}</small><strong>{{total}}</strong></div>
+          <div><small>{{tr('Received Qty','الكمية المستلمة')}}</small><strong>{{received_qty}}</strong></div>
+          <div><small>{{tr('Outstanding Qty','الكمية المتبقية')}}</small><strong>{{outstanding}}</strong></div>
+        </div>
+        {% if summary.get('request_refs') %}<p id="dispatched-source-requests"><strong>{{tr('Dispatch Request','طلب الإرسال')}}:</strong> {{summary.request_refs|join(' · ')}}</p>{% endif %}
+        {% if summary.get('receipt_refs') %}<p id="dispatched-receipt-references"><strong>{{tr('Healthcare receipt','استلام هيلث كير') if healthcare else tr('Customer receipt','استلام العميل')}}:</strong> {{summary.receipt_refs|join(' · ')}}</p>{% endif %}
+        {% if summary.get('sync_pending') %}<p id="dispatched-sync-status" class="ff-warn">{{tr('Dispatch is saved. Signed synchronization to Healthcare is pending and will retry without posting stock again.','تم حفظ الإرسال. المزامنة الموقعة إلى هيلث كير معلقة وستُعاد المحاولة دون صرف المخزون مجددًا.')}}</p>{% endif %}
+        {% if received_qty>0 and outstanding>0 %}<p id="dispatched-partial-note" class="ff-muted">{{tr('Partial receipt recorded. The outstanding quantity remains pending arrival.','تم تسجيل استلام جزئي. تبقى الكمية المتبقية بانتظار الوصول.')}}</p>{% endif %}
+        <div class="ff-scroll"><table id="dispatched-lines" class="ff-table" data-layout-key="flow.dispatched_lines" data-layout-workspaces="life" data-layout-module="Warehouse" data-layout-submodule-id="flow.dispatched" data-layout-label="Dispatched items and receiving" data-layout-permissions="flow_dispatched">
+          <thead><tr><th data-layout-column="item" data-layout-label="Item" data-layout-width="280" data-layout-required="true">{{tr('Item','المنتج')}}</th><th data-layout-column="po_line" data-layout-label="PO line" data-layout-width="85">{{tr('PO line','بند الطلب')}}</th><th data-layout-column="quantity" data-layout-label="Dispatched" data-layout-width="80">{{tr('Qty','الكمية')}}</th><th data-layout-column="received" data-layout-label="Received" data-layout-width="80">{{tr('Received','المستلم')}}</th><th data-layout-column="status" data-layout-label="Receiving status" data-layout-width="140">{{tr('Arrival status','حالة الوصول')}}</th></tr></thead>
+          <tbody>{% for line in selected.lines %}{% set w=works[line.work_id] %}{% set v=views[line.id] %}
+            <tr id="dispatched-line-{{line.id}}"><td><strong>{{w.item.item_name}}</strong><small>{{w.item_line_reference}} · {{w.item.item_code}} · {{w.item.uom_display}}</small><details id="dispatched-batches-{{line.id}}"><summary>{{tr('Batch and receipt details','تفاصيل الدفعات والاستلام')}}</summary><p>{{v.batches}}</p><p>{{tr('Good','السليم')}} {{v.good}} · {{tr('Damaged','التالف')}} {{v.damage}} · {{tr('Missing','المفقود')}} {{v.missing}}{% if v.reason %} · {{v.reason}}{% endif %}</p></details></td><td>{{w.po_line.line_number}}</td><td>{{v.qty}}</td><td>{{v.received}}</td><td><span class="ff-badge">{{arrival_label(v.status,healthcare)}}</span></td></tr>
+          {% endfor %}</tbody>
+        </table></div>
+        {% if selected.carrier or selected.driver or selected.vehicle %}<details id="dispatched-transport"><summary>{{tr('Transport','النقل')}}</summary><p>{{selected.carrier or '—'}} · {{selected.driver or '—'}} · {{selected.vehicle or '—'}}</p></details>{% endif %}
+        {% if selected.resolution or selected.response %}<details id="dispatched-recorded-notes"><summary>{{tr('Recorded notes','الملاحظات المسجلة')}}</summary>{% if selected.response %}<p>{{selected.response}}</p>{% endif %}{% if selected.resolution %}<p>{{selected.resolution}} · {{selected.resolution_response or ''}}</p>{% endif %}</details>{% endif %}
+        {% else %}<p class="ff-muted">{{tr('Select a dispatch to review its actual receiving status.','اختر الإرسالية لمراجعة حالة الاستلام الفعلية.')}}</p>{% endif %}
+      </section>
+    </div>
+  </div>
+</section>
 {% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_shipping_nav.js')}}?v=0322" defer></script>{% endblock %}

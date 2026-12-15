@@ -1,6 +1,6 @@
 {% extends 'flow/base.html' %}
 {% from 'flow/macros.html' import token,label with context %}
-{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/aurora_workspaces.css')}}?v=0136"><link rel="stylesheet" href="{{url_for('static',filename='css/flow_orders.css')}}?v=0312">{% endblock %}
+{% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/aurora_workspaces.css')}}?v=0136"><link rel="stylesheet" href="{{url_for('static',filename='css/flow_orders.css')}}?v=0325">{% endblock %}
 {% block flow %}
 <div id="ff-po-tools" data-sales-url="{{url_for('operations.order_tracking')}}"  class="ff-toolbar"><h1>{{title}}</h1>
 {% if sales %}
@@ -23,10 +23,10 @@
 {% else %}{% for key in (['SETUP','PENDING','PROPOSED'] if queue=='requests' else ['SETUP','PENDING','PROPOSED','CONFIRMED','REJECTED','CANCELLED']) %}<option value="{{key}}" {{'selected' if key==request.args.get('status')}}>{{label(key)}}</option>{% endfor %}{% endif %}
 </select></label><button class="ff-btn" id="ff-filter-button">{{tr('Search','بحث')}}</button>
 <a class="ff-secondary" id="ff-filter-clear" data-ff-window href="{{url_for(endpoint)}}">{{tr('Clear','مسح')}}</a></form>
-{% set choices=[('customer','Customer PO','طلب العميل'),('code','Customer','العميل'),('team','Production line','خط الإنتاج'),('due','Date','التاريخ'),('material','Material status','حالة المواد'),('confirmed' if sales else 'ordered','Item lines','بنود الطلب')] %}
+{% set choices=[('customer','Customer PO Reference','مرجع طلب العميل'),('code','Customer','العميل'),('team','Production line','خط الإنتاج'),('due','Date','التاريخ'),('material','Material status','حالة المواد'),('confirmed' if sales else 'ordered','Item lines','بنود الطلب')] %}
 <details id="ff-card-config"><summary>{{tr('Card customization','تخصيص البطاقة')}}</summary><form method="post" action="{{url_for('flow.preferences')}}" class="ff-toolbar" id="ff-save-cards">{{token()}}<input name="cards" type="hidden" value="{{'sales' if sales else 'requests'}}">{% for key,name,ar in choices %}<label><input type="checkbox" name="field" value="{{key}}" id="ff-field-{{key}}" {{'checked' if key in card_fields}}>{{tr(name,ar)}}</label>{% endfor %}<button class="ff-secondary">{{tr('Save','حفظ')}}</button></form></details>
 {% include 'flow/_po_window.html' %}
 <dialog id="ff-review-popup" class="ff-po-dialog"><div class="ff-toolbar"><h2 id="ff-popup-item"></h2><button type="button" class="ff-secondary" data-ff-close>{{tr('Close','إغلاق')}}</button></div><div id="ff-popup-body"></div></dialog>
 {% endblock %}
 {% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_orders.js')}}?v=0321" defer></script>
-{% if sales %}<script src="{{url_for('static',filename='js/production_orders.js')}}?v=0312" defer></script>{% endif %}{% endblock %}
+{% if sales %}<script src="{{url_for('static',filename='js/production_orders.js')}}?v=0324" defer></script>{% endif %}{% endblock %}

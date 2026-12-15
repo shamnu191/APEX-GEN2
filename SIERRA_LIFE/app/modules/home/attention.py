@@ -1,7 +1,7 @@
 """Counts and destinations derive from the same scoped, relational queue query."""
 from datetime import timedelta
-from flask import url_for
-from sqlalchemy import select,func,literal,union_all,exists
+from flask import url_for, g, has_request_context
+from sqlalchemy import select,literal
 from SIERRA_LIFE.app.extensions import db
 from SIERRA_LIFE.app.core.security import module_permissions
 from SIERRA_LIFE.app.core.workflow_actionability import action_required_predicate
@@ -12,7 +12,7 @@ from SIERRA_LIFE.app.modules.delivery_requests.models import DeliveryRequest,DEL
 from SIERRA_LIFE.app.modules.operations.approval_models import SalesOrderApproval
 from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder
 from SIERRA_LIFE.app.modules.shipments.models import Shipment
-from SIERRA_LIFE.app.modules.inventory.models import InventoryReceipt,InventoryStockRemoval
+from SIERRA_LIFE.app.modules.inventory.models import InventoryReceipt
 from SIERRA_LIFE.app.modules.home.ui_preferences import read_preferences
 
 
@@ -42,8 +42,23 @@ def allowed_categories(user):
     return result
 
 
-def queue_statement(user,key,*,inventory_receipts_with_stock=None):
-    if key not in {c['key'] for c in allowed_categories(user)}:raise PermissionError('This attention category is not authorized.')
+def _stock():
+    """One exact inventory register, retaining each workspace's stock rules."""
+    from ..inventory.queries import inventory_list_statement
+    from ..inventory.stock_display import stock_issue_filter
+    flagged = stock_issue_filter('ACTIVE')
+    return (inventory_list_statement().with_only_columns(
+        InventoryReceipt.id.label('id'),
+        InventoryReceipt.inventory_ref.label('reference'),
+        InventoryReceipt.batch.label('description'),
+        InventoryReceipt.exp_date, InventoryReceipt.sfda_status, flagged.label('flagged')
+    ).order_by(None).cte('attention_receipts_with_stock')
+        .prefix_with('MATERIALIZED',dialect='postgresql'))
+
+
+def queue_statement(user,key,*,inventory_receipts_with_stock=None,authorized=None):
+    if authorized is None:authorized={c['key'] for c in allowed_categories(user)}
+    if key not in authorized:raise PermissionError('This attention category is not authorized.')
     if key=='tasks':return select(Task.id.label('id'),Task.task_ref.label('reference'),Task.title.label('description')).where(assigned_task_predicate(user.id),action_required_predicate('tasks',Task.status))
     if key.startswith('delivery_'):
         if key=='delivery_response':
@@ -80,12 +95,13 @@ def queue_statement(user,key,*,inventory_receipts_with_stock=None):
         from SIERRA_LIFE.app.modules.items.models import Item
         return pending_allocation_lines_statement().with_only_columns(InboundReceiptLine.id.label('id'),InboundReceipt.receipt_ref.label('reference'),Item.item_name.label('description')).order_by(None)
     if key.startswith('inventory_'):
-        from SIERRA_LIFE.app.modules.inventory.queries import inventory_list_statement
-        filters = {'flag_status':'ACTIVE'} if key=='inventory_flag' else {'sfda_status':'PENDING'} if key=='inventory_sfda' else {}
-        stmt = inventory_list_statement(**filters).with_only_columns(InventoryReceipt.id.label('id'),InventoryReceipt.inventory_ref.label('reference'),InventoryReceipt.batch.label('description')).order_by(None)
-        if key=='inventory_expiry': return stmt.where(InventoryReceipt.exp_date>business_today(),InventoryReceipt.exp_date<=business_today()+timedelta(days=30))
-        if key=='inventory_expired': return stmt.where(InventoryReceipt.exp_date<=business_today())
-        return stmt
+        stock = inventory_receipts_with_stock if inventory_receipts_with_stock is not None else _stock()
+        c = stock.c
+        stmt = select(c.id,c.reference,c.description)
+        if key=='inventory_flag':return stmt.where(c.flagged)
+        if key=='inventory_sfda':return stmt.where(c.sfda_status=='PENDING')
+        if key=='inventory_expiry':return stmt.where(c.exp_date>business_today(),c.exp_date<=business_today()+timedelta(days=30))
+        if key=='inventory_expired':return stmt.where(c.exp_date<=business_today())
     if key=='factory_receiving':
         from SIERRA_LIFE.app.modules.warehouse_receipts.local_factory import incoming_dispatch_statement
         queue=incoming_dispatch_statement().order_by(None).subquery()
@@ -116,20 +132,14 @@ def record_url(user,key,record_id):
     raise ValueError('Unknown attention destination.')
 
 
-def attention_payload(user):
+def attention_payload(user, *, cache_only=False):
     categories=allowed_categories(user);lookup={r['key']:r for r in categories}
-    settings=read_preferences(user).get('attention') or {'categories':list(lookup),'limit':10}
+    prefs = getattr(g, f'presentation_preferences_{user.id}', None) if has_request_context() else None
+    settings=(prefs if prefs is not None else read_preferences(user)).get('attention') or {'categories':list(lookup),'limit':10}
     keys=[k for k in settings['categories'] if k in lookup][:settings['limit']]
-    aggregates=[]
-    shared_stock=None
-    if any(key.startswith('inventory_') for key in keys):
-        from SIERRA_LIFE.app.modules.inventory.balances import inventory_location_balance_subquery
-        balance=inventory_location_balance_subquery('attention_shared_stock')
-        shared_stock=select(balance.c.receipt_id).where(balance.c.remaining_qty>0).distinct().cte('attention_receipts_with_stock').prefix_with('MATERIALIZED',dialect='postgresql')
-    for key in keys:
-        queue=queue_statement(user,key,inventory_receipts_with_stock=shared_stock).subquery()
-        aggregates.append(select(literal(key).label('key'),func.count().label('count'),func.min(queue.c.id).label('only_id')).select_from(queue))
-    counts={r.key:r for r in db.session.execute(union_all(*aggregates))} if aggregates else {}
+    from apex_runtime.attention_0327 import summary_counts
+    counts=summary_counts(db,'life',user,keys,queue_statement,_stock,business_today(),cache_only=cache_only)
+    if counts is None:return None
     rows=[]
     for key in keys:
         count=int(counts[key].count);url=None

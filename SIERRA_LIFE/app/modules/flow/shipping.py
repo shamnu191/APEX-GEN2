@@ -34,10 +34,22 @@ from ..procurement.ready_queries import ready_line_balances
 from ..procurement.ready_service import _digest, _note
 from ..procurement.receiving_balance import require_resolved_receipt_lineage
 from . import bp
-from .common import audit, can, files, page, require, tr, work_for, work_scope
+from .common import audit, can, files, page, require, tr, warehouse_work_scope as work_scope
 from .models import Work, Schedule
 from .production_models import Batch, BatchAllocation as Alloc, QualityCheck
 from .shipping_models import Load, LoadLine, LoadPick, LoadPickPosition
+
+
+# Manufacturing setup can change after an approved batch has been produced.
+# It does not revoke that batch's quality release or confirmed order. Identity,
+# UOM, order revision and schedule reconciliation errors remain blocking.
+PRODUCTION_SETUP_ERRORS = ('Production Line Missing', 'BOM Configuration Required',
+                           'BOM Invalid or Not Approved')
+
+
+def dispatch_work_clause():
+    return db.and_(Work.status == 'CONFIRMED', or_(Work.error.is_(None), Work.error == '',
+                                                 Work.error.in_(PRODUCTION_SETUP_ERRORS)))
 
 
 def managed_many(po_ids):
@@ -125,7 +137,7 @@ def _status(load, receipts):
         if damage or short or line.issue:
             return 'DISCREPANCY'
         received += qty
-        expected += line.ready_line.staged_qty
+        expected += line.current_qty
     if received:
         return 'RECEIVED' if received == expected else 'PARTIAL_RECEIPT'
     return 'IN_TRANSIT' if load.transit_at else 'DISPATCHED'
@@ -133,7 +145,7 @@ def _status(load, receipts):
 
 def _line_view(load, line, receipts, lots, stamp=None):
     received, good, damage, short, last = _balance(load, line, receipts)
-    qty = int(line.ready_line.staged_qty)
+    qty = int(line.current_qty)
     missing = max(short, line.missing)
     unresolved = bool(damage or missing or line.disputed or line.rejected or line.issue)
     status = load.approval
@@ -155,8 +167,10 @@ def _line_view(load, line, receipts, lots, stamp=None):
         status = 'CANCELLED'
     pieces = []
     for pick in line.picks:
+        if not pick.current_qty:
+            continue
         lot = lots[pick.allocation_id]
-        pieces.append(f'{lot.batch_number} × {pick.qty} · MFG {lot.mfg_date} · EXP {lot.exp_date}')
+        pieces.append(f'{lot.batch_number} × {pick.current_qty} · MFG {lot.mfg_date} · EXP {lot.exp_date}')
     return dict(id=str(load.id), status=status, qty=str(qty), destination=load.destination,
         driver=load.driver or '', carrier=load.carrier or '', vehicle=load.vehicle or '',
         planned=load.planned.isoformat(), eta=load.eta.isoformat(),
@@ -188,7 +202,7 @@ def progress(work_ids):
                 continue
             record = _line_view(load, line, receipts, lots, stamp)
             entry['loads'].append(record)
-            qty = line.ready_line.staged_qty
+            qty = line.current_qty
             if load.dispatch_id and load.dispatch.is_active:
                 entry['dispatched'] += qty
                 entry['received'] += int(record['received'])
@@ -208,7 +222,7 @@ def _log(load, action, previous=None, reason=None):
 
 def _snapshot(load):
     return dict(ready=load.ready.ready_ref, dispatch_id=load.dispatch_id, approval=load.approval,
-        lines=[dict(work_id=str(line.work_id), qty=str(line.ready_line.staged_qty), missing=line.missing,
+        lines=[dict(work_id=str(line.work_id), qty=str(line.ready_line.staged_qty), current_qty=str(line.current_qty), missing=line.missing,
             disputed=line.disputed, rejected=line.rejected, issue=line.issue) for line in load.lines],
         eta=str(load.eta), planned=str(load.planned), destination=load.destination, carrier=load.carrier,
         driver=load.driver, vehicle=load.vehicle, transit=str(load.transit_at or ''), delivered=str(load.delivered_at or ''),
@@ -287,12 +301,13 @@ def _validate(po, works, totals, *, staged=False):
         capacity = min(int(b['permitted_confirmed_qty']), w.ordered, w.confirmed)
         reserved = int(b['ready_reserved_qty'])
         required = reserved + (0 if staged else totals[w.id])
-        if (w.status != 'CONFIRMED' or w.error or required + int(b['committed_qty']) > capacity
+        if (w.status != 'CONFIRMED' or (w.error and w.error not in PRODUCTION_SETUP_ERRORS)
+                or required + int(b['committed_qty']) > capacity
                 or (staged and reserved < totals[w.id])):
             raise ValueError(f'Check confirmed quantity, changes and current Ready commitments for line {lines[w.po_line_id].line_number}.')
 
 
-def _stage(po, data):
+def _stage(po, data, *, releasing_positions=None, releasing_legacy=None, prepared_positions=None):
     from .production import bulk_stock_change
     key = idempotency_key(data.get('request_key'))
     selections = {}
@@ -343,10 +358,12 @@ def _stage(po, data):
         .join_from(DispatchLine, Dispatch, Dispatch.id == DispatchLine.dispatch_id)
         .where(DispatchLine.purchase_order_id == po.id, Dispatch.is_active.is_(True))))
     partial = sum(totals.values()) < remaining - already_sent
-    if partial and not remarks:
+    if partial and not remarks and not healthcare:
         raise ValueError('Explain the partial shipment and any remaining balances.')
     approval = 'APPROVED' if healthcare else ('PENDING' if partial and _flag('APEX_FACTORY_PARTIAL_APPROVAL', 'true') else 'APPROVED')
-    selected_positions = choose(selections, lots, manual_sources)
+    selected_positions = choose(selections, lots, manual_sources,
+        releasing_positions=releasing_positions, releasing_legacy=releasing_legacy,
+        prepared_positions=prepared_positions)
     ready = Ready(ready_ref=next_serial_reference('RTS'), purchase_order_id=po.id, supplier_id=po.supplier_id,
         created_by_user_id=current_user.id, request_key=key, payload_sha256=digest, remarks=remarks or None)
     load = Load(work_id=min(works), ready=ready, partial=partial, approval=approval, version=po.issued_version,
@@ -381,7 +398,8 @@ def _ready_source(load, po):
         .order_by(ReadyLine.id).with_for_update().execution_options(populate_existing=True)))
     available = {r.ready_line_id: int(r.raw_ready_qty) for r in db.session.execute(ready_line_balances(ready_line_ids=ids))}
     if (load.ready.purchase_order_id != po.id or not ids or load.dispatch_id or load.approval == 'CANCELLED'
-            or any(line.ready_line.staged_qty != available.get(line.ready_line_id) for line in load.lines)):
+            or not any(line.current_qty for line in load.lines)
+            or any(line.current_qty != available.get(line.ready_line_id, 0) for line in load.lines)):
         raise ValueError('The selected Ready balances have changed. Refresh before continuing.')
 
 
@@ -390,10 +408,12 @@ def _cancel(load, po, reason):
     _ready_source(load, po)
     digest = _digest(['cancel', load.id, current_user.id, reason])
     for line in load.lines:
+        if not line.current_qty:
+            continue
         db.session.add(Release(ready_line_id=line.ready_line_id, actor_id=current_user.id,
-            released_qty=line.ready_line.staged_qty, request_key=digest, payload_sha256=digest, remarks=reason))
-    bulk_stock_change([(p.allocation_id, line.work_id, -p.qty, 0, f'Return {load.ready.ready_ref}: {reason}'[:2000])
-                       for line in load.lines for p in line.picks])
+            released_qty=line.current_qty, request_key=digest, payload_sha256=digest, remarks=reason))
+    bulk_stock_change([(p.allocation_id, line.work_id, -p.current_qty, 0, f'Return {load.ready.ready_ref}: {reason}'[:2000])
+                       for line in load.lines for p in line.picks if p.current_qty])
     load.approval = 'CANCELLED'
 
 
@@ -402,35 +422,37 @@ def _dispatch(load, po, works, data, reason):
     from .production import bulk_stock_change
     from ..procurement.services import refresh_po_status
     _ready_source(load, po)
+    active_lines = [line for line in load.lines if line.current_qty]
     if load.version != po.issued_version or load.approval != 'APPROVED' or load.ready.supplier_id != po.supplier_id:
         raise ValueError('Only an approved shipment on the current PO revision may leave.')
     # Do not perform a remote warehouse lookup while holding Life stock locks.
     # Existing destination metadata stays as historical routing information.
     day = actual(data.get('dispatch_date'), 'Actual dispatch date')
-    if day < min(l.ready_line.ready_date for l in load.lines) or day > load.eta:
+    if day < min(l.ready_line.ready_date for l in active_lines) or day > load.eta:
         raise ValueError('Dispatch date must be between the Ready date and ETA.')
     if day != load.planned and not reason:
         raise ValueError('Explain the change from the planned dispatch date.')
     if _flag('APEX_FACTORY_DISPATCH_DOCUMENT', 'false') and not files('load', load.id):
         raise ValueError('Upload the agreed shipping document before dispatch.')
-    totals = {l.work_id: l.ready_line.staged_qty for l in load.lines}
+    totals = {l.work_id: l.current_qty for l in active_lines}
+    works = {wid: works[wid] for wid in totals}
     _validate(po, works, totals, staged=True)
-    lots = _lot_map([pick.allocation_id for l in load.lines for pick in l.picks])
+    lots = _lot_map([pick.allocation_id for l in active_lines for pick in l.picks if pick.current_qty])
     from .shipping_positions import choose
-    selection = {pick.allocation_id:pick.qty for line in load.lines for pick in line.picks}
-    manual = {pick.allocation_id:{source.position_id:source.qty for source in pick.positions}
-              for line in load.lines for pick in line.picks if pick.positions}
+    selection = {pick.allocation_id:pick.current_qty for line in active_lines for pick in line.picks if pick.current_qty}
+    manual = {pick.allocation_id:{source.position_id:source.current_qty for source in pick.positions if source.current_qty}
+              for line in active_lines for pick in line.picks if pick.positions and pick.current_qty}
     exact_positions = choose(selection,lots,manual,exclude_load=load.id)
     # Earlier prepared loads keep their original quantities. Their exact
     # current source selection is saved only when this real dispatch occurs.
-    for line in load.lines:
+    for line in active_lines:
         for pick in line.picks:
-            if not pick.positions:
+            if pick.current_qty and not pick.positions:
                 pick.positions=[LoadPickPosition(position_id=pid,qty=n) for pid,n in exact_positions[pick.allocation_id]]
     digest = _digest(['dispatch', load.id, str(day), current_user.id, reason])
     actor_id = current_user.id
     dispatch = Dispatch(dispatch_ref=next_serial_reference('DSP', pad=6),
-        purchase_order_id=po.id, purchase_order_line_id=load.lines[0].ready_line.purchase_order_line_id,
+        purchase_order_id=po.id, purchase_order_line_id=active_lines[0].ready_line.purchase_order_line_id,
         dispatched_qty=sum(totals.values()), transport_mode='LOCAL', dispatch_date=day,
         created_by=actor_id, updated_by=actor_id)
     source = ReadyDispatchBatch(batch_ref=next_serial_reference('RTD'), actor_id=actor_id,
@@ -438,7 +460,7 @@ def _dispatch(load, po, works, data, reason):
     db.session.add_all([dispatch, source])
     db.session.flush()
     rows, groups, movements = {}, [], []
-    for line in load.lines:
+    for line in active_lines:
         w = works[line.work_id]
         if w.item_id != line.ready_line.item_id or w.po_line_id != line.ready_line.purchase_order_line_id:
             raise ValueError('The selected PO line changed after staging.')
@@ -447,21 +469,23 @@ def _dispatch(load, po, works, data, reason):
         db.session.add(row)
         rows[w.id] = row
     db.session.flush()
-    for line in load.lines:
+    for line in active_lines:
         row = rows[line.work_id]
         assignment = ReadyDispatchAllocation(batch_id=source.id, ready_line_id=line.ready_line_id,
             dispatch_line_id=row.id, quantity=row.dispatched_qty)
         db.session.add(assignment)
         batches = []
         for pick in line.picks:
+            if not pick.current_qty:
+                continue
             lot = lots[pick.allocation_id]
             if (lot.work_id != line.work_id or lot.item_id != row.item_id or lot.held
                     or lot.exp_date <= load.eta or lot.mfg_date > day):
                 raise ValueError('Recheck batch identity, Quality holds, MFG and EXP before dispatch.')
-            movements.append((pick.allocation_id, line.work_id, -pick.qty, pick.qty,
+            movements.append((pick.allocation_id, line.work_id, -pick.current_qty, pick.current_qty,
                               f'Dispatched {dispatch.dispatch_ref} from {load.ready.ready_ref}'))
             batches.append(dict(batch_number=lot.batch_number, mfg_date=str(lot.mfg_date),
-                                exp_date=str(lot.exp_date), qty=str(pick.qty)))
+                                exp_date=str(lot.exp_date), qty=str(pick.current_qty)))
         groups.append(dict(dispatch_line=row, ready_allocation=assignment, batches=batches))
     db.session.flush()
     bulk_stock_change(movements,position_selections=exact_positions)
@@ -484,7 +508,7 @@ def _exception(load, data, reason, receipts):
     any_issue = False
     for line in load.lines:
         received, good, damage, short, _ = _balance(load, line, receipts)
-        qty = line.ready_line.staged_qty
+        qty = line.current_qty
         missing, rejected, disputed = [exact_qty(data.get(f'{field}_{line.id}'), blank_zero=True)
                                         for field in ('missing', 'rejected', 'disputed')]
         if missing > qty - received or missing + rejected + disputed + damage > qty:
@@ -512,7 +536,7 @@ def _update(load, po, works, data):
         raise ValueError('Dispatch the goods before updating delivery.')
     else:
         receipts = _receipts([load.dispatch_id])
-        complete = all(_balance(load, l, receipts)[0] >= l.ready_line.staged_qty for l in load.lines)
+        complete = all(_balance(load, l, receipts)[0] >= l.current_qty for l in load.lines)
         if action == 'transit' and not (load.transit_at or load.delivered_at or complete):
             load.transit_at = utcnow()
             label = 'In transit'
@@ -533,7 +557,7 @@ def _update(load, po, works, data):
         elif action == 'settle' and (load.settlement in ('OPEN','REJECTED') or
                                      load.receipt_digest != _stamp(load, receipts)):
             if any(_balance(load, l, receipts)[0] + max(_balance(load, l, receipts)[3],l.missing)
-                    + l.rejected + l.disputed < l.ready_line.staged_qty for l in load.lines):
+                    + l.rejected + l.disputed < l.current_qty for l in load.lines):
                 raise ValueError('Account for every outstanding unit before requesting settlement.')
             if not any(l.issue or any(_balance(load, l, receipts)[2:4]) for l in load.lines):
                 raise ValueError('Record the discrepancy before proposing resolution.')
@@ -561,7 +585,8 @@ def _physical_pool(batch_ids, name):
         .join(Location, Location.id == placed.location_id).join(Warehouse)
         .where(Batch.id.in_(batch_ids), Batch.status=='COMPLETED',Batch.released_qty>0,
             physical_clause(),Item.is_active,InventoryReceipt.stock_issue_is_control,
-            InventoryReceipt.stock_issue_status=='ACTIVE',~InventoryReceipt.stock_removal.has(),
+            InventoryReceipt.stock_issue_status=='ACTIVE',InventoryReceipt.sfda_status=='CLEARED',
+            Batch.mfg_date <= business_today(),~InventoryReceipt.stock_removal.has(),
             or_(~Batch.managed_quarantine, placed.id != source.id)).correlate(None))
     balances = inventory_location_balance_subquery(name+'_positions', allocation_ids=candidates)
     amount = func.greatest(balances.c.remaining_qty-balances.c.allocated_qty-balances.c.warehouse_held_qty,0)
@@ -571,18 +596,29 @@ def _physical_pool(batch_ids, name):
     return materialized_cte(pool.cte(name))
 
 
-def _physical_free_stock():
+def _physical_stock(batch_ids=None, name='dispatch_physical_pool'):
     """One bounded canonical position projection for authorized FG batches."""
-    cached = getattr(g, 'flow_dispatch_physical', None) if has_request_context() else None
+    cached = getattr(g, 'flow_dispatch_physical', None) if batch_ids is None and has_request_context() else None
     if cached is None:
         from .production import visible_batches
-        cached = _physical_pool(select(Batch.id).where(visible_batches()), 'dispatch_physical_pool')
-        if has_request_context():g.flow_dispatch_physical=cached
+        if batch_ids is None:
+            cached = _physical_pool(select(Batch.id).where(visible_batches('shipping')), name)
+            if has_request_context():g.flow_dispatch_physical=cached
+        else:
+            visible = select(Batch.id).where(Batch.id.in_(batch_ids), visible_batches('shipping')).correlate(None)
+            cached = _physical_pool(visible, name)
     physical=select(cached.c.qty).where(cached.c.batch_id==Batch.id).correlate(Batch).scalar_subquery()
+    return func.coalesce(physical, 0)
+
+
+def _batch_staged():
     staged = aliased(Alloc)
-    reserved = select(func.coalesce(func.sum(staged.ready_qty), 0)).where(
+    return select(func.coalesce(func.sum(staged.ready_qty), 0)).where(
         staged.batch_id == Batch.id).correlate(Batch).scalar_subquery()
-    return func.greatest(func.coalesce(physical,0) - reserved, 0)
+
+
+def _physical_free_stock(physical=None):
+    return func.greatest((_physical_stock() if physical is None else physical) - _batch_staged(), 0)
 
 
 def available_by_work(work_ids):
@@ -603,16 +639,16 @@ def available_by_work(work_ids):
         func.least(entitlement,func.greatest(func.max(physical.c.qty)-func.coalesce(func.max(ready.c.qty),0),0)).label('qty'))
         .join(Batch,Batch.id==Alloc.batch_id).join(Work,Work.id==Alloc.work_id)
         .join(physical,physical.c.batch_id==Batch.id).outerjoin(ready,ready.c.batch_id==Batch.id)
-        .where(Alloc.work_id.in_(ids),Work.status=='CONFIRMED',or_(Work.error.is_(None),Work.error==''),
+        .where(Alloc.work_id.in_(ids),dispatch_work_clause(),Batch.item_id==Work.item_id,
             ~Batch.held,Batch.exp_date>business_today(),~Batch.checks.any(QualityCheck.status!='PASSED'))
         .group_by(Alloc.work_id,Alloc.batch_id).subquery())
     return {wid:int(qty) for wid,qty in db.session.execute(select(eligible.c.work_id,
         func.sum(eligible.c.qty)).group_by(eligible.c.work_id))}
 
 
-def _available_stock():
+def _available_stock(physical=None):
     entitlement = Alloc.released_qty - Alloc.ready_qty - Alloc.dispatched_qty
-    return func.least(entitlement, _physical_free_stock())
+    return func.least(entitlement, _physical_free_stock(physical))
 
 
 def _stock_header_summary(po_ids, stock=None):
@@ -631,23 +667,25 @@ def _stock_header_summary(po_ids, stock=None):
         .order_by(per_batch.c.po_id, per_batch.c.uom_id))
 
 
-def _stock_query():
+def _stock_query(*, include_prepared=False):
     source = aliased(InventoryReceiptLocation)
     from ..inventory.models import InventoryReceipt
     controlled = select(InventoryReceipt.id).join(source, source.receipt_id == InventoryReceipt.id).where(
         source.id == Batch.inventory_position_id, InventoryReceipt.stock_issue_is_control.is_(True),
-        InventoryReceipt.stock_issue_status == 'ACTIVE', ~InventoryReceipt.stock_removal.has()).exists()
+        InventoryReceipt.stock_issue_status == 'ACTIVE', InventoryReceipt.sfda_status == 'CLEARED',
+        ~InventoryReceipt.stock_removal.has()).exists()
     return (select(Alloc).join(Work, Work.id == Alloc.work_id).join(Batch, Batch.id == Alloc.batch_id)
         .join(Item, Item.id == Batch.item_id)
         .join(Location, Location.id == Batch.location_id)
         .join(Warehouse, Warehouse.id == Location.warehouse_id)
-        .where(work_scope(), Work.status == 'CONFIRMED', or_(Work.error.is_(None), Work.error == ''),
+        .where(work_scope(), dispatch_work_clause(), Batch.item_id == Work.item_id,
             Batch.status == 'COMPLETED', controlled,
             Item.is_active, Location.is_active, Warehouse.is_active,
             or_(Batch.managed_quarantine, db.and_(Warehouse.warehouse_code != 'SL-QUARANTINE',
                 or_(Location.location_kind == 'PHYSICAL', approved_aisle_clause()))),
             ~Batch.checks.any(QualityCheck.status != 'PASSED'),
-            Batch.held.is_(False), Batch.exp_date > business_today(), _available_stock() > 0))
+            Batch.held.is_(False), Batch.mfg_date <= business_today(), Batch.exp_date > business_today(),
+            True if include_prepared else _available_stock() > 0))
 
 
 def _unassigned_stock_query():
@@ -657,7 +695,7 @@ def _unassigned_stock_query():
     assigned=select(func.coalesce(func.sum(allocated.released_qty),0)).where(
         allocated.batch_id==Batch.id).correlate(Batch).scalar_subquery()
     free=func.least(Batch.released_qty-assigned,_physical_free_stock())
-    statement=(select(Batch).join(Item,Item.id==Batch.item_id).where(visible_batches(),
+    statement=(select(Batch).join(Item,Item.id==Batch.item_id).where(visible_batches('shipping'),
         Batch.production_order_id.is_(None),Batch.slot_id.is_(None),Batch.status=='COMPLETED',
         Item.is_active,~Batch.held,Batch.exp_date>business_today(),
         ~Batch.checks.any(QualityCheck.status!='PASSED'),free>0))
@@ -673,7 +711,8 @@ def shipping():
     po_id, work_id = request.args.get('po_id', type=int), request.args.get('work_id', type=int)
     batch_id = request.args.get('batch_id', type=int)
     if work_id:
-        po_id = work_for(work_id).po_id
+        po_id = db.session.scalar(select(Work.po_id).where(Work.id == work_id, work_scope()))
+        if not po_id:abort(404)
     can_edit = can('shipping', edit=True)
     stage = request.args.get('stage', 'ready')
     statuses = {}
@@ -689,11 +728,14 @@ def shipping():
             .where(Batch.id.in_([b.id for b in rows.items]))).all()) if rows.items else {}
         return render_template('flow/shipping.html',title=tr('Ready to Dispatch','جاهز للإرسال'),
             mode=stage,rows=rows,q=q,can_edit=can_edit,free_by_batch=free_by_batch)
+    if stage == 'ready' and request.args.get('legacy') != '1':
+        from .dispatch_selection import ready_page
+        return ready_page(q,po_id=po_id,work_id=work_id,batch_id=batch_id)
     if stage == 'ready':
         if q:
             po_matches=select(PurchaseOrder.id).where(or_(PurchaseOrder.po_ref.icontains(q,autoescape=True),
                 PurchaseOrder.life_customer_order.has(LifeCustomerOrder.customer_order_reference.icontains(q,autoescape=True))))
-            stock = stock.where(or_(Item.item_name.icontains(q, autoescape=True), Item.item_code.icontains(q, autoescape=True),
+            stock = stock.where(or_(Work.item_line_reference.icontains(q,autoescape=True),Item.item_name.icontains(q, autoescape=True), Item.item_code.icontains(q, autoescape=True),
                 Batch.batch_number.icontains(q, autoescape=True),
                 Work.po_id.in_(po_matches)))
         rows = page(select(PurchaseOrder).options(joinedload(PurchaseOrder.life_customer_order))
@@ -752,7 +794,9 @@ def shipping():
             stmt = stmt.where(or_(PurchaseOrder.po_ref.ilike(term), Ready.ready_ref.ilike(term),
                                    Dispatch.dispatch_ref.ilike(term), Load.destination.ilike(term)))
         if stage == 'prepared':
-            stmt = stmt.where(Load.dispatch_id.is_(None), Load.approval != 'CANCELLED')
+            from .shipping_positions import pick_remaining_expression
+            stmt = stmt.where(Load.dispatch_id.is_(None), Load.approval != 'CANCELLED',
+                Load.lines.any(LoadLine.picks.any(pick_remaining_expression() > 0)))
         elif stage == 'sent':
             stmt = stmt.where(Load.dispatch_id.is_not(None))
         elif stage == 'review':
@@ -901,12 +945,62 @@ def _dispatch_status_expression(dispatch_ids):
     return acknowledgements,status
 
 
+def dispatch_summaries(loads, receipts=None):
+    """Page-batched arrival, exact source-request and transport acknowledgement."""
+    from ...independent.models import IntercompanyMapping, IntercompanyOutbox
+    from .delivery import DeliveryFulfillment, FactoryDeliveryRequest
+    unique={load.id:load for load in loads if load and load.dispatch_id}
+    if not unique:return {}
+    dispatch_ids={load.dispatch_id for load in unique.values()}
+    receipts=receipts if receipts is not None else _receipts(dispatch_ids)
+    refs=defaultdict(list)
+    for did,reference in db.session.execute(select(Ack.dispatch_id,Ack.source_receipt_reference)
+        .where(Ack.dispatch_id.in_(dispatch_ids),Ack.source_receipt_reference.is_not(None))
+        .distinct().order_by(Ack.dispatch_id,Ack.source_receipt_reference)):
+        refs[did].append(reference)
+    request_refs=defaultdict(list)
+    for did,reference in db.session.execute(select(DispatchLine.dispatch_id,FactoryDeliveryRequest.source_id)
+        .join(DeliveryFulfillment,DeliveryFulfillment.dispatch_line_id==DispatchLine.id)
+        .join(FactoryDeliveryRequest,FactoryDeliveryRequest.id==DeliveryFulfillment.request_id)
+        .where(DispatchLine.dispatch_id.in_(dispatch_ids),DeliveryFulfillment.reversed_at.is_(None))
+        .distinct().order_by(DispatchLine.dispatch_id,FactoryDeliveryRequest.source_id)):
+        request_refs[did].append(f'#{reference}')
+    po_ids={load.ready.purchase_order_id for load in unique.values()}
+    mappings={pid:(peer,external) for pid,peer,external in db.session.execute(
+        select(IntercompanyMapping.local_id,IntercompanyMapping.origin_instance,IntercompanyMapping.external_id)
+        .join(LifeCustomerOrder,LifeCustomerOrder.purchase_order_id==IntercompanyMapping.local_id)
+        .where(IntercompanyMapping.table_name=='purchase_orders',IntercompanyMapping.local_id.in_(po_ids),
+            IntercompanyMapping.origin_instance==LifeCustomerOrder.source_instance))}
+    streams={pid:f'{peer}:po:{external}' for pid,(peer,external) in mappings.items()}
+    # Every canonical PO event contains its complete dispatch graph. The latest
+    # acknowledged graph proves delivery of each earlier dispatch separately;
+    # a later pending PO edit must not make an already delivered dispatch
+    # appear unsynchronized again. Use only the indexed PO stream, not flow
+    # status events or a decoded JSON history for each visible load.
+    events={row.stream:row for row in db.session.execute(select(IntercompanyOutbox.stream,
+        IntercompanyOutbox.created_at)
+        .where(IntercompanyOutbox.stream.in_(streams.values()),IntercompanyOutbox.acknowledged_at.is_not(None))
+        .distinct(IntercompanyOutbox.stream).order_by(IntercompanyOutbox.stream,IntercompanyOutbox.revision.desc()))} if streams else {}
+    result={}
+    for identifier,load in unique.items():
+        qty=int(load.dispatch.dispatched_qty)
+        received=sum(_balance(load,line,receipts)[0] for line in load.lines)
+        stream=streams.get(load.ready.purchase_order_id)
+        event=events.get(stream)
+        pending=bool(stream and (not event or event.created_at<load.dispatch.created_at))
+        result[identifier]=dict(item_count=len({line.ready_line.item_id for line in load.lines if line.current_qty}),
+            total_qty=qty,received_qty=received,outstanding_qty=max(0,qty-received),
+            receipt_refs=refs[load.dispatch_id],request_refs=request_refs[load.dispatch_id],sync_pending=pending,
+            sync_state='PENDING' if pending else 'ACKNOWLEDGED' if stream else 'LOCAL',healthcare=bool(stream))
+    return result
+
+
 @bp.get('/dispatched')
 def dispatched():
     require('dispatched')
     term=request.args.get('q','').strip()[:120]
     state=request.args.get('state','').upper()
-    if state not in ('','DISPATCHED','IN_TRANSIT','PARTIAL_RECEIPT','RECEIVED','DISCREPANCY','CANCELLED'):
+    if state not in ('','PENDING_ARRIVAL','DISPATCHED','IN_TRANSIT','PARTIAL_RECEIPT','RECEIVED','DISCREPANCY','CANCELLED'):
         state=''
     legal=select(Work.id).where(work_scope()).correlate(None)
     q=(select(Load).join(Work,Work.id==Load.work_id).join(Ready,Ready.id==Load.ready_id)
@@ -914,7 +1008,7 @@ def dispatched():
         .where(work_scope(),~Load.lines.any(~LoadLine.work_id.in_(legal))))
     if term:
         detail=(select(LoadLine.load_id).join(Work,Work.id==LoadLine.work_id)
-            .join(Item,Item.id==Work.item_id).where(or_(Item.item_code.icontains(term,autoescape=True),
+            .join(Item,Item.id==Work.item_id).where(or_(Work.item_line_reference.icontains(term,autoescape=True),Item.item_code.icontains(term,autoescape=True),
                 Item.item_name.icontains(term,autoescape=True))))
         batch=(select(LoadLine.load_id).join(LoadPick,LoadPick.load_line_id==LoadLine.id)
             .join(Alloc,Alloc.id==LoadPick.allocation_id).join(Batch,Batch.id==Alloc.batch_id)
@@ -927,7 +1021,8 @@ def dispatched():
         # Status filtering only aggregates receipts for the already authorized,
         # searched dispatch set. The default page fetches its receipts by page IDs.
         ack,status_expr=_dispatch_status_expression(q.with_only_columns(Dispatch.id).correlate(None))
-        q=q.outerjoin(ack,ack.c.dispatch_id==Dispatch.id).where(status_expr==state)
+        q=q.outerjoin(ack,ack.c.dispatch_id==Dispatch.id).where(
+            status_expr.in_(('DISPATCHED','IN_TRANSIT')) if state=='PENDING_ARRIVAL' else status_expr==state)
     rows=page(q.options(joinedload(Load.ready),joinedload(Load.dispatch),
         selectinload(Load.lines).joinedload(LoadLine.ready_line)).order_by(Dispatch.dispatch_date.desc(),Load.id.desc()))
     selected_id=request.args.get('selected',type=int) or (rows.items[0].id if rows.items else None)
@@ -950,5 +1045,7 @@ def dispatched():
         stamp=_stamp(selected,receipts) if selected.receipt_digest else None
         views={line.id:_line_view(selected,line,receipts,lots,stamp) for line in selected.lines}
         statuses[selected.id]=_status(selected,receipts)
+    summaries=dispatch_summaries([*rows.items,selected],receipts)
     return render_template('flow/dispatched.html',title=tr('Dispatched','المرسل'),rows=rows,
-        selected=selected,pos=pos,works=works,views=views,statuses=statuses,label=_label,q=term,state=state)
+        selected=selected,pos=pos,works=works,views=views,statuses=statuses,label=_label,q=term,state=state,
+        dispatch_summaries=summaries)

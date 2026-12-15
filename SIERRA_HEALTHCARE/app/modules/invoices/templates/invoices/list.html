@@ -8,7 +8,7 @@
       <h1>Invoicing <span id="invoicePageType">/ All Invoices</span></h1><p>Invoice register &amp; operation-specific processing</p></div>
     <div class="iv-toolbar"><button type="button" class="btn btn-secondary" id="invoiceViewSwitch">Full View</button>
       {% if invoice_permissions.edit %}<a class="btn btn-secondary" id="invoiceExcelUploadButton" href="{{ url_for('invoices.excel_workspace') }}">Excel Upload</a><a id="invoiceAddInvoice" class="btn btn-primary" href="{{ url_for('invoices.add_invoice') }}">＋ Add Invoice</a><a class="btn btn-secondary" href="{{ url_for('invoices.bulk_entry') }}">Bulk Invoice Entry</a>{% endif %}
-      <a class="btn btn-secondary" id="invoiceExport" href="{{ url_for('invoices.export_invoices') }}">↓ Export Excel</a>
+      <button class="btn btn-secondary" id="invoiceExport" type="button" aria-haspopup="dialog" hidden>Download CSV</button>
     </div>
   </header>
   <nav class="iv-navigation" id="invoiceNavigation" aria-label="Internal invoice views"></nav>

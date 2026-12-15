@@ -37,6 +37,10 @@ class Work(db.Model):
     item_id = fk('items')
     line_id = fk('flow_line', True)
     child_id = fk('flow_child', True)
+    item_root_line_id = db.Column(BigInteger, ForeignKey('purchase_order_lines.id'), nullable=False)
+    item_sequence = db.Column(BigInteger, nullable=False)
+    item_line_reference = db.Column(db.String(160), nullable=False)
+    reference_pending = db.Column(db.Boolean, nullable=False, server_default=db.false(), default=False)
     # Applicable recipe for the uncommitted remainder. Committed production,
     # legacy slot parts and output allocations keep separate BOM snapshots.
     bom_id = fk('flow_bom', True)
@@ -56,12 +60,16 @@ class Work(db.Model):
     created_at = created()
     updated_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     po = db.relationship('PurchaseOrder')
-    po_line = db.relationship('PurchaseOrderLine')
+    po_line = db.relationship('PurchaseOrderLine', foreign_keys=[po_line_id])
     line = db.relationship('ProductionLine')
     item = db.relationship('Item')
     bom = db.relationship('Bom')
     child = db.relationship('Child')
     __table_args__ = (
+        Index('uq_flow_item_sequence','po_id','item_sequence',unique=True,postgresql_where=text('po_line_id=item_root_line_id')),
+        Index('ix_flow_item_reference','item_line_reference'),
+        Index('ix_flow_reference_pending','po_id',postgresql_where=text('reference_pending')),
+        CheckConstraint('item_sequence > 0',name='ck_flow_item_sequence'),
         Index('ix_flow_work_queue', 'status', 'line_id', 'id'),
         Index('ix_flow_work_due', 'due_date', 'id'),
         Index('ix_flow_work_material', 'material_status', 'id'),

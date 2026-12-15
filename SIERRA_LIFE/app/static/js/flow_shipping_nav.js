@@ -6,6 +6,7 @@
   let busy = false;
   async function navigate(url) {
     if (busy || !window.ApexLifeFlow) return;
+    if (window.ApexDispatchUI && !window.ApexDispatchUI.beforeNavigate(url)) return;
     if (root.querySelector('#ship-picks input[data-free]') &&
         [...root.querySelectorAll('#ship-picks input[data-free]')].some(input => input.value && input.value !== '0') &&
         !window.confirm(root.dir === 'rtl' ? 'ترك الكميات غير المحفوظة؟' : 'Leave unsaved dispatch quantities?')) return;
@@ -22,7 +23,7 @@
   root.addEventListener('submit', event => {
     const form = event.target;
     if (event.defaultPrevented || !window.ApexLifeFlow || form.method.toUpperCase() !== 'GET' ||
-        !form.matches('#ship-filter,#dispatch-request-filter,[data-shipping-nav],#ff-watch .ff-pager form')) return;
+        !form.matches('#ship-filter,#dispatch-request-filter,#dispatched-filter,[data-shipping-nav],#ff-watch .ff-pager form')) return;
     event.preventDefault();
     const url = new URL(location.pathname, location.href);
     url.search = new URLSearchParams(new FormData(form)).toString();

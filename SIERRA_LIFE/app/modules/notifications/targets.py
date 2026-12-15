@@ -57,6 +57,8 @@ def notification_target_url(*, target_action: str, source_id: int | None, task_i
             return url_for("transfer_out.list_transfers", open_transfer=int(transfer_out_id), **kwargs)
     if action == "FACTORY_DELIVERY" and source_id:
         return url_for("flow.shipping",po_id=source_id,_external=external)
+    if action == "FACTORY_DISPATCH_REQUEST" and source_id:
+        return url_for("flow.dispatch_requests",selected=source_id,_external=external)
     if action == "FACTORY_ORDER" and source_id:
         return url_for("factory.order_details", po_id=source_id, **kwargs)
     if action == "FACTORY_QUANTITY_PROPOSAL" and source_id:

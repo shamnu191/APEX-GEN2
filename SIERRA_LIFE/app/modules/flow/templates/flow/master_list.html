@@ -15,17 +15,29 @@
   </div>
   {% if editable and not fg %}{% include 'flow/master_upload.html' %}{% endif %}
   <div id="ff-master-issues">
+  {% if recovery %}
+  <div class="ff-toolbar" id="ff-catalog-summary" aria-live="polite">
+    <strong>{{tr('Healthcare catalog','أصناف الرعاية الصحية')}}</strong>
+    {% for field,en,ar in [
+        ('scanned','Scanned','تم الفحص'), ('created','Created','تم الإنشاء'),
+        ('updated','Updated','تم التحديث'), ('current','Already current','محدّث مسبقاً'),
+        ('deactivated','Deactivated','تم التعطيل'), ('resolved','Resolved','تم الحل'),
+        ('retrying','Retrying','إعادة المحاولة'), ('unresolved','Unresolved','تعارضات قائمة')] %}
+      <span id="ff-catalog-{{field}}">{{tr(en,ar)}} <b>{{recovery[field]}}</b></span>
+    {% endfor %}
+  </div>
+  <small>{{tr('Latest result per Healthcare item. Resolved items also count in their current status. Automatic retries continue in the background.',
+             'آخر نتيجة لكل صنف من الرعاية الصحية. تُحتسب الأصناف التي تم حلها ضمن حالتها الحالية أيضاً. تستمر إعادة المحاولة تلقائياً في الخلفية.')}}</small>
+  {% endif %}
   {% if fg and total_issues %}
   <details id="ff-sync-issues" class="ff-card" open>
-    <summary class="ff-warn">{{tr('Healthcare items requiring review','أصناف الرعاية الصحية التي تتطلب المراجعة')}} · {{total_issues}}</summary>
+    <summary class="ff-warn">{{tr('Healthcare items awaiting synchronization','أصناف الرعاية الصحية بانتظار المزامنة')}} · {{total_issues}}</summary>
     {% for issue in issues %}
-    <form class="ff-toolbar" method="post" id="ff-retry-form-{{issue.id}}" action="{{url_for('flow.retry_product',issue_id=issue.id)}}">
-      <input type="hidden" id="ff-retry-token-{{issue.id}}" name="csrf_token" value="{{csrf_token()}}">
-      <strong dir="auto">{{issue.code}} · {{issue.name}}</strong>
+    <div class="ff-toolbar" id="ff-retry-form-{{issue.id}}">
+      <strong dir="auto">{{issue.code or issue.external_id}}{% if issue.name %} · {{issue.name}}{% endif %}</strong>
       <span style="flex:2; min-width:190px">{{issue.problem}}</span>
-      <label>{{tr('Reason','السبب')}}<input id="ff-retry-reason-{{issue.id}}" required name="reason" maxlength="500"></label>
-      <button id="ff-retry-{{issue.id}}" class="ff-secondary">{{tr('Recheck','إعادة التحقق')}}</button>
-    </form>
+      <small id="ff-retrying-{{issue.id}}">{{tr('Automatic retry pending','بانتظار إعادة المحاولة التلقائية')}}</small>
+    </div>
     {% endfor %}
     <div class="ff-toolbar">
     {% if issue_page>1 %}<a id="ff-issues-previous" href="{{issue_url(issue_page-1)}}">{{tr('Previous','السابق')}}</a>{% endif %}
@@ -59,7 +71,9 @@
     <button id="ff-master-submit" class="btn btn-primary ff-btn">{{tr('Search','بحث')}}</button>
     <a id="ff-master-reset" class="ff-secondary" href="{{home}}">{{tr('Clear','مسح')}}</a>
   </form>
-  <div id="ff-master-grid">
+  <div id="ff-master-grid"{% if fg %}
+       data-material-live="{{url_for('flow.live_revision',view='finished_products')}}"
+       data-material-revision="{{ff_version('finished_products')}}"{% endif %}>
   <div class="table-wrap ff-scroll"><table id="ff-master-table-{{kind}}" class="erp-table ff-table"
    data-layout-key="flow.{{kind}}.master" data-layout-module="Master Data"
    data-layout-permissions="{{'items' if fg else 'flow_raw'}}" data-layout-workspaces="life"
@@ -71,8 +85,8 @@
   <th data-layout-column="status" data-layout-width="108" data-layout-label="Status" data-layout-required="false">{{tr('Status','الحالة')}}</th><th data-layout-column="action" data-layout-width="99" data-layout-label="Action" data-layout-required="true">{{tr('Action','الإجراء')}}</th></tr></thead>
   <tbody>
   {% for item in records.items %}{% set p = profiles.get(item.id) %}{% set v = versions.get(item.id,{}) %}
-  <tr id="ff-master-row-{{item.id}}"><td><strong dir="auto">{{item.item_code}}</strong></td>
-    <td dir="auto">{{item.item_name}}</td><td>{{item.uom_display or '—'}}</td>
+  <tr id="ff-master-row-{{item.id}}"><td><strong dir="auto">{{item.source_display_code|default(item.item_code)}}</strong></td>
+    <td dir="auto">{{item.item_name}}</td><td>{{item.uom_display or 'UOM pending'}}</td>
     {% if fg %}<td>{{p or '—'}}</td><td>
       {% if v.get('APPROVED') %}<span class="ff-badge ff-ok">{{tr('Approved','معتمد')}} · {{v.APPROVED}}</span>{% endif %}
       {% if v.get('DRAFT') %}<span class="ff-badge ff-warn">{{tr('Draft','مسودة')}} · {{v.DRAFT}}</span>{% endif %}
@@ -88,4 +102,4 @@
 </section>
 <dialog id="ff-master-dialog" class="ff-register-dialog" aria-labelledby="ff-master-title"></dialog>
 {% endblock %}
-{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_master.js')}}?v=0319" defer></script><script src="{{url_for('static',filename='js/flow_registers.js')}}?v=0319" defer></script>{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_master.js')}}?v=0319" defer></script><script src="{{url_for('static',filename='js/flow_registers.js')}}?v=0327" defer></script>{% endblock %}

@@ -23,6 +23,7 @@ from SIERRA_LIFE.app.core.security import has_any_permission, module_permissions
 from SIERRA_LIFE.app.extensions import db
 from SIERRA_LIFE.app.modules.items.models import Item
 from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
+from ..warehouses.destinations import destination_warehouse_clause, protected_quarantine
 
 DATASET_VERSION = 2
 CURSOR_MAX_AGE = 86400
@@ -160,7 +161,7 @@ def lookup_window(dataset, params, *, user=None):
         return [dict(row, id=str(row["id"])) for row in rows], {}
     if dataset == "receipt_warehouses":
         from SIERRA_LIFE.app.core.pagination import paginate
-        stmt = select(Warehouse).where(Warehouse.is_active.is_(True))
+        stmt = select(Warehouse).where(destination_warehouse_clause())
         if q:
             pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             stmt = stmt.where(or_(Warehouse.warehouse_code.ilike(pattern, escape="\\"), Warehouse.warehouse_name.ilike(pattern, escape="\\")))
@@ -171,7 +172,7 @@ def lookup_window(dataset, params, *, user=None):
     if dataset == "receipt_locations":
         from SIERRA_LIFE.app.modules.locations.lookup import location_lookup_page
         warehouse = db.session.get(Warehouse, int(params["warehouse_id"]))
-        if warehouse is None or not warehouse.is_active:
+        if warehouse is None or not warehouse.is_active or protected_quarantine(warehouse):
             raise LookupError("Select an active receiving Warehouse.")
         data = location_lookup_page(warehouse, query=q, page=params["page"], receipt=True)
         records = [{key: (str(value) if key in {"id", "warehouse_id"} else value)

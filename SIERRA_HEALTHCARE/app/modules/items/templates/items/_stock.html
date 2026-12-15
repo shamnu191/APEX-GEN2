@@ -1,0 +1,20 @@
+<div class="{{ 'detail-field' if modal else 'field' }}" id="stockUnitField" data-types='{{raw_type_ids|tojson}}' data-url="{{url_for('items.stock_lookup')}}">
+<span>Stock UOM</span>
+<select id="stockUnit" aria-label="Stock UOM" {% if modal %}disabled{% endif %}>
+<option value="">Choose unit</option>
+{% for code,entry in stock_common %}<option value="{{code}}">{{entry[0]}} [{{code}}]</option>{% endfor %}
+<option value="?">Search catalog…</option>
+<option value="+">Custom…</option>
+</select>
+<div id="stockCustomPanel" hidden>
+<input id="stockCustom" maxlength="100" placeholder="Custom unit name" aria-label="Custom unit name">
+<button type="button" id="stockApply" class="btn btn-ghost">Use custom unit</button>
+</div>
+<input type="hidden" id="stockSelected" name="stock_uom" value="{{request.form.get('stock_uom','')}}">
+<div id="stockSearchPanel" hidden>
+<input type="search" id="stockTerm" placeholder="Unit, symbol, alias or code" aria-label="Search units">
+<select size="6" id="stockResults" aria-label="Matching units" style="width:100%;height:auto"></select>
+<button type="button" class="btn btn-ghost" id="stockCancel">Cancel</button>
+</div>
+</div>
+<script defer src="{{url_for('static',filename='js/stock_units.js')}}"></script>

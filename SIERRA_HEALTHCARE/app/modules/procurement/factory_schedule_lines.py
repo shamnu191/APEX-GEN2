@@ -82,12 +82,13 @@ def _value(value):
 
 
 def _snapshot(po, line):
+    order_unit = line.factory_order_unit
     result = {c.name: _value(getattr(line, c.name)) for c in line.__table__.columns}
     result.update(po_number=po.po_ref, document_version=str(po.document_version),
                   issued_version=str(po.issued_version), requested_date=str(po.order_planned_etd or ''),
                   item_code=line.item.item_code, item_name=line.item.item_name,
-                  unit={'H87':'PCS','XPK':'PACK','XBX':'BOX','XCT':'CARTON'}.get(line.item.factory_order_uom,line.item.factory_order_uom),
-                  factory_order_uom=line.item.factory_order_uom)
+                  unit={'H87':'PCS','XPK':'PACK','XBX':'BOX','XCT':'CARTON'}.get(order_unit,order_unit),
+                  factory_order_uom=order_unit)
     return result
 
 

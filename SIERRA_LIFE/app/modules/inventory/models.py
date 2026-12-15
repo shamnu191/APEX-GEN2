@@ -34,7 +34,7 @@ class InboundReceipt(db.Model):
     __tablename__ = "inbound_receipts"
     __table_args__ = (
         UniqueConstraint("receipt_ref", name="uq_inbound_receipts_ref"),
-        CheckConstraint("source_type IN ('PURCHASE','DIRECT','FACTORY')", name="ck_inbound_receipts_source_type"),
+        CheckConstraint("source_type IN ('PURCHASE','DIRECT','FACTORY','RAW_TRANSFER')", name="ck_inbound_receipts_source_type"),
         CheckConstraint("source_type <> 'FACTORY' OR (purchase_order_id IS NULL AND shipment_id IS NULL AND dispatch_id IS NULL)", name="ck_inbound_factory_lineage_0314"),
         CheckConstraint("status IN ('AWAITING_ALLOCATION','PARTIALLY_ALLOCATED','ALLOCATED')", name="ck_inbound_receipts_status"),
         Index("ix_inbound_receipts_source_created", "source_type", "created_at"),
@@ -75,10 +75,10 @@ class InboundReceiptLine(db.Model):
     shipment_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("shipment_lines.id", ondelete="SET NULL"), nullable=True)
     purchase_order_line_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("purchase_order_lines.id", ondelete="RESTRICT"), nullable=True, index=True)
     warehouse_receipt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("warehouse_receipts.id", ondelete="SET NULL"), nullable=True)
-    received_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    good_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    damage_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
-    missing_qty: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
+    received_qty: Mapped[Decimal] = mapped_column(Measure(), nullable=False)
+    good_qty: Mapped[Decimal] = mapped_column(Measure(), nullable=False)
+    damage_qty: Mapped[Decimal] = mapped_column(Measure(), nullable=False, default=0, server_default="0")
+    missing_qty: Mapped[Decimal] = mapped_column(Measure(), nullable=False, default=0, server_default="0")
     damage_remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
@@ -105,7 +105,7 @@ class InboundReceiptBatch(db.Model):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     inbound_receipt_line_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("inbound_receipt_lines.id", ondelete="CASCADE"), nullable=False)
     batch: Mapped[str] = mapped_column(String(128), nullable=False)
-    quantity: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    quantity: Mapped[Decimal] = mapped_column(Measure(), nullable=False)
     mfg_date: Mapped[object] = mapped_column(Date, nullable=False)
     exp_date: Mapped[object] = mapped_column(Date, nullable=False)
     warehouse_receipt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("warehouse_receipts.id", ondelete="SET NULL"), nullable=True)

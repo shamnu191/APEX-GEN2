@@ -77,7 +77,7 @@ def workspace_context(user):
 
 def enforce_workspace_access():
     endpoint=request.endpoint or ''
-    if endpoint.startswith(('federation.','federation_api.')) or endpoint in {'static','versioned_static'}:return
+    if endpoint.startswith(('federation.','federation_api.')) or endpoint in {'static','versioned_static','auth.back_to_login'}:return
     from SIERRA_LIFE.app.independent.http import bind_life_request,forbidden_life_endpoint
     if WORKSPACE==LIFE and forbidden_life_endpoint(endpoint):abort(404)
     if not current_user.is_authenticated:return
@@ -85,7 +85,7 @@ def enforce_workspace_access():
         if not access_state(current_user).get('active'):abort(403)
         g.workspace=WORKSPACE
         return bind_life_request()
-    if endpoint in {'auth.login','auth.logout','auth.forgot_password','auth.change_password','auth.self_password','auth.admin_self_password','workspaces.prepare_switch','workspaces.no_access','index',''}:return
+    if endpoint in {'auth.login','auth.logout','auth.back_to_login','auth.forgot_password','auth.change_password','auth.self_password','auth.admin_self_password','workspaces.prepare_switch','workspaces.no_access','index',''}:return
     from SIERRA_LIFE.app.core.delivery_workspace import enforce_record_origin
     origin_response = enforce_record_origin()
     if origin_response is not None:return origin_response

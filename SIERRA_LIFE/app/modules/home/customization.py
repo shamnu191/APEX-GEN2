@@ -4,7 +4,7 @@ from ..inventory.stock_display import stock_issue_filter
 from dataclasses import dataclass, asdict, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from flask import current_app, g, has_request_context, url_for
+from flask import current_app, g, has_request_context, request, url_for
 from hashlib import sha256
 from werkzeug.routing import BuildError
 from sqlalchemy import distinct, func, literal, or_, select, text
@@ -61,6 +61,10 @@ def dashboard_storage_ready() -> bool:
     been upgraded.  The dashboard can render its permission-aware default
     layout without these preference tables; only Save/Reset require them.
     """
+    # The request's workspace-specific schema lease already verified the
+    # required head. Only offline migration tooling needs a metadata probe.
+    if has_request_context() and getattr(g, 'apex_verified_identity', None):
+        return True
     try:
         # One metadata query, scoped to the current Life database and search
         # path. Reflecting all PostgreSQL column/domain types on each deferred
@@ -538,6 +542,10 @@ def dashboard_specs(user, perms=None, identity=None, *, storage_ready: bool | No
         specs = [_spec_from_definition(widget_registry(user)[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)]
         return specs, False
     layout = db.session.execute(select(UserDashboardLayout).where(UserDashboardLayout.user_id == int(user.id))).scalar_one_or_none()
+    if has_request_context() and request.endpoint == "home.dashboard":
+        # Share the already-read UI settings with the launcher context for
+        # this render only. Nothing here participates in authorization.
+        setattr(g, f"presentation_preferences_{user.id}", (layout.ui_preferences if layout else None) or {})
     if layout is None or not layout.widgets:
         specs = [_spec_from_definition(widget_registry(user)[key], position=i, perms=perms) for i, key in enumerate(_default_widget_keys(user, perms, identity), 1)]
         return specs, False
@@ -1258,11 +1266,27 @@ def build_custom_dashboard_context(user) -> dict:
     widgets = []
     for spec in specs:
         definition = registry[spec["widget_key"]]
-        if definition.widget_type == "SHORTCUT" or definition.key == "quick_links":
-            widgets.append(widget_payload(user, spec, perms=perms))
-        else:
-            widgets.append({"definition": asdict(definition), "spec": spec,
-                            "data": {"kind": "loading"}})
+        # Quick links and configured shortcuts use the same independent,
+        # permission-checked fragment endpoint as other optional widgets.
+        if definition.key == "attention_required":
+            # A valid per-user summary can render immediately. Never start
+            # business aggregates, resolve missed events or wait on a rebuild
+            # in the shell. A cache failure is isolated to the deferred card.
+            from .attention import attention_payload
+            try:
+                cached = attention_payload(user, cache_only=True)
+            except Exception:
+                from flask import current_app
+                current_app.logger.warning("Home summary cache unavailable. Deferring authorized widget.")
+                db.session.rollback()
+                cached = None
+            if cached is not None:
+                widgets.append({"definition": asdict(definition), "spec": spec, "data": cached})
+                continue
+        widgets.append({"definition": asdict(definition), "spec": spec,
+                        "data": {"kind": "loading", "on_demand": bool(
+                            definition.chart_types or definition.widget_type not in
+                            {"KPI", "TASK", "SHORTCUT", "QUICK_LINK", "LIST"})}})
     now = business_now()
     greeting = "Good Morning" if 5 <= now.hour < 12 else ("Good Afternoon" if 12 <= now.hour < 17 else "Good Evening")
     return {"identity": identity, "greeting": greeting, "business_now": now,

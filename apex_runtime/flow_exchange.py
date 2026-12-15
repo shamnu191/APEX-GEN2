@@ -94,7 +94,7 @@ def actions(snapshot):
             groups[key] = dict(id=offer['id'], type='change', rows=[dict(
                 line=row['line_id'], ordered=row['ordered'], previous=row['confirmed'],
                 schedules=row['schedules'], offer=offer)])
-        for load in row['loads']:
+        for load in row.get('loads', []):
             if load['status'] not in ('PENDING','SETTLEMENT_PENDING'):
                 continue
             key = load['status'] + '-' + load['id']

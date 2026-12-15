@@ -32,7 +32,7 @@
       message.id='production-booked-message';message.setAttribute('role','status');message.className='ff-toolbar ff-card';
       message.textContent=tr('Materials booked','تم حجز المواد')+' · PRD-'+data.id;
       link.id='production-booked-open';link.className='ff-secondary';link.href=data.url;
-      link.textContent=tr('Open Production','فتح الإنتاج');
+      link.textContent=data.production_access?tr('Open Production','فتح الإنتاج'):tr('Sales Orders','أوامر البيع');
       message.append(link);byId('ff-content').prepend(message);
       return;
     }

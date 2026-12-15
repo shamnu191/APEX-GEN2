@@ -235,8 +235,24 @@ def _allocate_po_line_number(context):
     return str(value).zfill(5)
 
 
+class FactoryIssuedUnit(db.Model):
+    """First issued unit, preserved by the Healthcare UOM amendment trigger."""
+    __tablename__ = "factory_issued_units"
+    __table_args__ = (
+        UniqueConstraint("po_id", "item_id", name="uq_factory_issued_units"),
+        CheckConstraint("unit IN ('H87','XCT','XPK','XBX')"),
+        Index("ix_factory_issued_units_item", "item_id"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    po_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("purchase_orders.id", ondelete="CASCADE"), nullable=False)
+    item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id"), nullable=False)
+    unit: Mapped[str] = mapped_column(String(3), nullable=False)
+    captured_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
 class PurchaseOrderLine(db.Model):
     __tablename__ = "purchase_order_lines"
+    stock_uom: Mapped[str | None] = mapped_column(String, nullable=True)
     __table_args__ = (
         CheckConstraint("ordered_qty > 0", name="ck_purchase_order_lines_qty_positive"),
         UniqueConstraint("purchase_order_id", "line_number", name="uq_purchase_order_lines_po_number"),
@@ -262,6 +278,15 @@ class PurchaseOrderLine(db.Model):
     dispatch_lines: Mapped[list["PurchaseOrderDispatchLine"]] = relationship(
         "PurchaseOrderDispatchLine", back_populates="purchase_order_line", order_by="PurchaseOrderDispatchLine.id"
     )
+
+
+    @property
+    def factory_order_unit(self):
+        """Single-line snapshots. Bulk screens join FactoryIssuedUnit once."""
+        from sqlalchemy import select
+        unit = db.session.scalar(select(FactoryIssuedUnit.unit).where(
+            FactoryIssuedUnit.po_id == self.purchase_order_id, FactoryIssuedUnit.item_id == self.item_id))
+        return unit or self.item.factory_order_uom
 
 
 class PurchaseOrderDispatch(db.Model):
@@ -310,6 +335,7 @@ class PurchaseOrderDispatch(db.Model):
 
 class PurchaseOrderDispatchLine(db.Model):
     __tablename__ = "purchase_order_dispatch_lines"
+    stock_uom: Mapped[str | None] = mapped_column(String, nullable=True)
     __table_args__ = (
         UniqueConstraint("dispatch_id", "purchase_order_line_id", name="uq_po_dispatch_lines_dispatch_po_line"),
         CheckConstraint("dispatched_qty > 0", name="ck_po_dispatch_lines_qty_positive"),

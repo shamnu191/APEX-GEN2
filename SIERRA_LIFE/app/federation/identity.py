@@ -42,18 +42,19 @@ def load_life_user(user_id):
     from SIERRA_LIFE.app.independent.identity import local_actor
     from apex_runtime.identity_binding import IdentityConflict
     try:
-        actor=local_actor(db.session,p,existing_id=user_id)
+        actor=local_actor(db.session,p,existing_id=user_id,remember_legacy=False)
     except IdentityConflict:
         db.session.rollback()
         from .sessions import forget_authentication
         forget_authentication()
         return None
+    from apex_runtime.user_access import local_life_authorized
+    authorized = local_life_authorized(actor, p, record_legacy=True)
     legacy_changed=db.session.info.pop('access_legacy_changed',False)
     if db.session.new or legacy_changed or db.session.is_modified(actor,include_collections=False):db.session.commit()
     if str(actor.id)!=str(user_id): return None
     g.shared_identity=p;g.shared_identity_access=state(p);g.life_actor_id=actor.id
-    from apex_runtime.user_access import local_life_authorized
-    g.shared_identity_access['life']=local_life_authorized(actor,p)
+    g.shared_identity_access['life']=authorized
     g.business_database='life'
     # Preserve existing business Admin decisions without enabling administration UI.
     db.session.info['shared_administrator_id']=actor.id

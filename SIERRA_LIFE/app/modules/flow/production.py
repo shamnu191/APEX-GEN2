@@ -22,10 +22,13 @@ from ..items.models import Item
 from ..locations.models import Location
 from ..locations.selection import approved_aisle_clause, storage_eligible
 from ..warehouses.models import Warehouse
-from .common import audit, files, require, scope, tr, work_for, work_scope, quality_work_scope, unrestricted_quality_opening
+from ..warehouses.destinations import protected_quarantine, destination_warehouse_clause
+from .common import (audit, files, require, scope, serialize, tr, work_for, work_scope,
+    quality_work_scope, unrestricted_quality_opening, warehouse_work_scope, unrestricted_warehouse_opening)
 from .master_models import FactoryItem, Bom, ProductionLine
 from .models import Work
 from .planning_models import Slot
+from .qa_models import QualityApproval, QualityApprovalPart, QualityApprovalUse
 from .production_models import (Batch, BatchAllocation, CheckDefinition, QualityCheck,
                                 QualityDecision, ProductionEvent)
 
@@ -106,15 +109,20 @@ def visible_batches(role=None):
     # A shared batch may never disclose a sibling customer's information.
     quality = role in ('quality', 'release') or (isinstance(role, (tuple, list, set)) and
                any(r in ('quality', 'release') for r in role))
-    legal_work = select(Work.id).where(quality_work_scope() if quality else work_scope()).correlate(None)
+    warehouse = role in ('shipping', 'dispatch_requests', 'dispatched')
+    legal_work = select(Work.id).where(quality_work_scope() if quality else
+        warehouse_work_scope() if warehouse else work_scope()).correlate(None)
     visible = ~Batch.allocations.any(~BatchAllocation.work_id.in_(legal_work))
     if quality:
         return visible & (Batch.allocations.any() | unrestricted_quality_opening())
+    if warehouse:
+        return visible & (Batch.allocations.any() | unrestricted_warehouse_opening())
     return scope(Batch.line_id) & visible
 
 
 def _works(ids, lock=True, role=None):
-    q = select(Work).where(Work.id.in_(ids), quality_work_scope() if role in QA else work_scope()).order_by(Work.id)
+    q = select(Work).where(Work.id.in_(ids), quality_work_scope() if role in QA else
+        warehouse_work_scope() if role == 'shipping' else work_scope()).order_by(Work.id)
     if lock:
         q = q.with_for_update(of=Work).execution_options(populate_existing=True)
     works = {w.id: w for w in db.session.scalars(q)}
@@ -139,9 +147,9 @@ def read_batch(batch_id, role, edit=False, revision=None, request_key=None):
         abort(404)
     require(role, edit=edit, line_id=b.line_id)
     if edit and _whole(revision) != b.revision:
-        replay = (role == 'release' and request_key and db.session.scalar(select(QualityDecision.id).where(
-            QualityDecision.batch_id == b.id, QualityDecision.request_key == str(request_key),
-            QualityDecision.approver_id == current_user.id)))
+        replay = (role == 'release' and request_key and any(db.session.scalar(select(model.id).where(
+            model.batch_id == b.id, model.request_key == str(request_key), model.approver_id == current_user.id))
+            for model in (QualityApproval, QualityDecision)))
         if not replay:
             raise ValueError(tr('The batch changed. Refresh and review the latest quantities.',
                                 'تغيرت الدفعة. حدّث الصفحة وراجع الكميات الحالية.'))
@@ -234,7 +242,7 @@ def _register_lot(b, data):
         # established path, including its manual Quality review.
         ref = _text(data.get('location'), 32)
         location = db.session.scalar(select(Location).join(Warehouse).where(
-            Location.location_ref == ref, Location.is_active, Warehouse.is_active,
+            Location.location_ref == ref, Location.is_active, destination_warehouse_clause(),
             (Location.location_kind == 'PHYSICAL') |
             approved_aisle_clause()
         ).with_for_update(of=Location))
@@ -362,7 +370,7 @@ def _physical_positions(b, rows):
         (p,rec) for p,rec in rows.values() if rec.id==receipt.id and p.id!=source.id]
     return [(p,rec) for p,rec in candidates if p.location and
             p.location.is_active and p.location.warehouse and p.location.warehouse.is_active and
-            p.location.warehouse.warehouse_code != 'SL-QUARANTINE' and
+            not protected_quarantine(p.location.warehouse) and
             (p.location.location_kind == 'PHYSICAL' or storage_eligible(p.location))]
 
 
@@ -418,6 +426,7 @@ def correct(b, data):
     _settle(b, data, reason)
     db.session.flush()
     materials.reconcile([a.work_id for a in b.allocations])
+    _invalidate_approval(b, 'Consumption corrected')
     _record(b, 'Consumption corrected', _state(b), reason)
 
 
@@ -466,7 +475,8 @@ def assign_opening(b, data, *, for_dispatch=False):
         raise ValueError(tr('Only opening stock may be assigned here.', 'يمكن تخصيص الرصيد الافتتاحي فقط هنا.'))
     _clear(b)
     _position(b)
-    w = work_for(_whole(data.get('work_id'), minimum=1), lock=True)
+    work_id = _whole(data.get('work_id'), minimum=1)
+    w = _works([work_id], role='shipping')[work_id] if for_dispatch else work_for(work_id, lock=True)
     if (w.item_id != b.item_id or w.line_id != b.line_id or w.status != 'CONFIRMED' or w.error or
             any(a.work.po_id != w.po_id for a in b.allocations)):
         raise ValueError(tr('Select a confirmed line of the same product and PO.', 'اختر بنداً مؤكداً لنفس المنتج والطلب.'))
@@ -551,7 +561,7 @@ def release_locations_statement():
     physical = and_(Location.location_kind == 'PHYSICAL', ~Location.is_system,
                     or_(~Warehouse.is_rack_based, and_(Location.rack.is_not(None), Location.level.is_not(None))))
     return (select(Location).join(Warehouse).where(Location.is_active, Warehouse.is_active,
-            Warehouse.warehouse_code != 'SL-QUARANTINE', or_(physical, approved_aisle_clause()))
+            destination_warehouse_clause(), or_(physical, approved_aisle_clause()))
             .options(joinedload(Location.warehouse)))
 
 
@@ -706,48 +716,131 @@ def inspect(b, data):
         reason = obj.name + ' · ' + reason
     else:
         raise ValueError(tr('Invalid quality action.', 'إجراء جودة غير صالح.'))
+    if action in ('investigate', 'qa_rework', 'estimate'):
+        _invalidate_approval(b, label)
     _record(b, label, before, reason, obj=obj, extra=extra)
 
 
+def _invalidate_approval(b, label):
+    from sqlalchemy import update
+    db.session.execute(update(QualityApproval).where(QualityApproval.batch_id == b.id,
+        QualityApproval.voided_at.is_(None), QualityApproval.parts.any(
+            QualityApprovalPart.used_qty < QualityApprovalPart.approved_qty))
+        .values(voided_at=utcnow(), void_reason=label))
+
+
+def outstanding_approvals():
+    """Live authorization balances. Opening stock has a single unassigned part."""
+    return (select(QualityApprovalPart).join(QualityApproval)
+        .where(QualityApproval.voided_at.is_(None),
+               QualityApprovalPart.used_qty < QualityApprovalPart.approved_qty))
+
+
+def _lock_qa_context(b):
+    """The batch lock fences edits and check inserts, share-lock current test and storage state."""
+    active = db.session.scalar(select(Item.id).select_from(Item)
+        .join(Location, Location.id == b.location_id).join(Warehouse, Warehouse.id == Location.warehouse_id)
+        .where(Item.id == b.item_id, Item.is_active, Location.is_active, Warehouse.is_active)
+        .with_for_update(read=True))
+    if not active:
+        raise ValueError(tr('Review the active product and storage location.', 'راجع المنتج النشط وموقع التخزين.'))
+    if b.managed_quarantine and b.released_position_id:
+        active = db.session.scalar(select(Location.id).join(Warehouse).join(InventoryReceiptLocation,
+            InventoryReceiptLocation.location_id == Location.id)
+            .where(InventoryReceiptLocation.id == b.released_position_id, Location.is_active, Warehouse.is_active)
+            .with_for_update(read=True))
+        if not active:
+            raise ValueError(tr('Review the release position.', 'راجع موقع الإفراج.'))
+    list(db.session.scalars(select(QualityCheck).where(QualityCheck.batch_id == b.id)
+        .order_by(QualityCheck.id).with_for_update(read=True).execution_options(populate_existing=True)))
+    _clear(b)
+
+
 def decide(b, data):
-    """Keep each output allocation exact, even when one batch serves multiple lines."""
+    """Record a precise QA authorization or spend it once in Pending Allocation."""
+    from collections import defaultdict
     from . import materials
-    require('release', edit=True, line_id=b.line_id)
     from ..procurement.confirmation_rules import idempotency_key
-    key = idempotency_key(data.get('request_key') or sha256(
-        f'quality:{b.id}:{data.get("revision", b.revision)}:{current_user.id}'.encode()).hexdigest())
-    decision_data = {k: str(v) for k, v in data.items() if k.startswith(('release', 'reject')) or k in ('remarks', 'verified')}
-    digest = sha256(json.dumps([str(b.id), str(current_user.id), decision_data], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    prior = db.session.scalar(select(QualityDecision).where(QualityDecision.request_key == key))
-    if prior:
-        if prior.batch_id != b.id or prior.approver_id != current_user.id or prior.payload_sha256 != digest:
-            raise ValueError('This Quality decision key belongs to another submission. Refresh the batch.')
-        return prior
-    if b.status != 'COMPLETED' or b.quarantine_qty <= 0:
+    serialize()
+    key = idempotency_key(data.get('request_key'))
+    # Callers outside batch_action must pass the same live scope and revision checks.
+    b = read_batch(b.id, 'release', edit=True, revision=data.get('revision'), request_key=key)
+    step = data.get('step')
+    if step not in ('approve', 'release', 'reject'):
+        raise ValueError(tr('Choose QA Approved, Release to Inventory or Reject.',
+                            'اختر تأكيد الإفراج أو الإفراج للمخزون أو الرفض.'))
+    fields = {k: str(v) for k, v in data.items()
+              if k.startswith(('release', 'reject')) or k in ('step', 'revision', 'remarks', 'verified')}
+    digest = sha256(json.dumps([str(b.id), str(current_user.id), fields],
+                    sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    for model in (QualityApproval, QualityDecision):
+        prior = db.session.scalar(select(model).where(model.request_key == key))
+        if prior:
+            if prior.batch_id != b.id or prior.approver_id != current_user.id or prior.payload_sha256 != digest:
+                raise ValueError('This Quality decision key belongs to another submission. Refresh the batch.')
+            return prior
+    if b.status != 'COMPLETED' or b.is_run or b.quarantine_qty <= 0:
         raise ValueError(tr('No units remain in quarantine.', 'لا توجد وحدات متبقية في الحجر.'))
     before = _state(b)
     reason = _text(data.get('remarks'))
     verified = data.get('verified') in ('1', True)
     parts = b.allocations if b.slot_id or b.production_order_id else []
-    breakdown, released, rejected = {}, 0, 0
+    if not parts and (b.slot_id or b.production_order_id):
+        raise ValueError('Review the missing production allocation.')
     works = _works([a.work_id for a in parts], role='release') if parts else {}
+    if parts:
+        list(db.session.scalars(select(BatchAllocation).where(BatchAllocation.batch_id == b.id)
+            .order_by(BatchAllocation.id).with_for_update().execution_options(populate_existing=True)))
+    locked = outstanding_approvals().where(QualityApproval.batch_id == b.id).order_by(
+        QualityApproval.id, QualityApprovalPart.id).with_for_update().execution_options(populate_existing=True)
+    available, by_part = defaultdict(int), defaultdict(list)
+    for row in db.session.scalars(locked):
+        available[row.allocation_id] += row.approved_qty - row.used_qty
+        by_part[row.allocation_id].append(row)
+    amounts, breakdown, plus_total, rejected = {}, {}, 0, 0
     for part in parts or [b]:
-        suffix = '_' + str(part.id) if parts else ''
+        aid = part.id if parts else None
+        suffix = '_' + str(aid) if parts else ''
         balance = part.produced_qty - part.rejected_qty - part.released_qty
-        plus = _whole(data.get('release' + suffix) or 0, balance)
-        minus = _whole(data.get('reject' + suffix) or 0, balance - plus)
-        released += plus
+        approved = available[aid]
+        if approved > balance:
+            raise ValueError('Review the QA balance for this allocation.')
+        limit = approved if step == 'release' else balance - approved
+        plus = _whole(data.get('release' + suffix) or 0, 0 if step == 'reject' else limit)
+        minus = _whole(data.get('reject' + suffix) or 0, 0 if step == 'release' else limit - plus)
+        amounts[aid] = plus
+        plus_total += plus
         rejected += minus
-        breakdown[str(part.id) if parts else 'opening'] = [plus, minus]
-    if not 0 < released + rejected <= b.quarantine_qty:
-        raise ValueError(tr('Enter a release or rejection within the quarantine balance.',
-                            'أدخل كمية للإفراج أو الرفض ضمن رصيد الحجر.'))
-    _position(b)
-    if released:
-        _clear(b)
+        breakdown[str(aid) if aid else 'opening'] = [plus if step == 'release' else 0, minus]
+    if not 0 < plus_total + rejected <= b.quarantine_qty or (step != 'reject' and not plus_total):
+        raise ValueError(tr('Enter a quantity within the available balance.', 'أدخل كمية ضمن الرصيد المتاح.'))
+    source, receipt = _position(b)
+    if plus_total:
+        _lock_qa_context(b)
         if not verified:
-            raise ValueError(tr('Confirm the actual hold requirements and quality checks.',
-                                'أكد متطلبات الحجر الفعلية وفحوصات الجودة.'))
+            raise ValueError(tr('Verify Quality checks and confirm the requested quantity.',
+                                'تحقق من فحوصات الجودة وأكد الكمية المطلوبة.'))
+        reserved = sum(available.values()) if step == 'approve' else 0
+        if plus_total + reserved > getattr(source, '_flow_physical_quantity', 0):
+            raise ValueError('The physical quarantine balance is insufficient.')
+    evidence = [dict(check=str(c.id), status=c.status, document=str(c.document_id or ''), result=c.result)
+                for c in b.checks]
+    approval = None
+    if step == 'approve':
+        approval = QualityApproval(batch_id=b.id, request_key=key, payload_sha256=digest,
+            approver_id=current_user.id, revision=b.revision, remarks=reason,
+            evidence=dict(checks=evidence, verified=verified, batch=b.batch_number, receipt=str(receipt.id),
+                          item=str(b.item_id), mfg=str(b.mfg_date), expiry=str(b.exp_date)),
+            parts=[QualityApprovalPart(allocation_id=aid, approved_qty=qty)
+                   for aid, qty in amounts.items() if qty])
+        db.session.add(approval)
+        _record(b, 'Quality release approved', before, reason, obj=approval,
+                extra=dict(approved=plus_total, verified=True, quantities={str(k or 'opening'):v for k,v in amounts.items()}))
+        if not rejected:
+            return approval
+        before = _state(b)
+    released = plus_total if step == 'release' else 0
+    if released:
         _move_released(b, released, data, reason)
     for part in parts:
         plus, minus = breakdown[str(part.id)]
@@ -756,21 +849,31 @@ def decide(b, data):
         works[part.work_id].produced -= minus
     b.released_qty += released
     b.rejected_qty += rejected
-    decision = QualityDecision(batch_id=b.id, request_key=key, payload_sha256=digest, released_qty=released, rejected_qty=rejected,
-                               remaining_qty=b.quarantine_qty, verified=verified,
-                               approver_id=current_user.id, remarks=reason, breakdown=breakdown,
-                               evidence=[dict(check=str(c.id), status=c.status, document=str(c.document_id or ''),
-                                              result=c.result) for c in b.checks])
+    decision = QualityDecision(batch_id=b.id, request_key=key, payload_sha256=digest,
+        released_qty=released, rejected_qty=rejected, remaining_qty=b.quarantine_qty, verified=verified,
+        approver_id=current_user.id, remarks=reason, breakdown=breakdown, evidence=evidence)
     db.session.add(decision)
     db.session.flush()
+    if released:
+        for aid, qty in amounts.items():
+            for row in by_part[aid]:
+                if not qty:
+                    break
+                take = min(qty, row.approved_qty - row.used_qty)
+                row.used_qty += take
+                qty -= take
+                db.session.add(QualityApprovalUse(part_id=row.id, decision_id=decision.id, qty=take))
+            if qty:
+                raise ValueError('The approved balance changed. Refresh this batch.')
     if rejected and works:
         materials.reconcile(list(works))
     if works:
         from .sales import sync_sales_quantities
         sync_sales_quantities(list(works))
     _record(b, 'Quality release' if released else 'Quality rejection', before, reason, obj=decision,
-            extra={'release': released, 'reject': rejected, 'remaining': b.quarantine_qty, 'verified': verified, 'pending_allocation': released})
-    return decision
+            extra={'release': released, 'reject': rejected, 'remaining': b.quarantine_qty,
+                   'verified': verified, 'pending_allocation': released})
+    return approval or decision
 
 
 def stock_change(allocation_id, work_id, *, ready_delta=0, dispatch_delta=0, reason):
@@ -785,12 +888,12 @@ def bulk_stock_change(rows, *, position_selections=None):
     if not rows or len({r[0] for r in rows}) != len(rows):
         raise ValueError(tr('Enter one quantity per allocation.', 'أدخل كمية واحدة لكل تخصيص.'))
     require('shipping', edit=True)
-    works = _works({r[1] for r in rows})
+    works = _works({r[1] for r in rows}, role='shipping')
     picks = {a.id: a for a in db.session.scalars(select(BatchAllocation)
              .where(BatchAllocation.id.in_([r[0] for r in rows]), BatchAllocation.work_id.in_(works))
              .order_by(BatchAllocation.id).with_for_update().execution_options(populate_existing=True))}
     lots = {b.id: b for b in db.session.scalars(select(Batch)
-            .where(Batch.id.in_({a.batch_id for a in picks.values()}), visible_batches())
+            .where(Batch.id.in_({a.batch_id for a in picks.values()}), visible_batches('shipping'))
             .options(selectinload(Batch.allocations), selectinload(Batch.checks),
                      joinedload(Batch.item).joinedload(Item.uom), joinedload(Batch.location).joinedload(Location.warehouse),
                      joinedload(Batch.released_position).joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse))

@@ -294,7 +294,7 @@ def apply(po, plan, peer, event_id):
     source_line=w.po_line
     clone_fields={c.name:getattr(source_line,c.name) for c in source_line.__table__.columns
         if c.name not in ('id','line_number','ordered_qty','created_at','updated_at')}
-    work_fields={name:getattr(w,name) for name in ('po_id','item_id','line_id','child_id','bom_id','pack_rate_id','pieces_per_unit','priority')}
+    work_fields={name:getattr(w,name) for name in ('po_id','item_id','line_id','child_id','bom_id','pack_rate_id','pieces_per_unit','priority','item_root_line_id','item_sequence','item_line_reference')}
     from ..factory.department_models import FactoryLineDepartment
     department=db.session.scalar(select(FactoryLineDepartment).where(
         FactoryLineDepartment.purchase_order_line_id==source_line.id))

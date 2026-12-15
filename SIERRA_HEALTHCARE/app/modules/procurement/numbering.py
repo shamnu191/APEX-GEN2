@@ -1,7 +1,7 @@
 """Procurement-only allocation using the established global PO counter.
 
 All callers hold the same transaction advisory lock until their PO and lines
-commit. Manual references never touch ReferenceCounter. The existing database
+commit. Historical references retain their original values. The existing database
 unique constraint remains the final guard; no visible number is a primary key.
 """
 from __future__ import annotations
@@ -17,25 +17,15 @@ from SIERRA_HEALTHCARE.app.extensions import db
 
 MANUAL = "MANUAL"
 AUTOMATIC = "AUTOMATIC"
-MISSING_MODE = "Please select how the Purchase Order Number should be assigned."
-DUPLICATE_NUMBER = "This Purchase Order Number already exists. Please enter another number or select System Generated."
-_MANUAL_REFERENCE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9 ._/-]{0,30}[A-Za-z0-9])?\Z", re.ASCII)
+DUPLICATE_NUMBER = "The generated PO number was occupied. Retry with the same request."
 _REQUEST_KEY = re.compile(r"[A-Za-z0-9_-]{16,80}\Z", re.ASCII)
 
 
-def validate_numbering(mode, manual_number=None) -> tuple[str, str | None]:
-    if not isinstance(mode, str) or mode not in {MANUAL, AUTOMATIC}:
-        raise ValueError(MISSING_MODE)
-    if mode == AUTOMATIC:
-        return mode, None
-    if not isinstance(manual_number, str) or not manual_number:
-        raise ValueError("Enter the Purchase Order Number.")
-    if not 1 <= len(manual_number) <= 32:
-        raise ValueError("PO Number must contain between 1 and 32 characters.")
-    if not _MANUAL_REFERENCE.fullmatch(manual_number):
-        raise ValueError("PO Number must start and end with a letter or number. Use letters, numbers, spaces, hyphens, slashes, periods or underscores; no leading or trailing spaces.")
-    # Intentionally do not trim, uppercase, parse as an integer or reformat.
-    return mode, manual_number
+def validate_numbering(mode=None, manual_number=None) -> tuple[str, None]:
+    """Creation has one canonical fingerprint, including clients omitting mode."""
+    if mode not in (None, "", AUTOMATIC) or manual_number not in (None, ""):
+        raise ValueError("New Healthcare PO numbers are system generated. Remove the manual number and reload Create PO.")
+    return AUTOMATIC, None
 
 
 def validate_creation_key(value) -> str:
@@ -61,7 +51,7 @@ def lock_creation_request(request_key: str) -> None:
                        {"namespace": "healthcare:procurement:create", "request_key": request_key})
 
 
-def assign_po_number(mode: str, manual_number: str | None = None) -> str:
+def assign_po_number(mode: str = AUTOMATIC, manual_number: str | None = None) -> str:
     from SIERRA_HEALTHCARE.app.independent.database import target
     from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder
     if target() != "healthcare":
@@ -69,10 +59,6 @@ def assign_po_number(mode: str, manual_number: str | None = None) -> str:
     mode, manual_number = validate_numbering(mode, manual_number)
     db.session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:namespace))"),
                        {"namespace": "healthcare:procurement:po-number"})
-    if mode == MANUAL:
-        if db.session.scalar(select(PurchaseOrder.id).where(PurchaseOrder.po_ref == manual_number).limit(1)) is not None:
-            raise ValueError(DUPLICATE_NUMBER)
-        return manual_number
     # Reuse the original global prefix, padding and PostgreSQL UPSERT counter.
     # An occupied future manual number is skipped without resetting the counter.
     while True:

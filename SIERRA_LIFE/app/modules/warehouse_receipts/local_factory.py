@@ -44,6 +44,7 @@ from SIERRA_LIFE.app.modules.procurement.receiving_balance import (ReceiptBalanc
     receipt_totals_by_po_line, require_resolved_receipt_lineage)
 from SIERRA_LIFE.app.modules.shipments.models import WarehouseReceipt
 from SIERRA_LIFE.app.modules.warehouses.models import Warehouse
+from ..warehouses.destinations import destination_warehouse_clause
 from SIERRA_LIFE.app.modules.warehouse_receipts.services import WarehouseReceiptValidationError, current_unallocated_by_inventory
 
 
@@ -253,7 +254,7 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
             remaining = authority - received.get(line_id, 0) if active_qty[line_id] > 0 else 0
             if qty > remaining:
                 raise WarehouseReceiptValidationError(f"Received Quantity exceeds the current outstanding confirmed quantity ({max(remaining,0):,}).")
-        warehouse = db.session.execute(select(Warehouse).where(Warehouse.id == warehouse_pk, Warehouse.is_active.is_(True))
+        warehouse = db.session.execute(select(Warehouse).where(Warehouse.id == warehouse_pk, destination_warehouse_clause())
             .with_for_update()).scalar_one_or_none()
         if warehouse is None: raise WarehouseReceiptValidationError("Select an active receiving Warehouse.")
         unallocated = ensure_unallocated_location(warehouse_id=warehouse.id, actor_id=actor_id, lock=True)

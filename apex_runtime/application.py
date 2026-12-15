@@ -59,7 +59,8 @@ class CombinedApplication:
         path = environ.get('PATH_INFO', '')
         if path.startswith(('/_integration/', '/life/_integration/')):
             return Response('Not Found', status=404)(environ, start_response)
-        return self.wsgi(environ, start_response)
+        from .request_observability import observe_stream
+        return observe_stream(self.wsgi, environ, start_response)
 
 
 def create_application(overrides=None):
@@ -79,6 +80,11 @@ def create_application(overrides=None):
         for key, value in config.items():
             setattr(Settings, key, value)
         application = module.create_app(Settings)
+        # Configure this workspace's ORM relationships once before serving
+        # traffic. Otherwise the first login and first Life handoff each
+        # compile hundreds of mappers while the browser waits. No database
+        # connection, user data or authorization is involved here.
+        module.db.Model.registry.configure()
         application.config['APEX_COMBINED'] = True
         application.config['APPLICATION_ROOT'] = '/life' if name == 'life' else '/'
         application.config['SESSION_COOKIE_PATH'] = '/life' if name == 'life' else '/'

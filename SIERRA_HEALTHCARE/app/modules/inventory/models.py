@@ -59,6 +59,7 @@ class InboundReceipt(db.Model):
 
 class InboundReceiptLine(db.Model):
     __tablename__ = "inbound_receipt_lines"
+    stock_uom: Mapped[str | None] = mapped_column(String, nullable=True)
     __table_args__ = (
         CheckConstraint("received_qty > 0", name="ck_inbound_receipt_lines_received_positive"),
         CheckConstraint("good_qty >= 0", name="ck_inbound_receipt_lines_good_nonnegative"),
@@ -134,6 +135,7 @@ class InventoryReceipt(db.Model):
         return inventory_expression(cls.inventory_ref)
 
     __tablename__ = "inventory_receipts"
+    stock_uom: Mapped[str | None] = mapped_column(String, nullable=True)
     __table_args__ = (
         UniqueConstraint("inventory_ref", name="uq_inventory_receipts_ref"),
         CheckConstraint("received_qty > 0", name="ck_inventory_receipts_qty_positive"),
@@ -315,6 +317,7 @@ class InventoryStockRemoval(db.Model):
 
 class StockActivity(db.Model):
     __tablename__ = "stock_activities"
+    stock_uom: Mapped[str | None] = mapped_column(String, nullable=True)
     __table_args__ = (
         CheckConstraint("(activity_type <> 'EXPIRED_CLEARANCE' AND clearance_action_id IS NULL AND clearance_inventory_allocation_id IS NULL) OR (activity_type = 'EXPIRED_CLEARANCE' AND clearance_action_id IS NOT NULL AND clearance_inventory_allocation_id IS NOT NULL AND quantity_out IS NOT NULL AND old_quantity IS NOT NULL AND new_quantity IS NOT NULL AND quantity_out > 0 AND quantity_in IS NULL AND internal_quantity IS NULL AND old_quantity - new_quantity = quantity_out AND new_quantity >= 0)", name="ck_expired_clearance_movement"),
         UniqueConstraint('clearance_action_id','clearance_inventory_allocation_id',name='uq_expired_clearance_source'),

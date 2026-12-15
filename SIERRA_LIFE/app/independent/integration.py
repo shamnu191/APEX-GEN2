@@ -541,12 +541,33 @@ def dispatch_pending(limit=50, *, fail_after_apply=False, manual=False):
             return pool.submit(isolated_delivery).result()
     # Recover bounded reminder status after historical dispatch backfill as well
     # as current changes. This worker owns independent local transactions.
+    from ..modules.flow.delivery_repair import reconcile_existing
+    try:
+        reconcile_existing(min(25,max(1,limit)))
+    except Exception:
+        current_app.logger.exception('Historical dispatch request identity reconciliation paused; existing delivery remains available.')
     from ..modules.flow.delivery import publish_pending_status
     publish_pending_status(min(10,max(1,limit)))
     results = {'delivered': 0, 'failed': 0}
     from apex_runtime import order_delivery
     for source_name in (target(),):
         if source_name=='life':
+            try:
+                from SIERRA_LIFE.app.modules.flow.catalog import retry_pending
+                retry_pending(limit)
+            except Exception:
+                db.session.rollback()
+                current_app.logger.exception('Signed product retry deferred. Existing deliveries remain available.')
+                results['failed'] += 1
+            finally:
+                db.session.info.pop('integration_suppress',None)
+            try:
+                from SIERRA_LIFE.app.modules.flow.bridge import publish_reference_backfill
+                publish_reference_backfill(min(limit,10))
+            except Exception:
+                db.session.rollback()
+                current_app.logger.exception('Item reference publication deferred for review.')
+                results['failed'] += 1
             try:
                 from SIERRA_LIFE.app.modules.flow.schedule_lines import publish_existing
                 publish_existing(min(limit,20))

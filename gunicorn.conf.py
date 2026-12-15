@@ -26,6 +26,8 @@ timeout = _number(('GUNICORN_TIMEOUT',), 600, 30, 1800)
 graceful_timeout = _number(('GUNICORN_GRACEFUL_TIMEOUT',), 30, 10, 300)
 preload_app = False
 accesslog = '-'
+# Omit query strings, cookies, signed handoffs and business object paths.
+access_log_format = '%(t)s %(m)s %(s)s %(D)sus request=%({x-apex-request-id}o)s'
 errorlog = '-'
 capture_output = True
 # App Platform controls process lifecycle; no local management socket is needed.

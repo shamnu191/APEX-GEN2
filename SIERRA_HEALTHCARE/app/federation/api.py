@@ -4,7 +4,7 @@ import secrets
 from datetime import timedelta
 from flask import Blueprint, Response, current_app, request
 from sqlalchemy import select, text
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, lazyload, selectinload
 from SIERRA_HEALTHCARE.app.core.models import User, UserModulePermission, AuditEvent, SalesProfile
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.extensions import csrf, db
@@ -170,7 +170,13 @@ def operate(operation,payload):
     if operation=='pairing/apply':
         from apex_runtime.pairing import apply_response
         return apply_response(payload)
+    if operation in ('raw/available', 'raw/mapping'):
+        from apex_runtime.raw_transfer.stock import read_service
+        return read_service(here, operation, payload)
     if operation=='events':
+        if payload.get('envelope', {}).get('protocol') == 'raw-v1':
+            from apex_runtime.raw_transfer.exchange import receive
+            return receive(here, payload['envelope'], payload['signature'])
         if payload.get('envelope', {}).get('protocol') == 'flow-v1':
             from apex_runtime.flow_exchange import receive
             from SIERRA_HEALTHCARE.app.independent import integration
@@ -241,11 +247,16 @@ def operate(operation,payload):
                     or not user or int(raw_code.split('.',1)[0])!=int(user.auth_version or 1)):
                 raise RemoteError('The login code is invalid or expired. Sign in again.',401)
             from apex_runtime.user_access import central_access_state
-            if not user.is_active or user.access_status!='ACTIVE' or not central_access_state(user,bootstrap=False)['life'] or user.must_change_password:
+            access = central_access_state(user, bootstrap=False)
+            if not user.is_active or user.access_status!='ACTIVE' or not access['life'] or user.must_change_password:
                 raise RemoteError('Sierra Life access is unavailable.',403)
             code.consumed_at=utcnow()
             token=issue_credential(db.session,user,reuse_token=payload.get('token'))
-            db.session.commit();return {'token':token,'user':identity_data(user)}
+            # Build from this locked account and its verified grant revision,
+            # before commit expires the ORM object and its relationships.
+            identity = identity_data(user, access)
+            db.session.commit()
+            return {'token':token,'user':identity}
         if operation=='identity/session/signout':
             from .sessions import credential_valid, lock_identity, revoke_user_credentials, token_digest
             hashed=token_digest(payload.get('token'))
@@ -269,7 +280,8 @@ def operate(operation,payload):
                 if operation.endswith('revoke'):
                     if row:row.revoked_at=utcnow();store.commit()
                     return {'ok':True}
-                user=store.get(User,row.user_id) if row else None
+                user=store.get(User, row.user_id, options=[
+                    lazyload('*'), joinedload(User.sales_profile)]) if row else None
                 active=bool(credential_valid(row,user) and not user.must_change_password)
                 if active and row.expires_at<utcnow()+RENEW_BELOW:
                     renew_credential(token,user,store=store)

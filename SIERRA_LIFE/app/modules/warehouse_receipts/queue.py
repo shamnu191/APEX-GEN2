@@ -1,11 +1,11 @@
-"""One bounded receiving queue over canonical Shipments and Factory Dispatch lines.
+"""One bounded receiving queue for shipments, local dispatches and Healthcare raw materials.
 
-This is a presentation projection, not a receipt or stock transaction. Both sources
+This is a presentation projection, not a receipt or stock transaction. All sources
 are filtered and paginated in PostgreSQL before their existing details are loaded.
 """
 from math import ceil
 
-from sqlalchemy import func, literal, or_, select, union_all
+from sqlalchemy import column, table, func, literal, or_, select, union_all
 
 from SIERRA_LIFE.app.core.list_pagination import pagination
 from SIERRA_LIFE.app.core.pagination import Page
@@ -20,10 +20,60 @@ from .queries import warehouse_receipt_queue_statement, shipment_card_rows
 FACTORY_PENDING_FILTERS = frozenset({'', 'ACTION_REQUIRED', 'AWAITING_RECEIPT'})
 
 
+# The signed transfer ledger is written by the raw material module. Use
+# read-only SQL projections here so a receipt view cannot create mappings.
+_dispatch = table('raw_dispatches', column('id'), column('request_id'), column('reference'), column('created_at'))
+_request = table('raw_requests', column('id'), column('reference'))
+_line = table('raw_lines', *(column(k) for k in ('id','request_id','item_code','item_name','unit_code')))
+_lot = table('raw_lots', *(column(k) for k in (
+    'id','dispatch_id','line_id','qty','received','damaged','missing','batch','mfg_date','exp_date')))
+
+
+def _raw_keys(search):
+    d, r, l, b = _dispatch.c, _request.c, _line.c, _lot.c
+    pending = select(b.id).where(b.dispatch_id == d.id, b.received + b.missing < b.qty)
+    query = (select(literal('raw').label('kind'), d.id.label('record_id'), d.created_at,
+                    literal(0).label('priority'))
+             .select_from(_dispatch.join(_request, d.request_id == r.id))
+             .where(pending.exists()))
+    if search and search.casefold() not in 'sierra healthcare':
+        pattern = '%' + search + '%'
+        matches = (select(b.id).select_from(_lot.join(_line, l.id == b.line_id))
+                   .where(b.dispatch_id == d.id, l.request_id == d.request_id,
+                          or_(l.item_code.ilike(pattern), l.item_name.ilike(pattern), b.batch.ilike(pattern))))
+        query = query.where(or_(d.reference.ilike(pattern), r.reference.ilike(pattern), matches.exists()))
+    return query
+
+
+def _raw_receipts(ids):
+    if not ids:
+        return {}
+    d, r, l, b = _dispatch.c, _request.c, _line.c, _lot.c
+    rows = db.session.execute(
+        select(d.id, d.reference, r.reference.label('request_ref'), d.created_at, l.item_name,
+               l.item_code, l.unit_code, b.id.label('lot_id'), b.batch, b.mfg_date, b.exp_date,
+               b.qty, b.received, b.damaged, b.missing)
+        .select_from(_dispatch.join(_request, r.id == d.request_id)
+                     .join(_lot, b.dispatch_id == d.id).join(_line, l.id == b.line_id))
+        .where(l.request_id == d.request_id, d.id.in_(ids)).order_by(d.id, l.id, b.id))
+    results = {}
+    for row in rows:
+        group = results.setdefault(row.id, dict(id=row.id, reference=row.reference,
+            request_ref=row.request_ref, created_at=row.created_at, products={}, lots=[],
+            units={}, pending=0, accounted=0))
+        group['products'][row.item_code] = row.item_name
+        group['lots'].append(row)
+        group['units'][row.unit_code] = group['units'].get(row.unit_code, 0) + row.qty
+        group['pending'] += row.qty - row.received - row.missing
+        group['accounted'] += row.received + row.missing
+    return {key: row for key, row in results.items() if row['pending'] > 0}
+
+
 def receiving_queue_match_statement(search='', *, status=''):
     sources = [warehouse_receipt_queue_statement(search, status=status).order_by(None).exists()]
     if status in FACTORY_PENDING_FILTERS:
         sources.append(incoming_dispatch_statement(search).order_by(None).exists())
+        sources.append(_raw_keys(search).exists())
     return select(literal(True)).where(or_(*sources))
 
 
@@ -42,6 +92,7 @@ def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, _r
     incoming = None
     projections = [shipment_keys]
     if not open_shipment and status in FACTORY_PENDING_FILTERS:
+        projections.append(_raw_keys(search))
         incoming = incoming_dispatch_statement(search).order_by(None).subquery('receiving_factory_lines')
         projections.append(select(
             literal('factory').label('kind'), incoming.c.dispatch_line_id.label('record_id'),
@@ -66,6 +117,7 @@ def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, _r
     ).limit(size).offset((number - 1) * size)).mappings())
     shipment_ids = [row['record_id'] for row in selected if row['kind'] == 'shipment']
     dispatch_ids = [row['record_id'] for row in selected if row['kind'] == 'factory']
+    raw_rows = _raw_receipts([row['record_id'] for row in selected if row['kind'] == 'raw'])
     current_ids = list(db.session.scalars(shipments.with_only_columns(Shipment.id)
         .where(Shipment.id.in_(shipment_ids)).order_by(None))) if shipment_ids else []
     shipment_rows = shipment_card_rows(current_ids)
@@ -75,12 +127,13 @@ def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, _r
     # A receipt committed by another user can remove a pending record between
     # the bounded key query and hydration under READ COMMITTED. Refresh once,
     # then omit any further departed records instead of rendering a null source.
-    present = [row for row in selected if row['record_id'] in
-               (shipment_rows if row['kind'] == 'shipment' else factory_rows)]
+    hydrated = {'shipment': shipment_rows, 'factory': factory_rows, 'raw': raw_rows}
+    present = [row for row in selected if row['record_id'] in hydrated[row['kind']]]
     if len(present) != len(selected) and _retry_on_change:
         return receiving_queue_page(search, status=status, page=number,
                                     open_shipment=open_shipment, _retry_on_change=False)
     items = [dict(kind=row['kind'], record_id=row['record_id'],
+                  raw=raw_rows.get(row['record_id']) if row['kind'] == 'raw' else None,
                   shipment=shipment_rows.get(row['record_id']) if row['kind'] == 'shipment' else None,
                   dispatch=factory_rows.get(row['record_id']) if row['kind'] == 'factory' else None)
              for row in present]

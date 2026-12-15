@@ -28,6 +28,7 @@ _MODULE_DESTINATIONS = {
     'TRANSFER_OUT': ('transfer_out.list_transfers',),
     'TRANSFER_RETURN': ('transfer_out.list_transfers',),
     'FACTORY_ORDER': ('factory.order_requests', 'factory.confirmed_orders'),
+    'FACTORY_DISPATCH_REQUEST': ('flow.dispatch_requests',),
     'FACTORY_QUANTITY_PROPOSAL': ('procurement.my_orders', 'procurement.purchase_orders'),
     'PROCUREMENT_ORDER': ('procurement.purchase_orders', 'procurement.my_orders'),
     'PROCUREMENT_OPEN_ORDER': ('procurement.open_orders',),

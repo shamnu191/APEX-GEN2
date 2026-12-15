@@ -75,7 +75,7 @@ def _link(label: str, icon: str, permission_key: str | None, endpoint: str, **kw
 
 MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
     ModuleDefinition(
-        key="delivery_request_approval", name="Delivery Request Approval", icon="tasks",
+        key="delivery_request_approval", name="Delivery Request Approval", icon="tasks", enabled=False,
         description="Approve original delivery requests before Warehouse review", group="OPERATIONS",
         launcher_order=15, sidebar_section="Operations", sidebar_section_icon="workflow", sidebar_order=15,
         links=(_link("Delivery Request Approval", "tasks", "delivery_request_approval", "delivery_requests.approval_list",
@@ -91,7 +91,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
             _link("Historical Schedule Controls", "calendar", "flow_planner", "flow.planning", key="flow.planning", navigation_visible=False, widget_eligible=False),
             _link("Production", "building", "flow_production", "flow.production", key="flow.production"),
             _link("Quarantine", "tasks", "flow_quality", "flow.quality", key="flow.quality"),
-            _link("Finished Goods", "package", "flow_finished", "flow.finished", key="flow.finished"),
+            _link("Finished Products", "package", "flow_finished", "flow.finished", key="flow.finished"),
             _link("Factory Reports", "analytics", "flow_reports", "flow.reports", key="flow.reports"),
         ),
         active_prefixes=("flow.", "factory.", "factory_dispatch.", "factory_documents.", "factory_departments."),
@@ -146,6 +146,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         launcher_order=60, sidebar_section="Warehouse", sidebar_section_icon="warehouse", sidebar_order=10,
         links=(
             _link("Inventory", "inventory", "inventory", "inventory.list_inventory", description="Current stock by item, batch and location", active_endpoints=("inventory.list_inventory", "inventory.inventory_details"), key='inventory.list_inventory'),
+            _link("Raw Material Delivery Request", "delivery", "raw_delivery_request", "raw.delivery", description="Sierra Healthcare to Sierra Life raw material transfers", active_endpoints=('raw.mapping',), key="raw.delivery"),
             _link("Inventory Summary", "reports", "inventory", "inventory.inventory_summary", description="View consolidated stock quantities", active_endpoints=("inventory.inventory_summary", "inventory.inventory_summary_details", "inventory.export_inventory_summary"), key='inventory.inventory_summary'),
             _link("Item Analysis", "analytics", "inventory", "inventory.item_analysis", description="Item-level stock and demand analysis", active_endpoints=("inventory.item_analysis", "inventory.item_analysis_details", "inventory.export_item_analysis"), key='inventory.item_analysis'),
             _link("Movement History", "movement", "inventory", "inventory.movement_history", description="Track all stock movements", active_endpoints=("inventory.movement_history", "inventory.movement_history_details", "inventory.export_movement_history"), key='inventory.movement_history'),
@@ -158,11 +159,11 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="warehouse", name="Warehouse", icon="warehouse", description="Receiving, allocation, delivery and transfers", group="OPERATIONS",
         launcher_order=50, sidebar_section="Warehouse", sidebar_section_icon="warehouse", sidebar_order=20,
         links=(
-            _link("Warehouse Receipt", "receiving", "warehouse_receipt", "warehouse_receipts.list_receipts", description="Confirm receipt of incoming shipments", active_prefixes=("warehouse_receipts.", "local_factory_receiving."), key='warehouse_receipts.list_receipts'),
+            _link("Warehouse Receipt", "receiving", "warehouse_receipt", "warehouse_receipts.list_receipts", description="Confirm receipt of incoming shipments", active_prefixes=("warehouse_receipts.", "local_factory_receiving.", "raw.receipt", "raw.locations"), key='warehouse_receipts.list_receipts'),
             _link("Ready to Dispatch", "truck", "flow_shipping", "flow.shipping", key="flow.shipping"),
             _link("Dispatched", "truck", "flow_dispatched", "flow.dispatched", key="flow.dispatched"),
             _link("Dispatch Request", "delivery", "flow_dispatch_requests", "flow.dispatch_requests", key="flow.dispatch_requests"),
-            _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer"), key='delivery_requests.list_requests'),
+            _link("Delivery Requests", "delivery", "warehouse_delivery_requests", "delivery_requests.list_requests", active_endpoints=("delivery_requests.list_requests", "delivery_requests.request_details", "delivery_requests.prepare_offer"), key='delivery_requests.list_requests', enabled=False),
             _link("Damage Reports", "warning", "damage_reports", "damage_reports.list_reports", active_prefixes=("damage_reports.",), key='damage_reports.list_reports'),
             _link("Shortage Report", "shortage", "shortage_reports", "shortage_reports.list_reports", active_prefixes=("shortage_reports.",), key='shortage_reports.list_reports'),
             _link("Holded Stock by Warehouse", "warehouse", "warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings", description="Reserve, release and transfer existing stock", active_prefixes=("warehouse_stock_holdings.",), key='warehouse_stock_holdings.list_holdings'),
@@ -193,7 +194,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
                         _link("Review PO Request", "procurement", "factory_order_requests", "factory.order_requests", active_endpoints=("factory.order_requests", "factory.order_details"), key='factory.order_requests'),
             NavigationLink("Sales Orders", "tracking", tuple((key,"operations.order_tracking") for key in ("operations_order_tracking","factory_confirmed_orders","factory_order_requests","flow_planner","flow_production","flow_shipping","flow_reports")), active_prefixes=("operations.order_tracking", "operations.full_view", "operations.line_details"), active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request"), key='operations.order_tracking'),
             _link("Delivery Schedule", "booked", "operations_booked_qty", "operations.booked_qty", active_prefixes=("operations.booking_",), active_endpoints=("operations.booked_qty", "operations.lookup_bookable_lines", "operations.create_bookings_bulk_route", "operations.create_booking_route", "operations.cancel_booking_route", "operations.confirm_booking_delivery"), key='operations.booked_qty'),
-            _link("My Delivery Requests", "delivery", "operations_delivery_request", "delivery_requests.operations_requests", active_endpoints=("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.requester_edit"), key='delivery_requests.operations_requests'),
+            _link("My Delivery Requests", "delivery", "operations_delivery_request", "delivery_requests.operations_requests", active_endpoints=("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.requester_edit"), key='delivery_requests.operations_requests', enabled=False),
         ),
         active_prefixes=("operations.",),
         active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request", "delivery_requests.operations_requests", "delivery_requests.operations_request_details"),

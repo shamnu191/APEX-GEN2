@@ -16,7 +16,8 @@
 {% for card in cards.items %}{% set summary=summaries.get(card.source) %}
 {% if summary %}<a class="aw-record {{'is-selected' if card.header==active.header}}" data-ff-window data-po-id="{{card.header}}" id="ff-po-{{card.header}}" href="{{link(selected=card.header,item_page=none)}}" {{'aria-current=true' if card.header==active.header}}>
 <strong>{{card.reference}}</strong><span class="ff-card-status">{{summary.status}}</span>
-<div class="ff-card-meta">{% if 'customer' in card_fields %}<span>{{card.customer_ref}}</span>{% endif %}{% if 'code' in card_fields %}<span>{{card.customer}}</span>{% endif %}
+<div class="ff-life-lines" aria-label="Life PO">{% for ref in summary.refs %}<bdi class="ff-life-po">{{ref}}</bdi>{% endfor %}</div>
+<div class="ff-card-meta">{% if 'customer' in card_fields %}<span>{{tr('Customer PO Reference','مرجع طلب العميل')}} {{card.customer_ref}}</span>{% endif %}{% if 'code' in card_fields %}<span>{{card.customer}}</span>{% endif %}
 {% if 'team' in card_fields %}<span>{{summary.team if summary.teams==1 else tr('Multiple lines','عدة خطوط') if summary.teams else '—'}}</span>{% endif %}
 {% if 'due' in card_fields and (summary.due or card.requested) %}<span>{{(summary.due or card.requested)|business_date}}</span>{% endif %}
 {% if 'material' in card_fields and summary.shortage %}<span>{{tr('Shortage','عجز')}}</span>{% endif %}
@@ -26,7 +27,8 @@
 <section id="ff-po-preview" class="aw-panel aw-detail" data-ff-scroll aria-live="polite">
 {% if active and active.source in summaries %}{% set summary=summaries[active.source] %}
 <header class="aw-panel-head"><div><h2>{{active.reference}} <span class="aw-badge">{{summary.status}}</span></h2>
-<small>{{active.customer}} · {{tr('Customer PO','طلب العميل')}} {{active.customer_ref}}{% if sales %} · {{active.internal_ref}}{% endif %}</small></div>
+<div class="ff-life-lines" aria-label="Life PO">{% for ref in summary.refs %}<bdi class="ff-life-po">{{ref}}</bdi>{% endfor %}</div>
+<small>{{active.customer}} · {{tr('Customer PO Reference','مرجع طلب العميل')}} {{active.customer_ref}}{% if sales %} · {{active.internal_ref}}{% endif %}</small></div>
 <div class="ff-po-meta">{{tr('Customer request','طلب العميل') if active.legacy else summary.team if summary.teams==1 else tr('Multiple lines','عدة خطوط') if summary.teams else tr('Assign a line','تعيين خط')}}{% if summary.due or active.requested %}<small>{{tr('Earliest schedule','أول موعد') if summary.due else tr('Requested','المطلوب')}} · {{(summary.due or active.requested)|business_date}}</small>{% endif %}</div></header>
 {% if sales %}{% include 'flow/_sales_items.html' %}{% elif active.legacy %}{% include 'flow/_legacy_request_items.html' %}{% else %}{% include 'flow/_request_items.html' %}{% endif %}
 {{window_pager(rows,true)}}

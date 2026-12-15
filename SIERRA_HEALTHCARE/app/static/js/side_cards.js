@@ -227,6 +227,19 @@
     const minimum=total('minimum'),preferred=total('preferred');
     const ratio=preferred>available&&preferred>minimum?Math.max(0,(available-minimum)/(preferred-minimum)):1;
     for(const column of columns)column.width=column.minimum+(column.preferred-column.minimum)*ratio;
+    // On the default allocation card the receipt and quantity fit their
+    // values. The remaining space belongs to the name. Saved widths win.
+    const settings=rows[0][0].meta.config;
+    if(list.closest('.ar-workspace[data-kind="allocation"]')){
+      const defaultFields=!settings.version&&settings.fields.join(',')==='receipt,item,good_qty';
+      if(defaultFields){
+        columns[0].width=columns[0].minimum+6;
+        columns[2].width=columns[2].minimum+4;
+        columns[1].width=Math.max(columns[1].minimum,available-columns[0].width-columns[2].width);
+      }
+      // Wrap the name onto its own line when the three columns no longer fit.
+      list.toggleAttribute('data-wrap-allocation',defaultFields&&columns[1].width<114);
+    }
     // All rows inherit exactly the same tracks. Only the text inside a track
     // may use a short date/count label; that choice cannot move a separator.
     setStyle(list,'--sc-status-track',statusWidth+'px');setStyle(list,'--sc-card-gap',gap+'px');
@@ -264,7 +277,20 @@
     });
     viewport.append(info);element.replaceChildren(viewport);
     if(record.statusText){const badge=document.createElement('span');badge.className='sc-status '+(record.statusClass||'wf-badge');badge.dataset.status=record.statusValue||record.statusText;badge.textContent=record.statusText;badge.title=record.statusText;element.append(badge);window.ApexCompactStatus.set(badge,record.statusText);}
-    element.setAttribute('aria-label',[...config.fields.map(key=>value(record,key,config)),record.statusText].filter(Boolean).join(', '));
+    // Keep the user's chosen fields, column widths and order. A saved allocation
+    // layout may omit one or more pieces of the receipt's identifying details.
+    const identity=[];
+    if(record.row?.dataset?.allocationLine){
+      element.id='pendingAllocationCard-'+record.row.dataset.allocationLine;
+      for(const key of ['item','receipt','good_qty']){
+        if(!config.fields.includes(key))identity.push(value(record,key,config));
+      }
+      if(identity.length){
+        const line=document.createElement('span');line.className='sc-allocation-identity';
+        line.textContent=identity.join(' · ');element.append(line);
+      }
+    }
+    element.setAttribute('aria-label',[...config.fields.map(key=>value(record,key,config)),...identity,record.statusText].filter(Boolean).join(', '));
     element.dataset.cardReady='true';scheduleScroll();return element;
   }
   // One horizontal scrollbar controls the information columns across the queue.

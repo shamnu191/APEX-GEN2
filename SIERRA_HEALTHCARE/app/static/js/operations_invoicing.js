@@ -222,7 +222,6 @@
     const q=query();if(state.selected)q.set('selected',state.selected);q.set('view',state.full?'full':'split');
     const canonical=new URL(state.detailPage&&state.selected?String(config.urls.full_detail_template).replace('{id}',encodeURIComponent(state.selected)):config.urls.all||location.pathname,location.origin);
     history.replaceState(history.state,'',canonical.pathname+'?'+q.toString());
-    $('invoiceExport').href=config.urls.export+'?'+query().toString();
     updateDetailNavigation();
   }
   function registerURL() {
@@ -1214,6 +1213,21 @@
   filters.elements.sort.querySelector('option[value="pending"]').value='oldest_pending';
   if(initial.get('sort')==='pending')initial.set('sort','oldest_pending');
   $('invoiceExport').hidden=!allowed('export');
+  $('invoiceExport').addEventListener('click',event=>{
+    if(!allowed('export'))return;
+    const filtered=new URL(config.urls.export,location.origin),full=new URL(config.urls.export,location.origin);
+    const selected=query();
+    for(const key of ['page','per_page','view','selected'])selected.delete(key);
+    selected.set('scope','filtered');
+    filtered.search=selected.toString();
+    full.search=new URLSearchParams({scope:'full',sublist:state.sublist,sort:selected.get('sort')||'newest'}).toString();
+    window.erpCsvDownload.choose({filtered:filtered.href,full:full.href,trigger:event.currentTarget,
+      datasets:{register:'Invoice register',lines:'Invoice lines',cancellations:'Cancellation history',
+                remarks:'Remarks',history:'Status history',payments:'Payments'},
+      filteredDescription:'All matching invoices across every page of this list.',
+      fullDescription:state.sublist==='cancelled'?'All cancelled and deleted invoices you can access.':
+        state.sublist==='all'?'All active invoices you can access.':'All active invoices you can access in this operation.'});
+  });
   renderNavigation();
   for(const field of filters.elements){if(field.name&&initial.has(field.name))field.value=initial.get(field.name);}
   filters.addEventListener('submit',event=>{event.preventDefault();clearTimeout(searchTimer);if(!clearForNavigation())return;commitFilters();state.page=1;emptyDetail();loadList();});

@@ -293,6 +293,7 @@ def install_change_capture(app):
     def reconcile_commit(session):
         if session.info.get(GUARD) or session.in_nested_transaction():return
         session.flush()
+        defer_actions=session.info.pop('refresh_delivery_actions', False)
         pending=session.info.pop(KEY,None)
         if not pending:return
         session.info[GUARD]=True
@@ -309,6 +310,16 @@ def install_change_capture(app):
                 if obj.__table__.name=='password_reset_requests' and snapshot.get('user_id') is not None:pending['roots']['access'].add(int(snapshot['user_id']))
             roots=_roots_from_changes(session,db,pending)
             if not roots and not pending['users']:return
+            if (defer_actions and workspace=='healthcare' and not pending['users']
+                    and not roots.get('access') and not roots.get('task')):
+                pairs = sorted((root, int(pk)) for root, ids in roots.items() for pk in ids)
+                if pairs:
+                    names, keys = zip(*pairs)
+                    session.execute(text('''INSERT INTO delivery_action_refresh(root,source_id)
+                        SELECT * FROM unnest(CAST(:names AS text[]),CAST(:keys AS bigint[]))'''),
+                        dict(names=list(names), keys=list(keys)))
+                    session.info['delivery_refresh_queued'] = True
+                return
             User=module('core.models',workspace).User;N=module('modules.notifications.models',workspace).Notification
             # Account checkpoints share the normal User lock order. Acquire
             # those rows before the projection lock, including grant-only
@@ -338,6 +349,8 @@ def install_change_capture(app):
     @event.listens_for(Session,'after_commit')
     def committed(session):
         if session.in_nested_transaction():return
+        if session.info.pop('delivery_refresh_queued', False):
+            _wake.set()
         if session.info.pop('notification_state_changed',False) and has_request_context():
             g.notification_state_committed=True
         session.info.pop(KEY,None)
@@ -345,4 +358,71 @@ def install_change_capture(app):
     @event.listens_for(Session,'after_rollback')
     def rolled_back(session):
         if session.in_nested_transaction():return
+        session.info.pop('refresh_delivery_actions',None)
+        session.info.pop('delivery_refresh_queued',None)
         session.info.pop(KEY,None);session.info.pop('notification_state_changed',None)
+
+
+from threading import Event, Thread
+from time import monotonic
+_wake = Event()
+
+
+def drain_delivery_actions(app, limit=48):
+    """Run under the existing projection lock. Never claim future changes."""
+    workspace = 'healthcare'
+    db = module('extensions', workspace).db
+    User = module('core.models',workspace).User
+    with app.app_context():
+        session = db.session()
+        session.info[GUARD] = True
+        try:
+            if not session.scalar(text('SELECT pg_try_advisory_xact_lock(250055, 1)')):
+                return 0
+            session.execute(text("SET LOCAL lock_timeout='1200ms'"))
+            session.execute(text("SET LOCAL statement_timeout='7s'"))
+            rows = session.execute(text('''SELECT id, root, source_id FROM delivery_action_refresh
+                ORDER BY id LIMIT :size'''),dict(size=max(1,min(100,limit)))).all()
+            if not rows:
+                return 0
+            roots = defaultdict(set)
+            for row in rows:
+                roots[row.root].add(row.source_id)
+            recipients = _recipient_ids(session, db, roots, workspace)
+            for user in session.scalars(select(User).options(lazyload('*')).where(
+                    User.id.in_(recipients)).order_by(User.id).execution_options(populate_existing=True)):
+                reconcile_sources(user,roots,workspace=workspace)
+            session.execute(text('DELETE FROM delivery_action_refresh WHERE id=ANY(CAST(:ids AS bigint[]))'),
+                            dict(ids=[row.id for row in rows]))
+            session.commit()
+            return len(rows)
+        finally:
+            session.rollback()
+            db.session.remove()
+
+
+def start_delivery_refresh(combined):
+    app = combined.applications['healthcare']
+    if app.extensions.get('delivery_refresh_started'):
+        return
+    app.extensions['delivery_refresh_started'] = True
+    check = app.extensions['apex_schema_check']
+    def run():
+        delay = 1
+        while True:
+            _wake.wait(delay)
+            _wake.clear()
+            start = monotonic()
+            try:
+                if check.engine.pool.checkedout() >= check.engine.pool.size() or not check.verified():
+                    delay = 2
+                    continue
+                size = drain_delivery_actions(app)
+                delay = .5 if size else 12
+                if size:
+                    app.logger.info('apex_delivery_actions refreshed=%d elapsed_ms=%d',
+                                    size, round((monotonic()-start)*1000))
+            except Exception as exc:
+                app.logger.warning('apex_delivery_actions deferred type=%s', type(exc).__name__)
+                delay = min(60, max(3,delay*2))
+    Thread(target=run,daemon=True,name='delivery-action-refresh').start()

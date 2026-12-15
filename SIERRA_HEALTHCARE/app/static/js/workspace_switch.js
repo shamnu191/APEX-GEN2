@@ -4,8 +4,7 @@
   'use strict';
   if (window.ApexWorkspaceSwitch) return;
   const KEY = 'apex-workspace-transition-v1';
-  const MINIMUM_MS = 3000;
-  const REQUEST_LIMIT_MS = 45000;
+  const REQUEST_LIMIT_MS = 20000;
   const root = document.getElementById('workspaceTransition');
   const dialog = document.getElementById('workspaceSwitchDialog');
   if (!root || !dialog) return;
@@ -45,14 +44,6 @@
   function failWith(message, status, loginUrl) {
     const error = new Error(message); error.status = status; error.loginUrl = loginUrl; return error;
   }
-  function wait(ms) {
-    return new Promise((resolve, reject) => {
-      const signal = controller?.signal;
-      const timer = later(() => { signal?.removeEventListener('abort', abort); resolve(); }, Math.max(0, ms));
-      function abort() { clearTimeout(timer); timers.delete(timer); reject(new DOMException('Cancelled', 'AbortError')); }
-      if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once: true});
-    });
-  }
   function closeDialog(restore = true) {
     if (dialog.open) dialog.close();
     if (restore) trigger?.focus();
@@ -82,66 +73,59 @@
     if (blocked) root.dataset.backgroundBlocked = '1'; else delete root.dataset.backgroundBlocked;
     document.body.classList.toggle('workspace-transition-open', blocked);
   }
+  // The animation is presentation only. Neither loading it nor failing
+  // to play it can delay authentication or navigation.
   function stopMedia() {
-    mediaCleanup(); mediaCleanup = () => {};
-    video.pause(); video.removeAttribute('src'); video.replaceChildren(); video.load();
-    video.hidden = true;
-    factoryImage.src = factoryImage.dataset.stillSrc;
-    deliveryImage.src = deliveryImage.dataset.stillSrc;
-    deliveryImage.hidden = false;
+    try {
+      mediaCleanup(); mediaCleanup = () => {};
+      video.pause(); video.removeAttribute('src'); video.replaceChildren(); video.load();
+      video.hidden = true;
+      factoryImage.src = factoryImage.dataset.stillSrc;
+      deliveryImage.src = deliveryImage.dataset.stillSrc;
+      deliveryImage.hidden = false;
+    } catch (_) { /* Media support is optional. */ }
   }
   function startMedia() {
     stopMedia();
-    $('workspaceFactoryArt').hidden = state.target !== 'life';
-    $('workspaceDeliveryArt').hidden = state.target !== 'healthcare';
-    root.dataset.motion = motion.matches ? 'reduced' : 'full';
-    return new Promise(resolve => {
-      let settled = false, disposed = false, mediaTimer = null, fallbackStarted = false;
-      const activeState = state;
-      const cleanups = []; mediaCleanup = () => { disposed = true; for (const clean of cleanups) clean(); if (!settled) { settled = true; resolve(); } };
-      const mark = mode => {
-        if (settled || state !== activeState || !['loading', 'resuming', 'navigating'].includes(state.phase)) return;
-        settled = true; if (mediaTimer) { clearTimeout(mediaTimer); timers.delete(mediaTimer); }
-        if (!state.mediaReadyAt) state.mediaReadyAt = Date.now();
-        root.dataset.mediaMode = mode;
-        emit('media-ready', {workspace: state.target, mode, at: state.mediaReadyAt}); resolve();
-      };
-      const imageReady = (image, mode) => {
-        // Start the minimum only after the scene has had a real paint frame.
-        const painted = () => requestAnimationFrame(() => requestAnimationFrame(() => mark(mode)));
-        if (image.complete) painted();
-        else {
-          const done = painted; image.addEventListener('load', done, {once: true}); image.addEventListener('error', done, {once: true});
-          cleanups.push(() => { image.removeEventListener('load', done); image.removeEventListener('error', done); });
-          mediaTimer = later(done, 1500);
-        }
-      };
+    const activeState = state;
+    try {
+      $('workspaceFactoryArt').hidden = state.target !== 'life';
+      $('workspaceDeliveryArt').hidden = state.target !== 'healthcare';
+      root.dataset.motion = motion.matches ? 'reduced' : 'full';
+      root.dataset.mediaMode = 'still';
+      if (motion.matches) return;
       if (state.target === 'life') {
-        factoryImage.src = motion.matches ? factoryImage.dataset.stillSrc : factoryImage.dataset.motionSrc;
-        imageReady(factoryImage, motion.matches ? 'still' : 'factory-animation'); return;
+        root.dataset.mediaMode = 'factory-animation';
+        factoryImage.src = factoryImage.dataset.motionSrc;
+        return;
       }
-      if (motion.matches) { imageReady(deliveryImage, 'still'); return; }
-      const fallback = () => {
-        if (disposed || state !== activeState || fallbackStarted) return; fallbackStarted = true;
-        video.pause(); video.hidden = true; deliveryImage.hidden = false;
-        deliveryImage.src = deliveryImage.dataset.motionSrc; imageReady(deliveryImage, 'delivery-fallback');
-      };
+      // Keep the delivery illustration visible until a video frame plays.
+      deliveryImage.src = deliveryImage.dataset.motionSrc;
+      root.dataset.mediaMode = 'delivery-fallback';
       const playing = () => {
-        if (disposed || state !== activeState) return;
-        if ('requestVideoFrameCallback' in video) { const id = video.requestVideoFrameCallback(() => mark('delivery-video')); cleanups.push(() => video.cancelVideoFrameCallback(id)); }
-        else mark('delivery-video');
+        if (state !== activeState) return;
+        root.dataset.mediaMode = 'delivery-video';
+        video.hidden = false; deliveryImage.hidden = true;
+      };
+      const fallback = () => {
+        if (state !== activeState) return;
+        root.dataset.mediaMode = 'delivery-fallback';
+        video.hidden = true; deliveryImage.hidden = false;
       };
       video.muted = true; video.defaultMuted = true; video.volume = 0; video.loop = true;
       video.setAttribute('muted', ''); video.setAttribute('playsinline', '');
       for (const [url, type] of [[video.dataset.webm, 'video/webm'], [video.dataset.mp4, 'video/mp4']]) {
         const source = document.createElement('source'); source.src = url; source.type = type; video.append(source);
       }
-      video.addEventListener('playing', playing, {once: true}); video.addEventListener('error', fallback, {once: true});
-      cleanups.push(() => { video.removeEventListener('playing', playing); video.removeEventListener('error', fallback); });
-      video.hidden = false; deliveryImage.hidden = true; video.load();
-      mediaTimer = later(fallback, 1800);
-      const playback = video.play(); playback?.catch(fallback);
-    });
+      video.addEventListener('playing', playing, {once: true});
+      video.addEventListener('error', fallback, {once: true});
+      mediaCleanup = () => {
+        video.removeEventListener('playing', playing);
+        video.removeEventListener('error', fallback);
+      };
+      video.load();
+      video.play()?.catch(fallback);
+    } catch (_) { /* The still illustration remains usable. */ }
   }
   function paintLoading() {
     root.hidden = false; setBackgroundBlocked(true); root.dataset.phase = state.phase;
@@ -158,29 +142,47 @@
       headers: {'Content-Type': 'application/json', Accept: 'application/json',
         'X-CSRFToken': document.querySelector('meta[name="csrf-token"]')?.content || '',
         'X-APEX-Workspace': here() || state.sourceWorkspace || 'healthcare'},
-      body: JSON.stringify({workspace: target})
+      body: JSON.stringify({workspace: target, expected_user: state.userId})
     });
+    return verifiedReply(response, target);
+  }
+  async function verifiedReply(response, target) {
+    const finalUrl = safeUrl(response.url);
+    if (finalUrl.pathname === '/login' || finalUrl.pathname.endsWith('/change-password')) {
+      throw failWith('Your session needs attention. Sign in before switching workspaces.', 401, finalUrl.href);
+    }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.ok !== true) throw failWith(data.message || data.error || 'Workspace access could not be confirmed. Please retry or return.', response.status, data.login_url);
-    if (data.workspace !== target || String(data.user_id || '') !== state.userId) throw Error('Your account or workspace changed. Return and sign in again before switching.');
+    if (!response.ok || data.ok !== true) {
+      // Missing cookies can fail CSRF validation before the view is reached.
+      const status = response.status === 400 && !data.message ? 401 : response.status;
+      const message = status === 401 ? 'Your session expired. Sign in before switching workspaces.'
+        : status === 403 ? 'Your access to this workspace is not available.'
+        : 'The destination could not be reached. Please retry or return to your workspace.';
+      throw failWith(data.message || data.error || message, status, data.login_url);
+    }
+    if (data.workspace !== target || !state.userId || String(data.user_id) !== state.userId) {
+      throw failWith('Your account changed. Sign in again before switching.', 401, '/login');
+    }
     return {...data, destination_url: safeUrl(data.destination_url).href};
   }
   async function destination(data) {
-    // Cross-application readiness is verified by our authenticated server API.
-    // Top-level SSO navigation establishes the destination's independent cookie.
-    if (safeUrl(data.destination_url).origin !== location.origin) return data.destination_url;
-    const response = await fetch(data.destination_url, {credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
-      headers: {Accept: 'text/html', 'X-APEX-Workspace': state.target, 'X-APEX-Workspace-Preview': '1'}});
-    if (!response.ok) throw failWith('The destination could not be loaded. Your current workspace has not changed.', response.status);
-    const finalUrl = safeUrl(response.url);
-    if (finalUrl.pathname === '/login') throw failWith('Your session expired. Sign in before switching workspaces.', 401, finalUrl.href);
-    if (!(response.headers.get('Content-Type') || '').includes('text/html')) throw Error('The destination did not return a valid workspace page.');
-    const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-    if (doc.documentElement.dataset.workspace !== state.target || String(doc.body.dataset.workspaceUserId || '') !== state.userId ||
-        doc.querySelector('[data-workspace-home]')?.dataset.workspaceHome !== state.target) {
-      throw Error('The destination workspace was not ready or could not be authorized. Please retry or return.');
+    const endpoint = safeUrl(data.destination_url);
+    // Independently hosted applications establish cookies by top-level SSO.
+    // Combined mode authenticates the target cookie without loading Home twice.
+    if (endpoint.origin !== location.origin) return endpoint.href;
+    if (!data.local) {
+      const response = await fetch(endpoint, {
+        credentials: 'same-origin', cache: 'no-store', signal: controller.signal, erpSkipLoading: true,
+        headers: {Accept: 'application/json', 'X-APEX-Entry-User': state.userId}
+      });
+      data = await verifiedReply(response, state.target);
     }
-    return finalUrl.href;
+    const home = safeUrl(data.destination_url);
+    if (home.origin !== location.origin || !home.pathname.endsWith('/home/')) throw Error('The Home address could not be verified.');
+    // Narrow the final live request to this same principal, even if a second
+    // tab signs into another account just before navigation.
+    home.searchParams.set('entry_user', state.userId);
+    return home.href;
   }
   function watchdog() {
     later(() => {
@@ -192,6 +194,12 @@
   }
   function showFailure(error) {
     if (state.phase === 'idle' || state.phase === 'error') return;
+    if (state.phase === 'navigating') window.stop();
+    state.recheckSource = error.status === 403;
+    if (error.status === 401) {
+      state.sourceRevoked = true; state.sourceUrl = error.loginUrl || '/login';
+    }
+    if (error instanceof TypeError) error = Error('The connection was interrupted. Check your connection, then Retry or Return.');
     generation += 1;
     clearTimers(); controller?.abort(); stopMedia(); clearHandoff();
     state.phase = 'error'; root.dataset.phase = 'error'; root.hidden = false;
@@ -209,7 +217,7 @@
   function showAccessFailure(status) {
     // A live permission/session change must hide the already rendered private
     // page as well as clearing caches. This is not a requested workspace switch
-    // and therefore does not play a transition or impose a three-second delay.
+    // and therefore does not play a transition.
     generation += 1;
     clearTimers(); controller?.abort(); clearHandoff(); stopMedia(); closeDialog(false);
     const alternative = [...document.querySelectorAll('[data-workspace-switch]')]
@@ -285,6 +293,7 @@
     delete root.dataset.phase; state = {phase: 'idle', target: null}; dirtyConsent = false;
   }
   function returnToSource() {
+    if (state.phase === 'navigating') window.stop();
     if (state.accessRecovery) {
       generation += 1; clearTimers(); controller?.abort();
       if (state.alternative && state.status === 403) {
@@ -297,6 +306,9 @@
       return;
     }
     const source = state.sourceUrl; const atSource = source && safeUrl(source).pathname === location.pathname && state.sourceWorkspace === here();
+    if (atSource && state.recheckSource && !state.sourceRevoked) {
+      void verifyRestoredPage(); return;
+    }
     if ((!source || atSource) && !state.sourceRevoked) {
       resetPresentation(); trigger?.focus(); emit('return', {workspace: here()});
     } else {
@@ -312,29 +324,25 @@
     state = {phase: 'loading', target, userId: previous?.userId || userId(),
       sourceWorkspace: previous?.sourceWorkspace || here(), sourceUrl: previous?.sourceUrl || location.href,
       sourceRevoked: Boolean(previous?.sourceRevoked), entry: Boolean(previous?.entry),
-      startedAt: Date.now(), mediaReadyAt: 0};
+      startedAt: Date.now()};
     paintLoading(); emit('start', {from: state.sourceWorkspace, workspace: target}); watchdog();
     try {
-      const mediaReady = startMedia();
+      startMedia();
       const data = await prepare(target);
       assertCurrent();
       const targetUrl = await destination(data);
-      assertCurrent(); await mediaReady; assertCurrent();
-      await wait(MINIMUM_MS - (Date.now() - state.mediaReadyAt)); assertCurrent();
-      // Entitlement can be revoked while a fast page waits for its minimum
-      // animation time. Recheck it immediately before the real navigation.
-      await prepare(target);
       assertCurrent();
       const handoff = {...state, phase: 'navigating', targetUrl, createdAt: Date.now()};
       if (safeUrl(targetUrl).origin !== location.origin) {
         clearHandoff(); state.phase = 'navigating';
-        emit('ready-to-navigate', {workspace: target, elapsed: Date.now() - state.mediaReadyAt});
+        emit('ready-to-navigate', {workspace: target, elapsed: Date.now() - state.startedAt});
         location.assign(targetUrl); return;
       }
-      sessionStorage.setItem(KEY, JSON.stringify(handoff));
-      if (!sessionStorage.getItem(KEY)) throw Error('This browser could not preserve the workspace transition. Enable session storage and retry.');
+      // Storage only preserves presentation. A storage restriction must
+      // never prevent a fresh, server-authorized navigation.
+      try { sessionStorage.setItem(KEY, JSON.stringify(handoff)); } catch (_) {}
       state.phase = 'navigating'; root.dataset.phase = 'navigating';
-      emit('ready-to-navigate', {workspace: target, elapsed: Date.now() - state.mediaReadyAt});
+      emit('ready-to-navigate', {workspace: target, elapsed: Date.now() - state.startedAt});
       location.assign(targetUrl);
     } catch (error) { if (ticket === generation && error.name !== 'AbortError') showFailure(error); }
   }
@@ -375,20 +383,22 @@
     if (state.phase !== 'confirming') return;
     state = recoveryState || {phase: 'idle', target: null}; recoveryState = null; dirtyConsent = false; closeDialog();
   }
-  async function resume(handoff) {
-    state = {...handoff, phase: 'resuming'}; controller = new AbortController();
-    paintLoading(); watchdog(); void startMedia();
-    try {
-      if (userId() !== state.userId) throw failWith(userId() ? 'Your signed-in account changed. Return before switching workspaces.' : 'Your session expired. Sign in to continue.', userId() ? 403 : 401, '/login');
-      if (here() !== state.target || document.querySelector('[data-workspace-home]')?.dataset.workspaceHome !== state.target) throw Error('The destination did not finish loading its authorized workspace. Please Retry or Return.');
-      if (document.readyState !== 'complete') await new Promise(resolve => window.addEventListener('load', resolve, {once: true}));
-      if (state.phase !== 'resuming') return;
-      await prepare(state.target);
-      await wait(MINIMUM_MS - (Date.now() - state.mediaReadyAt));
-      const target = state.target; const elapsed = Date.now() - state.mediaReadyAt;
-      resetPresentation(); $('apexMainContent')?.focus();
-      emit('complete', {workspace: target, elapsed});
-    } catch (error) { if (error.name !== 'AbortError') showFailure(error); }
+  function resume(handoff) {
+    // This document is the guarded, no-store Home response. Do not wait for
+    // optional requests, the window load event or another prepare operation.
+    state = {...handoff, phase: 'resuming'};
+    if (userId() !== state.userId || here() !== state.target ||
+        document.querySelector('[data-workspace-home]')?.dataset.workspaceHome !== state.target) {
+      paintLoading();
+      showFailure(failWith('The destination could not verify your account. Sign in again.', 401, '/login'));
+      return;
+    }
+    const target = state.target; const elapsed = Date.now() - state.startedAt;
+    resetPresentation(); $('apexMainContent')?.focus();
+    if(Number.isFinite(elapsed)&&elapsed>=0&&elapsed<120000){
+      try{performance.measure('apex.switch.'+target,{end:performance.now(),duration:elapsed});}catch(_){}
+    }
+    emit('complete', {workspace: target, elapsed});
   }
   function enterWorkspace(target, source) {
     if (state.phase !== 'idle' || !names[target]) return;
@@ -443,11 +453,20 @@
     }
   });
   motion.addEventListener?.('change', () => { if (!root.hidden && state.phase !== 'error') void startMedia(); });
-  window.addEventListener('pagehide', () => { clearTimers(); controller?.abort(); stopMedia(); });
+  window.addEventListener('pagehide', event => {
+    // A history restoration must stay masked until its live check succeeds.
+    if (event.persisted && userId()) document.documentElement.dataset.workspaceTransition = 'pending';
+    clearTimers(); controller?.abort(); stopMedia();
+  });
   window.addEventListener('pageshow', event => { if (event.persisted) void verifyRestoredPage(); });
   window.ApexWorkspaceSwitch = Object.freeze({markClean: () => { changedInputs.clear(); rememberedChange = false; },
     getState: () => ({phase: state.phase, target: state.target || null, mediaMode: root.dataset.mediaMode || null})});
-  if (window.__APEX_WORKSPACE_HANDOFF) void resume(window.__APEX_WORKSPACE_HANDOFF);
+  const visibleUrl = new URL(location.href);
+  if (visibleUrl.searchParams.has('entry_user') && document.querySelector('[data-workspace-home]')) {
+    visibleUrl.searchParams.delete('entry_user');
+    history.replaceState(history.state, '', visibleUrl.href);
+  }
+  if (window.__APEX_WORKSPACE_HANDOFF) resume(window.__APEX_WORKSPACE_HANDOFF);
   else {
     delete document.documentElement.dataset.workspaceTransition;
     const automatic = document.body.dataset.workspaceAutoEntry;

@@ -12,8 +12,8 @@ from ...core.timezone import utcnow
 from ...extensions import db
 from ...independent.models import LifeCustomer
 from . import bp, back
-from .common import audit, can, page, profile, require, tr, work_for, raw_scope, invalidate_scope
-from .models import Document, Profile, TeamAccess, CustomerAccess
+from .common import audit, can, page, profile, require, tr, work_for, raw_scope, invalidate_scope, warehouse_work_scope
+from .models import Document, Profile, TeamAccess, CustomerAccess, Work
 from .master_models import ProductionLine
 from .staff import staff_page, staff_for_ids
 from .masters import _id
@@ -188,12 +188,15 @@ def doc_target(kind,pk,edit=False):
     if kind in ('requirement','load'):
         target=Requirement if kind=='requirement' else Load
         obj=db.session.get(target,pk) or abort(404)
-        w=work_for(obj.work_id)
         if kind=='load':
+            require('shipping' if edit else ('shipping','dispatched'),edit)
+            w=db.session.scalar(select(Work).where(Work.id==obj.work_id,warehouse_work_scope())) or abort(404)
             from .shipping import load_visible
             if not load_visible(pk):
                 abort(403)
-        require(('materials','planner') if kind=='requirement' else 'shipping',edit,w.line_id)
+        else:
+            w=work_for(obj.work_id)
+            require(('materials','planner'),edit,w.line_id)
         return w.id
     abort(404)
 

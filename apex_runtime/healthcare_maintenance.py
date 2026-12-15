@@ -96,13 +96,18 @@ def start(application):
     def work():
         while not stop.is_set():
             try:
-                run_cycle(app)
+                check=app.extensions.get("apex_schema_check")
+                if check is None or check.verified():
+                    run_cycle(app)
             except Exception as error:
                 # Never log connection strings or SQL parameter values.
                 _LOG.warning('Healthcare response maintenance deferred (%s); will retry.', type(error).__name__)
             life = application.applications.get('life') if hasattr(application, 'applications') else None
             if life is not None and not life.config.get('TESTING'):
-                try:run_life_stock_cycle(life)
+                try:
+                    check=life.extensions.get("apex_schema_check")
+                    if check is None or check.verified():
+                        run_life_stock_cycle(life)
                 except Exception as error:
                     _LOG.warning('Life stock maintenance deferred (%s); will retry.', type(error).__name__)
             from apex_runtime.business_dates import seconds_to_midnight

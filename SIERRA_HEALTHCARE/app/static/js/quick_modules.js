@@ -18,7 +18,7 @@
   const localUserId = dock.dataset.userId || '';
   const cache = window.ApexQuickModulesCache;
   const geometry = window.ApexQuickModulesGeometry?.attach(dock);
-  const positionOutboxKey = localUserId ? `apex.quick-modules.position-pending.v1.${encodeURIComponent(workspace)}.${encodeURIComponent(localUserId)}` : '';
+  const positionOutboxKey = localUserId ? `apex.quick-modules.position-pending.v2.${encodeURIComponent(window.ApexQuickModulesCache?.metadata?.cache_scope||'')}.${encodeURIComponent(workspace)}.${encodeURIComponent(localUserId)}` : '';
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const keyId = (kind, key) => `apexQuickModules${kind}-${encodeURIComponent(String(key))}`;
   const fallbackIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h8"/></svg>';

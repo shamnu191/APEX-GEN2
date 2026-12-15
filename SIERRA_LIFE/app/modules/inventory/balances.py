@@ -158,6 +158,16 @@ def removed_quantity_subquery(name, *, allocation_ids=None):
 
 
 def inventory_location_balance_subquery(name: str = "inventory_location_balance", *, receipt_ids=None, item_ids=None, allocation_ids=None, include_reservations=True):
+    """Standard displays use verified positions. Mutation and exclusion paths use live ledgers."""
+    from apex_runtime.stock_projection import projected_balance, read_enabled
+    scope = dict(receipt_ids=receipt_ids, item_ids=item_ids, allocation_ids=allocation_ids,
+                 include_reservations=include_reservations)
+    if read_enabled():
+        return projected_balance(name, life=True, **scope)
+    return _ledger_location_balance_subquery(name, **scope)
+
+
+def _ledger_location_balance_subquery(name: str = "inventory_location_balance", *, receipt_ids=None, item_ids=None, allocation_ids=None, include_reservations=True):
     """Canonical CURRENT balance for every exact Inventory location allocation.
 
     Historical Warehouse Allocation is immutable. Current stock is derived in

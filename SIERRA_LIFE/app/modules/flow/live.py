@@ -14,6 +14,7 @@ from .orders import READ
 from .production_models import Batch, BatchAllocation
 
 _VIEWS = {
+    'finished_products': ('masters','bom'),
     'orders': READ, 'production': 'production',
     'quality': ('quality', 'release'), 'finished': 'finished',
     'shipping': 'shipping', 'dispatched': 'dispatched', 'dispatch_requests': 'dispatch_requests',
@@ -39,8 +40,21 @@ _FLOOR = ('flow_completion_material', 'flow_production_order', 'flow_production_
           'flow_production_event', 'flow_check_definition', 'flow_material_usage',
           'item_measurement_units', 'locations', 'warehouses')
 
+# A physical placement, hold, removal or source reservation can change Ready
+# without changing a production Work row. The information screens and the
+# warehouse lists follow those authoritative commits through the same clocks.
+_WAREHOUSE = ('inventory_receipts', 'inventory_receipt_locations', 'stock_activities',
+              'inventory_stock_removals', 'inbound_receipts', 'inbound_receipt_lines',
+              'inbound_receipt_batches', 'ready_to_ship', 'ready_to_ship_lines',
+              'ready_to_ship_releases', 'ready_dispatch_allocations',
+              'flow_dispatch_confirmation', 'flow_prepared_pick_transfer',
+              'flow_prepared_position_release', 'life_customer_orders', 'life_customers',
+              'purchase_orders', 'purchase_order_lines', 'suppliers', 'supplier_responses',
+              'supplier_response_lines', 'purchase_order_cancellation_actions')
+
 
 _ENDPOINTS = {
+    'flow.finished_products':'finished_products',
     'flow.orders': 'orders', 'flow.order_detail': 'orders',
     'operations.order_tracking':'orders', 'factory.order_requests': 'orders', 'factory.confirmed_orders': 'orders',
     'flow.shipping': 'shipping', 'flow.dispatched':'dispatched', 'flow.dispatch_requests': 'dispatch_requests',
@@ -55,10 +69,21 @@ def ff_version(view):
     versions = g.setdefault('flow_view_versions', {})
     if view not in versions:
         dependencies = _ORDER if view in ('orders','materials','shortages','supply','usage') else _FLOOR
+        if view == 'quality':
+            dependencies += ('flow_quality_approval','flow_quality_approval_part','flow_quality_approval_use',
+                             'inventory_receipts','inventory_receipt_locations','inventory_stock_removals')
         if view == 'production':
             dependencies += ('flow_raw_lot','inventory_receipts','inventory_receipt_locations',
                              'stock_activities','inventory_stock_removals') + tuple(sorted(CACHE_COMMITMENT_SOURCES))
-        revision = _source_versions(db, _SHARED + dependencies)
+        if view in ('finished', 'shipping', 'dispatch_requests', 'dispatched'):
+            dependencies += _WAREHOUSE + tuple(sorted(CACHE_COMMITMENT_SOURCES))
+        # Product master data has a separate scope from production tracking.
+        # Include catalog repairs and BOM edits even if no order has moved.
+        sources = (('items','flow_catalog_state','flow_item','flow_bom','flow_bom_entry',
+                    'item_measurement_units','flow_line','flow_team_access','flow_profile',
+                    'flow_customer_access','user_submodule_grants','user_module_permissions')
+                   if view == 'finished_products' else _SHARED + dependencies)
+        revision = _source_versions(db, sources)
         value = (str(current_user.id), str(business_today()), view, sorted(revision.items()))
         versions[view] = sha256(repr(value).encode()).hexdigest()[:32]
     return versions[view]

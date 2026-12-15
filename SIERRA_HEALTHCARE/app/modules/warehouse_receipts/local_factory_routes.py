@@ -6,19 +6,24 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload
 from SIERRA_HEALTHCARE.app.core.pagination import paginate
 from SIERRA_HEALTHCARE.app.core.security import module_permissions, permission_required
-from SIERRA_HEALTHCARE.app.core.timezone import business_date_bounds
+from SIERRA_HEALTHCARE.app.core.timezone import business_date_bounds, format_business_date
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.factory.dispatch import local_dispatch_receipt_values
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
-from SIERRA_HEALTHCARE.app.modules.procurement.confirmation_queries import confirmation_lines_statement
+from ..factory.models import LocalFactoryReceiptSubmission as Submission
+from ..inventory.models import InboundReceipt, InboundReceiptLine
+from ..inventory.sfda import sfda_status_label
+from ..procurement.factory_progress import life_line_search, life_line_references, managed
+from ..shipments.queries import supplier_references
+from .services import current_unallocated_by_inventory
 from SIERRA_HEALTHCARE.app.modules.procurement.confirmation_rules import exact_qty
-from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatchLine, PurchaseOrderLine, SupplierResponse, SupplierResponseLine
+from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch, PurchaseOrderDispatchLine, PurchaseOrderLine, SupplierResponse
 from SIERRA_HEALTHCARE.app.modules.procurement.receiving_balance import receipt_lineage_statement
 from SIERRA_HEALTHCARE.app.modules.shipments.models import WarehouseReceipt
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
-from .local_factory import (WarehouseReceiptValidationError, local_receiving_po, local_receiving_quantities,
+from .local_factory import (WarehouseReceiptValidationError, local_receiving_po,
     receive_local_factory_lines, require_receiving_actor, local_receiving_lines_statement,
-    local_receiving_capacity_statement)
+    local_receiving_capacity_statement, outstanding_dispatch_lots)
 
 bp = Blueprint("local_factory_receiving", __name__, url_prefix="/warehouse-receipts/local-factory", template_folder="templates")
 view_required = permission_required("warehouse_receipt", "view")
@@ -46,8 +51,18 @@ def filtered_local_orders(args):
     if q:
         needle="%"+q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
         matching=local_receiving_lines_statement().with_only_columns(PurchaseOrderLine.purchase_order_id).where(or_(
-            Item.item_code.ilike(needle,escape="\\"),Item.item_name.ilike(needle,escape="\\"),Item.nupco_code.ilike(needle,escape="\\")))
-        stmt=stmt.where(or_(PurchaseOrder.po_ref.ilike(needle,escape="\\"),PurchaseOrder.id.in_(matching)))
+            PurchaseOrderLine.id.in_(life_line_search(q)), Item.item_code.ilike(needle,escape="\\"),Item.item_name.ilike(needle,escape="\\"),Item.nupco_code.ilike(needle,escape="\\")))
+        supplier_match = select(SupplierResponse.purchase_order_id).where(
+            SupplierResponse.supplier_reference.ilike(needle, escape="\\"))
+        receipt_match = select(WarehouseReceipt.purchase_order_id).where(
+            WarehouseReceipt.receipt_ref.ilike(needle, escape="\\"))
+        inbound_match = select(Submission.purchase_order_id).join(InboundReceipt,
+            InboundReceipt.id == Submission.inbound_receipt_id).where(InboundReceipt.receipt_ref.ilike(needle, escape="\\"))
+        dispatch_match = select(PurchaseOrderDispatchLine.purchase_order_id).join(PurchaseOrderDispatch).where(
+            PurchaseOrderDispatch.transport_mode=="LOCAL", PurchaseOrderDispatch.is_active.is_(True),
+            PurchaseOrderDispatch.dispatch_ref.ilike(needle, escape="\\"))
+        stmt=stmt.where(or_(PurchaseOrder.id.in_(supplier_match), PurchaseOrder.id.in_(receipt_match),
+            PurchaseOrder.id.in_(inbound_match), PurchaseOrder.id.in_(dispatch_match), PurchaseOrder.po_ref.ilike(needle,escape="\\"),PurchaseOrder.id.in_(matching)))
     from apex_runtime.action_registry import destination
     stmt = destination(stmt, "local_receiving_order", PurchaseOrder.id, current_user)
     return stmt,summary,q,status
@@ -64,7 +79,8 @@ def local_orders():
     page=paginate(stmt.order_by(PurchaseOrder.created_at.desc(),PurchaseOrder.id.desc()),request.args.get("page",1),per_page=10)
     ids=[po.id for po in page.items]
     summaries={int(row.po_id):row for row in db.session.execute(select(summary).where(summary.c.po_id.in_(ids)))} if ids else {}
-    return render_template("warehouse_receipts/local_factory_list.html",po_page=page,summaries=summaries,q=q,status=status)
+    return render_template("warehouse_receipts/local_factory_list.html",po_page=page,summaries=summaries,q=q,status=status,
+        supplier_refs=supplier_references(ids),can_edit=module_permissions(current_user,"warehouse_receipt").edit)
 
 
 @bp.get("/lookup/warehouses")
@@ -98,12 +114,69 @@ def dispatch_lookup():
     ids=[row.id for row in page.items]
     selected=list(db.session.execute(select(values).where(values.c.dispatch_line_id.in_(ids))
         .order_by(values.c.dispatch_date,values.c.dispatch_id,values.c.dispatch_line_id))) if ids else []
-    from ..procurement.dispatch_batches import local_batch_payloads
-    batches=local_batch_payloads(ids)
+    batches=outstanding_dispatch_lots(ids)
     return jsonify(ok=True,results=[{"id":str(row.dispatch_line_id),"dispatch_ref":row.dispatch_ref,
         "batches":batches.get(int(row.dispatch_line_id),[]),
         "remaining_qty":str(row.remaining),"label":f"{row.dispatch_ref} · {row.dispatch_date.isoformat()} · {int(row.remaining):,} remaining"}
         for row in selected],page=page.page,pages=page.pages,total=page.total,has_next=page.has_next,has_prev=page.has_prev)
+
+
+def _receipt_summary(po_id, inbound_id, *, dispatch_line_id=None):
+    # Look up the committed transaction, never trust quantities or references from a redirect.
+    rows = list(db.session.scalars(select(WarehouseReceipt)
+        .join(InboundReceiptLine, InboundReceiptLine.warehouse_receipt_id == WarehouseReceipt.id)
+        .join(Submission, Submission.inbound_receipt_id == InboundReceiptLine.inbound_receipt_id)
+        .where(Submission.purchase_order_id == po_id, InboundReceiptLine.inbound_receipt_id == inbound_id,
+               WarehouseReceipt.purchase_order_id == po_id,
+               WarehouseReceipt.shipment_id.is_(None)).order_by(WarehouseReceipt.id)))
+    if not rows or (dispatch_line_id is not None and not any(r.dispatch_line_id == dispatch_line_id for r in rows)):
+        abort(404)
+    live = current_unallocated_by_inventory(rows)
+    good = sum(row.accepted_qty for row in rows)
+    damage = sum(row.damage_qty for row in rows)
+    pending = sum(int(live.get(row.inventory_receipt_id, 0)) for row in rows)
+    inbound = db.session.get(InboundReceipt, inbound_id)
+    sources = {row.dispatch_line_id for row in rows if row.dispatch_line_id}
+    selected = None
+    if len(sources) == 1:
+        source = local_dispatch_receipt_values(po_ids=(po_id,)).subquery("saved_dispatch")
+        selected = db.session.scalar(select(source.c.dispatch_line_id)
+            .where(source.c.dispatch_line_id.in_(sources), source.c.remaining > 0))
+    return dict(committed=True, inbound_receipt_id=str(inbound_id), receipt_ref=inbound.receipt_ref,
+        receipt_ids=[str(row.id) for row in rows], receipt_refs=[row.receipt_ref for row in rows],
+        good_qty=str(good), damage_qty=str(damage), allocated_qty=str(good-pending), pending_qty=str(pending),
+        next_url=url_for("local_factory_receiving.local_order_details", po_id=po_id, saved=inbound_id,
+                         dispatch_line_id=selected),
+        message=f"Saved {inbound.receipt_ref} · {good:,} good · {damage:,} damaged · {good-pending:,} allocated · {pending:,} pending allocation")
+
+
+@bp.get("/<int:po_id>/submission/<key>")
+@login_required
+@view_required
+def receipt_submission(po_id, key):
+    """Resolve an uncertain POST by the exact original operation, PO and actor."""
+    from ..procurement.confirmation_rules import idempotency_key
+    try:
+        local_receiving_po(current_user, po_id)
+        key = idempotency_key(key)
+    except PermissionError:
+        abort(403)
+    except ValueError:
+        abort(404)
+    inbound_id = db.session.scalar(select(Submission.inbound_receipt_id).where(
+        Submission.purchase_order_id == po_id, Submission.actor_id == current_user.id, Submission.request_key == key))
+    response = jsonify(ok=True, **(_receipt_summary(po_id, inbound_id) if inbound_id else {"committed": False}))
+    response.cache_control.no_store = True
+    return response
+
+
+def _query_identity(field):
+    if field not in request.args:
+        return None
+    try:
+        return exact_qty(request.args[field], field, positive=True)
+    except ValueError:
+        abort(404)
 
 
 @bp.get("/<int:po_id>")
@@ -114,32 +187,40 @@ def local_order_details(po_id):
     except PermissionError:abort(403)
     q=request.args.get("q", "").strip()[:300]
     stmt=local_receiving_lines_statement(po_ids=(po.id,)).options(joinedload(PurchaseOrderLine.item))
-    selected_dispatch_id=request.args.get("dispatch_line_id",type=int)
+    saved_id = _query_identity("saved")
+    selected_dispatch_id = _query_identity("dispatch_line_id")
+    saved = _receipt_summary(po.id, saved_id, dispatch_line_id=selected_dispatch_id) if saved_id else None
+    selected = None
     if selected_dispatch_id is not None:
         available_sources=local_dispatch_receipt_values(po_ids=(po.id,)).subquery("selected_receiving_dispatch")
-        selected_line=db.session.scalar(select(available_sources.c.line_id).where(
-            available_sources.c.dispatch_line_id==selected_dispatch_id,available_sources.c.remaining>0))
-        if selected_line is None:abort(404)
-        stmt=stmt.where(PurchaseOrderLine.id==selected_line)
+        # Selection is identity-based. A zero balance closes entry, never the receipt history.
+        selected = db.session.execute(select(available_sources).where(
+            available_sources.c.dispatch_line_id == selected_dispatch_id,
+            available_sources.c.line_id.in_(stmt.with_only_columns(PurchaseOrderLine.id)
+                .where(PurchaseOrderLine.item_id == available_sources.c.item_id).correlate(available_sources)))).one_or_none()
+        if selected is None:
+            abort(404)
+        stmt=stmt.where(PurchaseOrderLine.id==selected.line_id)
     if q:
         needle="%"+q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
-        stmt=stmt.where(or_(Item.item_code.ilike(needle,escape="\\"),Item.item_name.ilike(needle,escape="\\"),Item.nupco_code.ilike(needle,escape="\\")))
+        stmt=stmt.where(or_(PurchaseOrderLine.id.in_(life_line_search(q)), Item.item_code.ilike(needle,escape="\\"),Item.item_name.ilike(needle,escape="\\"),Item.nupco_code.ilike(needle,escape="\\")))
     page=paginate(stmt.order_by(PurchaseOrderLine.id),request.args.get("page",1),per_page=10)
     ids=[line.id for line in page.items]
-    values=_values()
+    values=local_receiving_capacity_statement(line_ids=ids,po_ids=(po.id,)).subquery("page_receiving_values")
     balances={int(row.line_id):row for row in db.session.execute(select(values).where(values.c.line_id.in_(ids)))} if ids else {}
     dispatch_options={}
     if ids:
         sources=local_dispatch_receipt_values(line_ids=ids,po_ids=(po.id,)).subquery("page_dispatch_sources")
         ranked=select(sources,func.row_number().over(partition_by=sources.c.line_id,
             order_by=(sources.c.dispatch_date,sources.c.dispatch_id,sources.c.dispatch_line_id)).label("position"))
+        if selected is not None:
+            ranked=ranked.where(sources.c.dispatch_line_id == selected_dispatch_id)
         ranked=ranked.where(sources.c.remaining>0).subquery("ranked_dispatch_sources")
         for row in db.session.execute(select(ranked).where(or_(ranked.c.position<=11,
                 ranked.c.dispatch_line_id==selected_dispatch_id)).order_by(ranked.c.line_id,ranked.c.position)):
             dispatch_options.setdefault(int(row.line_id),[]).append({"id":str(row.dispatch_line_id),
                 "dispatch_ref":row.dispatch_ref,"dispatch_date":row.dispatch_date.isoformat(),"remaining_qty":str(row.remaining)})
-    from SIERRA_HEALTHCARE.app.modules.procurement.dispatch_batches import local_batch_payloads
-    dispatch_batches = local_batch_payloads(int(source['id']) for sources in dispatch_options.values() for source in sources)
+    dispatch_batches = outstanding_dispatch_lots(int(source['id']) for sources in dispatch_options.values() for source in sources)
     for sources in dispatch_options.values():
         if selected_dispatch_id is not None:
             sources.sort(key=lambda source:source['id']!=str(selected_dispatch_id))
@@ -154,8 +235,9 @@ def local_order_details(po_id):
     rows=[{"id":str(line.id),"line_number":line.line_number,"item_name":line.item.item_name,"item_code":line.item.item_code,
         "nupco_code":line.item.nupco_code,"ordered_qty":str(line.ordered_qty),
         "confirmed_qty":str(balances[line.id].confirmed) if line.id in balances else None,
-        "received_qty":str(balances[line.id].received) if line.id in balances else "0",
-        "remaining_qty":str(balances[line.id].remaining) if line.id in balances else "0",
+        "received_qty":str(selected.received if selected else (balances[line.id].received if line.id in balances else 0)),
+        "remaining_qty":str((min(selected.remaining,balances[line.id].remaining) if selected else balances[line.id].remaining)
+            if line.id in balances else 0),
         "requires_dispatch":bool(balances[line.id].requires_dispatch) if line.id in balances else False,
         "selected_dispatch_id":str(selected_dispatch_id) if selected_dispatch_id else None,
         "dispatch_options":dispatch_options.get(line.id,[])[:10],
@@ -169,30 +251,88 @@ def local_order_details(po_id):
         # this canonical dispatch's partial receiving history.
         history_stmt=history_stmt.where(WarehouseReceipt.dispatch_line_id==selected_dispatch_id)
     history=paginate(history_stmt
-        .options(joinedload(WarehouseReceipt.dispatch))
+        .options(joinedload(WarehouseReceipt.dispatch), joinedload(WarehouseReceipt.damage_report))
         .order_by(WarehouseReceipt.created_at.desc(),WarehouseReceipt.id.desc()),
         request.args.get("history_page",1),per_page=10)
-    can_receive=module_permissions(current_user,"warehouse_receipt").edit and po.status!="CANCELLED"
+    receipt_lines = {row.receipt_id: row for row in db.session.execute(
+        select(receipt_lineage.c.receipt_id, receipt_lineage.c.line_id, Item.item_name, Item.item_code)
+        .join(PurchaseOrderLine, PurchaseOrderLine.id == receipt_lineage.c.line_id)
+        .join(Item, Item.id == PurchaseOrderLine.item_id)
+        .where(receipt_lineage.c.receipt_id.in_([r.id for r in history.items])))} if history.items else {}
+    refs = life_line_references(set(ids).union(r.line_id for r in receipt_lines.values()))
+    supplier_ref = supplier_references((po.id,)).get(po.id, "—")
+    for row in rows:
+        row["life_line_reference"] = refs.get(int(row["id"]))
+    receipts = []
+    for r in history.items:
+        info = receipt_lines[r.id]
+        receipts.append(dict(id=str(r.id), receipt_ref=r.receipt_ref, po_ref=po.po_ref,
+            purchase_order_line_id=str(info.line_id), life_line_reference=refs.get(info.line_id),
+            item_name=info.item_name, item_code=info.item_code,
+            dispatch_id=str(r.dispatch_id) if r.dispatch_id else None,
+            dispatch_line_id=str(r.dispatch_line_id) if r.dispatch_line_id else None,
+            dispatch_ref=r.dispatch.dispatch_ref if r.dispatch else None,
+            shipment_qty=str(selected.dispatched) if selected else None,
+            good_qty=str(r.accepted_qty), damage_qty=str(r.damage_qty), missing_qty=str(r.missing_qty),
+            damage_ref=r.damage_report.damage_ref if r.damage_report else None, batch=r.batch,
+            mfg_date=str(r.mfg_date), exp_date=str(r.exp_date), received_at=r.created_at.isoformat(), received_date=format_business_date(r.created_at),
+            sfda_status_label=sfda_status_label(r.sfda_status),
+            inventory_receipt_id=str(r.inventory_receipt_id) if r.inventory_receipt_id else None))
+    can_receive = (module_permissions(current_user,"warehouse_receipt").edit and po.status!="CANCELLED"
+                   and any(int(row["remaining_qty"]) > 0 for row in rows))
+    is_managed = bool(managed(po.id))
+    request_key = uuid4().hex
+    history_url = url_for("local_factory_receiving.local_order_details",po_id=po.id,
+        q=q or None,page=page.page,history_page=history.page,dispatch_line_id=selected_dispatch_id,
+        _anchor="localReceiptHistory")
     if request.args.get("format")=="json":
-        receipt_line_map={int(row.receipt_id):int(row.line_id) for row in db.session.execute(select(receipt_lineage)
-            .where(receipt_lineage.c.receipt_id.in_([receipt.id for receipt in history.items])))} if history.items else {}
-        return jsonify(ok=True,destination=destination_value,po={"id":str(po.id),"po_ref":po.po_ref,"can_receive":can_receive},lines=rows,
-            page=page.page,pages=page.pages,total=page.total,per_page=10,
-            receipt_history={"page":history.page,"pages":history.pages,"total":history.total,
-                "per_page":history.per_page,"has_next":history.has_next,"has_prev":history.has_prev,
-                "full_details_url":url_for("local_factory_receiving.local_order_details",po_id=po.id,
-                    q=q or None,page=page.page,history_page=history.page,dispatch_line_id=selected_dispatch_id,
-                    _anchor="localReceiptHistory")},
-            receipts=[{"id":str(row.id),"receipt_ref":row.receipt_ref,"purchase_order_line_id":str(receipt_line_map[row.id]),
-                "dispatch_id":str(row.dispatch_id) if row.dispatch_id else None,
-                "dispatch_line_id":str(row.dispatch_line_id) if row.dispatch_line_id else None,
-                "good_qty":str(row.accepted_qty),"damage_qty":str(row.damage_qty),"batch":row.batch,
-                "mfg_date":str(row.mfg_date),"exp_date":str(row.exp_date),"inventory_receipt_id":str(row.inventory_receipt_id) if row.inventory_receipt_id else None}
-                for row in history.items])
-    from ..procurement.factory_progress import managed
+        payload = dict(ok=True,destination=destination_value,
+            po=dict(id=str(po.id),po_ref=po.po_ref,supplier_reference=supplier_ref,can_receive=can_receive),
+            lines=rows,page=page.page,pages=page.pages,total=page.total,per_page=10,
+            receipt_history=dict(page=history.page,pages=history.pages,total=history.total,
+                per_page=history.per_page,has_next=history.has_next,has_prev=history.has_prev,full_details_url=history_url),
+            receipts=receipts)
+        if selected and rows:
+            line = rows[0]
+            options = line["dispatch_options"]
+            lots = options[0]["batches"] if options else []
+            if not lots and not is_managed and int(line["remaining_qty"]):
+                # Older direct deliveries predate dispatched lots and require manual batch entry.
+                payload["legacy_url"] = url_for("local_factory_receiving.local_order_details",
+                    po_id=po.id, dispatch_line_id=selected_dispatch_id, legacy=1)
+            else:
+                open_line = bool(can_receive and lots)
+                status = ("Received" if not selected.remaining else
+                          "Awaiting Receipt" if lots and int(line["remaining_qty"]) else "No eligible batch")
+                payload["shipment"] = dict(kind="local_factory", id=str(selected_dispatch_id),
+                    actor_id=str(current_user.id),po_id=str(po.id),po_ref=po.po_ref,supplier_reference=supplier_ref,
+                    life_line_reference=line["life_line_reference"],supplier=po.supplier_name_snapshot or "Sierra Life",
+                    shipment_ref=selected.dispatch_ref,dispatch_ref=selected.dispatch_ref,
+                    shipment_qty=str(selected.dispatched),good_received_qty=str(selected.good),
+                    damage_qty=str(selected.received-selected.good),remaining_qty=line["remaining_qty"],
+                    receiving_status_label=status, can_receive=open_line, allow_partial=True,
+                    fully_accounted=not int(line["remaining_qty"]),sfda_selection_required=open_line,
+                    receipt_sfda_status_label=receipts[0]["sfda_status_label"] if receipts else None,
+                    warehouses=[dict(id=str(pk),code=code,name=name) for pk,code,name in db.session.execute(
+                        select(Warehouse.id,Warehouse.warehouse_code,Warehouse.warehouse_name)
+                        .where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code,Warehouse.id))] if open_line else [],
+                    warehouse_id=destination_value["id"] if destination_value else None,
+                    lines=[dict(**line,po_ref=po.po_ref,can_receive=open_line,batches=lots,
+                        shipment_qty=str(selected.dispatched),good_received_qty=str(selected.good),receiving_status_label=status)],
+                    receipts=receipts,history_url=history_url,request_key=request_key,
+                    receive_url=url_for("local_factory_receiving.receive_local_order",po_id=po.id))
+        response = jsonify(payload)
+        response.cache_control.no_store = True
+        return response
     today,yesterday,tomorrow=business_date_bounds()
-    return render_template("warehouse_receipts/local_factory_details.html",po=po,line_page=page,lines=rows,history_page=history,
-        q=q,can_receive=can_receive,destination=destination_value,request_key=uuid4().hex,mfg_max=(today if managed(po.id) else yesterday).isoformat(),exp_min=tomorrow.isoformat(),
+    # Maintain the pre-dispatch workflow only for legacy unbatched deliveries.
+    use_shared = (is_managed or (selected is not None and (not int(selected.remaining) or bool(dispatch_batches)))
+                  or bool(rows) and all(line["requires_dispatch"] and all(src["batches"] for src in line["dispatch_options"])
+                                        for line in rows))
+    return render_template("warehouse_receipts/local_life_details.html" if use_shared else "warehouse_receipts/local_factory_details.html",
+        po=po,line_page=page,lines=rows,history_page=history,receipts=receipts,selected=selected,saved=saved,
+        supplier_ref=supplier_ref,q=q,can_receive=can_receive,destination=destination_value,request_key=request_key,
+        mfg_max=(today if is_managed else yesterday).isoformat(),exp_min=tomorrow.isoformat(),
         pagination_args={"po_id":po.id,"q":q,"dispatch_line_id":selected_dispatch_id},
         history_args={"po_id":po.id,"q":q,"page":page.page,"dispatch_line_id":selected_dispatch_id})
 
@@ -202,11 +342,11 @@ def local_order_details(po_id):
 @edit_required
 def receive_local_order(po_id):
     value=request.get_json(silent=True) or {}
+    if not isinstance(value, dict):
+        return jsonify(ok=False, message="Invalid receipt submission."), 400
     try:
         result=receive_local_factory_lines(po_id=po_id,actor_id=current_user.id,warehouse_id=value.get("warehouse_id"),
             sfda_status=value.get("sfda_status"),lines=value.get("lines"),request_key=value.get("request_key"))
-        return jsonify(ok=True,replayed=result.replayed,inbound_receipt_id=str(result.inbound_receipt.id),
-            receipt_ref=result.inbound_receipt.receipt_ref,receipt_ids=[str(value) for value in result.receipt_ids],
-            message=("This receipt was already committed." if result.replayed else f"Local goods received: {result.inbound_receipt.receipt_ref}."))
+        return jsonify(ok=True, replayed=result.replayed, **_receipt_summary(po_id,result.inbound_receipt.id))
     except PermissionError as exc:return jsonify(ok=False,message=str(exc)),403
     except WarehouseReceiptValidationError as exc:return jsonify(ok=False,message=str(exc)),400

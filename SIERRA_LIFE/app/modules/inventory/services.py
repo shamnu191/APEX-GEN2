@@ -448,12 +448,15 @@ def normalize_allocations(
             quantity = _parse_integer_quantity(row.get("quantity"), f"Storage allocation row {index} quantity")
         parsed.append((location_id, quantity))
 
+    from ..warehouses.destinations import protected_quarantine
     locations = _load_locations({location_id for location_id, _ in parsed})
     normalized: list[NormalizedAllocation] = []
     for location_id, quantity in parsed:
         location = locations.get(location_id)
         if location is None:
             raise InventoryValidationError("Selected location is invalid.")
+        if protected_quarantine(location.warehouse):
+            raise InventoryValidationError('Select a physical warehouse outside protected quarantine.')
         location_label = location_display_name(location)
         if not location.is_active and location_id not in existing_location_ids:
             raise InventoryValidationError(f"Selected location {location_label} is inactive.")
@@ -753,7 +756,8 @@ def relocate_inventory_location(
         destination_location = locations.get(destination_id)
         if source_location is None:
             raise InventoryValidationError("The source location no longer exists. Refresh and try again.")
-        if destination_location is None or not destination_location.is_active:
+        from ..warehouses.destinations import protected_quarantine
+        if destination_location is None or not destination_location.is_active or protected_quarantine(destination_location.warehouse):
             raise InventoryValidationError("Destination location is no longer active.")
         if not source_location.is_active:
             raise InventoryValidationError("The source location is no longer active. Refresh and try again.")
@@ -1058,7 +1062,7 @@ def _refresh_inbound_allocation_status(inbound: InboundReceipt) -> str:
     good_lines=[line for line in (inbound.lines or []) if int(line.good_qty or 0)>0]
     if not good_lines:
         inbound.status=INBOUND_ALLOCATED; inbound.updated_at=utcnow(); return inbound.status
-    if inbound.source_type == INBOUND_SOURCE_PURCHASE:
+    if inbound.source_type in (INBOUND_SOURCE_PURCHASE, "RAW_TRANSFER"):
         batches=[batch for line in good_lines for batch in (line.batches or [])]
         receipt_ids=[int(batch.inventory_receipt_id) for batch in batches if batch.inventory_receipt_id is not None]
         original=sum(int(line.good_qty or 0) for line in good_lines)
@@ -1640,6 +1644,8 @@ def allocate_inbound_line(
                     PurchaseOrderDispatchLine.purchase_order_line_id == line.purchase_order_line_id,
                     PurchaseOrderDispatchLine.item_id == line.item_id,
                     PurchaseOrderDispatch.id == WarehouseReceipt.dispatch_id,
+                    or_(PurchaseOrderDispatch.purchase_order_id.is_(None),
+                        PurchaseOrderDispatch.purchase_order_id == inbound.purchase_order_id),
                     PurchaseOrderDispatch.transport_mode == "LOCAL",
                     InventoryReceipt.dispatch_id == WarehouseReceipt.dispatch_id,
                     True if inbound.dispatch_id is None else WarehouseReceipt.dispatch_id == inbound.dispatch_id,
@@ -1692,7 +1698,29 @@ def allocate_inbound_line(
         # Purchase Good Qty now enters canonical Inventory immediately at the
         # Warehouse's protected Unallocated position. Pending Allocation therefore
         # moves the still-available source stock; it must never create a second lot.
-        if inbound.source_type == INBOUND_SOURCE_PURCHASE and existing_batches and all(batch.inventory_receipt_id is not None for batch in existing_batches):
+        if inbound.source_type == "RAW_TRANSFER":
+            from sqlalchemy import text as raw_sql
+            verified = db.session.scalar(raw_sql("""
+                SELECT count(*) FROM raw_parts p
+                JOIN raw_receipts r ON r.id=p.receipt_id
+                JOIN raw_lots t ON t.id=p.lot_id AND t.dispatch_id=r.dispatch_id
+                JOIN raw_lines l ON l.id=t.line_id
+                JOIN raw_requests q ON q.id=l.request_id
+                JOIN raw_links m ON m.healthcare_item_id=l.healthcare_item_id AND m.life_item_id=t.life_item_id
+                    AND m.healthcare_instance=q.healthcare_instance AND m.unit_code=l.unit_code
+                JOIN inbound_receipt_batches b ON b.inbound_receipt_line_id=p.inbound_line_id
+                    AND b.inventory_receipt_id=p.inventory_receipt_id AND b.quantity=p.good
+                JOIN inventory_receipts i ON i.id=b.inventory_receipt_id AND i.item_id=t.life_item_id
+                JOIN items x ON x.id=i.item_id
+                JOIN item_measurement_units u ON u.id=x.uom_id AND u.code=m.unit_code AND u.kind='STANDARD'
+                JOIN flow_item f ON f.item_id=x.id AND f.kind='RAW'
+                WHERE r.inbound_id=:doc AND p.inbound_line_id=:line AND t.life_item_id=:item
+                    AND i.batch=t.batch AND i.mfg_date=t.mfg_date AND i.exp_date=t.exp_date
+                    AND b.batch=t.batch AND b.mfg_date=t.mfg_date AND b.exp_date=t.exp_date
+                    AND p.good=:qty"""), dict(doc=inbound.id,line=line.id,item=line.item_id,qty=line.good_qty))
+            if verified != 1 or len(existing_batches) != 1:
+                raise InventoryValidationError("Check the original Healthcare dispatch and raw receipt linkage.")
+        if inbound.source_type in (INBOUND_SOURCE_PURCHASE, "RAW_TRANSFER") and existing_batches and all(batch.inventory_receipt_id is not None for batch in existing_batches):
             if placement_token:
                 from uuid import UUID
                 try:
