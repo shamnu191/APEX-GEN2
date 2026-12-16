@@ -62,7 +62,6 @@ body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-style-modern{
  display:flex!important;height:74px;min-height:74px;flex-wrap:nowrap;column-gap:clamp(7px,1vw,17px);
 }
 body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading{order:0;flex:0 1 clamp(230px,31vw,455px);min-width:0}
-body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .ref-search{order:2;flex:0 1 220px;min-width:95px;max-width:220px;margin-left:0}
 body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .topbar-actions{order:3;flex:none}
 body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{
  order:1;position:relative;top:auto;left:auto;right:auto;transform:none;z-index:110;
@@ -152,7 +151,6 @@ body.aurora-ui .apex-launcher-preview[data-design="modern"] .aurora-launcher-tri
 body.aurora-ui .apex-launcher-preview[data-design="modern"] .aurora-launcher-modern-shape{width:310px;height:61px;top:auto;bottom:-15px}
 @media(max-width:1240px){
  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading{flex:0 1 clamp(190px,28vw,345px)}
- body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .ref-search{flex:0 1 160px;max-width:160px}
  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{flex:1 1 185px;min-width:160px}
  body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-trigger{flex-basis:184px;width:184px;min-width:160px;padding:0 7px;gap:8px}
  body.aurora-ui .topbar .aurora-launcher-control[data-design="modern"] .aurora-launcher-modern-shape{width:288px}
@@ -162,7 +160,6 @@ body.aurora-ui .apex-launcher-preview[data-design="modern"] .aurora-launcher-mod
  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-header-leading{order:0;flex:1 1 200px;max-width:none}
  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .topbar-actions{order:1}
  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{order:2;flex:1 1 165px;min-width:152px}
- body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .ref-search{order:3;flex:1 1 160px;max-width:none;min-width:85px}
  body.aurora-ui .aurora-launcher{inset-block-start:calc(var(--aurora-frame,7px) + 116px);max-height:calc(100dvh - 134px)}
  body.aurora-ui .aurora-launcher-toolbar{grid-template-columns:minmax(0,1fr) 34px;gap:10px}
  body.aurora-ui .aurora-launcher-toolbar .aurora-launcher-search{grid-column:1 / -1;grid-row:2;margin:0}
@@ -269,4 +266,96 @@ body.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher{
 }
 @media(max-width:620px){
  body.apex-ref-ui.aurora-ui .topbar.apex-launcher-style-modern .aurora-launcher-control[data-design="modern"]{height:42px}
+}
+
+/* The Tabs toggle is the first action next to the workspace switcher. */
+#apexTabsToggle[hidden],#apexWorkspaceTabs[hidden]{display:none!important}
+#apexTabsToggle{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;white-space:nowrap;cursor:pointer;font:inherit;line-height:1}
+#apexTabsToggle svg{display:block;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+#apexTabsToggle:focus-visible{outline:2px solid #7269c9;outline-offset:2px}
+#apexTabsToggle{position:relative;flex:none;width:auto;height:34px;padding:0 10px;gap:7px;border-radius:10px;background:linear-gradient(165deg,#f7f8ff,#f0f1fc);border:1px solid #d9dcf5;font-weight:700;color:#504898;font-size:12px;box-shadow:0 2px 4px #494eab08}
+#apexTabsToggle>svg:first-child{width:17px;height:17px}
+#apexTabsCount{font-size:10.5px;line-height:18px;height:18px;min-width:18px;padding:0 4px;border-radius:6px;background:#e2e4fb;color:#5d56a2}
+#apexTabsToggle .chev{width:13px;height:13px;transition:transform .16s}
+#apexTabsToggle:hover{border-color:#a8abe6;background:#e9ecff}
+#apexTabsToggle[aria-expanded=true]{color:white;background:#655bb6;border-color:#5d54ab;box-shadow:0 3px 8px #4f489327}
+#apexTabsToggle[aria-expanded=true] .chev{transform:rotate(180deg)}
+#apexTabsToggle[aria-expanded=true] #apexTabsCount{background:#ffffff35;color:white}
+#apexTabsToggle .chev{stroke-width:2.1}
+#apexTabsCount{text-align:center;box-sizing:border-box;font-variant-numeric:tabular-nums}
+@media(max-width:1300px){
+ #apexTabsToggle{height:31px;gap:5px;padding-inline:7px}
+ #apexTabsToggle .chev{display:none}
+}
+@media(max-width:1080px){
+ #apexTabsToggle>svg:first-child{display:none}
+}
+@media(max-width:450px){
+ #apexTabsToggle{height:30px;padding-inline:5px;gap:4px;font-size:11px}
+}
+@media(max-width:345px){#apexTabsCount{display:none}}
+@media(prefers-reduced-motion:reduce){#apexTabsToggle .chev{transition:none}}
+@media print{#apexWorkspaceTabs,#apexTabsToggle{display:none!important}}
+
+/* Center the launcher in the header. Equal flex bases keep its midpoint
+   independent of the breadcrumb, tab count and profile name. */
+body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .aurora-header-leading,
+body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .topbar-actions{
+ flex:1 1 0;min-width:0;
+}
+body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .topbar-actions{
+ justify-content:flex-end;order:3;
+}
+body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .aurora-launcher-control[data-position="center"]{
+ position:relative;top:auto;left:auto;transform:none;order:1;flex:none;
+ width:275px;min-width:0;max-width:none;margin:0;justify-content:center;
+}
+body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .aurora-launcher-control[data-design="classic"]{
+ width:82px;
+}
+body.aurora-ui .topbar.apex-launcher-pos-center :is(.profile-chip-link,.profile-copy,.profile-copy strong){
+ min-width:0;
+}
+body.aurora-ui .topbar.apex-launcher-pos-center .profile-copy strong{
+ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+body.aurora-ui .topbar.apex-launcher-pos-center .profile-chip .avatar{flex:none}
+body.aurora-ui .topbar.apex-launcher-pos-center .profile-chip-link{min-width:33px}
+body.aurora-ui .topbar.apex-launcher-pos-center .notification-bell-wrap{flex:0 0 42px;display:flex;align-items:center}
+@media(min-width:921px){
+ body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-pos-center{flex-wrap:nowrap}
+}
+@media(max-width:1240px){
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .aurora-launcher-control[data-design="modern"]{width:252px}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .topbar-actions{gap:8px}
+}
+@media(max-width:1090px){
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .profile-chip-chevron{display:none}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .topbar-actions{gap:6px}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .workspace-switch-button{padding-inline:7px;gap:4px}
+}
+@media(min-width:921px) and (max-width:1020px){
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .workspace-profile-dropdown{max-width:125px}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .workspace-profile-button>span{overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:920px){
+ /* Keep the launcher centered across the full second row on narrow screens. */
+ body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-pos-center{
+  height:auto;min-height:0;flex-wrap:wrap;row-gap:4px;padding-block:4px 0;
+ }
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .topbar-actions{order:1;flex:none;width:auto}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .aurora-launcher-control[data-position="center"]{
+  order:2;flex:0 0 100%;width:100%;
+ }
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .aurora-launcher-control[data-design="classic"]{padding-bottom:6px}
+}
+@media(max-width:540px){
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .workspace-profile-button>span{display:none}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .workspace-profile-menu{left:auto;right:0}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .workspace-brand{flex:0 1 auto;min-width:0;gap:5px}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .workspace-brand strong{white-space:normal;font-size:10px}
+}
+@media(max-width:390px){
+ body.apex-ref-ui.aurora-ui .topbar.aurora-topbar.apex-launcher-pos-center{padding-inline:8px;column-gap:5px}
+ body.apex-ref-ui.aurora-ui .topbar.apex-launcher-pos-center .topbar-actions{gap:4px}
 }

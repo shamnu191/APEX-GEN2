@@ -393,8 +393,9 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
                     message=f"{remaining:,} pcs from local PO {po.po_ref} are pending placement at {warehouse.warehouse_code} - Unallocated.",
                     source_type="INVENTORY", source_id=pending_line.id, target_action="PENDING_ALLOCATION",
                     event_key=f"warehouse-pending-allocation:{pending_line.id}", reference=inbound.receipt_ref)
+        result = LocalReceiptResult(inbound, tuple(int(row.id) for row in created))
         db.session.commit()
-        return LocalReceiptResult(inbound, tuple(int(row.id) for row in created))
+        return result
     except (WarehouseReceiptValidationError, PermissionError):
         db.session.rollback(); raise
     except InventoryValidationError as exc:

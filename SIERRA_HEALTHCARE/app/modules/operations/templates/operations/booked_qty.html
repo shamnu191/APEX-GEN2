@@ -30,7 +30,7 @@
         <div class="ops-popover-actions ops-booking-columns-actions"><button class="btn btn-ghost btn-small" type="button" id="opsBookingColumnsDefault">Default</button><button class="btn btn-primary btn-small" type="button" id="opsBookingColumnsDone">Done</button></div>
       </div>
     </div>
-    <a class="btn btn-secondary ops-booking-action" data-excel-export-choice href="{{ url_for('operations.export_bookings', **schedule_query_args) }}">Export Excel</a>
+    <a data-apex-list-report="operations.export_bookings" class="btn btn-secondary ops-booking-action" data-excel-export-choice href="{{ url_for('operations.export_bookings', **schedule_query_args) }}">Export Excel</a>
   </div>
 </section>
 

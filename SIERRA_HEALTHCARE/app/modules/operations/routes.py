@@ -143,7 +143,7 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
 
 def _query_state() -> dict:
     keys = (
-        "home_filter", "q", "po_status", "line_status", "item_type", "area", "type", "po_type_id", "marketplace_asn_po", "hospital", "delivery_location", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
+        "home_filter", "q", "po_status", "line_status", "item_type", "area", "facility_name", "type", "po_type_id", "marketplace_asn_po", "hospital", "delivery_location", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
         "supervisor", "med_rep", "update_from", "update_to", "sort", "dir",
     )
     state = {key: request.args.get(key, "").strip() for key in keys}
@@ -2033,10 +2033,18 @@ def _booking_export_status(status: str) -> str:
 @login_required
 @booking_view_required
 def export_bookings():
+    from apex_runtime.report_filters import validate
+    validate(dates=('created_from', 'created_to', 'delivery_from', 'delivery_to', 'schedule_from', 'schedule_to'))
     from .schedule_queries import (schedule_parent_export_rows, schedule_asn_export_rows,
                                    schedule_booking_export_statement, source_request, normalize_schedule_tab)
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.delivery_timing import finalized_delivery_window
+    from .schedule_queries import SCHEDULE_TABS, SCHEDULE_STATUS_LABELS, normalized_schedule_status
+    validate(choices={'tab': dict(SCHEDULE_TABS)})
     state = _booking_query_state()
+    for field in ('status', 'cf_status'):
+        code = normalized_schedule_status(state.get(field))
+        if code and code != 'ALL' and code not in SCHEDULE_STATUS_LABELS:
+            abort(400, description='Choose a valid Delivery Schedule status.')
     state['tab'] = normalize_schedule_tab(state)
     bookings = db.session.execute(
         schedule_booking_export_statement(state=state, user=current_user).execution_options(stream_results=True, max_row_buffer=1000)

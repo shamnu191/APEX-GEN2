@@ -12,7 +12,7 @@ QUANTITY_ORDER = ('ordered', 'invoiced', 'requested', 'on_hold', 'booked', 'rema
 _REVISION_KEY = '_sales_po_quantity_order'
 _REVISION = 1
 _LINE_REVISION_KEY = '_sales_po_line_column'
-_LINE_REVISION = 1
+_LINE_REVISION = 2
 
 
 def needs_reconciliation(row, table_key):
@@ -44,6 +44,11 @@ def reconcile_columns(row, table_key, definition, columns):
         quantities = [key for key in QUANTITY_ORDER if key in order]
         for position, key in zip(quantity_slots, quantities):
             order[position] = key
+    # Replace the old PO Type slot in existing layouts without discarding
+    # personal ordering. After the next save the user's own positions apply.
+    if formatting.get(_LINE_REVISION_KEY) != _LINE_REVISION and 'schedule_date' in order and 'item' in order:
+        order.remove('schedule_date')
+        order.insert(order.index('item') + 1, 'schedule_date')
     # The new required PO Line occupies its own fixed slot before Item. Existing
     # item widths/formatting and all other relative positions survive the split;
     # a previously reconciled user's quantity order is never reset again.

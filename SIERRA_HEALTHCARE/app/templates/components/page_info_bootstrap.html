@@ -2,9 +2,7 @@
 <script id="apexPageInfoConfiguration" type="application/json">{{ page_info_configuration|tojson }}</script>
 <script>
 (()=>{'use strict';const config=JSON.parse(document.getElementById('apexPageInfoConfiguration').textContent);
-const key='apex.pageInfo.v1:'+config.workspace+':'+config.user_id+':'+config.identity;
-try{const cached=JSON.parse(localStorage.getItem(key)||'null');if(cached&&cached.version===config.version&&cached.visible===config.visible)config.visible=cached.visible;
-localStorage.setItem(key,JSON.stringify({version:config.version,visible:config.visible}));}catch(_){}
+config.visible=false;
 window.APEX_PAGE_INFO_CONFIG=config;document.documentElement.dataset.pageInfoEnabled=String(config.initial_enabled!==false);document.documentElement.dataset.pageInfoVisible=String(config.visible);
 })();
 </script>

@@ -11,7 +11,7 @@
     {% if editable and not fg %}<a id="ff-add-{{kind}}" data-master-open class="btn btn-primary ff-btn" href="{{url_for('flow.master_details',kind=kind)}}">＋ {{tr('Add material','إضافة مادة')}}</a>
     <button type="button" id="ff-toggle-import" class="ff-secondary" aria-controls="ff-file-wrapper" aria-expanded="false">{{tr('Upload Excel','رفع إكسل')}}</button>{% endif %}
     {% if not fg %}<a id="ff-template-{{kind}}" class="ff-secondary" href="{{url_for('flow.master_download',kind=kind,mode='template')}}">{{tr('Template','القالب')}}</a>{% endif %}
-    {% if state != 'unclassified' %}<a id="ff-export-{{kind}}" class="ff-secondary" href="{{url_for('flow.master_download',kind=kind,mode='export',q=request.args.get('q',''),status=state,line_id=request.args.get('line_id',''),bom=request.args.get('bom',''),sort=request.args.get('sort',''))}}">{{tr('Download Excel','تنزيل إكسل')}}</a>{% endif %}
+    {% if state != 'unclassified' %}<a data-apex-list-report="flow.master_download" id="ff-export-{{kind}}" class="ff-secondary" href="{{url_for('flow.master_download',kind=kind,mode='export',q=request.args.get('q',''),status=state,line_id=request.args.get('line_id',''),bom=request.args.get('bom',''),sort=request.args.get('sort',''))}}">{{tr('Download Excel','تنزيل إكسل')}}</a>{% endif %}
   </div>
   {% if editable and not fg %}{% include 'flow/master_upload.html' %}{% endif %}
   <div id="ff-master-issues">

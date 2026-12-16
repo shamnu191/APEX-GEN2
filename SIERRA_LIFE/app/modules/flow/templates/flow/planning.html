@@ -83,7 +83,7 @@
    <label class="cal-cell">{{ tr('Order or product','الطلب أو المنتج') }}<input name="q" type="search" value="{{ term }}" maxlength="100"></label>
    <button class="ff-btn" type="submit">{{ tr('Search','بحث') }}</button>
    <a class="ff-btn ff-secondary" href="{{ url_for('flow.production_schedule_history') }}">{{ tr('Reset','إعادة ضبط') }}</a>
-   <a class="ff-btn ff-secondary" href="{{ link(export=1) }}">{{ tr('Export Excel','تصدير إكسل') }}</a>
+   <a data-apex-list-report="planning" class="ff-btn ff-secondary" href="{{ link(export=1) }}">{{ tr('Export Excel','تصدير إكسل') }}</a>
  </form>
  {% if truncated %}<div class="ff-error">{{ tr('Showing the first 1,000 slots. Narrow the date range or select a line.','يتم عرض أول ١٠٠٠ موعد. قلص الفترة أو اختر خطاً.') }}</div>{% endif %}
  <div class="cal-lines" id="planning-grid">

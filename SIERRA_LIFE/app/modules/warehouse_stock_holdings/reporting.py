@@ -23,8 +23,8 @@ SORTS = ("date", "reference", "held_for", "items", "original", "remaining", "sta
 def holding_filter_values(args):
     result = {key: str(args.get(key) or "").strip()[:255] for key in ("q", "reference", "held_for", "date_from", "date_to")}
     result["status"] = str(args.get("status") or "").strip().upper()
-    if result["status"] not in STATES:
-        result["status"] = ""
+    if result["status"] and result["status"] not in STATES:
+        raise ValueError("Select a valid holding status.")
     raw = str(args.get("warehouse_id") or "").strip()
     if raw and (not raw.isdigit() or int(raw) <= 0 or int(raw) > 9223372036854775807):
         raise ValueError("Warehouse filter is invalid.")

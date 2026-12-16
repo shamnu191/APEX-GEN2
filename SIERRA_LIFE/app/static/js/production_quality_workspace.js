@@ -67,16 +67,26 @@
   root.addEventListener('pq:quality-changed',()=>{
     if(mode==='production' && initialized.production && !openDialog())api('production').refresh();
   });
-  root.addEventListener('pq:changed',()=>{
-    if(mode==='quality' && initialized.quality && !openDialog())api('quality').refresh();
-  });
-  // Re-read authoritative quantities after returning from another browser tab.
-  // Unsaved dialog inputs are never replaced by a focus refresh.
-  let lastFocus=0;
-  window.addEventListener('focus',()=>{
-    if(!document.hidden && !openDialog() && !switching && initialized[mode] && Date.now()-lastFocus>3000) {
-      lastFocus=Date.now();api(mode).refresh().catch(e=>{error.textContent=e.message;error.hidden=false;});
+  // A commit, not browser focus or a tab switch, invalidates another
+  // already-open register. No record IDs or quantities leave this view.
+  let channel, pendingQuality=false;
+  function completed(){
+    if(mode!=='quality'||!initialized.quality)return;
+    if(openDialog()||switching){pendingQuality=true;return;}
+    pendingQuality=false;
+    api('quality').refresh();
+  }
+  try{
+    if(root.dataset.actor && typeof BroadcastChannel==='function'){
+      channel=new BroadcastChannel('apex.life.production.'+root.dataset.actor);
+      channel.onmessage=event=>{if(event.data==='completed')completed();};
     }
+  }catch(_){ /* Browsers may disable messaging. Explicit refresh still works. */ }
+  root.addEventListener('close',()=>{if(pendingQuality)completed();},true);
+  root.addEventListener('pq:changed',event=>{
+    if(event.detail?.action!=='complete')return;
+    completed();
+    channel?.postMessage('completed');
   });
   show(mode,null,true);
 })();

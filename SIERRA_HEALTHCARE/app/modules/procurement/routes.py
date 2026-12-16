@@ -1661,14 +1661,7 @@ def my_orders():
     if open_id:
         return redirect(url_for("procurement.my_order_details", po_id=open_id))
     factory_filter = request.args.get('factory','')
-    if factory_filter:
-        from ...core.timezone import business_today
-        fp = factory_progress.Progress
-        today = business_today()
-        condition = {'pending':fp.pending, 'active':~fp.complete, 'completed':fp.complete,
-            'risk':fp.shortage | (fp.next_date < today), 'upcoming':fp.next_date >= today}.get(factory_filter)
-        if condition is not None:
-            stmt = stmt.where(PurchaseOrder.id.in_(select(fp.po_id).where(condition)))
+    stmt = factory_progress.filter_orders(stmt, factory_filter)
     po_page = paginate(stmt, page=page, per_page=10)
     summaries = {}
     page_aggregates = _po_list_aggregate_map(po_page.items)
@@ -1694,6 +1687,7 @@ def my_orders():
         }
     return render_template(
         "procurement/my_orders.html",
+        factory_filter=factory_filter,
         po_page=po_page,
         summaries=summaries,
         q=q,
@@ -1711,7 +1705,10 @@ def export_order_requests():
     from .reporting_order_requests import order_request_workbook
     if not current_user.is_active or current_user.access_status != "ACTIVE":
         abort(403)
+    from apex_runtime.report_filters import validate
+    validate(choices={'status': PO_FILTER_STATUSES, 'cancellation': PO_CANCELLATION_FILTERS}, fields=('factory',))
     output = order_request_workbook(current_user, request.args.get("q", "").strip(),
+        factory=request.args.get('factory', ''),
         status=_filter_value("status", PO_FILTER_STATUSES),
         cancellation=_filter_value("cancellation", PO_CANCELLATION_FILTERS))
     response = send_file(output, as_attachment=True,
@@ -1763,6 +1760,8 @@ def factory_language(po_id):
 def factory_export():
     if not module_permissions(current_user,"procurement_my_orders").view:
         abort(403)
+    from apex_runtime.report_filters import validate
+    validate(choices={'status': PO_FILTER_STATUSES, 'cancellation': PO_CANCELLATION_FILTERS})
     return factory_progress.export(current_user)
 
 
@@ -2613,32 +2612,40 @@ def order_status(po_id: int):
 @login_required
 @procurement_view_required
 def export_purchase_orders():
+    from apex_runtime.report_filters import validate
+    validate(ids=('open',), choices={'view': ('all', 'open', 'pending'), 'sort': ('newest', 'oldest'),
+        'cancellation': PO_CANCELLATION_FILTERS, 'email': PO_EMAIL_FILTERS})
+    # The authorized parent and line-status projections form a large plan
+    # even when the filter matches nothing. Keep compilation off for this
+    # read transaction only, as in the other streamed report endpoints.
+    db.session.connection().exec_driver_sql("SET LOCAL jit = off")
     if request.args.get("view") == "open":
         from SIERRA_HEALTHCARE.app.modules.procurement.open_progress_report import export_open_orders
         return export_open_orders()
     q = request.args.get("q", "").strip()
-    status_filter = _filter_value("status", PO_FILTER_STATUSES)
-    email_filter = _filter_value("email", PO_EMAIL_FILTERS)
-    cancellation_filter = _filter_value("cancellation", PO_CANCELLATION_FILTERS)
-    supplier_filter = request.args.get("supplier", "").strip()
-    view = request.args.get("view", "all")
-    if view not in {"all", "open", "pending"}:
-        abort(400, description="Choose a valid Procurement report scope.")
-    if view == "open":
-        from .open_progress import STATUS_LABELS as OPEN_PROGRESS_STATUSES
-        status_filter = _filter_value("status", tuple(OPEN_PROGRESS_STATUSES))
-        visible = open_purchase_orders_statement(q, status=status_filter, supplier=supplier_filter)
-    elif view == "pending":
-        visible = pending_purchase_orders_statement(q, status=_filter_value("status", CONFIRMATION_FILTER_STATUSES), supplier=supplier_filter)
+    from apex_runtime.report_filters import ordered
+    from ...core.queue_sort import preference, priority_prefix
+    view = request.args.get('view') or 'all'
+    supplier_filter = request.args.get('supplier', '').strip()
+    email_filter = _filter_value('email', PO_EMAIL_FILTERS)
+    cancellation_filter = _filter_value('cancellation', PO_CANCELLATION_FILTERS)
+    if view == 'pending':
+        endpoint = 'procurement.pending_orders'
+        validate(choices={'status': CONFIRMATION_FILTER_STATUSES})
+        status_filter = _filter_value('status', CONFIRMATION_FILTER_STATUSES)
+        visible = pending_purchase_orders_statement(q, status=status_filter, supplier=supplier_filter,
+            sort=request.args.get('sort', ''), include_details=False)
     else:
+        endpoint = 'procurement.purchase_orders'
+        validate(choices={'status': PO_FILTER_STATUSES})
+        status_filter = _filter_value('status', PO_FILTER_STATUSES)
         visible = purchase_orders_statement(q, status=status_filter, email_status=email_filter,
-            cancellation=cancellation_filter, supplier=supplier_filter)
+            cancellation=cancellation_filter, supplier=supplier_filter, include_details=False)
+    if request.args.get('open'):
+        visible = visible.where(PurchaseOrder.id == int(request.args['open']))
     visible_ids = visible.with_only_columns(PurchaseOrder.id).order_by(None)
-    export_statement = purchase_orders_export_statement().where(PurchaseOrder.id.in_(visible_ids))
-    if view == "open":
-        from .confirmation_queries import confirmation_stage_lines_statement
-        eligible = confirmation_stage_lines_statement().subquery("open_export_line_scope")
-        export_statement = export_statement.where(PurchaseOrderLine.id.in_(select(eligible.c.line_id).where(eligible.c.accepted)))
+    export_statement = ordered(purchase_orders_export_statement().where(PurchaseOrder.id.in_(visible_ids)),
+        PurchaseOrder, preference, endpoint, priority=priority_prefix(visible), suffix=(PurchaseOrderLine.id,))
     rows = db.session.execute(
         export_statement
         .execution_options(stream_results=True, max_row_buffer=1000)

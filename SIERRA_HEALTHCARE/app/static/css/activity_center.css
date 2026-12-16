@@ -29,3 +29,9 @@ body.aurora-ui .apex-activity-panel{position:fixed;z-index:1250;top:var(--apex-a
 .notification-page-views{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}
 .notification-page-views a{padding:7px 12px;border:1px solid var(--apex-border);border-radius:7px;background:var(--apex-surface);color:var(--apex-text-muted);font-size:12px;font-weight:650;text-decoration:none}
 .notification-page-views a[aria-current="page"]{border-color:color-mix(in srgb,var(--apex-primary) 30%,var(--apex-border));background:var(--apex-primary-soft);color:var(--apex-primary)}
+
+.notification-table .apex-notice-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:3px}
+.notification-table .apex-notice-actions>.btn{padding:4px 6px;white-space:nowrap}
+#apexReadAllForm{margin:0 0 0 auto}
+#notificationPanelList .apex-notice-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
+#notificationPanelList .apex-notice-entry>[data-read-notice]{max-width:72px;white-space:normal;padding:4px;font-size:11px}

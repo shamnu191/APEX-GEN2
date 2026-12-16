@@ -128,13 +128,11 @@ def list_notifications():
 def recent_api():
     uid = int(current_user.id)
     grouped_new_pos = new_po_group(current_user)
-    unread = db.session.execute(
-        select(func.count(Notification.id)).where(Notification.recipient_user_id == uid, Notification.is_read.is_(False),
-                                                  notification_workspace_predicate(current_user), informational_predicate(Notification, Task))
-    ).scalar_one()
+    from apex_runtime.notification_state import unread_snapshot, acknowledgement_scope
+    unread = unread_snapshot(current_user)["unread_count"]
     rows = list(db.session.execute(
         select(Notification).where(Notification.recipient_user_id == uid, Notification.target_action != NEW_PO_ACTION,
-                                   notification_workspace_predicate(current_user), informational_predicate(Notification, Task))
+                                   acknowledgement_scope(current_user), informational_predicate(Notification, Task))
         .order_by(Notification.created_at.desc(), Notification.id.desc()).limit(7)
     ).scalars())
     payload = []
@@ -205,6 +203,10 @@ def new_purchase_order_viewed(notification_id):
 @bp.get("/<int:notification_id>/open")
 @login_required
 def open_notification(notification_id: int):
+    from apex_runtime.notification_state import unread_snapshot, lock_acknowledgements
+    as_json = request.accept_mimetypes.best == "application/json"
+    if as_json:
+        lock_acknowledgements(current_user)
     row = db.session.execute(
         select(Notification).where(
             Notification.id == int(notification_id), Notification.recipient_user_id == int(current_user.id),
@@ -214,22 +216,30 @@ def open_notification(notification_id: int):
     if row is None:
         abort(404)
     if row.target_action == NEW_PO_ACTION:
-        return redirect(url_for('notifications.new_purchase_orders', open_notification=row.id))
+        target = url_for('notifications.new_purchase_orders', open_notification=row.id)
+        return jsonify(ok=True, destination=target) if as_json else redirect(target)
     target = _open_target(row)
     if not row.is_read:
         row.is_read = True
         row.read_at = utcnow()
+    if as_json:
+        db.session.flush()
+        snapshot = unread_snapshot(current_user)
         db.session.commit()
+        return jsonify(ok=True, read_id=str(notification_id), destination=target, **snapshot)
+    db.session.commit()
     return redirect(target)
 
 
 @bp.post("/<int:notification_id>/read")
 @login_required
 def mark_read(notification_id: int):
+    from apex_runtime.notification_state import acknowledgement_scope, lock_acknowledgements, unread_snapshot
+    lock_acknowledgements(current_user)
     row = db.session.execute(
         select(Notification).where(
             Notification.id == int(notification_id), Notification.recipient_user_id == int(current_user.id),
-            notification_workspace_predicate(current_user)
+            acknowledgement_scope(current_user)
         ).with_for_update()
     ).scalar_one_or_none()
     if row is None:
@@ -239,9 +249,11 @@ def mark_read(notification_id: int):
     if not row.is_read:
         row.is_read = True
         row.read_at = utcnow()
-        db.session.commit()
+    db.session.flush()
+    snapshot = unread_snapshot(current_user)
+    db.session.commit()
     if request.is_json or request.accept_mimetypes.best == "application/json":
-        return jsonify(ok=True)
+        return jsonify(ok=True, read_id=str(notification_id), **snapshot)
     flash("Notification marked as read.", "success")
     return redirect(url_for("notifications.list_notifications", workspace=current_workspace()))
 
@@ -249,17 +261,20 @@ def mark_read(notification_id: int):
 @bp.post("/mark-all-read")
 @login_required
 def mark_all_read():
+    from apex_runtime.notification_state import acknowledgement_scope, lock_acknowledgements, unread_snapshot
+    lock_acknowledgements(current_user)
     now = utcnow()
     result = db.session.execute(
         update(Notification).where(
             Notification.recipient_user_id == int(current_user.id), Notification.is_read.is_(False),
             Notification.target_action != NEW_PO_ACTION,
-            notification_workspace_predicate(current_user)
+            acknowledgement_scope(current_user)
         ).values(is_read=True, read_at=now)
     )
+    snapshot = unread_snapshot(current_user)
     db.session.commit()
     if request.accept_mimetypes.best == "application/json" or request.is_json:
-        return jsonify(ok=True, updated=int(result.rowcount or 0))
+        return jsonify(ok=True, updated=int(result.rowcount or 0), all_read=True, **snapshot)
     flash("All your notifications were marked as read.", "success")
     return redirect(url_for("notifications.list_notifications", workspace=current_workspace()))
 

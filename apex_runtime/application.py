@@ -102,6 +102,8 @@ def create_application(overrides=None):
             application.logger.error('Table metadata preparation failed: workspace=%s error_type=%s', name, type(error).__name__)
         from .readiness import install
         install(application,name)
+        from .workspace_tabs import install as install_tabs
+        install_tabs(application)
         applications[name] = application
     transport = LocalTransport(applications)
     for application in applications.values():

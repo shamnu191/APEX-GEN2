@@ -17,7 +17,10 @@
     <input class="filter-input" name="salesman" value="{{ filters.salesman }}" placeholder="Salesman">
     <input class="filter-input" name="supervisor" value="{{ filters.supervisor }}" placeholder="Supervisor">
     <select class="filter-select" name="request_type"><option value="">All Types</option><option value="PO_DELIVERY" {% if filters.request_type == 'PO_DELIVERY' %}selected{% endif %}>PO Delivery</option><option value="PRIVATE" {% if filters.request_type == 'PRIVATE' %}selected{% endif %}>Private / Cash</option><option value="CELIAC" {% if filters.request_type == 'CELIAC' %}selected{% endif %}>Celiac</option></select><select class="filter-select" name="status" data-facet-fixed-options aria-label="Delivery request status"><option value="">All Statuses</option><option value="HOME_PENDING" {% if filters.status == "HOME_PENDING" %}selected{% endif %}>Pending</option>{% for code,label in status_options.items() %}{% if code not in ["ACTION_REQUIRED", "HOME_PENDING"] %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select>
-    <input class="filter-input" type="date" name="requested_date" value="{{ filters.requested_date }}" aria-label="Request Created Date" title="Filter by request creation date">
+    <label class="form-field"><span>Requested Date</span>
+      <input class="filter-input" type="date" id="myRequestsRequestedDate" name="requested_date" value="{{ filters.requested_date }}" aria-label="Requested Date">
+      <input type="hidden" name="requested_date_to" value="{{ filters.requested_date_to or filters.requested_date }}">
+    </label>
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('delivery_requests.operations_requests') }}">Clear</a>
   </form>
   <div class="table-wrap commercial-table-wrap delivery-request-queue-wrap"><table data-layout-key="delivery_requests.operations_list" class="erp-table commercial-table delivery-request-queue-table" data-layout-module="Delivery Requests" data-layout-label="My Requests" data-layout-permissions="operations_delivery_request,operations_order_tracking" data-layout-workspaces="life" data-layout-eligible="false" data-record-source="true">

@@ -219,25 +219,17 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
         stmt = stmt.where(InventoryReceipt.stock_issue_status == flag)
     if warehouse_id:
         stmt = stmt.where(Location.warehouse_id == int(warehouse_id))
-    if q:
-        pattern = f"%{q}%"
-        stmt = stmt.where(
-            or_(
-                inventory_search(InventoryReceipt.inventory_ref, pattern),
-                InventoryReceipt.batch.ilike(pattern),
-                Item.item_code.ilike(pattern),
-                Item.item_name.ilike(pattern),
-                Item.nupco_code.ilike(pattern),
-                PurchaseOrder.po_ref.ilike(pattern),
-                IncomingShipmentLine.source_po_reference.ilike(pattern), IncomingShipment.source_reference.ilike(pattern),
-                IncomingShipment.dispatch_reference.ilike(pattern),
-                Location.main_location.ilike(pattern),
-                Warehouse.warehouse_code.ilike(pattern),
-                Location.rack.ilike(pattern),
-                Location.level.ilike(pattern),
-                Location.aisle_name.ilike(pattern),
-            )
-        )
+    # Select the same receipt identities as the register first. A location
+    # search must not drop the other balances of a matched receipt, or match
+    # an extra receipt via a field that the register never searched.
+    from flask import has_request_context, request
+    args = request.args if has_request_context() else {}
+    if q or args.get('action_required') or args.get('open_inventory'):
+        visible = inventory_list_statement(q, sfda_status=sfda_status,
+            flag_status=flag_status, warehouse_id=warehouse_id)
+        if args.get('open_inventory'):
+            visible = visible.where(InventoryReceipt.id == int(args['open_inventory']))
+        stmt = stmt.where(InventoryReceipt.id.in_(visible.with_only_columns(InventoryReceipt.id).order_by(None)))
     return stmt.group_by(
         InventoryReceipt.purchase_order_id,
         PurchaseOrder.po_ref,

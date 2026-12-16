@@ -1488,6 +1488,14 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
             ],
         })
 
+    if existing_header is not None:
+        from ..asn_booking.models import ASNBooking
+        if db.session.get(ASNBooking, existing_header.id) is not None:
+            # A later Direct cycle must never be appended to a closed ASN.
+            # Its original lines retain the request and workflow-cycle links.
+            existing_header.source_delivery_request_id = None
+            db.session.flush()
+            existing_header = None
     booking_ref = existing_header.booking_ref if existing_header is not None else next_reference("BK", date_format="%y%m%d")
     booking_remark = _system_booking_remark(request_row)
     header = existing_header or OperationsBookingHeader(

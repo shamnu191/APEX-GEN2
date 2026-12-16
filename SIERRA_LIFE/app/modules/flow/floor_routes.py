@@ -143,7 +143,7 @@ def _queue(mode, role, title):
         return render_template('flow/batch.html', usage_units=measures, previous_input=previous, b=b, history=history, docs=docs,
                                usage=usage, decisions=decisions, needs=needs, **common)
 
-    lines = list(db.session.scalars(select(ProductionLine).where(ProductionLine.active if mode=='quality' else scope(ProductionLine.id))
+    lines = list(db.session.scalars(select(ProductionLine).where((ProductionLine.active & ops.quality_line_scope(ProductionLine.id)) if mode=='quality' else scope(ProductionLine.id))
                                    .order_by(ProductionLine.name)))
     line = args.get('line_id', type=int)
     q = args.get('q', '').strip()[:120]

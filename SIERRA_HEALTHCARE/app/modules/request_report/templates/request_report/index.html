@@ -8,7 +8,7 @@
     <div class="rr-actions">
       <label class="rr-order" for="requestReportOrder">Order<select id="requestReportOrder" data-queue-order name="queue_order"><option value="newest"{% if order == 'newest' %} selected{% endif %}>Newest</option><option value="oldest"{% if order == 'oldest' %} selected{% endif %}>Oldest</option></select></label>
       <a id="requestReportCustomization" class="btn btn-secondary" href="{{ url_for('table_layouts.personal_designer', table_key='operations.request_report') }}">Table Customization</a>
-      <a data-page-info-part="request-report-export" id="requestReportExport" class="btn btn-secondary" data-excel-download href="{{ url_for('request_report.export', queue_order=order, **filters) }}">Export Excel</a>
+      <a data-apex-list-report="request_report.export" data-page-info-part="request-report-export" id="requestReportExport" class="btn btn-secondary" data-excel-download href="{{ url_for('request_report.export', queue_order=order, **filters) }}">Export Excel</a>
     </div>
   </header>
   <details id="requestReportFilterPanel" class="rr-filters"{% if filters %} open{% endif %}>

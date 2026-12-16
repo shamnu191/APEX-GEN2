@@ -77,11 +77,10 @@ def receiving_queue_match_statement(search='', *, status=''):
     return select(literal(True)).where(or_(*sources))
 
 
-def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, _retry_on_change=True):
+def _receiving_source(search, status, open_shipment):
     shipments = warehouse_receipt_queue_statement(search, status=status, include_details=False)
     if open_shipment:
         shipments = shipments.where(Shipment.id == open_shipment)
-        page = 1
     priorities = priority_prefix(shipments)
     priority = priorities[0].element if priorities else literal(0)
     shipment_keys = shipments.with_only_columns(
@@ -101,6 +100,19 @@ def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, _r
     keys = (union_all(*projections) if len(projections) > 1 else projections[0]).subquery('receiving_queue_keys')
     from apex_runtime.action_registry import destination_union
     keys = destination_union(select(keys), {'shipment': 'shipment'}, keys.c.kind, keys.c.record_id).subquery('action_receiving_keys')
+    return keys, shipments, incoming
+
+
+def _ordered_keys(keys, oldest):
+    date_order = keys.c.created_at.asc().nullslast() if oldest else keys.c.created_at.desc().nullslast()
+    id_order = keys.c.record_id.asc() if oldest else keys.c.record_id.desc()
+    return select(keys).order_by(keys.c.priority, date_order, keys.c.kind, id_order)
+
+
+def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, _retry_on_change=True):
+    if open_shipment:
+        page = 1
+    keys, shipments, incoming = _receiving_source(search, status, open_shipment)
     total = int(db.session.scalar(select(func.count()).select_from(keys)) or 0)
     size = min(pagination.maximum(), max(1, pagination.size()))
     pages = max(1, ceil(total / size))
@@ -109,12 +121,8 @@ def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, _r
     except (TypeError, ValueError):
         number = 1
     number = number if number <= pages else 1
-    oldest = current_order() == 'oldest'
-    date_order = keys.c.created_at.asc().nullslast() if oldest else keys.c.created_at.desc().nullslast()
-    id_order = keys.c.record_id.asc() if oldest else keys.c.record_id.desc()
-    selected = list(db.session.execute(select(keys).order_by(
-        keys.c.priority, date_order, keys.c.kind, id_order,
-    ).limit(size).offset((number - 1) * size)).mappings())
+    selected = list(db.session.execute(_ordered_keys(keys, current_order() == 'oldest')
+        .limit(size).offset((number - 1) * size)).mappings())
     shipment_ids = [row['record_id'] for row in selected if row['kind'] == 'shipment']
     dispatch_ids = [row['record_id'] for row in selected if row['kind'] == 'factory']
     raw_rows = _raw_receipts([row['record_id'] for row in selected if row['kind'] == 'raw'])
@@ -138,3 +146,52 @@ def receiving_queue_page(search='', *, status='', page=1, open_shipment=None, _r
                   dispatch=factory_rows.get(row['record_id']) if row['kind'] == 'factory' else None)
              for row in present]
     return Page(items=items, page=number, per_page=size, total=total)
+
+
+def receiving_export_rows(search, status):
+    """Expand the very same ordered, scoped queue into workbook columns in bounded batches."""
+    from collections import defaultdict
+    from types import SimpleNamespace
+    from flask import request
+    from apex_runtime.report_filters import queue_order
+    from ...core.queue_sort import preference
+    from .queries import warehouse_receipt_export_statement
+
+    keys, _, incoming = _receiving_source(search, status, request.args.get('open_shipment', type=int))
+    oldest = queue_order(preference, 'warehouse_receipts.list_receipts') == 'oldest'
+    statement = _ordered_keys(keys, oldest).execution_options(yield_per=250)
+    details = warehouse_receipt_export_statement().add_columns(Shipment.id.label('shipment_id'))
+    blank = dict.fromkeys(details.selected_columns.keys())
+    blank.update(canonical_purchase_order_id=None, canonical_purchase_order_line_id=None,
+        received_by='—', receipt_allocation_status='', receiving_status='Awaiting Receipt')
+
+    def row(**values):
+        return SimpleNamespace(**{**blank, **values})
+
+    for group in db.session.execute(statement).mappings().partitions(250):
+        ids = defaultdict(list)
+        records = defaultdict(list)
+        for key in group:
+            ids[key.kind].append(key.record_id)
+        if ids['shipment']:
+            for record in db.session.execute(details.where(Shipment.id.in_(ids['shipment']))):
+                records['shipment', record.shipment_id].append(record)
+        if ids['factory']:
+            for line in db.session.execute(select(incoming).where(
+                    incoming.c.dispatch_line_id.in_(ids['factory']))).mappings():
+                records['factory', line.dispatch_line_id].append(row(
+                    po_ref=line.po_ref, dispatch_ref=line.dispatch_ref, shipment_ref='',
+                    canonical_purchase_order_id=line.po_id, canonical_purchase_order_line_id=line.line_id,
+                    item_code=line.item_code, item_name=line.item_name, shipment_qty=line.dispatched,
+                    accepted_qty=line.good, accounted_qty=line.received))
+        if ids['raw']:
+            for identity, raw in _raw_receipts(ids['raw']).items():
+                for lot in raw['lots']:
+                    records['raw', identity].append(row(
+                        po_ref=raw['request_ref'], dispatch_ref=raw['reference'], shipment_ref='',
+                        item_name=lot.item_name, item_code=lot.item_code, shipment_qty=lot.qty,
+                        batch=lot.batch, mfg_date=lot.mfg_date, exp_date=lot.exp_date,
+                        accepted_qty=lot.received-lot.damaged, damage_qty=lot.damaged,
+                        missing_qty=lot.missing, accounted_qty=lot.received+lot.missing))
+        for key in group:
+            yield from records[key.kind, key.record_id]

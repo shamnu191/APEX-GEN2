@@ -30,6 +30,7 @@ from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, Ope
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line_scope_predicate, scope_for_user
 from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
+from .register_queries import line_facility
 from .models import (Invoice, InvoiceLine, InvoiceWorkflow, InvoiceHistory, InvoiceRemark, InvoicePayment,
     InvoiceCancellation, InvoiceCancellationLine, MarketplaceSubmission, InvoiceMarketplaceLink,
     InvoiceMarketplaceLine, InvoiceFinalSubmission, InvoiceFinalSubmissionLink)
@@ -321,7 +322,7 @@ def _base_register(user, *, invoice_ids=None, include_delivery=True, include_tra
         func.bool_and(InvoiceLine.delivery_classification=='HISTORICAL').label('historical_classification'),func.bool_or(InvoiceLine.financial_review_required).filter(current_line).label('financial_review'),
         func.string_agg(func.distinct(OperationsOrder.external_po_number),', ').filter(current_line).label('po_number'),
         func.count(func.distinct(OperationsOrder.id)).filter(current_line).label('po_count'),func.min(OperationsOrder.id).filter(current_line).label('po_id'),
-        func.string_agg(func.distinct(func.coalesce(InvoiceLine.hospital_store_snapshot,OperationsOrderLine.facility_name,OperationsOrderLine.hospital)),', ').filter(current_line).label('facility'),
+        func.string_agg(func.distinct(line_facility()),', ').filter(current_line).label('facility'),
         func.string_agg(func.distinct(OperationsOrderLine.area),', ').filter(current_line).label('area'))
         .join(Invoice,Invoice.id==InvoiceLine.invoice_id)
         .outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id)
@@ -483,6 +484,9 @@ def _belongs_operation(row,operation):
 
 def _filters_query(register,filters,*,include_queue=True):
     stmt=select(register)
+    if str(filters.get('facility_name') or '').strip():
+        from .register_queries import facility_matches
+        stmt=stmt.where(register.c.id.in_(facility_matches(filters)))
     sublist=normalize_sublist(filters.get('sublist'))
     cancelled=fully_cancelled_predicate(register)
     stmt=stmt.where(cancelled if sublist=='cancelled' else not_(cancelled))

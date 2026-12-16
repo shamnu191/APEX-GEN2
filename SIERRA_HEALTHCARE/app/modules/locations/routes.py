@@ -216,9 +216,11 @@ def confirm_upload():
 @login_required
 @location_view_required
 def export_locations():
+    from apex_runtime.report_filters import validate
+    validate(ids=('warehouse_id',), choices={'status': ('ACTIVE', 'INACTIVE')}, fields=())
     q=request.args.get("q","").strip(); status_filter=str(request.args.get("status","") or "").strip().upper(); warehouse_id=request.args.get("warehouse_id",type=int)
     if status_filter not in {"ACTIVE","INACTIVE"}: status_filter=""
-    result=db.session.execute(location_list_statement(q,status=status_filter,warehouse_id=warehouse_id).execution_options(stream_results=True, max_row_buffer=1000)).scalars().unique().yield_per(1000)
+    result=db.session.execute(location_list_statement(q,status=status_filter,warehouse_id=warehouse_id).execution_options(stream_results=True, max_row_buffer=1000)).scalars().yield_per(1000)
     rows=((location.location_ref,location.warehouse_code,location.warehouse.warehouse_name if location.warehouse else "Legacy / Unmapped",location.rack or "",location.level or "",location.display_name,"Active" if location.is_active else "Inactive",format_business_datetime(location.created_at),format_business_datetime(location.updated_at)) for location in result)
     output=xlsx_response_bytes(["Location ID","Warehouse Code","Warehouse Name","Rack","Level","Display Location","Status","Created Date (Asia/Riyadh)","Updated Date (Asia/Riyadh)"],rows,report_name="Location Master Report",sheet_name="Locations",filters={"Search":q or None,"Status":status_filter.title() if status_filter else None,"Warehouse ID":warehouse_id})
     add_audit_event(module="locations",action="location_exported",summary="Location Master Excel report was exported.",entity_type="location_report",metadata={"search":q or None,"status":status_filter or None,"warehouse_id":warehouse_id},actor_id=current_user.id); db.session.commit()

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
+import json
 from datetime import date, datetime
 from typing import Iterable
 
@@ -941,6 +943,36 @@ def correct_shipment_batch_for_warehouse(*, shipment_id: int, batch_id: int, act
         raise
 
 
+def _saved_batch_receipt(shipment, actor_id, fingerprint):
+    """Resolve an exact replay under the manifest lock, using the original audit.
+
+    A previous receipt by another operator, a different manifest or even a
+    different placement must still reach ordinary live conflict validation.
+    """
+    saved = db.session.scalar(select(ShipmentActivity).where(
+        ShipmentActivity.shipment_id == shipment.id,
+        ShipmentActivity.activity_type == 'STATUS_CHANGED',
+        ShipmentActivity.new_status == SHIPMENT_RECEIVED_WAREHOUSE
+    ).order_by(ShipmentActivity.id.desc()).limit(1))
+    if not saved or saved.performed_by != actor_id:
+        return None
+    metadata = saved.activity_metadata or {}
+    if metadata.get('receipt_sha256') != fingerprint:
+        return None
+    inbound = db.session.get(InboundReceipt, metadata['inbound_receipt_id'])
+    if not inbound or inbound.shipment_id != shipment.id:
+        return None
+    receipts = list(db.session.scalars(select(WarehouseReceipt)
+        .join(InboundReceiptLine, InboundReceiptLine.warehouse_receipt_id == WarehouseReceipt.id)
+        .where(InboundReceiptLine.inbound_receipt_id == inbound.id,
+               WarehouseReceipt.shipment_id == shipment.id).order_by(WarehouseReceipt.id)))
+    if not receipts or [r.receipt_ref for r in receipts] != metadata['warehouse_receipt_refs']:
+        return None
+    damage = [row.damage_report for row in receipts if row.damage_report]
+    inbound._receipt_replayed = True
+    return receipts, damage, receiving_progress(shipment.id), inbound
+
+
 def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iterable[dict], sfda_status=None, warehouse_id=None, expected_version=None):
     """Receive one Shipment atomically with one physical outcome row per canonical Shipment Batch."""
     submitted=list(lines or [])
@@ -975,8 +1007,18 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
             clean.append({"location_id":location_id,"quantity":qty})
         if total>good: raise WarehouseReceiptValidationError(f"Batch line {index}: Allocated Quantity exceeds Good Quantity. Please update the allocation.")
         normalized.append({"shipment_line_batch_id":batch_id,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"damage_remarks":reason,"allocations":clean})
+    # The manifest version is an immutable precondition. Persist its exact
+    # request digest on the existing status event in the same transaction.
+    fingerprint = sha256(json.dumps(
+        [str(shipment_id), str(actor_id), str(expected_version), str(warehouse_id), sfda_status, normalized],
+        sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     try:
         shipment, shipment_lines, batch_rows, existing = lock_manifest(shipment_id)
+        if (expected_version and shipment.status == SHIPMENT_RECEIVED_WAREHOUSE and
+                shipment.is_active and shipment.dispatch and shipment.dispatch.is_active):
+            replay = _saved_batch_receipt(shipment, actor_id, fingerprint)
+            if replay is not None:
+                return replay
         require_manifest_version(expected_version, shipment, lines=shipment_lines, batches=batch_rows, receipts=existing)
         if not shipment.is_active or not shipment.dispatch or not shipment.dispatch.is_active:
             raise WarehouseReceiptValidationError("Cancelled Shipments cannot be received.")
@@ -1121,7 +1163,7 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
         after=receiving_progress(shipment.id)
         if after.remaining_qty != 0: raise WarehouseReceiptValidationError("Full Shipment Batch receipt validation failed after save preparation. Nothing was committed.")
         old_status=shipment.status; shipment.status=SHIPMENT_RECEIVED_WAREHOUSE; shipment.updated_at=utcnow()
-        status_activity=ShipmentActivity(activity_ref=next_serial_reference("STA",pad=6),shipment_id=shipment.id,purchase_order_id=shipment.purchase_order_id,activity_type="STATUS_CHANGED",old_status=old_status,new_status=SHIPMENT_RECEIVED_WAREHOUSE,reason=None,performed_by=actor_id,created_at=utcnow(),activity_metadata={"dispatch_id":shipment.dispatch_id,"shipment_ref":shipment.shipment_ref,"inbound_receipt_id":inbound.id,"inbound_receipt_ref":inbound.receipt_ref,"warehouse_receipt_refs":[r.receipt_ref for r in created_receipts],"batch_line_receipt":True,"accounted_qty":after.accounted_qty,"good_received_qty":after.accepted_qty,"damage_qty":after.damage_qty,"missing_qty":after.missing_qty})
+        status_activity=ShipmentActivity(activity_ref=next_serial_reference("STA",pad=6),shipment_id=shipment.id,purchase_order_id=shipment.purchase_order_id,activity_type="STATUS_CHANGED",old_status=old_status,new_status=SHIPMENT_RECEIVED_WAREHOUSE,reason=None,performed_by=actor_id,created_at=utcnow(),activity_metadata={"dispatch_id":shipment.dispatch_id,"shipment_ref":shipment.shipment_ref,"inbound_receipt_id":inbound.id,"inbound_receipt_ref":inbound.receipt_ref,"warehouse_receipt_refs":[r.receipt_ref for r in created_receipts],"batch_line_receipt":True,"receipt_sha256":fingerprint,"accounted_qty":after.accounted_qty,"good_received_qty":after.accepted_qty,"damage_qty":after.damage_qty,"missing_qty":after.missing_qty})
         db.session.add(status_activity)
         for po in locked_pos: refresh_po_status(po)
         add_audit_event(module="warehouse_receipt",action="warehouse_batch_receipt_confirmed",summary=f"Shipment {shipment.shipment_ref} received across {len(created_receipts)} Batch line(s).",entity_type="inbound_receipt",entity_id=inbound.id,reference=inbound.receipt_ref,metadata={"shipment_id":shipment.id,"batch_line_count":len(created_receipts),"lines":audit_rows,"good_enters_inventory_immediately":True,"receiving_warehouse_id":warehouse.id,"unallocated_location_id":unallocated_location.id},actor_id=actor_id)

@@ -6,7 +6,7 @@
 <script src="{{ url_for('static',filename='js/inventory_actions.js') }}?v=0319" defer></script>
 <section class="hero-strip inventory-hero" data-aurora-source-heading="inventory.summary" hidden id="aurora-source-heading-inventory-summary">
   <div><span class="phase-tag">INVENTORY · SUMMARY</span><div><h2>Inventory Summary</h2><p>One row per Item using current effective stock. Expand only the Item you need for Batch and Location detail.</p></div></div>
-  <div class="hero-actions"><a class="btn btn-secondary" href="{{ export_url }}">Export Excel</a></div>
+  <div class="hero-actions"><a data-apex-list-report="summary" class="btn btn-secondary" href="{{ export_url }}">Export Excel</a></div>
 </section>
 
 <section class="panel inventory-summary-panel" data-aurora-source-panel="inventory.summary" hidden id="aurora-source-panel-inventory-summary">

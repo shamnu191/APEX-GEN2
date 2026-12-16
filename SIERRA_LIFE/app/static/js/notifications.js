@@ -28,7 +28,7 @@
   const VISIBLE_MS = 6000;
   const access=(()=>{try{return JSON.parse($('apexQuickModulesState')?.textContent||'null');}catch(_){return null;}})();
   const validOwnerScope=access?.workspace===workspace&&access.cache_scope&&access.catalog_revision;
-  const namespace=['apex','notifications','0327',workspace,user,
+  const namespace=['apex','notifications','0334',workspace,user,
     validOwnerScope?access.cache_scope:'session',validOwnerScope?access.catalog_revision:performance.timeOrigin].join(':');
   const owner = crypto.randomUUID?.() || Date.now() + '-' + Math.random();
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(namespace) : null;
@@ -94,8 +94,10 @@
     } catch (_) { return null; }
   };
   const context = data => {
-    if (String(data?.user_id || '') !== user || data.workspace !== workspace)
+    if (String(data?.user_id || '') !== user || data.workspace !== workspace){
+      if(data?.user_id && data?.workspace)window.ApexTabs?.revoke();
       throw new Error('Workspace context changed.');
+    }
     return data;
   };
   const icon = kind => {
@@ -207,19 +209,118 @@
     schedule();
   }
 
+  // Reading a notification does not finish the underlying business action.
+  // Read mutations carry the recipient's actual remaining count after flush.
+  let unreadVersion=0;
+  function unread(data){
+    if(!count(data?.unread_count)||!Number.isSafeInteger(data?.unread_version)||data.unread_version<unreadVersion)return;
+    unreadVersion=data.unread_version;
+    const total=data.unread_count;
+    for(const target of [badge,...document.querySelectorAll('[data-notification-unread-count]')]){
+      target.hidden=total===0;
+      target.textContent=total.toLocaleString();
+    }
+    bell.setAttribute('aria-label','Notifications, '+total+' unread');
+    bell.title=total.toLocaleString()+' unread notifications';
+    $('notificationMarkAll').disabled=total===0;
+  }
   function renderBadge(data) {
     const ready = data?.ready !== false && count(data?.pending_count);
-    badge.hidden = ready && data.pending_count === 0;
-    badge.textContent = ready ? data.pending_count.toLocaleString() : '—';
+    if(!unreadVersion)badge.hidden=true;
+    unread(data);
     $('notificationActionTabCount').textContent = ready ? data.pending_count.toLocaleString() : '—';
-    bell.classList.toggle('is-unavailable', !ready);
-    bell.setAttribute('aria-label', ready
-      ? 'Notifications, ' + data.pending_count + ' outstanding actions'
-      : data?.ready === false ? 'Notifications are being prepared' : 'Notifications, count temporarily unavailable');
-    bell.title = ready ? data.pending_count.toLocaleString() + ' actions requiring your attention'
-      : data?.ready === false ? 'Existing actions are being prepared. They have not been cleared.'
-        : 'The pending count could not be refreshed. Your work has not been cleared.';
+    bell.classList.toggle('is-unavailable', !unreadVersion);
   }
+
+  let lastReadEvent=0, listRevision=0;
+  async function refreshReadFilter(){
+    const host=document.querySelector('.notification-page-panel[data-read-view]');
+    if(!host||host.dataset.readView==='ALL')return;
+    const revision=++listRevision;
+    const at=location.href;
+    try{
+      const response=await fetch(at,{credentials:'same-origin',cache:'no-store',erpSkipLoading:true,
+          headers:{'X-Requested-With':'XMLHttpRequest'}});
+      if(!response.ok||response.redirected||!valid())return;
+      const doc=new DOMParser().parseFromString(await response.text(),'text/html');
+      if(!valid()||at!==location.href||revision!==listRevision||!host.isConnected)return;
+      for(const selector of ['.notification-table tbody','.pagination-row']){
+        const next=doc.querySelector('.notification-page-panel '+selector);
+        const old=host.querySelector(selector);
+        if(old&&next)old.replaceWith(next);
+      }
+    }catch(_){ /* Acknowledgement has already committed. Never repost it. */ }
+  }
+  function receiveRead(data){
+    if(!valid()||!count(data?.unread_count)||!Number.isSafeInteger(data.unread_version))return;
+    if(lastReadEvent===data.unread_version)return;
+    lastReadEvent=data.unread_version;
+    unread(data);
+    const affected=id=>data.all_read||String(id)===data.read_id;
+    for(const row of list.querySelectorAll('[data-notification-id]')){
+      if(!affected(row.dataset.notificationId)||row.dataset.individualOnly)continue;
+      row.classList.remove('is-unread');
+      row.querySelector('.apex-information-unread-dot')?.remove();
+      row.closest('.apex-notice-entry')?.querySelector('[data-read-notice]')?.remove();
+      row.setAttribute('aria-label',(row.getAttribute('aria-label')||'').replace(/^Unread:/,'Read:'));
+    }
+    for(const row of document.querySelectorAll('[data-notification-row]')){
+      if(!affected(row.dataset.notificationRow)||!row.querySelector('[data-read-notice]'))continue;
+      if(row.dataset.readFilter==='UNREAD'){row.remove();continue;}
+      row.classList.replace('notification-unread-row','notification-read-row');
+      const state=row.querySelector('[data-notification-state]');
+      if(state){state.classList.replace('status-tone-info','status-tone-neutral');state.textContent='Read';}
+      row.querySelector('[data-read-notice]')?.remove();
+    }
+    void refreshReadFilter();
+    if(list.getAttribute('aria-busy')==='true'&&!panel.hidden)void loadPanel(panelPage);
+  }
+  async function acknowledge(target,button,opening=false){
+    if(button.disabled)return;
+    button.disabled=true;
+    $('apexReadFailure')?.remove();
+    try{
+      const data=await api(target,opening?{}:{method:'POST',body:'{}'},true);
+      if(opening){
+        const destination=url(data.destination);
+        if(!destination)throw Error();
+        closePanel();
+        if(!window.ApexTabs?.drill(destination.href))location.assign(destination.href);
+        if(!data.read_id)return;
+      }
+      if(!count(data.unread_count)||!Number.isSafeInteger(data.unread_version))throw Error();
+      // Retire pre-commit count responses, even in other live module views.
+      const token=String(data.unread_version)+':read:'+owner;
+      write('generation',token);
+      receiveRead(data);
+      window.ApexTabs?.notify(data);
+      channel?.postMessage({type:'ack',data});
+    }catch(_){
+      if(!valid())return;
+      const message='Could not mark as read. Please try again.';
+      if(panel.contains(button))$('notificationPanelStatus').textContent=message;
+      else{
+        const error=n('span','is-error',message);error.id='apexReadFailure';error.setAttribute('role','alert');
+        button.after(error);
+      }
+    }finally{button.disabled=button.id==='notificationMarkAll'&&unreadVersion>0&&badge.hidden;}
+  }
+  document.addEventListener('apex:notification-update',e=>receiveRead(e.detail));
+  document.addEventListener('click',e=>{
+    const viewLink=e.target.closest?.('#notificationPanelList a[data-notification-id],.notification-table .notification-view-button');
+    if(viewLink&&e.button===0&&!e.defaultPrevented&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.shiftKey){
+      e.preventDefault();e.stopPropagation();
+      void acknowledge(viewLink.href,viewLink,true);
+      return;
+    }
+    const button=e.target.closest?.('[data-read-notice]');
+    if(!button)return;
+    e.preventDefault();e.stopPropagation();
+    void acknowledge(button.dataset.readNotice,button);
+  },true);
+  $('apexReadAllForm')?.addEventListener('submit',e=>{
+    e.preventDefault();void acknowledge(cfg.mark_all_url,e.target.querySelector('button'));
+  });
 
   function validateCount(data) {
     context(data);
@@ -475,7 +576,15 @@
       link.append(icon(view === 'actions' ? 'action' : 'check'), copy, side);
       link.setAttribute('aria-label', (view === 'actions' ? 'Pending action: ' : row.is_read ? 'Read: ' : 'Unread: ') +
         (row.title || 'Recorded notification'));
-      list.append(link);
+      if(!row.read_url)link.dataset.individualOnly='true';
+      if(!row.is_read&&row.read_url){
+        const read=n('button','apex-activity-mark-read','Mark as read');
+        read.type='button';read.id='apexReadPanel-'+String(row.id);read.dataset.readNotice=row.read_url;
+        read.setAttribute('aria-label','Mark as read, '+row.title);
+        const entry=n('div','apex-notice-entry');
+        entry.append(link,read);
+        list.append(entry);
+      }else list.append(link);
     }
     list.scrollTop = scroll;
     if (focused && !panel.hidden) $(focused)?.focus({preventScroll: true});
@@ -484,7 +593,8 @@
     $('notificationPanelStatus').textContent = view === 'actions'
       ? data.total.toLocaleString() + ' actions requiring attention'
       : data.total.toLocaleString() + ' activity updates';
-    $('notificationMarkAll').disabled = !data.total;
+    $('notificationMarkAll').hidden=false;
+    $('notificationMarkAll').disabled = unreadVersion>0 && badge.hidden;
     const all = url(cfg.all_url);
     if (all) {
       all.searchParams.set('view', view);
@@ -531,7 +641,7 @@
     actionTab.tabIndex = view === 'actions' ? 0 : -1;
     activityTab.tabIndex = view === 'activity' ? 0 : -1;
     list.setAttribute('aria-labelledby', view === 'actions' ? actionTab.id : activityTab.id);
-    $('notificationMarkAll').hidden = view !== 'activity';
+    $('notificationMarkAll').hidden = false;
     list.replaceChildren();
     $('notificationPanelPagination').hidden = true;
     if (focus) (view === 'actions' ? actionTab : activityTab).focus();
@@ -552,7 +662,7 @@
     return [...document.querySelectorAll('dialog[open],[role="dialog"][aria-modal="true"]')]
       .some(element => element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden');
   }
-  const canShow = () => valid() && !document.hidden && !current && !blocked() && panel.hidden;
+  const canShow = () => window.ApexTabs?.active !== false && valid() && !document.hidden && !current && !blocked() && panel.hidden;
   function lease() {
     const old = read('lease');
     if (old && old.owner !== owner && Number(old.until) > Date.now()) return false;
@@ -899,16 +1009,8 @@
     // A normal user click can make room after an explicit business dialog closes.
     schedule();
   });
-  $('notificationMarkAll').addEventListener('click', async () => {
-    const button = $('notificationMarkAll');
-    button.disabled = true;
-    try {
-      await api(cfg.mark_all_url, {method: 'POST', body: '{}'}, true);
-      if (!panel.hidden && view === 'activity') await loadPanel(panelPage);
-      channel?.postMessage({type: 'read'});
-    } catch (_) {
-      if (valid()) $('notificationPanelStatus').textContent = 'Unable to mark notifications as read. Please try again.';
-    } finally { if (valid()) button.disabled = panelTotal === 0; }
+  $('notificationMarkAll').addEventListener('click',event=>{
+    void acknowledge(cfg.mark_all_url,event.currentTarget);
   });
 
   expand.addEventListener('click', () => {
@@ -955,6 +1057,7 @@
   // Only an actual committed notification-state change invalidates the count.
   addEventListener('apex:notifications-changed', () => invalidate(), true);
   addEventListener('apex:notifications-refresh', () => {
+    invalidate();
     if (!panel.hidden && view === 'activity') void loadPanel(panelPage);
     channel?.postMessage({type: 'read'});
   }, true);
@@ -963,7 +1066,8 @@
     if (!data || !valid()) return;
     if (data.type === 'count' && data.generation === generation() && Number.isFinite(data.at)) {
       try { applyCount(validateCount(data.data), data.at); } catch (_) {}
-    } else if (data.type === 'invalidate') invalidate(false);
+    } else if(data.type==='ack') receiveRead(data.data);
+    else if (data.type === 'invalidate') invalidate(false);
     else if (data.type === 'read' && !panel.hidden && view === 'activity') void loadPanel(panelPage);
     else if (data.type === 'seen') {
       for (const [key, item] of candidates) if (item.key === data.key) candidates.delete(key);
@@ -1103,7 +1207,7 @@
   // fresh empty badge can be reused. Positive counts and ordinary redirects
   // always load live to account for committed changes and time transitions.
   const recent=cfg.handoff&&validOwnerScope?sharedCount():null;
-  if(recent?.data?.ready===true&&recent.data.pending_count===0&&
+  if(recent?.data?.ready===true&&recent.data.unread_count===0&&recent.data.pending_count===0&&
       recent.data.groups.length===0&&Date.now()-recent.at<8000){
     applyCount(recent.data,recent.at);
     nextPollAt=Math.min(nextPollAt,recent.at+8000);

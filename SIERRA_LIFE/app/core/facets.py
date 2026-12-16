@@ -300,12 +300,18 @@ def delivery_facets(user, *, warehouse=False):
     from SIERRA_LIFE.app.modules.delivery_requests.models import DeliveryRequest as D
     def builder(a):
         a = {**a, 'status':''} if request.args.get('_smart')=='1' else a
-        raw = a.get('requested_date')
-        try: day = date.fromisoformat(raw) if raw else None
-        except ValueError: day = None
+        raw = a.get('requested_date') or a.get('requested_date_to')
+        try:
+            day = date.fromisoformat(raw) if raw else None
+            last = date.fromisoformat(a.get('requested_date_to') or raw) if raw else None
+            if date.max in (day, last):
+                raise ValueError
+        except ValueError:
+            from flask import abort
+            abort(400, description='Choose a valid requested date range.')
         return (delivery_request_statement if warehouse else operations_delivery_request_statement)(user=user,
             **{key:a.get(key,'') for key in ('q','request_ref','order_ref','requester','salesman','supervisor','status','request_type')},
-            requested_date=day,timezone_name=current_app.config['APP_TIMEZONE'])
+            requested_date=day,requested_date_to=last,timezone_name=current_app.config['APP_TIMEZONE'])
     from SIERRA_LIFE.app.modules.delivery_requests.lifecycle import request_status_options
     return render_facets(builder, {'status':Facet(values=choices(request_status_options(warehouse=warehouse).items()), clear_value='ALL'),'request_type':Facet(D.request_type)}, disable_jit=True)
 

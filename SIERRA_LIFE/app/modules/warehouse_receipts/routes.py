@@ -521,11 +521,14 @@ def confirm_allocation(receipt_id: int):
 @login_required
 @warehouse_view_required
 def export_receipts():
+    from apex_runtime.report_filters import validate
+    validate(ids=('open_shipment',), choices={'status': set(VALID_FILTERS) | {'ACTION_REQUIRED'}}, fields=())
     q = request.args.get("q", "").strip()
     status = request.args.get("status", "").strip().upper()
     if status not in VALID_FILTERS and status != "ACTION_REQUIRED":
         status = ""
-    result = db.session.execute(warehouse_receipt_export_statement(q, status=status).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
+    from .queue import receiving_export_rows
+    result = receiving_export_rows(q, status)
     rows = (
         (
             row.receipt_ref or "",

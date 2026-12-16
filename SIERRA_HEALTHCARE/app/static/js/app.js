@@ -1424,6 +1424,23 @@
     if(!value.startsWith('error.'))return '';
     try{let raw=value.slice(6).replace(/-/g,'+').replace(/_/g,'/');while(raw.length%4)raw+='=';return decodeURIComponent(escape(atob(raw)));}catch(_){return 'Excel export failed on the server.';}
   };
+  // Never submit current form controls. The server-rendered link represents
+  // the last successful query, including module-specific status / tab defaults.
+  const appliedFile=link=>{
+    const file=new URL(link.href,location.href);
+    if(link.dataset.apexListReport){
+      const applied=new URL(location.href).searchParams;
+      for(const key of ['queue_order','action_required'])if(applied.has(key))file.searchParams.set(key,applied.get(key));
+      for(const key of ['page','po_page','invoice_page','item_page','per_page'])file.searchParams.delete(key);
+    }
+    return file.href;
+  };
+  document.addEventListener('click',event=>{
+    if(event.target.closest('a[data-report-unavailable]')){
+      event.preventDefault();event.stopImmediatePropagation();
+      notifyError('The export could not be matched to these results. Apply Search again.');
+    }
+  },true);
   const download=async(url,{trigger=null,label='Downloading…'}={})=>{
     if(!url)return false;if(trigger?.dataset.erpDownloadBusy==='1')return false;setBusy(trigger,true,label);
     const token=randomToken(), cookieName=`erp_dl_${token}`;
@@ -1444,12 +1461,12 @@
     }catch(error){notifyError(error?.message||'Unable to download the Excel file.');return false;}
     finally{if(timer)window.clearInterval(timer);clearCookie(cookieName);if(iframe)window.setTimeout(()=>iframe.remove(),1500);setBusy(trigger,false);}
   };
-  window.erpFileDownload=Object.freeze({download});
+  window.erpFileDownload=Object.freeze({download,appliedFile});
   document.addEventListener('click',(event)=>{
     if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
     const link=event.target.closest('a[data-excel-download]');if(!link)return;
     event.preventDefault();if(link.dataset.erpDownloadBusy==='1')return;
-    download(link.href,{trigger:link,label:link.dataset.downloadLabel||'Downloading…'});
+    download(appliedFile(link),{trigger:link,label:link.dataset.downloadLabel||'Downloading…'});
   });
 })();
 
@@ -1640,7 +1657,7 @@
     if(!link||link.hasAttribute('download')||link.target==='_blank')return;
     const label=(link.textContent||'').trim().toLowerCase();
     if(!link.hasAttribute('data-excel-export-choice')&&!label.includes('export'))return;
-    event.preventDefault();choose({filtered:link.href,full:link.dataset.fullExportUrl||stripFilters(link.href),filteredDescription:link.dataset.exportFilteredDescription,fullDescription:link.dataset.exportFullDescription,trigger:link});
+    event.preventDefault();choose({filtered:window.erpFileDownload.appliedFile(link),full:link.dataset.fullExportUrl||stripFilters(link.href),filteredDescription:link.dataset.exportFilteredDescription,fullDescription:link.dataset.exportFullDescription,trigger:link});
   });
 })();
 

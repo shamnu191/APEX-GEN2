@@ -1,7 +1,7 @@
 {% extends 'layouts/base.html' %}
 {% block title %}Prepare Stock Response · {{ app_name }}{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/stock_response_0260.css') }}?v=0292">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/stock_response_0260.css') }}?v=0334">
 {% endblock %}
 {% block content %}
 <div class="sr260" id="stockResponsePage" aria-busy="true">
@@ -9,10 +9,13 @@
     <div><p class="sr-eyebrow">Warehouse · Delivery Requests</p><h1>Prepare Stock Response</h1><p class="sr-subtitle">Select requested items, confirm delivery timing and prepare stock.</p></div>
     <a class="sr-button sr-button-secondary" id="srLeave" href="{{ response_config.urls.details }}">Back to Request</a>
   </header>
+  {% if delivery_request.is_po_delivery %}
+  <template id="srAsnReferences">{% include 'asn_booking/_create_references.html' %}</template>
+  {% endif %}
   {% include 'delivery_requests/_stock_preparation.html' %}
 </div>
 <script type="application/json" id="stockResponseConfig">{{ response_config|tojson }}</script>
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/stock_response_0260.js') }}?v=0292" defer></script>
+<script src="{{ url_for('static', filename='js/stock_response_0260.js') }}?v=0334" defer></script>
 {% endblock %}

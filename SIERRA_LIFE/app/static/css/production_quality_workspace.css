@@ -383,8 +383,6 @@
 #pq-workspace.pq-workspace .tab-count{border-radius:5px;background:#f8edd5;color:#926114;padding:0 6px;font-size:10px}
 #pq-workspace.pq-workspace .q-layout{display:grid;grid-template-columns:minmax(235px,28%) minmax(0,1fr);gap:12px;align-items:start}
 #pq-workspace.pq-workspace .q-index .aw-card-list{max-height:calc(100vh - 330px)}
-#pq-workspace.pq-workspace .q-list-tools{padding:10px 12px;border-bottom:1px solid var(--apex-border);display:grid;gap:7px}
-#pq-workspace.pq-workspace .q-list-tools input,#pq-workspace.pq-workspace .q-list-tools select{width:100%;font-size:11px}
 #pq-workspace.pq-workspace .q-card-meta{font-size:10px;color:var(--apex-text-muted);margin:5px 0 0}
 #pq-workspace.pq-workspace .q-summary{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:white;border:1px solid var(--apex-border);border-radius:11px;overflow:hidden;margin-bottom:12px}
 #pq-workspace.pq-workspace .q-summary button{background:transparent;border:0;border-radius:0;border-right:1px solid var(--apex-border);text-align:left;padding:10px 14px}

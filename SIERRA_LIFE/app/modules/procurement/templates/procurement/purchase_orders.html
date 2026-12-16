@@ -13,7 +13,7 @@
     <div><p class="eyebrow">{{ 'Complete History' if page_mode == 'all' else 'PO Register' }}</p><h2>{{ workspace_title|default("Purchase Orders") }}</h2><p>{{ workspace_description|default("Open a PO for details and operational actions.") }}</p></div>
     <div class="toolbar-actions">
       
-      <a data-excel-export-choice class="btn btn-secondary" data-full-export-url="{{ url_for('procurement.export_purchase_orders', view=page_mode) }}" href="{{ url_for('procurement.export_purchase_orders', view=page_mode, q=q, status=status_filter, supplier=supplier_filter) }}">Export Excel</a>
+      <a data-apex-list-report="procurement.export_purchase_orders" data-excel-export-choice class="btn btn-secondary" data-full-export-url="{{ url_for('procurement.export_purchase_orders', view=page_mode) }}" href="{{ url_for('procurement.export_purchase_orders', view=page_mode, q=q, status=status_filter, supplier=supplier_filter, sort=request.args.get('sort'), open=request.args.get('open')) }}">Export Excel</a>
     </div>
   </div>
   <form class="items-searchbar phase4-filter-toolbar procurement-history-filters apex-filterbar" method="get">

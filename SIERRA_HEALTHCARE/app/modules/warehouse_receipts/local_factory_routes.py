@@ -1,6 +1,6 @@
 from __future__ import annotations
 from uuid import uuid4
-from flask import Blueprint, abort, jsonify, render_template, request, url_for
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload
@@ -347,6 +347,16 @@ def receive_local_order(po_id):
     try:
         result=receive_local_factory_lines(po_id=po_id,actor_id=current_user.id,warehouse_id=value.get("warehouse_id"),
             sfda_status=value.get("sfda_status"),lines=value.get("lines"),request_key=value.get("request_key"))
-        return jsonify(ok=True, replayed=result.replayed, **_receipt_summary(po_id,result.inbound_receipt.id))
     except PermissionError as exc:return jsonify(ok=False,message=str(exc)),403
     except WarehouseReceiptValidationError as exc:return jsonify(ok=False,message=str(exc)),400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Local Factory receipt failed for purchase order %s", po_id)
+        return jsonify(ok=False,message="Unable to verify receipt. Retry this same submission to check its saved status."),500
+
+    try:
+        return jsonify(ok=True, replayed=result.replayed, **_receipt_summary(po_id,result.inbound_receipt.id))
+    except Exception:
+        from .routes import _committed_without_detail
+        return _committed_without_detail("Warehouse Receipt", po_id, replayed=result.replayed,
+                                         receipt_ids=[str(i) for i in result.receipt_ids])

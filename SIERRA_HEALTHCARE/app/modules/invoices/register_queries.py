@@ -17,6 +17,33 @@ from .access import invoice_line_scope_predicate
 from .line_workflows import canonical_operation_expr, canonical_type_expr, canonical_family_expr
 
 
+def line_facility():
+    # Older PO invoices captured Delivery Type in hospital_store_snapshot.
+    # Prefer a genuine saved facility and resolve that legacy value to the PO.
+    snapshot = func.nullif(func.btrim(InvoiceLine.hospital_store_snapshot), '')
+    facility = func.nullif(func.btrim(OperationsOrderLine.facility_name), '')
+    legacy_type = func.nullif(func.btrim(OperationsOrderLine.hospital), '')
+    return func.coalesce(func.nullif(snapshot, legacy_type), facility, snapshot, legacy_type)
+
+
+def facility_sources(area=None):
+    """One current, same-line pair per source. Callers always restrict invoice IDs."""
+    name = func.coalesce(func.nullif(func.btrim(Invoice.customer_name), ''), line_facility())
+    region = func.coalesce(func.nullif(func.btrim(OperationsOrderLine.area), ''), Invoice.city)
+    pairs = (select(InvoiceLine.invoice_id, name.label('facility'), region.label('area'))
+        .select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id)
+        .outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
+        .where(or_(Invoice.status == 'CANCELLED', InvoiceLine.effective_qty > 0)))
+    if str(area or '').strip():
+        pairs = pairs.where(region == str(area).strip())
+    return pairs
+
+
+def facility_matches(filters):
+    pairs = facility_sources(filters.get('area')).subquery('invoice_source_facilities')
+    return select(pairs.c.invoice_id).where(pairs.c.facility == str(filters['facility_name']).strip())
+
+
 def authorized_ids(user, *, bounded=False):
     """All lines must be visible, including retired/cancelled source lines.
 
@@ -111,8 +138,7 @@ def _exact_text_query(candidates,filters, *, include_sort=False):
     current=or_(Invoice.status=='CANCELLED',InvoiceLine.effective_qty>0)
     lines=(select(InvoiceLine.invoice_id,
         func.string_agg(func.distinct(OperationsOrder.external_po_number),', ').filter(current).label('po_number'),
-        func.string_agg(func.distinct(func.coalesce(InvoiceLine.hospital_store_snapshot,
-            OperationsOrderLine.facility_name,OperationsOrderLine.hospital)),', ').filter(current).label('facility'),
+        func.string_agg(func.distinct(line_facility()),', ').filter(current).label('facility'),
         func.string_agg(func.distinct(OperationsOrderLine.area),', ').filter(current).label('area'),
         func.bool_and(InvoiceLine.delivery_classification=='HISTORICAL').label('historical'))
         .join(Invoice,Invoice.id==InvoiceLine.invoice_id)
@@ -222,7 +248,9 @@ def candidate_ids(user,filters, *, include_queue=True, include_categories=True, 
     elif queue=='paid':stmt=stmt.where(active,paid.is_(True))
     elif queue=='unpaid':stmt=stmt.where(active,paid.is_(False))
     elif queue=='partially_paid':stmt=stmt.where(active,paid.is_(False),InvoiceWorkflow.payment_status=='PARTIAL')
-    source_facility=func.coalesce(InvoiceLine.hospital_store_snapshot,OperationsOrderLine.facility_name,OperationsOrderLine.hospital)
+    if str(filters.get('facility_name') or '').strip():
+        stmt=stmt.where(Invoice.id.in_(facility_matches(filters)))
+    source_facility=line_facility()
     customer=func.nullif(func.btrim(Invoice.customer_name),'')
     for key in ('area','facility','po_number'):
         value=str(filters.get(key) or '').strip()[:200]

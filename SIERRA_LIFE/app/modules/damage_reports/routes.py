@@ -112,6 +112,8 @@ def report_details(report_id: int):
 @login_required
 @damage_view_required
 def export_reports():
+    from apex_runtime.report_filters import validate
+    validate(fields=())
     q = request.args.get("q", "").strip()
     result = db.session.execute(damage_report_export_statement(q).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
     rows = (

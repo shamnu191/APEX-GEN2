@@ -2,31 +2,17 @@
 (()=>{'use strict';
 const config=window.APEX_PAGE_INFO_CONFIG,main=document.getElementById('apexMainContent');if(!config||!main)return;
 if(main.querySelector('#ff,#pq-workspace')){window.ApexPageInfo={scan:()=>window.ApexFactoryControls?.refresh()};return;}
-const html=document.documentElement,key='apex.pageInfo.v1:'+config.workspace+':'+config.user_id+':'+config.identity;
-let control=null,toggle=null,status=null,retry=null,saving=false,pending=null,confirmed=config.visible,scanQueued=false;
+const html=document.documentElement;
+let control=null,toggle=null,scanQueued=false;
 const excluded='.ar-detail,.aw-detail,.iv-detail,#asnPreview,#commitmentPreview,#icPreview,.osh-preview,dialog,.erp-modal,[data-invoice-detail-page="true"]';
 const tag=(node,name)=>{if(!node||node.closest(excluded))return;if(node.matches('[data-compact-module-back]')||node.querySelector('[data-compact-module-back]')){[...node.children].filter(child=>!child.matches('[data-compact-module-back]')&&!child.querySelector('[data-compact-module-back]')).forEach((child,index)=>tag(child,name+'-'+index));return;}node.dataset.pageInfoPart=name;if(!node.id)node.id='apexPageInfo-'+config.identity.replace(/[^a-zA-Z0-9_-]/g,'-')+'-'+name;};
-function cache(){try{localStorage.setItem(key,JSON.stringify({visible:confirmed,version:config.version}));}catch(_){}}
 function apply(value){config.visible=value;html.dataset.pageInfoVisible=String(value);toggle?.setAttribute('aria-expanded',String(value));document.dispatchEvent(new Event('apex:layout-sections-changed'));}
-async function persist(){
- if(saving)return;saving=true;let conflicts=0;
- while(pending!==null){const value=pending;pending=null;status.textContent='Saving…';status.classList.remove('is-error');retry.hidden=true;
-  try{const response=await fetch(config.save_url,{method:'POST',credentials:'same-origin',erpSkipLoading:true,headers:{'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content||''},body:JSON.stringify({identity:config.identity,visible:value,version:config.version})});const result=await response.json();
-   if(response.status===409&&result.configuration&&conflicts++<2){config.version=result.configuration.version;confirmed=result.configuration.visible;if(pending===null)pending=value;continue;}
-   if(!response.ok||!result.ok)throw Error(result.message||'Page Info could not be saved.');
-   config.version=result.configuration.version;confirmed=result.configuration.visible;cache();status.textContent='';
-  }catch(error){pending=null;apply(confirmed);status.textContent=error.message+' Previous saved setting restored.';status.classList.add('is-error');retry.hidden=false;retry.onclick=()=>{pending=value;apply(value);void persist();};break;}
- }
- saving=false;
-}
 function mount(){
  if(control)return;
  control=document.createElement('div');control.id='apexPageInfoControl';control.className='apex-page-info-control';
  toggle=document.createElement('button');toggle.id='apexPageInfoToggle';toggle.type='button';toggle.className='apex-page-info-toggle';toggle.setAttribute('aria-expanded',String(config.visible));toggle.setAttribute('aria-controls','apexMainContent');toggle.title='Show or hide the module heading and page actions';
  const marker=document.createElement('span');marker.className='apex-page-info-chevron';marker.setAttribute('aria-hidden','true');marker.textContent='▸';toggle.append(marker,document.createTextNode('Page Info'));
- status=document.createElement('span');status.id='apexPageInfoSaveStatus';status.className='apex-page-info-status';status.setAttribute('role','status');
- retry=document.createElement('button');retry.id='apexPageInfoRetry';retry.type='button';retry.className='btn btn-secondary btn-small';retry.textContent='Retry';retry.hidden=true;
- control.append(toggle,status,retry);toggle.onclick=()=>{pending=!config.visible;apply(pending);void persist();};
+ control.append(toggle);toggle.onclick=()=>apply(!config.visible);
 }
 function scan(){
  scanQueued=false;mount();const detailMode=main.querySelector('[data-invoice-detail-page="true"]');control.hidden=!!detailMode;

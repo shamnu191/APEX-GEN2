@@ -25,7 +25,7 @@
 <h2>{{{'flow.materials':tr('Material requirements','احتياجات المواد'),'flow.raw_usage':tr('Consumption and losses','الاستهلاك والفاقد'),'flow.raw_supply':tr('Incoming materials','المواد الواردة')}.get(request.endpoint,title)}}</h2>
 {% endif %}
 <div class="ff-inline ff-register-actions">{{views()}}
-{% if pg and export_url and (request.endpoint!='flow.materials' or can(('materials','planner','reports'))) %}<a class="ff-secondary" id="ff-material-export" href="{{export_url}}">{{tr('Export Excel','تنزيل إكسل')}}</a>{% endif %}
+{% if pg and export_url and (request.endpoint!='flow.materials' or can(('materials','planner','reports'))) %}<a data-apex-list-report="raw_nav" class="ff-secondary" id="ff-material-export" href="{{export_url}}">{{tr('Export Excel','تنزيل إكسل')}}</a>{% endif %}
 </div></div>
 {% if pg %}
 <form id="ff-mat-filter" class="ff-toolbar" method="get">

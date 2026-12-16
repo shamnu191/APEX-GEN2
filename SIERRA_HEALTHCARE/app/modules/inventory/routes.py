@@ -623,11 +623,13 @@ def export_inventory_summary():
     memory. Total columns are calculated by the shared Excel exporter over all
     rows (rather than the current ten-row browser page).
     """
+    from apex_runtime.report_filters import validate
+    validate(ids=('warehouse_id', 'supplier_id', 'item_type_id'), choices={'sfda_status': (SFDA_CLEARED, SFDA_PENDING),
+        'flag_status': (STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED)})
     try:
         filters = _inventory_summary_filter_values()
     except InventoryValidationError as exc:
-        flash(str(exc), "error")
-        return redirect(url_for("inventory.inventory_summary"))
+        abort(400, description=str(exc))
     if filters["sfda_status"] not in {"", SFDA_CLEARED, SFDA_PENDING}:
         filters["sfda_status"] = ""
     if filters["flag_status"] not in {"", STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED}:
@@ -961,14 +963,19 @@ def save_item_analysis_preferences():
 @login_required
 @inventory_view_required
 def export_item_analysis():
+    from apex_runtime.report_filters import validate
+    validate(ids=('warehouse_id', 'supplier_id', 'item_type_id', 'item_id'))
     from SIERRA_HEALTHCARE.app.modules.inventory.item_analysis_export import export_arguments, applied_item_filters
     procurement_metrics_visible = module_permissions(current_user, "procurement_purchase_orders").view
     try:
         export_scope, export_args = export_arguments(request.args, procurement_visible=procurement_metrics_visible)
-        filters = _item_analysis_filter_values(export_args)
+        from .analysis_preferences import canonical_filters
+        filters = canonical_filters(current_user, export_args)
+        for key in ('supplier_id', 'warehouse_id', 'item_type_id', 'requirement_status'):
+            if export_args.get(key) and not filters.get(key):
+                abort(400, description='A selected Item Analysis filter is unavailable. Reapply Search.')
     except (InventoryValidationError, ValueError) as exc:
-        flash(str(exc), "error")
-        return redirect(url_for("inventory.item_analysis"))
+        abort(400, description=str(exc))
     operations_metrics_visible = module_permissions(current_user, "operations_order_tracking").view
     if not procurement_metrics_visible:
         filters["lifecycle_columns"] = ()
@@ -976,6 +983,8 @@ def export_item_analysis():
         filters["sort"] = "ITEM_NAME"
         filters["direction"] = "ASC"
     if not operations_metrics_visible:
+        if filters.get('requirement_status'):
+            abort(403, description='Access to this requirement filter is unavailable.')
         filters["requirement_status"] = ""
         if filters.get("sort") in {"BOOKED_QTY", "ON_HOLD_QTY", "REMAINING_REQUIREMENT", "SHORTFALL", "SURPLUS"}:
             filters["sort"] = "ITEM_NAME"
@@ -1154,7 +1163,7 @@ def _life_placement_rows(lines):
 
 @bp.get("/pending-allocation")
 @login_required
-@inventory_view_required
+@permission_required("pending_allocation", "view")
 def pending_allocation():
     if request.args.get("_facets") == "1":
         from SIERRA_HEALTHCARE.app.core.facets import pending_facets
@@ -1184,7 +1193,7 @@ def pending_allocation():
 
 @bp.route("/pending-allocation/lines/<int:line_id>/allocate", methods=["GET", "POST"])
 @login_required
-@inventory_edit_required
+@permission_required("pending_allocation", "edit")
 def allocate_pending_line(line_id: int):
     line = db.session.get(InboundReceiptLine, line_id)
     if line is None or int(line.good_qty or 0) <= 0:
@@ -1221,15 +1230,16 @@ def allocate_pending_line(line_id: int):
         except Exception:
             current_app.logger.exception("Allocation committed but reference display failed for receipt line %s", line_id)
             refs = []
-        placed_total = sum(
-            int(allocation.get("quantity") or 0)
-            for batch_row in batches if isinstance(batch_row, dict)
-            for allocation in batch_row.get("allocations", []) if isinstance(allocation, dict)
-        )
+        # A display-only quantity is never allowed to turn a successful
+        # placement into a second POST.
+        try:
+            placed_total = sum(int(row.get("quantity") or 0) for row in _nested_allocation_rows(batches))
+        except (TypeError, ValueError):
+            placed_total = None
         return jsonify({
-            "ok": True,
+            "ok": True, "committed": True,
             "message": ("This allocation request was already saved. No duplicate stock movement was created."
-                        if already_processed else
+                        if already_processed else "Allocation saved." if placed_total is None else
                         f"{placed_total:,} units successfully moved from Unallocated to physical Location(s)."
                         if inbound_source_type == INBOUND_SOURCE_PURCHASE else
                         f"{confirmed_good_qty:,} Good units allocated across {len(refs)} Batch(es)."),
@@ -1279,7 +1289,7 @@ def allocate_pending_line(line_id: int):
 
 @bp.route("/pending-allocation/<int:batch_id>/allocate", methods=["GET", "POST"])
 @login_required
-@inventory_edit_required
+@permission_required("pending_allocation", "edit")
 def allocate_pending_batch(batch_id: int):
     batch=db.session.get(InboundReceiptBatch, batch_id)
     if batch is None or batch.inventory_receipt_id is not None:
@@ -1565,10 +1575,14 @@ def movement_history_details(activity_id: int):
 @login_required
 @inventory_view_required
 def export_movement_history():
+    from apex_runtime.report_filters import validate, ordered
+    from ...core.queue_sort import preference
+    validate(ids=('inventory_id', 'warehouse_id', 'supplier_id'), dates=('date_from', 'date_to'))
     filters = _movement_filters()
-    result = db.session.execute(
-        movement_statement(filters=filters).execution_options(stream_results=True, max_row_buffer=1000)
-    ).unique().scalars().yield_per(1000)
+    if filters['date_from'] and filters['date_to'] and filters['date_from'] > filters['date_to']:
+        abort(400, description='The movement start date must not follow the end date.')
+    statement = ordered(movement_statement(filters=filters), StockActivity, preference, 'inventory.movement_history')
+    result = db.session.execute(statement.execution_options(stream_results=True, max_row_buffer=1000)).unique().scalars().yield_per(1000)
 
     def rows():
         for activity in result:
@@ -1957,6 +1971,9 @@ def confirm_upload():
 @login_required
 @inventory_view_required
 def export_inventory():
+    from apex_runtime.report_filters import validate
+    validate(ids=('warehouse_id', 'open_inventory'), choices={'sfda_status': (SFDA_CLEARED, SFDA_PENDING),
+        'flag_status': (STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED)}, fields=())
     from .physical_export import shelf_life_fraction
     report_date = business_today()
     q = request.args.get("q", "").strip()
@@ -1968,9 +1985,8 @@ def export_inventory():
         flag_status = ""
     warehouse_id = request.args.get("warehouse_id", type=int)
     selected_warehouse = db.session.get(Warehouse, warehouse_id) if warehouse_id else None
-    if selected_warehouse is not None and not selected_warehouse.is_active:
-        selected_warehouse = None
-        warehouse_id = None
+    if warehouse_id and (selected_warehouse is None or not selected_warehouse.is_active):
+        abort(400, description='The selected warehouse is unavailable. Reapply Search.')
 
     def summary_rows():
         stmt = inventory_stock_report_statement(

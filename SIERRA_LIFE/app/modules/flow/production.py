@@ -24,7 +24,7 @@ from ..locations.selection import approved_aisle_clause, storage_eligible
 from ..warehouses.models import Warehouse
 from ..warehouses.destinations import protected_quarantine, destination_warehouse_clause
 from .common import (audit, files, require, scope, serialize, tr, work_for, work_scope,
-    quality_work_scope, unrestricted_quality_opening, warehouse_work_scope, unrestricted_warehouse_opening)
+    quality_line_scope, quality_work_scope, unrestricted_quality_opening, warehouse_work_scope, unrestricted_warehouse_opening)
 from .master_models import FactoryItem, Bom, ProductionLine
 from .models import Work
 from .planning_models import Slot
@@ -114,7 +114,7 @@ def visible_batches(role=None):
         warehouse_work_scope() if warehouse else work_scope()).correlate(None)
     visible = ~Batch.allocations.any(~BatchAllocation.work_id.in_(legal_work))
     if quality:
-        return visible & (Batch.allocations.any() | unrestricted_quality_opening())
+        return quality_line_scope(Batch.line_id) & visible & (Batch.allocations.any() | unrestricted_quality_opening())
     if warehouse:
         return visible & (Batch.allocations.any() | unrestricted_warehouse_opening())
     return scope(Batch.line_id) & visible

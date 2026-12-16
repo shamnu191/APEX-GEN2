@@ -130,6 +130,14 @@ def delivery_return_url(row, user):
     return url_for('delivery_requests.request_details', request_id=row.id, origin_workspace='healthcare')
 
 
+def _asn_managed(row, bookings):
+    if not bookings or not getattr(row, 'is_po_delivery', False):
+        return False
+    from ..asn_booking.models import ASNBooking
+    ids = {b.booking_header_id for b in bookings}
+    return db.session.scalar(select(ASNBooking.id).where(ASNBooking.id.in_(ids)).limit(1)) is not None
+
+
 def delivery_action_state(row, user):
     """The same eligibility/URLs are used by Warehouse and schedule previews."""
     if hasattr(row, 'request'):
@@ -142,7 +150,7 @@ def delivery_action_state(row, user):
     ready = ready or private_pending
     from .stock_lifecycle import lifecycle, RETURNED_MESSAGE
     returned=lifecycle.request_returned(row)
-    ready=ready and not returned
+    ready=ready and not returned and not _asn_managed(row, bookings)
     if ready:
         try:
             assert_warehouse_approved(row)
@@ -175,6 +183,8 @@ def _ready(row, bookings, *, require_timing=True):
         raise DeliveryActionError(str(exc)) from exc
     if row.status not in {'ACCEPTED', 'COMPLETED'} or row.offer is None or row.offer.status not in {'ACCEPTED', 'CONVERTED_TO_BOOKING'}:
         raise DeliveryActionError('The Warehouse response must be accepted before delivery or cancellation.')
+    if _asn_managed(row, bookings):
+        raise DeliveryActionError('Manage delivery and cancellation through the linked ASN Booking.')
     if require_timing and not finalized_delivery_window(row):
         raise DeliveryActionError('Warehouse-confirmed delivery timing is missing. Correct the approved response before delivery.')
     if not bookings:

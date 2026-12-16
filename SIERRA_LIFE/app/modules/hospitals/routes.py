@@ -102,14 +102,11 @@ def update_hospital(hospital_id):
 @login_required
 @permission_required("hospital_list", "view")
 def export_hospitals():
+    from apex_runtime.report_filters import validate
+    validate(choices={'status': ('ACTIVE', 'INACTIVE'), 'direction': ('desc', 'asc'),
+        'sort': ('created', 'updated', 'name', 'status')})
     from SIERRA_LIFE.app.core.excel import xlsx_response_bytes
-    stmt = select(Hospital)
-    q = request.args.get("q", "").strip()
-    if q: stmt = stmt.where(Hospital.name.ilike(f"%{q}%"))
-    status = request.args.get("status")
-    if status == "ACTIVE": stmt = stmt.where(Hospital.is_active.is_(True))
-    if status == "INACTIVE": stmt = stmt.where(Hospital.is_active.is_(False))
-    stmt = stmt.order_by(Hospital.name, Hospital.id)
+    stmt, _, _ = _filtered_list_hospitals(request.args)
     rows = ((h.name, "Active" if h.is_active else "Inactive", format_business_date(h.created_at), format_business_date(h.updated_at)) for h in db.session.scalars(stmt).yield_per(500))
     return _excel(xlsx_response_bytes(["Hospital Name", "Status", "Created Date", "Updated Date"], rows, report_name="Hospital List", sheet_name="Hospitals"), "APEX_Hospital_List.xlsx")
 
@@ -146,6 +143,16 @@ def _coded_stmt(filters, status):
     return stmt
 
 
+def _ordered_codes(filters, status):
+    stmt = _coded_stmt(filters, status)
+    order_key = request.args.get("sort", "item")
+    column = {"code": Item.item_code, "nupco": Item.nupco_code, "item": Item.item_name, "hospital_code": HospitalItemCode.hospital_code}.get(order_key, Item.item_name)
+    stmt = stmt.order_by(column.asc(), Item.id.asc())
+    if not filters["hospital_id"]:
+        stmt = stmt.join(Hospital, Hospital.id == HospitalItemCode.hospital_id).add_columns(HospitalItemCode.hospital_id, Hospital.name)
+    return stmt.order_by(HospitalItemCode.id.asc())
+
+
 def _paginate_tuples(stmt, page_requested):
     total = db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
     from SIERRA_LIFE.app.core.list_pagination import list_size
@@ -167,12 +174,7 @@ def list_codes():
         filters = _selection_filters()
         status = str(request.args.get("code_status", "ALL")).upper()
         if status not in {"ALL", "ASSIGNED", "MISSING"}: status = "ALL"
-        stmt = _coded_stmt(filters, status)
-        order_key = request.args.get("sort", "item")
-        column = {"code": Item.item_code, "nupco": Item.nupco_code, "item": Item.item_name, "hospital_code": HospitalItemCode.hospital_code}.get(order_key, Item.item_name)
-        stmt = stmt.order_by(column.asc(), Item.id.asc())
-        if not filters["hospital_id"]:
-            stmt = stmt.join(Hospital, Hospital.id == HospitalItemCode.hospital_id).add_columns(HospitalItemCode.hospital_id, Hospital.name)
+        stmt = _ordered_codes(filters, status)
         page = _paginate_tuples(stmt, request.args.get("page", 1, type=int))
     except HospitalError as exc:
         return render_template("hospitals/error.html", message=str(exc)), 400
@@ -277,13 +279,26 @@ def download_template():
 @login_required
 @permission_required("hospital_codes_export", "view")
 def export_codes():
+    from apex_runtime.report_filters import validate
+    validate(ids=('hospital_id', 'supplier_id', 'item_type_id'), choices={'code_status': ('ALL', 'MISSING', 'ASSIGNED'),
+        'sort': ('code', 'nupco', 'item', 'hospital_code')})
     try:
         filters = _selection_filters()
         hospitals, items = _excel_catalog(filters)
         status = str(request.args.get('code_status', 'ALL')).upper()
         if status not in {'ALL','ASSIGNED','MISSING'}: status = 'ALL'
-        rows = iter_assigned_rows(**filters) if status == 'ASSIGNED' or (status == 'ALL' and not filters['hospital_id']) else iter_scoped_rows(**filters, status=status)
-        return _excel(make_workbook(hospitals=hospitals, items=items, rows=rows), 'APEX_Hospital_Codes_Export.xlsx')
+        # Use the exact list projection, including search by Hospital Code,
+        # a selected hospital's missing rows and the applied column order.
+        from .services import EXPORT_LIMIT
+        statement = _ordered_codes(filters, status)
+        count = db.session.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
+        if count > EXPORT_LIMIT:
+            raise HospitalError(f"Narrow the selection to {EXPORT_LIMIT:,} rows or fewer.")
+        if filters['hospital_id']:
+            statement = statement.join(Hospital, Hospital.id == filters['hospital_id'])
+        report = statement.with_only_columns(Hospital, Item, HospitalItemCode.hospital_code, maintain_column_froms=True)
+        rows = db.session.execute(report.execution_options(yield_per=500))
+        return _excel(make_workbook(hospitals=hospitals, items=items, rows=rows, template=False), 'APEX_Hospital_Codes_Export.xlsx')
     except HospitalError as exc: return render_template('hospitals/error.html', message=str(exc)), 400
 
 

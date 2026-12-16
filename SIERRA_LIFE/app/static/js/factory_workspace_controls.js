@@ -39,11 +39,10 @@
       const text=page.dir==='rtl'||page.closest('[dir=rtl]');
       (toggle.querySelector('[data-info-caption]')||toggle).textContent=text?(visible?'إخفاء التفاصيل العلوية':'إظهار التفاصيل العلوية'):(visible?'Hide Top Details':'Show Top Details');layoutChanged();
     };
-    apply(prefs(screen).details_visible!==false);
-    toggle.addEventListener('click',async()=>{
-      const prior=page.dataset.factoryDetailsVisible!=='false',value=!prior;apply(value);toggle.disabled=true;
-      try{await save(screen,{details_visible:value},rail);}catch(error){apply(prior);tell(rail,error.message+' Previous setting restored.',true);}finally{toggle.disabled=false;}
-    });
+    // Visibility belongs to this live view. Only explicit customization
+    // saves write the account's field order, widths and display choices.
+    apply(false);
+    toggle.addEventListener('click',()=>apply(page.dataset.factoryDetailsVisible==='false'));
   }
   function applyCards(page,screen){
     const setting=prefs(screen),chosen=setting.card_fields||fields[screen]?.map(([key])=>key)||[];
@@ -96,8 +95,6 @@
       const filter=page.querySelector('.filters'),toggle=page.querySelector(screen==='flow.production'?'#filterToggle':'#qFilterToggle');
       if(filter&&toggle){
         toggle.classList.add('apex-section-toggle');toggle.setAttribute('aria-controls',filter.id);
-        if(prefs(screen).filters_open){filter.hidden=false;toggle.setAttribute('aria-expanded','true');}
-        toggle.addEventListener('click',()=>queueMicrotask(()=>save(screen,{filters_open:!filter.hidden},rail).catch(error=>tell(rail,error.message,true))));
       }
     } else {
       // The common Back link follows the active view when tabs switch in place.
@@ -118,11 +115,6 @@
     tagHeadings();
     new MutationObserver(changes=>{if(changes.some(change=>[...change.addedNodes].some(node=>node.nodeType===1&&(node.matches('h1,h2,.ff-toolbar,.ff-card')||node.querySelector('h1,h2')))))tagHeadings();}).observe(content,{childList:true,subtree:true});
     details(root,config.screen,info,rail);
-    const filter=root.querySelector('#ff-control-panels form'),toggle=root.querySelector('#ff-filters-toggle');
-    if(filter&&toggle&&!toggle.hidden){
-      if(prefs(config.screen).filters_open){filter.hidden=false;toggle.setAttribute('aria-expanded','true');}
-      toggle.addEventListener('click',()=>queueMicrotask(()=>save(config.screen,{filters_open:!filter.hidden},rail).catch(error=>tell(rail,error.message,true))));
-    }
     // Native PO and Sales Order card customisation keeps its current field
     // form and server handler; only the common control row is shared.
   }

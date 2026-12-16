@@ -485,20 +485,32 @@ def _scope(user):
     return PurchaseOrder.requester_id.in_(order_request_owner_ids(user))
 
 
+def filter_orders(stmt, state):
+    if not state:
+        return stmt
+    from flask import abort
+    today = business_today()
+    filters = {'pending': Progress.pending, 'active': ~Progress.complete, 'completed': Progress.complete,
+        'risk': Progress.shortage | (Progress.next_date < today), 'upcoming': Progress.next_date >= today}
+    if state not in filters:
+        abort(400, description='Choose a valid Factory progress filter.')
+    return stmt.where(PurchaseOrder.id.in_(select(Progress.po_id).where(filters[state])))
+
+
 def export(user):
     """Authorized streaming workbook. No untrusted cell can become a formula."""
     from openpyxl import Workbook
     from openpyxl.cell import WriteOnlyCell
     stmt = select(PurchaseOrder.id, PurchaseOrder.po_ref, PurchaseOrder.planned_etd, Progress.snapshot).join(Progress).where(
         _scope(user), Progress.snapshot.is_not(None))
-    search = (request.args.get('q') or '').strip()[:90]
-    if search:
-        stmt = stmt.where(PurchaseOrder.po_ref.icontains(search,autoescape=True))
-    filters = {'pending':Progress.pending, 'active':~Progress.complete, 'completed':Progress.complete,
-        'risk':Progress.shortage | (Progress.next_date < business_today()), 'upcoming':Progress.next_date>=business_today()}
-    if request.args.get('state') in filters:
-        stmt = stmt.where(filters[request.args['state']])
-    stmt = stmt.order_by(PurchaseOrder.id if request.args.get('sort')=='oldest' else PurchaseOrder.id.desc())
+    from .queries import accessible_requester_orders_statement
+    from apex_runtime.report_filters import ordered
+    from ...core.queue_sort import preference, priority_prefix
+    visible = accessible_requester_orders_statement(user, request.args.get('q', '').strip(),
+        status=request.args.get('status', ''), cancellation=request.args.get('cancellation', ''), summary_only=True)
+    visible = filter_orders(visible, request.args.get('state', ''))
+    stmt = ordered(stmt.where(PurchaseOrder.id.in_(visible.with_only_columns(PurchaseOrder.id).order_by(None))),
+        PurchaseOrder, preference, 'procurement.my_orders', priority=priority_prefix(visible))
     book = Workbook(write_only=True)
     sheet = book.create_sheet('Factory progress')
     sheet.append(['Healthcare PO','Requested ETD','Sierra Life PO','Life item reference','Routing group','Line','PO line','Item code',

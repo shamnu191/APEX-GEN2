@@ -2388,17 +2388,40 @@ def order_status(po_id: int):
 @login_required
 @procurement_view_required
 def export_purchase_orders():
+    from apex_runtime.report_filters import validate
+    validate(ids=('open',), choices={'view': ('all', 'open', 'pending'), 'sort': ('newest', 'oldest'),
+        'cancellation': PO_CANCELLATION_FILTERS, 'email': PO_EMAIL_FILTERS})
+    # The authorized parent and line-status projections form a large plan
+    # even when the filter matches nothing. Keep compilation off for this
+    # read transaction only, as in the other streamed report endpoints.
+    db.session.connection().exec_driver_sql("SET LOCAL jit = off")
     if request.args.get("view") == "open":
         from SIERRA_LIFE.app.modules.procurement.open_progress_report import export_open_orders
         return export_open_orders()
     q = request.args.get("q", "").strip()
-    status_filter = _filter_value("status", PO_FILTER_STATUSES)
-    email_filter = _filter_value("email", PO_EMAIL_FILTERS)
-    cancellation_filter = _filter_value("cancellation", PO_CANCELLATION_FILTERS)
-    supplier_filter = request.args.get("supplier", "").strip()
-    rows = db.session.execute(
-        purchase_orders_export_statement(q, status=status_filter, email_status=email_filter, cancellation=cancellation_filter, supplier=supplier_filter).execution_options(stream_results=True, max_row_buffer=1000)
-    ).yield_per(1000)
+    from apex_runtime.report_filters import ordered
+    from ...core.queue_sort import preference, priority_prefix
+    view = request.args.get('view') or 'all'
+    supplier_filter = request.args.get('supplier', '').strip()
+    email_filter = _filter_value('email', PO_EMAIL_FILTERS)
+    cancellation_filter = _filter_value('cancellation', PO_CANCELLATION_FILTERS)
+    if view == 'pending':
+        endpoint = 'procurement.pending_orders'
+        validate(choices={'status': (), 'supplier': ()})
+        status_filter = ''
+        visible = pending_purchase_orders_statement(q, include_details=False)
+    else:
+        endpoint = 'procurement.purchase_orders'
+        validate(choices={'status': PO_FILTER_STATUSES})
+        status_filter = _filter_value('status', PO_FILTER_STATUSES)
+        visible = purchase_orders_statement(q, status=status_filter, email_status=email_filter,
+            cancellation=cancellation_filter, supplier=supplier_filter, include_details=False)
+    if request.args.get('open'):
+        visible = visible.where(PurchaseOrder.id == int(request.args['open']))
+    visible_ids = visible.with_only_columns(PurchaseOrder.id).order_by(None)
+    export_statement = ordered(purchase_orders_export_statement().where(PurchaseOrder.id.in_(visible_ids)),
+        PurchaseOrder, preference, endpoint, priority=priority_prefix(visible), suffix=(PurchaseOrderLine.id,))
+    rows = db.session.execute(export_statement.execution_options(yield_per=1000))
 
     def export_rows():
         for row in rows:

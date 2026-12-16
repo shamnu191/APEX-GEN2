@@ -307,6 +307,10 @@ def transfer(holding_id):
 def export_holdings():
     from .reporting import workbook
     from SIERRA_HEALTHCARE.app.core.excel import excel_report_filename
-    return send_file(workbook(holding_filter_values(request.args)), as_attachment=True,
+    try:
+        filters = holding_filter_values(request.args)
+    except ValueError as exc:
+        return jsonify(ok=False, message=str(exc)), 400
+    return send_file(workbook(filters), as_attachment=True,
         download_name=excel_report_filename("APEX_Operations_Stock_Holding"),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)

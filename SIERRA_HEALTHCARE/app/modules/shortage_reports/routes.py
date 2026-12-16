@@ -35,6 +35,8 @@ def list_reports():
 @login_required
 @shortage_view_required
 def export_reports():
+    from apex_runtime.report_filters import validate
+    validate(choices={'source': ('PURCHASE', 'DIRECT')}, fields=())
     q = request.args.get("q", "").strip()
     source = request.args.get("source", "").strip().upper()
     if source not in {"", "PURCHASE", "DIRECT"}:

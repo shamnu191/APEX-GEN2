@@ -673,13 +673,13 @@ def _requested_date_end():
 
 
 def _operations_request_filters():
-    raw_date = str(request.args.get("requested_date", "") or "").strip()
-    requested_date = None
-    if raw_date:
-        try:
-            requested_date = date.fromisoformat(raw_date)
-        except ValueError:
-            requested_date = None
+    raw_date = str(request.args.get("requested_date") or request.args.get("requested_date_to") or "").strip()
+    try:
+        requested_date = date.fromisoformat(raw_date) if raw_date else None
+        if date.max in (requested_date, _requested_date_end()):
+            abort(400, description="Choose a valid requested date range.")
+    except ValueError:
+        abort(400, description="Choose a valid requested date range.")
     return {
         "q": str(request.args.get("q", "") or "").strip(),
         "request_ref": str(request.args.get("request_ref", "") or "").strip(),
@@ -777,8 +777,10 @@ def operations_request_details(request_id: int):
     comparisons = requester_comparison(public_request_comparison(scoped, suggestions=suggestions))
     from .reopening import can_reopen_request, rejection_reason, reopening_timing, reopen_history
     reopen_allowed = can_reopen_request(current_user, row)
+    from .asn_reply import details as asn_details
     return render_template(
         "delivery_requests/operations_details.html",
+        asn_reply=asn_details(row, scoped.lines) if response_is_public(row) else None,
         return_to=_request_return_url(warehouse=False),
         requester_review_summary=requester_review_summary(comparisons, has_response=response_is_public(row)),
         original_requester=original_requester_identity(row),
@@ -1064,8 +1066,10 @@ def request_details(request_id: int):
         abort(404)
     from .reopening import can_reopen_request, rejection_reason, reopening_timing, reopen_history
     reopen_allowed = can_reopen_request(current_user, row)
+    from .asn_reply import details as asn_details
     return render_template(
         "delivery_requests/details.html", delivery_request=row, offer_by_line=_offer_line_map(row),
+        asn_reply=asn_details(row, row.lines),
         can_reopen=reopen_allowed, reopening_reason_previous=rejection_reason(row) if reopen_allowed else None,
         reopening_timing=reopening_timing(row) if reopen_allowed else None,
         reopen_history=reopen_history(row, current_user),
@@ -1175,7 +1179,8 @@ def edit_stock_response(request_id: int):
         return render_template("delivery_requests/celiac_stock_response.html", delivery_request=row,
             response_config={"urls": _celiac_preparation_urls(row.id), "request_id": str(row.id),
                 "celiac_holding_workflow": True}, return_to=_warehouse_return_url())
-    return render_template("delivery_requests/stock_response.html", delivery_request=row,
+    from ..asn_booking.models import INITIAL_STATUSES
+    return render_template("delivery_requests/stock_response.html", delivery_request=row, statuses=INITIAL_STATUSES,
         response_config={"urls": _preparation_urls(row.id)}, return_to=_warehouse_return_url())
 
 
@@ -1225,6 +1230,14 @@ def stock_response_stock(request_id):
     _warehouse_edit_required()
     from .preparation import preparation_stock
     try:
+        if request.args.get('method') == 'asn':
+            from .preparation import _authorized_request
+            from .asn_reply import stock_source_page
+            try:
+                return jsonify(stock_source_page(_authorized_request(request_id, current_user), current_user,
+                    request.args.get('line_keys'), request.args.get('warehouse_id'), request.args.get('page', '1')))
+            except ValueError as exc:
+                return _preparation_error(exc)
         return jsonify(preparation_stock(request_id, current_user,
             line_keys=request.args.get("line_keys"), method=request.args.get("method"),
             po_id=request.args.get("po_id"), search=request.args.get("q", ""),
@@ -1498,6 +1511,8 @@ def send_offer(request_id: int):
         payload = request.get_json(silent=True)
         if not isinstance(payload, dict):
             return jsonify(ok=False, error="A complete Warehouse response is required."), 400
+        if ('response_method' in payload or 'asn' in payload) and payload.get("workflow") != "STOCK_RESPONSE_V3":
+            return jsonify(ok=False, error="Use the PO response screen for ASN replies."), 400
         if payload.get("workflow") == "STOCK_RESPONSE_V3":
             from .preparation import submit_preparation
             offer = submit_preparation(request_id, payload, current_user)
@@ -1528,6 +1543,11 @@ def send_offer(request_id: int):
             "approver_user_id": str(request_row.requested_by_user_id) if approval_required else None,
             "warnings": communication_warnings(),
         }
+        if payload.get("response_method") == "ASN":
+            from ..asn_booking.models import ASNBooking
+            linked = db.session.get(ASNBooking, request_row.booking_header.id)
+            response.update(asn_number=linked.asn_number, asn_id=str(linked.id), response_method="ASN",
+                message=f"Warehouse response {offer.offer_ref} saved with ASN {linked.asn_number}.")
         if replayed:
             response["message"] = f"Warehouse response {offer.offer_ref} is already saved. Current status: {request_row.status_label}."
         committing = True

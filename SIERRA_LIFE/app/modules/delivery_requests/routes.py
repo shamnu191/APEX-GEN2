@@ -585,13 +585,13 @@ def _requested_date_end():
 
 
 def _operations_request_filters():
-    raw_date = str(request.args.get("requested_date", "") or "").strip()
-    requested_date = None
-    if raw_date:
-        try:
-            requested_date = date.fromisoformat(raw_date)
-        except ValueError:
-            requested_date = None
+    raw_date = str(request.args.get("requested_date") or request.args.get("requested_date_to") or "").strip()
+    try:
+        requested_date = date.fromisoformat(raw_date) if raw_date else None
+        if date.max in (requested_date, _requested_date_end()):
+            abort(400, description="Choose a valid requested date range.")
+    except ValueError:
+        abort(400, description="Choose a valid requested date range.")
     return {
         "q": str(request.args.get("q", "") or "").strip(),
         "request_ref": str(request.args.get("request_ref", "") or "").strip(),

@@ -1,34 +1,36 @@
-# APEX GEN2 0333 — DigitalOcean package
+# APEX GEN2 0336 — DigitalOcean deployment package
 
-**Prepared 16 December 2026.** Complete original 0333 application; only the three root documentation files were updated during packaging. The earlier 0331/0330/0329 notes below are retained as historical release references. Where idle recovery is described as 90 seconds in those older notes, the current 0333 idle interval is **300 seconds (five minutes)**.
+Prepared 16 December 2026. The original 0336 application (centered module selector and removed top search), assets, runtime configuration and all migrations are preserved. Only the three root documentation files were updated during this packaging pass. Prior release notes below remain historical.
 
-## Deployment
+## Existing App Platform deployment
 
-Keep the existing app, one web service, both PostgreSQL database connections, database identities, signing keys, uploads, environment variables, and resource settings.
+- Keep the existing app spec, one web service, both PostgreSQL databases, credentials, identities, signing keys, uploads and resource limits. Retain production HTTPS, same-origin workspace frames and Fetch Metadata.
+- Back up both databases together; rehearse on an isolated restored pair. Healthcare cloud head: `20261215_0330_sync`. Sierra Life head: `life_0048_qa_0334`. No new migration over 0334/0335. An upgrade from 0333 or earlier must apply the inherited Life repair migration during a quiet window with production completion/QA posting paused. Review ambiguous lots rather than replaying stock movements.
+- PRE_DEPLOY job: `python -m deploy.predeploy_gate --migrate` with `APEX_AUTO_MIGRATE=true` on that job only. Keep web startup read-only. Never stamp, reset or reverse the migration history.
+- Web command: `gunicorn --config gunicorn.conf.py run:app`, port 8080. Verify `/healthz` and `/readyz` and run `python -m deploy.predeploy_gate --check --require-pairing`.
+- Preserve the existing database pools, worker and thread settings, `HEALTHCARE_MIGRATION_PROFILE=cloud` and `INTERCOMPANY_AUTODELIVER=true`. Use direct or session-preserving database endpoints for the existing dedicated LISTEN sessions.
 
-- Existing PRE_DEPLOY job: `python -m deploy.predeploy_gate --migrate` with `APEX_AUTO_MIGRATE=true` on the job only. Keep web startup read-only.
-- Web command: `gunicorn --config gunicorn.conf.py run:app`, port 8080. Liveness `/healthz`, readiness `/readyz`.
-- Healthcare cloud head: `20261215_0330_sync`; Sierra Life head: `life_0047_sync`. No new migration is required beyond the 0330 heads, already present in 0331.
-- Preserve `HEALTHCARE_MIGRATION_PROFILE=cloud` and `INTERCOMPANY_AUTODELIVER=true`. Keep one dedicated LISTEN connection per workspace per web process in addition to web pools; use direct or session-preserving PostgreSQL endpoints. Keep the existing reviewed pairing and signing configuration.
-- Back up both authoritative databases and rehearse with paired restored data. Drain legacy processes before advancing any still-pending migration. Never reset, stamp, or downgrade a migration history.
-- After deployment, run `python -m deploy.predeploy_gate --check --require-pairing`. Verify the two workspace switches, direct module links (including the 3D warehouse), navigation/filter reset behavior and intercompany queue status.
+## Performance and independent checks
 
-## 0333 navigation and synchronization
+The supplied 0336 was compared byte-for-byte by file against the 0335 source. Only nine files changed: both workspaces' asset-release header, top-bar styling and template, base-layout release metadata, and the pre-deploy release identifier. All migration manifests and intercompany worker code are identical. Five-minute idle recovery, separate error backoff and event-driven synchronization remain unchanged.
 
-The application retains the event-driven signed outbox/inbox worker. Committed changes wake the listener and are not delayed by the idle interval. A healthy idle listener runs the missed-signal recovery probe after 300 seconds. Error backoff is separately capped at 90 seconds; pending-event deadlines and reconnect handling remain separate. A missed signal can therefore delay processing until recovery, rather than requiring a worker to scan business records continuously. Nominal completely idle checks are reduced from 960/day to 288/day per listener (70%); actual checks depend on signals, backlog, retries and reconnects. Other scheduled maintenance remains active.
+All 3,349 original files are present. The archive passed CRC and path checks; 1,871 Python files and 373 application static JavaScript files passed syntax checks. All 669 migration-manifest entries and five migration graphs passed the independent verifier. Approved UOM catalog, invoice PDF fonts, Excel templates and cache registry passed the actual offline deployment asset checks.
 
-Source inspection also confirms the single-destination module redirect and list-visit reset implementation. Existing 0329 selective-cache and 0330 on-demand Analytics infrastructure remain packaged. UI behavior and actual production latency require a live or staging browser test.
-
-## Independent preparation checks
-
-- Original archive integrity and file set verified (3,337 files).
-- All 1,867 Python files and 368 static application JavaScript files passed syntax checks.
-- All 668 migration-manifest entries and five retained migration graphs passed the independent verifier.
-- Offline deployment validators passed for the approved Life UOM catalog, invoice fonts, Excel templates and cache registry.
-- Actual queue-decision functions passed isolated mocked-database checks for idle delay (300 seconds), pending dispatch and earlier retry deadline; the 90-second error-backoff cap is retained.
-- No production DB or live deployment was accessed or changed. The full dependency-based source-only gate could not import SQLAlchemy in the preparation environment; the independent manifest and asset checks completed. Docker, PostgreSQL upgrade and live browser tests were not run. The existing Dockerfile retains its full source gate.
+The full dependency-based source-only gate cannot import the application dependencies in this packaging environment. Docker build, live database migration, production browser and network benchmarks were not performed. The Dockerfile retains the full source-only gate when dependencies are installed. No production changes or actual deployment were performed.
 
 The earlier deployment history follows.
+
+# APEX GEN2 0334 deployment
+
+Keep the existing application, PostgreSQL database pair, approved Healthcare migration profile, identities, credentials, signing keys, storage and worker settings.
+
+1. Back up both databases together and rehearse on an isolated restored pair. Schedule the Life migration while production completions and QA posting are paused.
+2. Deploy the complete repository root, including both migration manifests, the new Life revision and the Life UOM catalog. Preserve the Git and Docker ignore exceptions.
+3. Run the existing pre-deploy job with `python -m deploy.predeploy_gate --migrate` and enable `APEX_AUTO_MIGRATE=true` on that job only. Expect Healthcare cloud revision `20261215_0330_sync` and Life revision `life_0048_qa_0334`. Review ambiguous unlinked completions using their original batch and receipt references. Avoid repeating physical posting.
+4. Run `python -m deploy.predeploy_gate --check --require-pairing`. Start `gunicorn --config gunicorn.conf.py run:app` on port 8080. Verify `/healthz` and `/readyz` and monitor both signed message queues. The idle recovery interval remains five minutes.
+5. Serve the application over HTTPS on its existing origin. Keep same-origin workspace frames and browser Fetch Metadata headers available through the proxy. Existing permissions, live checks and CSRF protection apply to module requests. Check both workspaces and an authorized receipt with a representative non-administrator.
+
+The [0334 release notes](docs/RELEASE_0334.md) distinguish local verification from production observations. The following deployment history is retained for earlier upgrade paths.
 
 # APEX GEN2 0331 — DigitalOcean-ready package review
 

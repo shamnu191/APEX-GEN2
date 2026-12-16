@@ -97,7 +97,7 @@ let timer;
 function openModule(key,trigger){
  const m=modules.find(row=>row.key===key);
  if(!m)return;
- if(m.direct){location.assign(m.direct);return;}
+ if(m.direct){if(!window.ApexTabs?.open(m.direct))location.assign(m.direct);return;}
  const [tint,accent]=COLORS[key]||['#e8f7ef','#008f72'];
  state.active=m;
  $('spotBrand').style.cssText=`--tint:${tint};--accent:${accent}`;
@@ -131,7 +131,7 @@ dialog.onkeydown=e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation()
 dialog.oncancel=e=>{e.preventDefault();closeModule()};
 dialog.onclick=e=>{if(e.target.closest('[data-close]'))closeModule()};
 $('spotClose').onclick=closeModule;
-$('spotOpen').onclick=()=>{const m=state.active;if(m)location.assign(m.direct||hubs.get(m.key))};
+$('spotOpen').onclick=()=>{const m=state.active;if(m&&!window.ApexTabs?.open(m.direct||hubs.get(m.key)))location.assign(m.direct||hubs.get(m.key))};
 $('spotPin').onclick=()=>{if(state.active)togglePin(state.active.key)};
 $('subSearch').oninput=pages;
 $('categories').onclick=e=>{

@@ -70,6 +70,32 @@
     if(table)return {host:table.closest('.table-wrap'),prepare(doc){const selector=table.id?'#'+CSS.escape(table.id):'table[data-layout-key="tasks.list"]',next=doc.querySelector(selector);if(!next?.tBodies[0])throw Error('The result table was not returned.');return()=>{replaceChildren(table.tBodies[0],next.tBodies[0]);swapPager(table.closest('.panel')||main(),next.closest('.panel')||doc.getElementById('apexMainContent'));};}};
     return null;
   }
+  // Capture the new links before an adapter moves nodes out of the response.
+  // Only publish them once the matching grid has successfully been committed.
+  // A server-generated href carries route-specific scope, aliases and defaults.
+  function prepareReports(doc,url){
+    const reports=new Map();
+    for(const link of doc.querySelectorAll('a[data-apex-list-report][href]')){
+      const target=new URL(link.getAttribute('href'),url);
+      if(target.origin!==location.origin)continue;
+      for(const key of ['page','po_page','invoice_page','item_page','per_page'])target.searchParams.delete(key);
+      for(const key of ['queue_order','action_required'])if(url.searchParams.has(key))target.searchParams.set(key,url.searchParams.get(key));
+      reports.set(link.dataset.apexListReport,{target,full:link.getAttribute('data-full-export-url')});
+    }
+    return ()=>{
+      for(const link of document.querySelectorAll('a[data-apex-list-report]')){
+        const report=reports.get(link.dataset.apexListReport);
+        if(!report){
+          link.removeAttribute('href');link.setAttribute('aria-disabled','true');
+          link.dataset.reportUnavailable='true';
+          continue;
+        }
+        link.href=report.target.href;
+        if(report.full)link.setAttribute('data-full-export-url',report.full);else link.removeAttribute('data-full-export-url');
+        delete link.dataset.reportUnavailable;link.removeAttribute('aria-disabled');
+      }
+    };
+  }
   async function refresh(value,{historyMode='push',cardsOnly=false}={}){
     if(window.ApexListVisit?.current===false)return false;
     const active=adapter();if(!active)return false;
@@ -89,6 +115,7 @@
       if(request!==ticket||window.ApexListVisit?.current===false)return false;
       if(ownController.signal.aborted)throw new DOMException('Request cancelled','AbortError');
       if(!doc.getElementById('apexMainContent')||doc.body.dataset.workspace!==workspace||(doc.body.dataset.workspaceUserId||'')!==actor||document.body.dataset.workspace!==workspace||(document.body.dataset.workspaceUserId||'')!==actor)throw Error('The response did not match your authenticated workspace. No content was replaced.');
+      const commitReports=prepareReports(doc,url);
       const apply=active.prepare(doc,{cardsOnly}); // Validate required regions before changing history/content.
       apply();
       const scheduleResult=document.getElementById('deliverySchedule');
@@ -117,12 +144,7 @@
         }
       }
       if(historyMode==='push')history.pushState(history.state,'',url);else if(historyMode==='replace')history.replaceState(history.state,'',url);
-      // Retain filter controls and pending edits. Replace only applied export URLs.
-      main().querySelectorAll('a[data-excel-export-choice],a[data-excel-download]').forEach(link=>{
-        const target=new URL(link.href,location.href);if(target.origin!==location.origin)return;
-        for(const key of new Set([...new URL(location.href).searchParams.keys(),...target.searchParams.keys()]))if(!['_erp_download_token','format','scope','columns'].includes(key))target.searchParams.delete(key);
-        for(const [key,val] of url.searchParams)if(!['page','po_page','item_page','invoice_page'].includes(key))target.searchParams.set(key,val);link.href=target.href;
-      });
+      commitReports();
       document.dispatchEvent(new CustomEvent('apex:results-updated',{detail:{url:url.href,cardsOnly}}));
       document.dispatchEvent(new Event('apex:queue-ready'));window.ApexEmptyPreviews?.scan();window.ApexTableViewport?.refresh();
       requestAnimationFrame(()=>{if(request===ticket)window.scrollTo(x,y);});return true;

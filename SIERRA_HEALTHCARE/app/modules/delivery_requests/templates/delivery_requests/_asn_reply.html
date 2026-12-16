@@ -1,0 +1,34 @@
+{% set booking = asn_reply.asn %}
+<section class="panel drq-summary-0282" id="drqAsnResponse-{{ booking.id }}" aria-label="Warehouse ASN response">
+  <h3>Warehouse response · ASN {{ booking.asn_number }}</h3>
+  <dl class="drq-information-core-0282">
+    <div class="drq-information-field-0282"><dt>Proforma Number</dt><dd>{{ booking.proforma_number or '—' }}</dd></div>
+    <div class="drq-information-field-0282"><dt>ASN Status</dt><dd>{{ asn_reply.status }}</dd></div>
+    <div class="drq-information-field-0282"><dt>Delivery Date</dt><dd>{{ asn_reply.lines[0].booking.delivery_date|upload_date if asn_reply.lines[0].booking.delivery_date else 'Not scheduled' }}</dd></div>
+  </dl>
+  <div class="table-responsive">
+    <table class="erp-table" id="drqAsnLines-{{ booking.id }}" aria-label="Linked PO lines and allocations">
+      <thead><tr><th>PO Number</th><th>Line</th><th>Item</th><th>Requested</th><th>Booked</th><th>Allocation details</th></tr></thead>
+      <tbody>
+      {% for entry in asn_reply.lines %}
+        {% set source = entry.line.operations_entry %}
+        <tr id="drqAsnLine-{{ entry.booking.id }}">
+          <td>{{ source.order.external_po_number }}</td><td>{{ source.line_number }}</td>
+          <td>{{ entry.line.item.item_name }} · {{ entry.line.item.item_code }}</td>
+          <td>{{ '{:,}'.format(entry.line.requested_qty) }}</td><td>{{ '{:,}'.format(entry.booking.booked_qty) }}</td>
+          <td>
+            {% for stock in entry.stock %}
+            <div>Batch {{ stock.batch }} · Expiry {{ stock.exp_date|upload_date }} · {% if stock.status == 'CONSUMED' %}{{ '{:,}'.format(stock.issued_qty or stock.allocated_qty) }} issued{% else %}{{ '{:,}'.format(stock.allocated_qty - stock.issued_qty) }} allocated{% if stock.issued_qty %} · {{ '{:,}'.format(stock.issued_qty) }} issued{% endif %}{% endif %}</div>
+            {% else %}No stock allocated{% endfor %}
+          </td>
+        </tr>
+      {% endfor %}
+      {% for line in asn_reply.skipped %}
+        <tr id="drqAsnOther-{{ line.id }}"><td>{{ line.operations_entry.order.external_po_number }}</td>
+          <td>{{ line.operations_entry.line_number }}</td><td>{{ line.item.item_name }} · {{ line.item.item_code }}</td>
+          <td>{{ '{:,}'.format(line.requested_qty) }}</td><td>0</td><td>Outside this ASN</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

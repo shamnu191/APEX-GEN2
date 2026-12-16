@@ -633,6 +633,8 @@ def progress_shipment_status_route(shipment_id: int):
 @login_required
 @shipment_view_required
 def export_shipments():
+    from apex_runtime.report_filters import validate
+    validate(ids=('open',), choices={'status': SHIPMENT_FILTER_STATUSES, 'transport': SHIPMENT_FILTER_TRANSPORT}, fields=())
     q = request.args.get("q", "").strip()
     status_filter = _filter_value("status", SHIPMENT_FILTER_STATUSES)
     transport_filter = _filter_value("transport", SHIPMENT_FILTER_TRANSPORT)

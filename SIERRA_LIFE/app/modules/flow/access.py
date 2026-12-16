@@ -30,7 +30,6 @@ def _get_profile(uid):
 
 @bp.post('/preferences')
 def preferences():
-    p=_get_profile(current_user.id)
     # Factory controls use the existing, user-owned Life profile. Only display
     # choices are accepted here; no record IDs or business state are stored.
     if 'ui_screen' in request.form:
@@ -43,16 +42,14 @@ def preferences():
             'flow.production': {'item','line','due','progress'},
             'flow.quality': {'item','production','expiry','quantity','progress'},
         }
+        if 'ui_fields' not in request.form and 'reference_visible' not in request.form:
+            # A stale browser may still submit an old visibility toggle.
+            # Do not create a profile, advance a version or write a preference.
+            layout = getattr(profile(), 'layout', None) or {}
+            return {'ok': True, 'configuration': layout.get('ui', {}).get(screen, {})}
+        p=_get_profile(current_user.id)
         all_ui=dict((p.layout or {}).get('ui',{}))
         setting=dict(all_ui.get(screen,{}))
-        if 'details_visible' in request.form:
-            value=request.form['details_visible']
-            if value not in ('true','false'):raise ValueError('Choose a valid display preference.')
-            setting['details_visible']=value=='true'
-        if 'filters_open' in request.form:
-            value=request.form['filters_open']
-            if value not in ('true','false'):raise ValueError('Choose a valid filter preference.')
-            setting['filters_open']=value=='true'
         if 'reference_visible' in request.form:
             value=request.form['reference_visible']
             if value not in ('true','false'):raise ValueError('Choose a valid reference preference.')
@@ -71,6 +68,7 @@ def preferences():
         p.layout={**(p.layout or {}),'ui':all_ui}
         db.session.commit()
         return {'ok':True,'configuration':setting}
+    p=_get_profile(current_user.id)
     if request.form.get('lang') in ('ar','en'):
         p.language=request.form['lang']
     if 'cards' in request.form:

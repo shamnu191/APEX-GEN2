@@ -331,6 +331,11 @@ def decision_history(po_id):
 def export_orders():
     from SIERRA_HEALTHCARE.app.modules.procurement.reporting import ProcurementReportSupplement, SUMMARY_HEADERS, summary_values
     supplement = ProcurementReportSupplement()
+    from apex_runtime.report_filters import validate
+    from sqlalchemy import func
+    validate(ids=('po_id',), choices={'queue': ('requests', 'confirmed'),
+        'sort': ('newest', 'oldest', 'eta', 'po'),
+        'status': set(STATUS_LABELS) | set(REVIEW_LABELS) | {'AWAITING_REQUESTER_CONFIRMATION', 'ABOVE_ORDERED'}})
     try:
         filters = _filters()
         queue = "confirmed" if request.args.get("queue") == "confirmed" else "requests"
@@ -338,8 +343,16 @@ def export_orders():
             po = authorized_factory_po(current_user, int(request.args["po_id"]), permission_key=_view_key())
             eligible = factory_lines_statement(current_user, po_ids=(po.id,)).with_only_columns(PurchaseOrderLine.id)
         else:
-            selected_pos = orders_statement(current_user, queue=queue, **filters).order_by(None).with_only_columns(PurchaseOrder.id)
-            eligible = factory_lines_statement(current_user).where(PurchaseOrder.id.in_(selected_pos)).with_only_columns(PurchaseOrderLine.id)
+            from ...core.queue_sort import preference
+            if request.args.get('queue_order'):
+                filters['sort'] = request.args['queue_order']
+            elif not request.args.get('sort'):
+                endpoint = 'factory.confirmed_orders' if queue == 'confirmed' else 'factory.order_requests'
+                filters['sort'] = preference(endpoint).get('order', 'newest')
+            visible = orders_statement(current_user, queue=queue, **filters)
+            ranked = visible.with_only_columns(PurchaseOrder.id.label('id'),
+                func.row_number().over(order_by=tuple(visible._order_by_clauses)).label('position')).order_by(None).cte('factory_export_scope')
+            eligible = factory_lines_statement(current_user).where(PurchaseOrder.id.in_(select(ranked.c.id))).with_only_columns(PurchaseOrderLine.id)
         quantities = confirmation_lines_statement().where(PurchaseOrderLine.id.in_(eligible)).subquery("export_factory_quantities")
         current_statuses = current_status_statement().subquery("export_current_factory_status")
         statement = (select(PurchaseOrder.id.label('canonical_po_id'), PurchaseOrderLine.id.label('canonical_line_id'), PurchaseOrder.po_ref, PurchaseOrderLine.line_number, Item.item_code, Item.nupco_code, Item.item_name,
@@ -362,6 +375,8 @@ def export_orders():
             .where(quantities.c.ordered > 0)
             .order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc(), PurchaseOrderLine.id)
             .execution_options(yield_per=500))
+        if not request.args.get('po_id'):
+            statement = statement.join(ranked, ranked.c.id == PurchaseOrder.id).order_by(None).order_by(ranked.c.position, PurchaseOrderLine.id)
         def excel_quantity(value):
             # Excel numeric cells retain only15 significant decimal digits.
             # Preserve valid BIGINT quantities as text beyond that boundary.

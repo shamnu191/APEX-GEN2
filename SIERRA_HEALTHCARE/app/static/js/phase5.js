@@ -409,10 +409,23 @@
           warehouse_id:warehouseId,sfda_status:sfdaStatus,lines,request_key:current.request_key});
         return;
       }
-      const data=await fetchJson(current.receive_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lines:rows,sfda_status:sfdaStatus,warehouse_id:warehouseId,manifest_version:current.manifest_version,...(isIncoming()?{expected_route_version:current.routing_version,operation_id:incomingReceiptOperation||(incomingReceiptOperation=operationID())}:{})})});
-      toast(data.message||'Warehouse Receipt confirmed.');
-      if(isIncoming()){receiptPlacementDrafts.clear();incomingReceiptOperation=null;const updated=data.shipment?data:await fetchJson(current.details_url);if(updated.shipment){fill(updated.shipment);document.dispatchEvent(new CustomEvent('apex:incoming-shipment-updated',{detail:{shipment:updated.shipment}}));}return;}
-      window.location.reload();
+      const incoming=isIncoming();
+      const data=await window.ApexWarehouseSave.post(current.receive_url,{
+        lines:rows,sfda_status:sfdaStatus,warehouse_id:warehouseId,manifest_version:current.manifest_version,
+        ...(incoming?{expected_route_version:current.routing_version,
+          operation_id:incomingReceiptOperation||(incomingReceiptOperation=operationID())}:{})
+      });
+      if(incoming && data.shipment){
+        receiptPlacementDrafts.clear();
+        incomingReceiptOperation=null;
+        try{
+          fill(data.shipment);
+          document.dispatchEvent(new CustomEvent('apex:incoming-shipment-updated',{detail:{shipment:data.shipment}}));
+          toast(data.message);
+          return;
+        }catch(_){ /* The save succeeded. Fall through to the receipt register. */ }
+      }
+      window.ApexWarehouseSave.saved(data,data.next_url);
     } catch(err) { showError(err.message||'Unable to confirm receipt.'); confirm.disabled=false; if(!isFactory()&&err.status===409)showManifestReload(); }
   });
 })();

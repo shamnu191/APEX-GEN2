@@ -62,7 +62,7 @@
   const header = (title, help, right = '') => `<div class="sr-panel-head"><div><h2>${title}</h2>${help ? `<p class="sr-help">${help}</p>` : ''}</div>${right}</div>`;
   function freshState() {
     return {
-      step:1, selected:new Set(), covers:new Map(), planning:'', selectedPo:'',
+      step:1, responseMethod:'DIRECT', selected:new Set(), covers:new Map(), planning:'', selectedPo:'',
       dateChoice:'CONFIRM', from:'', to:'', dateReason:'', index:0, method:'',
       picks:new Map(), added:new Map(), summaryMode:false, addedOnce:false, expandedProducts:new Set(),
       declared:new Map(), reason:'', prepared:new Map(), editReturn:null,
@@ -265,6 +265,7 @@
   function target(line) { return cfg.allowed ? num(state.covers.get(line.key)) : num(line.requested_qty); }
   function stockTarget(line) { return min(target(line),preparationLimit(line)); }
   function planningProblem() {
+    if(asnMode()) return '';
     if (directMode && cfg.preparation_groups?.length) return '';
     if(directMode&&(!cfg.delivery_method||!['ORIGINAL','REPLACEMENT'].includes(cfg.delivery_method)))return 'Choose Original Delivery or Replacement Delivery before preparing stock.';
     if(directMode&&(cfg.delivery_method==='ORIGINAL'||selectedLines().length===1))return '';
@@ -413,7 +414,7 @@
       batch:source.batch || source.batch_no || source.batch_number || '', mfg_date:source.mfg_date || '', exp_date:source.exp_date || source.expiry || ''};
   }
   function steps() {
-    document.getElementById('srSteps').innerHTML = (directMode?['Source & Items','Transfer Out Date','Select Stock','Review & Confirm']:['Select Items','Confirm Delivery Date','Select Stock','Review & Send']).map((label, i) => `<div class="sr-step ${state.step === i + 1 ? 'is-active' : state.step > i + 1 ? 'is-complete' : ''}"${state.step === i + 1 ? ' aria-current="step"' : ''}><span class="sr-step-circle" aria-hidden="true">${state.step > i + 1 ? '✓' : i + 1}</span><span>${label}</span></div>`).join('');
+    document.getElementById('srSteps').innerHTML = (asnMode()?['Select Items','ASN details']:directMode?['Source & Items','Transfer Out Date','Select Stock','Review & Confirm']:['Select Items','Confirm Delivery Date','Select Stock','Review & Send']).map((label, i) => `<div class="sr-step ${state.step === i + 1 ? 'is-active' : state.step > i + 1 ? 'is-complete' : ''}"${state.step === i + 1 ? ' aria-current="step"' : ''}><span class="sr-step-circle" aria-hidden="true">${state.step > i + 1 ? '✓' : i + 1}</span><span>${label}</span></div>`).join('');
   }
   function scheduledTimingText() {
     const timing = cfg.scheduled_delivery || {};
@@ -443,7 +444,7 @@
     if (!cfg || disposed) return;
     summary(); steps();
     if (state.step === 1) renderSelect();
-    if (state.step === 2) renderDate();
+    if (state.step === 2) asnMode() ? renderAsn() : renderDate();
     if (state.step === 3) renderStock();
     if (state.step === 4) renderReview();
     window.apexDateRanges?.mount();window.ApexBusinessDates?.mount(root);
@@ -485,6 +486,158 @@
     } catch (error) { if (error.name !== 'AbortError') {message(error.message,true); renderSelect();} }
     finally { if (!disposed && current===generation) {state.busy=false;root.setAttribute('aria-busy','false');} }
   }
+  // This step exists only on an authorized PO request. Keep everything local
+  // until final submission. Switching to Direct cannot include ASN inputs.
+  const asnMode = () => standardPoRequest() && state.responseMethod === 'ASN';
+  function responseMethods() {
+    if (!standardPoRequest() || !cfg.asn_options) return '';
+    const denied = !cfg.asn_options.create;
+    return `<div class="sr-planning" role="radiogroup" aria-label="Response method">
+      <strong>Response method</strong>
+      <label class="sr-radio-choice"><input id="srDirectReply" name="srResponseMethod" type="radio" value="DIRECT" ${asnMode() ? '' : 'checked'}>Direct</label>
+      <label class="sr-radio-choice"><input id="srAsnReply" name="srResponseMethod" type="radio" value="ASN" ${asnMode() ? 'checked' : ''} ${denied ? 'disabled' : ''}>ASN</label>
+      ${denied ? '<small>ASN Booking creation permission is required.</small>' : ''}</div>`;
+  }
+  function renderAsn() {
+    const rows = selectedLines().map(line => {
+      const id = idFor(line.key), limit = stockTarget(line);
+      return `<section class="sr-asn-line" data-asn-line="${keyAttr(line.key)}" id="srAsnLine-${id}">
+        <div>${itemName(line)}<p class="sr-help">PO ${esc(line.po_number)} · Line ${esc(line.line_number)} · Requested ${fmt(line.requested_qty)} · Available to book ${fmt(line.remaining_eligible_qty)}</p></div>
+        <label for="srAsnQty-${id}">Booked Quantity
+          <input id="srAsnQty-${id}" type="text" class="sr-text-input" inputmode="numeric" value="${limit}" data-booking-qty required>
+        </label>
+        <div data-asn-optional hidden><label class="sr-radio-choice"><input type="checkbox" id="srAsnPick-${id}" data-asn-pick>Allocate stock now</label></div>
+        <div class="sr-asn-picker" data-asn-picker hidden></div>
+      </section>`;
+    }).join('');
+    stage.innerHTML = `<div class="sr-panel-body">${header('ASN details','Confirm the selected PO lines and quantities. You can allocate stock later in ASN Booking.')}
+      <fieldset id="srAsnFields">${document.getElementById('srAsnReferences').innerHTML}
+      <p id="srAsnHint" class="sr-help"></p>${rows}</fieldset></div>
+      ${foot(button('send-asn','Send ASN response','primary','id="srSendAsn"'))}`;
+    const status = document.getElementById('asnStatus');
+    for (const option of status.options) if (option.value === 'Approved' && !cfg.asn_options.approve) option.disabled = true;
+    const fields = document.getElementById('srAsnFields');
+    fields.querySelectorAll('[data-asn-line]').forEach(section => {
+      const line = cfg.lines.find(item => item.key === section.dataset.asnLine);
+      const picker = section.querySelector('[data-asn-picker]');
+      const pick = section.querySelector('[data-asn-pick]');
+      const chosen = new Map();
+      section.asnChoice = {chosen, line, warehouse:'', page:1, sequence:0, loading:false};
+      pick.onchange = async () => {
+        const choice = section.asnChoice;
+        choice.sequence++;
+        choice.warehouse = '';
+        chosen.clear();
+        picker.hidden = !pick.checked;
+        picker.replaceChildren();
+        if (!pick.checked) return;
+        const seq = choice.sequence;
+        picker.textContent = 'Loading warehouses…';
+        try {
+          const result = await jsonRequest(getUrl('stock',{method:'asn',line_keys:line.key}));
+          if (seq !== choice.sequence || !section.isConnected) return;
+          picker.innerHTML = `<label>Warehouse <select id="srAsnWarehouse-${idFor(line.key)}" class="sr-text-input">
+            <option value="">Choose Warehouse</option>${result.warehouses.map(w=>`<option value="${keyAttr(w.id)}">${esc(w.code)}</option>`).join('')}</select></label>
+            <span data-asn-total aria-live="polite"></span><div data-asn-sources></div>`;
+          const warehouse = picker.querySelector('select');
+          warehouse.onchange = () => {
+            choice.warehouse = warehouse.value;
+            chosen.clear();
+            loadAsnSources(section, 1);
+          };
+        } catch (e) { if (seq === choice.sequence && picker.isConnected) picker.textContent = e.message; }
+      };
+    });
+    function dateRule() {
+      const approved = status.value === 'Approved', date = document.getElementById('asnDate');
+      date.required = approved;
+      date.dataset.businessDate = approved ? 'future' : 'planned';
+      document.getElementById('asnDateTitle').textContent = approved ? 'Delivery Date *' : 'Delivery Date — Optional';
+      const enabled = approved && cfg.asn_options.allocate;
+      fields.querySelectorAll('[data-asn-optional]').forEach(block => block.hidden = !enabled);
+      if (!enabled) fields.querySelectorAll('[data-asn-pick]:checked').forEach(pick=>{pick.checked=false;pick.onchange();});
+      document.getElementById('srAsnHint').textContent = !approved ? 'Stock can be allocated once the ASN is Approved.' :
+        'Approved requires a future delivery date.' + (enabled ? ' Select batches only if allocating now.' : ' Allocation requires ASN allocation permission.');
+      window.ApexBusinessDates?.mount(fields);
+    }
+    status.onchange = dateRule;
+    dateRule();
+  }
+
+  async function loadAsnSources(section, page) {
+    const choice = section.asnChoice, seq = ++choice.sequence, key = choice.line.key;
+    const host = section.querySelector('[data-asn-sources]'), total = section.querySelector('[data-asn-total]');
+    const update = () => { total.textContent = 'Selected ' + fmt(sum(Array.from(choice.chosen.values(), stock=>stock.quantity))); };
+    update();
+    host.replaceChildren();
+    choice.loading = false;
+    if (!choice.warehouse) return;
+    choice.loading = true;
+    host.textContent = 'Loading available stock…';
+    try {
+      const result = await jsonRequest(getUrl('stock',{method:'asn',line_keys:key,warehouse_id:choice.warehouse,page}));
+      if (!section.isConnected || choice.sequence !== seq) return;
+      host.innerHTML = result.rows.map(s=>`<label class="sr-asn-source">Batch ${esc(s.batch)} · Expiry ${dateText(s.exp_date)} · ${esc(s.location)} · Available ${fmt(s.available_qty)}
+        <input class="sr-text-input" type="text" inputmode="numeric" aria-label="Allocate batch ${esc(s.batch)}" data-asn-stock="${keyAttr(s.allocation_id)}" id="srAsnStock-${idFor(key)}-${idFor(s.allocation_id)}" value="${esc(choice.chosen.get(s.allocation_id)?.quantity||'')}" placeholder="0"></label>`).join('') || 'No eligible stock at this warehouse.';
+      host.querySelectorAll('[data-asn-stock]').forEach(input => {
+        const source = result.rows.find(s => s.allocation_id === input.dataset.asnStock);
+        input.oninput = () => {
+          const raw = input.value.trim();
+          if (raw && integer(raw) !== 0n) choice.chosen.set(source.allocation_id,{...source,quantity:raw});
+          else choice.chosen.delete(source.allocation_id);
+          update();
+        };
+      });
+      if (result.pages > 1) {
+        for (const [title,delta] of [['Previous',-1],['Next',1]]) {
+          const control = document.createElement('button');
+          control.type='button';control.className='sr-button sr-button-secondary';
+          control.id='srAsn'+title+'-'+idFor(key); control.textContent=title;
+          control.disabled=page+delta<1 || page+delta>result.pages;
+          control.onclick=()=>loadAsnSources(section,page+delta);
+          host.appendChild(control);
+        }
+      }
+    } catch (e) { if (section.isConnected && choice.sequence===seq) host.textContent=e.message; }
+    finally { if (choice.sequence===seq) choice.loading=false; }
+  }
+
+  async function sendAsn() {
+    if (!asnMode() || state.busy || state.step!==2) return;
+    const fields = document.getElementById('srAsnFields');
+    for (const input of fields.querySelectorAll('input,select')) if (!input.reportValidity()) return;
+    const asn = {asn_number:document.getElementById('asnNumber').value.trim(),
+      proforma_number:document.getElementById('asnProformaNumber').value.trim(),
+      status:document.getElementById('asnStatus').value,delivery_date:document.getElementById('asnDate').value || null,lines:[]};
+    for (const section of fields.querySelectorAll('[data-asn-line]')) {
+      const {line,chosen,warehouse,loading} = section.asnChoice;
+      const quantity=section.querySelector('[data-booking-qty]').value.trim();
+      if (num(quantity)<1n || num(quantity)>stockTarget(line)) return message(`Line ${line.line_number} requires a booked quantity of 1–${fmt(stockTarget(line))}.`,true);
+      const current = {key:line.key,quantity};
+      if (section.querySelector('[data-asn-pick]').checked) {
+        const stocks = Array.from(chosen.values());
+        if (loading || !warehouse || !stocks.length || stocks.some(s=>!num(s.quantity)||num(s.quantity)>num(s.available_qty)) || sum(stocks.map(s=>s.quantity))>num(quantity))
+          return message(`Check the available batches and booked quantity for line ${line.line_number}, or clear Allocate stock now.`,true);
+        current.allocation = {warehouse_id:warehouse, lines:stocks.map(({allocation_id,inventory_id,location_id,item_id,quantity})=>({allocation_id,inventory_id,location_id,item_id,quantity}))};
+      }
+      asn.lines.push(current);
+    }
+    const content = {workflow:'STOCK_RESPONSE_V3',response_method:'ASN',context_token:cfg.context_token,
+      workflow_cycle:cfg.workflow_cycle,version:cfg.version,asn};
+    const serialized = JSON.stringify(content);
+    if (serialized !== state.lastPayload) { state.submissionKey=uuid(); state.lastPayload=serialized; }
+    content.submission_key=state.submissionKey;
+    const current = generation, controls = [fields, document.getElementById('srSendAsn'),document.getElementById('srBack')];
+    state.busy=true;controls.forEach(c=>c.disabled=true);message();root.setAttribute('aria-busy','true');
+    try {
+      await submitReview(content);
+      if (!disposed && current===generation) window.location.assign(cfg.urls.details);
+    } catch (error) {
+      if (disposed || current!==generation) return;
+      controls.forEach(c=>c.disabled=false);state.busy=false;root.setAttribute('aria-busy','false');message(error.message,true);
+    }
+  }
+
   function renderSelect() {
     const privateMode = privateRequest(), tableName = `requested_${privateMode ? 'private' : 'po'}_${cfg.allowed ? 'replacement' : 'original'}`;
     const rows = cfg.lines.map(line => {
@@ -493,7 +646,7 @@
       return `<tr data-line-key="${keyAttr(line.key)}" class="${checked ? 'is-selected' : ''}${eligible ? '' : ' sr-not-eligible'}" id="sr-line-${idFor(line.key)}">${td('select',`<input id="srSelectLine-${idFor(line.key)}" type="checkbox" data-select-line="${keyAttr(line.key)}" aria-label="Select ${esc(line.item_name)}"${checked ? ' checked' : ''}${eligible ? '' : ' disabled'}>`,'sr-select')}${privateMode ? '' : td('po_line',esc(line.po_line || '—'),'sr-mono')}${td('item',itemName(line),'sr-item')}${td('requested',fmt(line.requested_qty),'sr-number')}${td('remaining',remainingCell(line),'sr-number')}${cfg.allowed ? td('cover',`<input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" class="sr-qty-input" data-cover-line="${keyAttr(line.key)}" value="${esc(value)}" placeholder="—" aria-label="Qty to Cover for ${esc(line.item_name)}"${checked ? '' : ' disabled'}><small class="sr-cell-error" data-cover-error="${keyAttr(line.key)}" hidden></small>`,'sr-number') : ''}</tr>`;
     }).join('');
     const help = cfg.allowed ? (celiacRequest() ? 'Select eligible items. Qty to Cover fills up to the requested quantity and eligible PO remaining quantity, and can be reduced.' : privateMode ? 'Select items first. Qty to Cover automatically fills with Requested Qty and can be reduced.' : 'Select items first. Qty to Cover automatically fills with Requested Qty; reduce it where the eligible PO remaining quantity is lower.') : privateMode ? 'Select the requested items to prepare using their original stock.' : 'Select the requested items to prepare using their original stock, within their eligible PO remaining quantities.';
-    stage.innerHTML = `<div class="sr-panel-body">${header('Select Requested Items',help, '<span class="sr-count" id="srSelectionCount"></span>')}${poPicker()}${state.poPickerOpen && state.selectedPo ? button('cancel-po','Keep Current PO','quiet','id="srKeepCurrentPo"') : ''}<div id="srChangedSelections">${changedSelectionsMarkup()}</div>${cfg.requires_po ? '' : table(tableName,rows,`sr-requested-table ${privateMode ? 'sr-private' : ''}`,'Requested items', {select:'<input type="checkbox" id="srSelectAll" aria-label="Select all eligible requested items">'})}${cfg.allowed && !cfg.requires_po ? `<div class="sr-planning"><strong>Replacement planning</strong><label class="sr-radio-choice" for="srPlanningGroup"><input type="radio" id="srPlanningGroup" name="srPlanning" value="group"${state.planning === 'group' ? ' checked' : ''}>Group by Group</label><label class="sr-radio-choice" for="srPlanningItem"><input type="radio" id="srPlanningItem" name="srPlanning" value="item"${state.planning === 'item' ? ' checked' : ''}>Item by Item</label></div><p class="sr-planning-message" id="srPlanningMessage" role="status" hidden></p>` : ''}</div>${foot(`<span class="sr-footer-note" id="srSelectedTotal"></span>${button('continue-date','Continue to Delivery Date →','primary','id="srContinueDate" disabled')}`,false)}`;
+    stage.innerHTML = `<div class="sr-panel-body">${header('Select Requested Items',help, '<span class="sr-count" id="srSelectionCount"></span>')}${responseMethods()}${poPicker()}${state.poPickerOpen && state.selectedPo ? button('cancel-po','Keep Current PO','quiet','id="srKeepCurrentPo"') : ''}<div id="srChangedSelections">${changedSelectionsMarkup()}</div>${cfg.requires_po ? '' : table(tableName,rows,`sr-requested-table ${privateMode ? 'sr-private' : ''}`,'Requested items', {select:'<input type="checkbox" id="srSelectAll" aria-label="Select all eligible requested items">'})}${cfg.allowed && !cfg.requires_po && !asnMode() ? `<div class="sr-planning"><strong>Replacement planning</strong><label class="sr-radio-choice" for="srPlanningGroup"><input type="radio" id="srPlanningGroup" name="srPlanning" value="group"${state.planning === 'group' ? ' checked' : ''}>Group by Group</label><label class="sr-radio-choice" for="srPlanningItem"><input type="radio" id="srPlanningItem" name="srPlanning" value="item"${state.planning === 'item' ? ' checked' : ''}>Item by Item</label></div><p class="sr-planning-message" id="srPlanningMessage" role="status" hidden></p>` : ''}</div>${foot(`<span class="sr-footer-note" id="srSelectedTotal"></span>${button('continue-date',asnMode()?'Next →':'Continue to Delivery Date →','primary','id="srContinueDate" disabled')}`,false)}`;
     updateSelection();
   }
   function updateSelection() {
@@ -1206,6 +1359,7 @@
     if (action === 'continue-review') {continueReplacementReview();return;}
     if (action === 'edit-plan') {editPlan(control.dataset.planKey);return;}
     if (action === 'cancel-edit') {restoreEditor();return;}
+    if (action === 'send-asn') {sendAsn();return;}
     if (action === 'send-response') {sendResponse();return;}
     if (action === 'summary-pdf') {summaryPdf();return;}
     if (action === 'search-po') {fetchPos(1);return;}
@@ -1218,6 +1372,10 @@
   root.addEventListener('change',event=>{
     if (!cfg || state.busy || state.pdfBusy) return;
     const el=event.target;
+    if (el.name==='srResponseMethod' && standardPoRequest()) {
+      state.responseMethod=el.value==='ASN' && cfg.asn_options.create ? 'ASN' : 'DIRECT';
+      message();render();return;
+    }
     if (el.matches('[data-select-line]')) {
       const line=cfg.lines.find(row=>row.key===el.dataset.selectLine);if(!line)return;
       if(el.checked&&preparationLimit(line)>0n){state.selected.add(line.key);if(!state.covers.has(line.key))state.covers.set(line.key,initialCover(line));}else{state.selected.delete(line.key);}

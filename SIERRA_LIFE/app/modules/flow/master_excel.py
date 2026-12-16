@@ -72,6 +72,14 @@ def master_download(kind,mode):
                 sheet.column_dimensions[column].number_format = '@'
         _append(sheet, columns, header=True)
     if mode == 'export':
+        from apex_runtime.report_filters import validate
+        validate(choices={'status': ('active', 'inactive'), 'sort': ('old', 'code'),
+            'bom': ('draft', 'approved', 'missing') if kind == 'finished' else ()})
+        if request.args.get('line_id'):
+            if kind != 'finished':
+                abort(400, description='Production line is unavailable for Raw Materials.')
+            if request.args['line_id'] != 'unassigned':
+                validate(ids=('line_id',))
         stmt = _filter(kind,permit_unclassified=False)
         products = stmt.add_columns(ProductionLine.name,FactoryItem.content_qty,MeasurementUnit.display_label).outerjoin(
             ProductionLine,FactoryItem.line_id==ProductionLine.id).outerjoin(

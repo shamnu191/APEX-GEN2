@@ -50,6 +50,6 @@
    document.addEventListener('click',event=>{if(!picker.contains(event.target))picker.open=false;});
    picker.addEventListener('keydown',event=>{if(!window.ApexWorkspaceOverlays&&event.key==='Escape'){picker.open=false;trigger.focus();}});
   });
-  if(summary){summary.open=Boolean(prefs.item_analysis_expanded);summary.addEventListener('toggle',()=>save('item_analysis_expanded',summary.open).catch(report));summary.after(status);}
+  if(summary)summary.open=false;
  }).catch(error=>{forms[0]?.append(status);report(error);});
 })();

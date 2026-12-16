@@ -15,13 +15,8 @@ PANELS = frozenset(('invoiceSummaryPanel', 'invoiceFiltersPanel', 'invoiceCardsP
 
 
 def _semantic(value):
-    """Compare effective settings without changing their saved representation."""
-    result = dict(value)
-    filters = dict(result.get('filters') or {})
-    filters.setdefault('sort', 'newest')
-    result['filters'] = filters
-    result['open_panels'] = frozenset(result.get('open_panels') or ())
-    return result
+    """New visits inherit display preferences only. Old saved rows stay intact."""
+    return dict(per_page=value['per_page'], full=value['full'])
 
 
 def _save_changed(user, identity, sublist, value, expected_version):
@@ -49,7 +44,7 @@ def _save_changed(user, identity, sublist, value, expected_version):
         prior_value = _values({}, sublist)
     if _semantic(prior_value) == _semantic(value):
         return previous
-    return save(user, 'invoice_views', identity, value, expected_version)
+    return save(user, 'invoice_views', identity, _semantic(value), expected_version)
 
 
 def _values(value, sublist):
@@ -98,4 +93,5 @@ def configuration(user, sublist, payload=None):
         except (ValueError, TypeError):
             value = _values({}, sublist)
     version = stored.get('version', 0)
-    return dict(value, version=version if type(version) is int and version >= 0 else 0)
+    return dict(_semantic(value), filters={}, page=1, queue='all', open_panels=[],
+                version=version if type(version) is int and version >= 0 else 0)

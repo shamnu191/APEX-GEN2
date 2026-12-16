@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en" data-theme="{{ appearance_theme|lower }}" data-workspace="{{ workspace_key|default('healthcare') }}">
 <head>
-  <meta name="apex-release" content="0333">
+  <meta name="apex-release" content="0336">
   {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/preview_guard.js') }}" data-preview-module="{{ url_for('static',filename='js/preview_loading.js') }}"></script>{% endif %}
   <meta charset="utf-8">
-  <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0333" defer></script>
+  <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0334" defer></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   {% include 'components/quick_modules_bootstrap.html' %}
@@ -71,6 +71,10 @@
   <div class="app-shell" id="apexAppShell">
     <main class="main-area" id="apexErpContainer">
       {% block application_header %}{% include 'components/topbar.html' %}{% endblock %}
+      {% if current_user.is_authenticated and quick_modules_state|default(none) %}
+      <div id="apexWorkspaceTabs" data-preference="{{ workspace_url_for('home.display_preferences') }}" data-home="{{ workspace_url_for('home.dashboard') }}" hidden></div>
+      <script src="{{ url_for('static',filename='js/workspace_tabs.js') }}"></script>
+      {% endif %}
       {% if current_user.is_authenticated %}{% include 'components/module_loading.html' %}{% endif %}
       <section class="content-wrap" id="apexMainContent" tabindex="-1"{% if page_info_configuration and page_info_configuration.initial_enabled|default(true) %} data-aurora-render-stage="preparing" aria-busy="true"{% endif %}>
         {% with messages = get_flashed_messages(with_categories=true) %}

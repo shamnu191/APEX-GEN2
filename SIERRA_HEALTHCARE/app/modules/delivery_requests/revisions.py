@@ -5,7 +5,7 @@ from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.revision_models import DeliveryOfferRevision,DeliveryOfferRevisionLine,DeliveryOfferRevisionAllocation,DeliveryReplacementGroup,DeliveryReplacementItem,DeliveryReplacementMapping
 
 
-def record_revision(offer, event, actor_id, remarks=None, *, original_sources=None):
+def record_revision(offer, event, actor_id, remarks=None, *, original_sources=None, asn_header_id=None):
     existing=db.session.execute(select(DeliveryOfferRevision.id).where(DeliveryOfferRevision.offer_id==offer.id,DeliveryOfferRevision.version==offer.version)).scalar_one_or_none()
     if existing is not None:
         return
@@ -21,6 +21,16 @@ def record_revision(offer, event, actor_id, remarks=None, *, original_sources=No
         if previous:
             previous_by_request = {int(line.request_line_id): line for line in previous.lines}
     attributed = attribute_snapshot_sources(live_lines, original_sources or {})
+    if asn_header_id is not None:
+        # Immutable history only. ASN reservations live exclusively on the
+        # canonical Booking, including when this reply replaces a Direct offer.
+        from ..operations.models import OperationsBooking as B, OperationsBatchAllocation as A, OperationsBatchAllocationLine as L
+        for rid, source in db.session.execute(select(B.source_delivery_request_line_id, L)
+                .select_from(B).join(A, A.operations_booking_id == B.id).join(L, L.allocation_id == A.id)
+                .where(B.booking_header_id == asn_header_id, B.source_workflow_cycle == offer.workflow_cycle,
+                       B.source_delivery_request_line_id.in_(attributed), A.status == 'ACTIVE')
+                .options(joinedload(L.inventory_receipt)).order_by(L.id)):
+            attributed[rid].append((source, int(source.allocated_qty)))
     rev=DeliveryOfferRevision(offer_id=offer.id,version=offer.version,event=event,status=offer.status,actor_id=actor_id,
         remarks=remarks,warehouse_remarks=offer.warehouse_reply_remarks)
     from .delivery_timing import offer_timing_snapshot
@@ -29,7 +39,7 @@ def record_revision(offer, event, actor_id, remarks=None, *, original_sources=No
     for row in live_lines:
         owner = by_id.get(int(row.fulfillment_owner_line_id)) if row.fulfillment_owner_line_id else None
         previous = previous_by_request.get(int(row.delivery_request_line_id))
-        reuse = bool(previous and previous.disposition == row.disposition and int(previous.original_qty) == int(row.original_qty_consumed)
+        reuse = bool(asn_header_id is None and previous and previous.disposition == row.disposition and int(previous.original_qty) == int(row.original_qty_consumed)
             and previous.replacement_group_id == row.replacement_group_id)
         sources = list(previous.allocations) if reuse else None
         physical = int(previous.physical_qty) if reuse else sum(amount for _source, amount in attributed[int(row.delivery_request_line_id)])

@@ -1056,7 +1056,14 @@ def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected
             db.session.commit()
     except Exception:
         db.session.rollback(); raise
-    delivery = deliver_event(event_id) if event_id else {'pending': False}
+    # The receipt and its signed outbox command committed together. A failure
+    # in immediate delivery can only defer that command, never undo receipt.
+    try:
+        delivery = deliver_event(event_id) if event_id else {'pending': False}
+    except Exception:
+        from flask import current_app
+        current_app.logger.exception('Committed receipt awaiting signed delivery for handover %s', handover_id)
+        delivery = {'pending': True}
     db.session.expire_all()
     return {**result, 'synchronization_pending': delivery.get('pending', False)}
 

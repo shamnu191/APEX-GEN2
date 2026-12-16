@@ -201,6 +201,9 @@ def preparation_data(request_id, actor, *, po_id=None, _request_row=None):
             "workflow_cycle": int(row.workflow_cycle), "selected_po": selected, "po_locked": po_locked,
             "requires_po": bool(row.is_celiac and not lines),
             "context_token": _serializer().dumps({"identity": _identity(row, lines, selected, actor)})}
+        if row.is_po_delivery:
+            from .asn_reply import options
+            result['asn_options'] = options(actor)
         return result
 
 
@@ -632,6 +635,14 @@ def submit_preparation(request_id, payload, actor):
         raise _error(str(exc)) from exc
     if not key:
         raise _error("The response submission identity is required.")
+    method = payload.get('response_method', 'DIRECT')
+    if method not in ('DIRECT', 'ASN') or (method == 'DIRECT' and 'asn' in payload):
+        raise _error("Choose a single response method.")
+    if method == 'ASN':
+        from .asn_reply import lock_number
+        lock_number(actor, payload)
+        if payload.get('celiac_po_id') not in (None, ''):
+            raise _error("ASN is available only for an existing PO Delivery Request.")
     selected_po_id = payload.get("celiac_po_id")
     if selected_po_id not in (None, ""):
         selected_po_id = _quantity(selected_po_id, "Purchase Order")
@@ -652,6 +663,8 @@ def submit_preparation(request_id, payload, actor):
     if row.status not in EDITABLE or (current_cycle_offer(row) is not None and row.status != DELIVERY_REQUEST_REVISION):
         raise _error("This Delivery Request no longer accepts a Warehouse stock response.", status=409)
     lines, selected, po_locked = _validated_context(row, payload, actor)
+    if method == 'ASN' and not row.is_po_delivery:
+        raise _error("Only PO Delivery Requests support ASN replies.", status=403)
     if row.is_celiac and not po_locked:
         from .celiac import select_celiac_purchase_order
         # Bind the full immutable requirement; the locked offer service checks
@@ -659,17 +672,26 @@ def submit_preparation(request_id, payload, actor):
         row = select_celiac_purchase_order(request_id=row.id, po_id=selected["id"],
             requested_lines={value["operations_line_id"]: value["requested_qty"] for value in lines}, actor_user=actor,
             _defer_prepared_line_check=True)
-    canonical = _canonical_payload(payload, row, lines, list(row.lines))
-    offer = create_warehouse_offer(request_id=row.id, payload=canonical, actor_id=int(actor.id))
+    if method == 'ASN':
+        from .asn_reply import save
+        try:
+            offer = save(row, actor, payload, lines)
+        except PermissionError as exc:
+            raise _error(str(exc), status=403) from exc
+        except ValueError as exc:
+            raise _error(str(exc), status=getattr(exc, 'status_code', 400)) from exc
+    else:
+        canonical = _canonical_payload(payload, row, lines, list(row.lines))
+        offer = create_warehouse_offer(request_id=row.id, payload=canonical, actor_id=int(actor.id))
     add_audit_event(module="delivery_requests", action="warehouse_preparation_submitted",
         summary=f"{row.request_ref}: Warehouse submitted its complete Stock Response.",
         entity_type="delivery_request", entity_id=row.id, reference=row.request_ref, actor_id=actor.id,
         metadata={"submission_key": key, "submission_fingerprint": fingerprint,
             "offer_id": str(offer.id), "version": offer.version, "workflow_cycle": int(row.workflow_cycle),
-            "preparation_persisted": False,
+            "preparation_persisted": False, "response_method": method,
             "replacement_stock_targets": [{"request_line_ids": [str(value.get("key")).split(":", 1)[-1] for value in plan.get("originals", [])],
                 **({"required_stock_qty": str(plan["required_stock_qty"])} if "required_stock_qty" in plan else {}),
                 **({"replacement_item_targets": plan["replacement_item_targets"]} if "replacement_item_targets" in plan else {})}
-                for plan in payload.get("plans", [])
+                for plan in (payload.get("plans") or [])
                 if "required_stock_qty" in plan or "replacement_item_targets" in plan]})
     return offer

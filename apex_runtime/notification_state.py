@@ -91,6 +91,34 @@ def _revision(rows):
     return sha256(json.dumps(rows, default=str, separators=(',', ':')).encode()).hexdigest()[:24]
 
 
+def acknowledgement_scope(user, workspace=None, visible=None):
+    """Apply exactly the same recipient, workspace and provider grants as the feed."""
+    ctx, catalog = visible or _visible_catalog(user, workspace or _workspace())
+    N = ctx.module('modules.notifications.models').Notification
+    scope = ctx.module('modules.notifications.workspace_scope').notification_workspace_predicate(user)
+    return and_(N.recipient_user_id == user.id, scope,
+                or_(N.action_provider.in_(tuple(catalog)),
+                    and_(N.action_provider.is_(None), N.action_pending.is_(False))))
+
+
+def unread_snapshot(user, workspace=None, visible=None):
+    ctx, catalog = visible or _visible_catalog(user, workspace or _workspace())
+    N = ctx.module('modules.notifications.models').Notification
+    # Use the database's statement time to reject late responses across workers.
+    # No clock comparisons with a user's browser are required.
+    total, stamp = ctx.db.session.execute(select(func.count(N.id), func.statement_timestamp()).where(
+        N.is_read.is_(False), acknowledgement_scope(user, visible=(ctx, catalog)))).one()
+    return {"unread_count": int(total), "unread_version": int(stamp.timestamp()*1000000)}
+
+
+def lock_acknowledgements(user):
+    # Only explicit acknowledgements for the same recipient serialize. The
+    # normal count endpoint has no write or locking side effects.
+    ctx, _ = _visible_catalog(user, _workspace())
+    User = ctx.module('core.models').User
+    ctx.db.session.execute(select(User.id).where(User.id == user.id).with_for_update()).scalar_one()
+
+
 def count_payload(user, workspace=None):
     workspace = workspace or _workspace()
     ctx, catalog = _visible_catalog(user, workspace)
@@ -111,7 +139,7 @@ def count_payload(user, workspace=None):
             'records_url': ctx.url_for('notifications.feed_api', view='actions', group=p.id),
             'revision': _revision([row['count'], row['last_id'], row['stamp']])})
     groups.sort(key=lambda row: (row['module'], row['label'], row['id']))
-    return {'ok': True, **identity(ctx), 'ready': ready,
+    return {'ok': True, **identity(ctx), **unread_snapshot(user, visible=(ctx, catalog)), 'ready': ready,
         'pending_count': sum(row['count'] for row in groups) if ready else None,
         'groups': groups if ready else [], 'revision': _revision([ready, [(r['id'], r['revision']) for r in groups]]),
         'interval_minutes': settings['minutes'], 'preference_version': settings['version'],
@@ -132,7 +160,7 @@ def feed_statement(user, view='actions', group=None, workspace=None):
     elif view == 'activity':
         from .notification_feed import informational_predicate
         Task = ctx.module('modules.tasks.models').Task
-        scope = ctx.module('modules.notifications.workspace_scope').notification_workspace_predicate(user)
+        scope = acknowledgement_scope(user, visible=(ctx, catalog))
         stmt = stmt.where(scope, or_(and_(N.action_provider.is_not(None), N.action_pending.is_(False)),
             and_(N.action_provider.is_(None), informational_predicate(N, Task))))
         stmt = stmt.order_by(N.created_at.desc(), N.id.desc())
@@ -176,7 +204,7 @@ def feed_payload(user, *, view='actions', group=None, page=1, per_page=10, works
             'created_at': row.created_at.isoformat(), 'is_read': bool(row.is_read),
             'presentation_type': row.presentation_type, 'category': row.category,
             'url': ctx.url_for('notifications.open_notification', notification_id=row.id),
-            'read_url': ctx.url_for('notifications.mark_read', notification_id=row.id),
+            'read_url': None if row.target_action == 'SALES_PO_NEW' else ctx.url_for('notifications.mark_read', notification_id=row.id),
             'module_url': destination, 'action_id': row.action_identity,
             'group_id': row.action_provider, 'pending': bool(row.action_pending), 'actor_name': None})
     return {'ok': True, **identity(ctx), 'ready': user.notification_actions_reconciled_at is not None, 'view': view, 'total': total, 'page': page,

@@ -22,7 +22,7 @@
       <a data-excel-download class="btn btn-ghost" href="{{ url_for('inventory.download_template') }}">↓ Template</a>
       
       <a class="btn btn-ghost" href="{{ url_for('inventory.movement_history') }}">Inventory Movement</a>
-      <a class="btn btn-ghost" data-excel-export-choice href="{{ url_for('inventory.export_inventory', q=q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id) }}">Export Excel</a>
+      <a data-apex-list-report="inventory.export_inventory" class="btn btn-ghost" data-excel-export-choice href="{{ url_for('inventory.export_inventory', q=q, sfda_status=sfda_status, flag_status=flag_status, warehouse_id=warehouse_id, open_inventory=request.args.get('open_inventory')) }}">Export Excel</a>
     </div>
   </div>
 

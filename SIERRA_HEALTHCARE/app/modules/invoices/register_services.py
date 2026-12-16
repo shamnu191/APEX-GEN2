@@ -129,7 +129,7 @@ def list_data(user,filters,configuration=None):
         # Measured PostgreSQL plans favor indexed probes on early pages. Large
         # offsets retain the set-based scan used by the dedicated exact count.
         simple=(sublist=='all' and sort=='newest' and offset<=10000 and
-            not any(filters.get(key) for key in ('operation_type','area','facility','po_number','missing',
+            not any(filters.get(key) for key in ('operation_type','area','facility','facility_name','po_number','missing',
                 'cancelled_from','cancelled_to','cancelled_by','action_required')))
         if simple:matches=matching_query(user,filters,bounded=True).subquery('invoice_ordered_page_ids')
         page_ids=select(matches.c.id).order_by(*_order_columns(matches,sort))
@@ -202,29 +202,14 @@ def filter_options_data(user,filters):
     query=str(filters.get('option_q') or '').strip()[:200]
     cheap={key:filters.get(key) for key in ('operation_type','date_from','date_to') if filters.get(key)}
     candidates=queries.candidate_ids(user,{'sublist':sublist,**cheap}).cte('invoice_option_candidates')
-    relevant=(select(InvoiceLine.invoice_id,OperationsOrderLine.area.label('area'),
-        func.nullif(func.btrim(Invoice.customer_name),'').label('parent_customer'),
-        func.coalesce(InvoiceLine.hospital_store_snapshot,OperationsOrderLine.facility_name,OperationsOrderLine.hospital).label('facility'))
-        .join(Invoice,Invoice.id==InvoiceLine.invoice_id)
-        .outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id)
-        .where(InvoiceLine.invoice_id.in_(select(candidates.c.id)),or_(Invoice.status=='CANCELLED',InvoiceLine.effective_qty>0)).subquery('invoice_option_sources'))
     options={};more={};selected_valid={}
     for key in ('areas','facilities'):
-        singular='area' if key=='areas' else 'facility'
-        if kind and kind not in (key,singular):continue
-        source=relevant.c.area if key=='areas' else relevant.c.facility
-        parent=Invoice.city if key=='areas' else func.nullif(func.btrim(Invoice.customer_name),'')
-        source_values=select(source.label('value'))
-        parent_values=select(parent.label('value')).where(Invoice.id.in_(select(candidates.c.id)))
-        if key=='areas':
-            parent_values=parent_values.where(~select(relevant.c.invoice_id).where(
-                relevant.c.invoice_id==Invoice.id,relevant.c.area.is_not(None)).correlate(Invoice).exists())
-        else:source_values=source_values.where(relevant.c.parent_customer.is_(None))
-        if key=='facilities' and str(filters.get('area') or '').strip():
-            area='%'+str(filters['area']).strip()[:200]+'%'
-            source_values=source_values.where(relevant.c.area.ilike(area))
-            parent_values=parent_values.where(Invoice.city.ilike(area))
-        values=source_values.union(parent_values).subquery('invoice_'+key+'_values')
+        singular='area' if key=='areas' else 'facility_name'
+        if kind and kind not in (key,singular) and not (kind=='facility' and key=='facilities'):continue
+        pairs=(queries.facility_sources(filters.get('area') if key=='facilities' else None)
+            .where(InvoiceLine.invoice_id.in_(select(candidates.c.id))).subquery('invoice_option_sources'))
+        source=pairs.c.area if key=='areas' else pairs.c.facility
+        values=select(source.label('value')).distinct().subquery('invoice_'+key+'_values')
         stmt=select(values.c.value).where(values.c.value.is_not(None),values.c.value!='')
         selected=str(filters.get(singular) or '').strip()[:200]
         if selected:selected_valid[singular]=db.session.scalar(stmt.where(values.c.value==selected).limit(1)) is not None

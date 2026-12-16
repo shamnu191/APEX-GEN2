@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/workflow0216.css') }}">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/inventory_entry_list0259.css') }}">
 <section class="wf-page entry-list-workspace" id="inventoryEntryList" data-entry-list>
-  <header class="wf-top"><div><p class="eyebrow">Inventory</p><h1>Entry List</h1></div><a class="btn btn-secondary" id="entryListExport" href="{{ url_for('inventory_entry_list.export',**request.args) }}">Export Excel</a></header>
+  <header class="wf-top"><div><p class="eyebrow">Inventory</p><h1>Entry List</h1></div><a data-apex-list-report="inventory_entry_list.export" class="btn btn-secondary" id="entryListExport" href="{{ url_for('inventory_entry_list.export',**request.args) }}">Export Excel</a></header>
   <form class="wf-fields entry-list-filters" id="entryListFilters" method="get">
     <label for="entryListSearch">Search<input id="entryListSearch" name="q" value="{{ filters.get('q','') }}" placeholder="Entry reference, item, NUPCO or batch"></label>
     <label for="entryListWarehouse">Warehouse<select id="entryListWarehouse" name="warehouse_id"><option value="">All Warehouses</option>{% for warehouse in warehouses %}<option value="{{ warehouse.id }}"{% if filters.get('warehouse_id')==warehouse.id|string %} selected{% endif %}>{{ warehouse.warehouse_code }}</option>{% endfor %}</select></label>

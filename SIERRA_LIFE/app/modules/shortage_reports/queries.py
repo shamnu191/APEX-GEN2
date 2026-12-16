@@ -93,18 +93,12 @@ def shortage_report_export_statement(search: str = "", *, source_type: str = "")
     )
     if source_type in {"PURCHASE", "DIRECT"}:
         stmt = stmt.where(WarehouseShortageReport.source_type == source_type)
-    q = (search or "").strip()
-    if q:
-        pattern = f"%{q}%"
-        stmt = stmt.where(or_(
-            WarehouseShortageReport.shortage_ref.ilike(pattern),
-            PurchaseOrder.po_ref.ilike(pattern),
-            PurchaseOrderDispatch.dispatch_ref.ilike(pattern),
-            Shipment.shipment_ref.ilike(pattern),
-            WarehouseReceipt.receipt_ref.ilike(pattern),
-            InboundReceipt.receipt_ref.ilike(pattern),
-            Item.item_code.ilike(pattern),
-            Item.item_name.ilike(pattern),
-            Item.nupco_code.ilike(pattern),
-        ))
-    return stmt.order_by(WarehouseShortageReport.created_at.desc(), WarehouseShortageReport.id.desc())
+    from flask import has_request_context
+    from ...core.queue_sort import preference
+    from apex_runtime.report_filters import ordered
+    if search:
+        ids = shortage_report_statement(search, source_type=source_type).with_only_columns(WarehouseShortageReport.id).order_by(None)
+        stmt = stmt.where(WarehouseShortageReport.id.in_(ids))
+    if not has_request_context():
+        return stmt.order_by(WarehouseShortageReport.created_at.desc(), WarehouseShortageReport.id.desc())
+    return ordered(stmt, WarehouseShortageReport, preference, 'shortage_reports.list_reports')

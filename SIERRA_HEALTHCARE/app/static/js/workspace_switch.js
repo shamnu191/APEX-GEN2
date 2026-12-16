@@ -336,14 +336,14 @@
       if (safeUrl(targetUrl).origin !== location.origin) {
         clearHandoff(); state.phase = 'navigating';
         emit('ready-to-navigate', {workspace: target, elapsed: Date.now() - state.startedAt});
-        location.assign(targetUrl); return;
+        (window.ApexTabs?.leave || (url=>location.assign(url)))(targetUrl); return;
       }
       // Storage only preserves presentation. A storage restriction must
       // never prevent a fresh, server-authorized navigation.
       try { sessionStorage.setItem(KEY, JSON.stringify(handoff)); } catch (_) {}
       state.phase = 'navigating'; root.dataset.phase = 'navigating';
       emit('ready-to-navigate', {workspace: target, elapsed: Date.now() - state.startedAt});
-      location.assign(targetUrl);
+      (window.ApexTabs?.leave || (url=>location.assign(url)))(targetUrl);
     } catch (error) { if (ticket === generation && error.name !== 'AbortError') showFailure(error); }
   }
   function editableControl(node) {
@@ -352,7 +352,7 @@
     if (root.contains(node) || dialog.contains(node) || node.closest('header.topbar,.aurora-launcher,.workspace-transition')) return false;
     const form = node.closest('form');
     if (form && (form.getAttribute('method') || '').toLowerCase() === 'get' && !form.matches('[data-workspace-draft],.factory-response-form')) return false;
-    if (node.closest('.filter-form,.filter-bar,.filters-card,[data-search-only]') || node.type === 'search') return false;
+    if (node.closest('#apexWorkspaceTabs,.filter-form,.filter-bar,.filters-card,[data-search-only],[data-module-section=filters],.pagination-row,[data-list-size]') || node.type === 'search') return false;
     return true;
   }
   const valueOf = node => ['checkbox', 'radio'].includes(node.type) ? node.checked : node.value;
@@ -422,9 +422,9 @@
   dialog.addEventListener('keydown', event => trapFocus(event, dialog));
   $('workspaceSwitchConfirm').addEventListener('click', () => {
     if (state.phase !== 'confirming') return;
-    if (!dirtyConsent && hasUnsavedChanges()) {
+    if (!dirtyConsent && (hasUnsavedChanges() || window.ApexTabs?.otherDrafts())) {
       dirtyConsent = true; $('workspaceSwitchTitle').textContent = 'Unsaved changes';
-      $('workspaceSwitchDescription').textContent = 'This page has unsaved changes. Stay here to save them first, or explicitly discard them and switch workspaces.';
+      $('workspaceSwitchDescription').textContent = 'One or more open tabs have unsaved changes. Stay here to save them first, or discard them and switch workspaces.';
       $('workspaceSwitchCancel').textContent = 'Stay Here'; $('workspaceSwitchConfirm').textContent = 'Discard & Switch'; $('workspaceSwitchCancel').focus(); return;
     }
     const target = state.target, previous = recoveryState; recoveryState = null;
@@ -459,7 +459,7 @@
     clearTimers(); controller?.abort(); stopMedia();
   });
   window.addEventListener('pageshow', event => { if (event.persisted) void verifyRestoredPage(); });
-  window.ApexWorkspaceSwitch = Object.freeze({markClean: () => { changedInputs.clear(); rememberedChange = false; },
+  window.ApexWorkspaceSwitch = Object.freeze({hasUnsavedChanges,markClean: () => { changedInputs.clear(); rememberedChange = false; },
     getState: () => ({phase: state.phase, target: state.target || null, mediaMode: root.dataset.mediaMode || null})});
   const visibleUrl = new URL(location.href);
   if (visibleUrl.searchParams.has('entry_user') && document.querySelector('[data-workspace-home]')) {

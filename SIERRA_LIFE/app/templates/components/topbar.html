@@ -17,8 +17,8 @@
     </nav>
   </div>
   {% if current_user.is_authenticated %}
-  {% include 'components/reference_search.html' %}
   <div class="topbar-actions">
+    <button hidden type="button" id="apexTabsToggle" aria-label="Show tabs" title="Show tabs" aria-controls="apexWorkspaceTabs" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><rect x="3" y="7" width="14" height="14" rx="3"/><path d="M3 11h14"/></svg>Tabs<span id="apexTabsCount">0</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
     <div class="workspace-profile-dropdown" id="workspaceProfileDropdown">
       <button class="btn btn-secondary workspace-switch-button workspace-profile-button" id="workspaceProfileButton" type="button" aria-label="Current workspace: {{ workspace_name|title }}"{% if workspace_switch %} aria-haspopup="menu" aria-expanded="false" aria-controls="workspaceProfileMenu"{% else %} disabled{% endif %}>
         {{ nav_icon('building' if workspace_key == 'life' else 'delivery') }}<span>{{ workspace_name|title }}</span><svg class="workspace-profile-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"{% if not workspace_switch %} hidden{% endif %}><path d="m4 6 4 4 4-4"/></svg>

@@ -1032,6 +1032,8 @@ def download_transfer_pdf(transfer_id: int):
 @login_required
 @transfer_out_view_required
 def export_transfers():
+    from apex_runtime.report_filters import validate
+    validate(ids=('open_transfer', 'source_id'))
     q = request.args.get("q", "").strip()
     result = db.session.execute(export_lines_statement(q).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
     def rows():

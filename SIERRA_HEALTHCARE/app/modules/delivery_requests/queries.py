@@ -419,15 +419,13 @@ def operations_delivery_request_statement(
     stmt = apply_request_status_filter(stmt, status)
     if request_type:
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
-    if requested_date:
-        local_tz = ZoneInfo(timezone_name)
-        first,last=sorted((requested_date,requested_date_to or requested_date))
-        start_local = datetime.combine(first, time.min, tzinfo=local_tz)
-        end_local = datetime.combine(last+timedelta(days=1),time.min,tzinfo=local_tz)
-        stmt = stmt.where(
-            DeliveryRequest.created_at >= start_local.astimezone(timezone.utc),
-            DeliveryRequest.created_at < end_local.astimezone(timezone.utc),
-        )
+    # "Requested Date" here is the requester's date/window displayed in the
+    # queue, independent of submission, warehouse confirmation and booking.
+    # A legacy row with no recorded window cannot satisfy a date search.
+    if requested_date or requested_date_to:
+        first, last = sorted((requested_date or requested_date_to, requested_date_to or requested_date))
+        stmt = stmt.where(DeliveryRequest.requested_delivery_from <= last,
+                          DeliveryRequest.requested_delivery_to >= first)
     return action_destination((stmt.order_by(*action_first_order("delivery_requests", DeliveryRequest.status, DeliveryRequest.created_at, DeliveryRequest.id))), 'delivery_request', DeliveryRequest.id, user=user)
 
 

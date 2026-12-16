@@ -10,7 +10,7 @@ from SIERRA_HEALTHCARE.app.extensions import db
 from . import operations_services as service
 from .services import InvoiceValidationError
 
-FILTER_KEYS=('action_required','sublist','q','operation_type','po_number','area','facility','date_from','date_to','cancelled_from','cancelled_to','cancelled_by','cancelled_status','gr_status','workflow_status','next_action','next_action_key','payment_status','cancellation_status','delivery_status','queue','sort','page','per_page','status','missing','receipt','currency','selected','view','option_kind','option_q')
+FILTER_KEYS=('action_required','sublist','q','operation_type','po_number','area','facility','facility_name','date_from','date_to','cancelled_from','cancelled_to','cancelled_by','cancelled_status','gr_status','workflow_status','next_action','next_action_key','payment_status','cancellation_status','delivery_status','queue','sort','page','per_page','status','missing','receipt','currency','selected','view','option_kind','option_q')
 MUTATION_CONTEXT_KEYS=frozenset(('sublist','view_filters','visible_ids'))
 
 

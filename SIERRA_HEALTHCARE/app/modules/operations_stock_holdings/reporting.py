@@ -17,6 +17,8 @@ def workbook(filters):
             location_kind=row["original_kind"], aisle_name=row["original_aisle_name"])
         return shared.item_values(row) + (row["created_by"], int(row["required_items"][str(row["item_id"])]), original)
     with report_snapshot() as connection:
+        # Avoid PostgreSQL compilation overhead on the filtered workbook query only.
+        connection.exec_driver_sql("SET LOCAL jit = off")
         def rows(stmt, serializer):
             for row in connection.execute(stmt.execution_options(stream_results=True)).mappings().yield_per(1000):
                 yield serializer(row)

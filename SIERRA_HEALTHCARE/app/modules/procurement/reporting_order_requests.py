@@ -12,12 +12,14 @@ from .queries import accessible_requester_orders_statement
 from .reporting import ProcurementReportSupplement, SUMMARY_HEADERS, summary_values
 
 
-def order_request_export_statement(actor, search='', *, status='', cancellation=''):
+def order_request_export_statement(actor, search='', *, status='', cancellation='', factory=''):
     # Same Admin/requester/Supervisor hierarchy as the actual Order Request page.
     # No page/limit/offset is inherited. Full export simply passes empty filters;
     # it still cannot escape this authorized canonical PurchaseOrder selector.
-    authorized_ids = accessible_requester_orders_statement(actor, search, status=status,
-        cancellation=cancellation, summary_only=True).with_only_columns(PurchaseOrder.id).order_by(None)
+    from .factory_progress import filter_orders
+    visible = accessible_requester_orders_statement(actor, search, status=status,
+        cancellation=cancellation, summary_only=True)
+    authorized_ids = filter_orders(visible, factory).with_only_columns(PurchaseOrder.id).order_by(None)
     lifecycle = current_status_statement().subquery('order_request_report_status')
     return (select(
         PurchaseOrder.id.label('canonical_po_id'), PurchaseOrderLine.id.label('canonical_line_id'),
@@ -41,9 +43,12 @@ def order_request_export_statement(actor, search='', *, status='', cancellation=
         .order_by(PurchaseOrder.created_at.desc(), PurchaseOrder.id.desc(), PurchaseOrderLine.id))
 
 
-def order_request_workbook(actor, search='', *, status='', cancellation=''):
+def order_request_workbook(actor, search='', *, status='', cancellation='', factory=''):
     supplement = ProcurementReportSupplement()
-    statement = order_request_export_statement(actor, search, status=status, cancellation=cancellation)
+    from ...core.queue_sort import preference
+    from apex_runtime.report_filters import ordered
+    statement = ordered(order_request_export_statement(actor, search, status=status, cancellation=cancellation, factory=factory),
+        PurchaseOrder, preference, 'procurement.my_orders', suffix=(PurchaseOrderLine.id,))
     def rows():
         cursor = iter(db.session.execute(statement.execution_options(stream_results=True,
             max_row_buffer=350)).yield_per(350))
@@ -74,5 +79,5 @@ def order_request_workbook(actor, search='', *, status='', cancellation=''):
         'Request Status', 'Related PO Number', 'Related PO Line', 'Planned ETD', 'Supplier ETA',
         'Request Remarks', 'Supplier Remarks', 'General PO Comments', 'PO Line Comments', *SUMMARY_HEADERS,
     ], rows(), report_name='Procurement Order Request', sheet_name='Order Requests',
-       filters={'Search': search or None, 'Status': status or None, 'Cancellation': cancellation or None,
+       filters={'Search': search or None, 'Factory': factory or None, 'Status': status or None, 'Cancellation': cancellation or None,
                 'Dates': 'ERP business timezone', 'Scope': 'All authorized matching requests; not current page'})

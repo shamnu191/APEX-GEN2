@@ -1,6 +1,14 @@
-# APEX GEN2 0333 — DigitalOcean package
+# APEX GEN2 0336 — DigitalOcean package
 
-See [DigitalOcean deployment and verification](DIGITALOCEAN_DEPLOY.md). The current idle synchronization recovery interval is five minutes. Event-driven delivery and separate retry deadlines remain intact. No new migration beyond 0330; no application code was changed during MDOR. Older release notes below are historical.
+See [deployment instructions and verification](DIGITALOCEAN_DEPLOY.md). The centered module selector is preserved. No new migration over 0334/0335; an upgrade from 0333 still requires the inherited Life revision. Five-minute idle recovery remains unchanged. Older release notes below are historical.
+
+# APEX GEN2 0334
+
+This complete release continues build 0333. Read the [release and validation notes](docs/RELEASE_0334.md) and [deployment instructions](DIGITALOCEAN_DEPLOY.md) before upgrading. Sierra Life adds one forward migration. Healthcare retains its existing head.
+
+Use the gear beside **Hide Tabs** to choose modules, order pins and select density or wrapping. Drag within the pinned or temporary group to reorder the strip. **Alt + Q** cycles through loaded modules even while the strip is hidden. Closing a module ends its visit. The next opening starts with fresh search criteria. The Home cards and top bar retain their existing design.
+
+## Earlier releases
 
 # APEX GEN2 0331 — DigitalOcean package
 

@@ -181,9 +181,11 @@
     const originalLabel = confirm.textContent;
     confirm.textContent = 'Allocating…';
     try {
-      const data = await fetchJson(page.dataset.submitUrl, { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ warehouse_id: warehouseFilter?.value || '', batches: payload(), placement_token: placementToken, free_locations_only: Boolean(freeLocationsOnly?.checked) }) });
-      window.erpPhase4.toast(data.message || 'Allocation completed.');
-      window.location.href = data.redirect_url || '/inventory/pending-allocation';
+      const data = await window.ApexWarehouseSave.post(page.dataset.submitUrl, {
+        warehouse_id: warehouseFilter?.value || '', batches: payload(), placement_token: placementToken,
+        free_locations_only: Boolean(freeLocationsOnly?.checked)
+      });
+      window.ApexWarehouseSave.saved(data, data.redirect_url);
     } catch (err) { showError(err.message || 'Unable to complete allocation.'); confirm.disabled = false; confirm.removeAttribute('aria-busy'); confirm.textContent = originalLabel; }
   });
   refresh();

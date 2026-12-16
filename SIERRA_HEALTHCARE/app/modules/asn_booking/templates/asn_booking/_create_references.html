@@ -1,0 +1,6 @@
+    <div class="wf-fields" id="asnCreateReferences">
+      <label for="asnNumber">ASN Number *<input id="asnNumber" name="asn_number" type="text" maxlength="120" required></label>
+      <label for="asnProformaNumber">Proforma Number (optional)<input id="asnProformaNumber" name="proforma_number" type="text" maxlength="200"></label>
+      <label for="asnDate"><span id="asnDateTitle">Delivery Date — Optional</span><input data-business-date="planned" id="asnDate" type="date"></label>
+      <label for="asnStatus">ASN Status *<select id="asnStatus">{% for s in statuses %}<option>{{ s }}</option>{% endfor %}</select></label>
+    </div>

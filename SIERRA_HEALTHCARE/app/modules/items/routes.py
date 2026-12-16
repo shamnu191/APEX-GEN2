@@ -510,6 +510,8 @@ def confirm_upload():
 @login_required
 @item_view_required
 def export_items():
+    from apex_runtime.report_filters import validate
+    validate(choices={'status': ('ACTIVE', 'INACTIVE')}, fields=())
     q = request.args.get("q", "").strip()
     status_filter = str(request.args.get("status", "") or "").strip().upper()
     if status_filter not in {"ACTIVE", "INACTIVE"}:

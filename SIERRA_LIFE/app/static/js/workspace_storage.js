@@ -2,10 +2,16 @@
 (() => {
   const body=document.body;
   const prefix=`apex153:${body.dataset.workspace || 'healthcare'}:${body.dataset.workspaceUserId || 'anonymous'}:`;
+  let visit='';
+  try {visit=parent.ApexTabHost?.scope(window)||'';}catch{}
+  // Only list/navigation state is visit-specific. Preserve the existing
+  // transaction draft and idempotency keys through redirects and reloads.
+  const keyFor=(kind,key)=>prefix+(kind==='sessionStorage'&&
+    /^(?:apex-list-workspace:|list-visit-|apex139RecordNavigation|apex141ListState:)/.test(key)?visit:'')+key;
   const scope=kind=>({
-    getItem:key=>window[kind].getItem(prefix+key),
-    setItem:(key,value)=>window[kind].setItem(prefix+key,value),
-    removeItem:key=>window[kind].removeItem(prefix+key)
+    getItem:key=>window[kind].getItem(keyFor(kind,key)),
+    setItem:(key,value)=>window[kind].setItem(keyFor(kind,key),value),
+    removeItem:key=>window[kind].removeItem(keyFor(kind,key))
   });
   function purgePrivateState() {
     for (const kind of ['localStorage', 'sessionStorage']) {
@@ -21,7 +27,7 @@
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
     try {
-      if (['/logout', '/life/logout'].includes(new URL(form.action, location.href).pathname)) purgePrivateState();
+      if (['/logout', '/life/logout'].includes(new URL(form.action, location.href).pathname)) { form.target='_top'; purgePrivateState(); }
     } catch (_) {}
   }, true);
   window.ApexWorkspaceStorage=Object.freeze({local:scope('localStorage'),session:scope('sessionStorage'),purge:purgePrivateState});

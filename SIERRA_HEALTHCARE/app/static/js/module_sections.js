@@ -2,18 +2,10 @@
 (() => {'use strict';
  const raw=document.getElementById('moduleSectionConfiguration');if(!raw)return;
  const config=JSON.parse(raw.textContent),main=document.getElementById('apexMainContent');
- const sections=new Map(),controls=new Map();let pending={},saving=false,queued=false,strip=main.querySelector('[data-compact-section-rail]');
+ const sections=new Map(),controls=new Map();config.summary=false;let queued=false,strip=main.querySelector('[data-compact-section-rail]');
  const ignored=new Set(['page','per_page','sort','dir','direction','queue_order','view','tab','workspace','queue_selected','selected','open','open_booking','schedule_selected','po_page','po_id','item_page','selected_invoice','invoice_item_page','open_asn','order','_facets']);
  const active=()=>[...new URL(location.href).searchParams].filter(([k,v])=>v&&!ignored.has(k)&&!k.startsWith('_'));
  function label(){const count=active().length;const section=sections.get('filters');if(section){(controls.get(section)||section).querySelector('[data-active-filter-count]').textContent=count?` — ${count} active filter${count===1?'':'s'}`:'';(controls.get(section)||section).querySelector('[data-clear-filters]').hidden=!count;}}
- async function persist(){if(saving)return;saving=true;
-  while(Object.keys(pending).length){const changes=pending;pending={};
-   try{const response=await fetch(config.save_url,{method:'POST',credentials:'same-origin',erpSkipLoading:true,headers:{'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content},body:JSON.stringify({...changes,version:config.version})});const result=await response.json();
-    if(response.status===409&&result.configuration){config.version=result.configuration.version;pending={...changes,...pending};continue;}
-    if(!response.ok)throw Error(result.message||'Layout preference could not be saved.');Object.assign(config,result.configuration);
-   }catch(error){const section=sections.values().next().value;if(section){(controls.get(section)?.querySelector('button')||section.querySelector('summary')).title=error.message;}break;}
-  }saving=false;
- }
  function wrap(kind,elements){if(sections.has(kind)&&!sections.get(kind).isConnected)sections.delete(kind);if(!elements.length||sections.has(kind))return;
   const box=document.createElement('details');box.className='apex-collapsible';box.id='apex-section-'+kind;box.dataset.moduleSection=kind;box.open=config[kind];
   const heading=document.createElement('summary'),caption=document.createElement('span');heading.id=box.id+'-heading';
@@ -25,7 +17,7 @@
    const clear=document.createElement('button');clear.type='button';clear.id=box.id+'-clear';clear.className='apex-section-clear';clear.textContent='Clear Filters';clear.dataset.clearFilters='';heading.append(clear);
    clear.onclick=event=>{event.preventDefault();event.stopPropagation();const form=body.querySelector('form')||box.closest('form');if(!form)return;const special=form.querySelector('#aaDraftClear');if(special){special.click();return;}if(window.ApexResults?.clear)window.ApexResults.clear(form);else{for(const input of form.elements){if(input.name&&!ignored.has(input.name)){if(input.type==='checkbox'||input.type==='radio')input.checked=false;else input.value='';}}}form.requestSubmit();};
   }
-  box.addEventListener('toggle',()=>{if(config[kind]===box.open)return;config[kind]=box.open;pending[kind]=box.open;void persist();document.dispatchEvent(new Event('apex:layout-sections-changed'));});
+  box.addEventListener('toggle',()=>{if(config[kind]===box.open)return;config[kind]=box.open;document.dispatchEvent(new Event('apex:layout-sections-changed'));});
  }
  function compact(){
   const cards=main.querySelector('[data-card-customization]');

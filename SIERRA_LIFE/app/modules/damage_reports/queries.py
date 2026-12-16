@@ -84,17 +84,12 @@ def damage_report_export_statement(search: str = ""):
         .join(Item, Item.id == WarehouseDamageReport.item_id)
         .outerjoin(User, User.id == WarehouseDamageReport.reported_by)
     )
-    q = (search or "").strip()
-    if q:
-        pattern = f"%{q}%"
-        stmt = stmt.where(or_(
-            WarehouseDamageReport.damage_ref.ilike(pattern),
-            PurchaseOrder.po_ref.ilike(pattern),
-            PurchaseOrderDispatch.dispatch_ref.ilike(pattern),
-            Shipment.shipment_ref.ilike(pattern),
-            WarehouseReceipt.receipt_ref.ilike(pattern),
-            InboundReceipt.receipt_ref.ilike(pattern),
-            Item.item_code.ilike(pattern),
-            Item.item_name.ilike(pattern),
-        ))
-    return stmt.order_by(WarehouseDamageReport.created_at.desc(), WarehouseDamageReport.id.desc())
+    from flask import has_request_context
+    from ...core.queue_sort import preference
+    from apex_runtime.report_filters import ordered
+    if search:
+        ids = damage_report_statement(search).with_only_columns(WarehouseDamageReport.id).order_by(None)
+        stmt = stmt.where(WarehouseDamageReport.id.in_(ids))
+    if not has_request_context():
+        return stmt.order_by(WarehouseDamageReport.created_at.desc(), WarehouseDamageReport.id.desc())
+    return ordered(stmt, WarehouseDamageReport, preference, 'damage_reports.list_reports')

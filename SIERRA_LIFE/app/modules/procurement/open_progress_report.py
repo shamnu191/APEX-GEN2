@@ -15,12 +15,16 @@ def export_open_orders():
     query = request.args.get('q', '').strip()
     supplier = request.args.get('supplier', '').strip()
     status = request.args.get('status', '').strip().upper()
-    status = status if status in STATUS_LABELS else ''
+    from apex_runtime.report_filters import validate, queue_order
+    from ...core.queue_sort import preference
+    validate(ids=('open',), choices={'status': tuple(STATUS_LABELS)})
     visible = open_purchase_orders_statement(query, status=status, supplier=supplier,
         sort=request.args.get('sort', '')).with_only_columns(PurchaseOrder.id).order_by(None)
+    if request.args.get('open'):
+        visible = visible.where(PurchaseOrder.id == int(request.args['open']))
     lines = progress_lines_statement().subquery('export_progress_lines')
     totals = progress_totals_statement(lines=lines).subquery('export_progress_parent')
-    oldest = request.args.get('sort', '') == 'oldest'
+    oldest = queue_order(preference, 'procurement.open_orders') == 'oldest'
     statement = (select(lines, PurchaseOrder.po_ref, Supplier.name.label('supplier_name'),
         Item.item_name, Item.item_code, Item.nupco_code, totals.c.status.label('parent_status'))
         .join(PurchaseOrder, PurchaseOrder.id == lines.c.po_id)

@@ -131,6 +131,8 @@ def export_details():
     try:
         # Validate authorization and filter before starting the workbook stream.
         _services().list_statement(current_user, q=q, status=status, supplier_id=supplier_id)
+        # Avoid PostgreSQL compilation overhead on the filtered workbook query only.
+        db.session.connection().exec_driver_sql("SET LOCAL jit = off")
         from itertools import islice
         from SIERRA_HEALTHCARE.app.modules.procurement.reporting import ProcurementReportSupplement, SUMMARY_HEADERS, summary_values
         supplement = ProcurementReportSupplement()

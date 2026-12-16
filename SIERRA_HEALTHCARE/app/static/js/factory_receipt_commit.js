@@ -26,7 +26,7 @@
     if (!navigating) {
       navigating = true;
       remember(identity,true);
-      window.location.replace(saved.next_url);
+      window.ApexWarehouseSave.saved(saved, saved.next_url);
     }
     return true;
   }
@@ -56,7 +56,8 @@
           if (display(saved,identity)) return;
         } catch (error) {
           if (error.status >= 400 && error.status < 500) {
-            if (await check(identity)) return;
+            // The server rejected this write. A second unauthorized GET
+            // must not hide the original validation/permission error.
             remember(identity,true);
             throw error;
           }

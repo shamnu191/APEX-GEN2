@@ -129,6 +129,7 @@ SORT_COLUMNS = {
 }
 
 FILTER_COLUMNS = {
+    "facility_name": func.nullif(func.btrim(OperationsOrderLine.facility_name), ''),
     "line_type": OperationsOrderLine.line_type,
     "item_type": func.coalesce(Item.item_type, OperationsOrderLine.item_type),
     "area": OperationsOrderLine.area,

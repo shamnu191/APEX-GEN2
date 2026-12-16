@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file
+from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file, url_for
 import re
 from flask_login import current_user, login_required
 from sqlalchemy import case, func, or_, select
@@ -443,11 +443,21 @@ def intercompany_receive(handover_id: int):
         result = receive(handover_id=handover_id, actor_id=current_user.id, lines=data.get("lines"),
             warehouse_id=data.get("warehouse_id"), sfda_status=data.get("sfda_status"),
             expected_route_version=data.get("expected_route_version"), operation_id=data.get("operation_id"))
-        shipment = incoming_payload(handover_id, actor_id=current_user.id)
     except (ValueError, PermissionError) as exc:
         db.session.rollback()
         return jsonify(ok=False, message=str(exc)), 403 if isinstance(exc, PermissionError) else 400
-    return jsonify(ok=True, shipment=shipment, **result,
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Incoming receipt save failed for handover %s", handover_id)
+        return jsonify(ok=False, message="Unable to verify receipt. Retry the same submission to check its saved status."), 500
+
+    # From this point only the optional display query can fail. In particular,
+    # a permission change on refresh is not a denial of the earlier commit.
+    try:
+        shipment = incoming_payload(handover_id, actor_id=current_user.id)
+    except Exception:
+        return _committed_without_detail("Warehouse Receipt", handover_id, **result)
+    return jsonify(ok=True, committed=True, shipment=shipment, **result,
         message="Warehouse Receipt saved. Sierra Life receiving synchronization is pending."
         if result.get("synchronization_pending") else "Warehouse Receipt saved and synchronized with the source Shipment.")
 
@@ -527,6 +537,15 @@ def correct_warehouse_shipment_batch(shipment_id: int, batch_id: int):
     return jsonify({"ok": True, "message": "Batch correction saved.", "shipment": _shipment_payload(shipment, can_receive=permissions.edit)})
 
 
+def _committed_without_detail(operation, record_id, **saved):
+    """Return only the saved operation when a subsequent read is unavailable."""
+    current_app.logger.exception("%s committed for %s, follow-up detail failed", operation, record_id)
+    db.session.rollback()  # Only the follow-up read transaction.
+    return jsonify(ok=True, committed=True, refresh_failed=True,
+        next_url=url_for('warehouse_receipts.list_receipts'),
+        message=f"{operation} saved. The details could not be refreshed. Check Warehouse Receipt history.", **saved)
+
+
 @bp.post("/<int:shipment_id>/receive")
 @login_required
 @warehouse_receive_required
@@ -552,6 +571,14 @@ def confirm_receipt(shipment_id: int):
         current_app.logger.exception("Atomic Warehouse physical receipt failed for shipment_id=%s", shipment_id)
         return jsonify({"ok": False, "message": "Unable to confirm physical Warehouse Receipt. No lines were saved."}), 500
 
+    try:
+        return _confirmed_result(shipment_id, receipts, damage_reports, progress, inbound)
+    except Exception:
+        return _committed_without_detail("Warehouse Receipt", shipment_id)
+
+
+def _confirmed_result(shipment_id, receipts, damage_reports, progress, inbound):
+    replayed = bool(getattr(inbound, "_receipt_replayed", False))
     shipment = db.session.execute(warehouse_shipment_by_id_statement(shipment_id)).scalar_one()
     total_good = sum(int(row.accepted_qty or 0) for row in receipts)
     from SIERRA_HEALTHCARE.app.modules.warehouse_receipts.services import current_unallocated_by_inventory
@@ -570,8 +597,8 @@ def confirm_receipt(shipment_id: int):
     if progress.remaining_qty:
         parts.append(f"{progress.remaining_qty:,} Shipment units remain to be physically received.")
     return jsonify({
-        "ok": True,
-        "message": " ".join(parts),
+        "ok": True, "committed": True, "replayed": replayed,
+        "message": ("Already saved. " if replayed else "") + " ".join(parts),
         "receipt_refs": [row.receipt_ref for row in receipts],
         "inbound_receipt_ref": inbound.receipt_ref,
         "damage_refs": [row.damage_ref for row in damage_reports],
@@ -615,9 +642,16 @@ def confirm_allocation(receipt_id: int):
         current_app.logger.exception("Warehouse allocation failed for receipt_id=%s", receipt_id)
         return jsonify({"ok": False, "message": "Unable to allocate Warehouse Receipt. No Inventory changes were saved."}), 500
 
+    try:
+        return _allocated_result(warehouse_receipt, inventory_receipt, progress)
+    except Exception:
+        return _committed_without_detail("Warehouse allocation", receipt_id)
+
+
+def _allocated_result(warehouse_receipt, inventory_receipt, progress):
     shipment = db.session.execute(warehouse_shipment_by_id_statement(warehouse_receipt.shipment_id)).scalar_one()
     return jsonify({
-        "ok": True,
+        "ok": True, "committed": True,
         "message": (
             f"{warehouse_receipt.receipt_ref} allocated successfully. "
             f"{int(warehouse_receipt.accepted_qty):,} good units are now active in Inventory {inventory_receipt.display_reference}."
@@ -637,11 +671,14 @@ def confirm_allocation(receipt_id: int):
 @login_required
 @warehouse_view_required
 def export_receipts():
+    from apex_runtime.report_filters import validate
+    validate(ids=('open_shipment','open_incoming'), choices={'status': set(VALID_FILTERS) | {'ACTION_REQUIRED'}}, fields=())
     q = request.args.get("q", "").strip()
     status = request.args.get("status", "").strip().upper()
     if status not in VALID_FILTERS and status != "ACTION_REQUIRED":
         status = ""
-    result = db.session.execute(warehouse_receipt_export_statement(q, status=status).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
+    from .queue import receiving_export_rows
+    result = receiving_export_rows(q, status)
     from itertools import islice
     from SIERRA_HEALTHCARE.app.modules.procurement.reporting import ProcurementReportSupplement, SUMMARY_HEADERS, summary_values
     supplement = ProcurementReportSupplement()

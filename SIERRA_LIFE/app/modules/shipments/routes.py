@@ -693,6 +693,9 @@ def arrival_options(shipment_id):
 @login_required
 @shipment_view_required
 def export_shipments():
+    from apex_runtime.report_filters import validate
+    validate(ids=('open',), choices={'status': SHIPMENT_FILTER_STATUSES, 'transport': SHIPMENT_FILTER_TRANSPORT,
+        'arrival_workspace': ('healthcare', 'life'), 'receiving_readiness': ('pending', 'ready', 'routingpending')}, fields=())
     q = request.args.get("q", "").strip()
     status_filter = _filter_value("status", SHIPMENT_FILTER_STATUSES)
     transport_filter = _filter_value("transport", SHIPMENT_FILTER_TRANSPORT)

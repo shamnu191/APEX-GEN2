@@ -11,7 +11,7 @@
       {% if not compact_module_navigation %}<a class="apex-compact-back" id="ff-back" href="{{url_for('auth.modules_page')}}">{{tr('← Back to Modules','العودة للوحدات →')}}</a>{% endif %}
       <button id="ff-filters-toggle" type="button" class="apex-section-toggle" aria-expanded="false" hidden><span class="apex-section-chevron" aria-hidden="true">›</span>{{tr('Filters','تصفية')}} <small id="ff-filters-count"></small></button>
       <button id="ff-cards-toggle" type="button" class="apex-section-toggle" aria-expanded="false" hidden><span class="apex-section-chevron" aria-hidden="true">›</span>{{tr('Card Customization','تخصيص البطاقة')}}</button>
-      <button id="ff-info-toggle" type="button" class="apex-section-toggle" aria-expanded="true" aria-controls="ff-content"><span class="apex-section-chevron" aria-hidden="true">›</span><span data-info-caption>{{tr('Hide Top Details','إخفاء التفاصيل العلوية')}}</span></button>
+      <button id="ff-info-toggle" type="button" class="apex-section-toggle" aria-expanded="false" aria-controls="ff-content"><span class="apex-section-chevron" aria-hidden="true">›</span><span data-info-caption>{{tr('Show Top Details','إظهار التفاصيل العلوية')}}</span></button>
       <form id="ff-language-preference" method="post" action="{{url_for('flow.preferences')}}">
         <input type="hidden" name="csrf_token" value="{{csrf_token()}}">
         <button type="submit" id="ff-language" class="btn btn-secondary btn-small" name="lang" value="{{'en' if rtl else 'ar'}}">{{'English' if rtl else 'العربية'}}</button>
@@ -27,4 +27,4 @@
 </div>
 {% include 'flow/_workspace_preferences.html' %}
 {% endblock %}
-{% block extra_scripts %}{{super()}}<script src="{{url_for('static',filename='js/factoryflow.js')}}?v=0314" defer></script><script src="{{url_for('static',filename='js/factory_workspace_controls.js')}}?v=0314" defer></script>{% block scripts_flow %}{% endblock %}{% endblock %}
+{% block extra_scripts %}{{super()}}<script src="{{url_for('static',filename='js/factoryflow.js')}}?v=0314" defer></script><script src="{{url_for('static',filename='js/factory_workspace_controls.js')}}?v=0334" defer></script>{% block scripts_flow %}{% endblock %}{% endblock %}

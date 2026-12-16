@@ -76,6 +76,9 @@ def can(role, edit=False, line_id=None):
         cache[role,edit] = bool(allowed)
     if not cache[role,edit]:
         return False
+    if line_id is not None and role in ('quality', 'release'):
+        team = _team()
+        return (not g.flow_restricted or int(line_id) in team or access_state(current_user)['admin'])
     if line_id is not None and role not in ('masters','bom','raw','lines','admin','quality','release',
                                           'shipping','dispatch_requests','dispatched'):
         # Module privileges and operational line membership are independent.
@@ -177,18 +180,41 @@ def po_scope(uid=None):
     return authorized
 
 
-def quality_work_scope(uid=None):
-    """The independent Quarantine team uses local customer scope, never staffing.
+def quality_line_scope(column, uid=None):
+    """Keep independent QA access, while honoring explicit team restrictions.
 
-    Explicit central Quarantine View/Edit is checked by ``can``. A producing
-    line or a legacy supplier membership is not an additional Quality grant.
-    All queries remain on Life and retain the existing customer restriction.
+    An account whose last membership was revoked still has an assigned scope.
+    The separate Quarantine permission remains mandatory for administrators.
     """
+    if uid is not None:
+        configured = exists(select(TeamAccess.id).where(TeamAccess.user_id == uid)
+                            .correlate_except(TeamAccess))
+        return or_(~configured, scope(column, uid))
+    _team()
+    if not g.flow_restricted or access_state(current_user)['admin']:
+        return true()
+    return scope(column)
+
+
+def quality_work_scope(uid=None):
+    """Scope both the register and release to the actual Life work.
+
+    A legacy order can retain its original PO and item line but predate the
+    customer projection. Only an unrestricted QA account may see such work.
+    Never infer a customer from a supplier name or a similarly named item.
+    """
+    from ..procurement.models import PurchaseOrderLine
     authorized = (select(LifeCustomerOrder.purchase_order_id)
-        .join(LifeCustomer, LifeCustomer.id == LifeCustomerOrder.customer_id)
-        .where(customer_scope(LifeCustomerOrder.customer_id, uid)).distinct()
-        .correlate_except(LifeCustomerOrder, LifeCustomer))
-    return Work.po_id.in_(authorized)
+        .where(customer_scope(LifeCustomerOrder.customer_id, uid))
+        .correlate_except(LifeCustomerOrder))
+    legacy = and_(unrestricted_quality_opening(uid),
+        ~exists(select(LifeCustomerOrder.id).where(
+            LifeCustomerOrder.purchase_order_id == Work.po_id).correlate_except(LifeCustomerOrder)),
+        exists(select(PurchaseOrderLine.id).where(
+            PurchaseOrderLine.id == Work.po_line_id,
+            PurchaseOrderLine.purchase_order_id == Work.po_id,
+            PurchaseOrderLine.item_id == Work.item_id).correlate_except(PurchaseOrderLine)))
+    return and_(quality_line_scope(Work.line_id, uid), or_(Work.po_id.in_(authorized), legacy))
 
 
 def unrestricted_quality_opening(uid=None):
@@ -350,7 +376,8 @@ def _flush_events(session):
                 audience = audience.where(exists(select(Work.id).where(Work.id.in_(limits['work']),
                     quality_work_scope(User.id)).correlate(User)))
             elif limits and limits['line']:
-                audience = audience.where(unrestricted_quality_opening(User.id))
+                audience = audience.where(unrestricted_quality_opening(User.id),
+                    or_(*(quality_line_scope(line, User.id) for line in limits['line'])))
             recipients = list(session.scalars(audience))
         elif key == 'flow_shipping' and limits:
             from ...core.models import User

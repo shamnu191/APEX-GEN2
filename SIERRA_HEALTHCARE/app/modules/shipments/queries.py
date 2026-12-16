@@ -174,16 +174,16 @@ def shipment_export_statement(search: str = "", *, status: str = "", transport: 
             PurchaseOrderDispatch.is_active.is_(True),
         )
     )
-    q = (search or "").strip()
-    if q:
-        pattern=f"%{q}%"
-        identifier_prefix=q.casefold()+"%"
-        stmt=stmt.where(or_(Shipment.shipment_ref.ilike(pattern),PurchaseOrder.po_ref.ilike(pattern), SupplierResponse.supplier_reference.ilike(pattern),
-            PurchaseOrderDispatch.dispatch_ref.ilike(pattern),Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),
-            Item.nupco_code.ilike(pattern),Shipment.transport_mode.ilike(pattern),Shipment.status.ilike(pattern),_batch_reference_match(pattern),
-            _correction_reference_match(pattern),
-            func.lower(Shipment.bl_number).like(identifier_prefix),func.lower(Shipment.container_number).like(identifier_prefix)))
-    stmt = filter_workflow_status(stmt, "shipments", Shipment.status, status)
-    if transport: stmt=stmt.where(Shipment.transport_mode==transport)
-    return stmt.order_by(Shipment.created_at.desc(),Shipment.id.desc(),ShipmentLine.id.asc())
+    from flask import has_request_context, request
+    from ...core.queue_sort import preference, priority_prefix
+    from apex_runtime.report_filters import ordered
+    visible = upcoming_shipments_statement(search, status=status, transport=transport,
+        include_details=False)
+    if has_request_context() and request.args.get('open'):
+        visible = visible.where(Shipment.id == int(request.args['open']))
+    stmt = stmt.where(Shipment.id.in_(visible.with_only_columns(Shipment.id).order_by(None)))
+    if not has_request_context():
+        return stmt.order_by(Shipment.created_at.desc(), Shipment.id.desc(), ShipmentLine.id.asc())
+    return ordered(stmt, Shipment, preference, 'shipments.upcoming_shipments',
+        priority=priority_prefix(visible), suffix=(ShipmentLine.id.asc(),))
 

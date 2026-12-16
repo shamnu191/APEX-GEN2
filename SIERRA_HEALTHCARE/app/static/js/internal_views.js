@@ -5,7 +5,7 @@
   const body=document.body, user=body?.dataset.workspaceUserId, workspace=body?.dataset.workspace;
   if(!user || !workspace || window.ApexListVisit) return;
   const storage=window.ApexWorkspaceStorage?.session;
-  const activeKey='apex-list-workspace:'+user, key='list-visit-0333';
+  const activeKey='apex-list-workspace:'+user, key='list-visit-0334';
   const nav=document.querySelector('[data-page-navigation]')?.dataset;
   const local=value=>new URL(value,location.href);
   const searchForms=()=>Array.from(document.querySelectorAll('#apexMainContent form'))
@@ -25,13 +25,13 @@
   const same=u=>u.origin===location.origin && u.pathname===path;
   const read=()=>{
     try{
-      if(sessionStorage.getItem(activeKey)!==workspace)return null;
+      if(storage.getItem(activeKey)!==workspace)return null;
       return JSON.parse(storage.getItem(key)||'null');
     }catch{return null;}
   };
   const write=value=>{
     try{
-      sessionStorage.setItem(activeKey,workspace);
+      storage.setItem(activeKey,workspace);
       storage.setItem(key,JSON.stringify(value));
     }catch{} // Storage is optional. The authorized server URL still works.
   };

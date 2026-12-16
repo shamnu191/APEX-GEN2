@@ -129,6 +129,7 @@ def delivery_response_coverage(delivery_request, comparison_groups=None, *, ware
     from .declared_coverage import group_coverage_is_declared, private_coverage_is_declared
     private_declared = private_coverage_is_declared(offer)
     groups_cache = {}
+    asn_coverage = None
     for original in visible_lines:
         row = dict(_identity(original), covered="0")
         proposed = offers.get(int(original.id))
@@ -140,6 +141,24 @@ def delivery_response_coverage(delivery_request, comparison_groups=None, *, ware
         group = getattr(proposed, "replacement_group", None)
         owner = getattr(proposed, "fulfillment_owner_line", None) or proposed
         physical = list(owner.fulfillment_groups)
+        if not physical and offer.status == "ACCEPTED" and getattr(delivery_request, "is_po_delivery", False):
+            # A submitted ASN commits original PO units. Its physical stock may
+            # be chosen later and is recorded only on the canonical booking.
+            if asn_coverage is None:
+                from sqlalchemy import select
+                from SIERRA_HEALTHCARE.app.extensions import db
+                from ..asn_booking.models import ASNBooking
+                from ..operations.models import OperationsBooking as B
+                asn_coverage = {rid: (item, qty) for rid, item, qty in db.session.execute(
+                    select(B.source_delivery_request_line_id, B.item_id, B.booked_qty)
+                    .join(ASNBooking, ASNBooking.id == B.booking_header_id)
+                    .where(B.source_workflow_cycle == offer.workflow_cycle,
+                           B.source_delivery_request_line_id.in_(visible_ids)))}
+            if declared > 0 and asn_coverage.get(original.id) == (original.item_id, declared):
+                proposed_items.add(int(original.item_id))
+                row["note"] = "PO quantity booked on ASN. Batch allocation is tracked separately."
+                rows.append(row)
+                continue
         if declared <= 0 or not physical:
             row["valid"] = False
         if group is not None and getattr(group, "mapping_mode", "EXPLICIT") == "COLLECTIVE":

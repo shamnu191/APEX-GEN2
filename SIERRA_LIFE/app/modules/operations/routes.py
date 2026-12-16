@@ -1617,6 +1617,8 @@ def _booking_export_status(status: str) -> str:
 @login_required
 @booking_view_required
 def export_bookings():
+    from apex_runtime.report_filters import validate
+    validate(dates=('created_from', 'created_to', 'delivery_from', 'delivery_to', 'schedule_from', 'schedule_to'))
     state = _booking_query_state()
     bookings = db.session.execute(
         booking_export_statement(state=state, user=current_user).execution_options(stream_results=True, max_row_buffer=1000)

@@ -126,22 +126,20 @@
       page:state.page,per_page:state.perPage,queue:state.queue,full:state.full,
       open_panels:[...root.querySelectorAll('[data-iv-toggle][aria-expanded="true"]')].map(el=>el.dataset.ivToggle)};
   }
-  function viewPreferenceSignature(settings={}) {
-    // PostgreSQL removes empty filter values and JSON object key order is not
-    // presentation state. Opening an unchanged view must not write a new
-    // preference version or invalidate its authorized business-data cache.
-    const values={...(settings.filters||{})};
-    if(!values.sort)values.sort='newest';
-    const normalized=Object.fromEntries(Object.entries(values).filter(([,value])=>value!=='').sort(([a],[b])=>a.localeCompare(b)));
-    return JSON.stringify({filters:normalized,page:Number(settings.page)||1,per_page:Number(settings.per_page)||10,
-      queue:settings.queue||'all',full:settings.full===true,open_panels:[...new Set(settings.open_panels||[])].sort()});
+  // The in-memory view cache owns the active register, search and panels.
+  // Only durable presentation choices cross a fresh workspace entry.
+  function displayPreferences(settings={}) {
+    return {per_page:Number(settings.per_page)||10,full:settings.full===true};
+  }
+  function viewPreferenceSignature(settings) {
+    return JSON.stringify(displayPreferences(settings));
   }
   function rememberView(persist=true) {
     if(state.detailPage)return;
     const settings=viewSettings();
     viewCache.set(state.sublist,{settings,selected:state.selected,left:$('invoiceRecords').scrollTop,right:$('invoiceDetail').scrollTop,offset:state.offset});
     if(persist&&config.urls.view_preferences&&viewVersions.has(state.sublist)&&viewPreferenceSignature(settings)!==viewSaved.get(state.sublist)){
-      pendingViewSaves.set(state.sublist,settings);clearTimeout(viewSaveTimer);void flushViewPreferences();
+      pendingViewSaves.set(state.sublist,displayPreferences(settings));clearTimeout(viewSaveTimer);void flushViewPreferences();
     }
   }
   async function flushViewPreferences() {
@@ -167,7 +165,7 @@
     if(!config.urls.view_preferences)return defaults;
     try{
       const data=await request(config.urls.view_preferences+'?sublist='+encodeURIComponent(key)),{version,...settings}=data.preferences;
-      viewVersions.set(key,version);viewSaved.set(key,viewPreferenceSignature(settings));return settings;
+      viewVersions.set(key,version);viewSaved.set(key,viewPreferenceSignature(settings));return {...defaults,...displayPreferences(settings)};
     }catch(error){toast('Saved view settings could not be loaded. '+error.message);return defaults;}
   }
   function applyViewSettings(settings={}) {
@@ -309,7 +307,7 @@
     for(const key of ['page','per_page','selected','view','sort'])params.delete(key);
     params.sort();return params;
   }
-  const filterOptionsQuery=()=>{const params=new URLSearchParams({sublist:state.sublist});for(const key of ['area','facility','operation_type','date_from','date_to']){const value=filters.elements[key]?.value;if(value)params.set(key,value);}return params;};
+  const filterOptionsQuery=()=>{const params=new URLSearchParams({sublist:state.sublist});for(const key of ['area','facility_name','operation_type','date_from','date_to']){const value=filters.elements[key]?.value;if(value)params.set(key,value);}return params;};
   function secondaryStatus(host,message,{retry=null,busy=false}={}) {
     host.replaceChildren();host.setAttribute('aria-busy',String(busy));
     const line=document.createElement('div');line.className='iv-secondary-status'+(retry?' iv-secondary-error':'');
@@ -1209,6 +1207,7 @@
     clearDetailSections();state.invoice=result.invoice;state.dirty=state.remarkDirty=state.reviewDirty=state.workflowEditing=false;renderDetail();applyListingResults(result);state.outsideView=result.listing.matches===false;if(state.outsideView)showOutsideViewNote();
     $('invoiceRecords').scrollTop=left;$('invoiceDetail').scrollTop=right;window.scrollTo(x,y);amendmentDirty=false;$('invoiceAmendDialog').close();$('invoiceAmendFrame').src='about:blank';syncLocation();toast('Invoice amendment saved.');
   });
+  if(initial.has('facility')&&!initial.has('facility_name'))initial.set('facility_name',initial.get('facility'));
   for(const field of filters.elements){if(field.name&&initial.has(field.name))field.value=initial.get(field.name);}
   filters.elements.sort.querySelector('option[value="pending"]').value='oldest_pending';
   if(initial.get('sort')==='pending')initial.set('sort','oldest_pending');
@@ -1263,7 +1262,7 @@
       const key=internal.dataset.ivSublist,id=null;
       if(key)void switchView(key,{selected:id});return;
     }
-    const toggle=event.target.closest('[data-iv-toggle]');if(toggle){const open=toggle.getAttribute('aria-expanded')!=='true';toggle.setAttribute('aria-expanded',String(open));$(toggle.dataset.ivToggle).hidden=!open;scheduleFit();rememberView();if(open)void loadOpenPanels();else if(toggle.dataset.ivToggle==='invoiceSummaryPanel'){++state.summaryRequest;summaryController?.abort();}else if(toggle.dataset.ivToggle==='invoiceFiltersPanel'){++state.filterOptionsRequest;filterOptionsController?.abort();clearTimeout(optionTimer);}return;}
+    const toggle=event.target.closest('[data-iv-toggle]');if(toggle){const open=toggle.getAttribute('aria-expanded')!=='true';toggle.setAttribute('aria-expanded',String(open));$(toggle.dataset.ivToggle).hidden=!open;scheduleFit();rememberView(false);if(open)void loadOpenPanels();else if(toggle.dataset.ivToggle==='invoiceSummaryPanel'){++state.summaryRequest;summaryController?.abort();}else if(toggle.dataset.ivToggle==='invoiceFiltersPanel'){++state.filterOptionsRequest;filterOptionsController?.abort();clearTimeout(optionTimer);}return;}
     const secondaryRetry=event.target.closest('[data-iv-secondary-retry]');if(secondaryRetry){const kind=secondaryRetry.dataset.ivSecondaryRetry;if(kind==='summary')void loadSummary({force:true});else if(kind==='filters')void loadFilterOptions({force:true});else void loadDetailSection(kind.replace('_more',''),{more:kind.endsWith('_more')});return;}
     if(event.target.closest('[data-invoice-history-more]')){void loadDetailSection('history',{more:true});return;}
     const record=event.target.closest('[data-invoice-id]');if(record){selectInvoice(record.dataset.invoiceId);return;}

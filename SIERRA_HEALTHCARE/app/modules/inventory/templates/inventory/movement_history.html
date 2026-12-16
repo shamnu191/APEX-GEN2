@@ -4,7 +4,7 @@
 {% block content %}
 <section class="hero-strip phase4-hero stock-activity-module-header" data-aurora-source-heading="inventory.movement_history" hidden id="aurora-source-heading-inventory-movement_history">
   <div><span class="phase-tag">WAREHOUSE · TRACEABILITY</span><div><h2>Inventory Movement</h2><p>Canonical physical stock movement history from the existing Stock Activity ledger, including originating PO lineage where applicable.</p></div></div>
-  <a data-excel-export-choice class="btn btn-secondary" href="{{ movement_export_url }}">Export Excel</a>
+  <a data-apex-list-report="movement_history" data-excel-export-choice class="btn btn-secondary" href="{{ movement_export_url }}">Export Excel</a>
 </section>
 
 <section class="panel items-panel inventory-movement-panel" id="inventoryMovementPanel" data-aurora-source-panel="inventory.movement_history" hidden>

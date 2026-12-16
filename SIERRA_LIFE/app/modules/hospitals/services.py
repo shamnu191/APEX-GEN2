@@ -213,7 +213,7 @@ def _verify_lookup(signature, kind, identity, *fields):
         raise HospitalError("Excel lookup identity was altered. Download a new template.")
 
 
-def make_workbook(*, hospitals, items, rows=()):
+def make_workbook(*, hospitals, items, rows=(), template=True):
     """500 dropdown-ready rows (or mapped export rows), with signed hidden catalogs.
 
     Uses the same openpyxl native-Excel lookup technique as Inventory Upload.
@@ -256,7 +256,10 @@ def make_workbook(*, hospitals, items, rows=()):
         c.alignment = Alignment(vertical="center")
     ws.row_dimensions[1].height = 27
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = f"A1:E{max(TEMPLATE_ROWS, len(export_rows)) + 1}"
+    # Keep empty dropdown rows for entry templates only. A filtered
+    # workbook contains one visible row per match, including zero.
+    length = max(TEMPLATE_ROWS, len(export_rows)) if template else len(export_rows)
+    ws.auto_filter.ref = f"A1:E{length + 1}"
     for col, width in {"A":35,"B":66,"C":22,"D":22,"E":25,"F":18,"G":18}.items():
         ws.column_dimensions[col].width = width
     for col in ("F", "G"):
@@ -301,11 +304,11 @@ def make_workbook(*, hospitals, items, rows=()):
         dv.errorTitle = f'Select {title}'; dv.error = f'Choose {title} from the dropdown.'
         dv.showErrorMessage = True; dv.showDropDown = False
         ws.add_data_validation(dv)
-        dv.add(target)
+        if length:
+            dv.add(target)
 
     last = max(2, item_ws.max_row)
     last_h = max(2, hosp_ws.max_row)
-    length = max(TEMPLATE_ROWS, len(export_rows))
     edit_fill = PatternFill('solid', fgColor='FFFDF5')
     calc_fill = PatternFill('solid', fgColor='EEF2F6')
     grid = Border(bottom=Side(style='hair', color='DDE4EA'))
