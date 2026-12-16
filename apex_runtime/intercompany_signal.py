@@ -15,7 +15,9 @@ from sqlalchemy import text
 from .traffic_control import background_slot
 
 
-RECOVERY_SECONDS = 90
+# The safety probe is independent of reconnect, stalled work and claim deadlines.
+IDLE_RECOVERY_SECONDS = 300
+ERROR_BACKOFF_CAP_SECONDS = 90
 BATCH = 5
 # Ignore blocked successors and genuine review items. Catalog snapshots have
 # their own signed item revision fence, just as in order_delivery.pending().
@@ -54,7 +56,7 @@ def due_work(engine, workspace):
     with engine.connect() as connection:
         heads = connection.execute(_CHECKS[workspace]).mappings().one()
     due = set()
-    delay = RECOVERY_SECONDS
+    delay = IDLE_RECOVERY_SECONDS
     for name, pending in heads.items():
         if name in ('outbox', 'catalog_retry'):
             if pending is not None:
@@ -124,16 +126,16 @@ def run(app, engine, workspace, dispatch, stop):
                     app.logger.warning('apex_sync listener unavailable workspace=%s type=%s; using durable recovery',
                                        workspace, type(exc).__name__)
                     reconnect_at = monotonic() + reconnect_delay
-                    reconnect_delay = min(RECOVERY_SECONDS, reconnect_delay*2)
+                    reconnect_delay = min(ERROR_BACKOFF_CAP_SECONDS, reconnect_delay*2)
             try:
                 delay, blocked = _cycle(app, engine, workspace, dispatch)
             except Exception as exc:
                 app.logger.warning('apex_sync recovery deferred workspace=%s type=%s',
                                    workspace, type(exc).__name__)
-                delay, blocked = RECOVERY_SECONDS, True
+                delay, blocked = ERROR_BACKOFF_CAP_SECONDS, True
             stalled = min(7, stalled+1) if blocked else 0
             if stalled:
-                delay = min(RECOVERY_SECONDS, 2**stalled)
+                delay = min(ERROR_BACKOFF_CAP_SECONDS, 2**stalled)
             delay = max(.05, delay)
             if listener is None:
                 stop.wait(min(delay, max(.05, reconnect_at-monotonic())))
@@ -149,7 +151,7 @@ def run(app, engine, workspace, dispatch, stop):
                 listener.close()
                 listener = None
                 reconnect_at = monotonic() + reconnect_delay
-                reconnect_delay = min(RECOVERY_SECONDS, reconnect_delay*2)
+                reconnect_delay = min(ERROR_BACKOFF_CAP_SECONDS, reconnect_delay*2)
     finally:
         if listener is not None:
             listener.close()

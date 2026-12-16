@@ -11,8 +11,7 @@ def launcher_cards(modules, metadata):
         links = destinations.get(module["key"])
         if not links:
             continue
-        direct = next((link["url"] for link in links
-                       if link["endpoint"] == module["landing_endpoint"]), None)
+        direct = module["landing_url"] if module["single"] else None
         result.append({field: module[field] for field in ("key", "group", "name", "description")}
                       | {"direct": direct})
     return result

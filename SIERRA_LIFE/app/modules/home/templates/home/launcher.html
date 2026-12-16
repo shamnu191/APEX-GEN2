@@ -5,21 +5,49 @@
 {% endblock %}
 {% block content %}
 <div id="apexHomeLauncher" data-workspace-home="{{ workspace_key }}">
-<div class="page">
- <section class="welcome">
-   <div class="hero-text"><div class="eyebrow"><i></i><span id="workspaceEyebrow">{{ workspace_name|upper }} · HOME</span></div><h1>Your workspace. <em>Beautifully simple.</em></h1><p class="hero-description" id="welcomeSubtitle">Welcome to your {{ 'Factory and Warehouse' if workspace_key == 'life' else 'Healthcare' }} workspace. Everything you need, without extra dashboard clutter.</p><div class="pills"><span class="pill"><span data-icon="shield"></span><span id="rolePill">{{ 'Administrator' if current_user.is_admin else shared_login_display_name }}</span></span><span class="pill"><span data-icon="grid"></span><span id="moduleCountPill">{{ home_cards|length }} main modules</span></span></div></div>
-   <div class="hero-art" aria-hidden="true"><div class="float-card a"><span class="float-icon"><span data-icon="package"></span></span><div><strong>Inventory</strong><small>Stock &amp; batches</small></div></div><div class="float-card b"><span class="float-icon"><span data-icon="workflow"></span></span><div><strong>Operations</strong><small>Daily workflows</small></div></div><div class="float-card c"><span class="float-icon"><span data-icon="factory"></span></span><div><strong>Factory</strong><small>Production cycle</small></div></div></div>
- </section>
- <div class="section-heading"><div><div class="eyebrow-sm">PERSONALIZED MODULE LAUNCHER</div><h2>Explore your main modules</h2><p>Select a module to reveal its authorized submodules.</p></div><span class="overview-note"><span data-icon="sparkles"></span>Smooth, quick access to your workspace</span></div>
- <div class="toolrow"><label class="search-box"><span data-icon="search"></span><input type="search" id="moduleSearch" autocomplete="off" aria-label="Search modules and submodules" placeholder="Search main modules or pages..."><kbd>/</kbd></label><div class="chips" id="categories"><button class="chip active" data-group="ALL">All</button><button class="chip" data-group="OPERATIONS">Operations</button><button class="chip" data-group="PROCUREMENT">Procurement</button><button class="chip" data-group="ADMINISTRATION">Master Data</button><button class="chip" data-group="MANAGEMENT">Management</button></div><button class="all-toggle" id="expandAll" data-expanded="false"><span data-icon="layers"></span><span id="expandAllText">Expand All</span><span data-icon="chevron"></span></button></div>
- <p class="subnote">Main modules only by default · Click <strong>View Submodules</strong> to smoothly expand a module card.</p>
- <div id="homeModules" aria-live="polite"></div>
- <footer class="foot"><span class="left"><span data-icon="shield"></span> In APEX, access is determined by your existing user and workspace permissions.</span><span>{{ workspace_name }}</span></footer>
-</div>
-<div class="toast" id="homePinNotice" hidden role="status"></div>
+
+<div class="main">
+<section class="welcome">
+<div class="welcome-content"><span class="eyebrow" id="workspaceKicker">{{ workspace_name|upper }} · YOUR HOME</span><h1>Every module. <em>Right where you need it.</em></h1><p>One beautiful view of your available modules. Select a tile to reveal its pages — no scrolling through a long launcher.</p></div>
+<div class="hero-decor" aria-hidden="true"><span class="decor-pill a"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Modules</span><span class="decor-pill b"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9"/></svg>Workspaces</span><span class="decor-pill c"><svg viewBox="0 0 24 24"><path d="m12 2 3.1 6.5 7.2.9-5.2 5 .9 7.1-6-3.4-6 3.4.9-7.1-5.2-5 7.2-.9Z"/></svg>Quick access</span></div></section>
+<section aria-label="Your available main modules">
+<div class="section-head">
+<div>
+<div class="kicker">YOUR WORKSPACE</div><h2>Explore your modules</h2><p>Main modules only. Open a card for its submodules.</p></div><span class="module-count" id="moduleCount">0 modules</span></div>
+<div class="tools">
+<div class="categories" id="categories" role="group" aria-label="Filter modules">
+<button class="chip active" data-group="ALL">All modules</button>
+<button class="chip" data-group="OPERATIONS">Operations</button>
+<button class="chip" data-group="PROCUREMENT">Procurement</button>
+<button class="chip" data-group="ADMINISTRATION">Master Data</button>
+<button class="chip" data-group="MANAGEMENT">Management</button>
+<button class="chip" data-group="PINNED"><span class="star-char">★</span> Favorites</button></div>
+<label class="search" data-search-only><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="moduleSearch" type="search" autocomplete="off" placeholder="Search modules or submodules…" aria-label="Search modules"><kbd>/</kbd></label></div>
+<div id="moduleGrid" role="list" class="grid" aria-live="polite"></div></section>
+<footer class="foot"><span><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Module visibility in the ERP follows actual user permissions.</span><span>{{ workspace_name }}</span></footer></div>
+<dialog class="overlay" id="bentoDialog" aria-labelledby="spotTitle">
+<div class="shade" data-close="true" aria-hidden="true"></div>
+<div id="spotlight" class="spotlight" >
+<aside id="spotBrand" class="spotlight-brand"><span class="spot-icon" id="spotIcon"></span>
+<div class="spot-overline">YOUR MAIN MODULE</div><h2 id="spotTitle"></h2><p id="spotDescription"></p>
+<div class="spot-status"><i></i><span id="spotPages"></span></div></aside>
+<section class="spotlight-main">
+<div class="spot-header">
+<div><span class="overline">MODULE PAGES</span><h3>Choose where to go</h3><small id="spotSubtitle">Select a page to open it.</small></div>
+<div class="spot-actions">
+<button id="spotPin" type="button" class="icon-btn" aria-label="Pin module" title="Favorite module"></button>
+<button id="spotClose" type="button" class="icon-btn" aria-label="Close module" title="Close"></button></div></div>
+<label class="spot-search" data-search-only><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="subSearch" type="search" placeholder="Find a submodule…" aria-label="Find a submodule" autocomplete="off"></label>
+<div id="spotGrid" class="spot-grid"></div>
+<div class="spot-footer"><span class="read-only">{{ workspace_name }}</span>
+<button type="button" id="spotOpen">Open main module</button></div></section></div></dialog>
+<div id="homePinNotice" class="toast" role="status" hidden></div>
+{% for m in home_cards %}
+<a hidden data-home-hub="{{ m.key }}" href="{{ m.direct or workspace_url_for('auth.module_hub',module_key=m.key) }}"></a>
+{% endfor %}
 <noscript><a href="{{ workspace_url_for('auth.modules_page') }}">All Modules</a></noscript>
 </div>
-<script type="application/json" id="apexHomeData">{{ {'modules':home_cards, 'pinUrl':workspace_url_for('auth.home_pins')}|tojson }}</script>
+<script type="application/json" id="apexHomeData">{{ {'modules':home_cards, 'customOrder':(navigation_modules|selectattr('home_order','none')|list|length > 0), 'pinUrl':workspace_url_for('auth.home_pins')}|tojson }}</script>
 {% endblock %}
 {% block extra_scripts %}
 <script defer src="{{ url_for('static',filename='js/aurora_home_0330.js') }}"></script>

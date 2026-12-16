@@ -1,3 +1,7 @@
+# APEX GEN2 0333 — DigitalOcean package
+
+See [DigitalOcean deployment and verification](DIGITALOCEAN_DEPLOY.md). The current idle synchronization recovery interval is five minutes. Event-driven delivery and separate retry deadlines remain intact. No new migration beyond 0330; no application code was changed during MDOR. Older release notes below are historical.
+
 # APEX GEN2 0331 — DigitalOcean package
 
 Read [DigitalOcean deployment and independent package checks](DIGITALOCEAN_DEPLOY.md) first. No application or schema changes were made in packaging; 0331 retains all 0330 and 0329 performance changes.

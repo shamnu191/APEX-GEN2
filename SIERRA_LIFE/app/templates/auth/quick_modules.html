@@ -42,7 +42,7 @@
         <div class="quick-module-groups" id="quickModuleList">
           {% for group in quick_destination_groups %}
           <section class="quick-module-group" data-quick-module-group>
-            <header class="quick-module-group-head"><span>{{ nav_icon(group.icon) }}</span><strong>{{ group.name }}</strong></header>
+            {% if not group.single %}<header class="quick-module-group-head"><span>{{ nav_icon(group.icon) }}</span><strong>{{ group.name }}</strong></header>{% endif %}
             <div class="quick-module-group-list">
               {% for destination in group.destinations %}
               <label class="quick-module-option{% if destination.key in selected_quick_keys %} selected{% endif %}"
@@ -55,7 +55,7 @@
                      data-search="{{ (group.name ~ ' ' ~ destination.name ~ ' ' ~ destination.description)|lower }}">
                 <input type="checkbox" name="quick_module_choice" value="{{ destination.key }}" {% if destination.key in selected_quick_keys %}checked{% endif %}>
                 <span class="quick-module-option-icon">{{ nav_icon(destination.icon) }}</span>
-                <span class="quick-module-option-copy"><strong>{{ destination.name }}</strong><small>{% if destination.kind == 'module' %}{{ group.name }} · Main module{% else %}{{ group.name }} · Direct page{% endif %}</small></span>
+                <span class="quick-module-option-copy"><strong>{{ destination.name }}</strong>{% if not group.single %}<small>{% if destination.kind == 'module' %}{{ group.name }} · Main module{% else %}{{ group.name }} · Direct page{% endif %}</small>{% endif %}</span>
               </label>
               {% endfor %}
             </div>

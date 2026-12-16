@@ -5,6 +5,7 @@ from typing import Iterable
 
 from flask import current_app, g, has_app_context, has_request_context, request
 from sqlalchemy import select
+from werkzeug.routing import BuildError
 
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.navigation_models import NavigationMainOverride, NavigationSubOverride
@@ -293,6 +294,8 @@ def current_page_title(user, current_endpoint: str | None = None) -> str:
         return PAGE_TITLE_OVERRIDES.get(endpoint, "Home")
     if getattr(user, "is_authenticated", False):
         for module in authorized_navigation(user, endpoint):
+            if module["single"] and endpoint == module["landing_endpoint"]:
+                return module["name"]
             for link in module["links"]:
                 if link.get("active"):
                     return str(link.get("label") or module.get("name") or "Home")
@@ -491,22 +494,60 @@ def _build_effective_module_catalog(user, current_endpoint: str | None = None, *
                 "fragment": "", "active": endpoint == "table_layouts.manager", "original_parent": "admin", "parent_key": "admin",
                 "protected": True, "sort_order": 1000010,
             })
+    from SIERRA_HEALTHCARE.app.core.workspaces import workspace_url_for
+    from apex_runtime.submodule_access import endpoint_access
+    local = has_request_context() and workspace_key == current_workspace()
     # One canonical order is shared by hubs, expandable sidebar, All Modules and Quick configuration.
     for configured in modules.values():
         configured["links"].sort(key=lambda row: (row["sort_order"], row["key"]))
     result = []
     for m in definitions:
         row = modules[m.key]
-        if not row["links"]:
+        # Resolve only after applying access and parent/order overrides. Keep
+        # legacy keys for preferences, but count a URL (including its anchor)
+        # once, before any client-side filtering.
+        distinct = {}
+        allowed = []
+        for link in row["links"]:
+            target = link["endpoint"]
+            if target == "auth.module_hub":
+                continue
+            if local:
+                if (target not in current_app.view_functions
+                        or not any("GET" in rule.methods for rule in current_app.url_map.iter_rules(target))
+                        or not endpoint_access(user, workspace_key, target, method="GET")):
+                    continue
+                try:
+                    link["url"] = workspace_url_for(target, _anchor=link.get("fragment") or None)
+                except BuildError:
+                    continue
+            identity = link.get("url") or (target, link.get("fragment"))
+            canonical = distinct.setdefault(identity, link)
+            if canonical is not link:
+                link["alias_for"] = canonical["key"]
+                canonical["active"] |= link["active"]
+            allowed.append(link)
+        if not distinct:
             continue
-        direct = next((link for link in row["links"] if link["endpoint"] == m.direct_endpoint), None) if m.direct_endpoint else None
-        if direct:
+        row["links"] = tuple(distinct.values())
+        row["shortcut_links"] = tuple(allowed)
+        row["single"] = len(distinct) == 1
+        if row["single"]:
+            direct = row["links"][0]
             row["landing_endpoint"] = direct["endpoint"]
             row["landing_kwargs"] = {}
             row["fragment"] = direct.get("fragment", "")
+            row["landing_url"] = direct.get("url")
+        elif local:
+            row["landing_url"] = workspace_url_for("auth.module_hub", **row["landing_kwargs"])
         row["active"] = (endpoint == "auth.module_hub" and has_request_context() and (request.view_args or {}).get("module_key") == row["key"]) or any(child["active"] for child in row["links"])
-        row["links"] = tuple(row["links"])
         result.append(row)
+    # An exact registered page wins over a broad family prefix after a move.
+    if any(child["endpoint"] == endpoint for row in result for child in row["links"]):
+        for row in result:
+            for child in row["shortcut_links"]:
+                child["active"] = child["endpoint"] == endpoint
+            row["active"] = any(child["active"] for child in row["shortcut_links"])
     return tuple(sorted(result, key=lambda row: (row["launcher_order"], row["name"])))
 
 
@@ -544,12 +585,12 @@ def widget_destinations(user) -> tuple[dict, ...]:
                 "icon": module["icon"], "description": module["description"],
                 "endpoint": module["landing_endpoint"], "kwargs": dict(module["landing_kwargs"]),
                 "fragment": module.get("fragment", ""), "kind": "module", "submodule_id": None})
-        for link in module["links"]:
+        for link in module["shortcut_links"]:
             if not link.get("widget_eligible", True) or "SHORTCUT" not in link.get("widget_types", ("SHORTCUT",)):
                 continue
             if has_app_context() and link["endpoint"] not in current_app.view_functions:
                 continue
-            result.append({**common, "key": link["key"], "name": link["label"],
+            result.append({**common, "key": link["key"], "name": module["name"] if module["single"] else link["label"],
                 "icon": link["icon"], "description": link["description"],
                 "endpoint": link["endpoint"], "kwargs": {}, "fragment": link.get("fragment", ""),
                 "kind": "submodule", "submodule_id": link["key"]})
@@ -570,15 +611,15 @@ def quick_destination_groups(user, current_endpoint: str | None = None) -> tuple
             "active": bool(module["active"]), "kind": "module",
             "parent_key": module["key"], "parent_name": module["name"],
         }]
-        for link in module["links"]:
+        for link in module["shortcut_links"]:
             destinations.append({
-                "key": link["key"], "name": link["label"], "icon": link["icon"],
+                "key": link["key"], "name": module["name"] if module["single"] else link["label"], "icon": link["icon"],
                 "description": f"{module['name']} · direct page", "landing_endpoint": link["endpoint"],
                 "landing_kwargs": {"workspace": module["workspace"]} if len(module_workspace_keys(link["key"])) > 1 else {}, "fragment": link.get("fragment", ""),
                 "active": bool(link.get("active")), "kind": "submodule",
                 "parent_key": module["key"], "parent_name": module["name"],
             })
-        groups.append({"key": module["key"], "name": module["name"], "icon": module["icon"],
+        groups.append({"single": module["single"], "key": module["key"], "name": module["name"], "icon": module["icon"],
                        "description": module["description"], "destinations": tuple(destinations)})
     return tuple(groups)
 
@@ -611,8 +652,15 @@ def quick_launcher_modules(user, current_endpoint: str | None = None, *, limit: 
     result = []; seen = set()
     for pref in saved:
         key = canonical_quick_destination_key(pref.module_key)
-        if key in rows and key not in seen:
-            result.append(rows[key]); seen.add(key)
+        if key in rows:
+            row = rows[key]
+            # A legacy main pin and its page pin may now open the same page.
+            # Display it once without rewriting either saved identity.
+            identity = (row["landing_endpoint"], row.get("fragment", ""),
+                        row["landing_kwargs"].get("module_key"))
+            if identity not in seen:
+                result.append(row)
+                seen.add(identity)
         if len(result) >= n:
             break
     return tuple(result)

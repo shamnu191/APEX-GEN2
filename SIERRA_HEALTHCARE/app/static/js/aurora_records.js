@@ -301,16 +301,16 @@
         footer.append(button);return footer;
       }
       const originals=[...rec.row.querySelectorAll('a.btn,button')];originals.forEach(original=>{if(original.disabled)return;const reject=config.kind==='requests'&&original.matches('[data-drq-reject-trigger]');const btn=document.createElement(original.tagName==='A'?'a':'button');btn.className=reject?'btn btn-danger drq-reject-outline':'btn btn-primary';if(btn.tagName==='A'){btn.href=original.href;btn.addEventListener('click',()=>remember(rec));}else{btn.type='button';btn.addEventListener('click',()=>{if(config.kind==='summary'||config.kind==='analysis'){panel.hidden=false;wrap.hidden=false;}original.click();if(config.kind==='summary'||config.kind==='analysis')wrap.scrollIntoView({block:'nearest'});});}btn.textContent=reject?'Reject Request':config.actionLabel||text(original)||'Open Full Details';if(config.kind==='holdings')btn.id='whhPreviewAction-'+String(rec.row.dataset.holdingId)+'-'+String(original.id||'view');footer.append(btn);});if(!originals.length)footer.innerHTML='<span class="ar-note">Read-only record</span>';return footer;}
-    function remember(rec){try{window.ApexWorkspaceStorage.session.setItem('apex139RecordNavigation',JSON.stringify({actor:config.actor,workspace:document.querySelector('[data-page-navigation]')?.dataset.workspace||'',time:Date.now(),list:location.pathname+location.search,label:config.title,urls:records.filter(r=>r.action?.tagName==='A').map(r=>({url:new URL(r.action.href).pathname+new URL(r.action.href).search})),current:rec.action?.href}));}catch{}}
+    function remember(rec){try{window.ApexWorkspaceStorage.session.setItem('apex139RecordNavigation',JSON.stringify({visit:window.ApexListVisit?.id,actor:config.actor,workspace:document.querySelector('[data-page-navigation]')?.dataset.workspace||'',time:Date.now(),list:location.pathname+location.search,label:config.title,urls:records.filter(r=>r.action?.tagName==='A').map(r=>({url:new URL(r.action.href).pathname+new URL(r.action.href).search})),current:rec.action?.href}));}catch{}}
     async function select(index,{force=false,preserveScroll=false}={}){
       const selectedRecord=records[index];
-      if(!selectedRecord)return;
+      if(!selectedRecord||window.ApexListVisit?.current===false)return;
       if(!force&&index===current&&detail.getAttribute('aria-busy')==='true'&&controller&&!controller.signal.aborted)return;
       if(config.approvalPreview&&!force&&index===current&&(detail.getAttribute('aria-busy')==='true'||detail.dataset.approvalReady===String(selectedRecord.row.dataset.drqRequestId)))return;
       const previousOffset=preserveScroll?detail.scrollTop:0;
       const retainInformation=Boolean(config.approvalPreview&&preserveScroll&&index===current&&detail.querySelector('[data-drq-approval-preview]'));
       if(selectedRecord?.url){const selectedURL=new URL(selectedRecord.url,location.href),pageURL=new URL(location.href);pageURL.searchParams.set('queue_selected',selectedURL.pathname+selectedURL.search);history.replaceState(history.state,'',pageURL.pathname+pageURL.search);
-        const nav=document.querySelector('[data-page-navigation]');if(nav){try{const key='apex141ListState:'+nav.dataset.actor+':'+nav.dataset.workspace;const saved=JSON.parse(window.ApexWorkspaceStorage.session.getItem(key)||'{}');saved[location.pathname]={url:location.pathname+location.search,time:Date.now()};window.ApexWorkspaceStorage.session.setItem(key,JSON.stringify(saved));}catch(_){}}}
+      }
       current=index;detail.classList.remove('drq-compact-host-0202');detail.setAttribute('aria-busy','true');delete detail.dataset.approvalReady;detail.scrollTop=previousOffset;controller?.abort();controller=new AbortController();const ticket=++revision,rec=records[index];Object.values(rec.fields).forEach(f=>f.value=text(f.node));rec.statusText=text(rec.fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||rec.fields[config.status]?.node);
       list.querySelectorAll('.ar-record').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
       if(retainInformation){
@@ -489,7 +489,7 @@
     });
     const invalidatePreview=()=>{revision++;controller?.abort();detail.replaceChildren();detail.setAttribute('aria-busy','false');};
     window.addEventListener('apex:workspace-access-revoked',invalidatePreview);
-    window.addEventListener('pagehide',()=>{revision++;controller?.abort();detail.setAttribute('aria-busy','false');});
+    for(const event of ['pagehide','apex:workspace-transition-start','apex:workspace-access-revoked'])window.addEventListener(event,()=>{revision++;controller?.abort();detail.setAttribute('aria-busy','false');});
     // Returning from a transition keeps the selected preview and draft controls.
     // Back/forward cache restores the existing preview and unsaved controls intact.
     window.ApexSideCards.apply(split,list,cardConfig,records.some(r=>r.statusText));
@@ -647,7 +647,7 @@
     document.querySelectorAll('[data-ar-detail-back]').forEach(nav=>{
       const container=nav.parentElement;container.classList.add('ar-detail-page');
       if(nav.dataset.arReturnExplicit==='true')return;
-      try{const state=JSON.parse(window.ApexWorkspaceStorage.session.getItem('apex139RecordNavigation')||'null');if(!state||state.actor!==nav.dataset.arActor||state.workspace!==(document.querySelector('[data-page-navigation]')?.dataset.workspace||'')||Date.now()-state.time>1800000)return;const here=new URL(location.href);const index=state.urls.findIndex(r=>{const candidate=new URL(r.url,location.origin);return candidate.pathname===here.pathname&&candidate.searchParams.get('dispatch_line_id')===here.searchParams.get('dispatch_line_id');});if(index<0)return;const back=nav.querySelector('a');if(safe(state.list)){back.href=state.list;back.textContent='← Back to '+state.label;}
+      try{const state=JSON.parse(window.ApexWorkspaceStorage.session.getItem('apex139RecordNavigation')||'null');if(!state?.visit||state.visit!==window.ApexListVisit?.id||state.actor!==nav.dataset.arActor||state.workspace!==(document.querySelector('[data-page-navigation]')?.dataset.workspace||'')||Date.now()-state.time>1800000)return;const here=new URL(location.href);const index=state.urls.findIndex(r=>{const candidate=new URL(r.url,location.origin);return candidate.pathname===here.pathname&&candidate.searchParams.get('dispatch_line_id')===here.searchParams.get('dispatch_line_id');});if(index<0)return;const back=nav.querySelector('a');if(safe(state.list)){back.href=state.list;back.textContent='← Back to '+state.label;}
         [[index-1,'← Previous'],[index+1,'Next →']].forEach(([n,label])=>{const r=state.urls[n];if(r&&safe(r.url)){const a=document.createElement('a');a.className='btn btn-secondary';a.href=r.url;a.textContent=label;nav.append(a);}});
       }catch{}
     });
@@ -660,6 +660,6 @@
   // Table Designer uses this same record shell and table renderer with
   // representative values; it never starts operational actions or data reads.
   window.ApexRecordTables={createSplit:recordSplit,render:previewTable,page:renderPage};
-  function init(){requestItems();document.querySelectorAll('[data-ar-config]').forEach(node=>{try{setup(parseExactJSON(node.textContent));}catch(error){console.error('Record workspace:',error);}});detailNavigation();}
+  function init(){if(window.ApexListVisit?.replacing)return;requestItems();document.querySelectorAll('[data-ar-config]').forEach(node=>{try{setup(parseExactJSON(node.textContent));}catch(error){console.error('Record workspace:',error);}});detailNavigation();}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();

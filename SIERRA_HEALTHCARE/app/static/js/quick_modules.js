@@ -180,7 +180,7 @@
     }
     for (const row of catalog) {
       if (!groupMap.has(row.parent_key)) groupMap.set(row.parent_key, {key: row.parent_key, name: row.parent_name, destinations: []});
-      groupMap.get(row.parent_key).destinations.push(row);
+      if (!row.alias_for) groupMap.get(row.parent_key).destinations.push(row);
     }
     groups = [...groupMap.values()].filter(group => group.destinations.length);
     for (const name of ['state', 'shortcuts', 'position']) {
@@ -273,7 +273,8 @@
 
   function rowLabel(row) {
     const label = create('span', 'aqm-labels');
-    label.append(create('strong', '', row.name), create('small', '', row.parent_name));
+    label.append(create('strong', '', row.name));
+    if (!row.single) label.append(create('small', '', row.parent_name));
     return label;
   }
 
@@ -353,14 +354,15 @@
     catalogList.setAttribute('aria-labelledby', catalogHeading.id);
     const term = query.trim().toLocaleLowerCase();
     for (const group of groups) {
-      const members = group.destinations.filter(row => `${group.name} ${row.name}`.toLocaleLowerCase().includes(term));
+      const members = group.destinations.filter(row => `${group.name} ${row.name} ${row.page_name || ''}`.toLocaleLowerCase().includes(term));
       if (!members.length) continue;
-      const details = create('details', 'aqm-group');
+      const direct = group.destinations[0]?.single;
+      const details = create(direct ? 'div' : 'details', 'aqm-group');
       details.id = keyId('Group', group.key);
       details.open = Boolean(term) || !collapsedGroups.has(group.key);
       const summary = create('summary', '', group.name);
       summary.id = keyId('GroupToggle', group.key);
-      details.append(summary);
+      if (!direct) details.append(summary);
       details.addEventListener('toggle', () => {
         if (!editing || query.trim()) return;
         if (details.open) collapsedGroups.delete(group.key); else collapsedGroups.add(group.key);

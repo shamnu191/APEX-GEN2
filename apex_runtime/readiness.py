@@ -21,7 +21,7 @@ class SchemaCheck:
             self.engine = app.extensions['sqlalchemy'].engine
         self.database = os.getenv('HEALTHCARE_EXPECTED_DATABASE' if workspace == 'healthcare'
                                   else 'LIFE_EXPECTED_DATABASE') or self.engine.url.database
-        self.key = ('0331', workspace, self.database, head, id(self.engine))
+        self.key = ('0333', workspace, self.database, head, id(self.engine))
         self.lock = Lock()
         self.generation = self.until = self.retry = 0
         self.job = self.instance = None

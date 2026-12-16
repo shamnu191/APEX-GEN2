@@ -54,8 +54,10 @@ def page_navigation(modules):
     parent = PARENTS.get(endpoint)
     if not parent:
         parent = next((p for prefix, p in PREFIX_PARENTS if endpoint.startswith(prefix)), None)
-    choice = by_endpoint.get(parent) if parent else by_endpoint.get(endpoint)
-    is_main = endpoint in by_endpoint and not parent
+    # Some workspaces expose a separate page where another workspace
+    # uses a detail view. The currently authorized page takes precedence.
+    is_main = endpoint in by_endpoint
+    choice = by_endpoint.get(endpoint) if is_main else by_endpoint.get(parent)
     if not choice:
         choice = next(((m, l) for m, l in links if l.get("active")), None)
     # Bounded fallback for details not explicitly listed in the catalog. Never
@@ -68,15 +70,16 @@ def page_navigation(modules):
     module, link = choice
     label = module["name"]
     try:
-        list_url = workspace_url_for(link["endpoint"])
-        if module["landing_endpoint"] != "auth.module_hub" and endpoint == module["landing_endpoint"]:
+        list_url = link["url"]
+        if module["single"] and endpoint == module["landing_endpoint"]:
             # A direct-entry module has no intermediate hub to return to.
             back_url = workspace_url_for("auth.modules_page")
             label = "Modules"
         else:
-            back_url = workspace_url_for(module["landing_endpoint"], **module["landing_kwargs"])
+            back_url = module["landing_url"]
     except BuildError:
         return None
     return {"kind": "main" if is_main else "detail", "list_url": list_url,
+            "single": module["single"], "hub_url": workspace_url_for("auth.module_hub", module_key=module["key"]),
             "back_url": back_url, "label": label, "module_key": module["key"],
             "workspace": current_workspace(), "endpoint": endpoint}

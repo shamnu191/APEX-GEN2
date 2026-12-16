@@ -1,9 +1,10 @@
 <!doctype html>
 <html lang="en" data-theme="{{ appearance_theme|lower }}" data-workspace="{{ workspace_key|default('healthcare') }}">
 <head>
-  <meta name="apex-release" content="0331">
+  <meta name="apex-release" content="0333">
   {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/preview_guard.js') }}" data-preview-module="{{ url_for('static',filename='js/preview_loading.js') }}"></script>{% endif %}
   <meta charset="utf-8">
+  <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0333" defer></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   {% include 'components/quick_modules_bootstrap.html' %}
@@ -98,7 +99,6 @@
   <script src="{{ url_for('static', filename='js/browser_cache.js') }}?v=0329" defer></script>
   {% endif %}
   <script src="{{ url_for('static', filename='js/explicit_results.js') }}?v=0281" defer></script>
-  <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0282" defer></script>
   <script src="{{ url_for('static', filename='js/modal_system.js') }}?v=20260921-apex-modal-system-v1" defer></script>
   <script src="{{ url_for('static', filename='js/location_picker.js') }}?v=0156"></script>
   <script src="{{ url_for('static', filename='js/relocation_quantity.js') }}?v=20261023-partial-v1" defer></script>

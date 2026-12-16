@@ -142,12 +142,22 @@ def compact_page_content(content, navigation, markup, section_configuration=None
     # Remove only duplicated module-hub navigation. Workflow Cancel/Back-to-list
     # links and their unsaved-change handlers remain their original controls.
     destination = urlsplit(navigation['back_url'])
+    # A formerly multi-page hub may now redirect straight back here. Remove
+    # its obsolete Back action while keeping record-specific return controls.
+    redirected_hub = (urlsplit(navigation['hub_url']).path
+                      if navigation.get('single') and navigation.get('hub_url') else None)
     for node in nodes:
         if node.tag != 'a' or not node.end:
             continue
         label = unescape(re.sub(r'<[^>]*>', '', text[node.opening_end:node.closing_start])).strip()
         target = urlsplit(node.attrs.get('href') or '')
-        if re.search(r'\bBack\s+to\b|\bModules\b', label, re.I) and target.path == destination.path:
+        if re.search(r'\bBack\s+to\b|\bModules\b', label, re.I) and target.path in (destination.path, redirected_hub):
+            if target.path == redirected_hub and not target.netloc:
+                from urllib.parse import parse_qs
+                params = parse_qs(target.query)
+                if set(params) <= {"workspace"} and params.get("workspace", [navigation["workspace"]]) == [navigation["workspace"]]:
+                    removed.append(node)
+                continue
             if target.query != destination.query:
                 # Workspace query parameters may be omitted for the same local
                 # parent hub. A different explicit workspace is never combined.

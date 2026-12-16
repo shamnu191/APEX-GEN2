@@ -15,7 +15,6 @@ from urllib.parse import urlsplit
 from flask import current_app, g, has_request_context, request
 from sqlalchemy import select
 from werkzeug.exceptions import HTTPException
-from werkzeug.routing import BuildError
 
 from SIERRA_HEALTHCARE.app.core.icons import render_icon
 from SIERRA_HEALTHCARE.app.core.models import User
@@ -77,30 +76,24 @@ def catalog(user, current_endpoint=None, *, modules=None):
     seen = set()
     for module in source:
         children = []
-        for link in module["links"]:
+        for link in module["shortcut_links"]:
             key = link["key"]
+            if key in seen or not link.get("url"):
+                continue
             endpoint = link["endpoint"]
-            if key in seen or endpoint == "auth.module_hub" or endpoint not in current_app.view_functions:
-                continue
-            if not any("GET" in rule.methods for rule in current_app.url_map.iter_rules(endpoint)):
-                continue
-            from apex_runtime.submodule_access import endpoint_access
-            if not endpoint_access(user, current_workspace(), endpoint, method="GET"):
-                continue
-            try:
-                url = workspace_url_for(endpoint, _anchor=link.get("fragment") or None)
-            except BuildError:
-                # A record-only or removed route cannot become a broken shortcut.
-                continue
+            url = link["url"]
             icon = link.get("icon") or module.get("icon") or "package"
             destination = {
-                "key": key, "name": link["label"], "icon": icon,
+                "key": key, "name": module["name"] if module["single"] else link["label"], "icon": icon,
+                **({"single": True, "page_name": link["label"]} if module["single"] else {}),
+                **({"alias_for": link["alias_for"]} if link.get("alias_for") else {}),
                 "icon_svg": str(render_icon(icon)),
                 "description": link.get("description", ""),
                 "parent_key": module["key"], "parent_name": module["name"],
                 "url": url, "endpoint": endpoint, "active": bool(link.get("active")),
             }
-            children.append(destination)
+            if not link.get("alias_for"):
+                children.append(destination)
             destinations.append(destination)
             seen.add(key)
         if children:

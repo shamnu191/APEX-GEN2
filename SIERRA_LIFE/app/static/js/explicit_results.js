@@ -71,6 +71,7 @@
     return null;
   }
   async function refresh(value,{historyMode='push',cardsOnly=false}={}){
+    if(window.ApexListVisit?.current===false)return false;
     const active=adapter();if(!active)return false;
     let url;try{url=ownURL(value);}catch(e){error(active.host,e.message,()=>{});return false;}
     if(busyURL===url.href)return false;
@@ -85,7 +86,8 @@
       if(!response.ok)throw Error(response.status===401||response.status===403?'Your session or permissions changed. Sign in or contact Healthcare Admin.':`Results could not load (HTTP ${response.status}).`);
       if(!(response.headers.get('Content-Type')||'').includes('text/html'))throw Error('Unexpected results response. Your applied filters were not changed.');
       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-      if(request!==ticket)return false;
+      if(request!==ticket||window.ApexListVisit?.current===false)return false;
+      if(ownController.signal.aborted)throw new DOMException('Request cancelled','AbortError');
       if(!doc.getElementById('apexMainContent')||doc.body.dataset.workspace!==workspace||(doc.body.dataset.workspaceUserId||'')!==actor||document.body.dataset.workspace!==workspace||(document.body.dataset.workspaceUserId||'')!==actor)throw Error('The response did not match your authenticated workspace. No content was replaced.');
       const apply=active.prepare(doc,{cardsOnly}); // Validate required regions before changing history/content.
       apply();
@@ -97,6 +99,20 @@
         field.replaceChildren(...Array.from(fresh.options).map(option=>option.cloneNode(true)));
         if(pending&&![...field.options].some(option=>option.value===pending))field.append(new Option(oldLabel,pending));
         field.value=pending;
+      }
+      // A same-list history traversal restores applied controls as well as rows.
+      if(historyMode==='none')for(const form of main().querySelectorAll('form[method=get]')){
+        if(form.closest('dialog,.erp-modal')||new URL(form.action).pathname!==url.pathname)continue;
+        const fresh=form.id?doc.getElementById(form.id):doc.querySelector('#apexMainContent form[method=get]');
+        if(!fresh)continue;
+        for(const field of form.elements){
+          if(!field.name||field.type==='hidden'||!field.matches('input,select,textarea'))continue;
+          const value=fresh.elements.namedItem(field.name);
+          if(!value)continue;
+          if(['checkbox','radio'].includes(field.type))field.checked=[...fresh.elements].some(el=>el.name===field.name&&el.value===field.value&&el.checked);
+          else if(field.multiple)for(const opt of field.options)opt.selected=[...value.selectedOptions].some(o=>o.value===opt.value);
+          else field.value=value.value;
+        }
       }
       if(historyMode==='push')history.pushState(history.state,'',url);else if(historyMode==='replace')history.replaceState(history.state,'',url);
       // Retain filter controls and pending edits. Replace only applied export URLs.

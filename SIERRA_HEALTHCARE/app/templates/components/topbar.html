@@ -11,8 +11,8 @@
       <a href="{{ workspace_home_url }}"{% if request.endpoint in ('home.dashboard','workspaces.life_home') %} aria-current="page"{% endif %}>Home</a>
       {% if aurora_nav.active %}
         <span aria-hidden="true">/</span>
-        {% if request.endpoint in ('auth.module_hub', 'home.analytics') %}<strong aria-current="page">{{ aurora_nav.active.name }}</strong>
-        {% else %}<a href="{{ workspace_url_for(aurora_nav.active.landing_endpoint, **aurora_nav.active.landing_kwargs) }}" title="Open {{ aurora_nav.active.name }}{% if aurora_nav.active.landing_endpoint == 'auth.module_hub' %} submodules{% endif %}">{{ aurora_nav.active.name }}</a><span aria-hidden="true">/</span><strong aria-current="page">{{ current_page_title }}</strong>{% endif %}
+        {% if request.endpoint == 'auth.module_hub' or (aurora_nav.active.single and request.endpoint == aurora_nav.active.landing_endpoint) %}<strong aria-current="page">{{ aurora_nav.active.name }}</strong>
+        {% else %}<a href="{{ aurora_nav.active.landing_url }}" title="Open {{ aurora_nav.active.name }}{% if aurora_nav.active.landing_endpoint == 'auth.module_hub' %} submodules{% endif %}">{{ aurora_nav.active.name }}</a><span aria-hidden="true">/</span><strong aria-current="page">{{ current_page_title }}</strong>{% endif %}
       {% elif request.endpoint not in ('home.dashboard','workspaces.life_home') %}<span aria-hidden="true">/</span><strong aria-current="page">{{ current_page_title }}</strong>{% endif %}
     </nav>
   </div>
@@ -53,7 +53,7 @@
     </div>
     <nav class="aurora-launcher-grid" aria-label="Main modules">
       {% for nav_module in navigation_modules %}
-      <a class="aurora-launcher-item{% if nav_module.active %} current{% endif %}" href="{{ workspace_url_for(nav_module.landing_endpoint, **nav_module.landing_kwargs) }}" data-aurora-module data-search="{{ (nav_module.name ~ ' ' ~ nav_module.description ~ ' ' ~ (nav_module.links|map(attribute='label')|join(' ')))|lower }}"{% if nav_module.active %} aria-current="true"{% endif %}>
+      <a class="aurora-launcher-item{% if nav_module.active %} current{% endif %}" href="{{ nav_module.landing_url }}" data-aurora-module data-search="{{ (nav_module.name ~ ' ' ~ nav_module.description ~ ' ' ~ (nav_module.links|map(attribute='label')|join(' ')))|lower }}"{% if nav_module.active %} aria-current="true"{% endif %}>
         {{ aurora_icon(nav_module.key) }}<span>{{ nav_module.name }}</span>
       </a>
       {% endfor %}

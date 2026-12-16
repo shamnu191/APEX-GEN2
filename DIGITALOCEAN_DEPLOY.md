@@ -1,3 +1,35 @@
+# APEX GEN2 0333 — DigitalOcean package
+
+**Prepared 16 December 2026.** Complete original 0333 application; only the three root documentation files were updated during packaging. The earlier 0331/0330/0329 notes below are retained as historical release references. Where idle recovery is described as 90 seconds in those older notes, the current 0333 idle interval is **300 seconds (five minutes)**.
+
+## Deployment
+
+Keep the existing app, one web service, both PostgreSQL database connections, database identities, signing keys, uploads, environment variables, and resource settings.
+
+- Existing PRE_DEPLOY job: `python -m deploy.predeploy_gate --migrate` with `APEX_AUTO_MIGRATE=true` on the job only. Keep web startup read-only.
+- Web command: `gunicorn --config gunicorn.conf.py run:app`, port 8080. Liveness `/healthz`, readiness `/readyz`.
+- Healthcare cloud head: `20261215_0330_sync`; Sierra Life head: `life_0047_sync`. No new migration is required beyond the 0330 heads, already present in 0331.
+- Preserve `HEALTHCARE_MIGRATION_PROFILE=cloud` and `INTERCOMPANY_AUTODELIVER=true`. Keep one dedicated LISTEN connection per workspace per web process in addition to web pools; use direct or session-preserving PostgreSQL endpoints. Keep the existing reviewed pairing and signing configuration.
+- Back up both authoritative databases and rehearse with paired restored data. Drain legacy processes before advancing any still-pending migration. Never reset, stamp, or downgrade a migration history.
+- After deployment, run `python -m deploy.predeploy_gate --check --require-pairing`. Verify the two workspace switches, direct module links (including the 3D warehouse), navigation/filter reset behavior and intercompany queue status.
+
+## 0333 navigation and synchronization
+
+The application retains the event-driven signed outbox/inbox worker. Committed changes wake the listener and are not delayed by the idle interval. A healthy idle listener runs the missed-signal recovery probe after 300 seconds. Error backoff is separately capped at 90 seconds; pending-event deadlines and reconnect handling remain separate. A missed signal can therefore delay processing until recovery, rather than requiring a worker to scan business records continuously. Nominal completely idle checks are reduced from 960/day to 288/day per listener (70%); actual checks depend on signals, backlog, retries and reconnects. Other scheduled maintenance remains active.
+
+Source inspection also confirms the single-destination module redirect and list-visit reset implementation. Existing 0329 selective-cache and 0330 on-demand Analytics infrastructure remain packaged. UI behavior and actual production latency require a live or staging browser test.
+
+## Independent preparation checks
+
+- Original archive integrity and file set verified (3,337 files).
+- All 1,867 Python files and 368 static application JavaScript files passed syntax checks.
+- All 668 migration-manifest entries and five retained migration graphs passed the independent verifier.
+- Offline deployment validators passed for the approved Life UOM catalog, invoice fonts, Excel templates and cache registry.
+- Actual queue-decision functions passed isolated mocked-database checks for idle delay (300 seconds), pending dispatch and earlier retry deadline; the 90-second error-backoff cap is retained.
+- No production DB or live deployment was accessed or changed. The full dependency-based source-only gate could not import SQLAlchemy in the preparation environment; the independent manifest and asset checks completed. Docker, PostgreSQL upgrade and live browser tests were not run. The existing Dockerfile retains its full source gate.
+
+The earlier deployment history follows.
+
 # APEX GEN2 0331 — DigitalOcean-ready package review
 
 **Package:** 15 December 2026. Complete original 0331 application, based on 0330 and 0329.

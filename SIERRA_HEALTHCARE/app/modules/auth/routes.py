@@ -289,6 +289,12 @@ def _quick_modules_context(*, selected_order=None, requested_limit=None):
             selected_order = [row["key"] for row in launcher_modules(current_user)[: min(5, len(authorized_rows))]]
     seen_selected: set[str] = set()
     selected_order = [key for key in selected_order if key in authorized and not (key in seen_selected or seen_selected.add(key))]
+    # The legacy selector accepts main and page IDs. Show one choice for
+    # a single destination and keep the existing ID if it was already pinned.
+    for group in groups:
+        if group["single"]:
+            options = group["destinations"]
+            group["destinations"] = [row for row in options if row["key"] in selected_order] or options[:1]
     max_authorized = max(1, len(authorized_rows))
     limit = int(requested_limit if requested_limit is not None else (getattr(current_user, "quick_module_limit", 5) or 5))
     limit = max(1, min(limit, max_authorized))
@@ -626,19 +632,22 @@ def module_hub(module_key):
         abort(403)
     if current_user.must_change_password:
         return redirect(workspace_url_for("auth.change_password"))
-    if module_key == "invoices":
-        # Existing bookmarks retain the canonical permission-checked entry point.
-        return redirect(workspace_url_for("invoices.list_invoices"))
     from SIERRA_HEALTHCARE.app.core.navigation import authorized_navigation
     modules = {row["key"]: row for row in authorized_navigation(current_user, request.endpoint)}
     module = modules.get(module_key)
+    if module_key == "invoices" and not module:
+        # Legacy URL for the page now under Operations, subject to current access.
+        invoice = next((link for row in modules.values() for link in row["links"]
+                        if link["endpoint"] == "invoices.list_invoices"), None)
+        if invoice:
+            return redirect(invoice["url"])
     if not module:
         from flask import abort
         abort(403)
-    if module["landing_endpoint"] != "auth.module_hub":
+    if module["single"]:
         # Keep existing bookmarks and saved main-module shortcuts usable.
         # Authorization is resolved above and remains enforced by the viewer.
-        return redirect(workspace_url_for(module["landing_endpoint"], **module["landing_kwargs"]))
+        return redirect(module["landing_url"])
     return render_template("auth/module_hub.html", module=module)
 
 
