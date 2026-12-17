@@ -935,7 +935,7 @@
 
     const loadBatches = async ({ restoreLocations = false } = {}) => {
       if (!selectedItem) return;
-      batchResults.innerHTML = '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Batches…</span></div>';
+      batchResults.innerHTML = window.ApexModuleLoading?.localCard('Batches',true).outerHTML || '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Batches…</span></div>';
       try {
         const response = await fetch(`${endpointFor(batchLookupUrl, selectedItem.item_id)}?destination_type=${encodeURIComponent(stockDestinationParam())}`, { headers: { Accept: 'application/json' } });
         const data = await responsePayload(response);
@@ -1082,7 +1082,7 @@
         return;
       }
       const ids = Array.from(selectedBatchIds);
-      locationResults.innerHTML = '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading exact Locations…</span></div>';
+      locationResults.innerHTML = window.ApexModuleLoading?.localCard('Locations',true).outerHTML || '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading exact Locations…</span></div>';
       locationController = new AbortController();
       try {
         const response = await fetch(`${batchLocationsUrl}?inventory_ids=${encodeURIComponent(ids.join(','))}&destination_type=${encodeURIComponent(stockDestinationParam())}`, { headers: { Accept: 'application/json' }, signal: locationController.signal });
@@ -1928,7 +1928,7 @@
 
       const showResults = async (query = '') => {
         results.hidden = false;
-        results.innerHTML = '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Searching Locations…</span></div>';
+        results.innerHTML = window.ApexModuleLoading?.localCard('Locations',true).outerHTML || '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Searching Locations…</span></div>';
         try {
           const rows = await findLocation(query);
           const used = new Set((group.locations || []).map((row) => Number(row.location_id)));

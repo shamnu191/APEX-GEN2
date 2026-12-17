@@ -117,16 +117,17 @@
     bell.setAttribute('aria-expanded','false');
     if (focus) bell.focus();
   }
-  async function loadPanel(page=1) {
+  async function loadPanel(page=1, requested=false) {
     if (!valid() || panel.hidden) return;
     const seq=++sequence;
     const target=url(cfg.feed_url);
     target.searchParams.set('view','actions');
     target.searchParams.set('page',String(page));
     target.searchParams.set('per_page','10');
+    if(requested && window.ApexModuleLoading)list.replaceChildren(window.ApexModuleLoading.localCard('Action Required'));
     list.setAttribute('aria-busy','true');
     try {
-      const response=await fetch(target,{cache:'no-store',headers:{Accept:'application/json'}});
+      const response=await fetch(target,{erpSkipLoading:true,cache:'no-store',headers:{Accept:'application/json'}});
       if (!response.ok || response.redirected) throw new Error();
       const data=context(await response.json());
       if (seq!==sequence || !valid() || !Array.isArray(data.records)) return;
@@ -161,7 +162,7 @@
       if (seq!==sequence) return;
       list.replaceChildren(n('p','apex-activity-empty','Pending actions unavailable.'));
       const retry=n('button','btn btn-secondary','Retry');
-      retry.onclick=()=>loadPanel(page);
+      retry.onclick=()=>loadPanel(page,true);
       list.append(retry);
       $('notificationPanelPagination').hidden=true;
     } finally {
@@ -173,7 +174,7 @@
     if (!register || !valid()) return;
     const rev=++pageRevision;
     try {
-      const response=await fetch(location.href,{cache:'no-store',headers:{'X-Requested-With':'XMLHttpRequest'}});
+      const response=await fetch(location.href,{erpSkipLoading:true,cache:'no-store',headers:{'X-Requested-With':'XMLHttpRequest'}});
       if(!response.ok || response.redirected) throw new Error();
       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
       if(rev!==pageRevision || !valid()) return;
@@ -432,7 +433,7 @@
     panel.hidden=false;
     bell.setAttribute('aria-expanded','true');
     position();
-    loadPanel(panelPage);
+    loadPanel(panelPage,true);
   });
   $('apexCompactReminderClose').addEventListener('click',hideAlert);
   document.addEventListener('click',event=>{

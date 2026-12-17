@@ -129,7 +129,7 @@
     content.replaceChildren();
     const loading = document.createElement('p');
     loading.className = 'rr-note';
-    loading.textContent = 'Loading request details…';
+    loading.replaceChildren(window.ApexModuleLoading?.localCard() || 'Loading request details…');
     content.append(loading);
     content.setAttribute('aria-busy', 'true');
     if (!dialog.open) dialog.showModal();

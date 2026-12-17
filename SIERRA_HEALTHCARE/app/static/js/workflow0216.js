@@ -61,6 +61,7 @@ if(mode==='asn-list'){
  async function selectASN(id){
   selected=String(id);highlight();previewAbort?.abort();previewAbort=new AbortController();const epoch=++ticket;
   preview.setAttribute('aria-busy','true');
+  if(window.ApexModuleLoading)preview.replaceChildren(window.ApexModuleLoading.localCard());
   try{const response=await fetch(root.dataset.preview.replace('/0/','/'+selected+'/'),{signal:previewAbort.signal,credentials:'same-origin',cache:'no-store',headers:{Accept:'text/html'}});
    if(!response.ok)throw Error('ASN preview could not be loaded.');const text=await response.text();if(epoch!==ticket)return;
    const fragment=el('template');fragment.innerHTML=text;

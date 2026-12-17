@@ -47,7 +47,8 @@ def loading_context(modules, page_title: str) -> dict:
                             ("auth.modules_page", "Modules"), ("auth.my_profile", "My Profile"),
                             ("table_layouts.personal_manager", "Table Customization")):
         add(endpoint, title)
-    return {"label": module_label(request.endpoint or "", page_title),
+    g.apex_loading_label = module_label(request.endpoint or "", page_title)
+    return {"label": g.apex_loading_label,
             "workspace": current_workspace(), "destinations": destinations,
             "loginUrl": url_for("auth.login"), "homeUrl": url_for("index"),
             "method": request.method}

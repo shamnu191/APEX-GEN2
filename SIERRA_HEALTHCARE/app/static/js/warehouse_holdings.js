@@ -95,7 +95,7 @@
       else if(n.hasAttribute('data-whh-was-disabled')){n.disabled=n.dataset.whhWasDisabled==='1';delete n.dataset.whhWasDisabled;}
     });
   }
-  function emptyRow(body, text, colspan) { const tr=node('tr'),cell=node('td',text);cell.colSpan=colspan;tr.append(cell);body.replaceChildren(tr); }
+  function emptyRow(body, text, colspan) { const tr=node('tr'),cell=node('td',text);if(text.startsWith('Loading ') && window.ApexModuleLoading)cell.replaceChildren(window.ApexModuleLoading.localCard());cell.colSpan=colspan;tr.append(cell);body.replaceChildren(tr); }
   function step(name) {
     state.createStep=name;
     for(const key of ['booking','stock','review']){
@@ -374,7 +374,7 @@
   }
   async function loadHistory(page){
     const h=state.holding;if(!h)return;const kind=state.historyKind;const requestId=(state.counters.history||0)+1;state.counters.history=requestId;
-    $('whhHistory').replaceChildren(node('p','Loading history…'));
+    $('whhHistory').replaceChildren(window.ApexModuleLoading?.localCard('History') || node('p','Loading history…'));
     try{const data=await api(`${h.id}/history?${new URLSearchParams({page,kind})}`);if(state.holding?.id!==h.id || state.historyKind!==kind || state.counters.history!==requestId)return;
       const box=$('whhHistory');box.replaceChildren();if(!data.rows.length)box.append(node('p',kind==='transfers'?'No Transfer Out lineage recorded.':'No normalized action records. Original pre-upgrade history is preserved in the Holding and Transfer lineage.'));
       data.rows.forEach(r=>{

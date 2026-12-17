@@ -126,12 +126,13 @@
     generation += 1; const current = generation;
     abortReads(); closeCalendar(); disposed = false; cfg = null; state = freshState(); directMethodDrafts.clear();message();
     document.getElementById('srSummary').replaceChildren(); document.getElementById('srSteps').replaceChildren();
-    stage.innerHTML = '<div class="sr-loading" role="status">Loading delivery request…</div>'; root.setAttribute('aria-busy', 'true');
+    stage.replaceChildren(window.ApexModuleLoading?.localCard('Delivery Request') || 'Loading delivery request…'); root.setAttribute('aria-busy', 'true');
     if (directMode) {
       root.setAttribute('aria-busy','false');
       root.dispatchEvent(new CustomEvent('apex:delivery-source-reset'));
       return;
     }
+    const initialRead=window.ApexModuleLoading?.begin({essential:true,key:'delivery-request-data',host:stage,label:'Delivery Request'});
     dataAbort = new AbortController();
     try {
       const data = await jsonRequest(getUrl('data'), {signal:dataAbort.signal});
@@ -142,7 +143,7 @@
       if (error.name !== 'AbortError' && current === generation && !disposed) {
         stage.innerHTML = `<div class="sr-error-panel"><p>${esc(error.message)}</p>${button('restart', 'Retry')}</div>`;
       }
-    } finally { if (generation === current && !disposed) root.setAttribute('aria-busy', 'false'); }
+    } finally { initialRead?.done();if (generation === current && !disposed) root.setAttribute('aria-busy', 'false'); }
   }
   function privateRequest() { return /PRIVATE|CASH/i.test(String(cfg.request.type || cfg.request.request_type || '')); }
   function celiacRequest() { return /CELIAC/i.test(String(cfg.request.type || cfg.request.request_type || '')); }
@@ -177,7 +178,7 @@
     return '';
   }
   function replacementItemResults() {
-    if(state.replacementItemLoading)return '<p class="sr-help" role="status">Searching eligible items…</p>';
+    if(state.replacementItemLoading)return window.ApexModuleLoading?.localCard().outerHTML || '<p class="sr-help" role="status">Searching eligible items…</p>';
     if(state.replacementItemError)return `<div class="sr-info" role="alert">${esc(state.replacementItemError)} ${button('replacement-search','Retry','secondary')}</div>`;
     if(!state.replacementItemSearched)return '';
     if(!state.replacementItems.length)return '<p class="sr-help">No eligible items match your search.</p>';
@@ -455,7 +456,7 @@
     return `<div class="sr-po-selector"><h3>Select the applicable Celiac Tender PO</h3><p class="sr-help">Choose an eligible Sales PO to calculate its requested item quantities from the saved denomination requirements.</p><div class="sr-po-search"><input id="srPoQuery" class="sr-text-input" type="search" placeholder="Search PO number" aria-label="Search eligible Celiac Tender POs" value="${esc(state.poQuery)}" autocomplete="off">${button('search-po','Search','secondary',state.poLoading ? 'disabled' : '')}</div><div id="srPoResults">${poResults()}</div></div>`;
   }
   function poResults() {
-    if (state.poLoading) return '<p class="sr-help" role="status">Loading eligible POs…</p>';
+    if (state.poLoading) return window.ApexModuleLoading?.localCard().outerHTML || '<p class="sr-help" role="status">Loading eligible POs…</p>';
     if (state.poError) return `<p class="sr-coverage-error" role="alert">${esc(state.poError)}</p>`;
     if (!state.poSearched) return '<p class="sr-inline-note">Search to view the POs available for this request.</p>';
     if (!state.poRows.length) return '<p class="sr-help">No eligible Celiac Tender POs match this search.</p>';
@@ -868,7 +869,7 @@
     return (itemFirstReplacement()?[...state.picks.values()]:currentStocks()).sort(sourceOrder);
   }
   function stockResults() {
-    if (state.stockLoading && !state.showSelected) return '<div class="sr-loading" role="status">Loading eligible stock…</div>';
+    if (state.stockLoading && !state.showSelected) return window.ApexModuleLoading?.localCard('Eligible Stock').outerHTML || 'Loading eligible stock…';
     if (state.stockError && !state.showSelected) return `<div class="sr-info" role="alert">${esc(state.stockError)} ${button('retry-stock','Retry','secondary','class="sr-button-small"')}</div>`;
     const rows = stockRowsView().map(source => {
       const id = currentSourceKey(source), pick = state.picks.get(id), original = isOriginal(source), limit = maxPick(source), value = pick?.quantity ?? '';

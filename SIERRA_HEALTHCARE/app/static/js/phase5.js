@@ -129,6 +129,7 @@
       const loadLocations=async(page=1,q='')=>{
         const serial=++requestId;
         showMessage('Loading physical Locations…');
+        if(window.ApexModuleLoading) results.replaceChildren(window.ApexModuleLoading.localCard('Locations',true));
         try{
           // Warehouse/Location Master lookup; never depends on Receipt confirmation,
           // Pending Allocation, or the creation of an Inventory stock position.

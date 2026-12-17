@@ -208,6 +208,7 @@
     event.preventDefault();
     if(link.dataset.loading||byId('production-booking-dialog')?.open)return;
     link.dataset.loading='1';
+    const indicator=window.ApexModuleLoading?.begin({host:byId('ff-content'),key:'production-booking'});
     try{
       byId('booking-error-'+link.id)?.remove();
       const content=await fragment(link.href);
@@ -233,6 +234,6 @@
       note.id='booking-error-'+link.id;note.className='ff-error';note.setAttribute('role','alert');
       note.textContent=error.message;link.after(note);
     }
-    finally{delete link.dataset.loading}
+    finally{indicator?.done();delete link.dataset.loading}
   });
 })();

@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en" data-workspace="healthcare">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="utf-8">
+  {% include 'components/app_icons.html' %}<meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   {% include 'workspaces/_switch_bootstrap.html' %}
   <title>Choose Your Workspace · APEX GEN2</title>
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_auth.css') }}?v=0123">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_choice.css') }}?v=0157">

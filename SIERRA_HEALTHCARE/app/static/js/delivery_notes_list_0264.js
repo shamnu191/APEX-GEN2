@@ -16,7 +16,7 @@
     if($('dnSummaryPanel').hidden)return;
     const requested=summaryQuery();if(summaryKey===requested&&state.summary)return;
     summaryAbort?.abort();const controller=new AbortController();summaryAbort=controller;const current=++summaryGeneration;
-    $('dnSummary').innerHTML='<p role="status">Loading Delivery Summary…</p>';
+    $('dnSummary').replaceChildren(window.ApexModuleLoading?.localCard('Delivery Summary') || 'Loading Delivery Summary…');
     try{const data=await api(`${config.urls.summary}?${requested}`,undefined,{signal:controller.signal});if(current!==summaryGeneration||requested!==summaryQuery()||$('dnSummaryPanel').hidden)return;state.summary=data.summary;summaryKey=requested;renderSummary();}
     catch(exc){if(exc.name!=='AbortError'&&current===summaryGeneration&&!$('dnSummaryPanel').hidden)$('dnSummary').innerHTML=`<p class="dn-error">${esc(exc.message)}</p><button id="dnRetrySummary" class="btn btn-secondary" type="button">Retry summary</button>`;}
     finally{if(summaryAbort===controller)summaryAbort=null;}
@@ -45,10 +45,11 @@
   async function load(){
     const current=++generation;listAbort?.abort();const controller=new AbortController();listAbort=controller;
     if(summaryKey!==summaryQuery())invalidateSummary();
+    const read=window.ApexModuleLoading?.begin({host:$('dnRecords'),key:'delivery-notes-list',label:'Delivery Notes'});
     const scroll=$('dnRecords').scrollTop;error('dnPageError',null);$('dnRecords').setAttribute('aria-busy','true');
     try{const data=await api(`${config.urls.list}?${query()}`,undefined,{signal:controller.signal});if(current!==generation)return;state={...state,...data,rows:data.results,preferences:data.preferences};state.filters.page=data.page;state.filters.per_page=data.per_page;
       renderCards();renderPreferences();syncUrl();$('dnRecords').scrollTop=scroll;loadSummary();}
-    catch(exc){if(exc.name!=='AbortError'&&current===generation)error('dnPageError',exc);}finally{if(current===generation)$('dnRecords').setAttribute('aria-busy','false');if(listAbort===controller)listAbort=null;}
+    catch(exc){if(exc.name!=='AbortError'&&current===generation)error('dnPageError',exc);}finally{read?.done();if(current===generation)$('dnRecords').setAttribute('aria-busy','false');if(listAbort===controller)listAbort=null;}
   }
   function refList(references,target){return references.map(ref=>target==='invoice'?`<a href="${esc(config.urls.invoice_home)}?selected=${encodeURIComponent(ref.id)}">${esc(ref.reference)}</a>`:esc(ref.reference)).join(', ')||'—';}
   function renderDetail(note){
@@ -88,6 +89,7 @@
   async function selectNote(identity){
     const current=++detailGeneration;detailAbort?.abort();historyAbort?.abort();const controller=new AbortController();detailAbort=controller;
     state.selected=identity;syncUrl();renderCards();$('dnDetail').setAttribute('aria-busy','true');
+    if(window.ApexModuleLoading)$('dnDetail').replaceChildren(window.ApexModuleLoading.localCard());
     try{const data=await api(url('detail',identity),undefined,{signal:controller.signal});if(current!==detailGeneration)return;state.detail=data.note;renderDetail(data.note);if(full){full=false;$('dnFullView').hidden=true;$('dnSplit').hidden=false;$('dnFullViewButton').textContent='Full View';}}
     catch(exc){if(exc.name!=='AbortError'&&current===detailGeneration){state.detail=null;$('dnDetail').innerHTML=`<p class="dn-error">${esc(exc.message)}</p>`;}}
     finally{if(current===detailGeneration)$('dnDetail').setAttribute('aria-busy','false');if(detailAbort===controller)detailAbort=null;}
@@ -120,5 +122,7 @@
   $('dnDetail').addEventListener('click',event=>{const manage=event.target.closest('#dnManageConnections');if(manage&&state.detail&&window.DNConnections){event.preventDefault();event.stopPropagation();window.DNConnections.open(state.detail,{viewContext:connectionViewContext});}});
   document.addEventListener('apex:connections-corrected',async event=>{const result=event.detail;if(result.scope!=='DELIVERY_NOTE'||String(result.scope_id)!==String(state.selected))return;const selected=String(state.selected),detailScroll=$('dnDetail').scrollTop,left=$('dnRecords').scrollTop;try{const data=result.note?{note:result.note}:await api(url('detail',selected));if(String(state.selected)!==selected)return;state.detail=data.note;renderDetail(data.note);const index=state.rows.findIndex(row=>String(row.id)===selected);if(index>=0){state.rows[index]={...state.rows[index],...data.note};patchNoteCard(state.rows[index]);}applyConnectionListings(result);$('dnDetail').scrollTop=detailScroll;$('dnRecords').scrollTop=left;error('dnPageError',null);}catch(exc){error('dnPageError',exc);}});
   for(const [name,value] of Object.entries(config.filters))if($('dnQueryForm').elements[name])$('dnQueryForm').elements[name].value=value;
-  load().then(()=>{if(state.selected)selectNote(state.selected);});
+  const initialList=window.ApexModuleLoading?.begin({key:'initial-delivery-notes',essential:true});
+  load().then(()=>state.selected ? selectNote(state.selected) : null)
+    .then(()=>initialList?.done(),error=>initialList?.fail(error));
 })();

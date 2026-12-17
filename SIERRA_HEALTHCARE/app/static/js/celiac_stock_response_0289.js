@@ -112,7 +112,7 @@
   }
   function render(){if(!cfg)return;summary();if(state.step===1)renderSelection();else if(state.step===2)renderDate();else renderResponse();window.apexDateRanges?.mount();window.ApexBusinessDates?.mount(root);}
   function poResults(){
-    if(state.poLoading)return '<p class="sr-help" role="status">Loading eligible POs…</p>';
+    if(state.poLoading)return window.ApexModuleLoading?.localCard().outerHTML || '<p class="sr-help" role="status">Loading eligible POs…</p>';
     if(state.poError)return `<p class="sr-coverage-error">${esc(state.poError)}</p>`;
     if(!state.poSearched)return '<p class="sr-inline-note">Search to view the POs available for this request.</p>';
     if(!state.poRows.length)return '<p class="sr-help">No eligible Celiac Tender POs match this search.</p>';
@@ -233,7 +233,7 @@
   function popupAdded(){const additions=lineAllocations(popup.lineId,popup.editId);return additions.length?`<div class="csr-popup-added"><h3>Already Added</h3>${additions.map(a=>`<div class="csr-added-row" id="csrPopupAdded-${ident(a.id)}"><span><strong>${esc(a.item_name)}</strong><small>Actual Qty ${fmt(a.quantity)} · Covered Qty ${fmt(a.covered_qty)}</small></span><div>${button('edit-allocation','Edit','quiet',`id="csrPopupEdit-${ident(a.id)}" data-addition="${esc(a.id)}"`)}${button('remove-allocation','Remove','quiet',`id="csrPopupRemove-${ident(a.id)}" data-addition="${esc(a.id)}"`)}</div></div>`).join('')}</div>`:'';}
   function pagination(){return popup.pages>1?`<div class="sr-pagination"><span>Page ${popup.page} of ${popup.pages}</span><div class="sr-pagination-controls">${button('popup-prev','Previous','secondary',popup.page<=1?'disabled':'')}${button('popup-next','Next','secondary',popup.page>=popup.pages?'disabled':'')}</div></div>`:'';}
   function itemsMarkup(){
-    if(popup.loading)return '<p class="sr-loading" role="status">Loading available held items…</p>';
+    if(popup.loading)return window.ApexModuleLoading?.localCard().outerHTML || '<p class="sr-loading" role="status">Loading available held items…</p>';
     if(popup.error)return `<p class="sr-coverage-error">${esc(popup.error)}</p>${button('retry-popup','Retry')}`;
     if(!popup.rows.length)return '<div class="sr-info">No eligible Celiac held stock is available for this selection.</div>';
     const rows=popup.rows.map(row=>{const entry=entryFor(row),original=String(row.item_id)===String(popupLine().item_id);return `<tr id="csrHeldItem-${ident(row.item_id)}">${td('item',itemName(row)+(original?'':'<small>Replacement · declare original coverage</small>'),'sr-item')}${td('available',fmt(row.available_qty),'sr-number')}${td('quantity',`<label class="csr-quantity-label" for="csrItemQty-${ident(row.item_id)}"><span>Actual units</span><input id="csrItemQty-${ident(row.item_id)}" type="text" inputmode="numeric" class="sr-qty-input" autocomplete="off" data-item-qty="${esc(row.item_id)}" value="${esc(entry.quantity)}" aria-label="Qty to allocate for ${esc(row.item_name)}"></label>${original?'':`<label class="csr-quantity-label" for="csrItemCover-${ident(row.item_id)}"><span>Original qty covered</span><input id="csrItemCover-${ident(row.item_id)}" type="text" inputmode="numeric" class="sr-qty-input" autocomplete="off" data-item-cover="${esc(row.item_id)}" value="${esc(entry.coverage)}" aria-label="Original requested coverage supplied by ${esc(row.item_name)}"></label>`}`,'sr-number')}${td('action',button('add-item',popup.editId?'Save Changes':'Add to Response','primary',`data-item="${esc(row.item_id)}"`))}</tr>`;}).join('');
@@ -241,7 +241,7 @@
     return table('held_items',rows)+pagination()+shortage;
   }
   function manualMarkup(){
-    if(popup.loading)return '<p class="sr-loading" role="status">Loading eligible held batches…</p>';
+    if(popup.loading)return window.ApexModuleLoading?.localCard().outerHTML || '<p class="sr-loading" role="status">Loading eligible held batches…</p>';
     if(popup.error)return `<p class="sr-coverage-error">${esc(popup.error)}</p>${button('retry-popup','Retry')}`;
     if(!popup.rows.length)return '<div class="sr-info">No eligible held batch is available for the original item.</div>';
     const rows=popup.rows.map(row=>`<tr id="csrHeldPosition-${ident(row.holding_position_id)}">${td('batch',esc(row.batch||'—')+`<small>${esc(row.holding_reference||'Holding '+row.holding_id)}</small>`)}${td('mfg',dateText(row.mfg_date))}${td('exp',dateText(row.exp_date))}${td('location',esc(row.location||'—'))}${td('available',fmt(row.available_qty),'sr-number')}${td('quantity',`<input id="csrManualQty-${ident(row.holding_position_id)}" type="text" inputmode="numeric" class="sr-qty-input" autocomplete="off" data-manual-qty="${esc(row.holding_position_id)}" value="${esc(popup.manual.get(String(row.holding_position_id))?.quantity||'')}" aria-label="Select quantity from batch ${esc(row.batch)} at ${esc(row.location)}">`,'sr-number')}</tr>`).join('');

@@ -6,7 +6,7 @@
   if (!root) return;
   // The viewer owns its loading/error state; keep the page navigation usable
   // when WebGL or its rendering library is unavailable.
-  const initialLoading = window.ApexModuleLoading?.begin({key:'warehouse-map',label:'3D Warehouse Map',host:root,essential:false,retry:()=>location.reload()});
+  const initialLoading = window.ApexModuleLoading?.begin({key:'warehouse-map',label:'3D Warehouse Map',host:root,essential:true,retry:()=>location.reload()});
   const viewerDeadline = setTimeout(() => fail('The 3D viewer did not finish loading. Check the connection and retry.'), 45000);
 
   const stage = document.getElementById('warehouse3dStage');
@@ -1714,7 +1714,9 @@
     const showSearchMessage = (message, kind = '') => {
       if (!searchMessage) return;
       searchMessage.hidden = !message;
-      searchMessage.textContent = message || '';
+      if (kind === 'info' && message?.startsWith('Searching ') && window.ApexModuleLoading)
+        searchMessage.replaceChildren(window.ApexModuleLoading.localCard('Warehouse', true));
+      else searchMessage.textContent = message || '';
       searchMessage.className = `warehouse-search-message${kind ? ` is-${kind}` : ''}`;
     };
 

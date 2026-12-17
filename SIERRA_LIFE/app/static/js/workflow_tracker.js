@@ -16,7 +16,7 @@
     async function show(key,page=1){
       if(aborter)aborter.abort();aborter=new AbortController();
       box.querySelectorAll('[data-stage]').forEach(b=>b.setAttribute('aria-expanded',String(b.dataset.stage===key)));
-      detail.hidden=false;detail.innerHTML='<span role="status">Loading stage details…</span>';
+      detail.hidden=false;detail.replaceChildren(window.ApexModuleLoading?.localCard('Stage Details') || 'Loading stage details…');
       const url=new URL(data.details_url,location.href);url.searchParams.set('workflow_stage',key);url.searchParams.set('workflow_page',String(page));
       try{
         const response=await fetch(url,{headers:{'X-APEX-Workflow':'stage'},credentials:'same-origin',cache:'no-store',signal:aborter.signal,erpSkipLoading:true});

@@ -111,6 +111,7 @@
     return result;
   }
   function skeleton() {
+    if (window.ApexModuleLoading) return window.ApexModuleLoading.localCard('Invoicing').outerHTML;
     const markup=window.ApexPreview?.skeletonHTML?.()||'<div class="apex-preview-skeleton" role="status"><span class="apex-preview-label"></span><span class="apex-preview-bar title"></span><span class="apex-preview-bar"></span><span class="apex-preview-bar"></span></div>';
     const shell=document.createElement('div');shell.innerHTML=markup;shell.querySelector('.apex-preview-label').textContent='Preparing Invoicing Data…';return shell.innerHTML;
   }
@@ -312,6 +313,7 @@
     host.replaceChildren();host.setAttribute('aria-busy',String(busy));
     const line=document.createElement('div');line.className='iv-secondary-status'+(retry?' iv-secondary-error':'');
     line.setAttribute('role',retry?'alert':'status');
+    if(busy && window.ApexModuleLoading){host.append(window.ApexModuleLoading.localCard('Invoicing'));scheduleFit();return;}
     if(busy){const spinner=document.createElement('span');spinner.className='iv-secondary-spinner';spinner.setAttribute('aria-hidden','true');line.append(spinner);}
     const text=document.createElement('span');text.textContent=message;line.append(text);
     if(retry){const button=document.createElement('button');button.type='button';button.id='invoiceRetry_'+retry;button.className='btn btn-secondary btn-small';button.dataset.ivSecondaryRetry=retry;button.textContent='Retry';line.append(button);}
@@ -461,6 +463,9 @@
     const serial=++state.listRequest;listController?.abort();listController=new AbortController();
     state.listLoading=true;prepareSecondaryPanels();let loaded=false;
     $('invoiceRecords').setAttribute('aria-busy','true');errorAt('invoicePageError','');
+    const indicator = initialLoad ? null : window.ApexModuleLoading?.begin({
+      key:'invoice-list', host:state.full ? $('invoiceFullTable') : $('invoiceRecords'), label:'Invoicing'
+    });
     if(initialLoad)$('invoiceRecords').innerHTML=skeleton();
     try {
       const params=query();if(state.selected)params.set('selected',state.selected);
@@ -491,10 +496,15 @@
       else if(!keepDetail)emptyDetail();
       rememberView();return {moved:false};
     } catch(error) {
-      if(error.name==='AbortError'||serial!==state.listRequest)return;errorAt('invoicePageError',error.message);
+      if(error.name==='AbortError'||serial!==state.listRequest)return;
+      if (initialLoad && initialView?.active() && [401,403].includes(error.status)) {
+        initialView.fail(error);
+        return;
+      }
+      errorAt('invoicePageError',error.message);
       if(initialLoad)$('invoiceRecords').innerHTML='<div class="iv-empty">Invoice data could not be loaded. <button class="btn btn-secondary" type="button" data-iv-retry>Retry</button></div>';
       if(state.full&&!$('invoiceFullTable').querySelector('table'))$('invoiceFullTable').innerHTML='<div class="iv-empty">Invoice data could not be loaded. <button id="invoiceFullRetry" class="btn btn-secondary" type="button" data-iv-retry>Retry</button></div>';
-    } finally {if(serial===state.listRequest){state.listLoading=false;$('invoiceRecords').setAttribute('aria-busy','false');if(loaded)void loadOpenPanels();}}
+    } finally {indicator?.done();if(serial===state.listRequest){state.listLoading=false;$('invoiceRecords').setAttribute('aria-busy','false');if(loaded)void loadOpenPanels();}}
   }
   function tableFrom(template,rows,mapper) {
     const table=$(template).content.querySelector('table').cloneNode(true),keys=[...table.tHead.rows[0].cells].map(cell=>cell.dataset.layoutColumn),body=table.tBodies[0];
@@ -1538,5 +1548,8 @@
     applyViewSettings(effective);renderNavigation();setView();await loadList({initialLoad:true});
     }finally{if(serial===state.viewRequest){state.viewLoading=false;root.inert=false;root.setAttribute('aria-busy','false');}}
   }
-  setView();void initialize();
+  const initialView=window.ApexModuleLoading?.begin({key:'invoicing-initial',essential:true,label:'Invoicing',
+    retry:window.APEX_MODULE_LOADING_CONFIG?.method==='GET' ? ()=>location.reload() : null});
+  setView();
+  void initialize().then(()=>initialView?.done(),error=>initialView?.fail(error));
 })();

@@ -138,14 +138,16 @@
     if(busy||!cacheToken||host.dataset.loading==='true')return;
     const snapshot=cacheToken,id=summaryDomId(invoice);host.dataset.loading='true';host.setAttribute('aria-busy','true');
     host.querySelectorAll('button,input').forEach(node=>{node.disabled=true;node.dataset.itemBusy='true';});
-    if(!host.dataset.loaded){const note=document.createElement('p');note.textContent='Loading item quantities…';host.replaceChildren(note);}
+    const pendingItems=window.ApexModuleLoading?.localCard('Invoice Items',true);
+    if(!host.dataset.loaded)host.replaceChildren(pendingItems || 'Loading item quantities…');
+    else if (pendingItems)host.prepend(pendingItems);
     try{
       const data=await postJSON(cfg.pageUrl,{preview_cache_token:snapshot,view:'items',invoice_key:summaryIdentity(invoice),page:Math.max(1,pageNumber),per_page:Math.max(1,Math.min(100,pageSize))});
       if(snapshot!==cacheToken||!host.isConnected)return;
       renderInvoiceItems(invoice,host,data);host.dataset.loaded='true';
       if(Number(data.opening_requirement_count)){renderOpening(data);$('invoiceExcelOpeningPageHelp').textContent='Individual opening controls below are for Invoice '+invoice.invoice_number+' · item page '+(data.page||1)+'. Existing choices are preserved when moving between pages.';}
     }catch(error){if(snapshot!==cacheToken||!host.isConnected)return;let notice=host.querySelector('[data-item-error]');if(!notice){notice=document.createElement('p');notice.id=id+'-item-error';notice.dataset.itemError='true';notice.className='iv-error';notice.setAttribute('role','alert');host.prepend(notice);}notice.textContent=error.message;const retry=document.createElement('button');retry.type='button';retry.id=id+'-item-retry';retry.className='btn btn-secondary btn-small';retry.textContent='Retry items';retry.addEventListener('click',()=>loadInvoiceItems(invoice,host,pageNumber,pageSize));notice.append(' ',retry);}
-    finally{host.dataset.loading='false';host.removeAttribute('aria-busy');host.querySelectorAll('button,input').forEach(node=>{delete node.dataset.itemBusy;node.disabled=busy||node.dataset.itemUnavailable==='true';});}
+    finally{pendingItems?.remove();host.dataset.loading='false';host.removeAttribute('aria-busy');host.querySelectorAll('button,input').forEach(node=>{delete node.dataset.itemBusy;node.disabled=busy||node.dataset.itemUnavailable==='true';});}
   }
   function renderInvoiceItems(invoice,host,data) {
     host.replaceChildren();const id=summaryDomId(invoice),title=document.createElement('h3');title.id=id+'-items-title';title.textContent='Invoice '+invoice.invoice_number+' · Item / PO Quantity Validation';host.append(title);

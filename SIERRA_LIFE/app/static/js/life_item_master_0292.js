@@ -163,7 +163,8 @@
         const empty = document.createElement('div');
         empty.className = 'life-unit-message';
         empty.textContent = message || 'No matching units. Search another name or choose Custom Unit.';
-        this.options.append(empty);
+        const pending = message === 'Loading units…' || message === 'Searching…';
+        this.options.append(pending && window.ApexModuleLoading ? window.ApexModuleLoading.localCard('Units', true) : empty);
       }
       rows.forEach(row => {
         const option = document.createElement('button');
@@ -304,7 +305,7 @@
       const sequence = this.sequence;
       this.controller = new AbortController();
       this.options.replaceChildren();
-      this.options.textContent = 'Searching Suppliers…';
+      this.options.replaceChildren(window.ApexModuleLoading?.localCard('Suppliers', true) || 'Searching Suppliers…');
       this.options.hidden = false;
       this.button.disabled = true;
       try {

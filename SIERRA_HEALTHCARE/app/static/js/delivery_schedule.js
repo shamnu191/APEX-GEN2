@@ -28,7 +28,7 @@
     controller?.abort();controller=new AbortController();const now=++ticket;selected=String(id);highlight();pause();
     if(history){const url=new URL(location.href);url.searchParams.delete('open_booking');url.searchParams.set('schedule_selected',selected);window.history.pushState(null,'',url);}
     panel.setAttribute('aria-busy','true');panel.scrollTop=0;
-    panel.innerHTML='<div class="schedule-skeleton" role="status"><p>Loading delivery schedule…</p><span></span><span></span><span></span><span></span></div>';
+    panel.replaceChildren(window.ApexModuleLoading?.localCard('Delivery Schedule') || 'Loading delivery schedule…');
     try{
       const isRequest=selected.startsWith('drq:'),isASN=selected.startsWith('asn:');
       const template=isASN?root.dataset.asnPreviewTemplate:(isRequest?root.dataset.requestPreviewTemplate:root.dataset.previewTemplate);

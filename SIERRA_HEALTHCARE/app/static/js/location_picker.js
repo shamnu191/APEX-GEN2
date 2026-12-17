@@ -62,7 +62,7 @@
     }
     findButton.hidden = input.readOnly || !enabled();
     input.placeholder = 'Location name or code — Find / Enter';
-    async function load(page = 1) {
+    async function load(page = 1, background = false) {
       if (disposed || input.readOnly || !enabled()) return invalidate();
       invalidate(); const token = serial, warehouse = String(warehouseId() || ''), query = input.value.trim();
       const extras = extraParams(); const fingerprint = JSON.stringify(extras);
@@ -72,6 +72,7 @@
       controller = new AbortController(); const currentController = controller;
       findButton.disabled = true; findButton.setAttribute('aria-busy', 'true');
       message(results, 'Loading Locations…');
+      if (!background && window.ApexModuleLoading) results.replaceChildren(window.ApexModuleLoading.localCard('Locations', true));
       try {
         const url = new URL(base, window.location.href);
         Object.entries({q: query, warehouse_id: warehouse, page: String(page), ...extras}).forEach(([key,value]) => url.searchParams.set(key,String(value)));
@@ -126,7 +127,7 @@
   window.addEventListener('apex:lookup-cache-revalidating',()=>{
     for(const picker of mounted) if(!picker.results.hidden && picker.input.isConnected){refreshPickers.add(picker);picker.invalidate();}
   });
-  window.addEventListener('apex:lookup-cache-refresh',()=>{for(const picker of refreshPickers)if(picker.input.isConnected)void picker.load();refreshPickers.clear();});
+  window.addEventListener('apex:lookup-cache-refresh',()=>{for(const picker of refreshPickers)if(picker.input.isConnected)void picker.load(1, true);refreshPickers.clear();});
   window.addEventListener('apex:lookup-cache-invalidated',()=>{refreshPickers.clear();for(const picker of mounted)picker.invalidate();});
   window.ApexLocationPicker = Object.freeze({attach, render, pages});
 })();

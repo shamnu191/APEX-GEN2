@@ -78,7 +78,7 @@
   async function initList() {
     let version = 0;
     document.querySelectorAll('[data-holding-id]').forEach(b => b.addEventListener('click', async () => {
-      const epoch = ++version; clearError(); $('oshPreview').replaceChildren(node('p','Loading Holding…'));
+      const epoch = ++version; clearError(); $('oshPreview').replaceChildren(window.ApexModuleLoading?.localCard('Holding') || node('p','Loading Holding…'));
       document.querySelectorAll('[data-holding-id]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
       try { const data = await api(`/${b.dataset.holdingId}/details`); if (epoch === version) {renderHolding(data.holding,$('oshPreview'),true);window.ApexWorkflow?.mount($('oshPreview'),data.workflow);} }
       catch(e) { if (epoch === version) { error(e); $('oshPreview').replaceChildren(node('p','Unable to load this Holding. Select it to retry.')); } }

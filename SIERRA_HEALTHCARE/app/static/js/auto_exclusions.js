@@ -44,7 +44,7 @@
     finally {if(version===listVersion)root.removeAttribute('aria-busy');}
   }
   async function searchCandidates() {
-    const version=++searchVersion;$('excludedCandidates').innerHTML='<tr><td colspan="2">Loading open Sales POs…</td></tr>';
+    const version=++searchVersion;$('excludedCandidates').innerHTML='<tr><td colspan="2">'+(window.ApexModuleLoading?.localCard('Sales POs',true).outerHTML || 'Loading open Sales POs…')+'</td></tr>';
     try {
       const data=await api(`${base}/candidates?q=${encodeURIComponent(candidateSearch)}&page=${candidatePage}`);if(version!==searchVersion)return;
       candidatePage=data.page;$('excludedCandidates').innerHTML=data.rows.map(r=>`<tr><td class="mono">${esc(r.po_number)}</td><td><button type="button" class="btn btn-secondary btn-small" data-candidate="${esc(r.id)}">Select PO</button></td></tr>`).join('')||'<tr><td colspan="2">No authorized open Sales POs found.</td></tr>';

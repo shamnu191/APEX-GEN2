@@ -295,6 +295,8 @@
     readFlight?.abort(); const controller = readFlight = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
     const oldQuantities = new Map(state.quantities);
+    const loading=byId('dispatch-confirm-loading');
+    if (window.ApexModuleLoading) loading.replaceChildren(window.ApexModuleLoading.localCard());
     state.loading = true; error(''); syncControls();
     try {
       const args = {allocation_id: state.allocations, prepared_pick_id: state.prepared,

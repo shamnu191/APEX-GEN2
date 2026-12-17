@@ -30,7 +30,7 @@
       : `${number(data.quantity)} ${kind==='holding'?'held (already in On Hand)':'recorded damage'} · ${number(data.items)} items · ${number(data.total)} records`;
     byId('warehouseAreaScope').textContent=data.scope;state(data.rows.length?'':'No matching records within this warehouse scope.');
   }
-  async function load(){const token=++epoch;state('Loading records…');byId('warehouseAreaBody').replaceChildren();try{
+  async function load(){const token=++epoch;byId('warehouseAreaState').replaceChildren(window.ApexModuleLoading?.localCard() || 'Loading records…');byId('warehouseAreaBody').replaceChildren();try{
     let data;
     if(kind==='aisle'){
       if(!aisleLocationId)throw Error('Aisle has no linked Location. Save the Layout again before allocating stock.');

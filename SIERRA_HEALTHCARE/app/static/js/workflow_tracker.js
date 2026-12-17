@@ -27,7 +27,7 @@
       detailPage=page;
       if(aborter)aborter.abort();aborter=new AbortController();
       box.querySelectorAll('[data-stage]').forEach(b=>b.setAttribute('aria-expanded',String(b.dataset.stage===key)));
-      detail.hidden=false;detail.innerHTML='<span role="status">Loading stage details…</span>';
+      detail.hidden=false;detail.replaceChildren(window.ApexModuleLoading?.localCard('Stage Details') || 'Loading stage details…');
       // Invoice milestones are committed invoice-level facts already returned
       // by the authorized detail API. Reuse this read-only component without
       // inventing line-level events or issuing another request on each click.

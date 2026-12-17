@@ -156,7 +156,7 @@
       const status = document.createElement('div'); status.className = 'lookup-empty';
       status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
       status.textContent = message || 'No active items match. Try an Item Code, NUPCO Code or Product Name.';
-      overlay.append(status);
+      overlay.append(loading && window.ApexModuleLoading ? window.ApexModuleLoading.localCard('Item Master',true) : status);
     } else results.slice(0, 20).forEach((item, index) => {
       const button = document.createElement('button');
       button.type = 'button';

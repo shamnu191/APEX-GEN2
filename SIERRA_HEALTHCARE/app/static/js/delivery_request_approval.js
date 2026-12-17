@@ -169,7 +169,7 @@
   const loadCandidates=async page=>{
     searchController?.abort();searchController=new AbortController();const serial=++searchSerial;
     if(kind==='lines'&&!poNumber){message($('drqCandidateStatus'),'Select a PO first.');return;}
-    $('drqCandidateSearchButton').disabled=true;message($('drqCandidateStatus'),'Loading authorized results…');message(error);
+    $('drqCandidateSearchButton').disabled=true;message($('drqCandidateStatus'),'Loading authorized results…');if(window.ApexModuleLoading)$('drqCandidateStatus')?.replaceChildren(window.ApexModuleLoading.localCard('Delivery Request',true));message(error);
     try{
       const url=new URL(config.candidatesUrl,location.origin);url.searchParams.set('kind',kind);url.searchParams.set('q',committedSearch);url.searchParams.set('page',String(page));
       if(kind==='lines')url.searchParams.set('po_number',poNumber);

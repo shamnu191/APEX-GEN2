@@ -193,7 +193,7 @@
     if(status)status.textContent='Loading Items…';
     if(pager)pager.hidden=true;
     results.hidden=false;
-    results.innerHTML='<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Items…</span></div>';
+    results.innerHTML=window.ApexModuleLoading?.localCard('Items',true).outerHTML || '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Items…</span></div>';
     if(prev)prev.disabled=true;if(next)next.disabled=true;
     try{
       const url=new URL(kind==='original'?originalUrl:replacementUrl,document.baseURI);

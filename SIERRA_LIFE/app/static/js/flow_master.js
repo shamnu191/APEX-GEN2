@@ -169,7 +169,7 @@
       const button = el('find-'+resource);
       const run = async () => {
         if(button.disabled) return;
-        results.textContent = text('Searching…','جارٍ البحث…');
+        results.replaceChildren(window.ApexModuleLoading?.localCard() || text('Searching…','جارٍ البحث…'));
         button.disabled = true;
         try {
           const data = await json(box.dataset.search+'?q='+encodeURIComponent(search.value.trim()));

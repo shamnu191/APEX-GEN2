@@ -31,7 +31,7 @@
     const ticket=(tickets.get(root)||0)+1;tickets.set(root,ticket);
     const run=()=>{if(root.isConnected && tickets.get(root)===ticket)return window.ApexPreview.load(root,href);};
     if(window.ApexPreview?.load){Promise.resolve().then(run).catch(e=>error(root,e.message,()=>select(root,href)));return;}
-    const panel=root.querySelector(':scope > .aw-detail');if(panel){delete panel.dataset.previewRecord;panel.setAttribute('aria-busy','true');panel.textContent='Loading selected-record preview code…';}
+    const panel=root.querySelector(':scope > .aw-detail');if(panel){delete panel.dataset.previewRecord;panel.setAttribute('aria-busy','true');panel.replaceChildren(window.ApexModuleLoading?.localCard() || 'Loading selected record…');}
     ensure().then(run).catch(e=>{if(tickets.get(root)===ticket)error(root,e.message,()=>select(root,href));});
   }
   window.addEventListener('click',event=>{

@@ -109,7 +109,7 @@
     button.setAttribute('aria-expanded', 'true');
     const requestId = String(Number(row.dataset.requestId || 0) + 1);
     row.dataset.requestId = requestId;
-    host.innerHTML = '<div class="item-analysis-detail-loading">Loading current Batch / Location detail…</div>';
+    host.replaceChildren(window.ApexModuleLoading?.localCard('Batch / Location') || 'Loading current Batch / Location detail…');
     try {
       const url = new URL(button.dataset.detailsUrl, window.location.origin);
       const active = new URLSearchParams(window.location.search);

@@ -144,6 +144,8 @@
     }
     if(el.hasAttribute('data-ff-review')){
       pending?.abort();const req=pending=new AbortController();
+      const indicator=window.ApexModuleLoading?.begin({key:'life-review',host:id('ff-po-preview')||root});
+      const timeout=setTimeout(()=>req.abort(),45000);
       try{
         const response=await fetch(el.href,{signal:req.signal,credentials:'same-origin',cache:'no-store',erpSkipLoading:true,
           headers:{'X-Requested-With':'XMLHttpRequest','X-Flow-Review':'1',Accept:'text/html'}});
@@ -160,7 +162,8 @@
         content.querySelectorAll('[id]').forEach(node=>{if(id(node.id))node.id='ff-modal-'+node.id});
         id('ff-popup-body').replaceChildren(...content.childNodes);
         offer(id('ff-respond'));popup.showModal();
-      }catch(err){if(err.name!=='AbortError')warn(loadError)}
+      }catch(err){if(err.name!=='AbortError'||pending===req)warn(loadError)}
+      finally{clearTimeout(timeout);indicator?.done();}
     }
   });
 })();

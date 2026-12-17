@@ -49,3 +49,26 @@ html[data-module-loading="loading"][data-module-loading-local="true"] #apexMainC
 
 .apex-lookup-controls{display:flex;align-items:center;gap:6px;width:100%;min-width:0}.apex-lookup-controls>input{min-width:0;flex:1}.apex-lookup-controls>button{flex:none;font-size:11px;padding:5px 9px}
 #invoiceWorkspace{position:relative}#invoiceFilterError{position:absolute;inset:auto 12px 8px;z-index:10;margin:0;max-width:540px;background:var(--apex-surface,#fff)}
+
+/* The same artwork for partial reads. Only the affected panel owns this status. */
+.apex-data-panel{display:grid;justify-items:center;align-content:center;gap:7px;padding:18px 10px;width:100%;min-width:0;box-sizing:border-box;font:600 12px/1.45 Inter,"Segoe UI",sans-serif;text-align:center;color:var(--apex-text,#172d45)}
+.apex-data-panel .apex-data-art{width:115px;height:54px;margin:0}
+.apex-data-panel .apex-data-progress{margin:2px auto;width:91px}
+.apex-data-local{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px}
+.apex-data-local .apex-data-art{grid-row:1/3}
+.apex-data-local>.apex-data-progress{width:100%;max-width:110px;margin:0}
+.apex-data-local.is-error>.apex-data-progress{display:none}
+.apex-data-local-copy{align-self:end}
+.apex-data-local-host:has([data-apex-read-panel]:not([hidden]))>.apex-data-local{display:none}
+.facet-status:has(.apex-data-panel){background:var(--apex-surface,#fff);box-shadow:var(--apex-shadow-sm)}
+.facet-status .apex-data-panel{padding:5px 8px}
+.facet-status .apex-data-art{width:60px;height:28px}
+html[data-module-loading="loading"]:not([data-module-loading-local]) #apexMainContent{opacity:0;pointer-events:none}
+@media print{.apex-data-panel{display:none!important}}
+
+
+/* The picker owns this loading state until it renders results or an error. */
+.apex-data-panel.apex-data-lookup{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;justify-items:start;gap:4px 8px;width:fit-content;max-width:100%;margin:auto;padding:6px 9px;text-align:start;font-size:11px;white-space:normal}
+.apex-data-lookup .apex-data-art{grid-row:1/3;width:60px;height:29px}
+.apex-data-lookup .apex-data-progress{width:90px;max-width:100%;margin:0}
+.apex-data-local-host:has(.apex-data-lookup)>.apex-data-local{display:none}

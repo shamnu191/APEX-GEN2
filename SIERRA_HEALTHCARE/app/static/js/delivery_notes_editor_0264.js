@@ -82,7 +82,7 @@
   }
   async function loadPo(page=1){
     if(!selectedPo)return;sourcePage=page;const sequence=++lineSequence;
-    $('dnSourceItems').innerHTML='<p class="dn-empty">Loading PO items…</p>';
+    $('dnSourceItems').innerHTML=window.ApexModuleLoading?.localCard('PO Items',true).outerHTML || '<p class="dn-empty">Loading PO items…</p>';
     try{
       const params=new URLSearchParams({q:$('dnPoItemQuery').value,page:String(page),per_page:String(sourceSize)});
       if(bookingId)params.set('booking_header_id',bookingId);
@@ -97,7 +97,7 @@
   }
   async function searchItems(page=1){
     sourcePage=page;const sequence=++itemSequence;$('dnSearchItems').disabled=true;
-    $('dnSourceItems').innerHTML='<p class="dn-empty">Loading Item Master…</p>';
+    $('dnSourceItems').innerHTML=window.ApexModuleLoading?.localCard('Item Master',true).outerHTML || '<p class="dn-empty">Loading Item Master…</p>';
     try{
       const data=await api(config.urls.items+'?'+new URLSearchParams({q:$('dnItemQuery').value,page:String(page),per_page:String(sourceSize)}));
       if(sequence!==itemSequence)return;renderSources(data.results||[]);$('dnSourcePagination').innerHTML=pager('dnItemsPager',data,sourceSize);

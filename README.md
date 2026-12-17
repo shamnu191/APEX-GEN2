@@ -1,14 +1,14 @@
-# APEX GEN2 0338
+# APEX GEN2 0339
 
-Sierra Healthcare and Sierra Life show the original animated database and table while a new module opens or the operator reloads a tab. Previously opened tabs still switch immediately. See [0338 changes and local verification](docs/RELEASE_0338.md).
+Sierra Healthcare and Sierra Life use the original data loading animation during navigation, register preparation and foreground data reads. The browser document now declares the APEX icon at both workspace paths. Already open tabs still switch instantly. See [0339 changes and verification limits](docs/RELEASE_0339.md).
 
-**Read the [deployment instructions](DIGITALOCEAN_DEPLOY.md) before updating DigitalOcean.** Build 0338 adds no migrations to 0337. If upgrading from 0336, deploy the compatibility stage first, verify all strict workers have drained, then run the release migration job. Use the packaged App Spec merge tool to retain your existing deployment settings.
+**Read the [deployment instructions](DIGITALOCEAN_DEPLOY.md) before updating DigitalOcean.** No migration is needed from a fully deployed 0337 or 0338 release. If upgrading from 0336, deploy the compatibility stage first, verify all strict workers have drained, then run the release migration job. Use the packaged App Spec merge tool to retain the existing deployment settings.
 
 [Release notes, acceptance results and limits](docs/RELEASE_0337.md) cover Life visibility, action notifications, RGR proformas, deployment checks, Healthcare receipts, approved adjustments and removal protection. The standard local application launcher is unchanged. Keep your original root .env and correct migration profile. Update the requirements and back up both databases before a local offline upgrade.
 
 ## Earlier version notes
 
-The following entries refer to their original versions. Follow the 0338 instructions above for the current build.
+The following entries refer to their original versions. Follow the 0339 instructions above for the current build.
 
 # APEX GEN2 0334
 

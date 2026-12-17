@@ -242,7 +242,7 @@ function selectLetter(card,retry=false){
  stopPreview();
  const active=activePreview={card,id,controller:new AbortController()};
  card.setAttribute('aria-pressed','true');
- const message=node('p','Loading '+card.querySelector('strong').textContent+'…','gl-preview-message');
+ const message=window.ApexModuleLoading?.localCard() || node('p','Loading '+card.querySelector('strong').textContent+'…','gl-preview-message');
  message.setAttribute('role','status');
  panel.setAttribute('aria-busy','true');panel.replaceChildren(message);panel.scrollTop=0;
  // Coalesce multiple keyboard/pointer selections within one paint.

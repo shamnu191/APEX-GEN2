@@ -48,7 +48,7 @@
     const term = supplierSearch.value.trim();
     supplierResults.innerHTML = '';
     if (!term) { supplierResults.hidden = true; return; }
-    supplierResults.innerHTML = '<div class="lookup-empty">Searching Suppliers…</div>';
+    supplierResults.innerHTML = window.ApexModuleLoading?.localCard('Suppliers',true).outerHTML || '<div class="lookup-empty">Searching Suppliers…</div>';
     supplierResults.hidden = false;
     try {
       const data = await fetchJson(supplierUrl(term));
@@ -99,7 +99,7 @@
   }
   async function loadOrders() {
     if (!supplier) return;
-    ordersBox.innerHTML = '<div class="modal-loading"><span class="loading-ring"></span><span>Loading Open Purchase Orders…</span></div>';
+    ordersBox.innerHTML = window.ApexModuleLoading?.localCard('Open Purchase Orders',true).outerHTML || '<div class="modal-loading"><span class="loading-ring"></span><span>Loading Open Purchase Orders…</span></div>';
     try {
       const data = await fetchJson(ordersUrl());
       if (data.supplier) {
@@ -149,7 +149,7 @@
     return u;
   }
   async function loadSelectedLines() {
-    productGroups.innerHTML = '<div class="modal-loading"><span class="loading-ring"></span><span>Loading selected PO Products…</span></div>';
+    productGroups.innerHTML = window.ApexModuleLoading?.localCard('PO Items',true).outerHTML || '<div class="modal-loading"><span class="loading-ring"></span><span>Loading selected PO Products…</span></div>';
     const data = await fetchJson(linesUrl());
     const validLineIds = new Set();
     productGroups.innerHTML = '';

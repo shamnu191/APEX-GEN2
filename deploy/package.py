@@ -11,11 +11,19 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
     'deploy/app.yaml','deploy/app_spec.py','deploy/app_spec.schema.json','deploy/predeploy_gate.py',
-    'DIGITALOCEAN_DEPLOY.md','docs/RELEASE_0337.md','docs/RELEASE_0338.md','run.py','gunicorn.conf.py','Dockerfile',
+    'DIGITALOCEAN_DEPLOY.md','docs/RELEASE_0337.md','docs/RELEASE_0338.md','docs/RELEASE_0339.md','run.py','gunicorn.conf.py','Dockerfile',
     '.dockerignore','Procfile','launch_apex.py','MIGRATION_FILES_SHA256.json',
     'MIGRATION_CLOUD_FILES_SHA256.json','SIERRA_LIFE/app/data/uom_catalog_0292.json',
     'SIERRA_LIFE/app/modules/flow/live.py','apex_runtime/overlap.py','apex_runtime/gunicorn_worker.py','apex_runtime/notification_transport.py',
 }
+REQUIRED.update(f'{workspace}/app/{asset}' for workspace in ('SIERRA_HEALTHCARE','SIERRA_LIFE') for asset in (
+    'static/brand/favicon.svg', 'static/brand/apex-app-icon-192.png',
+    'templates/components/workspace_host.html', 'templates/components/app_icons.html',
+    'templates/components/module_loading.html', 'templates/components/loading_start.html',
+    'templates/components/module_loading_bootstrap.html', 'static/css/module_loading.css',
+    'static/js/module_loading.js', 'static/js/workspace_tabs.js', 'static/js/workspace_host.js',
+    'static/js/initial_render.js',
+))
 SKIP = {'.git','.idea','.vscode','.venv','venv','__pycache__','.pytest_cache','node_modules','instance',
         'tests','backups','.ruff_cache','.mypy_cache','coverage','__MACOSX','.github'}
 EXT = {'.pyc','.pyo','.pem','.pfx','.crt','.key','.zip','.log','.bak','.tmp','.sqlite','.sqlite3',
@@ -49,9 +57,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0338_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0339_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0338_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0339_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

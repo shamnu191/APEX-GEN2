@@ -938,7 +938,7 @@
   const openWidgetDetails = async (instance, button) => {
     const spec = findSpec(instance); if (!spec) return;
     detailRequest?.abort(); const controller = new AbortController(); detailRequest = controller;
-    detailTitle.textContent = definitionForSpec(spec)?.title || 'Analytics Details'; detailSubtitle.textContent = 'Authorized contributing records only.'; detailError.hidden=true; detailBody.innerHTML='<div class="smart-empty-state compact"><strong>Loading details…</strong></div>'; openModal(detailModal);
+    detailTitle.textContent = definitionForSpec(spec)?.title || 'Analytics Details'; detailSubtitle.textContent = 'Authorized contributing records only.'; detailError.hidden=true; detailBody.innerHTML=window.ApexModuleLoading?.localCard('Analytics',true).outerHTML || '<div class="smart-empty-state compact"><strong>Loading details…</strong></div>'; openModal(detailModal);
     button.disabled=true;
     try { const data=await api(cfg.detailUrl,{method:'POST',signal:controller.signal,body:JSON.stringify({...deepCopy(spec),position:1})}); if (detailRequest !== controller || !detailModal.classList.contains('open')) return; renderDetail(data.detail); if (data.detail?.subtitle) detailSubtitle.textContent=data.detail.subtitle; if (data.detail?.truncated) detailSubtitle.textContent='Browser drill-down is capped for readability. Excel uses the reporting service.'; }
     catch(error){ if (error.name !== 'AbortError' && detailRequest === controller) { detailError.hidden=false; detailError.textContent=error.message || 'Unable to load analytics detail.'; detailBody.innerHTML=''; } }
@@ -967,7 +967,7 @@
   resetButton?.addEventListener('click', resetLayout);
   addButton?.addEventListener('click', async () => {
     openModal(catalogModal);
-    catalogGroups.innerHTML = '<div class="smart-empty-state compact" role="status"><strong>Loading available widgets…</strong></div>';
+    catalogGroups.innerHTML = window.ApexModuleLoading?.localCard('Widgets',true).outerHTML || '<div class="smart-empty-state compact" role="status"><strong>Loading available widgets…</strong></div>';
     try {
       await refreshCatalog();
       renderCatalog(catalogSearch?.value || '');

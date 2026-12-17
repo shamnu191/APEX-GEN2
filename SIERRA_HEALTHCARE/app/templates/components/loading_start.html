@@ -1,0 +1,56 @@
+{% if current_user.is_authenticated %}
+<script>
+window.APEX_MODULE_LOADING_CONFIG={{ module_loading|tojson }};
+window.APEX_MODULE_LOADING_CONFIG.registerPreparation={{ (page_info_configuration and page_info_configuration.initial_enabled|default(true))|tojson }};
+window.APEX_MODULE_LOADING_STARTED=performance.now();
+document.documentElement.dataset.moduleLoading='loading';
+// The browser may still be downloading the tab controller and page scripts.
+// Only report a shell when the artwork can actually paint. Never reveal a table here.
+window.ApexLoadingPhase = function(phase) {
+  if (window.frameElement?.id?.startsWith('apexView-'))
+    parent.ApexTabHost?.presenting?.(window, document, phase);
+};
+window.ApexLoadingShell = function(){
+  const header=document.querySelector('.topbar');
+  if(header) document.getElementById('apexErpContainer')?.style.setProperty('--apex-module-header-height',Math.ceil(header.getBoundingClientRect().height)+'px');
+  requestAnimationFrame(function(){
+    const node=document.getElementById('apexModuleLoading');
+    if (!node?.hidden && node?.offsetHeight && getComputedStyle(node).visibility!=='hidden'
+        && !document.documentElement.dataset.workspaceTransition) window.ApexLoadingPhase('shell');
+  });
+};
+window.addEventListener('error',function(event){
+  const target=event.target;
+  if(target && (target.tagName==='SCRIPT'||(target.tagName==='LINK' && target.rel==='stylesheet')) && !target.hasAttribute('data-module-optional')){
+    window.APEX_MODULE_LOADING_ERROR='A required page component could not be downloaded.';
+    window.dispatchEvent(new Event('apex:module-component-failed'));
+  }else if(event.error && document.readyState!=='complete'){
+    if(event.filename && Array.from(document.querySelectorAll('script[data-module-optional][src]'))
+      .some(script=>script.src===event.filename))return;
+    window.APEX_MODULE_LOADING_ERROR='A required page component could not start.';
+    window.dispatchEvent(new Event('apex:module-component-failed'));
+  }
+},true);
+// A missing loader asset must itself fail visibly; this path uses no API and
+// never replays a submitted form. Native links/navigation remain available.
+function apexBootFailure(){
+  if(window.ApexModuleLoading)return;
+  const box=document.getElementById('apexModuleLoading');if(!box)return;
+  window.ApexLoadingPhase('failed');
+  box.hidden=false;box.classList.add('is-error');document.documentElement.dataset.moduleLoading='loading';
+  document.getElementById('apexModuleLoadingTitle').textContent='Unable to prepare this page.';
+  document.getElementById('apexModuleLoadingMessage').textContent='A required interface component could not be loaded. Check your connection and retry.';
+  const retry=document.getElementById('apexModuleLoadingRetry');
+  if(window.APEX_MODULE_LOADING_CONFIG.method==='GET'){retry.hidden=false;retry.onclick=function(){location.reload();};}
+  const back=document.getElementById('apexModuleLoadingReturn');
+  back.hidden=false;back.textContent='Return to Home';back.onclick=function(){location.assign(window.APEX_MODULE_LOADING_CONFIG.homeUrl);};
+}
+window.APEX_BOOT_DEADLINE=setTimeout(apexBootFailure,45000);
+document.addEventListener('DOMContentLoaded',function(){
+  if (window.APEX_MODULE_LOADING_ERROR && !window.ApexModuleLoading) {
+    clearTimeout(window.APEX_BOOT_DEADLINE);
+    apexBootFailure();
+  }
+},{once:true});
+</script>
+{% endif %}

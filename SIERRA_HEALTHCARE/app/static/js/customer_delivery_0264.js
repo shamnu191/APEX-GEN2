@@ -31,7 +31,7 @@
   function gr(row){const raw=String(row.gr_status??row.gr_received??'No').toUpperCase();return raw==='POD'?'POD':['GR','YES','RECEIVED','TRUE'].includes(raw)?'Yes':'No';}
   function results(){
     const host=document.getElementById('cdCandidateResults');
-    if(loading){host.innerHTML=`<p role="status">${lookupPending?'Checking document…':'Loading selected document…'}</p>`;return;}
+    if(loading){host.innerHTML=window.ApexModuleLoading?.localCard('Delivery',true).outerHTML || `<p role="status">${lookupPending?'Checking document…':'Loading selected document…'}</p>`;return;}
     if(error){host.innerHTML=`<p class="cd-error" role="alert">${esc(error)}</p>`;return;}
     if(!query){host.replaceChildren();return;}
     const label=kind==='INVOICE'?'Invoice':'Delivery Note';

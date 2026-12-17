@@ -1,9 +1,11 @@
 <!doctype html>
 <html lang="en" data-theme="{{ appearance_theme|lower }}" data-workspace="{{ workspace_key|default('healthcare') }}">
 <head>
-  <meta name="apex-release" content="0338">
-  {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/preview_guard.js') }}" data-preview-module="{{ url_for('static',filename='js/preview_loading.js') }}"></script>{% endif %}
   <meta charset="utf-8">
+  {% include 'components/app_icons.html' %}
+  {% include 'components/loading_start.html' %}
+  <meta name="apex-release" content="0339">
+  {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/preview_guard.js') }}" data-preview-module="{{ url_for('static',filename='js/preview_loading.js') }}"></script>{% endif %}
   <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0334" defer></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token() }}">
@@ -12,8 +14,6 @@
   <link rel="stylesheet" href="{{ url_for('static',filename='css/page_info.css') }}?v=0282">
   {% include 'workspaces/_switch_bootstrap.html' %}
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
-  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='brand/favicon.svg') }}">
-  <link rel="apple-touch-icon" href="{{ url_for('static', filename='brand/apex-app-icon-192.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=0132-delivery-approval">
   <link rel="stylesheet" href="{{ url_for('static',filename='css/preview_loading.css') }}?v=0158">
   <link rel="stylesheet" href="{{ url_for('static',filename='css/stock_return_information.css') }}?v=0232">
@@ -71,11 +71,17 @@
   <div class="app-shell" id="apexAppShell">
     <main class="main-area" id="apexErpContainer">
       {% block application_header %}{% include 'components/topbar.html' %}{% endblock %}
+      {% if current_user.is_authenticated %}
+      {% include 'components/module_loading.html' %}
+      <script>
+        // The existing header and loader can paint before any tab controller.
+        window.ApexLoadingShell?.();
+      </script>
+      {% endif %}
       {% if current_user.is_authenticated and quick_modules_state|default(none) %}
       <div id="apexWorkspaceTabs" data-preference="{{ workspace_url_for('home.display_preferences') }}" data-home="{{ workspace_url_for('home.dashboard') }}" hidden></div>
       <script src="{{ url_for('static',filename='js/workspace_tabs.js') }}"></script>
       {% endif %}
-      {% if current_user.is_authenticated %}{% include 'components/module_loading.html' %}{% endif %}
       <section class="content-wrap" id="apexMainContent" tabindex="-1"{% if page_info_configuration and page_info_configuration.initial_enabled|default(true) %} data-aurora-render-stage="preparing" aria-busy="true"{% endif %}>
         {% with messages = get_flashed_messages(with_categories=true) %}
           {% if messages %}
@@ -111,7 +117,7 @@
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/aurora_navigation.js') }}?v=0183-reference-tab" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/workspace_switch.js') }}?v=0325" defer></script>
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/workspace_profile_dropdown.js') }}?v=0130" defer></script>{% endif %}
-  <script src="{{ url_for('static', filename='js/notifications.js') }}?v=0337" {% if request.endpoint == 'home.dashboard' %}async data-module-optional{% else %}defer{% endif %}></script>
+  <script src="{{ url_for('static', filename='js/notifications.js') }}?v=0337" async data-module-optional></script>
   <script src="{{ url_for('static', filename='js/phase4.js') }}?v=0293" defer></script>
   {% if request.blueprint == 'warehouse_receipts' %}<script src="{{ url_for('static', filename='js/phase5.js') }}?v=0293" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/replacement_selector_core.js') }}?v=0156" defer></script>
@@ -141,7 +147,7 @@
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/list_pagination.js') }}?v=0230" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/scroll_layout.js') }}?v=0314" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/data_table_borders.js') }}" defer></script>{% endif %}
-{% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/quick_modules.js') }}?v=0329" {% if request.endpoint == 'home.dashboard' %}async data-module-optional{% else %}defer{% endif %}></script>{% endif %}
+{% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/quick_modules.js') }}?v=0329" async data-module-optional></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/lazy_sections.js') }}?v=0281" defer></script>{% endif %}
 {% if page_info_configuration %}<script src="{{ url_for('static',filename='js/page_info.js') }}?v=0314" defer></script><script src="{{ url_for('static',filename='js/initial_render.js') }}?v=0282" defer></script>{% endif %}
 </body>

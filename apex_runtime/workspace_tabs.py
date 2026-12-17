@@ -1,11 +1,16 @@
 """The first authorized document is also the first live tab. No second page request."""
-from html import escape
+from html import unescape
+from pathlib import Path
+import re
 import json
 
-from flask import request, url_for
+from flask import g, request, url_for
 
 
 def install(application):
+    # Inline the same artwork and animation stylesheet in the outer document.
+    # Read once per process. Rendering this shell runs no view context processors.
+    css = (Path(application.static_folder) / 'css' / 'module_loading.css').read_text(encoding='utf-8')
     def host(response):
         if (response.status_code != 200 or response.is_streamed or response.direct_passthrough
                 or response.mimetype != "text/html" or "Content-Disposition" in response.headers
@@ -18,17 +23,14 @@ def install(application):
         # Keep the original document inert until its own browsing context exists.
         # Never interpolate its markup, title, or query into the host DOM.
         payload = json.dumps(page, ensure_ascii=False).replace("<", "\\u003c")
-        script = escape(url_for("static", filename="js/workspace_host.js"), quote=True)
-        fallback = ("var h=JSON.parse(document.getElementById('apexFirstPage').textContent);"
-                    "document.open();document.write(h);document.close()")
-        response.set_data(
-            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            '<title>APEX GEN2</title><style>body{margin:0;overflow:hidden;background:#eff5f7}'
-            'iframe{position:absolute;inset:0;width:100%;height:100%;border:none}'
-            'iframe[inert]{visibility:hidden;opacity:0;pointer-events:none}</style></head><body>'
-            f'<script id="apexFirstPage" type="application/json">{payload}</script>'
-            f'<script src="{script}" onerror="{fallback}"></script></body></html>')
+        title = re.search(r'<title>(.*?)</title>', page, re.DOTALL | re.IGNORECASE)
+        shell = application.jinja_env.get_template('components/workspace_host.html')
+        response.set_data(shell.render(
+            loading_css=css, first_page=payload, method=request.method,
+            module_loading={'label': g.get('apex_loading_label', 'APEX')},
+            page_title=unescape(title.group(1)) if title else 'APEX GEN2',
+            home_url=url_for('home.dashboard'), host_script=url_for('static', filename='js/workspace_host.js'),
+        ))
         return response
 
     application.after_request_funcs.setdefault(None, []).insert(0, host)

@@ -94,7 +94,7 @@
   async function loadInvoiceLines(id){
     const invoice=pickerRows.get(id);if(pickerBusy||!invoice||invoice.connectable===false)return;
     pickerController?.abort();pickerController=new AbortController();const epoch=++pickerEpoch;pickerBusyState(true);error('deliveryInvoicePickerError',null);
-    $('deliveryInvoiceLineTitle').textContent=invoice.invoice_number+' · Assign Coverage';$('deliveryInvoiceLineSection').hidden=false;$('deliveryInvoiceLineRows').innerHTML='<p class="dc-empty" role="status">Loading invoice lines…</p>';
+    $('deliveryInvoiceLineTitle').textContent=invoice.invoice_number+' · Assign Coverage';$('deliveryInvoiceLineSection').hidden=false;$('deliveryInvoiceLineRows').innerHTML=window.ApexModuleLoading?.localCard('Invoice Lines',true).outerHTML || '<p class="dc-empty" role="status">Loading invoice lines…</p>';
     try{
       const path=urls.lines.replace('/0/','/'+encodeURIComponent(id)+'/');
       const result=await window.ApexDocumentLookup.request(path+'?'+new URLSearchParams({scope:context.scope,scope_id:context.scope_id,connection_key:currentGroup(pickerGroup)?.connection_key||''}),{signal:pickerController.signal});
@@ -139,7 +139,7 @@
   }
   async function mountTransfer(parent,transfer){
     const id=String(transfer.id_exact??transfer.id??'');if(!/^\d+$/.test(id)||!transfer.connection_management_allowed)return;
-    let host=parent.querySelector('[data-connection-transfer-id]');if(!host){host=document.createElement('section');host.className='detail-section dc-transfer-connections';host.id=safe(parent.id||'transfer')+'-invoice-connections';parent.append(host);}host.dataset.connectionTransferId=id;host.innerHTML='<p class="dc-help">Loading connected invoices…</p>';
+    let host=parent.querySelector('[data-connection-transfer-id]');if(!host){host=document.createElement('section');host.className='detail-section dc-transfer-connections';host.id=safe(parent.id||'transfer')+'-invoice-connections';parent.append(host);}host.dataset.connectionTransferId=id;host.innerHTML=window.ApexModuleLoading?.localCard('Invoices',true).outerHTML || '<p class="dc-help">Loading connected invoices…</p>';
     try{const result=await api(urls.context+'?'+new URLSearchParams({scope:'TRANSFER_OUT',scope_id:id}));if(!host.isConnected||host.dataset.connectionTransferId!==id)return;transferSummary(host,result.context||result);}catch(exc){if(host.dataset.connectionTransferId===id)host.innerHTML='<p class="dc-help">'+esc(exc.message)+'</p><button id="'+safe(host.id)+'-retry" type="button" class="btn btn-secondary" data-dc-manage-transfer="'+esc(id)+'">Update Connected Invoice</button>';}
   }
   function renderPlan(host,plan){

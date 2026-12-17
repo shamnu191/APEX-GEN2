@@ -74,7 +74,7 @@
     const content=section.querySelector('[data-history-content]'),prev=section.querySelector('[data-history-previous]'),next=section.querySelector('[data-history-next]');let page=1,loaded=false,loading=false;
     const paragraph=(text,kind='p')=>{const p=document.createElement(kind);p.textContent=text;return p;};
     async function load(target){
-      if(loading)return;loading=true;prev.disabled=true;next.disabled=true;content.replaceChildren(paragraph('Loading history…'));
+      if(loading)return;loading=true;prev.disabled=true;next.disabled=true;content.replaceChildren(window.ApexModuleLoading?.localCard('History') || paragraph('Loading history…'));
       try{
         const url=new URL(section.dataset.url,window.location.origin);url.searchParams.set('page',String(target));
         const response=await fetch(url,{credentials:'same-origin'});const data=await response.json();if(!response.ok||!data.ok)throw Error(data.message||'History could not be loaded.');

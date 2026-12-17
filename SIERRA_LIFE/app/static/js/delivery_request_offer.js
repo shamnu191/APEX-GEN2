@@ -168,7 +168,7 @@
   async function loadStock(g,item){
     g._item=item; g.dataset.itemId=String(item.id); const card=g.closest('[data-offer-line]');
     const batchHost=g.querySelector('[data-offer-batch-results]');const locationHost=g.querySelector('[data-offer-location-results]');
-    if(batchHost)batchHost.innerHTML='<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Batches…</span></div>';
+    if(batchHost)batchHost.innerHTML=window.ApexModuleLoading?.localCard('Batches',true).outerHTML || '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Batches…</span></div>';
     if(locationHost)locationHost.innerHTML='<div class="transfer-selector-empty compact"><strong>Select a Batch.</strong><span>Locations will appear after Batch selection.</span></div>';
     try{
       const url=new URL(cfg.stockLookupUrl,location.origin);url.searchParams.set('request_line_id',card.dataset.requestLineId);url.searchParams.set('item_id',item.id);
@@ -235,7 +235,7 @@
     const supplierId=Number(g._supplierId||0);
     const hasCriteria=qtyCore?.hasCommittedItemCriteria?qtyCore.hasCommittedItemCriteria({q,supplierId,itemTypeId}):Boolean(q||supplierId>0||itemTypeId>0);
     if(!hasCriteria){g._pickerPage=1;if(qtyCore?.setInitialItemSearchState)qtyCore.setInitialItemSearchState({results:host,status,pager,prev,next,pageLabel});else{host.hidden=false;host.innerHTML='<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div>';if(status)status.textContent='Search by Supplier, Item Type or Item to view eligible stock.';if(pager)pager.hidden=true;}return;}
-    if(status)status.textContent='Loading Items…';host.hidden=false;host.innerHTML='<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Items…</span></div>';if(prev)prev.disabled=true;if(next)next.disabled=true;if(pager)pager.hidden=true;
+    if(status)status.textContent='Loading Items…';host.hidden=false;host.innerHTML=window.ApexModuleLoading?.localCard('Items',true).outerHTML || '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Items…</span></div>';if(prev)prev.disabled=true;if(next)next.disabled=true;if(pager)pager.hidden=true;
     try{
       const url=new URL(cfg.itemLookupUrl,document.baseURI);url.searchParams.set('q',q);url.searchParams.set('page',String(page));url.searchParams.set('request_line_id',card.dataset.requestLineId);
       if(Number(g._supplierId||0)>0)url.searchParams.set('supplier_id',String(g._supplierId));

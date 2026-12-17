@@ -191,7 +191,11 @@
       const dest=new URL(url,location.href);
       if(dest.origin!==location.origin||dest.pathname!==location.pathname)return false;
       pause();flight=null;stopped=false;notice.hidden=true;
-      return sync(true,dest.href);
+      const indicator=window.ApexModuleLoading?.begin({
+        key:'life-register-navigation',host:byId('ff-po-preview') || region,
+      });
+      try { return await sync(true,dest.href); }
+      finally { indicator?.done(); }
     },
     refreshSaved(){
       pause();flight=null;stopped=false;notice.hidden=true;

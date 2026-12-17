@@ -42,7 +42,7 @@
     node.id = `${state.target.id}-load-status`;
     node.className = retry ? 'ar-error apex-secondary-status' : 'ar-note apex-secondary-status';
     node.setAttribute('role', retry ? 'alert' : 'status');
-    const copy = document.createElement('span');copy.textContent = message;node.append(copy);
+    const copy = document.createElement('span');copy.textContent = message;node.append(!retry && message==='Loading…' && window.ApexModuleLoading ? window.ApexModuleLoading.localCard() : copy);
     if (retry) {
       const button = document.createElement('button');button.id = `${state.target.id}-retry`;
       button.type = 'button';button.className = 'btn btn-secondary btn-small';button.textContent = 'Retry';
@@ -53,6 +53,7 @@
   }
   function stop(state) {
     state.revision++;state.controller?.abort();state.controller = null;
+    clearStatus(state);
     state.pending = false;state.target.setAttribute('aria-busy', 'false');
   }
   function deliver(state, data) {

@@ -103,7 +103,7 @@
       editorHost.querySelector('[id$="-cancel"]').onclick=()=>{if(active.busy)return;editor=null;editorHost.replaceChildren();editorHost.className='';};
       async function runLookup(kind,input,results,selected) {
         if (active.busy || editor!==active) return;
-        errorBox(editorHost,'');results.hidden=false;results.textContent='Searching…';
+        errorBox(editorHost,'');results.hidden=false;results.replaceChildren(window.ApexModuleLoading?.localCard(kind==='suppliers' ? 'Suppliers' : kind==='items' ? 'Items' : 'Item Types',true) || 'Searching…');
         try {
           const query=input.value.trim(),data=await lookup(kind,query); if (!alive || editor!==active || input.value.trim()!==query) return;
           results.replaceChildren();

@@ -24,6 +24,7 @@
   async function request(url,operation,form,signal) {
     const options={cache:'no-store',credentials:'same-origin',erpSkipLoading:true,headers:{'X-Requested-With':'XMLHttpRequest','X-Apex-Material':'window'}};
     if(signal)options.signal=signal;
+    else if(!form && typeof AbortSignal.timeout==='function')options.signal=AbortSignal.timeout(45000);
     if(form){
       options.method='POST';
       options.body=new FormData(form);
@@ -176,9 +177,16 @@
     if(element.matches(filters))element.inert=true;
     element.setAttribute('aria-busy','true');
     notify('');
+    // run() is the interactive path. Passive revision checks use request()
+    // directly and never mount an indicator or extend a foreground request.
+    const read=element.matches('a,form[method="get"],form:not([method])');
+    const indicator=read ? window.ApexModuleLoading?.begin({
+      key:'life-register',host:editor || byId('ff-content') || grid(),
+    }) : null;
     try{await task();}
     catch(error){notify(error.message||failure,true,element.closest('.ff-sources>td'));}
     finally{
+      indicator?.done();
       if(editor)editor.inert=false;
       if(element.matches(filters))element.inert=false;
       element.removeAttribute('aria-busy');

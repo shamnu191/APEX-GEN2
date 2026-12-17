@@ -2,6 +2,7 @@
  * Only the catalog and presentation choices survive a document reload. */
 (() => {
   'use strict';
+  const cover = window.ApexDocumentCover;
   const payload = document.getElementById('apexFirstPage');
   const initial = JSON.parse(payload.textContent);
   payload.remove();
@@ -14,8 +15,29 @@
     paths = new Map();
   const path = (url) => url.pathname.replace(/\/+$/, '') || '/';
   let home, active, owner, revision, storageKey, settings, preferenceURL, workspace;
-  let opening;
+  let opening, documentExit;
   const visible = () => opening?.source || active;
+  // A native navigation replaces its own document. Keep a separate first-paint
+  // surface until the new frame has a styled loader or real content of its own.
+  function paintCover() {
+    const r = visible();
+    if (ending || documentExit || !r) return;
+    if (r.shell || r.loaded || r === opening?.source) cover?.hide();
+    else if (r.error) cover?.fail(r.error);
+    else cover?.show(r.caption, r.method || 'GET');
+  }
+  function presenting(win, doc, phase) {
+    const r = record(win);
+    if (!r || ending || r.frame.contentDocument !== doc) return;
+    if (phase === 'shell') {
+      if (r.loaded) return;
+      r.shell = true;
+    } else if (phase === 'ready' || phase === 'failed') {
+      r.shell = r.loaded = true;
+      finishOpening(r);
+    } else return;
+    if (r === visible()) paintCover();
+  }
   let order = [],
     generation = 0,
     saved = '',
@@ -174,6 +196,8 @@
   function end(url) {
     if (ending) return;
     ending = true;
+    // Do not expose a retired user's screen while authorization is checked.
+    cover?.show('Preparing APEX Data…', 'GET');
     for (const r of records) r.frame.inert = true;
     location.replace(url);
   }
@@ -194,12 +218,19 @@
     el.title = catalog.get(id)?.label || 'APEX GEN2';
     el.id = 'apexView-' + r.token;
     el.inert = true;
+    function unavailable() {
+      if (!records.has(r) || ending) return;
+      r.error = 'The destination could not be reached. Check the connection and return to the workspace.';
+      r.shell = r.loaded = false;
+      finishOpening(r);
+      if (visible() === r) paintCover();
+    }
+    el.addEventListener('error', unavailable);
     el.addEventListener('load', () => {
       if (!records.has(r)) return;
       try {
         const win = el.contentWindow;
         if (win.location.href === 'about:blank') return;
-        finishOpening(r); // Also release for non-module documents such as an HTTP error.
         if (
           /^\/(?:life\/)?(?:login|logout|choose-workspace|auth\/|reset-password)/.test(win.location.pathname)
         ) {
@@ -213,14 +244,17 @@
             /403|forbidden|access denied/i.test(el.contentDocument.title)
           )
             end(home?.href || '/');
-          else if (!r.view && records.size > 1) fallback(r);
+          else if (el.contentDocument.body?.textContent.trim()) {
+            if (!r.view && records.size > 1) fallback(r);
+            presenting(win, el.contentDocument, 'failed');
+          } else unavailable();
+          return;
         }
-        if (r.view) {
-          r.loaded = true;
-          syncURL(r);
-        }
+        // A load event may precede layout, register preparation or a required
+        // data response. Only the document that owns that work can release it.
+        if (r.view) syncURL(r);
       } catch {
-        if (r === active) end(home?.href || '/');
+        unavailable();
       }
     });
     return r;
@@ -251,7 +285,10 @@
     opening = null;
     source.frame.inert = true;
     release();
-    if (!ending && target === active && records.has(target)) target.frame.inert = false;
+    if (!ending && target === active && records.has(target)) {
+      target.frame.inert = false;
+      paintCover();
+    }
   }
   function startOpening(source, target) {
     if (!source?.view || !records.has(source) || target === source || target.loaded || target.view) return;
@@ -296,6 +333,7 @@
     }
     r.frame.inert = Boolean(opening);
     if (opening) opening.source.frame.inert = false;
+    paintCover();
     draw();
     syncURL(r, push);
     session();
@@ -388,14 +426,38 @@
       else open('@home', home.href, false, false);
     }
   });
+  // A browser refresh or cross-document history traversal can spend its
+  // entire network wait in this document. In-app tab history is same-document.
+  window.navigation?.addEventListener('navigate', event => {
+    if (ending || event.defaultPrevented || event.destination.sameDocument ||
+        !['reload', 'traverse'].includes(event.navigationType) ||
+        address(event.destination.url).origin !== location.origin) return;
+    const visit = documentExit = event.signal;
+    const name = event.navigationType === 'reload' ? catalog.get(active?.id)?.label ||
+      (active?.id === '@home' ? 'Home' : null) : null;
+    cover?.show(name ? 'Preparing ' + name + (/\bdata$/i.test(name) ? '' : ' Data') + '…' :
+      'Preparing APEX Data…', active?.method || 'GET');
+    const cancel = () => {
+      if (documentExit !== visit) return;
+      documentExit = null;
+      paintCover();
+    };
+    visit.addEventListener('abort', cancel, { once: true });
+    queueMicrotask(() => { if (event.defaultPrevented) cancel(); });
+  });
   // Frozen documents must not resurrect a prior login after Back/Forward.
   window.addEventListener('pagehide', (event) => {
-    if (event.persisted) document.body.inert = true;
+    if (event.persisted) {
+      for (const r of records) r.frame.inert = true;
+      cover?.show();
+    }
   });
   window.addEventListener('pageshow', (event) => {
-    if (event.persisted) location.reload();
+    // Only a fresh GET may restore this session, even after a form POST.
+    if (event.persisted) location.replace(active?.method === 'POST' ? (home?.href || '/') : location.href);
   });
   window.ApexTabHost = Object.freeze({
+    presenting,
     scope: (win) => {
       const r = record(win);
       return r ? 'visit:' + r.token + ':' : '';
@@ -410,10 +472,8 @@
       syncCatalog(cfg, node);
       if (!records.has(r) || ending) return;
       r.view = view;
-      if (opening?.target === r) {
-        // Hand off to the destination's own essential-data and error states.
-        win.document.addEventListener('DOMContentLoaded', () => finishOpening(r), { once: true });
-      }
+      r.error = null;
+      r.method = win.APEX_MODULE_LOADING_CONFIG?.method || 'GET';
       r.url = win.location.href;
       const nav = destination(address(r.url));
       const source = cfg.catalog.find((m) => m.active && catalog.has(m.key));
@@ -447,8 +507,11 @@
         'pagehide',
         () => {
           if (r.view === view) {
-            r.loaded = false;
+            r.caption = win.document.getElementById('apexModuleLoadingTitle')?.textContent;
+            r.method = win.APEX_PENDING_METHOD || r.method;
+            r.loaded = r.shell = false;
             r.view = null;
+            if (r === visible() && records.has(r)) paintCover();
           }
         },
         { once: true },
@@ -533,6 +596,8 @@
     },
   });
   const first = frame(null, location.href);
+  first.method = document.getElementById('apexHostLoading')?.dataset.method || 'GET';
+  active = first;
   document.body.append(first.frame);
   first.frame.inert = false;
   const doc = first.frame.contentDocument;

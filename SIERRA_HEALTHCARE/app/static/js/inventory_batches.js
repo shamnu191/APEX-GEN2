@@ -37,7 +37,7 @@
       cancel(); const turn = generation; requestController = new AbortController();
       const controller = requestController, timer = setTimeout(() => controller.abort('timeout'), 30000);
       host.setAttribute('aria-busy','true');
-      if(!loaded) host.innerHTML = '<p class="ar-note" role="status">Loading stock…</p>';
+      if(!loaded) host.replaceChildren(window.ApexModuleLoading?.localCard('Stock') || 'Loading stock…');
       try {
         const url = safe(address);
         const accept = data => {

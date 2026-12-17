@@ -108,7 +108,7 @@
       const content=section.querySelector('[data-history-content]'),prev=section.querySelector('[data-history-previous]'),next=section.querySelector('[data-history-next]');let page=1,loaded=false,loading=false;
       const paragraph=(text,kind='p')=>{const p=document.createElement(kind);p.textContent=text;return p;};
       async function load(target){
-        if(loading)return;loading=true;prev.disabled=true;next.disabled=true;content.replaceChildren(paragraph('Loading history…'));
+        if(loading)return;loading=true;prev.disabled=true;next.disabled=true;content.replaceChildren(window.ApexModuleLoading?.localCard('History') || paragraph('Loading history…'));
         try{const url=safeURL(section.dataset.url);url.searchParams.set('page',String(target));const data=await readJSON(await fetch(url,{credentials:'same-origin',headers:{'Accept':'application/json'}}));content.replaceChildren();const rows=data.events||data.actions||data.documents||[];if(!rows.length)content.append(paragraph('No records yet.'));
           for(const row of rows){const entry=document.createElement('article');entry.className='factory-history-entry';const time=row.timestamp||row.generated_at||'',formatted=time?new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Riyadh'}).format(new Date(time)):'';
             if(section.dataset.factoryHistory==='responses'){entry.append(paragraph(`${row.response_mode==='FACTORY_REVISION'?'Confirmation revised':'Response submitted'} · ${formatted}`,'strong'));for(const line of row.lines||[])entry.append(paragraph(`PO Line ${line.line_number||line.purchase_order_line_id}: Confirmed ${line.old_confirmed_qty} → ${line.new_confirmed_qty}; ETA ${line.old_eta||'—'} → ${line.new_eta||'—'}`));}

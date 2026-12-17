@@ -37,7 +37,9 @@
   const status=document.createElement('p');status.id='apexFacetStatus';status.className='facet-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.hidden=true;
   const showStatus=(message,retry=false)=>{
     if(!status.isConnected){const control=controls().find(isVisible);const anchor=control?.closest('.apex-collapsible-body,form,.ar-filter');if(anchor)anchor.append(status);}
-    status.textContent=message;status.hidden=!message;if(retry){const button=document.createElement('button');button.id='apexFacetRetry';button.type='button';button.className='btn btn-secondary btn-small';button.textContent='Retry';button.onclick=()=>refresh(true);status.append(' ',button);}
+    status.textContent=message;status.hidden=!message;
+    if (message === 'Loading…' && window.ApexModuleLoading) status.replaceChildren(window.ApexModuleLoading.localCard());
+    if(retry){const button=document.createElement('button');button.id='apexFacetRetry';button.type='button';button.className='btn btn-secondary btn-small';button.textContent='Retry';button.onclick=()=>refresh(true);status.append(' ',button);}
   };
   const parameters=current=>{
     const params=new URLSearchParams(location.search);
@@ -64,6 +66,7 @@
     const replaced=current.length!==lastControls.size||current.some(el=>!lastControls.has(el));lastControls=new Set(current);
     const params=parameters(current),signature=params.toString();if(!force&&signature===last&&(!replaced||signature===pending))return;
     last=signature;controller?.abort();controller=new AbortController();const turn=++serial;pending=signature;
+    if (level >= 0) showStatus('Loading…');
     try{
       const data=await read((configured?.dataset.smartFilterUrl||location.pathname)+'?'+signature,{signal:controller.signal});
       if(!data?.ok||!data.options)throw new Error(data?.message||'Filter choices could not be refreshed.');
@@ -97,7 +100,7 @@
       document.dispatchEvent(new CustomEvent('apex:facets-updated',{detail:{metadataOnly:true,hasMatches:data.has_matches,endpoint}}));
       if(pruned){last='';timer=setTimeout(()=>refresh(),0);}
     }catch(error){if(turn===serial&&error.name!=='AbortError'){last='';showStatus('Filter choices could not be refreshed. Your selections are retained.',true);}}
-    finally{applying=false;if(turn===serial)pending='';}
+    finally{applying=false;if(turn===serial){pending='';if(status.querySelector('.apex-data-panel'))showStatus('');}}
   };
   const check=()=>{if(document.hidden)return;if(controls().some(isVisible))void refresh();else if(pending){serial++;controller?.abort();pending='';last='';showStatus('');}};
   const changed=event=>{

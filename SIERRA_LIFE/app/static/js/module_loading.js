@@ -15,9 +15,11 @@
   const returnButton = document.getElementById('apexModuleLoadingReturn');
   const loginLink = document.getElementById('apexModuleLoadingLogin');
   const artwork = overlay.querySelector('.apex-data-art');
+  const progress = overlay.querySelector('.apex-data-progress');
+  clearTimeout(window.APEX_BOOT_DEADLINE);
   const tasks = new Map(), keys = new Map(), groups = new WeakMap();
   let serial = 0, domReady = false, initialComplete = false, navigation = null;
-  let showTimer = null, initialTimer = null, navigationTimer = null, retry = null;
+  let initialTimer = null, navigationTimer = null, retry = null;
   let suspended = Boolean(html.dataset.workspaceTransition === 'pending');
   let priorInert = content.inert, blockedByUs = false;
   const label = value => String(value || cfg.label || 'ERP').replace(/\s+/g, ' ').trim().slice(0, 110);
@@ -45,21 +47,19 @@
     content.setAttribute('aria-busy', value ? 'true' : 'false');
   }
   function hide() {
-    clearTimeout(showTimer); showTimer = null;
-    clearTimeout(window.APEX_MODULE_LOADING_SHOW);
     overlay.hidden = true; overlay.classList.remove('is-error', 'is-navigating');
     delete html.dataset.moduleLoading; delete html.dataset.moduleLoadingLocal;
     setBlocked(false);
   }
   function showLoading(name, navigationMode = false) {
     if (workspaceBusy()) { hide(); return; }
-    if(!navigationMode&&content.dataset.auroraRenderStage==='preparing'){hide();return;}
     const selected = label(name);
     title.textContent = `Preparing ${dataLabel(selected)}…`;
     message.textContent = navigationMode ? 'Loading the selected page. You can choose another module above.' : 'Loading the information needed for this page.';
     overlay.classList.remove('is-error'); overlay.classList.toggle('is-navigating', navigationMode); retry = null;
     retryButton.hidden = true; loginLink.hidden = true; returnButton.hidden = !navigationMode;
     overlay.hidden = false; html.dataset.moduleLoading = 'loading';
+    returnButton.textContent = 'Stay Here';
     setBlocked(true);
     emit('loading', {label: selected, navigation: navigationMode});
   }
@@ -73,14 +73,17 @@
   }
   function showFailure(task) {
     if (workspaceBusy()) { hide(); return; }
-    clearTimeout(showTimer); clearTimeout(window.APEX_MODULE_LOADING_SHOW);
+
     const info = failureInfo(task.error, task.label);
     title.textContent = info.title; message.textContent = info.message;
     overlay.hidden = false; overlay.classList.remove('is-navigating'); overlay.classList.add('is-error'); html.dataset.moduleLoading = 'loading';
     retry = typeof task.retry === 'function' ? task.retry : null;
     retryButton.hidden = !retry || info.status === 401 || info.status === 403;
     loginLink.hidden = info.status !== 401; loginLink.href = cfg.loginUrl;
-    returnButton.hidden = !navigation;
+    delete html.dataset.moduleLoadingLocal;
+    returnButton.hidden = info.status === 401;
+    returnButton.textContent = navigation && !navigation.write ? 'Stay Here' : 'Return to Home';
+    window.ApexLoadingPhase?.('failed');
     setBlocked(true); emit('failed', {label: task.label, status: info.status});
   }
   function refresh() {
@@ -92,18 +95,37 @@
     const required = activeEssential();
     const failed = required.find(task => task.state === 'failed');
     if (failed) { showFailure(failed); return; }
-    if (!domReady || required.length) {
-      // Interaction is gated immediately; the reveal threshold only decides
-      // whether the visual indicator is needed for this particular load.
-      setBlocked(content.dataset.auroraRenderStage!=='preparing');
-      if (html.dataset.moduleLoading === 'loading') showLoading(cfg.label);
-      else if (!showTimer) showTimer = setTimeout(() => {showTimer = null; if (!domReady || activeEssential().length) showLoading(cfg.label);}, Math.max(0, 120 - (performance.now() - (window.APEX_MODULE_LOADING_STARTED || 0))));
+    if (window.APEX_VISIT_REPLACEMENT || !domReady || required.length ||
+        content.dataset.auroraRenderStage === 'preparing') {
+      if (overlay.hidden || overlay.classList.contains('is-error') || overlay.classList.contains('is-navigating')) showLoading(cfg.label);
+      else setBlocked(true);
       return;
     }
-    hide(); clearTimeout(initialTimer);
-    if (!initialComplete) { initialComplete = true; emit('ready', {label: cfg.label, elapsed: performance.now() - (window.APEX_MODULE_LOADING_STARTED || performance.now())}); }
+    hide();
+    clearTimeout(initialTimer);
+    if (!initialComplete) {
+      initialComplete = true;
+      window.ApexLoadingPhase?.('ready');
+      emit('ready', {label: cfg.label, elapsed: performance.now() - (window.APEX_MODULE_LOADING_STARTED || performance.now())});
+    }
   }
-  document.addEventListener('apex:register-ready',refresh);
+  document.addEventListener('apex:register-ready', refresh);
+  document.addEventListener('apex:register-failed', event => {
+    const task = begin({key: 'register-layout', essential: true, retry: cfg.method === 'GET' ? () => location.reload() : null});
+    task.fail(new Error(event.detail?.message || 'The register could not be prepared.'));
+  });
+  // Local cards use the same graphic and progress animation without duplicating
+  // document IDs or blocking controls outside their own results area.
+  function localCard(name, compact = false) {
+    const node = document.createElement(compact ? 'span' : 'div');
+    node.className = compact ? 'apex-data-panel apex-data-lookup' : 'apex-data-panel';
+    node.setAttribute('role', 'status');
+    const copy = document.createElement('span');
+    copy.className = 'apex-preview-label';
+    copy.textContent = 'Preparing ' + dataLabel(label(name)) + '…';
+    node.append(artwork.cloneNode(true), copy, progress.cloneNode(true));
+    return node;
+  }
   function hostFor(value) {
     let host = value instanceof Element ? value : null;
     const visible = node => node && node.getClientRects().length && !node.closest('[hidden]');
@@ -116,11 +138,15 @@
   }
   function localGroup(host) {
     let group = groups.get(host);
-    if (group) return group;
+    if (group) {
+      if (group.node.parentElement !== host) host.prepend(group.node);
+      return group;
+    }
     const node = document.createElement('div'); node.className = 'apex-data-local'; node.hidden = true;
     node.setAttribute('role', 'status'); node.setAttribute('aria-live', 'polite');
     node.append(artwork.cloneNode(true));
     const copy = document.createElement('span'); copy.className = 'apex-data-local-copy'; node.append(copy);
+    node.append(progress.cloneNode(true));
     const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn-secondary'; button.textContent = 'Retry'; button.hidden = true; node.append(button);
     const table = host.matches('.table-wrap,[data-module-loading-table]');
     if (table) host.classList.add('apex-data-table-busy');
@@ -147,9 +173,9 @@
       group.retry = typeof failed.retry === 'function' && ![401, 403].includes(info.status) ? failed.retry : null;
       group.button.hidden = !group.retry; group.node.hidden = false;
     } else {
-      group.copy.textContent = `${rows[rows.length - 1].updating ? 'Updating' : 'Preparing'} ${dataLabel(rows[rows.length - 1].label)}…`;
+      group.copy.textContent = 'Preparing ' + dataLabel(rows[rows.length - 1].label) + '…';
       group.button.hidden = true; group.retry = null;
-      if (rows.some(task => performance.now() - task.started >= 120)) group.node.hidden = false;
+      group.node.hidden = false;
     }
   }
   function begin(options = {}) {
@@ -158,10 +184,10 @@
     const id = ++serial;
     const task = {id, key, state: 'pending', label: label(options.label), essential: options.essential === true && !initialComplete,
       retry: options.retry, updating: Boolean(options.updating), started: performance.now(), group: null, error: null};
-    let timer = null, visibleTimer = null;
+    let timer = null;
     const finish = state => {
       if (task.state !== 'pending' && state !== 'cancelled') return;
-      task.state = state; clearTimeout(timer); clearTimeout(visibleTimer);
+      task.state = state; clearTimeout(timer);
       if (state === 'done' || state === 'cancelled') {
         task.group?.tasks.delete(task); tasks.delete(id);
         if (key && keys.get(key) === handle) keys.delete(key);
@@ -188,8 +214,6 @@
       }, Math.max(1000, Number(options.timeoutMs) || 45000));
     } else {
       task.group = localGroup(hostFor(options.host)); task.group.tasks.add(task);
-      if (options.immediate) {task.group.node.hidden = false;task.group.node.classList.add('apex-data-reveal');}
-      visibleTimer = setTimeout(() => refreshGroup(task.group), 120);
     }
     refreshGroup(task.group); refresh();
     return handle;
@@ -210,28 +234,30 @@
     return 'ERP';
   }
   function endNavigation() {
-    clearTimeout(navigationTimer); clearTimeout(showTimer); navigationTimer = null; showTimer = null; navigation = null; refresh();
+    clearTimeout(navigationTimer); navigationTimer = null; navigation = null;
+    delete window.APEX_PENDING_METHOD; delete window.APEX_VISIT_REPLACEMENT;
+    refresh();
   }
   function navigationError(error) {
     if (!navigation) return;
-    clearTimeout(navigationTimer); clearTimeout(showTimer); showTimer = null;
+    clearTimeout(navigationTimer);
     navigation.error = error; showFailure(navigation);
   }
   function startNavigation(url, name, local = false) {
     if (workspaceBusy()) return;
     navigation?.localTask?.cancel();
-    clearTimeout(navigationTimer); clearTimeout(showTimer); showTimer = null; hide();
+    clearTimeout(navigationTimer); hide();
+    window.APEX_PENDING_METHOD = 'GET';
     const generation = ++serial;
     navigation = {url: url.href, label: name, generation, error: null,
       retry: () => { const destination = navigation?.url; if (!destination) return; startNavigation(new URL(destination), name, local); if (navigator.onLine) location.assign(destination); else navigationError(Object.assign(new Error('Network unavailable.'), {code: 'NETWORK'})); }};
     if (!navigator.onLine) {navigationError(Object.assign(new Error('Network unavailable.'), {code: 'NETWORK'})); return;}
     // Native navigation can pause JS timers while waiting for the document.
     // Mount synchronously, without delaying or issuing a second document
-    // request. Destination rendering and optional read indicators still use
-    // the short reveal threshold; neither has a minimum display duration.
+    // request. There is no minimum display duration.
     if (local) {
       html.dataset.moduleLoadingLocal = 'true';
-      const host = content.querySelector('.table-wrap') || content;
+      const host = hostFor(content);
       navigation.localTask = begin({host, label: name, key: 'native-page', updating: true, immediate: true});
     } else showLoading(name, true);
     navigationTimer = setTimeout(() => {
@@ -249,8 +275,6 @@
     if (!url || navigation || workspaceBusy() || isDownloadDestination(url)) return;
     const selected = label(name || destinationLabel(url));
     if (!stay) return startNavigation(url, selected); // Explicit, same-frame GET reload.
-    clearTimeout(showTimer); showTimer = null;
-    clearTimeout(window.APEX_MODULE_LOADING_SHOW);
     const visit = {label: selected, stay};
     navigation = visit;
     showLoading(selected, true);
@@ -272,7 +296,54 @@
     if (isDownloadDestination(url)) return false;
     return true;
   }
+  // Observe native navigations, including script replacements, refresh and
+  // history traversal. The browser retains control of the request and history.
+  const observe = window.navigation;
+  function submitting() {
+    clearTimeout(navigationTimer);
+    navigation?.localTask?.cancel();
+    const visit = navigation = {label: cfg.label, write: true};
+    window.APEX_PENDING_METHOD = 'POST';
+    showLoading(cfg.label, true);
+    returnButton.hidden = true;
+    message.textContent = 'Waiting for the server to confirm your submission.';
+    navigationTimer = setTimeout(() => {
+      if (navigation === visit) navigationError(new Error('Confirmation is delayed. Check the record before submitting again.'));
+    }, 45000);
+  }
+  function cancelVisit(visit) {
+    if (navigation !== visit || visit.stay) return;
+    visit.localTask?.cancel();
+    endNavigation();
+  }
+  function replacing(url) {
+    const dest = sameOrigin(url);
+    if (dest && !navigation && !isDownloadDestination(dest)) startNavigation(dest, destinationLabel(dest));
+  }
+  observe?.addEventListener('navigate', event => {
+    if (event.defaultPrevented || event.destination.sameDocument || event.downloadRequest != null ||
+        event.hashChange || workspaceBusy() || navigation?.stay) return;
+    const url = sameOrigin(event.destination.url);
+    const source = event.sourceElement;
+    if (!url || isDownloadDestination(url) ||
+        source?.closest?.('[download],[data-module-loading="off"],[data-erp-download],[data-excel-download],[data-workspace-switch]')) return;
+    const write = !!event.formData || (event.navigationType === 'reload' && cfg.method !== 'GET');
+    if (write) submitting();
+    else if (navigation?.url !== url.href || navigation.error) {
+      const sameList = url.pathname === location.pathname && url.search !== location.search &&
+        (source?.closest?.('form,.pagination,.pagination-row,.pager,[data-pagination]') ||
+         [...url.searchParams.keys()].some(k => /^(?:page|per_page|q|search|sort|direction|filter|order)$/.test(k)));
+      startNavigation(url, destinationLabel(url, source), Boolean(sameList));
+    }
+    const visit = navigation;
+    if (!visit) return;
+    event.signal.addEventListener('abort', () => cancelVisit(visit), {once:true});
+    queueMicrotask(() => { if (event.defaultPrevented) cancelVisit(visit); });
+  });
+  // Older browsers without a Navigation API retain ordinary click and form handling.
+
   window.addEventListener('click', event => {
+    if (observe && navigator.onLine) return;
     if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || workspaceBusy()) return;
     const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
     if (!link || link.closest('#apexModuleLoading')) return;
@@ -282,7 +353,14 @@
     startNavigation(url, destinationLabel(url, link), local);
   });
   window.addEventListener('submit', event => {
+    if (observe && navigator.onLine) return;
     const form = event.target;
+    if (!event.defaultPrevented && form instanceof HTMLFormElement && form.method === 'post' && !workspaceBusy()
+        && (!form.target || form.target === '_self') && !form.matches('[data-excel-download],[data-erp-download],[data-module-loading="off"]')) {
+      const action = sameOrigin(form.action);
+      if (action && !isDownloadDestination(action)) submitting();
+      return;
+    }
     if (event.defaultPrevented || !(form instanceof HTMLFormElement) || (form.method || 'get').toLowerCase() !== 'get' || form.target && form.target !== '_self' || workspaceBusy()) return;
     const url = sameOrigin(event.submitter?.formAction || form.action || location.href); if (!url) return;
     if (form.matches('[data-module-loading="off"],[data-excel-download],[data-erp-download]')) return;
@@ -299,17 +377,18 @@
   });
   window.addEventListener('offline', () => {
     if (!navigation) return;
-    if (!navigation.stay) window.stop();
+    if (!navigation.stay && !navigation.write) window.stop();
     navigation.localTask?.cancel(); navigationError(Object.assign(new Error('Network unavailable.'), {code: 'NETWORK'}));
   });
-  window.addEventListener('pagehide', () => {clearTimeout(navigationTimer); clearTimeout(showTimer);});
+  window.addEventListener('pagehide', () => {clearTimeout(navigationTimer);});
   window.addEventListener('pageshow', event => {
     if (!event.persisted) return;
     navigation?.localTask?.cancel(); endNavigation();
   });
   retryButton.addEventListener('click', () => {const action = retry; if (action) {showLoading(navigation?.label || cfg.label, Boolean(navigation));action();}});
   returnButton.addEventListener('click', () => {
-    if (navigation?.stay) return navigation.stay();
+    if (!navigation || navigation.write) { location.assign(cfg.homeUrl); return; }
+    if (navigation.stay) return navigation.stay();
     window.stop(); navigation?.localTask?.cancel(); endNavigation();
   });
   window.addEventListener('apex:workspace-transition-start', () => {
@@ -320,10 +399,18 @@
     suspended = false; refresh(); for (const task of tasks.values()) if (task.group) refreshGroup(task.group);
   });
   window.addEventListener('apex:workspace-access-revoked', () => {suspended = true; hide();});
-  window.ApexModuleLoading = Object.freeze({begin, tabTransition,
-    ready() {return domReady && !activeEssential().length && !navigation;},
-    getState() {return {label: navigation?.label || cfg.label, phase: navigation?.error || activeEssential().some(task => task.state === 'failed') ? 'failed' : (navigation || !domReady || activeEssential().length) ? 'loading' : 'ready', essential: activeEssential().map(task => ({key: task.key, state: task.state})), visible: !overlay.hidden, suspended: workspaceBusy()};},
+  window.ApexModuleLoading = Object.freeze({begin, tabTransition, localCard, replacing,
+    ready() {return initialComplete && !workspaceBusy() && !activeEssential().length && !navigation;},
+    getState() {return {label: navigation?.label || cfg.label, phase: navigation?.error || activeEssential().some(task => task.state === 'failed') ? 'failed' : (navigation || !initialComplete || activeEssential().length) ? 'loading' : 'ready', essential: activeEssential().map(task => ({key: task.key, state: task.state})), visible: !overlay.hidden, suspended: workspaceBusy()};},
   });
+  // Existing modal owners still control visibility, cancellation and errors.
+  // Replace only their status contents and leave form controls untouched.
+  for (const panel of content.querySelectorAll('.modal-loading[id$="Loading"],#deliveryConnectionsLoading,#opsLineEditorLoading,#invoiceFullDetailLoading,#shipmentCommentsLoading,#dnManageLoading,#warehouseMapLoading,#designerLoading')) {
+    if (panel.querySelector('button,input,select,textarea,a')) continue;
+    panel.dataset.apexReadPanel = '';
+    panel.classList.remove('apex-preview-skeleton');
+    panel.replaceChildren(localCard());
+  }
   const componentFailure = () => {
     if (!window.APEX_MODULE_LOADING_ERROR) return;
     const task = begin({key: 'module-component', essential: true, retry: cfg.method === 'GET' ? () => location.reload() : null});
@@ -334,7 +421,10 @@
   const finishDom = () => {
     // Defer/module scripts and their synchronous initial renders finish before
     // DOMContentLoaded. Required async components register begin(essential:true).
-    domReady = true; requestAnimationFrame(refresh);
+    requestAnimationFrame(() => {
+      domReady = true;
+      refresh();
+    });
   };
   // This script is deferred. "interactive" still permits later deferred
   // page scripts to be downloading/executing; it is not usable-page readiness.

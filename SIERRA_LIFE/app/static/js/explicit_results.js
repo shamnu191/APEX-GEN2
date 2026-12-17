@@ -105,7 +105,7 @@
     const actor=document.body.dataset.workspaceUserId||'',workspace=document.body.dataset.workspace||'healthcare';
     const y=scrollY,x=scrollX,host=active.host;
     lastError?.remove();lastError=null;host.setAttribute('aria-busy','true');
-    const task=window.ApexModuleLoading?.begin({host,key:'explicit-results',label:'Results',updating:true,immediate:true});
+    const task=window.ApexModuleLoading?.begin({host,key:'explicit-results',updating:true,immediate:true});
     let timedOut=false;const timeout=setTimeout(()=>{timedOut=true;ownController.abort();},45000);
     try{
       const response=await fetch(url.href,{credentials:'same-origin',cache:'no-store',redirect:'error',signal:ownController.signal,erpSkipLoading:true,headers:{Accept:'text/html','X-Requested-With':'XMLHttpRequest','X-APEX-Results':'explicit','X-APEX-Cards-Only':cardsOnly?'1':'0'}});

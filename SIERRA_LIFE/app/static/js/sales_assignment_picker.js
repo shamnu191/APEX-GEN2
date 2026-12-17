@@ -54,7 +54,7 @@
       if (select.disabled) return;
       controller?.abort(); controller = new AbortController(); const ownId = ++requestId;
       const parentAtSearch = kind === 'medrep' ? (peer()?.value || '') : '';
-      busy = true; status.textContent = 'Searching…'; results.replaceChildren(); syncButtons();
+      busy = true; status.replaceChildren(window.ApexModuleLoading?.localCard('Sales Accounts', true) || 'Searching…'); results.replaceChildren(); syncButtons();
       try {
         const url = new URL(select.dataset.salesSearchUrl, location.origin);
         url.searchParams.set('field', kind); url.searchParams.set('q', committed); url.searchParams.set('page', String(requestedPage));

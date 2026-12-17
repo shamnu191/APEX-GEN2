@@ -54,7 +54,7 @@
     preview.replaceChildren();
     const loading = document.createElement('p');
     loading.className = 'entry-list-feedback';
-    loading.textContent = 'Loading entry…';
+    loading.replaceChildren(window.ApexModuleLoading?.localCard() || 'Loading entry…');
     preview.append(loading);
     try {
       const response = await fetch(card.dataset.previewUrl, {

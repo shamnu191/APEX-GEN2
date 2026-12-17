@@ -46,7 +46,7 @@
   const canSave = () => edit() && !S.dirty && !plan()?.requires_recalculation && positive(plan()?.pending_count);
   const disabled = value => value?' disabled':'';
   const checked = value => value?' checked':'';
-  const inlineLoading = text => `<div class="aa-inline-loading"><span class="aa-spinner" aria-hidden="true"></span>${esc(text)}</div>`;
+  const inlineLoading = text => window.ApexModuleLoading?.localCard().outerHTML || `<div class="aa-inline-loading"><span class="aa-spinner" aria-hidden="true"></span>${esc(text)}</div>`;
 
   function notify(message, tone='error') { const n=$('aa298Message');n.textContent=message||'';n.dataset.tone=tone;n.hidden=!message; }
   function toast(title,message='',href='') {

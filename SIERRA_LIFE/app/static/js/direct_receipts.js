@@ -215,7 +215,7 @@
       pager.hidden=true;
       status.textContent=tr('Loading Items…','تحميل الأصناف…');
       results.hidden=false;
-      results.innerHTML='<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Items…</span></div>';
+      results.innerHTML=window.ApexModuleLoading?.localCard('Items',true).outerHTML || '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Items…</span></div>';
       if(prev)prev.disabled=true;if(next)next.disabled=true;
       try{
         const target=new URL(form.dataset.itemLookupUrl,document.baseURI);

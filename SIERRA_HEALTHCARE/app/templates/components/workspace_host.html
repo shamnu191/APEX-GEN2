@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% include 'components/app_icons.html' %}
+  <title>{{ page_title }}</title>
+  <style>
+    {{ loading_css|safe }}
+    body{margin:0;overflow:hidden;background:#eff5f7;font-family:Inter,"Segoe UI",Arial,sans-serif}
+    body>iframe{position:absolute;inset:0;width:100%;height:100%;border:none}
+    body>iframe[inert]{visibility:hidden;opacity:0;pointer-events:none}
+    #apexHostLoading{position:fixed;inset:0;z-index:10;background:#eff5f7}
+    #apexHostLoading[hidden]{display:none}
+    #apexHostLoading .apex-module-loader{inset:0}
+    .apex-data-actions a,.apex-data-actions button{color:#00765f;border:1px solid #bfdad5;background:#fff;border-radius:7px;font:600 13px "Segoe UI",sans-serif;padding:9px 13px;cursor:pointer;text-decoration:none}
+    @media(prefers-color-scheme:dark){ #apexHostLoading{--apex-bg:#111f2a;--apex-text:#e0f1f5;--apex-text-muted:#adc0cb;--apex-surface:#1a2c38}}
+  </style>
+</head>
+<body>
+  <div id="apexHostLoading" data-method="{{ method }}" data-home="{{ home_url }}">
+    {% include 'components/module_loading.html' %}
+  </div>
+  <script>
+  // This first paint and the recovery links must work even without the tab host.
+  window.ApexDocumentCover = (() => {
+    const byId = id => document.getElementById('apexModuleLoading' + id);
+    const box = document.getElementById('apexHostLoading');
+    const original = byId('Title').textContent;
+    const action = byId('Return');
+    let deadline;
+    action.textContent = 'Return to Home';
+    action.onclick = () => location.assign(box.dataset.home);
+    byId('Retry').onclick = () => location.replace(location.href);
+    function fail(message) {
+      clearTimeout(deadline);
+      box.hidden = false;
+      byId('').classList.add('is-error');
+      byId('Title').textContent = 'Unable to open this page';
+      byId('Message').textContent = message || 'Check your connection and try again.';
+      byId('Retry').hidden = box.dataset.method !== 'GET';
+      action.hidden = false;
+    }
+    function show(label, method) {
+      clearTimeout(deadline);
+      if (method) box.dataset.method = method;
+      byId('').classList.remove('is-error');
+      byId('').hidden = box.hidden = false;
+      byId('Title').textContent = label || original;
+      byId('Message').textContent = 'Loading the information needed for this page.';
+      byId('Retry').hidden = action.hidden = true;
+      deadline = setTimeout(() => fail('Preparation took too long. Check the connection before continuing.'), 45000);
+    }
+    function hide() {clearTimeout(deadline); box.hidden = true;}
+    show();
+    return Object.freeze({show, hide, fail});
+  })();
+  </script>
+  <script id="apexFirstPage" type="application/json">{{ first_page|safe }}</script>
+  <script src="{{ host_script }}" defer onerror="ApexDocumentCover.fail('The workspace controls could not be downloaded.')"></script>
+</body>
+</html>

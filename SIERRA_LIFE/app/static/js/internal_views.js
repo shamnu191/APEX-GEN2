@@ -80,7 +80,10 @@
     replacing=true;
     // Stop deferred results and previews while replacing a retired history entry.
     if(!window.ApexListVisit)window.ApexListVisit=Object.freeze({current:false,replacing:true});
-    document.documentElement.style.visibility='hidden';
+    // Keep the branded presentation visible while replacing a retired visit.
+    document.documentElement.dataset.moduleLoading='loading';
+    window.APEX_VISIT_REPLACEMENT = true;
+    window.ApexModuleLoading?.replacing?.(url);
     location.replace(url);
   }
   // A traversal can jump over several documents, including an old entry

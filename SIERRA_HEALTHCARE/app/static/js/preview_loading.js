@@ -6,7 +6,7 @@
   const states = new WeakMap(), active = new Set();
   const workspace = () => document.body.dataset.workspace || 'healthcare';
   const identity = () => `${workspace()}:${document.body.dataset.workspaceUserId || ''}`;
-  const skeletonHTML = () => '<div class="apex-preview-skeleton" role="status" aria-live="polite"><span class="apex-preview-label">Loading selected record…</span><span class="apex-preview-bar title" aria-hidden="true"></span><span class="apex-preview-bar" aria-hidden="true"></span><span class="apex-preview-bar" aria-hidden="true"></span><span class="apex-preview-grid" aria-hidden="true"><i></i><i></i><i></i></span><span class="apex-preview-bar" aria-hidden="true"></span><span class="apex-preview-bar" aria-hidden="true"></span></div>';
+  const skeletonHTML = () => window.ApexModuleLoading?.localCard().outerHTML || '<div role="status">Loading selected record…</div>';
   const ownURL = value => {
     const url = new URL(value, location.href);
     if (url.origin !== location.origin || url.pathname.replace(/\/$/, '') !== location.pathname.replace(/\/$/, '') || !/^https?:$/.test(url.protocol)) throw Error('The selected preview URL does not match this module/workspace. Check the deployed source and proxy configuration.');
