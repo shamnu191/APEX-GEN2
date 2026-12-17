@@ -133,32 +133,18 @@ def bootstrap(user, current_endpoint=None, *, modules=None):
     # document. Do not retrieve the shortcut rows or send a separate browser
     # version probe for every page. A metadata failure leaves navigation usable.
     saved_versions = None
-    initial_tabs = None
     home = request.endpoint == "home.dashboard" if has_request_context() else False
     pins = []
     if modules is not None:
         try:
             with db.session.connection().begin_nested():
-                # Read the safe tab layout only on the outer document, never on
-                # tab loads or switches. The dashboard owner may exist before
-                # a user has saved their first shortcut.
-                outer = request.headers.get("Sec-Fetch-Dest") == "document"
                 query = select(
                     UserQuickModulesPreference.shortcuts_version,
                     UserQuickModulesPreference.position_version,
                     *([UserQuickModulesPreference.launcher_pins] if home else []),
                 ).where(UserQuickModulesPreference.user_id == user.id,
                     UserQuickModulesPreference.workspace_key == current_workspace())
-                if outer:
-                    from SIERRA_LIFE.app.modules.home.models import UserDashboardLayout
-                    from sqlalchemy import true
-                    shortcuts = query.subquery()
-                    prefs = select(UserDashboardLayout.ui_preferences["workspace_tabs"].label("tabs")).where(
-                        UserDashboardLayout.user_id == user.id).subquery()
-                    query = select(shortcuts, prefs.c.tabs).select_from(shortcuts.join(prefs, true(), full=True))
                 row = db.session.execute(query).one_or_none()
-                if outer and row:
-                    initial_tabs = row.tabs
                 if home and row:
                     keys = {module["key"] for module in modules}
                     pins = [key for key in (row.launcher_pins or []) if key in keys]
@@ -168,7 +154,8 @@ def bootstrap(user, current_endpoint=None, *, modules=None):
     return {
         **({"pins": pins} if home else {}),
         "saved_versions": saved_versions,
-        **({"workspace_tabs": initial_tabs} if initial_tabs is not None else {}),
+        "tab_hubs": [{"key": m["key"], "name": m["name"], "url": m["landing_url"]}
+                     for m in (modules or ()) if not m["single"] and m.get("landing_url")],
         "cache_schema": 2,
         # This revision is public UI metadata, never a session credential. A
         # global signout/password change advances it in the existing login flow.

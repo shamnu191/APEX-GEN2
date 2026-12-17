@@ -182,17 +182,55 @@ def select_fefo(item_id, quantity, *, warehouse_id=None, exclude_preparation_id=
     return [dict(by_id[identity], quantity=qty) for _, identity, qty in shares]
 
 
-def assert_release_available(plan, positions):
-    ids = [int(step.position_id) for step in plan]
+class HoldingReviewChanged(HoldingError):
+    """Reject a stale review even when a smaller requested release would still fit."""
+
+
+def booked_quantities(ids):
+    """Current bookings for accepted pool claims, grouped by exact source position.
+
+    An accepted claim has already left the pool in the same transaction as its
+    booking. Never deduct it again or infer it from unrelated stock on the rack.
+    """
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
+        CeliacResponseAllocation as Claim, CeliacResponsePreparation as Prep,
+        DeliveryRequestOfferAllocationLine as Allocation, DeliveryRequestOfferLine as OfferLine)
+    from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking as Booking
+    if not ids:
+        return {}
+    return {int(pid): int(quantity) for pid, quantity in db.session.execute(
+        select(Claim.holding_position_id, func.sum(Claim.quantity))
+        .join(Prep, Prep.id == Claim.preparation_id)
+        .join(Allocation, Allocation.id == Claim.offer_allocation_id)
+        .join(OfferLine, and_(OfferLine.id == Allocation.offer_line_id, OfferLine.offer_id == Prep.offer_id))
+        .join(Booking, and_(Booking.source_delivery_request_line_id == OfferLine.delivery_request_line_id,
+                            Booking.source_workflow_cycle == Prep.workflow_cycle))
+        .where(Claim.holding_position_id.in_(ids), Claim.released_at.is_(None), Prep.status == 'ACCEPTED',
+               Booking.status == 'AWAITING_DELIVERY')
+        .group_by(Claim.holding_position_id))}
+
+
+def review_version(positions, claimed, booked):
+    from hashlib import sha256
+    values = sorted((int(p.id), int(p.holding_line_id), int(p.location_id), int(p.inventory_receipt_id),
+                     int(p.inventory_allocation_id), int(p.allocated_qty),
+                     int(claimed.get(p.id, 0)), int(booked.get(p.id, 0))) for p in positions)
+    return sha256(repr(values).encode('ascii')).hexdigest()
+
+
+def assert_release_available(plan, positions, reviewed):
+    ids = [int(p.id) for p in positions]
     claims = _claims('celiac_release_pending', position_ids=ids)
     claimed = dict(db.session.execute(select(claims.c.holding_position_id, claims.c.quantity)).all())
+    if reviewed != review_version(positions, claimed, booked_quantities(ids)):
+        raise HoldingReviewChanged('Holding quantities changed. Review the current balances before confirming again.')
     by_id = {int(p.id): p for p in positions}
     for step in plan:
-        if int(step.quantity) > int(by_id[step.position_id].allocated_qty) - int(claimed.get(step.position_id, 0)):
-            committed = int(claimed.get(step.position_id, 0))
-            free = int(by_id[step.position_id].allocated_qty) - committed
-            raise HoldingError(f'Holding position {step.position_id} has {committed:,} units committed to active Celiac responses; '
-                f'only {max(0, free):,} units can be released. Correct or cancel the dependent response allocation first.')
+        committed = int(claimed.get(step.position_id, 0))
+        free = int(by_id[step.position_id].allocated_qty) - committed
+        if int(step.quantity) > free:
+            raise HoldingError(f'Holding position {step.position_id} has {committed:,} units committed to active Celiac responses. '
+                f'Only {max(0, free):,} units can be released.')
 
 
 def pool_detail_quantities(holding_id, positions):

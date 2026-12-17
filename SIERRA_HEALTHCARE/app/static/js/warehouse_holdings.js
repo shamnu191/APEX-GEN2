@@ -7,7 +7,7 @@
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
   const base = root.dataset.baseUrl;
   const maxQty = 9223372036854775807n;
-  const celiacPositionDefinitions = /* apex-table-definitions */ [{"key":"warehouse.holdings.celiac_positions","module":"Warehouse","label":"Celiac Holding Batches and Locations","permissions":["warehouse_stock_holdings"],"workspaces":["healthcare"],"columns":[{"key":"batch","label":"Batch Number","default_width":120,"min_width":65,"wrap_allowed":false},{"key":"mfg_date","label":"MFG","default_width":100,"min_width":65,"wrap_allowed":false},{"key":"exp_date","label":"EXP","default_width":100,"min_width":65,"wrap_allowed":false},{"key":"location","label":"Original Location","default_width":190,"min_width":65,"wrap_allowed":true},{"key":"held_qty","label":"Held Qty","default_width":85,"min_width":65,"format":"number","default_alignment":"right"},{"key":"used_qty","label":"Qty Used","default_width":85,"min_width":65,"format":"number","default_alignment":"right"},{"key":"released_qty","label":"Released Qty","default_width":85,"min_width":65,"format":"number","default_alignment":"right"},{"key":"cancelled_qty","label":"Cancelled Qty","default_width":85,"min_width":65,"format":"number","default_alignment":"right"},{"key":"remaining_qty","label":"Qty Remaining","default_width":90,"min_width":65,"format":"number","default_alignment":"right"},{"key":"pending_qty","label":"Pending Qty","default_width":90,"min_width":65,"format":"number","default_alignment":"right"},{"key":"available_qty","label":"Available for Allocation","default_width":100,"min_width":65,"format":"number","default_alignment":"right"}],"render_context":{"kind":"modal","label":"Celiac Holding batch details","template":"warehouse_stock_holdings/list.html","scripts":["js/warehouse_holdings.js"],"blueprint":"warehouse_stock_holdings","endpoint":"warehouse_stock_holdings.list_holdings"},"submodule_id":"warehouse.holdings","submodule":"Celiac Holding"}];
+  const celiacPositionDefinitions = /* apex-table-definitions */ [{"key":"warehouse.holdings.celiac_positions","module":"Warehouse","label":"Celiac Holding Batches and Locations","permissions":["warehouse_stock_holdings"],"workspaces":["healthcare"],"columns":[{"key":"batch","label":"Batch Number","default_width":120,"min_width":65,"wrap_allowed":false},{"key":"mfg_date","label":"MFG","default_width":100,"min_width":65,"wrap_allowed":false},{"key":"exp_date","label":"EXP","default_width":100,"min_width":65,"wrap_allowed":false},{"key":"location","label":"Location","default_width":190,"min_width":65,"wrap_allowed":true},{"key":"held_qty","label":"Original Held","default_width":85,"min_width":65,"format":"number","default_alignment":"right"},{"key":"booked_qty","label":"Booked Qty","format":"number","default_alignment":"right","default_width":92,"min_width":65},{"key":"booking_status","label":"Booking Status","default_width":130,"min_width":80,"wrap_allowed":true},{"key":"used_qty","label":"Qty Used","default_width":85,"min_width":65,"format":"number","default_alignment":"right"},{"key":"released_qty","label":"Released Qty","default_width":85,"min_width":65,"format":"number","default_alignment":"right"},{"key":"cancelled_qty","label":"Cancelled Qty","default_width":85,"min_width":65,"format":"number","default_alignment":"right"},{"key":"remaining_qty","label":"Still Held","default_width":90,"min_width":65,"format":"number","default_alignment":"right"},{"key":"pending_qty","label":"Pending Claims","default_width":90,"min_width":65,"format":"number","default_alignment":"right"},{"key":"available_qty","label":"Remaining Unbooked","default_width":100,"min_width":65,"format":"number","default_alignment":"right"}],"render_context":{"kind":"modal","label":"Celiac Holding batch details","template":"warehouse_stock_holdings/list.html","scripts":["js/warehouse_holdings.js"],"blueprint":"warehouse_stock_holdings","endpoint":"warehouse_stock_holdings.list_holdings"},"submodule_id":"warehouse.holdings","submodule":"Celiac Holding"}];
   const celiacQuantityKeys = ['held_qty','used_qty','remaining_qty','pending_qty','available_qty','released_qty','cancelled_qty'];
   const state = {draft: new Map(), booking: null, bookingQuery: '', stockQuery: '', warehouse: '', stockRows: [], bookingRequest: 0, stockRequest: 0, createStep: 'booking', holding: null, kind: '', epoch: 0,
     counters: {}, busy: false, actionBusy: false, pendingCreate: null, pendingAction: null, historyKind: 'actions'};
@@ -51,7 +51,7 @@
       headers: {'Accept': 'application/json', ...(body ? {'Content-Type': 'application/json', 'X-CSRFToken': csrf} : {})},
       ...(body ? {body: JSON.stringify(body)} : {})});
     let data; try { data = await res.json(); } catch (_) { const e = new Error('The server response could not be verified. Retry the same saved request.'); e.uncertain = true; throw e; }
-    if (!res.ok || data.ok !== true) { const e = new Error(data.message || 'The request could not be completed.'); e.status = res.status; e.notApplied = data.not_applied === true; throw e; }
+    if (!res.ok || data.ok !== true) { const e = new Error(data.message || 'The request could not be completed.'); e.status = res.status; e.currentHolding = data.holding; e.notApplied = data.not_applied === true; throw e; }
     return data;
   }
   function open(id) { const m = $(id); m._focusReturn = document.activeElement; m.classList.add('open'); m.setAttribute('aria-hidden', 'false');
@@ -349,11 +349,11 @@
     if(booked&&h.invoices?.length){const connections=node('div',undefined,'whh-meta-wide');connections.id='whhConnectedInvoices';connections.append(node('dt','Connected Invoices'));const values=node('dd');h.invoices.forEach((invoice,index)=>{if(index)values.append(document.createTextNode(' · '));const link=node('a',invoice.number||invoice.invoice_number);link.id='whhInvoice_'+technical(invoice.id);link.href='/invoices/?selected_invoice='+encodeURIComponent(invoice.id);values.append(link);});connections.append(values);$('whhViewMeta').append(connections);}
     const statusBadge=$('whhViewStatus');if(statusBadge){statusBadge.textContent=h.status_label||h.status;statusBadge.dataset.status=h.status;}
     const warning=$('whhBookingWarning');warning.textContent=h.warning||(h.reservation_released&&BigInt(h.remaining)>0n?'Booking cancelled and its outstanding reservation released. Physical stock remains in Holding Area until an authorized return to storage.':'');warning.hidden=!warning.textContent;
-    const labels=celiac?[['held_qty','Held Qty'],['used_qty','Qty Used'],['remaining_qty','Qty Remaining'],['pending_qty','Pending Qty'],['available_qty','Available for Allocation'],['released_qty','Released Qty'],['cancelled_qty','Cancelled Qty']]:booked?[['original','Original Moved'],['released','Returned to Storage'],['transferred','Transferred'],['remaining','Remaining Holding']]:[['original','Original Held'],['released','Released'],['transferred','Transferred'],['cancelled','Cancelled'],['remaining','Remaining Held']];
+    const labels=celiac?[['held_qty','Original Held'],['used_qty','Used'],['booked_qty','Booked Qty'],['remaining_qty','Qty Remaining'],['pending_qty','Pending Qty'],['available_qty','Remaining Unbooked'],['released_qty','Released Qty'],['cancelled_qty','Cancelled Qty']]:booked?[['original','Original Moved'],['released','Returned to Storage'],['transferred','Transferred'],['remaining','Remaining Holding']]:[['original','Original Held'],['released','Released'],['transferred','Transferred'],['cancelled','Cancelled'],['remaining','Remaining Held']];
     const totals=$('whhViewTotals');if(totals){totals.replaceChildren();for(const [key,label] of labels){const metric=node('div');metric.id='whhTotal_'+key;metric.append(node('span',label),node('strong',qty(h[key])));totals.append(metric);}}
     if(h.cancel_reason)$('whhViewMeta').append(meta('Cancellation reason',h.cancel_reason,true));
     $('whhRegularDetailWrap').hidden=celiac;$('whhCeliacDetails').hidden=!celiac;if(celiac)renderCeliacHolding(h);
-    $('whhBalanceExplanation').textContent=celiac?'Qty Remaining = Held Qty − Qty Used − Released Qty − Cancelled Qty. Pending response commitments stay within Qty Remaining; only uncommitted stock is available for further allocation.':'Original = Released + Transferred + Cancelled + Remaining. Transfer Return uses the existing ERP workflow and does not recreate a consumed Holding reservation.';
+    $('whhBalanceExplanation').textContent=celiac?'Accepted bookings are included in Used. Remaining Unbooked equals stock still held less pending response claims.':'Original = Released + Transferred + Cancelled + Remaining. Transfer Return uses the existing ERP workflow and does not recreate a consumed Holding reservation.';
     const body=$('whhViewLines');body.replaceChildren();
     $('whhDetailCol_released').textContent=celiac?'Released / Accepted to Holding Area':booked?'Returned to Storage':'Released';
     $('whhDetailCol_original_held').textContent=booked?'Original Moved Qty':'Original Held Qty';
@@ -364,7 +364,15 @@
     });
     if(h.physical_ready===false)error('whhViewError','Legacy holding: Admin physical reconciliation is required before release, cancellation or transfer. No automatic deduction has been applied.');
     if(!h.balanced)error('whhViewError','Holding quantities require review. Mutations are disabled; no repair or backfill was attempted.');
-    $('whhRelease').hidden=celiac||!h.rights.release;$('whhRelease').textContent=booked?'Return to Storage':celiac?'Release Unused Holding':'Release to Inventory';$('whhCancel').hidden=celiac?!(h.rights.manage_celiac||h.rights.cancel||h.rights.release):!h.rights.cancel;$('whhTransfer').hidden=!h.rights.transfer;
+    const pdf=$('whhHoldingPdf');
+    pdf.hidden=!celiac||!h.pdf_url;
+    if(pdf.hidden)pdf.removeAttribute('href');else pdf.href=h.pdf_url;
+    $('whhRelease').hidden=!h.rights.release;
+    $('whhRelease').textContent=booked?'Return to Storage':celiac?'Release Holding':'Release to Inventory';
+    $('whhCancel').hidden=!h.rights.cancel;
+    $('whhCancel').disabled=celiac&&!h.can_cancel_all;
+    $('whhCancel').title=celiac?h.cancel_blocked_reason||'':'';
+    $('whhTransfer').hidden=!h.rights.transfer;
     let pending=null;try{pending=readPending(`action:${h.id}`);}catch(e){error('whhViewError',e.message);}
     $('whhRetryAction').hidden=!pending;
     const row=root.querySelector(`tr[data-holding-id="${CSS.escape(h.id)}"]`);if(row){
@@ -414,35 +422,51 @@
     search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();button.click();}});
     box.append(search,button,status);return box;
   }
-  function renderCeliacAction(kind){
-    const h=state.holding,isCancel=kind==='cancel',choosing=kind==='choose';state.kind=kind;
-    $('whhActionTitle').textContent=choosing?'Cancel Holding':isCancel?'Cancel Entire Remaining Holding':'Partial Release';
+  function renderCeliacAction(kind, previous=null){
+    const h=state.holding,isCancel=kind==='cancel';state.kind=kind;
+    $('whhActionTitle').textContent=isCancel?'Cancel Holding':'Release Holding';
     $('whhActionEyebrow').textContent=h.holding_ref+' · Celiac Holding';
-    $('whhActionExplanation').textContent='Release the logical reservation only. Physical stock stays at its original location. Previously used quantities and accepted delivery movements remain in history.';
+    $('whhActionExplanation').textContent=isCancel?'Cancel all remaining uncommitted quantities. Previously used stock and accepted bookings stay unchanged.':'Release the logical reservation only. Enter zero to skip a location. Accepted bookings are included in Used. Physical stock stays in place.';
     $('whhCeliacActionChoices').hidden=false;$('whhActionTableWrap').hidden=true;$('whhSplitNote').hidden=true;
-    $('whhCeliacActionTableWrap').hidden=choosing;$('whhActionForm').hidden=choosing;$('whhActionConfirm').hidden=choosing;
+    $('whhCeliacActionTableWrap').hidden=false;$('whhActionForm').hidden=false;$('whhActionConfirm').hidden=false;
     $('whhTransferDateLabel').hidden=true;$('whhTransferDate').required=false;
-    $('whhCeliacCancelAll').disabled=!h.rights.cancel||h.can_cancel_all===false;
-    $('whhCeliacPartialRelease').disabled=!h.rights.release||BigInt(h.available_qty||'0')===0n;
-    $('whhCeliacCancelAll').setAttribute('aria-pressed',String(isCancel));$('whhCeliacPartialRelease').setAttribute('aria-pressed',String(kind==='release'));
-    $('whhCeliacActionRestriction').textContent=h.cancel_blocked_reason||(BigInt(h.pending_qty||'0')>0n?`${qty(h.pending_qty)} units are committed. Full cancellation is unavailable; only ${qty(h.available_qty)} uncommitted units can be released.`:'Choose full cancellation or enter the exact quantities for a partial release.');
+    $('whhCeliacActionCol_release_qty').textContent=isCancel?'Cancel Qty':'Release Qty';
+    $('whhCeliacActionRestriction').textContent=isCancel?h.cancel_blocked_reason||'':'Remaining Unbooked excludes pending claims. Check the total below before confirming.';
     renderCommitments($('whhCeliacActionCommitments'),h);
     const body=$('whhCeliacActionLines');body.replaceChildren();
-    if(!choosing)for(const line of h.lines||[])for(const pos of line.positions||[]){
-      if(BigInt(pos.quantity||'0')<=0n)continue;
-      const remaining=BigInt(pos.quantity),free=BigInt(pos.release_available_qty??pos.available_qty??'0'),tr=node('tr'),item=node('td',line.item_name),cell=node('td'),after=node('td',qty(remaining),'numeric'),input=qtyInput();
+    for(const line of h.lines||[])for(const pos of line.positions||[]){
+      const remaining=BigInt(pos.quantity),free=BigInt(pos.release_available_qty);
+      const tr=node('tr'),item=node('td',line.item_name),cell=node('td'),after=node('td','','numeric'),input=qtyInput();
       tr.id='whhCeliacReleasePosition_'+technical(pos.id);item.append(node('small',line.item_code||''));
-      input.id='whhCeliacReleaseQty_'+technical(pos.id);input.dataset.lineId=String(line.id);input.dataset.positionId=String(pos.id);input.dataset.remaining=String(free);input.setAttribute('aria-label',`Release Qty ${line.item_name}, batch ${line.batch}, ${pos.location}`);
-      const saved=state.pendingAction?.body.lines?.find(row=>String(row.position_id)===String(pos.id));
-      input.value=isCancel?String(remaining):saved?.quantity||'';input.readOnly=isCancel;input.disabled=free===0n&&!isCancel;
-      if(isCancel)after.textContent='0';else if(saved)after.textContent=qty(remaining-BigInt(saved.quantity));
-      input.addEventListener('input',()=>{try{const value=digits(input.value,true);if(value>free)throw Error();after.textContent=qty(remaining-value);input.setAttribute('aria-invalid','false');}catch(_){after.textContent='Invalid Quantity';input.setAttribute('aria-invalid','true');}actionTotal();});
-      cell.append(input,node('small',`${qty(free)} releasable · ${qty(pos.pending_qty)} committed`));
-      tr.append(item,node('td',line.batch||'—'),node('td',pos.location||line.original_location),node('td',qty(remaining),'numeric'),cell,after);
-      const keys=['item','batch','location','remaining_qty','release_qty','remaining_after'];[...tr.children].forEach((element,index)=>element.dataset.layoutColumn=keys[index]);body.append(tr);
+      input.id='whhCeliacReleaseQty_'+technical(pos.id);input.dataset.lineId=String(line.id);input.dataset.positionId=String(pos.id);input.dataset.remaining=String(free);
+      input.setAttribute('aria-label',`${isCancel?'Cancel':'Release'} Qty ${line.item_name}, batch ${line.batch}, ${pos.location}`);
+      const submitted=state.pendingAction?.body.lines;
+      const saved=(submitted||previous||[]).find(row=>String(row.position_id)===String(pos.id));
+      const requested=submitted||previous?BigInt(saved?.quantity||0):free;
+      input.value=isCancel?String(remaining):String(!submitted&&requested>free?0n:requested);
+      input.readOnly=isCancel;input.disabled=free===0n;
+      const update=()=>{
+        try{
+          const value=digits(input.value,true);
+          if(value>free)throw Error();
+          after.textContent=qty(remaining-value);
+          after.append(node('small',qty(free-value)+' unbooked'));
+          input.setAttribute('aria-invalid','false');
+        }catch(_){after.textContent='Invalid quantity';input.setAttribute('aria-invalid','true');}
+      };
+      input.addEventListener('input',()=>{update();actionTotal();});update();
+      const held=node('td',qty(remaining),'numeric');
+      held.append(node('small','Original '+qty(pos.held_qty)),node('small','Used '+qty(pos.used_qty)));
+      item.append(node('small',`Released ${qty(pos.released_qty)} · Cancelled ${qty(pos.cancelled_qty)}`));
+      const bookings=node('td',qty(pos.booked_qty),'numeric');
+      bookings.append(node('small',pos.booking_status));
+      cell.append(input);
+      tr.append(item,node('td',line.batch),node('td',pos.location||line.original_location),held,bookings,node('td',qty(pos.pending_qty),'numeric'),node('td',qty(free),'numeric'),cell,after);
+      const keys=['item','batch','location','remaining_qty','booked_qty','pending_qty','release_available_qty','release_qty','remaining_after'];
+      [...tr.children].forEach((element,index)=>element.dataset.layoutColumn=keys[index]);body.append(tr);
     }
-    if(!choosing&&!body.children.length)emptyRow(body,'No remaining stock positions are available.',6);
-    $('whhActionConfirm').textContent=state.pendingAction?'Retry saved request':isCancel?'Confirm Cancellation':'Confirm Partial Release';
+    if(!body.children.length)emptyRow(body,'No remaining stock positions are available.',9);
+    $('whhActionConfirm').textContent=state.pendingAction?'Retry saved request':isCancel?'Confirm Cancellation':'Confirm Release';
     lockForm('whhAction',!!state.pendingAction,'whhActionConfirm');actionTotal();window.ApexTableViewport?.refresh();
   }
   function openCeliacAction(requested){
@@ -450,13 +474,11 @@
     try{
       state.pendingAction=readPending(`action:${h.id}`);error('whhActionError');lockForm('whhAction',false,'whhActionConfirm');
       $('whhActionReason').value=state.pendingAction?.body.reason||'';
-      renderCeliacAction(state.pendingAction?.kind||(requested==='release'?'release':'choose'));
+      renderCeliacAction(state.pendingAction?.kind||requested);
       if(state.pendingAction)error('whhActionError','A previous action has an unverified response. Retry sends its original saved quantities and request identity.');
       open('whhAction');
     }catch(e){error('whhViewError',e.message);}
   }
-  $('whhCeliacCancelAll').onclick=()=>{if(state.actionBusy||state.pendingAction||!state.holding?.rights.cancel||state.holding.can_cancel_all===false)return;error('whhActionError');renderCeliacAction('cancel');};
-  $('whhCeliacPartialRelease').onclick=()=>{if(state.actionBusy||state.pendingAction||!state.holding?.rights.release)return;error('whhActionError');renderCeliacAction('release');};
   function openAction(requested){
     const h=state.holding;if(!h)return;
     if(h.purpose==='CELIAC'){openCeliacAction(requested);return;}
@@ -485,18 +507,17 @@
   }
   function actionTotal(){
     const celiac=state.holding?.purpose==='CELIAC';
-    if(state.kind==='choose'){$('whhActionTotal').textContent='';$('whhActionConfirm').disabled=true;return;}
-    if(celiac)$('whhActionConfirm').disabled=state.actionBusy;
+    if(celiac)$('whhActionConfirm').disabled=state.actionBusy||(!state.pendingAction&&state.kind==='cancel'&&!state.holding.can_cancel_all);
     if(state.kind==='cancel'){$('whhActionTotal').textContent=`Cancel remaining ${qty(state.holding.remaining)} units.`;return;}
     if(state.pendingAction){$('whhActionTotal').textContent='Retry uses the previously submitted payload, not the values displayed after refresh.';return;}
     let total=0n,invalid=false;actionRows().querySelectorAll('input[data-whh-qty]').forEach(i=>{try{const n=digits(i.value,true);if(n>BigInt(i.dataset.remaining))throw new Error();total+=n;}catch(_){invalid=true;}});
-    if(celiac)$('whhActionConfirm').disabled=state.actionBusy||invalid||total===0n;
+    if(celiac)$('whhActionConfirm').disabled=state.actionBusy||invalid||total===0n||!state.holding.rights.release;
     $('whhActionTotal').textContent=invalid?'Check quantities.':`${state.kind==='transfer'?'Transfer':state.holding.reservation_mode==='BOOKED'?'Return to Storage':'Release'} ${qty(total)} units · ${qty(BigInt(state.holding.remaining)-total)} remaining afterwards.`;
   }
   $('whhRelease').onclick=()=>openAction('release');$('whhCancel').onclick=()=>openAction('cancel');$('whhTransfer').onclick=()=>{if(state.holding&&!state.actionBusy&&!state.pendingAction)location.assign(state.holding.transfer_url||('/customer-deliveries/prepare?holding_id='+encodeURIComponent(state.holding.id)+'&holding_scope=warehouse'));};$('whhRetryAction').onclick=()=>openAction('release');
   $('whhActionForm').addEventListener('submit',e=>e.preventDefault());
   $('whhActionConfirm').addEventListener('click',async()=>{
-    if(state.actionBusy||!state.holding||state.kind==='choose')return;
+    if(state.actionBusy||!state.holding)return;
     const hid=state.holding.id;
     try{
       error('whhActionError');
@@ -506,7 +527,7 @@
         if(state.holding.purpose==='CELIAC'&&((state.kind==='cancel'&&(!state.holding.rights.cancel||state.holding.can_cancel_all===false))||(state.kind==='release'&&!state.holding.rights.release)))throw Error(state.holding.cancel_blocked_reason||'This holding action is not currently permitted.');
         const lines=[];if(state.kind!=='cancel')actionRows().querySelectorAll('input[data-whh-qty]').forEach(i=>{const n=digits(i.value,true);if(n>BigInt(i.dataset.remaining))throw new Error('Quantity exceeds currently Held at that Location.');if(n)lines.push({holding_line_id:i.dataset.lineId,position_id:i.dataset.positionId,quantity:String(n)});});
         if(state.kind!=='cancel'&&!lines.length)throw new Error('Enter at least one positive quantity.');
-        state.pendingAction={kind:state.kind,body:{idempotency_key:token(),reason:$('whhActionReason').value.trim(),lines,
+        state.pendingAction={kind:state.kind,body:{idempotency_key:token(),review_version:state.holding.review_version,reason:$('whhActionReason').value.trim(),lines,
           return_locations:Object.fromEntries([...actionRows().querySelectorAll('select[data-return-position]')]
             .filter(sel=>state.kind==='cancel'||lines.some(l=>l.position_id===sel.dataset.returnPosition))
             .map(sel=>[sel.dataset.returnPosition,sel.value])),...(state.kind==='transfer'?{transfer_date:$('whhTransferDate').value}:{})}};
@@ -515,7 +536,16 @@
       state.actionBusy=true;lockForm('whhAction',true,'whhActionConfirm');$('whhActionConfirm').disabled=true;$('whhActionProgress').textContent='Confirming…';
       const data=await api(`${hid}/${state.pendingAction.kind}`,state.pendingAction.body);savePending(`action:${hid}`,null);state.pendingAction=null;state.actionBusy=false;close('whhAction');notice(data.message);await refreshQueue();await loadHolding(hid);
     }catch(e){
-      if(e.notApplied){savePending(`action:${hid}`,null);state.pendingAction=null;}
+      if(e.notApplied){
+        const previous=state.pendingAction?.body.lines;
+        savePending(`action:${hid}`,null);state.pendingAction=null;
+        if(e.status===409&&e.currentHolding?.id===hid&&state.holding?.id===hid){
+          state.holding=e.currentHolding;
+          renderHolding();
+          renderCeliacAction(state.kind,previous);
+          $('whhActionError').scrollIntoView?.({block:'nearest'});
+        }
+      }
       error('whhActionError',e.message+(state.pendingAction?' Retry preserves the original request.':''));
     }finally{state.actionBusy=false;lockForm('whhAction',!!state.pendingAction,'whhActionConfirm');$('whhActionConfirm').disabled=false;$('whhActionConfirm').textContent=state.pendingAction?'Retry saved request':state.kind==='cancel'?'Confirm Cancellation':state.kind==='transfer'?'Confirm Transfer Out':state.holding?.reservation_mode==='BOOKED'?'Confirm Return to Storage':'Confirm Release';$('whhActionProgress').textContent='';if(state.holding?.purpose==='CELIAC')actionTotal();}
   });

@@ -8,6 +8,10 @@ never reconcile or scan operational modules.
 from __future__ import annotations
 
 from collections import defaultdict
+from types import SimpleNamespace
+from datetime import datetime, timezone
+from sqlalchemy import String, case, cast
+from sqlalchemy.orm import load_only
 from hashlib import sha256
 from importlib import import_module
 import json
@@ -120,13 +124,66 @@ def acknowledgement_scope(user, workspace=None, visible=None):
                 N.action_provider.in_(tuple(catalog)), N.action_pending==true())
 
 
+def in_bell(N):
+    """Acknowledgement applies to this occurrence only. Reopened work can reuse its ID."""
+    return or_(N.is_read.is_(False), N.read_at.is_(None), N.read_at < N.action_updated_at)
+
+
+def acknowledgement_statement(N):
+    """PostgreSQL evaluates the occurrence boundary on the locked row."""
+    return select(N, in_bell(N)).options(load_only(
+        N.id, N.source_id, N.target_action, N.action_provider, N.task_id, N.task_message_id,
+        N.source_type, N.category, N.is_read, N.notification_type))
+
+
+def signal_acknowledgement(session, user):
+    # The projection trigger watches business changes only. This hint carries
+    # no business event or alert and PostgreSQL releases it on outer COMMIT.
+    session.execute(text("SELECT pg_notify('apex_actions_0337', :hint)"),
+                    dict(hint='a:' + str(int(user.id))))
+
+
+def clear_bell(user, boundary=None):
+    """Acknowledge all authorized pages in a single recipient-scoped UPDATE."""
+    from datetime import datetime, timezone, timedelta
+    ctx, catalog = _visible_catalog(user, _workspace())
+    N = ctx.module('modules.notifications.models').Notification
+    session = ctx.db.session
+    conditions = [acknowledgement_scope(user, visible=(ctx, catalog)), in_bell(N),
+                  N.target_action != 'SALES_PO_NEW']
+    if boundary is not None:
+        if not isinstance(boundary, dict) or any(boundary.get(k) != v for k, v in identity(ctx).items()):
+            raise PermissionError('Notification account or workspace changed.')
+        try:
+            limit = int(boundary['through_id'])
+            stamp = int(boundary['as_of'])
+            if not (0 <= limit < 2**63 and 0 < stamp < 2**53):
+                raise ValueError
+            cutoff = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=stamp)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise ValueError('Reload the notifications and try again.') from None
+        # Do not clear work created or reactivated after the displayed snapshot,
+        # including on a double click or retry after a lost response.
+        conditions.extend([N.id <= limit, func.coalesce(N.action_updated_at, N.created_at) <= cutoff])
+    lock_acknowledgements(user)
+    changed = session.execute(update(N).where(*conditions).values(
+        is_read=True, read_at=func.statement_timestamp()).execution_options(synchronize_session=False))
+    updated = int(changed.rowcount or 0)
+    if updated:
+        signal_acknowledgement(session, user)
+    result = count_payload(user)
+    session.commit()
+    return dict(result, updated=updated, all_read=True, unread_count=result['bell_count'],
+                unread_version=result['as_of'])
+
+
 def unread_snapshot(user, workspace=None, visible=None):
     ctx, catalog = visible or _visible_catalog(user, workspace or _workspace())
     N = ctx.module('modules.notifications.models').Notification
     # Use the database's statement time to reject late responses across workers.
     # No clock comparisons with a user's browser are required.
     total, stamp = ctx.db.session.execute(select(func.count(N.id), func.statement_timestamp()).where(
-        N.is_read.is_(False), acknowledgement_scope(user, visible=(ctx, catalog)))).one()
+        in_bell(N), acknowledgement_scope(user, visible=(ctx, catalog)))).one()
     return {"unread_count": int(total), "unread_version": int(stamp.timestamp()*1000000)}
 
 
@@ -142,14 +199,18 @@ def count_payload(user, workspace=None):
     workspace = workspace or _workspace()
     ctx, catalog = _visible_catalog(user, workspace)
     N = ctx.module('modules.notifications.models').Notification
-    n,last,stamp = ctx.db.session.execute(select(func.count(N.id),func.max(N.id),func.max(N.action_updated_at))
+    n,last,stamp,unseen,observed = ctx.db.session.execute(select(
+        func.count(N.id), func.max(N.id), cast(func.max(N.action_updated_at), String),
+        func.count(N.id).filter(in_bell(N)), func.statement_timestamp())
         .where(N.recipient_user_id==user.id,N.action_pending==true(),
                N.action_provider.in_(tuple(catalog)))).one()
     # Checkpoints for newly granted historical work can run in parallel. Never
     # hide already-authorized current actions just because backfill is pending.
     ready = user.notification_actions_reconciled_at is not None
     return {'ok': True, **identity(ctx), 'ready': ready, 'pending_count':int(n),
-            'revision':_revision([n,last,stamp,ready])}
+            'bell_count':int(unseen), 'through_id':str(last or 0),
+            'as_of':int(observed.timestamp()*1000000),
+            'revision':_revision([n,last,stamp,ready,unseen])}
 
 
 def feed_statement(user, view='actions', group=None, workspace=None):
@@ -175,6 +236,10 @@ def notification_links(row, user, workspace=None):
         p = _catalog(workspace).get(row.action_provider)
         if not p or not ctx.endpoint_allowed(p.endpoint) or not ctx.endpoint_allowed(p.record_endpoint):
             raise PermissionError('This notification destination is no longer authorized.')
+        if not row.source_id or row.source_id < 0:
+            # An incomplete historical link may open only the authorized queue.
+            queue = ctx.url_for(ctx.resolve_endpoint(p.endpoint), **p.params, action_required=p.id)
+            return queue, queue
         return (ctx.url_for(ctx.resolve_endpoint(p.record_endpoint),
             **{p.record_argument: int(row.source_id)}, **p.record_params, action_required=p.id),
             ctx.url_for(ctx.resolve_endpoint(p.endpoint), **p.params, action_required=p.id))
@@ -185,23 +250,70 @@ def notification_links(row, user, workspace=None):
         task_message_id=row.task_message_id, external=False, workspace=destination), module_url(row, user))
 
 
-def feed_payload(user, *, view='actions', group=None, page=1, per_page=10, workspace=None):
+def pending_page(stmt, page, *, workspace=None, feed_size=None):
+    """Page an already authorized statement. Never hydrate the event history or related documents."""
+    workspace = workspace or _workspace()
+    N = module('modules.notifications.models', workspace).Notification
+    session = module('extensions', workspace).db.session
+    size = (module('core.list_pagination', workspace).list_size() if feed_size is None
+            else min(25, max(1, int(feed_size))))
+    count_source = stmt.with_only_columns(N.id).order_by(None).subquery()
+    total = int(session.scalar(select(func.count()).select_from(count_source)))
+    pages = max(1, (total + size - 1) // size)
+    page = max(1, int(page))
+    if page > pages:
+        page = 1 if feed_size is None else pages
+    # Keep sentinel dates in PostgreSQL. Only dates representable in both UTC and
+    # Riyadh may cross the driver boundary for display. Never change stored dates.
+    created = case((N.created_at.between(datetime(1, 1, 2, tzinfo=timezone.utc),
+                                        datetime(9999, 12, 30, tzinfo=timezone.utc)), N.created_at))
+    fields = [N.id, N.title, N.message, N.reference, N.category, N.notification_type,
+              N.event_key, created.label('created_at'), in_bell(N).label('in_bell'),
+              N.source_type, N.source_id]
+    if feed_size is not None:
+        fields.extend([N.presentation_type, N.target_action, N.action_identity, N.action_provider,
+                       N.action_pending, N.is_read, cast(N.action_updated_at, String).label('action_updated_at')])
+    query = stmt.with_only_columns(*fields).limit(size).offset((page - 1) * size)
+    rows = [SimpleNamespace(**data) for data in session.execute(query).mappings()] if total else []
+    if workspace == 'healthcare':
+        _receipt_labels(session, rows)
+    return module('core.pagination', workspace).Page(rows, page, size, total)
+
+
+def _receipt_labels(session, rows):
+    """Resolve exact typed receipt references once for this page, including missing links."""
+    inventory = [r for r in rows if r.source_type == 'INVENTORY' and (r.source_id or 0) > 0]
+    if not inventory:
+        return
+    from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt as R
+    from SIERRA_HEALTHCARE.app.core.reference_presentation import reference_text, replace_reference
+    refs = dict(session.execute(select(R.id, R.inventory_ref).where(
+        R.id.in_({r.source_id for r in inventory}))).all())
+    for row in inventory:
+        stored = refs.get(row.source_id)
+        if stored:
+            visible = reference_text(stored, record_type='inventory')
+            for attr in ('title', 'message', 'reference'):
+                setattr(row, attr, replace_reference(getattr(row, attr), stored, visible))
+
+
+def feed_payload(user, *, view='actions', group=None, page=1, per_page=10, workspace=None, bell_only=False):
     if view=='activity': view='actions'
     stmt, ctx, _catalogue = feed_statement(user, view, group, workspace)
-    page = max(1, int(page)); per_page = min(25, max(1, int(per_page)))
-    total = int(ctx.db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))
-    pages = max(1, (total + per_page - 1) // per_page); page = min(page, pages)
-    rows = ctx.db.session.scalars(stmt.limit(per_page).offset((page - 1) * per_page)).all()
+    if bell_only:
+        stmt = stmt.where(in_bell(ctx.module('modules.notifications.models').Notification))
+    result = pending_page(stmt, page, workspace=ctx.workspace, feed_size=per_page)
+    total, page, pages, per_page, rows = result.total, result.page, result.pages, result.per_page, result.items
     records = []
     for row in rows:
         try:
             _target, destination = notification_links(row, user, ctx.workspace)
         except PermissionError:
             destination = None
-        records.append({'id': str(row.id), 'title': getattr(row, 'display_title', row.title),
-            'message': getattr(row, 'display_message', row.message),
-            'reference': getattr(row, 'display_reference', row.reference),
-            'created_at': row.created_at.isoformat(), 'is_read': bool(row.is_read),
+        records.append({'id': str(row.id), 'title': row.title,
+            'message': row.message,
+            'reference': row.reference,
+            'created_at': row.created_at.isoformat() if row.created_at else None, 'is_read': not row.in_bell,
             'presentation_type': row.presentation_type, 'category': row.category,
             'url': ctx.url_for('notifications.open_notification', notification_id=row.id),
             'read_url': None if row.target_action == 'SALES_PO_NEW' else ctx.url_for('notifications.mark_read', notification_id=row.id),

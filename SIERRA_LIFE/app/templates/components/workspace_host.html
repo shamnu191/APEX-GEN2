@@ -57,6 +57,7 @@
   })();
   </script>
   <script id="apexFirstPage" type="application/json">{{ first_page|safe }}</script>
+  <script src="{{ url_for('static', filename='js/tab_activity.js') }}" defer></script>
   <script src="{{ host_script }}" defer onerror="ApexDocumentCover.fail('The workspace controls could not be downloaded.')"></script>
 </body>
 </html>

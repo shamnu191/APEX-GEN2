@@ -5,7 +5,7 @@
   const body=document.body, user=body?.dataset.workspaceUserId, workspace=body?.dataset.workspace;
   if(!user || !workspace || window.ApexListVisit) return;
   const storage=window.ApexWorkspaceStorage?.session;
-  const activeKey='apex-list-workspace:'+user, key='list-visit-0334';
+  const activeKey='apex-list-workspace:'+user, key='list-visit-0342';
   const nav=document.querySelector('[data-page-navigation]')?.dataset;
   const local=value=>new URL(value,location.href);
   const searchForms=()=>Array.from(document.querySelectorAll('#apexMainContent form'))
@@ -109,7 +109,11 @@
     }
     document.dispatchEvent(new Event('apex:chooser-reset'));
   }
-  for(const form of forms)form.autocomplete='off';
+  for(const form of forms){
+    form.autocomplete='off';
+    for(const field of form.querySelectorAll('input:not([type=hidden]),select,textarea'))
+      field.autocomplete='off';
+  }
   const destinations=new Set(Array.from(document.querySelectorAll(
     '.ref-search-option[href],.aurora-launcher-item[href],.aurora-brand[href],.nav-main[href],.apex-sidebar-child[href],#apexPageBack[href]'
   ),a=>a.pathname));
@@ -165,6 +169,8 @@
     }
   },true);
   document.addEventListener('apex:results-updated',()=>{freshTraversal=false;});
+  // Never derive a fresh return from a different visit. Keep explicit record
+  // and action destinations, and the authorized scope supplied by the server.
   function restoreDetailBack(){
     if(!detail || !continuing || !visit.url)return;
     const target=local(visit.url);

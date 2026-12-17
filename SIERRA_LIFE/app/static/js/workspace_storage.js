@@ -2,18 +2,20 @@
 (() => {
   const body=document.body;
   const prefix=`apex153:${body.dataset.workspace || 'healthcare'}:${body.dataset.workspaceUserId || 'anonymous'}:`;
-  let visit='';
-  try {visit=parent.ApexTabHost?.scope(window)||'';}catch{}
-  // Only list/navigation state is visit-specific. Preserve the existing
-  // transaction draft and idempotency keys through redirects and reloads.
-  const keyFor=(kind,key)=>prefix+(kind==='sessionStorage'&&
-    /^(?:apex-list-workspace:|list-visit-|apex139RecordNavigation|apex141ListState:)/.test(key)?visit:'')+key;
+  // A list-to-detail return belongs to one live visit. It never survives a
+  // host reload or shares its criteria with another tab for the same list.
+  let visit;
+  try {visit=parent.ApexTabHost?.visit(window);}catch{}
+  const transient=(kind,key)=>visit && kind==='sessionStorage' &&
+    /^(?:apex-list-workspace:|list-visit-|apex139RecordNavigation|apex141ListState:|sales-request-return:|apex\.invoice\.viewTransition\.)/.test(key);
+  // Business drafts and replay protection keep their existing durable keys.
   const scope=kind=>({
-    getItem:key=>window[kind].getItem(keyFor(kind,key)),
-    setItem:(key,value)=>window[kind].setItem(keyFor(kind,key),value),
-    removeItem:key=>window[kind].removeItem(keyFor(kind,key))
+    getItem:key=>transient(kind,key)?visit.get(key)??null:window[kind].getItem(prefix+key),
+    setItem:(key,value)=>transient(kind,key)?visit.set(key,String(value)):window[kind].setItem(prefix+key,value),
+    removeItem:key=>transient(kind,key)?visit.delete(key):window[kind].removeItem(prefix+key)
   });
   function purgePrivateState() {
+    visit?.clear();
     for (const kind of ['localStorage', 'sessionStorage']) {
       try {
         const storage = window[kind];

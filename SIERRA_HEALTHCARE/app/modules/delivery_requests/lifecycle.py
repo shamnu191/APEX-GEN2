@@ -59,7 +59,50 @@ def delivery_status_presentation(code, label=None):
             "css_class": "status-delivery-" + (known[1] if known else "neutral")}
 
 
+WAREHOUSE_GROUPS = {
+    'PENDING': 'Pending',
+    'REJECTED': 'Rejected',
+    'APPROVED': 'Approved',
+    'DELIVERED': 'Delivered',
+}
+WAREHOUSE_PENDING = ('PENDING', 'PENDING_WAREHOUSE_REVIEW', 'AWAITING_WAREHOUSE_REVISION')
+
+
+def warehouse_status_group(value):
+    """Normalize old warehouse links without changing operational statuses."""
+    value = str(value or '').strip().upper()
+    if value in (*WAREHOUSE_PENDING, 'HOME_PENDING', 'ACTION_REQUIRED'):
+        return 'PENDING'
+    if value == 'REJECTED_BY_WAREHOUSE':
+        return 'REJECTED'
+    if value in ('ACCEPTED', 'AWAITING_DELIVERY', 'PARTIALLY_DELIVERED', 'CONVERTED_TO_BOOKING'):
+        return 'APPROVED'
+    if value == 'COMPLETED':
+        return 'DELIVERED'
+    return value if value in WAREHOUSE_GROUPS else ''
+
+
+def apply_warehouse_status_filter(stmt, status):
+    from .models import DeliveryRequest as D
+    group = warehouse_status_group(status)
+    if group == 'PENDING':
+        return stmt.where(D.status.in_(WAREHOUSE_PENDING))
+    if group == 'REJECTED':
+        return stmt.where(D.status.in_(('REJECTED', 'REJECTED_BY_WAREHOUSE')))
+    if group in ('DELIVERED', 'APPROVED'):
+        # Only a response accepted for fulfillment enters the booking / direct
+        # transfer lifecycle. The initial request approval sends it to review.
+        lifecycle = lifecycle_status_expression()
+        stmt = stmt.where(D.status.in_(('ACCEPTED', 'COMPLETED')))
+        if group == 'DELIVERED':
+            return stmt.where(lifecycle == 'DELIVERED')
+        return stmt.where(lifecycle.in_(('ACCEPTED', 'AWAITING_DELIVERY', 'PARTIALLY_DELIVERED')))
+    return stmt
+
+
 def request_status_options(*, warehouse=False):
+    if warehouse:
+        return dict(WAREHOUSE_GROUPS)
     from .models import DELIVERY_REQUEST_STATUS_LABELS
     options = {code: label for code, label in DELIVERY_REQUEST_STATUS_LABELS.items() if code != "COMPLETED"}
     options.update({code: _STATUS[code][0] for code in (

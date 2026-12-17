@@ -1,14 +1,22 @@
-# APEX GEN2 0339
+# APEX GEN2 0343
+
+**Sierra Healthcare → Warehouse → Delivery Requests → Celiac → Pending → Download Excel** now separates requested and proposed items and quantities. Read the [0343 export guide and verification results](docs/RELEASE_0343.md).
+
+Use **+** for a separate Home tab. Ordinary navigation stays in the current tab. **Alt + Q** switches tabs, including when the row is hidden. Reload starts a fresh visit. See [0342 changes, checks and limits](docs/RELEASE_0342.md) for the Healthcare holding and Delivery Request controls.
+
+**Notifications → View all** uses a shared paginated list in both workspaces. If a page component cannot load, the basic list provides access to pending actions and a link to retry the full view. See [0341 verification and update instructions](docs/RELEASE_0341.md).
+
+**Clear All** is available in the bell and the full Notifications page in Sierra Healthcare and Sierra Life. Use **View all** to see every outstanding action, including those you have acknowledged. See [0340 changes and validation](docs/RELEASE_0340.md).
 
 Sierra Healthcare and Sierra Life use the original data loading animation during navigation, register preparation and foreground data reads. The browser document now declares the APEX icon at both workspace paths. Already open tabs still switch instantly. See [0339 changes and verification limits](docs/RELEASE_0339.md).
 
-**Read the [deployment instructions](DIGITALOCEAN_DEPLOY.md) before updating DigitalOcean.** No migration is needed from a fully deployed 0337 or 0338 release. If upgrading from 0336, deploy the compatibility stage first, verify all strict workers have drained, then run the release migration job. Use the packaged App Spec merge tool to retain the existing deployment settings.
+**Read the [deployment instructions](DIGITALOCEAN_DEPLOY.md) before updating DigitalOcean.** No migration is needed from a fully deployed 0337, 0338, 0339, 0340, 0341 or 0342 release. If upgrading from 0336, deploy the compatibility stage first, verify all strict workers have drained, then run the release migration job. Use the packaged App Spec merge tool to retain the existing deployment settings.
 
 [Release notes, acceptance results and limits](docs/RELEASE_0337.md) cover Life visibility, action notifications, RGR proformas, deployment checks, Healthcare receipts, approved adjustments and removal protection. The standard local application launcher is unchanged. Keep your original root .env and correct migration profile. Update the requirements and back up both databases before a local offline upgrade.
 
 ## Earlier version notes
 
-The following entries refer to their original versions. Follow the 0339 instructions above for the current build.
+The following entries refer to their original versions. Follow the 0343 instructions above for the current build.
 
 # APEX GEN2 0334
 

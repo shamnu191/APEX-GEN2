@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notifications · APEX GEN2</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+</head>
+<body style="display:block;overflow:auto;padding:1rem">
+{% set p = notification_page %}
+{% macro page_url(number) %}{{ url_for('notifications.list_notifications', plain=1, category=category, page=number, per_page=p.per_page) }}{% endmacro %}
+<main id="notificationBasicList" class="panel" style="max-width:72rem;margin:auto;padding:1rem">
+  <nav><a class="btn btn-secondary" href="{{ url_for('index') }}">Home</a>
+  <a class="btn btn-primary" href="{{ url_for('notifications.list_notifications', category=category, page=p.page, per_page=p.per_page) }}">Retry full view</a></nav>
+  <h1>Notifications</h1>
+  <p>Basic view · {{ 'Sierra Life' if request.script_root.endswith('/life') else 'Sierra Healthcare' }}</p>
+  <h2>Action Required{% if category %} · {{ category_labels.get(category, category) }}{% endif %} ({{ p.total }})</h2>
+  {% if category %}<a href="{{ url_for('notifications.list_notifications', plain=1) }}">All categories</a>{% endif %}
+  {% for row in p.items %}
+  <article id="notification-row-{{ row.id }}" data-notification-row="{{ row.id }}" style="border-top:1px solid #ccd6dc;padding:1rem 0;overflow-wrap:anywhere">
+    <a class="btn btn-secondary" href="{{ url_for('notifications.open_notification', notification_id=row.id) }}">View</a>
+    <strong>{{ row.title }}</strong>
+    <p>{{ row.message }}</p>
+    <small>{{ category_labels.get(row.category, row.category) }} · {{ row.reference or '—' }} · {{ row.created_at|business_datetime }} · {{ 'In bell' if row.in_bell else 'Seen' }}</small>
+  </article>
+  {% else %}
+  <p>{{ 'No pending actions.' if notification_ready else 'Preparing pending actions.' }}</p>
+  {% endfor %}
+  <nav aria-label="Notification pages">
+    {% if p.has_prev %}<a class="btn btn-secondary" href="{{ page_url(p.page-1) }}">Previous</a>{% endif %}
+    Page {{ p.page }} of {{ p.pages }}
+    {% if p.has_next %}<a class="btn btn-secondary" href="{{ page_url(p.page+1) }}">Next</a>{% endif %}
+  </nav>
+</main>
+</body>
+</html>

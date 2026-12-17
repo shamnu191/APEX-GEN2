@@ -5,6 +5,9 @@
   const panel = document.getElementById('inventory-stock-adjustment');
   if (panel && ['detail','register'].includes(panel.dataset.view)) {
     let pending;
+    window.addEventListener('apex:tab-activity', e => {
+      if (!e.detail.active) pending?.abort();
+    });
     window.addEventListener('apex:stock-adjustment', async event => {
       const id = String(event.detail?.id || '');
       if (!/^[1-9][0-9]*$/.test(id) || (panel.dataset.request && panel.dataset.request !== id)) return;

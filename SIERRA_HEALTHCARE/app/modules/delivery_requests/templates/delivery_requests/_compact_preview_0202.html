@@ -8,6 +8,7 @@
   <section id="drqPreviewContext-{{ canonical_request.id }}" class="drq-preview-context-0206" aria-labelledby="drqPreviewReference-{{ canonical_request.id }}">
     <header id="drqPreviewHeader-{{ canonical_request.id }}" class="drq-preview-header-0202"><div class="drq-preview-identity-0282"><h2 id="drqPreviewReference-{{ canonical_request.id }}">{{ request_summary.request_ref }}</h2><span id="drqPreviewType-{{ canonical_request.id }}" class="drq-preview-type-0282">{{ request_summary.request_type_label }}</span></div>{{ lifecycle_badge(delivery_request, warehouse=warehouse_view) }}</header>
     {% include 'delivery_requests/_key_info_0202.html' %}
+    {% if warehouse_view %}{% include 'delivery_requests/_rejection_source.html' %}{% endif %}
   </section>
   {% if asn_reply %}{% include 'delivery_requests/_asn_reply.html' %}{% else %}{% include 'delivery_requests/_preview_comparison_0206.html' %}{% endif %}
   <section class="drq-preview-outcome-0206" aria-label="Response status and actions">

@@ -327,7 +327,7 @@
   }
   function scheduleLive(wait=interval){
     clearTimeout(timer);
-    if(stopped||paused||!root.isConnected||document.hidden||navigator.onLine===false)return;
+    if(window.ApexTabActivity||stopped||paused||!root.isConnected||document.hidden||navigator.onLine===false)return;
     timer=setTimeout(pollLive,wait);
   }
   async function pollLive(){

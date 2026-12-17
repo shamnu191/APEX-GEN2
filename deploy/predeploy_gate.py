@@ -266,7 +266,7 @@ def main(argv=None):
 
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
         if args.source_only:
-            print(json.dumps({"build": "0339", "sources": sources}, indent=2))
+            print(json.dumps({"build": "0343", "sources": sources}, indent=2))
             return 0
         from apex_runtime.overlap import stage
         bridge = stage() == 'bridge'
@@ -319,7 +319,7 @@ def main(argv=None):
                 _contracts(reports, True)
             else:
                 _require_ready(reports)
-        result = {"build": "0339", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
+        result = {"build": "0343", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
                   "sources": sources, "databases": reports}
         pairing = result['user_access_pairing'] = _pairing_diagnostics(reports)
         for issue in pairing['issues']:

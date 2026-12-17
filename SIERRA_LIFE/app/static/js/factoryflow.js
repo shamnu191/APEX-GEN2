@@ -77,7 +77,7 @@
   const denied=()=>warn(text('Access changed. Check your permissions before continuing.','تغيرت الصلاحيات. تحقق من صلاحياتك قبل المتابعة.'),true);
   function schedule(wait=interval){
     clearTimeout(timer);
-    if(stopped||!region.isConnected||document.hidden||navigator.onLine===false)return;
+    if(window.ApexTabActivity||stopped||!region.isConnected||document.hidden||navigator.onLine===false)return;
     timer=setTimeout(sync,wait);
   }
   function ready(response) {

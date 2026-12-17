@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, case, distinct, exists, func, or_, select
 from sqlalchemy.orm import joinedload, selectinload, with_expression
 from SIERRA_HEALTHCARE.app.core.workflow_actionability import action_first_order
-from .lifecycle import apply_request_status_filter, lifecycle_status_expression
+from .lifecycle import apply_request_status_filter, apply_warehouse_status_filter, lifecycle_status_expression
 
 from SIERRA_HEALTHCARE.app.core.models import User
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
@@ -237,7 +237,7 @@ def delivery_request_statement(
         stmt = stmt.where(DeliveryRequest.lines.any(
             DeliveryRequestLine.operations_entry.has(OperationsOrderLine.supervisor.ilike(pattern))
         ))
-    stmt = apply_request_status_filter(stmt, status)
+    stmt = apply_warehouse_status_filter(stmt, status)
     if request_type:
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     if requested_date:

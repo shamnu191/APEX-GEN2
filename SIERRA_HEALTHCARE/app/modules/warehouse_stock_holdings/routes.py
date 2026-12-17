@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from math import ceil
-from flask import Blueprint, jsonify, render_template, request, current_app
+from flask import Blueprint, send_file, url_for, abort, jsonify, render_template, request, current_app
 from flask_login import current_user, login_required
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload
@@ -131,6 +131,38 @@ def export_holdings():
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", max_age=0)
 
 
+@bp.get("/<int:holding_id>/picking.pdf")
+@login_required
+@view_required
+def picking_pdf(holding_id):
+    """Export current held stock, including any quantities committed to pending responses."""
+    from types import SimpleNamespace
+    from .picking_pdf import picking_sheet
+    holding = db.session.scalar(select(Holding).where(Holding.id == holding_id, Holding.purpose == 'CELIAC')
+                                .options(joinedload(Holding.warehouse)))
+    if holding is None:
+        abort(404)
+    query = (select(Item.id.label('item_id'), Item.item_name, Item.item_code,
+                    InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
+                    Location.rack, Location.level, Location.location_kind, Location.aisle_name, Location.holding_name,
+                    func.sum(Position.allocated_qty).label('quantity'))
+             .select_from(Position)
+             .join(Line, Line.id == Position.holding_line_id)
+             .join(Item, Item.id == Line.item_id)
+             .join(InventoryReceipt, InventoryReceipt.id == Position.inventory_receipt_id)
+             .join(Location, Location.id == Position.location_id)
+             .where(Line.holding_id == holding_id, Position.allocated_qty > 0)
+             .group_by(Item.id, InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date, Location.id)
+             .order_by(Item.item_name, Item.id, InventoryReceipt.batch, InventoryReceipt.exp_date, Location.id))
+    warehouse = holding.warehouse.warehouse_code
+    positions = [SimpleNamespace(**row, location=format_location_display(
+        warehouse, row.rack, row.level, location_kind=row.location_kind, aisle_name=row.aisle_name,
+        holding_name=row.holding_name)) for row in db.session.execute(query).mappings()]
+    ref = holding.display_reference
+    output = picking_sheet(ref, warehouse, format_business_date(holding.created_at), positions)
+    return send_file(output, mimetype='application/pdf', as_attachment=True, download_name=f'{ref}.pdf', max_age=0)
+
+
 @bp.get("/<int:holding_id>/details")
 @login_required
 @view_required
@@ -158,6 +190,7 @@ def holding_details_response(holding_id, rights):
     in_place = holding.reservation_mode == 'IN_PLACE'
     is_celiac = holding.purpose == 'CELIAC'
     pending, staged, position_events = celiac.pool_detail_quantities(holding_id, positions) if is_celiac else ({}, {}, {})
+    booked_by_position = celiac.booked_quantities([p.id for p in positions]) if is_celiac else {}
     physical_ready = (all(p.physical_moved_at is None and p.movement_activity_id is None for p in positions)
                       if in_place else all(p.physical_moved_at is not None and p.movement_activity_id is not None for p in positions))
     by_line = {}
@@ -175,6 +208,10 @@ def holding_details_response(holding_id, rights):
             event = position_events.get(int(pos.id), {})
             used, all_released, cancelled = (int(event.get(key, 0)) for key in ('used_qty', 'all_released_qty', 'cancelled_qty'))
             left, committed = int(pos.allocated_qty), int(pending.get(int(pos.id), 0))
+            confirmed = booked_by_position.get(int(pos.id), 0)
+            position['booked_qty'] = str(confirmed)
+            position['booking_status'] = ('Unbooked' if not confirmed else
+                                          'Partially booked' if left else 'Fully booked')
             position.update({key: str(value) for key, value in {
                 'held_qty': left + all_released + cancelled, 'used_qty': used,
                 'released_qty': all_released - used, 'cancelled_qty': cancelled,
@@ -244,7 +281,10 @@ def holding_details_response(holding_id, rights):
         rights['transfer'] = False
         rights['manage_celiac'] = bool((rights['release'] or rights['cancel']) and valid and totals['remaining'] > 0)
         rights['release'] = rights['release'] and totals['remaining'] > committed
-        pool = {'pending_qty': str(committed), 'available_qty': str(max(0, totals['remaining'] - committed)),
+        pool = {'review_version': celiac.review_version(positions, pending, booked_by_position),
+            'pdf_url': url_for('warehouse_stock_holdings.picking_pdf', holding_id=holding.id),
+            'booked_qty': str(sum(booked_by_position.values())),
+            'pending_qty': str(committed), 'available_qty': str(max(0, totals['remaining'] - committed)),
             'accepted_staged_qty': str(sum(staged.values())),
             'unused_released_qty': str(totals['released'] - sum(staged.values())),
             'held_qty': str(totals['original']), 'used_qty': str(sum(staged.values())),
@@ -474,6 +514,8 @@ def _write(service, holding_id=None):
                              **({'required_items': data.get('required_items')} if service is celiac.create_celiac_holding else {}))
         else:
             common.update(holding_id=holding_id, reason=data.get("reason"), return_locations=data.get("return_locations"))
+            if service in (release_holding, cancel_holding):
+                common["reviewed"] = data.get("review_version")
             if service is not cancel_holding:
                 common["lines"] = data.get("lines")
             if service is transfer_holding:
@@ -482,7 +524,17 @@ def _write(service, holding_id=None):
         return jsonify(ok=True, result=result, message=f"{result['holding_ref']}: {result['kind'].lower()} confirmed.")
     except (HoldingError, TransferOutValidationError, ValueError) as exc:
         db.session.rollback()
-        return jsonify(ok=False, message=str(exc), not_applied=request_definitely_not_applied(current_user.id, data.get("idempotency_key"))), 400
+        not_applied = request_definitely_not_applied(current_user.id, data.get("idempotency_key"))
+        # A position may have disappeared or been exhausted before the review
+        # comparison. Refresh all changed rows even if plan validation failed first.
+        if not_applied and service in (release_holding, cancel_holding):
+            holding = db.session.get(Holding, holding_id)
+            if holding and holding.purpose == 'CELIAC':
+                fresh = holding_details_response(holding_id, _rights()).get_json()['holding']
+                if fresh['review_version'] != data.get('review_version'):
+                    return jsonify(ok=False, not_applied=True, holding=fresh,
+                        message='Holding quantities changed. Review the updated amounts and confirm again.'), 409
+        return jsonify(ok=False, message=str(exc), not_applied=not_applied), 400
     except PermissionError as exc:
         db.session.rollback()
         return jsonify(ok=False, message=str(exc)), 403

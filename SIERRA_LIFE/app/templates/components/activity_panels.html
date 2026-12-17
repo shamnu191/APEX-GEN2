@@ -5,16 +5,19 @@
   'user_id': shared_login_id|string,
   'count_url': workspace_url_for('notifications.count_api'),
   'feed_url': workspace_url_for('notifications.feed_api'),
+  'mark_all_url': workspace_url_for('notifications.mark_all_read'),
   'all_url': workspace_url_for('notifications.list_notifications'),
 }|tojson }}</script>
 <aside class="apex-activity-panel apex-information-panel" id="notificationPanel" role="dialog" aria-modal="false" aria-labelledby="notificationPanelHeading" tabindex="-1" hidden>
-  <div class="apex-activity-panel-head"><div><h2 id="notificationPanelHeading">Notifications</h2><p>Pending work in this workspace</p></div></div>
+  <div class="apex-activity-panel-head"><div><h2 id="notificationPanelHeading">Notifications</h2><p>Unseen actions in this workspace</p></div>
+    <button type="button" class="apex-activity-mark-read" id="notificationMarkAll" title="Clear all pages from your bell. Pending actions remain in View all." disabled>Clear All</button>
+  </div>
   <div class="apex-notification-tabs" id="notificationPanelTabs" role="tablist" aria-label="Notification views">
     <button type="button" id="notificationActionsTab" role="tab" aria-selected="true" aria-controls="notificationPanelList" tabindex="0">Action Required <span id="notificationActionTabCount">—</span></button>
   </div>
   <div class="apex-activity-list" id="notificationPanelList" role="tabpanel" aria-labelledby="notificationActionsTab" aria-busy="false"></div>
   <div class="apex-compact-reminder-pagination apex-notification-pagination" id="notificationPanelPagination" hidden></div>
-  <div class="apex-activity-panel-foot"><span id="notificationPanelStatus">Actions requiring attention</span><a id="notificationViewAll" href="{{ workspace_url_for('notifications.list_notifications', view='actions') }}">View all <span aria-hidden="true">↗</span></a></div>
+  <div class="apex-activity-panel-foot"><span id="notificationPanelStatus" role="status">Actions requiring attention</span><a id="notificationViewAll" href="{{ workspace_url_for('notifications.list_notifications', view='actions') }}">View all <span aria-hidden="true">↗</span></a></div>
 </aside>
 <aside class="apex-compact-reminder" id="apexCompactReminder" aria-label="Delivery Request" hidden>
   <div class="apex-compact-reminder-bar">

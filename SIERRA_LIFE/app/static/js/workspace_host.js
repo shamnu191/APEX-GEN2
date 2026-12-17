@@ -1,607 +1,403 @@
-/* One authenticated workspace, one live browsing context per visited destination.
- * Only the catalog and presentation choices survive a document reload. */
+/* A tab owns one browsing context independent of the current catalog destination.
+ * Only allowlisted registry keys, random IDs and display choices are persisted. */
 (() => {
   'use strict';
   const cover = window.ApexDocumentCover;
   const payload = document.getElementById('apexFirstPage');
-  const initial = JSON.parse(payload.textContent);
+  let initial = JSON.parse(payload.textContent);
   payload.remove();
-  const records = new Set();
+  const address = (url, base=location.href) => new URL(url, base);
+  const path = u => u.pathname.replace(/\/+$/, '') || '/';
   const uid = () => crypto.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36);
-  const address = (s, base = location.href) => new URL(s, base);
-  const record = (win) => [...records].find((r) => r.frame.contentWindow === win);
-  const byKey = (id) => [...records].find((r) => r.id === id);
-  const catalog = new Map(),
-    paths = new Map();
-  const path = (url) => url.pathname.replace(/\/+$/, '') || '/';
-  let home, active, owner, revision, storageKey, settings, preferenceURL, workspace;
-  let opening, documentExit;
-  const visible = () => opening?.source || active;
-  // A native navigation replaces its own document. Keep a separate first-paint
-  // surface until the new frame has a styled loader or real content of its own.
-  function paintCover() {
-    const r = visible();
-    if (ending || documentExit || !r) return;
-    if (r.shell || r.loaded || r === opening?.source) cover?.hide();
-    else if (r.error) cover?.fail(r.error);
-    else cover?.show(r.caption, r.method || 'GET');
-  }
-  function presenting(win, doc, phase) {
-    const r = record(win);
-    if (!r || ending || r.frame.contentDocument !== doc) return;
-    if (phase === 'shell') {
-      if (r.loaded) return;
-      r.shell = true;
-    } else if (phase === 'ready' || phase === 'failed') {
-      r.shell = r.loaded = true;
-      finishOpening(r);
-    } else return;
-    if (r === visible()) paintCover();
-  }
-  let order = [],
-    generation = 0,
-    saved = '',
-    queue = Promise.resolve(),
-    ending = false;
-  const get = (kind, key) => {
-    try {
-      return JSON.parse(window[kind].getItem(key));
-    } catch {
-      return null;
-    }
+  const home = address(document.getElementById('apexHostLoading').dataset.home);
+  const catalog = new Map(), paths = new Map(), records = new Map();
+  const record = win => [...records.values()].find(r => r.frame?.contentWindow === win);
+  let workspace, owner, storageKey, active, order = [], generation = 0;
+  let collapsed = true, ending = false, documentExit, accountChannel;
+  const local = u => u.origin === location.origin && (workspace === 'life') === u.pathname.startsWith('/life/');
+  const get = key => {try {return JSON.parse(localStorage.getItem(key));} catch {return null;}};
+  const make = (key='@home', id=uid()) => {
+    const r = {id, key, visit:new Map(), loaded:false, method:'GET'};
+    records.set(id,r);
+    order.push(id);
+    generation++;
+    return r;
   };
-  const put = (kind, key, value) => {
-    try {
-      window[kind].setItem(key, JSON.stringify(value));
-    } catch {}
-  };
-  const list = (keys) => [...new Set(Array.isArray(keys) ? keys : [])].filter((k) => catalog.has(k));
-  const ids = () => list([...settings.pinned, ...order]);
-  const pref = () => ({ pinned: settings.pinned, layout: settings.layout, density: settings.density });
-  const cache = () => put('localStorage', storageKey, settings);
-  function session() {
-    put('sessionStorage', storageKey, {
-      order: list(order),
-      active: catalog.has(active?.id) ? active.id : null,
-    });
+  function save() {
+    if (ending || !storageKey || !active) return;
+    const tabs = order.map(id => ({id, key:records.get(id).key}));
+    try {localStorage.setItem(storageKey, JSON.stringify({tabs,active:active.id,collapsed}));} catch {}
   }
-  function persist() {
-    cache();
-    const value = JSON.stringify(pref());
-    if (value === saved) return;
-    saved = value;
-    const token = visible().frame.contentDocument.querySelector('meta[name="csrf-token"]')?.content;
-    queue = queue
-      .then(async () => {
-        const response = await fetch(preferenceURL, {
-          method: 'POST',
-          credentials: 'same-origin',
-          keepalive: true,
-          headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': token || '',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({ key: 'workspace_tabs', value: JSON.parse(value) }),
-        });
-        if (!response.ok || !(await response.json()).ok) throw Error();
-      })
-      .catch(() => {
-        if (value !== saved) return;
-        saved = '';
-        active?.view?.notice('Tab settings could not sync. Open Settings and save again.');
-      });
-  }
-  // Other browser windows can share a login cookie. Retire those windows'
-  // private documents immediately when a different shared login takes over.
-  let accountChannel;
-  function watchAccount(node) {
+  function watchAccount(actor) {
     try {
-      const actor = node.ownerDocument.body.dataset.workspaceUserId;
       if (!actor || !window.BroadcastChannel) return;
       accountChannel = new BroadcastChannel('apex-shared-login-v1');
-      accountChannel.onmessage = (event) => {
-        const value = event.data;
-        if (ending || !value || (value.actor === actor && !value.logout)) return;
-        ending = true;
-        for (const r of [...records]) discard(r);
-        const link = document.createElement('a');
-        link.href = '/';
-        link.textContent = 'Your sign-in changed. Return to APEX';
-        link.style.cssText = 'display:block;margin:3rem;color:#00755f;font:16px system-ui';
-        document.body.replaceChildren(link);
-        document.title = 'APEX GEN2';
-        history.replaceState(null, '', '/');
-        accountChannel.close();
+      accountChannel.onmessage = ({data}) => {
+        if (!ending && data && (data.actor !== actor || data.logout)) end('/');
       };
-      accountChannel.postMessage({ actor });
-    } catch {} // The next authenticated request still verifies access.
-  }
-  function syncCatalog(cfg, node) {
-    if (revision === cfg.catalog_revision && owner) return;
-    const first = !owner;
-    owner = cfg.cache_scope;
-    workspace = cfg.workspace;
-    revision = cfg.catalog_revision;
-    storageKey = 'apex-tabs-v1:' + workspace + ':' + cfg.user_id + ':' + owner;
-    home = address(node.dataset.home);
-    preferenceURL = node.dataset.preference;
-    catalog.clear();
-    paths.clear();
-    for (const item of cfg.catalog) {
-      if (item.alias_for || !item.url || !item.key) continue;
-      const u = address(item.url);
-      if (u.origin !== location.origin || (workspace === 'life') !== u.pathname.startsWith('/life/'))
-        continue;
-      const key = path(u);
-      if (key === path(home)) continue;
-      const options = paths.get(key) || [];
-      if (options.some((id) => catalog.get(id).url === u.href)) continue;
-      options.push(item.key);
-      paths.set(key, options);
-      catalog.set(item.key, {
-        id: item.key,
-        label: item.name,
-        group: item.parent_name,
-        icon: item.icon_svg,
-        url: u.href,
-      });
-    }
-    const local = first ? get('localStorage', storageKey) : settings;
-    const layout = first ? local || cfg.workspace_tabs : settings;
-    settings = {
-      pinned: list(layout?.pinned),
-      layout: layout?.layout === 'wrap' ? 'wrap' : 'single',
-      density: layout?.density === 'compact' ? 'compact' : 'comfortable',
-      // Only a saved, explicitly expanded layout opens on first paint.
-      collapsed: local?.collapsed !== false,
-    };
-    if (first) {
-      watchAccount(node);
-      order = list(get('sessionStorage', storageKey)?.order);
-      saved = JSON.stringify(pref());
-    } else {
-      order = list(order);
-      for (const r of [...records]) {
-        if (!r.id || r.id.startsWith('@') || catalog.has(r.id)) continue;
-        if (r === active) {
-          end(home.href);
-          return;
-        }
-        discard(r);
-      }
-    }
-    cache();
-    generation++;
-  }
-  function destination(u) {
-    if (u.origin !== location.origin || (workspace === 'life') !== u.pathname.startsWith('/life/')) return;
-    const key = path(u);
-    if (key === path(home)) return '@home';
-    const options = paths.get(key);
-    if (options) {
-      return (
-        options.find((id) => catalog.get(id).url === u.href) ||
-        options.find((id) => {
-          const link = address(catalog.get(id).url);
-          return (
-            link.hash === u.hash && [...link.searchParams].every(([k, v]) => u.searchParams.get(k) === v)
-          );
-        }) ||
-        options[0]
-      );
-    }
-    if (/^\/(?:life\/)?modules(?:\/[^/]+)?$/.test(key)) return '@hub:' + key;
+      accountChannel.postMessage({actor});
+    } catch {}
   }
   function end(url) {
     if (ending) return;
     ending = true;
-    // Do not expose a retired user's screen while authorization is checked.
-    cover?.show('Preparing APEX Data…', 'GET');
-    for (const r of records) r.frame.inert = true;
+    cover?.show('Preparing APEX Data…','GET');
+    for (const r of records.values()) if (r.frame) r.frame.inert = true;
     location.replace(url);
   }
-  function discard(r) {
-    if (!records.delete(r)) return;
-    if (opening && (r === opening.source || r === opening.target)) finishOpening(opening.target);
-    r.frame.remove();
-    try {
-      for (const k of Object.keys(sessionStorage)) {
-        if (k.startsWith('apex153:') && k.includes(':visit:' + r.token + ':')) sessionStorage.removeItem(k);
-      }
-    } catch {}
-  }
-  function frame(id, url) {
-    const el = document.createElement('iframe');
-    const r = { id, token: uid(), frame: el, url, loaded: false, view: null };
-    records.add(r);
-    el.title = catalog.get(id)?.label || 'APEX GEN2';
-    el.id = 'apexView-' + r.token;
-    el.inert = true;
-    function unavailable() {
-      if (!records.has(r) || ending) return;
-      r.error = 'The destination could not be reached. Check the connection and return to the workspace.';
-      r.shell = r.loaded = false;
-      finishOpening(r);
-      if (visible() === r) paintCover();
+  function configure(cfg) {
+    if (owner && (owner !== cfg.cache_scope || workspace !== cfg.workspace)) {
+      end(home.href);
+      return;
     }
-    el.addEventListener('error', unavailable);
-    el.addEventListener('load', () => {
-      if (!records.has(r)) return;
-      try {
-        const win = el.contentWindow;
-        if (win.location.href === 'about:blank') return;
-        if (
-          /^\/(?:life\/)?(?:login|logout|choose-workspace|auth\/|reset-password)/.test(win.location.pathname)
-        ) {
-          end(win.location.href);
-          return;
-        }
-        if (!el.contentDocument.getElementById('apexWorkspaceTabs')) {
-          // A forbidden or expired destination cannot leave other views available.
-          if (
-            el.contentDocument.querySelector('form [name="password"]') ||
-            /403|forbidden|access denied/i.test(el.contentDocument.title)
-          )
-            end(home?.href || '/');
-          else if (el.contentDocument.body?.textContent.trim()) {
-            if (!r.view && records.size > 1) fallback(r);
-            presenting(win, el.contentDocument, 'failed');
-          } else unavailable();
-          return;
-        }
-        // A load event may precede layout, register preparation or a required
-        // data response. Only the document that owns that work can release it.
-        if (r.view) syncURL(r);
-      } catch {
-        unavailable();
-      }
-    });
-    return r;
-  }
-  function fallback(r) {
-    const back = document.createElement('button');
-    back.textContent = '← Back to workspace';
-    back.type = 'button';
-    back.onclick = () => close(r.id);
-    r.frame.contentDocument.body.prepend(back);
-  }
-  function syncURL(r, push = false) {
-    if (ending || r !== active || !records.has(r)) return;
-    if (r.view) {
-      const win = r.frame.contentWindow;
-      if (win.location.origin === location.origin) r.url = win.location.href;
-      document.title = win.document.title || 'APEX GEN2';
+    const first = !owner;
+    owner = cfg.cache_scope;
+    workspace = cfg.workspace;
+    const suffix = workspace + ':' + cfg.user_id + ':' + owner;
+    storageKey = 'apex-tabs-v2:' + suffix;
+    catalog.clear();
+    paths.clear();
+    function add(key, label, url, icon) {
+      if (!url || !key || catalog.has(key)) return;
+      const target = address(url);
+      if (!local(target)) return;
+      const options = paths.get(path(target)) || [];
+      if (options.some(k=>catalog.get(k).url===target.href)) return;
+      catalog.set(key,{key,label,url:target.href,icon});
+      options.push(key);
+      paths.set(path(target),options);
     }
-    const data = { apexTab: r.token };
-    if (push || history.state?.apexTab !== r.token || location.href !== r.url)
-      history[push ? 'pushState' : 'replaceState'](data, '', r.url);
+    add('@home','Home',home.href);
+    add('@modules','Modules',(workspace==='life'?'/life':'')+'/modules');
+    for (const hub of cfg.tab_hubs || []) add('@hub:'+hub.key,hub.name,hub.url);
+    for (const m of cfg.catalog) {
+      if (m.alias_for) continue;
+      add(m.key,m.endpoint==='invoices.list_invoices' ? 'Invoices' : m.name,m.url,m.icon_svg);
+    }
+    if (first) {
+      const layout = get(storageKey);
+      collapsed = (layout || get('apex-tabs-v1:'+suffix))?.collapsed !== false;
+      if (Array.isArray(layout?.tabs)) for (const row of layout.tabs) {
+        if (typeof row?.id === 'string' && /^[a-zA-Z0-9-]{12,64}$/.test(row.id) &&
+           !records.has(row.id) && catalog.has(row.key)) make(row.key,row.id);
+      }
+      active = records.get(layout?.active) || records.get(order[0]) || make();
+    } else {
+      for (const r of records.values()) if (r !== active && !catalog.has(r.key)) discard(r);
+    }
+    generation++;
   }
-  // Keep the outgoing shell visible while the destination is still blank.
-  // A late load from an earlier visit cannot take focus or dismiss a newer one.
-  function finishOpening(target) {
-    if (opening?.target !== target) return;
-    const { source, release } = opening;
-    opening = null;
-    source.frame.inert = true;
-    release();
-    if (!ending && target === active && records.has(target)) {
-      target.frame.inert = false;
-      paintCover();
+  function destination(u) {
+    if (!local(u)) return;
+    const choices = paths.get(path(u)) || [];
+    return choices.find(key => {
+      const v=address(catalog.get(key).url);
+      return v.hash===u.hash && [...v.searchParams].every(([k,x])=>u.searchParams.get(k)===x);
+    }) || choices[0];
+  }
+  function actualPage(cfg,u,r) {
+    const direct = destination(u);
+    if (direct) return direct;
+    const matches=cfg.catalog.filter(m => m.active && catalog.has(m.key));
+    const same=matches.find(m=>m.key===r.key);
+    if (same) return same.key;
+    // Use the most specific owning registry path for details when several
+    // submodules share a broad endpoint prefix.
+    const candidates=matches.filter(m=>path(u).startsWith(path(address(m.url))+'/'));
+    return candidates.sort((a,b)=>b.url.length-a.url.length)[0]?.key || matches[0]?.key;
+  }
+  // The outer URL is a safe refresh target. The live frame alone owns filters,
+  // detail identifiers, the back stack and parameters on business operations.
+  function clean(r) {
+    const safe = address((catalog.get(r.key) || catalog.get('@home')).url);
+    if (r.scope) for (const [name, value] of r.scope) safe.searchParams.set(name,value);
+    return safe.href;
+  }
+  function rememberScope(r,url) {
+    r.scope = [];
+    if (destination(url)!==r.key) return;
+    for (const key of ['scope','scope_id','per_page','page_size']) {
+      const value=url.searchParams.get(key);
+      if (value && (key.startsWith('scope') ? /^[\w.-]{1,64}$/ : /^[1-9]\d{0,2}$/).test(value))
+        r.scope.push([key,value]);
     }
   }
-  function startOpening(source, target) {
-    if (!source?.view || !records.has(source) || target === source || target.loaded || target.view) return;
-    const stay = () => {
-      if (opening?.target !== target) return;
-      activate(source, false);
-      // Only abandon an uninitialized GET. Never discard a live document or form.
-      if (!target.view && !target.loaded) {
-        discard(target);
-        order = order.filter((id) => id !== target.id);
-        generation++;
-        session();
-        draw();
-      }
-    };
-    const release = source.frame.contentWindow.ApexModuleLoading?.tabTransition?.(
-      target.url, catalog.get(target.id)?.label, stay,
-    );
-    if (release) opening = { source, target, release };
+  function sync(r,push=false) {
+    if (r!==active || ending || !records.has(r.id)) return;
+    const label = catalog.get(r.key)?.label || 'Home';
+    document.title = label + ' · ' + (workspace==='life'?'Sierra Life':'Sierra Healthcare');
+    const href=clean(r);
+    if (history.state?.apexTab !== r.id || location.href!==href) {
+      history[push ? 'pushState':'replaceState']({apexTab:r.id},'',href);
+    }
+    save();
+  }
+  function paintCover() {
+    if (ending || documentExit || !active) return;
+    if (active.shell || active.loaded) cover?.hide();
+    else if (active.error) cover?.fail(active.error);
+    else cover?.show('Preparing '+(catalog.get(active.key)?.label || 'APEX')+' Data…',active.method);
+  }
+  function presenting(win,doc,phase) {
+    const r=record(win);
+    if (!r || ending || r.frame.contentDocument!==doc) return;
+    if (phase==='ready' || phase==='failed') r.loaded=true;
+    else if (phase!=='shell') return;
+    r.shell=true;
+    if (active===r) paintCover();
   }
   function draw() {
-    const view = active?.view || opening?.source.view;
-    if (!view) return;
-    view.paint(
-      { ...settings, active: active.id, open: list(order), pinned: [...settings.pinned] },
-      [...catalog.values()],
-      generation,
-    );
+    if (!active?.view || ending) return;
+    const rows = order.map(id=>{
+      const r=records.get(id);
+      const item=catalog.get(r.preview || r.key) || catalog.get('@home');
+      return {id,label:item.label,icon:item.icon};
+    });
+    active.view.paint({active:active.id,collapsed,open:order.slice()},rows,generation);
   }
-  function activate(r, push = true) {
-    if (ending || !records.has(r)) return;
-    const old = active;
-    if (old !== r) {
-      const prior = visible();
-      if (opening) finishOpening(opening.target);
-      if (old && records.has(old)) {
-        old.view?.depart();
-        old.frame.inert = true;
-      }
-      active = r;
-      startOpening(prior, r);
+  function setActivity(r,on) {
+    if (!r?.frame) return;
+    r.frame.dataset.apexActive=on?'1':'0';
+    r.frame.inert=!on;
+    try {r.frame.contentWindow?.ApexTabActivity?.setActive(on);} catch {}
+  }
+  function discard(r) {
+    records.delete(r.id);
+    order = order.filter(id=>id!==r.id);
+    r.frame?.remove();
+    r.visit.clear();
+    generation++;
+  }
+  function mount(r,html) {
+    const el=r.frame=document.createElement('iframe');
+    el.title=catalog.get(r.key)?.label || 'APEX GEN2';
+    el.id='apexView-'+r.id;
+    el.dataset.apexActive='1';
+    r.loaded=r.shell=false;
+    function unavailable() {
+      if (r.frame!==el || !records.has(r.id) || ending) return;
+      r.error='The destination could not be reached. Check your connection and retry.';
+      r.shell=r.loaded=false;
+      if (r===active) paintCover();
     }
-    r.frame.inert = Boolean(opening);
-    if (opening) opening.source.frame.inert = false;
-    paintCover();
+    el.addEventListener('error',unavailable);
+    el.addEventListener('load',()=>{
+      if (r.frame!==el || !records.has(r.id) || ending) return;
+      try {
+        const win=el.contentWindow,doc=el.contentDocument;
+        if (win.location.href==='about:blank') return;
+        if (/^\/(?:life\/)?(?:login|logout|choose-workspace|auth\/|reset-password)/.test(win.location.pathname))
+          return end(win.location.href);
+        if (!doc.getElementById('apexWorkspaceTabs')) {
+          if (doc.querySelector('form [name="password"]') || /403|forbidden|access denied/i.test(doc.title))
+            return end(home.href);
+          if (!doc.body?.textContent.trim()) return unavailable();
+          const back=doc.createElement('button');
+          back.textContent='← Back to workspace';
+          back.type='button';
+          back.onclick=()=>{ if (active===r) win.location.replace(clean(r)); };
+          doc.body.prepend(back);
+          r.preview=null;
+          r.method='GET';
+          win.addEventListener('keydown',cycle,true);
+          presenting(win,doc,'failed');
+        }
+      } catch {unavailable();}
+    });
+    if (!html) el.src=clean(r);
+    document.body.append(el);
+    if (html) {
+      const doc=el.contentDocument;
+      doc.open();
+      doc.write(html);
+      doc.close();
+    }
+  }
+  function activate(r,push=true) {
+    if (!r || ending || !records.has(r.id) || (active===r && r.frame)) return;
+    const old=active;
+    active=r;
+    if (old!==r) setActivity(old,false);
+    if (!r.frame) mount(r);
+    else setActivity(r,true);
     draw();
-    syncURL(r, push);
-    session();
-    if (old !== r && r.loaded) r.frame.contentWindow.focus();
+    paintCover();
+    sync(r,push);
   }
-  function open(id, url, replace = false, push = true) {
-    if (ending) return;
-    let r = byKey(id);
-    if (r && replace && r.url !== url) {
-      if (r.view && !r.view.canClose()) return;
-      discard(r);
-      r = null;
+  function canDiscard(r) {
+    if (!r.frame) return true;
+    if (r.frame.contentWindow?.ApexTabActivity?.writing() ||
+        r.frame.contentWindow?.APEX_PENDING_METHOD==='POST' || (!r.loaded && r.method==='POST')) {
+      window.alert('A save is in progress. Wait for the result before closing or refreshing this tab.');
+      return false;
     }
-    if (!r) {
-      r = frame(id, url);
-      order = list([...order, id]);
-      r.frame.src = url;
-      document.body.append(r.frame);
-      generation++;
-    }
-    if (r !== active) activate(r, push);
-    else if (!push) syncURL(r);
+    return !r.view?.dirty() || window.confirm('Discard unsaved changes in this tab?');
   }
   function close(id) {
-    const r = byKey(id),
-      current = r && r === active;
-    if (r?.view && !r.view.canClose()) return;
-    const wasPinned = settings.pinned.includes(id);
-    settings.pinned = settings.pinned.filter((k) => k !== id);
-    order = order.filter((k) => k !== id);
-    generation++;
-    const next = byKey(ids().find((k) => byKey(k)?.loaded)) || byKey('@home');
-    if (current && wasPinned) persist();
-    if (r) discard(r);
-    if (current) {
-      active = null;
-      if (next && records.has(next)) activate(next, false);
-      else open('@home', home.href, false, false);
-    } else {
-      if (wasPinned) persist();
-      session();
-      draw();
-    }
+    const r=records.get(id);
+    if (!r || !canDiscard(r)) return;
+    const i=order.indexOf(id);
+    discard(r);
+    if (r===active) {
+      active=null;
+      activate(records.get(order[i] || order[i-1]) || make(),false);
+    } else {save();draw();}
   }
-  function route(r, url, fromChrome = false) {
-    if (ending || (r !== active && r !== opening?.source)) return false;
-    const u = address(url, r.url),
-      id = destination(u);
-    if (!id) return false;
-    const m = catalog.get(id);
-    const explicit =
-      !fromChrome &&
-      !!m &&
-      ([...u.searchParams].some(
-        ([key, value]) =>
-          !['workspace', 'origin_workspace'].includes(key) && address(m.url).searchParams.get(key) !== value,
-      ) ||
-        (u.hash && u.hash !== address(m.url).hash));
-    if (id === r.id && !fromChrome) return false;
-    open(id, fromChrome && m ? m.url : u.href, explicit);
-    return true;
+  function reload(id) {
+    const r=records.get(id);
+    if (!r || !canDiscard(r)) return;
+    if (r!==active) {
+      if (!r.frame) return activate(r);
+      activate(r);
+    }
+    const target=clean(r);
+    r.visit.clear();
+    const win=r.frame.contentWindow;
+    r.view?.permit();
+    win.ApexModuleLoading?.tabTransition?.(target,catalog.get(r.key)?.label);
+    win.location.replace(target);
   }
   function cycle(e) {
-    if (
-      e.defaultPrevented ||
-      !e.altKey ||
-      e.ctrlKey ||
-      e.metaKey ||
-      e.shiftKey ||
-      e.isComposing ||
-      !(e.code === 'KeyQ' || e.key?.toLowerCase() === 'q' || e.key === 'Tab')
-    )
+    if (ending || e.defaultPrevented || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+        e.isComposing || !(e.code==='KeyQ' || e.key?.toLowerCase()==='q' || e.key==='Tab') || order.length<2)
       return;
-    const loaded = ids().filter((k) => byKey(k)?.loaded);
-    if (loaded.length < 2) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    activate(byKey(loaded[(loaded.indexOf(active.id) + 1) % loaded.length]));
+    activate(records.get(order[(order.indexOf(active.id)+1)%order.length]));
   }
-  window.addEventListener('keydown', cycle, true);
-  window.addEventListener('popstate', (e) => {
-    if (!owner || ending) return;
-    const r = [...records].find((item) => item.token === e.state?.apexTab);
-    if (r) activate(r, false);
-    else {
-      // A closed visit can never supply a search, selected record or draft.
-      const id = destination(address(location.href)),
-        m = catalog.get(id);
-      if (m) open(id, m.url, false, false);
-      else open('@home', home.href, false, false);
-    }
+  window.addEventListener('keydown',cycle,true);
+  window.addEventListener('popstate',e=>{
+    if (ending || !active) return;
+    const next=records.get(e.state?.apexTab);
+    if (next && next!==active) activate(next,false);
+    else sync(active);
   });
-  // A browser refresh or cross-document history traversal can spend its
-  // entire network wait in this document. In-app tab history is same-document.
-  window.navigation?.addEventListener('navigate', event => {
-    if (ending || event.defaultPrevented || event.destination.sameDocument ||
-        !['reload', 'traverse'].includes(event.navigationType) ||
-        address(event.destination.url).origin !== location.origin) return;
-    const visit = documentExit = event.signal;
-    const name = event.navigationType === 'reload' ? catalog.get(active?.id)?.label ||
-      (active?.id === '@home' ? 'Home' : null) : null;
-    cover?.show(name ? 'Preparing ' + name + (/\bdata$/i.test(name) ? '' : ' Data') + '…' :
-      'Preparing APEX Data…', active?.method || 'GET');
-    const cancel = () => {
-      if (documentExit !== visit) return;
-      documentExit = null;
+
+  window.navigation?.addEventListener('navigate',event=>{
+    if (ending || event.destination.sameDocument || !['reload','traverse'].includes(event.navigationType)) return;
+    documentExit=event.signal;
+    cover?.show('Preparing '+(catalog.get(active?.key)?.label || 'APEX')+' Data…','GET');
+    event.signal.addEventListener('abort',()=>{
+      if (documentExit!==event.signal) return;
+      documentExit=null;
       paintCover();
-    };
-    visit.addEventListener('abort', cancel, { once: true });
-    queueMicrotask(() => { if (event.defaultPrevented) cancel(); });
+    },{once:true});
   });
-  // Frozen documents must not resurrect a prior login after Back/Forward.
-  window.addEventListener('pagehide', (event) => {
-    if (event.persisted) {
-      for (const r of records) r.frame.inert = true;
-      cover?.show();
+  window.addEventListener('pagehide',event=>{
+    if (!event.persisted) return;
+    for (const r of records.values()) setActivity(r,false);
+    cover?.show();
+  });
+  window.addEventListener('pageshow',event=>{
+    if (event.persisted) location.replace(clean(active));
+  });
+  window.ApexTabHost=Object.freeze({
+    presenting,
+    get leaving() { return ending; },
+    isActive: win => !!active && record(win)===active && !ending,
+    scope: win => record(win)?.id || '',
+    visit: win => record(win)?.visit,
+    attach(win,cfg,node,view) {
+      const r=record(win);
+      if (!r || !cfg?.cache_scope || !cfg.catalog || ending || win.document!==node.ownerDocument) return;
+      if (!accountChannel) watchAccount(node.ownerDocument.body.dataset.workspaceUserId);
+      configure(cfg);
+      if (ending || !records.has(r.id)) return;
+      const actual=actualPage(cfg,address(win.location.href),r);
+      if (!actual && !catalog.has(r.key)) return end(home.href);
+      if (actual && actual!==r.key) {
+        r.visit.clear();
+        r.key=actual;
+      }
+      r.preview=null;
+      r.view=view;
+      r.error=null;
+      r.method=win.APEX_MODULE_LOADING_CONFIG?.method || 'GET';
+      r.frame.title=catalog.get(r.key).label;
+      const valid=()=>records.has(r.id) && r.view===view && !ending && win.document===node.ownerDocument;
+      const update=()=>{
+        if (!valid()) return;
+        const u=address(win.location.href);
+        rememberScope(r,u);
+        sync(r);
+      };
+      win.addEventListener('keydown',cycle,true);
+      win.addEventListener('pagehide',()=>{
+        if (r.view!==view) return;
+        r.loaded=r.shell=false;
+        r.method=win.APEX_PENDING_METHOD || 'GET';
+        r.view=null;
+        if (r===active && records.has(r.id)) paintCover();
+      },{once:true});
+      win.navigation?.addEventListener('currententrychange',update);
+      win.addEventListener('popstate',update);
+      win.navigation?.addEventListener('navigate',e=>{
+        if (!valid() || e.defaultPrevented || e.destination.sameDocument || e.formData || e.downloadRequest!=null) return;
+        const u=address(e.destination.url);
+        const key=destination(u);
+        if (!key || key===r.key || u.searchParams.has('download') || u.searchParams.has('export')) return;
+        r.preview=key;
+        generation++;
+        draw();
+        const clear=()=>{
+          if (valid() && r.preview===key) {r.preview=null;generation++;draw();}
+        };
+        e.signal.addEventListener('abort',clear,{once:true});
+        queueMicrotask(()=>{if(e.defaultPrevented)clear();});
+      });
+      update();
+      draw();
+      setActivity(r,r===active);
+      function go(url,chrome=false) {
+        if (!valid() || active!==r) return true;
+        const target=address(url,win.location.href);
+        if (!local(target)) return false;
+        const key=destination(target);
+        const href=chrome && key ? catalog.get(key).url : target.href;
+        win.location.assign(href);
+        return true;
+      }
+      return Object.freeze({
+        get active(){return valid() && active===r;},
+        open:go, drill:go,
+        add:()=>{if(valid() && active===r) activate(make());},
+        choose:id=>{if(valid())activate(records.get(id));},
+        reload:(id=r.id)=>{if(valid())reload(id);},
+        close:id=>{if(valid())close(id);},
+        toggle:()=>{if(valid()){collapsed=!collapsed;save();draw();}},
+        arrange:ids=>{
+          if (!valid() || ids.length!==order.length || new Set(ids).size!==order.length || !ids.every(id=>records.has(id))) return;
+          order=[...ids];generation++;save();draw();
+        },
+        otherDrafts:()=>[...records.values()].some(peer=>peer!==r && peer.view?.dirty()),
+        revoke:()=>{if(valid())end(home.href);},
+        logout:()=>{if(valid())accountChannel?.postMessage({logout:true});},
+        leave:url=>{if(valid())end(url);},
+        notify:data=>{if(valid())for(const peer of records.values())if(peer!==r)peer.view?.notify(data);}
+      });
     }
   });
-  window.addEventListener('pageshow', (event) => {
-    // Only a fresh GET may restore this session, even after a form POST.
-    if (event.persisted) location.replace(active?.method === 'POST' ? (home?.href || '/') : location.href);
-  });
-  window.ApexTabHost = Object.freeze({
-    presenting,
-    scope: (win) => {
-      const r = record(win);
-      return r ? 'visit:' + r.token + ':' : '';
-    },
-    attach(win, cfg, node, view) {
-      const r = record(win);
-      if (!r || !cfg?.cache_scope || !cfg.catalog || ending) return;
-      if (owner && (cfg.cache_scope !== owner || workspace !== cfg.workspace)) {
-        end(win.location.href);
-        return;
-      }
-      syncCatalog(cfg, node);
-      if (!records.has(r) || ending) return;
-      r.view = view;
-      r.error = null;
-      r.method = win.APEX_MODULE_LOADING_CONFIG?.method || 'GET';
-      r.url = win.location.href;
-      const nav = destination(address(r.url));
-      const source = cfg.catalog.find((m) => m.active && catalog.has(m.key));
-      const actual = nav || source?.key;
-      if (!r.id) r.id = actual || '@page:' + r.token;
-      else if (actual && actual !== r.id) {
-        const old = byKey(actual);
-        const wasActive = active === r;
-        order = order.filter((id) => id !== r.id);
-        generation++;
-        if (old && old !== r) {
-          // A late redirect may retire its own view. It must never steal
-          // focus or replace an unrelated foreground transaction.
-          if (!wasActive || !r.id.startsWith('@drill:') || (old.view && !old.view.canClose())) {
-            discard(r);
-            if (wasActive) activate(old, false);
-            else {
-              session();
-              draw();
-            }
-            return;
-          }
-          discard(old);
-        }
-        r.id = actual;
-      }
-      order = list([...order, r.id]);
-      r.frame.title = catalog.get(r.id)?.label || win.document.title;
-      win.addEventListener('keydown', cycle, true);
-      win.addEventListener(
-        'pagehide',
-        () => {
-          if (r.view === view) {
-            r.caption = win.document.getElementById('apexModuleLoadingTitle')?.textContent;
-            r.method = win.APEX_PENDING_METHOD || r.method;
-            r.loaded = r.shell = false;
-            r.view = null;
-            if (r === visible() && records.has(r)) paintCover();
-          }
-        },
-        { once: true },
-      );
-      win.navigation?.addEventListener('currententrychange', () => syncURL(r));
-      win.addEventListener('popstate', () => syncURL(r));
-      if (!active || r === active) activate(r, false);
-      else
-        view.paint(
-          { ...settings, active: r.id, open: list(order), pinned: [...settings.pinned] },
-          [...catalog.values()],
-          generation,
-        );
-      const valid = () => records.has(r) && r.view === view && !ending;
-      return Object.freeze({
-        get active() {
-          return valid() && active === r;
-        },
-        open: (url, chrome = false) => valid() && route(r, url, chrome),
-        drill: (url) => {
-          if (!valid()) return false;
-          if (active !== r) return true;
-          const target = address(url, r.url);
-          if (
-            target.origin !== location.origin ||
-            (workspace === 'life') !== target.pathname.startsWith('/life/')
-          )
-            return false;
-          const id = destination(target);
-          open(id || '@drill:' + uid(), target.href, true);
-          return true;
-        },
-        choose: (id) => {
-          if (valid() && catalog.has(id)) open(id, catalog.get(id).url);
-        },
-        reload: () => {
-          if (!valid() || active !== r || !r.view.canClose()) return;
-          // Use a fresh GET in this view only. Never resubmit a previous form POST.
-          const target = address(r.url);
-          target.hash = '';
-          win.ApexModuleLoading?.tabTransition?.(target.href, catalog.get(r.id)?.label);
-          win.location.replace(target.href);
-        },
-        close: (id) => {
-          if (valid()) close(id);
-        },
-        toggle: () => {
-          if (valid()) {
-            settings.collapsed = !settings.collapsed;
-            cache();
-            draw();
-          }
-        },
-        arrange: (draft, temporary) => {
-          if (!valid()) return;
-          const old = ids();
-          settings.pinned = list(draft.pinned);
-          settings.layout = draft.layout;
-          settings.density = draft.density;
-          order = list([...(temporary || []), ...old]).filter(
-            (id) => !settings.pinned.includes(id) && (byKey(id) || order.includes(id)),
-          );
-          generation++;
-          persist();
-          session();
-          draw();
-        },
-        otherDrafts: () => [...records].some((peer) => peer !== r && peer.view?.dirty()),
-        revoke: () => {
-          if (valid()) end(home.href);
-        },
-        logout: () => {
-          if (valid()) accountChannel?.postMessage({ logout: true });
-        },
-        leave: (url) => {
-          if (valid()) location.assign(url);
-        },
-        notify: (data) => {
-          if (valid()) for (const peer of records) if (peer !== r && peer.view) peer.view.notify(data);
-        },
-      });
-    },
-  });
-  const first = frame(null, location.href);
-  first.method = document.getElementById('apexHostLoading')?.dataset.method || 'GET';
-  active = first;
-  document.body.append(first.frame);
-  first.frame.inert = false;
-  const doc = first.frame.contentDocument;
-  doc.open();
-  doc.write(initial);
-  doc.close();
+  // Inspect only the inert, server-generated registry. Do not initialize Home,
+  // load assets from stale views or instantiate any unselected saved tab.
+  const match=initial.match(/<script id="apexQuickModulesState" type="application\/json">([\s\S]*?)<\/script>/);
+  const cfg=match && JSON.parse(match[1]);
+  if (!cfg?.catalog || !cfg.cache_scope) return cover?.fail('The workspace catalog is unavailable.');
+  configure(cfg);
+  const here=address(location.href);
+  const requested=actualPage(cfg,here,active);
+  const method=document.getElementById('apexHostLoading')?.dataset.method || 'GET';
+  const restore=method==='GET' && requested==='@home' && active.key!=='@home' &&
+    ![...here.searchParams.keys()].some(k=>!['workspace','entry_user','origin_workspace'].includes(k));
+  if (restore) {
+    // The outer Home request has already checked identity and workspace grants.
+    try {sessionStorage.removeItem('apex-workspace-transition-v1');} catch {}
+    sync(active);
+    paintCover();
+    mount(active);
+  } else {
+    active.key=requested || '@home';
+    active.method=method;
+    mount(active,initial);
+  }
+  initial=null;
 })();

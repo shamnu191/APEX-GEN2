@@ -1,0 +1,34 @@
+# APEX GEN2 0342
+
+17 December 2026 · Complete application based on 0341
+
+## Updating
+
+Keep the current Stage 2 service, PRE_DEPLOY job, PostgreSQL attachments, keys and environment bindings. There are no new migrations or App Platform settings for an installation already on the release heads. Follow DIGITALOCEAN_DEPLOY.md for verification and rollback. Save open drafts and refresh the browser once after updating so the tab host and tab controls use the same release. For local use, retain the original private root .env and the established setup and launch process. Never overwrite a working database with test data.
+
+## Using tabs
+
+- Use **+** for each new Home tab. All normal module navigation stays inside the selected tab. Drag tabs to reorder. The top bar toggle and Alt + Q remain available. The last close leaves one clean Home tab.
+- A tab has its own random ID, separate from the module it displays. The browser stores the tab order, active ID, Show/Hide choice and permitted catalog keys in a user and workspace specific layout. An older tab pin list is ignored. The live catalog supplies labels and safe URLs. A saved key outside the current authorized catalog cannot launch a module.
+- A switch retains the actual document, including unsaved edits and search criteria. Only the active tab runs its display timers and rendering. The workspace shares notification delivery. Incomplete interruptible reads can resume on selection. Writes and one-use downloads are never replayed by the suspension code.
+- The browser address is a clean refresh destination. The frame retains the current search, record link and list navigation. A fresh visit starts at the default list. The in-memory list return information is separate from existing transaction recovery keys. The individual reload control selects and refreshes only the chosen tab. A full browser refresh rebuilds the host and leaves the other tabs unloaded. When reopening APEX, the authenticated entry page supplies the authorized catalog and only the selected saved destination is initialized. A browser that blocks local storage can still run the current session without layout persistence.
+- Stock and workflow operations continue through the existing authorized server handlers. A retained screen can show an older balance until a deliberate refresh. A save still uses the live database.
+
+## Healthcare Warehouse
+
+**Celiac Holding.** Download PDF is available from holding details. The A4 picking sheet groups the stock still held by item, batch and physical location. Pulled Out Qty is blank for handwriting. Release Holding and Cancel Holding are separate. Pending commitments reduce Remaining Unbooked. Accepted quantities that already left the holding appear in usage and booking information without another deduction. A change to the reviewed position balances or claims requires review again.
+
+**Delivery Requests.** The Celiac Delivery Request shortcut selects the existing Celiac type and defaults an empty status to Pending. All, Pending, Rejected, Approved and Delivered filter the register while the detailed lifecycle remains intact. Partial fulfillment remains in Approved. Download Excel uses the applied Celiac and Pending criteria and rechecks them on the server for all pages. Requests without a current proposal stay in the file with an empty proposal cell.
+
+## Verification on isolated PostgreSQL databases
+
+- Chromium opened Sales Orders then Invoices in one tab. A second tab visited Warehouse, Delivery Requests and Celiac Holding while the first remained on Invoices. Both workspaces supported duplicate destinations, five Home tabs, overflow at a narrow width, removal of an invalid saved key, neighboring selection on close and one Home after the final close. Reopening in the same browser profile restored only one live tab. A notification opened its destination in place.
+- Repeated click and Alt + Q switches produced zero new browser requests, including when the strip was hidden. No switch request reached the web server to issue SQL. A test draft, scroll position and filters were retained. Cancelling close or reload kept the draft. Refresh and tab reload cleared applied text in Healthcare Delivery Requests, Inventory, Sales Orders and Invoices and in Life Inventory and Sales Orders. The date, Celiac type and Pending filters were cleared together. Back and Forward returned the correct Sales Orders and Inventory titles.
+- In both workspaces a 126-second observation with two inactive modules and Home selected produced no network requests, interval ticks or animation frames from the inactive views. A separate blocked-read test resumed the unfinished request and submitted a simulated write once. A WebGL2 probe on each warehouse map stopped while inactive and resumed without a network read. The bell used one event stream per tested workspace. Reopened tasks, Clear All, rollback and session synchronization were checked. A simulated 403 on an event count retired the previous live frames.
+- The Celiac test used batch 000154 at two locations. Holdings of 100 and 50 with 30 and 50 pending proposed releases of 70 and 0. A confirmed 40 at the first position left 60 and 50 held, 30 and 0 unbooked, and physical stock of 100 and 50. Excess, empty, double-click and replay cases were exercised. A competing change under lock produced a refreshed 409 response. Release-only access worked and cancellation returned 403. An acceptance service test converted 80 units to bookings with 70 still available. The PDF preserved the leading zeros, distinct locations and repeated headings in a six-page case.
+- Two authenticated sessions each saw 40 available. One reserved 29. The earlier request for 40 was rejected with 11 available and no additional movement.
+- The single-sheet Excel file matched 16 authorized pending Celiac requests across two pages with the six specified headings. Checks covered both pending stages, original versus replacement instructions, saved and active proposals, missing PO selection, empty and withdrawn proposals, split batches, rejection origin, another type, restricted access, filters, empty results, invalid direct downloads and a change out of Pending. Confirmed 8 of 8 appeared as Delivered. Private 4 of 8 and partial booked deliveries remained Approved.
+
+## Verification limits
+
+Local checks used synthetic records, Chromium, Flask and Gunicorn. The browser report test used an administrator. Restricted report scope was checked in an authenticated Flask request context. Accepted booking conversion was exercised at service level. The fixture lacked a published rack layout, so actual 3D warehouse geometry remains unverified. Browser process restoration after an operating system restart, live production data, production load and DigitalOcean cutover were not tested. No production service or database was changed.

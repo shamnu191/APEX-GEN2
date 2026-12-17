@@ -36,7 +36,6 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.queries import (
     available_delivery_request_pos_statement,
     delivery_request_by_id_statement,
-    delivery_request_statement,
     operations_delivery_request_by_id_statement,
     operations_delivery_request_statement,
 )
@@ -954,57 +953,23 @@ def warehouse_draft_summary_pdf(request_id: int):
 def list_requests():
     if not module_permissions(current_user, "warehouse_delivery_requests").view:
         abort(403)
-    from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import WAREHOUSE_REQUEST_STATUS_LABELS
+    from .warehouse_queue import queue_filters, queue_statement, queue_facets, pending_download, download_url
+    if 'download' in request.args:
+        return pending_download(current_user)
     if request.args.get("_facets") == "1":
-        from SIERRA_HEALTHCARE.app.core.facets import delivery_facets
-        return delivery_facets(current_user, warehouse=True)
+        return queue_facets(current_user)
     _expire_due_offers()
     page = request.args.get("page", 1, type=int)
-    requested_date = None
-    raw_date = str(request.args.get("requested_date", "") or "").strip()
-    if raw_date:
-        try:
-            requested_date = date.fromisoformat(raw_date)
-        except ValueError:
-            requested_date = None
-    status = str(request.args.get("status", "") or "").strip().upper()
-    request_type = str(request.args.get("request_type", "") or "").strip().upper()
-    stmt = delivery_request_statement(
-        user=current_user,
-        q=request.args.get("q", ""),
-        request_ref=request.args.get("request_ref", ""),
-        order_ref=request.args.get("order_ref", ""),
-        requester=request.args.get("requester", ""),
-        salesman=request.args.get("salesman", ""),
-        supervisor=request.args.get("supervisor", ""),
-        status=status,
-        request_type=request_type,
-        requested_date=requested_date,
-        requested_date_to=_requested_date_end(),
-        timezone_name=current_app.config["APP_TIMEZONE"],
-        include_details=False,
-    )
-    if request.args.get('attention') == 'warehouse':
-        from .attention import actionable_predicate
-        stmt = stmt.where(actionable_predicate(current_user, 'warehouse'))
+    filters = queue_filters(request.args)
+    stmt = queue_statement(current_user, filters)
     request_page_obj = paginate(stmt, page=page, per_page=10)
     request_page_obj = Page(request_card_rows(current_user, request_page_obj.items, warehouse=True),
         request_page_obj.page, request_page_obj.per_page, request_page_obj.total)
     return render_template(
         "delivery_requests/list.html",
         request_page=request_page_obj,
-        filters={
-            "q": request.args.get("q", ""),
-            "request_ref": request.args.get("request_ref", ""),
-            "order_ref": request.args.get("order_ref", ""),
-            "requester": request.args.get("requester", ""),
-            "salesman": request.args.get("salesman", ""),
-            "supervisor": request.args.get("supervisor", ""),
-            "status": status,
-            "request_type": request_type,
-            "requested_date": raw_date,
-        "requested_date_to": request.args.get("requested_date_to",raw_date),
-        },
+        filters=filters,
+        pending_celiac_url=download_url(filters) if request_page_obj.total else None,
         status_options=request_status_options(warehouse=True),
         delivery_request_permissions=module_permissions(current_user, "warehouse_delivery_requests"),
         can_warehouse_reject=can_warehouse_reject,

@@ -65,3 +65,11 @@ html[data-theme="dark"] .whh-status[data-status="ACTIVE"],html[data-theme="dark"
 .whh-modal .whh-celiac-action-choices button:disabled{cursor:not-allowed}
 @media(max-width:680px){.whh-modal[data-holding-purpose="CELIAC"] .whh-view-totals{grid-template-columns:repeat(2,minmax(0,1fr))}.whh-celiac-action-choices>.btn{white-space:normal;flex:1 1 180px}}
 body.apex-ref-ui #whhView table:is(.whh-celiac-items,.whh-celiac-position-table) th,body.apex-ref-ui #whhAction table.whh-celiac-release th{overflow-wrap:normal!important;word-break:normal!important;font-size:11px;padding-left:8px!important;padding-right:8px!important}
+
+#whhHoldingPdf[hidden]{display:none!important}
+#whhCeliacActionTable small{display:block;font-size:11px;line-height:1.42;white-space:normal}
+#whhCeliacActionTable td{vertical-align:middle;padding:8px}
+#whhCeliacActionTable td:first-child{min-width:155px}
+#whhCeliacActionTable input[aria-invalid="true"]{outline:1px solid #bd334b}
+#whhCeliacActionTable input:disabled{opacity:.78}
+#whhCeliacActionTableWrap{overflow-x:auto}

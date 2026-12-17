@@ -96,6 +96,13 @@
       }
     };
   }
+  // Retire outstanding result tickets with the document. Switching a live
+  // workspace tab leaves this document and its last committed result intact.
+  window.addEventListener('pagehide',()=>{
+    ++ticket;
+    controller?.abort();
+    busyURL=null;
+  });
   async function refresh(value,{historyMode='push',cardsOnly=false}={}){
     if(window.ApexListVisit?.current===false)return false;
     const active=adapter();if(!active)return false;

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from flask import Blueprint, abort, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
+from apex_runtime.notification_state import acknowledgement_statement, signal_acknowledgement, pending_page
 from apex_runtime.notification_feed import informational_predicate, module_url as notification_module_url
 from SIERRA_LIFE.app.modules.tasks.models import Task
 from sqlalchemy.orm import selectinload
@@ -17,7 +18,6 @@ from SIERRA_LIFE.app.modules.notifications.email_service import (
     STATUS_FAILED_PERMANENT, STATUS_FAILED_RETRYABLE, STATUS_NO_EMAIL, STATUS_PENDING, STATUS_SENT,
     designate_notification_sender, dispatch_delivery, dispatch_due_deliveries,
 )
-from SIERRA_LIFE.app.modules.notifications.presentation import notification_presentation
 from SIERRA_LIFE.app.modules.notifications.preferences import CATEGORY_LABELS
 from SIERRA_LIFE.app.modules.notifications.targets import notification_target_url
 from SIERRA_LIFE.app.modules.notifications.workspace_scope import notification_destination_workspace, notification_open_predicate, notification_workspace_predicate
@@ -96,9 +96,9 @@ def list_notifications():
         from SIERRA_LIFE.app.core.facets import Facet, enum, render_facets
         return render_facets(lambda a: _filtered_list_notifications(a)[0], {'state': enum('UNREAD','READ',clear_value='ALL'), 'category': Facet(Notification.category,aliases=('source',)), 'type': Facet(Notification.presentation_type)})
     stmt, state, category, presentation_type, page = _filtered_list_notifications(request.args)
-    page_obj = paginate(stmt, page=page, per_page=10)
-    return render_template(
-        "notifications/list.html",
+    page_obj = pending_page(stmt, page)
+    from apex_runtime.notification_register import render_register
+    return render_register(
         notification_page=page_obj,
         notification_view="actions",
         notification_ready=current_user.notification_actions_reconciled_at is not None,
@@ -107,7 +107,6 @@ def list_notifications():
         presentation_type=presentation_type,
         category_labels=CATEGORY_LABELS,
         presentation_labels=PRESENTATION_LABELS,
-        notification_presentation=notification_presentation,
     )
 
 
@@ -124,18 +123,20 @@ def open_notification(notification_id: int):
     as_json = request.accept_mimetypes.best == "application/json"
     if as_json:
         lock_acknowledgements(current_user)
-    row = db.session.execute(
-        select(Notification).where(
+    locked = db.session.execute(
+        acknowledgement_statement(Notification).where(
             Notification.id == int(notification_id), Notification.recipient_user_id == int(current_user.id),
             Notification.action_pending.is_(True), notification_open_predicate(current_user)
         ).with_for_update()
-    ).scalar_one_or_none()
-    if row is None:
+    ).one_or_none()
+    if locked is None:
         abort(404)
+    row, unseen = locked
     target = _open_target(row)
-    if not row.is_read:
+    if unseen:
         row.is_read = True
         row.read_at = utcnow()
+        signal_acknowledgement(db.session, current_user)
     if as_json:
         db.session.flush()
         snapshot = unread_snapshot(current_user)
@@ -150,17 +151,19 @@ def open_notification(notification_id: int):
 def mark_read(notification_id: int):
     from apex_runtime.notification_state import acknowledgement_scope, lock_acknowledgements, unread_snapshot
     lock_acknowledgements(current_user)
-    row = db.session.execute(
-        select(Notification).where(
+    locked = db.session.execute(
+        acknowledgement_statement(Notification).where(
             Notification.id == int(notification_id), Notification.recipient_user_id == int(current_user.id),
             acknowledgement_scope(current_user)
         ).with_for_update()
-    ).scalar_one_or_none()
-    if row is None:
+    ).one_or_none()
+    if locked is None:
         abort(404)
-    if not row.is_read:
+    row, unseen = locked
+    if unseen:
         row.is_read = True
         row.read_at = utcnow()
+        signal_acknowledgement(db.session, current_user)
     db.session.flush()
     snapshot = unread_snapshot(current_user)
     db.session.commit()
@@ -173,22 +176,15 @@ def mark_read(notification_id: int):
 @bp.post("/mark-all-read")
 @login_required
 def mark_all_read():
-    from apex_runtime.notification_state import acknowledgement_scope, lock_acknowledgements, unread_snapshot
-    lock_acknowledgements(current_user)
-    now = utcnow()
-    result = db.session.execute(
-        update(Notification).where(
-            Notification.recipient_user_id == int(current_user.id), Notification.is_read.is_(False),
-            acknowledgement_scope(current_user)
-        ).values(is_read=True, read_at=now)
-    )
-    snapshot = unread_snapshot(current_user)
-    db.session.commit()
-    if request.accept_mimetypes.best == "application/json" or request.is_json:
-        return jsonify(ok=True, updated=int(result.rowcount or 0), all_read=True, **snapshot)
-    flash("All your notifications were marked as read.", "success")
+    from apex_runtime.notification_state import clear_bell
+    if request.is_json or request.accept_mimetypes.best == "application/json":
+        body = request.get_json(silent=True) if request.is_json else {}
+        if not isinstance(body, dict):
+            abort(400)
+        return _action_response(lambda: clear_bell(current_user, body or None))
+    clear_bell(current_user)
+    flash("Notifications cleared. Unfinished actions remain available.", "success")
     return redirect(url_for("notifications.list_notifications", workspace=current_workspace()))
-
 
 
 def _filtered_email_delivery_admin(args):
@@ -370,7 +366,7 @@ def count_api():
 @login_required
 def feed_api():
     from apex_runtime.notification_state import feed_payload
-    return _action_response(lambda: feed_payload(current_user,
+    return _action_response(lambda: feed_payload(current_user, bell_only=request.args.get("bell") == "1",
         view=request.args.get("view", "actions"), group=request.args.get("group"),
         page=request.args.get("page", 1), per_page=request.args.get("per_page", 10), workspace="life"))
 

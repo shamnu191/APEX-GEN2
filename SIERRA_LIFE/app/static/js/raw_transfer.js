@@ -7,7 +7,7 @@
   // Refresh only the visible tracking fragment. Never replace a draft pick,
   // post an action, or start a second poll while the previous one is pending.
   let watch = root.querySelector('#rawTracking');
-  if (watch) {
+  if (watch && !window.ApexTabActivity) {
     const refresh = async () => {
       if (!root.isConnected) return;
       if (document.hidden) { setTimeout(refresh, 15000); return; }

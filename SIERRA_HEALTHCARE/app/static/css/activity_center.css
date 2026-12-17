@@ -35,3 +35,7 @@ body.aurora-ui .apex-activity-panel{position:fixed;z-index:1250;top:var(--apex-a
 #apexReadAllForm{margin:0 0 0 auto}
 #notificationPanelList .apex-notice-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
 #notificationPanelList .apex-notice-entry>[data-read-notice]{max-width:72px;white-space:normal;padding:4px;font-size:11px}
+
+#notificationPageViews{align-items:center}
+#notificationClearStatus{margin-inline-start:auto;font-size:12px;color:var(--apex-text-muted)}
+#notificationPageClearAll:disabled{opacity:.6;cursor:default}

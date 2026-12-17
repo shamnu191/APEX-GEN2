@@ -6,10 +6,11 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_previews_0202.css') }}?v=0202">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_views_0206.css') }}?v=0206">
 {% include 'delivery_requests/_workspace_identity.html' %}
+<a class="btn btn-secondary btn-small" id="warehousePendingCeliacDownload" data-apex-list-report="warehousePendingCeliac" data-excel-download download {% if pending_celiac_url %}href="{{ pending_celiac_url }}"{% else %}hidden{% endif %}>Download Excel</a>
 <section class="hero-strip phase4-hero" data-aurora-source-heading="delivery_requests.list" hidden id="aurora-source-heading-delivery_requests-list"><div><span class="phase-tag">WAREHOUSE</span><div><h2>Delivery Requests</h2><p>Pending requests submitted from Operations → Sales Orders. Creating a request does not move Inventory.</p></div></div></section>
 <section class="panel delivery-request-queue" data-aurora-source-panel="delivery_requests.list" hidden id="aurora-source-panel-delivery_requests-list">
   <div class="panel-head"><div><p class="eyebrow">Warehouse Queue</p><h2>Delivery Requests</h2><p>Review normalized DRQ requests and exact requested quantities from Operations Lines.</p></div></div>
-  <form class="items-searchbar phase4-filter-toolbar delivery-request-filters apex-filterbar" method="get">
+  <form id="warehouseDeliveryFilters" class="items-searchbar phase4-filter-toolbar delivery-request-filters apex-filterbar" method="get">
     {% if request.args.get('attention') == 'warehouse' %}<input type="hidden" name="attention" value="warehouse"><span class="status-badge">My Action Required</span>{% endif %}
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ filters.q }}" placeholder="Search DRQ, PO, requester or Product"></div>
     <input class="filter-input" name="request_ref" value="{{ filters.request_ref }}" placeholder="Request Ref">
@@ -17,17 +18,28 @@
     <input class="filter-input" name="requester" value="{{ filters.requester }}" placeholder="Requester">
     <input class="filter-input" name="salesman" value="{{ filters.salesman }}" placeholder="Salesman">
     <input class="filter-input" name="supervisor" value="{{ filters.supervisor }}" placeholder="Supervisor">
-    <select class="filter-select" name="request_type"><option value="">All Types</option><option value="PO_DELIVERY" {% if filters.request_type == 'PO_DELIVERY' %}selected{% endif %}>PO Delivery</option><option value="PRIVATE" {% if filters.request_type == 'PRIVATE' %}selected{% endif %}>Private / Cash</option><option value="CELIAC" {% if filters.request_type == 'CELIAC' %}selected{% endif %}>Celiac</option></select><select class="filter-select" name="status" data-facet-fixed-options aria-label="Delivery request status"><option value="">All Statuses</option><option value="HOME_PENDING" {% if filters.status == "HOME_PENDING" %}selected{% endif %}>Pending</option>{% for code,label in status_options.items() %}{% if code not in ["ACTION_REQUIRED", "HOME_PENDING"] %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select>
+    <button type="button" class="btn btn-secondary" id="warehouseCeliacFilter" aria-controls="warehouseDeliveryType" aria-pressed="{{ 'true' if filters.request_type == 'CELIAC' else 'false' }}">Celiac Delivery Request</button>
+    <select id="warehouseDeliveryType" class="filter-select" name="request_type" data-facet-fixed-options aria-label="Delivery request type">
+      <option value="">All Types</option>
+      {% for code,label in [('PO_DELIVERY','PO Delivery'),('PRIVATE','Private / Cash'),('CELIAC','Celiac')] %}
+      <option value="{{ code }}" {% if filters.request_type == code %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select id="warehouseDeliveryStatus" class="filter-select" name="status" data-facet-fixed-options aria-label="Delivery request status">
+      <option value="">All</option>
+      {% for code,label in status_options.items() %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
     <input class="filter-input" type="date" name="requested_date" value="{{ filters.requested_date }}" aria-label="Requested Date">
     <button class="btn btn-primary" type="submit">Search</button><a class="btn btn-ghost" href="{{ url_for('delivery_requests.list_requests') }}">Clear</a>
   </form>
+  <script src="{{ url_for('static',filename='js/warehouse_delivery_filters.js') }}" defer></script>
   <div class="table-wrap commercial-table-wrap delivery-request-queue-wrap"><table data-layout-key="delivery_requests.list" class="erp-table commercial-table delivery-request-queue-table warehouse-request-status-table" data-layout-module="Delivery Requests" data-layout-label="Warehouse Queue" data-layout-permissions="warehouse_delivery_requests" data-layout-workspaces="healthcare" data-layout-eligible="false" data-record-source="true">
     <thead><tr><th data-layout-column="request_ref" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Request Ref</th><th data-layout-column="type" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Type</th><th data-layout-column="po_s" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">PO(s)</th><th data-layout-column="requester" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Requester</th><th data-layout-column="mode" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Mode</th><th data-layout-column="salesman_team" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Salesman / Team</th><th data-layout-column="supervisor" data-layout-min-width="100" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Supervisor</th><th data-layout-column="products" data-layout-min-width="240" data-layout-width="240" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Products</th><th data-layout-column="total_requested_qty" class="quantity-head" data-layout-min-width="100" data-layout-width="170" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Total Requested Quantity</th><th data-layout-column="requested_date" data-layout-min-width="130" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Requested Date</th><th data-layout-column="status">Status</th><th data-layout-column="action" class="action-head" data-layout-min-width="150" data-layout-width="225" data-layout-required="true" data-layout-fixed="true" data-layout-visible="true" data-layout-wrap="false">Action</th></tr></thead>
     <tbody>
     {% for row in request_page.items %}
       <tr data-drq-request-id="{{ row.id }}">
         <td class="reference-cell"><span class="reference-chip table-reference mono">{{ row.request_ref }}</span></td>
-        <td><span class="status-badge">{{ row.request_type_label }}</span>{% if row.is_celiac %}<span class="cell-secondary">{{ row.box_size_label }} · {{ '{:,}'.format(row.number_of_meals or 0) }} meals</span>{% endif %}</td>
+        <td><span class="status-badge">{{ row.request_type_label }}</span>{% if row.is_celiac %}<span class="cell-secondary">{{ row.box_size_label }} · {% if row.number_of_breads is not none %}{{ row.number_of_breads }} breads · {% endif %}{{ '{:,}'.format(row.number_of_meals or 0) }} meals</span>{% endif %}</td>
         <td><span class="cell-primary mono" title="{{ row.po_references|join(', ') }}">{{ row.order_reference }}</span>{% if row.po_count > 1 %}<span class="cell-secondary">{{ row.po_references|join(', ') }}</span>{% endif %}</td>
         <td><span class="cell-primary">{{ row.requested_by.username }}</span></td>
         <td>{% if row.is_private %}<span class="cell-secondary">—</span>{% else %}<span class="status-badge">{{ row.request_mode_label }}</span>{% endif %}</td>

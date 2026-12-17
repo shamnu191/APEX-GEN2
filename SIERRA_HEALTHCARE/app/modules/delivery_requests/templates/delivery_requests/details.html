@@ -23,6 +23,9 @@
 
 {% if delivery_request.cancellation_reason %}<section class="controlled-notice" data-delivery-cancellation-result><strong>Delivery Cancelled</strong><p>{{ delivery_request.cancellation_reason }}</p>{% if delivery_request.cancelled_at %}<small>{{ delivery_request.cancelled_by.username if delivery_request.cancelled_by else 'Authorized Warehouse user' }} · {{ delivery_request.cancelled_at|business_datetime }}</small>{% endif %}</section>{% endif %}
 {% set warehouse_rejection_pdf_url = url_for('delivery_requests.warehouse_rejection_pdf', request_id=delivery_request.id) %}
+{% if delivery_request.status == 'REJECTED' %}
+  {% with canonical_request=delivery_request %}{% include 'delivery_requests/_rejection_source.html' %}{% endwith %}
+{% endif %}
 {% include 'delivery_requests/_warehouse_rejection_details.html' %}
 
 {% if delivery_request.status == 'AWAITING_WAREHOUSE_REVISION' and delivery_request_permissions.edit %}<aside class="controlled-notice"><strong>Changes requested</strong><p>{{ delivery_request.offer.change_request_remarks }}</p><a class="btn btn-primary" href="{{ url_for('delivery_requests.edit_stock_response',request_id=delivery_request.id,return_to=return_to|default('')) }}">Edit Stock Response</a></aside>{% endif %}

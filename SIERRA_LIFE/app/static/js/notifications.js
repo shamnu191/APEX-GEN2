@@ -98,14 +98,62 @@
   }
 
 
-  let running = false, summary, busy = false, waiters = [], channel, lock, source, release;
-  let sequence = 0, panelPage = 1, pageRevision = 0, generation = 0, retry, alarm;
+  let running = false, summary, busy = false, waiters = [], subscription, panelRead, registerRead;
+  let sequence = 0, panelPage = 1, pageRevision = 0, generation = 0, alarm;
   const access=(()=>{try{return JSON.parse($('apexQuickModulesState')?.textContent||'null');}catch(_){return null;}})();
-  const namespace=['apex','actions','0337',workspace,user,
+  const namespace=['apex','actions','0340',workspace,user,
     access?.cache_scope || 'session',access?.catalog_revision || ''].join(':');
   const endpoint = url(cfg.count_url);
   if (!endpoint) return;
-  const register = document.querySelector('.notification-page-panel');
+  const register = $('notificationPageViews') && document.querySelector('.notification-page-panel');
+  const clearButtons = [$('notificationMarkAll'), $('notificationPageClearAll')].filter(Boolean);
+  const clearURL = url(cfg.mark_all_url);
+  let clearing = false;
+  function setButtons() {
+    for (const button of clearButtons) {
+      button.disabled = clearing || !clearURL || !summary?.bell_count || !summary?.as_of;
+      button.textContent = clearing ? 'Clearing…' : 'Clear All';
+    }
+  }
+  function emptyBell(ready) {
+    panelPage = 1;
+    list.replaceChildren(n('p','apex-activity-empty', !ready ? 'Preparing pending actions…' :
+      summary?.pending_count ? 'Bell cleared. View all to see pending actions.' : 'No pending actions.'));
+    list.setAttribute('aria-busy','false');
+    $('notificationPanelPagination').hidden = true;
+    $('notificationPanelStatus').textContent = (summary?.pending_count || 0).toLocaleString()+' pending';
+  }
+  async function clearAll() {
+    if (!valid() || clearing || !clearURL || !summary?.bell_count || !summary.as_of) return;
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+    const epoch = generation;
+    const {as_of,through_id} = summary;
+    const status = panel.hidden ? $('notificationClearStatus') : $('notificationPanelStatus');
+    clearing = true;
+    setButtons();
+    if(status)status.textContent='Clearing…';
+    try {
+      const response = await fetch(clearURL, {
+        method:'POST', credentials:'same-origin', cache:'no-store', erpSkipLoading:true,
+        headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrf || ''},
+        body:JSON.stringify({user_id:user,workspace,through_id,as_of})
+      });
+      if(!response.ok || response.redirected)throw new Error();
+      const result=await response.json();
+      if(epoch!==generation || !valid())return;
+      const {all_read,updated,unread_count,unread_version,...data}=context(result);
+      if(!all_read || !data.ok || !count(data.bell_count))throw new Error();
+      publish(data);
+      if(status)status.textContent=updated.toLocaleString()+(updated===1?' notification cleared':' notifications cleared');
+    } catch (_) {
+      if(epoch!==generation || !valid())return;
+      if(status)status.textContent='Could not confirm clearing. Check the bell and retry.';
+      wake();
+    } finally {
+      if(epoch===generation) {clearing=false;setButtons();}
+    }
+  }
+  for (const button of clearButtons) button.addEventListener('click',clearAll);
   const promiseDone = () => {
     busy=false;
     for (const cb of waiters.splice(0)) cb();
@@ -113,21 +161,25 @@
   function closePanel(focus=false) {
     if (panel.hidden) return;
     panel.hidden = true;
+    panelRead?.abort();
     sequence++;
     bell.setAttribute('aria-expanded','false');
     if (focus) bell.focus();
   }
   async function loadPanel(page=1, requested=false) {
     if (!valid() || panel.hidden) return;
+    panelRead?.abort();
+    panelRead = new AbortController();
     const seq=++sequence;
     const target=url(cfg.feed_url);
     target.searchParams.set('view','actions');
+    target.searchParams.set('bell','1');
     target.searchParams.set('page',String(page));
     target.searchParams.set('per_page','10');
     if(requested && window.ApexModuleLoading)list.replaceChildren(window.ApexModuleLoading.localCard('Action Required'));
     list.setAttribute('aria-busy','true');
     try {
-      const response=await fetch(target,{erpSkipLoading:true,cache:'no-store',headers:{Accept:'application/json'}});
+      const response=await fetch(target,{signal:panelRead.signal,erpSkipLoading:true,cache:'no-store',headers:{Accept:'application/json'}});
       if (!response.ok || response.redirected) throw new Error();
       const data=context(await response.json());
       if (seq!==sequence || !valid() || !Array.isArray(data.records)) return;
@@ -135,7 +187,8 @@
       const scroll=list.scrollTop;
       list.replaceChildren();
       if (!data.records.length) {
-        list.append(n('p','apex-activity-empty',data.ready?'No pending actions.':'Preparing pending actions…'));
+        emptyBell(data.ready);
+        return;
       }
       for (const row of data.records) {
         const href=url(row.url);
@@ -157,7 +210,7 @@
       }
       list.scrollTop=scroll;
       pagination($('notificationPanelPagination'),data.page,data.pages,data.total,'apexNotification',loadPanel);
-      $('notificationPanelStatus').textContent=data.total.toLocaleString()+' pending';
+      $('notificationPanelStatus').textContent=data.total.toLocaleString()+' in bell';
     } catch (_) {
       if (seq!==sequence) return;
       list.replaceChildren(n('p','apex-activity-empty','Pending actions unavailable.'));
@@ -172,9 +225,11 @@
   // Refresh just the current filtered page when its pending projection changed.
   async function refreshRegister() {
     if (!register || !valid()) return;
+    registerRead?.abort();
+    registerRead = new AbortController();
     const rev=++pageRevision;
     try {
-      const response=await fetch(location.href,{erpSkipLoading:true,cache:'no-store',headers:{'X-Requested-With':'XMLHttpRequest'}});
+      const response=await fetch(location.href,{signal:registerRead.signal,erpSkipLoading:true,cache:'no-store',headers:{'X-Requested-With':'XMLHttpRequest'}});
       if(!response.ok || response.redirected) throw new Error();
       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
       if(rev!==pageRevision || !valid()) return;
@@ -225,135 +280,70 @@
     if(navigator.locks) navigator.locks.request(key+':'+item.id,{ifAvailable:true},grant=>{ if(grant)claim(); }).catch(claim);
     else claim();
   }
-  function paint(data,force=false){
+  function paint(data,force=false,cached=false){
     if(!valid() || !data?.ok || !count(data.pending_count))return;
     context(data);
-    const changed=summary && summary.revision!==data.revision;
     const {alerts:items,adjustments,...minimal}=data;
-    summary=minimal;
-    badge.textContent=data.pending_count.toLocaleString();
-    badge.hidden=data.pending_count===0;
-    bell.setAttribute('aria-label','Action Required, '+data.pending_count+' pending');
-    $('notificationActionTabCount').textContent=badge.textContent;
-    if(changed || force){
-      if(!panel.hidden)void loadPanel(panelPage);
-      if(register)void refreshRegister();
+    // A delayed count must not put acknowledged rows back in another tab.
+    // Delivery alerts and operational events still have their own lifecycles.
+    if (!summary?.as_of || (data.as_of || 0) >= summary.as_of) {
+      const changed=summary && summary.revision!==data.revision;
+      summary=minimal;
+      const unseen=count(data.bell_count) ? data.bell_count : data.pending_count;
+      badge.textContent=unseen.toLocaleString();
+      badge.hidden=unseen===0;
+      bell.setAttribute('aria-label','Action Required, '+unseen+' in bell, '+data.pending_count+' pending');
+      $('notificationActionTabCount').textContent=badge.textContent;
+      setButtons();
+      if(!cached && (changed || force)){
+        if(changed && !clearing && $('notificationClearStatus'))$('notificationClearStatus').textContent='';
+        if(!panel.hidden) {
+          if(unseen===0) {sequence++;emptyBell(data.ready);}
+          else void loadPanel(panelPage);
+        }
+        if(register)void refreshRegister();
+      }
     }
     for(const item of items||[])present(item);
     for(const id of adjustments||[])window.dispatchEvent(new CustomEvent('apex:stock-adjustment',{detail:{id}}));
     promiseDone();
   }
-  function publish(data,force=false){
-    paint(data,force);
-    channel?.postMessage({data,force});
-  }
-  const hints=new Set();
-  let queued=false,reading=false;
-  function wake(tokens=[]){
-    if(!valid())return;
-    for(const token of tokens)hints.add(token);
-    queued=true;
-    if(reading)return;
-    clearTimeout(retry);
-    retry=setTimeout(refresh,45);
-  }
-  async function refresh(){
-    if(!valid() || reading || !queued)return;
-    const epoch=generation;
-    reading=busy=true;
-    queued=false;
-    const batch=Array.from(hints).slice(0,28);
-    const headers={Accept:'application/json','X-APEX-Action-Version':'0337'};
-    if(batch.length)headers['X-APEX-Delivery-Events']=batch.join(',');
-    try{
-      const response=await fetch(endpoint,{cache:'no-store',headers,erpSkipLoading:true});
-      if(!valid() || epoch!==generation)return;
-      if(response.redirected || [401,403].includes(response.status)){
-        stop(true);
-        dispatchEvent(new CustomEvent('apex:workspace-access-revoked',{detail:{workspace,status:response.status}}));
-        return;
-      }
-      if(!response.ok)throw new Error();
-      const data=await response.json();
-      if(!valid() || epoch!==generation)return;
-      context(data);
-      batch.forEach(token=>hints.delete(token));
-      queued ||= !!hints.size;
-      publish(data);
-      if(source?.readyState===EventSource.CLOSED)connect();
-    }catch(_){
-      // Recovery retries only an interrupted, signalled read, never timed polling.
-      if(epoch===generation && valid()) {
-        source?.close();
-        retry=setTimeout(()=>{if(epoch===generation)connect();},3000);
-      }
-    }finally{
-      if(epoch===generation){reading=false;promiseDone();if(queued)wake();}
-    }
-  }
-  function connect(){
-    if(!valid())return;
-    source?.close();
-    const target=new URL(endpoint.href);
-    target.searchParams.set('events','1');
-    if(!window.EventSource){if(!summary)wake();return;}
-    busy=true;
-    const stream=source=new EventSource(target.href);
-    stream.addEventListener('count',event=>{
-      if(!valid() || stream!==source)return;
-      try{
-        const data=context(JSON.parse(event.data));
-        publish(data,Boolean(summary));
-        if(hints.size)wake();
-      }catch(_){stop(true);}
-    });
-    stream.addEventListener('wake',event=>{
-      if(!valid() || stream!==source)return;
-      try{wake(JSON.parse(event.data));}catch(_){wake();}
-    });
-    stream.onerror=()=>{
-      promiseDone();
-      // CONNECTING is the browser's built-in Last-Event reconnect. Do not
-      // start a second listener. CLOSED can be an authentication redirect.
-      if(stream===source && stream.readyState===EventSource.CLOSED && valid()){
-        wake();
-      }
-    };
-  }
-  function start(){
-    if(running)return;
+  const active = () => valid() && window.ApexTabActivity?.active !== false;
+  function publish(data) { subscription?.publish(data); }
+  function wake() { subscription?.wake(); }
+  function start() {
+    if (running) return;
     running=busy=true;
-    if(!valid()){stop();return;}
-    if(!window.BroadcastChannel || !navigator.locks){connect();return;}
-    channel=new BroadcastChannel(namespace);
-    channel.onmessage=({data:m})=>{
-      if(!valid())return;
-      if(m?.hello && source && summary){channel.postMessage({data:summary});return;}
-      if(m?.reset){stop(false);return;}
-      if(m?.data){try{paint(m.data,m.force);}catch(_){stop(true);}}
-    };
-    // One stream for every open workspace frame and browser tab. A new
-    // follower gets the latest in-memory count, never old floating alerts.
-    channel.postMessage({hello:true});
-    lock=new AbortController();
-    const epoch=generation;
-    navigator.locks.request(namespace,{signal:lock.signal},()=>{
-      if(epoch!==generation || !valid())return;
-      return new Promise(resolve=>{release=resolve;connect();});
-    }).catch(()=>{if(epoch===generation && valid())connect();});
+    if (!valid() || !window.ApexActionHub) { stop(); return; }
+    subscription = window.ApexActionHub.join({namespace, endpoint:endpoint.href, user, workspace}, {
+      active, paint, settle:promiseDone,
+      revoked(status) {
+        stop();
+        window.dispatchEvent(new CustomEvent('apex:workspace-access-revoked',{detail:{workspace,status}}));
+      }
+    });
   }
+  // Only the active view handles a delivery or stock event. On activation
+  // restore the latest badge from host memory, never request a feed or replay alerts.
+  window.addEventListener('apex:tab-activity', event => {
+    if (event.detail.active) { subscription?.resume(); return; }
+    alerts.length=0;
+    hideAlert();
+    closePanel();
+    pageRevision++;
+    registerRead?.abort();
+  });
   function stop(reset=false){
+    if (!running) return;
     running=false;
     generation++;
-    if(reset)channel?.postMessage({reset:true});
-    channel?.close();channel=null;
-    source?.close();source=null;
-    release?.();release=null;
-    lock?.abort();lock=null;
-    clearTimeout(retry);
-    reading=queued=false;
-    hints.clear();
+    subscription?.leave();
+    if(reset) subscription?.revoke();
+    subscription=null;
+    registerRead?.abort();
     summary=null;
+    clearing=false;
+    setButtons();
     closePanel();
     list.replaceChildren();
     badge.hidden=true;
@@ -428,6 +418,10 @@
     document.addEventListener(eventName, () => updateFilter(summary));
   }
 
+  // Tab navigation can consume the click before it bubbles to the panel.
+  window.addEventListener('click', event => {
+    if (event.target.closest?.('#notificationViewAll')) closePanel();
+  }, true);
   bell.addEventListener('click',()=>{
     if(!panel.hidden){closePanel();return;}
     panel.hidden=false;

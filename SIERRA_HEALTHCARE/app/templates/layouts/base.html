@@ -2,6 +2,7 @@
 <html lang="en" data-theme="{{ appearance_theme|lower }}" data-workspace="{{ workspace_key|default('healthcare') }}">
 <head>
   <meta charset="utf-8">
+  {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/tab_activity.js') }}"></script>{% endif %}
   {% include 'components/app_icons.html' %}
   {% include 'components/loading_start.html' %}
   <meta name="apex-release" content="0339">

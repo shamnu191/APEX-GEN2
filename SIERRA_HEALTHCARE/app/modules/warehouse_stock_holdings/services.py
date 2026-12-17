@@ -334,7 +334,7 @@ def create_holding(*, actor_id, warehouse_id, held_for, remarks, lines, idempote
         raise
 
 
-def mutate_holding(*, holding_id, actor_id, kind, lines=None, reason, idempotency_key, transfer_date=None, return_locations=None, commit=True, permission_scope="warehouse", delivery_payload=None):
+def mutate_holding(*, holding_id, actor_id, kind, lines=None, reason, idempotency_key, transfer_date=None, return_locations=None, commit=True, permission_scope="warehouse", delivery_payload=None, reviewed=None):
     """RELEASE/CANCEL move stock back; TRANSFER consumes actual Holding stock."""
     try:
         existing = db.session.get(Holding, whole(holding_id, 'Holding'))
@@ -390,7 +390,9 @@ def mutate_holding(*, holding_id, actor_id, kind, lines=None, reason, idempotenc
         plan = plan_consumption(canonical, positions, cancel_all=kind == "CANCEL")
         if holding.purpose == 'CELIAC':
             from .celiac import assert_release_available
-            assert_release_available(plan, positions)
+            if not in_place or any(row['position_id'] is None for row in canonical):
+                raise HoldingError('Select exact Celiac Holding positions for logical release.')
+            assert_release_available(plan, positions, reviewed)
         by_id = {int(p.id): p for p in positions}
         if set(destinations) - {int(s.position_id) for s in plan}:
             raise HoldingError("A return destination does not belong to the selected Holding quantities.")

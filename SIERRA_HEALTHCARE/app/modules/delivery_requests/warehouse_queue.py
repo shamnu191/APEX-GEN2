@@ -1,0 +1,68 @@
+"""Single filter contract for Healthcare Warehouse requests and their read-only report."""
+from datetime import date
+
+from flask import abort, current_app, request, url_for
+
+from .lifecycle import request_status_options, warehouse_status_group
+from .models import REQUEST_TYPE_LABELS
+from .queries import delivery_request_statement
+
+_TEXT = ('q', 'request_ref', 'order_ref', 'requester', 'salesman', 'supervisor')
+_REPORT = 'pending_celiac'
+
+
+def queue_filters(args):
+    start = str(args.get('requested_date') or args.get('requested_date_to') or '').strip()
+    end = str(args.get('requested_date_to') or start).strip()
+    try:
+        if any(date.fromisoformat(raw) in (date.min, date.max) for raw in (start, end) if raw):
+            raise ValueError
+    except ValueError:
+        abort(400, description='Choose a valid requested date range.')
+    return {**{key: str(args.get(key) or '').strip() for key in _TEXT},
+            'requested_date': start, 'requested_date_to': end,
+            'status': warehouse_status_group(args.get('status')),
+            'request_type': str(args.get('request_type') or '').strip().upper(),
+            'attention': args.get('attention') or ''}
+
+
+def queue_statement(user, filters):
+    stmt = delivery_request_statement(user=user, include_details=False,
+        **{k: filters[k] for k in (*_TEXT, 'status', 'request_type')},
+        requested_date=date.fromisoformat(filters['requested_date']) if filters['requested_date'] else None,
+        requested_date_to=date.fromisoformat(filters['requested_date_to']) if filters['requested_date_to'] else None,
+        timezone_name=current_app.config['APP_TIMEZONE'])
+    if filters['attention'] == 'warehouse':
+        from .attention import actionable_predicate
+        stmt = stmt.where(actionable_predicate(user, 'warehouse'))
+    return stmt
+
+
+def queue_facets(user):
+    from SIERRA_HEALTHCARE.app.core.facets import Facet, choices, render_facets
+    return render_facets(lambda args: queue_statement(user, queue_filters(args)), {
+        'status': Facet(values=choices(request_status_options(warehouse=True).items())),
+        'request_type': Facet(values=choices(REQUEST_TYPE_LABELS.items())),
+    }, disable_jit=True)
+
+
+def download_url(filters):
+    if filters['request_type'] == 'CELIAC' and filters['status'] == 'PENDING':
+        params = {k: v for k, v in filters.items() if v}
+        for key in ('queue_order', 'action_required'):
+            if request.args.get(key):
+                params[key] = request.args[key]
+        return url_for('delivery_requests.list_requests', download=_REPORT, **params)
+
+
+def pending_download(user):
+    # The authenticated warehouse route enforces module grants before entering
+    # here. Require explicit unambiguous criteria, even for direct requests.
+    args = request.args
+    if (args.getlist('download') != [_REPORT] or args.getlist('request_type') != ['CELIAC']
+            or args.getlist('status') != ['PENDING'] or '_facets' in args
+            or any(len(args.getlist(key)) > 1 for key in (
+                *_TEXT, 'attention', 'requested_date', 'requested_date_to', 'action_required'))):
+        abort(400, description='Select Celiac Delivery Request and Pending before downloading.')
+    from .pending_celiac_excel import workbook_response
+    return workbook_response(queue_statement(user, queue_filters(args)), user)

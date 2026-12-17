@@ -198,12 +198,12 @@
     if (form) form.dataset.dirty = '1';
   });
   function refresh() {
-    if (document.hidden) return;
+    if (document.hidden || window.ApexTabActivity?.active === false) return;
     const visible = [...document.querySelectorAll(selector)].filter(root=>root.getClientRects().length);
     const root = visible.find(node=>node.closest('.erp-modal')) || visible[0];
     if (root) read(root);
   }
-  setInterval(refresh,30000);
+  if (!window.ApexTabActivity) setInterval(refresh,30000);
   window.addEventListener('apex:business-cache-invalidated',event=>{
     if (['changed','remote-change'].includes(event.detail?.reason)) refresh();
   });

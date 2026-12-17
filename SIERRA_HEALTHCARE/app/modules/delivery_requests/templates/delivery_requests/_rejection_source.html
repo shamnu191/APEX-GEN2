@@ -1,0 +1,6 @@
+{% if canonical_request.status == 'REJECTED_BY_WAREHOUSE' %}
+<p class="drq-summary-note" id="warehouseRejectionSource-{{ canonical_request.id }}">Rejected by Warehouse{% if canonical_request.warehouse_rejected_by %} · {{ canonical_request.warehouse_rejected_by.username }}{% endif %}</p>
+{% elif canonical_request.status == 'REJECTED' %}
+  {% set reply = canonical_request.offer %}
+<p class="drq-summary-note" id="warehouseRejectionSource-{{ canonical_request.id }}">Rejected by requester{% if reply and reply.status == 'REJECTED' and reply.responder %} · {{ reply.responder.username }}{% endif %}</p>
+{% endif %}
