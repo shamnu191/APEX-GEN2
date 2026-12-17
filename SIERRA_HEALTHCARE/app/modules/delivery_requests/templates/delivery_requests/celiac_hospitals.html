@@ -1,0 +1,43 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Celiac Hospital · {{ app_name }}{% endblock %}
+{% block page_heading %}Celiac Hospital{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/celiac_delivery.css') }}?v=0344">{% endblock %}
+{% block content %}
+{% include 'components/master_tabs.html' %}
+<section class="panel" id="celiacHospitalMaster">
+  <div class="panel-head"><div><p class="eyebrow">Master Data</p><h2>Celiac Hospital</h2><p>Map each hospital to its Sales Area for new Celiac Delivery Requests.</p></div></div>
+  {% if can_edit %}
+  <form method="post" action="{{ url_for('celiac_hospitals.save') }}" id="celiacHospitalMasterForm" class="celiac-master-entry">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="id" value="{{ values.get('id','') }}"><input type="hidden" name="version" value="{{ values.get('version','') }}">
+    <label class="form-field" for="celiacMasterName">Hospital Name
+      <input name="name" id="celiacMasterName" required maxlength="300" value="{{ values.get('name','') }}" placeholder="Enter Hospital Name"></label>
+    <label class="form-field" for="celiacMasterArea">Area
+      <select name="area_id" id="celiacMasterArea" class="filter-select" required>
+        <option value="">Choose Sales Area</option>{% for area in areas %}<option value="{{ area.id }}" {% if values.get('area_id')==area.id|string %}selected{% endif %}>{{ area.name }}</option>{% endfor %}
+      </select></label>
+    <label class="form-field" for="celiacMasterActive">Status
+      <select name="is_active" class="filter-select" id="celiacMasterActive"><option value="yes">Active</option><option value="no" {% if values.get('is_active')=='no' %}selected{% endif %}>Inactive</option></select></label>
+    <div class="form-actions"><button class="btn btn-primary" id="celiacMasterSave" type="submit">{{ 'Save Changes' if values.get('id') else 'Add Hospital' }}</button>
+    {% if values %}<a class="btn btn-ghost" href="{{ url_for('celiac_hospitals.index') }}" id="celiacMasterCancel">Cancel</a>{% endif %}</div>
+  </form>
+  {% if error %}<p class="modal-error" id="celiacMasterError" role="alert">{{ error }}</p>{% endif %}
+  {% endif %}
+  <form method="get" class="table-toolbar compact-toolbar apex-filterbar" id="celiacHospitalFilters">
+    <div class="search-field"><input name="q" type="search" id="celiacMasterQuery" placeholder="Search hospital or area" value="{{ q }}"></div>
+    <select name="status" id="celiacMasterStatus" class="filter-select"><option value="">All Status</option><option value="ACTIVE" {% if status=='ACTIVE' %}selected{% endif %}>Active</option><option value="INACTIVE" {% if status=='INACTIVE' %}selected{% endif %}>Inactive</option></select>
+    <button class="btn btn-secondary" id="celiacMasterSearch">Search</button><a href="{{ url_for('celiac_hospitals.index') }}" id="celiacMasterClear" class="btn btn-ghost">Clear</a>
+  </form>
+  <div class="table-wrap"><table id="celiacHospitalTable" class="erp-table" data-layout-key="celiac_hospitals.list" data-layout-module="Master Data" data-layout-label="Celiac Hospital" data-layout-permissions="celiac_hospitals" data-layout-workspaces="healthcare">
+    <thead><tr><th data-layout-column="name">Hospital Name</th><th data-layout-column="area">Area</th><th data-layout-column="status">Status</th><th data-layout-column="updated">Updated</th>{% if can_edit %}<th data-layout-column="action" class="action-cell">Action</th>{% endif %}</tr></thead>
+    <tbody>{% for h in page.items %}<tr id="celiacMasterRow-{{ h.id }}"><td><strong>{{ h.name }}</strong></td><td>{{ h.area.name }}</td>
+      <td><span class="status-badge {{ 'active' if h.is_active else 'inactive' }}">{{ 'Active' if h.is_active else 'Inactive' }}</span></td>
+      <td>{{ h.updated_at|business_date }}</td>
+      {% if can_edit %}<td class="action-cell"><a class="btn btn-row-action" id="celiacMasterEdit-{{ h.id }}" href="{{ url_for('celiac_hospitals.index',edit=h.id,q=q,status=status,page=page.page) }}">Edit</a></td>{% endif %}
+    </tr>{% else %}<tr><td colspan="{{ 5 if can_edit else 4 }}">No matching hospitals.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {{ render_pagination(page, 'Hospitals', 'celiac_hospitals.index') }}
+</section>
+{% endblock %}
+

@@ -191,7 +191,18 @@
     const preview = document.getElementById('opsBookingConfirmPreview'); if (preview) preview.hidden = true; hideResults(lineResults);
   };
   const clearPoSelection = () => { selectedPo = ''; if (poNumber) poNumber.value = ''; clearLineSelection(); if (lineSearch) { lineSearch.disabled = true; lineSearch.placeholder = 'Select PO first'; } if (lineSearchButton) lineSearchButton.disabled = true; };
-  const resetCreate = () => { if (poSearch) poSearch.value = ''; if (remarksInput) remarksInput.value = ''; if (deliveryDateInput) deliveryDateInput.value = ''; hideResults(poResults); clearPoSelection(); if (createState) createState.textContent = ''; if (createConfirm) createConfirm.disabled = false; setCreateError(''); };
+  // A network retry keeps its key. Editing the submission or opening a new
+  // booking creates an independent action against the same PO.
+  let bookingAttempt;
+  const bookingBody = payload => {
+    const values = JSON.stringify(payload);
+    if (bookingAttempt?.values !== values) {
+      const key = crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
+      bookingAttempt = {values, key};
+    }
+    return JSON.stringify({...payload, request_key:bookingAttempt.key});
+  };
+  const resetCreate = () => { bookingAttempt = null; if (poSearch) poSearch.value = ''; if (remarksInput) remarksInput.value = ''; if (deliveryDateInput) deliveryDateInput.value = ''; hideResults(poResults); clearPoSelection(); if (createState) createState.textContent = ''; if (createConfirm) createConfirm.disabled = false; setCreateError(''); };
   const renderPoResults = (rows) => {
     if (!poResults) return; poResults.replaceChildren();
     if (!rows.length) { poResults.innerHTML = '<div class="lookup-empty">No open Operations PO matches this search.</div>'; poResults.hidden = false; return; }
@@ -211,7 +222,7 @@
     setCreateError(''); if (!selectedPo) return setCreateError('Select a PO Number.'); if (!selectedLine || !entryId?.value) return setCreateError('Select a Line Number belonging to the selected PO.');
     const qty = Number.parseInt(qtyInput?.value || '0', 10); if (!Number.isInteger(qty) || qty <= 0) return setCreateError('Booked Quantity must be a positive whole number.'); if (qty > Number(selectedLine.remaining || 0)) return setCreateError(`Booked Quantity cannot exceed the current Available to Book Quantity of ${fmt(selectedLine.remaining)}.`); if (!(remarksInput?.value || '').trim()) return setCreateError('Remarks is required.');
     createConfirm.disabled = true; if (createState) createState.textContent = 'Creating booking…';
-    try { const data = await api(cfg.createUrl, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operations_entry_id:Number(entryId.value),booked_qty:qty,delivery_date:deliveryDateInput?.value || null,remarks:remarksInput.value.trim()})}); window.ApexWorkspaceStorage.session.setItem('erpOpsBookingSuccess', data.message || 'Booking created successfully.'); window.location.reload(); }
+    try { const acknowledge=window.ApexWorkspaceSwitch?.captureSave?.(createModal); const data = await api(cfg.createUrl, {method:'POST',headers:{'Content-Type':'application/json'},body:bookingBody({operations_entry_id:Number(entryId.value),booked_qty:qty,delivery_date:deliveryDateInput?.value || null,remarks:remarksInput.value.trim()})}); window.ApexWorkspaceStorage.session.setItem('erpOpsBookingSuccess', data.message || 'Booking created successfully.'); acknowledge?.(); if (!window.ApexWorkspaceSwitch?.hasUnsavedChanges()) window.location.reload(); else window.erpPhase4?.toast?.(data.message || "Booking saved."); }
     catch (e) { setCreateError(e.message); if (createState) createState.textContent = ''; createConfirm.disabled = false; }
   });
 
@@ -244,6 +255,7 @@
     statusBadge.className = 'status-badge ops-booking-status-badge';
     window.ApexDeliveryStatus0208?.apply(statusBadge, b, b.status_label || 'Status unavailable');
     const identityRows = [['Booking Ref',b.booking_ref],['Operations ID',b.operations_id],['PO Number',b.po_number],['Line Number',b.line_number],['Delivery Type',b.delivery_type || 'Normal'],['Ordered Item',b.product_name],['NUPCO Code',b.nupco_code],['Item Code',b.item_code]]; if(b.source_request_ref) identityRows.push(['Source Request',b.source_request_ref]);
+    if (b.celiac_note_reference) identityRows.push(['Internal PO Number',b.celiac_internal_po], ['Delivery Note Number',b.celiac_note_reference]);
     if (b.fulfillment_mode === 'REPLACEMENT') identityRows.push(['Replacement Item(s)',b.actual_delivery_items_summary || b.replacement_item_name || 'Multiple Replacement Items'],['Actual Delivery Quantity',fmt(b.actual_fulfillment_qty ?? b.booked_qty)]);
     if (b.collective_fulfillment) identityRows.push(['Collective proposal',b.fulfillment_owner_booking_id ? 'Physical stock is carried by the linked group owner; not allocated twice.' : 'Deliver or cancel the original lines together.']);
     identityRows.push(['Area',b.area],['Type',b.type]);
@@ -350,7 +362,7 @@
   // Cancellation.
   const cancelModal = document.getElementById('opsBookingCancelModal'); let cancelId = null; const cancelError = document.getElementById('opsBookingCancelError'); const cancelReason = document.getElementById('opsBookingCancelReason'); const cancelConfirm = document.getElementById('opsBookingCancelConfirm');
   detailCancel?.addEventListener('click', () => { if (!activeBooking) return; cancelId = activeBooking.id; setText('opsBookingCancelRef', activeBooking.booking_ref || '—'); cancelReason.value = ''; cancelError.hidden = true; cancelConfirm.disabled = false; open(cancelModal); }); document.querySelectorAll('[data-booking-cancel-close]').forEach((el) => el.addEventListener('click', () => close(cancelModal)));
-  cancelConfirm?.addEventListener('click', async () => { const reason = (cancelReason?.value || '').trim(); if (!reason) { cancelError.textContent = 'Cancellation Reason is required.'; cancelError.hidden = false; return; } cancelConfirm.disabled = true; try { const data = await api(templateUrl(cfg.cancelTemplate, cancelId), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reason})}); window.ApexWorkspaceStorage.session.setItem('erpOpsBookingSuccess', data.message || 'Booking cancelled. Quantity and allocation were released.'); window.location.reload(); } catch (e) { cancelError.textContent = e.message; cancelError.hidden = false; cancelConfirm.disabled = false; } });
+  cancelConfirm?.addEventListener('click', async () => { const reason = (cancelReason?.value || '').trim(); if (!reason) { cancelError.textContent = 'Cancellation Reason is required.'; cancelError.hidden = false; return; } cancelConfirm.disabled = true; try { const acknowledge=window.ApexWorkspaceSwitch?.captureSave?.(cancelModal); const data = await api(templateUrl(cfg.cancelTemplate, cancelId), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reason})}); window.ApexWorkspaceStorage.session.setItem('erpOpsBookingSuccess', data.message || 'Booking cancelled. Quantity and allocation were released.'); acknowledge?.(); if (!window.ApexWorkspaceSwitch?.hasUnsavedChanges()) window.location.reload(); else window.erpPhase4?.toast?.(data.message || "Booking saved."); } catch (e) { cancelError.textContent = e.message; cancelError.hidden = false; cancelConfirm.disabled = false; } });
 
   const openBookingId = new URL(location.href).searchParams.get('open_booking'); if (openBookingId && !document.getElementById('deliverySchedule')) { const row = document.querySelector(`.ops-booking-row[data-booking-details-url*="/${CSS.escape(openBookingId)}"]`); if (row) setTimeout(() => showDetail(row.dataset.bookingDetailsUrl), 60); }
 
@@ -361,5 +373,5 @@
   const uploadRequest = async (url) => { if (!file?.files?.[0]) throw new Error('Choose an .xlsx file first.'); const body = new FormData(); body.append('file', file.files[0]); return api(url, {method:'POST',body}); };
   const showValidation = (data) => { summary.hidden = false; setText('opsBookingUploadRows', data.rows_found || 0); setText('opsBookingUploadValid', data.valid_rows || 0); setText('opsBookingUploadErrors', data.error_count || 0); status.textContent = data.message || ''; status.hidden = false; status.classList.toggle('is-valid', !!data.valid); status.classList.toggle('is-invalid', !data.valid); errorRows.innerHTML = ''; (data.errors || []).forEach((row) => { errorRows.insertAdjacentHTML('beforeend', `<tr><td>${esc(row.row)}</td><td>${esc(row.column)}</td><td>${esc(row.value)}</td><td>${esc(row.reason)}</td></tr>`); }); errorBox.hidden = !(data.errors || []).length; confirm.hidden = !data.valid; };
   validate?.addEventListener('click', async () => { validate.disabled = true; try { showValidation(await uploadRequest(cfg.validateUploadUrl)); } catch (e) { status.textContent = e.message; status.hidden = false; status.classList.add('is-invalid'); confirm.hidden = true; } finally { validate.disabled = false; } });
-  confirm?.addEventListener('click', async () => { confirm.disabled = true; try { const data = await uploadRequest(cfg.importUploadUrl); window.ApexWorkspaceStorage.session.setItem('erpOpsBookingSuccess', data.message || 'Bookings imported successfully.'); window.location.reload(); } catch (e) { status.textContent = e.message; status.hidden = false; status.classList.add('is-invalid'); confirm.disabled = false; } });
+  confirm?.addEventListener('click', async () => { confirm.disabled = true; try { const acknowledge=window.ApexWorkspaceSwitch?.captureSave?.(uploadModal); const data = await uploadRequest(cfg.importUploadUrl); window.ApexWorkspaceStorage.session.setItem('erpOpsBookingSuccess', data.message || 'Bookings imported successfully.'); acknowledge?.(); if (!window.ApexWorkspaceSwitch?.hasUnsavedChanges()) window.location.reload(); else window.erpPhase4?.toast?.(data.message || "Booking saved."); } catch (e) { status.textContent = e.message; status.hidden = false; status.classList.add('is-invalid'); confirm.disabled = false; } });
 })();

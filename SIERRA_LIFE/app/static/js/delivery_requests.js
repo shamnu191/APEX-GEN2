@@ -248,7 +248,7 @@
   });
   document.getElementById('deliveryReviewBack')?.addEventListener('click',()=>document.getElementById('deliveryRequestReview').close());
   document.getElementById('deliveryReviewConfirm')?.addEventListener('click',()=>{reviewed=true;document.getElementById('deliveryRequestReview').close();form.requestSubmit();reviewed=false;});
-  exitLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(submitting||!hasLineDraft())return;event.preventDefault();if(await window.erpConfirm({title:'Unsaved Delivery Request',message:'Leaving this page will discard the current Delivery Request draft.',confirmText:'Discard & Continue',cancelText:'Stay Here',danger:true}))location.assign(link.href);}));
+  exitLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(submitting||!hasLineDraft())return;event.preventDefault();if(await window.erpConfirm({title:'Unsaved Delivery Request',message:'Leaving this page will discard the current Delivery Request draft.',confirmText:'Discard & Continue',cancelText:'Stay Here',danger:true})){window.ApexWorkspaceSwitch?.markClean(form);location.assign(link.href);}}));
 
   // No native beforeunload warning is installed. Internal PO navigation stays on
   // this page and only the explicit Change-PO action prompts when it would clear a draft.

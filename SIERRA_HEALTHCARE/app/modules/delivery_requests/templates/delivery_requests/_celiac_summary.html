@@ -6,7 +6,7 @@
   <div class="system-detail"><span>Number of Meals</span><strong>{{ '{:,}'.format(celiac_row.number_of_meals or 0) }}</strong></div>
   <div class="system-detail"><span>Box Size</span><strong>{{ celiac_row.box_size_label }}</strong></div>
   <div class="system-detail"><span>Replacement Allowed</span><strong>{{ 'Yes' if celiac_row.replacement_allowed else 'No' }}</strong></div>
-  <div class="system-detail"><span>Selected Celiac PO</span><strong class="mono">{{ celiac_row.order_reference if celiac_row.operations_order_id else 'Pending Warehouse selection' }}</strong></div>
+  <div class="system-detail"><span>Selected Celiac PO</span><strong class="mono">{{ celiac_row.order_reference if celiac_row.operations_order_id else 'Awaiting PO selection' }}{% if celiac_row.celiac_internal_po %} - {{ celiac_row.celiac_internal_po }}{% endif %}</strong></div>
 </div>
 {% endif %}
 

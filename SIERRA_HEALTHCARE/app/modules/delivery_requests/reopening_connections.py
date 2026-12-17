@@ -62,6 +62,13 @@ def reopening_invoice_candidates(row, *, lock=False):
             .with_for_update().execution_options(populate_existing=True)))
         rows = list(db.session.execute(statement.with_for_update(of=BookingInvoiceAllocation)
             .execution_options(populate_existing=True)))
+    # A cancelled outside booking does not reclaim a quantity subsequently
+    # promised through a Celiac note. Its own request uses intake.connect.
+    from ..celiac_notes.source import attached
+    protected = attached(invoice_ids)
+    rows = [row for row in rows if row[2].id not in protected]
+    if not rows:
+        return []
     pending = booking_invoice_allocation_subquery('reopen_current_invoice_budget', invoice_line_ids=line_ids, pending=True)
     committed = dict(db.session.execute(select(pending.c.invoice_line_id, func.sum(pending.c.effective_qty))
         .group_by(pending.c.invoice_line_id)).all())
@@ -90,6 +97,8 @@ def reopening_invoice_candidates(row, *, lock=False):
 
 
 def reopening_invoice_credit(row, *, lock=False):
+    if getattr(row,"celiac_note_id",None):
+        return {}
     values = defaultdict(int)
     for entry in reopening_invoice_candidates(row, lock=lock):
         values[entry['request_line_id']] += entry['quantity']
@@ -127,6 +136,9 @@ def _reason(row):
 
 
 def carry_to_offer(row, offer, actor_id):
+    if row.celiac_note_id:
+        from ..celiac_notes.intake import connect
+        return connect(row, offer, actor_id)
     if int(row.workflow_cycle or 1) <= 1:
         return
     by_request = {int(line.delivery_request_line_id): line for line in offer.lines

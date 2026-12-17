@@ -1,0 +1,91 @@
+{# Available in the top-level host and also inside standalone or embedded screens. #}
+<style>
+#apexDecision{box-sizing:border-box;margin:auto;position:fixed;inset:0;width:min(435px,calc(100vw - 28px));max-height:calc(100dvh - 32px);padding:22px;border:1px solid var(--apex-border,#d9e6eb);border-radius:18px;background:var(--apex-surface,#fff);color:var(--apex-text,#172d45);box-shadow:0 22px 76px #142f4b38;text-align:start;font:14px/1.5 Inter,"Segoe UI",sans-serif;overflow:auto}
+html[data-theme=dark] #apexDecision{color:#edf6fc;background:#192c39;border-color:#304858}
+#apexDecision::backdrop{background:#07192666;backdrop-filter:blur(3px)}
+#apexDecision h2{margin:0 0 8px;color:inherit;font:700 18px/1.4 Inter,"Segoe UI",sans-serif}
+#apexDecision p{margin:6px 0 12px;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+#apexDecision [hidden]{display:none!important}
+#apexDecision input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid var(--apex-border-strong,#cadbe4);background:var(--apex-input-bg,#f5f9fb);color:var(--apex-text,#172d45)}
+#apexDecision .choices{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:21px}
+#apexDecision button{border-radius:9px;min-height:38px;padding:9px 14px;cursor:pointer;background:transparent;color:inherit;border:1px solid var(--apex-border-strong,#cadbe4);font:600 13px/1.4 Inter,"Segoe UI",sans-serif}
+#apexDecision #erpConfirmOk{color:white;background:#007c65;border-color:transparent}
+#apexDecision #erpConfirmOk[data-danger=true]{background:#b4314d}
+#apexDecision :focus-visible{outline:3px solid #36b6af;outline-offset:3px}
+</style>
+<script>
+(() => {
+  'use strict';
+  let busy = false;
+  const decide = (mode, options) => new Promise(resolve => {
+    const {title='Confirm action',message='',detail='',confirmText='Continue',cancelText='Cancel',danger=false} = options;
+    const rejected = mode === 'prompt' ? null : false;
+    if (busy || !document.body) return resolve(rejected);
+    const box=document.createElement('dialog');
+    box.id='apexDecision';
+    box.dataset.workspaceIgnore='true';
+    box.setAttribute('aria-labelledby','erpConfirmTitle');
+    box.setAttribute('aria-describedby','erpConfirmMessage erpConfirmDetail');
+    box.innerHTML='<h2 id="erpConfirmTitle"></h2><p id="erpConfirmMessage"></p><p id="erpConfirmDetail"></p><label>Reason<input required autocomplete="off" maxlength="2000"></label><div class="choices"><button type="button" id="erpConfirmCancel"></button><button type="button" id="erpConfirmOk"></button></div>';
+    const pick = selector => box.querySelector(selector);
+    const cancel = pick('#erpConfirmCancel'), ok = pick('#erpConfirmOk'), field=pick('input');
+    pick('h2').textContent=title;
+    pick('#erpConfirmMessage').textContent=message;
+    pick('#erpConfirmDetail').textContent=detail || '';
+    pick('#erpConfirmDetail').hidden=!detail;
+    pick('label').hidden=mode!=='prompt';
+    cancel.hidden=mode==='alert';
+    cancel.textContent=cancelText;
+    ok.textContent=confirmText;
+    ok.dataset.danger=String(danger);
+    let completed=false;
+    const finish = result => {
+      if (completed) return;
+      completed=true;
+      box.close();
+      box.remove();
+      busy=false;
+      resolve(result);
+    };
+    cancel.onclick=()=>finish(rejected);
+    ok.onclick=()=>{
+      if (mode==='prompt' && !field.value.trim()) {
+        field.setCustomValidity('Enter a reason.');
+        field.reportValidity();
+        return;
+      }
+      finish(mode==='prompt'?field.value.trim():true);
+    };
+    field.oninput=()=>field.setCustomValidity('');
+    box.addEventListener('cancel',event=>{event.preventDefault();finish(rejected);});
+    box.addEventListener('keydown',event=>{
+      event.stopPropagation();
+      if(event.key==='Escape'){event.preventDefault();finish(rejected);}
+      else if(event.key==='Enter'&&event.target===field&&!event.isComposing){event.preventDefault();ok.click();}
+    });
+    document.body.append(box);
+    busy=true;
+    box.showModal();
+    (mode==='prompt'?field:mode==='alert'?ok:cancel).focus({preventScroll:true});
+  });
+  window.erpConfirm=options=>decide('confirm',options||{});
+  window.erpAlert=(message,title='Unable to complete this action')=>decide('alert',{title,message,confirmText:'Close'});
+  window.erpPrompt=(message,title,confirmText)=>decide('prompt',{title,message,confirmText,danger:true});
+  window.erpDiscard=message=>decide('confirm',{title:'Unsaved changes',message:message||'Leaving this page will discard your unsaved changes.',cancelText:'Stay',confirmText:'Discard Changes',danger:true});
+  // Cancel synchronously, then submit the same form and button through normal
+  // validation exactly once. All downstream handlers see only the accepted try.
+  const approved = new WeakSet();
+  window.erpReviewSubmit=async (event,message,label) => {
+    const form=event.target, button=event.submitter;
+    if(event.defaultPrevented || approved.has(form))return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const action=label || button?.textContent?.trim() || button?.value || 'Confirm';
+    if(!await window.erpConfirm({title:action,message,confirmText:action}))return;
+    if (!form.isConnected || (button && (!button.isConnected || button.disabled || button.form!==form))) return;
+    approved.add(form);
+    try { form.requestSubmit(button || undefined); }
+    finally { approved.delete(form); }
+  };
+})();
+</script>

@@ -438,10 +438,14 @@ def booking_export_statement(*, state: dict | None = None, search: str = "", sta
 
 
 def booking_by_id_statement(booking_id: int, *, user=None):
-    stmt = select(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).where(OperationsBooking.id == int(booking_id))
+    return bookings_by_ids_statement([int(booking_id)], user=user).limit(1)
+
+
+def bookings_by_ids_statement(booking_ids, *, user):
+    stmt = select(OperationsBooking).join(OperationsOrderLine, OperationsOrderLine.id == OperationsBooking.operations_entry_id).where(OperationsBooking.id.in_(booking_ids))
     if user is not None:
         stmt = _booking_cost_scope(apply_operations_scope(stmt, user), user)
-    return _booking_relations(stmt.limit(1))
+    return _booking_relations(stmt)
 
 
 def _bookable_line_base():

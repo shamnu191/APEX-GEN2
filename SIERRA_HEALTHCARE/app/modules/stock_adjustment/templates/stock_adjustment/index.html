@@ -94,14 +94,17 @@
         <td>{{ row.warehouse.warehouse_name }}</td><td>{{ row.location.display_name }}<small>Position #{{ pid }}</small></td>
         <td class="num">{{ number(row.before) }}</td><td class="num">{{ number(row.available) }}</td>
         <td><select id="sa-direction-{{ pid }}" name="direction_{{ pid }}" aria-label="Direction for {{ row.location.display_name }}">
-          <option value="DECREASE">Decrease</option><option value="INCREASE">Increase</option></select></td>
+          <option value="DECREASE">Decrease</option><option value="INCREASE"{% if request.form.get("direction_" ~ pid) == "INCREASE" %} selected{% endif %}>Increase</option></select></td>
         <td><input type="hidden" name="snapshot_{{ pid }}" value="{{ row.snapshot }}">
-          <input type="text" inputmode="decimal" autocomplete="off" maxlength="30" id="sa-change-{{ pid }}" name="change_{{ pid }}"
+          <input type="text" inputmode="decimal" autocomplete="off" maxlength="30" id="sa-change-{{ pid }}" name="change_{{ pid }}" value="{{ request.form.get('change_' ~ pid, '') }}"
                  aria-label="Change at {{ row.location.display_name }}" placeholder="—"></td>
         <td class="num"><output id="sa-after-{{ pid }}">{{ number(row.before) }}</output></td>
       </tr>
       {% endfor %}</tbody></table>
     </div>
+    <div class="wf-fields"><label for="sa-remarks">Remarks
+      <textarea id="sa-remarks" name="remarks" rows="2" required maxlength="2000">{{ request.form.get('remarks', '') }}</textarea>
+    </label></div>
     <footer class="wf-top"><p class="wf-note">Leave unchanged locations blank. Stock changes only after approval.</p>
       <button type="submit" class="btn btn-primary" id="sa-submit">Submit for Approval</button></footer>
   </form>
@@ -111,6 +114,7 @@
     <span class="wf-badge" data-status="{{ labels[proposal.status] }}">{{ labels[proposal.status] }}</span></p>
     <p class="wf-note">Requested by {{ users[proposal.requested_by] }} · {{ stamp(proposal.created_at) }}
       {% if proposal.decided_at %} · {{ labels[proposal.status] }} by {{ users[proposal.decided_by] }} · {{ stamp(proposal.decided_at) }}{% endif %}</p>
+    {% if proposal.remarks %}<p class="wf-note" id="sa-remarks-detail"><strong>Remarks</strong> {{ proposal.remarks }}</p>{% endif %}
     {% if current and current.changed %}<p role="alert" class="wf-badge" data-status="Not Delivered">Stock changed after submission. Review the current quantities and revised result before approving.</p>{% endif %}
     {% if current %}{% for message in current.problems %}<p role="alert" class="wf-note">{{ message }}</p>{% endfor %}{% endif %}
     <div class="wf-scroll">
@@ -147,5 +151,5 @@
 </section>
 {% endblock %}
 {% block extra_scripts %}
-{% if mode in ('locations','detail','register') %}<script src="{{ url_for('static', filename='js/stock_adjustment.js') }}?v=0337" defer></script>{% endif %}
+{% if mode in ('locations','detail','register') %}<script src="{{ url_for('static', filename='js/stock_adjustment.js') }}?v=0344" defer></script>{% endif %}
 {% endblock %}

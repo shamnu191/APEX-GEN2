@@ -1,0 +1,92 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% set endpoint='celiac_notes.request_note' if selector else 'celiac_notes.index' %}
+{% macro fields() %}
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="token" value="{{ token }}">
+{% if n %}<input type="hidden" name="note_id" value="{{ n.id }}">{% endif %}
+{% endmacro %}
+{% macro status() %}<span class="cn-error" role="alert" data-cn-error></span>{% endmacro %}
+{% block title %}Celiac Delivery Notes · {{ app_name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/celiac_notes.css') }}">{% endblock %}
+{% block content %}
+<section class="panel" id="celiacNotes">
+{% if selector %}
+<nav class="cn-flex" aria-label="Celiac delivery source"><a class="btn btn-secondary" href="{{ url_for('delivery_requests.celiac_request_page') }}">PO Delivery</a><span class="btn btn-primary" aria-current="page">Delivery Note Delivery</span></nav>
+{% endif %}
+<header class="panel-head"><div><p class="eyebrow">Operations · {{ 'Delivery Request' if selector else 'Celiac Delivery Notes' }}</p>
+<h2>{{ n.hospital ~ ' – ' ~ n.area if n else 'Create Celiac Delivery Note' if editor else 'Select Delivery Note' if selector else 'Celiac Delivery Notes' }}</h2></div>
+<div class="cn-flex">{% if not page %}<a class="btn btn-ghost" id="cnBack" href="{{ url_for(endpoint,q=q) }}">← All notes</a>{% elif edit %}<a class="btn btn-primary" href="{{ url_for(endpoint,new=1) }}" id="cnNew">Create New Record</a>{% endif %}</div></header>
+{% if message %}<p role="alert">{{ message }}</p>
+{% elif cancelled %}<p>Delivery Note {{ cancelled.reference }} · {{ cancelled.hospital }} – {{ cancelled.area }} · Cancelled</p>
+{% elif page %}
+<form class="cn-flex" method="get" id="cnFilters" action="{{ url_for(endpoint) }}">
+<input type="search" name="q" value="{{ q }}" aria-label="Search notes" placeholder="Hospital, area, note number, Sales PO, internal PO or invoice" id="cnSearch">
+<button class="btn btn-primary">Search</button><a class="btn btn-ghost" href="{{ url_for(endpoint) }}">Clear</a></form>
+<div class="cn-scroll"><table class="data-table" id="cnRegister"><thead><tr><th>Delivery Note Number</th><th>Hospital – Area</th><th>Sales PO</th><th>Internal PO Number</th><th>Invoices</th><th>Status</th><th></th></tr></thead><tbody>
+{% for item in page.items %}<tr id="cnRow-{{ item.id }}"><td><strong>{{ item.reference }}</strong></td><td>{{ item.hospital }} – {{ item.area }}</td><td>{{ item.po_number }}</td><td>{{ item.internal_po }}</td><td>{{ numbers.get(item.id,[])|join(', ') }}</td><td>{{ item.status|title }}</td><td><a class="btn btn-secondary btn-small" href="{{ url_for(endpoint,id=item.id,q=q) }}">{{ 'Select' if selector else 'Open' }}</a></td></tr>
+{% else %}<tr><td colspan="7">No matching Celiac Delivery Notes.</td></tr>{% endfor %}
+</tbody></table></div>{{ render_pagination(page,'Notes',endpoint) }}
+{% else %}
+{% if editor and not n %}<div class="cn-flex"><label class="form-field">Hospital<input type="search" id="cnFindHospital" placeholder="Name, then Enter"></label><button type="button" class="btn btn-secondary" id="cnHospitalFind">Search hospitals</button></div><div id="cnHospitals" class="cn-flex"></div>{% endif %}
+<div class="cn-facts">
+{% for key,title,value in [('Hospital','Hospital',n.hospital if n else ''),('Area','Area',n.area if n else ''),('PO','Sales PO',n.po_number if n else ''),('Internal','Internal PO Number',n.internal_po if n else ''),('Number','Delivery Note Number',n.reference if n else 'Assigned on save')] %}
+<label class="form-field">{{ title }}<input readonly id="cn{{ key }}" value="{{ value }}"></label>{% endfor %}
+</div>
+{% if editor %}
+<form id="cnEditor" data-cn-submit method="post" action="{{ url_for('celiac_notes.save') }}" data-source="{{ url_for('celiac_notes.invoices') }}" data-order="{{ n.order_id if n else '' }}">
+{{ fields() }}<input id="cnHospitalId" type="hidden" name="hospital_id" value="{{ n.hospital_id if n else '' }}"><input name="version" type="hidden" value="{{ version }}">
+<script type="application/json" id="cnInitial">{{ initial|tojson }}</script>
+<div id="cnInvoices" {% if not n %}hidden{% endif %}><div class="cn-flex"><label class="form-field">Celiac invoices<input id="cnInvoiceSearch" type="search" placeholder="Invoice, Sales PO or internal PO"></label>
+<button class="btn btn-secondary" id="cnFind" type="button">Search invoices</button></div>
+<div id="cnResults" class="cn-flex"></div><h3>Selected invoices</h3><div id="cnSelected" class="cn-flex"></div>
+<div class="cn-scroll"><table class="data-table" id="cnTotals"><thead><tr><th>Item</th><th>UOM</th><th>Total Invoiced Qty</th></tr></thead><tbody></tbody></table></div></div>
+<div class="cn-flex">{{ status() }}<button id="cnSave" class="btn btn-primary" disabled>Save Delivery Note</button></div></form>
+{% elif view %}
+<div class="cn-flex">
+<details><summary>Invoices · {{ view.docs|length }}</summary>
+<div class="cn-scroll"><table class="data-table" id="cnContributions"><thead><tr><th>Invoice</th><th>Sales PO – Internal PO</th><th>Invoice Line ID</th><th>Item</th><th>Qty</th></tr></thead><tbody>
+{% for v in view.lines %}<tr id="cnSource-{{ v.id }}"><td>{{ v.number }}</td><td>{{ n.po_number }} - {{ n.internal_po }}</td><td>{{ v.id }}</td><td>{{ v.code }} · {{ v.name }}</td><td>{{ v.qty }} {{ v.uom }}</td></tr>{% endfor %}
+</tbody></table></div></details>
+{% if changeable %}<a class="btn btn-ghost" href="{{ url_for(endpoint,id=n.id,amend=1) }}">Change invoices</a>{% endif %}
+{% if not selector and edit %}<button type="button" class="btn btn-primary" id="cnAdd" aria-controls="cnDelivery">Add Delivery</button>{% endif %}
+</div>
+{% if not selector %}
+<div class="cn-scroll"><table class="data-table" id="cnGrid"><thead><tr><th>Item</th><th>Total Invoiced Qty</th>{% for col in view.columns %}<th>Delivery {{ loop.index }}<small>{{ col.event.delivered_on.strftime('%d %b %Y') }} · {{ 'Reversed' if col.event.voided_at else 'System' if col.event.transfer_id else 'Manual' }}</small></th>{% endfor %}<th>Booked Qty</th><th>Remaining Qty</th></tr></thead>
+<tbody>{% for row in view.rows %}<tr id="cnItem-{{ row.id }}"><td>{{ row.name }}<small>{{ row.code }} · {{ row.uom }}</small></td><td>{{ row.qty }}</td>
+{% for col in view.columns %}<td>{% if col.event.voided_at %}<s>{{ col.qty.get(row.id,0) }}</s>{% else %}{{ col.qty.get(row.id,0) }}{% endif %}</td>{% endfor %}
+<td>{{ row.booked }}</td><td><strong>{{ row.remaining }}</strong><small>Available {{ row.available }}{% if row.pending %} · Requested {{ row.pending }}{% endif %}</small></td></tr>{% endfor %}</tbody></table></div>
+{% endif %}
+{% if selector or edit %}
+<form id="cnDelivery" data-cn-submit action="{{ url_for('celiac_notes.request_note' if selector else 'celiac_notes.record') }}" method="post" {% if not selector %}hidden{% endif %}>
+{{ fields() }}
+{% if not selector %}
+<h3>Record a past delivery</h3><p>Only enter quantities already delivered outside APEX. This updates the note without issuing stock.</p>
+<div class="cn-flex"><label class="form-field">Delivery date<input id="cnDate" type="date" name="delivered_on" max="{{ today }}" required></label>
+<label class="form-field">Original reference (if available)<input name="reference" id="cnReference" maxlength="150"></label></div>
+{% endif %}
+<div class="cn-scroll"><table class="data-table" id="cnEntry"><thead><tr><th>Item</th><th>Remaining Qty</th><th>Booked Qty</th><th>Available Qty</th><th>{{ 'Request Qty' if selector else 'Delivered Qty' }}</th></tr></thead>
+<tbody>{% for row in view.rows %}<tr><td>{{ row.code }} · {{ row.name }} ({{ row.uom }})</td><td>{{ row.remaining }}</td><td>{{ row.booked }}</td><td>{{ row.available }}</td>
+<td><input type="number" id="cnQty-{{ row.id }}" name="qty_{{ row.id }}" min="1" step="1" max="{{ row.available }}" aria-label="Quantity for {{ row.name }}" {% if not row.available %}disabled{% endif %}></td></tr>{% endfor %}</tbody></table></div>
+{% if selector %}<div class="cn-flex">
+<label class="form-field">Requested delivery date<input id="cnRequestedDate" type="date" name="requested_delivery_from" required></label>
+<input type="hidden" name="requested_delivery_mode" value="SINGLE">
+<label class="form-field">Replacement allowed<select name="replacement_allowed" id="cnReplace" required><option value="">Choose</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+{% include 'delivery_requests/_delivery_location_field_0206.html' %}
+<label class="form-field">Remarks<input name="remarks" id="cnRemarks" maxlength="2000"></label></div>{% endif %}
+<div class="cn-flex">{{ status() }}<button class="btn btn-primary" id="cnPost">{{ 'Submit for Approval' if selector else 'Save Delivery' }}</button></div></form>{% endif %}
+{% if not selector %}
+<h3>Delivery history</h3>
+{% for col in view.columns %}{% set e=col.event %}
+<div class="cn-history" id="cnHistory-{{ e.id }}"><strong>Delivery {{ loop.index }} · {{ e.delivered_on }}</strong> · {{ 'Confirmed transfer' if e.transfer_id else 'Manual entry' }} · {{ col.refs|join(', ') }} · {{ col.actor }}
+{% if e.voided_at %} · Reversed by {{ col.corrected_by }} · {{ e.void_reason }}
+{% elif edit and not e.transfer_id %}
+<details><summary>Correct delivery</summary>
+<form data-cn-submit method="post" action="{{ url_for('celiac_notes.correct') }}" class="cn-flex" id="cnCorrect-{{ e.id }}">{{ fields() }}<input name="event_id" type="hidden" value="{{ e.id }}">
+<label class="form-field">Reverse this entry, then record the corrected quantities<input name="reason" required maxlength="1000" placeholder="Reason"></label><button class="btn btn-secondary">Reverse entry</button>{{ status() }}</form></details>{% endif %}</div>
+{% else %}<p>No deliveries recorded.</p>{% endfor %}
+{% if cancellable %}<details><summary>Cancel unused note</summary><form id="cnCancel" class="cn-flex" data-cn-submit method="post" action="{{ url_for('celiac_notes.correct') }}">{{ fields() }}<label class="form-field">Release attached invoices and retain this note number<input name="reason" maxlength="1000" placeholder="Reason" required></label><button class="btn btn-secondary">Cancel note</button>{{ status() }}</form></details>{% endif %}
+{% endif %}{% endif %}{% endif %}
+</section>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/celiac_notes.js') }}" defer></script>{% endblock %}

@@ -20,7 +20,7 @@
   const nonnegativeInteger=value=>/^\d+$/.test(String(value??''))&&BigInt(String(value))<=9223372036854775807n;
   const confirmDiscard=async text=>window.erpConfirm?
     Boolean(await window.erpConfirm({title:'Unsaved Delivery Request',message:text,confirmText:'Discard Changes',cancelText:'Keep Editing',danger:true})):
-    window.confirm(text);
+    false;
   const openHistory=()=>{const details=document.querySelector('#original-request-history .drq-approval-events');if(details)details.open=true;};
   document.querySelectorAll('a[href="#original-request-history"]').forEach(link=>link.addEventListener('click',openHistory));
   if(location.hash==='#original-request-history')openHistory();
@@ -84,7 +84,6 @@
   const dirty=()=>JSON.stringify(current())!==baseline;
   const mark=()=>{
     const changed=dirty();editor.dataset.workspaceDirty=String(changed||busy);
-    if(!changed&&!busy)window.ApexWorkspaceSwitch?.markClean?.();
   };
   const fieldValue=(id,text)=>{if($(id))$(id).value=String(text??'');};
   window.ApexDeliveryTiming?.set(form,initial.requested_delivery||{});
@@ -110,7 +109,7 @@
       const action=el('td','action-cell'),remove=el('button','btn btn-ghost btn-small','Remove');
       remove.type='button';remove.setAttribute('aria-label','Remove '+String(row.item_name||row.item_code||'item'));
       remove.addEventListener('click',()=>{lines=lines.filter(item=>item!==row);renderLines();mark();refreshCandidateButtons();});
-      action.append(remove);tr.append(action);body.append(tr);
+      if(!config.noteBased)action.append(remove);tr.append(action);body.append(tr);
     }
     if(!lines.length){const tr=el('tr'),td=el('td','cell-secondary','No items selected. Search above and add the required items.');td.colSpan=poLines?5:4;tr.append(td);body.append(tr);}
     $('drqEditorLineCount').textContent=lines.length+' requested item'+(lines.length===1?'':'s');
@@ -193,12 +192,12 @@
   $('drqChangePo')?.addEventListener('click',()=>{kind='pos';fieldValue('drqCandidateSearch','');committedSearch='';searchLabels();loadCandidates(1);$('drqCandidateSearch').focus();});
   $('drqBackToLines')?.addEventListener('click',()=>{kind='lines';fieldValue('drqCandidateSearch','');committedSearch='';searchLabels();loadCandidates(1);});
   const collect=()=>{
-    message(error);if(requestType==='CELIAC'&&!form.querySelector('[name="box_size"]:checked')){form.querySelector('[data-box-error]').hidden=false;message(error,'Please select Big Box or Small Box.');return null;}if(!form.querySelector('[name="replacement_allowed"]:checked')){form.querySelector('[data-replacement-error]').hidden=false;message(error,'Replacement Allowed is required. Choose Yes or No.');return null;}if(!form.checkValidity()){form.reportValidity();return null;}
+    message(error);if(requestType==='CELIAC'&&!config.noteBased&&!form.querySelector('[name="box_size"]:checked')){form.querySelector('[data-box-error]').hidden=false;message(error,'Please select Big Box or Small Box.');return null;}if(!form.querySelector('[name="replacement_allowed"]:checked')){form.querySelector('[data-replacement-error]').hidden=false;message(error,'Replacement Allowed is required. Choose Yes or No.');return null;}if(!form.checkValidity()){form.reportValidity();return null;}
     const state=current(),reason=state.edit_reason.trim();
     if(config.mode==='approver'&&!reason){message(error,'A reason for the edit is required.');$('drqEditorReason').focus();return null;}
     let requestedDelivery;try{requestedDelivery=window.ApexDeliveryTiming.collect(form);}catch(exc){message(error,exc.message);return null;}
     const payload={version,edit_reason:reason,remarks:state.remarks,delivery_location:state.delivery_location,requested_delivery:requestedDelivery};
-    if(requestType==='CELIAC'){
+    if(config.noteBased){payload.replacement_allowed=state.replacement_allowed;}else if(requestType==='CELIAC'){
       if(!positiveInteger(areaId)){message(error,'Select an authorized Celiac area.');$('drqCandidateSearch').focus();return null;}
       const legacyBreadUnrecorded=initial.number_of_breads===null&&state.number_of_breads==='';
       if(!state.hospital_name.trim()){
@@ -220,7 +219,7 @@
         }
       }
       if(poLines){
-        if(!poNumber){message(error,'Select an authorized PO.');return null;}
+        if(!poNumber&&!config.noteBased){message(error,'Select an authorized PO.');return null;}
         if(requestType==='PO_DELIVERY'){payload.po_number=poNumber;payload.request_mode=state.replacement_allowed==='yes'?'REPLACEMENT_ALLOWED':'ORIGINAL_ONLY';}
         payload.lines=Object.fromEntries(lines.map(row=>[String(row.operations_entry_id),String(row.requested_qty)]));
       }else payload.items=lines.map(row=>({item_id:String(row.item_id),requested_qty:String(row.requested_qty)}));
@@ -237,7 +236,7 @@
     mark();
   };
   const reviewCeliacCalculation=async payload=>{
-    if(requestType!=='CELIAC'||!config.celiacPreviewUrl)return payload;
+    if(config.noteBased||requestType!=='CELIAC'||!config.celiacPreviewUrl)return payload;
     const data=await api(config.celiacPreviewUrl,payload);
     if(!data.required)return payload;
     if(!data.token||!Array.isArray(data.rows))throw new Error('The quantity review is incomplete. Reload this request before saving.');
@@ -296,6 +295,7 @@
     event.preventDefault();if(await confirmDiscard('Leave without saving your Delivery Request changes?')){baseline=JSON.stringify(current());mark();location.assign(link.href);}
   });
   window.addEventListener('beforeunload',event=>{
+    if(window.ApexTabs) return; // The tab guard includes the editor's workspaceDirty state.
     const confirmedWorkspaceLeave=window.ApexWorkspaceSwitch?.getState?.().phase==='navigating';
     if((dirty()||busy)&&!confirmedWorkspaceLeave){event.preventDefault();event.returnValue='';}
   });

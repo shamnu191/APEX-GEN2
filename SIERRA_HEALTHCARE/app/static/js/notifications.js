@@ -283,7 +283,7 @@
   function paint(data,force=false,cached=false){
     if(!valid() || !data?.ok || !count(data.pending_count))return;
     context(data);
-    const {alerts:items,adjustments,...minimal}=data;
+    const {alerts:items,adjustments,samples,...minimal}=data;
     // A delayed count must not put acknowledged rows back in another tab.
     // Delivery alerts and operational events still have their own lifecycles.
     if (!summary?.as_of || (data.as_of || 0) >= summary.as_of) {
@@ -305,6 +305,7 @@
       }
     }
     for(const item of items||[])present(item);
+    for(const id of samples||[])window.dispatchEvent(new CustomEvent('apex:damage-samples',{detail:{id}}));
     for(const id of adjustments||[])window.dispatchEvent(new CustomEvent('apex:stock-adjustment',{detail:{id}}));
     promiseDone();
   }

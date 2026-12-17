@@ -5,3 +5,7 @@
 .ch290.ch290-has-item .ch290-intro{display:none}.ch290 .ch290-stock-scroll{max-height:clamp(180px,25vh,220px);overflow:auto;scrollbar-gutter:stable}.ch290 .ch290-stock-table thead th{position:sticky;top:0;z-index:1;word-break:normal;overflow-wrap:normal}.ch290 .ch290-stock-table th[data-layout-column="select"]{min-width:56px;white-space:nowrap}
 
 .ch290 .ch290-stock-actions{display:flex;align-items:center;gap:12px}.ch290 .ch290-stock-actions .ch290-counter{flex:1;margin-bottom:8px}.ch290 .ch290-stock-actions .ch290-add{margin:0;flex:none}body.apex-ref-ui #whhCeliacCol_select{white-space:nowrap!important;overflow-wrap:normal!important;word-break:normal!important;padding-inline:8px!important}@media(max-width:850px){.ch290 .ch290-stock-actions{display:block}.ch290 .ch290-stock-actions .ch290-add{margin:8px 0}}
+
+.ch290 .ch290-quantity-fields{grid-template-columns:minmax(110px,.9fr) minmax(120px,1fr) minmax(145px,1.5fr) auto}
+#whhCeliacAvailableQty{display:flex;align-items:center;min-height:38px;padding:5px 10px;border:1px solid #c7e5e0;background:#effaf7;border-radius:8px;color:#116456;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+@media(max-width:760px){.ch290 .ch290-quantity-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.ch290 .ch290-quantity-fields label{min-width:0}}

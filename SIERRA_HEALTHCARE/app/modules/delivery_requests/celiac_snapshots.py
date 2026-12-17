@@ -113,8 +113,9 @@ def calculate_snapshot(source, *, number_of_breads, number_of_meals, selected_bo
     return result
 
 
-def capture_submission_snapshot(*, owner, area_id, number_of_breads, number_of_meals, selected_box):
-    """Freeze the saved denomination reference before Warehouse chooses a PO.
+def capture_submission_snapshot(*, owner, area_id, number_of_breads, number_of_meals, selected_box,
+                                selected_item_ids=None):
+    """Freeze denominations for the selected PO, or all items for bridge intake.
 
     The request service authorizes its owner and selected Area before calling
     this function. Denominations are an Item master configuration, not an Area
@@ -129,15 +130,15 @@ def capture_submission_snapshot(*, owner, area_id, number_of_breads, number_of_m
     require_healthcare()
     # Master saves take these same canonical Item locks in the same order.
     # This keeps category and both box versions from different saves mixing.
-    # Do not filter by PO Area, status, requester Sales scope or remaining Qty:
-    # none of those changes the saved box contents. Incomplete master rows must
-    # remain visible to the genuine category/denomination validation below.
-    items = list(db.session.scalars(celiac_items_statement(actor_user=owner).order_by(None)
+    stmt = celiac_items_statement(actor_user=owner)
+    if selected_item_ids is not None:
+        stmt = stmt.where(Item.id.in_(selected_item_ids))
+    items = list(db.session.scalars(stmt.order_by(None)
         .order_by(Item.id).with_for_update(of=Item).execution_options(populate_existing=True)))
     configs = configurations_by_item([item.id for item in items])
     boxes = {box: denominations_by_item([item.id for item in items], box) for box in BOX_TYPES}
     source = {"schema_version": 1, "snapshot_version": 1,
-              "requirement_scope": DENOMINATION_MASTER_SCOPE, "area_id": str(area_id),
+              "requirement_scope": DENOMINATION_MASTER_SCOPE if selected_item_ids is None else "SELECTED_SALES_PO", "area_id": str(area_id),
               "captured_at": utcnow().isoformat(), "items": []}
     for item in items:
         config = configs.get(item.id)

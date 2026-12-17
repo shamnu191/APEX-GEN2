@@ -50,7 +50,7 @@
     $('warehouseCloseDraft').onclick=()=>$('warehouseDraftPreview').close();
     $('warehouseContinueDraft').onclick=continueDraft;$('warehouseContinueFromPreview').onclick=continueDraft;
     $('warehouseDiscardDraft').onclick=async()=>{
-      const confirmed=window.erpConfirm?await window.erpConfirm({title:'Discard Warehouse Draft?',message:'Remove this unsent response draft for this request. Submitted responses and stock movements remain in history.',confirmText:'Discard Draft',cancelText:'Keep Draft',danger:true}):window.confirm('Discard this unsent Warehouse response draft?');
+      const confirmed=window.erpConfirm?await window.erpConfirm({title:'Discard Warehouse Draft?',message:'Remove this unsent response draft for this request. Submitted responses and stock movements remain in history.',confirmText:'Discard Draft',cancelText:'Keep Draft',danger:true}):false;
       if(!confirmed)return;options.onDiscard();pending=false;state=null;panel.hidden=true;if($('groupOffer'))$('groupOffer').inert=false;$('warehouseDraftPreview').close();
       const status=$('awDraftStatus');if(status)status.textContent='Unsent draft discarded. Choose stock explicitly to start again.';
     };

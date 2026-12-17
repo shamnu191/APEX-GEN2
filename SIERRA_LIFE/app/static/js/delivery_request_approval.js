@@ -19,7 +19,7 @@
   const positiveInteger=value=>/^\d+$/.test(String(value||''))&&!/^0+$/.test(String(value));
   const confirmDiscard=async text=>window.erpConfirm?
     Boolean(await window.erpConfirm({title:'Unsaved Delivery Request',message:text,confirmText:'Discard Changes',cancelText:'Keep Editing',danger:true})):
-    window.confirm(text);
+    false;
   const openHistory=()=>{const details=document.querySelector('#original-request-history .drq-approval-events');if(details)details.open=true;};
   document.querySelectorAll('a[href="#original-request-history"]').forEach(link=>link.addEventListener('click',openHistory));
   if(location.hash==='#original-request-history')openHistory();
@@ -70,7 +70,6 @@
   const dirty=()=>JSON.stringify(current())!==baseline;
   const mark=()=>{
     const changed=dirty();editor.dataset.workspaceDirty=String(changed||busy);
-    if(!changed&&!busy)window.ApexWorkspaceSwitch?.markClean?.();
   };
   const fieldValue=(id,text)=>{if($(id))$(id).value=String(text??'');};
   fieldValue('drqEditorRemarks',initial.remarks);fieldValue('drqEditorAreaName',initial.area_name);
@@ -243,6 +242,7 @@
     event.preventDefault();if(await confirmDiscard('Leave without saving your Delivery Request changes?')){baseline=JSON.stringify(current());mark();location.assign(link.href);}
   });
   window.addEventListener('beforeunload',event=>{
+    if(window.ApexTabs) return; // The tab guard includes the editor's workspaceDirty state.
     const confirmedWorkspaceLeave=window.ApexWorkspaceSwitch?.getState?.().phase==='navigating';
     if((dirty()||busy)&&!confirmedWorkspaceLeave){event.preventDefault();event.returnValue='';}
   });

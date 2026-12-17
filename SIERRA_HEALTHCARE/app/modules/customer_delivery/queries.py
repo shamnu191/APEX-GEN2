@@ -381,7 +381,14 @@ def booking_allocation_source_validity():
     """
     from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequest, DeliveryRequestLine, DeliveryRequestOfferLine, DeliveryRequestOffer
-    reopened_offer = and_(DeliveryRequest.workflow_cycle > 1,
+    # A note commits already invoiced units from the initial proposal.
+    # Ordinary PO offers acquire an invoice link only in a reopened cycle.
+    note = DeliveryRequest.celiac_note_id
+    invoice_cycle = DeliveryRequest.workflow_cycle > 1
+    if note is not None:
+        invoice_cycle = or_(invoice_cycle,
+                            and_(DeliveryRequest.request_type == 'CELIAC', note.is_not(None)))
+    reopened_offer = and_(invoice_cycle,
         DeliveryRequestOffer.workflow_cycle == DeliveryRequest.workflow_cycle,
         DeliveryRequestOffer.status == 'AWAITING_RESPONSE',
         DeliveryRequest.status.in_(('PENDING_WAREHOUSE_REVIEW', 'AWAITING_REQUESTER_RESPONSE', 'AWAITING_WAREHOUSE_REVISION')))

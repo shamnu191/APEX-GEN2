@@ -30,6 +30,7 @@ from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.notifications.services import emit_permission_event
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import can_access_operations_line
 from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
+from SIERRA_HEALTHCARE.app.modules.delivery_requests.quantity_eligibility import pending_celiac_by_entry
 from SIERRA_HEALTHCARE.app.modules.operations.models import (
     OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking, OperationsBookingHeader, OperationsOrderLine,
 )
@@ -203,12 +204,21 @@ def validate_booking_line(line, *, require_open=True, require_descriptive_fields
     return line
 
 
+def booking_line_payloads(lines):
+    """Use one live snapshot for the PO, including unoffered Celiac requests."""
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.quantity_eligibility import preparation_quantity_snapshots_by_line_ids
+    limits = preparation_quantity_snapshots_by_line_ids([line.id for line in lines], celiac_request_id=0)
+    return [_booking_line_payload(line, limits[line.id]) for line in lines]
+
+
 def booking_line_payload(line: OperationsOrderLine) -> dict:
+    return booking_line_payloads([line])[0]
+
+
+def _booking_line_payload(line, tracking):
     legacy = canonical_quantities(line)
-    tracking = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
-    from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import additional_note_delivery_commitments_by_line_ids
-    note_commitment = additional_note_delivery_commitments_by_line_ids([line.id]).get(int(line.id), 0)
-    invoiced, booked, on_hold, remaining = tracking.invoiced_qty, tracking.booked_qty, tracking.on_hold_qty, tracking.bookable_qty - note_commitment
+    invoiced, booked, on_hold = tracking.invoiced_qty, tracking.booked_qty, tracking.on_hold_qty
+    remaining = tracking.bookable_qty
     payload = _line_context(line)
     payload.update({
         "quantity": legacy.quantity,
@@ -254,9 +264,9 @@ def create_booking(*, operations_entry_id, booked_qty, remarks, delivery_date=No
         tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import additional_note_delivery_commitments_by_line_ids
         note_commitment = additional_note_delivery_commitments_by_line_ids([line.id]).get(int(line.id), 0)
-        available = int(tracking.bookable_qty if tracking is not None else 0) - note_commitment
+        available = int(tracking.bookable_qty if tracking is not None else 0) - note_commitment - pending_celiac_by_entry([line.id]).get(line.id, 0)
         if qty > available:
-            raise BookingValidationError(f"Book Quantity cannot exceed the current Available to Book Quantity of {available:,}.")
+            raise BookingValidationError(f"{line.item.item_name} (PO line {line.line_number}): Book Quantity cannot exceed the current Available to Book Quantity of {max(0, available):,}.")
         now = utcnow()
         header = _create_booking_header(line=line, remarks=remarks_clean, actor_id=actor_id, now=now)
         preserved_update = line.updated_at
@@ -448,6 +458,7 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
     tracking_map = tracking_quantity_snapshots_by_line_ids(ids)
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import additional_note_delivery_commitments_by_line_ids
     note_commitments = additional_note_delivery_commitments_by_line_ids(ids)
+    pending_celiac = pending_celiac_by_entry(ids)
     for row in parsed:
         line = by_id[row["operations_entry_id"]]
         if row["fulfillment_mode"] == "REPLACEMENT":
@@ -456,10 +467,10 @@ def create_bookings_bulk(*, po_number, remarks, lines: Iterable[dict], actor_id:
                     f"PO {po_clean} / Line {line.line_number}: Replacement Item must be different from the ordered Item."
                 )
         tracking = tracking_map.get(int(line.id))
-        available = int(tracking.bookable_qty if tracking is not None else 0) - note_commitments.get(int(line.id), 0)
+        available = int(tracking.bookable_qty if tracking is not None else 0) - note_commitments.get(int(line.id), 0) - pending_celiac.get(line.id, 0)
         if row["booked_qty"] > available:
             raise BookingValidationError(
-                f"PO {po_clean} / Line {line.line_number}: requested Quantity {row['booked_qty']:,} exceeds current Available to Book Quantity {available:,}."
+                f"PO {po_clean} / Line {line.line_number} / {line.item.item_name}: requested Quantity {row['booked_qty']:,} exceeds current Available to Book Quantity {max(0, available):,}."
             )
 
     replacement_ids = sorted({int(row["replacement_item_id"]) for row in parsed if row["replacement_item_id"]})
@@ -669,10 +680,10 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
             raise BookingValidationError('Booked Quantity cannot be reduced below the quantity already explicitly invoiced from this booking.')
         snap = canonical_quantities(line)
         note_commitment = additional_note_delivery_commitments_by_line_ids([line.id]).get(int(line.id), 0)
-        available_for_this_booking = int(tracking.bookable_qty if tracking is not None else 0) + current_qty - note_commitment
+        available_for_this_booking = int(tracking.bookable_qty if tracking is not None else 0) + current_qty - note_commitment - pending_celiac_by_entry([line.id]).get(line.id, 0)
         if qty > available_for_this_booking:
             raise BookingValidationError(
-                f"Booked Quantity cannot exceed the current available quantity of {available_for_this_booking:,} for this booking."
+                f"{line.item.item_name} (PO line {line.line_number}): Booked Quantity cannot exceed the current available quantity of {max(0, available_for_this_booking):,} for this booking."
             )
         preserved_update = line.updated_at
         line.booked = max(0, snap.booked - current_qty) + qty

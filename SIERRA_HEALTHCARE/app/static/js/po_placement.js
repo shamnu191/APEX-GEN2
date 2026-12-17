@@ -67,7 +67,7 @@
       location.assign(target.href);
     } catch (exc) {
       if (error) { error.textContent = exc.message; error.hidden = false; }
-      else window.alert(exc.message);
+      else (await window.erpAlert(exc.message));
     } finally { button.dataset.busy = '0'; button.disabled = false; }
   }
   placeButton?.addEventListener('click', () => submit(placeButton, 'place'));

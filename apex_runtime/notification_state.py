@@ -26,6 +26,7 @@ from .action_registry import Context, providers, identity, reminder_settings
 from .notification_projection import projection, Recipient, source_id_predicate
 
 ROOT_TABLES = {
+    'damage_samples': 'damage_sample_requests',
     'stock_adjustment': 'stock_adjustment_requests', 'life_dr':'flow_delivery_request','life_qa':'flow_batch',
     'task': 'tasks', 'drq': 'delivery_requests', 'po': 'purchase_orders',
     'shipment': 'shipments', 'incoming_shipment': 'incoming_shipment_handovers', 'inbound': 'inbound_receipt_lines',
@@ -60,6 +61,7 @@ def provider_root(provider):
     key = provider.id
     if key == 'flow.quarantine':return 'life_qa','id'
     if key == 'flow.dispatch_request':return 'life_dr','id'
+    if key == 'damage_samples.approval':return 'damage_samples','id'
     if key == 'stock_adjustment.approval':return 'stock_adjustment','id'
     if key.startswith('tasks.'): return 'task', 'id'
     if key.startswith('delivery_requests.'): return 'drq', 'id'
@@ -105,6 +107,8 @@ def _visible_catalog(user, workspace):
         if ctx.endpoint_allowed(p.endpoint) and ctx.endpoint_allowed(p.record_endpoint)}
     # A retained inventory history can be visible after review rights
     # are revoked. Never expose its old pending actions to View-only users.
+    if 'damage_samples.approval' in available and not ctx.module('modules.damage_samples.services').grants(user)['edit']:
+        available.pop('damage_samples.approval')
     if 'stock_adjustment.approval' in available and not ctx.module(
             'modules.stock_adjustment.services').reviewer(user):
         available.pop('stock_adjustment.approval')
@@ -345,6 +349,7 @@ def _source_metadata(provider):
         'inbound': ('WAREHOUSE_RECEIPT', 'WAREHOUSE', 'WAREHOUSE_RECEIVING', 'PENDING_ALLOCATION'),
         'life_dr': ('FACTORY_DISPATCH_REQUEST','WAREHOUSE','WAREHOUSE_RECEIVING','NOTIFICATION_ACTION'),
         'life_qa': ('INVENTORY','INVENTORY','OPERATIONS_ACTION','NOTIFICATION_ACTION'),
+        'damage_samples': ('INVENTORY','INVENTORY','OPERATIONS_ACTION','NOTIFICATION_ACTION'),
         'stock_adjustment': ('INVENTORY','INVENTORY','OPERATIONS_ACTION','NOTIFICATION_ACTION'),
         'inventory': ('INVENTORY', 'INVENTORY', 'OPERATIONS_ACTION', 'INVENTORY_DETAIL'),
         'invoice': ('OPERATIONS', 'OPERATIONS', 'OPERATIONS_ACTION', 'NOTIFICATION_ACTION'),

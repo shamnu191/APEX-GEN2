@@ -78,7 +78,7 @@ button.addEventListener('click',async()=>{
   if(!lines.length)throw Error('Enter a positive Dispatch Quantity for at least one line.');
   const dispatchDate=document.getElementById('factoryDispatchDate').value;
   if(!dispatchDate)throw Error('Enter the actual Dispatch Date.');
-  const accepted=window.erpConfirm?await window.erpConfirm({title:'Confirm Factory Dispatch',message:`Record local dispatch and Batch Details for ${lines.length} PO line(s)? Warehouse will record the actual goods received separately.`,confirmText:'Confirm Dispatch',cancelText:'Cancel'}):window.confirm('Record this Factory dispatch and its Batch Details?');
+  const accepted=window.erpConfirm?await window.erpConfirm({title:'Confirm Factory Dispatch',message:`Record local dispatch and Batch Details for ${lines.length} PO line(s)? Warehouse will record the actual goods received separately.`,confirmText:'Confirm Dispatch',cancelText:'Cancel'}):false;
   if(!accepted)return;
   busy=true;button.disabled=true;
   const response=await fetch(host.dataset.submitUrl,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRFToken':document.querySelector('meta[name="csrf-token"]')?.content??''},body:JSON.stringify({lines,dispatch_date:dispatchDate,remarks:document.getElementById('factoryDispatchRemarks').value,request_key:host.dataset.requestKey,state_token:host.dataset.stateToken})});

@@ -7,7 +7,7 @@
   const base=root.dataset.baseUrl, csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';
   const MAX=9223372036854775807n, storageKey='apex-celiac-holding-pending:'+root.dataset.userId;
   const state={groups:new Map(),item:null,selected:new Map(),rows:[],warehouse:'',editing:null,
-    available:0n,stockLoaded:false,stockLoading:false,stockPage:1,itemRows:[],itemQuery:'',
+    available:null,stockLoaded:false,stockLoading:false,stockPage:1,itemRows:[],itemQuery:'',
     itemSearched:false,itemLoading:false,itemPage:1,busy:false,pending:null,step:'select',
     stockSequence:0,itemSequence:0,stockController:null,itemController:null};
   const node=(tag,text,cls='')=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -100,9 +100,15 @@
     $('whhCeliacCounter').dataset.complete=String(!!required&&remaining===0n&&selected===required);
     $('whhCeliacRequired').setAttribute('aria-invalid',String(!!$('whhCeliacRequired').value&&!required));
     const availability=$('whhCeliacAvailability');
-    if(state.stockLoaded){
+    const output=$('whhCeliacAvailableQty');
+    output.title=state.warehouse?'In the selected warehouse after draft selections':'Across eligible warehouses';
+    output.textContent=state.available==null?(state.stockLoading?'Loading…':'—'):
+      fmt(max(0n,state.available-preparedItem()-selected))+' '+(state.item?.uom||'units');
+    if(state.available!=null){
       const available=max(0n,state.available-preparedItem()),shortage=required?max(0n,required-available):0n;
-      availability.textContent='Eligible available for this item: '+fmt(available)+(shortage?' · Shortage: '+fmt(shortage)+'. Revise Quantity to Hold.':'');
+      availability.textContent=shortage?'Shortage of '+fmt(shortage)+' '+state.item.uom+'. Revise Qty to Hold.':
+        !state.warehouse?'Across eligible warehouses. Choose a warehouse to narrow availability.':
+        selected?'Available Qty excludes draft selections.':'';
       availability.dataset.shortage=String(shortage>0n);
     }else{availability.textContent='';availability.dataset.shortage='false';}
     renderSelected();controls();
@@ -190,7 +196,7 @@
   }
   function clearCurrent(){
     stopRead('stock');stopRead('item');
-    state.item=null;state.editing=null;state.selected.clear();state.rows=[];state.available=0n;state.stockLoaded=false;
+    state.item=null;state.editing=null;state.selected.clear();state.rows=[];state.available=null;state.stockLoaded=false;
     state.itemRows=[];state.itemSearched=false;state.itemQuery='';
     $('whhCeliacRequired').value='';$('whhCeliacItemSearch').value='';
     $('whhCeliacStockStep').hidden=true;$('whhCeliacStockRetry').hidden=true;
@@ -198,26 +204,34 @@
     showCurrent();renderItems();renderStock();renderCounter();
   }
   function choose(row){
-    clearCurrent();state.item={...row,item_id:identity(row.item_id)};showCurrent();error();$('whhCeliacRequired').focus();controls();
+    clearCurrent();state.item={...row,item_id:identity(row.item_id)};showCurrent();error();$('whhCeliacRequired').focus();loadStock(1,true);
   }
-  async function loadStock(page=1){
+  async function loadStock(page=1,preview=false){
     if(frozen()||state.stockLoading)return;
     try{
       if(!state.item)throw Error('Select an item first.');
-      if(!target())throw Error('Enter a positive whole Quantity to Hold.');
-      if(!positive(state.warehouse))throw Error('Select the Warehouse for this Holding.');
+      if(!preview&&!target())throw Error('Enter a positive whole Quantity to Hold.');
+      if(!preview&&!positive(state.warehouse))throw Error('Select the Warehouse for this Holding.');
     }catch(e){error(e.message);return;}
+    // A warehouse preview already contains the first FEFO page. Reveal it
+    // on the first Show Stock without sending the same request a second time.
+    if(!preview&&page===1&&state.stockLoaded&&state.stockPage===1&&$('whhCeliacStockStep').hidden){
+      $('whhCeliacStockStep').hidden=false;error();renderStock();renderCounter();return;
+    }
     error();stopRead('stock');const sequence=state.stockSequence,controller=new AbortController();
     const itemId=state.item.item_id,warehouse=state.warehouse;
     state.stockController=controller;state.stockLoading=true;state.stockPage=page;
-    $('whhCeliacStockStep').hidden=false;$('whhCeliacStockRetry').hidden=true;renderStock();controls();
+    $('whhCeliacStockStep').hidden=preview;$('whhCeliacStockRetry').hidden=true;renderStock();renderCounter();
     try{
-      const data=await api('celiac/stock?'+new URLSearchParams({warehouse_id:warehouse,item_id:itemId,required_qty:String(target()),page:String(page)}),null,controller);
+      const data=await api('celiac/stock?'+new URLSearchParams({warehouse_id:warehouse,item_id:itemId,...(preview?{preview:'1'}:{required_qty:String(target())}),page:String(page)}),null,controller);
       if(sequence!==state.stockSequence||state.item?.item_id!==itemId||state.warehouse!==warehouse)return;
+      if(String(data.item_id)!==itemId)throw Error('The selected Item changed. Please retry.');
+      state.available=number(data.total_available_qty);
+      if(!warehouse)return;
       state.rows=(data.rows||[]).map(row=>({...row,allocation_id:identity(row.allocation_id),item_id:identity(row.item_id),
         inventory_id:identity(row.inventory_id),location_id:identity(row.location_id)}));
       if(state.rows.some(row=>row.item_id!==itemId))throw Error('Stock data did not match the selected Item. Please retry.');
-      state.available=number(data.total_available_qty);state.stockLoaded=true;
+      state.stockLoaded=true;
       let corrected=false;
       state.rows.forEach(row=>{const selected=state.selected.get(row.allocation_id);if(!selected)return;
         const amount=min(number(selected.quantity),free(row));
@@ -225,7 +239,7 @@
         if(amount>0n)state.selected.set(row.allocation_id,{...row,quantity:String(amount)});else state.selected.delete(row.allocation_id);
       });
       if(corrected)error('Stock availability changed. The affected selections were reduced to their eligible quantities; review the remaining requirement.');
-      pager('whhCeliacPager',data,loadStock,'whhCeliacStockPage');
+      pager('whhCeliacPager',data,page=>loadStock(page),'whhCeliacStockPage');
     }catch(e){if(sequence===state.stockSequence&&e.name!=='AbortError'){error(e.message);$('whhCeliacStockRetry').hidden=false;}}
     finally{if(sequence===state.stockSequence){state.stockLoading=false;state.stockController=null;renderStock();renderCounter();}}
   }
@@ -351,8 +365,8 @@
   $('whhCeliacRequired').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();loadStock(1);}};
   $('whhCeliacWarehouse').onchange=()=>{
     if(state.groups.size||state.selected.size){$('whhCeliacWarehouse').value=state.warehouse;error('Keep one Warehouse per Holding. Remove prepared items and current selections before changing it.');return;}
-    stopRead('stock');state.warehouse=$('whhCeliacWarehouse').value;state.rows=[];state.stockLoaded=false;state.available=0n;
-    $('whhCeliacStockStep').hidden=true;$('whhCeliacPager').replaceChildren();renderStock();renderCounter();error();
+    stopRead('stock');state.warehouse=$('whhCeliacWarehouse').value;state.rows=[];state.stockLoaded=false;state.available=null;
+    $('whhCeliacStockStep').hidden=true;$('whhCeliacPager').replaceChildren();renderStock();renderCounter();error();if(state.item)loadStock(1,true);
   };
   $('whhCeliacShowStock').onclick=()=>loadStock(1);
   $('whhCeliacStockRetry').onclick=()=>loadStock(state.stockPage);
@@ -373,6 +387,7 @@
       const data=await api('celiac/create',state.pending.body);
       savePending(null);state.pending=null;state.busy=false;state.groups.clear();state.warehouse='';
       $('whhCeliacWarehouse').value='';$('whhCeliacForm').reset();clearCurrent();renderPrepared();showStep('select');close();
+      window.ApexWorkspaceSwitch?.markClean?.(modal);
       window.dispatchEvent(new CustomEvent('apex:celiac-holding-created',{detail:data}));
     }catch(e){
       if(e.notApplied){savePending(null);state.pending=null;}
@@ -380,4 +395,12 @@
     }finally{state.busy=false;controls();}
   };
   showCurrent();renderCounter();renderPrepared();
+  // Preparing an item clears its entry controls. Keep its stock split protected
+  // until the in-memory draft is removed or confirmed by the server.
+  const trackPrepared=()=>window.ApexWorkspaceSwitch?.trackDraft?.(modal,()=>{
+    const amounts=rows=>Array.from(rows,([id,row])=>[id,row.quantity]).sort();
+    return [Array.from(state.groups,([id,group])=>[id,amounts(group.rows)]).sort(),amounts(state.selected)];
+  });
+  if(document.readyState==='complete')trackPrepared();
+  else window.addEventListener('DOMContentLoaded',trackPrepared,{once:true});
 })();

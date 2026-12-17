@@ -48,6 +48,16 @@
   document.body.classList.add('operations-entry-page');
 
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+
+  // Load, save and discard rebase only this PO. A saved line does not
+  // acknowledge edits to a different line or the PO header.
+  function cleanOrder() {
+    document.querySelectorAll('[data-ops-entry-step],#opsPoSaveBar').forEach(
+      section => window.ApexWorkspaceSwitch?.markClean(section));
+  }
+  function orderChanged() {
+    return window.ApexWorkspaceSwitch?.hasUnsavedChanges() ?? dirty;
+  }
   const markDirty = () => { if (!saving) dirty = true; };
   const showError = (message) => {
     if (!errorBox) return;
@@ -788,7 +798,7 @@
     changePoButton.hidden = false;
     if (orderContext) orderContext.hidden = false;
     syncEmpty();
-    dirty = false;
+    dirty = false; cleanOrder();
   };
 
   const validatePo = async () => {
@@ -999,9 +1009,10 @@
   const showSuccess=message=>{showError('');const box=document.getElementById('opsEditorSuccess');if(box){box.textContent=message;box.hidden=false;}window.erpPhase4?.toast?.(message);};
   const inputState=input=>({value:input.value,checked:input.checked});
   const restoreInput=(input,state)=>{input.value=state.value;if(input.type==='checkbox')input.checked=state.checked;};
-  const acceptEditorRows=data=>{
+  const acceptEditorRows=(data,onlyRow=null)=>{
     for(const fresh of data.editor_lines||[]){
       let row=existingRows().find(el=>el.dataset.operationsEntryId===String(fresh.operations_entry_id));
+      if(onlyRow && row!==onlyRow)continue;
       if(!row){addExistingLine(fresh);row=existingRows().at(-1);}
       row._original={...fresh};row.dataset.updatedAt=String(fresh.updated_at||'');
       applyExistingValues(row,fresh);setExistingEditable(row,false);
@@ -1135,7 +1146,8 @@
       const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(data.mode==='pending_approval')setExistingEditable(row,false);
       else if(!data.editor_lines?.some(line=>String(line.operations_entry_id)===row.dataset.operationsEntryId))throw new Error('Save response did not include the refreshed PO Line. Reload this line before retrying; the save may already have completed.');
-      else {acceptEditorRows(data);if(classificationChanged)acceptClassificationState(data,{keepDraft:true});else if(data.order_updated_at)loadedPo.order_updated_at=data.order_updated_at;}
+      else {acceptEditorRows(data,row);if(classificationChanged)acceptClassificationState(data,{keepDraft:true});else if(data.order_updated_at)loadedPo.order_updated_at=data.order_updated_at;}
+      window.ApexWorkspaceSwitch?.markClean(row);
       session.pending=false;await closeLineModal(true);showSuccess(data.mode==='pending_approval'?data.message:(data.mode==='unchanged'?data.message:'PO Line Updated Successfully'));
       submissionToken=typeof crypto.randomUUID==='function'?crypto.randomUUID():`${Date.now()}-${Math.random()}`;
       dirty=newRows().length>0 || existingRows().some(el=>el.dataset.editing==='1') || closureChanged() || headerTypeChanged() || asnPoChanged() || headerCurrencyChanged() || sharedClassChanges().length>0;
@@ -1149,12 +1161,12 @@
   poInput?.addEventListener('input', () => { if (!poAccepted && poState) { poState.textContent=''; poState.className='ops-entry-po-state'; } });
   poInput?.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !poAccepted) { event.preventDefault(); validatePo(); } });
   changePoButton?.addEventListener('click', async () => {
-    if (dirty && !(await window.erpConfirm({title:'Change PO?',message:'Changing the PO will clear unsaved Line changes.',confirmText:'Change PO',cancelText:'Keep Current PO'}))) return;
+    if (orderChanged() && !(await window.erpConfirm({title:'Change PO?',message:'Changing the PO will clear unsaved Line changes.',confirmText:'Change PO',cancelText:'Keep Current PO'}))) return;
     poAccepted = false; existingPo = false; loadedPo = null; clearRows(); fillCommon({}); asnPoInput.checked = false; syncClassificationControls();
     setStep(1); poInput.readOnly = false; addPoButton.hidden = false; changePoButton.hidden = true; poInput.focus();
     if (orderContext) orderContext.hidden = true;
     if (poState) { poState.textContent=''; poState.className='ops-entry-po-state'; }
-    showError(''); dirty = false;
+    showError(''); dirty = false; cleanOrder();
   });
   addLineButton?.addEventListener('click', addLine);
   for(const def of classDefs){
@@ -1223,18 +1235,17 @@
       }
       if (classificationChanged && !(await confirmClassificationPayload(payload))) return;
       const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      if(!existingPo){dirty=false;location.assign(data.redirect_url || cfg.backUrl);return;}
+      if(!existingPo){dirty=false;cleanOrder();location.assign(data.redirect_url || cfg.backUrl);return;}
       if(data.mode==='pending_approval'){existingRows().forEach(row=>setExistingEditable(row,false));applyHeaderClassValues(loadedPo.lines||[],loadedPo.common||{});syncClassificationControls();showSuccess(data.message);}
       else {newRows().forEach(row=>row.remove());acceptEditorRows(data);loadedPo.po_closed=data.po_closed;loadedPo.closed_version=data.closed_version;loadedPo.order_updated_at=data.order_updated_at;loadedPo.common.currency=data.currency;acceptClassificationState(data);showSuccess(data.message||'PO updated successfully.');}
       submissionToken=typeof crypto.randomUUID==='function'?crypto.randomUUID():`${Date.now()}-${Math.random()}`;
-      dirty=false;saving=false;syncSave();syncEmpty();
+      dirty=false;saving=false;syncSave();syncEmpty();cleanOrder();
     } catch(error){saving=false;showError(error.message);syncSave();saveButtons.forEach((button)=>{button.textContent=button.dataset.originalText||'Save Entry';});}
     finally{saving=false;document.getElementById('opsMultiProductSection').inert=false;orderContext.inert=false;additionalSection.inert=false;document.getElementById('opsPoUpdateRemarks').readOnly=false;syncSave();}
   };
 
   saveButtons.forEach((button)=>button.addEventListener('click',save));
-  backLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(!dirty||saving)return;event.preventDefault();if(await window.erpConfirm({title:'Unsaved Changes',message:'Leaving this page will discard unsaved Sales Orders changes.',confirmText:'Discard & Continue',cancelText:'Stay Here',danger:true}))location.assign(link.href);}));
-  // Internal ERP navigation uses the professional confirmation modal; no native beforeunload warning.
+  backLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(!orderChanged()||saving)return;event.preventDefault();if(await window.erpConfirm({title:'Unsaved Changes',message:'Leaving this page will discard unsaved Sales Orders changes.',confirmText:'Discard Changes',cancelText:'Stay',danger:true})){cleanOrder();location.assign(link.href);}}));
   document.addEventListener('mousedown',(event)=>{if(itemOverlay&&!itemOverlay.hidden&&!itemOverlay.contains(event.target)&&!overlayAnchor?.contains(event.target))closeItemOverlay();});
   document.addEventListener('keydown',(event)=>{if(event.key==='Escape')closeItemOverlay();});
 

@@ -356,9 +356,11 @@
     }
     const serialized=JSON.stringify(payload);if(serialized!==correctionPayload){correctionKey=newCorrectionKey();correctionPayload=serialized;}
     payload.request_key=correctionKey;
+    const acknowledge=window.ApexWorkspaceSwitch?.captureSave?.(panel);
     const draftButton=document.getElementById('saveReturnedDraft');createButton.disabled=true;draftButton.disabled=true;
     try{
       const data=await fetchJson(panel.dataset.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      acknowledge?.();
       if(updateEditor && action!=='DRAFT'){window.erpPhase4.toast(data.message);window.location.assign(data.view_url);return;}
       if(action==='DRAFT'){
         if(data.state){applyReturnedState(data.state);if(!updateEditor)renderReview();}
@@ -392,7 +394,7 @@
       // resolved by the server to the same canonical PO, lines and audit event.
       const data=await fetchJson(panel.dataset.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({supplier_id:supplier.id,planned_etd:plannedEtd?.value||null,request_key:creationKey,lines:[...selected.values()].map(row=>({item_id:row.id,ordered_qty:row.ordered_qty}))})});
       if(!data.po_ref||!data.po_id)throw new Error('The server did not confirm the created Purchase Order. Retry this submission to verify its saved status.');
-      createdSuccessfully=true;
+      createdSuccessfully=true;window.ApexWorkspaceSwitch?.markClean(panel);
       document.getElementById('createdPoRef').textContent=data.po_ref||'Purchase Order Created';
       document.getElementById('createdPoSupplier').textContent=data.supplier_name||supplier.name;
       document.getElementById('createdPoProducts').textContent=money(data.product_count||selected.size);
@@ -886,7 +888,7 @@
     if(String(current?.id_exact??current?.id)===value.poId)selectSupplierLine(value.lineId);
   });
   sendBtn?.addEventListener('click',()=>{clearError();if(!current?.email_url){showError('PO Email page is unavailable.');return;}if(window.ApexPoEmailDialog){window.ApexPoEmailDialog.open(current.email_url);}else{window.location.href=current.email_url;}});
-  savePo?.addEventListener('click',async()=>{clearError();try{const data=await fetchJson(currentUpdateUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ordered_qty:current.line_count===1?ordered.value:current.progress.original_ordered,supplier_email:supplier.value,edit_reason:document.getElementById('modalPoEditReason').value})});closePo();successReload(data.message);}catch(e){showError(e.message);}});
+  savePo?.addEventListener('click',async()=>{clearError();try{const data=await fetchJson(currentUpdateUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ordered_qty:current.line_count===1?ordered.value:current.progress.original_ordered,supplier_email:supplier.value,edit_reason:document.getElementById('modalPoEditReason').value})});window.ApexWorkspaceSwitch?.markClean(savePo.closest(".erp-modal"));closePo();successReload(data.message);}catch(e){showError(e.message);}});
   toggleDispatch?.addEventListener('click',()=>{dispatchBox.hidden=!dispatchBox.hidden;if(!dispatchBox.hidden)resetDispatchWizard();});document.getElementById('cancelAddDispatch')?.addEventListener('click',()=>{dispatchBox.hidden=true;dispatchSelected=new Map();dispatchBatchDrafts=new Map();dispatchMessage();});
   createDispatch?.addEventListener('click',async()=>{clearError();const qtyError=validateDispatchQuantities();if(qtyError){dispatchMessage(qtyError,true);setDispatchStep(2);return;}const mode=document.getElementById('newDispatchMode').value,date=document.getElementById('newDispatchDate').value,eta=document.getElementById('newDispatchEta').value,bl=document.getElementById('newDispatchBl').value.trim(),container=document.getElementById('newDispatchContainer').value.trim();if(!mode||!date||!eta){dispatchMessage('Transport Mode, Dispatch Date and ETA are required.',true);setDispatchStep(3);return;}if(!bl){dispatchMessage('BL No is required.',true);setDispatchStep(3);return;}if(eta<date){dispatchMessage('ETA cannot be earlier than Dispatch Date.',true);setDispatchStep(3);return;}const payload={lines:dispatchSelectionRows().map(line=>({purchase_order_line_id:line.id,dispatched_qty:quantityValue(line.id),batches:dispatchCloneBatches(dispatchBatchDrafts.get(Number(line.id))||[])})),transport_mode:mode,dispatch_date:date,expected_arrival_date:eta,bl_number:bl,container_number:container};createDispatch.disabled=true;const original=createDispatch.textContent;createDispatch.textContent='Confirming…';try{const data=await fetchJson(currentDispatchUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});dispatchBox.hidden=true;dispatchSelected=new Map();dispatchBatchDrafts=new Map();await loadPo(currentDetailsUrl,{open:false});toast(data.message);}catch(e){dispatchMessage(e.message||'Unable to create Dispatch.',true);}finally{createDispatch.disabled=false;createDispatch.textContent=original;}});
   document.getElementById('applyDirectCancellation')?.addEventListener('click',async()=>{clearError();const line=selectedDirectLine();if(!line){showError('Select a Product line to cancel.');return;}try{const data=await fetchJson(current.direct_cancel_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({purchase_order_line_id:line.id,cancellation_type:directType.value,cancellation_qty:document.getElementById('directCancelQty').value,remarks:document.getElementById('directCancelRemarks').value})});if(data.po){fillPo(data.po);content.querySelectorAll('.apex-workflow').forEach(n=>n.remove());window.ApexWorkflow?.mount(content,data.workflow);updatePoListRow(data.po);}toast(data.message);}catch(e){showError(e.message);}});

@@ -42,7 +42,7 @@ def _metadata_locations(metadata: dict) -> str:
 
 def movement_type_label(activity: StockActivity) -> str:
     if activity.activity_type == "STOCK_ADJUSTMENT":
-        return "STOCK ADJUSTMENT"
+        return (activity.activity_metadata or {}).get("issue_kind") or "STOCK ADJUSTMENT"
     if activity.activity_type in ("RAW_DISPATCH", "RAW_RECEIPT"):
         return "RAW MATERIAL DISPATCH" if activity.activity_type == "RAW_DISPATCH" else "RAW MATERIAL RECEIPT"
     metadata = activity.activity_metadata or {}
@@ -129,6 +129,8 @@ def movement_from_to(activity: StockActivity) -> tuple[str, str]:
     if key == "EXPIRED_CLEARANCE":
         return from_location, "Expired Stock Cleared from Warehouse"
     if key == "STOCK_ADJUSTMENT":
+        if metadata.get("issue_kind"):
+            return from_location, "Destruction" if metadata["issue_kind"] == "DAMAGE" else "Samples"
         return from_location or "Approved increase", to_location or "Approved decrease"
     if key == "REMOVED":
         return from_location or _metadata_locations(metadata), "Stock Removed"
@@ -390,7 +392,14 @@ def movement_statement(*, filters: dict | None = None,activity_ids=None,include_
         stmt = stmt.where(InventoryReceipt.batch.ilike(f"%{batch}%"))
     movement_type = str(filters.get("movement_type") or "").strip().upper()
     if movement_type:
-        stmt = stmt.where(StockActivity.activity_type == movement_type)
+        issue = StockActivity.activity_metadata["issue_kind"].astext
+        if movement_type in ("DAMAGE", "SAMPLES"):
+            stmt = stmt.where(or_(StockActivity.activity_type == movement_type,
+                and_(StockActivity.activity_type == "STOCK_ADJUSTMENT", issue == movement_type)))
+        elif movement_type == "STOCK_ADJUSTMENT":
+            stmt = stmt.where(StockActivity.activity_type == movement_type, issue.is_(None))
+        else:
+            stmt = stmt.where(StockActivity.activity_type == movement_type)
     current_state = str(filters.get("current_state") or "").strip().upper()
     if current_state:
         stmt = stmt.where(state_expr == current_state)

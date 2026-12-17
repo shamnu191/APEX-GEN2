@@ -64,7 +64,7 @@
     review=null;requestKey=null;error('deliveryConnectionsError',null);$('deliveryConnectionsReason').value=settings.reason||'';renderContext();setBusy(false);if(settings.newConnection&&context.scope==='DELIVERY_NOTE')addGroup();}
   async function open(scope,scopeId,settings={}){if(busy)return;options=settings;context=null;drafts.clear();error('deliveryConnectionsError',null);$('deliveryConnectionsEditor').hidden=true;$('deliveryConnectionsReview').hidden=true;$('deliveryConnectionsLoading').hidden=false;dialog.showModal();setBusy(true);try{const result=await api(urls.context+'?'+new URLSearchParams({scope,scope_id:String(scopeId)}));begin(result.context||result,settings);}catch(exc){error('deliveryConnectionsError',exc);}finally{$('deliveryConnectionsLoading').hidden=true;setBusy(false);}}
   function editAmendment(value,settings={}){if(busy)return;begin(value,{...settings,mode:'amendment'});dialog.showModal();}
-  function close(){if(busy)return;if(drafts.size&&!window.confirm('Close without applying these connection changes?'))return;dialog.close();}
+  async function close(){if(busy)return;if(drafts.size&&!(await window.erpDiscard('Close without applying these connection changes?')))return;dialog.close();}
   function pickerBusyState(value){
     pickerBusy=value;picker.setAttribute('aria-busy',String(value));$('deliveryInvoiceSearch').disabled=value;
     $('deliveryInvoiceCheck').disabled=value||!$('deliveryInvoiceSearch').value.trim();

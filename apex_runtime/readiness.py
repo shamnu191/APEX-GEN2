@@ -31,7 +31,7 @@ class SchemaCheck:
             self.engine = app.extensions['sqlalchemy'].engine
         self.database = os.getenv('HEALTHCARE_EXPECTED_DATABASE' if workspace == 'healthcare'
                                   else 'LIFE_EXPECTED_DATABASE') or self.engine.url.database
-        self.peer = self.observed = None
+        self.peer = None
         if head != plan(workspace)[0][-1]:
             raise ValueError('Unreviewed migration head in release.')
         self.key = (BUILD, workspace, self.database, head, id(self.engine))
@@ -77,7 +77,6 @@ class SchemaCheck:
                       and (self.instance is None or (self.instance == verified and self.peer == row.peer)))
                 if ok:
                     self.instance = verified
-                    self.observed = row.heads[0]
                     self.peer = row.peer
                     self.until, self.retry = now + LEASE, 0
                 elif (generation == self.generation and self.until > now and
@@ -120,8 +119,6 @@ class SchemaCheck:
 
 def install(app, workspace):
     expected = ScriptDirectory.from_config(migration_config(workspace)).get_current_head()
-    from .rollback_protection import install as protect_advanced_rows
-    protect_advanced_rows(workspace)
     app.extensions['apex_schema_head'] = expected
     check = app.extensions['apex_schema_check'] = SchemaCheck(app, workspace, expected)
 

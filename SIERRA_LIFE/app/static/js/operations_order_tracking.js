@@ -77,7 +77,7 @@
   document.querySelectorAll('[data-ops-add-vat]').forEach(r=>r.addEventListener('change',()=>{if(addVatRate)addVatRate.value=r.checked?r.value:'';updateAddPrice();}));addPriceWo?.addEventListener('input',updateAddPrice);
   document.getElementById('opsOpenAdd')?.addEventListener('click',()=>{addForm?.reset();clearAddItem();setAddNupcoText('');setAddProductText('');if(addVatRate)addVatRate.value='';if(addPriceW)addPriceW.value='';if(addError)addError.hidden=true;setModal(addModal,true);addModal?.querySelector('[data-ops-add-field="po_number"]')?.focus();});
   addModal?.querySelectorAll('[data-ops-add-close]').forEach(el=>el.addEventListener('click',()=>setModal(addModal,false)));
-  document.getElementById('opsCreateButton')?.addEventListener('click',async()=>{const button=document.getElementById('opsCreateButton');if(addError)addError.hidden=true;const payload=collect(addForm,'data-ops-add-field');if(!payload.po_number?.trim()||!payload.line_number?.trim()){showError(addError,'PO Number and Line Number are required.');return;}if(!payload.item_id){showError(addError,'Select a Product using NUPCO Code or Product Name.');return;}if(payload.quantity===''||payload.quantity==null||Number(payload.quantity)<0){showError(addError,'Quantity must be a non-negative whole number.');return;}if(!['0','15'].includes(payload.vat_rate)){showError(addError,'Select VAT 15% or 0%.');return;}button.disabled=true;try{const r=await fetch(button.dataset.url,{method:'POST',headers:jsonHeaders,credentials:'same-origin',body:JSON.stringify(payload)});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||data.message||'Unable to create Operations entry.');setModal(addModal,false);location.reload();}catch(e){showError(addError,e.message);}finally{button.disabled=false;}});
+  document.getElementById('opsCreateButton')?.addEventListener('click',async()=>{const button=document.getElementById('opsCreateButton');if(addError)addError.hidden=true;const payload=collect(addForm,'data-ops-add-field');if(!payload.po_number?.trim()||!payload.line_number?.trim()){showError(addError,'PO Number and Line Number are required.');return;}if(!payload.item_id){showError(addError,'Select a Product using NUPCO Code or Product Name.');return;}if(payload.quantity===''||payload.quantity==null||Number(payload.quantity)<0){showError(addError,'Quantity must be a non-negative whole number.');return;}if(!['0','15'].includes(payload.vat_rate)){showError(addError,'Select VAT 15% or 0%.');return;}button.disabled=true;try{const r=await fetch(button.dataset.url,{method:'POST',headers:jsonHeaders,credentials:'same-origin',body:JSON.stringify(payload)});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||data.message||'Unable to create Operations entry.');window.ApexWorkspaceSwitch?.markClean(addForm);setModal(addModal,false);refreshRegister();}catch(e){showError(addError,e.message);}finally{button.disabled=false;}});
 
   // Details / Edit Line.
   const detailModal=document.getElementById('opsDetailModal'),detailForm=document.getElementById('opsDetailForm'),detailLoading=document.getElementById('opsDetailLoading'),detailError=document.getElementById('opsDetailError');let currentUrl='',currentLine=null,editing=false;
@@ -125,13 +125,38 @@
       host.append(card);
     });
   };
-  const openDetails=async(source,{edit=false}={})=>{currentUrl=typeof source==='string'?source:source.dataset.url;currentLine=null;resetTransferForm();if(transferAction)transferAction.hidden=true;setModal(detailModal,true);detailLoading.hidden=false;detailForm.hidden=true;detailError.hidden=true;setEditing(false);try{const r=await fetch(currentUrl,{headers:{'Accept':'application/json'},credentials:'same-origin'});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||'Unable to load Operations record.');lineCapabilities=data;editableKeys.clear();(data.can_propose?data.proposal_fields:[...staffEditableKeys]).forEach(k=>editableKeys.add(k));proposalToken=crypto.randomUUID().replaceAll('-','');populate(data.line);renderLineWorkflow(data);if(transferAction)transferAction.hidden=!Boolean(data.can_transfer);detailForm.hidden=false;if(edit&&(data.can_edit||data.can_propose))setEditing(true);}catch(e){showError(detailError,e.message);}finally{detailLoading.hidden=true;}};
+  const draftFields=()=>[...detailForm.querySelectorAll('[data-ops-detail-field],#opsEditReason,#opsDetailNupcoSearch,#opsDetailProductSearch')].filter(field=>!field.dataset.opsDetailField||editableKeys.has(field.dataset.opsDetailField));
+  const fieldValue=field=>field.type==='checkbox'?field.checked:field.value;
+  const detailState=()=>new Map(draftFields().map(field=>[field,fieldValue(field)]));
+  let savedLine=new Map(), savingLine=false;
+  const different=prior=>[...prior].filter(([field,value])=>field.isConnected && fieldValue(field)!==value);
+  const rebaseLine=()=>{
+    savedLine=detailState();
+    for (const field of savedLine.keys()) window.ApexWorkspaceSwitch?.markClean(field);
+  };
+  const confirmDiscard=async()=>!savingLine && (!different(savedLine).length ||
+    await window.erpDiscard('Your changes to this Sales Order line will be lost.'));
+  function refreshRegister() {
+    // Keep the modal and unrelated drafts alive. Refresh just the affected results.
+    if (window.ApexResults?.supports() && window.ApexTabActivity?.active!==false) {
+      void window.ApexResults.refresh(location.href,{historyMode:'replace'});
+    } else if (!window.ApexWorkspaceSwitch?.hasUnsavedChanges() && window.ApexTabActivity?.active!==false) {
+      location.reload();
+    }
+  }
+  const openDetails=async(source,{edit=false}={})=>{currentUrl=typeof source==='string'?source:source.dataset.url;currentLine=null;resetTransferForm();if(transferAction)transferAction.hidden=true;setModal(detailModal,true);detailLoading.hidden=false;detailForm.hidden=true;detailError.hidden=true;setEditing(false);try{const r=await fetch(currentUrl,{headers:{'Accept':'application/json'},credentials:'same-origin'});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||'Unable to load Operations record.');lineCapabilities=data;editableKeys.clear();(data.can_propose?data.proposal_fields:[...staffEditableKeys]).forEach(k=>editableKeys.add(k));proposalToken=crypto.randomUUID().replaceAll('-','');populate(data.line);renderLineWorkflow(data);if(transferAction)transferAction.hidden=!Boolean(data.can_transfer);detailForm.hidden=false;document.getElementById("opsDetailState").textContent="";rebaseLine();if(edit&&(data.can_edit||data.can_propose))setEditing(true);}catch(e){showError(detailError,e.message);}finally{detailLoading.hidden=true;}};
   document.addEventListener('click',e=>{const row=e.target.closest('[data-ops-row]');if(!row||e.defaultPrevented||e.target.closest('a,button,input,select,textarea,label,[data-ops-no-row-open]'))return;openDetails(row);});
   document.addEventListener('keydown',e=>{const row=e.target.closest('[data-ops-row]');if(!row||e.target!==row||!(e.key==='Enter'||e.key===' '))return;e.preventDefault();openDetails(row);});
   document.addEventListener('click',e=>{const button=e.target.closest('[data-ops-edit-line]');if(button){e.stopPropagation();openDetails(button);}});
   if(new URLSearchParams(location.search).get('open_line')){const id=new URLSearchParams(location.search).get('open_line');const row=[...document.querySelectorAll('[data-ops-row]')].find(el=>el.dataset.url?.split('/').pop()===id);if(row)openDetails(row);}
-  detailModal?.querySelectorAll('[data-ops-detail-close]').forEach(el=>el.addEventListener('click',()=>setModal(detailModal,false)));
-  editToggle?.addEventListener('change',()=>setEditing(editToggle.checked));
+  detailModal?.querySelectorAll('[data-ops-detail-close]').forEach(el=>el.addEventListener('click',async()=>{if(await confirmDiscard()){rebaseLine();setModal(detailModal,false);}}));
+  editToggle?.addEventListener('change',async()=>{
+    if (!editToggle.checked) {
+      if (!await confirmDiscard()) {editToggle.checked=true;return;}
+      if (currentLine) populate(currentLine);
+      setEditing(false);rebaseLine();
+    } else setEditing(true);
+  });
   detailForm?.querySelectorAll('[data-ops-detail-field="price_wo_vat"],[data-ops-detail-field="vat_rate"],[data-ops-detail-field="quantity"],[data-ops-detail-field="adjustment_value"]').forEach(el=>el.addEventListener('input',recalcTotals));
   const detailSupervisor=detailForm?.querySelector('[data-ops-detail-field="supervisor_user_id"]'),detailSalesman=detailForm?.querySelector('[data-ops-detail-field="salesman_user_id"]');
   detailSalesman?.addEventListener('change',()=>{const sid=detailSalesman.selectedOptions?.[0]?.dataset?.supervisorId||'';if(sid&&detailSupervisor)detailSupervisor.value=sid;});
@@ -141,7 +166,30 @@
     const snapshot=payload.imported_remaining_qty;
     if(snapshot===''||snapshot==null||String(snapshot)===String(currentLine?.imported_remaining_qty??'')){delete payload.imported_remaining_qty;delete payload.opening_reason;}
     else{payload.opening_version=currentLine?.opening_version??null;payload.opening_reason=payload.opening_reason?.trim()||reason;payload.acknowledge_commitments=Boolean(document.getElementById('opsOpeningAck')?.checked);}
-    payload.reason=reason;button.disabled=true;try{const r=await fetch(lineCapabilities.can_propose?lineCapabilities.proposal_url:currentUrl,{method:'POST',headers:jsonHeaders,credentials:'same-origin',body:JSON.stringify(lineCapabilities.can_propose?{...payload,submission_token:proposalToken}:payload)});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||'Unable to update Operations entry.');if(data.line)populate(data.line);setEditing(false);document.getElementById('opsDetailState').textContent=data.message||'Saved.';setTimeout(()=>location.reload(),350);}catch(e){showError(detailError,e.message);}finally{button.disabled=false;}});
+    if (savingLine) return;
+    const submitted=detailState(), identity=currentLine, endpoint=currentUrl;
+    savingLine=true;
+    payload.reason=reason;button.disabled=true;try{const r=await fetch(lineCapabilities.can_propose?lineCapabilities.proposal_url:currentUrl,{method:'POST',headers:jsonHeaders,credentials:'same-origin',body:JSON.stringify(lineCapabilities.can_propose?{...payload,submission_token:proposalToken}:payload)});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||'Unable to update Operations entry.');
+    if (identity!==currentLine || endpoint!==currentUrl) return;
+    const pendingEdits=different(submitted).map(([field])=>[field,fieldValue(field)]);
+    if (data.line) {setEditing(false);populate(data.line);}
+    else for (const [field,value] of submitted) {
+      if (field.type==='checkbox') field.checked=value; else field.value=value;
+    }
+    setEditing(false);
+    rebaseLine();
+    if (pendingEdits.length) {
+      setEditing(true);
+      for (const [field,value] of pendingEdits) {
+        if (field.type==='checkbox') field.checked=value; else field.value=value;
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+    }
+    document.getElementById('opsDetailState').textContent=(data.message||'Saved.')+
+      (pendingEdits.length?' Later edits are still unsaved.':'');
+    proposalToken=crypto.randomUUID().replaceAll('-','');
+    refreshRegister();
+  }catch(e){showError(detailError,e.message);}finally{savingLine=false;button.disabled=false;}});
 
 
   // Sales assignment transfer is a separate workflow action from stored-data Edit mode.
@@ -155,11 +203,11 @@
   document.getElementById('opsCancelSalesTransfer')?.addEventListener('click',resetTransferForm);
   document.getElementById('opsBackSalesTransfer')?.addEventListener('click',()=>{if(transferConfirmPanel)transferConfirmPanel.hidden=true;});
   transferReview?.addEventListener('click',()=>{if(transferError)transferError.hidden=true;const targetId=Number.parseInt(transferTargetId?.value||'',10);const remark=transferReason?.value.trim()||'';if(!Number.isInteger(targetId)||!selectedTransferTarget){showError(transferError,'Select the Salesman to receive this Operations Line.');return;}if(!remark){showError(transferError,'Transfer Remark is required.');transferReason?.focus();return;}if(transferConfirmText)transferConfirmText.textContent=`Transfer Line ${currentLine?.line_number||'—'} from ${currentLine?.med_rep||'Unassigned'} to ${selectedTransferTarget.display_name}?`;if(transferConfirmRemark)transferConfirmRemark.textContent=`Remark: ${remark}`;if(transferConfirmPanel)transferConfirmPanel.hidden=false;transferConfirmPanel?.scrollIntoView({block:'nearest',behavior:'smooth'});});
-  transferConfirm?.addEventListener('click',async()=>{if(!currentLine||!selectedTransferTarget)return;const targetId=Number.parseInt(transferTargetId?.value||'',10);const remark=transferReason?.value.trim()||'';if(!Number.isInteger(targetId)||!remark){showError(transferError,'Select a Salesman and enter the mandatory Transfer Remark.');return;}transferConfirm.disabled=true;if(transferError)transferError.hidden=true;try{const url=lineTransferUrl(window.OPS_TRANSFER_URL_TEMPLATE,currentLine.id);const r=await fetch(url,{method:'POST',headers:jsonHeaders,credentials:'same-origin',body:JSON.stringify({target_salesman_user_id:targetId,reason:remark})});const data=await r.json().catch(()=>({}));if(!r.ok||!data.ok)throw new Error(data.error||'Unable to transfer the Sales assignment.');window.erpPhase4?.toast?.(data.message||'Sales assignment transferred successfully.');resetTransferForm();setModal(detailModal,false);setTimeout(()=>location.reload(),350);}catch(e){showError(transferError,e.message);if(transferConfirmPanel)transferConfirmPanel.hidden=true;}finally{transferConfirm.disabled=false;}});
+  transferConfirm?.addEventListener('click',async()=>{if(!currentLine||!selectedTransferTarget)return;const targetId=Number.parseInt(transferTargetId?.value||'',10);const remark=transferReason?.value.trim()||'';if(!Number.isInteger(targetId)||!remark){showError(transferError,'Select a Salesman and enter the mandatory Transfer Remark.');return;}transferConfirm.disabled=true;if(transferError)transferError.hidden=true;try{const url=lineTransferUrl(window.OPS_TRANSFER_URL_TEMPLATE,currentLine.id);const r=await fetch(url,{method:'POST',headers:jsonHeaders,credentials:'same-origin',body:JSON.stringify({target_salesman_user_id:targetId,reason:remark})});const data=await r.json().catch(()=>({}));if(!r.ok||!data.ok)throw new Error(data.error||'Unable to transfer the Sales assignment.');window.erpPhase4?.toast?.(data.message||'Sales assignment transferred successfully.');resetTransferForm();setModal(detailModal,false);refreshRegister();}catch(e){showError(transferError,e.message);if(transferConfirmPanel)transferConfirmPanel.hidden=true;}finally{transferConfirm.disabled=false;}});
 
   // Password-protected, reason-required soft removal. Password is sent only to this request and never stored client-side.
   const removeModal=document.getElementById('opsRemoveModal'),removeError=document.getElementById('opsRemoveError'),removePassword=document.getElementById('opsRemovePassword'),removeReason=document.getElementById('opsRemoveReason');
   document.getElementById('opsRemoveLineButton')?.addEventListener('click',()=>{if(!currentLine)return;document.getElementById('opsRemoveId').textContent=currentLine.id??'—';document.getElementById('opsRemovePo').textContent=currentLine.po_number||'—';document.getElementById('opsRemoveLine').textContent=currentLine.line_number||'—';document.getElementById('opsRemoveProduct').textContent=currentLine.product_name||currentLine.product_description||'—';if(removePassword)removePassword.value='';if(removeReason)removeReason.value='';if(removeError)removeError.hidden=true;setModal(detailModal,false);setModal(removeModal,true);removePassword?.focus();});
   removeModal?.querySelectorAll('[data-ops-remove-close]').forEach(el=>el.addEventListener('click',()=>setModal(removeModal,false)));
-  document.getElementById('opsConfirmRemove')?.addEventListener('click',async()=>{const button=document.getElementById('opsConfirmRemove');if(removeError)removeError.hidden=true;const password=removePassword?.value||'',reason=removeReason?.value.trim()||'';if(!password){showError(removeError,'Current Password is required.');return;}if(!reason){showError(removeError,'Reason is required.');return;}if(!currentUrl){showError(removeError,'Operations record is not available.');return;}button.disabled=true;try{const r=await fetch(`${currentUrl}/remove`,{method:'POST',headers:jsonHeaders,credentials:'same-origin',body:JSON.stringify({password,reason,confirm:true})});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||'Unable to remove Operations line.');if(removePassword)removePassword.value='';setModal(removeModal,false);location.reload();}catch(e){if(removePassword)removePassword.value='';showError(removeError,e.message);removePassword?.focus();}finally{button.disabled=false;}});
+  document.getElementById('opsConfirmRemove')?.addEventListener('click',async()=>{const button=document.getElementById('opsConfirmRemove');if(removeError)removeError.hidden=true;const password=removePassword?.value||'',reason=removeReason?.value.trim()||'';if(!password){showError(removeError,'Current Password is required.');return;}if(!reason){showError(removeError,'Reason is required.');return;}if(!currentUrl){showError(removeError,'Operations record is not available.');return;}button.disabled=true;try{const r=await fetch(`${currentUrl}/remove`,{method:'POST',headers:jsonHeaders,credentials:'same-origin',body:JSON.stringify({password,reason,confirm:true})});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||'Unable to remove Operations line.');if(removePassword)removePassword.value='';window.ApexWorkspaceSwitch?.markClean(removeModal);setModal(removeModal,false);refreshRegister();}catch(e){if(removePassword)removePassword.value='';showError(removeError,e.message);removePassword?.focus();}finally{button.disabled=false;}});
 })();

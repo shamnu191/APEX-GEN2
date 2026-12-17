@@ -54,14 +54,15 @@ def search(query, q, *columns):
 def entry(q):
     if not service.grants(current_user)['edit']:
         abort(403)
-    item_id = request.args.get('item', type=int)
-    receipt_id = request.args.get('receipt', type=int)
+    values = request.form if request.method == 'POST' else request.args
+    item_id = values.get('item', type=int)
+    receipt_id = values.get('receipt', type=int)
     if receipt_id:
         receipt, item, places = service.stock(current_user, service.identifier(receipt_id))
         if not receipt or item.id != item_id:
             abort(404)
         return show(mode='locations', receipt=receipt, item=item, positions=places.values(),
-                    unit=service.unit_display(receipt, item), token=str(uuid4()))
+                    unit=service.unit_display(receipt, item), token=request.form.get('token') or str(uuid4()))
     eligible = service.active_receipts()
     if item_id:
         item = db.session.scalar(select(Item).where(Item.id == service.identifier(item_id),
@@ -149,8 +150,9 @@ def save(operation, *, selected=None):
         flash(message, 'error')
         if selected:
             return redirect(url_for('stock_adjustment.detail', adjustment_id=selected), code=303)
-        return redirect(url_for('stock_adjustment.index', new=1, item=request.form.get('item', type=int),
-                                receipt=request.form.get('receipt', type=int)), code=303)
+        # Re-render in this request so validation never discards entered remarks
+        # or writes business text into a redirect URL or a session cookie.
+        return entry(''), 409
     message = ref + ' · ' + service.LABELS[status]
     if request.is_json:
         return jsonify(ok=True, message=message, id=str(identity), reference=ref, status=status)
@@ -179,7 +181,7 @@ def submit():
                         raise service.Invalid('Each changed position needs one direction and quantity.')
                     changes.append(dict(position=pid, quantity=qty, direction=data['direction_' + pid],
                                         snapshot=data['snapshot_' + pid]))
-        return service.submit(current_user, data.get('receipt'), data.get('token'), changes)
+        return service.submit(current_user, data.get('receipt'), data.get('token'), changes, data.get('remarks'))
     return save(create)
 
 

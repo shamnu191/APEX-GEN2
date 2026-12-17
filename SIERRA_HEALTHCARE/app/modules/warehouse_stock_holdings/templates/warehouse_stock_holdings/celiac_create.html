@@ -17,8 +17,9 @@
         <section id="whhCeliacQuantityStep" hidden aria-labelledby="whhCeliacQuantityTitle">
           <h3 id="whhCeliacQuantityTitle">2. Quantity to Hold</h3>
           <div class="ch290-quantity-fields">
-            <label for="whhCeliacRequired">Quantity to Hold<input id="whhCeliacRequired" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="19" autocomplete="off" placeholder="Enter quantity"></label>
-            <label for="whhCeliacWarehouse">Warehouse<select id="whhCeliacWarehouse"><option value="">Select Warehouse</option>{% for wh in warehouses if wh.is_active %}<option value="{{ wh.id }}">{{ wh.warehouse_code }} · {{ wh.warehouse_name }}</option>{% endfor %}</select></label>
+            <label for="whhCeliacRequired">Qty to Hold<input id="whhCeliacRequired" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="19" autocomplete="off" placeholder="Enter quantity"></label>
+            <label for="whhCeliacAvailableQty">Available Qty<output id="whhCeliacAvailableQty" aria-live="polite">—</output></label>
+            <label for="whhCeliacWarehouse">Warehouse<select id="whhCeliacWarehouse" data-workspace-ignore><option value="">Select Warehouse</option>{% for wh in warehouses if wh.is_active %}<option value="{{ wh.id }}">{{ wh.warehouse_code }} · {{ wh.warehouse_name }}</option>{% endfor %}</select></label>
             <button id="whhCeliacShowStock" class="btn btn-secondary" type="button">Show Stock</button>
           </div>
           <p id="whhCeliacAvailability" class="whh-help" role="status"></p>

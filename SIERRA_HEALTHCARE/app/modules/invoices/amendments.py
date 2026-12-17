@@ -71,6 +71,8 @@ def _load(user, invoice_id, *, lock=False, expected_version=None):
     invoice, lines = _load_invoice(user, invoice_id, lock=lock, expected_version=expected_version, active=True)
     row = register_row(user, invoice_id)
     workflow = db.session.scalar(select(InvoiceWorkflow).where(InvoiceWorkflow.invoice_id == invoice_id))
+    from ..celiac_notes.source import require_independent
+    require_independent([invoice.id])
     issue = blocked_reason(invoice, workflow, row)
     if issue:
         raise InvoiceValidationError(issue)

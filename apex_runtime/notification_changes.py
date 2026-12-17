@@ -223,7 +223,11 @@ def _recipient_ids(session, db, roots, workspace):
         users.update(session.scalars(select(t.c.created_by_user_id).where(source_id_predicate(t.c.id,ids))))
         users.update(session.scalars(select(a.c.user_id).where(source_id_predicate(a.c.task_id,ids))))
         users.update(session.scalars(select(t.c.assigned_to_user_id).where(source_id_predicate(t.c.id,ids))))
-    other_roots = set(roots) - {'task'}
+    if roots.get('damage_samples') and workspace=='healthcare':
+        samples = db.metadata.tables['damage_sample_requests']
+        users.update(session.scalars(select(samples.c.approver_id).where(
+            source_id_predicate(samples.c.id, roots['damage_samples']), samples.c.approver_id.is_not(None))))
+    other_roots = set(roots) - {'task','damage_samples'}
     if other_roots:
         # Candidate recipients are narrowed by the existing grant rows before
         # building any source query. Each canonical provider still applies its

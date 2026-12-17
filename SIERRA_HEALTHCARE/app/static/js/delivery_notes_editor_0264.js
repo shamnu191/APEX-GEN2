@@ -116,10 +116,10 @@
     if(withPo&&selectedPo)void loadPo(sourcePage);else if(!withPo)void searchItems(sourcePage);
     renderAdded();
   }
-  function chooseMode(value){
+  async function chooseMode(value){
     if(amending)return;
     if(selectedMode&&selectedMode!==value){
-      if(lines.size&&!confirm('Changing the creation method clears the items added to this unsaved Delivery Note. Continue?')){
+      if(lines.size&&!(await window.erpDiscard('Changing the creation method clears the items added to this unsaved Delivery Note. Continue?'))){
         $(selectedMode==='WITH_PO'?'dnWithPo':'dnWithoutPo').checked=true;return;
       }
       lines.clear();editing.clear();sources.clear();selectedPo=null;poMetadata=null;poText='';bookingId=null;
@@ -149,15 +149,15 @@
   $('dnSearchPo').addEventListener('click',()=>searchPo());$('dnSearchItems').addEventListener('click',()=>searchItems());$('dnSearchPoItems').addEventListener('click',()=>loadPo());
   for(const [id,load]of [['dnPoQuery',searchPo],['dnItemQuery',searchItems],['dnPoItemQuery',loadPo]])$(id).addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();void load(1);}});
   bindPager('dnPoPagination',searchPo,'po');bindPager('dnSourcePagination',page=>mode()==='WITH_PO'?loadPo(page):searchItems(page),'source');
-  $('dnPoResults').addEventListener('click',event=>{
+  $('dnPoResults').addEventListener('click',async event=>{
     const choice=event.target.closest('[data-po-id]');if(!choice)return;
-    if(selectedPo&&selectedPo!==choice.dataset.poId&&lines.size&&!confirm('Changing the Sales PO clears the items added to this unsaved Delivery Note. Continue?'))return;
+    if(selectedPo&&selectedPo!==choice.dataset.poId&&lines.size&&!(await window.erpDiscard('Changing the Sales PO clears the items added to this unsaved Delivery Note. Continue?')))return;
     if(selectedPo!==choice.dataset.poId){lines.clear();editing.clear();bookingId=null;}
     selectedPo=choice.dataset.poId;poText=choice.dataset.poText;$('dnPoResults').innerHTML='';$('dnPoPagination').innerHTML='';$('dnPoQuery').value=poText;$('dnPoItemQuery').value='';
     $('dnPoItemQuery').disabled=false;$('dnSearchPoItems').disabled=false;changed();renderAdded();void loadPo();
   });
-  $('dnBooking').addEventListener('change',()=>{
-    if(lines.size&&!confirm('Changing the source booking clears the added items. Continue?')){$('dnBooking').value=bookingId||'';return;}
+  $('dnBooking').addEventListener('change',async ()=>{
+    if(lines.size&&!(await window.erpConfirm({title:"Change Selection",message:'Changing the source booking clears the added items. Continue?',confirmText:"Change Selection"}))){$('dnBooking').value=bookingId||'';return;}
     bookingId=$('dnBooking').value||null;lines.clear();editing.clear();changed();renderAdded();void loadPo();
   });
   $('dnSourceItems').addEventListener('click',event=>{
@@ -188,12 +188,13 @@
   });
   $('dnConfirm').addEventListener('click',async()=>{
     if(saving||!review||!reviewPayload)return;saving=true;$('dnConfirm').disabled=true;$('dnReviewBack').disabled=true;
-    try{const data=await api(amending?url('amend_confirm',note.id):config.urls.create,{...reviewPayload,request_key:requestKey,review_token:review.review_token});dirty=false;location.assign(data.url);}
+    try{const data=await api(amending?url('amend_confirm',note.id):config.urls.create,{...reviewPayload,request_key:requestKey,review_token:review.review_token});dirty=false;window.ApexWorkspaceSwitch?.markClean(document.getElementById('apexMainContent'));location.assign(data.url);}
     catch(exc){error('dnEditorError',exc);$('dnConfirm').disabled=false;$('dnReviewBack').disabled=false;saving=false;}
   });
   $('dnEditor').addEventListener('input',event=>{if(!event.target.closest('#dnSourceItems,#dnPoSearchSection,#dnItemSearchSection,#dnSourcePagination'))changed();});
   $('dnEditor').addEventListener('submit',event=>event.preventDefault());
-  window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
+  document.addEventListener('apex:workspace-before-leave',event=>{if(dirty)event.preventDefault();});
+  window.addEventListener('beforeunload',event=>{if(!window.ApexTabs&&dirty){event.preventDefault();event.returnValue='';}});
   if(amending){
     for(const [id,value]of [['dnCustomer',note.customer_name],['dnFacility',note.facility_name],['dnCity',note.city],['dnArea',note.area],['dnDestination',note.destination],['dnReference',note.customer_reference],['dnRemarks',note.remarks]])$(id).value=value||'';
     $(note.po_mode==='WITH_PO'?'dnWithPo':'dnWithoutPo').checked=true;

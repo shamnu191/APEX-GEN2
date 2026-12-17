@@ -393,6 +393,8 @@ def _lock_invoice_source(actor_id, invoice_id):
         if actor is None:
             raise PermissionError('An authorized user is required to issue stock against an invoice.')
         invoice, invoice_lines = _load_invoice(actor, identity, lock=True, active=True)
+        from ..celiac_notes.source import require_independent
+        require_independent([invoice.id])
     except (InvoiceValidationError, PermissionError, TypeError, ValueError) as exc:
         raise TransferOutValidationError(str(exc)) from None
     return invoice, invoice_lines

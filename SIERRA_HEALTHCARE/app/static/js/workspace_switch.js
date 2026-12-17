@@ -18,9 +18,6 @@
   const deliveryImage = $('workspaceDeliveryFallback');
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const timers = new Set();
-  const inputValues = new WeakMap();
-  const changedInputs = new Set();
-  let rememberedChange = false;
   let state = {phase: 'idle', target: null};
   let trigger = null, dirtyConsent = false, controller = null, generation = 0, recoveryState = null;
   let previousInert = false, previousAriaHidden = null;
@@ -346,31 +343,258 @@
       (window.ApexTabs?.leave || (url=>location.assign(url)))(targetUrl);
     } catch (error) { if (ticket === generation && error.name !== 'AbortError') showFailure(error); }
   }
-  function editableControl(node) {
-    if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement)) return false;
-    if (node.disabled || node.readOnly || ['hidden', 'submit', 'button', 'reset'].includes(node.type)) return false;
-    if (root.contains(node) || dialog.contains(node) || node.closest('header.topbar,.aurora-launcher,.workspace-transition')) return false;
-    const form = node.closest('form');
-    if (form && (form.getAttribute('method') || '').toLowerCase() === 'get' && !form.matches('[data-workspace-draft],.factory-response-form')) return false;
-    if (node.closest('#apexWorkspaceTabs,.filter-form,.filter-bar,.filters-card,[data-search-only],[data-module-section=filters],.pagination-row,[data-list-size]') || node.type === 'search') return false;
+  // Per-document baselines, never persisted. A list refresh discards its own
+  // controls. A business row or model can outlive the control that edited it.
+  const fields = 'input,textarea,select,[contenteditable=true]';
+  const editors = '[data-workspace-draft],.factory-response-form,form[method=post i],[data-ops-entry-step],#opsPoSaveBar';
+  const viewControls = [
+    '#opsEnableEdit', '#personalTableDesigner', '#deliveryApprovalEditor', '#asnDeliveryChoice', '#opsMultiPoNumber',
+    '[data-workspace-ignore]', '[data-view-only]', '[data-search-only]', '[data-module-section=filters]',
+    'header.topbar', '#apexWorkspaceTabs', '.aurora-launcher', '.workspace-transition', '.quick-modules-page',
+    '.filter-form', '.filter-bar', '.filters-card', '.aw-filterbar', '.apex-filterbar', '.facet-filter',
+    '[data-ops-column-filter]', '#opsColumnsPanel', '.ops-column-filter-row', '#opsFilterPanel',
+    '.pagination', '.pagination-row', '.pagination-actions', '[data-pagination]', '[data-list-size]',
+    '[data-queue-order]', '.apex-queue-order', '[data-record-select]', '[data-select-all]',
+    '[data-card-width]', '[data-card-choice]', '#invoiceShowReference', '[data-invoice-gr-id]',
+    '[data-card-customization]', '[data-invoice-card-customization]', '[data-table-customization]',
+    '.apex-layout-editor', '.apex-table-layout-toolbar', '.sc-customization', '#smartEditToolbar',
+    '#launcherCustomizationForm', '.profile-preferences-form', '.profile-preference-block',
+    '.notification-preferences-page', '#activityReminderPreferenceForm'
+  ].join(',');
+  const displayName = /^(?:q|query|search|selected_ids(?:\[\])?|record_select|sort|sort_by|sort_order|queue_order|direction|dir|per_page|page|page_size|offset|selected|queue_selected|cf_.+|filter_.+)$/i;
+  const displayID = /(?:Search(?:Input|Box)?|Filter(?:Form|s|Panel)?|PageSize|PerPage|QueueOrder|SortOrder|RecordSelect|SelectAll)$/i;
+  const suppressed = '[hidden],[aria-hidden=true],dialog:not([open]),.is-hidden,.hidden,[style*="display: none" i],[style*="display:none" i]';
+  const dormant = new WeakSet();
+  const values = new WeakMap();
+  const interacted = new WeakSet();
+  const rows = new WeakMap();
+  const models = new WeakMap();
+  const managed = new Set();
+  const rowSelector = '[data-workspace-row],[data-draft-row],[data-row-id],[data-ops-multi-line],[data-workspace-draft] tbody > tr';
+  let lastEditor = null;
+
+  function editable(node) {
+    if (!node.matches?.(fields) || ['submit','image','button','reset','hidden','search'].includes(node.type)) return false;
+    if (node.form?.matches('[method=get i]') && !node.form.matches('[data-workspace-draft],.factory-response-form')) return false;
+    if (root.contains(node) || dialog.contains(node) || node.closest(viewControls)) return false;
+    if (displayName.test(node.name || '') || displayID.test(node.id || '') ||
+        /^search\b|^filter\b/i.test(node.placeholder || '')) return false;
     return true;
   }
-  const valueOf = node => ['checkbox', 'radio'].includes(node.type) ? node.checked : node.value;
-  function rememberControl(event) { const node = event.target; if (editableControl(node) && !inputValues.has(node)) inputValues.set(node, valueOf(node)); }
+  function inactive(node) {
+    return node.readOnly || node.matches(':disabled') ||
+      !!node.closest(suppressed) || node.style.visibility === 'hidden';
+  }
+  function valueOf(node) {
+    if (node.type === 'checkbox' || node.type === 'radio') return node.checked;
+    if (node.type === 'select-multiple') return JSON.stringify(Array.from(node.selectedOptions, x=>x.value));
+    if (node.type === 'file') return JSON.stringify(Array.from(node.files,x=>[x.name,x.size,x.lastModified]));
+    return node.value ?? node.textContent;
+  }
+  // A synthetic change can precede even the MutationObserver for a new
+  // control. Use browser defaults, including the first enabled single option.
+  function initialValue(node) {
+    if (node.type === 'checkbox' || node.type === 'radio') return node.defaultChecked;
+    if (node instanceof HTMLSelectElement) {
+      const options = Array.from(node.options);
+      const selected = options.filter(option=>option.defaultSelected);
+      if (node.multiple) return JSON.stringify(selected.map(option=>option.value));
+      return (selected.at(-1) || (node.size <= 1 && options.find(option=>!option.matches(':disabled'))))?.value ?? '';
+    }
+    if (node.type === 'file') return '[]';
+    return node.defaultValue ?? node.textContent;
+  }
+  function owner(node) {
+    return node.closest('[data-workspace-draft],.factory-response-form,[data-ops-entry-step],#opsPoSaveBar') || node.form || node.closest('dialog,.erp-modal') || node;
+  }
+  function rowKeys(scope) {
+    const keys = [];
+    for (const row of scope.querySelectorAll(rowSelector)) {
+      if (row.closest(editors) !== scope || row.closest(viewControls)) continue;
+      const key = row.dataset.workspaceRow || row.dataset.draftRow || row.dataset.rowId || row.id;
+      if (key || row.hasAttribute('data-workspace-row') || row.hasAttribute('data-draft-row') ||
+          row.querySelector('input:not([type=hidden]),select,textarea')) keys.push(key || '');
+    }
+    return JSON.stringify(keys.sort());
+  }
+  function within(scope, node) {
+    return scope === document || scope.contains(node) || node.form === scope;
+  }
+  function each(scope, selector, apply) {
+    if (scope.matches?.(selector)) apply(scope);
+    scope.querySelectorAll(selector).forEach(apply);
+  }
+  function initialize(scope, reset) {
+    each(scope, fields, node=>{
+      if ((reset || !values.has(node) || dormant.has(node)) && editable(node)) {
+        if (node.closest(suppressed)) dormant.add(node);
+        else dormant.delete(node);
+        values.set(node, valueOf(node));
+        interacted.delete(node);
+      }
+    });
+    each(scope, editors, editor=>{
+      if (reset || !rows.has(editor)) rows.set(editor, rowKeys(editor));
+    });
+  }
+  // Capture the exact submitted state, so edits made while the server is
+  // saving still differ from the committed baseline. Never store it outside
+  // this document. Invoke the returned callback only on confirmed success.
+  function captureSave(scope) {
+    const controls=new Map(), structures=new Map(), records=new Map();
+    each(scope, fields, node=>{if(editable(node))controls.set(node,valueOf(node));});
+    each(scope, editors, editor=>structures.set(editor,rowKeys(editor)));
+    for (const editor of managed) if (within(scope, editor)) {
+      const model=models.get(editor);
+      records.set(model,JSON.stringify(model.read()));
+    }
+    let acknowledged=false;
+    return () => {
+      if (acknowledged || !scope.isConnected) return;
+      acknowledged=true;
+      for (const [node,snapshot] of controls) if (node.isConnected && within(scope,node)) {
+        values.set(node,snapshot);
+        dormant.delete(node);
+        if (valueOf(node)===snapshot) interacted.delete(node); else interacted.add(node);
+      }
+      for (const [editor,snapshot] of structures) if (editor.isConnected) rows.set(editor,snapshot);
+      for (const [model,snapshot] of records) model.saved=snapshot;
+    };
+  }
+  function markClean(scope = document) {
+    if (!scope?.querySelectorAll) return;
+    initialize(scope, true);
+    if (scope instanceof HTMLFormElement) {
+      for (const node of scope.elements) if (!scope.contains(node) && editable(node)) values.set(node,valueOf(node));
+    }
+    for (const editor of managed) {
+      if (!editor.isConnected) { managed.delete(editor); continue; }
+      const model = models.get(editor);
+      if (within(scope,editor)) model.saved = JSON.stringify(model.read());
+    }
+  }
+  // For editors backed by a Map or a staged multi-step model, pass a reader
+  // of its business fields, omitting selections, sort and display state.
+  function trackDraft(scope, read) {
+    const model = {read, saved: JSON.stringify(read())};
+    models.set(scope, model);
+    managed.add(scope);
+    return () => { if (models.get(scope) === model) { managed.delete(scope); models.delete(scope); } };
+  }
+  function rememberControl(event) {
+    const node = event.target;
+    if (!editable(node) || inactive(node)) return;
+    if (!values.has(node) || dormant.has(node)) {
+      dormant.delete(node);
+      values.set(node, valueOf(node));
+    }
+    const editor = node.closest(editors);
+    if (editor && !rows.has(editor)) rows.set(editor,rowKeys(editor));
+  }
   function changedControl(event) {
-    const node = event.target; if (!editableControl(node)) return;
-    if (!inputValues.has(node)) inputValues.set(node, node.type === 'checkbox' || node.type === 'radio' ? !node.checked : node.defaultValue || '');
-    if (valueOf(node) !== inputValues.get(node)) changedInputs.add(node); else changedInputs.delete(node);
-    // Removed rows/selected items can still exist in an application's draft Map.
-    // Keep that fact until a successful explicit save or the next document.
-    rememberedChange = [...changedInputs].some(control => !control.isConnected);
+    const node = event.target;
+    if (!editable(node) || inactive(node)) return;
+    if (!values.has(node)) values.set(node, initialValue(node));
+    dormant.delete(node);
+    interacted.add(node);
+    lastEditor = owner(node);
   }
-  function hasUnsavedChanges() {
-    const event = new CustomEvent('apex:workspace-before-leave', {cancelable: true, detail: {workspace: state.target}});
-    const permitted = document.dispatchEvent(event);
-    return !permitted || rememberedChange || changedInputs.size > 0 ||
-      Boolean(document.querySelector('[data-workspace-dirty="true"],#smartEditToolbar:not([hidden]),.apex-table-resize-editing'));
+  function changedExcept(submitted) {
+    // Explicit module drafts keep their own baseline and may contain no
+    // mounted controls at all. Submitting one form cannot clear another.
+    const event = new CustomEvent('apex:workspace-before-leave', {cancelable:true,
+      detail:{workspace:state.target,submitted}});
+    if (!document.dispatchEvent(event)) return true;
+    for (const marker of document.querySelectorAll('[data-workspace-dirty=true],[data-unsaved-changes=true]')) {
+      if (!submitted || !within(submitted, marker)) return true;
+    }
+    for (const editor of managed) {
+      if (!editor.isConnected) { managed.delete(editor); continue; }
+      if (submitted && within(submitted, editor)) continue;
+      const model = models.get(editor);
+      if (JSON.stringify(model.read()) !== model.saved) return true;
+    }
+    for (const editor of document.querySelectorAll(editors)) {
+      if (submitted && within(submitted,editor)) continue;
+      if (rows.has(editor) && (!inactive(editor) || editor.matches('[data-ops-entry-step]')) &&
+          rows.get(editor) !== rowKeys(editor)) return true;
+    }
+    // Re-evaluate live values including direct JavaScript writes, reverted
+    // changes, radio siblings and form resets. Detached controls are absent.
+    for (const node of document.querySelectorAll(fields)) {
+      if (!values.has(node) || (submitted && within(submitted,node))) continue;
+      if (!interacted.has(node) && !node.closest(editors) && !node.form?.matches('form[method=post i]')) continue;
+      if (values.get(node) === valueOf(node) || !editable(node)) continue;
+      // A multi-step PO editor keeps prior steps mounted and editable later.
+      if (!inactive(node) || (interacted.has(node) && node.closest('[data-ops-entry-step]') &&
+          !node.readOnly && !node.disabled)) return true;
+    }
+    return false;
   }
+  function hasUnsavedChanges() { return changedExcept(null); }
+
+  const submittedValues=new WeakMap();
+  document.addEventListener('submit', event=>{
+    const form=event.target;
+    if (form instanceof HTMLFormElement && form.method==='post') submittedValues.set(form,captureSave(form));
+  },true);
+  function finishEditor(event) {
+    const detail = event.detail || {};
+    if (detail.ok === false || detail.success === false) return;
+    const target = detail.form || detail.scope || (detail.formId && $(detail.formId)) ||
+      (event.target instanceof Element ? event.target : lastEditor);
+    const source = typeof target === 'string' ? $(target) : target;
+    if (!(source instanceof Element) || !source.isConnected) return;
+    const editor=source.matches(fields) ? owner(source) : source;
+    const acknowledge=detail.acknowledge || submittedValues.get(editor);
+    submittedValues.delete(editor);
+    if (event.type==='apex:form-saved' && typeof acknowledge==='function') acknowledge();
+    else markClean(editor);
+  }
+  for (const name of ['apex:form-initialized','apex:form-saved','apex:form-cancelled','apex:form-canceled']) {
+    document.addEventListener(name,finishEditor,true);
+  }
+  document.addEventListener('reset',event=>{
+    // Native reset restores markup defaults. Take a new baseline after the
+    // reset has run, unless module validation explicitly cancelled it.
+    queueMicrotask(()=>{ if (!event.defaultPrevented) markClean(event.target); });
+  },true);
+  document.addEventListener('close',event=>{
+    if (event.target instanceof HTMLDialogElement && !event.target.open) markClean(event.target);
+  },true);
+  // Observe inserted editors and first disclosure. No polling, synchronous layout reads or
+  // scans of the whole form on each keystroke.
+  function startTracking() {
+    initialize(document, false);
+    const observer = new MutationObserver(records=>{
+      for (const record of records) {
+        if (record.type === 'attributes') {
+          const panel = record.target;
+          // On first opening, a modal may have just received its saved
+          // values. Do not rebase previously active edits on step changes.
+          if (panel.isConnected && !panel.matches(suppressed) &&
+              (record.attributeName !== 'open' || panel.tagName === 'DIALOG')) {
+            each(panel, fields, field=>{
+              if (dormant.has(field) && !field.closest(suppressed)) {
+                dormant.delete(field);
+                values.set(field,valueOf(field));
+              }
+            });
+          }
+          continue;
+        }
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE || !node.isConnected || node.tagName === 'OPTION') continue;
+          if (node.childElementCount || node.matches(fields) || node.matches(editors)) initialize(node, false);
+        }
+      }
+    });
+    observer.observe(document.body, {childList:true, subtree:true, attributeFilter:['hidden','aria-hidden','open']});
+  }
+  if (document.readyState === 'loading' || document.readyState === 'interactive') {
+    window.addEventListener('DOMContentLoaded',startTracking,{once:true});
+  } else startTracking();
+
   function showConfirmation(target, source) {
     if (state.phase !== 'idle' || !names[target] || target === here()) return;
     state = {phase: 'confirming', target}; trigger = source; dirtyConsent = false;
@@ -439,7 +663,6 @@
   $('workspaceTransitionLogin').addEventListener('click', () => { clearHandoff(); stopMedia(); });
   for (const type of ['focusin', 'pointerdown', 'keydown']) document.addEventListener(type, rememberControl, true);
   for (const type of ['input', 'change']) document.addEventListener(type, changedControl, true);
-  document.addEventListener('apex:form-saved', () => { changedInputs.clear(); rememberedChange = false; });
   window.addEventListener('apex:workspace-access-revoked', event => {
     const detail = event.detail || {}, status = Number(detail.status);
     if (![401, 403].includes(status) || (detail.workspace && detail.workspace !== here())) return;
@@ -459,7 +682,7 @@
     clearTimers(); controller?.abort(); stopMedia();
   });
   window.addEventListener('pageshow', event => { if (event.persisted) void verifyRestoredPage(); });
-  window.ApexWorkspaceSwitch = Object.freeze({hasUnsavedChanges,markClean: () => { changedInputs.clear(); rememberedChange = false; },
+  window.ApexWorkspaceSwitch = Object.freeze({hasUnsavedChanges, changedExcept, markClean, captureSave, trackDraft,
     getState: () => ({phase: state.phase, target: state.target || null, mediaMode: root.dataset.mediaMode || null})});
   const visibleUrl = new URL(location.href);
   if (visibleUrl.searchParams.has('entry_user') && document.querySelector('[data-workspace-home]')) {

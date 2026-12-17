@@ -1,10 +1,14 @@
-# APEX GEN2 0343 compatibility application
+# APEX GEN2 0346 · Full 0345 workflows and automatic migrations
 
-**First push · 0343 compatibility only.** This package retains the 0343 application and both existing database revisions. Wait for this deployment to become Active and for the original strict workers to terminate before publishing the full upgrade.
+**Second push · 0346 full application.** This package includes all 0344 and 0345 business features and migrations. Start from the active 0343 compatibility deployment. Do not publish this package while the original strict 0343 release is serving.
 
-Keep the installed Stage 2 App Spec and current worker count. Read the [deployment and recovery instructions](DIGITALOCEAN_DEPLOY.md) and [release verification](docs/RELEASE_0343_COMPAT.md) before publishing.
+Keep the installed Stage 2 App Spec and current worker count. Read the [deployment and recovery instructions](DIGITALOCEAN_DEPLOY.md) and [release verification](docs/RELEASE_0346.md) before publishing.
 
-**Sierra Healthcare → Warehouse → Delivery Requests → Celiac → Pending → Download Excel** now separates requested and proposed items and quantities. Read the [0343 export guide and verification results](docs/RELEASE_0343.md).
+Start with the [0345 setup and verification notes](docs/RELEASE_0345.md). In Healthcare, configure access to Operations → Celiac Delivery Notes. Choose a hospital and one or more Celiac invoices sharing the same Sales PO and Internal PO Number. Record past deliveries only if they have not already been posted through APEX.
+
+Read the [0344 changes, setup and verification limits](docs/RELEASE_0344.md). Configure Healthcare Celiac Hospital mappings before creating new requests. The Pending Celiac workbook now includes only verified items from the selected Sales PO. Existing requests without a PO remain in the Warehouse queue.
+
+The eight Excel columns introduced in 0343 remain unchanged. Read the [0343 export guide and verification results](docs/RELEASE_0343.md).
 
 Use **+** for a separate Home tab. Ordinary navigation stays in the current tab. **Alt + Q** switches tabs, including when the row is hidden. Reload starts a fresh visit. See [0342 changes, checks and limits](docs/RELEASE_0342.md) for the Healthcare holding and Delivery Request controls.
 
@@ -14,6 +18,7 @@ Use **+** for a separate Home tab. Ordinary navigation stays in the current tab.
 
 Sierra Healthcare and Sierra Life use the original data loading animation during navigation, register preparation and foreground data reads. The browser document now declares the APEX icon at both workspace paths. Already open tabs still switch instantly. See [0339 changes and verification limits](docs/RELEASE_0339.md).
 
+For a local upgrade, keep the existing root environment, migration profile, data and signing keys. Back up both databases. Stop existing local processes before using the existing reviewed local upgrade from a clean extraction. A local process must never migrate a live DigitalOcean database.
 
 [Release notes, acceptance results and limits](docs/RELEASE_0337.md) cover Life visibility, action notifications, RGR proformas, deployment checks, Healthcare receipts, approved adjustments and removal protection. The standard local application launcher is unchanged. Keep your original root .env and correct migration profile. Update the requirements and back up both databases before a local offline upgrade.
 

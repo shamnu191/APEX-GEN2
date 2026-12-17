@@ -228,7 +228,11 @@ def preview_response_policy(request_row, payload, actor):
         except ValueError as exc:
             raise line_validation_error(str(exc), by_id, kind="purchase_order") from exc
     entry_ids = {int(line.operations_entry_id) for line in request_lines if line.operations_entry_id is not None}
-    tracking = preparation_quantity_snapshots_by_line_ids(entry_ids) if entry_ids else {}
+    from .preparation import _remaining_snapshots
+    from .reopening_connections import reopening_invoice_credit
+    credits = reopening_invoice_credit(request_row) if request_row.is_celiac else {}
+    tracking = (_remaining_snapshots(request_row, entry_ids) if request_row.is_celiac else
+                preparation_quantity_snapshots_by_line_ids(entry_ids) if entry_ids else {})
     physical = []
     for row in normalized:
         original = by_id[int(row['request_line_id'])]
@@ -242,7 +246,7 @@ def preview_response_policy(request_row, payload, actor):
                 if entry is None or not entry.is_active or int(entry.item_id) != int(original.item_id):
                     raise line_validation_error('An original Sales Order line is no longer active or has changed item.', [original.id], kind='item')
                 snapshot = tracking.get(int(entry.id))
-                remaining = int(snapshot.bookable_qty) if snapshot is not None else int(entry.quantity or 0)
+                remaining = int(snapshot.bookable_qty) + credits.get(original.id, 0) if snapshot is not None else int(entry.quantity or 0)
                 if int(row['original_qty_consumed']) > remaining:
                     raise line_validation_error(f'Current Remaining Eligible Quantity {max(0, remaining):,} no longer covers the proposed response.', [original.id], kind='remaining')
             actual_items = {int(child['item_id']) for child in row['fulfillments']}

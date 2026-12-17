@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from apex_runtime.overlap import stage as rollout_stage
 from decimal import Decimal
 
 from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Identity, Index, Integer, Numeric, String, Text, UniqueConstraint
@@ -148,6 +149,40 @@ def _delivery_window_constraint(prefix):
         f"AND ({prefix}_mode <> 'SINGLE' OR {prefix}_from = {prefix}_to))")
 
 
+class CeliacHospital(db.Model):
+    __tablename__ = 'celiac_hospitals'
+    __table_args__ = (
+        UniqueConstraint('area_id', 'name_key', name='uq_celiac_hospitals_area_name'),
+        Index('ix_celiac_hospitals_active_name', 'is_active', 'name_key', 'id'),
+        Index('ix_celiac_hospitals_hospital', 'hospital_id'),
+    )
+    id = mapped_column(BigInteger, Identity(), primary_key=True)
+    name = mapped_column(String(300), nullable=False)
+    name_key = mapped_column(String(600), nullable=False)
+    area_id = mapped_column(BigInteger, ForeignKey("sales_areas.id", ondelete="RESTRICT"), nullable=False)
+    hospital_id = mapped_column(BigInteger, ForeignKey('hospitals.id', ondelete='SET NULL'))
+    is_active = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    created_by_user_id = mapped_column(BigInteger, ForeignKey('users.id', ondelete='SET NULL'))
+    updated_by_user_id = mapped_column(BigInteger, ForeignKey('users.id', ondelete='SET NULL'))
+    created_at = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+    area = relationship('SalesArea')
+
+
+class CeliacRequestPOLine(db.Model):
+    """Frozen authorized PO membership, including items with no demand for this box."""
+    __tablename__ = 'celiac_request_po_lines'
+    __table_args__ = (
+        UniqueConstraint('delivery_request_id', 'operations_entry_id', name='uq_celiac_request_po_lines_entry'),
+        Index('ix_celiac_request_po_lines_entry', 'operations_entry_id'),
+        Index('ix_celiac_request_po_lines_item', 'delivery_request_id', 'item_id'),
+    )
+    id = mapped_column(BigInteger, Identity(), primary_key=True)
+    delivery_request_id = mapped_column(BigInteger, ForeignKey("delivery_requests.id", ondelete="CASCADE"), nullable=False)
+    operations_entry_id = mapped_column(BigInteger, ForeignKey("operations_order_lines.id", ondelete="RESTRICT"), nullable=False)
+    item_id = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
+
+
 class DeliveryRequest(db.Model):
     """Normalized warehouse-delivery request.
 
@@ -194,7 +229,7 @@ class DeliveryRequest(db.Model):
             "request_type <> 'CELIAC' OR (celiac_area_id IS NOT NULL AND hospital_name IS NOT NULL "
             "AND length(btrim(hospital_name)) > 0 AND number_of_meals IS NOT NULL AND number_of_meals >= 0 "
             "AND (number_of_breads IS NULL OR number_of_breads >= 0) "
-            "AND (number_of_meals > 0 OR COALESCE(number_of_breads, 0) > 0) "
+            "AND (number_of_meals > 0 OR COALESCE(number_of_breads, 0) > 0 OR celiac_note_id IS NOT NULL) "
             "AND replacement_allowed IS NOT NULL AND celiac_submission_key IS NOT NULL "
             "AND ((replacement_allowed AND request_mode = 'REPLACEMENT_ALLOWED') "
             "OR (NOT replacement_allowed AND request_mode = 'ORIGINAL_ONLY')))",
@@ -230,6 +265,22 @@ class DeliveryRequest(db.Model):
     celiac_area_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("sales_areas.id", ondelete="RESTRICT"), nullable=True
     )
+    if rollout_stage() == "bridge":
+        # The compatibility process must also work on the preceding schema.
+        celiac_hospital_id = celiac_internal_po = None
+    else:
+        celiac_hospital_id: Mapped[int | None] = mapped_column(
+            BigInteger, ForeignKey("celiac_hospitals.id", ondelete="RESTRICT"), nullable=True)
+        celiac_internal_po: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    if rollout_stage() == "bridge":
+        celiac_note_id = None
+    else:
+        celiac_note_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("celiac_notes.id", ondelete="RESTRICT"), nullable=True)
+
+    @property
+    def celiac_note_reference(self):
+        return (self.celiac_calculation_snapshot or {}).get('note_reference') if self.celiac_note_id else None
+
     hospital_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
     # Explicit destination delivery point. Legacy NULL is unknown; it must never
     # be replaced with an Inventory source rack, hospital or area.

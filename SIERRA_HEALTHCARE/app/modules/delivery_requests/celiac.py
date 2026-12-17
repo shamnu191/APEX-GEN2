@@ -114,6 +114,16 @@ def eligible_celiac_lines_statement(request_row, *, po_id=None, search=""):
         celiac_line_predicate(), operations_cost_visibility_predicate(request_row.requested_by))
     stmt = apply_operations_scope(stmt, request_row.requested_by).options(
         joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.item))
+    internal_po = getattr(request_row, 'celiac_internal_po', None)
+    if internal_po is not None:
+        from .celiac_selection import internal_ref
+        stmt = stmt.where(internal_ref() == internal_po)
+        if getattr(request_row, 'id', None) is not None:
+            from .models import CeliacRequestPOLine as Member
+            stmt = stmt.where(exists(select(Member.id).where(
+                Member.delivery_request_id == request_row.id,
+                Member.operations_entry_id == OperationsOrderLine.id,
+                Member.item_id == OperationsOrderLine.item_id).correlate(OperationsOrderLine)))
     if po_id is not None:
         stmt = stmt.where(OperationsOrderLine.operations_order_id == int(po_id))
     if str(search or "").strip():
@@ -150,18 +160,16 @@ def validate_celiac_po_lines(*, po_id, area_id, requested_lines, owner, actor,
     is handled in Warehouse preparation and never blocks Celiac PO eligibility.
     """
     from types import SimpleNamespace
-    from .services import require_no_active_requests
-    plan = celiac_po_plan(SimpleNamespace(requested_by=owner, celiac_area_id=area_id,
+    plan = celiac_po_plan(SimpleNamespace(id=exclude_request_id, requested_by=owner, celiac_area_id=area_id,
         box_size=box_size, number_of_meals=number_of_meals, number_of_breads=number_of_breads,
         celiac_calculation_snapshot=calculation_snapshot, lines=list(getattr(request_row, "lines", []))), po_id, actor, lock=True)
     entries, wanted = _require_complete_celiac_plan(plan, requested_lines)
-    require_no_active_requests(entries, exclude_request_id=exclude_request_id)
     return entries, wanted
 
 
 def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_of_meals,
                           replacement_allowed, submission_key, number_of_breads=None, box_size=None, remarks=None, po_id=None, requested_lines=None,
-                          requested_delivery=None, delivery_location=None):
+                          requested_delivery=None, delivery_location=None, hospital_id=None, po_choice=None):
     """Create intake once; caller commits its audit and central notifications."""
     order_perm = module_permissions(requested_by_user, "operations_order_tracking")
     req_perm = module_permissions(requested_by_user, "operations_delivery_request")
@@ -186,6 +194,17 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
     area_id = _positive(area_id, "Area")
     from .celiac_snapshots import request_counts, capture_submission_snapshot
     breads, meals = request_counts(number_of_breads, number_of_meals)
+    from apex_runtime.overlap import stage
+    choice = None
+    if stage() != 'bridge':
+        from .celiac_selection import hospital_for, read_choice, lock_selection
+        hospital_id = _positive(hospital_id, 'Hospital')
+        po_id = _positive(po_id, 'Sales PO')
+        choice = read_choice(requested_by_user, po_choice, hospital_id, area_id, po_id)
+        mapped = hospital_for(requested_by_user, hospital_id, lock=True)
+        if mapped.area_id != area_id or hospital_name != mapped.name:
+            raise DeliveryRequestValidationError('Choose the hospital and its Sales PO again. The mapping changed.')
+        hospital_name = mapped.name
     hospital = unicodedata.normalize("NFC", str(hospital_name or "").strip())
     if not hospital or len(hospital) > 300 or any(unicodedata.category(c) in {"Cc", "Cs"} for c in hospital):
         raise DeliveryRequestValidationError("Hospital Name is required and must be at most 300 characters without control characters.")
@@ -213,13 +232,22 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
             raise DeliveryRequestValidationError("This form was already submitted with different delivery timing. Open a new Celiac request form.")
         if (existing.celiac_area_id, existing.hospital_name, existing.number_of_breads, existing.number_of_meals, existing.box_size, existing.replacement_allowed, existing.remarks, existing.delivery_location) != (area_id, hospital, breads, meals, box_size, allowed, clean_remarks, delivery_location):
             raise DeliveryRequestValidationError("This form was already submitted with different values. Open a new Celiac request form.")
-        if po_id is not None:
+        if choice:
+            if (existing.operations_order_id, existing.celiac_hospital_id, existing.celiac_internal_po) != (
+                    po_id, hospital_id, choice['internal']):
+                raise DeliveryRequestValidationError('This form was already submitted with a different hospital or Sales PO.')
+        elif po_id is not None:
             from .services import _normalize_requested_lines
             if existing.operations_order_id != int(po_id) or {l.operations_entry_id:l.requested_qty for l in existing.lines} != _normalize_requested_lines(requested_lines):
                 raise DeliveryRequestValidationError('This form was already submitted with different PO lines or quantities.')
         return existing
+    members = lock_selection(requested_by_user, mapped, choice) if choice else None
     calculation = capture_submission_snapshot(owner=requested_by_user, area_id=area_id,
-        number_of_breads=breads, number_of_meals=meals, selected_box=box_size)
+        number_of_breads=breads, number_of_meals=meals, selected_box=box_size,
+        selected_item_ids={line.item_id for line in members} if members else None)
+    if choice:
+        calculation.update(hospital_id=str(hospital_id), sales_po_id=str(po_id),
+            internal_po=choice['internal'], membership_digest=choice['fingerprint'])
     entries, wanted, plan = [], {}, []
     if po_id is not None:
         from types import SimpleNamespace
@@ -227,10 +255,9 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
         intake = SimpleNamespace(requested_by=requested_by_user, celiac_area_id=area_id,
                                  box_size=box_size, number_of_meals=meals, number_of_breads=breads,
                                  celiac_calculation_snapshot=calculation, lines=[])
-        plan = celiac_po_plan(intake, po_id, requested_by_user, lock=True)
+        plan = celiac_po_plan(intake, po_id, requested_by_user, lock=True, include_stock=False,
+                              _locked_members=members)
         entries, wanted = _require_complete_celiac_plan(plan, requested_lines)
-        from .services import require_no_active_requests
-        require_no_active_requests(entries)
     elif requested_lines is not None:
         raise DeliveryRequestValidationError('A canonical Purchase Order is required for selected lines.')
     row = DeliveryRequest(
@@ -242,9 +269,15 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
         status=DELIVERY_REQUEST_PENDING_WAREHOUSE, remarks=clean_remarks, delivery_location=delivery_location,
         source_order_id=None, operations_order_id=po_id,
     )
+    if choice:
+        row.celiac_hospital_id, row.celiac_internal_po = hospital_id, choice['internal']
     apply_requested_delivery(row, timing)
     db.session.add(row)
     db.session.flush()
+    if members:
+        from .models import CeliacRequestPOLine
+        db.session.add_all(CeliacRequestPOLine(delivery_request_id=row.id, operations_entry_id=entry.id,
+                                               item_id=entry.item_id) for entry in members)
     plan_by_id = {int(value["id"]): value for value in plan}
     row.lines.extend(DeliveryRequestLine(operations_entry_id=line.id, item_id=line.item_id,
         requested_qty=wanted[line.id], status=DELIVERY_REQUEST_PENDING_WAREHOUSE,
@@ -271,6 +304,8 @@ def requester_bound_celiac(row):
     quantity. That refresh changes the current fingerprint, but cannot erase
     the original approval's immutable PO-line selection.
     """
+    if getattr(row, 'celiac_hospital_id', None):
+        return True
     if row.request_type != REQUEST_TYPE_CELIAC or row.approval is None:
         return False
     from SIERRA_HEALTHCARE.app.core.models import AuditEvent
@@ -302,6 +337,15 @@ def _require_complete_celiac_plan(plan, requested_lines=None):
             f"PO Line {next(row['line_number'] for row in plan if row['id'] == error['po_line_id'])}: {error['error']}"
             for error in errors), errors)
     required = [row for row in plan if row["is_required"]]
+    excess = [row for row in required if int(row['requested_qty']) > int(row['remaining_eligible_qty'])]
+    if excess:
+        problems = []
+        for row in excess:
+            message = (f"{row['item_name']} (PO line {row['line_number']}): "
+                       f"{int(row['remaining_eligible_qty']):,} available, {int(row['requested_qty']):,} requested.")
+            problems.append(dict(po_line_id=row['id'], error=message, requested_qty=row['requested_qty'],
+                                 remaining_eligible_qty=row['remaining_eligible_qty']))
+        raise CeliacPlanningError(' '.join(error['error'] for error in problems), problems)
     if not required:
         raise DeliveryRequestValidationError("This PO has no required Celiac items for the selected box.")
     if len(required) > 2000:
@@ -353,46 +397,6 @@ def apply_celiac_plan(request_row, plan):
     return selected
 
 
-def require_celiac_prepared_lines_available(request_row, lines):
-    """Check only the canonical Celiac lines being positively prepared.
-
-    A complete saved requirement can include omitted lines already being
-    handled by another request. Those zero-coverage lines do not acquire a
-    second commitment. Positive stock and legacy suggestions remain exclusive
-    while the other line is pending, awaiting a decision or being revised.
-
-    Callers supply authorized canonical lines, never client-selected exclusions.
-    Final Send owns the PO locks; a summary can use the same read-only guard.
-    The general intake guard and informational active-request totals are unchanged.
-    """
-    if not request_row.is_celiac:
-        return
-    from .models import DELIVERY_REQUEST_ACCEPTED, DELIVERY_REQUEST_TERMINAL_STATUSES
-    from .services import active_request_predicate
-    from .validation_errors import line_validation_error
-    selected = [line for line in lines if line.operations_entry_id is not None]
-    entry_ids = {int(line.operations_entry_id) for line in selected}
-    if not entry_ids:
-        return
-    with db.session.no_autoflush:
-        blocked = set(db.session.scalars(select(DeliveryRequestLine.operations_entry_id)
-            .join(DeliveryRequest, DeliveryRequest.id == DeliveryRequestLine.delivery_request_id)
-            .where(DeliveryRequestLine.operations_entry_id.in_(entry_ids),
-                DeliveryRequest.id != int(request_row.id), active_request_predicate(),
-                DeliveryRequestLine.status.notin_(tuple(sorted(
-                    DELIVERY_REQUEST_TERMINAL_STATUSES | {DELIVERY_REQUEST_ACCEPTED}))))
-            .distinct()))
-    if blocked:
-        affected = [line for line in selected if line.operations_entry_id in blocked]
-        labels = ', '.join(str(line.operations_entry.line_number) for line in affected)
-        error = line_validation_error(
-            'PO Line(s) ' + labels + ': another active Delivery Request is still being processed. '
-            'Exclude these lines or wait until that response is processed, cancelled or rejected.',
-            [line.id for line in affected], error_type=DeliveryRequestValidationError, kind='purchase_order')
-        error.status_code = 409
-        raise error
-
-
 def select_celiac_purchase_order(*, request_id, po_id, requested_lines=None, actor_user,
                                 _defer_prepared_line_check=False):
     """Resolve every required line from the saved box and meal count, atomically."""
@@ -416,11 +420,10 @@ def select_celiac_purchase_order(*, request_id, po_id, requested_lines=None, act
         raise DeliveryRequestValidationError("The PO cannot be changed after a Warehouse response is submitted.")
     if db.session.scalar(authorized_area_statement(row.requested_by).where(SalesArea.id == row.celiac_area_id)) is None:
         raise DeliveryRequestValidationError("The requester no longer has authorized Celiac access to this Area.")
+    if row.celiac_note_id:
+        raise DeliveryRequestValidationError('The invoice lines on a Celiac Delivery Note cannot be reassigned.')
     plan = celiac_po_plan(row, po_id, actor_user, lock=True)
     entries, wanted = _require_complete_celiac_plan(plan, requested_lines)
-    if not _defer_prepared_line_check:
-        from .services import require_no_active_requests
-        require_no_active_requests(entries, exclude_request_id=row.id)
     before = {int(line.operations_entry_id): int(line.requested_qty) for line in row.lines if line.operations_entry_id}
     if requester_bound_celiac(row) and (row.operations_order_id != po_id or before != wanted):
         raise DeliveryRequestValidationError('These original PO lines were approved. Requester correction and approval are required before changing them.')

@@ -292,11 +292,6 @@ def build_preparation_summary_pdf(request_id, payload, actor):
         comparisons, selected_qty = draft_pdf_comparisons(lines, canonical, sources, items, is_private=row.is_private)
         if set(selected_qty) != source_ids:
             raise ValueError('The selected Batch / Location sources could not be verified.')
-        if row.is_celiac:
-            from .celiac import require_celiac_prepared_lines_available
-            require_celiac_prepared_lines_available(row, (
-                original['line'] for group in comparisons for original in group['originals']
-                if int(original.get('covered') or 0) > 0))
         if selected_qty:
             balances = inventory_location_balance_subquery('dr_preparation_pdf_eligible',
                 exclude_offer_id=retained_offer_edit_id(row))
@@ -315,8 +310,11 @@ def build_preparation_summary_pdf(request_id, payload, actor):
                 OperationsOrderLine.id.in_(entry_ids), OperationsOrderLine.is_active.is_(True), open_po_predicate())))
             if open_ids != entry_ids:
                 raise ValueError('A selected Sales PO or PO line is closed, inactive or cancelled. Review the current request before continuing.')
-            tracking = tracking_quantity_snapshots_by_line_ids({int(entry.id) for entry in entries},
-                exclude_offer_id=retained_offer_edit_id(row))
+            from .preparation import _remaining_snapshots
+            from .reopening_connections import reopening_invoice_credit
+            credits = reopening_invoice_credit(row)
+            tracking = _remaining_snapshots(row, entry_ids) if row.is_celiac else tracking_quantity_snapshots_by_line_ids(
+                entry_ids, exclude_offer_id=retained_offer_edit_id(row))
             for group in comparisons:
                 for original in group['originals']:
                     line = original['line']
@@ -324,7 +322,7 @@ def build_preparation_summary_pdf(request_id, payload, actor):
                     if entry is None or not entry.is_active or int(entry.item_id) != int(line.item_id):
                         raise ValueError('An original Sales PO line is inactive or has changed Item.')
                     snapshot = tracking.get(int(entry.id))
-                    remaining = max(0, int(snapshot.bookable_qty) if snapshot is not None else int(entry.quantity or 0))
+                    remaining = max(0, int(snapshot.bookable_qty) + credits.get(line.id, 0) if snapshot is not None else int(entry.quantity or 0))
                     if int(original.get('covered') or 0) > remaining:
                         raise ValueError(f'PO Line {entry.line_number}: current Remaining Eligible Quantity '
                             f'{max(0, remaining):,} no longer covers the proposed response.')

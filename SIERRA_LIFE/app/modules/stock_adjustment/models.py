@@ -23,6 +23,7 @@ class Adjustment(db.Model):
     receipt_id = key('inventory_receipts')
     batch = Column(String(128), nullable=False)
     uom = Column(String(128), nullable=False)
+    remarks = Column(String)
     requested_by = key('users')
     created_at = Column(DateTime(timezone=True), nullable=False, default=utcnow)
     request_token = Column(String(36), nullable=False)

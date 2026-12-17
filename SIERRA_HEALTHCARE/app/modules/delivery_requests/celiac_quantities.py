@@ -71,7 +71,7 @@ def _header_errors(request_row):
     return errors
 
 
-def celiac_po_plan(request_row, po_id, actor_user=None, *, lock=False, include_stock=True):
+def celiac_po_plan(request_row, po_id, actor_user=None, *, lock=False, include_stock=True, _locked_members=None):
     """Calculate matching selected-PO Items from the saved denomination reference.
 
     All source lines remain visible. Duplicate Item identities share one saved
@@ -82,7 +82,8 @@ def celiac_po_plan(request_row, po_id, actor_user=None, *, lock=False, include_s
     from .celiac_snapshots import snapshot_items
     from .services import DeliveryRequestValidationError
     require_healthcare()
-    entries = _source_lines(request_row, po_id, actor_user, lock=lock)
+    entries = (_locked_members if _locked_members is not None
+               else _source_lines(request_row, po_id, actor_user, lock=lock))
     if not entries:
         raise DeliveryRequestValidationError(
             "The selected Sales PO has no eligible Celiac Tender lines in the authorized Area and requester/Warehouse scope. "
@@ -90,7 +91,7 @@ def celiac_po_plan(request_row, po_id, actor_user=None, *, lock=False, include_s
     from .models import retained_offer_edit_id
     own_offer = retained_offer_edit_id(request_row) if getattr(request_row, "offer", None) is not None else None
     quantities = preparation_quantity_snapshots_by_line_ids([entry.id for entry in entries],
-        exclude_offer_id=own_offer) if entries else {}
+        exclude_offer_id=own_offer, celiac_request_id=getattr(request_row, 'id', None) or 0) if entries else {}
     item_ids = {entry.item_id for entry in entries if entry.item_id is not None}
     selected_box = getattr(request_row, "box_size", None)
     global_errors = _header_errors(request_row)
@@ -162,8 +163,8 @@ def celiac_po_plan(request_row, po_id, actor_user=None, *, lock=False, include_s
             version = existing.celiac_denomination_version if existing else None
             unit = (existing.celiac_uom or CANONICAL_UOM) if existing else CANONICAL_UOM
         remaining = remaining_by_id[entry.id]
-        # Original requested quantities describe the saved denomination need,
-        # not a commitment. Only actual proposed coverage consumes PO balance.
+        # Unoffered demand narrows capacity for other requests without
+        # posting a financial adjustment or physically reserving stock.
         # Keep the Sales PO formula distinct from its existing physical-delivery
         # guard: the former is displayed, the latter caps preparation.
         po_remaining = quantities[entry.id].remaining_qty if entry.id in quantities else 0
@@ -197,7 +198,8 @@ def _sent_request_validation(request_row, selected, actor_user, *, lock):
     entries = _source_lines(request_row, request_row.operations_order_id, actor_user,
                             lock=lock, entry_ids=source_ids)
     by_entry = {entry.id: entry for entry in entries}
-    quantities = preparation_quantity_snapshots_by_line_ids(source_ids, exclude_offer_id=retained_offer_edit_id(request_row)) if source_ids else {}
+    quantities = preparation_quantity_snapshots_by_line_ids(source_ids, exclude_offer_id=retained_offer_edit_id(request_row),
+        celiac_request_id=request_row.id) if source_ids else {}
     global_errors = _header_errors(request_row)
     applied = snapshot_items(request_row)
     has_snapshot = getattr(request_row, "celiac_calculation_snapshot", None) is not None
@@ -264,6 +266,9 @@ def celiac_request_validation(request_row, actor_user=None, *, lock=False, lines
         return {}
     require_healthcare()
     selected = list(lines if lines is not None else request_row.lines)
+    if request_row.celiac_note_id:
+        from ..celiac_notes.intake import validate
+        return validate(request_row, lock=lock)
     return _sent_request_validation(request_row, selected, actor_user, lock=lock)
 
 

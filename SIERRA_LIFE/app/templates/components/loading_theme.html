@@ -1,0 +1,12 @@
+{# APEX appearance is independent of the device preference. Render before blocking assets. #}
+<style>
+html[data-theme] {--apex-canvas:#f0f6f8;background-color:var(--apex-canvas);color-scheme:light}
+html[data-theme="dark"] {--apex-canvas:#101e29;color-scheme:dark}
+#apexHostLoading, #workspaceTransition {--apex-bg:var(--apex-canvas);--apex-surface:#fff;--apex-border:#e0e9ef;--apex-text:#172d45;--apex-text-muted:#677e94;--apex-primary:#008c72}
+html[data-theme="dark"] :is(#apexHostLoading,#workspaceTransition) {
+  --apex-surface:#192c39;--apex-border:#304858;--apex-border-strong:#486274;
+  --apex-text:#edf6fc;--apex-text-secondary:#c1d3df;--apex-text-muted:#9eb5c5;
+  --apex-primary:#78dcc0;--aurora-violet:#c6baff
+}
+#workspaceTransition {background-color:var(--apex-canvas)}
+</style>

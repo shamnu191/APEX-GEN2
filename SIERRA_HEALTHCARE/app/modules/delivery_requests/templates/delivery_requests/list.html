@@ -40,7 +40,7 @@
       <tr data-drq-request-id="{{ row.id }}">
         <td class="reference-cell"><span class="reference-chip table-reference mono">{{ row.request_ref }}</span></td>
         <td><span class="status-badge">{{ row.request_type_label }}</span>{% if row.is_celiac %}<span class="cell-secondary">{{ row.box_size_label }} · {% if row.number_of_breads is not none %}{{ row.number_of_breads }} breads · {% endif %}{{ '{:,}'.format(row.number_of_meals or 0) }} meals</span>{% endif %}</td>
-        <td><span class="cell-primary mono" title="{{ row.po_references|join(', ') }}">{{ row.order_reference }}</span>{% if row.po_count > 1 %}<span class="cell-secondary">{{ row.po_references|join(', ') }}</span>{% endif %}</td>
+        <td><span class="cell-primary mono" title="{{ row.po_references|join(', ') }}">{% if row.is_celiac and not row.operations_order_id %}Awaiting PO selection{% else %}{{ row.order_reference }}{% if row.celiac_internal_po %} - {{ row.celiac_internal_po }}{% endif %}{% endif %}</span>{% if row.po_count > 1 %}<span class="cell-secondary">{{ row.po_references|join(', ') }}</span>{% endif %}</td>
         <td><span class="cell-primary">{{ row.requested_by.username }}</span></td>
         <td>{% if row.is_private %}<span class="cell-secondary">—</span>{% else %}<span class="status-badge">{{ row.request_mode_label }}</span>{% endif %}</td>
         <td>{{ row.salesman_display }}</td><td>{{ row.supervisor_display }}</td>

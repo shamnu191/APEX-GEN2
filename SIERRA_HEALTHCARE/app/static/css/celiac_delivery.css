@@ -36,3 +36,18 @@ body.apex-ref-ui .panel.celiac-delivery-page{overflow:visible}
 .celiac-request-summary{margin:12px 0}
 @media(max-width:1000px){.celiac-entry-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.celiac-entry-grid{grid-template-columns:1fr}.celiac-delivery-page{padding:14px}.celiac-lines-toolbar .celiac-search-row{width:100%}}
+
+#celiacHospitalMaster .celiac-master-entry {
+  display:grid;grid-template-columns:minmax(180px,2fr) minmax(150px,1.4fr) minmax(125px,.8fr) auto;
+  align-items:end;gap:12px;padding:16px 20px;margin:0 0 12px;
+  background:var(--surface-muted,#f5f9fb);border-block:1px solid var(--border,#e5eef2)
+}
+#celiacHospitalMaster .celiac-master-entry :is(.form-field,.form-actions) {margin:0;padding:0;min-width:0}
+#celiacHospitalMaster .celiac-master-entry .form-actions {display:flex;gap:8px;align-items:center}
+#celiacHospitalMaster .celiac-master-entry .form-field :is(select,input){width:100%;min-width:0}
+@media(max-width:920px) {
+  #celiacHospitalMaster .celiac-master-entry {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:560px) {
+  #celiacHospitalMaster .celiac-master-entry {grid-template-columns:minmax(0,1fr)}
+}

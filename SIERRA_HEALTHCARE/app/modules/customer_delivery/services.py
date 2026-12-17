@@ -207,6 +207,8 @@ def _load_sources(user,selections,lock=False,extra_line_ids=(),validate_delivery
         all_ops+=list(db.session.scalars(select(DeliveryNoteLine.operations_order_line_id).where(DeliveryNoteLine.delivery_note_id.in_(note_ids),DeliveryNoteLine.operations_order_line_id.is_not(None)))) if note_ids else []
         _lock_po_lines(all_ops)
     documents={};rows={}
+    from ..celiac_notes.source import attached
+    note_destinations = attached((i for kind, i in normalized if kind == 'INVOICE'), details=True)
     for kind,identity in sorted(normalized):
         if kind=='INVOICE' and lookup and not lock:
             from .document_lookup import connected_invoice
@@ -250,6 +252,14 @@ def _load_sources(user,selections,lock=False,extra_line_ids=(),validate_delivery
         for line in lines:item_count[line.item_id]+=1
         for line in lines:
             delivery=_source_delivery_details(kind,document,line)
+            # Area contracts may be issued without a destination. The attached
+            # hospital is a signed-off shipment destination for this invoice.
+            if kind == 'INVOICE' and identity in note_destinations:
+                note = note_destinations[identity]
+                delivery.update(customer_name=note.hospital, customer_key=_norm(note.hospital),
+                                destination=note.hospital, destination_explicit=True,
+                                area=note.area, customer_reference=note.internal_po,
+                                celiac_note_reference=note.reference)
             if validate_delivery and int(line.effective_qty)>0:_validate_source_destination(kind,document,delivery)
             previous=int(coverage.get(line.id,0))
             ambiguous=kind=='INVOICE' and item_count[line.item_id]>1 and int(legacy.get(line.item_id,0))>0
@@ -370,6 +380,8 @@ def _public_line(row):
         'po_line':ops.line_number if ops else '', 'po_number':ops.order.external_po_number if ops else '',
         **{key:row[key] for key in ('customer_name','destination','facility_name','facility_type','city','area','customer_reference')},
         **{key:str(row[key]) if row.get(key) else None for key in ('customer_id','facility_id','facility_type_id')},
+        'celiac_note_reference':row.get('celiac_note_reference'),
+        'internal_po':row.get('customer_reference') if row.get('celiac_note_reference') else None,
         'legacy_review':row['legacy_review']}
 
 
@@ -478,6 +490,8 @@ def source_data(user,payload):
         'request':{'id':str(context['request'].id) if context['request'] else None,'reference':context['request'].request_ref if context['request'] else context['header'].booking_ref if context['header'] else 'Customer delivery',
             'customer_name':sample['customer_name'],'hospital':sample['customer_name'],'destination':destination,
             **{key:', '.join(dict.fromkeys(r[key] for r in relevant if r.get(key))) for key in ('facility_name','facility_type','city','area','customer_reference')},
+            'celiac_note_reference':', '.join(dict.fromkeys(line['celiac_note_reference'] for line in lines if line['celiac_note_reference'])),
+            'internal_po':', '.join(dict.fromkeys(line['internal_po'] for line in lines if line['internal_po'])),
             'document_numbers':', '.join(dict.fromkeys(line['document_number'] for line in lines)),
             'document_dates':', '.join(dict.fromkeys(line['document_date'] for line in lines if line['document_date'])),
             'remarks':'','po_number':', '.join(dict.fromkeys(l['po_number'] for l in lines if l['po_number']))},
@@ -851,7 +865,9 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
         validate_booking_delivery_window(bookings=context['bookings'], request=context['request'], error_type=CustomerDeliveryError)
         _validate_booking_groups(user,context,groups)
         _validate_existing_booking_connections(context,groups,rows)
-    return {'documents':documents,'rows':rows,'groups':groups,'stock':dict(selected_stock),'context':context,
+    from ..celiac_notes.source import validate_transfer
+    celiac_event = validate_transfer(groups)
+    return {'documents':documents,'rows':rows,'groups':groups,'stock':dict(selected_stock),'context':context,'celiac_event':celiac_event,
         'delivery_date':delivery_date,'destination_name':destination,'destination_type':'Customer',
         'remarks':_delivery_remarks(context,payload.get('remarks') or payload.get('warehouse_reply_remarks')),
         'customer_key':next(iter(customers))}
@@ -1067,6 +1083,11 @@ def confirm_delivery(user,payload,commit=False,_holding_sources=None,_physical_l
     if _physical_lines is not None and prepared['stock']!={int(i):int(q) for i,q in _physical_lines.items()}:
         raise CustomerDeliveryError('Source authorization must match the exact selected Holding physical quantities.')
     context=prepared['context'];transfers=[];shipments=[]
+    if prepared['celiac_event']:
+        # All physical owners in one confirmed action share a dated event.
+        # A rollback discards both the transaction-local group and every shipment.
+        from uuid import uuid4
+        db.session.execute(select(func.set_config('apex.celiac_action', str(uuid4()), True)))
     if context['bookings'] or context['request']:
         _connect_booking_delivery_documents(user,context,prepared['groups'])
     from SIERRA_HEALTHCARE.app.modules.transfer_out.services import confirm_transfer_out
@@ -1127,6 +1148,8 @@ def confirm_delivery(user,payload,commit=False,_holding_sources=None,_physical_l
     result={'ok':True,'transfer_ids':[str(t.id) for t in transfers],'transfers':[{'id':str(t.id),'reference':t.transfer_ref} for t in transfers],
         'shipment_ids':[str(s.id) for s in shipments],'message':'Customer delivery confirmed.'}
     action.result=result;db.session.flush()
+    if prepared['celiac_event']:
+        db.session.execute(select(func.set_config('apex.celiac_action', '', True)))
     # Only derived recipient action flags can be rebuilt asynchronously.
     db.session.info['refresh_delivery_actions'] = True
     if commit:db.session.commit()
@@ -1458,6 +1481,8 @@ def reconcile_delivery_notes(user,payload,target='INVOICE',purpose=None):
             'note_ids':[str(i) for i in prepared['notes']],'planned':bool(prepared.get('planned')),
             'message':'Planned Delivery Note PO relationship recorded.' if prepared.get('planned') else 'Delivery Note PO connection confirmed.'}
     else:
+        from ..celiac_notes.source import require_independent
+        require_independent(row['line'].invoice_id for row in prepared['targets'])
         recon=DeliveryReconciliation(reconciliation_ref=next_serial_reference('DNR'),method=prepared['method'],reason=prepared['reason'],created_by=user.id)
         db.session.add(recon);db.session.flush();totals=defaultdict(int);invoice_ids=set()
         for source in prepared['sources']:db.session.add(DeliveryReconciliationPhysical(physical_ref=next_serial_reference('DRP'),

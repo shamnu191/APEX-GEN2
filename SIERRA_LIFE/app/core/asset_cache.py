@@ -44,7 +44,7 @@ def install_asset_cache(app):
         manifest = app.extensions["apex_asset_manifest"]
         # Only the reviewed predecessors can resolve a prior tab's late
         # asset request. Keep old immutable cache keys free of new bytes.
-        if asset_version in ("e5e5567b4146c187c419f186", "7d0f4dbd010e27db78ae12af", "517e6cb18b8a916b535be32c", "a2abb275e2dccf1d3913b707", "12015819eb2b8e18e08f8442", "45fbb8b09468a9f52f5d9339") and asset_version != manifest["version"] and filename in manifest["files"]:
+        if asset_version in ("f1a6901813c86f8e9810ebf2", "a569c4f5a809201248b66a3d", "e5e5567b4146c187c419f186", "7d0f4dbd010e27db78ae12af", "517e6cb18b8a916b535be32c", "a2abb275e2dccf1d3913b707", "12015819eb2b8e18e08f8442", "45fbb8b09468a9f52f5d9339") and asset_version != manifest["version"] and filename in manifest["files"]:
             response = redirect(url_for("versioned_static", asset_version=manifest["version"], filename=filename), code=307)
             response.headers["Cache-Control"] = "private, no-store"
             return response
@@ -58,7 +58,7 @@ def install_asset_cache(app):
     @app.after_request
     def private_operational_responses(response):
         # Public build identity only; never database names, credentials or user data.
-        response.headers["X-APEX-Release"] = "0343"
+        response.headers["X-APEX-Release"] = "0346"
         response.headers["X-APEX-Asset-Revision"] = app.extensions["apex_asset_manifest"]["version"]
         # This includes login/redirect/error pages and downloads. Private data is
         # only persisted by the explicit, opt-in IndexedDB lookup allowlist.

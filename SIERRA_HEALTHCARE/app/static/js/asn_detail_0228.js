@@ -191,13 +191,16 @@ window.ApexASNEditorMount=function(root){
     if(busy||$('asnUpdate').disabled)return;
     if(!pending){pending=requestBody();sessionStorage.setItem(storage,JSON.stringify(pending));}
     busy=true;refresh();$('asnError').hidden=true;
-    try{const result=await api(base+'/update',pending);sessionStorage.removeItem(storage);sessionStorage.setItem(storage+':notice',result.result.message);pending=null;leaving=true;await window.ApexASNRefresh(root);}
+    try{const result=await api(base+'/update',pending);sessionStorage.removeItem(storage);sessionStorage.setItem(storage+':notice',result.result.message);pending=null;leaving=true;window.ApexWorkspaceSwitch?.markClean(root);await window.ApexASNRefresh(root);}
     catch(e){if(e.notApplied){pending=null;sessionStorage.removeItem(storage);}error(e);}
     finally{busy=false;refresh();}
   };
   try{pending=JSON.parse(sessionStorage.getItem(storage)||'null');const notice=sessionStorage.getItem(storage+':notice');if(notice){$('asnNotice').textContent=notice;$('asnNotice').hidden=false;sessionStorage.removeItem(storage+':notice');}}catch(_){}
   root._asnAbort=new AbortController();
   window.addEventListener('apex:asn-closed',()=>{leaving=true;},{signal:root._asnAbort.signal});
-  window.addEventListener('beforeunload',e=>{if(root.isConnected&&!leaving&&(changed()||pending)){e.preventDefault();e.returnValue='';}},{signal:root._asnAbort.signal});
+  document.addEventListener('apex:workspace-before-leave',e=>{
+    if(root.isConnected&&!leaving&&(changed()||pending))e.preventDefault();
+  },{signal:root._asnAbort.signal});
+  window.addEventListener('beforeunload',e=>{if(!window.ApexTabs&&root.isConnected&&!leaving&&(changed()||pending)){e.preventDefault();e.returnValue='';}},{signal:root._asnAbort.signal});
   refresh();
 };

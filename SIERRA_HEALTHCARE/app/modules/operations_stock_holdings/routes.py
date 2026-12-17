@@ -190,8 +190,9 @@ def reconcile_apply(holding_id):
 @edit
 def items():
     wid = whole(request.args["warehouse_id"], "Warehouse") if request.args.get("warehouse_id") else None
-    page = _page_rows(queries.item_statement(request.args.get("q", "").strip()[:255], wid))
-    rows = [{**dict(row), "item_id": str(row["item_id"]), "available_qty": str(row["available_qty"]), "uom": "units"} for row in page.items]
+    iid = whole(request.args["item_id"], "Item") if request.args.get("item_id") else None
+    page = _page_rows(queries.item_statement(request.args.get("q", "").strip()[:255], wid, iid))
+    rows = [{**dict(row), "item_id": str(row["item_id"]), "available_qty": str(row["available_qty"]), "uom": "PCS" if row["stock_uom"] == "H87" else (row["stock_uom"] or "units")} for row in page.items]
     return jsonify(**_page_json(page, rows))
 
 

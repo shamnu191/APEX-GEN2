@@ -217,10 +217,11 @@
           return;
         }
       }
-      if(el('active')&&!el('active').checked&&!window.confirm(text('Deactivate ','إلغاء تنشيط ')+el('name').value+'?')) e.preventDefault();
+      if(el('active')&&!el('active').checked) window.erpReviewSubmit(e,text('Deactivate ','إلغاء تنشيط ')+el('name').value+'?',text('Deactivate','إلغاء التنشيط'));
     });
     el('approve-bom')?.addEventListener('submit',e=>{
-      if(el('approve').disabled || !window.confirm(e.currentTarget.querySelector('h3').textContent+'?\n'+el('approve-message').textContent))e.preventDefault();
+      if(el('approve').disabled){e.preventDefault();return;}
+      window.erpReviewSubmit(e,e.currentTarget.querySelector('h3').textContent+'?\n'+el('approve-message').textContent);
     });
     const upload = el('master-upload');
     if(!upload) return;
@@ -278,7 +279,7 @@
       e.preventDefault();
       const final = e.submitter===confirm && !!token;
       if(!el('master-file').reportValidity()) return;
-      if(final&&!window.confirm(text('Apply the reviewed raw material changes?', 'تطبيق تعديلات المواد الخام المراجعة؟')))return;
+      if(final&&!(await window.erpConfirm({title:"Apply Changes",message:text('Apply the reviewed raw material changes?', 'تطبيق تعديلات المواد الخام المراجعة؟'),confirmText:"Apply Changes"})))return;
       const data = new FormData(upload);
       if(final) data.set('preview', token);
       reset();

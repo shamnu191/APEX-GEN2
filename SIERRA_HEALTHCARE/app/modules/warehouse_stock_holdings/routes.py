@@ -406,6 +406,7 @@ def lookup(kind):
 def celiac_stock():
     try:
         result = celiac.available_sources(current_user, warehouse_id=request.args.get('warehouse_id'),
+            preview=request.args.get('preview') == '1',
             item_id=request.args.get('item_id'), required_qty=request.args.get('required_qty'),
             query=request.args.get('q', ''), page=request.args.get('page', 1, type=int))
         return jsonify(ok=True, **result)

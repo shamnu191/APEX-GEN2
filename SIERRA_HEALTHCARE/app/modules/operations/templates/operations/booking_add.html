@@ -44,5 +44,5 @@
 </div>{% endblock %}
 {% block extra_scripts %}
 <script>window.OPS_MULTI_BOOKING_CONFIG={{ {'poLookupUrl':url_for('operations.lookup_bookable_pos'),'poLinesUrl':url_for('operations.bookable_po_lines'),'createUrl':url_for('operations.create_bookings_bulk_route'),'backUrl':url_for('operations.booked_qty'),'allocateUrl':url_for('operations.booking_draft_allocate',operations_entry_id=0)}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/operations_booking_add.js') }}?v=20260915-inline-allocation-ui-v2" defer></script>
+<script src="{{ url_for('static', filename='js/operations_booking_add.js') }}?v=0345" defer></script>
 {% endblock %}

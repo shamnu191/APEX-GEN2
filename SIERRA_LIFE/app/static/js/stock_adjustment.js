@@ -37,6 +37,13 @@
   const form = document.getElementById('sa-entry');
   if (!form || form.dataset.bound) return;
   form.dataset.bound = 'true';
+  const remarks = form.elements.remarks;
+  const validateRemarks = () => remarks.setCustomValidity(remarks.value.trim() ? '' : 'Enter Remarks.');
+  remarks.addEventListener('input', validateRemarks);
+  form.addEventListener('submit', event => {
+    validateRemarks();
+    if (!remarks.reportValidity()) event.preventDefault();
+  });
   const rows = Array.from(form.querySelectorAll('[data-position]'));
   const apply = row => {
     const input = row.querySelector('input[type="text"]');

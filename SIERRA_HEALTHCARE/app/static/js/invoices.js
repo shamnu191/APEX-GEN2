@@ -692,7 +692,7 @@
     if (busy || bookingLoading) return;
     const identity = bookingIdentity(value);
     const sameBooking = selectedBooking && selectedBooking.kind === identity.kind && String(selectedBooking.id) === identity.id && String(selectedBooking.operations_order_id || '') === String(identity.operations_order_id || '');
-    if (selectedBooking && !sameBooking && noPo() && [...sources.values()].some(source => source.priceDraft?.trim()) && !window.confirm('Changing the booking will clear the unit prices entered for this invoice. Continue?')) return;
+    if (selectedBooking && !sameBooking && noPo() && [...sources.values()].some(source => source.priceDraft?.trim()) && !(await window.erpConfirm({title:"Change Booking",message:'Changing the booking will clear the unit prices entered for this invoice. Continue?',confirmText:"Change Booking"}))) return;
     const retainedPrices = sameBooking ? new Map([...sources].map(([key, source]) => [key, {price:source.priceDraft, vat:source.vatDraft}])) : new Map();
     const retainedMetadata = sameBooking ? Object.fromEntries(['invoiceCustomerName', 'invoiceCity', 'invoiceCustomerReference'].map(id => [id, $(id).value])) : {};
     abortSources(); abortBookings(); setBusy(true); showError('');
@@ -718,9 +718,9 @@
     } catch (error) { showError(error.message, true); }
     finally { setBusy(false); }
   }
-  function chooseMethod(method) {
+  async function chooseMethod(method) {
     if (busy || !['booking', 'direct'].includes(method)) return;
-    if (creationMethod && creationMethod !== method && prepared.size && !window.confirm('Changing the creation method will clear the selected invoice items. Continue?')) return;
+    if (creationMethod && creationMethod !== method && prepared.size && !(await window.erpConfirm({title:"Change Method",message:'Changing the creation method will clear the selected invoice items. Continue?',confirmText:"Change Method"}))) return;
     if (creationMethod !== method) { abortSources(); abortBookings(); selectedBooking = null; order = null; clearSources(); }
     creationMethod = method;
     if (!selectedBooking) { currentType = method === 'direct' ? normalCreationType : ''; $('invoiceOperationType').value = currentType; }
@@ -758,7 +758,7 @@
   async function loadOrder(selected) {
     if (busy || bookingMode()) return;
     const same = order && String(order.operations_order_id) === String(selected.operations_order_id);
-    if (!same && (prepared.size || [...sources.values()].some(source => source.qtyDraft)) && !window.confirm(amending?'Replace the proposed invoice items with items from this Sales PO? Current issued lines remain visible as removals until you confirm.':'Changing the Sales PO will remove the items already entered for this invoice. Continue?')) return;
+    if (!same && (prepared.size || [...sources.values()].some(source => source.qtyDraft)) && !(await window.erpConfirm({title:"Replace Items",message:amending?'Replace the proposed invoice items with items from this Sales PO? Current issued lines remain visible as removals until you confirm.':'Changing the Sales PO will remove the items already entered for this invoice. Continue?',confirmText:"Replace Items"}))) return;
     abortSources(); if (!same) {if(amending){amendmentPoTouched=true;clearProposedSources();}else clearSources();} order = {operations_order_id:String(selected.operations_order_id),po_number:selected.po_number};
     for (const id of ['invoicePoSearch','invoiceDirectPoSearch']) if ($(id)) $(id).value = order.po_number || '';
     for (const id of ['invoicePoResults','invoiceDirectPoResults']) if ($(id)) $(id).hidden = true;
@@ -767,7 +767,7 @@
   }
   async function clearOrder() {
     if (busy || bookingMode() || !direct()) return;
-    if ((prepared.size || [...sources.values()].some(source => source.qtyDraft)) && !window.confirm('Removing the Sales PO will clear the items entered for this invoice. Continue?')) return;
+    if ((prepared.size || [...sources.values()].some(source => source.qtyDraft)) && !(await window.erpConfirm({title:"Remove PO",message:'Removing the Sales PO will clear the items entered for this invoice. Continue?',confirmText:"Remove PO"}))) return;
     abortSources(); order = null; if(amending){amendmentPoTouched=true;clearProposedSources();}else clearSources(); for (const id of ['invoicePoSearch','invoiceDirectPoSearch']) if ($(id)) $(id).value = '';
     refreshMode(); if (step === 2) await fetchSources(1);
   }
@@ -1049,9 +1049,11 @@
     const data = {...reviewedPayload, request_key:requestKey}; if (reviewToken) data.review_token = reviewToken;
     setBusy(true); $('invoiceSave').textContent = amending ? 'Confirming Amendment…' : 'Creating Invoice…';
     try {
+      const acknowledge=window.ApexWorkspaceSwitch?.captureSave?.(page);
       const result = await json(page.dataset.saveUrl, {method:'POST', body:JSON.stringify(data)});
+      acknowledge?.();
       if(embedded){committed=true;amendmentDirty=false;window.parent.postMessage({type:'apex:invoice-amended',invoice_id:String(invoice.id),result},location.origin);return;}
-      if (!amending) { readyForNextInvoice(result); return; }
+      if (!amending) { readyForNextInvoice(result); window.ApexWorkspaceSwitch?.markClean(page); return; }
       const url = result.redirect ? new URL(result.redirect, location.origin) : null;
       if (!url || url.origin !== location.origin) throw new Error('The invoice was saved but its detail link was unavailable. Use Back to Invoices to locate it before retrying.');
       committed = true; location.assign(url.pathname + url.search);
@@ -1089,10 +1091,10 @@
     $('invoiceItemsBack').addEventListener('click', () => { if (!busy) { invalidateReview(); changeStep(1); } });
     $('invoiceDate').addEventListener('change', invalidateReview);
     for (const id of ['invoiceCustomerName','invoiceCity','invoiceCustomerReference']) $(id).addEventListener('input', () => { $(id).setCustomValidity(''); invalidateReview(); });
-    $('invoiceOperationType').addEventListener('change', () => {
+    $('invoiceOperationType').addEventListener('change', async () => {
       if (bookingMode()) return;
       const previous = currentType, next = $('invoiceOperationType').value;
-      if ((prepared.size || [...sources.values()].some(source => source.qtyDraft)) && !window.confirm('Changing the Invoice Type will remove the items entered for this invoice. Continue?')) { $('invoiceOperationType').value = previous; return; }
+      if ((prepared.size || [...sources.values()].some(source => source.qtyDraft)) && !(await window.erpConfirm({title:"Change Type",message:'Changing the Invoice Type will remove the items entered for this invoice. Continue?',confirmText:"Change Type"}))) { $('invoiceOperationType').value = previous; return; }
       abortSources(); currentType = normalCreationType = next; order = null; clearSources(); refreshMode();
     });
   } else $('invoiceAmendReason').addEventListener('input', invalidateReview);
@@ -1100,7 +1102,7 @@
   for(const [id,details]of [['invoicePoSearch',false],['invoiceDirectPoSearch',true]])$(id)?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();void search(details);}});
   $('invoiceChangePo')?.addEventListener('click',()=>{if(busy)return;if(!amending)changeStep(1,false);$('invoiceSourceControls').hidden=false;const input=$(!amending&&direct()?'invoiceDirectPoSearch':'invoicePoSearch');$('invoicePoSearchArea').hidden=!amending&&direct();input.value=order?.po_number||'';input.focus();});
   $('invoiceClearPo').addEventListener('click',clearOrder);$('invoiceDirectClearPo')?.addEventListener('click',clearOrder);
-  $('invoiceRestorePreviousPo')?.addEventListener('click',async()=>{if(busy||!window.confirm('Restore the previous Sales PO and issued invoice items? Proposed item and connection changes will be cleared.'))return;abortSources();clearProposedSources();amendmentPoTouched=false;order=invoice.operations_order_id?{operations_order_id:String(invoice.operations_order_id),po_number:invoice.po_number}:null;for(const [key,qty]of original)if(qty>0n)prepared.set(key,qty);for(const id of ['invoicePoSearch','invoiceDirectPoSearch'])if($(id))$(id).value=order?.po_number||'';refreshMode();renderAdded();if(order||(noPo()&&moneyVisible))await fetchSources(1);});
+  $('invoiceRestorePreviousPo')?.addEventListener('click',async()=>{if(busy||!(await window.erpConfirm({title:"Restore PO",message:'Restore the previous Sales PO and issued invoice items? Proposed item and connection changes will be cleared.',confirmText:"Restore PO"})))return;abortSources();clearProposedSources();amendmentPoTouched=false;order=invoice.operations_order_id?{operations_order_id:String(invoice.operations_order_id),po_number:invoice.po_number}:null;for(const [key,qty]of original)if(qty>0n)prepared.set(key,qty);for(const id of ['invoicePoSearch','invoiceDirectPoSearch'])if($(id))$(id).value=order?.po_number||'';refreshMode();renderAdded();if(order||(noPo()&&moneyVisible))await fetchSources(1);});
   $('invoiceAmendReconciliation')?.addEventListener('click',()=>{if(!connections)return;if(editingId){showError('Save or cancel the current item edit before reviewing connections.');return;}window.ApexInvoiceConnections?.editAmendment(connections,{invoice_number:invoice.invoice_number,reason:$('invoiceAmendReason').value,changes:reconciliationChanges,targets:amendmentTargetOptions,onApply:(changes,reason)=>{reconciliationChanges=changes;$('invoiceAmendReason').value=reason;invalidateReview();renderConnections();}});});
   if(embedded){window.addEventListener('message',event=>{if(event.origin!==location.origin||event.source!==window.parent||event.data?.type!=='apex:invoice-amendment-context'||String(event.data.invoice_id)!==String(page.dataset.invoiceId))return;amendmentViewContext={sublist:event.data.sublist||'all',view_filters:event.data.view_filters||{},visible_ids:event.data.visible_ids||[]};});window.parent.postMessage({type:'apex:invoice-amendment-ready',invoice_id:String(page.dataset.invoiceId)},location.origin);}
   if (!amending) {

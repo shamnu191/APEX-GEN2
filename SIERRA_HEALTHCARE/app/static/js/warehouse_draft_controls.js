@@ -241,7 +241,7 @@
               cancelText: "Keep Draft",
               danger: true,
             })
-          : window.confirm("Discard this unsent Warehouse response draft?");
+          : false;
         if (!confirmed) return;
         options.onDiscard();
         pending = false;

@@ -224,18 +224,23 @@
     paintCover();
     sync(r,push);
   }
-  function canDiscard(r) {
+  async function canDiscard(r) {
     if (!r.frame) return true;
     if (r.frame.contentWindow?.ApexTabActivity?.writing() ||
         r.frame.contentWindow?.APEX_PENDING_METHOD==='POST' || (!r.loaded && r.method==='POST')) {
-      window.alert('A save is in progress. Wait for the result before closing or refreshing this tab.');
+      await window.erpAlert('Wait for the save to finish before closing or refreshing this tab.', 'Saving changes');
       return false;
     }
-    return !r.view?.dirty() || window.confirm('Discard unsaved changes in this tab?');
+    return !r.view?.dirty() || window.erpDiscard('This action will discard the unsaved changes in '+(catalog.get(r.key)?.label || 'this tab')+'.');
   }
-  function close(id) {
+  async function close(id) {
     const r=records.get(id);
-    if (!r || !canDiscard(r)) return;
+    if (!r || r.reviewing) return;
+    r.reviewing=true;
+    const page=r.frame?.contentDocument;
+    try {
+      if (!await canDiscard(r) || ending || records.get(id)!==r || page!==r.frame?.contentDocument) return;
+    } finally {r.reviewing=false;}
     const i=order.indexOf(id);
     discard(r);
     if (r===active) {
@@ -243,9 +248,14 @@
       activate(records.get(order[i] || order[i-1]) || make(),false);
     } else {save();draw();}
   }
-  function reload(id) {
+  async function reload(id) {
     const r=records.get(id);
-    if (!r || !canDiscard(r)) return;
+    if (!r || r.reviewing) return;
+    r.reviewing=true;
+    const page=r.frame?.contentDocument;
+    try {
+      if (!await canDiscard(r) || ending || records.get(id)!==r || page!==r.frame?.contentDocument) return;
+    } finally {r.reviewing=false;}
     if (r!==active) {
       if (!r.frame) return activate(r);
       activate(r);

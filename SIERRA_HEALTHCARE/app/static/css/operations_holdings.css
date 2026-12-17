@@ -8,3 +8,7 @@
 /* 0216: aligned physical Holding tables. */
 .osh-table th,.osh-table td{border:1px solid #d4e1ec;padding:11px 12px;vertical-align:middle;}
 .osh-table{border-collapse:collapse;table-layout:auto;}
+
+.osh-hold-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:end;max-width:100%}
+.osh-app .osh-hold-pair label,.osh-app .osh-hold-pair input{width:100%;min-width:0}
+.osh-hold-pair output{display:flex;align-items:center;min-height:40px;padding:6px 10px;border-radius:8px;border:1px solid #c7e5e0;background:#effaf7;color:#116456;font-weight:700;font-size:1rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

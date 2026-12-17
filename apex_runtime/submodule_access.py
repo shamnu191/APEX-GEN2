@@ -301,7 +301,7 @@ _FAMILY_OWNERS = {
     'operations': ('operations.order_tracking',), 'sales_fulfillment': ('operations.order_tracking',),
     'historical_openings': ('operations.order_tracking',),
     'auto_allocation': ('auto_allocation.hub',), 'auto_allocation_exclusions': ('auto_allocation.hub',),
-    'asn_booking': ('asn_booking.index',), 'delivery_notes': ('delivery_notes.list_notes',),
+    'asn_booking': ('asn_booking.index',), 'delivery_notes': ('delivery_notes.list_notes',), 'celiac_notes': ('celiac_notes.index',),
     'invoices': ('invoices.list_invoices',), 'transfer_out': ('transfer_out.list_transfers',),
     'customer_delivery': ('transfer_out.list_transfers',),
     'delivery_requests': ('delivery_requests.list_requests',),

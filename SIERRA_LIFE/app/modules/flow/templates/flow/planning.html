@@ -336,7 +336,7 @@
    const act=e.submitter?.value;
    if(!['confirm','cancel'].includes(act))return;
    const action=act==='confirm'?{{ tr('Confirm slot','تأكيد الموعد')|tojson }}:{{ tr('Cancel slot','إلغاء الموعد')|tojson }};
-   if(!confirm([action,{{ chosen.child.reference|tojson }},{{ (focus.qty|string if focus else '')|tojson }},form.elements.start.value.replace('T',' '),form.elements.end.value.replace('T',' ')].join(' · ')))e.preventDefault();
+   window.erpReviewSubmit(e,[action,{{ chosen.child.reference|tojson }},{{ (focus.qty|string if focus else '')|tojson }},form.elements.start.value.replace('T',' '),form.elements.end.value.replace('T',' ')].join(' · '),action);
  });
 })();
 </script>

@@ -292,7 +292,7 @@ def audit(user, proposal, action):
     add_audit_event(module='stock_adjustment', action=action,
         summary=f'{proposal.reference} · {LABELS[proposal.status]} · Batch {proposal.batch}',
         entity_type='stock_adjustment', entity_id=proposal.id, reference=proposal.reference,
-        metadata=dict(workspace=WORKSPACE, receipt_id=str(proposal.receipt_id),
+        metadata=dict(workspace=WORKSPACE, receipt_id=str(proposal.receipt_id), remarks=proposal.remarks,
             requested_by=str(proposal.requested_by), lines=[
                 dict(position_id=str(line.position_id), before=number(line.before_qty), direction=line.direction,
                      change=number(line.change_qty), proposed=number(line.after_qty),
@@ -300,9 +300,12 @@ def audit(user, proposal, action):
                 for line in proposal.lines]), actor_id=user.id)
 
 
-def submit(user, receipt_id, token, changes):
+def submit(user, receipt_id, token, changes, remarks=None):
     if not grants(user)['edit']:
         abort(403)
+    if not isinstance(remarks, str) or not remarks.strip() or len(remarks)>2000 or '\x00' in remarks:
+        raise Invalid('Enter Remarks, up to 2,000 characters.')
+    remarks = remarks.strip()
     receipt_id = identifier(receipt_id)
     try:
         token = str(UUID(str(token)))
@@ -318,7 +321,7 @@ def submit(user, receipt_id, token, changes):
         if pid in prepared:
             raise Invalid('A stock position may appear only once.')
         prepared[pid] = (str(change.get('direction')), quantity(change.get('quantity')), str(change.get('snapshot')))
-    digest = fingerprint(receipt_id, prepared)
+    digest = fingerprint(receipt_id, prepared, remarks)
     serialize()
     db.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended('adj:' + token, 0))))
     previous = db.session.scalar(select(Adjustment).where(
@@ -331,7 +334,7 @@ def submit(user, receipt_id, token, changes):
     if not rows:
         raise Invalid('No eligible positions remain on this receipt.')
     proposal = Adjustment(receipt_id=receipt.id, item_id=item.id, batch=receipt.batch,
-        uom=live_unit(receipt, item), requested_by=user.id, request_token=token,
+        uom=live_unit(receipt, item), requested_by=user.id, request_token=token, remarks=remarks,
         digest=digest, status='PENDING', workspace=WORKSPACE)
     for pid, (direction, amount, snapshot) in sorted(prepared.items()):
         row = rows.get(pid)
@@ -406,7 +409,7 @@ def decide(user, adjustment_id, decision, token):
                 metadata=dict(adjustment_position_id=str(line.position_id), adjustment_id=str(proposal.id),
                     adjustment_line_id=str(line.id), adjustment_ref=proposal.reference, direction=line.direction,
                     requested_by=str(proposal.requested_by), requested_at=proposal.created_at.isoformat(),
-                    approved_by=str(user.id), inventory_ref=receipt.inventory_ref, batch=receipt.batch, uom=proposal.uom,
+                    approved_by=str(user.id), remarks=proposal.remarks, inventory_ref=receipt.inventory_ref, batch=receipt.batch, uom=proposal.uom,
                     before=number(row['before']), after=number(row['after']), available=number(row['available']),
                     reviewed_snapshot=row['snapshot'], warehouse_id=str(line.warehouse_id), location_id=str(line.location_id)))
             activity.source_reference = proposal.reference

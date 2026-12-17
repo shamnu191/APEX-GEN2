@@ -235,6 +235,13 @@ def dispatch_requests(ctx):
         R.state=='ACCEPTED',remaining>0)
 
 
+def sample_approval(ctx):
+    service = ctx.module('modules.damage_samples.services')
+    R = service.Record
+    return select(*columns(R.id, R.reference, R.status, R.created_at)).where(
+        R.status == 'PENDING', service.review_scope(ctx.user))
+
+
 def stock_adjustment(ctx):
     A=ctx.module('modules.stock_adjustment.models').Adjustment
     review=ctx.module('modules.stock_adjustment.services').review_scope(ctx.user)
@@ -253,6 +260,9 @@ def register_defaults(register):
         permission=('flow_dispatch_requests','flow_shipping'),workspaces=LIFE,domain='factory')
     import os
     if os.getenv('APEX_ROLLOUT_STAGE','').strip().lower()!='bridge':
+        add('damage_samples.approval','inventory','Inventory','Approve sample requests',
+            sample_approval,'damage_samples.index','damage_samples.detail','record_id',
+            {'damage_samples':'id'},workspaces=HC,permission=('damage_samples',))
         add('stock_adjustment.approval','inventory','Inventory','Approve stock adjustments',
             stock_adjustment,'stock_adjustment.index','stock_adjustment.detail','adjustment_id',
             {'stock_adjustment':'id'},permission=('stock_adjustment',))

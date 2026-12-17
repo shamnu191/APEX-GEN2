@@ -1297,35 +1297,6 @@
   'use strict';
   if (window.erpConfirm && window.erpLoading) return;
 
-  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  let modal = null;
-  const ensureModal = () => {
-    if (modal) return modal;
-    modal = document.createElement('div');
-    modal.className = 'erp-modal erp-confirm-modal';
-    modal.setAttribute('aria-hidden','true');
-    modal.innerHTML = `<div class="erp-modal-backdrop" data-erp-confirm-cancel></div>
-      <div class="erp-modal-card erp-confirm-card" role="dialog" aria-modal="true" aria-labelledby="erpConfirmTitle">
-        <header class="erp-modal-header"><div><p class="eyebrow">Confirmation</p><h2 id="erpConfirmTitle">Confirm action</h2></div><button class="modal-close-button" type="button" data-erp-confirm-cancel aria-label="Close">×</button></header>
-        <div class="erp-modal-body erp-confirm-body"><p id="erpConfirmMessage"></p><div id="erpConfirmDetail" class="erp-confirm-detail" hidden></div></div>
-        <footer class="erp-modal-footer"><button class="btn btn-ghost" type="button" id="erpConfirmCancel">Stay Here</button><button class="btn btn-primary" type="button" id="erpConfirmOk">Continue</button></footer>
-      </div>`;
-    document.body.appendChild(modal);
-    return modal;
-  };
-  window.erpConfirm = ({title='Confirm action', message='', detail='', confirmText='Continue', cancelText='Cancel', danger=false}={}) => new Promise((resolve) => {
-    const m=ensureModal(), titleEl=m.querySelector('#erpConfirmTitle'), msg=m.querySelector('#erpConfirmMessage'), det=m.querySelector('#erpConfirmDetail'), ok=m.querySelector('#erpConfirmOk'), cancel=m.querySelector('#erpConfirmCancel');
-    titleEl.textContent=title; msg.textContent=message; det.hidden=!detail; det.textContent=detail||''; ok.textContent=confirmText; cancel.textContent=cancelText; ok.className=`btn ${danger?'btn-danger':'btn-primary'}`; ok.disabled=false;
-    m.classList.add('open'); m.setAttribute('aria-hidden','false'); document.body.classList.add('modal-open');
-    let done=false;
-    const finish=(value)=>{if(done)return;done=true;m.classList.remove('open');m.setAttribute('aria-hidden','true');document.body.classList.remove('modal-open');document.removeEventListener('keydown',onKey);resolve(value);};
-    const onKey=(e)=>{if(e.key==='Escape'){e.preventDefault();finish(false);}};
-    document.addEventListener('keydown',onKey);
-    m.querySelectorAll('[data-erp-confirm-cancel]').forEach(el=>el.onclick=()=>finish(false));
-    cancel.onclick=()=>finish(false);
-    ok.onclick=()=>{ok.disabled=true;finish(true);};
-  });
-
   const pageHost = () => document.querySelector('.content-wrap') || document.body;
   let activeRequests=0, pageIndicator=null;
   const ensurePageIndicator=()=>{

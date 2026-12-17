@@ -138,9 +138,9 @@
     }catch(e){if(requestId===state.bookingRequest){emptyRow($('whhBookingRows'),'Active bookings could not be loaded.',7);error('whhCreateError',e.message);}}
     finally{if(requestId===state.bookingRequest)$('whhBookingTable').setAttribute('aria-busy','false');}
   }
-  function selectBooking(row) {
+  async function selectBooking(row) {
     if(!createUnlocked())return;
-    if(state.draft.size&&!window.confirm('Selecting another booking clears the current unsaved stock selection. Continue?'))return;
+    if(state.draft.size&&!(await window.erpDiscard('Selecting another booking clears the current unsaved stock selection. Continue?')))return;
     state.epoch++;state.booking=row;state.draft.clear();state.stockRows=[];state.stockQuery='';state.warehouse='';
     $('whhStockSearch').value='';$('whhWarehouse').replaceChildren(new Option('Select Warehouse',''));$('whhHoldingArea').replaceChildren(new Option('Select Holding Area',''));
     $('whhBookingMeta').replaceChildren(...bookingMeta(row));error('whhCreateError');renderSelected();step('stock');loadStock(1);
@@ -246,9 +246,9 @@
   $('whhStockSearchButton').onclick=()=>{if(!createUnlocked())return;state.stockQuery=$('whhStockSearch').value.trim();error('whhCreateError');loadStock(1);};
   $('whhStockSearch').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();$('whhStockSearchButton').click();}});
   $('whhStockClear').onclick=()=>{$('whhStockSearch').value='';$('whhStockSearchButton').click();};
-  $('whhWarehouse').onchange=()=>{
+  $('whhWarehouse').onchange=async ()=>{
     if(!createUnlocked())return;
-    if(state.draft.size&&!window.confirm('Changing Warehouse clears the current unsaved stock selection. Continue?')){$('whhWarehouse').value=state.warehouse;return;}
+    if(state.draft.size&&!(await window.erpDiscard('Changing Warehouse clears the current unsaved stock selection. Continue?'))){$('whhWarehouse').value=state.warehouse;return;}
     state.epoch++;state.warehouse=$('whhWarehouse').value;state.draft.clear();state.stockRows=[];$('whhHoldingArea').value='';renderSelected();loadStock(1);
   };
   $('whhHoldingArea').onchange=()=>{renderStock();renderSelected();};

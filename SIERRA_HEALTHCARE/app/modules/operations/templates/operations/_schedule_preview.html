@@ -7,6 +7,10 @@
     <header class="drq-preview-header-0202"><div><h2>{{ detail.booking_ref }}</h2><p>{{ detail.delivery_type or 'Normal' }}</p></div>{{ status_badge(schedule_history.status_code,schedule_history.status_label) }}</header>
     <dl class="drq-key-info-0202 drq-key-info-0206">
       <div><dt>PO Number</dt><dd data-request-po-number>{{ detail.po_number or 'Not Recorded' }}</dd></div>
+      {% if detail.celiac_note_reference %}
+      <div id="bookingInternalPo-{{ booking.id }}"><dt>Internal PO Number</dt><dd>{{ detail.celiac_internal_po }}</dd></div>
+      <div id="bookingCeliacNote-{{ booking.id }}"><dt>Delivery Note Number</dt><dd>{{ detail.celiac_note_reference }}</dd></div>
+      {% endif %}
       <div id="scheduleInvoiceField-booking-{{ booking.id }}"><dt>Invoice Number</dt><dd>{{ invoice_references(detail,'schedule-booking-' ~ booking.id) }}</dd></div>
       <div><dt>Hospital / Destination</dt><dd data-request-destination>{{ detail.hospital_destination|default(booking.operations_entry.hospital or 'Not Recorded', true) }}</dd></div>
       <div><dt>Delivery Location</dt><dd data-request-delivery-location>{{ detail.delivery_location|default(booking.operations_entry.delivery_location or 'Not Recorded', true) }}</dd></div>

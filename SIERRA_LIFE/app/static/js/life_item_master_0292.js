@@ -430,9 +430,9 @@
     row.querySelector('[data-row-status]').hidden = Boolean(item.is_active);
     row.querySelector('[data-row-uom-review]').hidden = !item.uom_correction_required;
   }
-  function close(force = false) {
+  async function close(force = false) {
     if (busy) return;
-    if (!force && dirty && !window.confirm('Discard unsaved Item changes?')) return;
+    if (!force && dirty && !(await window.erpDiscard('Discard unsaved Item changes?'))) return;
     detailsController?.abort();
     unit.close(); supplier.close();
     modal.classList.remove('open');
@@ -526,14 +526,14 @@
     open({element: button, detailsUrl: button.dataset.detailsUrl, updateUrl: button.dataset.updateUrl, removeUrl: button.dataset.removeUrl});
   });
   modal.querySelectorAll('[data-life-modal-close]').forEach(button => button.addEventListener('click', () => close()));
-  enableEdit?.addEventListener('change', () => {
+  enableEdit?.addEventListener('change', async () => {
     clearError();
     if (enableEdit.checked) { setEdit(true); byId('lifeModalItemCode').focus(); }
-    else if (dirty && !window.confirm('Discard unsaved Item changes?')) enableEdit.checked = true;
+    else if (dirty && !(await window.erpDiscard('Discard unsaved Item changes?'))) enableEdit.checked = true;
     else { fill(original); dirty = false; }
   });
-  cancelEdit?.addEventListener('click', () => {
-    if (dirty && !window.confirm('Discard unsaved Item changes?')) return;
+  cancelEdit?.addEventListener('click', async () => {
+    if (dirty && !(await window.erpDiscard('Discard unsaved Item changes?'))) return;
     fill(original); clearError();
   });
   ['input', 'change'].forEach(name => form.addEventListener(name, () => { if (enableEdit?.checked) dirty = true; }));

@@ -512,16 +512,6 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int, _ce
     stock_rows = [row for row in normalized if row["disposition"] == OFFER_LINE_STOCK_PROPOSED]
     unable_rows = [row for row in normalized if row["disposition"] == OFFER_LINE_UNABLE_TO_SUPPLY]
     suggested_line_ids = {int(row['request_line_id']) for row in suggestions}
-    if request_row.is_celiac:
-        from .celiac import require_celiac_prepared_lines_available
-        prepared_ids = {int(row['request_line_id']) for row in stock_rows} | suggested_line_ids
-        try:
-            require_celiac_prepared_lines_available(request_row,
-                [line for line in request_lines if int(line.id) in prepared_ids])
-        except ValueError as exc:
-            error = DeliveryRequestOfferError(str(exc), status_code=getattr(exc, 'status_code', 409))
-            error.line_errors = getattr(exc, 'line_errors', [])
-            raise error from exc
     recorded_unable_rows = [row for row in unable_rows if int(row['request_line_id']) not in suggested_line_ids]
     recorded_unable_ids = {int(row['request_line_id']) for row in recorded_unable_rows}
 
@@ -597,7 +587,8 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int, _ce
     audit_lines: list[dict] = []
     hold_by_entry: dict[int, int] = defaultdict(int)
     offer_entry_ids = [int(row.operations_entry.id) for row in request_lines if row.operations_entry is not None]
-    tracking_map = preparation_quantity_snapshots_by_line_ids(offer_entry_ids)
+    tracking_map = preparation_quantity_snapshots_by_line_ids(offer_entry_ids,
+        celiac_request_id=request_row.id if request_row.is_celiac else None)
     from .reopening_connections import reopening_invoice_credit
     reopened_credit = reopening_invoice_credit(request_row, lock=True)
     for suggestion in suggestions:
@@ -638,9 +629,13 @@ def create_warehouse_offer(*, request_id: int, payload: dict, actor_id: int, _ce
         if not is_private:
             tracking = tracking_map.get(int(op_line.id))
             remaining = int(tracking.bookable_qty if tracking is not None else int(op_line.quantity or 0)) + reopened_credit.get(int(request_line.id), 0)
+            if request_row.celiac_note_id:
+                # The current response can use its reserved requirement. Final
+                # invoice-line distribution is locked and checked in carry_to_offer.
+                remaining=required_qty
             if business_qty > remaining:
                 error = line_validation_error(
-                    f"{line_label}: current Remaining Eligible Quantity {max(0, remaining):,} no longer covers proposed quantity {business_qty:,}.",
+                    f"{request_line.item.item_name} · {line_label}: current Remaining Eligible Quantity {max(0, remaining):,} no longer covers proposed quantity {business_qty:,}.",
                     [request_line.id], error_type=DeliveryRequestOfferError)
                 error.status_code = 409
                 raise error
@@ -1363,7 +1358,8 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
     order_ids = {int(entries[entry_id].operations_order_id) for entry_id in entry_ids}
     if len(order_ids) != 1:
         raise DeliveryRequestOfferError("One Delivery Request must resolve to one Operations PO before Booking creation.")
-    tracking_map = preparation_quantity_snapshots_by_line_ids(entry_ids)
+    tracking_map = preparation_quantity_snapshots_by_line_ids(entry_ids,
+        celiac_request_id=request_row.id if request_row.is_celiac else None)
     from .reopening_connections import offer_invoice_credit
     converted_invoice_credit = offer_invoice_credit(offer)
 
@@ -1463,7 +1459,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         # must be covered by current Hold, not by Remaining a second time.
         if int(tracking.bookable_qty) < 0:
             raise DeliveryRequestOfferError(
-                f"Line {op_line.line_number}: Current invoices, bookings, response holds and unbilled Delivery Note commitments exceed Order Quantity; acceptance cannot continue."
+                f"Line {op_line.line_number}: Current invoices, bookings, pending Celiac quantities, response holds and unbilled Delivery Note commitments exceed Order Quantity; acceptance cannot continue."
             )
         if business_qty > int(tracking.on_hold_qty) + converted_invoice_credit.get(int(offer_line.id), 0):
             raise DeliveryRequestOfferError(

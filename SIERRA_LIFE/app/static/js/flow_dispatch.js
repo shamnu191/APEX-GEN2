@@ -51,7 +51,7 @@
       details.push(tr('Verify batches and documents. Dispatch deducts this stock immediately.',
         'تحقق من الدفعات والمستندات. يخصم المخزون فور الإرسال.'));
     }
-    return window.confirm(title + ' · ' + ref + '?\n' + details.join('\n'));
+    return (await window.erpConfirm({title:"Confirm Dispatch",message:title + ' · ' + ref + '?\n' + details.join('\n'),confirmText:"Confirm Dispatch"}));
   }
 
   async function renderSaved(url, picking, message) {

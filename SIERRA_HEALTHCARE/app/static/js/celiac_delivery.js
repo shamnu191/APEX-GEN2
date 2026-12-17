@@ -27,12 +27,18 @@
 
   // Uses the same compact input/result dropdown presentation as ERP lookups.
   // Canonical BIGINT keys remain strings throughout the browser interaction.
-  function lookup({prefix, endpoint, emptyMessage, onSelect, onClear, autoSingle = false, initial = null}) {
+  function lookup({prefix, endpoint, emptyMessage, onSelect, onClear, autoSingle = false, initial = null, defer = false}) {
     const input = byId(`${prefix}Search`), button = byId(`${prefix}SearchButton`);
     const options = byId(`${prefix}Options`), status = byId(`${prefix}Status`), hidden = byId(`${prefix}Id`);
     let selectedText = '', selectedId = '', controller = null, committedQuery = '', page = 1;
     const close = () => { options.hidden = true; input.setAttribute('aria-expanded', 'false'); };
+    function reset() {
+      controller?.abort(); controller = null; selectedId = ''; selectedText = ''; committedQuery = '';
+      hidden.value = ''; input.value = ''; button.disabled = input.disabled;
+      options.replaceChildren(); close();
+    }
     function choose(row) {
+      controller?.abort(); controller = null; button.disabled = input.disabled;
       selectedId = String(row.id);
       selectedText = String(row.text || row.name || row.po_number || row.area_name || '');
       hidden.value = selectedId; input.value = selectedText; input.setCustomValidity('');
@@ -43,11 +49,12 @@
       controller?.abort(); controller = new AbortController();
       const localController = controller;
       if (!append && !preserveQuery) committedQuery = input.value.trim();
-      const url = new URL(endpoint, document.baseURI);
+      const url = new URL(typeof endpoint === 'function' ? endpoint() : endpoint, document.baseURI);
       url.searchParams.set('q', committedQuery); url.searchParams.set('page', String(nextPage));
       button.disabled = true;
       try {
-        const data = await getData(url, controller.signal);
+        const data = await getData(url, localController.signal);
+        if (controller !== localController || localController.signal.aborted) return;
         const rows = resultRows(data); page = Number(data.page || nextPage);
         if (!append) options.replaceChildren();
         options.querySelector('[data-more-options]')?.remove();
@@ -58,7 +65,7 @@
           option.setAttribute('aria-selected', String(String(row.id) === selectedId));
           const title = document.createElement('strong'); title.textContent = row.text || row.name || row.po_number || row.area_name;
           option.append(title);
-          if (row.po_number) {
+          if (row.po_number || row.area_name) {
             const detail = document.createElement('small');
             detail.textContent = [row.po_date, row.status, row.area_name, row.line_count == null ? '' : `${row.line_count} ${String(row.line_count) === '1' ? 'line' : 'lines'}`].filter(Boolean).join(' · ');
             option.append(detail);
@@ -77,12 +84,13 @@
         if (allowAuto && autoSingle && !selectedId && rows.length === 1 && !hasMore(data)) choose(rows[0]);
         else { options.hidden = false; input.setAttribute('aria-expanded', 'true'); }
       } catch (exc) {
-        if (exc.name === 'AbortError') return;
+        if (controller !== localController || exc.name === 'AbortError') return;
         status.textContent = exc.message; showError(exc.message); close();
       } finally { if (controller === localController) button.disabled = false; }
     }
     input.addEventListener('input', () => {
       input.setCustomValidity('');
+      controller?.abort(); controller = null; button.disabled = input.disabled;
       if (input.value !== selectedText && selectedId) {
         selectedId = ''; hidden.value = ''; onClear?.();
         status.textContent = 'Search and choose a record from the authorized results.';
@@ -107,8 +115,8 @@
       if (!input.closest('.celiac-lookup').contains(document.activeElement)) close();
     }, 0));
     if (initial && initial.id) choose(initial);
-    else load(1, false, true);
-    return {load, choose};
+    else if (!defer) load(1, false, true);
+    return {load, choose, reset};
   }
 
   const requestForm = byId('celiacRequestForm');
@@ -133,13 +141,62 @@
       const selector = event.target.name === 'box_size' ? '[data-box-error]' : event.target.name === 'replacement_allowed' ? '[data-replacement-error]' : null;
       if (selector) requestForm.querySelector(selector).hidden = false;
     }, true);
-    lookup({prefix: 'celiacArea', endpoint: cfg.areaUrl, initial: cfg.initialArea,
+    if (cfg.hospitalFirst) {
+      const submit = byId('celiacSubmit'), token = byId('celiacPoChoice');
+      const poSearch = byId('celiacSalesPoSearch'), poButton = byId('celiacSalesPoSearchButton');
+      const hospital = byId('celiacHospital'), areaId = byId('celiacAreaId'), area = byId('celiacMappedArea');
+      const clearChoice = () => { token.value = ''; submit.disabled = true; };
+      const orders = lookup({prefix: 'celiacSalesPo', defer: true,
+        endpoint: () => {
+          const url = new URL(cfg.orderUrl, document.baseURI);
+          url.searchParams.set('hospital_id', byId('celiacHospitalId').value);
+          return url;
+        },
+        emptyMessage: 'No matching open Celiac Sales PO in this area. Check the search or choose another hospital.',
+        onClear: clearChoice,
+        onSelect: row => { token.value = row.token; submit.disabled = false; showError(''); }
+      });
+      function resetHospital() {
+        clearChoice();
+        areaId.value = ''; area.value = ''; hospital.value = ''; poSearch.disabled = true;
+        orders.reset(); byId('celiacSalesPoStatus').textContent = 'Select a hospital first.';
+      }
+      lookup({prefix: 'celiacHospital', endpoint: cfg.hospitalUrl, defer: true,
+        emptyMessage: 'No matching active hospital in your Sales Area.',
+        onClear: resetHospital,
+        onSelect: row => {
+          resetHospital(); showError('');
+          hospital.value = row.text; areaId.value = row.area_id; area.value = row.area_name;
+          poSearch.disabled = false; poButton.disabled = false;
+          byId('celiacSalesPoStatus').textContent = 'Loading open Celiac Sales POs…';
+          poSearch.focus(); orders.load();
+        }
+      });
+      // A rejected POST may refer to an inactivated hospital or closed PO.
+      // Preserve the editable details and require a fresh authorized selection.
+      resetHospital();
+    } else lookup({prefix: 'celiacArea', endpoint: cfg.areaUrl, initial: cfg.initialArea,
       emptyMessage: 'No authorized Celiac areas found. Your assigned Celiac Sales Orders must be available before submitting a request.'});
+    const trackSelection = () => window.ApexWorkspaceSwitch?.trackDraft?.(requestForm, () => [
+      byId('celiacAreaId').value, byId('celiacHospitalId')?.value || '',
+      byId('celiacSalesPoId')?.value || '', byId('celiacSalesPoId')?.value ? byId('celiacSalesPoSearch').value : '',
+      ...['requested_delivery_from', 'requested_delivery_to'].map(name => requestForm.elements.namedItem(name)?.value || '')
+    ]);
+    if (cfg.hospitalFirst) {
+      if (document.readyState === 'complete') trackSelection();
+      else window.addEventListener('DOMContentLoaded', trackSelection, {once:true});
+    }
+    byId('celiacCancel')?.addEventListener('click', event => {
+      if (!event.ctrlKey && !event.metaKey && !event.shiftKey)
+        window.ApexWorkspaceSwitch?.markClean(requestForm);
+    });
     let submitting = false;
     requestForm.addEventListener('submit', event => {
       showError('');
       let message = '';
-      if (!positiveWhole(byId('celiacAreaId').value)) message = 'Choose an authorized Area from the search results.';
+      if (cfg.hospitalFirst && !positiveWhole(byId('celiacHospitalId').value)) message = 'Select a hospital.';
+      else if (cfg.hospitalFirst && !byId('celiacPoChoice').value) message = 'Select an open Sales PO.';
+      else if (!positiveWhole(byId('celiacAreaId').value)) message = 'Choose an authorized Area from the search results.';
       else if (!byId('celiacHospital').value.trim()) message = 'Hospital Name is required.';
       else if (!nonnegativeWhole(byId('celiacBreads').value)) message = 'Number of Breads must be a whole number from 0 to 9,223,372,036,854,775,807.';
       else if (!nonnegativeWhole(byId('celiacMeals').value)) message = 'Number of Meals must be a whole number from 0 to 9,223,372,036,854,775,807.';

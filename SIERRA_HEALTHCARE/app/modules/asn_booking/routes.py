@@ -38,34 +38,45 @@ def rights():
     result['upload']=result['upload'] and result['create']
     return result
 def signer():return URLSafeTimedSerializer(current_app.secret_key,salt='asn-preview-0216')
-def listing():
-    stmt=services.visible_header_statement(current_user)
-    if request.args.get('q'):
-        pattern='%'+request.args['q']+'%'
+def _po_filters(args):
+    return {name: (args.get(name) or '').strip() for name in ('po_number', 'po_line')}
+
+
+def listing(args=None):
+    if args is None:
+        args = request.args
+    stmt=services.visible_header_statement(current_user, **_po_filters(args))
+    if args.get('q'):
+        pattern='%'+args['q']+'%'
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import source_invoice_rows_subquery
         invoices=source_invoice_rows_subquery('asn_invoice_search',user=current_user,invoice_pattern=pattern)
         stmt=stmt.where(or_(ASNBooking.asn_number.ilike(pattern),ASNBooking.proforma_number.ilike(pattern),
             ASNBooking.id.in_(select(invoices.c.header_id))))
     from SIERRA_HEALTHCARE.app.modules.operations.date_ranges import date_window
     from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking
-    start,end=date_window(request.args,'delivery','Delivery Date')
+    start,end=date_window(args,'delivery','Delivery Date')
     if start or end:
         dates=select(OperationsBooking.booking_header_id)
         if start:dates=dates.where(OperationsBooking.delivery_date>=start)
         if end:dates=dates.where(OperationsBooking.delivery_date<=end)
         stmt=stmt.where(ASNBooking.id.in_(dates))
-    if request.args.get('status'):
+    if args.get('status'):
         from .status import status_rows,filter_value
         states=status_rows(stmt.with_only_columns(ASNBooking.id).order_by(None))
-        stmt=stmt.where(ASNBooking.id.in_(select(states.c.id).where(states.c.status==filter_value(request.args['status']))))
-    return action_destination((stmt.order_by(ASNBooking.id.asc() if request.args.get('order')=='oldest' else ASNBooking.id.desc())), 'asn', ASNBooking.id)
+        stmt=stmt.where(ASNBooking.id.in_(select(states.c.id).where(states.c.status==filter_value(args['status']))))
+    return action_destination((stmt.order_by(ASNBooking.id.asc() if args.get('order')=='oldest' else ASNBooking.id.desc())), 'asn', ASNBooking.id)
 @bp.get('/')
 def index():
     if request.args.get('_facets') == '1':
-        from SIERRA_HEALTHCARE.app.core.facets import Facet,choices,render_facets
-        display_statuses=tuple(value for state in STATUSES for value in (('Partially Delivered',state) if state=='Delivered' else (state,)))
-        return render_facets(lambda args:select(ASNBooking.id).where(False),
-            {'status':Facet(values=choices((value,value) for value in display_statuses))})
+        from SIERRA_HEALTHCARE.app.core.facets import Facet, render_facets
+        from .status import status_rows
+
+        def matching_statuses(args):
+            ids = listing(args).with_only_columns(ASNBooking.id).order_by(None)
+            states = status_rows(ids)
+            return select(states.c.status.label('value'), states.c.status.label('label')).distinct()
+
+        return render_facets(listing, {'status': Facet(query=matching_statuses)}, disable_jit=True)
     from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
     per_page = list_size()
     stmt=listing();total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))
@@ -230,5 +241,5 @@ def save_preferences():
 def export():
     from .export import workbook
     from SIERRA_HEALTHCARE.app.core.timezone import business_now
-    content=workbook(current_user,listing())
+    content=workbook(current_user,listing(),**_po_filters(request.args))
     return send_file(content,as_attachment=True,download_name='ASN_Export_'+business_now().strftime('%Y%m%d_%H%M%S')+'.xlsx')

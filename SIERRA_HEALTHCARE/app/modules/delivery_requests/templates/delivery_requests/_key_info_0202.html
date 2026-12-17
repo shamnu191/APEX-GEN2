@@ -7,6 +7,8 @@
     {% if request_summary.request_type != 'PRIVATE' or request_summary.po_references %}
     <div id="{{ summary_id }}-po" class="drq-information-field-0282"><dt>PO Number</dt><dd id="{{ summary_id }}-po-value" data-request-po-number>{{ request_summary.po_number }}</dd></div>
     {% endif %}
+    {% set origin = delivery_request.request if delivery_request.request is defined else delivery_request %}
+    {% include 'delivery_requests/_note_refs_0345.html' %}
     <div id="{{ summary_id }}-facility" class="drq-information-field-0282 drq-information-wide-0282"><dt>Facility Name</dt><dd id="{{ summary_id }}-facility-value" data-request-destination>{{ request_summary.hospital_destination }}</dd></div>
     <div id="{{ summary_id }}-location" class="drq-information-field-0282 drq-information-wide-0282"><dt>Delivery Location</dt><dd id="{{ summary_id }}-location-value" data-request-delivery-location>{{ request_summary.delivery_location }}</dd></div>
     {% if request_summary.request_type != 'PRIVATE' or request_summary.area != 'Not Recorded' %}
@@ -17,7 +19,7 @@
   <dl id="{{ summary_id }}-dates" class="drq-information-dates-0282">
     <div id="{{ summary_id }}-requested-delivery" class="drq-information-field-0282"><dt>Requested Delivery</dt><dd id="{{ summary_id }}-requested-delivery-value" data-requested-delivery-label>{{ timing.requested.label if timing.requested else 'Not Recorded' }}</dd></div>
     <div id="{{ summary_id }}-confirmed-delivery" class="drq-information-field-0282"><dt>{{ "ASN Delivery Date" if asn_reply else "Warehouse Confirmed Delivery" }}</dt><dd id="{{ summary_id }}-confirmed-delivery-value" data-confirmed-delivery-label>{% if asn_reply %}{{ asn_reply.lines[0].booking.delivery_date|upload_date if asn_reply.lines[0].booking.delivery_date else 'Not scheduled' }}{% else %}{{ timing.final.label if timing.final else 'Awaiting Confirmation' }}{% endif %}{% if timing.proposed and not timing.final %}<small>Proposed: {{ timing.proposed.label }} · awaiting finalization</small>{% endif %}</dd></div>
-    {% if request_summary.meals_box_size %}<div id="{{ summary_id }}-meals" class="drq-information-field-0282"><dt>{{ request_summary.meals_box_size_label|default('Meals / Box Size') }}</dt><dd id="{{ summary_id }}-meals-value">{{ request_summary.meals_box_size }}</dd></div>{% endif %}
+    {% if request_summary.meals_box_size and not origin.celiac_note_reference %}<div id="{{ summary_id }}-meals" class="drq-information-field-0282"><dt>{{ request_summary.meals_box_size_label|default('Meals / Box Size') }}</dt><dd id="{{ summary_id }}-meals-value">{{ request_summary.meals_box_size }}</dd></div>{% endif %}
     {% if not compact_preview|default(false) %}<div id="{{ summary_id }}-requester" class="drq-information-field-0282"><dt>Requested By</dt><dd id="{{ summary_id }}-requester-value">{{ delivery_request.requested_by.username if delivery_request.requested_by else 'Not Recorded' }}</dd></div>{% endif %}
   </dl>
   {% if timing.reason %}<p id="{{ summary_id }}-timing-reason" class="drq-information-note-0282"><strong>Delivery timing change:</strong> {{ timing.reason }}</p>{% endif %}

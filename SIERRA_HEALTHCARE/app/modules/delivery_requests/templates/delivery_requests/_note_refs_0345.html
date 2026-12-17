@@ -1,0 +1,5 @@
+{% set origin = delivery_request.request if delivery_request.request is defined else delivery_request %}
+{% if origin.celiac_note_reference %}
+  <div id="{{ summary_id }}-internal-po" class="drq-information-field-0282"><dt>Internal PO Number</dt><dd>{{ origin.celiac_internal_po }}</dd></div>
+  <div id="{{ summary_id }}-celiac-note" class="drq-information-field-0282"><dt>Delivery Note Number</dt><dd>{{ origin.celiac_note_reference }}</dd></div>
+{% endif %}

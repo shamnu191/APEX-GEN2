@@ -9,7 +9,7 @@
     if (window.ApexDispatchUI && !window.ApexDispatchUI.beforeNavigate(url)) return;
     if (root.querySelector('#ship-picks input[data-free]') &&
         [...root.querySelectorAll('#ship-picks input[data-free]')].some(input => input.value && input.value !== '0') &&
-        !window.confirm(root.dir === 'rtl' ? 'ترك الكميات غير المحفوظة؟' : 'Leave unsaved dispatch quantities?')) return;
+        !(await window.erpDiscard(root.dir === 'rtl' ? 'ترك الكميات غير المحفوظة؟' : 'Leave unsaved dispatch quantities?'))) return;
     busy = true;
     try { await window.ApexLifeFlow.navigate(url); } finally { busy = false; }
   }

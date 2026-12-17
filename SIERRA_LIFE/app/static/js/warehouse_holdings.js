@@ -194,8 +194,8 @@
       lockForm('whhCreate',!!state.pendingCreate,'whhCreateConfirm');$('whhCreateConfirm').textContent=state.pendingCreate?'Retry saved request':'Confirm Holding';open('whhCreate');loadCreateOptions();
     }catch(e){notice(e.message);}
   });
-  $('whhWarehouse').addEventListener('change',()=>{
-    if(state.draft.size && !window.confirm('Changing Warehouse clears this unsaved Holding draft. Continue?')){$('whhWarehouse').value=state.filters.warehouse_id || '';return;}
+  $('whhWarehouse').addEventListener('change',async ()=>{
+    if(state.draft.size && !(await window.erpDiscard('Changing Warehouse clears this unsaved Holding draft. Continue?'))){$('whhWarehouse').value=state.filters.warehouse_id || '';return;}
     state.draft.clear();renderDraft();state.epoch++;state.item=null;state.batch=null;placeholders();$('whhItems').replaceChildren(node('p','Press Search to load Items.'));$('whhItemsPager').replaceChildren();
     state.filters={warehouse_id:$('whhWarehouse').value};
   });

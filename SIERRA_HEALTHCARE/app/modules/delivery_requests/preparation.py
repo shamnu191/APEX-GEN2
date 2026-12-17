@@ -94,9 +94,15 @@ def _authorized_request(request_id, actor, *, lock=False, editable=True, extra_p
 
 def _remaining_snapshots(row, entry_ids):
     """Use the existing Sales PO formula and its request-aware booking guard."""
+    if row.celiac_note_id:
+        from types import SimpleNamespace
+        from ..celiac_notes.intake import limits
+        totals,_=limits(row)
+        return {i: SimpleNamespace(remaining_qty=totals[i]['remaining'],bookable_qty=totals[i]['available'],
+            note_booked=totals[i]['booked']) for i in entry_ids}
     from .quantity_eligibility import preparation_quantity_snapshots_by_line_ids
     return preparation_quantity_snapshots_by_line_ids(entry_ids,
-        exclude_offer_id=retained_offer_edit_id(row))
+        celiac_request_id=row.id if row.is_celiac else None, exclude_offer_id=retained_offer_edit_id(row))
 
 
 def _line_data(line, quantities, credits=None):
@@ -109,6 +115,7 @@ def _line_data(line, quantities, credits=None):
         "operations_order_id": str(entry.operations_order_id) if entry else None,
         "item_id": str(line.item_id), "item_name": item.item_name, "item_code": item.item_code,
         "nupco_code": item.nupco_code or "", "requested_qty": str(response_requested_quantity(line)), "original_requested_qty": str(line.requested_qty),
+        "note_booked": str(snapshot.note_booked) if hasattr(snapshot,'note_booked') else None,
         "remaining_qty": str(snapshot.remaining_qty) if snapshot is not None else ("0" if entry is not None else None),
         "remaining_eligible_qty": str(max(0, snapshot.bookable_qty + credit)) if snapshot is not None else ("0" if entry is not None else None),
         "po_number": entry.order.external_po_number if entry else "",
@@ -137,7 +144,18 @@ def _context_lines(row, actor, po_id=None):
     if po_locked:
         if po_id not in (None, "") and _quantity(po_id, "Celiac PO") != int(row.operations_order_id or 0):
             raise _error("The original requested PO lines are fixed. Requester correction is required before changing them.", status=409)
-        selected = {"id": str(row.operations_order_id), "po_number": row.operations_order.external_po_number}
+        from .celiac_selection import label
+        if row.celiac_hospital_id and not row.celiac_note_id:
+            from .celiac_quantities import _source_lines
+            source = _source_lines(row, row.operations_order_id, actor, lock=False,
+                                   entry_ids=[line.operations_entry_id for line in row.lines])
+            if {(entry.id, entry.item_id) for entry in source} != {
+                    (line.operations_entry_id, line.item_id) for line in row.lines}:
+                raise _error("The approved PO selection changed or closed. Return this request for correction before preparing stock.", status=409)
+        selected = {"id": str(row.operations_order_id),
+                    "po_number": label(row.operations_order.external_po_number, row.celiac_internal_po)}
+        if row.celiac_note_id:
+            selected['po_number'] += ' · Delivery Note ' + row.celiac_note_reference
         return _saved_context_lines(row), selected, True
     if po_id in (None, ""):
         return [], None, False

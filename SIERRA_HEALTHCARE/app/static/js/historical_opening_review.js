@@ -79,18 +79,18 @@
   $('openingFind').addEventListener('submit', event => { event.preventDefault(); searchPage = 1; task(findOpenings); });
   for (const [id, delta] of [['openingFindPrev', -1], ['openingFindNext', 1]]) $(id).addEventListener('click', () => task(async () => { searchPage += delta; await findOpenings(); }));
   for (const [id, delta] of [['openingInvoicePrev', -1], ['openingInvoiceNext', 1]]) $(id).addEventListener('click', () => task(async () => { invoicePage += delta; await loadInvoices(); }, true));
-  $('openingCorrect').addEventListener('click', () => {
-    if (!review || !window.confirm('Apply an audited correction to this opening snapshot? Existing Invoice Lines will not be edited.')) return;
+  $('openingCorrect').addEventListener('click', async () => {
+    if (!review || !(await window.erpConfirm({title:"Apply Correction",message:'Apply an audited correction to this opening snapshot? Existing Invoice Lines will not be edited.',confirmText:"Apply Correction"}))) return;
     task(async () => {
       await post(`/openings/${encodeURIComponent(review.id)}/correct`, {expected_version: review.version, remaining_qty: $('openingCorrectedRemaining').value,
         reason: $('openingRowReason').value, acknowledge_commitments: $('openingCorrectionAck').checked});
       await findOpenings(); await loadInvoices(); message('Opening corrected after dependency validation.', false, true);
     }, true);
   });
-  $('openingInvoiceRows').addEventListener('click', event => {
+  $('openingInvoiceRows').addEventListener('click', async event => {
     const button = event.target.closest('[data-reconcile]'); if (!button || button.disabled) return;
     const input = button.closest('tr').querySelector('input[data-match]');
-    if (!window.confirm('Confirm this real invoice quantity was already included in the historical opening?')) return;
+    if (!(await window.erpConfirm({title:"Confirm Inclusion",message:'Confirm this real invoice quantity was already included in the historical opening?',confirmText:"Confirm Inclusion"}))) return;
     task(async () => {
       await post(`/invoice-lines/${encodeURIComponent(button.dataset.reconcile)}/reconcile`, {matched_qty: input.value, reason: $('openingRowReason').value});
       await findOpenings(); await loadInvoices(); message('Real invoice overlap reconciled. No Invoice Lines were modified.', false, true);

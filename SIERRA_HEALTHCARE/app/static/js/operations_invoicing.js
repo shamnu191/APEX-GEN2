@@ -70,10 +70,10 @@
   function toast(message) { $('invoiceToast').textContent=message; $('invoiceToast').hidden=false; clearTimeout(toastTimer); toastTimer=setTimeout(()=>{$('invoiceToast').hidden=true;},4200); }
   const hasDraft = () => state.dirty||state.remarkDirty||state.reviewDirty;
   function markDirty() { root.dataset.unsavedChanges=String(state.busy||hasDraft()); }
-  function clearForNavigation() {
+  async function clearForNavigation() {
     if (state.busy||state.cardsSaving) return false;
-    if (hasDraft() && !window.confirm('Leave the unsaved invoice changes?')) return false;
-    state.dirty=state.remarkDirty=state.reviewDirty=false; state.workflowEditing=false; markDirty(); return true;
+    if (hasDraft() && !(await window.erpDiscard('Leave the unsaved invoice changes?'))) return false;
+    state.dirty=state.remarkDirty=state.reviewDirty=false; state.workflowEditing=false; markDirty(); window.ApexWorkspaceSwitch?.markClean(root); return true;
   }
   function snapshotDraft() {
     return {workflowEditing:state.workflowEditing,workflow: Object.fromEntries([...$('invoiceDetail').querySelectorAll('[data-workflow-field]')].filter(el=>state.dirty&&el.value!==workflowBaseline.get(el.dataset.workflowField)).map(el=>[el.dataset.workflowField,el.value])),
@@ -197,7 +197,7 @@
     if(state.viewLoading)return;
     if(key!=='all'&&!operations.some(op=>op.key===key))return;
     if(key===state.sublist){if(selected)await selectInvoice(selected);return;}
-    if(!clearForNavigation())return;
+    if(!(await clearForNavigation()))return;
     clearTimeout(searchTimer);rememberView();const serial=++state.viewRequest;
     state.viewLoading=true;root.inert=true;root.setAttribute('aria-busy','true');
     try{
@@ -617,7 +617,7 @@
     ++state.detailRequest;detailController?.abort();clearDetailSections();state.invoice=null;state.selected=null;state.outsideView=false;state.workflowEditing=false;const host=$('invoiceDetail');host.dataset.previewRecord='';host.removeAttribute('aria-busy');host.innerHTML='<p class="aw-empty">Select an invoice to view its documents and workflow.</p>';window.ApexEmptyPreviews?.scan();syncLocation();renderRecords();
   }
   async function selectInvoice(id,{ask=true}={}) {
-    id=String(id);if(state.busy||ask&&!clearForNavigation())return;
+    id=String(id);if(state.busy||ask&&!(await clearForNavigation()))return;
     const serial=++state.detailRequest;detailController?.abort();clearDetailSections();detailController=new AbortController();state.selected=id;state.invoice=null;state.outsideView=false;state.workflowEditing=false;
     $('invoiceDetail').dataset.previewRecord=id;$('invoiceDetail').setAttribute('aria-busy','true');$('invoiceDetail').innerHTML=skeleton();renderRecords();syncLocation();
     try {
@@ -1213,12 +1213,12 @@
   function scheduleFit() {if(!resizeQueued){resizeQueued=true;requestAnimationFrame(fitPanels);}}
   let amendmentDirty=false;
   function amendmentContext(){return {type:'apex:invoice-amendment-context',invoice_id:String(state.invoice?.id||''),sublist:state.sublist,view_filters:Object.fromEntries(query()),visible_ids:state.items.map(row=>String(row.id))};}
-  function openAmendment(control){
-    if(state.busy||control.disabled||!state.invoice||!clearForNavigation())return;
+  async function openAmendment(control){
+    if(state.busy||control.disabled||!state.invoice||!(await clearForNavigation()))return;
     const path=new URL(control.href,location.origin);path.searchParams.set('embedded','1');amendmentDirty=false;
     $('invoiceAmendDialogTitle').textContent='Amend Invoice · '+state.invoice.invoice_number;$('invoiceAmendFrame').src=path.pathname+path.search;$('invoiceAmendDialog').showModal();
   }
-  function closeAmendment(){if(amendmentDirty&&!window.confirm('Close without confirming this invoice amendment?'))return;$('invoiceAmendDialog').close();$('invoiceAmendFrame').src='about:blank';amendmentDirty=false;$('invoiceOpenAmendment')?.focus({preventScroll:true});}
+  async function closeAmendment(){if(amendmentDirty&&!(await window.erpDiscard('Close without confirming this invoice amendment?')))return;$('invoiceAmendDialog').close();$('invoiceAmendFrame').src='about:blank';amendmentDirty=false;$('invoiceOpenAmendment')?.focus({preventScroll:true});}
   $('invoiceAmendDialogClose').addEventListener('click',closeAmendment);$('invoiceAmendDialog').addEventListener('cancel',event=>{event.preventDefault();closeAmendment();});
   $('invoiceAmendFrame').addEventListener('load',()=>{if($('invoiceAmendDialog').open)$('invoiceAmendFrame').contentWindow.postMessage(amendmentContext(),location.origin);});
   window.addEventListener('message',event=>{
@@ -1253,7 +1253,7 @@
   });
   renderNavigation();
   for(const field of filters.elements){if(field.name&&initial.has(field.name))field.value=initial.get(field.name);}
-  filters.addEventListener('submit',event=>{event.preventDefault();clearTimeout(searchTimer);if(!clearForNavigation())return;commitFilters();state.page=1;emptyDetail();loadList();});
+  filters.addEventListener('submit',async event=>{event.preventDefault();clearTimeout(searchTimer);if(!(await clearForNavigation()))return;commitFilters();state.page=1;emptyDetail();loadList();});
   filters.addEventListener('change',event=>{if(event.target.matches('select,[data-invoice-option],[data-business-date]')&&!state.busy){const field=event.target;if(filterChoices.get(field.name)?.has(field.value))dependentSelections.set(field.name,field.value);else if(field.matches('[data-invoice-option]'))dependentSelections.delete(field.name);clearTimeout(optionTimer);state.filterOptionsKey=filterOptionsQuery().toString();invalidateFilterOptions();void loadFilterOptions({force:true});}});
   filters.addEventListener('focusin',event=>{if(event.target.matches('[data-invoice-option]')&&!state.listLoading)void loadFilterOptions({kind:event.target.dataset.invoiceOption,term:event.target.value});});
   filters.addEventListener('input',event=>{
@@ -1272,7 +1272,7 @@
     const section=event.target.dataset.invoiceSecondary;
     if(section&&event.target.open)void loadDetailSection(section);
   },true);
-  root.addEventListener('click',event=>{
+  root.addEventListener('click',async event=>{
     const registerReturn=event.target.closest('[data-invoice-return-register]');
     if(registerReturn&&event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();event.stopPropagation();void returnToRegister();return;}
     const fullDetail=event.target.closest('[data-invoice-full-detail]');
@@ -1305,9 +1305,9 @@
     const secondaryRetry=event.target.closest('[data-iv-secondary-retry]');if(secondaryRetry){const kind=secondaryRetry.dataset.ivSecondaryRetry;if(kind==='summary')void loadSummary({force:true});else if(kind==='filters')void loadFilterOptions({force:true});else void loadDetailSection(kind.replace('_more',''),{more:kind.endsWith('_more')});return;}
     if(event.target.closest('[data-invoice-history-more]')){void loadDetailSection('history',{more:true});return;}
     const record=event.target.closest('[data-invoice-id]');if(record){selectInvoice(record.dataset.invoiceId);return;}
-    const fullRecord=event.target.closest('[data-invoice-full-id]');if(fullRecord){if(!clearForNavigation())return;state.full=false;setView();selectInvoice(fullRecord.dataset.invoiceFullId,{ask:false});return;}
-    const page=event.target.closest('[data-iv-page]');if(page&&!page.disabled){if(!clearForNavigation())return;state.page=Number(page.dataset.ivPage);emptyDetail();loadList();return;}
-    const queue=event.target.closest('[data-iv-queue]');if(queue){if(!clearForNavigation())return;state.queue=queue.dataset.ivQueue;state.page=1;emptyDetail();loadList();return;}
+    const fullRecord=event.target.closest('[data-invoice-full-id]');if(fullRecord){if(!(await clearForNavigation()))return;state.full=false;setView();selectInvoice(fullRecord.dataset.invoiceFullId,{ask:false});return;}
+    const page=event.target.closest('[data-iv-page]');if(page&&!page.disabled){if(!(await clearForNavigation()))return;state.page=Number(page.dataset.ivPage);emptyDetail();loadList();return;}
+    const queue=event.target.closest('[data-iv-queue]');if(queue){if(!(await clearForNavigation()))return;state.queue=queue.dataset.ivQueue;state.page=1;emptyDetail();loadList();return;}
     const receipt=event.target.closest('[data-iv-gr]');if(receipt){saveGR(receipt.dataset.ivGr);return;}
     const remove=event.target.closest('[data-remove-card-field]');if(remove){const i=Number(remove.dataset.removeCardField);state.cardDraft.fields.splice(i,1);state.cardDraft.column_widths.splice(i,1);renderCardEditor();return;}
     if(event.target.closest('[data-iv-retry]')){loadList({initialLoad:true});return;}
@@ -1319,7 +1319,7 @@
     const remarkEdit=event.target.closest('[data-edit-remark-id]');if(remarkEdit){openRemarkDialog(remarkEdit.dataset.editRemarkId);return;}
     if(event.target.id==='invoiceRefreshRemarks'){void refreshRemarks();return;}
     const remarkRemoval=event.target.closest('[data-remove-remark-id]');if(remarkRemoval){openRemarkRemoval(remarkRemoval.dataset.removeRemarkId);return;}
-    const link=event.target.closest('a');if(link&&(state.busy||hasDraft())&&!clearForNavigation())event.preventDefault();
+    const link=event.target.closest('a');if(link&&(state.busy||hasDraft())){event.preventDefault();if(await clearForNavigation())location.assign(link.href);}
   });
   root.addEventListener('input',event=>{
     if(event.target.matches('[data-workflow-field],#invoiceWorkflowReason')){
@@ -1357,14 +1357,14 @@
     }
     if(el.matches('[data-workflow-field]')){syncReferenceDraft();correctionVisibility();}
   });
-  root.addEventListener('keydown',event=>{
+  root.addEventListener('keydown',async event=>{
     if(event.key==='Enter'&&event.target.matches('[data-iv-page-size]')){
-      event.preventDefault();const n=Number(event.target.value);if(!event.target.reportValidity()||!Number.isInteger(n)||n<1||n>500)return;if(!clearForNavigation())return;state.perPage=n;state.page=1;emptyDetail();loadList();
+      event.preventDefault();const n=Number(event.target.value);if(!event.target.reportValidity()||!Number.isInteger(n)||n<1||n>500)return;if(!(await clearForNavigation()))return;state.perPage=n;state.page=1;emptyDetail();loadList();
     }
   });
   $('invoiceViewSwitch').addEventListener('click',()=>{if(state.busy||state.viewLoading)return;state.full=!state.full;setView();syncLocation();scheduleFit();rememberView();if(state.full){$('invoiceFullTable').innerHTML=skeleton();void loadList();}else renderFull();});
-  $('invoiceClearFilters').addEventListener('click',()=>{
-    if(!clearForNavigation())return;
+  $('invoiceClearFilters').addEventListener('click',async ()=>{
+    if(!(await clearForNavigation()))return;
     filters.reset();commitFilters();state.actionRequired='';
     const actionField=filters.elements.namedItem('action_required');if(actionField)actionField.value='';
     state.queue='all';state.page=1;emptyDetail();
@@ -1498,7 +1498,7 @@
     try{await mutate(deletionOnly?'delete_template':'cancellations_template',payload,{closeCancel:true,keepWorkflow:false,keepReview:false});}
     catch(error){errorAt('invoiceCancelError',error.message);$('invoiceCancelConfirm').disabled=false;}
   });
-  window.addEventListener('beforeunload',event=>{if(state.busy||hasDraft()){event.preventDefault();event.returnValue='';}});
+  window.addEventListener('beforeunload',event=>{if(!window.ApexTabs&&(state.busy||hasDraft())){event.preventDefault();event.returnValue='';}});
   window.addEventListener('popstate',()=>{
     const [start,end]=String(config.urls.full_detail_template).split('{id}'),path=location.pathname;
     const id=path.startsWith(start)&&path.endsWith(end)?path.slice(start.length,path.length-end.length):'';

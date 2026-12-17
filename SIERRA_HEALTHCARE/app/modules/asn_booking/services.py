@@ -71,8 +71,23 @@ def visible_bookings(user,asn_id,*,fresh=False,booking_ids=None):
         selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.location).joinedload(Location.warehouse))
     return list(db.session.scalars(stmt.order_by(OperationsBooking.id).execution_options(populate_existing=fresh)))
 
-def visible_header_statement(user):
+def exact_po_terms(po_number='', po_line=''):
+    # These business identifiers are text. Both predicates bind to a single
+    # visible booking and its canonical order line, including multi-PO ASNs.
+    number, line = (str(value or '').strip() for value in (po_number, po_line))
+    terms = []
+    if number:
+        terms.append(OperationsOrder.external_po_number == number)
+    if line:
+        terms.append(OperationsOrderLine.line_number == line)
+    return terms
+
+
+def visible_header_statement(user, *, po_number='', po_line=''):
     stmt=select(OperationsBooking.booking_header_id).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id)
+    terms = exact_po_terms(po_number, po_line)
+    if terms:
+        stmt = stmt.join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id).where(*terms)
     scope=line_visibility_predicate(user)
     if scope is not None:stmt=stmt.where(scope)
     return select(ASNBooking).where(ASNBooking.id.in_(stmt)).options(selectinload(ASNBooking.header))

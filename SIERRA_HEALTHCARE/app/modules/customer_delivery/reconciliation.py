@@ -1052,6 +1052,8 @@ def _apply(user, plan, line_id_map, reason, *, amendment_invoice_id=None):
     if not plan['groups']:
         return {'correction_id': None, 'affected_invoice_ids': [], 'affected_note_ids': [], 'affected_transfer_ids': []}
     state = plan['state']
+    from ..celiac_notes.source import require_independent
+    require_independent(plan['affected_invoice_ids'])
     correction = DeliveryConnectionCorrection(correction_ref=next_serial_reference('DCC'), scope_kind=state['scope'],
         invoice_id=state['scope_id'] if state['scope'] == 'INVOICE' else None,
         transfer_out_id=state['scope_id'] if state['scope'] == 'TRANSFER_OUT' else None,

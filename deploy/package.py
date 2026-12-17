@@ -10,15 +10,46 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
-    'docs/RELEASE_0343_COMPAT.md',
+    'docs/RELEASE_0346.md',
     'apex_runtime/evolution.py','apex_runtime/proof.py','apex_runtime/release.py',
     'apex_runtime/database.py','apex_runtime/migration_integrity.py','apex_runtime/readiness.py',
     'apex_runtime/configuration.py','apex_runtime/application.py','apex_runtime/intercompany_signal.py',
     '.gitattributes','README.md','START_HERE.md',
-    'apex_runtime/rollback_protection.py',
+    'docs/RELEASE_0345.md',
+    'SIERRA_HEALTHCARE/app/static/css/celiac_notes.css',
+    'SIERRA_HEALTHCARE/app/static/js/celiac_notes.js',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/_note_refs_0345.html',
+    'SIERRA_HEALTHCARE/app/templates/components/aurora_dialog.html',
+    'SIERRA_HEALTHCARE/app/templates/components/loading_theme.html',
+    'SIERRA_LIFE/app/templates/components/aurora_dialog.html',
+    'SIERRA_LIFE/app/templates/components/loading_theme.html',
+    'SIERRA_HEALTHCARE/app/modules/celiac_notes/__init__.py',
+    'SIERRA_HEALTHCARE/app/modules/celiac_notes/intake.py',
+    'SIERRA_HEALTHCARE/app/modules/celiac_notes/ledger.py',
+    'SIERRA_HEALTHCARE/app/modules/celiac_notes/models.py',
+    'SIERRA_HEALTHCARE/app/modules/celiac_notes/routes.py',
+    'SIERRA_HEALTHCARE/app/modules/celiac_notes/source.py',
+    'SIERRA_HEALTHCARE/app/modules/celiac_notes/templates/celiac_notes/index.html',
+    'SIERRA_HEALTHCARE/migrations/versions/20261217_0345_notes.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261217_0345_notes.py',
     'deploy/app.yaml','deploy/app_spec.py','deploy/app_spec.schema.json','deploy/predeploy_gate.py',
     'DIGITALOCEAN_DEPLOY.md','docs/RELEASE_0337.md','docs/RELEASE_0338.md','docs/RELEASE_0339.md','docs/RELEASE_0340.md','docs/RELEASE_0341.md',
-    'docs/RELEASE_0342.md','docs/RELEASE_0343.md',
+    'docs/RELEASE_0342.md','docs/RELEASE_0343.md','docs/RELEASE_0344.md',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/hospital_master.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/celiac_selection.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/celiac_hospitals.html',
+    'SIERRA_HEALTHCARE/app/modules/damage_samples/models.py',
+    'SIERRA_HEALTHCARE/app/modules/damage_samples/routes.py',
+    'SIERRA_HEALTHCARE/app/modules/damage_samples/services.py',
+    'SIERRA_HEALTHCARE/app/modules/damage_samples/templates/damage_samples/index.html',
+    'SIERRA_HEALTHCARE/app/static/js/damage_samples.js',
+    'SIERRA_HEALTHCARE/app/static/js/celiac_delivery.js',
+    'SIERRA_HEALTHCARE/app/static/js/warehouse_celiac_holding_0290.js',
+    'SIERRA_HEALTHCARE/app/static/js/operations_holdings.js',
+    'SIERRA_HEALTHCARE/app/modules/asn_booking/templates/asn_booking/index.html',
+    'SIERRA_HEALTHCARE/migrations/versions/20261217_0344_inventory.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261217_0344_inventory.py',
+    'SIERRA_LIFE/migrations_life/versions/life_0050_remarks.py',
     'SIERRA_HEALTHCARE/app/modules/warehouse_stock_holdings/picking_pdf.py',
     'SIERRA_HEALTHCARE/app/modules/delivery_requests/warehouse_queue.py',
     'SIERRA_HEALTHCARE/app/modules/delivery_requests/pending_celiac_excel.py',
@@ -37,7 +68,7 @@ REQUIRED.update(f'{workspace}/app/{asset}' for workspace in ('SIERRA_HEALTHCARE'
     'templates/components/module_loading.html', 'templates/components/loading_start.html',
     'templates/components/module_loading_bootstrap.html', 'static/css/module_loading.css',
     'static/js/module_loading.js', 'static/js/workspace_tabs.js', 'static/js/workspace_host.js',
-    'static/js/tab_activity.js', 'static/js/workspace_storage.js', 'static/js/internal_views.js',
+    'static/js/workspace_switch.js','static/js/stock_adjustment.js','static/js/tab_activity.js', 'static/js/workspace_storage.js', 'static/js/internal_views.js',
     'static/js/explicit_results.js', 'templates/layouts/base.html', 'core/quick_modules.py',
     'static/js/initial_render.js', 'templates/components/activity_panels.html',
     'static/js/notifications.js', 'modules/notifications/templates/notifications/list.html',
@@ -76,9 +107,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0343_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0346_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0343_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0346_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

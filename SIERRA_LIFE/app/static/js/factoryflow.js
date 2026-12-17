@@ -59,7 +59,7 @@
   root.addEventListener('wheel',e=>{if(e.target.matches('input[type=number]')&&e.target===document.activeElement)e.target.blur()},{passive:true});
   root.addEventListener('submit', e=>{
     const message=e.submitter?.dataset.ffConfirm || e.target.dataset.ffConfirm;
-    if(!e.defaultPrevented && message && !window.confirm(message))e.preventDefault();
+    if(message) window.erpReviewSubmit(e,message);
   });
   const region=byId('ff-watch');
   if (!region) return;

@@ -1889,6 +1889,8 @@ def cancel_invoice(user,invoice_id,payload):
             raise InvoiceValidationError('This confirmation token was already used for a different cancellation.')
         invoice._cancellation_replayed=True
         return invoice
+    from ..celiac_notes.source import require_independent
+    require_independent([invoice.id])
     if invoice.is_deleted:raise InvoiceValidationError('This invoice has already been marked Deleted and remains read-only.')
     if payload['expected_version']!=invoice.workflow_version:raise InvoiceValidationError('Invoice quantities changed in another session. Refresh the cancellation dialog.')
     if invoice.status=='CANCELLED' or not any(l.effective_qty for l in lines):raise InvoiceValidationError('The invoice is fully cancelled; there is no quantity left to cancel.')

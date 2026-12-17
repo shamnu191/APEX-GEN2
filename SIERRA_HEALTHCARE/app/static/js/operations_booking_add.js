@@ -83,6 +83,15 @@
   const setStep=(step,{scroll=true}={})=>{currentStep=Math.max(1,Math.min(3,Number(step)||1));const target=currentStep===1?step1:currentStep===2?linesSection:infoSection;[step1,linesSection,infoSection].forEach((section)=>{if(section)section.hidden=section!==target;});if(target&&scroll)target.scrollIntoView({block:'start',behavior:'smooth'});};
 
   const draftPayload=()=>({version:2,selectedPo,remarks:String(remarks?.value||''),step:currentStep,rows:Object.fromEntries(rows().map((row)=>{const id=rowId(row);return[String(id),{selected:Boolean(row.querySelector('[data-book-select]')?.checked),qty:row.querySelector('[data-book-qty]')?.value||'',remarks:row.querySelector('[data-book-remarks]')?.value||'',delivery_date:row.querySelector('[data-book-delivery]')?.value||'',allocation:allocations.get(id)||null}];}))});
+
+  // Track the booking itself, not PO lookup, page position or step number.
+  const draftScope=lineBody.closest('.internal-detail-page') || lineBody.closest('main') || lineBody;
+  window.ApexWorkspaceSwitch?.trackDraft(draftScope,()=>{
+    const {rows, remarks}=draftPayload();
+    return {remarks, selected:Object.entries(rows).filter(([,row])=>row.selected)};
+  });
+  const cleanBooking=()=>window.ApexWorkspaceSwitch?.markClean(draftScope);
+  const bookingChanged=()=>window.ApexWorkspaceSwitch?.hasUnsavedChanges() ?? dirty;
   const persistDraft=()=>window.ApexWorkspaceStorage.session.setItem(DRAFT_KEY,JSON.stringify(draftPayload()));
   const readDraft=()=>{try{return JSON.parse(window.ApexWorkspaceStorage.session.getItem(DRAFT_KEY)||'null');}catch(_){return null;}};
   const clearDraft=()=>window.ApexWorkspaceStorage.session.removeItem(DRAFT_KEY);
@@ -95,7 +104,7 @@
     const id=rowId(row);let url=String(cfg.allocateUrl||'').replace(/\/0$/,`/${id}`);const target=new URL(url,location.origin);target.searchParams.set('qty',String(qty));
     // Controlled Book Quantity -> Allocation navigation. The draft is already persisted,
     // so do not show the browser's generic 'Leave site?' warning for this workflow.
-    internalAllocationNavigation=true;
+    internalAllocationNavigation=true;cleanBooking();
     location.assign(target.toString());
   };
 
@@ -131,8 +140,19 @@
 
   document.querySelector('[data-booking-section-next="2"]')?.addEventListener('click',()=>{if(!selectedPo){showError('Select and validate an Operations PO first.');return;}showError('');setStep(2);});document.querySelector('[data-booking-section-back="1"]')?.addEventListener('click',()=>setStep(1));document.querySelector('[data-booking-section-next="3"]')?.addEventListener('click',()=>{if(validateSelectedLines()){if(infoSection)infoSection.hidden=false;setStep(3);}});document.querySelector('[data-booking-section-back="2"]')?.addEventListener('click',()=>setStep(2));
 
-  const save=async()=>{showError('');if(!selectedPo)return showError('Select and validate an Operations PO first.');const remarksText=String(remarks?.value||'').trim();const selected=selectedRows();if(!selected.length)return showError('Select at least one Booking Line.');let lines;try{lines=selected.map(collectSelected);}catch(error){return showError(error.message);}saving=true;saveButtons.forEach((button)=>{button.disabled=true;button.dataset.originalText=button.textContent;button.textContent='Saving…';});try{const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({po_number:selectedPo,remarks:remarksText,lines})});dirty=false;clearDraft();window.ApexWorkspaceStorage.session.setItem('erpOpsBookingSuccess',data.message||`${data.booking_ref||'Booking'} created successfully.`);location.assign(cfg.backUrl);}catch(error){saving=false;showError(error.message);saveButtons.forEach((button)=>{button.textContent=button.dataset.originalText||'Save Booking';});refreshSelection();}};
-  saveButtons.forEach((button)=>button.addEventListener('click',save));backLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(!dirty||saving||internalAllocationNavigation){if(!dirty)clearDraft();return;}event.preventDefault();if(await window.erpConfirm({title:'Unsaved Booking Changes',message:'Leaving this page will discard the current Booking draft.',confirmText:'Discard & Continue',cancelText:'Stay Here',danger:true})){clearDraft();location.assign(link.href);}}));/* No native beforeunload: allocation navigation intentionally preserves and restores the Booking draft. */
+  // A network retry keeps its key. Editing the submission or opening a new
+  // booking creates an independent action against the same PO.
+  let bookingAttempt;
+  const bookingBody = payload => {
+    const values = JSON.stringify(payload);
+    if (bookingAttempt?.values !== values) {
+      const key = crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,'0')).join('');
+      bookingAttempt = {values, key};
+    }
+    return JSON.stringify({...payload, request_key:bookingAttempt.key});
+  };
+  const save=async()=>{if(saving)return;showError('');if(!selectedPo)return showError('Select and validate an Operations PO first.');const remarksText=String(remarks?.value||'').trim();const selected=selectedRows();if(!selected.length)return showError('Select at least one Booking Line.');let lines;try{lines=selected.map(collectSelected);}catch(error){return showError(error.message);}saving=true;saveButtons.forEach((button)=>{button.disabled=true;button.dataset.originalText=button.textContent;button.textContent='Saving…';});try{const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:bookingBody({po_number:selectedPo,remarks:remarksText,lines})});dirty=false;cleanBooking();clearDraft();window.ApexWorkspaceStorage.session.setItem('erpOpsBookingSuccess',data.message||`${data.booking_ref||'Booking'} created successfully.`);location.assign(cfg.backUrl);}catch(error){saving=false;showError(error.message);saveButtons.forEach((button)=>{button.textContent=button.dataset.originalText||'Save Booking';});refreshSelection();}};
+  saveButtons.forEach((button)=>button.addEventListener('click',save));backLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(saving||internalAllocationNavigation)return;if(!bookingChanged()){clearDraft();return;}event.preventDefault();if(await window.erpConfirm({title:'Unsaved Booking Changes',message:'Leaving this page will discard the current Booking draft.',confirmText:'Discard & Continue',cancelText:'Stay Here',danger:true})){clearDraft();cleanBooking();location.assign(link.href);}}));/* No native beforeunload: allocation navigation intentionally preserves and restores the Booking draft. */
 
   const restoreDraft=async()=>{const params=new URLSearchParams(location.search);if(params.get('restore')!=='1')return false;const draft=readDraft();if(!draft?.selectedPo)return false;restoring=true;try{await loadPoLines(draft.selectedPo);remarks.value=draft.remarks||'';for(const row of rows()){const state=draft.rows?.[String(rowId(row))];if(!state)continue;const box=row.querySelector('[data-book-select]');box.checked=Boolean(state.selected);refreshSelection();if(state.selected){row.querySelector('[data-book-qty]').value=state.qty||'';row.querySelector('[data-book-remarks]').value=state.remarks||'';row.querySelector('[data-book-delivery]').value=state.delivery_date||'';if(state.allocation)allocations.set(rowId(row),state.allocation);allocationSummary(row);}}refreshSelection();setStep(Number(draft.step)||2,{scroll:false});dirty=true;const target=params.get('line');if(target){const row=lineBody.querySelector(`[data-operations-entry-id="${CSS.escape(target)}"]`);row?.scrollIntoView({block:'center'});}const prepared=window.ApexWorkspaceStorage.session.getItem('erpOpsBookingAllocationPrepared');if(prepared){window.ApexWorkspaceStorage.session.removeItem('erpOpsBookingAllocationPrepared');showError(prepared);setTimeout(()=>showError(''),3200);}history.replaceState({},'',cfg.allocateUrl?location.pathname:location.pathname);return true;}catch(error){showError(error.message);return false;}finally{restoring=false;}};
 

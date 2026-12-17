@@ -23,7 +23,8 @@ BOOKED_COLUMN = HEADERS.index('Booked Qty')
 ALLOCATION_COLUMN = HEADERS.index('Allocation Status')
 
 
-def rows_statement(user, listing):
+def rows_statement(user, listing, *, po_number='', po_line=''):
+    from .services import exact_po_terms
     ids=listing.with_only_columns(ASNBooking.id).order_by(None)
     positions=booking_positions_statement(user, booking_ids=select(B.id).where(B.booking_header_id.in_(ids))).subquery('asn_export_positions')
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import source_invoice_rows_subquery
@@ -42,14 +43,14 @@ def rows_statement(user, listing):
         .outerjoin(positions,positions.c.booking_id==B.id)
         .outerjoin(InventoryReceipt,InventoryReceipt.id==positions.c.receipt_id)
         .outerjoin(Location,Location.id==positions.c.location_id).outerjoin(Warehouse,Warehouse.id==Location.warehouse_id)
-        .where(ASNBooking.id.in_(ids)))
+        .where(ASNBooking.id.in_(ids), *exact_po_terms(po_number, po_line)))
     scope=line_visibility_predicate(user)
     if scope is not None:stmt=stmt.where(scope)
     # Preserve header order from the list, then exact canonical line/source identity.
     return stmt.order_by(*listing._order_by_clauses,B.id,positions.c.position_id)
 
 
-def workbook(user, listing):
+def workbook(user, listing, **filters):
     book=Workbook(write_only=True)
     sheets=[book.create_sheet('ASN Summary'),book.create_sheet('ASN Batch Details')]
     counts=[1,1]
@@ -79,7 +80,7 @@ def workbook(user, listing):
         append(sheet,headers,True)
     previous=None;summary=None;total=0
     # One server cursor / statement snapshot: no second read can race allocation edits.
-    for row in db.session.execute(rows_statement(user,listing).execution_options(yield_per=1000)).mappings():
+    for row in db.session.execute(rows_statement(user,listing,**filters).execution_options(yield_per=1000)).mappings():
         if row['booking_id']!=previous:
             if summary is not None:
                 summary[BOOKED_COLUMN]=total;summary[ALLOCATION_COLUMN]='Allocated' if total else 'Not Allocated'

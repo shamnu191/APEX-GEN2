@@ -1,0 +1,197 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Damage and Samples · {{ app_name }}{% endblock %}
+{% block page_heading %}Damage and Samples{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/workflow0216.css') }}">
+{% endblock %}
+{% block content %}
+{% set home = 'damage_samples.index' %}
+<section class="wf-page" id="inventory-damage-samples" data-view="{{ mode }}" data-request="{{ record.id if record else '' }}">
+  <header class="wf-top">
+    <div><p class="eyebrow">Inventory</p><h1>Damage and Samples</h1></div>
+    {% if mode != 'register' or pending %}<a class="btn btn-ghost" id="ds-back" href="{{ url_for(home) }}">All records</a>
+    {% elif can_edit %}<a class="btn btn-primary" id="ds-new" href="{{ url_for(home, new=1) }}">Create New Record</a>{% endif %}
+  </header>
+  {% if mode=='choose' %}
+  <form method="get" action="{{ url_for(home) }}" id="ds-choices" class="wf-fields">
+    <input type="hidden" name="new" value="1">
+    <label for="ds-type">Type
+      <select id="ds-type" name="kind" required aria-describedby="ds-type-hint">
+        <option value="" selected disabled>Choose a type</option>
+        <option id="ds-damage" value="DAMAGE">Damage</option>
+        <option id="ds-samples" value="SAMPLES">Samples</option>
+      </select>
+    </label>
+    <div class="wf-toolbar"><button type="submit" class="btn btn-primary" id="ds-next">Select item</button></div>
+  </form>
+  <p id="ds-type-hint" class="wf-note">Damage requires a destruction form serial number and deducts stock on confirmation. Samples deduct stock after approval.</p>
+  {% endif %}
+  {% if kind %}
+  <nav class="wf-toolbar" aria-label="Record entry">
+    <a class="btn btn-ghost" id="ds-choose" href="{{ url_for(home,new=1) }}">{{ kind|title }}</a>
+    <a class="btn {{ 'btn-primary' if mode=='items' else 'btn-ghost' }}" id="ds-items-back" href="{{ url_for(home,new=1,kind=kind) }}">Select item</a>
+    {% if item %}
+    <a class="btn {{ 'btn-primary' if mode=='batches' else 'btn-ghost' }}" id="ds-batches-back" href="{{ url_for(home,new=1,kind=kind,item=item.id) }}">Select batch</a>
+    {% endif %}
+  </nav>
+  {% endif %}
+  {% if item %}<h2>{{ item.item_name }} <span class="wf-badge">{{ item.item_code }}</span></h2>{% endif %}
+  {% if mode in ('register','items','batches') %}
+  <form method="get" class="wf-fields" id="ds-search">
+    {% if mode=='register' %}
+    {% if pending %}<input type="hidden" name="action_required" value="damage_samples.approval"><strong>My pending approvals</strong>
+    {% else %}<label>Status<select name="status" id="ds-status"><option value="">All records</option>
+      {% for key, label in labels.items() %}<option value="{{ key }}"{% if key==status %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></label>{% endif %}
+    {% else %}
+    <input type="hidden" name="new" value="1"><input type="hidden" name="kind" value="{{ kind }}">
+    {% if item %}<input type="hidden" name="item" value="{{ item.id }}">{% endif %}
+    {% endif %}
+    <label>Search<input name="q" id="ds-query" value="{{ q }}" maxlength="150"
+      placeholder="{{ 'Item or code' if mode=='items' else 'Batch or receipt' if mode=='batches' else 'Reference, serial, item or requester' }}"></label>
+    <div class="wf-toolbar"><button id="ds-search-go" class="btn btn-secondary" type="submit">Search</button></div>
+  </form>
+  <div class="wf-scroll">
+    <table id="ds-{{ mode }}" class="wf-table"><thead><tr>
+    {% if mode=='register' %}<th>Reference</th><th>Type</th><th>Date</th><th>Requested by</th><th>Item</th><th>Qty</th><th>Status</th>
+    {% elif mode=='items' %}<th>Item code</th><th>Item name</th>
+    {% else %}<th>Batch</th><th>Receipt</th><th>MFG</th><th>EXP</th>{% endif %}<th>Action</th>
+    </tr></thead><tbody>
+    {% for row in rows %}
+      {% set entry = row[0] %}
+      <tr id="ds-{{ mode }}-{{ entry.id }}">
+      {% if mode=='register' %}
+      <td><strong>{{ entry.reference }}</strong>{% if entry.serial_number %}<small>Form {{ entry.serial_number }}</small>{% endif %}</td>
+      <td>{{ entry.kind|title }}</td><td>{{ stamp(entry.created_at) }}</td><td>{{ row.username }}</td>
+      <td>{{ row.item_name }}<small>{{ row.item_code }}</small></td><td>{{ entry.qty }} {{ entry.uom }}</td>
+      <td><span class="wf-badge" data-status="{{ labels[entry.status] }}">{{ labels[entry.status] }}</span></td>
+      <td><a class="btn btn-row-action" href="{{ url_for('damage_samples.detail',record_id=entry.id) }}">Open</a></td>
+      {% elif mode=='items' %}
+      <td>{{ entry.item_code }}</td><td>{{ entry.item_name }}</td>
+      <td><a class="btn btn-row-action" href="{{ url_for(home,new=1,kind=kind,item=entry.id) }}">Select</a></td>
+      {% else %}
+      <td>{{ entry.batch }}</td><td>{{ entry.inventory_ref }}<small>Receipt #{{ entry.id }}</small></td>
+      <td>{{ entry.mfg_date or '—' }}</td><td>{{ entry.exp_date or '—' }}</td>
+      <td><a class="btn btn-row-action" href="{{ url_for(home,new=1,kind=kind,item=item.id,receipt=entry.id) }}">Review locations</a></td>
+      {% endif %}
+      </tr>
+    {% else %}<tr><td colspan="8">{{ 'No records found.' if mode=='register' else 'No eligible records found.' }}</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+  <nav class="wf-toolbar" aria-label="Results">
+    {% if previous %}<a class="btn btn-ghost" href="{{ previous }}">Previous</a>{% endif %}
+    <span class="wf-note">Page {{ page }}</span>
+    {% if more %}<a class="btn btn-ghost" href="{{ more }}">Next</a>{% endif %}
+  </nav>
+  {% elif mode in ('damage','sample') %}
+  <form id="ds-entry" method="post" action="{{ url_for('damage_samples.preview') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    <input type="hidden" name="item" value="{{ item.id }}">
+    <input type="hidden" name="receipt" value="{{ receipt.id }}">
+    <p class="wf-note">Batch <strong>{{ receipt.batch }}</strong> · {{ receipt.inventory_ref }} · {{ unit }}</p>
+    <div class="wf-scroll"><table id="ds-positions" class="wf-table"><thead><tr>
+      <th>Warehouse</th><th>Location</th><th class="num">On hand</th><th class="num">Available</th><th class="num">Qty to deduct</th><th class="num">After</th>
+    </tr></thead><tbody>{% for row in positions %}{% set pid = row.position_id %}
+    <tr id="ds-position-{{ pid }}" data-position="{{ pid }}" data-before="{{ row.before }}" data-free="{{ row.available }}">
+      <td>{{ row.warehouse.warehouse_name }}</td><td>{{ row.location.display_name }}<small>Position #{{ pid }}</small></td>
+      <td class="num">{{ row.before }}</td><td class="num">{{ row.available }}</td>
+      <td><input type="text" inputmode="numeric" pattern="[0-9]+" autocomplete="off" maxlength="19" id="ds-change-{{ pid }}" name="change_{{ pid }}"
+           value="{{ request.form.get('change_' ~ pid, '') }}" aria-label="Quantity to deduct at {{ row.location.display_name }}" placeholder="—" {% if not row.available %}disabled{% endif %}></td>
+      <td class="num"><output id="ds-after-{{ pid }}">{{ row.before }}</output></td></tr>
+    {% else %}<tr><td colspan="6">No eligible stock remains on this receipt.</td></tr>{% endfor %}</tbody></table></div>
+    <p class="wf-note" aria-live="polite">Total to deduct <strong><output id="ds-total">0</output> {{ unit }}</strong></p>
+    {% if not has_stock %}<p class="wf-note" role="alert">No available quantity. Select another batch.</p>{% endif %}
+    <div class="wf-fields">
+      {% if mode=='damage' %}
+      <label>Destruction Form Serial Number<input id="ds-serial" type="text" name="serial_number" maxlength="120" value="{{ request.form.get('serial_number','') }}" required></label>
+      {% else %}
+      <label>Approval Username
+        <input id="ds-approver" type="text" list="ds-users" required autocomplete="off"
+           value="{{ selected.username if selected else '' }}" data-url="{{ url_for('damage_samples.approvers',item=item.id) }}" placeholder="Search active approvers">
+        <datalist id="ds-users">{% if selected %}<option value="{{ selected.username }}" data-id="{{ selected.id }}"></option>{% endif %}</datalist>
+        <input id="ds-approver-id" name="approver_id" type="hidden" value="{{ selected.id if selected else '' }}">
+        <small id="ds-lookup" aria-live="polite"></small>
+      </label>
+      {% endif %}
+      <label>Remarks{{ ' (optional)' if mode=='damage' else '' }}
+        <textarea id="ds-remarks" name="remarks" rows="2" maxlength="2000" {% if mode=='sample' %}required{% endif %}>{{ request.form.get('remarks','') }}</textarea>
+      </label>
+    </div>
+    <footer class="wf-top"><span class="wf-note">{{ 'Only selected locations will be reduced.' if mode=='damage' else 'Only the selected locations will be reduced after approval.' }}</span>
+      <button id="ds-review" class="btn btn-primary" type="submit" {% if not has_stock %}disabled{% endif %}>Review {{ kind|title }}</button></footer>
+  </form>
+  {% elif mode=='preview' %}
+    <p class="wf-note"><strong>{{ params.kind|title }}</strong> · {{ params.qty }} {{ plan[0].unit }}
+      {% if approver %} · Approval by {{ approver.username }}{% else %} · Destruction Form Serial Number {{ params.serial_number }}{% endif %}</p>
+    {% if params.remarks %}<p class="wf-note">Remarks · {{ params.remarks }}</p>{% endif %}
+    <div class="wf-scroll"><table id="ds-split" class="wf-table"><thead><tr>
+      <th>Batch</th><th>EXP</th><th>Warehouse</th><th>Location</th><th class="num">On hand</th><th class="num">Available</th><th class="num">Decrease</th><th class="num">After</th>
+    </tr></thead><tbody>{% for row in plan %}
+    <tr id="ds-preview-{{ row.position_id }}"><td>{{ row.receipt.batch }}<small>{{ row.receipt.inventory_ref }}</small></td>
+    <td>{{ row.receipt.exp_date or '—' }}</td><td>{{ row.warehouse.warehouse_name }}</td><td>{{ row.location.display_name }}<small>Position #{{ row.position_id }}</small></td>
+    <td class="num">{{ row.before }}</td><td class="num">{{ row.available }}</td><td class="num">{{ row.change }}</td><td class="num">{{ row.after }}</td></tr>
+    {% endfor %}</tbody></table></div>
+    <form method="post" action="{{ url_for('damage_samples.submit') }}" id="ds-confirmation" class="wf-toolbar">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="token" value="{{ params.request_token }}">
+      <input type="hidden" name="kind" value="{{ params.kind }}">
+      <input type="hidden" name="item" value="{{ item.id }}">
+      <input type="hidden" name="remarks" value="{{ params.remarks or '' }}">
+      <input type="hidden" name="review" value="{{ review }}">
+      <input type="hidden" name="receipt" value="{{ receipt_id }}">
+      {% for row in plan %}<input type="hidden" name="change_{{ row.position_id }}" value="{{ row.change }}">{% endfor %}
+      {% if params.kind=='DAMAGE' %}
+      <input type="hidden" name="serial_number" value="{{ params.serial_number }}">
+      <strong>Confirming deducts stock immediately.</strong>
+      {% else %}
+      <input type="hidden" name="approver_id" value="{{ approver.id }}">
+      <span class="wf-note">Stock remains unchanged until approval.</span>
+      {% endif %}
+      <button type="submit" id="ds-confirm" class="btn btn-primary">{{ 'Confirm Damage' if params.kind=='DAMAGE' else 'Submit for Approval' }}</button>
+      <button type="submit" name="edit" id="ds-edit" value="1" class="btn btn-secondary">Edit</button>
+    </form>
+  {% elif mode=='detail' %}
+    <p class="wf-note"><strong>{{ record.reference }}</strong> · {{ record.kind|title }} · {{ record.qty }} {{ record.uom }}
+      <span class="wf-badge" data-status="{{ labels[record.status] }}">{{ labels[record.status] }}</span></p>
+    <p class="wf-note">Requested by {{ users[record.requested_by] }} · {{ stamp(record.created_at) }}
+      {% if record.serial_number %} · Destruction Form Serial Number <strong>{{ record.serial_number }}</strong>{% endif %}
+      {% if record.approver_id %} · Approval Username {{ users[record.approver_id] }}{% endif %}
+      {% if record.decided_at %} · {{ labels[record.status] }} by {{ users[record.decided_by] }} · {{ stamp(record.decided_at) }}{% endif %}</p>
+    {% if record.remarks %}<p class="wf-note" id="ds-record-remarks">Remarks · {{ record.remarks }}</p>{% endif %}
+    {% if current and current.changed %}<p role="alert" class="wf-badge" data-status="Not Delivered">Stock changed after submission. Review current quantities before approving.</p>{% endif %}
+    {% if current %}{% for message in current.problems %}<p role="alert" class="wf-note">{{ message }}</p>{% endfor %}{% endif %}
+    <div class="wf-scroll"><table class="wf-table" id="ds-lines">
+      <thead><tr><th>Batch</th><th>Warehouse</th><th>Location</th><th class="num">Before</th><th class="num">Decrease</th><th class="num">Proposed</th>
+      {% if current %}<th class="num">Current</th><th class="num">Available</th><th class="num">After approval</th>
+      {% elif record.status in ('APPROVED','POSTED') %}<th>Movement</th><th class="num">Actual before</th><th class="num">Actual after</th>{% endif %}</tr></thead>
+      <tbody>{% for line, loc, wh, movement, receipt_ref in details %}
+      <tr id="ds-line-{{ line.id }}"><td>{{ line.batch }}<small>{{ receipt_ref }}</small></td>
+        <td>{{ wh.warehouse_name }}</td><td>{{ loc.display_name }}<small>Position #{{ line.position_id }}</small></td>
+        <td class="num">{{ line.before_qty }}</td><td class="num">{{ line.change_qty }}</td><td class="num">{{ line.before_qty - line.change_qty }}</td>
+        {% if current %}{% set row = current.rows.get(line.position_id) %}
+          <td class="num">{{ row.before if row else '—' }}</td>
+          <td class="num">{{ row.available if row else '—' }}</td>
+          <td class="num"><strong>{{ row.after if row and row.after is defined else '—' }}</strong></td>
+        {% elif movement %}
+          <td>{{ movement.activity_ref }}</td><td class="num">{{ movement.old_quantity }}</td><td class="num">{{ movement.new_quantity }}</td>
+        {% endif %}
+      </tr>
+      {% endfor %}</tbody></table></div>
+    {% if current %}
+    <form method="post" id="ds-decision" class="wf-toolbar" action="{{ url_for('damage_samples.decide',record_id=record.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="review" value="{{ current.token }}">
+      {% if current.token %}
+      <button type="submit" id="ds-approve" class="btn btn-primary" name="decision" value="APPROVED">{{ 'Approve revised balances' if current.changed else 'Approve' }}</button>
+      {% endif %}
+      <button type="submit" id="ds-reject" class="btn btn-secondary" name="decision" value="REJECTED">Reject</button>
+    </form>
+    {% endif %}
+  {% endif %}
+</section>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/damage_samples.js') }}" defer></script>
+{% endblock %}

@@ -53,7 +53,7 @@ def editor_config(row, *, requester=False):
             'item_id': str(line.item_id), 'item_code': line.item.item_code, 'nupco_code': line.item.nupco_code or '',
             'item_name': line.item.item_name, 'line_number': line.operations_entry.line_number if line.operations_entry else '',
             'requested_qty': str(line.requested_qty)} for line in row.lines]}
-    return {'requestId': str(row.id), 'requestType': row.request_type, 'boundPo': False, 'version': str(row.approval.version),
+    return {'requestId': str(row.id), 'requestType': row.request_type, 'boundPo': bool(row.celiac_note_id), 'noteBased': bool(row.celiac_note_id), 'version': str(row.approval.version),
         'mode': 'requester' if requester else 'approver', 'initial': initial,
         'saveUrl': url_for('delivery_requests.requester_edit' if requester else 'delivery_requests.approval_edit', request_id=row.id),
         'resubmitUrl': url_for('delivery_requests.requester_resubmit', request_id=row.id) if requester else None,

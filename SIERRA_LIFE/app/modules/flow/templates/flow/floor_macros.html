@@ -109,7 +109,7 @@
   document.querySelectorAll('#ff form[data-floor-confirm]').forEach(form=>{if(!form.dataset.confirmBound){form.dataset.confirmBound="1";form.addEventListener('submit',e=>{
     let summary=form.dataset.floorConfirm;
     for (const field of form.querySelectorAll('[data-review]')) if(field.value) summary+='\n'+field.dataset.review+' · '+field.value;
-    if(!window.confirm(summary)) {e.preventDefault(); e.stopImmediatePropagation()}
+    window.erpReviewSubmit(e,summary);
   },true)}});
   document.querySelectorAll('#ff .floor-card form[method="post"]').forEach(form=>{if(!form.dataset.bound){form.dataset.bound="1";form.addEventListener('submit',async e=>{
     if(e.defaultPrevented)return;

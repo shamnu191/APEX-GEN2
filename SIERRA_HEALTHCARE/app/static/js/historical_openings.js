@@ -221,14 +221,14 @@
     $('openingFind').addEventListener('submit',e=>{e.preventDefault();searchPage=1;task(findOpenings);});
     $('openingFindPrev').addEventListener('click',()=>task(async()=>{searchPage--;await findOpenings();}));
     $('openingFindNext').addEventListener('click',()=>task(async()=>{searchPage++;await findOpenings();}));
-    $('openingCorrect').addEventListener('click',()=>{
-      if (!window.confirm('Apply an audited correction to this opening snapshot? Existing Invoice Lines will not be edited.')) return;
+    $('openingCorrect').addEventListener('click',async ()=>{
+      if (!(await window.erpConfirm({title:"Apply Correction",message:'Apply an audited correction to this opening snapshot? Existing Invoice Lines will not be edited.',confirmText:"Apply Correction"}))) return;
       task(async()=>{await post(`/openings/${review.row.id}/correct`,{expected_version:review.row.version,remaining_qty:$('openingCorrectedRemaining').value,reason:$('openingRowReason').value,acknowledge_commitments:$('openingCorrectionAck').checked});await findOpenings();await loadInvoices();message('Opening corrected after dependency validation.',false,true);},true);
     });
-    $('openingInvoiceRows').addEventListener('click',e=>{
+    $('openingInvoiceRows').addEventListener('click',async e=>{
       const button=e.target.closest('[data-reconcile]'); if(!button)return;
       const input=button.closest('tr').querySelector('input[data-match]');
-      if(!window.confirm('Confirm this real invoice quantity was already included in the historical opening?'))return;
+      if(!(await window.erpConfirm({title:"Confirm Inclusion",message:'Confirm this real invoice quantity was already included in the historical opening?',confirmText:"Confirm Inclusion"})))return;
       task(async()=>{await post(`/invoice-lines/${button.dataset.reconcile}/reconcile`,{matched_qty:input.value,reason:$('openingRowReason').value});await findOpenings();await loadInvoices();message('Real invoice overlap reconciled. No Invoice Lines were modified.',false,true);},true);
     });
   }

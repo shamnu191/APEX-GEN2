@@ -7,13 +7,14 @@
       {% for key, label in [('po_number','PO Number'),('po_type','PO Type'),('hospital_destination','Facility Name'),('delivery_location','Delivery Location'),('area','Area')] %}
       <div id="drqApprovalInfo-{{ delivery_request.id }}-{{ key }}" class="drq-information-field-0282{% if key in ['hospital_destination','delivery_location'] %} drq-information-wide-0282{% endif %}"><dt>{{ label }}</dt><dd>{{ info[key] }}</dd></div>
       {% endfor %}
+      {% with summary_id='drqApprovalInfo-' ~ delivery_request.id %}{% include 'delivery_requests/_note_refs_0345.html' %}{% endwith %}
       <div id="drqApprovalInfo-{{ delivery_request.id }}-replacement" class="drq-information-field-0282 drq-information-small-0282"><dt>Replacement Allowed</dt><dd><span class="drq-recorded-choice-0282" data-replacement-allowed="{{ info.replacement_state }}">{{ info.replacement_label }}</span></dd></div>
     </dl>
     <dl class="drq-information-dates-0282">
       <div id="drqApprovalInfo-{{ delivery_request.id }}-requested-delivery" class="drq-information-field-0282"><dt>Requested Delivery Date</dt><dd>{{ info.requested_delivery.label if info.requested_delivery else 'Not Recorded' }}</dd></div>
       <div id="drqApprovalInfo-{{ delivery_request.id }}-requester" class="drq-information-field-0282"><dt>Requested By</dt><dd>{{ delivery_request.requested_by.username if delivery_request.requested_by else 'Not Recorded' }}</dd></div>
       <div id="drqApprovalInfo-{{ delivery_request.id }}-created" class="drq-information-field-0282"><dt>Request Date</dt><dd>{{ delivery_request.created_at|business_datetime }}</dd></div>
-      {% if delivery_request.is_celiac %}<div id="drqApprovalInfo-{{ delivery_request.id }}-celiac" class="drq-information-field-0282"><dt>Celiac Requirement</dt><dd>{% if delivery_request.number_of_breads is not none %}{{ '{:,}'.format(delivery_request.number_of_breads) }} breads · {% endif %}{{ '{:,}'.format(delivery_request.number_of_meals or 0) }} meals · {{ delivery_request.box_size_label }}</dd></div>{% endif %}
+      {% if delivery_request.is_celiac and not delivery_request.celiac_note_reference %}<div id="drqApprovalInfo-{{ delivery_request.id }}-celiac" class="drq-information-field-0282"><dt>Celiac Requirement</dt><dd>{% if delivery_request.number_of_breads is not none %}{{ '{:,}'.format(delivery_request.number_of_breads) }} breads · {% endif %}{{ '{:,}'.format(delivery_request.number_of_meals or 0) }} meals · {{ delivery_request.box_size_label }}</dd></div>{% endif %}
     </dl>
   </section>
   {% include 'delivery_requests/_approval_status.html' %}

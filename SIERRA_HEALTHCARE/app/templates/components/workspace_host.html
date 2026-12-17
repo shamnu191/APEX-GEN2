@@ -1,20 +1,22 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{ appearance_theme }}">
 <head>
   <meta charset="utf-8">
+  {% include 'components/loading_theme.html' %}
+  {% include 'components/aurora_dialog.html' %}
   <meta name="viewport" content="width=device-width, initial-scale=1">
   {% include 'components/app_icons.html' %}
   <title>{{ page_title }}</title>
   <style>
     {{ loading_css|safe }}
-    body{margin:0;overflow:hidden;background:#eff5f7;font-family:Inter,"Segoe UI",Arial,sans-serif}
-    body>iframe{position:absolute;inset:0;width:100%;height:100%;border:none}
+    body{margin:0;overflow:hidden;background:var(--apex-canvas);font-family:Inter,"Segoe UI",Arial,sans-serif}
+    body>iframe{position:absolute;inset:0;width:100%;height:100%;border:none;background:var(--apex-canvas)}
     body>iframe[inert]{visibility:hidden;opacity:0;pointer-events:none}
-    #apexHostLoading{position:fixed;inset:0;z-index:10;background:#eff5f7}
+    #apexHostLoading{position:fixed;inset:0;z-index:10;background:var(--apex-canvas)}
     #apexHostLoading[hidden]{display:none}
     #apexHostLoading .apex-module-loader{inset:0}
-    .apex-data-actions a,.apex-data-actions button{color:#00765f;border:1px solid #bfdad5;background:#fff;border-radius:7px;font:600 13px "Segoe UI",sans-serif;padding:9px 13px;cursor:pointer;text-decoration:none}
-    @media(prefers-color-scheme:dark){ #apexHostLoading{--apex-bg:#111f2a;--apex-text:#e0f1f5;--apex-text-muted:#adc0cb;--apex-surface:#1a2c38}}
+    .apex-data-actions a,.apex-data-actions button{color:var(--apex-primary,#00765f);border:1px solid var(--apex-border,#bfdad5);background:var(--apex-surface,#fff);border-radius:7px;font:600 13px "Segoe UI",sans-serif;padding:9px 13px;cursor:pointer;text-decoration:none}
+
   </style>
 </head>
 <body>
@@ -51,7 +53,12 @@
       byId('Retry').hidden = action.hidden = true;
       deadline = setTimeout(() => fail('Preparation took too long. Check the connection before continuing.'), 45000);
     }
-    function hide() {clearTimeout(deadline); box.hidden = true;}
+    function hide() {
+      clearTimeout(deadline);
+      const theme = document.querySelector('body>iframe:not([inert])')?.contentDocument?.documentElement?.dataset.theme;
+      if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      box.hidden = true;
+    }
     show();
     return Object.freeze({show, hide, fail});
   })();

@@ -67,8 +67,12 @@
     showError(''); save.disabled = true;
     try {
       if (!creating && !String(fields.reason.value || '').trim()) throw new Error('Reason for Edit is required.');
+      const acknowledge = window.ApexWorkspaceSwitch?.captureSave?.(modal);
       const data = await post(creating ? createUrl : updateUrl, payload());
-      window.erpPhase4?.toast?.(data.message || 'Warehouse saved.'); window.location.reload();
+      acknowledge?.();
+      window.erpPhase4?.toast?.(data.message || 'Warehouse saved.');
+      if (!window.ApexWorkspaceSwitch?.hasUnsavedChanges()) window.location.reload();
+      else save.disabled=false;
     } catch (err) { showError(err.message || 'Unable to save Warehouse.'); save.disabled = false; }
   });
   modal.querySelectorAll('[data-warehouse-modal-close]').forEach(el => el.addEventListener('click', close));

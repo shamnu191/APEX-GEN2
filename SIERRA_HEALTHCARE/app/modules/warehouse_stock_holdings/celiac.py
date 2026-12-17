@@ -521,20 +521,24 @@ def available_items(user, *, query='', page=1):
     total = int(db.session.scalar(select(func.count()).select_from(master)) or 0)
     page = min(max(1, int(page or 1)), max(1, ceil(total / 20)))
     rows = db.session.execute(select(master.c.id, master.c.item_name, master.c.item_code,
-        master.c.nupco_code, master.c.item_ref).order_by(master.c.item_name, master.c.item_code, master.c.id)
+        master.c.nupco_code, master.c.item_ref, master.c.stock_uom).order_by(master.c.item_name, master.c.item_code, master.c.id)
         .limit(20).offset((page - 1) * 20)).mappings()
     return {'rows': [{'item_id': str(row['id']), 'item_name': row['item_name'],
-        'item_code': row['item_code'], 'nupco_code': row['nupco_code'], 'item_ref': row['item_ref']} for row in rows],
+        'item_code': row['item_code'], 'nupco_code': row['nupco_code'], 'item_ref': row['item_ref'],
+        'uom': 'PCS' if row['stock_uom'] == 'H87' else (row['stock_uom'] or 'units')} for row in rows],
         'page': page, 'pages': max(1, ceil(total / 20)), 'total': total}
 
 
-def available_sources(user, *, warehouse_id, item_id=None, required_qty=None, query='', page=1):
-    """Fetch only the chosen Item, after a positive holding target is supplied."""
+def available_sources(user, *, warehouse_id, item_id=None, required_qty=None, query='', page=1, preview=False):
+    """Preview only the chosen item. Before a warehouse is chosen return a total only."""
     _require_create(user)
-    wid = whole(warehouse_id, 'Warehouse')
+    wid = None if preview and not warehouse_id else whole(warehouse_id, 'Warehouse')
     iid = whole(item_id, 'Item')
-    required = whole(required_qty, 'Quantity to Hold')
+    required = None if preview else whole(required_qty, 'Quantity to Hold')
     sources = eligible_sources(wid, (iid,)).where(item_cost_visibility_predicate(user)).subquery('celiac_new_pool_sources')
+    if wid is None:
+        available = db.session.scalar(select(func.coalesce(func.sum(sources.c.available_qty), 0)))
+        return {'item_id': str(iid), 'total_available_qty': str(available)}
     stmt = select(sources)
     term = str(query or '').strip()[:200]
     if term:
@@ -551,7 +555,7 @@ def available_sources(user, *, warehouse_id, item_id=None, required_qty=None, qu
         .limit(20).offset((page - 1) * 20)).mappings())
     return {'rows': [serialize_pool_position(row) for row in rows], 'page': page,
         'pages': max(1, ceil(total / 20)), 'total': total, 'item_id': str(iid),
-        'required_qty': str(required), 'total_available_qty': str(int(stats[1]))}
+        'required_qty': str(required) if required else None, 'total_available_qty': str(int(stats[1]))}
 
 
 def serialize_pool_position(row):

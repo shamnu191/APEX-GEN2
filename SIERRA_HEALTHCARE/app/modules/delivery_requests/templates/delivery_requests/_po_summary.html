@@ -5,12 +5,13 @@
   {% for context in delivery_po_context(delivery_request) %}
   <dl class="drq-context-grid">
     <div><dt>PO Number</dt><dd>{{ context.po_number or ('Pending Warehouse selection' if delivery_request.is_celiac else 'Not applicable') }}</dd></div>
+    {% if loop.first %}{% with summary_id='drqPoSummary-' ~ delivery_request.id %}{% include 'delivery_requests/_note_refs_0345.html' %}{% endwith %}{% endif %}
     <div><dt>PO Type</dt><dd>{{ context.po_type or '—' }}</dd></div>
     <div><dt>Delivery Type</dt><dd>{{ context.delivery_type or '—' }}</dd></div>
     <div><dt>Delivery Location / Destination</dt><dd>{{ context.delivery_location or '—' }}{% if context.destination|default(none) %}<small class="cell-secondary">Hospital: {{ context.destination }}</small>{% endif %}</dd></div>
     <div><dt>Area</dt><dd>{{ context.area or '—' }}</dd></div>
     <div><dt>Schedule Date</dt><dd>{{ context.schedule_date|business_date if context.schedule_date else '—' }}</dd></div>
   </dl>{% endfor %}
-  <div class="drq-context-meta"><span>Requested By <strong>{{ delivery_request.requested_by.username }}</strong></span><span>Request Date <strong>{{ delivery_request.created_at|business_datetime }}</strong></span>{% if not delivery_request.is_private %}<span>Request Mode <strong>{{ delivery_request.request_mode_label }}</strong></span><span>Replacement Allowed <strong>{{ 'Yes' if delivery_request.request_mode == 'REPLACEMENT_ALLOWED' else 'No' }}</strong></span>{% endif %}{% if delivery_request.is_celiac %}{% if show_celiac_breads|default(false) and delivery_request.number_of_breads is not none %}<span>Number of Breads <strong>{{ '{:,}'.format(delivery_request.number_of_breads) }}</strong></span>{% endif %}<span>Number of Meals <strong>{{ '{:,}'.format(delivery_request.number_of_meals or 0) }}</strong></span><span>Box Size <strong>{{ delivery_request.box_size_label }}</strong></span>{% endif %}</div>
+  <div class="drq-context-meta"><span>Requested By <strong>{{ delivery_request.requested_by.username }}</strong></span><span>Request Date <strong>{{ delivery_request.created_at|business_datetime }}</strong></span>{% if not delivery_request.is_private %}<span>Request Mode <strong>{{ delivery_request.request_mode_label }}</strong></span><span>Replacement Allowed <strong>{{ 'Yes' if delivery_request.request_mode == 'REPLACEMENT_ALLOWED' else 'No' }}</strong></span>{% endif %}{% if delivery_request.is_celiac and not delivery_request.celiac_note_reference %}{% if show_celiac_breads|default(false) and delivery_request.number_of_breads is not none %}<span>Number of Breads <strong>{{ '{:,}'.format(delivery_request.number_of_breads) }}</strong></span>{% endif %}<span>Number of Meals <strong>{{ '{:,}'.format(delivery_request.number_of_meals or 0) }}</strong></span><span>Box Size <strong>{{ delivery_request.box_size_label }}</strong></span>{% endif %}</div>
 </section>
 {% endif %}

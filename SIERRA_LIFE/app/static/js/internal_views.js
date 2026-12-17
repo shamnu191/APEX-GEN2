@@ -50,15 +50,6 @@
   const visit=continuing?prior:{id,path};
   let destination=null, switching=false, retired=false, replacing=false, freshTraversal=false;
   const list=!!forms.length || !!document.querySelector('[data-ar-config],[data-record-preview],#invoiceWorkspace,.pagination-row,[data-list-size]');
-  let changedDraft=false;
-  function recordDraft(event){
-    const field=event.target;
-    if(field.matches?.('input:not([type=search]),textarea,select') &&
-       field.closest('#apexMainContent') && !forms.includes(field.form) &&
-       field.closest('form[method=post i],[data-workspace-draft],.factory-response-form'))changedDraft=true;
-  }
-  document.addEventListener('input',recordDraft,true);
-  document.addEventListener('change',recordDraft,true);
   // Only list criteria are disposable. Keep the server's canonical scope,
   // page size and draft links, and never turn a detail route into a list.
   const keep=new Set(['workspace','origin_workspace','scope','scope_id','per_page','page_size','size','limit',
@@ -149,7 +140,7 @@
   window.addEventListener('pageshow',event=>{
     if(event.persisted){
       destination=null;switching=false;
-      const draft=changedDraft || document.querySelector('[data-workspace-dirty="true"],#smartEditToolbar:not([hidden])');
+      const draft=window.ApexWorkspaceSwitch?.hasUnsavedChanges() || document.querySelector('[data-workspace-dirty="true"]');
       if(!draft && (retired || read()?.id!==id) && (main || chooser || detail)){
         replaceOnce(defaults(location.href).href);return;
       }

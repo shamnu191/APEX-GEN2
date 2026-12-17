@@ -433,6 +433,9 @@
     const r = cfg.request, t = cfg.requested_timing;
     const po = cfg.selected_po?.po_number || cfg.selected_po?.label || r.po_number || (cfg.requires_po ? 'Select applicable Celiac Tender PO' : '—');
     const facts = [[privateRequest() ? 'Request Type' : 'PO Number', privateRequest() ? (r.type_label || 'Private / Cash') : po],['Area', r.area || r.area_name || '—'],['Hospital / Destination',r.hospital || r.destination || r.hospital_name || '—'],directMode?['Delivery Method',cfg.delivery_method?deliveryMethodLabel(String(cfg.delivery_method).toLowerCase()):[...new Set((cfg.preparation_groups||[]).map(plan=>deliveryMethodLabel(plan.method)))].join(' · ')]:['Replacement Allowed',cfg.allowed ? 'Yes' : 'No · Original Only'],[directMode?'Source Document':'Requested Delivery',directMode?(cfg.sources||[]).map(source=>source.number||source.reference||source.id).join(', '):(t.from ? dateLabel(t.from,t.to) : t.label || 'Not recorded')]];
+    if (directMode && r.celiac_note_reference) {
+      facts.push(['Internal PO Number', r.internal_po], ['Delivery Note Number', r.celiac_note_reference]);
+    }
     if(bookedDelivery()) {
       facts.push(['Scheduled Delivery Date',scheduledTimingText()],['Transfer Out Date',dateText(state.from)]);
       if(cfg.asn_number)facts.push(['ASN Number',cfg.asn_number]);
@@ -476,7 +479,7 @@
   }
   async function choosePo(id) {
     if(String(id)===state.selectedPo){state.poPickerOpen=false;renderSelect();return;}
-    if(state.selectedPo && (state.selected.size || state.prepared.size || state.composers.size) && !window.confirm('Changing the Celiac PO clears its selected items and stock because they belong to the previous PO. Delivery timing and Warehouse remarks will be kept. Change PO?'))return;
+    if(state.selectedPo && (state.selected.size || state.prepared.size || state.composers.size) && !(await window.erpConfirm({title:"Change PO",message:'Changing the Celiac PO clears its selected items and stock because they belong to the previous PO. Delivery timing and Warehouse remarks will be kept. Change PO?',confirmText:"Change PO"})))return;
     const current = generation; dataAbort?.abort(); dataAbort = new AbortController();
     message();state.busy=true; root.setAttribute('aria-busy','true'); stage.querySelectorAll('[data-action="select-po"]').forEach(el => el.disabled = true);
     try {
@@ -631,7 +634,9 @@
     const current = generation, controls = [fields, document.getElementById('srSendAsn'),document.getElementById('srBack')];
     state.busy=true;controls.forEach(c=>c.disabled=true);message();root.setAttribute('aria-busy','true');
     try {
+      const acknowledge=window.ApexWorkspaceSwitch?.captureSave?.(root);
       await submitReview(content);
+      acknowledge?.();
       if (!disposed && current===generation) window.location.assign(cfg.urls.details);
     } catch (error) {
       if (disposed || current!==generation) return;
@@ -1097,7 +1102,7 @@
     if (errors.length) {message(errors.join('\n'),true);return;}
     if(itemFirstReplacement()){
       const selected=sum([...state.picks.values()].map(stock=>stock.quantity)),required=num(state.replacementTarget);
-      if(selected<required&&!window.confirm(`Only ${fmt(selected)} of ${fmt(required)} required units are selected. Add this partial quantity? Original coverage must be reviewed separately.`))return;
+      if(selected<required&&!(await window.erpConfirm({title:"Add Partial Quantity",message:`Only ${fmt(selected)} of ${fmt(required)} required units are selected. Add this partial quantity? Original coverage must be reviewed separately.`,confirmText:"Add Partial Quantity"})))return;
       const id=state.replacementItem.item_id;
       const targets=new Map(state.replacementTargets);
       targets.set(id,String(max(num(targets.get(id)),(itemTotals(state.added.values()).get(id)||0n)+required)));
@@ -1293,7 +1298,9 @@
     state.busy = true;message();renderReview();root.setAttribute('aria-busy','true');
     const current = generation;
     try {
+      const acknowledge=window.ApexWorkspaceSwitch?.captureSave?.(root);
       const result = await submitReview(content);
+      acknowledge?.();
       if (disposed || current !== generation) return;
       // The canonical successful response owns all persistence and commitments.
       const destination = result.redirect_url || result.url || cfg.urls.details;
@@ -1303,7 +1310,7 @@
       state.busy = false;root.setAttribute('aria-busy','false');renderReview();message(error.message,true);
     }
   }
-  root.addEventListener('click',event=>{
+  root.addEventListener('click',async event=>{
     const control=event.target.closest('[data-action]');
     if (!control || control.disabled || !root.contains(control)) return;
     event.preventDefault();
@@ -1326,7 +1333,7 @@
     if(action==='replacement-next'&&state.replacementItemPage<state.replacementItemPages){searchReplacementItems(state.replacementItemPage+1);return;}
     if(action==='replacement-item'){chooseReplacementItem(control.dataset.itemId);return;}
     if(action==='change-replacement-item'&&itemFirstReplacement()){
-      if(state.picks.size&&!window.confirm('Discard only the current unadded batch selection and choose another item? Previously added items are kept.'))return;
+      if(state.picks.size&&!(await window.erpDiscard('Discard only the current unadded batch selection and choose another item? Previously added items are kept.')))return;
       state.picks.clear();resetReplacementPicker();message();renderStock();return;
     }
     if (action === 'change-method') {if(directMode){showDirectRequirements();return;}stockAbort?.abort();stockSequence+=1;state.stockLoading=false;state.replacementItemLoading=false;rememberAction();state.methodChooser=true;state.summaryMode=false;renderStock();return;}

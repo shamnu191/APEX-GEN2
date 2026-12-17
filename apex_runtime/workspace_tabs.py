@@ -24,9 +24,13 @@ def install(application):
         # Never interpolate its markup, title, or query into the host DOM.
         payload = json.dumps(page, ensure_ascii=False).replace("<", "\\u003c")
         title = re.search(r'<title>(.*?)</title>', page, re.DOTALL | re.IGNORECASE)
+        # Reuse the normalized theme in the rendered root element. Never
+        # run the view/context processors a second time for the outer shell.
+        root = re.match(r'\s*<!doctype html>\s*<html\b[^>]*>', page[:512], re.I)
+        theme = 'dark' if root and 'data-theme="dark"' in root[0] else 'light'
         shell = application.jinja_env.get_template('components/workspace_host.html')
         response.set_data(shell.render(
-            loading_css=css, first_page=payload, method=request.method,
+            appearance_theme=theme, loading_css=css, first_page=payload, method=request.method,
             module_loading={'label': g.get('apex_loading_label', 'APEX')},
             page_title=unescape(title.group(1)) if title else 'APEX GEN2',
             home_url=url_for('home.dashboard'), host_script=url_for('static', filename='js/workspace_host.js'),

@@ -43,7 +43,6 @@
   function mark(){
     dirty=!!current&&JSON.stringify(current.draft)!==JSON.stringify(draftFrom(current.saved));
     root.dataset.workspaceDirty=String(dirty);
-    if(!dirty)window.ApexWorkspaceSwitch?.markClean();
     const status=$('designerSaveStatus');status.textContent=busy?'Saving…':dirty?'Unsaved changes':'Saved design';status.classList.toggle('is-dirty',dirty);
     $('designerUndo').disabled=busy||!undo.length;$('designerRedo').disabled=busy||!redo.length;$('designerSave').disabled=busy||!current||previewState!=='ready';$('designerScreenPreview').disabled=previewState!=='ready';
   }
@@ -345,8 +344,8 @@
       task?.cancel();
     }finally{if(token===generation)setBusy(false);}
   }
-  function discard(){return !dirty||window.confirm('Discard the unsaved changes to this table design?');}
-  function cancel(event){event?.preventDefault();if(busy||!discard())return;dirty=false;root.dataset.workspaceDirty='false';location.assign(root.dataset.returnUrl);}
+  async function discard(){return !dirty||(await window.erpDiscard('Discard the unsaved changes to this table design?'));}
+  async function cancel(event){event?.preventDefault();if(busy||!(await discard()))return;dirty=false;root.dataset.workspaceDirty='false';location.assign(root.dataset.returnUrl);}
   $('designerCancel').addEventListener('click',cancel);document.querySelectorAll('[data-designer-cancel]').forEach(link=>link.addEventListener('click',cancel));
   root.querySelectorAll('[data-designer-scope]').forEach(button=>button.addEventListener('click',()=>{selection={kind:button.dataset.designerScope,all:true,keys:[],anchor:null};coalesce=null;markSelection();syncControls();}));
   root.querySelectorAll('[data-align]').forEach(button=>button.addEventListener('click',()=>alignSelected(button.dataset.align)));
@@ -371,7 +370,7 @@
   function history(backward){if(busy||!current)return;const from=backward?undo:redo,to=backward?redo:undo;if(!from.length)return;to.push(clone(current.draft));current.draft=from.pop();coalesce=null;renderColumns();renderPreview();syncControls();notice(backward?'Change undone.':'Change restored.');}
   $('designerUndo').addEventListener('click',()=>history(true));$('designerRedo').addEventListener('click',()=>history(false));
   root.addEventListener('keydown',event=>{if(!(event.ctrlKey||event.metaKey)||event.altKey||event.target.closest('input,textarea,[contenteditable="true"]'))return;if(event.key.toLowerCase()==='z'){event.preventDefault();history(!event.shiftKey);}else if(event.key.toLowerCase()==='y'){event.preventDefault();history(false);}});
-  $('designerReload').addEventListener('click',()=>{if(discard())load();});
+  $('designerReload').addEventListener('click',async ()=>{if((await discard()))load();});
   $('designerSave').addEventListener('click',async()=>{
     if(!current||busy)return;for(const input of root.querySelectorAll('input[type="number"]'))if(!input.checkValidity()){input.reportValidity();return;}
     setBusy(true);notice('Saving your table design…');
@@ -384,7 +383,7 @@
     }catch(error){notice(error.message,true);if(error.status===409)$('designerReload').hidden=false;}finally{setBusy(false);}
   });
   $('designerRestoreDefault').addEventListener('click',async()=>{
-    if(!current||busy||!window.confirm('Restore the default appearance for this table in your current workspace? Your other designs and business data stay unchanged.'))return;
+    if(!current||busy||!(await window.erpConfirm({title:"Restore Defaults",message:'Restore the default appearance for this table in your current workspace? Your other designs and business data stay unchanged.',confirmText:"Restore Defaults"})))return;
     setBusy(true);notice('Restoring this table’s default appearance…');
     try{const data=await json(base+'/'+encodeURIComponent(key)+'/reset',{method:'POST',body:JSON.stringify({version:current.version})});window.ApexTableLayouts?.changed(key,data.layout,current.definition);current.saved=clone(data.personal_layout);current.version=current.saved.version;current.draft=draftFrom(current.saved);undo=[];redo=[];coalesce=null;rebuild();notice('Default restored for this table in your current workspace.');}catch(error){notice(error.message,true);if(error.status===409)$('designerReload').hidden=false;}finally{setBusy(false);}
   });
@@ -400,6 +399,6 @@
   $('designerRetryAccess').addEventListener('click',revalidate);
   // Explicit permission changes still revoke access; tab focus never replaces the working draft.
   document.addEventListener('apex:authorization-changed',revalidate);
-  window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
+  window.addEventListener('beforeunload',event=>{if(!window.ApexTabs && dirty){event.preventDefault();event.returnValue='';}});
   load();
 })();

@@ -138,7 +138,7 @@ root.addEventListener('click',guard(async event=>{
    err(Error('An earlier ASN save has an unknown outcome. Reopen the original GL before retrying.'));return;
   }
   openPopup(add.dataset.glAdd,add.dataset.proforma||'');return;}
- const cancel=event.target.closest('[data-gl-void]');if(cancel){const reason=window.prompt('Authorized GL void reason. Any linked ASN remains unchanged.');if(reason===null)return;await api(cancel.dataset.glVoid+'/void',{reason,request_key:key()});window.location.reload();}
+ const cancel=event.target.closest('[data-gl-void]');if(cancel){const reason=(await window.erpPrompt('Authorized GL void reason. Any linked ASN remains unchanged.', "Void Guarantee Letter", "Void Letter"));if(reason===null)return;await api(cancel.dataset.glVoid+'/void',{reason,request_key:key()});window.location.reload();}
 }));
 // A selection owns both its request and the controls in the right pane.
 // Never reuse a response across selections, including A → B → A.

@@ -1,6 +1,6 @@
 # APEX GEN2 · DigitalOcean deployment
 
-**First push · 0343 compatibility only.** This package retains the 0343 application and both existing database revisions. Wait for this deployment to become Active and for the original strict workers to terminate before publishing the full upgrade.
+**Second push · 0346 full application.** This package includes all 0344 and 0345 business features and migrations. Start from the active 0343 compatibility deployment. Do not publish this package while the original strict 0343 release is serving.
 
 ## One changeover from the original 0343
 

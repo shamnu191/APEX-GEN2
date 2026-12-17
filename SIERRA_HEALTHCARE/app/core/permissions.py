@@ -51,6 +51,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("sales_doe_reverse", "Sales PO — Reverse DOE", "OPERATIONS"),
     PermissionDefinition("sales_penalty_manage", "Sales PO — Manage Penalties", "OPERATIONS"),
     PermissionDefinition("item_types", "Item Type Master", "MASTER DATA"),
+    PermissionDefinition("celiac_hospitals", "Celiac Hospital", "MASTER DATA"),
     PermissionDefinition("hospital_list", "Hospital List", "MASTER DATA"),
     PermissionDefinition("hospital_codes", "Hospital Codes", "MASTER DATA"),
     PermissionDefinition("hospital_codes_import", "Hospital Codes — Import", "MASTER DATA"),
@@ -61,6 +62,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("inventory", "Inventory", "WAREHOUSE"),
     PermissionDefinition("direct_stock_entry", "Direct Stock Entry", "WAREHOUSE"),
     PermissionDefinition("raw_material_request", "Raw Material Request", "WAREHOUSE"),
+    PermissionDefinition("damage_samples", "Damage and Samples", "WAREHOUSE", "Edit allows damage posting, sample requests and assigned sample decisions."),
     PermissionDefinition("stock_adjustment", "Stock Adjustment", "WAREHOUSE"),
     PermissionDefinition("pending_allocation", "Pending Allocation", "WAREHOUSE"),
     PermissionDefinition("warehouse_stock_holdings", "Move to Holding Area", "WAREHOUSE"),
@@ -105,6 +107,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("delivery_request_approval_return", "Delivery Request Approval — Send Back for Edit", "OPERATIONS"),
     PermissionDefinition("delivery_request_approval_edit", "Delivery Request Approval — Edit Request", "OPERATIONS"),
     PermissionDefinition("delivery_request_approval_history", "Delivery Request Approval — View History", "OPERATIONS"),
+    PermissionDefinition("celiac_notes", "Celiac Delivery Notes", "OPERATIONS", "View notes or edit invoice groups and record actual deliveries."),
     PermissionDefinition("delivery_notes", "Delivery Notes", "OPERATIONS", "View delivery documents; Edit creates, amends and cancels notes without moving stock."),
     PermissionDefinition("delivery_notes_reconcile", "Delivery Notes — Reconcile PO / Invoice", "OPERATIONS", "Connect actual delivery quantities to Sales POs and invoices; authorize replacement coverage corrections."),
     PermissionDefinition("delivery_notes_export", "Delivery Notes — Export / PDF", "OPERATIONS"),
@@ -295,6 +298,11 @@ _policy("inventory.lookup_item_suppliers", get_edit=("direct_stock_entry", "inve
 _policy("inventory.lookup_picker_items", get_edit=("direct_stock_entry", "inventory"))
 _policy("raw.requests", view=("raw_material_request",), edit=("raw_material_request",))
 _policy("raw.detail", view=("raw_material_request",), edit=("raw_material_request",))
+for ep in ("damage_samples.index", "damage_samples.detail"):
+    _policy(ep, view=("damage_samples",))
+_policy("damage_samples.approvers", get_edit=("damage_samples",))
+for ep in ("damage_samples.preview", "damage_samples.submit", "damage_samples.decide"):
+    _policy(ep, edit=("damage_samples",))
 for ep in ("stock_adjustment.index", "stock_adjustment.detail"):
     _policy(ep, view=("stock_adjustment",))
 for ep in ("stock_adjustment.submit", "stock_adjustment.decide"):
@@ -308,7 +316,16 @@ _policy("inventory.lookup_locations", get_edit=("pending_allocation", "inventory
 # Warehouse Delivery Requests. Creation is part of the authorized Operations Order
 # Tracking workspace; Warehouse viewing has its own normalized page permission.
 _policy("delivery_requests.request_page", get_edit=("operations_order_tracking", "operations_delivery_request"))
-for ep in ("delivery_requests.celiac_request_page", "delivery_requests.lookup_celiac_areas"):
+_policy("celiac_notes.index", view=("celiac_notes",))
+_policy("celiac_notes.invoices", get_edit=("celiac_notes",))
+_policy("celiac_notes.save", edit=("celiac_notes",))
+_policy("celiac_notes.record", edit=("celiac_notes",))
+_policy("celiac_notes.correct", edit=("celiac_notes",))
+_policy("celiac_notes.request_note", get_edit=("operations_order_tracking","operations_delivery_request"),edit=("operations_order_tracking","operations_delivery_request"))
+_policy("celiac_hospitals.index", view=("celiac_hospitals",))
+_policy("celiac_hospitals.save", edit=("celiac_hospitals",))
+for ep in ("delivery_requests.celiac_request_page", "delivery_requests.lookup_celiac_areas",
+           "delivery_requests.lookup_intake_hospitals", "delivery_requests.lookup_intake_orders"):
     _policy(ep, get_edit=("operations_order_tracking", "operations_delivery_request"))
 _ENDPOINT_POLICIES["delivery_requests.create_celiac_request"] = {"POST": (("operations_order_tracking", "edit"), ("operations_delivery_request", "edit"))}
 for ep in ("delivery_requests.lookup_celiac_pos", "delivery_requests.lookup_celiac_po_lines"):
@@ -558,6 +575,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("item_types", "item_types.list_item_types"),
         ("po_types", "po_types.list_types"),
         ("facility_types", "facility_types.list_types"),
+        ("celiac_hospitals", "celiac_hospitals.index"),
         ("hospital_list", "hospitals.list_hospitals"),
         ("hospital_codes", "hospital_codes.list_codes"),
         ("warehouses", "warehouses.list_warehouses"),
@@ -567,6 +585,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("direct_stock_entry", "inventory.add_receipt"),
         ("raw_material_request", "raw.requests"),
         ("stock_adjustment", "stock_adjustment.index"),
+        ("damage_samples", "damage_samples.index"),
         ("pending_allocation", "inventory.pending_allocation"),
         ("warehouse_receipt", "warehouse_receipts.list_receipts"),
         ("warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings"),

@@ -13,6 +13,7 @@ from SIERRA_HEALTHCARE.app.modules.table_layouts.models import TableLayout, Tabl
 from SIERRA_HEALTHCARE.app.modules.admin_reversals.models import AdminActionReversal  # noqa: F401
 from SIERRA_HEALTHCARE.app.core.navigation_models import NavigationMainOverride, NavigationSubOverride  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.core.quick_module_models import UserQuickModulesPreference, UserQuickModuleShortcut  # noqa: F401 - registers metadata
+from apex_runtime.overlap import stage as rollout_stage
 from SIERRA_HEALTHCARE.app.core.permissions import endpoint_policy
 from SIERRA_HEALTHCARE.app.core.navigation import NAV_MODE_SIDEBAR, all_modules_navigation, current_page_title, launcher_modules, normalize_navigation_mode, quick_launcher_modules, sidebar_sections
 from SIERRA_HEALTHCARE.app.core.preferences import APPEARANCE_LIGHT, normalize_appearance_theme
@@ -80,6 +81,7 @@ from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (  # noqa: F4
 from SIERRA_HEALTHCARE.app.modules.invoices.models import Invoice, InvoiceLine  # noqa: F401 - registers metadata
 from SIERRA_HEALTHCARE.app.modules.customer_delivery import models as customer_delivery_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.delivery_notes import models as delivery_note_models  # noqa: F401
+from SIERRA_HEALTHCARE.app.modules.celiac_notes import models as celiac_note_models
 from SIERRA_HEALTHCARE.app.modules.historical_openings import models as historical_opening_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings import models as warehouse_stock_holding_models  # noqa: F401
 from SIERRA_HEALTHCARE.app.core import workflow_actions  # noqa: F401
@@ -191,12 +193,16 @@ def create_app(config_class=Config):
     app.register_blueprint(po_types_bp)
     app.register_blueprint(facility_types_bp)
     app.register_blueprint(sales_fulfillment_bp)
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.hospital_master import bp as celiac_hospitals_bp
+    app.register_blueprint(celiac_hospitals_bp)
     app.register_blueprint(hospital_list_bp)
     app.register_blueprint(hospital_codes_bp)
     app.register_blueprint(warehouses_bp)
     app.register_blueprint(locations_bp)
     from .modules.stock_adjustment.routes import bp as adjustment_bp
     app.register_blueprint(adjustment_bp)
+    from .modules.damage_samples.routes import bp as damage_samples_bp
+    app.register_blueprint(damage_samples_bp)
     app.register_blueprint(inventory_bp)
     from SIERRA_HEALTHCARE.app.modules.guarantee_letters.routes import bp as guarantee_letters_bp
     app.register_blueprint(guarantee_letters_bp)
@@ -255,6 +261,8 @@ def create_app(config_class=Config):
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.routes import bp as delivery_notes_bp
     app.register_blueprint(customer_delivery_bp)
     app.register_blueprint(delivery_notes_bp)
+    from .modules.celiac_notes.routes import bp as celiac_notes_bp
+    app.register_blueprint(celiac_notes_bp)
     app.register_blueprint(warehouse_stock_holdings_bp)
     from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.routes import bp as operations_stock_holdings_bp
     app.register_blueprint(operations_stock_holdings_bp)
@@ -437,7 +445,7 @@ def create_app(config_class=Config):
             perms = {
                 key: module_permissions(current_user, key)
                 for key in (
-                    "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "facility_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory", "inventory_entry_list",
+                    "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "facility_types", "celiac_hospitals", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory", "inventory_entry_list",
                     "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                     "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                     "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -447,7 +455,7 @@ def create_app(config_class=Config):
             }
         else:
             perms = {key: ModulePermissions() for key in (
-                "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "facility_types", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory", "inventory_entry_list",
+                "admin_audit", "admin_stock_activity", "items", "suppliers", "item_types", "po_types", "facility_types", "celiac_hospitals", "hospital_list", "hospital_codes", "hospital_codes_import", "hospital_codes_export", "warehouses", "locations", "inventory", "inventory_entry_list",
                 "direct_stock_entry", "pending_allocation", "warehouse_receipt", "warehouse_delivery_requests", "damage_reports",
                 "shortage_reports", "transfer_out", "transfer_return", "warehouse_3d",
                 "procurement_my_orders", "procurement_create_po", "procurement_pending_orders",
@@ -466,6 +474,8 @@ def create_app(config_class=Config):
             master_start_endpoint = "po_types.list_types"
         elif perms["facility_types"].view:
             master_start_endpoint = "facility_types.list_types"
+        elif rollout_stage() == "release" and perms["celiac_hospitals"].view:
+            master_start_endpoint = "celiac_hospitals.index"
         elif perms["hospital_list"].view:
             master_start_endpoint = "hospitals.list_hospitals"
         elif perms["hospital_codes"].view:
@@ -529,6 +539,7 @@ def create_app(config_class=Config):
             "item_nav_permissions": perms["items"],
             "supplier_nav_permissions": perms["suppliers"],
             "item_type_nav_permissions": perms["item_types"],
+            "celiac_hospital_nav_permissions": perms["celiac_hospitals"] if rollout_stage()=="release" else None,
             "hospital_list_nav_permissions": perms["hospital_list"],
             "hospital_codes_nav_permissions": perms["hospital_codes"],
             "warehouse_master_nav_permissions": perms["warehouses"],

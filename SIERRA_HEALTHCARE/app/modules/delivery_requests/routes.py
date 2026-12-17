@@ -90,6 +90,8 @@ def private_request_preview_response(response):
         'delivery_requests.request_from_sales_po', 'delivery_requests.po_request_page',
         'delivery_requests.create_request', 'delivery_requests.lookup_operations_po_lines',
         'delivery_requests.private_request_page', 'delivery_requests.create_private_request',
+        'delivery_requests.celiac_request_page', 'delivery_requests.lookup_intake_hospitals',
+        'delivery_requests.lookup_intake_orders',
         'delivery_requests.lookup_private_items',
         'delivery_requests.edit_stock_response', 'delivery_requests.stock_response_data',
         'delivery_requests.stock_response_stock', 'delivery_requests.validate_replacement_stock', 'delivery_requests.lookup_celiac_pos',
@@ -263,6 +265,10 @@ def _celiac_form_token():
 def celiac_request_page():
     _require_order_tracking_edit()
     from .celiac import authorized_area_statement
+    from apex_runtime.overlap import stage
+    if stage() != "bridge":
+        return render_template("delivery_requests/celiac_request.html", form_token=_celiac_form_token(),
+            hospital_first=True, return_url=url_for("delivery_requests.request_page"))
     has_areas = db.session.scalar(authorized_area_statement(current_user).limit(1)) is not None
     from SIERRA_HEALTHCARE.app.modules.operations.models import SalesArea
     initial_area = None
@@ -286,6 +292,36 @@ def lookup_celiac_areas():
                    page=page_obj.page, pages=page_obj.pages, total=page_obj.total, has_more=page_obj.has_next)
 
 
+@bp.get("/operations/celiac/hospitals")
+@login_required
+def lookup_intake_hospitals():
+    _require_order_tracking_edit()
+    from apex_runtime.overlap import stage
+    from .celiac_selection import hospitals
+    if stage() == "bridge":
+        abort(404)
+    page = paginate(hospitals(current_user, request.args.get('q', '')), request.args.get('page', 1, type=int))
+    return jsonify(ok=True, items=[{'id': str(h.id), 'text': h.name, 'area_id': str(h.area_id),
+        'area_name': h.area.name} for h in page.items],
+        page=page.page, pages=page.pages, total=page.total, has_more=page.has_next)
+
+
+@bp.get("/operations/celiac/sales-pos")
+@login_required
+def lookup_intake_orders():
+    _require_order_tracking_edit()
+    from apex_runtime.overlap import stage
+    from .celiac_selection import hospital_for, choices
+    if stage() == "bridge":
+        abort(404)
+    try:
+        hospital = hospital_for(current_user, request.args.get('hospital_id'))
+    except DeliveryRequestValidationError as exc:
+        return jsonify(ok=False, error=str(exc)), 400
+    return jsonify(ok=True, **choices(current_user, hospital, request.args.get('q', ''),
+                                       request.args.get('page', 1, type=int)))
+
+
 @bp.post("/operations/celiac/new")
 @login_required
 def create_celiac_request():
@@ -301,6 +337,7 @@ def create_celiac_request():
         except (BadSignature, SignatureExpired):
             raise DeliveryRequestValidationError("This request form expired or is invalid. Reload the Celiac form and try again.") from None
         row = create_intake(requested_by_user=current_user, area_id=payload.get("area_id"),
+            hospital_id=payload.get("hospital_id"), po_id=payload.get("po_id"), po_choice=payload.get("po_choice"),
             hospital_name=payload.get("hospital_name"), number_of_breads=payload.get("number_of_breads"),
             number_of_meals=payload.get("number_of_meals"),
             replacement_allowed=payload.get("replacement_allowed"), box_size=payload.get("box_size"), submission_key=token.get("key"),
@@ -311,6 +348,10 @@ def create_celiac_request():
         if request.is_json:
             return jsonify(ok=False, error=str(exc)), 400
         flash(str(exc), "error")
+        from apex_runtime.overlap import stage
+        if stage() != "bridge":
+            return render_template("delivery_requests/celiac_request.html", form_token=_celiac_form_token(),
+                hospital_first=True, form_values=dict(payload), return_url=url_for("delivery_requests.request_page")), 400
         from .celiac import authorized_area_statement
         areas = authorized_area_statement(current_user)
         has_areas = db.session.scalar(areas.limit(1)) is not None
@@ -979,6 +1020,13 @@ def list_requests():
 def _remaining_for_request(row):
     from .models import retained_offer_edit_id
     entries = [line.operations_entry for line in row.lines if line.operations_entry is not None]
+    if row.is_celiac:
+        from .preparation import _remaining_snapshots
+        from .reopening_connections import reopening_invoice_credit
+        snapshots = _remaining_snapshots(row, [entry.id for entry in entries])
+        credits = reopening_invoice_credit(row)
+        return {line.id: max(0, int(snapshots[line.operations_entry_id].bookable_qty) + credits.get(line.id, 0))
+                if line.operations_entry_id in snapshots else 0 for line in row.lines}
     snapshots = tracking_quantity_snapshots_by_line_ids((int(entry.id) for entry in entries), exclude_offer_id=retained_offer_edit_id(row)) if entries else {}
     return {int(line.id): (
         int(line.requested_qty) if row.request_type == REQUEST_TYPE_PRIVATE else

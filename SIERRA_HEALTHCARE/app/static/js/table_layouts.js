@@ -856,7 +856,7 @@
     }
   },true);
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&active&&!active.saving){e.preventDefault();finish(false);}});
-  window.addEventListener('beforeunload',e=>{if(active){e.preventDefault();e.returnValue='';}});
+  // Opening the table layout controls changes presentation only.
   let channel=null;
   try{if('BroadcastChannel' in window){channel=new BroadcastChannel('apex-personal-layouts');channel.onmessage=event=>{if(event.data?.type==='layout-saved'){invalidate(event.data.table_key,event.data.invoice_view||'');}};}}catch(_){/* Preferences remain on PostgreSQL. */}
   // An open table keeps its current layout until explicit navigation or a local edit.

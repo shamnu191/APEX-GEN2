@@ -1,7 +1,8 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{ appearance_theme|default('light')|lower }}">
 <head>
   <meta charset="utf-8">
+  {% include 'components/loading_theme.html' %}
   {% include 'components/app_icons.html' %}<meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   {% include 'components/quick_modules_bootstrap.html' %}

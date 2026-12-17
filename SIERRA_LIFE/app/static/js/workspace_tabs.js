@@ -236,13 +236,18 @@ h1,h2,h3,p{margin:0}
   }
   toggle?.addEventListener('keydown', collapseOnEscape);
   $('dock').addEventListener('keydown', collapseOnEscape);
-  function dirty() {
-    return (
-      window.ApexWorkspaceSwitch?.hasUnsavedChanges() ||
-      !!document.querySelector('[data-workspace-dirty=true],#smartEditToolbar:not([hidden])')
-    );
+  function dirty(submitted = null) {
+    const guard = window.ApexWorkspaceSwitch;
+    return guard?.changedExcept?.(submitted) ?? guard?.hasUnsavedChanges?.() ??
+      !!document.querySelector('[data-workspace-dirty=true]');
   }
-
+  // Exempt only the form actually being posted, not another open editor.
+  let submission;
+  document.addEventListener('submit',event=>{ submission=event; },true);
+  window.navigation?.addEventListener('navigate',event=>{
+    if (!event.formData) submission=null;
+    event.signal.addEventListener('abort',()=>{submission=null;},{once:true});
+  });
   let confirmed=false;
   function permit() {
     confirmed=true;
@@ -251,10 +256,66 @@ h1,h2,h3,p{margin:0}
       event.signal.addEventListener('abort',()=>{confirmed=false;},{once:true});
     },{once:true});
   }
-  window.addEventListener('beforeunload',event=>{
-    if (host.leaving || confirmed || event.defaultPrevented || window.APEX_PENDING_METHOD==='POST' ||
+  // For normal same-page POSTs, only ask about a *different* draft.
+  // Wait for form-specific handlers first. A cancelled write is never sent.
+  window.addEventListener('submit', event=>{
+    const form=event.target, button=event.submitter;
+    if (event.defaultPrevented || confirmed || host.leaving || !(form instanceof HTMLFormElement) ||
+        form.method!=='post' || (form.target && form.target!=='_self') ||
+        button?.hasAttribute('formtarget') || new URL(form.action,location.href).origin!==location.origin ||
+        form.matches('[data-excel-download],[data-erp-download],[data-module-loading="off"]') ||
+        !dirty(form)) return;
+    event.preventDefault();
+    if (asking) return;
+    asking=true;
+    window.erpDiscard('Submitting this form will leave other unsaved changes on this page behind.').then(ok=>{
+      if (!ok || !api.active || host.leaving || !form.isConnected ||
+          (button && (!button.isConnected || button.form!==form || button.disabled))) return;
+      if (!form.noValidate && !button?.formNoValidate && !form.reportValidity()) return;
+      // Native submit avoids re-invoking existing business event handlers.
+      const original=new Map();
+      for (const key of ['action','method','enctype']) if(button?.hasAttribute('form'+key)){
+        original.set(key,form.getAttribute(key));form.setAttribute(key,button.getAttribute('form'+key));
+      }
+      const hidden=document.createElement('input');
+      if (button?.name) {hidden.type='hidden'; hidden.name=button.name; hidden.value=button.value;form.append(hidden);}
+      try { permit(); HTMLFormElement.prototype.submit.call(form); }
+      finally {
+        hidden.remove();
+        for (const [key,value] of original) if (value===null) form.removeAttribute(key); else form.setAttribute(key,value);
+        setTimeout(()=>{confirmed=false;},0);
+      }
+    }).finally(()=>{asking=false;});
+  });
+  // Resolve same-origin visits before the document unloads. A write is
+  // never replayed by this navigation handler, even when a visit is cancelled.
+  let asking=false;
+  window.navigation?.addEventListener('navigate',event=>{
+    if (event.defaultPrevented || !event.cancelable || confirmed || host.leaving ||
+        event.destination.sameDocument || event.hashChange || event.formData ||
+        !['push','replace'].includes(event.navigationType) || event.downloadRequest!=null ||
         window.ApexWorkspaceSwitch?.getState?.().phase==='navigating') return;
-    if (dirty()) { event.preventDefault(); event.returnValue=true; }
+    const url=new URL(event.destination.url);
+    if (url.origin!==location.origin || url.searchParams.has('download') || url.searchParams.has('export') ||
+        /(?:[.](?:csv|xlsx|pdf|zip)|\/(?:download|export)\/?)$/i.test(url.pathname) ||
+        event.sourceElement?.closest?.('[download],[data-erp-download],[data-excel-download],[data-workspace-switch]') ||
+        !dirty()) return;
+    event.preventDefault();
+    if (asking) return;
+    asking=true;
+    window.erpDiscard().then(ok=>{
+      if (!ok || !api.active || host.leaving) return;
+      permit();
+      if (event.navigationType==='replace') location.replace(url.href);
+      else location.assign(url.href);
+    }).finally(()=>{asking=false;});
+  });
+  window.addEventListener('beforeunload',event=>{
+    if (host.leaving || confirmed || event.defaultPrevented ||
+        window.ApexWorkspaceSwitch?.getState?.().phase==='navigating') return;
+    const posting = !submission?.defaultPrevented && submission?.target?.method==='post' &&
+      window.APEX_PENDING_METHOD==='POST';
+    if (dirty(posting ? submission.target : null)) { event.preventDefault(); event.returnValue=true; }
   });
   const broadcast = (data) =>
     document.dispatchEvent(new CustomEvent('apex:notification-update', { detail: data }));

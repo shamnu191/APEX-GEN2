@@ -35,11 +35,11 @@ from SIERRA_HEALTHCARE.app.modules.operations.services import (
     operations_po_exists, remove_operations_line, save_operations_order_add_or_edit, transfer_operations_sales_assignment, update_operations_line,
 )
 from SIERRA_HEALTHCARE.app.modules.operations.booking_queries import (
-    booking_by_id_statement, booking_export_statement, booking_list_statement, bookable_operations_lines_statement,
+    booking_by_id_statement, bookings_by_ids_statement, booking_export_statement, booking_list_statement, bookable_operations_lines_statement,
     bookable_operations_pos_statement,
 )
 from SIERRA_HEALTHCARE.app.modules.operations.booking_services import (
-    BookingValidationError, allocate_booking_stock, booking_line_payload, cancel_booking, create_booking, create_bookings_bulk,
+    BookingValidationError, allocate_booking_stock, booking_line_payload, booking_line_payloads, cancel_booking, create_booking, create_bookings_bulk,
     deliver_booking_with_transfer_out, update_booking,
 )
 from SIERRA_HEALTHCARE.app.modules.operations.booking_quantities import canonical_quantities
@@ -1214,6 +1214,7 @@ def _booking_batch_summary(booking: OperationsBooking) -> dict:
 
 def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool = True, invoice_summary=None) -> dict:
     from .delivery_progress import remaining_allocation, booking_delivered, booking_outstanding, booking_physical_outstanding
+    linked_request = booking.source_delivery_request_line.delivery_request if booking.source_delivery_request_line else None
     def physical_group_qty(row):
         return sum(remaining_allocation(child) for child in row.lines) if row.status == 'ACTIVE' else int(row.allocated_qty)
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries,reference_summary
@@ -1285,7 +1286,10 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         "replacement_nupco_code": replacement_item.nupco_code if replacement_item else "",
         "replacement_item_name": replacement_item.item_name if replacement_item else "",
         "source_delivery_request_id": int(booking.source_delivery_request_line.delivery_request_id) if booking.source_delivery_request_line else None,
-        "source_request_ref": booking.source_delivery_request_line.delivery_request.request_ref if booking.source_delivery_request_line and booking.source_delivery_request_line.delivery_request else "",
+        "source_request_ref": linked_request.request_ref if linked_request else "",
+        "celiac_note_id": str(linked_request.celiac_note_id) if linked_request and linked_request.celiac_note_id else None,
+        "celiac_note_reference": linked_request.celiac_note_reference if linked_request else None,
+        "celiac_internal_po": linked_request.celiac_internal_po if linked_request and linked_request.celiac_note_id else None,
         "actual_delivery_item_id": int(actual_item.id) if actual_item else int(booking.item_id),
         "actual_delivery_item_name": actual_item.item_name if actual_item else (item.item_name if item else ""),
         "actual_delivery_items_summary": actual_items_summary,
@@ -1595,13 +1599,12 @@ def booking_draft_allocate(operations_entry_id: int):
         qty = int(str(request.args.get("qty") or "").strip())
     except ValueError:
         qty = 0
-    tracking = tracking_quantity_snapshots_by_line_ids([line.id]).get(int(line.id))
-    remaining = int(tracking.remaining_qty if tracking is not None else canonical_quantities(line).remaining)
-    if qty <= 0 or qty > remaining:
+    context = booking_line_payload(line)
+    if qty <= 0 or qty > context["open"]:
         return _error("Quantity To Book is no longer valid for this Operations line.", 400)
     return render_template(
         "operations/booking_allocate.html",
-        line=booking_line_payload(line),
+        line=context,
         target_qty=qty,
         return_url=url_for("operations.booking_add_page"),
     )
@@ -1661,18 +1664,44 @@ def booking_draft_stock_sources(operations_entry_id: int, item_id: int):
     } for row in location_rows]})
 
 
+def _booking_submission(payload, *, bulk):
+    """Claim a user action in the booking transaction. Keep older open forms usable."""
+    from SIERRA_HEALTHCARE.app.core.workflow_actions import begin_action
+    if not isinstance(payload, dict):
+        raise BookingValidationError("Invalid booking data.")
+    if "request_key" not in payload:
+        return None, None
+    try:
+        action, replay = begin_action(current_user, "booking_bulk" if bulk else "booking_single", payload)
+    except ValueError as exc:
+        raise BookingValidationError(str(exc)) from exc
+    if not replay:
+        return action, None
+    # A retry may arrive after revocation or transfer of the Sales scope.
+    ids = [int(key) for key in action.result["booking_ids"]]
+    rows = db.session.execute(bookings_by_ids_statement(ids, user=current_user)).unique().scalars()
+    visible = {row.id: row for row in rows}
+    if not ids or len(ids) != len(visible):
+        abort(403)
+    return action, [visible[key] for key in ids]
+
+
 @bp.post("/booked-qty/bookings/bulk")
 @login_required
 @booking_edit_required
 def create_bookings_bulk_route():
     payload = request.get_json(silent=True) or {}
     try:
-        bookings = create_bookings_bulk(
-            po_number=payload.get("po_number"),
-            remarks=payload.get("remarks"),
-            lines=payload.get("lines") or [],
-            actor_id=current_user.id,
-        )
+        action, bookings = _booking_submission(payload, bulk=True)
+        if bookings is None:
+            bookings = create_bookings_bulk(
+                po_number=payload.get("po_number"),
+                remarks=payload.get("remarks"),
+                lines=payload.get("lines") or [],
+                actor_id=current_user.id,
+            )
+            if action is not None:
+                action.result = {"booking_ids": [str(row.id) for row in bookings]}
         db.session.commit()
         header = bookings[0].booking_header if bookings else None
         return jsonify({
@@ -1721,7 +1750,7 @@ def lookup_bookable_lines():
     rows = db.session.execute(
         bookable_operations_lines_statement(lookup_q, po_number=po_number, limit=20, user=current_user)
     ).scalars().unique().all()
-    return jsonify({"ok": True, "results": [booking_line_payload(line) for line in rows]})
+    return jsonify({"ok": True, "results": booking_line_payloads(rows)})
 
 
 @bp.get("/booked-qty/po-lines")
@@ -1738,7 +1767,7 @@ def bookable_po_lines():
     return jsonify({
         "ok": True,
         "po_number": po_number,
-        "results": [booking_line_payload(line) for line in rows],
+        "results": booking_line_payloads(rows),
     })
 
 
@@ -1748,15 +1777,21 @@ def bookable_po_lines():
 def create_booking_route():
     payload = request.get_json(silent=True) or request.form.to_dict()
     try:
-        booking = create_booking(
-            operations_entry_id=payload.get("operations_entry_id"),
-            booked_qty=payload.get("booked_qty"),
-            remarks=payload.get("remarks"),
-            delivery_date=payload.get("delivery_date"),
-            actor_id=current_user.id,
-        )
-        db.session.commit()
-        booking = db.session.execute(booking_by_id_statement(booking.id, user=current_user)).unique().scalar_one()
+        action, replay = _booking_submission(payload, bulk=False)
+        if replay:
+            booking = replay[0]
+        else:
+            booking = create_booking(
+                operations_entry_id=payload.get("operations_entry_id"),
+                booked_qty=payload.get("booked_qty"),
+                remarks=payload.get("remarks"),
+                delivery_date=payload.get("delivery_date"),
+                actor_id=current_user.id,
+            )
+            if action is not None:
+                action.result = {"booking_ids": [str(booking.id)]}
+            db.session.commit()
+            booking = db.session.execute(booking_by_id_statement(booking.id, user=current_user)).unique().scalar_one()
         return jsonify({"ok": True, "message": "Booking created successfully.", "booking": _booking_payload(booking)}), 201
     except BookingValidationError as exc:
         db.session.rollback()

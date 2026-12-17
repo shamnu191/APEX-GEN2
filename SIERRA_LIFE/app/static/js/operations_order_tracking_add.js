@@ -41,6 +41,16 @@
   document.body.classList.add('operations-entry-page');
 
   const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+
+  // Load, save and discard rebase only this PO. A saved line does not
+  // acknowledge edits to a different line or the PO header.
+  function cleanOrder() {
+    document.querySelectorAll('[data-ops-entry-step],#opsPoSaveBar').forEach(
+      section => window.ApexWorkspaceSwitch?.markClean(section));
+  }
+  function orderChanged() {
+    return window.ApexWorkspaceSwitch?.hasUnsavedChanges() ?? dirty;
+  }
   const markDirty = () => { if (!saving) dirty = true; };
   const showError = (message) => {
     if (!errorBox) return;
@@ -525,7 +535,7 @@
     changePoButton.hidden = false;
     if (orderContext) orderContext.hidden = false;
     syncEmpty();
-    dirty = false;
+    dirty = false; cleanOrder();
   };
 
   const validatePo = async () => {
@@ -648,12 +658,12 @@
   poInput?.addEventListener('input', () => { if (!poAccepted && poState) { poState.textContent=''; poState.className='ops-entry-po-state'; } });
   poInput?.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !poAccepted) { event.preventDefault(); validatePo(); } });
   changePoButton?.addEventListener('click', async () => {
-    if (dirty && !(await window.erpConfirm({title:'Change PO?',message:'Changing the PO will clear unsaved Line changes.',confirmText:'Change PO',cancelText:'Keep Current PO'}))) return;
+    if (orderChanged() && !(await window.erpConfirm({title:'Change PO?',message:'Changing the PO will clear unsaved Line changes.',confirmText:'Change PO',cancelText:'Keep Current PO'}))) return;
     poAccepted = false; existingPo = false; clearRows(); fillCommon({});
     setStep(1); poInput.readOnly = false; addPoButton.hidden = false; changePoButton.hidden = true; poInput.focus();
     if (orderContext) orderContext.hidden = true;
     if (poState) { poState.textContent=''; poState.className='ops-entry-po-state'; }
-    showError(''); dirty = false;
+    showError(''); dirty = false; cleanOrder();
   });
   addLineButton?.addEventListener('click', addLine);
   document.querySelectorAll('#opsMultiOrderContext input,#opsMultiOrderContext select,#opsMultiAdditionalSection input,#opsMultiAdditionalSection textarea,#opsMultiAdditionalSection select').forEach((el) => el.addEventListener('input', markDirty));
@@ -694,17 +704,21 @@
     if(closureChanged()) Object.assign(payload,{po_closed:closedInput.checked,closed_version:loadedPo.closed_version,
       closure_reason:field('opsPoUpdateRemarks'),anchor_updated_at:loadedPo.lines?.[0]?.updated_at});
     if(salesRestricted){delete payload.salesman_user_id;delete payload.supervisor_user_id;}
+    const snapshots=[...document.querySelectorAll('[data-ops-entry-step],#opsPoSaveBar')].map(
+      section=>window.ApexWorkspaceSwitch?.captureSave?.(section));
     saving = true;
     saveButtons.forEach((button)=>{button.disabled=true;button.dataset.originalText=button.textContent;button.textContent='Saving…';});
     try {
       const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-      dirty=false; window.ApexWorkspaceStorage.session.setItem('erpOpsOrderEntrySuccess',data.message||'Operations entry saved successfully.'); location.assign(data.redirect_url || cfg.backUrl);
+      snapshots.forEach(acknowledge=>acknowledge?.());
+      dirty=orderChanged();
+      if (dirty) { saving=false;syncSave();showError('Saved. You have additional unsaved changes.');return; }
+      window.ApexWorkspaceStorage.session.setItem('erpOpsOrderEntrySuccess',data.message||'Operations entry saved successfully.'); location.assign(data.redirect_url || cfg.backUrl);
     } catch(error){saving=false;showError(error.message);syncSave();saveButtons.forEach((button)=>{button.textContent=button.dataset.originalText||'Save Entry';});}
   };
 
   saveButtons.forEach((button)=>button.addEventListener('click',save));
-  backLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(!dirty||saving)return;event.preventDefault();if(await window.erpConfirm({title:'Unsaved Changes',message:'Leaving this page will discard unsaved Sales Orders changes.',confirmText:'Discard & Continue',cancelText:'Stay Here',danger:true}))location.assign(link.href);}));
-  // Internal ERP navigation uses the professional confirmation modal; no native beforeunload warning.
+  backLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(!orderChanged()||saving)return;event.preventDefault();if(await window.erpConfirm({title:'Unsaved Changes',message:'Leaving this page will discard unsaved Sales Orders changes.',confirmText:'Discard Changes',cancelText:'Stay',danger:true})){cleanOrder();location.assign(link.href);}}));
   document.addEventListener('mousedown',(event)=>{if(itemOverlay&&!itemOverlay.hidden&&!itemOverlay.contains(event.target)&&!overlayAnchor?.contains(event.target))closeItemOverlay();});
   document.addEventListener('keydown',(event)=>{if(event.key==='Escape')closeItemOverlay();});
 
