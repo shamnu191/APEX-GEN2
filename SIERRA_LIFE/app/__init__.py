@@ -182,6 +182,8 @@ def create_app(config_class=Config):
     app.register_blueprint(hospital_codes_bp)
     app.register_blueprint(warehouses_bp)
     app.register_blueprint(locations_bp)
+    from .modules.stock_adjustment.routes import bp as adjustment_bp
+    app.register_blueprint(adjustment_bp)
     app.register_blueprint(inventory_bp)
     app.register_blueprint(procurement_bp)
     app.register_blueprint(ready_to_ship_bp)

@@ -1,0 +1,201 @@
+"""Single, permission-scoped Aurora register for requesters and reviewers."""
+from uuid import uuid4
+
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
+from flask_login import current_user, login_required
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import lazyload, selectinload
+
+from ...extensions import db
+from ...core.models import User
+from ...core.timezone import format_business_datetime
+from ..items.models import Item
+from ..inventory.models import InventoryReceipt as Receipt, StockActivity
+from ..locations.models import Location
+from ..warehouses.models import Warehouse
+from .models import Adjustment, AdjustmentLine
+from . import services as service
+
+bp = Blueprint('stock_adjustment', __name__, url_prefix='/inventory/stock-adjustments',
+               template_folder='templates')
+PAGE = 20
+
+
+@bp.after_request
+def private(response):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+
+def show(**context):
+    return render_template('stock_adjustment/index.html', labels=service.LABELS,
+        number=service.number, stamp=format_business_datetime,
+        can_edit=service.grants(current_user)['edit'], **context)
+
+
+def page(query, *, size=PAGE):
+    number = min(1000000, max(1, request.args.get('page', 1, type=int)))
+    rows = db.session.execute(query.limit(size + 1).offset((number - 1) * size)).all()
+    def link(delta):
+        args = request.args.to_dict()
+        args['page'] = number + delta
+        return url_for('stock_adjustment.index', **args)
+    return dict(rows=rows[:size], previous=link(-1) if number > 1 else None,
+                more=link(1) if len(rows) > size else None, page=number)
+
+
+def search(query, q, *columns):
+    if q:
+        query = query.where(or_(*(column.icontains(q, autoescape=True) for column in columns)))
+    return query
+
+
+def entry(q):
+    if not service.grants(current_user)['edit']:
+        abort(403)
+    from ...independent.ownership import controlled_material_projection
+    with controlled_material_projection(read_refresh=True):
+        return stock_picker(q)
+
+
+def stock_picker(q):
+    if not service.grants(current_user)['edit']:
+        abort(403)
+    item_id = request.args.get('item', type=int)
+    receipt_id = request.args.get('receipt', type=int)
+    if receipt_id:
+        receipt, item, places = service.stock(current_user, service.identifier(receipt_id), picker=True)
+        if not receipt or item.id != item_id:
+            abort(404)
+        return show(mode='locations', receipt=receipt, item=item, positions=places.values(),
+                    unit=service.unit_display(receipt, item), token=str(uuid4()), controlled=receipt.stock_issue_is_control)
+    eligible = service.active_receipts(current_user)
+    if item_id:
+        item = db.session.scalar(select(Item).where(Item.id == service.identifier(item_id),
+            service.active_item(current_user)))
+        if not item:
+            abort(404)
+        query = select(Receipt).options(lazyload('*')).where(Receipt.item_id == item.id, eligible)
+        query = search(query, q, Receipt.batch, Receipt.inventory_ref).order_by(Receipt.exp_date, Receipt.id)
+        return show(mode='batches', item=item, q=q, **page(query))
+    query = select(Item).where(service.active_item(current_user),
+        select(Receipt.id).where(Receipt.item_id == Item.id, eligible).correlate(Item).exists())
+    query = search(query, q, Item.item_name, Item.item_code).order_by(Item.item_name, Item.id)
+    return show(mode='items', q=q, **page(query))
+
+
+@bp.get('/')
+@login_required
+def index():
+    if not service.grants(current_user)['view']:
+        abort(403)
+    q = request.args.get('q', '').strip()[:150]
+    pending = request.args.get('action_required') == 'stock_adjustment.approval'
+    if pending and not service.reviewer(current_user):
+        abort(403)
+    try:
+        if request.args.get('selected'):
+            return detail(service.identifier(request.args.get('selected')))
+        if request.args.get('new') and not pending:
+            return entry(q)
+    except service.Invalid:
+        abort(400)
+    status = 'PENDING' if pending else request.args.get('status', '')
+    scope = service.review_scope(current_user) if pending else service.request_scope(current_user)
+    query = (select(Adjustment, Item.item_name, Item.item_code, User.username)
+        .join(Item, Item.id == Adjustment.item_id).join(User, User.id == Adjustment.requested_by)
+        .where(scope))
+    if status in service.LABELS:
+        query = query.where(Adjustment.status == status)
+    query = search(query, q, Adjustment.reference, Adjustment.batch, Item.item_name, Item.item_code, User.username)
+    return show(mode='register', status=status, q=q,
+        **page(query.order_by((Adjustment.status == 'PENDING').desc(), Adjustment.id.desc())))
+
+
+@bp.get('/<int:adjustment_id>')
+@login_required
+def detail(adjustment_id):
+    if not service.grants(current_user)['view']:
+        abort(403)
+    if adjustment_id > service.MAX_ID:
+        abort(404)
+    proposal = db.session.scalar(select(Adjustment).where(Adjustment.id == adjustment_id,
+        service.request_scope(current_user)).options(selectinload(Adjustment.lines)))
+    if not proposal:
+        abort(404)
+    item = db.session.get(Item, proposal.item_id)
+    ref = db.session.scalar(select(Receipt.inventory_ref).where(Receipt.id == proposal.receipt_id))
+    users = dict(db.session.execute(select(User.id, User.username)
+        .where(User.id.in_([proposal.requested_by, proposal.decided_by]))).all())
+    details = list(db.session.execute(select(AdjustmentLine, Location, Warehouse, StockActivity)
+        .options(lazyload('*')).join(Location, Location.id == AdjustmentLine.location_id)
+        .join(Warehouse, Warehouse.id == AdjustmentLine.warehouse_id)
+        .outerjoin(StockActivity, StockActivity.id == AdjustmentLine.stock_activity_id)
+        .where(AdjustmentLine.adjustment_id == proposal.id).order_by(AdjustmentLine.position_id)))
+    current = None
+    if proposal.status == 'PENDING' and service.reviewer(current_user):
+        current = service.review(current_user, proposal)
+    return show(mode='detail', proposal=proposal, item=item, users=users, reference=ref,
+                details=details, current=current)
+
+
+def save(operation, *, selected=None):
+    try:
+        proposal = operation()
+        ref, status, identity = proposal.reference, proposal.status, proposal.id
+        db.session.commit()
+    except (service.Invalid, SQLAlchemyError) as exc:
+        db.session.rollback()
+        if isinstance(exc, service.Invalid):
+            message = str(exc)
+        else:
+            current_app.logger.exception('Unable to confirm Stock Adjustment')
+            message = 'The result could not be confirmed. Reopen the request before retrying.'
+        if request.is_json:
+            return jsonify(ok=False, message=message), 409
+        flash(message, 'error')
+        if selected:
+            return redirect(url_for('stock_adjustment.detail', adjustment_id=selected), code=303)
+        return redirect(url_for('stock_adjustment.index', new=1, item=request.form.get('item', type=int),
+                                receipt=request.form.get('receipt', type=int)), code=303)
+    message = ref + ' · ' + service.LABELS[status]
+    if request.is_json:
+        return jsonify(ok=True, message=message, id=str(identity), reference=ref, status=status)
+    flash(message, 'success')
+    return redirect(url_for('stock_adjustment.detail', adjustment_id=identity), code=303)
+
+
+@bp.post('/submit')
+@login_required
+def submit():
+    if not service.grants(current_user)['edit']:
+        abort(403)
+    def create():
+        if request.is_json:
+            data = request.get_json()
+            if not isinstance(data, dict):
+                abort(400)
+            changes = data.get('changes')
+        else:
+            data = request.form
+            changes = []
+            for name, qty in data.items(multi=True):
+                if name.startswith('change_') and qty.strip():
+                    pid = name[7:]
+                    if any(len(data.getlist(key + pid)) != 1 for key in ('direction_', 'snapshot_', 'change_')):
+                        raise service.Invalid('Each changed position needs one direction and quantity.')
+                    changes.append(dict(position=pid, quantity=qty, direction=data['direction_' + pid],
+                                        snapshot=data['snapshot_' + pid]))
+        return service.submit(current_user, data.get('receipt'), data.get('token'), changes)
+    return save(create)
+
+
+@bp.post('/<int:adjustment_id>/decision')
+@login_required
+def decide(adjustment_id):
+    if not service.reviewer(current_user):
+        abort(403)
+    data = request.get_json() if request.is_json else request.form
+    return save(lambda: service.decide(current_user, adjustment_id, data.get('decision'), data.get('review')),
+                selected=adjustment_id)

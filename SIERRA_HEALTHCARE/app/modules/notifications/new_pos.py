@@ -34,42 +34,12 @@ VIEW_RECEIPT_MAX_AGE = 600
 
 
 def capture_bulk_created_po_ids(session, order_ids):
-    """Record only INSERT RETURNING identities from authorized bulk creation.
-
-    The caller owns the same creation transaction. Existing PO IDs must never be
-    passed merely because their lines were edited or appended.
-    """
-    ids = sorted({int(value) for value in order_ids})
-    if not ids:
-        return
-    if target() != 'healthcare':
-        raise RuntimeError('New Sales PO events belong to Healthcare only.')
-    now = utcnow()
-    # Keep large confirmed workbooks below PostgreSQL's bind-parameter limit.
-    # Every chunk remains part of the caller's one all-or-nothing transaction.
-    for offset in range(0, len(ids), 500):
-        session.execute(insert(NotificationSalesPOEvent).values([
-            {'operations_order_id': value, 'created_at': now, 'expires_at': now + NEW_PO_LIFETIME}
-            for value in ids[offset:offset + 500]]).on_conflict_do_nothing(
-                constraint='uq_notification_sales_po_events_order'))
+    # Retained call boundary for existing imports. Historical receipts stay intact.
+    return None
 
 
 def register_new_po_capture():
-    """Capture all existing ORM creation paths; updates never create events."""
-    if getattr(IsolatedSession, '_new_sales_po_capture', False):
-        return
-    IsolatedSession._new_sales_po_capture = True
-
-    @event.listens_for(IsolatedSession, 'before_flush')
-    def capture(session, _flush_context, _instances):
-        if target() != 'healthcare':
-            return
-        queued = {id(row.order) for row in session.new if isinstance(row, NotificationSalesPOEvent)}
-        now = utcnow()
-        for order in tuple(session.new):
-            if isinstance(order, OperationsOrder) and id(order) not in queued:
-                session.add(NotificationSalesPOEvent(order=order, created_at=now,
-                                                    expires_at=now + NEW_PO_LIFETIME))
+    return None
 
 
 def _recipient_rows(event_ids, now):
@@ -128,34 +98,7 @@ def _recipient_rows(event_ids, now):
 
 
 def dispatch_new_po_events(*, limit=100):
-    """Deliver only committed events; retries and concurrent workers are safe.
-
-    Exactly one locked batch, one INSERT SELECT with the existing unique event
-    constraint, and one event-state UPDATE. No email or remote request is sent.
-    A failed delivery rolls back the batch, leaving its events available to retry.
-    """
-    if target() != 'healthcare':
-        raise RuntimeError('New Sales PO notifications belong to Healthcare only.')
-    limit = max(1, min(int(limit), 200))
-    now = utcnow()
-    with new_session('healthcare') as session:
-        with session.begin():
-            events = list(session.scalars(select(NotificationSalesPOEvent)
-                .where(NotificationSalesPOEvent.delivered_at.is_(None))
-                .order_by(NotificationSalesPOEvent.created_at, NotificationSalesPOEvent.id)
-                .limit(limit).with_for_update(skip_locked=True)))
-            if not events:
-                return {'events': 0, 'notifications': 0}
-            ids = tuple(int(row.id) for row in events)
-            columns = ['recipient_user_id', 'notification_type', 'title', 'message', 'category',
-                       'presentation_type', 'reference', 'source_type', 'source_id', 'target_action',
-                       'event_key', 'is_read', 'created_at', 'operations_order_id', 'expires_at']
-            statement = insert(Notification).from_select(columns, _recipient_rows(ids, now))
-            result = session.execute(statement.on_conflict_do_nothing(constraint='uq_notifications_recipient_event'))
-            inserted = max(0, int(result.rowcount or 0))
-            session.execute(update(NotificationSalesPOEvent).where(NotificationSalesPOEvent.id.in_(ids))
-                            .values(delivered_at=now))
-            return {'events': len(events), 'notifications': inserted}
+    return {"events":0, "notifications":0}
 
 
 def process_pending_new_pos():

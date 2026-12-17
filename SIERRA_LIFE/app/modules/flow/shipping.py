@@ -668,6 +668,7 @@ def _stock_header_summary(po_ids, stock=None):
 
 
 def _stock_query(*, include_prepared=False):
+    from .production import visible_batches
     source = aliased(InventoryReceiptLocation)
     from ..inventory.models import InventoryReceipt
     controlled = select(InventoryReceipt.id).join(source, source.receipt_id == InventoryReceipt.id).where(
@@ -678,7 +679,7 @@ def _stock_query(*, include_prepared=False):
         .join(Item, Item.id == Batch.item_id)
         .join(Location, Location.id == Batch.location_id)
         .join(Warehouse, Warehouse.id == Location.warehouse_id)
-        .where(work_scope(), dispatch_work_clause(), Batch.item_id == Work.item_id,
+        .where(visible_batches('shipping'), dispatch_work_clause(), Batch.item_id == Work.item_id,
             Batch.status == 'COMPLETED', controlled,
             Item.is_active, Location.is_active, Warehouse.is_active,
             or_(Batch.managed_quarantine, db.and_(Warehouse.warehouse_code != 'SL-QUARANTINE',
@@ -875,7 +876,7 @@ def shipping_detail(load_id):
     require('shipping' if write else ('shipping','dispatched'), edit=write)
     po_id = db.session.scalar(select(Work.po_id).join_from(Work,Load,Load.work_id == Work.id)
         .where(Load.id == load_id, work_scope()))
-    if not po_id:
+    if not po_id or not load_visible(load_id):
         abort(404)
     po = _lock_po(po_id) if write else db.session.get(PurchaseOrder,po_id)
     stmt = _loads().where(Load.id == load_id)

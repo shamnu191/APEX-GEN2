@@ -81,9 +81,9 @@
         showError('');
       }
     }
-    totalEl.textContent = money(batchTotal); remainingEl.textContent = money(remaining);
-    remainingCard.classList.toggle('quantity-negative', remaining < 0);
-    remainingEl.classList.toggle('quantity-negative-text', remaining < 0);
+    totalEl.textContent = money(batchTotal); if(remainingEl) remainingEl.textContent = money(remaining);
+    remainingCard?.classList.toggle('quantity-negative', remaining < 0);
+    remainingEl?.classList.toggle('quantity-negative-text', remaining < 0);
     cards.forEach(card => {
       if (card.dataset.allocated === '1') return;
       const rem = batchQty(card) - locationTotal(card);

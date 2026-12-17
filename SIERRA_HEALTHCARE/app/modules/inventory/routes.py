@@ -51,7 +51,6 @@ from SIERRA_HEALTHCARE.app.modules.inventory.services import (
     create_receipt,
     import_valid_rows,
     update_receipt,
-    remove_stock,
     mark_sfda_cleared,
     flag_stock_issue,
     resolve_stock_issue,
@@ -296,7 +295,6 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
             "Editing is unavailable because this Inventory receipt has been removed."
             if can_edit and receipt.stock_removed else None
         ),
-        "can_remove": bool(can_edit and not receipt.stock_removed and remaining_qty > 0 and allocated_qty == 0 and int(snapshot.get("warehouse_held_qty") or 0) == 0),
     }
 
 
@@ -1275,6 +1273,8 @@ def allocate_pending_line(line_id: int):
             return redirect(url_for("inventory.pending_allocation"))
     _, yesterday, tomorrow = business_date_bounds()
     life_ids = _life_placement_rows([line])
+    from flask import g
+    g.life_receipt_placement = bool(life_ids)
     return render_template(
         "inventory/pending_allocate.html",
         placement_details=placement_details([line], life_placement_ids=life_ids), life_placement=bool(life_ids),
@@ -1801,25 +1801,8 @@ def resolve_inventory_stock_issue(receipt_id: int):
 @login_required
 @inventory_edit_required
 def remove_inventory_stock(receipt_id: int):
-    data = request.get_json(silent=True) or request.form
-    reason = data.get("reason")
-    password = data.get("password")
-    if not str(reason or "").strip():
-        return jsonify({"ok": False, "message": "Reason for removal is required."}), 400
-    if not str(password or ""):
-        return jsonify({"ok": False, "message": "Current Password is required."}), 400
-    if not verify_current_password(current_user, password):
-        return jsonify({"ok": False, "message": "Password verification failed."}), 400
-    try:
-        remove_stock(receipt_id=receipt_id, actor_id=current_user.id, removal_reason=reason)
-    except InventoryValidationError as exc:
-        return jsonify({"ok": False, "message": str(exc)}), 400
-    refreshed = db.session.execute(inventory_by_id_statement(receipt_id)).scalar_one()
-    return jsonify({
-        "ok": True,
-        "message": f"Stock for {refreshed.display_reference} removed successfully.",
-        "inventory": _receipt_payload(refreshed, can_edit=True),
-    })
+    # Keep stale bookmarks and cached clients fail-closed, including admins.
+    return jsonify(ok=False, message="Submit a Stock Adjustment for approval."), 410
 
 
 @bp.get("/template.xlsx")

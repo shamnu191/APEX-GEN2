@@ -2397,11 +2397,9 @@ def update_receipt(
 
 
 def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason, commit: bool = True, admin_removal_run_id: int | None = None) -> InventoryStockRemoval:
-    """Remove current receipt stock; optionally join an item-removal transaction.
-
-    ``commit=False`` leaves all commit/rollback ownership with the composing
-    maintenance service. Normal receipt removal retains its existing contract.
-    """
+    """Internal step of the separate audited Admin item-removal transaction."""
+    if not admin_removal_run_id or commit:
+        raise InventoryValidationError("Submit a Stock Adjustment for approval.")
     try:
         try:
             reason = normalize_reason(removal_reason, label="Reason for Removal")

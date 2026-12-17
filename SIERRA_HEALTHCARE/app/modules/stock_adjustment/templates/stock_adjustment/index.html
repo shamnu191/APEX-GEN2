@@ -1,0 +1,151 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Stock Adjustment · {{ app_name }}{% endblock %}
+{% block page_heading %}Stock Adjustment{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/workflow0216.css') }}">
+{% endblock %}
+{% block content %}
+{% set home = 'stock_adjustment.index' %}
+<section class="wf-page" id="inventory-stock-adjustment" data-view="{{ mode }}" data-request="{{ proposal.id if proposal else '' }}">
+  <header class="wf-top">
+    <div><p class="eyebrow">Inventory</p><h1>Stock Adjustment</h1></div>
+    {% if mode != 'register' %}
+    <a class="btn btn-ghost" id="sa-register" href="{{ url_for(home) }}">All requests</a>
+    {% elif can_edit %}
+    <a class="btn btn-primary" id="sa-new" href="{{ url_for(home, new=1) }}">New adjustment</a>
+    {% endif %}
+  </header>
+  {% if mode in ('items','batches','locations') %}
+  <nav class="wf-toolbar" aria-label="Adjustment entry">
+    <a class="btn {{ 'btn-primary' if mode=='items' else 'btn-ghost' }}" href="{{ url_for(home, new=1) }}">1 · Select item</a>
+    {% if item %}<a class="btn {{ 'btn-primary' if mode=='batches' else 'btn-ghost' }}" href="{{ url_for(home, new=1, item=item.id) }}">2 · Select batch</a>
+    {% else %}<span class="wf-note">2 · Select batch</span>{% endif %}
+    <span class="{{ 'wf-badge' if mode=='locations' else 'wf-note' }}">3 · Review locations</span>
+  </nav>
+  {% endif %}
+  {% if mode in ('locations','batches','detail') %}
+  <h2>{{ item.item_name }} <span class="wf-badge">{{ item.item_code }}</span></h2>
+  {% endif %}
+  {% if mode in ('register','items','batches') %}
+  <form method="get" class="wf-fields" id="sa-search">
+    {% if mode=='register' %}
+    <label>Status<select name="status" id="sa-status">
+      <option value="">All requests</option>
+      {% for key, label in labels.items() %}<option value="{{ key }}"{% if key==status %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select></label>
+    {% else %}
+    <input type="hidden" name="new" value="1">
+    {% if item %}<input type="hidden" name="item" value="{{ item.id }}">{% endif %}
+    {% endif %}
+    <label>Search<input name="q" id="sa-query" value="{{ q }}" maxlength="150"
+      placeholder="{{ 'Item or code' if mode=='items' else 'Batch or receipt' if mode=='batches' else 'Reference, item, batch or requester' }}"></label>
+    <div class="wf-toolbar"><button class="btn btn-secondary" type="submit">Search</button></div>
+  </form>
+  <div class="wf-scroll">
+    <table id="sa-{{ mode }}" class="wf-table">
+    <thead><tr>
+    {% if mode=='register' %}<th>Request</th><th>Submitted</th><th>Requested by</th><th>Item</th><th>Batch</th><th>Status</th>
+    {% elif mode=='items' %}<th>Item code</th><th>Item name</th>
+    {% else %}<th>Batch</th><th>Receipt</th><th>MFG</th><th>EXP</th>{% endif %}<th>Action</th>
+    </tr></thead>
+    <tbody>
+    {% for row in rows %}
+      {% set record = row[0] %}
+      <tr id="sa-{{ mode }}-{{ record.id }}">
+      {% if mode=='register' %}
+      <td><strong>{{ record.reference }}</strong></td><td>{{ stamp(record.created_at) }}</td>
+      <td>{{ row.username }}</td><td>{{ row.item_name }}<small>{{ row.item_code }}</small></td>
+      <td>{{ record.batch }}<small>Receipt #{{ record.receipt_id }}</small></td>
+      <td><span class="wf-badge" data-status="{{ labels[record.status] }}">{{ labels[record.status] }}</span></td>
+      <td><a class="btn btn-row-action" href="{{ url_for('stock_adjustment.detail', adjustment_id=record.id) }}">Open</a></td>
+      {% elif mode=='items' %}
+      <td>{{ record.item_code }}</td><td>{{ record.item_name }}</td>
+      <td><a class="btn btn-row-action" href="{{ url_for(home, new=1, item=record.id) }}">Select</a></td>
+      {% else %}
+      <td>{{ record.batch }}</td><td>{{ record.inventory_ref }}<small>Receipt #{{ record.id }}</small></td>
+      <td>{{ record.mfg_date or '—' }}</td><td>{{ record.exp_date or '—' }}</td>
+      <td><a class="btn btn-row-action" href="{{ url_for(home, new=1, item=item.id, receipt=record.id) }}">Review locations</a></td>
+      {% endif %}
+      </tr>
+    {% else %}
+      <tr><td colspan="7">{{ 'No requests found.' if mode=='register' else 'No eligible records found.' }}</td></tr>
+    {% endfor %}
+    </tbody></table>
+  </div>
+  <nav class="wf-toolbar" aria-label="Results">
+    {% if previous %}<a class="btn btn-ghost" href="{{ previous }}">Previous</a>{% endif %}
+    <span class="wf-note">Page {{ page }}</span>
+    {% if more %}<a class="btn btn-ghost" href="{{ more }}">Next</a>{% endif %}
+  </nav>
+  {% elif mode=='locations' %}
+  <p class="wf-note">Batch <strong>{{ receipt.batch }}</strong> · {{ receipt.inventory_ref }} · Receipt #{{ receipt.id }} · {{ unit }}</p>
+  {% if positions %}
+  <form id="sa-entry" method="post" action="{{ url_for('stock_adjustment.submit') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="item" value="{{ item.id }}">
+    <input type="hidden" name="receipt" value="{{ receipt.id }}">
+    <div class="wf-scroll">
+      <table class="wf-table" id="sa-positions">
+      <thead><tr><th>Warehouse</th><th>Location</th><th class="num">On hand</th><th class="num">Available to reduce</th><th>Direction</th><th>Change</th><th class="num">After</th></tr></thead>
+      <tbody>{% for row in positions %}
+      {% set pid = row.position_id %}
+      <tr id="sa-position-{{ pid }}" data-position="{{ pid }}" data-before="{{ number(row.before) }}" data-free="{{ number(row.available) }}" data-precision="{{ row.precision }}">
+        <td>{{ row.warehouse.warehouse_name }}</td><td>{{ row.location.display_name }}<small>Position #{{ pid }}</small></td>
+        <td class="num">{{ number(row.before) }}</td><td class="num">{{ number(row.available) }}</td>
+        <td><select id="sa-direction-{{ pid }}" name="direction_{{ pid }}" aria-label="Direction for {{ row.location.display_name }}">
+          <option value="DECREASE">Decrease</option><option value="INCREASE">Increase</option></select></td>
+        <td><input type="hidden" name="snapshot_{{ pid }}" value="{{ row.snapshot }}">
+          <input type="text" inputmode="decimal" autocomplete="off" maxlength="30" id="sa-change-{{ pid }}" name="change_{{ pid }}"
+                 aria-label="Change at {{ row.location.display_name }}" placeholder="—"></td>
+        <td class="num"><output id="sa-after-{{ pid }}">{{ number(row.before) }}</output></td>
+      </tr>
+      {% endfor %}</tbody></table>
+    </div>
+    <footer class="wf-top"><p class="wf-note">Leave unchanged locations blank. Stock changes only after approval.</p>
+      <button type="submit" class="btn btn-primary" id="sa-submit">Submit for Approval</button></footer>
+  </form>
+  {% else %}<p class="wf-note">No eligible stock remains on this receipt.</p>{% endif %}
+  {% elif mode=='detail' %}
+    <p class="wf-note">{{ proposal.reference }} · Batch <strong>{{ proposal.batch }}</strong> · {{ reference or '' }} · Receipt #{{ proposal.receipt_id }} · {{ proposal.uom }}
+    <span class="wf-badge" data-status="{{ labels[proposal.status] }}">{{ labels[proposal.status] }}</span></p>
+    <p class="wf-note">Requested by {{ users[proposal.requested_by] }} · {{ stamp(proposal.created_at) }}
+      {% if proposal.decided_at %} · {{ labels[proposal.status] }} by {{ users[proposal.decided_by] }} · {{ stamp(proposal.decided_at) }}{% endif %}</p>
+    {% if current and current.changed %}<p role="alert" class="wf-badge" data-status="Not Delivered">Stock changed after submission. Review the current quantities and revised result before approving.</p>{% endif %}
+    {% if current %}{% for message in current.problems %}<p role="alert" class="wf-note">{{ message }}</p>{% endfor %}{% endif %}
+    <div class="wf-scroll">
+    <table class="wf-table" id="sa-lines">
+      <thead><tr><th>Warehouse</th><th>Location</th><th class="num">Before</th><th class="num">Change</th><th class="num">Proposed</th>
+      {% if current %}<th class="num">Current</th><th class="num">Available to reduce</th><th class="num">After approval</th>
+      {% elif proposal.status=='APPROVED' %}<th>Movement</th><th class="num">Actual before</th><th class="num">Actual after</th>{% endif %}</tr></thead>
+      <tbody>{% for line, loc, wh, movement in details %}
+      <tr id="sa-line-{{ line.id }}">
+        <td>{{ wh.warehouse_name }}</td><td>{{ loc.display_name }}<small>Position #{{ line.position_id }}</small></td>
+        <td class="num">{{ number(line.before_qty) }}</td>
+        <td class="num">{{ line.direction|title }} {{ number(line.change_qty) }}</td><td class="num">{{ number(line.after_qty) }}</td>
+        {% if current %}{% set row = current.rows.get(line.position_id) %}
+          <td class="num">{{ number(row.before) if row else '—' }}</td>
+          <td class="num">{{ number(row.available) if row else '—' }}</td>
+          <td class="num"><strong>{{ number(row.after) if row and row.after is defined else '—' }}</strong></td>
+        {% elif movement %}
+          <td>{{ movement.activity_ref }}</td><td class="num">{{ number(movement.old_quantity) }}</td><td class="num">{{ number(movement.new_quantity) }}</td>
+        {% endif %}
+      </tr>
+      {% endfor %}</tbody></table>
+    </div>
+    {% if current %}
+    <form method="post" id="sa-decision" class="wf-toolbar" action="{{ url_for('stock_adjustment.decide', adjustment_id=proposal.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="review" value="{{ current.token }}">
+      {% if current.token %}
+      <button type="submit" id="sa-approve" class="btn btn-primary" name="decision" value="APPROVED">{{ 'Approve revised balances' if current.changed else 'Approve' }}</button>
+      {% endif %}
+      <button type="submit" id="sa-reject" class="btn btn-secondary" name="decision" value="REJECTED">Reject</button>
+    </form>
+    {% endif %}
+  {% endif %}
+</section>
+{% endblock %}
+{% block extra_scripts %}
+{% if mode in ('locations','detail','register') %}<script src="{{ url_for('static', filename='js/stock_adjustment.js') }}?v=0337" defer></script>{% endif %}
+{% endblock %}

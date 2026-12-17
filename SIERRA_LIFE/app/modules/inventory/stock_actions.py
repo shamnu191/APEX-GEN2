@@ -1,7 +1,7 @@
 """Canonical Life Inventory controls over exact, permanent stock identities.
 
-Stock remains in the existing Inventory ledger. A removal is an immutable stock
-activity at one position; it never deletes or rewrites the source receipt.
+Stock remains in the existing Inventory ledger. Flags control eligibility without
+changing on-hand stock. Quantity changes require approved adjustments.
 Callers own commit/rollback. Shared stock serialization precedes all row locks.
 """
 from decimal import Decimal, InvalidOperation, localcontext
@@ -270,71 +270,6 @@ def set_flag(*, receipt_id, actor_id, reason, request_id, resolve=False):
             new_stock_issue_status=receipt.stock_issue_status,
             affected_location_allocation_ids=[str(p.id) for p in positions]))
     return receipt
-
-
-@_precise
-def remove_position(*, receipt_id, position_id, actor_id, amount, reason, request_id):
-    _authorization(actor_id)
-    rid, pid, amount, reason = identity(receipt_id, 'Receipt ID'), identity(position_id, 'Position ID'), quantity(amount), _reason(reason)
-    key, digest = _action_identity(request_id, actor_id, rid, 'REMOVED',
-        dict(position_id=str(pid), quantity=exact(amount), reason=reason))
-    from ..flow.common import serialize
-    serialize()
-    existing = _existing(key, digest)
-    if existing:
-        _batch(db.session.get(InventoryReceipt, rid))
-        return existing
-    receipt, positions = _lock(rid, pid)
-    position = positions[0]
-    batch = _batch(receipt)
-    from ..flow.material_models import RawLot
-    lot = db.session.scalar(select(RawLot).where(RawLot.allocation_id == pid))
-    if lot and (lot.owner != 'FACTORY' or lot.customer_id is not None):
-        raise _error('This position has third-party ownership. An authorized ownership/disposal review is required; no quantity was changed.')
-    if batch and amount != amount.to_integral_value():
-        raise _error('Finished-product removal Qty must be a whole number of pieces.')
-    live = _balances(rid, [pid])[pid]
-    on_hand = Decimal(live['remaining_qty'])
-    hard, refs = _commitments([pid])
-    committed = hard.get(pid, ZERO) + Decimal(live['allocated_qty'] or 0) + Decimal(live['warehouse_held_qty'] or 0)
-    available = max(ZERO, on_hand - committed)
-    if batch:
-        from ..flow.production_models import BatchAllocation
-        if batch.managed_quarantine and pid == batch.inventory_position_id:
-            from ..flow.common import can
-            if not can('release', edit=True, line_id=batch.line_id):
-                abort(403)
-            # Only an actual recorded rejection may be disposed from Quarantine.
-            available = min(available, max(ZERO, Decimal(batch.rejected_qty) - Decimal(live['removed_qty'])))
-        else:
-            ready = Decimal(db.session.scalar(select(func.coalesce(func.sum(BatchAllocation.ready_qty), 0))
-                .where(BatchAllocation.batch_id == batch.id)) or 0)
-            pool = _balances(rid)
-            from ..locations.selection import storage_eligible
-            physical_ids = {p.id for p in db.session.scalars(select(InventoryReceiptLocation)
-                .where(InventoryReceiptLocation.receipt_id == rid)
-                .options(joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse)))
-                if p.location and p.location.is_active and p.location.warehouse and p.location.warehouse.is_active
-                and p.location.warehouse.warehouse_code != 'SL-QUARANTINE'
-                and (p.location.location_kind == 'PHYSICAL' or storage_eligible(p.location))}
-            if pid not in physical_ids:
-                raise _error('Allocate released finished stock to an authorized physical warehouse position before removal. Rejected Quarantine stock uses its exact source position.')
-            physical = sum((Decimal(v['remaining_qty']) for p, v in pool.items() if p in physical_ids), ZERO)
-            available = min(available, max(ZERO, physical - ready))
-            if not batch.managed_quarantine:
-                # Historical single-position batches also contain unreleased
-                # material; ordinary removal may use only their released pool.
-                available = min(available, max(ZERO, Decimal(batch.released_qty - batch.dispatched_qty) - Decimal(live['removed_qty']) - ready))
-    if amount > available:
-        details = (' Affected: ' + '; '.join(refs) + '.') if refs else ''
-        raise _error(f'Removal Qty exceeds the live uncommitted removable balance ({exact(available)}).{details} Refresh the selected position or safely reconcile its commitments; no stock was changed.')
-    return _write(receipt, action='REMOVED', reason=reason, actor_id=actor_id, before=on_hand,
-        after=on_hand-amount, key=key, digest=digest, position=position, amount=amount,
-        metadata=dict(scope='exact_position', position_id=str(pid), location_id=str(position.location_id),
-            location=location_display_name(position.location), quantity_removed=exact(amount),
-            original_position_quantity=exact(position.quantity), password_verified=True,
-            allocations=[dict(allocation_id=str(pid), location_id=str(position.location_id),
-                location=location_display_name(position.location), quantity=exact(amount))]))
 
 
 @_precise

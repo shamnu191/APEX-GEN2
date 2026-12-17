@@ -1,0 +1,77 @@
+"""Create a complete MDOR distribution only from a checked, clean source tree."""
+import argparse
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile, ZIP_DEFLATED
+
+ROOT = Path(__file__).resolve().parents[1]
+REQUIRED = {
+    'deploy/app.yaml','deploy/app_spec.py','deploy/app_spec.schema.json','deploy/predeploy_gate.py',
+    'DIGITALOCEAN_DEPLOY.md','docs/RELEASE_0337.md','docs/RELEASE_0338.md','run.py','gunicorn.conf.py','Dockerfile',
+    '.dockerignore','Procfile','launch_apex.py','MIGRATION_FILES_SHA256.json',
+    'MIGRATION_CLOUD_FILES_SHA256.json','SIERRA_LIFE/app/data/uom_catalog_0292.json',
+    'SIERRA_LIFE/app/modules/flow/live.py','apex_runtime/overlap.py','apex_runtime/gunicorn_worker.py','apex_runtime/notification_transport.py',
+}
+SKIP = {'.git','.idea','.vscode','.venv','venv','__pycache__','.pytest_cache','node_modules','instance',
+        'tests','backups','.ruff_cache','.mypy_cache','coverage','__MACOSX','.github'}
+EXT = {'.pyc','.pyo','.pem','.pfx','.crt','.key','.zip','.log','.bak','.tmp','.sqlite','.sqlite3',
+       '.db','.dump','.backup','.swp','.tar','.gz','.orig','.patch','.diff'}
+
+
+def files():
+    for path in sorted(ROOT.rglob('*')):
+        rel = path.relative_to(ROOT)
+        if set(rel.parts) & SKIP or path.is_dir():
+            continue
+        name = path.name.lower()
+        if (name in ('.ds_store','thumbs.db') or (name.startswith('.env') and name!='.env.example')
+                or name.startswith(('test_', 'identity-review', 'admin-review', 'pairing-review','factory-review',
+                                    'credentials','secret.', 'private.', 'live.yaml','live.json','merged.yaml'))
+                or '-schema-review' in name or name.endswith('_test.py') or path.suffix.lower() in EXT):
+            continue
+        if path.is_symlink() or not path.is_file():
+            raise ValueError('Refusing nonregular release input.')
+        if path.suffix.lower() in ('.yaml','.yml') and rel.as_posix() not in ('deploy/app.yaml','compose.local.yaml'):
+            raise ValueError('Keep private App Specs outside the source tree.')
+        yield rel
+
+
+def verify(folder):
+    env = {**os.environ,'PYTHONDONTWRITEBYTECODE':'1','PYTHONPATH':str(folder),'APEX_ENV':'development'}
+    for profile in ('local','cloud'):
+        subprocess.run([sys.executable,'-m','deploy.predeploy_gate','--source-only'],
+                       check=True,cwd=folder,env={**env,'HEALTHCARE_MIGRATION_PROFILE':profile})
+    subprocess.run([sys.executable,'-m','deploy.app_spec','check'],check=True,cwd=folder,env=env)
+
+
+def create(output):
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0338_[A-Za-z_0-9]+[.]zip',output.name)
+            or output.exists()):
+        raise ValueError('Choose a new APEX_0338_*.zip path outside the application directory.')
+    manifest = list(files())
+    if not REQUIRED.issubset({p.as_posix() for p in manifest}):
+        raise ValueError('Missing a required MDOR file.')
+    with tempfile.TemporaryDirectory(dir=output.parent) as work:
+        target = Path(work)/'release.zip'
+        extracted = Path(work)/'unpacked'
+        with ZipFile(target,'w',ZIP_DEFLATED,compresslevel=9) as bundle:
+            for path in manifest:
+                bundle.write(ROOT/path, path.as_posix())
+        with ZipFile(target) as bundle:
+            if bundle.testzip():
+                raise ValueError('Release CRC check failed.')
+            bundle.extractall(extracted)
+        verify(extracted)
+        os.link(target,output)
+    print('Verified',len(manifest),'files in',output.name)
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output',type=Path)
+    create(parser.parse_args().output.resolve())
+

@@ -34,7 +34,8 @@ def background_slot(app):
         # At least one normal pool connection remains available before starting
         # a job. A single job may legitimately use both independent databases.
         available = all(c.engine.pool.checkedout() < c.engine.pool.size() for c in checks)
-        yield available
+        from .background import draining
+        yield available and not draining.is_set()
     finally:
         background_metrics.reset(token)
         _background.release()

@@ -71,6 +71,11 @@ def queue_release(batch, receipt, cumulative_released, *, existing_only=False):
     return inbound.lines[0]
 
 
+def placement_scope(uid=None):
+    from .production import visible_batches
+    return visible_batches('shipping', uid)
+
+
 def factory_line_references(lines, *, unit_labels=None):
     """Resolve authorized placement rows in one page-bounded identity lookup."""
     owner = {(lot.inventory_receipt_id, line.item_id): line.id
@@ -89,7 +94,7 @@ def factory_line_references(lines, *, unit_labels=None):
                    (SourceLine.item_id == Batch.item_id) & (SourceLine.po_id == Work.po_id) &
                    SourceLine.verified & ~SourceLine.conflict)
         .where(InventoryReceiptLocation.receipt_id.in_([key[0] for key in owner]),
-               Batch.managed_quarantine, Batch.released_position_id.is_not(None))
+               Batch.managed_quarantine, Batch.released_position_id.is_not(None), placement_scope())
         .order_by(BatchAllocation.id))
     refs = {}
     units = {}
@@ -106,9 +111,8 @@ def factory_line_references(lines, *, unit_labels=None):
 
 def factory_line_batch(line, *, lock=False):
     """Resolve through canonical inventory IDs, never through an editable label."""
-    # Production-line/customer permissions govern factory execution, not
-    # Warehouse placement. Pending Allocation users need access to the exact
-    # released FG stock even if they are not on the production line.
+    # Placement has independent module rights. The complete batch must meet
+    # the same customer and supplier limits as the Warehouse register.
     if not module_permissions(current_user, 'pending_allocation').view:
         abort(403)
     lots = list(line.batches)
@@ -117,7 +121,7 @@ def factory_line_batch(line, *, lock=False):
     stmt = (select(Batch).join(InventoryReceiptLocation,
              InventoryReceiptLocation.id == Batch.inventory_position_id)
             .where(InventoryReceiptLocation.receipt_id == lots[0].inventory_receipt_id,
-                   Batch.managed_quarantine, Batch.released_position_id.is_not(None))
+                   Batch.managed_quarantine, Batch.released_position_id.is_not(None), placement_scope())
             .options(selectinload(Batch.allocations), selectinload(Batch.checks),
                      joinedload(Batch.item), joinedload(Batch.location).joinedload(Location.warehouse),
                      joinedload(Batch.released_position).joinedload(InventoryReceiptLocation.location)

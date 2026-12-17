@@ -180,68 +180,95 @@ def po_scope(uid=None):
     return authorized
 
 
+def _quality_administrator(uid):
+    """Match the local Life actor, including during background reconciliation.
+
+    Administrator status is a signed shared-login attribute. The local user
+    row deliberately does not persist it. The caller still needs the explicit
+    Quarantine grant and the underlying work must satisfy the order fence.
+    """
+    if isinstance(uid, int):
+        from apex_runtime.notification_projection import current_projection
+        projection = current_projection()
+        if projection and int(projection.user.id) == uid:
+            return bool(projection.user.is_admin and projection.user.is_active)
+        if has_request_context() and getattr(g, 'life_actor_id', None) == uid:
+            return bool(g.shared_identity_access.get('admin'))
+    # Set-based audience queries pass User.id, not a Healthcare principal ID.
+    from ...independent.identity import shared_administrator_identity_ids
+    from ...independent.models import LifeIdentity
+    return exists(select(LifeIdentity.id).where(LifeIdentity.user_id == uid,
+        LifeIdentity.healthcare_identity_id.in_(shared_administrator_identity_ids()))
+        .correlate_except(LifeIdentity))
+
+
 def quality_line_scope(column, uid=None):
-    """Keep independent QA access, while honoring explicit team restrictions.
+    """Preserve the existing independent QA grant and explicit staff limits."""
+    if uid is None:
+        _team()
+        if not g.flow_restricted or access_state(current_user)['admin']:
+            return true()
+        return scope(column)
+    configured = exists(select(TeamAccess.id).where(TeamAccess.user_id == uid)
+                        .correlate_except(TeamAccess))
+    return or_(~configured, scope(column, uid), _quality_administrator(uid))
 
-    An account whose last membership was revoked still has an assigned scope.
-    The separate Quarantine permission remains mandatory for administrators.
+
+def operational_order_ids(uid):
+    """Customer-order IDs only, shared by QA, Warehouse and their counts.
+
+    Inventory and notification requests have an independent ORM fence against
+    reading customer orders as purchasing records. Never remove that fence.
+    Use a positive identity-only join here, requiring customer access even for
+    signed Healthcare demand and the supplier grant for all other orders.
     """
-    if uid is not None:
-        configured = exists(select(TeamAccess.id).where(TeamAccess.user_id == uid)
-                            .correlate_except(TeamAccess))
-        return or_(~configured, scope(column, uid))
-    _team()
-    if not g.flow_restricted or access_state(current_user)['admin']:
-        return true()
-    return scope(column)
+    po = PurchaseOrder.__table__
+    order = LifeCustomerOrder.__table__
+    return (select(po.c.id).join(order, order.c.purchase_order_id == po.c.id)
+        .where(customer_scope(order.c.customer_id, uid),
+            or_(verified_healthcare_order(po.c.id, order.c.source_instance, order.c.customer_id),
+                _membership_scope(uid, po.c.supplier_id)))
+        .distinct().correlate_except(po, order))
 
 
-def quality_work_scope(uid=None):
-    """Scope both the register and release to the actual Life work.
-
-    A legacy order can retain its original PO and item line but predate the
-    customer projection. Only an unrestricted QA account may see such work.
-    Never infer a customer from a supplier name or a similarly named item.
-    """
-    from ..procurement.models import PurchaseOrderLine
-    authorized = (select(LifeCustomerOrder.purchase_order_id)
-        .where(customer_scope(LifeCustomerOrder.customer_id, uid))
-        .correlate_except(LifeCustomerOrder))
-    legacy = and_(unrestricted_quality_opening(uid),
-        ~exists(select(LifeCustomerOrder.id).where(
-            LifeCustomerOrder.purchase_order_id == Work.po_id).correlate_except(LifeCustomerOrder)),
-        exists(select(PurchaseOrderLine.id).where(
-            PurchaseOrderLine.id == Work.po_line_id,
-            PurchaseOrderLine.purchase_order_id == Work.po_id,
-            PurchaseOrderLine.item_id == Work.item_id).correlate_except(PurchaseOrderLine)))
-    return and_(quality_line_scope(Work.line_id, uid), or_(Work.po_id.in_(authorized), legacy))
-
-
-def unrestricted_quality_opening(uid=None):
-    """An unassigned historical opening lot has no proven customer attribution."""
-    uid = current_user.id if uid is None else uid
+def _unrestricted_customer(uid):
     return ~exists(select(Profile.id).where(Profile.user_id == uid, Profile.limit_customers)
                    .correlate_except(Profile))
 
 
-def warehouse_work_scope(uid=None):
-    """Warehouse authority follows the actual order/customer, never line staff.
+def quality_work_scope(uid=None):
+    """Historical work without a customer must still prove its PO line."""
+    from ..procurement.models import PurchaseOrderLine
+    actor = current_user.id if uid is None else uid
+    po, line = PurchaseOrder.__table__, PurchaseOrderLine.__table__
+    # Legacy work still has a known supplier. Test that supplier below,
+    # reserving the NULL supplier check for genuinely unattributed lots.
+    legacy = and_(_unrestricted_customer(actor),
+        ~exists(select(LifeCustomerOrder.id).where(
+            LifeCustomerOrder.purchase_order_id == Work.po_id).correlate_except(LifeCustomerOrder)),
+        exists(select(line.c.id).join(po, po.c.id == line.c.purchase_order_id).where(
+            line.c.id == Work.po_line_id, po.c.id == Work.po_id,
+            line.c.item_id == Work.item_id, _membership_scope(actor, po.c.supplier_id))
+            .correlate_except(line, po)))
+    return and_(quality_line_scope(Work.line_id, uid),
+                or_(Work.po_id.in_(operational_order_ids(actor)), legacy))
 
-    A signed Healthcare order remains in its reviewed peer scope. Explicit
-    customer restrictions still narrow that scope; other customer orders also
-    retain their existing supplier restrictions. Callers check the appropriate
-    shipping/request/read grant independently before using this predicate.
-    """
-    if uid is None and has_request_context() and hasattr(g, 'flow_warehouse_predicate'):
-        return g.flow_warehouse_predicate
-    authorized = (select(PurchaseOrder.id)
-        .join(LifeCustomerOrder, LifeCustomerOrder.purchase_order_id == PurchaseOrder.id)
-        .where(factory_customer_scope(uid), customer_scope(LifeCustomerOrder.customer_id, uid))
-        .distinct().correlate_except(PurchaseOrder, LifeCustomerOrder))
-    predicate = Work.po_id.in_(authorized)
-    if uid is None and has_request_context():
-        g.flow_warehouse_predicate = predicate
-    return predicate
+
+def unrestricted_quality_opening(uid=None):
+    """Unattributed lots cannot satisfy an explicit customer or supplier limit."""
+    uid = current_user.id if uid is None else uid
+    return and_(_unrestricted_customer(uid), _membership_scope(uid, None))
+
+
+def warehouse_work_scope(uid=None):
+    """Warehouse placement and dispatch never require production staffing."""
+    if uid is not None:
+        return Work.po_id.in_(operational_order_ids(uid))
+    actor = current_user.id
+    cached = getattr(g, 'flow_warehouse_predicate', None)
+    if cached is None or cached[0] != actor:
+        cached = g.flow_warehouse_predicate = (actor, Work.po_id.in_(operational_order_ids(actor)))
+    return cached[1]
 
 
 def unrestricted_warehouse_opening(uid=None):
@@ -250,7 +277,7 @@ def unrestricted_warehouse_opening(uid=None):
     # explicit current and historical supplier boundaries until an approved
     # customer schedule provides the stock's authoritative order attribution.
     uid = current_user.id if uid is None else uid
-    return and_(unrestricted_quality_opening(uid), _membership_scope(uid, None))
+    return unrestricted_quality_opening(uid)
 
 
 def effective_work_line():
@@ -286,7 +313,7 @@ def work_scope(uid=None):
 def invalidate_scope():
     """Refresh this request after an explicit staff/master configuration write."""
     if has_request_context():
-        for name in ('flow_team','flow_restricted','flow_rights','flow_work_predicate','flow_warehouse_predicate'):
+        for name in ('flow_profile','flow_team','flow_restricted','flow_rights','flow_work_predicate','flow_warehouse_predicate'):
             g.pop(name,None)
 
 

@@ -24,3 +24,7 @@ pypdf==5.9.0
 arabic-reshaper==3.0.0
 python-bidi==0.6.7
 num2words==0.5.14
+
+# Validate the packaged, reviewed DigitalOcean contract offline.
+PyYAML==6.0.3
+jsonschema==4.25.1

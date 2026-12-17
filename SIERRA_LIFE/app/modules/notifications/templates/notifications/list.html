@@ -4,21 +4,17 @@
 {% block page_heading %}Notifications{% endblock %}
 {% block content %}
 <div class="hero-strip notification-hero">
-  <div><span class="status-dot"></span><strong>Notifications</strong><p>Pending actions and recorded activity, with your history preserved.</p></div>
+  <div><span class="status-dot"></span><strong>Notifications</strong><p>Pending actions for your account in this workspace.</p></div>
   <div class="notification-hero-actions">{% if current_user.is_admin and workspace_key == 'healthcare' %}<a class="btn btn-ghost" href="{{ url_for('notifications.email_delivery_admin') }}">Email Delivery</a>{% endif %}</div>
 </div>
 
 <nav class="notification-page-views" id="notificationPageViews" aria-label="Notification views">
   <a id="notificationPageActions" href="{{ workspace_url_for('notifications.list_notifications', view='actions') }}"{% if notification_view == 'actions' %} aria-current="page"{% endif %}>Action Required</a>
-  <a id="notificationPageActivity" href="{{ workspace_url_for('notifications.list_notifications', view='activity') }}"{% if notification_view == 'activity' %} aria-current="page"{% endif %}>Activity Updates</a>
-  <form id="apexReadAllForm" method="post" action="{{ workspace_url_for('notifications.mark_all_read') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-secondary notification-mark-all" type="submit">Mark All as Read</button></form>
 </nav>
 <section class="panel items-panel notification-page-panel" data-read-view="{{ state }}">
   <form class="items-searchbar notification-filterbar apex-filterbar" method="get">
     <input type="hidden" name="workspace" value="{{ workspace_key }}"><input type="hidden" name="view" value="{{ notification_view }}">
-    <label class="notification-filter-field"><span>Status</span><select class="filter-select" name="state"><option value="ALL" {% if state=='ALL' %}selected{% endif %}>All</option><option value="UNREAD" {% if state=='UNREAD' %}selected{% endif %}>Unread</option><option value="READ" {% if state=='READ' %}selected{% endif %}>Read</option></select></label>
     <label class="notification-filter-field"><span>Category</span><select class="filter-select" name="category"><option value="">All</option>{% for key,label in category_labels.items() %}<option value="{{ key }}" {% if category==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
-    <label class="notification-filter-field"><span>Type</span><select class="filter-select" name="type"><option value="">All</option>{% for key,label in presentation_labels.items() %}<option value="{{ key }}" {% if presentation_type==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
     <div class="notification-filter-actions apex-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ workspace_url_for('notifications.list_notifications', view=notification_view) }}">Clear</a></div>
   </form>
   <div class="table-wrap notification-table-wrap">
@@ -28,17 +24,16 @@
       <tbody>
       {% for row in notification_page.items %}
         {% set present = notification_presentation(row.notification_type, row.presentation_type) %}
-        <tr id="notification-row-{{ row.id }}" data-notification-row="{{ row.id }}" data-read-filter="{{ state }}" class="{% if not row.is_read %}notification-unread-row{% else %}notification-read-row{% endif %}">
-          <td><div class="notification-state-stack">{% if row.action_pending %}<span class="status-badge status-tone-warning">Pending action</span>{% endif %}<span data-notification-state class="status-badge {% if row.is_read %}status-tone-neutral{% else %}status-tone-info{% endif %}">{{ 'Read' if row.is_read else 'Unread' }}</span><span class="notification-presentation-chip tone-{{ present.tone }}"><span aria-hidden="true">{{ present.icon }}</span>{{ present.label }}</span></div></td>
+        <tr id="notification-row-{{ row.id }}" data-notification-row="{{ row.id }}" data-read-filter="{{ state }}" class="notification-pending-row">
+          <td><span class="status-badge status-tone-warning">Pending action</span></td>
           <td class="notification-message-cell"><strong class="notification-title" title="{{ row.display_title }}">{{ row.display_title }}</strong><small class="notification-message" title="{{ row.display_message }}">{{ row.display_message }}</small>{% if row.notification_type == 'TASK_STATUS' %}{% set event_status = row.event_key|task_status_from_event_key %}{% if event_status %}<span class="notification-task-status-line"><span class="status-badge {{ event_status|task_status_class }}">{{ event_status|task_status_label }}</span></span>{% endif %}{% endif %}</td>
           <td><span class="notification-category-chip">{{ category_labels.get(row.category, row.category|replace('_',' ')|title) }}</span></td>
           <td>{% if row.display_reference %}<span class="notification-reference" title="{{ row.display_reference }}">{{ row.display_reference }}</span>{% else %}<span class="cell-secondary">—</span>{% endif %}</td>
           <td class="date-cell notification-date">{{ row.created_at|business_datetime }}</td>
-          <td class="action-cell"><div class="apex-notice-actions"><a class="btn btn-row-action notification-view-button" href="{{ workspace_url_for('notifications.open_notification', notification_id=row.id) }}">View</a>
-          {% if not row.is_read and row.target_action != 'SALES_PO_NEW' %}<button id="apexRead-{{ row.id }}" type="button" class="btn btn-row-action" data-read-notice="{{ workspace_url_for('notifications.mark_read', notification_id=row.id) }}">Mark as read</button>{% endif %}</div></td>
+          <td class="action-cell"><div class="apex-notice-actions"><a class="btn btn-row-action notification-view-button" href="{{ workspace_url_for('notifications.open_notification', notification_id=row.id) }}">View</a></div></td>
         </tr>
       {% else %}
-        <tr><td colspan="6"><div class="empty-state compact-empty-state">{% if notification_view == 'actions' and not notification_ready|default(true) %}<strong>Preparing notifications</strong><span>Existing pending actions are being prepared. Your work has not been cleared.</span>{% else %}<strong>{{ 'All Caught Up' if notification_view == 'actions' else 'No Activity Updates' }}</strong><span>{{ 'No activities require your action.' if notification_view == 'actions' else 'Recorded ERP updates for your account will appear here.' }}</span>{% endif %}</div></td></tr>
+        <tr><td colspan="6"><div class="empty-state compact-empty-state">{% if notification_view == 'actions' and not notification_ready|default(true) %}<strong>Preparing notifications</strong><span>Existing pending actions are being prepared. Your work has not been cleared.</span>{% else %}<strong>All Caught Up</strong><span>No pending actions.</span>{% endif %}</div></td></tr>
       {% endfor %}
       </tbody>
     </table>

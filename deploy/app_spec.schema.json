@@ -1,0 +1,1187 @@
+{
+  "$schema": "http://json-schema.org/draft-04/schema#",
+  "description": "DigitalOcean public OpenAPI v2 app_spec subset. https://api-engineering.nyc3.cdn.digitaloceanspaces.com/spec-ci/DigitalOcean-public.v2.yaml SHA256 dfcfc20513fec4c61a5be6c205eceb582ef5022546f1daee8dea841a91e88b76",
+  "definitions": {
+    "app_spec": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "maxLength": 32,
+          "minLength": 2,
+          "pattern": "^[a-z][a-z0-9-]{0,30}[a-z0-9]$",
+          "type": "string"
+        },
+        "region": {
+          "type": "string",
+          "enum": [
+            "atl",
+            "nyc",
+            "sfo",
+            "tor",
+            "ams",
+            "fra",
+            "lon",
+            "blr",
+            "sgp",
+            "syd"
+          ]
+        },
+        "disable_edge_cache": {
+          "type": "boolean"
+        },
+        "disable_email_obfuscation": {
+          "type": "boolean"
+        },
+        "enhanced_threat_control_enabled": {
+          "type": "boolean"
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_domain_spec"
+          }
+        },
+        "services": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_service_spec"
+          }
+        },
+        "static_sites": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_static_site_spec"
+          }
+        },
+        "jobs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_job_spec"
+          }
+        },
+        "workers": {
+          "items": {
+            "$ref": "#/definitions/app_worker_spec"
+          },
+          "type": "array"
+        },
+        "functions": {
+          "items": {
+            "$ref": "#/definitions/app_functions_spec"
+          },
+          "type": "array"
+        },
+        "databases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_database_spec"
+          }
+        },
+        "ingress": {
+          "$ref": "#/definitions/app_ingress_spec"
+        },
+        "egress": {
+          "$ref": "#/definitions/app_egress_spec"
+        },
+        "maintenance": {
+          "$ref": "#/definitions/app_maintenance_spec"
+        },
+        "vpc": {
+          "$ref": "#/definitions/apps_vpc"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "app_domain_spec": {
+      "type": "object",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "maxLength": 253,
+          "minLength": 4,
+          "pattern": "^((xn--)?[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*\\.)+[a-zA-Z]{2,}\\.?$"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "UNSPECIFIED",
+            "DEFAULT",
+            "PRIMARY",
+            "ALIAS"
+          ]
+        },
+        "wildcard": {
+          "type": "boolean"
+        },
+        "zone": {
+          "type": "string",
+          "format": "hostname"
+        },
+        "minimum_tls_version": {
+          "type": "string",
+          "maxLength": 3,
+          "minLength": 3,
+          "enum": [
+            "1.2",
+            "1.3"
+          ]
+        }
+      },
+      "required": [
+        "domain"
+      ]
+    },
+    "app_service_spec": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/app_component_base"
+        },
+        {
+          "$ref": "#/definitions/app_component_instance_base"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "autoscaling": {
+              "$ref": "#/definitions/app_autoscaling_spec_service"
+            },
+            "cors": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/apps_cors_policy"
+                },
+                {},
+                {}
+              ]
+            },
+            "health_check": {
+              "$ref": "#/definitions/app_service_spec_health_check"
+            },
+            "liveness_health_check": {
+              "$ref": "#/definitions/app_health_check_spec"
+            },
+            "protocol": {
+              "type": "string",
+              "enum": [
+                "HTTP",
+                "HTTP2"
+              ]
+            },
+            "http_port": {
+              "type": "integer",
+              "format": "int64",
+              "maximum": 65535,
+              "minimum": 1
+            },
+            "internal_ports": {
+              "type": "array",
+              "items": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "routes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/app_route_spec"
+              }
+            },
+            "termination": {
+              "$ref": "#/definitions/app_service_spec_termination"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      ]
+    },
+    "app_component_base": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 2,
+          "pattern": "^[a-z][a-z0-9-]{0,30}[a-z0-9]$"
+        },
+        "git": {
+          "$ref": "#/definitions/apps_git_source_spec"
+        },
+        "github": {
+          "$ref": "#/definitions/apps_github_source_spec"
+        },
+        "gitlab": {
+          "$ref": "#/definitions/apps_gitlab_source_spec"
+        },
+        "bitbucket": {
+          "$ref": "#/definitions/apps_bitbucket_source_spec"
+        },
+        "image": {
+          "$ref": "#/definitions/apps_image_source_spec"
+        },
+        "dockerfile_path": {
+          "type": "string"
+        },
+        "build_command": {
+          "type": "string"
+        },
+        "run_command": {
+          "type": "string"
+        },
+        "source_dir": {
+          "type": "string"
+        },
+        "envs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_variable_definition"
+          }
+        },
+        "environment_slug": {
+          "type": "string"
+        },
+        "log_destinations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_log_destination_definition"
+          }
+        }
+      }
+    },
+    "apps_git_source_spec": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "repo_clone_url": {
+          "type": "string"
+        }
+      }
+    },
+    "apps_github_source_spec": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "deploy_on_push": {
+          "type": "boolean"
+        },
+        "repo": {
+          "type": "string"
+        }
+      }
+    },
+    "apps_gitlab_source_spec": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "deploy_on_push": {
+          "type": "boolean"
+        },
+        "repo": {
+          "type": "string"
+        }
+      }
+    },
+    "apps_bitbucket_source_spec": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "deploy_on_push": {
+          "type": "boolean"
+        },
+        "repo": {
+          "type": "string"
+        }
+      }
+    },
+    "apps_image_source_spec": {
+      "type": "object",
+      "properties": {
+        "registry": {
+          "type": "string"
+        },
+        "registry_type": {
+          "type": "string",
+          "enum": [
+            "DOCKER_HUB",
+            "DOCR",
+            "GHCR"
+          ]
+        },
+        "registry_credentials": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string"
+        },
+        "deploy_on_push": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "app_variable_definition": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[_A-Za-z][_A-Za-z0-9]*$"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "UNSET",
+            "RUN_TIME",
+            "BUILD_TIME",
+            "RUN_AND_BUILD_TIME"
+          ]
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "GENERAL",
+            "SECRET"
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "app_log_destination_definition": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 42,
+          "minLength": 2,
+          "pattern": "^[A-Za-z0-9()\\[\\]'\"][-A-Za-z0-9_. \\/()\\[\\]]{0,40}[A-Za-z0-9()\\[\\]'\"]$"
+        },
+        "papertrail": {
+          "$ref": "#/definitions/app_log_destination_papertrail_spec"
+        },
+        "datadog": {
+          "$ref": "#/definitions/app_log_destination_datadog_spec"
+        },
+        "logtail": {
+          "$ref": "#/definitions/app_log_destination_logtail_spec"
+        },
+        "open_search": {
+          "$ref": "#/definitions/app_log_destination_open_search_spec"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "app_log_destination_papertrail_spec": {
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "endpoint"
+      ]
+    },
+    "app_log_destination_datadog_spec": {
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "type": "string"
+        },
+        "api_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "api_key"
+      ]
+    },
+    "app_log_destination_logtail_spec": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "endpoint"
+      ]
+    },
+    "app_log_destination_open_search_spec": {
+      "type": "object",
+      "properties": {
+        "endpoint": {
+          "type": "string"
+        },
+        "basic_auth": {
+          "$ref": "#/definitions/app_log_destination_open_search_spec_basic_auth"
+        },
+        "index_name": {
+          "type": "string"
+        },
+        "cluster_name": {
+          "type": "string"
+        }
+      }
+    },
+    "app_log_destination_open_search_spec_basic_auth": {
+      "type": "object",
+      "properties": {
+        "user": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        }
+      }
+    },
+    "app_component_instance_base": {
+      "type": "object",
+      "properties": {
+        "instance_count": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        },
+        "instance_size_slug": {
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "apps-s-1vcpu-0.5gb",
+                "apps-s-1vcpu-1gb-fixed",
+                "apps-s-1vcpu-1gb",
+                "apps-s-1vcpu-2gb",
+                "apps-s-2vcpu-4gb",
+                "apps-d-1vcpu-0.5gb",
+                "apps-d-1vcpu-1gb",
+                "apps-d-1vcpu-2gb",
+                "apps-d-1vcpu-4gb",
+                "apps-d-2vcpu-4gb",
+                "apps-d-2vcpu-8gb",
+                "apps-d-4vcpu-8gb",
+                "apps-d-4vcpu-16gb",
+                "apps-d-8vcpu-32gb"
+              ]
+            },
+            {
+              "type": "string",
+              "enum": [
+                "basic-xxs",
+                "basic-xs",
+                "basic-s",
+                "basic-m",
+                "professional-xs",
+                "professional-s",
+                "professional-m",
+                "professional-1l",
+                "professional-l",
+                "professional-xl"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "app_autoscaling_spec_service": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/app_autoscaling_spec"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "metrics": {
+              "type": "object",
+              "properties": {
+                "requests_per_second": {
+                  "type": "object",
+                  "properties": {
+                    "per_instance": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 1
+                    }
+                  }
+                },
+                "request_duration": {
+                  "type": "object",
+                  "properties": {
+                    "p95_milliseconds": {
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "app_autoscaling_spec": {
+      "type": "object",
+      "properties": {
+        "min_instance_count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        "max_instance_count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 250
+        },
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "cpu": {
+              "type": "object",
+              "properties": {
+                "percent": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 1,
+                  "maximum": 100
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "apps_cors_policy": {
+      "type": "object",
+      "properties": {
+        "allow_origins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/apps_string_match"
+          }
+        },
+        "allow_methods": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allow_headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expose_headers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_age": {
+          "type": "string"
+        },
+        "allow_credentials": {
+          "type": "boolean"
+        }
+      }
+    },
+    "apps_string_match": {
+      "type": "object",
+      "properties": {
+        "exact": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "prefix": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "regex": {
+          "type": "string",
+          "maxLength": 256,
+          "minLength": 1
+        }
+      }
+    },
+    "app_service_spec_health_check": {
+      "type": "object",
+      "properties": {
+        "failure_threshold": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "port": {
+          "type": "integer",
+          "format": "int64",
+          "maximum": 65535,
+          "minimum": 1
+        },
+        "http_path": {
+          "type": "string"
+        },
+        "initial_delay_seconds": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "period_seconds": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "success_threshold": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "format": "int32"
+        }
+      }
+    },
+    "app_health_check_spec": {
+      "type": "object",
+      "properties": {
+        "failure_threshold": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "port": {
+          "type": "integer",
+          "format": "int64",
+          "maximum": 65535,
+          "minimum": 1
+        },
+        "http_path": {
+          "type": "string"
+        },
+        "initial_delay_seconds": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 0,
+          "maximum": 3600
+        },
+        "period_seconds": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 1,
+          "maximum": 300
+        },
+        "success_threshold": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 1,
+          "maximum": 120
+        }
+      }
+    },
+    "app_route_spec": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "preserve_path_prefix": {
+          "type": "boolean"
+        }
+      }
+    },
+    "app_service_spec_termination": {
+      "type": "object",
+      "properties": {
+        "drain_seconds": {
+          "type": "integer",
+          "format": "int32",
+          "maximum": 110,
+          "minimum": 1
+        },
+        "grace_period_seconds": {
+          "type": "integer",
+          "format": "int32",
+          "maximum": 600,
+          "minimum": 1
+        }
+      }
+    },
+    "app_static_site_spec": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/app_component_base"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "index_document": {
+              "type": "string"
+            },
+            "error_document": {
+              "type": "string"
+            },
+            "catchall_document": {
+              "type": "string"
+            },
+            "output_dir": {
+              "type": "string"
+            },
+            "cors": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/apps_cors_policy"
+                },
+                {},
+                {}
+              ]
+            },
+            "routes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/app_route_spec"
+              }
+            }
+          }
+        }
+      ],
+      "required": [
+        "name"
+      ]
+    },
+    "app_job_spec": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/app_component_base"
+        },
+        {
+          "$ref": "#/definitions/app_component_instance_base"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "UNSPECIFIED",
+                "PRE_DEPLOY",
+                "POST_DEPLOY",
+                "FAILED_DEPLOY"
+              ]
+            },
+            "termination": {
+              "$ref": "#/definitions/app_job_spec_termination"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        }
+      ]
+    },
+    "app_job_spec_termination": {
+      "type": "object",
+      "properties": {
+        "grace_period_seconds": {
+          "type": "integer",
+          "format": "int32",
+          "maximum": 600,
+          "minimum": 1
+        }
+      }
+    },
+    "app_worker_spec": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/app_component_base"
+        },
+        {
+          "$ref": "#/definitions/app_component_instance_base"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "autoscaling": {
+              "$ref": "#/definitions/app_autoscaling_spec"
+            },
+            "termination": {
+              "$ref": "#/definitions/app_worker_spec_termination"
+            },
+            "liveness_health_check": {
+              "$ref": "#/definitions/app_health_check_spec"
+            }
+          }
+        }
+      ],
+      "required": [
+        "name"
+      ]
+    },
+    "app_worker_spec_termination": {
+      "type": "object",
+      "properties": {
+        "grace_period_seconds": {
+          "type": "integer",
+          "format": "int32",
+          "maximum": 600,
+          "minimum": 1
+        }
+      }
+    },
+    "app_functions_spec": {
+      "type": "object",
+      "properties": {
+        "cors": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/apps_cors_policy"
+            },
+            {},
+            {}
+          ]
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_route_spec"
+          }
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 32,
+          "minLength": 2,
+          "pattern": "^[a-z][a-z0-9-]{0,30}[a-z0-9]$"
+        },
+        "source_dir": {
+          "type": "string"
+        },
+        "alerts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_alert_spec"
+          }
+        },
+        "envs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_variable_definition"
+          }
+        },
+        "git": {
+          "$ref": "#/definitions/apps_git_source_spec"
+        },
+        "github": {
+          "$ref": "#/definitions/apps_github_source_spec"
+        },
+        "gitlab": {
+          "$ref": "#/definitions/apps_gitlab_source_spec"
+        },
+        "bitbucket": {
+          "$ref": "#/definitions/apps_bitbucket_source_spec"
+        },
+        "log_destinations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_log_destination_definition"
+          }
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "app_alert_spec": {
+      "properties": {
+        "rule": {
+          "$ref": "#/definitions/app_alert_spec_rule"
+        },
+        "disabled": {
+          "type": "boolean"
+        },
+        "operator": {
+          "$ref": "#/definitions/app_alert_spec_operator"
+        },
+        "value": {
+          "format": "float",
+          "type": "number"
+        },
+        "window": {
+          "$ref": "#/definitions/app_alert_spec_window"
+        }
+      },
+      "type": "object"
+    },
+    "app_alert_spec_rule": {
+      "enum": [
+        "UNSPECIFIED_RULE",
+        "CPU_UTILIZATION",
+        "MEM_UTILIZATION",
+        "RESTART_COUNT",
+        "DEPLOYMENT_FAILED",
+        "DEPLOYMENT_LIVE",
+        "DOMAIN_FAILED",
+        "DOMAIN_LIVE",
+        "AUTOSCALE_FAILED",
+        "AUTOSCALE_SUCCEEDED",
+        "FUNCTIONS_ACTIVATION_COUNT",
+        "FUNCTIONS_AVERAGE_DURATION_MS",
+        "FUNCTIONS_ERROR_RATE_PER_MINUTE",
+        "FUNCTIONS_AVERAGE_WAIT_TIME_MS",
+        "FUNCTIONS_ERROR_COUNT",
+        "FUNCTIONS_GB_RATE_PER_SECOND",
+        "REQUESTS_PER_SECOND",
+        "REQUEST_DURATION_P95_MS"
+      ],
+      "type": "string"
+    },
+    "app_alert_spec_operator": {
+      "enum": [
+        "UNSPECIFIED_OPERATOR",
+        "GREATER_THAN",
+        "LESS_THAN"
+      ],
+      "type": "string"
+    },
+    "app_alert_spec_window": {
+      "enum": [
+        "UNSPECIFIED_WINDOW",
+        "FIVE_MINUTES",
+        "TEN_MINUTES",
+        "THIRTY_MINUTES",
+        "ONE_HOUR"
+      ],
+      "type": "string"
+    },
+    "app_database_spec": {
+      "type": "object",
+      "properties": {
+        "cluster_name": {
+          "type": "string"
+        },
+        "db_name": {
+          "type": "string"
+        },
+        "db_user": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string",
+          "enum": [
+            "UNSET",
+            "MYSQL",
+            "PG",
+            "REDIS",
+            "MONGODB",
+            "KAFKA",
+            "OPENSEARCH",
+            "VALKEY"
+          ]
+        },
+        "name": {
+          "maxLength": 32,
+          "minLength": 2,
+          "pattern": "^[a-z][a-z0-9-]{0,30}[a-z0-9]$",
+          "type": "string"
+        },
+        "production": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "app_ingress_spec": {
+      "type": "object",
+      "properties": {
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/app_ingress_spec_rule"
+          }
+        },
+        "custom_error_page_url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        }
+      }
+    },
+    "app_ingress_spec_rule": {
+      "type": "object",
+      "properties": {
+        "match": {
+          "$ref": "#/definitions/app_ingress_spec_rule_match"
+        },
+        "cors": {
+          "$ref": "#/definitions/apps_cors_policy"
+        },
+        "component": {
+          "$ref": "#/definitions/app_ingress_spec_rule_routing_component"
+        },
+        "redirect": {
+          "$ref": "#/definitions/app_ingress_spec_rule_routing_redirect"
+        }
+      }
+    },
+    "app_ingress_spec_rule_match": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/definitions/app_ingress_spec_rule_string_match_prefix"
+        },
+        "authority": {
+          "$ref": "#/definitions/app_ingress_spec_rule_string_match_exact"
+        }
+      }
+    },
+    "app_ingress_spec_rule_string_match_prefix": {
+      "type": "object",
+      "properties": {
+        "prefix": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "prefix"
+      ]
+    },
+    "app_ingress_spec_rule_string_match_exact": {
+      "type": "object",
+      "properties": {
+        "exact": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "exact"
+      ]
+    },
+    "app_ingress_spec_rule_routing_component": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "preserve_path_prefix": {
+          "type": "string"
+        },
+        "rewrite": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "app_ingress_spec_rule_routing_redirect": {
+      "type": "object",
+      "properties": {
+        "uri": {
+          "type": "string"
+        },
+        "authority": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "scheme": {
+          "type": "string"
+        },
+        "redirect_code": {
+          "type": "integer",
+          "format": "int64"
+        }
+      }
+    },
+    "app_egress_spec": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "$ref": "#/definitions/app_egress_type_spec"
+        }
+      }
+    },
+    "app_egress_type_spec": {
+      "type": "string",
+      "enum": [
+        "AUTOASSIGN",
+        "DEDICATED_IP"
+      ]
+    },
+    "app_maintenance_spec": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "archive": {
+          "type": "boolean"
+        },
+        "offline_page_url": {
+          "type": "string"
+        }
+      }
+    },
+    "apps_vpc": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "egress_ips": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/apps_vpc_egress_ip"
+          }
+        }
+      }
+    },
+    "apps_vpc_egress_ip": {
+      "type": "object",
+      "properties": {
+        "ip": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "$ref": "#/definitions/app_spec"
+}

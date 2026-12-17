@@ -1,0 +1,54 @@
+# 0337 service and PRE_DEPLOY policy. Apply through deploy.app_spec merge
+# to retain all private runtime bindings, routing and live capacity.
+name: apex-gen2-sierra
+region: blr
+services:
+  - name: apex-gen2
+    github:
+      repo: shamnu191/APEX-GEN2
+      branch: main
+      deploy_on_push: false
+    source_dir: /
+    dockerfile_path: Dockerfile
+    run_command: gunicorn --config gunicorn.conf.py run:asgi
+    http_port: 8080
+    health_check:
+      http_path: /readyz
+      port: 8080
+      initial_delay_seconds: 25
+      period_seconds: 10
+      timeout_seconds: 4
+      failure_threshold: 6
+      success_threshold: 1
+    liveness_health_check:
+      http_path: /healthz
+      port: 8080
+      initial_delay_seconds: 120
+      period_seconds: 20
+      timeout_seconds: 5
+      failure_threshold: 5
+      success_threshold: 1
+    termination:
+      drain_seconds: 60
+      grace_period_seconds: 180
+    envs:
+      - {key: APEX_ENV, scope: RUN_TIME, value: production}
+      - {key: APEX_AUTO_MIGRATE, scope: RUN_TIME, value: "false"}
+      - {key: APEX_ROLLOUT_STAGE, scope: RUN_TIME, value: release}
+      - {key: HEALTHCARE_MIGRATION_PROFILE, scope: RUN_TIME, value: cloud}
+      - {key: GUNICORN_GRACEFUL_TIMEOUT, scope: RUN_TIME, value: "135"}
+jobs:
+  - name: apex-db-migrations
+    kind: PRE_DEPLOY
+    github:
+      repo: shamnu191/APEX-GEN2
+      branch: main
+      deploy_on_push: false
+    source_dir: /
+    dockerfile_path: Dockerfile
+    run_command: python -m deploy.predeploy_gate --migrate --require-pairing
+    envs:
+      - {key: APEX_ENV, scope: RUN_TIME, value: production}
+      - {key: APEX_AUTO_MIGRATE, scope: RUN_TIME, value: "true"}
+      - {key: APEX_ROLLOUT_STAGE, scope: RUN_TIME, value: release}
+      - {key: HEALTHCARE_MIGRATION_PROFILE, scope: RUN_TIME, value: cloud}

@@ -121,6 +121,7 @@ def run(app, engine, workspace, dispatch, stop):
                     # Subscribe BEFORE probing. A concurrent commit is either
                     # already visible in the durable queue or wakes this socket.
                     listener = _listener(engine, workspace)
+                    app.extensions["apex_intercompany_worker"]["listener"] = listener
                     reconnect_delay = 2
                 except Exception as exc:
                     app.logger.warning('apex_sync listener unavailable workspace=%s type=%s; using durable recovery',
@@ -144,9 +145,11 @@ def run(app, engine, workspace, dispatch, stop):
                 # Drain notifications in the received packet as a single wake.
                 # The payload is never treated as authority, including signals
                 # issued by another backend on the same PostgreSQL server.
+                if stop.is_set(): break
                 for _ in listener.notifies(timeout=delay, stop_after=1):
                     pass
             except Exception as exc:
+                if stop.is_set(): break
                 app.logger.warning('apex_sync reconnect workspace=%s type=%s', workspace, type(exc).__name__)
                 listener.close()
                 listener = None

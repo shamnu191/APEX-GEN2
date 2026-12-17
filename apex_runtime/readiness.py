@@ -6,11 +6,18 @@ from uuid import UUID
 
 from alembic.script import ScriptDirectory
 from flask import g, request
-from sqlalchemy import event, text
+from sqlalchemy import event
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from werkzeug.exceptions import ServiceUnavailable
 from .database import migration_config
+from .overlap import TARGET, PRIOR, stage, capabilities
+from .configuration import production
 
-LEASE = 5.0
+# Start renewal with 10 s left on the original positive lease. A transient
+# busy pool or canceled renewal cannot destroy it and cannot extend it.
+# A negative capability/identity result or disconnect revokes it immediately.
+LEASE = 15.0
+RENEW = 10.0
 LIMIT = 1.8
 
 
@@ -21,13 +28,16 @@ class SchemaCheck:
             self.engine = app.extensions['sqlalchemy'].engine
         self.database = os.getenv('HEALTHCARE_EXPECTED_DATABASE' if workspace == 'healthcare'
                                   else 'LIFE_EXPECTED_DATABASE') or self.engine.url.database
-        self.key = ('0334', workspace, self.database, head, id(self.engine))
+        self.peer = None
+        self.bridge = stage() == 'bridge'
+        if head != TARGET[workspace]:
+            raise ValueError('Unreviewed migration head in release.')
+        self.key = ('0337', workspace, self.database, head, id(self.engine))
         self.lock = Lock()
         self.generation = self.until = self.retry = 0
         self.job = self.instance = None
         self.hits = self.probes = self.failures = 0
         self.last_http_use = 0.0
-        self.table = 'alembic_version' if workspace == 'healthcare' else 'alembic_version_life'
         event.listen(self.engine, 'handle_error', self.on_error)
 
     def on_error(self, context):
@@ -43,27 +53,35 @@ class SchemaCheck:
 
     def _probe(self, job, generation, start):
         verified = None
+        transient = False
         try:
             with self.engine.connect() as conn:
                 conn.exec_driver_sql("SET LOCAL statement_timeout = '1200ms'")
-                row = conn.execute(text(
-                    'SELECT current_database() AS dbname, workspace, instance_id::text AS identity, '
-                    '(SELECT array_agg(version_num) FROM public.' + self.table + ') AS heads '
-                    'FROM public.apex_database_identity WHERE id=1')).one()
+                row = conn.execute(capabilities(self.workspace)).one()
+                schema = ((row.heads == [self.head] and row.new_ok) or
+                          (self.bridge and row.heads == [PRIOR[self.workspace]]))
+                paired = row.peers == 1 and row.peer and row.peer != row.identity
                 if (row.dbname == self.database and row.workspace == self.workspace and
-                        row.heads == [self.head]):
+                        schema and row.base_ok and (paired or not production())):
                     verified = str(UUID(row.identity))
-        except Exception:
+        except Exception as error:
+            code = getattr(getattr(error, 'orig', None), 'sqlstate', '')
+            transient = isinstance(error, PoolTimeout) or code in ('57014','55P03')
             # Failure logging must never include driver or credential details.
             verified = None
         finally:
             now = monotonic()
             with self.lock:
                 ok = (verified and generation == self.generation and now - start < LIMIT
-                      and (self.instance is None or self.instance == verified))
+                      and (self.instance is None or (self.instance == verified and self.peer == row.peer)))
                 if ok:
                     self.instance = verified
+                    self.peer = row.peer
                     self.until, self.retry = now + LEASE, 0
+                elif (generation == self.generation and self.until > now and
+                      (transient or (verified and verified == self.instance and row.peer == self.peer))):
+                    self.retry = min(self.until, now + .5)
+                    self.failures += 1
                 else:
                     self.until, self.retry = 0, now + .35
                     self.failures += 1
@@ -123,7 +141,7 @@ def databases_ready(applications):
     ids = [check.result(job, deadline) for check, job in zip(checks, jobs)]
     if len(ids) != 2 or not all(ids):
         return False
-    if ids[0] == ids[1]:
+    if ids[0] == ids[1] or checks[0].peer != ids[1] or checks[1].peer != ids[0]:
         for check in checks:
             check.invalidate()
         return False
@@ -134,13 +152,13 @@ def start(combined):
     checks = [app.extensions['apex_schema_check'] for app in combined.applications.values()]
     def refresh():
         from .request_observability import sample_backend_activity
-        pause = Event()
+        from .background import draining as pause
         next_sample = monotonic()+45
         while not pause.wait(1.5):
             for check in checks:
                 if (monotonic()-check.last_http_use < 10
                         and check.engine.pool.checkedout() < check.engine.pool.size()):
-                    check.begin(2)
+                    check.begin(RENEW)
             if monotonic() >= next_sample:
                 next_sample = monotonic()+45
                 for check in checks:

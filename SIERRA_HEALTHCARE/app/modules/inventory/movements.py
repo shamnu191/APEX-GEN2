@@ -20,6 +20,7 @@ from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder
 from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOutLine, TransferOutReturn, TransferOutReturnLine
 
 PHYSICAL_ACTIVITY_TYPES = (
+    "STOCK_ADJUSTMENT",
     "RAW_DISPATCH",
     "RECEIVED", "WAREHOUSE_RECEIPT", "ALLOCATION_PLACEMENT", "TRANSFER_OUT",
     "TRANSFER_RETURN", "REMOVED", "RELOCATION", "DAMAGE", "ADMIN_INVENTORY_RESET", "ADMIN_ITEM_REMOVAL", "EXPIRED_CLEARANCE",
@@ -40,6 +41,8 @@ def _metadata_locations(metadata: dict) -> str:
 
 
 def movement_type_label(activity: StockActivity) -> str:
+    if activity.activity_type == "STOCK_ADJUSTMENT":
+        return "STOCK ADJUSTMENT"
     if activity.activity_type in ("RAW_DISPATCH", "RAW_RECEIPT"):
         return "RAW MATERIAL DISPATCH" if activity.activity_type == "RAW_DISPATCH" else "RAW MATERIAL RECEIPT"
     metadata = activity.activity_metadata or {}
@@ -125,6 +128,8 @@ def movement_from_to(activity: StockActivity) -> tuple[str, str]:
         return source, to_location or str(metadata.get("location") or "").strip()
     if key == "EXPIRED_CLEARANCE":
         return from_location, "Expired Stock Cleared from Warehouse"
+    if key == "STOCK_ADJUSTMENT":
+        return from_location or "Approved increase", to_location or "Approved decrease"
     if key == "REMOVED":
         return from_location or _metadata_locations(metadata), "Stock Removed"
     if key == "RELOCATION":
@@ -136,6 +141,8 @@ def movement_from_to(activity: StockActivity) -> tuple[str, str]:
 
 
 def directional_quantities(activity: StockActivity) -> tuple[int | None, int | None]:
+    if activity.activity_type == "STOCK_ADJUSTMENT":
+        return activity.quantity_in, activity.quantity_out
     qty_in = int(activity.quantity_in) if activity.quantity_in else None
     qty_out = int(activity.quantity_out) if activity.quantity_out else None
     if qty_in or qty_out:

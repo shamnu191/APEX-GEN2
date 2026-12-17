@@ -23,6 +23,8 @@ def remote_identities(ids):
 def state(value):
     active=bool(value.is_active and value.access_status=='ACTIVE')
     return {'active':active,'admin':bool(active and value.is_admin),
+            'signed_access_revision':getattr(value,'life_access_revision',-1),
+            'signed_access_status':getattr(value,'life_access_status',None),
             'healthcare':bool(active and value.healthcare_access),
             'life':bool(active and getattr(value,'life_access',False))}
 

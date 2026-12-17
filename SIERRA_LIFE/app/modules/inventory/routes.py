@@ -54,7 +54,6 @@ from SIERRA_LIFE.app.modules.inventory.services import (
     create_receipt,
     import_valid_rows,
     update_receipt,
-    remove_stock,
     mark_sfda_cleared,
     flag_stock_issue,
     resolve_stock_issue,
@@ -310,7 +309,6 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
             "Editing is unavailable because this Inventory receipt has been removed."
             if can_edit and receipt.stock_removed else None
         ),
-        "can_remove": bool(action_edit and not receipt.stock_removed and remaining_qty > 0),
     }
 
 
@@ -1854,8 +1852,7 @@ def inventory_stock_action_context(receipt_id: int):
             page=request.args.get('page', 1, type=int) or 1,
             per_page=request.args.get('per_page', 10, type=int) or 10)
         payload.update(flag_url=url_for('inventory.flag_inventory_stock_issue', receipt_id=receipt_id),
-            unflag_url=url_for('inventory.resolve_inventory_stock_issue', receipt_id=receipt_id),
-            remove_url=url_for('inventory.remove_inventory_stock', receipt_id=receipt_id))
+            unflag_url=url_for('inventory.resolve_inventory_stock_issue', receipt_id=receipt_id))
         response = jsonify(payload)
         response.headers['Cache-Control'] = 'no-store'
         return response
@@ -1907,24 +1904,8 @@ def resolve_inventory_stock_issue(receipt_id: int):
 @login_required
 @inventory_edit_required
 def remove_inventory_stock(receipt_id: int):
-    data = request.get_json(silent=True) or request.form
-    if not str(data.get('reason') or '').strip():
-        return jsonify(ok=False, message='Reason for removal is required.'), 400
-    if not str(data.get('password') or ''):
-        return jsonify(ok=False, message='Current Password is required.'), 400
-    if not verify_current_password(current_user, data.get('password')):
-        return jsonify(ok=False, message='Password verification failed.'), 400
-    try:
-        activity = remove_stock(receipt_id=receipt_id, actor_id=current_user.id,
-            removal_reason=data.get('reason'), position_id=data.get('position_id'),
-            quantity=data.get('quantity'), request_id=data.get('request_id'))
-        result = dict(ok=True, receipt_id=str(receipt_id), item_id=str(activity.item_id),
-            activity_id=str(activity.id), position_id=str(activity.balance_allocation_id),
-            message='The confirmed Qty was removed from this exact position. Original stock and audit history are preserved.')
-        db.session.commit()
-        return jsonify(result)
-    except (InventoryValidationError, DBAPIError) as exc:
-        return _stock_action_error(exc)
+    # Keep stale bookmarks and cached clients fail-closed, including admins.
+    return jsonify(ok=False, message="Submit a Stock Adjustment for approval."), 410
 
 
 @bp.get("/template.xlsx")

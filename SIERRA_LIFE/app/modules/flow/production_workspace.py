@@ -434,7 +434,15 @@ def quality_data(selected=None):
         q = q.where(criteria[state])
     rows = page(q.options(*_batch_options()).order_by(Batch.id.asc() if sort == 'oldest' else Batch.id.desc()))
     selected_id = selected or request.args.get('selected') or request.args.get('batch_id')
+    # A bookmarked batch still goes through the same row and grant check.
+    # A stale selection cannot populate the preview of an empty search.
     b = ops.read_batch(selected_id, ops.QA) if selected_id else (rows.items[0] if rows.items else None)
+    if selected_id and (term or line or work or 'state' in request.args):
+        if not rows.items:
+            b = None
+        elif all(row.id != b.id for row in rows.items):
+            if db.session.scalar(q.with_only_columns(Batch.id).where(Batch.id == b.id)) is None:
+                b = rows.items[0]
     if b and (b.is_run or b.status != 'COMPLETED' or not b.produced_qty):
         abort(404)
     lines = db.session.scalars(select(ProductionLine).where(ProductionLine.id.in_(

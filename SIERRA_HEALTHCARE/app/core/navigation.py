@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from apex_runtime.overlap import stage as rollout_stage
 from typing import Iterable
 
 from flask import current_app, g, has_app_context, has_request_context, request
@@ -156,6 +157,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         launcher_order=60, sidebar_section="Warehouse", sidebar_section_icon="warehouse", sidebar_order=10,
         links=(
             _link("Inventory", "inventory", "inventory", "inventory.list_inventory", description="Current stock by item, batch and location", active_endpoints=("inventory.list_inventory", "inventory.inventory_details"), key='inventory.list_inventory'),
+            _link("Stock Adjustment", "movement", "stock_adjustment", "stock_adjustment.index", description="Request and review warehouse quantity corrections", active_prefixes=("stock_adjustment.",), key="stock_adjustment.index", enabled=rollout_stage()=="release"),
             _link("Inventory Summary", "reports", "inventory", "inventory.inventory_summary", description="View consolidated stock quantities", active_endpoints=("inventory.inventory_summary", "inventory.inventory_summary_details", "inventory.export_inventory_summary"), key='inventory.inventory_summary'),
             _link("Expired Return", "inventory", "inventory_expired_return", "expired_return.index", active_prefixes=("expired_return.",), description="Receive expired customer returns into physical Warehouse locations", key='expired_return.index'),
             _link("Expired Stock", "inventory", "inventory_expired_stock", "expired_stock.index", active_prefixes=("expired_stock.",), description="Review expired lots and verified physical clearance", key='expired_stock.index'),

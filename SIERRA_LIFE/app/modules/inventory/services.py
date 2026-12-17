@@ -2394,14 +2394,6 @@ def update_receipt(
         raise
 
 
-def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason,
-                 position_id=None, quantity=None, request_id=None) -> StockActivity:
-    """Remove a confirmed Qty from an exact position using the canonical ledger."""
-    from .stock_actions import remove_position
-    return remove_position(receipt_id=receipt_id, position_id=position_id, actor_id=actor_id,
-        amount=quantity, reason=removal_reason, request_id=request_id)
-
-
 def _location_display(location: Location) -> str:
     return format_location_display(location.warehouse_code, location.rack, location.level, location_kind=location.location_kind, aisle_name=location.aisle_name)
 

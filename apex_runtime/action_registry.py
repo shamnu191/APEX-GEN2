@@ -189,6 +189,8 @@ def _revision(count, identifier, stamp):
 
 
 def _selected(ctx, action_id):
+    if action_id == 'stock_adjustment.approval' and not ctx.module('modules.stock_adjustment.services').reviewer(ctx.user):
+        raise PermissionError('Stock Adjustment approval requires administrator Edit access.')
     provider = next((p for p in providers() if p.id == action_id and ctx.workspace in p.workspaces), None)
     if provider is None:
         raise LookupError('This action category is unavailable in the active workspace.')

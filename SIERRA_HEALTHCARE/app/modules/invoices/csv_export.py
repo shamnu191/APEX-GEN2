@@ -65,6 +65,8 @@ EXTRA_FIELDS = (
     ('Invoice Quantity Including Cancellations', 'pre_cancellation_qty', 'raw'),
     ('Effective Invoice Workflow', 'workflow_families', 'families'),
     ('Marketplace ASN PO', 'marketplace_asn_po', 'raw'),
+    ('ASN Number', 'asn_number', 'raw'),
+    ('Proforma Invoice Number', 'proforma_number', 'raw'),
 )
 
 HEADERS = {

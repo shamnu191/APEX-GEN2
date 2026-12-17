@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en" data-theme="{{ appearance_theme|lower }}" data-workspace="{{ workspace_key|default('healthcare') }}">
 <head>
-  <meta name="apex-release" content="0336">
+  <meta name="apex-release" content="0338">
   {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/preview_guard.js') }}" data-preview-module="{{ url_for('static',filename='js/preview_loading.js') }}"></script>{% endif %}
   <meta charset="utf-8">
   <script src="{{ url_for('static', filename='js/internal_views.js') }}?v=0334" defer></script>
@@ -114,7 +114,7 @@
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/aurora_navigation.js') }}?v=0183-reference-tab" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/workspace_switch.js') }}?v=0325" defer></script>
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/workspace_profile_dropdown.js') }}?v=0130" defer></script>{% endif %}
-  <script src="{{ url_for('static', filename='js/notifications.js') }}?v=0255" {% if request.endpoint == 'home.dashboard' %}async data-module-optional{% else %}defer{% endif %}></script>
+  <script src="{{ url_for('static', filename='js/notifications.js') }}?v=0337" {% if request.endpoint == 'home.dashboard' %}async data-module-optional{% else %}defer{% endif %}></script>
   <script src="{{ url_for('static', filename='js/phase4.js') }}?v=0325" defer></script>
   {% if request.blueprint in ('warehouse_receipts', 'local_factory_receiving') or request.endpoint == 'inventory.allocate_pending_line' %}
   <script src="{{ url_for('static', filename='js/warehouse_save.js') }}?v=0334" defer></script>

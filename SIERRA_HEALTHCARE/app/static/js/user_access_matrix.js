@@ -117,7 +117,7 @@
       const note = this.root.querySelector('[data-access-admin-note]');
       note.hidden = !this.roleProtected && !this.snapshot.protected_admin;
       note.textContent = this.snapshot.protected_admin
-        ? this.roleProtected ? 'Administrator role access remains protected. Sierra Life Quarantine is separately assigned here.' : 'Save the Administrator role change before editing ordinary submodule grants. Existing saved grants remain preserved.'
+        ? this.roleProtected ? 'Administrator role access remains protected. Stock Adjustment and Sierra Life Quarantine can be assigned separately.' : 'Save the Administrator role change before editing ordinary submodule grants. Existing saved grants remain preserved.'
         : 'Administrator is selected. Save Access to apply this role. Ordinary submodule editing is paused and existing saved grants remain preserved.';
     }
     invalidateOperation() { this.operationKey = null; }

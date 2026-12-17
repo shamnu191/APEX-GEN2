@@ -144,7 +144,7 @@ def conflict_rules(values, sql=False):
         (both(f['rgr'], gr, either(negate(has('proforma_number')), negate(has('rgr_number')))), 'NUPCO GR requires the Proforma ASN and RGR references.'),
         (both(f['marketplace'], gr, negate(has('marketplace_reference'))), 'NUPCO GR requires its canonical Marketplace submission.'),
         (both(either(f['rgr'], f['marketplace'], f['hospital']),
-            either(has('proforma_number'), has('rgr_number'), has('marketplace_reference'), has('hospital_portal_reference'), gr, has('nupco_invoice_number')),
+            either(both(negate(f['rgr']), has('proforma_number')), has('rgr_number'), has('marketplace_reference'), has('hospital_portal_reference'), gr, has('nupco_invoice_number')),
             v('gr_status', 'NO') != 'GR'), 'Document submissions require the separately recorded GR receipt.'),
         (both(either(f['asn'], f['rgr'], f['marketplace']), has('nupco_invoice_number'), negate(gr)), 'NUPCO Invoice requires its NUPCO GR reference.'),
         (both(f['marketplace'], has('nupco_invoice_number'), negate(v('final_submission_recorded', False))), 'NUPCO Invoice requires its canonical final-submission relationship.'),
@@ -351,7 +351,7 @@ def stage_definitions(values):
             dependent=(nupco_key, 'nupco_invoice_number'), auto=(nupco_key,))
     if 'rgr' in families:
         add('proforma', 'proforma_number', 'proforma_status', 'Proforma ASN Number', 'proforma_added_at',
-            dependent=('rgr_number', nupco_key, 'nupco_invoice_number'), auto=('rgr_number',), gr=True)
+            dependent=('rgr_number', nupco_key, 'nupco_invoice_number'), auto=('rgr_number',), gr=False)
         add('rgr', 'rgr_number', 'rgr_status', 'RGR Number', 'rgr_added_at', required=('proforma_number',), previous=('proforma_status',),
             dependent=(nupco_key, 'nupco_invoice_number'), auto=(nupco_key,), gr=True)
     if 'marketplace' in families:

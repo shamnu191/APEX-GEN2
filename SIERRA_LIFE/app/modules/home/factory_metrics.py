@@ -58,7 +58,7 @@ def authorized_read(key):
 
 
 def count_metric(user, key):
-    from ..flow.common import work_scope
+    from ..flow.common import work_scope, warehouse_work_scope
     from ..flow.models import Work
     from ..flow.orders import CLOSED
     from ..flow.material_models import Requirement
@@ -87,7 +87,7 @@ def count_metric(user, key):
         stmt = count.select_from(Slot).join(Work, Work.id == Slot.work_id).where(
             work_scope(), Slot.status == ('PROPOSED' if role == 'planner' else 'CONFIRMED'))
     elif role == 'shipping':
-        visible = select(Work.id).where(work_scope()).correlate(None)
+        visible = select(Work.id).where(warehouse_work_scope()).correlate(None)
         stmt = count.select_from(Load).where(Load.work_id.in_(visible),
                                              ~Load.lines.any(~LoadLine.work_id.in_(visible)))
         if key == 'factory_staged':
@@ -95,7 +95,7 @@ def count_metric(user, key):
         else:
             stmt = stmt.where(or_(Load.approval == 'PENDING', Load.settlement == 'PENDING'))
     else:
-        stmt = count.select_from(Batch).where(visible_batches())
+        stmt = count.select_from(Batch).where(visible_batches(role), ~Batch.is_run)
         if role != 'production':
             stmt = stmt.where(Batch.status == 'COMPLETED', Batch.produced_qty > 0)
         stmt = stmt.where({

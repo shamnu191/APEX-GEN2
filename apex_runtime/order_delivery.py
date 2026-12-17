@@ -98,7 +98,10 @@ def deliver(local, limit, manual, fail_after_apply, results):
         current_app.logger.exception('Intercompany source queue unavailable: %s', source_name)
         results['failed'] += 1
         return
+    from .background import draining
     for identifier, event_id, protocol in events:
+        if draining.is_set():
+            break
         handler = None
         with local.new_session(source_name) as source:
             row = source.scalar(select(model).where(model.id == identifier)

@@ -26,11 +26,18 @@
   const workspaceBusy = () => suspended || html.dataset.workspaceTransition === 'pending' || document.body.classList.contains('workspace-transition-open');
   const activeEssential = () => [...tasks.values()].filter(task => task.essential && task.state !== 'cancelled' && task.state !== 'done');
   const header = document.querySelector('.topbar');
+  const tabs = document.getElementById('apexWorkspaceTabs');
   const sizeHeader = () => {
-    if (header) document.querySelector('.main-area')?.style.setProperty('--apex-module-header-height', Math.ceil(header.getBoundingClientRect().height) + 'px');
+    if (!header) return;
+    const height = header.getBoundingClientRect().height + (tabs?.getBoundingClientRect().height || 0);
+    document.querySelector('.main-area')?.style.setProperty('--apex-module-header-height', Math.ceil(height) + 'px');
   };
   sizeHeader();
-  if (header && window.ResizeObserver) new ResizeObserver(sizeHeader).observe(header);
+  if (header && window.ResizeObserver) {
+    const observer = new ResizeObserver(sizeHeader);
+    observer.observe(header);
+    if (tabs) observer.observe(tabs);
+  }
 
   function setBlocked(value) {
     if (value && !blockedByUs) { priorInert = content.inert; content.inert = true; blockedByUs = true; }
@@ -235,6 +242,23 @@
       navigationError(new Error('The page did not finish loading. Retry or choose another module.'));
     }, 45000);
   }
+  // A new workspace tab fetches its own document. Only present the original
+  // loader here. Its host owns the new visit and any request to stay here.
+  function tabTransition(rawURL, name, stay) {
+    const url = sameOrigin(rawURL);
+    if (!url || navigation || workspaceBusy() || isDownloadDestination(url)) return;
+    const selected = label(name || destinationLabel(url));
+    if (!stay) return startNavigation(url, selected); // Explicit, same-frame GET reload.
+    clearTimeout(showTimer); showTimer = null;
+    clearTimeout(window.APEX_MODULE_LOADING_SHOW);
+    const visit = {label: selected, stay};
+    navigation = visit;
+    showLoading(selected, true);
+    navigationTimer = setTimeout(() => {
+      if (navigation === visit) navigationError(new Error('The page did not finish loading. Choose another module or stay here.'));
+    }, 45000);
+    return () => { if (navigation === visit) endNavigation(); };
+  }
   function isDownloadDestination(url) {
     return /\.(xlsx?|csv|pdf|zip|png|jpe?g|webp|svg|mp4|webm)$/i.test(url.pathname)
       || /\/(?:logout|export|download|template|pdf)(?:\/|$)|\/api\//i.test(url.pathname)
@@ -275,7 +299,8 @@
   });
   window.addEventListener('offline', () => {
     if (!navigation) return;
-    window.stop(); navigation.localTask?.cancel(); navigationError(Object.assign(new Error('Network unavailable.'), {code: 'NETWORK'}));
+    if (!navigation.stay) window.stop();
+    navigation.localTask?.cancel(); navigationError(Object.assign(new Error('Network unavailable.'), {code: 'NETWORK'}));
   });
   window.addEventListener('pagehide', () => {clearTimeout(navigationTimer); clearTimeout(showTimer);});
   window.addEventListener('pageshow', event => {
@@ -283,7 +308,10 @@
     navigation?.localTask?.cancel(); endNavigation();
   });
   retryButton.addEventListener('click', () => {const action = retry; if (action) {showLoading(navigation?.label || cfg.label, Boolean(navigation));action();}});
-  returnButton.addEventListener('click', () => {window.stop(); navigation?.localTask?.cancel(); endNavigation();});
+  returnButton.addEventListener('click', () => {
+    if (navigation?.stay) return navigation.stay();
+    window.stop(); navigation?.localTask?.cancel(); endNavigation();
+  });
   window.addEventListener('apex:workspace-transition-start', () => {
     suspended = true; navigation?.localTask?.cancel(); endNavigation(); hide();
     for (const task of tasks.values()) if (task.group) refreshGroup(task.group);
@@ -292,7 +320,7 @@
     suspended = false; refresh(); for (const task of tasks.values()) if (task.group) refreshGroup(task.group);
   });
   window.addEventListener('apex:workspace-access-revoked', () => {suspended = true; hide();});
-  window.ApexModuleLoading = Object.freeze({begin,
+  window.ApexModuleLoading = Object.freeze({begin, tabTransition,
     ready() {return domReady && !activeEssential().length && !navigation;},
     getState() {return {label: navigation?.label || cfg.label, phase: navigation?.error || activeEssential().some(task => task.state === 'failed') ? 'failed' : (navigation || !domReady || activeEssential().length) ? 'loading' : 'ready', essential: activeEssential().map(task => ({key: task.key, state: task.state})), visible: !overlay.hidden, suspended: workspaceBusy()};},
   });

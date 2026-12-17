@@ -67,7 +67,23 @@ def install(app):
         identity=request.args.get(key[1:],type=int) if key.startswith('?') else (request.view_args or {}).get(key)
         if not identity or not 0<int(identity)<=9223372036854775807:return response
         provider=WorkflowProvider('SIERRA_HEALTHCARE.app',current_user)
-        if kind=='invoice':
+        if kind=='local_receiving' and hasattr(g,'receiving_dispatch'):
+            # Only a verified dispatch supplies receiving facts. PO-level
+            # quantities, siblings and status stay on Procurement endpoints.
+            if g.receiving_dispatch is None:
+                response.headers['Cache-Control']='private, no-store'
+                return response
+            from apex_runtime.workflow import workflow
+            dispatch_id, reference, dispatched_at, accounted = g.receiving_dispatch
+            value=workflow('local_receiving',dispatch_id,reference,[
+                provider.event('dispatched','Dispatched',True,at=dispatched_at,reference=reference),
+                provider.event('received','Received',accounted)])
+        elif kind=='inbound_line' and getattr(g,'life_receipt_placement',False):
+            # The placement card already shows the live receipt-specific
+            # physical quantity. Do not add a second balance drill-down.
+            response.headers['Cache-Control']='private, no-store'
+            return response
+        elif kind=='invoice':
             from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import detail_data
             try:detail=detail_data(current_user,identity)
             except PermissionError:return response

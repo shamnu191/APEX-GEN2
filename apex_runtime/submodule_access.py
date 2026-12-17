@@ -14,7 +14,8 @@ from importlib import import_module
 
 WORKSPACES = ('healthcare', 'life')
 # Operational Quality must be explicitly granted even to a shared Administrator.
-EXPLICIT_ADMIN_ROWS = {'life': frozenset({'flow.quality'}), 'healthcare': frozenset()}
+ADJUSTMENT = 'stock_adjustment.index'
+EXPLICIT_ADMIN_ROWS = {'life': frozenset({'flow.quality', ADJUSTMENT}), 'healthcare': frozenset({ADJUSTMENT})}
 
 def explicit_admin_row(workspace, key):
     return key in EXPLICIT_ADMIN_ROWS.get(workspace, ())
@@ -414,6 +415,30 @@ def _row_capabilities(user, workspace):
     from apex_runtime.user_access import local_grants
     grants = local_grants(user)
     value = {row['key']: effective_capabilities(row, grants.get(row['key'])) for row in rows(workspace)}
+    # Stock Adjustment inherits Admin Edit only until the first explicit
+    # setting. A stored NONE, including a revoked prior grant, always wins.
+    if ADJUSTMENT in value:
+        access = _live_state(user, workspace)
+        if access.get('admin'):
+            if ADJUSTMENT not in grants:
+                value[ADJUSTMENT] = {'stock_adjustment': {'view': True, 'edit': True}}
+            if workspace == 'life':
+                from apex_runtime.user_access import _state, _parts
+                _, _, db, _, _ = _parts('life')
+                local = _state(db.session, user.id, 'life')
+                revision = access.get('signed_access_revision', -1)
+                status = access.get('signed_access_status')
+                # Older administrators may have no operational grant history
+                # at either end. Never treat a missing revision as a match
+                # once a grant or positive revision exists on either side.
+                untouched = (ADJUSTMENT not in grants and revision == 0
+                             and status in ('READY', 'UNVERIFIED')
+                             and (not local or (local.status == 'READY'
+                                  and local.revision == local.applied_revision == 0)))
+                verified = (local and local.status == 'READY' and status == 'READY'
+                            and local.revision == local.applied_revision == revision)
+                if not (untouched or verified):
+                    value[ADJUSTMENT] = {}
     if workspace == 'life' and has_request_context():
         principal = getattr(g, 'shared_identity', None)
         # Admin role remains available for administration, but a pending or
@@ -666,7 +691,7 @@ def exact_activity_permissions(user, workspace, activity):
     state = _live_state(user, workspace)
     if not state.get('active') or not state.get(workspace):
         return {'view': False, 'edit': False}
-    if state.get('admin') and not (workspace=='life' and activity=='flow_quality'):
+    if state.get('admin') and activity != 'stock_adjustment' and not (workspace=='life' and activity=='flow_quality'):
         return {'view': True, 'edit': True}
     caps = _row_capabilities(user, workspace)
     values = [_permissions(caps.get(key, {}).get(activity)) for key in _default_owners(workspace, activity)]

@@ -2,7 +2,7 @@
 
 The bell and reminders read only existing Notification rows. Canonical business
 queries are confined to bounded source changes or explicit maintenance batches;
-reading a page, opening the bell, acknowledging a message, and polling a count
+reading a page, opening the bell, acknowledging a message and reading a count
 never reconcile or scan operational modules.
 """
 from __future__ import annotations
@@ -11,6 +11,7 @@ from collections import defaultdict
 from hashlib import sha256
 from importlib import import_module
 import json
+import os
 
 from flask import current_app, g, has_request_context
 from sqlalchemy import and_, func, literal, or_, select, text, true, union_all, update
@@ -21,6 +22,7 @@ from .action_registry import Context, providers, identity, reminder_settings
 from .notification_projection import projection, Recipient, source_id_predicate
 
 ROOT_TABLES = {
+    'stock_adjustment': 'stock_adjustment_requests', 'life_dr':'flow_delivery_request','life_qa':'flow_batch',
     'task': 'tasks', 'drq': 'delivery_requests', 'po': 'purchase_orders',
     'shipment': 'shipments', 'incoming_shipment': 'incoming_shipment_handovers', 'inbound': 'inbound_receipt_lines',
     'inventory': 'inventory_receipts', 'invoice': 'invoices',
@@ -28,6 +30,16 @@ ROOT_TABLES = {
     'draft': 'auto_allocation_drafts', 'sales_approval': 'sales_order_approvals',
     'sales_change': 'operations_order_lines', 'access': 'users',
 }
+BRIDGE = os.getenv('APEX_ROLLOUT_STAGE','').strip().lower()=='bridge'
+
+
+def signal_bridge(session, payload):
+    # The first compatibility release runs on the unchanged 0336 schema.
+    # If 0337 triggers already exist PostgreSQL coalesces the identical hint.
+    if BRIDGE:
+        session.execute(text("SELECT pg_notify('apex_actions_0337',:value)"),dict(value=payload))
+
+
 DATE_PROVIDERS = frozenset(('procurement.etd', 'shipments.confirm', 'inventory.expired'))
 
 
@@ -42,6 +54,9 @@ def module(name, workspace=None):
 
 def provider_root(provider):
     key = provider.id
+    if key == 'flow.quarantine':return 'life_qa','id'
+    if key == 'flow.dispatch_request':return 'life_dr','id'
+    if key == 'stock_adjustment.approval':return 'stock_adjustment','id'
     if key.startswith('tasks.'): return 'task', 'id'
     if key.startswith('delivery_requests.'): return 'drq', 'id'
     if key.startswith(('procurement.', 'ready.', 'factory.')) or key == 'warehouse.local_receive':
@@ -84,6 +99,11 @@ def _visible_catalog(user, workspace):
     # query is built or executed on this path.
     available = {key: p for key, p in _catalog(workspace).items()
         if ctx.endpoint_allowed(p.endpoint) and ctx.endpoint_allowed(p.record_endpoint)}
+    # A retained inventory history can be visible after review rights
+    # are revoked. Never expose its old pending actions to View-only users.
+    if 'stock_adjustment.approval' in available and not ctx.module(
+            'modules.stock_adjustment.services').reviewer(user):
+        available.pop('stock_adjustment.approval')
     return ctx, available
 
 
@@ -97,8 +117,7 @@ def acknowledgement_scope(user, workspace=None, visible=None):
     N = ctx.module('modules.notifications.models').Notification
     scope = ctx.module('modules.notifications.workspace_scope').notification_workspace_predicate(user)
     return and_(N.recipient_user_id == user.id, scope,
-                or_(N.action_provider.in_(tuple(catalog)),
-                    and_(N.action_provider.is_(None), N.action_pending.is_(False))))
+                N.action_provider.in_(tuple(catalog)), N.action_pending==true())
 
 
 def unread_snapshot(user, workspace=None, visible=None):
@@ -123,27 +142,14 @@ def count_payload(user, workspace=None):
     workspace = workspace or _workspace()
     ctx, catalog = _visible_catalog(user, workspace)
     N = ctx.module('modules.notifications.models').Notification
-    rows = ctx.db.session.execute(select(N.action_provider, func.count(N.id).label('count'),
-        func.max(N.id).label('last_id'), func.max(N.action_updated_at).label('stamp'))
-        .where(N.recipient_user_id == user.id, N.action_pending == true(),
-               N.action_provider.in_(tuple(catalog)))
-        .group_by(N.action_provider)).mappings().all()
-    settings = reminder_settings(user, workspace=workspace)
+    n,last,stamp = ctx.db.session.execute(select(func.count(N.id),func.max(N.id),func.max(N.action_updated_at))
+        .where(N.recipient_user_id==user.id,N.action_pending==true(),
+               N.action_provider.in_(tuple(catalog)))).one()
+    # Checkpoints for newly granted historical work can run in parallel. Never
+    # hide already-authorized current actions just because backfill is pending.
     ready = user.notification_actions_reconciled_at is not None
-    groups = []
-    for row in rows:
-        p = catalog[row['action_provider']]
-        groups.append({'id': p.id, 'module_id': p.module_id, 'module': p.module,
-            'label': p.action, 'count': int(row['count']), 'unit': p.unit,
-            'url': ctx.url_for(ctx.resolve_endpoint(p.endpoint), **p.params, action_required=p.id),
-            'records_url': ctx.url_for('notifications.feed_api', view='actions', group=p.id),
-            'revision': _revision([row['count'], row['last_id'], row['stamp']])})
-    groups.sort(key=lambda row: (row['module'], row['label'], row['id']))
-    return {'ok': True, **identity(ctx), **unread_snapshot(user, visible=(ctx, catalog)), 'ready': ready,
-        'pending_count': sum(row['count'] for row in groups) if ready else None,
-        'groups': groups if ready else [], 'revision': _revision([ready, [(r['id'], r['revision']) for r in groups]]),
-        'interval_minutes': settings['minutes'], 'preference_version': settings['version'],
-        'can_disable': settings['can_disable'], 'refresh_interval_seconds': 120}
+    return {'ok': True, **identity(ctx), 'ready': ready, 'pending_count':int(n),
+            'revision':_revision([n,last,stamp,ready])}
 
 
 def feed_statement(user, view='actions', group=None, workspace=None):
@@ -151,21 +157,14 @@ def feed_statement(user, view='actions', group=None, workspace=None):
     ctx, catalog = _visible_catalog(user, workspace)
     N = ctx.module('modules.notifications.models').Notification
     stmt = select(N).where(N.recipient_user_id == user.id)
-    if view == 'actions':
+    if view in ('actions','activity'):  # old activity bookmarks show pending work
         stmt = stmt.where(N.action_pending == true(), N.action_provider.in_(tuple(catalog)))
         if group:
             if group not in catalog: raise PermissionError('This notification group is unavailable.')
             stmt = stmt.where(N.action_provider == group)
         stmt = stmt.order_by(N.action_updated_at.desc(), N.id.desc())
-    elif view == 'activity':
-        from .notification_feed import informational_predicate
-        Task = ctx.module('modules.tasks.models').Task
-        scope = acknowledgement_scope(user, visible=(ctx, catalog))
-        stmt = stmt.where(scope, or_(and_(N.action_provider.is_not(None), N.action_pending.is_(False)),
-            and_(N.action_provider.is_(None), informational_predicate(N, Task))))
-        stmt = stmt.order_by(N.created_at.desc(), N.id.desc())
     else:
-        raise ValueError('Choose Action Required or Activity Updates.')
+        raise ValueError('Choose Action Required.')
     return stmt, ctx, catalog
 
 
@@ -187,6 +186,7 @@ def notification_links(row, user, workspace=None):
 
 
 def feed_payload(user, *, view='actions', group=None, page=1, per_page=10, workspace=None):
+    if view=='activity': view='actions'
     stmt, ctx, _catalogue = feed_statement(user, view, group, workspace)
     page = max(1, int(page)); per_page = min(25, max(1, int(per_page)))
     total = int(ctx.db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))
@@ -231,6 +231,9 @@ def _source_metadata(provider):
         # existing broad Shipment category needs no new notification enum.
         'incoming_shipment': ('SHIPMENT', 'WAREHOUSE', 'WAREHOUSE_RECEIVING', 'NOTIFICATION_ACTION'),
         'inbound': ('WAREHOUSE_RECEIPT', 'WAREHOUSE', 'WAREHOUSE_RECEIVING', 'PENDING_ALLOCATION'),
+        'life_dr': ('FACTORY_DISPATCH_REQUEST','WAREHOUSE','WAREHOUSE_RECEIVING','NOTIFICATION_ACTION'),
+        'life_qa': ('INVENTORY','INVENTORY','OPERATIONS_ACTION','NOTIFICATION_ACTION'),
+        'stock_adjustment': ('INVENTORY','INVENTORY','OPERATIONS_ACTION','NOTIFICATION_ACTION'),
         'inventory': ('INVENTORY', 'INVENTORY', 'OPERATIONS_ACTION', 'INVENTORY_DETAIL'),
         'invoice': ('OPERATIONS', 'OPERATIONS', 'OPERATIONS_ACTION', 'NOTIFICATION_ACTION'),
         'asn': ('BOOKING', 'BOOKING', 'OPERATIONS_ACTION', 'NOTIFICATION_ACTION'),
@@ -294,6 +297,12 @@ def _apply_rows(ctx, provider, source_ids, rows, existing=None):
                 index_where=N.action_identity.is_not(None), set_=values))
         changes += 1
     if changes:
+        if root=='stock_adjustment' and not ctx.db.session.info.get('adjustment_backfill'):
+            # PostgreSQL coalesces the same requester's own reviewer hint.
+            for parent in source_ids:
+                ctx.db.session.execute(text("SELECT pg_notify('apex_actions_0337',:hint || txid_current())"),
+                    dict(hint=f's:{int(ctx.user.id)}:{int(parent)}:'))
+        signal_bridge(ctx.db.session,'a:'+str(ctx.user.id))
         ctx.db.session.info['notification_state_changed'] = True
     return changes
 
@@ -399,13 +408,18 @@ def reconcile_pending_batch(*, workspace=None, source_limit=100, user_limit=1, i
     if session.info.get(GUARD):
         raise RuntimeError('Notification reconciliation is already running in this session.')
     session.info[GUARD] = True
+    session.info['adjustment_backfill'] = True
     processed = changes = completed = 0
     selected_users = []
     try:
         needs_history = User.notification_actions_reconciled_at.is_(None)
         needs_dates = and_(User.is_active.is_(True), User.access_status == 'ACTIVE',
             func.coalesce(User.notification_actions_cursor['date_completed'].astext, '') != day)
+        # Upgrade the two additional Life action roots with a resumable,
+        # per-account pass. Existing users already have a 0336 history marker.
         predicate = or_(needs_history, needs_dates) if include_dates else needs_history
+        if workspace=='life':
+            predicate=or_(predicate,func.coalesce(User.notification_actions_cursor['life_0337'].astext,'')!='done')
         # Lock users before the projection lock. An in-flight permission change
         # owns its User row first too; SKIP LOCKED avoids lock-order inversions.
         users = session.scalars(select(User).options(lazyload('*')).where(predicate)
@@ -423,6 +437,8 @@ def reconcile_pending_batch(*, workspace=None, source_limit=100, user_limit=1, i
                 policy_scope.user = actor
                 catalogue = _visible_catalog(actor, workspace)[1] if _active(actor) else {}
             provider_ids = set(catalogue) if history else set(catalogue) & DATE_PROVIDERS
+            if workspace=='life' and (user.notification_actions_cursor or {}).get('life_0337')!='done':
+                provider_ids.update(set(catalogue) & {'flow.quarantine','flow.dispatch_request','inventory.allocate'})
             roots = sorted({provider_root(p)[0] for p in catalogue.values() if p.id in provider_ids})
             signature = _revision(sorted(provider_ids))
             saved = dict(user.notification_actions_cursor or {})
@@ -471,6 +487,9 @@ def reconcile_pending_batch(*, workspace=None, source_limit=100, user_limit=1, i
             if int(cursor['root']) >= len(roots):
                 if history:
                     user.notification_actions_reconciled_at = now
+                    signal_bridge(session,'a:'+str(user.id))
+                if workspace=='life':
+                    saved['life_0337']='done'
                 saved['date_completed'] = day
                 completed += 1
             user.notification_actions_cursor = saved
@@ -479,10 +498,7 @@ def reconcile_pending_batch(*, workspace=None, source_limit=100, user_limit=1, i
         session.commit()
         # Complete means no outstanding account checkpoint. Locked concurrent
         # work remains visible in this count and cannot be mistaken for done.
-        pending = int(session.scalar(select(func.count(User.id)).where(
-            or_(User.notification_actions_reconciled_at.is_(None), and_(User.is_active.is_(True),
-                User.access_status == 'ACTIVE', func.coalesce(User.notification_actions_cursor['date_completed'].astext, '') != day))
-            if include_dates else User.notification_actions_reconciled_at.is_(None))))
+        pending = int(session.scalar(select(func.count(User.id)).where(predicate)))
         session.rollback()
         return {'ok': True, 'workspace': workspace, 'complete': pending == 0,
             'remaining_users': pending, 'users': selected_users, 'completed_users': completed,
@@ -491,4 +507,5 @@ def reconcile_pending_batch(*, workspace=None, source_limit=100, user_limit=1, i
         session.rollback()
         raise
     finally:
+        session.info.pop('adjustment_backfill',None)
         session.info.pop(GUARD, None)

@@ -6,7 +6,6 @@ from flask import has_request_context
 from flask_login import current_user
 
 from sqlalchemy import and_, or_, select
-from sqlalchemy.dialects.postgresql import insert
 
 from SIERRA_HEALTHCARE.app.core.models import User, UserModulePermission, SalesProfile
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -27,7 +26,7 @@ from SIERRA_HEALTHCARE.app.modules.notifications.events import (
     PRESENTATION_ACTIVITY,
     event_definition,
 )
-from SIERRA_HEALTHCARE.app.modules.notifications.models import Notification, NOTIFICATION_TYPES, SOURCE_TYPES
+from SIERRA_HEALTHCARE.app.modules.notifications.models import NOTIFICATION_TYPES, SOURCE_TYPES
 from SIERRA_HEALTHCARE.app.modules.notifications.email_service import queue_event_email
 from SIERRA_HEALTHCARE.app.modules.notifications.preferences import preference_for_user, preference_map_for_users
 
@@ -158,54 +157,23 @@ def create_notification(
     reference_value = str(reference or "").strip()[:64] or None
     title_value = str(title or "Notification").strip()[:160]
     message_value = str(message or "").strip()[:2000]
-    values = {
-        "recipient_user_id": recipient_user_id,
-        "notification_type": notification_type,
-        "title": title_value,
-        "message": message_value,
-        "category": category_value,
-        "presentation_type": presentation_value,
-        "reference": reference_value,
-        "source_type": source_type,
-        "source_id": int(source_id) if source_id is not None else None,
-        "target_action": str(target_action or "NOTIFICATIONS").strip()[:64],
-        "task_id": int(task_id) if task_id is not None else None,
-        "task_message_id": int(task_message_id) if task_message_id is not None else None,
-        "event_key": event_key,
-        "is_read": False,
-    }
-
-    notification_id = None
-    notification_created = False
-    if system_enabled:
-        stmt = insert(Notification).values(**values).on_conflict_do_nothing(
-            constraint="uq_notifications_recipient_event"
-        ).returning(Notification.id)
-        notification_id = db.session.execute(stmt).scalar_one_or_none()
-        notification_created = notification_id is not None
-        if notification_id is None:
-            notification_id = db.session.execute(
-                select(Notification.id).where(
-                    Notification.recipient_user_id == recipient_user_id,
-                    Notification.event_key == event_key,
-                )
-            ).scalar_one_or_none()
-
+    # Pending rows are maintained by the canonical action projector. Never
+    # create a second informational row. Email has its own idempotency key.
     email_created = False
-    if email_enabled and event_code and (not system_enabled or notification_created):
+    if email_enabled and event_code:
         delivery_id = queue_event_email(
             recipient_user_id=recipient_user_id, event_code=str(event_code).strip().upper(),
             event_key=event_key, actor_user_id=int(actor_user_id) if actor_user_id is not None else None,
-            notification_id=int(notification_id) if notification_id is not None else None,
+            notification_id=None,
             notification_type=notification_type, title=title_value, message=message_value,
             category=category_value, presentation_type=presentation_value, reference=reference_value,
             source_type=source_type, source_id=int(source_id) if source_id is not None else None,
-            target_action=values["target_action"], task_id=values["task_id"],
-            task_message_id=values["task_message_id"],
+            target_action=str(target_action or "NOTIFICATIONS").strip()[:64], task_id=int(task_id) if task_id is not None else None,
+            task_message_id=int(task_message_id) if task_message_id is not None else None,
         )
         email_created = delivery_id is not None
 
-    return bool(notification_created or email_created)
+    return email_created
 
 
 def notify_user_ids(*, user_ids: Iterable[int | None], permission_key: str | None = None,

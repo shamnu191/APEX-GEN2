@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from flask import Flask, abort, request, send_from_directory
+from flask import Flask, abort, request, send_from_directory, redirect, url_for
 
 PUBLIC_SUFFIXES = frozenset({".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".woff", ".woff2", ".ttf", ".otf"})
 
@@ -42,6 +42,12 @@ def install_asset_cache(app):
     @app.get("/static/revisions/<asset_version>/<path:filename>", endpoint="versioned_static")
     def versioned_static(asset_version, filename):
         manifest = app.extensions["apex_asset_manifest"]
+        # Only the reviewed predecessors can resolve a prior tab's late
+        # asset request. Keep old immutable cache keys free of new bytes.
+        if asset_version in ("e5e5567b4146c187c419f186", "7d0f4dbd010e27db78ae12af") and asset_version != manifest["version"] and filename in manifest["files"]:
+            response = redirect(url_for("versioned_static", asset_version=manifest["version"], filename=filename), code=307)
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
         if asset_version != manifest["version"] or filename not in manifest["files"]:
             abort(404)
         response = send_from_directory(app.static_folder, filename, conditional=True, max_age=31536000)
@@ -52,7 +58,7 @@ def install_asset_cache(app):
     @app.after_request
     def private_operational_responses(response):
         # Public build identity only; never database names, credentials or user data.
-        response.headers["X-APEX-Release"] = "0336"
+        response.headers["X-APEX-Release"] = "0338"
         response.headers["X-APEX-Asset-Revision"] = app.extensions["apex_asset_manifest"]["version"]
         # This includes login/redirect/error pages and downloads. Private data is
         # only persisted by the explicit, opt-in IndexedDB lookup allowlist.

@@ -763,9 +763,17 @@
     }catch(error){errorAt('invoicePageError',error.message);}
     finally{invoicePdfLoading=false;if(control.isConnected){control.disabled=false;control.textContent='Download Invoice';}}
   }
+  // Mirror one draft. The canonical workflow field still owns validation, history,
+  // downstream locks and the single version-checked update.
+  function proformaAtReceipt(invoice) {
+    if(!referenceStages(invoice).some(stage=>stage.key==='proforma'))return '';
+    return '<span class="iv-early-proforma"><label for="invoiceEarlyProforma">Proforma Invoice Number</label>'+
+      '<input id="invoiceEarlyProforma" maxlength="160" autocomplete="off" disabled value="'+esc(invoice.workflow?.values?.proforma_number||'')+'">'+
+      (canEditStatus()&&allowed('workflow')?'<button type="button" class="iv-btn" id="invoiceEditProforma">Edit</button>':'')+'</span>';
+  }
   function receiptHTML(invoice) {
     const p=permissions(),cancelled=invoice.fully_cancelled,direct=directInvoice(invoice),choices=direct?['NO','POD']:['NO','POD','GR'];
-    return '<div id="invoiceReceipt" class="iv-receipt"><span class="iv-receipt-label">'+(direct?'Document Status':'GR Status')+'</span>'+choices.map(s=>'<button type="button" id="invoiceGrStatus_'+s+'" class="iv-tick '+s+(s===invoice.gr_status?' selected':'')+'" data-iv-gr="'+s+'" aria-pressed="'+(s===invoice.gr_status)+'"'+(!p.gr||cancelled?' disabled':'')+'><span class="iv-check">'+(s===invoice.gr_status?'<span>✓</span>':'')+'</span>'+(s==='NO'?'No':s)+'</button>').join('')+'<span class="iv-receipt-meta">'+esc(invoice.gr_status==='NO'?'No document received':invoice.gr_received_display||(direct?'POD received':'Receipt date requires review'))+(cancelled?' · Read-only':'')+'</span></div>';
+    return '<div id="invoiceReceipt" class="iv-receipt"><span class="iv-receipt-label">'+(direct?'Document Status':'GR Status')+'</span>'+choices.map(s=>'<button type="button" id="invoiceGrStatus_'+s+'" class="iv-tick '+s+(s===invoice.gr_status?' selected':'')+'" data-iv-gr="'+s+'" aria-pressed="'+(s===invoice.gr_status)+'"'+(!p.gr||cancelled?' disabled':'')+'><span class="iv-check">'+(s===invoice.gr_status?'<span>✓</span>':'')+'</span>'+(s==='NO'?'No':s)+'</button>').join('')+'<span class="iv-receipt-meta">'+esc(invoice.gr_status==='NO'?'No document received':invoice.gr_received_display||(direct?'POD received':'Receipt date requires review'))+(cancelled?' · Read-only':'')+'</span>'+proformaAtReceipt(invoice)+'</div>';
   }
   function nextActionHTML(invoice) {
     return '<div id="invoiceNextAction" class="iv-next '+esc(nextActionTone(invoice))+'" data-next-action="'+esc(invoice.next_action_key||invoice.workflow_status)+'"><div><small>NEXT ACTION</small><strong>'+esc(nextActionLabel(invoice))+'</strong></div><span class="iv-sub">'+(invoice.pending_days==null?'':number(invoice.pending_days)+' days pending')+'</span></div>';
@@ -890,6 +898,12 @@
       const approve=$('invoiceConfirmApproval_'+stage.key);if(approve){approve.disabled=Boolean(status?.disabled);approve.hidden=approve.hidden||approve.disabled;}
       if(remove){remove.disabled=!editable||Boolean(removalReason);remove.title=removalReason||'Remove '+stage.label;remove.parentElement.title=!isEditable()?'Use Edit Status Update to change references.':remove.title;}
       const lock=row.querySelector('[data-reference-lock]');if(lock){lock.textContent=referenceReason||(hasReference?statusReason:'');lock.hidden=!isEditable()||!lock.textContent;}
+      if(stage.key==='proforma'&&reference&&$('invoiceEarlyProforma')){
+        const top=$('invoiceEarlyProforma'),edit=$('invoiceEditProforma');
+        if(top.value!==reference.value)top.value=reference.value;
+        top.disabled=reference.disabled;top.title=referenceReason;
+        if(edit){edit.disabled=state.busy||(!isEditable()&&Boolean(referenceReason));edit.title=referenceReason;edit.textContent=isEditable()?'Save':'Edit';}
+      }
       if(stage.key==='asn'){
         const delivery=$('invoiceField_asn_delivery_date');
         if(delivery){delivery.disabled=!editable||Boolean(referenceReason)||!hasReference;delivery.title=referenceReason||(!hasReference?'Enter the ASN Number first.':'');}
@@ -1237,6 +1251,13 @@
     clearTimeout(optionTimer);const field=event.target;
     optionTimer=setTimeout(()=>{void loadFilterOptions({kind:field.dataset.invoiceOption,term:field.value});},300);
   });
+  $('invoiceDetail').addEventListener('input',event=>{
+    if(event.target.id!=='invoiceEarlyProforma'||!isEditable())return;
+    const field=$('invoiceField_proforma_number');
+    if(!field||field.disabled)return;
+    field.value=event.target.value;
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  });
   $('invoiceDetail').addEventListener('toggle',event=>{
     const section=event.target.dataset.invoiceSecondary;
     if(section&&event.target.open)void loadDetailSection(section);
@@ -1250,6 +1271,14 @@
       event.preventDefault();event.stopPropagation();openFullDetail();return;
     }
     const amend=event.target.closest('#invoiceOpenAmendment');if(amend&&amend.tagName==='A'&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();event.stopPropagation();openAmendment(amend);return;}
+    if(event.target.closest('#invoiceEditProforma')){
+      event.preventDefault();event.stopPropagation();
+      if(isEditable()){
+        if(!$('invoiceCorrectionRow').hidden&&!$('invoiceWorkflowReason').value.trim())$('invoiceWorkflowReason').focus();
+        else $('invoiceWorkflowForm').requestSubmit();
+      }else{beginStatusEdit();$('invoiceEarlyProforma')?.focus({preventScroll:true});}
+      return;
+    }
     if(event.target.closest('#invoiceEditStatus')){event.preventDefault();event.stopPropagation();beginStatusEdit();return;}
     if(event.target.closest('#invoiceCancelStatus')){event.preventDefault();cancelStatusEdit();return;}
     const confirmApproval=event.target.closest('[data-confirm-reference-approval]');

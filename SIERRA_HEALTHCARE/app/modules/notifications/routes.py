@@ -82,16 +82,9 @@ def _filtered_list_notifications(args):
 
     page = max(1, args.get("page", 1, type=int) or 1)
     from apex_runtime.notification_state import feed_statement
-    view = str(args.get("view") or "actions").lower()
-    if view not in {"actions", "activity"}:
-        view = "actions"
-    stmt, _, _ = feed_statement(current_user, view=view)
-    if view == "activity":
-        stmt = stmt.where(Notification.target_action != NEW_PO_ACTION)
-    if state == "UNREAD":
-        stmt = stmt.where(Notification.is_read.is_(False))
-    elif state == "READ":
-        stmt = stmt.where(Notification.is_read.is_(True))
+    state = "ALL"
+    presentation_type = ""
+    stmt, _, _ = feed_statement(current_user, view="actions")
     if category:
         stmt = stmt.where(Notification.category == category)
     if presentation_type:
@@ -105,13 +98,13 @@ def list_notifications():
     if request.args.get("_facets") == "1":
         from SIERRA_HEALTHCARE.app.core.facets import Facet, enum, render_facets
         return render_facets(lambda a: _filtered_list_notifications(a)[0], {'state': enum('UNREAD','READ',clear_value='ALL'), 'category': Facet(Notification.category,aliases=('source',)), 'type': Facet(Notification.presentation_type)})
-    grouped_new_pos = new_po_group(current_user) if request.args.get("view") == "activity" else None
+
     stmt, state, category, presentation_type, page = _filtered_list_notifications(request.args)
     page_obj = paginate(stmt, page=page, per_page=10)
     return render_template(
         "notifications/list.html",
         notification_page=page_obj,
-        notification_view="activity" if request.args.get("view") == "activity" else "actions",
+        notification_view="actions",
         notification_ready=current_user.notification_actions_reconciled_at is not None,
         state=state,
         category=category,
@@ -119,53 +112,14 @@ def list_notifications():
         category_labels=CATEGORY_LABELS,
         presentation_labels=PRESENTATION_LABELS,
         notification_presentation=notification_presentation,
-        new_po_group=grouped_new_pos,
+
     )
 
 
 @bp.get("/api/recent")
 @login_required
 def recent_api():
-    uid = int(current_user.id)
-    grouped_new_pos = new_po_group(current_user)
-    from apex_runtime.notification_state import unread_snapshot, acknowledgement_scope
-    unread = unread_snapshot(current_user)["unread_count"]
-    rows = list(db.session.execute(
-        select(Notification).where(Notification.recipient_user_id == uid, Notification.target_action != NEW_PO_ACTION,
-                                   acknowledgement_scope(current_user), informational_predicate(Notification, Task))
-        .order_by(Notification.created_at.desc(), Notification.id.desc()).limit(7)
-    ).scalars())
-    payload = []
-    for row in rows:
-        presentation = notification_presentation(row.notification_type, row.presentation_type)
-        event_status = task_status_from_event_key(row.event_key) if row.notification_type == "TASK_STATUS" else None
-        payload.append({
-            "id": str(row.id),
-            "read_url": url_for("notifications.mark_read", notification_id=row.id),
-            "actor_name": None,
-            "module_url": notification_module_url(row, current_user),
-            "type": row.notification_type,
-            "title": row.display_title,
-            "message": row.display_message,
-            "category": CATEGORY_LABELS.get(row.category, str(row.category or "System").replace("_", " ").title()),
-            "reference": row.display_reference,
-            "type_label": presentation["label"],
-            "icon": presentation["icon"],
-            "tone": presentation["tone"],
-            "task_status": event_status,
-            "task_status_label": task_status_label(event_status) if event_status else None,
-            "task_status_class": task_status_class(event_status) if event_status else None,
-            "is_read": bool(row.is_read),
-            "created_at": row.created_at.isoformat() if row.created_at else None,
-            "open_url": url_for("notifications.open_notification", notification_id=row.id, workspace=current_workspace()),
-        })
-    entitlements = access_state(current_user)
-    from flask import g
-    login_id = getattr(getattr(g, 'shared_identity', current_user), 'id', uid)
-    return jsonify(ok=True, user_id=str(login_id), workspace=current_workspace(),
-                   workspace_permissions={key: bool(entitlements[key]) for key in ('healthcare', 'life')},
-                   unread_count=int(unread or 0), notifications=payload, new_po_group=grouped_new_pos,
-                   all_url=url_for("notifications.list_notifications", workspace=current_workspace()))
+    return feed_api()
 
 
 @bp.get('/new-pos')
@@ -210,7 +164,7 @@ def open_notification(notification_id: int):
     row = db.session.execute(
         select(Notification).where(
             Notification.id == int(notification_id), Notification.recipient_user_id == int(current_user.id),
-            notification_open_predicate(current_user)
+            Notification.action_pending.is_(True), notification_open_predicate(current_user)
         ).with_for_update()
     ).scalar_one_or_none()
     if row is None:
@@ -449,8 +403,10 @@ def actions_summary_api():
 @bp.get("/api/count")
 @login_required
 def count_api():
-    from apex_runtime.notification_state import count_payload
-    return _action_response(lambda: count_payload(current_user, workspace="healthcare"))
+    from apex_runtime.notification_transport import snapshot, subscribe
+    if request.args.get("events")=="1" and "text/event-stream" in request.headers.get("Accept",""):
+        return subscribe(current_user,"healthcare")
+    return _action_response(lambda: snapshot(current_user,"healthcare"))
 
 
 @bp.get("/api/feed")

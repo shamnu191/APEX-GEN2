@@ -14,6 +14,8 @@
     paths = new Map();
   const path = (url) => url.pathname.replace(/\/+$/, '') || '/';
   let home, active, owner, revision, storageKey, settings, preferenceURL, workspace;
+  let opening;
+  const visible = () => opening?.source || active;
   let order = [],
     generation = 0,
     saved = '',
@@ -46,7 +48,7 @@
     const value = JSON.stringify(pref());
     if (value === saved) return;
     saved = value;
-    const token = active.frame.contentDocument.querySelector('meta[name="csrf-token"]')?.content;
+    const token = visible().frame.contentDocument.querySelector('meta[name="csrf-token"]')?.content;
     queue = queue
       .then(async () => {
         const response = await fetch(preferenceURL, {
@@ -177,6 +179,7 @@
   }
   function discard(r) {
     if (!records.delete(r)) return;
+    if (opening && (r === opening.source || r === opening.target)) finishOpening(opening.target);
     r.frame.remove();
     try {
       for (const k of Object.keys(sessionStorage)) {
@@ -196,6 +199,7 @@
       try {
         const win = el.contentWindow;
         if (win.location.href === 'about:blank') return;
+        finishOpening(r); // Also release for non-module documents such as an HTTP error.
         if (
           /^\/(?:life\/)?(?:login|logout|choose-workspace|auth\/|reset-password)/.test(win.location.pathname)
         ) {
@@ -239,9 +243,39 @@
     if (push || history.state?.apexTab !== r.token || location.href !== r.url)
       history[push ? 'pushState' : 'replaceState'](data, '', r.url);
   }
+  // Keep the outgoing shell visible while the destination is still blank.
+  // A late load from an earlier visit cannot take focus or dismiss a newer one.
+  function finishOpening(target) {
+    if (opening?.target !== target) return;
+    const { source, release } = opening;
+    opening = null;
+    source.frame.inert = true;
+    release();
+    if (!ending && target === active && records.has(target)) target.frame.inert = false;
+  }
+  function startOpening(source, target) {
+    if (!source?.view || !records.has(source) || target === source || target.loaded || target.view) return;
+    const stay = () => {
+      if (opening?.target !== target) return;
+      activate(source, false);
+      // Only abandon an uninitialized GET. Never discard a live document or form.
+      if (!target.view && !target.loaded) {
+        discard(target);
+        order = order.filter((id) => id !== target.id);
+        generation++;
+        session();
+        draw();
+      }
+    };
+    const release = source.frame.contentWindow.ApexModuleLoading?.tabTransition?.(
+      target.url, catalog.get(target.id)?.label, stay,
+    );
+    if (release) opening = { source, target, release };
+  }
   function draw() {
-    if (!active?.view) return;
-    active.view.paint(
+    const view = active?.view || opening?.source.view;
+    if (!view) return;
+    view.paint(
       { ...settings, active: active.id, open: list(order), pinned: [...settings.pinned] },
       [...catalog.values()],
       generation,
@@ -250,12 +284,18 @@
   function activate(r, push = true) {
     if (ending || !records.has(r)) return;
     const old = active;
-    if (old && old !== r && records.has(old)) {
-      old.view?.depart();
-      old.frame.inert = true;
+    if (old !== r) {
+      const prior = visible();
+      if (opening) finishOpening(opening.target);
+      if (old && records.has(old)) {
+        old.view?.depart();
+        old.frame.inert = true;
+      }
+      active = r;
+      startOpening(prior, r);
     }
-    active = r;
-    r.frame.inert = false;
+    r.frame.inert = Boolean(opening);
+    if (opening) opening.source.frame.inert = false;
     draw();
     syncURL(r, push);
     session();
@@ -301,7 +341,7 @@
     }
   }
   function route(r, url, fromChrome = false) {
-    if (ending || r !== active) return false;
+    if (ending || (r !== active && r !== opening?.source)) return false;
     const u = address(url, r.url),
       id = destination(u);
     if (!id) return false;
@@ -370,6 +410,10 @@
       syncCatalog(cfg, node);
       if (!records.has(r) || ending) return;
       r.view = view;
+      if (opening?.target === r) {
+        // Hand off to the destination's own essential-data and error states.
+        win.document.addEventListener('DOMContentLoaded', () => finishOpening(r), { once: true });
+      }
       r.url = win.location.href;
       const nav = destination(address(r.url));
       const source = cfg.catalog.find((m) => m.active && catalog.has(m.key));
@@ -445,6 +489,7 @@
           // Use a fresh GET in this view only. Never resubmit a previous form POST.
           const target = address(r.url);
           target.hash = '';
+          win.ApexModuleLoading?.tabTransition?.(target.href, catalog.get(r.id)?.label);
           win.location.replace(target.href);
         },
         close: (id) => {

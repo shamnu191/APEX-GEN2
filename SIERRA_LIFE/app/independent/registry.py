@@ -10,6 +10,7 @@ from .models import LifeModule
 
 # Dependencies provision functionality/schema, never user action permissions.
 ADAPTERS = {
+    'stock_adjustment.index': ('inventory.list_inventory',),
     'items.list_items': ('suppliers.list_suppliers', 'item_types.list_item_types'),
     'suppliers.list_suppliers': (), 'item_types.list_item_types': (),
     'po_types.list_types': (), 'hospitals.list_hospitals': (),
@@ -95,6 +96,7 @@ def closure(selected):
 
 # Explicit families cover legacy endpoints whose decorators predate central policies.
 FAMILIES = {
+    'stock_adjustment': 'stock_adjustment.index',
     'items': 'items.list_items', 'suppliers': 'suppliers.list_suppliers', 'item_types': 'item_types.list_item_types',
     'po_types': 'po_types.list_types', 'hospitals': 'hospitals.list_hospitals', 'hospital_codes': 'hospital_codes.list_codes',
     'warehouses': 'warehouses.list_warehouses', 'locations': 'locations.list_locations', 'minimum_stock': 'minimum_stock.list_levels',

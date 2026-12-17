@@ -783,7 +783,7 @@ def direct_pending_batches_statement(search: str = ""):
     return stmt.order_by(InboundReceiptBatch.created_at.desc(), InboundReceiptBatch.id.desc())
 
 
-def pending_allocation_lines_statement(search: str = "", *, source_type: str = ""):
+def pending_allocation_lines_statement(search: str = "", *, source_type: str = "", uid=None):
     """Central line-level queue for Good Quantity still requiring Batch/Location allocation.
 
     Purchase physical receipts intentionally arrive here before any Batch exists.
@@ -879,11 +879,17 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
     # line or having the customer's factory-order permission. The route is
     # already gated by the independent pending_allocation view permission.
     # This is a stock/lot lineage check, not permission to inspect production.
+    from ..flow.pending_allocation import placement_scope
+    if uid is None:
+        from apex_runtime.notification_projection import current_projection
+        projection = current_projection()
+        if projection:
+            uid = int(projection.user.id)
     factory_visible = exists(select(1).select_from(InboundReceiptBatch)
         .join(InventoryReceiptLocation, InventoryReceiptLocation.receipt_id == InboundReceiptBatch.inventory_receipt_id)
         .join(FactoryBatch, FactoryBatch.inventory_position_id == InventoryReceiptLocation.id)
         .where(InboundReceiptBatch.inbound_receipt_line_id == InboundReceiptLine.id,
-               FactoryBatch.managed_quarantine,
+               placement_scope(uid), FactoryBatch.managed_quarantine,
                FactoryBatch.released_position_id.is_not(None),
                # dispatched_qty is a Python @property, not a mapped column.
                # Comparing it in SQL binds a property object and triggers a

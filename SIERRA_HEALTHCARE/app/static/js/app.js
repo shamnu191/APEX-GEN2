@@ -597,20 +597,11 @@
   const flagViewAllocated = document.getElementById('inventoryFlagViewAllocated');
   const flagViewOnHold = document.getElementById('inventoryFlagViewOnHold');
   const removalInfo = document.getElementById('inventoryRemovalInfo');
-  const dangerZone = document.getElementById('inventoryDangerZone');
-  const removeButton = document.getElementById('removeInventoryStockButton');
-  const removalConfirm = document.getElementById('inventoryRemovalConfirm');
-  const removalReason = document.getElementById('inventoryRemovalReason');
-  const removalPassword = document.getElementById('inventoryRemovalPassword');
-  const confirmRemove = document.getElementById('confirmRemoveInventoryStock');
-  const cancelRemove = document.getElementById('cancelRemoveInventoryStock');
   const editableTop = [batch, mfg, exp].filter(Boolean);
   let original = null;
   let updateUrl = null;
-  let removeUrl = null;
   let detailsController = null;
   let saveController = null;
-  let removeController = null;
   let sfdaClearController = null;
   let issueController = null;
   let breakdownController = null;
@@ -763,11 +754,6 @@
 
   function clearError() { if (errorBox) { errorBox.hidden = true; errorBox.textContent = ''; } }
   function showError(message) { if (errorBox) { errorBox.textContent = message || 'Unable to complete this action.'; errorBox.hidden = false; } }
-  function hideRemovalConfirm() {
-    if (removalConfirm) removalConfirm.hidden = true;
-    if (removalReason) removalReason.value = '';
-    if (removalPassword) removalPassword.value = '';
-  }
   function setStockStatus(removed, label = '') {
     if (!stockStatus) return;
     stockStatus.textContent = removed ? 'Stock Removed' : (label || 'Available');
@@ -850,7 +836,7 @@
     if (issueActionHelp) issueActionHelp.textContent = data.can_resolve_stock_issue ? 'Resolving the issue does not change SFDA status. Availability still follows all remaining stock restrictions.' : 'Flagging applies to every location split of this exact Inventory receipt only.';
     if (sfdaClearSection) sfdaClearSection.hidden = !data.can_mark_sfda_cleared;
     fillRemovalInfo(data);
-    if (dangerZone) dangerZone.hidden = !data.can_remove;
+    
   }
   function clearInventoryRelocationError() {
     if (inventoryRelocationError) { inventoryRelocationError.hidden = true; inventoryRelocationError.textContent = ''; }
@@ -1039,23 +1025,22 @@
     if (cancelButton) cancelButton.hidden = !editing;
     if (editReasonSection) editReasonSection.hidden = !editing;
     if (editReason && !editing) editReason.value = '';
-    if (dangerZone) dangerZone.hidden = editing || !original?.can_remove;
-    if (editing) hideRemovalConfirm();
+    
     if (form) form.classList.toggle('editing', editing);
     modalRepaint();
   }
   function closeModal() {
-    detailsController?.abort(); saveController?.abort(); removeController?.abort(); issueController?.abort(); breakdownController?.abort();
+    detailsController?.abort(); saveController?.abort();  issueController?.abort(); breakdownController?.abort();
     if (inventoryRelocationModal?.classList.contains('open')) closeInventoryRelocation();
-    detailsController = null; saveController = null; removeController = null; issueController = null; breakdownController = null;
+    detailsController = null; saveController = null;  issueController = null; breakdownController = null;
     modal.classList.remove('open'); modal.setAttribute('aria-hidden', 'true'); document.body.classList.remove('modal-open');
-    if (loading) loading.hidden = true; if (form) form.hidden = true; if (editControls) editControls.hidden = true; if (dangerZone) dangerZone.hidden = true; if (sfdaClearSection) sfdaClearSection.hidden = true; if (issueSection) issueSection.hidden = true;
-    setEditMode(false); hideRemovalConfirm(); clearError(); original = null; updateUrl = null; removeUrl = null; allocationContainer.innerHTML = ''; if (movementHistoryButton) { movementHistoryButton.hidden = true; movementHistoryButton.href = '#'; }
+    if (loading) loading.hidden = true; if (form) form.hidden = true; if (editControls) editControls.hidden = true;  if (sfdaClearSection) sfdaClearSection.hidden = true; if (issueSection) issueSection.hidden = true;
+    setEditMode(false);  clearError(); original = null; updateUrl = null;  allocationContainer.innerHTML = ''; if (movementHistoryButton) { movementHistoryButton.hidden = true; movementHistoryButton.href = '#'; }
   }
   async function openInventory(button) {
-    updateUrl = button.dataset.updateUrl; removeUrl = button.dataset.removeUrl || `/inventory/${button.dataset.inventoryId}/remove-stock`;
+    updateUrl = button.dataset.updateUrl; 
     modal.classList.add('open'); modal.setAttribute('aria-hidden', 'false'); document.body.classList.add('modal-open');
-    clearError(); hideRemovalConfirm(); if (form) form.hidden = true; if (loading) loading.hidden = false; if (editControls) editControls.hidden = true; if (dangerZone) dangerZone.hidden = true; if (sfdaClearSection) sfdaClearSection.hidden = true; if (issueSection) issueSection.hidden = true; setEditMode(false);
+    clearError();  if (form) form.hidden = true; if (loading) loading.hidden = false; if (editControls) editControls.hidden = true;  if (sfdaClearSection) sfdaClearSection.hidden = true; if (issueSection) issueSection.hidden = true; setEditMode(false);
     detailsController?.abort(); detailsController = new AbortController(); const controller = detailsController; const timeout = window.setTimeout(() => controller.abort(), 12000);
     try {
       const response = await fetch(button.dataset.detailsUrl, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' }, signal: controller.signal });
@@ -1179,30 +1164,6 @@
       if (sfdaClearConfirm) { sfdaClearConfirm.disabled = false; sfdaClearConfirm.textContent = 'Confirm'; }
     }
   }
-  function showRemoveConfirm() {
-    clearError();
-    if (!original?.can_remove) return showError('This stock cannot be removed.');
-    setEditMode(false); if (removalConfirm) removalConfirm.hidden = false; removalReason?.focus();
-  }
-  async function confirmRemoval() {
-    clearError(); const reason = removalReason?.value.trim() || ''; const password = removalPassword?.value || '';
-    if (!reason) return showError('Reason for removal is required.');
-    if (!password) return showError('Current Password is required.');
-    if (confirmRemove) { confirmRemove.disabled = true; confirmRemove.textContent = 'Removing…'; }
-    removeController?.abort(); removeController = new AbortController(); const controller = removeController; const timeout = window.setTimeout(() => controller.abort(), 12000);
-    try {
-      const response = await fetch(removeUrl, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken }, body: JSON.stringify({ reason, password }), signal: controller.signal });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.message || `Unable to remove stock (HTTP ${response.status}).`);
-      if (!data?.ok || !data?.inventory) throw new Error(data?.message || 'Unable to remove stock.');
-      const activeRow = document.querySelector(`[data-inventory-row="${CSS.escape(String(data.inventory.id))}"]`);
-      if (data.inventory.stock_removed && activeRow) activeRow.remove(); else updateRow(data.inventory);
-      closeModal();
-      if (data.inventory.stock_removed) window.location.reload();
-    } catch (error) { if (error?.name === 'AbortError') showError('Removal took too long. Please try again.'); else showError(error?.message || 'Unable to remove stock.'); }
-    finally { window.clearTimeout(timeout); if (removeController === controller) removeController = null; if (confirmRemove) { confirmRemove.disabled = false; confirmRemove.textContent = 'Confirm Remove Stock'; } if (removalPassword) removalPassword.value = ''; }
-  }
-
   addModalAllocation?.addEventListener('click', () => buildAllocationRow({ container: allocationContainer, endpoint: modal.dataset.locationLookupUrl, editable: true, names: false, onChange: modalRepaint }));
   document.addEventListener('click', (event) => {
     const button = event.target.closest('.inventory-details-trigger');
@@ -1216,7 +1177,6 @@
   sfdaClearButton?.addEventListener('click', openSfdaClearModal); sfdaClearConfirm?.addEventListener('click', confirmSfdaClearance); sfdaClearModal?.querySelectorAll('[data-sfda-clear-close]').forEach((button)=>button.addEventListener('click', closeSfdaClearModal));
   viewAllocatedButton?.addEventListener('click', () => openBreakdown('allocated')); viewOnHoldButton?.addEventListener('click', () => openBreakdown('on_hold')); breakdownModal?.querySelectorAll('[data-inventory-breakdown-close]').forEach((button)=>button.addEventListener('click', closeBreakdownModal));
   issueAction?.addEventListener('click', openIssueModal); flagViewAllocated?.addEventListener('click',()=>{closeIssueModal();openBreakdown('allocated');}); flagViewOnHold?.addEventListener('click',()=>{closeIssueModal();openBreakdown('on_hold');}); issueConfirm?.addEventListener('click', confirmIssueAction); issueModal?.querySelectorAll('[data-inventory-issue-close]').forEach((button)=>button.addEventListener('click', closeIssueModal));
-  removeButton?.addEventListener('click', showRemoveConfirm); cancelRemove?.addEventListener('click', hideRemovalConfirm); confirmRemove?.addEventListener('click', confirmRemoval);
   inventoryRelocationLocationFind?.addEventListener('click', () => searchInventoryRelocationLocations(1));
   inventoryRelocationLocationInput?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); searchInventoryRelocationLocations(); } });
   inventoryRelocationLocationInput?.addEventListener('input', () => { inventoryRelocationSearchController?.abort(); inventoryRelocationSearchController = null; clearInventoryRelocationResults(); clearInventoryRelocationDestination(); clearInventoryRelocationError(); });

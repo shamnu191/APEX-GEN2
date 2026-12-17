@@ -45,8 +45,6 @@ def run_cycle(app, *, now=None, limit=100):
             close_overdue(app,now=now,limit=limit)
             from SIERRA_HEALTHCARE.app.modules.delivery_requests.overdue import run as close_overdue_requests
             close_overdue_requests(app,now=now,limit=limit)
-            from .notification_state import reconcile_pending_batch
-            reconcile_pending_batch(workspace='healthcare', source_limit=limit, user_limit=1, include_dates=True)
             return count
         except Exception:
             db.session.rollback()
@@ -73,8 +71,6 @@ def run_life_stock_cycle(app, *, limit=100):
             app.extensions['stock_reconcile_cursor_0232']=result['next_id']
             if result['needs_review']:
                 _LOG.warning('Life stock lifecycle requires review for transfer IDs: %s', ', '.join(result['needs_review']))
-            from .notification_state import reconcile_pending_batch
-            reconcile_pending_batch(workspace='life', source_limit=limit, user_limit=1, include_dates=True)
             return result
         except Exception:
             db.session.rollback();raise
@@ -108,6 +104,8 @@ def start(application):
                 # Never log connection strings or SQL parameter values.
                 _LOG.warning('Healthcare response maintenance deferred (%s); will retry.', type(error).__name__)
             life = application.applications.get('life') if hasattr(application, 'applications') else None
+            if stop.is_set():
+                break
             if life is not None and not life.config.get('TESTING'):
                 try:
                     with background_slot(life) as admitted:

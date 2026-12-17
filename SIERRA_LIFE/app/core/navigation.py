@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from apex_runtime.overlap import stage as rollout_stage
 from typing import Iterable
 
 from flask import current_app, g, has_app_context, has_request_context, request
@@ -148,13 +149,14 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         links=(
             _link("Inventory", "inventory", "inventory", "inventory.list_inventory", description="Current stock by item, batch and location", active_endpoints=("inventory.list_inventory", "inventory.inventory_details"), key='inventory.list_inventory'),
             _link("Raw Material Delivery Request", "delivery", "raw_delivery_request", "raw.delivery", description="Sierra Healthcare to Sierra Life raw material transfers", active_endpoints=('raw.mapping',), key="raw.delivery"),
+            _link("Stock Adjustment", "movement", "stock_adjustment", "stock_adjustment.index", description="Request and review warehouse quantity corrections", active_prefixes=("stock_adjustment.",), key="stock_adjustment.index", enabled=rollout_stage()=="release"),
             _link("Inventory Summary", "reports", "inventory", "inventory.inventory_summary", description="View consolidated stock quantities", active_endpoints=("inventory.inventory_summary", "inventory.inventory_summary_details", "inventory.export_inventory_summary"), key='inventory.inventory_summary'),
             _link("Item Analysis", "analytics", "inventory", "inventory.item_analysis", description="Item-level stock and demand analysis", active_endpoints=("inventory.item_analysis", "inventory.item_analysis_details", "inventory.export_item_analysis"), key='inventory.item_analysis'),
             _link("Movement History", "movement", "inventory", "inventory.movement_history", description="Track all stock movements", active_endpoints=("inventory.movement_history", "inventory.movement_history_details", "inventory.export_movement_history"), key='inventory.movement_history'),
             _link("Direct Inventory Entry", "box-plus", "direct_stock_entry", "inventory.add_receipt", description="Receive stock without a shipment", active_endpoints=("inventory.add_receipt",), key='inventory.add_receipt'),
             _link("Pending Allocation", "allocation", "pending_allocation", "inventory.pending_allocation", description="Place unallocated stock in warehouse locations", active_prefixes=("inventory.pending_allocation",), active_endpoints=("inventory.allocate_pending_batch", "inventory.allocate_pending_line", "inventory.allocate_direct_batch_route"), key='inventory.pending_allocation'),
         ),
-        active_prefixes=("inventory.",),
+        active_prefixes=("inventory.", "stock_adjustment."),
     ),
     ModuleDefinition(
         key="warehouse", name="Warehouse", icon="warehouse", description="Receiving, allocation, delivery and transfers", group="OPERATIONS",

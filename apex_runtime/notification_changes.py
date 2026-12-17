@@ -13,7 +13,7 @@ from flask import g, has_request_context
 from sqlalchemy import event, inspect, select, text, true, update, or_
 from sqlalchemy.orm import lazyload
 
-from .notification_state import ROOT_TABLES, module, provider_root, _catalog, reconcile_sources
+from .notification_state import ROOT_TABLES, module, provider_root, _catalog, reconcile_sources, signal_bridge
 from .notification_projection import source_id_predicate
 
 KEY = 'pending_notification_changes'
@@ -51,6 +51,13 @@ def _pending(session):
     return session.info.setdefault(KEY, {'objects': {}, 'rows': defaultdict(list), 'roots': defaultdict(set), 'users': set()})
 
 
+def adjustment_changed(session, adjustment):
+    """Notify the requester, even when no approval action is theirs."""
+    session.execute(text("SELECT pg_notify('apex_actions_0337',:hint || txid_current())"),
+        dict(hint=f's:{int(adjustment.requested_by)}:{int(adjustment.id)}:'))
+    touch_sources(session,stock_adjustment=[adjustment.id])
+
+
 def touch_sources(session, **roots):
     if session.info.get(GUARD): return
     pending = _pending(session)
@@ -62,7 +69,7 @@ def touch_sources(session, **roots):
 def touch_event(session, source_type, source_id, target_action=None, notification_type=None):
     if source_id is None or notification_type == 'TASK_REPLY': return
     target = str(target_action or '').upper(); source = str(source_type or '').upper()
-    roots = {'TASK':'task', 'DELIVERY_REQUEST':'drq', 'SHIPMENT':'shipment', 'INVENTORY':'inventory'}
+    roots = {'FACTORY_DISPATCH_REQUEST':'life_dr','TASK':'task', 'DELIVERY_REQUEST':'drq', 'SHIPMENT':'shipment', 'INVENTORY':'inventory'}
     if source in roots: touch_sources(session, **{roots[source]: [source_id]})
     elif target == 'PENDING_ALLOCATION': touch_sources(session, inbound=[source_id])
     elif target in ('PROCUREMENT_ORDER','PROCUREMENT_OPEN_ORDER','PROCUREMENT_MY_ORDER','PROCUREMENT_RETURNED_ORDER','FACTORY_ORDER','LOCAL_FACTORY_RECEIPT'):
@@ -318,6 +325,7 @@ def install_change_capture(app):
                     session.execute(text('''INSERT INTO delivery_action_refresh(root,source_id)
                         SELECT * FROM unnest(CAST(:names AS text[]),CAST(:keys AS bigint[]))'''),
                         dict(names=list(names), keys=list(keys)))
+                    signal_bridge(session,'work')
                     session.info['delivery_refresh_queued'] = True
                 return
             User=module('core.models',workspace).User;N=module('modules.notifications.models',workspace).Notification
@@ -343,6 +351,10 @@ def install_change_capture(app):
                     if provider and parent:previous[provider_root(provider)[0]].add(int(parent))
                 if previous:reconcile_sources(user,previous,workspace=workspace)
                 session.execute(update(User).where(User.id==user.id).values(notification_actions_cursor=None,notification_actions_reconciled_at=None))
+                # An earlier interrupted account checkpoint can already have
+                # NULL status. Always wake revalidation after a new grant.
+                session.execute(text("SELECT pg_notify('apex_actions_0337','accounts'),"
+                                     "pg_notify('apex_actions_0337',:hint)"),dict(hint='a:'+str(user.id)))
         finally:
             session.info.pop(GUARD,None)
 
@@ -378,16 +390,18 @@ def drain_delivery_actions(app, limit=48):
         session.info[GUARD] = True
         try:
             if not session.scalar(text('SELECT pg_try_advisory_xact_lock(250055, 1)')):
-                return 0
+                return -1
             session.execute(text("SET LOCAL lock_timeout='1200ms'"))
             session.execute(text("SET LOCAL statement_timeout='7s'"))
-            rows = session.execute(text('''SELECT id, root, source_id FROM delivery_action_refresh
+            rows = session.execute(text('''SELECT id, root, source_id, queued_at > now()-interval '45 seconds' AS fresh FROM delivery_action_refresh
                 ORDER BY id LIMIT :size'''),dict(size=max(1,min(100,limit)))).all()
             if not rows:
                 return 0
             roots = defaultdict(set)
             for row in rows:
                 roots[row.root].add(row.source_id)
+            if roots.get('drq') and all(r.fresh for r in rows if r.root=='drq'):
+                session.execute(text("SET LOCAL apex.delivery_transition='on'"))
             recipients = _recipient_ids(session, db, roots, workspace)
             for user in session.scalars(select(User).options(lazyload('*')).where(
                     User.id.in_(recipients)).order_by(User.id).execution_options(populate_existing=True)):
@@ -401,30 +415,47 @@ def drain_delivery_actions(app, limit=48):
             db.session.remove()
 
 
+account_wake = {ws: Event() for ws in ('healthcare','life')}
+
+
 def start_delivery_refresh(combined):
-    app = combined.applications['healthcare']
-    if app.extensions.get('delivery_refresh_started'):
-        return
-    app.extensions['delivery_refresh_started'] = True
-    check = app.extensions['apex_schema_check']
-    def run():
-        delay = 1
-        while True:
-            _wake.wait(delay)
-            _wake.clear()
-            start = monotonic()
+    # No idle queue reads. Reconnect performs bounded catch-up and existing
+    # date-based providers are rescheduled at the business-day boundary.
+    from .business_dates import seconds_to_midnight
+    from .notification_state import reconcile_pending_batch
+    from .notification_transport import listen, _stopping
+    from .traffic_control import background_slot
+    def run(app, workspace, delivery=False):
+        wake = _wake if delivery else account_wake[workspace]
+        delay = None
+        failure = 1
+        while not _stopping.is_set():
+            wake.wait(delay)
+            if _stopping.is_set():
+                return
+            wake.clear()
             try:
-                from .traffic_control import background_slot
                 with background_slot(app) as admitted:
-                    if not admitted or not check.verified():
-                        delay = 2
+                    if not admitted or not app.extensions['apex_schema_check'].verified():
+                        delay = 3
                         continue
-                    size = drain_delivery_actions(app, limit=16)
-                delay = .5 if size else 12
-                if size:
-                    app.logger.info('apex_delivery_actions refreshed=%d elapsed_ms=%d',
-                                    size, round((monotonic()-start)*1000))
+                    if delivery:
+                        size = drain_delivery_actions(app, limit=16)
+                        delay = .25 if size < 0 else .05 if size == 16 else None
+                    else:
+                        with app.app_context():
+                            result = reconcile_pending_batch(workspace=workspace, source_limit=100,
+                                user_limit=1, include_dates=True)
+                        delay = seconds_to_midnight() if result['complete'] else (.1 if result['users'] else 1)
+                failure = 1
             except Exception as exc:
-                app.logger.warning('apex_delivery_actions deferred type=%s', type(exc).__name__)
-                delay = min(60, max(3,delay*2))
-    Thread(target=run,daemon=True,name='delivery-action-refresh').start()
+                app.logger.warning('Pending action recovery deferred (%s)',type(exc).__name__)
+                delay = failure = min(60,failure*2)
+    for workspace,app in combined.applications.items():
+        if app.extensions.get('delivery_refresh_started'):
+            continue
+        app.extensions['delivery_refresh_started'] = True
+        listen(app,workspace)
+        Thread(target=run,args=(app,workspace),daemon=True,name='action-reconcile-'+workspace).start()
+        if workspace=='healthcare':
+            Thread(target=run,args=(app,workspace,True),daemon=True,name='delivery-action-refresh').start()

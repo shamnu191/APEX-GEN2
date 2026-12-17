@@ -202,7 +202,8 @@ def incoming_receiving(ctx):
 def allocation(ctx):
     if not ctx.permitted('pending_allocation'):return None
     m=ctx.module('modules.inventory.models'); L=m.InboundReceiptLine; R=m.InboundReceipt
-    eligible=ctx.module('modules.inventory.queries').pending_allocation_lines_statement().order_by(None).with_only_columns(L.id)
+    kwargs={'uid':ctx.user.id} if ctx.workspace=='life' else {}
+    eligible=ctx.module('modules.inventory.queries').pending_allocation_lines_statement(**kwargs).order_by(None).with_only_columns(L.id)
     return select(*columns(L.id,R.receipt_ref,literal('Pending allocation'),L.updated_at)).join(R,R.id==L.inbound_receipt_id).where(L.id.in_(eligible))
 
 
@@ -213,10 +214,48 @@ def sales_approval(ctx):
     return select(*columns(M.id,M.request_ref,M.status,M.created_at,cycle=M.version)).where(M.id.in_(eligible),M.status=='PENDING')
 
 
+def quarantine(ctx):
+    if not ctx.permitted('flow_quality'):
+        return None
+    ops=ctx.module('modules.flow.production')
+    B=ops.Batch
+    return select(*columns(B.id,B.batch_number,literal('Quarantine'),B.quarantine_at)).where(
+        ~B.is_run,B.status=='COMPLETED',B.produced_qty>B.released_qty+B.rejected_qty,
+        ops.visible_batches('quality',uid=ctx.user.id))
+
+
+def dispatch_requests(ctx):
+    if not (ctx.permitted('flow_dispatch_requests','view') and ctx.permitted('flow_shipping')):
+        return None
+    d=ctx.module('modules.flow.delivery')
+    R=d.FactoryDeliveryRequest
+    legal=select(d.Work.id).where(d.work_scope(ctx.user.id)).correlate(None)
+    stmt,remaining=d._request_statement(legal)
+    return stmt.with_only_columns(*columns(R.id,R.source_reference,literal('Pending dispatch'),R.created_at)).where(
+        R.state=='ACCEPTED',remaining>0)
+
+
+def stock_adjustment(ctx):
+    A=ctx.module('modules.stock_adjustment.models').Adjustment
+    review=ctx.module('modules.stock_adjustment.services').review_scope(ctx.user)
+    return select(*columns(A.id,A.reference,A.status,A.created_at)).where(A.status=='PENDING',review)
+
+
 def register_defaults(register):
     def add(identifier, module_id, module, action, query, endpoint, record_endpoint=None, argument='open', targets=None, workspaces=BOTH, permission=(), params=None, unit='records', record_params=None, domain='business', destination_predicates=None):
         register(ActionProvider(identifier,workspaces,module_id,module,action,module_id,tuple(permission),query,endpoint,
             record_endpoint or endpoint,argument,targets or {},params or {},record_params or {},unit,domain=domain,destination_predicates=destination_predicates or {}))
+    add('flow.quarantine','warehouse','Quarantine','Review quarantined stock',
+        quarantine,'flow.quality',argument='batch_id',targets={'flow_batch':'id'},
+        permission=('flow_quality',),workspaces=LIFE,domain='factory')
+    add('flow.dispatch_request','warehouse','Warehouse','Fulfill Dispatch Requests',
+        dispatch_requests,'flow.dispatch_requests',argument='selected',targets={'flow_delivery_request':'id'},
+        permission=('flow_dispatch_requests','flow_shipping'),workspaces=LIFE,domain='factory')
+    import os
+    if os.getenv('APEX_ROLLOUT_STAGE','').strip().lower()!='bridge':
+        add('stock_adjustment.approval','inventory','Inventory','Approve stock adjustments',
+            stock_adjustment,'stock_adjustment.index','stock_adjustment.detail','adjustment_id',
+            {'stock_adjustment':'id'},permission=('stock_adjustment',))
     add('tasks.assigned','tasks','Tasks','Complete assigned tasks',tasks,'tasks.list_tasks','tasks.task_details','task_id',{'task':'id'},params={'tab':'mine'})
     add('tasks.review','tasks','Tasks','Review resolved tasks',partial(tasks,review=True),'tasks.list_tasks','tasks.task_details','task_id',{'task':'id'},params={'tab':'created'})
     for group,label,endpoint,detail in (

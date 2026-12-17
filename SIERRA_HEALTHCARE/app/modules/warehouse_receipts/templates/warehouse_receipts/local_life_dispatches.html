@@ -1,0 +1,22 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}{{ po.po_ref }} · Warehouse Receipt · {{ app_name }}{% endblock %}
+{% block page_heading %}Warehouse Receipt{% endblock %}
+{% block content %}
+<section class="panel items-panel warehouse-receipt-page" id="warehouseReceiptPanel">
+  <div class="panel-head items-panel-head">
+    <h2>{{ po.po_ref }} · Select Dispatch</h2>
+    <a class="btn btn-secondary" href="{{ url_for('warehouse_receipts.list_receipts') }}">Receiving Queue</a>
+  </div>
+  <div class="table-wrap">
+    <table class="erp-table compact-table" id="wrLocalDispatches" data-layout-eligible="false">
+      <thead><tr><th>Dispatch</th><th>Date</th><th>Action</th></tr></thead>
+      <tbody>{% for row in choices %}
+        <tr id="wrLocalDispatch-{{ row.id }}"><td>{{ row.dispatch_ref }}</td><td>{{ row.date }}</td>
+          <td><a class="btn btn-row-action" href="{{ row.url }}">Open</a></td></tr>
+      {% else %}<tr><td colspan="3">No dispatch available.</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  {{ render_pagination(page,'dispatches','local_factory_receiving.local_order_details',page_window=5,query_args={'po_id':po.id}) }}
+</section>
+{% endblock %}

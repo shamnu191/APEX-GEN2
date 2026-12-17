@@ -195,6 +195,8 @@ def _local_snapshot(user, *, principal=None):
     grants = local_grants(user, principal=principal) if user else {}
     levels = {row['key']: ({'level': 'edit', 'view': True, 'edit': True, 'mixed': False, 'protected': True}
         if protected and not explicit_admin_row(workspace,row['key']) else describe_grant(row, grants.get(row['key']), workspace)) for row in catalog}
+    if protected and 'stock_adjustment.index' in levels and 'stock_adjustment.index' not in grants:
+        levels['stock_adjustment.index'] = {'level':'edit', 'view':True, 'edit':True, 'mixed':False}
     state = _state(db.session, user.id, workspace) if user else None
     identity = import_module(package + '.independent.database').database_identity(db.session.connection(), workspace)
     legacy = bool(getattr(principal, 'life_legacy_entitled', getattr(principal, 'is_factory_account', False))) if principal else None
@@ -376,7 +378,7 @@ def snapshot(user, actor, *, refresh_remote=True):
                 life['retryable'] = False
                 life['error'] = 'The pending access operation is missing. An administrator must review the access outbox; no new Life access has been enabled.'
     if protected:
-        healthcare['writable'] = False
+        healthcare['writable'] = True  # editable_admin_submodules still limits this to Stock Adjustment
     token = {'admin': str(actor_id), 'user': str(user_id) if user_id else None,
         'healthcare': {'version': healthcare['version'], 'catalog': local['catalog_digest']},
         'life': {'version': life['version'], 'applied_version': int(life_state.applied_revision) if life_state else 0,
@@ -387,7 +389,7 @@ def snapshot(user, actor, *, refresh_remote=True):
     return {'catalog': matrix_catalog({'healthcare': local['catalog'], 'life': life_catalog}),
         'workspaces': {'healthcare': healthcare, 'life': life}, 'review_token': _signer().dumps(token),
         'target_user_id': str(user_id) if user_id else None, 'can_edit': True,
-        'editable_admin_submodules': {'life':['flow.quality'],'healthcare':[]},
+        'editable_admin_submodules': {'life':['flow.quality','stock_adjustment.index'],'healthcare':['stock_adjustment.index']},
         'protected_admin': protected}
 
 
@@ -416,7 +418,7 @@ def _changes(payload):
     return result
 
 
-def _write_grants(store, user, changes, actor, *, workspace=None):
+def _write_grants(store, user, changes, actor, *, workspace=None, default_admin=False):
     workspace, package, db, models, core = _parts(workspace)
     from apex_runtime.submodule_access import rows_by_key, describe_grant
     catalog = rows_by_key(workspace)
@@ -435,7 +437,9 @@ def _write_grants(store, user, changes, actor, *, workspace=None):
     now = import_module(package + '.core.timezone').utcnow()
     for key, level in changes.items():
         grant = grants.get(key)
-        before = describe_grant(catalog[key], grant, workspace)
+        inherited = key == 'stock_adjustment.index' and grant is None and (
+            default_admin or (workspace == 'healthcare' and user.is_admin))
+        before = describe_grant(catalog[key], {'mode':'EDIT'} if inherited else grant, workspace)
         previous = {'mode': grant.mode, 'legacy_capabilities': grant.legacy_capabilities} if grant else {'mode': 'NONE', 'legacy_capabilities': {}}
         # Choosing a level explicitly clears only that row's legacy overlay;
         # the old snapshot remains in the audit event and old activity table.
@@ -520,8 +524,9 @@ def _stage(user, actor, payload, *, creating=False):
     # The existing account route owns the identity row; serialize access saves
     # on that same local identity before reading either workspace control row.
     db.session.scalar(select(core.User.id).where(core.User.id == user.id).with_for_update())
-    if user.is_admin and (changes['healthcare'] or set(changes['life']) - {'flow.quality'}):
-        raise AccessError('Administrator role access is protected. Only the separate Sierra Life Quarantine permission can be changed here.', 403)
+    if user.is_admin and (set(changes['healthcare']) - {'stock_adjustment.index'}
+                          or set(changes['life']) - {'flow.quality','stock_adjustment.index'}):
+        raise AccessError('Administrator role access is protected. Only Stock Adjustment and Sierra Life Quarantine can be changed here.', 403)
     hc = _state(db.session, user.id, 'healthcare', create=True, lock=True)
     life = _state(db.session, user.id, 'life', lock=True)
     local_catalog = _catalog()
@@ -753,8 +758,8 @@ def apply_life_command(payload, *, identity_id, event_id, source_instance):
         raise PermissionError('The responsible shared Administrator is no longer authorized.')
     if not principal:
         raise AccessError('The target identity is unavailable.', 403)
-    if principal.is_admin and set((payload.get('changes') or {}).keys()) - {'flow.quality'}:
-        raise AccessError('Protected Administrator access may only change the independent Quarantine permission.', 403)
+    if principal.is_admin and set((payload.get('changes') or {}).keys()) - {'flow.quality','stock_adjustment.index'}:
+        raise AccessError('Protected Administrator access may only change Stock Adjustment or Quarantine.', 403)
     if payload.get('destination_instance') != import_module(package + '.independent.database').database_identity(db.session.connection(), workspace):
         raise AccessError('The destination database identity changed.', 409)
     catalog = _catalog()
@@ -782,7 +787,7 @@ def apply_life_command(payload, *, identity_id, event_id, source_instance):
     revision = payload.get('revision'); expected = payload.get('expected_revision')
     if type(revision) is not int or type(expected) is not int or revision <= int(state.revision) or expected != int(state.revision):
         raise AccessError('Sierra Life permissions changed after review. Reload before saving.', 409)
-    changes_audit = _write_grants(db.session, actor, changes, administrator)
+    changes_audit = _write_grants(db.session, actor, changes, administrator, default_admin=principal.is_admin)
     state.revision = state.applied_revision = revision; state.status = 'READY'; state.updated_by = administrator.id
     signed_legacy = bool(getattr(principal, 'life_legacy_entitled', False))
     if bool(payload.get('legacy_identity_entitled')) != signed_legacy:

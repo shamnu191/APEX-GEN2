@@ -47,6 +47,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("inventory", "Inventory", "WAREHOUSE"),
     PermissionDefinition("direct_stock_entry", "Direct Stock Entry", "WAREHOUSE"),
     PermissionDefinition("raw_delivery_request", "Raw Material Delivery Request", "WAREHOUSE"),
+    PermissionDefinition("stock_adjustment", "Stock Adjustment", "WAREHOUSE"),
     PermissionDefinition("pending_allocation", "Pending Allocation", "WAREHOUSE"),
     PermissionDefinition("warehouse_stock_holdings", "Holded Stock by Warehouse", "WAREHOUSE"),
     PermissionDefinition("warehouse_holding_create", "Warehouse Holding — Create", "WAREHOUSE"),
@@ -243,6 +244,10 @@ _policy("raw.delivery", view=("raw_delivery_request",), edit=("raw_delivery_requ
 _policy("raw.mapping", get_edit=("raw_delivery_request",), edit=("raw_delivery_request",))
 _policy("raw.receipt", view=("warehouse_receipt",), edit=("warehouse_receipt",))
 _policy("raw.locations", get_edit=("warehouse_receipt",))
+for ep in ("stock_adjustment.index", "stock_adjustment.detail"):
+    _policy(ep, view=("stock_adjustment",))
+for ep in ("stock_adjustment.submit", "stock_adjustment.decide"):
+    _policy(ep, edit=("stock_adjustment",))
 for ep in ("inventory.pending_allocation",):
     _policy(ep, view=("pending_allocation",))
 for ep in ("inventory.allocate_direct_batch_route", "inventory.allocate_pending_line", "inventory.allocate_pending_batch"):
@@ -470,6 +475,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("inventory", "inventory.list_inventory"),
         ("direct_stock_entry", "inventory.add_receipt"),
         ("raw_delivery_request", "raw.delivery"),
+        ("stock_adjustment", "stock_adjustment.index"),
         ("pending_allocation", "inventory.pending_allocation"),
         ("warehouse_receipt", "warehouse_receipts.list_receipts"),
         ("warehouse_stock_holdings", "warehouse_stock_holdings.list_holdings"),

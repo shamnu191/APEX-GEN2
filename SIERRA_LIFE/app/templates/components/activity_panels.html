@@ -6,26 +6,19 @@
   'count_url': workspace_url_for('notifications.count_api'),
   'feed_url': workspace_url_for('notifications.feed_api'),
   'all_url': workspace_url_for('notifications.list_notifications'),
-  'mark_all_url': workspace_url_for('notifications.mark_all_read'),
-  'preferences_url': workspace_url_for('notifications.reminder_preferences_api')
 }|tojson }}</script>
 <aside class="apex-activity-panel apex-information-panel" id="notificationPanel" role="dialog" aria-modal="false" aria-labelledby="notificationPanelHeading" tabindex="-1" hidden>
-  <div class="apex-activity-panel-head"><div><h2 id="notificationPanelHeading">Notifications</h2><p>Actions and activity in one place</p></div><button type="button" class="apex-activity-mark-read" id="notificationMarkAll" hidden>Mark all as read</button></div>
+  <div class="apex-activity-panel-head"><div><h2 id="notificationPanelHeading">Notifications</h2><p>Pending work in this workspace</p></div></div>
   <div class="apex-notification-tabs" id="notificationPanelTabs" role="tablist" aria-label="Notification views">
     <button type="button" id="notificationActionsTab" role="tab" aria-selected="true" aria-controls="notificationPanelList" tabindex="0">Action Required <span id="notificationActionTabCount">—</span></button>
-    <button type="button" id="notificationActivityTab" role="tab" aria-selected="false" aria-controls="notificationPanelList" tabindex="-1">Activity Updates</button>
   </div>
   <div class="apex-activity-list" id="notificationPanelList" role="tabpanel" aria-labelledby="notificationActionsTab" aria-busy="false"></div>
   <div class="apex-compact-reminder-pagination apex-notification-pagination" id="notificationPanelPagination" hidden></div>
   <div class="apex-activity-panel-foot"><span id="notificationPanelStatus">Actions requiring attention</span><a id="notificationViewAll" href="{{ workspace_url_for('notifications.list_notifications', view='actions') }}">View all <span aria-hidden="true">↗</span></a></div>
 </aside>
-<aside class="apex-compact-reminder" id="apexCompactReminder" aria-label="Activity reminder" hidden>
+<aside class="apex-compact-reminder" id="apexCompactReminder" aria-label="Delivery Request" hidden>
   <div class="apex-compact-reminder-bar">
     <strong class="apex-compact-reminder-title" id="apexCompactReminderTitle" role="status" aria-live="polite"></strong>
-    <button type="button" class="apex-compact-reminder-icon apex-compact-reminder-expand" id="apexCompactReminderExpand" aria-expanded="false" aria-controls="apexCompactReminderList" aria-label="Expand records" title="Expand records"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></button>
-    <a class="apex-compact-reminder-go" id="apexCompactReminderGo">Go to Module <span aria-hidden="true">→</span></a>
     <button type="button" class="apex-compact-reminder-icon apex-compact-reminder-close" id="apexCompactReminderClose" aria-label="Close reminder" title="Close reminder">×</button>
   </div>
-  <div class="apex-compact-reminder-list" id="apexCompactReminderList" hidden></div>
-  <div class="apex-compact-reminder-track" aria-hidden="true"><div class="apex-compact-reminder-progress" id="apexCompactReminderProgress"></div></div>
 </aside>

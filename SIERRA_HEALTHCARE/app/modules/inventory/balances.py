@@ -207,7 +207,17 @@ def _ledger_location_balance_subquery(name: str = "inventory_location_balance", 
     raw_out = (select(raw.c.position_id, func.sum(raw.c.qty).label('quantity'))
         .where(raw.c.position_id.in_(allocation_ids) if allocation_ids is not None else True)
         .group_by(raw.c.position_id).subquery(f'{name}_material_out'))
-    raw_remaining_qty = (InventoryReceiptLocation.quantity - func.coalesce(raw_out.c.quantity, 0) - transferred_qty + returned_qty
+    # Position-level adjustments are StockActivity movements. Keep original
+    # receipt quantities immutable, including when a correction reaches zero.
+    # Metadata is also readable by the bridge release before schema expansion.
+    adjustment_key = cast(StockActivity.activity_metadata["adjustment_position_id"].astext, BigInteger)
+    changes = (select(adjustment_key.label("position_id"),
+                      func.sum(func.coalesce(StockActivity.quantity_in, 0) -
+                               func.coalesce(StockActivity.quantity_out, 0)).label("delta"))
+        .where(StockActivity.activity_type == "STOCK_ADJUSTMENT",
+               adjustment_key.in_(allocation_ids) if allocation_ids is not None else True)
+        .group_by(adjustment_key).subquery(f"{name}_adjustments"))
+    raw_remaining_qty = (InventoryReceiptLocation.quantity + func.coalesce(changes.c.delta, 0) - func.coalesce(raw_out.c.quantity, 0) - transferred_qty + returned_qty
                          - func.coalesce(internal_out.c.quantity, 0) + func.coalesce(internal_in.c.quantity, 0)
                          - func.coalesce(reset_out.c.quantity, 0) - func.coalesce(clearance_out.c.quantity, 0))
     # Receipt retirement applies at the exact source as well as the receipt
@@ -251,6 +261,7 @@ def _ledger_location_balance_subquery(name: str = "inventory_location_balance", 
         .join(InventoryReceipt, InventoryReceipt.id == InventoryReceiptLocation.receipt_id)
         .join(Location, Location.id == InventoryReceiptLocation.location_id)
         .outerjoin(InventoryStockRemoval, InventoryStockRemoval.inventory_receipt_id == InventoryReceipt.id)
+        .outerjoin(changes, changes.c.position_id == InventoryReceiptLocation.id)
         .outerjoin(internal_out, internal_out.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(internal_in, internal_in.c.allocation_id == InventoryReceiptLocation.id)
         .outerjoin(reset_out, reset_out.c.allocation_id == InventoryReceiptLocation.id)

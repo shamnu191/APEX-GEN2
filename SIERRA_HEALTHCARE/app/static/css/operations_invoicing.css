@@ -176,3 +176,9 @@ body.invoice-fullscreen-mode:has(.iv-workspace) .app-shell,body.invoice-fullscre
 @media(max-width:600px){.iv-reference-workflow{min-width:570px}.iv-payment-grid{grid-template-columns:minmax(0,1fr)}}
 .iv-cancel-modes label{min-width:200px;align-items:flex-start}.iv-cancel-modes label>span{display:grid;gap:4px}.iv-cancel-modes label strong{font-size:12px}.iv-cancel-modes label small{font-size:10px;line-height:1.45;color:var(--apex-text-secondary)}.iv-cancel-modes label:has(input:disabled){opacity:.65;cursor:default}.iv-cancel-modes label:has(#invoiceCancelModeDelete:checked){border-color:var(--apex-danger);background:var(--apex-danger-soft)}.iv-cancel-safety{margin:0 0 12px;color:var(--apex-text-secondary);font-size:12px;line-height:1.5}
 .iv-badge.iv-deleted-badge{background:var(--apex-danger);color:#fff;border-color:var(--apex-danger)}.iv-readonly-record{padding:8px 10px;font-size:12px;color:var(--apex-text-secondary)}.iv-audit-identity{margin-top:12px;font-size:11px;color:var(--apex-text-secondary)}.iv-audit-identity summary{cursor:pointer}.iv-audit-identity dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px}.iv-audit-identity dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}#invoiceReviewDate{min-height:36px;color-scheme:light}html[data-theme="dark"] #invoiceReviewDate{color-scheme:dark}
+
+#invoiceReceipt:has(.iv-early-proforma){flex-wrap:wrap}
+.iv-early-proforma{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:12px;font-weight:600}
+.iv-early-proforma input{min-width:96px;width:14ch;padding:5px 7px;border:1px solid #c6dcdf;border-radius:6px;background:var(--iv-bg,#fff);color:inherit;font:inherit}
+.iv-early-proforma input:disabled{opacity:1;background:transparent}
+.iv-early-proforma button{padding:4px 8px;cursor:pointer}

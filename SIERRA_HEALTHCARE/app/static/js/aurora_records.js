@@ -44,6 +44,9 @@
       detail=previewTable('inventory.preview_positions',d.allocations);
       summary+=facts([['Received',d.received_qty],['Transferred Out',d.transferred_out_qty],['Returned',d.returned_qty],['Issue',d.stock_issue_label]]);
     } else if(kind==='factory_receipts') {
+      if(data.dispatches){
+        return {summary:facts([['PO Reference',d.po_ref]]),detail:data.dispatches.map(row=>'<p><a href="'+esc(safe(row.url))+'">'+esc(row.dispatch_ref)+' · '+esc(row.date)+'</a></p>').join('')};
+      }
       const lines=data.lines||[];
       const sources=lines.flatMap(line=>(line.dispatch_options||[])
         .filter(source=>!line.selected_dispatch_id||String(source.id)===String(line.selected_dispatch_id))
@@ -61,19 +64,19 @@
       const receiptHistoryPage=data.receipt_history;
       if(receiptHistoryPage&&receiptHistoryPage.total>receiptHistory.length){
         const historyUrl=safe(receiptHistoryPage.full_details_url);
-        detail+=`<p class="ar-note">Showing ${fmt(receiptHistory.length)} of ${fmt(receiptHistoryPage.total)} receipts.${historyUrl?` <a href="${esc(historyUrl)}">View complete receipt history</a>`:''}</p>`;
+        detail+=`<p class="ar-note">Showing ${fmt(receiptHistory.length)} of ${fmt(receiptHistoryPage.total)} receipts.${historyUrl?` <a href="${esc(historyUrl)}">View dispatch receipts</a>`:''}</p>`;
       }
       if(d.can_receive)detail+='<p class="ar-note">Use Confirm Received to enter the actual good and damaged quantities, verify batches, and allocate stock.</p>';
     } else if(kind==='receipts') {
-      summary=steps(d.steps||[])+facts([['Shipment Quantity',d.shipment_qty],['Good Received',d.good_received_qty],['Damage / Missing',`${fmt(d.damage_qty)} / ${fmt(d.missing_qty)}`],['Remaining',d.remaining_qty]]);
-      const batches=(d.lines||[]).flatMap(l=>(l.batches?.length?l.batches:[{}]).map(b=>({...b,item:product(l),batch:b.batch_number||'Not recorded',expected:b.qty??l.shipment_qty,good:l.good_received_qty,status:l.receiving_status_label})));
+      summary=steps(d.steps||[])+facts([['Shipment Quantity',d.shipment_qty],['Good Received',d.good_received_qty],['Damage / Missing',`${fmt(d.damage_qty)} / ${fmt(d.missing_qty)}`],...(d.kind==='intercompany'?[]:[['Remaining',d.remaining_qty]])]);
+      const batches=(d.lines||[]).flatMap(l=>(l.batches?.length?l.batches:[{}]).map(b=>({...b,item:[product(l),l.uom||l.source_uom?.display].filter(Boolean).join(' · '),batch:b.batch_number||'Not recorded',expected:b.qty??l.shipment_qty,good:l.good_received_qty,status:l.receiving_status_label})));
       detail=previewTable('warehouse.receipt_preview_batches',batches);
       if(d.kind==='local_factory'){
         summary=facts([['PO Reference',d.po_ref],['Supplier Reference',d.supplier_reference||'—'],['Life Item Line',d.life_line_reference||'—'],
-          ['Dispatch',d.dispatch_ref],['Dispatched',d.shipment_qty],['Good Received',d.good_received_qty],['Damage',d.damage_qty],['Remaining',d.remaining_qty]]);
+          ['Dispatch',d.dispatch_ref],['Dispatched',d.shipment_qty],['Good Received',d.good_received_qty],['Damage',d.damage_qty]]);
         if(!d.lines?.some(line=>line.batches?.length))detail='';
         if(d.receipts?.length)detail+=previewTable('warehouse.factory_preview_history',d.receipts);
-        detail+='<p class="ar-note"><a href="'+esc(safe(d.history_url))+'">View complete receipt history</a></p>';
+        detail+='<p class="ar-note"><a href="'+esc(safe(d.history_url))+'">View dispatch receipts</a></p>';
       }else{
         summary+=facts([['Supplier',d.supplier],['Supplier Reference',d.supplier_reference||'—'],['Arrival',d.warehouse_arrival_date],['BL Number',d.bl_number],['SFDA',d.sfda_status_label]]);
       }

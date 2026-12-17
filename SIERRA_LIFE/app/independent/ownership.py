@@ -23,6 +23,11 @@ def _factory_action_authorized():
     scoped = current_projection()
     if scoped is not None:
         actor = scoped.user
+        for root, grant in (('life_dr','flow_dispatch_requests'),('life_qa','flow_quality')):
+            if scoped.roots.get(root):
+                return bool(scoped.workspace=='life' and actor.is_authenticated and actor.is_active
+                    and actor.access_status=='ACTIVE' and not actor.must_change_password
+                    and module_permissions(actor,grant).view)
         return bool(scoped.workspace == 'life' and scoped.roots.get('po')
             and actor.is_authenticated and actor.is_active and actor.access_status == 'ACTIVE'
             and not actor.must_change_password and any(module_permissions(actor, key).view
@@ -94,7 +99,8 @@ def controlled_material_projection(*, read_refresh=False):
         'inventory.relocate_inventory_api': 'inventory',
         'inventory.flag_inventory_stock_issue': 'inventory',
         'inventory.resolve_inventory_stock_issue': 'inventory',
-        'inventory.remove_inventory_stock': 'inventory',
+        'stock_adjustment.decide': 'stock_adjustment',
+        'stock_adjustment.submit': 'stock_adjustment',
         'inventory.update_inventory_popup': 'inventory',
         'inventory.clear_inventory_sfda': 'inventory',
         'inventory.allocate_direct_batch_route': 'pending_allocation',
@@ -107,7 +113,12 @@ def controlled_material_projection(*, read_refresh=False):
     }
     if not has_request_context() or not current_user.is_authenticated:
         raise PermissionError('Controlled stock reconciliation requires an inventory transaction.')
-    if request.endpoint == 'inventory.inventory_stock_action_context' and request.method in ('GET','HEAD'):
+    if read_refresh and request.endpoint == 'stock_adjustment.index' and request.method in ('GET','HEAD'):
+        # Only the adjustment picker can read a controlled batch, through the
+        # positive Warehouse/customer predicate. POST never uses this grant.
+        if not module_permissions(current_user, 'stock_adjustment').edit:
+            raise PermissionError('Stock Adjustment Edit access is required.')
+    elif request.endpoint == 'inventory.inventory_stock_action_context' and request.method in ('GET','HEAD'):
         if not module_permissions(current_user, 'inventory').edit:
             raise PermissionError('Stock-action context requires current Inventory Edit access.')
     elif read_refresh and request.endpoint == 'operations.order_tracking' and request.method in ('GET','HEAD'):
@@ -194,7 +205,22 @@ def register_ownership():
             from apex_runtime.notification_projection import current_projection
             scoped = current_projection()
             if scoped is not None:
-                source_ids = tuple(scoped.roots['po'])
-                opts.append(with_loader_criteria(PurchaseOrder,
-                    lambda entity: entity.id.in_(source_ids), include_aliases=True))
+                # Source keys belong to different BIGINT namespaces. Never
+                # reinterpret a batch or dispatch request as a customer PO.
+                if scoped.roots.get('life_qa'):
+                    from ..modules.flow.production_models import Batch
+                    source_ids = tuple(scoped.roots['life_qa'])
+                    opts.append(with_loader_criteria(Batch,
+                        lambda entity: entity.id.in_(source_ids), include_aliases=True))
+                elif scoped.roots.get('life_dr'):
+                    from ..modules.flow.delivery import FactoryDeliveryRequest
+                    source_ids = tuple(scoped.roots['life_dr'])
+                    opts.append(with_loader_criteria(FactoryDeliveryRequest,
+                        lambda entity: entity.id.in_(source_ids), include_aliases=True))
+                elif scoped.roots.get('po'):
+                    source_ids = tuple(scoped.roots['po'])
+                    opts.append(with_loader_criteria(PurchaseOrder,
+                        lambda entity: entity.id.in_(source_ids), include_aliases=True))
+                else:
+                    raise PermissionError('Factory projection needs a supported source scope.')
         statement.statement = statement.statement.options(*opts)

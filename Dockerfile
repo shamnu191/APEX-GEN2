@@ -7,4 +7,4 @@ COPY . .
 ENV PORT=8080 APEX_ENV=production HEALTHCARE_MIGRATION_PROFILE=cloud
 RUN python -m deploy.predeploy_gate --source-only
 EXPOSE 8080
-CMD ["gunicorn", "--config", "gunicorn.conf.py", "run:app"]
+CMD ["gunicorn", "--config", "gunicorn.conf.py", "run:asgi"]

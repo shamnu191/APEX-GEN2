@@ -19,6 +19,7 @@ from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder
 from SIERRA_LIFE.app.modules.transfer_out.models import TransferOutLine, TransferOutReturn, TransferOutReturnLine
 
 PHYSICAL_ACTIVITY_TYPES = (
+    "STOCK_ADJUSTMENT",
     "RECEIVED", "WAREHOUSE_RECEIPT", "ALLOCATION_PLACEMENT", "TRANSFER_OUT",
     "TRANSFER_RETURN", "REMOVED", "RELOCATION", "DAMAGE",
     "FG_RECEIPT", "FG_DISPATCH", "FG_RETURN", "RAW_RECEIPT", "RAW_ISSUE", "RAW_RETURN", "RAW_ADJUST",
@@ -39,6 +40,8 @@ def _metadata_locations(metadata: dict) -> str:
 
 
 def movement_type_label(activity: StockActivity) -> str:
+    if activity.activity_type == "STOCK_ADJUSTMENT":
+        return "STOCK ADJUSTMENT"
     if activity.activity_type in ("RAW_DISPATCH", "RAW_RECEIPT"):
         return "RAW MATERIAL DISPATCH" if activity.activity_type == "RAW_DISPATCH" else "RAW MATERIAL RECEIPT"
     metadata = activity.activity_metadata or {}
@@ -129,6 +132,8 @@ def movement_from_to(activity: StockActivity) -> tuple[str, str]:
         if activity.transfer_out is not None and activity.transfer_out.destination_label:
             source = activity.transfer_out.destination_label
         return source, to_location or str(metadata.get("location") or "").strip()
+    if key == "STOCK_ADJUSTMENT":
+        return from_location or "Approved increase", to_location or "Approved decrease"
     if key == "REMOVED":
         return from_location or _metadata_locations(metadata), "Stock Removed"
     if key == "RELOCATION":
@@ -145,6 +150,8 @@ def directional_quantities(activity: StockActivity) -> tuple[int | None, int | N
         # columns stay NULL in storage; the movement report shows both ends.
         return activity.internal_quantity, activity.internal_quantity
     if activity.activity_type.startswith("RAW_") or activity.balance_allocation_id is not None:
+        return activity.quantity_in, activity.quantity_out
+    if activity.activity_type == "STOCK_ADJUSTMENT":
         return activity.quantity_in, activity.quantity_out
     qty_in = int(activity.quantity_in) if activity.quantity_in else None
     qty_out = int(activity.quantity_out) if activity.quantity_out else None

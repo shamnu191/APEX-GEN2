@@ -20,10 +20,11 @@ def _number(names, default, minimum, maximum):
 
 bind = f"0.0.0.0:{_number(('PORT',), 8080, 1, 65535)}"
 workers = _number(('GUNICORN_WORKERS', 'WEB_CONCURRENCY'), 1, 1, 8)
-worker_class = 'gthread'
-threads = _number(('GUNICORN_THREADS', 'WEB_THREADS'), 4, 1, 32)
+worker_class = 'apex_runtime.gunicorn_worker.DrainingWorker'
+asgi_lifespan = 'on'
+web_capacity = _number(('GUNICORN_THREADS', 'WEB_THREADS'), 4, 1, 32)
 timeout = _number(('GUNICORN_TIMEOUT',), 600, 30, 1800)
-graceful_timeout = _number(('GUNICORN_GRACEFUL_TIMEOUT',), 30, 10, 300)
+graceful_timeout = _number(('GUNICORN_GRACEFUL_TIMEOUT',), 135, 120, 150)
 preload_app = False
 accesslog = '-'
 # Omit query strings, cookies, signed handoffs and business object paths.
@@ -44,7 +45,7 @@ def on_starting(server):
     if os.getenv('APEX_ENV', '').strip().lower() != 'production':
         return
     server.log.info('Checking both workspace databases before starting web workers (read-only).')
-    result = subprocess.run([sys.executable, '-m', 'deploy.predeploy_gate', '--check'], cwd=ROOT)
+    result = subprocess.run([sys.executable, '-m', 'deploy.predeploy_gate', '--check', '--require-pairing'], cwd=ROOT)
     if result.returncode:
         raise RuntimeError('Both database schemas must pass the read-only deployment check before web startup.')
 
@@ -61,7 +62,7 @@ _last_busy = 0.0
 
 def post_worker_init(worker):
     worker.log.info('apex_worker_ready pid=%d threads=%d workers=%d rss_kib=%d',
-                    os.getpid(), threads, workers, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+                    os.getpid(), web_capacity, workers, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 
 
 def pre_request(worker, req):
@@ -70,11 +71,11 @@ def pre_request(worker, req):
     with _inflight_lock:
         _inflight[id(req)] = now
         count = len(_inflight)
-        busy = count == threads and now-_last_busy >= 5
+        busy = count == web_capacity and now-_last_busy >= 5
         if busy:
             _last_busy = now
     if busy:
-        worker.log.info('apex_worker_busy pid=%d active=%d capacity=%d', os.getpid(), count, threads)
+        worker.log.info('apex_worker_busy pid=%d active=%d capacity=%d', os.getpid(), count, web_capacity)
 
 
 def post_request(worker, req, environ, resp):

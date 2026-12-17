@@ -187,7 +187,8 @@ def install(combined):
         return
 
     def run():
-        while True:
+        from .background import draining
+        while not draining.is_set():
             active = False
             for workspace, app in workspaces:
                 try:
@@ -203,7 +204,7 @@ def install(combined):
                             active |= bool(refresh(workspace, engine, limit=128))
                 except Exception as exc:
                     log.warning("%s stock verification deferred (%s).", workspace, type(exc).__name__)
-            time.sleep(1 if active else 12)
+            draining.wait(1 if active else 12)
 
     combined._stock_worker = threading.Thread(target=run, daemon=True, name="apex-stock-verifier")
     combined._stock_worker.start()

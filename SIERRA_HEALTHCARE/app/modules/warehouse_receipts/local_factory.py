@@ -304,13 +304,15 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
                 else min(int(answer.approved_qty), active_qty[line_id]))
             remaining = authority - received.get(line_id, 0) if active_qty[line_id] > 0 else 0
             if qty > remaining:
-                raise WarehouseReceiptValidationError(f"Received Quantity exceeds the current outstanding confirmed quantity ({max(remaining,0):,}).")
+                raise WarehouseReceiptValidationError("The receiving limit has changed. Refresh this dispatch before receiving.")
         warehouse = db.session.execute(select(Warehouse).where(Warehouse.id == warehouse_pk, Warehouse.is_active.is_(True))
             .with_for_update()).scalar_one_or_none()
         if warehouse is None: raise WarehouseReceiptValidationError("Select an active receiving Warehouse.")
         unallocated = ensure_unallocated_location(warehouse_id=warehouse.id, actor_id=actor_id, lock=True)
         now = utcnow()
         header_ids = {int(dispatch_values[source].dispatch_id) for source in dispatch_requested}
+        if len(header_ids) > 1:
+            raise WarehouseReceiptValidationError("Receive one dispatch at a time.")
         inbound_dispatch = next(iter(header_ids)) if len(header_ids) == 1 and all(row["dispatch_line_id"] is not None for row in normalized) else None
         inbound = InboundReceipt(receipt_ref=next_serial_reference("INB", pad=6), source_type=INBOUND_SOURCE_PURCHASE,
             purchase_order_id=po.id, shipment_id=None, dispatch_id=inbound_dispatch,

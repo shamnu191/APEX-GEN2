@@ -22,27 +22,17 @@ def _warehouse_notice_scope(user):
     are the same as ``warehouse_work_scope``; no broad ORM exemption is added.
     """
     from SIERRA_LIFE.app.core.security import module_permissions
-    from SIERRA_LIFE.app.independent.models import LifeCustomerOrder
-    from SIERRA_LIFE.app.modules.factory.routing import _membership_scope
-    from SIERRA_LIFE.app.modules.flow.common import customer_scope, verified_healthcare_order
+    from SIERRA_LIFE.app.modules.flow.common import operational_order_ids
     from SIERRA_LIFE.app.modules.flow.delivery import FactoryDeliveryRequest
     from SIERRA_LIFE.app.modules.flow.models import Work
-    from SIERRA_LIFE.app.modules.procurement.models import PurchaseOrder
 
     shipping = module_permissions(user, 'flow_shipping').view
     requests = module_permissions(user, 'flow_dispatch_requests').view
     if not shipping and not requests:
         return false()
-    po = PurchaseOrder.__table__.c
-    order = LifeCustomerOrder.__table__.c
     work = Work.__table__.c
     delivery = FactoryDeliveryRequest.__table__.c
-    customer = customer_scope(order.customer_id, user.id)
-    allowed = select(po.id).join(LifeCustomerOrder.__table__, order.purchase_order_id == po.id).where(
-        customer,
-        or_(verified_healthcare_order(po.id, order.source_instance, order.customer_id),
-            and_(_membership_scope(user.id, po.supplier_id), customer)),
-    ).distinct().correlate(None)
+    allowed = operational_order_ids(user.id)
     legal_work = select(work.id).where(work.po_id.in_(allowed)).correlate(None)
     legal_orders = select(work.po_id).where(work.po_id.in_(allowed)).correlate(None)
     legal_requests = select(delivery.id).where(delivery.work_id.in_(legal_work)).correlate(None)

@@ -285,7 +285,12 @@ def dispatch_requests():
     values = list(db.session.execute(stmt.where(FactoryDeliveryRequest.id.in_(ids)).order_by(*ordering))) if ids else []
     works = {w.id: w for w in db.session.scalars(select(Work).where(Work.id.in_([r.work_id for r, _ in values]))
         .options(joinedload(Work.po), joinedload(Work.po_line), joinedload(Work.item)))} if values else {}
-    batches = {b.id: b for b in db.session.scalars(select(Batch).where(Batch.id.in_([r.batch_id for r, _ in values if r.batch_id])))} if values else {}
+    # A request remains visible without eligible stock. Never disclose a
+    # mixed customer's lot simply because the request names that lot.
+    from .production import visible_batches
+    lot_ids = {r.batch_id for r, _ in values if r.batch_id}
+    batches = {b.id: b for b in db.session.scalars(select(Batch).where(
+        Batch.id.in_(lot_ids), visible_batches('dispatch_requests')))} if lot_ids else {}
     # Compute eligible stock once for the requested page. A zero balance never
     # removes a request; no reservation or dispatch is created by this view.
     from .dispatch_selection import source_statement

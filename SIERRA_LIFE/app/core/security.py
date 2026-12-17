@@ -82,10 +82,10 @@ def module_permissions(user, module_name: str) -> ModulePermissions:
         # Historical grants remain stored. Life operates the signed Factory
         # Dispatch Request only, including for an Administrator.
         return ModulePermissions()
-    if state.get("admin") and module_name != "flow_quality":
+    if state.get("admin") and module_name not in ("flow_quality", "stock_adjustment"):
         return ModulePermissions(view=True, edit=True)
     resolver = current_app.config.get("PERMISSION_RESOLVER")
-    if callable(resolver) and module_name != "flow_quality":
+    if callable(resolver) and module_name not in ("flow_quality", "stock_adjustment"):
         resolved = resolver(user, module_name)
         if resolved is not None:
             return _coerce_permissions(resolved)

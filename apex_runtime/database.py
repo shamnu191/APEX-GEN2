@@ -63,7 +63,7 @@ def source_digest(workspace):
     paths=[p for p in root.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix not in {'.pyc','.pyo'}]
     if workspace=='life':paths+=list((root.parent/'migrations/schema').glob('*.sql'))
     paths += sorted((ROOT/'apex_runtime').glob('*_0327.py'))
-    paths += [ROOT/"apex_runtime/signal_schema_0330.py"]
+    paths += [ROOT/"apex_runtime/signal_schema_0330.py",ROOT/"apex_runtime/notification_schema_0337.py"]
     paths += [ROOT/'apex_runtime/database.py', ROOT/'apex_runtime/migration_integrity.py']
     paths += list((root.parent/'tools').glob('*.py'))
     for path in sorted(paths):
@@ -256,7 +256,13 @@ def status(workspace, app=None):
             if len(revisions)>1 or len(heads)!=1:raise ValueError('Unexpected migration branch; reconcile the lineage first.')
             pending=[r.revision for r in scripts.iterate_revisions(heads,revisions or 'base')][::-1]
             schema_problems = _revision_schema_problems(c, scripts, revisions, pending, workspace)
-            access_schema = _access_schema_report(c, workspace, names, pending)
+            from .overlap import PRIOR, TARGET, capabilities, compatible
+            previous = revisions == [PRIOR[workspace]] and pending == [TARGET[workspace]]
+            if compatible(workspace, revisions, pending, True):
+                cap = c.execute(capabilities(workspace)).one()
+                if not cap.base_ok or (not previous and not cap.new_ok):
+                    schema_problems.append('Missing required ledger, notification or stock adjustment capabilities.')
+            access_schema = _access_schema_report(c, workspace, names, [] if previous else pending)
             schema_problems = sorted(set(schema_problems + access_schema['problems']))
             schema_fingerprint = _schema_fingerprint(c)
             columns={}
@@ -264,7 +270,8 @@ def status(workspace, app=None):
                 columns.setdefault(row.table_name,set()).add(row.column_name)
             excluded={'federation_auth_codes','federation_login_sessions'} if workspace=='life' else {n for n in db.metadata.tables if n.startswith('life_')}
             missing=[]
-            if not pending:
+            if previous:excluded.update({"stock_adjustment_requests","stock_adjustment_lines"})
+            if previous or not pending:
                 for name,table in db.metadata.tables.items():
                     if name in excluded:continue
                     for column in table.columns:

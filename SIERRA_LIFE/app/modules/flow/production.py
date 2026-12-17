@@ -105,19 +105,19 @@ def progress(work_ids):
     return {r[0]: dict(zip(cols, map(int, r[1:]))) for r in db.session.execute(q)}
 
 
-def visible_batches(role=None):
+def visible_batches(role=None, uid=None):
     # A shared batch may never disclose a sibling customer's information.
     quality = role in ('quality', 'release') or (isinstance(role, (tuple, list, set)) and
                any(r in ('quality', 'release') for r in role))
     warehouse = role in ('shipping', 'dispatch_requests', 'dispatched')
-    legal_work = select(Work.id).where(quality_work_scope() if quality else
-        warehouse_work_scope() if warehouse else work_scope()).correlate(None)
+    legal_work = select(Work.id).where(quality_work_scope(uid) if quality else
+        warehouse_work_scope(uid) if warehouse else work_scope(uid)).correlate(None)
     visible = ~Batch.allocations.any(~BatchAllocation.work_id.in_(legal_work))
     if quality:
-        return quality_line_scope(Batch.line_id) & visible & (Batch.allocations.any() | unrestricted_quality_opening())
+        return quality_line_scope(Batch.line_id, uid) & visible & (Batch.allocations.any() | unrestricted_quality_opening(uid))
     if warehouse:
-        return visible & (Batch.allocations.any() | unrestricted_warehouse_opening())
-    return scope(Batch.line_id) & visible
+        return visible & (Batch.allocations.any() | unrestricted_warehouse_opening(uid))
+    return scope(Batch.line_id, uid) & visible
 
 
 def _works(ids, lock=True, role=None):
