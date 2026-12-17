@@ -52,7 +52,15 @@ def validate_package():
                 'Missing or unreviewed DigitalOcean policy or App Spec schema.')
     spec = read(CONFIG)
     validate(spec)
+    web,job=spec['services'][0],spec['jobs'][0]
+    require(job['kind']=='PRE_DEPLOY' and job['run_command']=='python -m deploy.predeploy_gate --migrate --require-pairing'
+            and web['run_command']=='gunicorn --config gunicorn.conf.py run:asgi'
+            and web['health_check']['http_path']=='/readyz' and web['liveness_health_check']['http_path']=='/healthz'
+            and web['termination']=={'drain_seconds':60,'grace_period_seconds':180}
+            and env(web)['APEX_AUTO_MIGRATE']['value']=='false' and env(job)['APEX_AUTO_MIGRATE']['value']=='true',
+            'Inconsistent Stage 2 service or job.')
     for path, fragments in {
+        '.gitattributes': ('*.py text eol=lf','*.json text eol=lf','*.sql text eol=lf','*.txt text eol=lf','*.ttf binary','*.xlsx binary'),
         'Dockerfile': ('python -m deploy.predeploy_gate --source-only','"run:asgi"','EXPOSE 8080'),
         'Procfile': ('web: '+spec['services'][0]['run_command'],),
         'gunicorn.conf.py': ('apex_runtime.gunicorn_worker.DrainingWorker','135, 120, 150','--require-pairing'),
@@ -77,7 +85,7 @@ def env(component):
     return result
 
 
-def merge(spec, policy, service_name, job_name, stage, drained):
+def merge(spec, policy, service_name, job_name):
     validate(spec)
     original = deepcopy(spec)
     service = component(spec,'services',service_name)
@@ -97,14 +105,8 @@ def merge(spec, policy, service_name, job_name, stage, drained):
         for key in ('dockerfile_path','run_command','http_port','health_check','liveness_health_check','termination'):
             if key in source_policy:
                 target[key] = deepcopy(source_policy[key])
-        if target is job and stage=='bridge':
-            target['run_command'] = target['run_command'].replace('--migrate','--check')
         current = env(target)
         settings = {k:v['value'] for k,v in env(source_policy).items()}
-        settings['APEX_ROLLOUT_STAGE'] = stage
-        if target is job:
-            settings['APEX_AUTO_MIGRATE'] = 'true' if stage=='release' else 'false'
-            settings['APEX_BRIDGE_DRAINED'] = '0337' if stage=='release' and drained else 'no'
         for k,v in settings.items():
             require(all(d.get(k,{}).get('type')!='SECRET' for d in (common,current)),
                     'Deployment control conflicts with an encrypted variable.')
@@ -143,15 +145,12 @@ def main():
     parser.add_argument('--output',type=Path)
     parser.add_argument('--service')
     parser.add_argument('--job')
-    parser.add_argument('--stage',choices=['bridge','release'])
-    parser.add_argument('--bridge-drained',action='store_true')
     args = parser.parse_args()
     doc = validate_package()
     if args.mode=='merge':
-        require(all((args.live,args.output,args.service,args.job,args.stage)),'Supply --live --output --service --job --stage.')
-        require(args.stage!='release' or args.bridge_drained,'Verify the serving bridge and drained strict workers first.')
+        require(all((args.live,args.output,args.service,args.job)),'Supply --live --output --service --job.')
         require(not args.output.resolve().is_relative_to(HERE.parent),'Store private specs outside the application directory.')
-        doc = merge(read(args.live),doc,args.service,args.job,args.stage,args.bridge_drained)
+        doc = merge(read(args.live),doc,args.service,args.job)
     data = yaml.safe_dump(doc,sort_keys=False).encode()
     process = subprocess.run(['doctl','apps','spec','validate','--schema-only','-'],
                              input=data,capture_output=True,timeout=30)

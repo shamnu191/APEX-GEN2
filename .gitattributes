@@ -1,0 +1,15 @@
+# Preserve the checked migration sources on Linux and Windows.
+*.py text eol=lf
+*.mako text eol=lf
+*.sql text eol=lf
+*.ini text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+**/migrations*/README text eol=lf
+*.ttf binary
+*.xlsx binary
+*.txt text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.svg text eol=lf
+*.html text eol=lf

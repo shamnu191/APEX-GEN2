@@ -13,6 +13,11 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if not __package__:
+    import sys
+    sys.path.insert(0,str(ROOT))
+    __package__ = 'apex_runtime'
+
 LOCAL_TREES = (
     "SIERRA_HEALTHCARE/migrations",
     "SIERRA_LIFE/migrations",
@@ -74,7 +79,7 @@ def verify_manifest(root, manifest_name, directories):
     return len(manifest)
 
 
-def graph(directory):
+def records_for(directory):
     """Parse revision assignments without executing migration modules."""
     records = {}
     for path in sorted((Path(directory) / "versions").glob("*.py")):
@@ -104,6 +109,11 @@ def graph(directory):
         records[revision] = {"file": path.name, "parents": references("down_revision"), "depends": references("depends_on")}
     if not records:
         raise ValueError(f"No migration revisions found in {Path(directory).name}.")
+    return records
+
+
+def graph(directory):
+    records = records_for(directory)
     parents = {parent for record in records.values() for parent in record["parents"]}
     dependencies = parents | {parent for record in records.values() for parent in record["depends"]}
     missing = sorted(dependencies - records.keys())
@@ -142,6 +152,13 @@ def verify_sources(root=ROOT):
     if cloud_manifest.exists() or (root / CLOUD_TREE).exists():
         count += verify_manifest(root, cloud_manifest.name, (CLOUD_TREE,) + SHARED_INPUTS)
         profiles["healthcare_cloud"] = graph(root / CLOUD_TREE)
+    from .evolution import lineage
+    for workspace, tree in (('healthcare', LOCAL_TREES[0]), ('life', LOCAL_TREES[2]), ('healthcare', CLOUD_TREE)):
+        if (root/tree).is_dir():
+            lineage(workspace, root/tree)
+    if (root/CLOUD_TREE).is_dir():
+        if lineage('healthcare', root/LOCAL_TREES[0]) != lineage('healthcare', root/CLOUD_TREE):
+            raise ValueError('Divergent Healthcare application expansion histories.')
     return {"source_integrity": "verified", "verified_file_count": count, "histories": profiles}
 
 

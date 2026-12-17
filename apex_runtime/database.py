@@ -64,7 +64,8 @@ def source_digest(workspace):
     if workspace=='life':paths+=list((root.parent/'migrations/schema').glob('*.sql'))
     paths += sorted((ROOT/'apex_runtime').glob('*_0327.py'))
     paths += [ROOT/"apex_runtime/signal_schema_0330.py",ROOT/"apex_runtime/notification_schema_0337.py"]
-    paths += [ROOT/'apex_runtime/database.py', ROOT/'apex_runtime/migration_integrity.py']
+    paths += [ROOT/'apex_runtime'/name for name in ('database.py','migration_integrity.py',
+        'evolution.py','proof.py','overlap.py','release.py')]
     paths += list((root.parent/'tools').glob('*.py'))
     for path in sorted(paths):
         h.update(str(path.relative_to(ROOT)).encode());h.update(path.read_bytes())
@@ -230,7 +231,7 @@ def status(workspace, app=None):
     with app.app_context():
         db=app.extensions['sqlalchemy']
         with db.engine.connect() as c:
-            c.execute(text('SET TRANSACTION READ ONLY'))
+            c.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY'))
             info=dict(c.execute(text('SELECT current_database() AS database, current_user AS username, inet_server_addr()::text AS server_address, inet_server_port() AS server_port')).mappings().one())
             names=set(c.scalars(text("SELECT tablename FROM pg_tables WHERE schemaname='public'")))
             version='alembic_version' if workspace=='healthcare' else 'alembic_version_life'
@@ -250,32 +251,57 @@ def status(workspace, app=None):
             if workspace=='life' and identity is None and names-{version}:
                 raise ValueError('Life initial migration requires an empty database, or an existing verified Life identity.')
             heads=scripts.get_heads()
-            for revision in revisions:
-                if not revision or scripts.get_revision(revision) is None:
-                    raise ValueError('The target has an invalid migration revision.')
-            if len(revisions)>1 or len(heads)!=1:raise ValueError('Unexpected migration branch; reconcile the lineage first.')
-            pending=[r.revision for r in scripts.iterate_revisions(heads,revisions or 'base')][::-1]
-            schema_problems = _revision_schema_problems(c, scripts, revisions, pending, workspace)
-            from .overlap import PRIOR, TARGET, capabilities, compatible
-            previous = revisions == [PRIOR[workspace]] and pending == [TARGET[workspace]]
-            if compatible(workspace, revisions, pending, True):
+            # Never pass an unknown database label to Alembic's prefix
+            # resolver. It can only be a verified forward-compatible rollback.
+            from .evolution import additions, plan
+            from .overlap import capabilities
+            from .proof import accepts
+            chain = plan(workspace)[0]
+            if len(revisions)>1 or heads!=[chain[-1]]:
+                raise ValueError('Unexpected migration branch. Reconcile the lineage first.')
+            current = revisions[0] if revisions else None
+            history = {r.revision for r in scripts.walk_revisions()}
+            ahead = bool(revisions and current not in history)
+            active = current in chain or ahead
+            if active:
+                pending = [] if ahead else list(chain[chain.index(current)+1:])
                 cap = c.execute(capabilities(workspace)).one()
-                if not cap.base_ok or (not previous and not cap.new_ok):
-                    schema_problems.append('Missing required ledger, notification or stock adjustment capabilities.')
-            access_schema = _access_schema_report(c, workspace, names, [] if previous else pending)
+                if (cap.heads != revisions or not identity or cap.identity != identity['instance_id']
+                        or not accepts(workspace,cap,allow_pending=True)):
+                    raise ValueError('Unverified database revision or missing ledger, notification, inventory or delivery capability.')
+                # Snapshot consistency and exact predecessor checks include
+                # every pending addition when jumping multiple releases.
+                schema_problems = [] if ahead else _revision_schema_problems(c,scripts,revisions,pending,workspace)
+                extra_tables,extra_columns,extra_indexes = additions(workspace,pending)
+            else:
+                # Preserve the separately reviewed local initialization route.
+                # This path is never authorized by the production gate.
+                pending=[r.revision for r in scripts.iterate_revisions(heads,revisions or 'base')][::-1]
+                schema_problems = _revision_schema_problems(c,scripts,revisions,pending,workspace)
+                extra_tables,extra_columns,extra_indexes = set(),set(),set()
+            access_schema = _access_schema_report(c, workspace, names, [] if active else pending)
             schema_problems = sorted(set(schema_problems + access_schema['problems']))
             schema_fingerprint = _schema_fingerprint(c)
             columns={}
             for row in c.execute(text("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema='public'")):
                 columns.setdefault(row.table_name,set()).add(row.column_name)
+            if active and pending:
+                collisions = extra_tables.intersection(columns)
+                collisions.update(f'{t}.{col}' for t,col in extra_columns if col in columns.get(t,set()))
+                if extra_indexes:
+                    collisions.update(extra_indexes.intersection(c.scalars(text(
+                        "SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace"))))
+                if collisions:
+                    schema_problems.append('Objects already exist before their migration: ' + ', '.join(sorted(collisions)[:5]))
             excluded={'federation_auth_codes','federation_login_sessions'} if workspace=='life' else {n for n in db.metadata.tables if n.startswith('life_')}
             missing=[]
-            if previous:excluded.update({"stock_adjustment_requests","stock_adjustment_lines"})
-            if previous or not pending:
+            if active or not pending:
                 for name,table in db.metadata.tables.items():
-                    if name in excluded:continue
+                    if name in excluded or name in extra_tables:continue
                     for column in table.columns:
+                        if (name,column.name) in extra_columns:continue
                         if column.name not in columns.get(name,set()):missing.append(f'{name}.{column.name}')
+
             cutover=False
             if workspace=='life' and 'life_factory_cutover' in names:
                 cutover=bool(c.scalar(text('SELECT EXISTS(SELECT 1 FROM life_factory_cutover WHERE id=1)')))
@@ -285,7 +311,7 @@ def status(workspace, app=None):
     return {'format':155,'workspace':workspace,**info,'identity':identity,'revisions':revisions,'source_heads':heads,
             'migration_profile':source['profile'],'revision_count':source['revision_count'],
             'source_integrity':source['source_integrity'],
-            'pending':pending,'missing_columns':sorted(missing),'source_digest':source['source_digest'],
+            'online_contract':active, 'verified_ahead':ahead, 'pending':pending,'missing_columns':sorted(missing),'source_digest':source['source_digest'],
             'schema_fingerprint':schema_fingerprint,'schema_problems':schema_problems,'user_access_schema':access_schema,
             'factory_cutover_verified':cutover if workspace=='life' else None,
             'schema_ready':not pending and not missing and not schema_problems and identity is not None}
@@ -302,7 +328,107 @@ def preview(workspace, path):
     return manifest
 
 
-def apply(workspace,path,confirmation,expected_database,allow_remote=False):
+def _claim_ddl_window(connection, workspace, revision):
+    """Try a short lock window without forming a blocking queue behind users."""
+    from .evolution import INVENTORY, NOTES, additions
+    tables,columns,_ = additions(workspace,[revision])
+    alter = {table for table,_ in columns} - tables
+    # Existing FK targets / trigger hosts for the frozen multi-statement SQL.
+    # Read traffic may continue on these targets. A conflicting writer wins.
+    share = {
+        INVENTORY['healthcare']: {'items','users','inventory_receipts','inventory_receipt_locations',
+            'locations','warehouses','stock_activities','sales_areas','hospitals','operations_order_lines'},
+        NOTES: {'celiac_hospitals','sales_areas','operations_orders','users','invoices','invoice_lines',
+                'operations_order_lines','items','transfer_outs','customer_delivery_coverages'},
+    }.get(revision,set())
+    for group,mode in ((share,'SHARE ROW EXCLUSIVE'),(alter,'ACCESS EXCLUSIVE')):
+        if group:
+            names = ','.join('public.'+connection.dialect.identifier_preparer.quote(name)
+                             for name in sorted(group))
+            connection.exec_driver_sql(f'LOCK TABLE {names} IN {mode} MODE NOWAIT')
+
+
+
+def _upgrade_online(workspace, connection, cfg, report):
+    """Never expose an unverified head, including between two pending steps."""
+    from .overlap import capabilities
+    from .proof import accepts, publish, VERSION
+    from .evolution import plan
+    from .configuration import production
+    cfg.attributes['connection']=connection
+    chain=plan(workspace)[0]
+    identity=report['identity']['instance_id']
+    peer=report['user_access_schema']['peer_instance']
+    scripts=ScriptDirectory.from_config(cfg)
+    from sqlalchemy.exc import DBAPIError
+    from time import monotonic, sleep
+    def verify_coordinator():
+        # An interrupted PRE_DEPLOY process must not leave an orphan CLI
+        # advancing more revisions. PostgreSQL owns the lifetime of the lease.
+        if production():
+            from .configuration import boolean_setting
+            if (not boolean_setting('APEX_AUTO_MIGRATE',False)
+                    or not connection.scalar(text("""
+                    SELECT EXISTS (SELECT FROM pg_locks l
+                      JOIN pg_stat_activity a ON a.pid=l.pid AND a.datid=l.database
+                      WHERE l.locktype='advisory' AND l.granted AND l.mode='ExclusiveLock'
+                        AND l.classid=337 AND l.objid=20261217 AND l.objsubid=2
+                        AND a.datname=current_database() AND a.usename=current_user
+                        AND a.application_name='apex-migration-coordinator' AND a.pid=:coordinator)
+                    """),{'coordinator':cfg.attributes.get('coordinator',0)})):
+                raise ValueError('No active paired PRE_DEPLOY coordinator for this database.')
+
+    def apply_one(revision):
+        parent=chain[chain.index(revision)-1]
+        with connection.begin():
+            connection.exec_driver_sql("SET LOCAL lock_timeout='4s'")
+            connection.exec_driver_sql("SET LOCAL statement_timeout='90s'")
+            connection.exec_driver_sql(f"SELECT version_num FROM public.{VERSION[workspace]} FOR UPDATE")
+            def read(expected):
+                row = connection.execute(capabilities(workspace)).one()
+                if not (row.dbname == report['database'] and row.workspace == workspace
+                        and row.identity == identity and row.heads == [expected] and row.peer == peer
+                        and (not production() or (row.peers == 1 and peer and peer != identity))):
+                    raise ValueError('Database identity, pairing or version changed while applying the approved path.')
+                return row
+            verify_coordinator()
+            before = read(parent)
+            if not accepts(workspace,before,allow_pending=True):
+                raise ValueError('The predecessor contract changed before upgrade.')
+            problems = _revision_schema_problems(connection,scripts,[parent],[revision],workspace)
+            if problems:
+                raise ValueError('Predecessor precheck failed for '+revision)
+            _claim_ddl_window(connection,workspace,revision)
+            connection.exec_driver_sql("SET LOCAL lock_timeout='150ms'")
+            connection.exec_driver_sql("SET LOCAL statement_timeout='4s'")
+            command.upgrade(cfg,revision)
+            after=read(revision)
+            if (not accepts(workspace,after,allow_pending=True,signing=True)
+                    or _revision_schema_problems(connection,scripts,[revision],[],workspace)):
+                raise ValueError('Schema contract failed before commit for '+revision)
+            publish(connection,after)
+            if not accepts(workspace,read(revision),allow_pending=True):
+                raise ValueError('Schema ancestry verification failed before commit.')
+            verify_coordinator()
+
+
+
+    for revision in report['pending']:
+        end = monotonic()+4.0
+        while True:
+            try:
+                apply_one(revision)
+                break
+            except DBAPIError as error:
+                if getattr(error.orig,'sqlstate',None) != '55P03':
+                    raise
+                if monotonic() >= end:
+                    raise ValueError(f'{workspace} is busy. No changes committed for {revision}. Retry this deployment.') from None
+                # The transaction and ALL its table locks have been released.
+                sleep(.18)
+
+
+def apply(workspace,path,confirmation,expected_database,allow_remote=False,coordinator=None):
     manifest=json.loads(Path(path).read_text(encoding='utf-8-sig'))
     report=manifest['review']
     if manifest.get('sha256')!=digest(report) or confirmation!=manifest['sha256']:
@@ -327,6 +453,7 @@ def apply(workspace,path,confirmation,expected_database,allow_remote=False):
     with app.app_context():
         cfg=migration_config(workspace)
         cfg.attributes['apex_reviewed_target']=expected_database
+        cfg.attributes['coordinator']=coordinator
         with app.extensions['sqlalchemy'].engine.connect() as lock:
             if lock.scalar(text('SELECT current_database()'))!=expected_database:
                 raise ValueError('The connected migration database changed after review.')
@@ -336,8 +463,11 @@ def apply(workspace,path,confirmation,expected_database,allow_remote=False):
             try:
                 if status(workspace,app)!=report:
                     raise ValueError('Database/source changed while acquiring the migration lock. Review a fresh preview.')
-                if workspace=='healthcare':cfg.attributes['connection']=lock
-                command.upgrade(cfg,'head')
+                if report['online_contract']:
+                    _upgrade_online(workspace,lock,cfg,report)
+                else:
+                    if workspace=='healthcare':cfg.attributes['connection']=lock
+                    command.upgrade(cfg,'head')
             finally:
                 lock.rollback()
                 lock.execute(text("SELECT pg_advisory_unlock(hashtext('apex_reviewed_migration'))"))
@@ -355,6 +485,7 @@ def main(argv=None):
     parser.add_argument('--confirm')
     parser.add_argument('--expected-database')
     parser.add_argument('--allow-remote',action='store_true')
+    parser.add_argument('--coordinator',type=int,help=argparse.SUPPRESS)
     args=parser.parse_args(argv)
     try:
         if args.command=='preview':
@@ -362,7 +493,7 @@ def main(argv=None):
             result=preview(args.workspace,args.file)
         elif args.command=='apply':
             if not (args.file and args.confirm and args.expected_database):parser.error('apply requires --file, --confirm and --expected-database')
-            result=apply(args.workspace,args.file,args.confirm,args.expected_database,args.allow_remote)
+            result=apply(args.workspace,args.file,args.confirm,args.expected_database,args.allow_remote,args.coordinator)
         else:result=status(args.workspace)
         print(json.dumps(result,indent=2))
         if args.command in {'check','verify'} and not result['schema_ready']:return 3

@@ -132,7 +132,7 @@ def workspace_config(workspace):
         'SQLALCHEMY_ENGINE_OPTIONS': {
             'poolclass': MeasuredPool, 'pool_size': pool_size, 'max_overflow': bounded('DB_MAX_OVERFLOW', 1, 10),
             'pool_timeout': bounded('DB_POOL_TIMEOUT', 5, 120, minimum=1), 'pool_recycle': 1800, 'pool_pre_ping': True,
-            'connect_args': {'connect_timeout': bounded('DB_CONNECT_TIMEOUT', 5, 30, minimum=1), 'application_name': f'apex_gen2_{workspace}'},
+            'connect_args': {'connect_timeout': bounded('DB_CONNECT_TIMEOUT', 5, 30, minimum=1), 'application_name': f'apex_gen2_{workspace}:expand1'},
         },
         'APEX_COMBINED': True,
         'APPLICATION_ROOT': '/life' if workspace == 'life' else '/',

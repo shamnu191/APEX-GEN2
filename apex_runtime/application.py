@@ -51,10 +51,10 @@ class CombinedApplication:
             return Response('APEX GEN2\n', content_type='text/plain')(environ, start_response)
         if environ.get('PATH_INFO') == '/readyz':
             from .readiness import databases_ready
-            from .overlap import stage
+            from .release import BUILD
             ready = databases_ready(self.applications)
             return Response('Ready\n' if ready else 'Not Ready\n', status=200 if ready else 503,
-                            content_type='text/plain', headers={'Cache-Control': 'no-store','X-APEX-Rollout': '0343-' + stage()})(environ, start_response)
+                            content_type='text/plain', headers={'Cache-Control': 'no-store','X-APEX-Rollout': BUILD, 'X-APEX-Schema-Protocol': 'expand-v1'})(environ, start_response)
         # Public callers cannot access infrastructure administration/API methods.
         # All legitimate calls use the authenticated in-process boundary above.
         path = environ.get('PATH_INFO', '')

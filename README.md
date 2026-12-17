@@ -1,4 +1,8 @@
-# APEX GEN2 0343
+# APEX GEN2 0343 compatibility application
+
+**First push · 0343 compatibility only.** This package retains the 0343 application and both existing database revisions. Wait for this deployment to become Active and for the original strict workers to terminate before publishing the full upgrade.
+
+Keep the installed Stage 2 App Spec and current worker count. Read the [deployment and recovery instructions](DIGITALOCEAN_DEPLOY.md) and [release verification](docs/RELEASE_0343_COMPAT.md) before publishing.
 
 **Sierra Healthcare → Warehouse → Delivery Requests → Celiac → Pending → Download Excel** now separates requested and proposed items and quantities. Read the [0343 export guide and verification results](docs/RELEASE_0343.md).
 
@@ -10,13 +14,12 @@ Use **+** for a separate Home tab. Ordinary navigation stays in the current tab.
 
 Sierra Healthcare and Sierra Life use the original data loading animation during navigation, register preparation and foreground data reads. The browser document now declares the APEX icon at both workspace paths. Already open tabs still switch instantly. See [0339 changes and verification limits](docs/RELEASE_0339.md).
 
-**Read the [deployment instructions](DIGITALOCEAN_DEPLOY.md) before updating DigitalOcean.** No migration is needed from a fully deployed 0337, 0338, 0339, 0340, 0341 or 0342 release. If upgrading from 0336, deploy the compatibility stage first, verify all strict workers have drained, then run the release migration job. Use the packaged App Spec merge tool to retain the existing deployment settings.
 
 [Release notes, acceptance results and limits](docs/RELEASE_0337.md) cover Life visibility, action notifications, RGR proformas, deployment checks, Healthcare receipts, approved adjustments and removal protection. The standard local application launcher is unchanged. Keep your original root .env and correct migration profile. Update the requirements and back up both databases before a local offline upgrade.
 
 ## Earlier version notes
 
-The following entries refer to their original versions. Follow the 0343 instructions above for the current build.
+The following entries refer to their original versions. Use only the current deployment and recovery instructions at the top of this file.
 
 # APEX GEN2 0334
 

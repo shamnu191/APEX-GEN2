@@ -10,6 +10,12 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'docs/RELEASE_0343_COMPAT.md',
+    'apex_runtime/evolution.py','apex_runtime/proof.py','apex_runtime/release.py',
+    'apex_runtime/database.py','apex_runtime/migration_integrity.py','apex_runtime/readiness.py',
+    'apex_runtime/configuration.py','apex_runtime/application.py','apex_runtime/intercompany_signal.py',
+    '.gitattributes','README.md','START_HERE.md',
+    'apex_runtime/rollback_protection.py',
     'deploy/app.yaml','deploy/app_spec.py','deploy/app_spec.schema.json','deploy/predeploy_gate.py',
     'DIGITALOCEAN_DEPLOY.md','docs/RELEASE_0337.md','docs/RELEASE_0338.md','docs/RELEASE_0339.md','docs/RELEASE_0340.md','docs/RELEASE_0341.md',
     'docs/RELEASE_0342.md','docs/RELEASE_0343.md',

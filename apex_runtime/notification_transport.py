@@ -131,7 +131,7 @@ class Hub:
             from .notification_state import module
             engine = module('extensions', workspace).db.engine
             self.args, self.params = engine.dialect.create_connect_args(engine.url)
-        self.params.update(autocommit=True, application_name='apex_actions_' + workspace)
+        self.params.update(autocommit=True, application_name='apex_actions_' + workspace + ':expand1')
         self.params.setdefault('connect_timeout',5)
         self.thread = threading.Thread(target=self.run,daemon=True,name='apex-actions-' + workspace)
         self.thread.start()

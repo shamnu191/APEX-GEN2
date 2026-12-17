@@ -74,7 +74,7 @@ def _listener(engine, workspace):
     # A dedicated autocommit session is essential for LISTEN. It never serves
     # queries on behalf of a user or executes business operations.
     args, params = engine.dialect.create_connect_args(engine.url)
-    params.update(application_name='apex_signal_' + workspace, autocommit=True)
+    params.update(application_name='apex_signal_' + workspace + ':expand1', autocommit=True)
     params.setdefault('connect_timeout', 5)
     conn = psycopg.connect(*args, **params)
     try:

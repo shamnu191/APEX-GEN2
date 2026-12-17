@@ -10,7 +10,10 @@ from sqlalchemy import event
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from werkzeug.exceptions import ServiceUnavailable
 from .database import migration_config
-from .overlap import TARGET, PRIOR, stage, capabilities
+from .overlap import capabilities
+from .evolution import plan
+from .proof import accepts
+from .release import BUILD
 from .configuration import production
 
 # Start renewal with 10 s left on the original positive lease. A transient
@@ -28,11 +31,10 @@ class SchemaCheck:
             self.engine = app.extensions['sqlalchemy'].engine
         self.database = os.getenv('HEALTHCARE_EXPECTED_DATABASE' if workspace == 'healthcare'
                                   else 'LIFE_EXPECTED_DATABASE') or self.engine.url.database
-        self.peer = None
-        self.bridge = stage() == 'bridge'
-        if head != TARGET[workspace]:
+        self.peer = self.observed = None
+        if head != plan(workspace)[0][-1]:
             raise ValueError('Unreviewed migration head in release.')
-        self.key = ('0337', workspace, self.database, head, id(self.engine))
+        self.key = (BUILD, workspace, self.database, head, id(self.engine))
         self.lock = Lock()
         self.generation = self.until = self.retry = 0
         self.job = self.instance = None
@@ -58,11 +60,10 @@ class SchemaCheck:
             with self.engine.connect() as conn:
                 conn.exec_driver_sql("SET LOCAL statement_timeout = '1200ms'")
                 row = conn.execute(capabilities(self.workspace)).one()
-                schema = ((row.heads == [self.head] and row.new_ok) or
-                          (self.bridge and row.heads == [PRIOR[self.workspace]]))
+                schema = accepts(self.workspace, row)
                 paired = row.peers == 1 and row.peer and row.peer != row.identity
                 if (row.dbname == self.database and row.workspace == self.workspace and
-                        schema and row.base_ok and (paired or not production())):
+                        schema and (paired or not production())):
                     verified = str(UUID(row.identity))
         except Exception as error:
             code = getattr(getattr(error, 'orig', None), 'sqlstate', '')
@@ -76,6 +77,7 @@ class SchemaCheck:
                       and (self.instance is None or (self.instance == verified and self.peer == row.peer)))
                 if ok:
                     self.instance = verified
+                    self.observed = row.heads[0]
                     self.peer = row.peer
                     self.until, self.retry = now + LEASE, 0
                 elif (generation == self.generation and self.until > now and
@@ -118,6 +120,8 @@ class SchemaCheck:
 
 def install(app, workspace):
     expected = ScriptDirectory.from_config(migration_config(workspace)).get_current_head()
+    from .rollback_protection import install as protect_advanced_rows
+    protect_advanced_rows(workspace)
     app.extensions['apex_schema_head'] = expected
     check = app.extensions['apex_schema_check'] = SchemaCheck(app, workspace, expected)
 

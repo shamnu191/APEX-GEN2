@@ -2,8 +2,8 @@
 import os
 from sqlalchemy import text
 
-PRIOR = {'healthcare': '20261215_0330_sync', 'life': 'life_0048_qa_0334'}
-TARGET = {'healthcare': '20261217_0337_adjust', 'life': 'life_0049_adjust'}
+from .evolution import plan
+from .proof import VERSION
 
 
 def stage():
@@ -13,15 +13,40 @@ def stage():
     return value
 
 
-def compatible(workspace, revisions, pending, allow_prior=False):
-    if revisions == [TARGET[workspace]] and not pending:
-        return True
-    return bool(allow_prior and revisions == [PRIOR[workspace]] and pending == [TARGET[workspace]])
+def expansion_checks(workspace):
+    # Identifiers have already passed the literal source policy. Report the
+    # specific missing step so an earlier, valid prefix can still be inspected.
+    _, changes, fingerprints = plan(workspace)
+    checks = []
+    for revision in fingerprints:
+        tables, columns, indexes = changes[revision]
+        required = []
+        for table in sorted(tables):
+            required.append(f"""EXISTS (SELECT FROM pg_attribute a JOIN pg_index i
+                ON i.indrelid=a.attrelid AND i.indisprimary AND i.indnkeyatts=1 AND i.indkey[0]=a.attnum
+                WHERE a.attrelid=to_regclass('public.{table}') AND a.attname='id'
+                AND a.atttypid='bigint'::regtype AND NOT a.attisdropped)""")
+            required.append(f"""NOT EXISTS (SELECT FROM pg_constraint fk
+                JOIN pg_attribute a ON a.attrelid=fk.conrelid AND a.attnum=ANY(fk.conkey)
+                JOIN pg_attribute b ON b.attrelid=fk.confrelid AND b.attnum=ANY(fk.confkey)
+                WHERE fk.contype='f' AND fk.conrelid=to_regclass('public.{table}')
+                AND b.atttypid='bigint'::regtype AND a.atttypid<>'bigint'::regtype)""")
+        for table,col in sorted(columns):
+            nullable = '' if table in tables else ' AND NOT attnotnull AND NOT atthasdef'
+            required.append(f"""EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.{table}')
+                AND attname='{col}' AND NOT attisdropped{nullable})""")
+        for index in sorted(indexes):
+            required.append(f"""EXISTS (SELECT FROM pg_index WHERE indexrelid=to_regclass('public.{index}')
+                AND indisvalid AND indisready)""")
+        checks.append(f"CASE WHEN NOT ({' AND '.join(required)}) THEN '{revision}'::text END")
+    return 'array_remove(ARRAY[' + ','.join(checks) + ']::text[],NULL)' if checks else 'ARRAY[]::text[]'
+
 
 
 def capabilities(workspace):
     """One statement snapshot, including the transactional DDL and version row."""
-    version = 'alembic_version' if workspace == 'healthcare' else 'alembic_version_life'
+    version = VERSION[workspace]
+    opposite = VERSION['life' if workspace=='healthcare' else 'healthcare']
     expected = [('notifications', 'apex_action_signal_0337'), ('users', 'apex_account_signal_0337'),
                 ('stock_adjustment_lines', 'apx_adjustment_post_0337')]
     if workspace == 'healthcare':
@@ -34,10 +59,37 @@ def capabilities(workspace):
         expected += [('flow_delivery_request','apex_dispatch_signal_0337'),
                      ('flow_delivery_fulfillment','apex_fulfill_signal_0337')]
     # All identifiers and values in the statement are fixed application constants.
+    required = [('stock_adjustment_requests','remarks','text')]
+    if workspace == 'healthcare':
+        required += [('delivery_requests','celiac_hospital_id','bigint'),
+                     ('delivery_requests','celiac_internal_po','varchar'),
+                     ('celiac_hospitals','area_id','bigint'),
+                     ('celiac_request_po_lines','delivery_request_id','bigint'),
+                     ('celiac_request_po_lines','operations_entry_id','bigint'),
+                     ('celiac_request_po_lines','item_id','bigint'),
+                     ('damage_sample_requests','approver_id','bigint'),
+                     ('damage_sample_requests','serial_number','text'),
+                     ('damage_sample_lines','stock_activity_id','bigint'),
+                     ('damage_sample_lines','position_id','bigint')]
+    attributes = ','.join(f"('public.{table}','{column}','{kind}')" for table,column,kind in required)
+    trigger_ok = ("EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.damage_sample_lines') "
+                  "AND tgname='apx_damage_sample_post_0344' AND tgenabled IN ('O','A'))"
+                  if workspace == 'healthcare' else 'TRUE')
+    note_check = ("EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('public.customer_delivery_coverages') AND tgname='apx_celiac_event_0345' AND tgenabled IN ('O','A')) AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.delivery_requests') AND attname='celiac_note_id' AND atttypid='bigint'::regtype AND NOT attisdropped) AND " + " AND ".join("to_regclass('public." + table + "') IS NOT NULL" for table in ('celiac_notes','celiac_note_invoices','celiac_note_lines','celiac_note_events','celiac_note_quantities')) if workspace=='healthcare' else 'TRUE')
+    if workspace=='healthcare':
+        note_check += """ AND EXISTS (SELECT FROM pg_constraint WHERE conrelid=to_regclass('public.delivery_requests')
+          AND conname='ck_delivery_requests_celiac_fields' AND convalidated
+          AND pg_get_constraintdef(oid) LIKE '%celiac_note_id%')
+          AND EXISTS (SELECT FROM pg_index WHERE indexrelid=to_regclass('public.uq_celiac_attachment') AND indisvalid AND indisunique)
+          AND EXISTS (SELECT FROM pg_proc WHERE oid=to_regprocedure('public.apex_celiac_box_required()')
+                      AND prosrc LIKE '%celiac_note_id%')"""
     signals = ','.join(f"('public.{table}','{trigger}')" for table,trigger in expected)
     return text(f"""
     SELECT current_database() AS dbname, workspace, instance_id::text AS identity,
       (SELECT array_agg(version_num) FROM public.{version}) AS heads,
+      to_regclass('public.{opposite}') IS NULL AS exclusive_history,
+      obj_description('public.{version}'::regclass,'pg_class') AS evidence,
+      {expansion_checks(workspace)} AS missing_expansions,
       (SELECT instance_id::text FROM public.intercompany_peers WHERE workspace=:opposite) AS peer,
       (SELECT count(*) FROM public.intercompany_peers) AS peers,
       to_regprocedure('public.apx_ledger_0327(bigint[])') IS NOT NULL
@@ -45,8 +97,8 @@ def capabilities(workspace):
         AND to_regclass('public.intercompany_inbox') IS NOT NULL
         AND to_regclass('public.stock_position_balances') IS NOT NULL
         AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.notifications'::regclass
-          AND attname='action_pending' AND NOT attisdropped) AS base_ok,
-      to_regclass('public.stock_adjustment_requests') IS NOT NULL
+          AND attname='action_pending' AND NOT attisdropped)
+        AND to_regclass('public.stock_adjustment_requests') IS NOT NULL
         AND to_regclass('public.stock_adjustment_lines') IS NOT NULL
         AND (SELECT count(*) FROM pg_attribute WHERE attrelid=to_regclass('public.stock_adjustment_lines')
              AND attname IN ('adjustment_id','position_id','stock_activity_id','change_qty','after_qty')
@@ -55,6 +107,11 @@ def capabilities(workspace):
                    AND prosrc LIKE '%STOCK_ADJUSTMENT%')
         AND NOT EXISTS (SELECT 1 FROM (VALUES {signals}) AS s(tbl,trg)
           WHERE NOT EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass(s.tbl)
-            AND tgname=s.trg AND tgenabled IN ('O','A'))) AS new_ok
-    FROM public.apex_database_identity WHERE id=1
+            AND tgname=s.trg AND tgenabled IN ('O','A'))) AS base_ok,
+      {trigger_ok} AND NOT EXISTS (
+          SELECT FROM (VALUES {attributes}) AS m(tbl, col, typ)
+           WHERE NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass(m.tbl)
+             AND attname=m.col AND atttypid=m.typ::regtype AND NOT attisdropped)
+      ) AS prior_ok, {note_check} AS new_ok
+    FROM public.apex_database_identity WHERE id=1 AND (SELECT count(*) FROM public.apex_database_identity)=1
     """).bindparams(opposite='life' if workspace=='healthcare' else 'healthcare')

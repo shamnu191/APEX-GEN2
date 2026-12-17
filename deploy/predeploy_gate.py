@@ -7,7 +7,7 @@ history transfer is performed here.
 
 Reciprocal pairing is checked read-only from the two existing status reports.
 Production requires reciprocal pairing at startup and before either migration.
-The bridge stage permits only the specific predecessor and target contracts.
+The existing Stage 2 command handles compatibility, expansion and code rollback.
 """
 from __future__ import annotations
 
@@ -161,21 +161,60 @@ def _validate_pair(reports, *, require_expected_names, require_schema_contract=T
 def _serialize(stack):
     import psycopg
     from apex_runtime.configuration import database_url
+    sessions = {}
     # Component-private session locks cover BOTH reviews, both independent
     # Alembic commits, and verification. No DDL transaction spans databases.
     for workspace in WORKSPACES:
         target=database_url(workspace).set(drivername='postgresql')
         conn=stack.enter_context(psycopg.connect(target.render_as_string(hide_password=False),
                         autocommit=True,connect_timeout=5,application_name='apex-migration-coordinator'))
+        sessions[workspace] = conn
         if not conn.execute('SELECT pg_try_advisory_lock(337, 20261217)').fetchone()[0]:
             raise GateError('Another paired migration is running. Retry after it completes.')
 
+    return sessions
+
+
+def _serving_protocol(sessions, reports):
+    """A live guard on the original strict -> compatible handoff.
+
+    Reuse the existing dedicated action listeners. Session names are a rollout
+    safety interlock only. All cryptographic and structural checks still apply.
+    Fail before DDL if a strict worker is visible in either database.
+    """
+    from apex_runtime.evolution import BASE
+    for workspace, conn in sessions.items():
+        report = reports[workspace]
+        if conn.info.dbname != report['database']:
+            raise GateError('Coordinator target differs from the reviewed database.')
+        current = conn.execute("""SELECT instance_id::text FROM public.apex_database_identity
+                WHERE id=1 AND workspace=%s""", (workspace,)).fetchone()
+        if not current or current[0] != report['identity']['instance_id']:
+            raise GateError('Deployment coordinator identity changed.')
+        legacy = ['apex_'+role+'_'+workspace for role in ('actions','signal','gen2')]
+        old, online = conn.execute("""
+            SELECT count(*) FILTER (WHERE application_name=ANY(%s)),
+                   count(*) FILTER (WHERE application_name=%s)
+            FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
+            """, (legacy,legacy[0]+':expand1')).fetchone()
+        if old:
+            raise GateError(f'{workspace}: strict APEX sessions still connected. Keep the compatibility release serving until they drain.')
+        if report['revisions']==[BASE[workspace]] and not online:
+            raise GateError(f'{workspace}: cannot see the serving compatibility listener. Deploy the compatibility application first and verify direct database connectivity.')
+
 
 def _contracts(reports, allow_prior):
-    from apex_runtime.overlap import compatible
+    from apex_runtime.evolution import check_plan
     for key, report in reports.items():
-        if not compatible(key, report['revisions'], report['pending'], allow_prior) or not report['identity']:
-            raise GateError(f'{key} is outside the reviewed upgrade window or has no identity.')
+        revisions = report['revisions']
+        if (not report.get('online_contract') or not report.get('identity')
+                or len(revisions)!=1 or len(report['source_heads'])!=1
+                or not check_plan(key, revisions[0], report['pending'], report['source_heads'][0],
+                                  report.get('verified_ahead'))
+                or (report['pending'] and not allow_prior)):
+            raise GateError(f'{key} is outside the verified upgrade path or has pending migrations.')
+    if any(r['pending'] for r in reports.values()) and any(r.get('verified_ahead') for r in reports.values()):
+        raise GateError('A rollback build may not apply pending migrations to the other database.')
     if not reports['life'].get('factory_cutover_verified'):
         raise GateError('Life history transition must already be verified.')
     if not _pairing_diagnostics(reports)['ready']:
@@ -264,33 +303,36 @@ def main(argv=None):
         from apex_runtime.configuration import production, boolean_setting, validate_targets
         from apex_runtime.database import digest, validate_source_integrity
 
+        from apex_runtime.release import BUILD, COMPATIBILITY_ONLY
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
         if args.source_only:
-            print(json.dumps({"build": "0343", "sources": sources}, indent=2))
+            print(json.dumps({"build": BUILD, "sources": sources}, indent=2))
             return 0
         from apex_runtime.overlap import stage
-        bridge = stage() == 'bridge'
-        strict = args.require_pairing or (production() and not args.audit)
+        if stage() != 'release':
+            raise GateError('Use the existing Stage 2 service and PRE_DEPLOY commands.')
+        strict = args.require_pairing or args.migrate or (production() and not args.audit)
         validate_targets()
-        if args.migrate and bridge:
-            raise GateError("The bridge is read-only. Leave the database revisions unchanged.")
         if production() and not args.migrate and boolean_setting('APEX_AUTO_MIGRATE',False):
             raise GateError('APEX_AUTO_MIGRATE must be false outside the migration job.')
-        if args.migrate and not boolean_setting("APEX_AUTO_MIGRATE", False):
+        if args.migrate and not boolean_setting("APEX_AUTO_MIGRATE",False):
             raise GateError("Only the enabled PRE_DEPLOY job may migrate.")
         if args.migrate:
-            if production() and os.getenv('APEX_ROLLOUT_STAGE')!='release':
-                raise GateError('Set an explicit release stage after the bridge has drained all strict workers.')
-            _serialize(stack)
+            sessions = _serialize(stack)
         # No writes occur until BOTH independent database reports pass.
         reports = {workspace: _cli(workspace, "status") for workspace in WORKSPACES}
         _validate_pair(reports, require_expected_names=args.migrate or (production() and not args.audit),
                        require_schema_contract=not args.audit)
         if strict:
-            _contracts(reports, args.migrate or bridge)
+            _contracts(reports, args.migrate or args.audit)
         if args.migrate:
-            if production() and any(r['pending'] for r in reports.values()) and os.getenv('APEX_BRIDGE_DRAINED')!='0337':
-                raise GateError('Verify all strict 0336 workers have drained before enabling the release job.')
+            pending = any(r['pending'] for r in reports.values())
+            if pending and COMPATIBILITY_ONLY:
+                raise GateError('This compatibility package cannot migrate either workspace.')
+            if not pending:
+                print('Both workspace contracts verified. No schema changes.', file=sys.stderr, flush=True)
+            if pending and production():
+                _serving_protocol(sessions,reports)
             if production() and not reports['healthcare'].get('revisions'):
                 raise GateError(
                     'The existing production Healthcare database has no applied revision. '
@@ -303,23 +345,29 @@ def main(argv=None):
                     report = reports[workspace]
                     if not report.get("pending"):
                         continue
+                    if production():
+                        _serving_protocol(sessions,reports)
                     preview = {"review": report, "sha256": digest(report)}
                     path = Path(directory) / f"{workspace}.json"
                     path.write_text(json.dumps(preview, indent=2), encoding="utf-8")
                     path.chmod(0o600)
                     print(f"Applying {len(report['pending'])} reviewed forward migrations for {workspace}.", flush=True)
                     _cli(workspace, "apply", "--file", str(path), "--confirm", preview["sha256"],
-                         "--expected-database", report["database"], "--allow-remote", json_result=False)
-            reports = {workspace: _cli(workspace, "status") for workspace in WORKSPACES}
-            _validate_pair(reports, require_expected_names=True)
-            if strict:
+                         "--expected-database", report["database"], "--allow-remote",
+                         "--coordinator", str(sessions[workspace].info.backend_pid), json_result=False)
+            if pending:
+                checked = {workspace: _cli(workspace, "status") for workspace in WORKSPACES}
+                _validate_pair(checked, require_expected_names=True)
+                for key, report in checked.items():
+                    if (report['identity'] != reports[key]['identity']
+                            or report['database'] != reports[key]['database']
+                            or report['revisions'] != reports[key]['source_heads']):
+                        raise GateError(f'{key} migration did not finish at the reviewed target.')
+                reports = checked
                 _contracts(reports, False)
         if not args.audit:
-            if bridge:
-                _contracts(reports, True)
-            else:
-                _require_ready(reports)
-        result = {"build": "0343", "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
+            _require_ready(reports)
+        result = {"build": BUILD, "mode": "migrate" if args.migrate else "audit" if args.audit else "check",
                   "sources": sources, "databases": reports}
         pairing = result['user_access_pairing'] = _pairing_diagnostics(reports)
         for issue in pairing['issues']:
@@ -329,7 +377,9 @@ def main(argv=None):
         if strict and not pairing['ready']:
             print(json.dumps(result, indent=2))
             raise GateError('Reciprocal database pairing/signing verification failed. Review the reported direction and existing identity evidence; no pairing was changed.')
-        reconciliation = {workspace: _reconcile_notifications(workspace) for workspace in WORKSPACES} if args.migrate else None
+        reconcile = (args.migrate and not COMPATIBILITY_ONLY
+                     and not any(r.get('verified_ahead') for r in reports.values()))
+        reconciliation = {workspace: _reconcile_notifications(workspace) for workspace in WORKSPACES} if reconcile else None
         if reconciliation is not None:
             result['notification_reconciliation'] = reconciliation
         print(json.dumps(result, indent=2))

@@ -209,7 +209,7 @@ def sample_backend_activity(check):
                     count(*) FILTER (WHERE xact_start<now()-interval '5 seconds')
                 FROM pg_stat_activity WHERE datname=current_database()
                 AND pid<>pg_backend_pid() AND application_name IN
-                    ('apex_gen2_healthcare','apex_gen2_life')""").one()
+                    ('apex_gen2_healthcare:expand1','apex_gen2_life:expand1')""").one()
         log = check.app.logger.warning if any(counts[2:]) else check.app.logger.info
         log('apex_activity workspace=%s clients=%d active=%d idle_tx=%d lock_waits=%d '
             'long_tx=%d pool_out=%d pool_size=%d pool_overflow=%d schema_hits=%d probes=%d failures=%d',
