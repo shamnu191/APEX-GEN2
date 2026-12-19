@@ -60,6 +60,12 @@ h1,h2,h3,p{margin:0}
 .dock-tool:hover{background:#ddf4ec}
 #apexTabAdd{font-size:21px;font-weight:500;line-height:1;width:30px;height:30px}
 @media(max-width:720px){.tabdock{padding-inline:5px}.rail-arrow{width:17px}.module-tab{padding:0 3px}.tab-action{width:20px}.tab-main{font-size:11px;gap:4px}.tab-icon{width:18px;height:18px}.dock-bar-settings{margin-left:0;padding-left:4px}#hideTabsBtn{display:none}}
+:host-context(html[data-theme=dark]){--surface:#192d3b;--ink:#ebf4fa;--sub:#b6ccda;--line:#3a5364;--teal:#71d9bb;--deep:#99e7d4}
+:host-context(html[data-theme=dark]) .tabdock{background:#142632;border-color:var(--line)}
+:host-context(html[data-theme=dark]) :is(.module-tab,.dock-tool,.rail-arrow,.tab-icon){color:var(--ink);border-color:var(--line);background:#213846}
+:host-context(html[data-theme=dark]) .module-tab.active{background:#1e4944;color:#b3f8e1;border-color:#4d9e8a}
+:host-context(html[data-theme=dark]) :is(.tab-action,.tab-main){color:inherit}
+:host-context(html[data-theme=dark]) :is(.module-tab,.tab-action,.dock-tool):hover{background:#305165}
 </style>
 <nav class="tabdock" id="dock" aria-label="Open module tabs">
  <div class="dock-inner" id="moduleTabStrip">

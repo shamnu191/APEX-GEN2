@@ -82,7 +82,9 @@ def _blockers(b):
         blockers.append(tr('This batch has expired.', 'انتهت صلاحية هذه الدفعة.'))
     if not b.item.is_active:
         blockers.append(tr('This product is inactive.', 'هذا المنتج غير نشط.'))
-    if any(c.status != 'PASSED' for c in b.checks):
+    if b.expected_release_date and b.expected_release_date > ops.today():
+        blockers.append('The quarantine period has not ended.')
+    if not ops.inspections_passed(b):
         blockers.append(tr('Complete and pass all Quality checks.', 'أكمل جميع فحوصات الجودة بنجاح.'))
     if not b.location or not b.location.is_active or not b.location.warehouse or not b.location.warehouse.is_active:
         blockers.append(tr('Review the inactive storage location.', 'راجع موقع التخزين غير النشط.'))
@@ -204,9 +206,13 @@ def _batch_data(b, full=False, approved=0):
         url=url_for('flow.download', doc_id=d.id)) for d in docs.values()]
     actors = {u.id: actor_label(u) for u in db.session.scalars(select(User).where(
         User.id.in_({c.checked_by for c in b.checks if c.checked_by})))}
-    result['qa']['checks'] = [dict(id=str(c.id), name=c.name, status=c.status, required=False,
+    result['qa']['checks'] = [dict(id=str(c.id), name=c.name, status=ops.inspection_state(c), required=False,
         evidence=getattr(docs.get(c.document_id), 'filename', '') or '',
         documentId=_id(c.document_id), remarks=c.result or '', time=_time(c.checked_at), actor=actors.get(c.checked_by, '')) for c in b.checks]
+    if b.quarantine_qty:
+        result['qa']['checks'].extend(dict(id='standard-' + str(ops.STANDARD.index(name)), name=name,
+            status='PENDING', remarks='', time=None) for name in ops.standards(b))
+    result['qa']['checks'].sort(key=lambda c: ops.STANDARD.index(c['name']) if c['name'] in ops.STANDARD else 3)
     decisions = list(db.session.scalars(select(QualityDecision).where(QualityDecision.batch_id == b.id)
         .options(joinedload(QualityDecision.approver)).order_by(QualityDecision.id.desc()).limit(50)))
     result['qa']['decisions'] = [dict(id=str(d.id), release=_number(d.released_qty), reject=_number(d.rejected_qty),
@@ -453,11 +459,8 @@ def quality_data(selected=None):
 
 
 def workspace(mode, selected=None):
-    data = production_data(selected) if mode == 'production' else quality_data(selected)
-    return render_template('flow/production_quality_workspace.html',
-        title=tr('Production', 'الإنتاج') if mode == 'production' else tr('Quarantine & Quality', 'الحجر والجودة'),
-        workspace_mode=mode, workspace_data=data,
-        workspace_permissions=dict(production=can('production'), quality=can(ops.QA)))
+    from .studio import studio
+    return studio(mode, selected)
 
 
 @bp.get('/production/ui-data')

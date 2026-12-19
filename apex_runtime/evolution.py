@@ -79,7 +79,14 @@ def _part(node, new_table=False):
         _literal(node)
 
 
-def _declarations(module):
+# This specific audited history transition preserves old reads and writes.
+# Its entire source is pinned. Ordinary future additive migrations still
+# use the literal policy and need no entry here or rollout configuration.
+GL_HISTORY = '20261219_0347_gl_archive'
+_GL_SOURCE = '35c92f627d7fff9b5c7349f98b31ec3e2dff4df84a77d49e3828a61071ae500a'
+
+
+def _declarations(module, *, archive=False):
     """Return precise new tables/columns or stop before touching either database.
 
     Restrict the executable upgrade to inspectable, additive operations. No
@@ -136,6 +143,9 @@ def _declarations(module):
             name = _name(_literal(col.args[0]))
         elif kind == 'execute':
             _require(len(args)==1 and not op.keywords)
+            if archive:
+                # Only the byte-for-byte reviewed link archive below is admitted.
+                continue
             found = _RAW_ADD.fullmatch(_literal(args[0]))
             _require(found)
             table, name = map(_name, (v.lower() for v in found.groups()))
@@ -197,7 +207,10 @@ def lineage(workspace, directory):
             changes[revision] = (frozenset(TABLES.get(revision,())),frozenset(COLUMNS[revision]),frozenset())
         else:
             _require(re.fullmatch('[A-Za-z0-9_]{1,32}',revision))
-            changes[revision] = _declarations(ast.parse(raw))
+            archive = revision == GL_HISTORY
+            if archive:
+                _require(workspace == 'healthcare' and fingerprint == _GL_SOURCE)
+            changes[revision] = _declarations(ast.parse(raw), archive=archive)
             fingerprints[revision] = fingerprint
     return chain,changes,fingerprints
 

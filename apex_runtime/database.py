@@ -330,12 +330,14 @@ def preview(workspace, path):
 
 def _claim_ddl_window(connection, workspace, revision):
     """Try a short lock window without forming a blocking queue behind users."""
-    from .evolution import INVENTORY, NOTES, additions
+    from .evolution import INVENTORY, NOTES, GL_HISTORY, additions
     tables,columns,_ = additions(workspace,[revision])
     alter = {table for table,_ in columns} - tables
     # Existing FK targets / trigger hosts for the frozen multi-statement SQL.
     # Read traffic may continue on these targets. A conflicting writer wins.
     share = {
+        GL_HISTORY: {'audit_events','healthcare_guarantee_letters','healthcare_guarantee_letter_asns',
+                     'healthcare_guarantee_letter_asn_allocations'},
         INVENTORY['healthcare']: {'items','users','inventory_receipts','inventory_receipt_locations',
             'locations','warehouses','stock_activities','sales_areas','hospitals','operations_order_lines'},
         NOTES: {'celiac_hospitals','sales_areas','operations_orders','users','invoices','invoice_lines',

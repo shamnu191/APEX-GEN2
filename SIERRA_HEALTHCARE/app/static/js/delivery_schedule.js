@@ -25,6 +25,7 @@
   }
   async function load(id,{history=false}={}){
     if(!valid(id))return;
+    if(String(id)===selected&&panel.getAttribute('aria-busy')==='true'&&controller&&!controller.signal.aborted)return;
     controller?.abort();controller=new AbortController();const now=++ticket;selected=String(id);highlight();pause();
     if(history){const url=new URL(location.href);url.searchParams.delete('open_booking');url.searchParams.set('schedule_selected',selected);window.history.pushState(null,'',url);}
     panel.setAttribute('aria-busy','true');panel.scrollTop=0;

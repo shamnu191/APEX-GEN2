@@ -1,0 +1,126 @@
+/* The host and embedded pages share Aurora's canvas and profile setting. */
+#apexQuickAppearance{margin-inline-start:auto}
+html[data-theme=dark] .aqm-moon,html:not([data-theme=dark]) .aqm-sun{display:none}
+@media screen and (min-width:801px){
+ body.aurora-ui #apexAppShell #apexErpContainer{row-gap:0!important}
+ body.aurora-ui #apexErpContainer>:is(.aurora-topbar,#apexWorkspaceTabs){margin-bottom:0!important}
+ body.aurora-ui #apexErpContainer #apexMainContent{padding-top:7px!important;margin-top:0!important}
+ body.aurora-ui #apexMainContent>:is(.apex-section-controls,.apex-compact-navigation,.wf-page,.home-dashboard,.sc-split,.panel):first-of-type{margin-top:0!important}
+ body.aurora-ui #apexMainContent #lifeStudio :is(#floorHead,.qaHeader){padding-top:0!important;min-height:0}
+}
+@media screen {
+#lifeStudio #machinery .screenHead h2,#lifeStudio .screenHead h2,#lifeStudio .standbyStrip strong{color:#f5faff!important}
+#lifeStudio .find input{padding-inline-start:35px!important}
+#lifeStudio .dialog-header h2{margin:0}
+#lifeStudio .screenHead .ico svg{color:inherit}
+#lifeStudio button:focus-visible{outline:2px solid var(--apex-primary);outline-offset:2px}
+body.aurora-ui #apexMainContent .asn-compact{display:flex;flex-direction:column;gap:6px;padding:0;margin:0;min-width:0;max-width:100%}
+body.aurora-ui #apexMainContent .asn-compact :is(.asn-header,.asn-totals,.asn-header-fields){display:flex;align-items:center;flex-wrap:wrap;min-width:0;gap:6px 14px;margin:0;padding:6px 10px}
+body.aurora-ui #apexMainContent .asn-compact .asn-header h1{font-size:16px;overflow-wrap:anywhere;margin:0}
+.asn-compact .asn-header>a{margin-inline-start:auto}
+.asn-totals{color:var(--apex-text-secondary);font-size:12px}
+.asn-totals b{color:var(--apex-text);padding-left:4px}
+.asn-compact .asn-header-fields label{max-width:100%}
+#asnRename{padding:2px 7px;font-size:18px}
+.asn-delete-foot{border-top:1px solid var(--apex-border);margin-top:22px;padding:18px 0;text-align:right}
+#asnCorrection{color:var(--apex-text);background:var(--apex-surface);width:min(425px,93vw);max-height:85dvh;padding:20px;border:1px solid var(--apex-border);border-radius:16px;box-shadow:var(--apex-shadow-lg)}
+#asnCorrection::backdrop{background:rgb(3 20 34 / .6)}
+#asnCorrectionForm{display:grid;gap:12px;font-size:14px;line-height:1.55}
+#asnCorrectionForm :is(h2,p){margin:0}
+#asnCorrectionForm input{width:100%;margin-top:5px}
+#asnCorrectionForm footer{display:flex;gap:8px;justify-content:flex-end}
+#asnCorrectionForm [hidden]{display:none!important}
+#asnRemove,#asnConfirm.asn-danger{background:#ad273c!important;color:white!important;border:1px solid #ab283d!important}
+#asnConfirm.asn-danger:disabled{opacity:.6}
+html[data-theme=dark]{color-scheme:dark;scrollbar-color:#506d80 #132530}
+html[data-theme=dark] body.aurora-ui{
+ --surface:var(--apex-surface);--surface-soft:var(--apex-surface-muted);--border:var(--apex-border);
+ --muted:var(--apex-text-muted);--ink:var(--apex-text);--paper:var(--apex-surface);
+ --line:var(--apex-border);--text:var(--apex-text);--bg:var(--apex-canvas);
+ --card-bg:var(--apex-surface);--panel-bg:var(--apex-surface);--input-bg:var(--apex-input-bg);
+ background:var(--aurora-workspace)!important;color:var(--apex-text)
+}
+html[data-theme=dark] body.aurora-ui :is(#apexErpContainer,#apexMainContent,#apexWorkspaceTabs,.apex-module-loader,#workspaceTransition){
+ color:var(--apex-text);border-color:var(--apex-border)!important;background-color:var(--apex-canvas)!important
+}
+html[data-theme=dark] body.aurora-ui #apexErpContainer :is(.aurora-topbar,.panel,.card,.modal-content,.aurora-dialog,.apex-section-controls,.sc-preview,.sc-queue,.sc-record,.sc-split,.wf-card,.wf-queue-frame,.wf-page,.asn-header,.asn-header-fields,.wf-note,.ar-record,.ar-preview,.schedule-preview,.schedule-status-tab,.aqm-panel,.apex-module-card,.pagination,.dropdown-menu,.profile-preferences-form,.popover,.table-wrap,.table-responsive,.filter-panel,.empty-state,.apex-empty-preview,.alert,.apex-module-loading-card){
+ background:var(--apex-surface)!important;color:var(--apex-text)!important;border-color:var(--apex-border)!important
+}
+html[data-theme=dark] body.aurora-ui #apexErpContainer :is(input:not([type=checkbox],[type=radio],[type=range],[type=color]),textarea,select,option,.btn-ghost,.btn-secondary,.filter-input){
+ color:var(--apex-text)!important;background:var(--apex-input-bg)!important;border-color:var(--apex-border-strong)!important
+}
+html[data-theme=dark] :is(input,textarea)::placeholder{color:#9eb6c9!important;opacity:1}
+html[data-theme=dark] :is(button,input,select,textarea):disabled{opacity:.66}
+html[data-theme=dark] :focus-visible{outline:2px solid #80edcf;outline-offset:2px}
+html[data-theme=dark] body.aurora-ui #apexMainContent :is(table,tbody,tr,td,th):not(.document-preview *,[data-print] *,[class*=letter-paper] *){
+ background-color:var(--apex-surface)!important;border-color:var(--apex-border)!important;color:var(--apex-text)!important
+}
+html[data-theme=dark] body.aurora-ui #apexMainContent table thead th{background:var(--apex-table-head)!important;color:var(--apex-text-secondary)!important}
+html[data-theme=dark] body.aurora-ui #apexMainContent :is(tr:hover>td,.sc-record:hover,.sc-record.is-selected,.sc-record[aria-pressed=true],.schedule-status-tab.is-active,.sc-record[aria-current=true]){background:var(--apex-row-hover)!important;color:var(--apex-text)!important;border-color:#53b59e!important}
+html[data-theme=dark] body.aurora-ui #apexMainContent :is(.wf-badge,.badge,.status-badge,.status-pill,.alert-warning,.warning,.asn-notice){color:var(--apex-warning)!important;background:var(--apex-warning-soft)!important}
+html[data-theme=dark] body.aurora-ui #apexMainContent :is(.badge-success,.status-success,.alert-success,.asn-notice,[data-status=Approved]){color:var(--apex-success)!important;background:var(--apex-success-soft)!important}
+html[data-theme=dark] body.aurora-ui #apexMainContent :is(.wf-error,.alert-error,.alert-danger,.badge-danger,[data-status=Rejected]){color:var(--apex-danger)!important;background:var(--apex-danger-soft)!important}
+html[data-theme=dark] #lifeStudio{
+ --ink:#eef7ff;--text:#cadce9;--muted:#a1b9ca;--line:#344c5d;--mist:#203746;--mint:#18493e;--teal:#8be5cc;--primary:#057f6b;
+ color:var(--ink)
+}
+html[data-theme=dark] #apexMainContent #lifeStudio :is(#control,#bench,#qualityDesk,#inspectShell,#recordDetail,.panel,.popup,.dialog,.q-dialog,.dialog-body,.dialog-foot,.dialog-header,.outline,.subnav,.dataBody,.table-wrap,.quiet,.row-tools,.qaHeader,.secondary,.forms-grid,.modal-summary,.q-card,.detailBody,.find,.notice,.dataHead,.q-row,#lines button){
+ background:#192d3b!important;color:var(--ink)!important;border-color:var(--line)!important
+}
+html[data-theme=dark] #apexMainContent #lifeStudio :is(.active,.selected,.on,.outline:hover,[aria-selected=true],#lines button.active,.popup button:hover){background:#1a493f!important;color:#a0edd6!important}
+html[data-theme=dark] #lifeStudio :is(.dialog,.q-dialog)::backdrop{background:rgb(3 13 22 / .68)}
+html[data-theme=dark] #apexAuthScreen,html[data-theme=dark] #apexAuthScreen .login-backdrop{background:radial-gradient(ellipse at 8% 5%,#14413d,transparent 62%),#0d1c27!important;color:#ebf5ff!important}
+html[data-theme=dark] #apexAuthScreen :is(.login-shell,.login-form,.login-card,.login-panel,.login-input,input,select,.login-heading){background:#192d3b!important;color:#f0f7fd!important;border-color:#415967!important}
+html[data-theme=dark] #apexAuthScreen :is(h2,p,label,a){color:#d2e7ed!important}
+}
+@media screen {
+html[data-theme=dark] #apex183HeaderShoulder stop {stop-color:#192c39}
+html[data-theme=dark] body.aurora-ui #apexMainContent :is(.asn-header-fields,.wf-page,.sc-split,.apex-section-controls) :is(label,small,.wf-note,.form-label,.help,.field-label) {color:#bcd2e2!important}
+html[data-theme=dark] body.aurora-ui #apexMainContent :is(.apex-section-toggle,.asn-header-fields,.sc-toolbar,.sc-list-header,.schedule-status-tab,.sc-empty) {color:var(--apex-text)!important;border-color:var(--apex-border)!important;background:var(--apex-surface)!important}
+html[data-theme=dark] body.aurora-ui #apexMainContent #lifeStudio :is(#batchSide,#lines,.batchChoice,.small-action,.reviewCard,.jobFacts,.resultField,.subtools,.info-grid,.pickRow,.stageLabels,.event,.usage-edit,.dialog-table,.resultCount,.dialog-foot,.moveFoot,.q-side,.outline,.lineQueue,.q-parts,.q-top,.stackRow,.checkHelp,.resultField option,.form-note,.soft,.orderBlock,.reviewBlock,.timeBox,.fieldbox,.flatBtn,.neutral) {
+ background:#192d3b!important;border-color:#385062!important;color:#dfecf5!important
+}
+html[data-theme=dark] body.aurora-ui #apexMainContent #lifeStudio :is(#lines button[aria-pressed=true],.batchChoice.chosen,.batchChoice[aria-current=true],#sections button[aria-pressed=true],.batchChoice:hover,.outline:hover,.lineQueue tr.selected>td,.lineQueue tr.selected,.subnav .active) {
+ background:#1c4945!important;color:#a5f9e3!important;border-color:#62c8b3!important
+}
+html[data-theme=dark] body.aurora-ui #apexMainContent #lifeStudio :is(#bench,#control,#inspectShell,#batchSide,.dialog,.q-dialog,.qaHeader,#sections,#lines,.popup,.subnav,#floorHead) :is(.po,.prodLink,.prodLink span,.checkTitle,.jobFacts b,.batchChoice b,.batchChoice strong,.batchChoice span,.recordStats b,.info-pair b,.resultCount strong,#qaKpi b,.noteLink,.linkDetail,label,h3,small,.jobFacts span,.subnav button,.orderLink,.textLink,.cellLink,.jump,.cellMain,button:not(.primary,.danger,.red,.solid)) {color:#e0edf7!important}
+html[data-theme=dark] body.aurora-ui #apexMainContent #lifeStudio :is(#inspectionGrid,.dialog,.q-dialog,#inspectShell,#control,.batchChoice,.info-pair,#records) :is(small,.muted,.label,.noteLink,.checkCompletion.negative,.desc,.sub) {color:#b2cadc!important}
+html[data-theme=dark] body.aurora-ui #apexMainContent #lifeStudio :is(.checkCompletion.open,.countHold,.recordStats>div:nth-child(2) b){color:#ffce86!important}
+html[data-theme=dark] body.aurora-ui #apexMainContent #lifeStudio :is(.checkCompletion.done,.countGood,.recordStats>div:nth-child(3) b){color:#68e2c4!important}
+html[data-theme=dark] body.aurora-ui #apexMainContent #lifeStudio :is(.countFail,.checkHelp.issue,.error){color:#ff9ea4!important}
+body.aurora-ui #apexMainContent .asn-compact .wf-scroll {min-width:0;max-width:100%;overflow-x:auto}
+body.aurora-ui #apexMainContent .asn-compact .wf-scroll > table.asn-lines {table-layout:fixed!important;width:100%!important;min-width:630px!important}
+body.aurora-ui #apexMainContent .asn-compact table.asn-lines :is(col,th,td) {width:auto!important;min-width:0!important;white-space:normal!important;overflow-wrap:anywhere;padding:7px 5px!important}
+body.aurora-ui #apexMainContent .asn-compact table.asn-lines :is(col,th,td):nth-child(2){width:23%!important}
+body.aurora-ui #apexMainContent .asn-compact table.asn-lines :is(col,th,td):last-child{width:17%!important;position:static!important}
+body.aurora-ui #apexMainContent .asn-compact table.asn-lines :is(td,th)>*{white-space:normal;max-width:100%;overflow-wrap:anywhere}
+}
+@media screen and (min-width:801px){
+ body.aurora-ui #apexMainContent #apexHomeLauncher>.main,body.aurora-ui #apexMainContent #apexHomeLauncher .main{padding-top:0!important}
+ body.aurora-ui #apexMainContent .wf-page:has(>.apex-section-strip),body.aurora-ui #apexMainContent .wf-page[data-workflow=asn-list]{padding-top:5px!important}
+ body.aurora-ui #apexMainContent .wf-page>.apex-section-strip:first-of-type{margin-top:0!important}
+}
+@media screen {
+html[data-theme=dark] body.aurora-ui #apexMainContent .apex-page-info-toggle{color:#d6e6ee!important;background:#263d50!important;border-color:#466274!important}
+html[data-theme=dark] #apexMainContent #apexHomeLauncher {
+ --ink:#e8f3fa;--quiet:#b9ccdc;--muted:#bbcedb;--line:#304d61;--primary:#6ce6cc;--primaryDark:#91efda;--frost:#172b39;--shadow:0 15px 36px #0002;
+ color:var(--ink)
+}
+html[data-theme=dark] #apexMainContent #apexHomeLauncher .welcome{
+ background:linear-gradient(110deg,#154137,#182f3b 52%,#273051)!important;border-color:#36546a!important
+}
+html[data-theme=dark] #apexMainContent #apexHomeLauncher .welcome h1 em{color:#71e7c8;background:transparent}
+html[data-theme=dark] #apexMainContent #apexHomeLauncher :is(.welcome,.hero-decor)::before{opacity:.18}
+html[data-theme=dark] #apexMainContent #apexHomeLauncher :is(.tile,.tile.feature,.decor-pill,.search,.chip,.pin,kbd,.module-count,.empty,.spot-header,.spotlight,.spot-item,.spot-grid,.spotlight-brand,.spot-search,.icon-btn,.spot-footer,.spot-footer button,.spot-no-results,.spot-status){
+ background:#1b3040!important;color:var(--ink)!important;border-color:#375468!important;box-shadow:0 4px 14px #0001
+}
+html[data-theme=dark] #apexMainContent #apexHomeLauncher .tile::before{background:radial-gradient(ellipse 70% 135% at 100% 0,var(--accent),transparent 95%)!important;opacity:.15}
+html[data-theme=dark] #apexMainContent #apexHomeLauncher :is(.tile-icon,.tile-next,.spot-icon,.spot-mini-icon){
+ background:color-mix(in srgb,var(--accent,#64dcc0) 18%,#162d3c)!important;color:color-mix(in srgb,var(--accent,#64dcc0) 58%,white)!important;border-color:#ffffff20!important;box-shadow:none
+}
+html[data-theme=dark] #apexMainContent #apexHomeLauncher :is(p,.tile-type,.foot,.pages,.spot-item small,.spot-header small,.decor-pill,.search svg,.pin){color:var(--quiet)!important}
+html[data-theme=dark] #apexMainContent #apexHomeLauncher :is(.eyebrow,.kicker,.overline,.spot-status,.module-count){color:#73deca!important}
+html[data-theme=dark] #apexMainContent #apexHomeLauncher :is(.chip.active,.chip:hover,.pin.on,.spot-item:hover,.icon-btn.pinned,.tile:hover,.spot-footer button:hover){background:#18453f!important;color:#9df4dc!important;border-color:#428f85!important}
+html[data-theme=dark] #apexMainContent #apexHomeLauncher :is(.search,.spot-search) input{color:#eef7fe!important;background:transparent!important}
+html[data-theme=dark] #apexMainContent #lifeStudio :is(#qaKpi,.subnav button,#sections button,#qualityDesk .qaHeader span){color:#b9d2e3!important}
+}

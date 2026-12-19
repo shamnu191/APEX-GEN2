@@ -10,7 +10,7 @@ FACTORY_PERMISSION_KEYS=frozenset(('factory_order_requests','factory_confirmed_o
 SHARED_PERMISSION_KEYS=frozenset(('tasks_team','__authenticated_self_service__'))
 SHARED_ADMIN_ENDPOINTS=frozenset()
 PROPOSAL_READ_ENDPOINTS=frozenset(('factory_proposals.order_proposals','factory_proposals.proposal_details'))
-PERSONAL_ENDPOINTS=frozenset(('auth.my_profile','auth.update_preferences','auth.update_navigation_preference',
+PERSONAL_ENDPOINTS=frozenset(('auth.my_profile','auth.quick_appearance','auth.update_preferences','auth.update_navigation_preference',
     'auth.update_launcher_customization','auth.notification_preferences_page','auth.update_notification_preferences',
     'auth.update_delivery_request_alert','auth.quick_modules_state','auth.save_quick_module_shortcuts',
     'auth.save_quick_module_position','auth.quick_modules_page','auth.update_quick_modules','auth.sidebar_preference',

@@ -98,7 +98,6 @@ def available_delivery_request_pos_statement(*, user, search: str = ""):
 def _request_card_options():
     """Only scalar parent relationships used by a current-page request card."""
     return (
-        with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
         joinedload(DeliveryRequest.requested_by), joinedload(DeliveryRequest.celiac_area),
         joinedload(DeliveryRequest.operations_order), joinedload(DeliveryRequest.source_order),
         selectinload(DeliveryRequest.approval), selectinload(DeliveryRequest.offer),

@@ -137,6 +137,7 @@ def _policy(endpoint: str, *, view: Iterable[str] = (), get_edit: Iterable[str] 
     _ENDPOINT_POLICIES[endpoint] = rules
 
 
+_ENDPOINT_POLICIES["auth.quick_appearance"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
 _ENDPOINT_POLICIES["home.dashboard"] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 for ep in ("auth.home_pins", "home.widget_details", "home.widget_excel", "home.save_layout", "home.reset_layout", "home.widget_preview", "home.widget_configure"):
     _ENDPOINT_POLICIES[ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
@@ -619,6 +620,8 @@ _booking_editors=('flow_production','flow_planner','factory_order_requests','fac
 _policy('flow.production_booking',get_edit=_booking_editors, edit=_booking_editors)
 _policy('flow.production_order',view=('flow_production',),edit=('flow_production',))
 _policy('flow.production_ui_data',view=('flow_production',))
+_policy('flow.studio_read',view=('flow_production','flow_quality'))
+_policy('flow.studio_write',edit=('flow_production','flow_quality'))
 _policy('flow.quality_ui_data',view=('flow_quality',))
 _policy('flow.quality_locations',view=('flow_quality',))
 _policy('flow.quality_warehouses',view=('flow_quality',))

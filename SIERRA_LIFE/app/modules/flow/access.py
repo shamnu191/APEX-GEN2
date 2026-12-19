@@ -173,6 +173,7 @@ def doc_target(kind,pk,edit=False):
         require(('orders','confirmed','planner','production','shipping'),edit,w.line_id)
         return w.id
     if kind=='batch':
+        if edit: abort(403)  # Historical downloads only.
         require(('production','quality','release'),edit)
         quality_role = 'quality' if can(('quality','release'), edit) else 'production'
         b=db.session.scalar(select(Batch).where(Batch.id==pk,visible_batches(quality_role))) or abort(404)

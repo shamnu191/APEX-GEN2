@@ -11,6 +11,8 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=20261002-surface-dispatch-batch-v1">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_auth.css') }}?v=0123">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_switch.css') }}?v=0128">
+<link rel="stylesheet" href="{{url_for('static',filename='css/appearance_0347.css')}}">
+{% if not current_user.is_authenticated %}<script>if(matchMedia('(prefers-color-scheme: dark)').matches)document.documentElement.dataset.theme='dark'</script>{% endif %}
 </head>
 <body class="login-page aurora-auth" id="apexAuthScreen" data-auth-screen="{% block auth_screen %}login{% endblock %}" data-workspace-user-id="" data-workspace="">
   <div class="login-backdrop"></div>

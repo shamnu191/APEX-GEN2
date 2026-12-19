@@ -48,11 +48,13 @@ def request_card_rows(user, parents, *, warehouse=False):
                     OperationsOrderLine.supervisor_user_id == scope.user_id))
             visible = and_(visible, assignment, operations_cost_visibility_predicate(user))
         stmt = stmt.where(or_(DeliveryRequest.request_type == 'PRIVATE', visible))
-    lines = stmt.subquery('request_page_visible_lines')
-    numbers = {int(row.request_id): row._mapping for row in db.session.execute(select(
+    # Materialize the authorized lines once for quantities and all three label sets.
+    lines = stmt.cte('request_page_visible_lines').prefix_with('MATERIALIZED')
+    counts = (select(
         lines.c.request_id, func.count().label('product_count'),
         func.coalesce(func.sum(func.greatest(0, lines.c.requested_qty)), 0).label('total_requested_qty'))
-        .group_by(lines.c.request_id))}
+        .group_by(lines.c.request_id).subquery('page_quantities'))
+    summary = select(counts)
     # Aggregate distinct labels in their original first-line order. SQL returns
     # one compact row per parent rather than thousands of ORM child records.
     label_maps = {}
@@ -62,9 +64,28 @@ def request_card_rows(user, parents, *, warehouse=False):
         labels = (select(lines.c.request_id, clean.label('value'),
             func.min(lines.c.line_id).label('first_id')).where(clean.is_not(None), clean != '')
             .group_by(lines.c.request_id, clean).subquery('request_page_'+key))
-        label_maps[key] = {int(row[0]): row[1] for row in db.session.execute(select(labels.c.request_id,
-            func.array_agg(aggregate_order_by(labels.c.value, labels.c.first_id)))
-            .group_by(labels.c.request_id))}
+        group = (select(labels.c.request_id,
+            func.array_agg(aggregate_order_by(labels.c.value, labels.c.first_id)).label(key))
+            .group_by(labels.c.request_id).subquery('page_group_'+key))
+        summary = summary.outerjoin(group, counts.c.request_id == group.c.request_id).add_columns(group.c[key])
+        label_maps[key] = {}
+    numbers = {}
+    for row in db.session.execute(summary).mappings():
+        pk = int(row['request_id'])
+        numbers[pk] = {name: row[name] for name in ('product_count','total_requested_qty')}
+        for key, mapping in label_maps.items():
+            mapping[pk] = row[key] or []
+
+    # All earlier stages have a direct status. Keep the full lifecycle expression
+    # in filters and detail reads. Resolve final delivery only for visible IDs.
+    from sqlalchemy.orm.attributes import set_committed_value
+    from .lifecycle import lifecycle_status_expression
+    final = [row.id for row in parents if row.status in ('ACCEPTED', 'COMPLETED')]
+    statuses = dict(db.session.execute(select(DeliveryRequest.id, lifecycle_status_expression())
+        .where(DeliveryRequest.id.in_(final))).all()) if final else {}
+    for row in parents:
+        set_committed_value(row, 'lifecycle_status', statuses.get(row.id, row.status))
+
     legacy_ids = [row.id for row in parents if row.status == 'CANCELLED' and row.booking_header is None]
     legacy = set(db.session.scalars(select(DeliveryRequestLine.delivery_request_id)
         .join(OperationsBooking, OperationsBooking.source_delivery_request_line_id == DeliveryRequestLine.id)

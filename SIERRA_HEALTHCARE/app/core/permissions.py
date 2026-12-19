@@ -173,6 +173,7 @@ def _policy(endpoint: str, *, view: Iterable[str] = (), get_edit: Iterable[str] 
     _ENDPOINT_POLICIES[endpoint] = rules
 
 
+_ENDPOINT_POLICIES["auth.quick_appearance"] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
 _ENDPOINT_POLICIES["home.dashboard"] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),)}
 for ep in ("auth.home_pins", "home.widget_details", "home.widget_excel", "home.save_layout", "home.reset_layout", "home.widget_preview", "home.widget_configure"):
     _ENDPOINT_POLICIES[ep] = {"POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
@@ -745,6 +746,9 @@ _policy('expired_stock.clear',edit=('inventory_expired_clearance',))
 for ep in ('index','detail','preview','export','save_preferences'):_policy('asn_booking.'+ep,view=('operations_asn',))
 for key,eps in {'asn_create':('new','lookup','create'),'asn_upload':('template','upload','upload_preview','upload_preview_page','upload_apply'),'asn_allocate':('sources','allocate'),'asn_date':('date',)}.items():
     for ep in eps:_policy('asn_booking.'+ep,get_edit=(key,),edit=(key,))
+_policy('asn_booking.correct_number',post_edit=('asn_create',))
+_policy('asn_booking.removal_review',get_edit=('asn_cancel',))
+_policy('asn_booking.remove_booking',post_edit=('asn_cancel',))
 _policy('asn_booking.update',view=('operations_asn',))
 _policy('asn_booking.edit_sources',get_edit=('asn_allocate',),edit=('asn_allocate',))
 _policy('asn_booking.status',view=('operations_asn',))  # Exact status-specific grants enforced by service.

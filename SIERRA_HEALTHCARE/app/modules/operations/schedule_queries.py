@@ -581,6 +581,10 @@ def schedule_page_with_counts(*, state, user, page=1, per_page=10, selected_key=
     statement = (select(window, ranked).select_from(window).outerjoin(ranked,
         and_(ranked.c.position > (window.c.page-1)*per_page, ranked.c.position <= window.c.page*per_page))
         .order_by(ranked.c.position))
+    # PostgreSQL can spend longer compiling the many lifecycle branches than
+    # executing them. Keep this setting local to this read transaction.
+    from sqlalchemy import text
+    db.session.execute(text('SET LOCAL jit = off'))
     rows = list(db.session.execute(statement).mappings())
     summary = rows[0]
     tab_counts = {key: int(summary['count_'+key]) for key, _ in SCHEDULE_TABS}
@@ -617,7 +621,8 @@ def schedule_page(*, state, user, page=1, per_page=10, selected_key=None, total=
 
 def schedule_booking_export_statement(*, state, user):
     """Keep detailed existing export rows within the selected canonical tab."""
-    schedules = delivery_schedule_statement(state=state, user=user).subquery()
+    schedules = delivery_schedule_statement(state=state, user=user).cte(
+        'selected_export_schedules').prefix_with('MATERIALIZED')
     requests = select(schedules.c.identity).where(schedules.c.kind == 'drq')
     headers = select(schedules.c.identity).where(schedules.c.kind == 'asn')
     bookings = select(schedules.c.identity).where(schedules.c.kind == 'booking')
@@ -671,6 +676,6 @@ def schedule_asn_export_rows(*,state,user):
         codes={row.identity:row.status_code for row in rows}
         if not ids:break
         headers={row.id:row for row in db.session.scalars(select(ASNBooking).where(ASNBooking.id.in_(ids)))}
-        for row in payloads(user,[headers[identity] for identity in ids]):
+        for row in payloads(user,[headers[identity] for identity in ids],schedule_export=True):
             yield (row['asn_number'],_status_label(codes[int(row['id'])]),row['delivery_date'] or 'Not Scheduled',row['item_count'],row['line_count'],', '.join(row['po_references']),row['asn_qty'],row['booked'],row['allocated'],sum(x['remaining'] for x in row['lines']),row['invoice_numbers'])
         offset+=len(ids)

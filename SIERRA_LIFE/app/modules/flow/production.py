@@ -265,6 +265,7 @@ def _register_lot(b, data):
                                                                     CheckDefinition.active)):
         b.checks.append(QualityCheck(definition_id=template.id, name=template.name,
                                      evidence_required=False))
+    add_standards(b)
 
 
 def _quarantine_location():
@@ -539,10 +540,32 @@ def definition(data):
         reason=_text(data.get('remarks')), line_id=prod.line_id)
 
 
+STANDARD = ('Packaging & label inspection', 'Finished product quality test', 'Batch documentation review')
+
+
+def standards(b):
+    names = {c.name.strip().casefold() for c in b.checks}
+    return [name for name in STANDARD if name.casefold() not in names]
+
+
+def add_standards(b):
+    for name in standards(b):
+        b.checks.append(QualityCheck(name=name, status='PENDING', evidence_required=False))
+
+
+def inspection_state(c):
+    return 'ON_HOLD' if c.inspection_hold else c.status
+
+
+def inspections_passed(b):
+    """Read the current result of every test, including independent retests."""
+    return not standards(b) and all(inspection_state(c) == 'PASSED' for c in b.checks)
+
+
 def _verification(b, check_hold=True):
     if check_hold and b.held:
         raise ValueError(tr('Active Quality hold. Investigate before clearing it.', 'يوجد حجز جودة. تحقق قبل رفعه.'))
-    if any(c.status != 'PASSED' for c in b.checks):
+    if not inspections_passed(b):
         raise ValueError(tr('Resolve pending or failed quality checks.',
                             'أكمل فحوصات الجودة المعلقة أو الراسبة.'))
 
@@ -668,9 +691,13 @@ def _route_legacy_quarantine(b, reason):
 
 def inspect(b, data):
     require('quality', edit=True, line_id=b.line_id)
-    if b.status != 'COMPLETED' or not b.produced_qty:
+    if b.status != 'COMPLETED' or b.is_run or b.quarantine_qty <= 0:
         raise ValueError(tr('Select a completed lot.', 'اختر دفعة مكتملة.'))
-    action, reason = data.get('action'), _text(data.get('remarks'))
+    action = data.get('action')
+    reason = _text(data.get('remarks'), required=action != 'test')
+    if 'document_id' in data:
+        raise ValueError('Use the inspection result and notes.')
+    add_standards(b)
     before, extra = _state(b), {}
     obj = None
     if action == 'hold' and not b.held:
@@ -689,34 +716,26 @@ def inspect(b, data):
             raise ValueError(tr('Use the existing check to record a retest.', 'سجل إعادة الاختبار ضمن الفحص الحالي.'))
         obj = QualityCheck(name=name, evidence_required=False)
         b.checks.append(obj)
-        if b.released_qty:
-            b.held = True  # an additional investigation blocks any undispatched balance
         extra.update(name=name, evidence=obj.evidence_required)
         label = 'Quality test pending'
     elif action == 'test':
-        obj = next((c for c in b.checks if str(c.id) == str(data.get('check_id'))), None)
+        key = str(data.get('check_id'))
+        obj = next((c for c in b.checks if (str(c.id) if c.id else 'standard-' + str(STANDARD.index(c.name))) == key), None)
         result = data.get('result')
-        if not obj or result not in ('PASSED', 'FAILED'):
-            raise ValueError(tr('Select test and result.', 'اختر الفحص والنتيجة.'))
-        # An existing evidence attachment remains part of the history. A new
-        # file is neither required nor implicitly removed by the simpler UI.
-        doc = data.get('document_id') if 'document_id' in data else obj.document_id
-        document_id = _whole(doc, minimum=1) if doc else None
-        if 'document_id' in data and document_id and document_id not in {d.id for d in files('batch', b.id)}:
-            abort(403)
-        before.update(test=obj.name, result=obj.result, test_status=obj.status, document=str(obj.document_id or ''))
-        obj.status = result
+        if not obj or result not in ('PASSED','FAILED','ON_HOLD','PENDING'):
+            raise ValueError('Select an inspection and a result.')
+        previous = inspection_state(obj)
+        before.update(test=obj.name, result=obj.result, test_status=previous, document=str(obj.document_id or ''))
+        obj.status = 'PENDING' if result == 'ON_HOLD' else result
+        obj.inspection_hold = result == 'ON_HOLD'
         obj.result = reason
-        obj.document_id = document_id
         obj.checked_at, obj.checked_by = utcnow(), current_user.id
-        if result == 'FAILED':
-            b.held = True
-        extra.update(test=obj.name, test_status=result, document=str(document_id or ''))
+        extra.update(test=obj.name, test_status=result, document=str(obj.document_id or ''))
         label = 'Quality test ' + result.lower()
-        reason = obj.name + ' · ' + reason
+        reason = f'{obj.name} · {previous} → {result}' + (' · ' + reason if reason else '')
     else:
         raise ValueError(tr('Invalid quality action.', 'إجراء جودة غير صالح.'))
-    if action in ('investigate', 'qa_rework', 'estimate'):
+    if action in ('investigate', 'qa_rework', 'estimate', 'test', 'add_check', 'hold'):
         _invalidate_approval(b, label)
     _record(b, label, before, reason, obj=obj, extra=extra)
 
@@ -753,6 +772,10 @@ def _lock_qa_context(b):
             raise ValueError(tr('Review the release position.', 'راجع موقع الإفراج.'))
     list(db.session.scalars(select(QualityCheck).where(QualityCheck.batch_id == b.id)
         .order_by(QualityCheck.id).with_for_update(read=True).execution_options(populate_existing=True)))
+    if not inspections_passed(b):
+        raise ValueError('Pass all three standard inspections and every extra check before release.')
+    if b.expected_release_date and b.expected_release_date > today():
+        raise ValueError('The quarantine period has not ended.')
     _clear(b)
 
 

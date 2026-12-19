@@ -113,6 +113,23 @@ def _schedule(sid,edit=False):
     return s,w
 
 
+def available_schedules(schedules):
+    """Batched equivalent of the locked single-schedule review used by book()."""
+    if not schedules:
+        return {}
+    work_ids={s.work_id for s in schedules}
+    ids=[s.id for s in schedules]
+    legacy=set(db.session.scalars(select(BatchAllocation.work_id).distinct().where(
+        BatchAllocation.work_id.in_(work_ids),BatchAllocation.schedule_id.is_(None))))
+    planned=set(db.session.scalars(select(SlotPart.work_id).distinct().join(Slot).where(
+        SlotPart.work_id.in_(work_ids),Slot.status.in_(['CONFIRMED','RUNNING']),
+        ~exists(select(Order.id).where(Order.slot_id==Slot.id)))))
+    committed=committed_schedule_qty(ids)
+    assigned=assigned_schedule_qty(ids)
+    return {s.id:max(0,s.qty-int(committed.get(s.id,0))-int(assigned.get(s.id,0)))
+            for s in schedules if s.work_id not in legacy and s.work_id not in planned}
+
+
 def _remaining(s,w):
     # Legacy runs have no reviewed schedule identity. They must not be duplicated.
     legacy=db.session.scalar(select(BatchAllocation.id).where(BatchAllocation.work_id==w.id,
@@ -225,7 +242,7 @@ def _order(oid,edit=False):
 
 
 def _start(o,data):
-    if o.status=='RUNNING':return
+    if o.status=='RUNNING' and not o.clock_stop and not o.parked_at:return
     if o.status!='PENDING':raise ValueError('Only Pending Production can start.')
     materials._lock()
     w=work_for(o.work_id,True)
@@ -286,11 +303,12 @@ def _complete(o,data):
     if prior:
         if prior.order_id!=o.id or prior.digest!=digest or prior.actor_id!=current_user.id:raise ValueError('Completion key belongs to another submission.')
         return prior
-    if o.status!='RUNNING':raise ValueError('Start production before recording a completion.')
+    if o.status!='RUNNING' or o.clock_stop or o.parked_at:raise ValueError('Start production before recording a completion.')
     if ops._whole(data.get('revision'),minimum=1)!=o.revision:raise ValueError('Production changed. Review the current quantities.')
     if not isinstance(rows,list) or not 1<=len(rows)<=50:raise ValueError('Enter one or more output batches.')
     values=[];numbers=set();qty=loss=0
     for row in rows:
+        if not isinstance(row,dict):raise ValueError('Check the output batches.')
         n=ops._whole(row.get('qty'));waste=ops._whole(row.get('loss'))
         if n+waste<=0:raise ValueError('Enter produced or rejected quantity on each row.')
         number=ops._batch_number(o.work.item_id,row.get('batch'))
@@ -343,9 +361,12 @@ def _complete(o,data):
             started_at=o.started_at,completed_at=utcnow(),quarantine_at=utcnow() if n else None,remarks=reason)
         b.allocations=[BatchAllocation(work_id=o.work_id,schedule_id=o.schedule_id,bom_id=o.bom_id,planned_qty=n+waste,produced_qty=n)]
         db.session.add(b)
+        if n and (row.get('location') not in ('FG-QUARANTINE',None,'Quarantine') or ops._date(row.get('exp_date')) <= ops.today()):
+            raise ValueError('Choose protected Quarantine and an unexpired batch.')
         if n:ops._inventory(b,dict(mfg_date=row.get('mfg_date'),exp_date=row.get('exp_date')))
         db.session.flush()
         ops._record(b,'Batch entered quarantine' if n else 'Production loss',None,reason or 'Production completion')
+    o.draft_text=None
     o.produced_qty+=qty;o.loss_qty+=loss;o.work.produced+=qty;o.revision+=1
     if final:
         o.status='COMPLETED';o.completed_at=utcnow()
@@ -529,6 +550,8 @@ def production_order(order_id):
         data=request.get_json() if request.is_json else request.form
         if not hasattr(data,'get'):abort(400)
         action=data.get('action')
+        if o.clock_stop or o.parked_at:
+            raise ValueError('Resume the order from the production floor first.')
         if action=='start':_start(o,data)
         elif action=='cancel':_cancel(o,data)
         elif action=='complete':_complete(o,data)

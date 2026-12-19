@@ -1,6 +1,8 @@
-# APEX GEN2 · DigitalOcean deployment
+# APEX GEN2 0347 · Production Studio and Healthcare operations
 
-**Second push · 0346 full application.** This package includes all 0344 and 0345 business features and migrations. Start from the active 0343 compatibility deployment. Do not publish this package while the original strict 0343 release is serving.
+**From 0346**, push this complete tree to the existing deployment branch with automatic deployments enabled. Keep the installed Stage 2 App Spec, PRE_DEPLOY job, both database bindings and signing keys. The job validates and upgrades both databases. The web service checks readiness without applying migrations. Wait for 0347 to become active and the previous containers to drain before using the new production controls or deleting a mistaken ASN.
+
+See the [0347 changes, rollback precautions and verification results](docs/RELEASE_0347.md). Confirm that the release header on /readyz identifies 0347. The earlier 0343 compatibility transition below applies only to installations still on that original strict release.
 
 ## One changeover from the original 0343
 

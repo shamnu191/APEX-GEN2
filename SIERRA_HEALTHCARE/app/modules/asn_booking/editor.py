@@ -87,6 +87,7 @@ def view(user,asn,rights,*,line_page=1,line_size=100):
     total=db.session.scalar(select(func.count()).select_from(OperationsBooking).where(OperationsBooking.booking_header_id==asn.id))
     full=len(bookings)==total
     from .reopening import eligible
+    result['whole_record']=full
     result['can_reopen']=full and all(rights[k] for k in ('create','date','cancel')) and eligible(asn,bookings)
     result['status_history']=[]
     result['status_history_url']=url_for('asn_booking.history',asn_id=asn.id)

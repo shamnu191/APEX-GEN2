@@ -171,6 +171,7 @@ class QualityCheck(db.Model):
     status = Column(String(10), nullable=False, default='PENDING', index=True)
     evidence_required = Column(Boolean, nullable=False, default=False)
     document_id = Column(BigInteger, ForeignKey('flow_document.id'), index=True)
+    inspection_hold = Column(Boolean)
     result = Column(Text)
     checked_by = Column(BigInteger, ForeignKey('users.id'))
     checked_at = Column(DateTime(timezone=True))

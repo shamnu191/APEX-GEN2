@@ -2,7 +2,7 @@
 import os
 from sqlalchemy import text
 
-from .evolution import plan
+from .evolution import plan, GL_HISTORY
 from .proof import VERSION
 
 
@@ -21,6 +21,16 @@ def expansion_checks(workspace):
     for revision in fingerprints:
         tables, columns, indexes = changes[revision]
         required = []
+        if revision == GL_HISTORY:
+            for host, trigger, function in (
+                ('healthcare_guarantee_letter_asns', 'hc_gl_asns_immutable', 'hc_archive_asn_link'),
+                ('healthcare_guarantee_letter_asn_allocations', 'hc_gl_asn_allocations_immutable', 'hc_archive_asn_link'),
+                ('hc_gl_link_history', 'hc_gl_verify_deletion', 'hc_require_removed_asn'),
+                ('hc_gl_link_history', 'hc_gl_history_immutable', 'hc_gl_protect_snapshot'),
+            ):
+                required.append(f"""EXISTS (SELECT FROM pg_trigger
+                     WHERE tgrelid=to_regclass('public.{host}') AND tgname='{trigger}'
+                     AND tgfoid=to_regprocedure('public.{function}()') AND tgenabled IN ('O','A'))""")
         for table in sorted(tables):
             required.append(f"""EXISTS (SELECT FROM pg_attribute a JOIN pg_index i
                 ON i.indrelid=a.attrelid AND i.indisprimary AND i.indnkeyatts=1 AND i.indkey[0]=a.attnum

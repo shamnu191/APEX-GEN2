@@ -1,4 +1,16 @@
 {% extends 'layouts/base.html' %}
 {% block title %}{{ row.asn_number }} · ASN Booking · {{ app_name }}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/workflow0216.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/asn_detail_0228.css') }}">{% endblock %}
-{% block content %}{% include 'asn_booking/_editor.html' %}{% endblock %}
+{% block content %}{% include 'asn_booking/_editor.html' %}
+{% if row.whole_record and (rights.cancel or rights.create) %}
+{% if rights.cancel %}<div class="asn-delete-foot"><button type="button" id="asnRemove" class="btn">Delete ASN</button></div>{% endif %}
+<dialog id="asnCorrection" aria-labelledby="asnCorrectionTitle">
+<form id="asnCorrectionForm" autocomplete="off">
+<h2 id="asnCorrectionTitle"></h2>
+<p>Current ASN <strong id="asnExisting"></strong></p>
+<label id="asnNewLabel">New ASN Number<input id="asnNewNumber" maxlength="120"></label>
+<div id="asnImpact"></div><p class="wf-error" role="alert" id="asnProblem" hidden></p>
+<footer><button type="button" class="btn btn-ghost" id="asnBack">Cancel</button><button class="btn btn-primary" id="asnConfirm">Save</button></footer>
+</form></dialog>
+<script defer src="{{url_for('static',filename='js/asn_corrections.js')}}"></script>
+{% endif %}{% endblock %}

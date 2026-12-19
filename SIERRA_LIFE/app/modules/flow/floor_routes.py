@@ -285,6 +285,8 @@ def batch_action():
         else:
             role, mode = 'quality', 'quality'
         b = ops.read_batch(data.get('batch_id'), role, edit=True, revision=data.get('revision'), request_key=data.get('request_key'))
+        if b.is_run and b.production_order_id:
+            raise ValueError('Use the production order controls for this run.')
         if action == 'extra':
             if b.status != 'RUNNING':
                 raise ValueError(tr('Production must be running.', 'يجب أن يكون الإنتاج قيد التشغيل.'))

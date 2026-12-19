@@ -190,7 +190,7 @@
   {% endif %}
 </section>
 {% if b.quarantine_qty and can('release',line_id=b.line_id) %}
-<a id="ff-review-qa-{{b.id}}" class="ff-btn" href="{{url_for('flow.quality',batch_id=b.id)}}">{{tr('Review QA approval and release','مراجعة موافقة الجودة والإفراج')}}</a>
+<a id="ff-review-qa-{{b.id}}" class="ff-btn" href="{{url_for('flow.quality',batch_id=b.id)}}">{{tr('Review quality checks','مراجعة فحوصات الجودة')}}</a>
 {% endif %}
 {% if decisions %}
 <details id="ff-batch-decisions-{{b.id}}" class="ff-card"><summary>{{tr('Latest Quality decisions','أحدث قرارات الجودة')}}</summary>

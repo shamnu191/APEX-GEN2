@@ -1,0 +1,51 @@
+{% extends 'layouts/base.html' %}
+{% block title %}{{title}} · Sierra Life{% endblock %}
+{% block extra_head %}{{super()}}
+<link rel="stylesheet" href="{{url_for('static',filename='css/life_studio.css')}}?v=0347">
+{% endblock %}
+{% block content %}
+<div id="lifeStudio" lang="en" dir="ltr" data-token="{{ csrf_token() }}" data-post="{{ url_for('flow.studio_write') }}"
+ data-batch="{{ url_for('flow.batch_action') }}" data-quality="{{ url_for('flow.quality') }}" data-floor="{{ url_for('flow.production') }}">
+<main id="ff" {% if data.mode=="quality" %}hidden{% endif %}>
+ <div id="floorHead">
+  <h1>Production floor</h1><nav id="lines" aria-label="Select production line"></nav>
+  <div class="tools">
+   <button class="outline" id="navQuality" data-view="quality"><span data-icon="shield"></span>Quarantine<span class="counter" id="navQCount"></span></button>
+   <button class="primary" data-pickmode="add" id="addProduction"><span data-icon="plus"></span>Add to production</button>
+   <div class="relative"><button class="ico outline" id="more" aria-label="Preview options" title="Preview options" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h.2M12 12h.2M19 12h.2" stroke-width="3.5"/></svg></button>
+   <div class="popup" id="moreMenu" hidden><button id="tourBtn"><span data-icon="playcircle"></span>Preview cycle</button></div></div>
+  </div>
+ </div>
+ <section id="bench"><div id="benchTop"><nav id="sections" aria-label="Line records"></nav><div id="benchActions"></div></div><div id="records"></div></section>
+ <div id="workcell">
+  <section id="machinery" aria-label="Production line"></section>
+  <aside id="control"></aside>
+ </div>
+ <footer><span><i></i><span id="storageNote">Sierra Life · Production</span></span><button class="quiet" id="quickTour"><span data-icon="playcircle"></span>Preview cycle</button></footer>
+</main>
+<main id="qualityPage" class="quality" {% if data.mode!="quality" %}hidden{% endif %} aria-labelledby="qaTitle">
+ <div class="qaHeader"><h1 id="qaTitle">Quarantine</h1><span id="qaKpi"></span><button class="outline" id="returnProduction" data-view="production"><span data-icon="left"></span>Production floor</button></div>
+ <div id="qualityDesk"></div>
+ <footer><span><i></i>Sierra Life</span><span>Quality control</span></footer>
+</main>
+<dialog class="dialog" id="picker" aria-labelledby="pickTitle">
+ <div class="dialog-header"><div><p class="eyebrow" id="pickLine"></p><h2 id="pickTitle"></h2></div><button class="ico" aria-label="Close" data-dismiss><span data-icon="x"></span></button></div>
+ <div class="dialog-body"><p id="pickHint"></p><label class="find"><span data-icon="search"></span><input type="search" id="pickQuery" placeholder="Find a product, order or PO" aria-label="Search eligible orders"></label><div id="choices"></div></div>
+ <div class="dialog-foot"><span id="pickTotal"></span><button data-dismiss>Cancel</button><button class="primary" id="pickSubmit"></button></div>
+</dialog>
+<dialog class="dialog" id="production-preview" aria-labelledby="recordTitle">
+ <div class="dialog-header"><div><p id="recordScope" class="eyebrow"></p><h2 id="recordTitle"></h2></div><button class="ico" aria-label="Close record" data-dismiss><span data-icon="x"></span></button></div>
+ <div id="inspectShell"><aside id="batchSide"><label class="find"><span data-icon="search"></span><input type="search" id="batchQuery" placeholder="Search batch, PO or order" aria-label="Find a batch"></label><select id="batchFilter" aria-label="Batch status"></select><div id="batchMenu"></div></aside>
+ <section id="recordDetail"><div id="contextHero"></div><nav class="subnav" id="subnav" aria-label="Record details"></nav><div class="dataBody" id="dataBody"></div></section></div>
+</dialog>
+<dialog class="dialog" id="review" aria-labelledby="reviewTitle"></dialog>
+<dialog class="dialog" id="transport" aria-labelledby="moveTitle"></dialog>
+<dialog class="dialog tour" id="tour" aria-labelledby="tourTitle"><div class="dialog-header"><div><h2 id="tourTitle">Production cycle</h2><small id="tourSub">Illustrated walkthrough</small></div><button class="ico" id="tourClose" aria-label="Close preview"><span data-icon="x"></span></button></div>
+<div id="stageNav"></div><div id="tourGraphic"></div><div id="tourFoot"><div><h3 id="tourHeading"></h3><p id="tourText"></p></div><div class="flex"><button class="outline ico" aria-label="Previous stage" id="tourPrev"><span data-icon="left"></span></button><button class="primary" id="tourNext">Next stage</button></div></div></dialog>
+<dialog class="dialog" id="finishDialog" aria-labelledby="finishTitle"><form id="finishForm"><div class="dialog-header"><div><h2 id="finishTitle">Update production</h2><small id="finishSubtitle"></small></div><button type="button" id="finishClose" aria-label="Close">×</button></div><div class="dialog-body"><div class="modal-summary"><div><small>Order remaining</small><strong id="fRemaining"></strong></div><div><small>Produced now</small><strong id="fProduced">0</strong></div><div><small>Waste</small><strong id="fWaste">0</strong></div><div><small>Balance after entry</small><strong id="fAfter"></strong></div></div><div class="subhead"><h3>Output batches</h3><div class="row-tools"><button type="button" class="small-action secondary" id="sampleFill" title="Fill the last batch with the quantity still available">Fill remaining</button><button type="button" class="small-action" id="addBatch">+ Add batch</button></div></div><div class="table-wrap"><table class="dialog-table"><thead><tr><th>Batch</th><th>MFG</th><th>EXP</th><th>Produced</th><th>Waste</th><th>Quarantine location</th><th></th></tr></thead><tbody id="batchInputs"></tbody></table></div><fieldset id="afterChoice"><legend>Remaining quantity</legend><label><input type="radio" name="after" value="continue" checked> Keep running</label><label><input type="radio" name="after" value="queue"> Return to queue</label></fieldset><div class="subhead"><h3>Material reconciliation</h3><small>Confirm actuals before submitting</small></div><div class="table-wrap"><table class="dialog-table"><thead><tr><th>Material / Batch</th><th>Unreconciled</th><th>Unit</th><th>Consumed</th><th>Returned</th><th>Waste</th></tr></thead><tbody id="consumeInputs"></tbody></table></div><label class="modal-label">Production remarks<textarea id="finishRemarks" maxlength="2000" rows="2" placeholder="Required when reporting waste"></textarea></label><div class="notice" id="finishNote">Produced stock goes to Quarantine for Quality review. A partial completion keeps this production order running.</div></div><div class="dialog-foot"><span class="error" role="alert" id="finishError"></span><button type="button" id="finishBack">Cancel</button><button type="button" id="saveDraft" class="outline">Save draft</button><button type="submit" id="reviewFinish" class="primary">Review output →</button></div></form></dialog>
+<dialog class="dialog mini" id="returnDialog" aria-labelledby="returnTitle"><div class="dialog-header"><h2 id="returnTitle">Return order to queue?</h2></div><div class="dialog-body" id="returnInfo"></div><div class="dialog-foot"><button data-dismiss>Cancel</button><button id="returnYes" class="primary">Return to queue</button></div></dialog>
+<dialog class="dialog" id="startDialog" style="max-width:650px" aria-labelledby="startTitle"><form id="startForm"><div class="dialog-header"><div><h2 id="startTitle">Start production?</h2><small id="startSubtitle"></small></div><button type="button" id="startClose" aria-label="Close">×</button></div><div class="dialog-body"><div id="switchNote" hidden></div><div id="startProduct"></div><h3>Reserved materials</h3><div class="notice">Confirming will issue these reserved lots and start the line.</div><div class="table-wrap" id="startMaterials"></div><div class="forms-grid"><label>Planned slot ID (optional)<input id="slotId" inputmode="numeric" pattern="[0-9]*" placeholder="Planned slot reference"></label><label>Remarks<input id="startRemarks" maxlength="2000" placeholder="Production start remarks"></label></div></div><div class="dialog-foot"><span class="error" id="startError" role="alert"></span><button type="button" id="startBack">Cancel</button><button type="submit" class="primary">Confirm start</button></div></form></dialog><section class="q-dialog" id="qDialog" hidden aria-labelledby="qDialogTitle"><form id="qForm"><div class="dialog-header"><div><h2 id="qDialogTitle"></h2><small id="qDialogSubtitle"></small></div><button type="button" id="qDialogClose" aria-label="Close">×</button></div><div class="dialog-body" id="qDialogBody"></div><div class="dialog-foot"><span class="error" id="qDialogError" role="alert"></span><button type="button" id="qDialogBack">Back</button><button type="submit" id="qDialogConfirm" class="primary">Save</button></div></form></section><div id="toast" class="toast" role="status" hidden></div>
+
+<script type="application/json" id="studioData">{{ data|tojson }}</script></div>
+<script defer src="{{url_for('static',filename='js/life_studio.js')}}?v=0347"></script>
+{% endblock %}

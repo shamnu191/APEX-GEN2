@@ -132,7 +132,7 @@ def effective_status(asn,bookings=None,*,statuses=None):
     states=statuses_by_ids([asn.id]) if statuses is None else statuses
     return states.get(asn.id,asn.status)
 
-def payload(user,asn,*,rows=None,totals=None,invoice_summaries=None,statuses=None,authorships=None):
+def payload(user,asn,*,rows=None,totals=None,invoice_summaries=None,statuses=None,authorships=None,schedule_export=False):
     from SIERRA_HEALTHCARE.app.modules.operations.delivery_progress import remaining_allocation, booking_physical_outstanding
     from .lifecycle import closure_information
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries,reference_summary
@@ -141,8 +141,6 @@ def payload(user,asn,*,rows=None,totals=None,invoice_summaries=None,statuses=Non
     totals=allocation_totals(rows) if totals is None else totals
     invoice_summaries=invoice_reference_summaries(user,booking_ids=[row.id for row in rows]) if invoice_summaries is None else invoice_summaries
     invoice_summary=invoice_summaries['headers'].get(asn.id,reference_summary([]))
-    authorship=(asn_authorship_by_ids([asn.id]) if authorships is None else authorships)[asn.id]
-    state=effective_status(asn,rows,statuses=statuses)
     lines=[]
     for b in rows:
         line=b.operations_entry;allocated=int(totals.get(b.id,0))
@@ -157,11 +155,18 @@ def payload(user,asn,*,rows=None,totals=None,invoice_summaries=None,statuses=Non
         lines[-1].update(physical_pending_qty=outstanding,
             unallocated=max(0,outstanding-allocated),
             remaining=max(0,outstanding-allocated) if b.status=='AWAITING_DELIVERY' else 0)
+    # A schedule workbook uses the same visible PO lines, live allocation
+    # and invoice calculations. It needs no interactive history or audit cards.
+    amounts={'delivery_date':lines[0]['delivery_date'] if lines else None,'item_count':len({b.item_id for b in rows}),'line_count':len(lines),'asn_qty':sum(x['asn_qty'] for x in lines),'unallocated':sum(x['unallocated'] for x in lines),'issued':sum(x['issued'] for x in lines),'booked':sum(x['booked'] for x in lines),'allocated':sum(x['allocated'] for x in lines),'po_references':sorted({x['po_number'] for x in lines}),'lines':lines}
+    if schedule_export:
+        return {**invoice_summary,'id':str(asn.id),'asn_number':asn.asn_number,**amounts}
+    authorship=(asn_authorship_by_ids([asn.id]) if authorships is None else authorships)[asn.id]
+    state=effective_status(asn,rows,statuses=statuses)
     card={k:(lines[0].get(k) or '—') for k in ('schedule_date','po_number','line_number','item_name','item_code','nupco','area','facility_name','facility_type','booking_ref')} if lines else {}
     card.update(proforma_number=asn.proforma_number or '—',invoice_number=invoice_summary['invoice_number'],created_date=to_business_tz(asn.header.created_at).date().isoformat(),created_by=authorship['created_by'],creation_method=authorship['creation_method'],uploaded_by=authorship['uploaded_by'] or '—',allocation_status='Closed' if state in RELEASED_STATES+('Returned',) else 'Delivered' if state=='Delivered' else 'Fully Allocated' if lines and all(x['unallocated']==0 for x in lines) else 'Allocation Required')
-    return {**invoice_summary,'authorship':authorship,'created_by':authorship['created_by'],'creation_method':authorship['creation_method'],'uploaded_by':authorship['uploaded_by'],'card_metadata':card,'id':str(asn.id),'asn_number':asn.asn_number,'proforma_number':asn.proforma_number,'status':state,'readonly':state in RELEASED_STATES+('Returned',),'closed':asn.status in RELEASED_STATES,'closure_information':closure_information(asn,rows),'original_remarks':asn.header.remarks,'return_information':stock_lifecycle.history(rows,user=user),'delivery_date':lines[0]['delivery_date'] if lines else None,'item_count':len({b.item_id for b in rows}),'line_count':len(lines),'asn_qty':sum(x['asn_qty'] for x in lines),'unallocated':sum(x['unallocated'] for x in lines),'issued':sum(x['issued'] for x in lines),'booked':sum(x['booked'] for x in lines),'allocated':sum(x['allocated'] for x in lines),'po_references':sorted({x['po_number'] for x in lines}),'lines':lines,'created_at':authorship['created_at']}
+    return {**invoice_summary,'authorship':authorship,'created_by':authorship['created_by'],'creation_method':authorship['creation_method'],'uploaded_by':authorship['uploaded_by'],'card_metadata':card,'id':str(asn.id),'asn_number':asn.asn_number,'proforma_number':asn.proforma_number,'status':state,'readonly':state in RELEASED_STATES+('Returned',),'closed':asn.status in RELEASED_STATES,'closure_information':closure_information(asn,rows),'original_remarks':asn.header.remarks,'return_information':stock_lifecycle.history(rows,user=user),**amounts,'created_at':authorship['created_at']}
 
-def payloads(user,headers):
+def payloads(user,headers,*,schedule_export=False):
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries
     headers=list(headers)
     rows=visible_bookings(user,[h.id for h in headers]) if headers else []
@@ -169,10 +174,10 @@ def payloads(user,headers):
     invoice_summaries=invoice_reference_summaries(user,booking_ids=[row.id for row in rows])
     from .status import statuses_by_ids
     from .authorship import asn_authorship_by_ids
-    statuses=statuses_by_ids([h.id for h in headers])
-    authorships=asn_authorship_by_ids([h.id for h in headers])
+    statuses=None if schedule_export else statuses_by_ids([h.id for h in headers])
+    authorships=None if schedule_export else asn_authorship_by_ids([h.id for h in headers])
     for row in rows:grouped[row.booking_header_id].append(row)
-    return [payload(user,h,rows=grouped[h.id],totals=totals,invoice_summaries=invoice_summaries,statuses=statuses,authorships=authorships) for h in headers]
+    return [payload(user,h,rows=grouped[h.id],totals=totals,invoice_summaries=invoice_summaries,statuses=statuses,authorships=authorships,schedule_export=schedule_export) for h in headers]
 
 
 def validate_asn_line(line):

@@ -134,7 +134,7 @@ def lines_page(asn_id):
     if not compare_digest(str(request.args.get('snapshot') or ''),row['snapshot']):
         return jsonify(ok=False,message='This ASN changed after it was opened. Reload and review its current lines before continuing.'),409
     return jsonify(ok=True,lines=row['lines'],line_page=row['line_page'],line_next_page=row['line_next_page'],
-        rows_html=render_template('asn_booking/_line_rows.html',row=row),
+        rows_html=render_template('asn_booking/_line_rows.html',row=row,compact=request.args.get('compact')=='1'),
         history_html=render_template('asn_booking/_released_rows.html',row=row))
 
 @bp.post('/<int:asn_id>/reopen')
@@ -243,3 +243,32 @@ def export():
     from SIERRA_HEALTHCARE.app.core.timezone import business_now
     content=workbook(current_user,listing(),**_po_filters(request.args))
     return send_file(content,as_attachment=True,download_name='ASN_Export_'+business_now().strftime('%Y%m%d_%H%M%S')+'.xlsx')
+
+
+@bp.post('/<int:asn_id>/correct-number')
+def correct_number(asn_id):
+    from .corrections import rename
+    return commit_result(rename(current_user,asn_id,body()))
+
+
+@bp.get('/<int:asn_id>/removal-review')
+def removal_review(asn_id):
+    from ..guarantee_letters.models import GuaranteeLetterASN as Link, GuaranteeLetter
+    from ..delivery_requests.models import DeliveryRequest
+    require_action(current_user,'cancel')
+    a=services.get_header(current_user,asn_id,manage=True)
+    rows=services.visible_bookings(current_user,asn_id)
+    refs=list(db.session.scalars(select(GuaranteeLetter.reference).join(Link,Link.letter_id==GuaranteeLetter.id)
+        .where(Link.asn_id==a.id)))
+    if a.header.source_delivery_request_id:
+        refs.append(db.session.get(DeliveryRequest,a.header.source_delivery_request_id).request_ref)
+    allocations=services.allocation_totals(rows)
+    return jsonify(snapshot=editor.snapshot(a,rows),number=a.asn_number,links=refs,
+        lines=[dict(po=b.operations_entry.order.external_po_number,line=b.operations_entry.line_number,
+        qty=str(b.booked_qty),reserved=str(allocations.get(b.id,0))) for b in rows])
+
+
+@bp.post('/<int:asn_id>/delete')
+def remove_booking(asn_id):
+    from .corrections import remove
+    return commit_result(remove(current_user,asn_id,body()))

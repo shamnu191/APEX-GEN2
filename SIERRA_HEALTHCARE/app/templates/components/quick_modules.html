@@ -6,6 +6,12 @@
   <section id="apexQuickModulesPanel" class="aqm-panel" aria-labelledby="apexQuickModulesHeading" hidden>
     <header class="aqm-head">
       <div><h2 id="apexQuickModulesHeading">Quick Modules</h2><p id="apexQuickModulesSubtitle">My Shortcuts</p></div>
+      <button type="button" class="aqm-gear" id="apexQuickAppearance" data-save="{{ workspace_url_for('auth.quick_appearance') }}" aria-label="Dark appearance" aria-pressed="{{ 'true' if appearance_theme|lower == 'dark' else 'false' }}" title="Switch appearance">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true">
+          <path class="aqm-moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
+          <g class="aqm-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+        </svg>
+      </button>
       <button id="apexQuickModulesSettings" class="aqm-gear" type="button" title="Settings" aria-label="Quick Modules Settings" aria-controls="apexQuickModulesList">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="m10 3-.5 2.3-2 .9L5 5.4 3.5 8l1.9 1.6-.2 2.5L3 14l1.5 2.6 2.5-.7 2 1 .5 2.8h3l.6-2.7 2-1 2.4.7L19 14l-1.9-1.9.1-2.5L19 8l-1.5-2.6-2.3.8-2-.9L12.5 3z" transform="translate(1 1)"/></svg>
       </button>

@@ -1,12 +1,14 @@
 window.ApexASNLinePagesMount=function(root){
   if(!root||root.dataset.asnLinePagesReady)return;root.dataset.asnLinePagesReady='1';
   const data=JSON.parse(root.dataset.asnData),known=new Set(data.lines.map(line=>String(line.id)));
+  root.addEventListener('apex:asn-number',({detail})=>{data.asn_number=detail.number;data.snapshot=detail.snapshot});
   let loading=false;root._asnLineAbort=new AbortController();
   root.addEventListener('click',async event=>{
     const button=event.target.closest('[data-asn-next-lines]');
     if(!button||loading||button.disabled)return;event.preventDefault();loading=true;button.disabled=true;
     const error=root.querySelector('#asnLinePageError');error.hidden=true;
     const url=new URL(root.dataset.base+'/lines',location.href);url.searchParams.set('line_page',button.dataset.asnNextLines);url.searchParams.set('snapshot',data.snapshot);
+    if(root.classList.contains('asn-compact'))url.searchParams.set('compact','1');
     try{
       const response=await fetch(url,{credentials:'same-origin',cache:'no-store',erpSkipLoading:true,
         signal:root._asnLineAbort.signal,headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest'}});
@@ -30,6 +32,7 @@ window.ApexASNEditorMount=function(root){
   'use strict';
   if(!root||root.dataset.ApexASNEditorMount)return;root.dataset.ApexASNEditorMount='1';if(!root.querySelector('#asnUpdate'))return;
   const $=id=>root.querySelector('#'+id),data=JSON.parse(root.dataset.asnData),base=root.dataset.base;
+  root.addEventListener('apex:asn-number',({detail})=>{data.asn_number=detail.number;data.snapshot=detail.snapshot});
   const csrf=document.querySelector('meta[name="csrf-token"]')?.content;
   const capacities=new Map(),states=new Map(),byId=new Map(data.lines.map(l=>[String(l.id),l]));
   const storage=`apex:asn-update:${root.dataset.actor}:${data.id}`;

@@ -69,6 +69,8 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_summary_0282.css') }}?v=0282">
 {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0328-placement"><link rel="stylesheet" href="{{ url_for('static',filename='css/initial_render.css') }}?v=0282">{% endif %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/compact_navigation.css') }}?v=0286">
+<link rel="stylesheet" href="{{url_for('static',filename='css/appearance_0347.css')}}">
+<script defer src="{{url_for('static',filename='js/appearance_0347.js')}}"></script>
 </head>
 <body data-workspace="{{ workspace_key|default('healthcare') }}" data-workspace-user-id="{{ shared_login_id if current_user.is_authenticated else '' }}" data-sidebar-user="{{ current_user.id if current_user.is_authenticated else '' }}" data-sidebar-version="{{ current_user.sidebar_preference_version if current_user.is_authenticated else 0 }}" data-sidebar-save-url="{{ workspace_url_for('auth.sidebar_preference') }}" class="{% if current_user.is_authenticated %}apex-ref-ui aurora-ui {% endif %}module-{{ request.blueprint or 'core' }}{% if request.endpoint in ['invoices.list_invoices','invoices.full_view','invoices.invoice_full_detail','invoices.bags_tender','invoices.direct_purchase','invoices.formula_tender','invoices.celiac_tender','invoices.low_protein_tender','invoices.gluten_free_tender','invoices.marketplace','invoices.hospital_po'] %} invoice-workspace-mode{% endif %}{% if request.endpoint == 'operations.full_view' %} operations-fullscreen-mode{% endif %}{% if current_user.is_authenticated %} navigation-mode-launcher{% endif %}">
 <script src="{{ url_for('static',filename='js/workspace_storage.js') }}"></script>

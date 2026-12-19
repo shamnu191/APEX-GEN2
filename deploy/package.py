@@ -10,6 +10,13 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'docs/RELEASE_0347.md','verification/regression_0347.py',
+    'SIERRA_LIFE/app/modules/flow/studio.py','SIERRA_LIFE/app/modules/flow/templates/flow/studio.html',
+    'SIERRA_LIFE/app/static/css/life_studio.css','SIERRA_LIFE/app/static/js/life_studio.js',
+    'SIERRA_LIFE/app/static/css/StudioInter-OFL.txt','SIERRA_LIFE/migrations_life/versions/life_0051_studio.py',
+    'SIERRA_HEALTHCARE/app/modules/asn_booking/corrections.py','SIERRA_HEALTHCARE/app/static/js/asn_corrections.js',
+    'SIERRA_HEALTHCARE/migrations/versions/20261219_0347_gl_archive.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261219_0347_gl_archive.py',
     'docs/RELEASE_0346.md',
     'apex_runtime/evolution.py','apex_runtime/proof.py','apex_runtime/release.py',
     'apex_runtime/database.py','apex_runtime/migration_integrity.py','apex_runtime/readiness.py',
@@ -63,6 +70,7 @@ REQUIRED = {
     'SIERRA_LIFE/app/modules/flow/live.py','apex_runtime/overlap.py','apex_runtime/gunicorn_worker.py','apex_runtime/notification_transport.py',
 }
 REQUIRED.update(f'{workspace}/app/{asset}' for workspace in ('SIERRA_HEALTHCARE','SIERRA_LIFE') for asset in (
+    'static/css/appearance_0347.css','static/js/appearance_0347.js',
     'static/brand/favicon.svg', 'static/brand/apex-app-icon-192.png',
     'templates/components/workspace_host.html', 'templates/components/app_icons.html',
     'templates/components/module_loading.html', 'templates/components/loading_start.html',
@@ -107,9 +115,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0346_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0347_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0346_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0347_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

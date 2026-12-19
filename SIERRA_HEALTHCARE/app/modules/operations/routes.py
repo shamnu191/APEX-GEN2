@@ -2068,6 +2068,9 @@ def _booking_export_status(status: str) -> str:
 @login_required
 @booking_view_required
 def export_bookings():
+    from sqlalchemy import text
+    # Reuse the list's execution strategy for all three workbook sheets.
+    db.session.execute(text('SET LOCAL jit = off'))
     from apex_runtime.report_filters import validate
     validate(dates=('created_from', 'created_to', 'delivery_from', 'delivery_to', 'schedule_from', 'schedule_to'))
     from .schedule_queries import (schedule_parent_export_rows, schedule_asn_export_rows,
@@ -2081,9 +2084,11 @@ def export_bookings():
         if code and code != 'ALL' and code not in SCHEDULE_STATUS_LABELS:
             abort(400, description='Choose a valid Delivery Schedule status.')
     state['tab'] = normalize_schedule_tab(state)
+    # Weakly held ORM instances can be collected between partitions. Uniquify
+    # by permanent key so reusing an object address never drops a later line.
     bookings = db.session.execute(
         schedule_booking_export_statement(state=state, user=current_user).execution_options(stream_results=True, max_row_buffer=1000)
-    ).scalars().unique().yield_per(1000)
+    ).scalars().unique(lambda booking: booking.id).yield_per(1000)
 
     headers = [
         "Booking Ref", "Operations ID", "PO Number", "Line Number", "NUPCO Code", "Item Code", "Product Name",
@@ -2105,8 +2110,34 @@ def export_bookings():
             schedule_keys[booking.id] = ('drq', parent.id) if parent is not None else (
                 ('asn', booking.booking_header_id) if booking.booking_header_id in asn_ids else ('booking', booking.id))
         schedule_states = evidence_by_keys(list(set(schedule_keys.values())), user=current_user)
+        # Establish the absence of physical activity as a set. Only pristine
+        # lines can skip the stock/returns detail renderer. Transfer evidence,
+        # replacements, booked batches and partial deliveries keep the entire
+        # existing lineage and return calculation.
+        from .stock_lifecycle import lifecycle
+        fresh = {b.id:b for b in batch if b.status=='AWAITING_DELIVERY'
+            and not b.transfer_out_id and not b.fulfillment_owner_booking_id
+            and b.fulfillment_mode=='NORMAL' and not b.delivered_coverage_qty
+            and not b.batch_allocations and not b.replacement_group}
+        for movement in lifecycle.booking_lines(fresh.values()):
+            owner = movement.operations_booking_id or (
+                movement.replacement_pair.operations_booking_id if movement.replacement_pair else None)
+            fresh.pop(owner, None)
         for booking in batch:
-            payload = _booking_payload(booking, include_line_tracking=False,invoice_summary=summaries['bookings'].get(booking.id,reference_summary([])))
+            invoices = summaries['bookings'].get(booking.id,reference_summary([]))
+            if booking.id in fresh:
+                line = booking.operations_entry
+                item = booking.item or line.item
+                payload = dict(invoices, booking_ref=booking.booking_ref, operations_id=line.id,
+                    po_number=line.order.external_po_number, line_number=line.line_number,
+                    nupco_code=item.nupco_code if item else '', item_code=item.item_code if item else line.item_code or '',
+                    product_name=item.item_name if item else line.product_description or '',
+                    area=line.area or '', type=line.type or '', booked_qty=int(booking.booked_qty), batch='—',
+                    remarks=booking.remarks, allocation_status='Not Allocated', status=booking.status,
+                    cancellation_reason=booking.cancellation_reason or '', transfer_ref='', returned_qty=0,
+                    return_status='', return_refs=[])
+            else:
+                payload = _booking_payload(booking, include_line_tracking=False, invoice_summary=invoices)
             parent = source_request(booking)
             window = finalized_delivery_window(parent) if parent is not None else None
             # A DRQ date window stays one window, never daily booking rows. Keep

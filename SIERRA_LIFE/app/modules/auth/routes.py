@@ -690,3 +690,24 @@ def save_side_card_customization(key):
     except ValueError as exc:
         db.session.rollback()
         return jsonify(ok=False,message=str(exc)),409 if isinstance(exc,PreferenceConflict) else 400
+
+
+@bp.post("/my-profile/appearance")
+@login_required
+def quick_appearance():
+    """Only the appearance preference. Never re-submit other open form values."""
+    if current_user.must_change_password:
+        abort(403)
+    data = request.get_json()
+    if not isinstance(data, dict) or data.get("theme") not in ("LIGHT", "DARK"):
+        abort(400)
+    theme = data["theme"]
+    old = normalize_appearance_theme(current_user.appearance_theme)
+    if old != theme:
+        current_user.appearance_theme = theme
+        add_audit_event(module="auth", action="profile_preferences_changed",
+            summary="Updated appearance from Quick Modules.", actor_id=current_user.id,
+            entity_type="user", entity_id=current_user.id,
+            metadata={"old_theme": old, "new_theme": theme})
+        db.session.commit()
+    return {"theme": theme}
