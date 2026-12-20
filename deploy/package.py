@@ -10,6 +10,14 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'docs/RELEASE_0351.md',
+    'SIERRA_LIFE/app/static/js/factory_workspace_controls.js',
+    'SIERRA_LIFE/app/static/css/factoryflow.css',
+    'SIERRA_LIFE/app/static/css/production_quality_workspace.css',
+    'SIERRA_LIFE/app/static/css/delivery_schedule.css',
+    'SIERRA_LIFE/app/static/css/delivery_comparison_0195.css',
+    'SIERRA_LIFE/app/static/css/delivery_previews_0202.css',
+    'SIERRA_LIFE/app/static/css/delivery_views_0206.css',
     'docs/RELEASE_0350.md',
     'SIERRA_HEALTHCARE/app/modules/delivery_requests/hospital_master.py',
     'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/celiac_hospitals.html',
@@ -90,6 +98,7 @@ REQUIRED = {
     'SIERRA_LIFE/app/modules/flow/live.py','apex_runtime/overlap.py','apex_runtime/gunicorn_worker.py','apex_runtime/notification_transport.py',
 }
 REQUIRED.update(f'{workspace}/app/{asset}' for workspace in ('SIERRA_HEALTHCARE','SIERRA_LIFE') for asset in (
+    'static/css/page_info.css','static/js/page_info.js','templates/components/page_info_bootstrap.html',
     'static/css/appearance_0347.css','static/js/appearance_0347.js',
     'static/brand/favicon.svg', 'static/brand/apex-app-icon-192.png',
     'templates/components/workspace_host.html', 'templates/components/app_icons.html',
@@ -135,9 +144,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0350_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0351_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0350_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0351_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

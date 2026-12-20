@@ -15,7 +15,7 @@
   {% include 'components/quick_modules_bootstrap.html' %}
   {% include 'components/page_info_bootstrap.html' %}
   {% if request.blueprint == 'procurement' %}<link rel="stylesheet" href="{{url_for('static',filename='css/customer_factory.css')}}?v=0325">{% endif %}
-  <link rel="stylesheet" href="{{ url_for('static',filename='css/page_info.css') }}?v=0348">
+  <link rel="stylesheet" href="{{ url_for('static',filename='css/page_info.css') }}?v=0351">
   {% include 'workspaces/_switch_bootstrap.html' %}
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=0132-delivery-approval">
@@ -166,6 +166,6 @@
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/data_table_borders.js') }}" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/quick_modules.js') }}?v=0329" async data-module-optional></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/lazy_sections.js') }}?v=0281" defer></script>{% endif %}
-{% if page_info_configuration %}<script src="{{ url_for('static',filename='js/page_info.js') }}?v=0348" defer></script><script src="{{ url_for('static',filename='js/initial_render.js') }}?v=0282" defer></script>{% endif %}
+{% if page_info_configuration %}<script src="{{ url_for('static',filename='js/page_info.js') }}?v=0351" defer></script><script src="{{ url_for('static',filename='js/initial_render.js') }}?v=0282" defer></script>{% endif %}
 </body>
 </html>

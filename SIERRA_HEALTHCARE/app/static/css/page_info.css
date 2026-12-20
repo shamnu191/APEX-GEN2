@@ -1,15 +1,16 @@
-/* Register headings only. Navigation, filters, selected details and forms stay mounted. */
-html[data-page-info-enabled="true"][data-page-info-visible="false"] [data-page-info-part],
-html[data-page-info-enabled="true"][data-page-info-visible="false"] :is(.drq-workspace-context,[data-workspace-caption],.aw-workspace>.aw-page-caption):not(dialog *,.erp-modal *):not(:has(button,a,input,select,form)),
-html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexMainContent>.hero-strip:not(:has(a,button,form,input,select,textarea,[role="button"])),
-html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexMainContent>.aurora-workspace>.hero-strip:not(:has(a,button,form,input,select,textarea,[role="button"])),
-html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexMainContent>.wf-page>.wf-top:not(:has(a,button,form,input,select,textarea,[role="button"])),
-html[data-page-info-enabled="true"][data-page-info-visible="false"] #oshApp>.osh-panel>.panel-head:not(:has(a,button,form,input,select,textarea,[role="button"])),
-html[data-page-info-enabled="true"][data-page-info-visible="false"] #oshApp>.osh-top:not(:has(a,button,form,input,select,textarea,[role="button"])),
-html[data-page-info-enabled="true"][data-page-info-visible="false"] .ar-heading-copy:not(:has(a,button,form,input,select,textarea,[role="button"])),
-html[data-page-info-enabled="true"][data-page-info-visible="false"] .ar-heading-actions:not(:has(a,button,form,input,select,textarea,[role="button"])),
-html[data-page-info-enabled="true"][data-page-info-visible="false"] #dnWorkspace>.iv-heading:not(:has(a,button,form,input,select,textarea,[role="button"])),
-html[data-page-info-enabled="true"][data-page-info-visible="false"] #invoiceWorkspace:not([data-invoice-detail-page="true"])>.iv-heading:not(:has(a,button,form,input,select,textarea,[role="button"])){display:none!important}
+/* Collapse only isolated page copy. Mixed toolbars retain their own layout. */
+html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexErpContainer #apexMainContent
+  :is([data-page-info-region],[data-page-info-part],.drq-workspace-context,[data-workspace-caption]):not([data-compact-nav-host]):not(:is(a,button,form,input,select,textarea,nav)):not(:has(a,button,form,input,select,textarea,nav,[role=button],[data-compact-module-back])) {
+  display:none!important;
+}
+html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexMainContent
+  :is(.hero-strip,.ar-heading,.wf-top,.iv-heading,.panel-head,.invoice-workspace-head,.gl-heading,.er-heading):has([data-page-info-region]) {
+  min-height:0;
+  row-gap:4px;
+}
+html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexMainContent .ar-heading:has(.ar-heading-copy) {margin-bottom:6px}
+html[data-page-info-enabled="true"][data-page-info-visible="true"] #apexMainContent .hero-strip [data-page-info-region] p:not([hidden]),
+html[data-page-info-enabled="true"][data-page-info-visible="true"] #apexMainContent .hero-strip[data-page-info-region] p:not([hidden]) {display:block}
 .apex-page-info-control{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .apex-page-info-toggle{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--apex-border,#dce6eb);border-radius:7px;padding:7px 10px;background:var(--apex-surface,#fff);color:var(--apex-text,#22374a);font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
 .apex-page-info-toggle:hover{background:var(--apex-surface-2,#edf5f6)}
@@ -20,5 +21,4 @@ html[data-page-info-enabled="true"][data-page-info-visible="false"] #invoiceWork
 .apex-page-info-status.is-error{color:var(--apex-danger,#b13b43)}
 .apex-page-info-strip{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 8px}
 .apex-page-info-control[hidden],.apex-page-info-control [hidden]{display:none!important}
-html[data-page-info-enabled="true"][data-page-info-visible="false"] .ar-heading{margin-bottom:6px;gap:0}
 @media print{.apex-page-info-control{display:none!important}}

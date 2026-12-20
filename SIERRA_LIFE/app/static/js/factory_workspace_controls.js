@@ -3,7 +3,7 @@
 (() => {
   'use strict';
   const source=document.getElementById('flowWorkspacePreferences');
-  if(!source)return;
+  if(!source || window.ApexFactoryControls?.source === source)return;
   const config=JSON.parse(source.textContent),settings=config.settings||{},pending=new Map();
   const fields={
     'flow.production':[['item','Item name'],['line','Order and production line'],['due','Delivery date'],['progress','Production progress']],
@@ -33,15 +33,19 @@
     pending.set(screen,request);return request;
   }
   function layoutChanged(){document.dispatchEvent(new Event('apex:layout-sections-changed'));}
+  const boundDetails = new WeakSet();
   function details(page,screen,toggle,rail){
+    if (boundDetails.has(toggle)) return;
+    boundDetails.add(toggle);
     const apply=visible=>{
       page.dataset.factoryDetailsVisible=String(visible);toggle.setAttribute('aria-expanded',String(visible));
       const text=page.dir==='rtl'||page.closest('[dir=rtl]');
-      (toggle.querySelector('[data-info-caption]')||toggle).textContent=text?(visible?'إخفاء التفاصيل العلوية':'إظهار التفاصيل العلوية'):(visible?'Hide Top Details':'Show Top Details');layoutChanged();
+      (toggle.querySelector('[data-info-caption]')||toggle).textContent=text?(visible?'إخفاء التفاصيل العلوية':'إظهار التفاصيل العلوية'):(visible?'Hide Top Details':'Show Top Details');
+      window.ApexScrollLayout?.layout();
     };
     // Visibility belongs to this live view. Only explicit customization
     // saves write the account's field order, widths and display choices.
-    apply(false);
+    apply(page.dataset.factoryDetailsVisible === 'true');
     toggle.addEventListener('click',()=>apply(page.dataset.factoryDetailsVisible==='false'));
   }
   function applyCards(page,screen){
@@ -104,17 +108,29 @@
   }
   function native(){
     const root=document.getElementById('ff');if(!root)return;
-    const rail=root.querySelector('#ff-controls .apex-section-controls'),info=root.querySelector('#ff-info-toggle');if(!rail||!info)return;
-    const content=root.querySelector('#ff-content');
-    const tagHeadings=()=>{for(const node of content.querySelectorAll(':scope>h1,:scope>h2,:scope>.ff-toolbar,:scope>.ff-card>.ff-toolbar:first-child,:scope>.ff-card>.ff-register-head')){
-        if(node.matches('h1,h2'))node.dataset.factoryTopDetails='';
-        else for(const heading of node.querySelectorAll('h1,h2'))heading.dataset.factoryTopDetails='';
-        // Add/Save/Create and related-view actions remain available even when
-        // their neighbouring heading has been collapsed.
-      }};
-    tagHeadings();
-    new MutationObserver(changes=>{if(changes.some(change=>[...change.addedNodes].some(node=>node.nodeType===1&&(node.matches('h1,h2,.ff-toolbar,.ff-card')||node.querySelector('h1,h2')))))tagHeadings();}).observe(content,{childList:true,subtree:true});
-    details(root,config.screen,info,rail);
+    function refreshHeading() {
+      const info=root.querySelector('#ff-info-toggle');
+      const content=root.querySelector('#ff-content');
+      if(!content || !info) return;
+      // Only page-level headings. Preview titles, record references, filter
+      // counts, navigation and all other register actions stay in the DOM.
+      const headings = [
+        ':scope > h1', ':scope > h2', ':scope > .ff-toolbar > :is(h1,h2)',
+        ':scope > .ff-card > .ff-toolbar:first-child > :is(h1,h2)',
+        ':scope > .ff-card > .ff-register-head > :is(h1,h2)',
+        '#shortages-selection > .ff-register-head > h2', '.cal-title > div:first-child > h2'
+      ];
+      for (const title of content.querySelectorAll(headings.join(','))) {
+        if (title.closest('[data-page-info-keep],dialog') || title.querySelector('button,a,input,select,textarea')) continue;
+        title.dataset.factoryTopDetails='';
+      }
+      details(root,config.screen,info);
+    }
+    refreshHeading();
+    new MutationObserver(changes=>{
+      if (changes.some(change=>[...change.addedNodes].some(node=>node.nodeType===1 &&
+          (node.matches('h1,h2,#ff-info-toggle') || node.querySelector('h1,h2,#ff-info-toggle'))))) refreshHeading();
+    }).observe(root,{childList:true,subtree:true});
     // Native PO and Sales Order card customisation keeps its current field
     // form and server handler; only the common control row is shared.
   }
@@ -140,5 +156,5 @@
     if(event.key!=='Escape')return;const root=document.getElementById('pq-workspace');
     if(root?.classList.contains('pq-full-view')&&!root.querySelector('dialog[open]')){setFullView(root,false);event.preventDefault();}
   });
-  window.ApexFactoryControls={pq,refresh:()=>{fullButtons();},fullButton};native();
+  window.ApexFactoryControls={source,pq,refresh:()=>{fullButtons();},fullButton};native();
 })();

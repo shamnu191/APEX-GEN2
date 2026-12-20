@@ -2,7 +2,7 @@
 {% block title %}{{title}} · Sierra Life{% endblock %}
 {% block extra_head %}{{super()}}
 <link rel="stylesheet" href="{{url_for('static',filename='css/module_sections.css')}}?v=0334">
-<link rel="stylesheet" href="{{url_for('static',filename='css/production_quality_workspace.css')}}?v=0334">
+<link rel="stylesheet" href="{{url_for('static',filename='css/production_quality_workspace.css')}}?v=0351">
 {% endblock %}
 {% block content %}
 <div class="pq-workspace" id="pq-workspace" lang="{{'ar' if rtl else 'en'}}" dir="{{'rtl' if rtl else 'ltr'}}"
@@ -27,7 +27,7 @@
 {% include 'flow/_workspace_preferences.html' %}
 {% endblock %}
 {% block extra_scripts %}{{super()}}
-<script src="{{url_for('static',filename='js/factory_workspace_controls.js')}}?v=0334" defer></script>
+<script src="{{url_for('static',filename='js/factory_workspace_controls.js')}}?v=0351" defer></script>
 <script src="{{url_for('static',filename='js/production_completion_materials.js')}}?v=0334" defer></script>
 <script src="{{url_for('static',filename='js/production_workspace.js')}}?v=0334" defer></script>
 <script src="{{url_for('static',filename='js/quarantine_workspace.js')}}?v=0334" defer></script>

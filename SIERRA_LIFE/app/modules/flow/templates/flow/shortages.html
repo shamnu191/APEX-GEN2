@@ -25,7 +25,7 @@
       <input id="shortages-csrf" type="hidden" name="csrf_token" value="{{csrf_token()}}">
       {% for k in ['q','demand','line_id','work_id','material_id','supplier_id','sort'] %}<input id="shortages-scope-{{k}}" type="hidden" name="{{k}}" value="{{request.args.get(k,'')}}">{% endfor %}
       <div class="ff-toolbar ff-register-head">
-        <h2>{{title}}</h2><span class="ff-muted ff-fill">{{tr('All demand','كل الطلبات') if include_all else tr('Approved orders','الطلبات المعتمدة')}}</span>
+        <h2>{{title}}</h2><span class="ff-muted ff-fill" data-factory-top-details>{{tr('All demand','كل الطلبات') if include_all else tr('Approved orders','الطلبات المعتمدة')}}</span>
         {% if edit %}
           <label class="ff-inline" title="{{tr('Up to 500 eligible materials','حتى ٥٠٠ مادة مؤهلة')}}"><input id="shortages-select-scope" type="checkbox" name="all_filtered" value="yes" data-total="{{selectable}}" {{'disabled' if not selectable or selectable>500}}>{{tr('All eligible','كل المؤهلة')}} ({{selectable}})</label>
           <span id="shortages-selected-count" aria-live="polite" class="ff-muted">0 {{tr('selected','محدد')}}</span>

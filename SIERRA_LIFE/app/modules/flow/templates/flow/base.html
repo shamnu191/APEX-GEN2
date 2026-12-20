@@ -2,10 +2,10 @@
 {% block title %}{{ title|default(tr('Factory','المصنع')) }} · Sierra Life{% endblock %}
 {% block extra_head %}{{super()}}
 {% if not module_section_configuration %}<link rel="stylesheet" href="{{url_for('static',filename='css/module_sections.css')}}">{% endif %}
-<link rel="stylesheet" href="{{url_for('static',filename='css/factoryflow.css')}}?v=0314">
+<link rel="stylesheet" href="{{url_for('static',filename='css/factoryflow.css')}}?v=0351">
 {% block head_flow %}{% endblock %}{% endblock %}
 {% block content %}
-<div id="ff" dir="{{'rtl' if rtl else 'ltr'}}" lang="{{'ar' if rtl else 'en'}}" data-screen="{{ request.endpoint|replace('.','-') }}" data-owner="{{current_user.id}}">
+<div id="ff" data-factory-details-visible="false" dir="{{'rtl' if rtl else 'ltr'}}" lang="{{'ar' if rtl else 'en'}}" data-screen="{{ request.endpoint|replace('.','-') }}" data-owner="{{current_user.id}}">
   <div id="ff-controls" class="apex-section-strip">
     <div class="apex-section-controls">
       {% if not compact_module_navigation %}<a class="apex-compact-back" id="ff-back" href="{{url_for('auth.modules_page')}}">{{tr('← Back to Modules','العودة للوحدات →')}}</a>{% endif %}
@@ -27,4 +27,4 @@
 </div>
 {% include 'flow/_workspace_preferences.html' %}
 {% endblock %}
-{% block extra_scripts %}{{super()}}<script src="{{url_for('static',filename='js/factoryflow.js')}}?v=0314" defer></script><script src="{{url_for('static',filename='js/factory_workspace_controls.js')}}?v=0334" defer></script>{% block scripts_flow %}{% endblock %}{% endblock %}
+{% block extra_scripts %}{{super()}}<script src="{{url_for('static',filename='js/factoryflow.js')}}?v=0314" defer></script><script src="{{url_for('static',filename='js/factory_workspace_controls.js')}}?v=0351" defer></script>{% block scripts_flow %}{% endblock %}{% endblock %}

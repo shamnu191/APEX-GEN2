@@ -20,7 +20,7 @@
 {% endmacro %}
 <div class="ff-toolbar ff-register-head">
 {% if po %}
-<h2>{{po.po_ref}}</h2>
+<h2 data-page-info-keep>{{po.po_ref}}</h2>
 {% else %}
 <h2>{{{'flow.materials':tr('Material requirements','احتياجات المواد'),'flow.raw_usage':tr('Consumption and losses','الاستهلاك والفاقد'),'flow.raw_supply':tr('Incoming materials','المواد الواردة')}.get(request.endpoint,title)}}</h2>
 {% endif %}

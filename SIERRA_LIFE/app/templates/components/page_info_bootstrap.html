@@ -2,6 +2,9 @@
 <script id="apexPageInfoConfiguration" type="application/json">{{ page_info_configuration|tojson }}</script>
 <script>
 (()=>{'use strict';const config=JSON.parse(document.getElementById('apexPageInfoConfiguration').textContent);
+const current = window.APEX_PAGE_INFO_CONFIG;
+if (current && current.identity === config.identity && current.workspace === config.workspace &&
+    current.user_id === config.user_id && window.ApexPageInfo?.root?.isConnected) return;
 config.visible=false;
 window.APEX_PAGE_INFO_CONFIG=config;document.documentElement.dataset.pageInfoEnabled=String(config.initial_enabled!==false);document.documentElement.dataset.pageInfoVisible=String(config.visible);
 })();

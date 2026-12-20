@@ -1,0 +1,64 @@
+/* Healthcare Delivery Request internals only. Global Aurora shell is unchanged. */
+.drq-response-comparison-0195 { width: 100%; min-width: 0; color: var(--apex-text, #233e56); }
+.drq-response-comparison-0195 .drq-comparison-scroll { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; border: 1px solid var(--apex-border, #d9e3ed); border-radius: 9px; }
+.drq-response-comparison-0195 .drq-comparison-table { width: 100%; min-width: 820px; table-layout: fixed; border-collapse: collapse; margin: 0; }
+.drq-response-comparison-0195 .drq-requested-item-col { width: 27%; }
+.drq-response-comparison-0195 .drq-requested-qty-col { width: 13%; }
+.drq-response-comparison-0195 .drq-proposed-item-col { width: 28%; }
+.drq-response-comparison-0195 .drq-proposed-qty-col { width: 13%; }
+.drq-response-comparison-0195 .drq-batches-col { width: 19%; }
+.drq-response-comparison-0195 .drq-comparison-table > thead > tr > th { background: var(--apex-surface-soft, #f1f5fa); padding: 11px 12px; font-size: 11px; line-height: 1.45; white-space: normal; vertical-align: middle; }
+.drq-response-comparison-0195 .drq-comparison-table > tbody > tr > td { padding: 12px; vertical-align: top; overflow-wrap: anywhere; border-bottom: 1px solid var(--apex-border, #d9e3ed); }
+.drq-response-comparison-0195 .drq-comparison-group + .drq-comparison-group { border-top: 2px solid var(--apex-border, #d9e3ed); }
+.drq-response-comparison-0195 .drq-comparison-item { display: grid; gap: 4px; min-width: 0; }
+.drq-response-comparison-0195 .drq-comparison-item + .drq-comparison-item { margin-top: 14px; }
+.drq-response-comparison-0195 .drq-comparison-item > strong { font-size: 14px; font-weight: 650; line-height: 1.4; }
+.drq-response-comparison-0195 small { display: block; color: var(--apex-text-muted, #60758b); font-size: 11px; line-height: 1.5; }
+.drq-response-comparison-0195 :is(.quantity-cell, .quantity-head) { text-align: right !important; font-variant-numeric: tabular-nums; }
+.drq-response-comparison-0195 .drq-requested-quantity + .drq-requested-quantity { margin-top: 16px; }
+.drq-response-comparison-0195 .drq-proposal-kind, .drq-response-comparison-0195 .drq-coverage-state { width: fit-content; border-radius: 5px; padding: 3px 6px; background: var(--apex-surface-soft, #eff4f8); color: var(--apex-text, #31556b); font-size: 10px; font-weight: 600; line-height: 1.45; }
+.drq-response-comparison-0195 .drq-proposal-kind.is-replacement { color: #825722; background: #fff6e8; }
+.drq-response-comparison-0195 .drq-coverage-state.is-partial { color: #8d4824; background: #fff3e8; }
+.drq-response-comparison-0195 .drq-coverage-state.is-covered { color: #167061; background: #eaf7f2; }
+.drq-response-comparison-0195 .drq-comparison-note { margin: 9px 0 0; line-height: 1.5; }
+.drq-response-comparison-0195 .drq-batch-details > summary { cursor: pointer; color: var(--apex-accent, #087f8c); font-size: 12px; font-weight: 600; padding: 2px 0; }
+.drq-response-comparison-0195 .drq-batch-details[open] > summary { margin-bottom: 8px; }
+.drq-response-comparison-0195 .drq-batch-card { margin: 8px 0; padding: 9px; border: 1px solid var(--apex-border, #d9e3ed); border-radius: 6px; background: var(--apex-surface-soft, #f7f9fc); }
+.drq-response-comparison-0195 .drq-batch-card > strong { font-size: 12px; overflow-wrap: anywhere; }
+.drq-response-comparison-0195 .drq-batch-facts { margin: 7px 0 0; display: grid; gap: 5px; }
+.drq-response-comparison-0195 .drq-batch-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 9px; font-size: 11px; }
+.drq-response-comparison-0195 .drq-batch-facts dt { color: var(--apex-text-muted, #60758b); }
+.drq-response-comparison-0195 .drq-batch-facts dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: right; }
+.drq-response-comparison-0195 .drq-batch-scroll { overflow-x: auto; max-width: 100%; border: 1px solid var(--apex-border, #d9e3ed); border-radius: 6px; }
+.drq-response-comparison-0195 .drq-batch-detail-table { width: 100%; min-width: 390px; border-collapse: collapse; font-size: 11px; }
+.drq-response-comparison-0195 .drq-batch-detail-table :is(th,td) { padding: 7px 8px; border-bottom: 1px solid var(--apex-border, #d9e3ed); text-align: left; white-space: nowrap; }
+.drq-response-comparison-0195 .drq-batch-detail-table th { background: var(--apex-surface-soft, #f1f5fa); font-weight: 600; }
+.drq-details-0195 { min-width: 0; }
+.drq-details-0195 .drq-review-layout { display: block; width: 100%; min-width: 0; }
+.drq-details-0195 .drq-review-layout > .drq-single-comparison { width: 100%; min-width: 0; margin-bottom: 14px; }
+.drq-details-0195 .drq-decision-panel { width: 100%; max-width: none; position: static; margin-top: 14px; }
+.drq-details-0195 .drq-decision-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.drq-details-0195 .drq-decision-brief { margin: 10px 0; font-size: 12px; color: var(--apex-text-muted, #60758b); }
+.drq-timing-summary-0195 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin: 12px 0; padding: 12px 15px; border: 1px solid var(--apex-border, #d9e3ed); border-radius: 9px; background: var(--apex-surface-soft, #f5f8fb); min-width: 0; }
+.drq-timing-summary-0195 > div { display: grid; gap: 5px; min-width: 0; }
+.drq-timing-summary-0195 span { font-size: 11px; color: var(--apex-text-muted, #60758b); }
+.drq-timing-summary-0195 strong { font-size: 13px; }
+.drq-timing-summary-0195 small { color: var(--apex-text-muted, #60758b); font-size: 11px; }
+.drq-timing-summary-0195 .drq-timing-change { grid-column: 1 / -1; margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.drq-timing-editor { margin: 16px 0; padding: 14px 16px; border: 1px solid var(--apex-border, #d9e3ed); border-radius: 9px; min-width: 0; }
+.drq-timing-editor legend { padding: 0 6px; font-weight: 600; font-size: 13px; }
+.drq-timing-editor .drq-timing-options { display: flex; flex-wrap: wrap; gap: 12px 22px; margin-bottom: 12px; }
+.drq-timing-editor .drq-timing-options label { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.drq-timing-editor input[type=radio] { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--apex-accent, #087f8c); }
+.drq-timing-editor .drq-timing-fields { display: grid; grid-template-columns: repeat(2,minmax(0,260px)); gap: 12px; }
+.drq-timing-editor .form-field { margin: 0; min-width: 0; }
+.drq-timing-editor input[type=date] { max-width: 100%; min-width: 0; }
+.drq-timing-editor [hidden] { display: none !important; }
+.drq-timing-editor .drq-timing-help { display: block; margin-top: 9px; font-size: 11px; color: var(--apex-text-muted, #60758b); }
+.drq-timing-editor .drq-timing-error { color: var(--apex-danger, #ad3434); font-size: 12px; margin: 8px 0 0; }
+.drq-timing-editor.is-invalid { border-color: var(--apex-danger, #ad3434); }
+@media (max-width: 620px) {
+  .drq-timing-summary-0195, .drq-timing-editor .drq-timing-fields { grid-template-columns: minmax(0,1fr); }
+  .drq-timing-summary-0195 { padding: 11px; }
+  .drq-timing-editor { padding: 12px; }
+}

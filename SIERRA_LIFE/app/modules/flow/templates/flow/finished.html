@@ -2,7 +2,7 @@
 {% from 'flow/macros.html' import pager with context %}
 {% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_finished.css')}}?v=0323">{% endblock %}
 {% block flow %}
-<header class="ff-toolbar" id="ff-finished-heading"><h2>{{title}}</h2><span class="ff-muted">{{tr('Production and delivery tracking','متابعة الإنتاج والتسليم')}}</span></header>
+<header class="ff-toolbar" id="ff-finished-heading" data-factory-top-details><h2>{{title}}</h2><span class="ff-muted">{{tr('Production and delivery tracking','متابعة الإنتاج والتسليم')}}</span></header>
 <form id="ff-finished-filter" data-ff-filters method="get" action="{{url_for('flow.finished')}}" class="ff-card finished-filter">
   <input type="hidden" name="size" value="{{rows.per_page}}">
   <label>{{tr('Search','بحث')}}<input id="ff-finished-search" name="q" value="{{q}}" placeholder="{{tr('Item, batch or order reference','صنف أو دفعة أو مرجع الطلب')}}"></label>

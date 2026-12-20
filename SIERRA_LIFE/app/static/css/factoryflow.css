@@ -3,7 +3,8 @@
 #ff{--ink:var(--apex-text);--sea:var(--apex-primary);--edge:var(--apex-border);--dim:var(--apex-text-secondary);
   font:inherit;font-size:13px;line-height:1.4;color:var(--ink);width:100%;margin:0;position:relative;min-width:0;padding-bottom:10px;overflow-wrap:anywhere}
 #ff *{box-sizing:border-box}
-#ff[data-factory-details-visible=false] [data-factory-top-details]{display:none!important}
+#ff[data-factory-details-visible=false] [data-factory-top-details]:not(:has(button,a,input,select,textarea,nav,details)),
+#ff[data-factory-details-visible=false] #ff-content .ff-toolbar:has(> [data-factory-top-details]):not(:has(> :not([data-factory-top-details]))){display:none!important}
 #ff .factory-ui-save-status{font-size:11px;color:var(--dim);margin-inline-start:6px}
 #ff .factory-ui-save-status.is-error{color:var(--apex-danger)}
 #ff #ff-controls .apex-section-toggle{min-height:30px;padding:7px 8px;font-size:12px;font-weight:650}

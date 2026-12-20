@@ -65,7 +65,7 @@
 <main class="cal-panel" id="flow-planner">
 <section class="ff-card" id="cal-top">
  <div class="cal-title">
-   <div><h2>{{ tr('Production planning','تخطيط الإنتاج') }}</h2><small>{{ zone }} · <bdi>{{ first }} — {{ last }}</bdi></small></div>
+   <div data-factory-top-details><h2>{{ tr('Production planning','تخطيط الإنتاج') }}</h2><small>{{ zone }} · <bdi>{{ first }} — {{ last }}</bdi></small></div>
    <div class="ff-toolbar" id="cal-navigation">
     {% for key,name in [('day',tr('Day','يوم')),('week',tr('Week','أسبوع')),('month',tr('Month','شهر'))] %}
       <a id="cal-view-{{ key }}" href="{{ link(view=key) }}" class="ff-btn {{ 'ff-secondary' if key!=view }}" {% if key==view %}aria-current="page"{% endif %}>{{ name }}</a>

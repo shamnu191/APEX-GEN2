@@ -9,7 +9,7 @@
 <button id="dispatch-request-search-button" class="ff-btn ff-secondary">{{tr('Search','بحث')}}</button>
 </form>
 <section id="ff-watch" class="ff-card" data-owner="{{current_user.id}}" data-live-url="{{url_for('flow.live_revision',view='dispatch_requests')}}" data-revision="{{ff_version('dispatch_requests')}}">
-<div class="ff-toolbar"><h2>{{title}}</h2><span class="ff-muted">{{tr('Healthcare Dispatch Requests','طلبات الإرسال من هيلث كير')}}</span></div>
+<div class="ff-toolbar" data-factory-top-details><h2>{{title}}</h2><span class="ff-muted">{{tr('Healthcare Dispatch Requests','طلبات الإرسال من هيلث كير')}}</span></div>
 <div class="ff-scroll" id="dispatch-request-scroll" data-ff-scroll>
 <table class="ff-table" id="dispatch-request-table" data-layout-key="flow.dispatch_requests" data-layout-workspaces="life" data-layout-module="Warehouse" data-layout-submodule-id="flow.dispatch_requests" data-layout-label="Dispatch Request" data-layout-permissions="flow_dispatch_requests">
 <thead><tr>{% for key,en,ar in [('reference','Healthcare Request','طلب هيلث كير'),('po','Sales PO / line','طلب البيع / البند'),('item','Item','الصنف'),('batch','Batch','الدفعة'),('requested','Requested Qty','الكمية المطلوبة'),('available','Available Qty','الكمية المتاحة'),('date','Request date','تاريخ الطلب'),('fulfilled','Dispatched Qty','الكمية المرسلة'),('outstanding','Outstanding Qty','الكمية المتبقية'),('status','Status','الحالة'),('action','Action','الإجراء')] %}<th data-layout-column="{{key}}" data-layout-required="true">{{tr(en,ar)}}</th>{% endfor %}</tr></thead>

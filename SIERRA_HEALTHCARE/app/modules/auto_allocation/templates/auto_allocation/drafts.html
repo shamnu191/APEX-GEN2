@@ -3,7 +3,7 @@
 {% from 'components/list_size.html' import list_size_control %}
 {% block content %}
 <section id="aaWorkspace" class="aa-workspace internal-detail-page" data-mode="drafts">
-  <div class="aa-topline"><a id="aaDraftBack" class="btn btn-secondary" href="{{ url_for('auth.module_hub',module_key='operations') }}">← Back to Operations Modules</a>{% if aa.can_edit %}<a id="aaDraftCreate" class="btn btn-primary" data-page-info-part="auto-allocation-actions" href="{{ aa.create_url }}">Create Auto Allocation</a>{% endif %}</div>
+  <div class="aa-topline"><a id="aaDraftBack" class="btn btn-secondary" href="{{ url_for('auth.module_hub',module_key='operations') }}">← Back to Operations Modules</a>{% if aa.can_edit %}<a id="aaDraftCreate" class="btn btn-primary" href="{{ aa.create_url }}">Create Auto Allocation</a>{% endif %}</div>
   <div id="aaDraftHeading" class="page-heading" data-page-info-part="auto-allocation-heading"><div><p class="text-muted">Sierra Healthcare · Operations</p><h1>Auto Allocation Drafts</h1><p>Review, revalidate and continue saved stock allocations.</p></div></div>
   <div id="aaMessage" class="aa-message" role="status" aria-live="polite" hidden></div>
   <div id="aaDraftMetrics" class="aa-metrics" role="status"></div>

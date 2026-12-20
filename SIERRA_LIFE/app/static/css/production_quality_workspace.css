@@ -548,7 +548,8 @@ body.apex-ref-ui.aurora-ui #apexMainContent:has(#pq-workspace){display:flex!impo
 #pq-workspace.pq-workspace .factory-card-options label{display:flex;align-items:center;gap:7px;font-size:12px}
 #pq-workspace.pq-workspace .factory-card-options input[type=checkbox]{width:15px;height:15px;accent-color:var(--apex-primary)}
 #pq-workspace.pq-workspace .factory-card-options>div{display:flex;align-items:center;gap:12px;justify-content:space-between}
-#pq-workspace.pq-workspace [data-factory-details-visible=false]>.hero,#pq-workspace.pq-workspace [data-factory-details-visible=false]>#qSummary{display:none!important}
+#pq-workspace.pq-workspace [data-factory-details-visible=false]>.hero:not(:has(a,button,input,select,textarea)),
+#pq-workspace.pq-workspace [data-factory-details-visible=false]>.hero .hero-main>div:has(>h1):not(:has(a,button,input,select,textarea)){display:none!important}
 #pq-workspace.pq-workspace .factory-ui-save-status{font-size:10px;color:var(--apex-text-muted)}
 #pq-workspace.pq-workspace .factory-ui-save-status.is-error{color:var(--apex-danger)}
 #pq-workspace.pq-workspace .footer-hint{font-size:10px;padding:6px 2px 0;margin:0;line-height:1.3}
