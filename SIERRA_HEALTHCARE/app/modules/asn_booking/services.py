@@ -271,6 +271,7 @@ def validate_rows(user,rows,*,lock=False,action='create'):
     existing_stmt=select(ASNBooking).where(ASNBooking.asn_number.in_(sorted(references))).order_by(ASNBooking.id)
     if lock:existing_stmt=existing_stmt.with_for_update(of=ASNBooking)
     existing_by_number={entry.asn_number:entry for entry in db.session.scalars(existing_stmt.execution_options(populate_existing=True))}
+    by_key={}
     for index,row in enumerate(rows,2):
         if isinstance(row,dict) and type(row.get('_excel_row')) is int:index=row['_excel_row']
         asn=None
@@ -294,8 +295,7 @@ def validate_rows(user,rows,*,lock=False,action='create'):
             if isinstance(line,str):raise ValueError(line)
             qty=whole(row.get('quantity'),'Booked Quantity')
             key=(asn,line.id)
-            if key in seen:raise ValueError('Duplicate ASN Number / PO Line entry detected.')
-            seen.add(key)
+            if key in seen and (action!='upload' or not (row.get('batch') or by_key[key].get('_batch'))):raise ValueError('Duplicate ASN Number / PO Line entry detected.')
             group=groups.setdefault(asn,{'asn_number':asn,'proforma_number':proforma,'status':state,'delivery_date':when.isoformat() if when else None,'lines':[],'_rows':[],'_action':'create'})
             if proforma and group['proforma_number'] and proforma!=group['proforma_number']:
                 message=f'Conflicting Proforma Numbers for ASN {asn}. Nonblank values for the same ASN must agree.'
@@ -304,13 +304,22 @@ def validate_rows(user,rows,*,lock=False,action='create'):
             if (state,when.isoformat() if when else None)!=(group['status'],group['delivery_date']):
                 message='Repeated ASN rows must have the same status and Delivery Date.'
                 group_errors[asn].append(message);raise ValueError(message)
-            group['lines'].append({'operations_entry_id':line.id,'booked_qty':qty,'remarks':asn,'delivery_date':group['delivery_date']})
+            if key not in seen:
+                seen.add(key)
+                by_key[key]=dict(operations_entry_id=line.id,booked_qty=0,remarks=asn,delivery_date=group['delivery_date'])
+                group['lines'].append(by_key[key])
+            by_key[key]['booked_qty']+=qty
+            if action=='upload':
+                if row.get('batch'):by_key[key]['_batch']=True
+                row.update(_po_line=line.id,_qty=qty)
             group['_rows'].append(row)
             resolved.append(line.id);results.append({'row':index,'_line_id':line.id,'ok':True,'message':'Ready','action':'create','asn_number':asn,'proforma_number':proforma,'po_number':line.order.external_po_number,'line_number':line.line_number,'item':line.item.item_name,'area':line.area,'quantity':qty})
         except (ValueError,PermissionError,canonical.BookingValidationError) as exc:
             results.append({'row':index,'asn_number':asn or (str(row.get('asn_number') or '') if isinstance(row,dict) else ''),
                 'proforma_number':str(row.get('proforma_number') or '') if isinstance(row,dict) else '', 'ok':False,'message':str(exc)})
 
+    for child in by_key.values():child.pop('_batch',None)
+    from . import batch_upload
     # Existing uploads can replay their exact canonical child set, or explicitly
     # correct only the Proforma reference. Quantities, dates and statuses never
     # change through this path, and existing commitments are not booked again.
@@ -328,6 +337,7 @@ def validate_rows(user,rows,*,lock=False,action='create'):
                 from .lifecycle import locked_bookings
                 locked_bookings(existing.id)
             bookings=visible_bookings(user,existing.id,fresh=lock)
+            batch_upload.check_existing(existing, group["_rows"], bookings)
             actual=sorted((b.operations_entry_id,int(b.booked_qty),b.delivery_date.isoformat() if b.delivery_date else None) for b in bookings)
             wanted=sorted((line['operations_entry_id'],line['booked_qty'],line['delivery_date']) for line in group['lines'])
             if actual!=wanted or existing.status!=group['status']:
@@ -355,6 +365,9 @@ def validate_rows(user,rows,*,lock=False,action='create'):
 
     if lock and resolved:
         list(db.session.scalars(select(OperationsOrderLine).where(OperationsOrderLine.id.in_(sorted(set(resolved)))).order_by(OperationsOrderLine.id).with_for_update()))
+    if action=='upload':
+        batch_upload.validate(user,groups,results,[(r,resolved_pairs.get((str(r.get('po_number') or '').strip(),
+            str(r.get('line_number') or '').strip()))) if isinstance(r,dict) else ({},None) for r in rows],group_errors,lock)
     requested=defaultdict(int)
     for group in groups.values():
         if group.get('_existing_id') is None:
@@ -402,9 +415,15 @@ def create_asns(user,payload,*,imported=False):
         first=db.session.get(OperationsOrderLine,group['lines'][0]['operations_entry_id'])
         bookings=canonical.create_bookings_bulk(po_number=first.order.external_po_number,remarks='ASN '+group['asn_number'],lines=group['lines'],actor_id=user.id,allow_mixed_po=True,asn_action='upload' if imported else 'create')
         row=ASNBooking(id=bookings[0].booking_header_id,asn_number=group['asn_number'],proforma_number=group['proforma_number'],status=group['status'])
+        if group.get('_plan'):
+            import json
+            row.batch_instructions=json.dumps(group['_plan'])
         db.session.add(row);db.session.flush()
+        if group.get('_plan'):
+            from .batch_upload import reserve
+            reserve(user,row,bookings)
         audit(user,row,'created',None,{'status':row.status,'proforma_number':row.proforma_number,'date':group['delivery_date'],'lines':group['lines'],'imported':imported,
-            'creation_method':'EXCEL_UPLOAD' if imported else 'MANUAL_ENTRY',
+            'batch_instructions':group.get('_plan',[]),'creation_method':'EXCEL_UPLOAD' if imported else 'MANUAL_ENTRY',
             'created_by_user_id':str(user.id),'created_by_name':user.username,
             'uploaded_by_user_id':str(user.id) if imported else None,
             'uploaded_by_name':user.username if imported else None})

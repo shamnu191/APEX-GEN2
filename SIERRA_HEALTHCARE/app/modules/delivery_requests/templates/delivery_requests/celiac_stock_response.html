@@ -6,6 +6,9 @@
 {% endblock %}
 {% block content %}
 <div class="sr260 csr289" id="celiacStockResponsePage" aria-busy="true">
+  {% if delivery_request.celiac_note_id %}{% set saved=delivery_request.celiac_calculation_snapshot or {} %}
+  <p id="cnSelectedAssignment">Delivery Note {{ delivery_request.celiac_note_reference }} · {{ saved.get('mode','QUANTITY')|title }}{% if saved.get('actual') %} · SAR {{ saved.actual }} including VAT · <a href="{{ url_for('delivery_requests.edit_stock_response',request_id=delivery_request.id,review_note=1) }}">Review assignment</a>{% endif %}</p>
+  {% endif %}
   <header class="sr-page-head">
     <div><p class="sr-eyebrow">Warehouse · Celiac Delivery Requests</p><h1>Prepare Stock Response</h1><p class="sr-subtitle">Select requested items, confirm delivery timing and allocate Celiac held stock.</p></div>
     <a class="sr-button sr-button-secondary" id="srLeave" href="{{ response_config.urls.details }}">Back to Request</a>

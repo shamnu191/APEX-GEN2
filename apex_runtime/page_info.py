@@ -86,6 +86,16 @@ class PageInfo:
             # its register preference without applying it to the detail page.
             detail = request.endpoint == 'invoices.invoice_full_detail'
             identity = 'invoices.list_invoices' if detail else request.endpoint
+            if identity and identity.startswith('delivery_requests.'):
+                name = identity.split('.')[-1]
+                for register, steps in (
+                    ('operations_requests', ('request_page','po_request_page','celiac_request_page',
+                      'operations_request_details','private_request_page','requester_edit','request_from_sales_po')),
+                    ('approval_list', ('approval_details','approval_edit')),
+                    ('list_requests', ('request_details','prepare_offer','edit_stock_response','select_celiac_po'))):
+                    if name in steps:
+                        identity='delivery_requests.'+register
+                        break
             enabled = (current_user.is_authenticated and not current_user.must_change_password
                        and request.method == 'GET' and not request.headers.get('X-APEX-Preview')
                        and self.allowed(identity))

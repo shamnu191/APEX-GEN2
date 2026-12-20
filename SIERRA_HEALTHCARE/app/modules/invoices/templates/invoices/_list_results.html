@@ -54,7 +54,7 @@
       <td data-invoice-column="item"><strong>{{ item.item_code if item else '—' }} — {{ item.item_name if item else 'Unknown Item' }}</strong>{% if item and item.nupco_code %}<small class="cell-secondary table-subline mono">NUPCO {{ item.nupco_code }}</small>{% endif %}</td>
       <td data-invoice-column="invoice_qty" class="quantity-cell"><strong>{{ '{:,}'.format(line.invoice_qty or 0) }}</strong></td>
       <td data-invoice-column="receipt"><span class="status-badge {{ 'active' if inv.receipt else 'neutral' }}">{{ 'Yes' if inv.receipt else 'No' }}</span></td>
-      <td data-invoice-column="asn" class="mono">{{ inv.asn_number or '—' }}</td><td data-invoice-column="gr" class="mono">{{ inv.gr_number or '—' }}</td><td data-invoice-column="sus" class="mono">{{ inv.sus_number or '—' }}</td>
+      <td data-current-invoice-asn="{{ inv.id }}" data-invoice-column="asn" class="mono">{{ inv.asn_number or '—' }}</td><td data-invoice-column="gr" class="mono">{{ inv.gr_number or '—' }}</td><td data-invoice-column="sus" class="mono">{{ inv.sus_number or '—' }}</td>
       <td data-invoice-column="value" class="quantity-cell"><strong>{% if money_hidden %}Restricted{% else %}{{ '{:,.3f}'.format(line.line_value or 0) }}{% endif %}</strong></td>
       <td data-invoice-column="paid"><span class="status-badge {{ 'active' if inv.paid else 'warning' }}">{{ 'Yes' if inv.paid else 'No' }}</span></td>
       <td data-invoice-column="payment_date" class="date-cell">{{ inv.payment_date|business_date if inv.payment_date else '—' }}</td>

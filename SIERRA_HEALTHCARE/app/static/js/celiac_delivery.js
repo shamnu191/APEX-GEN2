@@ -123,7 +123,7 @@
   if (requestForm) {
     // New requests require explicit choices; an unsuccessful POST keeps its own values.
     const restored = cfg.formValues || {};
-    const choices = ['replacement_allowed', 'box_size'];
+    const choices = ['replacement_allowed', 'box_size','delivery_source'];
     const resetChoices = () => choices.forEach(name => requestForm.querySelectorAll(`[name="${name}"]`).forEach(input => { input.checked = input.value === String(restored[name] || ''); }));
     resetChoices();
     // BFCache restoration preserves the user's unfinished choices.
@@ -145,7 +145,19 @@
       const submit = byId('celiacSubmit'), token = byId('celiacPoChoice');
       const poSearch = byId('celiacSalesPoSearch'), poButton = byId('celiacSalesPoSearchButton');
       const hospital = byId('celiacHospital'), areaId = byId('celiacAreaId'), area = byId('celiacMappedArea');
-      const clearChoice = () => { token.value = ''; submit.disabled = true; };
+      function syncSource(load=false){
+        const invoice=requestForm.elements.delivery_source.value==='INVOICE';
+        const note=requestForm.elements.delivery_source.value==='NOTE';
+        const ready=!!hospital.value;
+        const field=byId('celiacSalesPoField');
+        field.hidden=!invoice;field.style.display=invoice?'':'none';
+        poSearch.disabled=poButton.disabled=!invoice||!ready;
+        poSearch.required=invoice;
+        submit.disabled=!ready||!(note||(invoice&&token.value));
+        byId('celiacSourceHelp').textContent=note?'Warehouse selects a matching note after approval.':invoice?'Choose the Sales PO above. This request does not issue an invoice.':'Choose one source.';
+        if(load&&invoice&&ready&&!token.value){poSearch.focus();orders.load();}
+      }
+      const clearChoice = () => { token.value = ''; syncSource(); };
       const orders = lookup({prefix: 'celiacSalesPo', defer: true,
         endpoint: () => {
           const url = new URL(cfg.orderUrl, document.baseURI);
@@ -154,7 +166,7 @@
         },
         emptyMessage: 'No matching open Celiac Sales PO in this area. Check the search or choose another hospital.',
         onClear: clearChoice,
-        onSelect: row => { token.value = row.token; submit.disabled = false; showError(''); }
+        onSelect: row => { token.value = row.token; syncSource(); showError(''); }
       });
       function resetHospital() {
         clearChoice();
@@ -167,18 +179,20 @@
         onSelect: row => {
           resetHospital(); showError('');
           hospital.value = row.text; areaId.value = row.area_id; area.value = row.area_name;
-          poSearch.disabled = false; poButton.disabled = false;
-          byId('celiacSalesPoStatus').textContent = 'Loading open Celiac Sales POs…';
-          poSearch.focus(); orders.load();
+          syncSource(true);
         }
       });
       // A rejected POST may refer to an inactivated hospital or closed PO.
       // Preserve the editable details and require a fresh authorized selection.
-      resetHospital();
+      resetHospital();syncSource();
+      byId('celiacSourceChoice').addEventListener('change',()=>{
+        if(requestForm.elements.delivery_source.value!=='INVOICE'){orders.reset();token.value='';byId('celiacSalesPoId').value='';}
+        syncSource(true);
+      });
     } else lookup({prefix: 'celiacArea', endpoint: cfg.areaUrl, initial: cfg.initialArea,
       emptyMessage: 'No authorized Celiac areas found. Your assigned Celiac Sales Orders must be available before submitting a request.'});
     const trackSelection = () => window.ApexWorkspaceSwitch?.trackDraft?.(requestForm, () => [
-      byId('celiacAreaId').value, byId('celiacHospitalId')?.value || '',
+      requestForm.elements.delivery_source.value,byId('celiacAreaId').value, byId('celiacHospitalId')?.value || '',
       byId('celiacSalesPoId')?.value || '', byId('celiacSalesPoId')?.value ? byId('celiacSalesPoSearch').value : '',
       ...['requested_delivery_from', 'requested_delivery_to'].map(name => requestForm.elements.namedItem(name)?.value || '')
     ]);
@@ -195,7 +209,7 @@
       showError('');
       let message = '';
       if (cfg.hospitalFirst && !positiveWhole(byId('celiacHospitalId').value)) message = 'Select a hospital.';
-      else if (cfg.hospitalFirst && !byId('celiacPoChoice').value) message = 'Select an open Sales PO.';
+      else if (cfg.hospitalFirst && requestForm.elements.delivery_source.value==='INVOICE' && !byId('celiacPoChoice').value) message = 'Select an open Sales PO.';
       else if (!positiveWhole(byId('celiacAreaId').value)) message = 'Choose an authorized Area from the search results.';
       else if (!byId('celiacHospital').value.trim()) message = 'Hospital Name is required.';
       else if (!nonnegativeWhole(byId('celiacBreads').value)) message = 'Number of Breads must be a whole number from 0 to 9,223,372,036,854,775,807.';

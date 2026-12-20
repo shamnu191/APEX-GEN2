@@ -15,7 +15,7 @@
   {% include 'components/quick_modules_bootstrap.html' %}
   {% include 'components/page_info_bootstrap.html' %}
   {% if request.blueprint == 'procurement' %}<link rel="stylesheet" href="{{url_for('static',filename='css/customer_factory.css')}}?v=0325">{% endif %}
-  <link rel="stylesheet" href="{{ url_for('static',filename='css/page_info.css') }}?v=0282">
+  <link rel="stylesheet" href="{{ url_for('static',filename='css/page_info.css') }}?v=0348">
   {% include 'workspaces/_switch_bootstrap.html' %}
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}?v=0132-delivery-approval">
@@ -138,7 +138,7 @@
   {% if request.endpoint == 'inventory.add_receipt' %}<script src="{{ url_for('static', filename='js/direct_receipts.js') }}?v=0156" defer></script>{% endif %}
   {% if request.blueprint == 'inventory' %}<script src="{{ url_for('static', filename='js/pending_allocation.js') }}?v=0334" defer></script>{% endif %}
   {% if request.blueprint in ('procurement','ready_to_ship') %}<script src="{{ url_for('static', filename='js/multi_po_dispatch.js') }}?v=0164" defer></script>{% endif %}
-  {% if request.blueprint == 'transfer_out' or booking_delivery_mode|default(false) %}<script src="{{ url_for('static', filename='js/phase6.js') }}?v=0269" defer></script>{% endif %}
+  {% if request.blueprint == 'transfer_out' or booking_delivery_mode|default(false) %}<script src="{{ url_for('static', filename='js/phase6.js') }}?v=0349" defer></script>{% endif %}
   {% if request.endpoint in ('procurement.my_orders','procurement.my_order_details') %}<script src="{{ url_for('static', filename='js/my_orders.js') }}?v=0141" defer></script>{% endif %}
   {% if request.endpoint == 'procurement.request_cancellation_page' %}<script src="{{ url_for('static', filename='js/request_cancellation.js') }}?v=0122" defer></script>{% endif %}
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/apex_reference_ui.js') }}?v=20261024-reference-1" defer></script>{% endif %}
@@ -166,6 +166,6 @@
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/data_table_borders.js') }}" defer></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/quick_modules.js') }}?v=0329" async data-module-optional></script>{% endif %}
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/lazy_sections.js') }}?v=0281" defer></script>{% endif %}
-{% if page_info_configuration %}<script src="{{ url_for('static',filename='js/page_info.js') }}?v=0282" defer></script><script src="{{ url_for('static',filename='js/initial_render.js') }}?v=0282" defer></script>{% endif %}
+{% if page_info_configuration %}<script src="{{ url_for('static',filename='js/page_info.js') }}?v=0348" defer></script><script src="{{ url_for('static',filename='js/initial_render.js') }}?v=0282" defer></script>{% endif %}
 </body>
 </html>

@@ -1,4 +1,9 @@
 {% set origin = delivery_request.request if delivery_request.request is defined else delivery_request %}
+{% if origin.is_celiac %}
+<div id="{{ summary_id }}-delivery-source" class="drq-information-field-0282"><dt>Delivery source</dt><dd>{{ 'Delivery Note' if origin.delivery_source=='NOTE' else 'Invoice' }}
+{% if origin.celiac_note_id %}{% set snapshot=origin.celiac_calculation_snapshot or {} %} · {{ snapshot.get('mode','QUANTITY')|title }}{% if snapshot.get('actual') %} · SAR {{ snapshot.actual }} incl. VAT{% endif %}
+{% elif origin.delivery_source=='NOTE' %} · Warehouse selection pending{% endif %}</dd></div>
+{% endif %}
 {% if origin.celiac_note_reference %}
   <div id="{{ summary_id }}-internal-po" class="drq-information-field-0282"><dt>Internal PO Number</dt><dd>{{ origin.celiac_internal_po }}</dd></div>
   <div id="{{ summary_id }}-celiac-note" class="drq-information-field-0282"><dt>Delivery Note Number</dt><dd>{{ origin.celiac_note_reference }}</dd></div>

@@ -204,6 +204,10 @@ def transition(asn,bookings,state,*,actor,description,system_generated=False,rep
             'closed_po_commitments':closed,'consumed_allocations':consumed,'repair':repair,
             ('system_description' if repair or _overdue else 'reason'):reason, 'system_generated':bool(_overdue),
             'delivery_date':bookings[0].delivery_date.isoformat() if bookings and bookings[0].delivery_date else None}
+    if previous=='New' and state=='Approved' and asn.batch_instructions:
+        from .batch_upload import reserve
+        db.session.flush()
+        reserve(actor,asn,bookings)
     for b in bookings:b.updated_at=utcnow()
     add_audit_event(module='asn_booking',action='asn_reconciled' if repair else 'asn_status',
         summary=f'ASN {asn.asn_number}: {previous} → {state}.',entity_type='asn_booking',entity_id=asn.id,

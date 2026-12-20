@@ -278,6 +278,12 @@ class DeliveryRequest(db.Model):
         celiac_note_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("celiac_notes.id", ondelete="RESTRICT"), nullable=True)
 
     @property
+    def delivery_source(self):
+        if not self.is_celiac:
+            return None
+        return 'NOTE' if self.celiac_note_id or (self.celiac_calculation_snapshot or {}).get('source')=='NOTE' else 'INVOICE'
+
+    @property
     def celiac_note_reference(self):
         return (self.celiac_calculation_snapshot or {}).get('note_reference') if self.celiac_note_id else None
 

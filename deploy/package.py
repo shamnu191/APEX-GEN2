@@ -10,7 +10,18 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
-    'docs/RELEASE_0347.md','verification/regression_0347.py',
+    'docs/RELEASE_0347.md','docs/RELEASE_0348.md','docs/RELEASE_0349.md',
+    'SIERRA_HEALTHCARE/app/static/js/phase6.js','SIERRA_HEALTHCARE/app/static/js/aurora_records.js',
+    'SIERRA_HEALTHCARE/app/modules/transfer_out/templates/transfer_out/list.html',
+    'SIERRA_HEALTHCARE/migrations/versions/20261219_0348_delivery.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261219_0348_delivery.py',
+    'SIERRA_HEALTHCARE/app/modules/asn_booking/batch_upload.py',
+    'SIERRA_HEALTHCARE/app/modules/celiac_notes/values.py',
+    'SIERRA_HEALTHCARE/app/modules/celiac_notes/fulfillment.py',
+    'SIERRA_HEALTHCARE/app/modules/celiac_notes/assignment.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/note_assignment.html',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/assigned_note.html',
+    'SIERRA_HEALTHCARE/app/static/js/celiac_assignment.js',
     'SIERRA_LIFE/app/modules/flow/studio.py','SIERRA_LIFE/app/modules/flow/templates/flow/studio.html',
     'SIERRA_LIFE/app/static/css/life_studio.css','SIERRA_LIFE/app/static/js/life_studio.js',
     'SIERRA_LIFE/app/static/css/StudioInter-OFL.txt','SIERRA_LIFE/migrations_life/versions/life_0051_studio.py',
@@ -83,7 +94,7 @@ REQUIRED.update(f'{workspace}/app/{asset}' for workspace in ('SIERRA_HEALTHCARE'
     'modules/notifications/routes.py','modules/notifications/templates/notifications/plain.html','templates/errors/module_load.html',
 ))
 SKIP = {'.git','.idea','.vscode','.venv','venv','__pycache__','.pytest_cache','node_modules','instance',
-        'tests','backups','.ruff_cache','.mypy_cache','coverage','__MACOSX','.github'}
+        'tests','verification','backups','.ruff_cache','.mypy_cache','coverage','__MACOSX','.github'}
 EXT = {'.pyc','.pyo','.pem','.pfx','.crt','.key','.zip','.log','.bak','.tmp','.sqlite','.sqlite3',
        '.db','.dump','.backup','.swp','.tar','.gz','.orig','.patch','.diff'}
 
@@ -115,9 +126,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0347_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0349_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0347_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0349_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

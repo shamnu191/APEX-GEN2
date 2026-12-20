@@ -10,6 +10,7 @@ class ASNBooking(db.Model):
     __tablename__='asn_booking_headers'
     __table_args__=(Index('ix_asn_open_maintenance','id',postgresql_where=text("status IN ('New','Approved')")),UniqueConstraint('asn_number',name='uq_asn_booking_number'),CheckConstraint("status IN ('New','Approved','Rejected','Not Delivered','Cancelled','Delivered','Returned','Review')",name='ck_asn_booking_status'))
     id=db.Column(BigInteger,ForeignKey('operations_booking_headers.id',ondelete='RESTRICT'),primary_key=True)
+    batch_instructions=db.Column(db.Text,nullable=True)
     asn_number=db.Column(String(120),nullable=False)
     proforma_number=db.Column(String(200),nullable=True)
     status=db.Column(String(20),nullable=False)

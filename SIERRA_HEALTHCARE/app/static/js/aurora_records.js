@@ -304,6 +304,14 @@
         button.onclick=()=>{const section=detail.querySelector('.ar-stock-details');if(section){section.open=!section.open;section.querySelector('summary').focus({preventScroll:true});}};
         footer.append(button);return footer;
       }
+      if(config.kind==='transfer' && rec.action?.matches('button.transfer-out-view-trigger')){
+        // A retained preview must not forward clicks to a detached table row.
+        const view=rec.action.cloneNode(true);
+        view.id='transferOutPreviewView-'+view.dataset.transferId;
+        view.className='btn btn-primary transfer-out-view-trigger';
+        footer.append(view);
+        return footer;
+      }
       const originals=[...rec.row.querySelectorAll('a.btn,button')];originals.forEach(original=>{if(original.disabled)return;const reject=config.kind==='requests'&&original.matches('[data-drq-reject-trigger]');const btn=document.createElement(original.tagName==='A'?'a':'button');btn.className=reject?'btn btn-danger drq-reject-outline':'btn btn-primary';if(btn.tagName==='A'){btn.href=original.href;btn.addEventListener('click',()=>remember(rec));}else{btn.type='button';btn.addEventListener('click',()=>{if(config.kind==='summary'||config.kind==='analysis'){panel.hidden=false;wrap.hidden=false;}original.click();if(config.kind==='summary'||config.kind==='analysis')wrap.scrollIntoView({block:'nearest'});});}btn.textContent=reject?'Reject Request':config.actionLabel||text(original)||'Open Full Details';if(config.kind==='holdings')btn.id='whhPreviewAction-'+String(rec.row.dataset.holdingId)+'-'+String(original.id||'view');footer.append(btn);});if(!originals.length)footer.innerHTML='<span class="ar-note">Read-only record</span>';return footer;}
     function remember(rec){try{window.ApexWorkspaceStorage.session.setItem('apex139RecordNavigation',JSON.stringify({visit:window.ApexListVisit?.id,actor:config.actor,workspace:document.querySelector('[data-page-navigation]')?.dataset.workspace||'',time:Date.now(),list:location.pathname+location.search,label:config.title,urls:records.filter(r=>r.action?.tagName==='A').map(r=>({url:new URL(r.action.href).pathname+new URL(r.action.href).search})),current:rec.action?.href}));}catch{}}
     async function select(index,{force=false,preserveScroll=false}={}){
@@ -346,8 +354,31 @@
         const url=new URL(safe(rec.url));
         if(config.kind==='open_orders'&&rec.row.dataset.factoryProgress==='1')url.searchParams.set('factory_preview','1');
         if(config.kind==='summary'||config.kind==='analysis'){new URLSearchParams(location.search).forEach((v,k)=>url.searchParams.set(k,v));url.searchParams.set('_stock','0');}
-        const response=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,signal:controller.signal,headers:{'X-Requested-With':'XMLHttpRequest','X-APEX-Preview':'record'}});if(!response.ok)throw Error(`Record details could not be loaded (HTTP ${response.status}). Retry or open the full record.`);if(response.redirected)throw Error('Your session has expired. Sign in again to view this record.');
-        let previewData;let rendered;if(response.headers.get('content-type')?.includes('application/json')){const data=parseExactJSON(await response.text());previewData=data;if(data.ok===false)throw Error(data.message||'Unable to load this record.');rendered=renderJSON(rec.row.dataset.factoryReceipt==='true'?'factory_receipts':config.kind,data);}else{const html=await response.text();rendered=renderPage(html,config.kind);}
+        const transferView=config.kind==='transfer' && detail.querySelector('.ar-detail-footer .transfer-out-view-trigger');
+        let previewData,rendered;
+        if(transferView){
+          // The preview and View use the very same authorized JSON endpoint. Hand
+          // off this selection's response once, even while its read is pending.
+          const read=async()=>{
+            const response=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,
+              signal:activeController.signal,headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest','X-APEX-Preview':'record'}});
+            if(!response.headers.get('content-type')?.includes('application/json'))throw Error('Unable to load Transfer Out details.');
+            const data=parseExactJSON(await response.text());
+            if(!response.ok||!data.ok)throw Error(data.message||'Unable to load Transfer Out details.');
+            if(String(data.transfer?.id)!==transferView.dataset.transferId)throw Error('The response did not match the selected transfer.');
+            return data;
+          };
+          transferView.selectionSignal=activeController.signal;
+          const pending=transferView.transferPreview=read();
+          activeController.signal.addEventListener('abort',()=>{delete transferView.transferPreview;},{once:true});
+          try{previewData=await pending;}
+          catch(error){delete transferView.transferPreview;throw error;}
+          if(ticket!==revision)return;
+          rendered=renderJSON(config.kind,previewData);
+        }else{
+          const response=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error',erpSkipLoading:true,signal:controller.signal,headers:{'X-Requested-With':'XMLHttpRequest','X-APEX-Preview':'record'}});if(!response.ok)throw Error(`Record details could not be loaded (HTTP ${response.status}). Retry or open the full record.`);if(response.redirected)throw Error('Your session has expired. Sign in again to view this record.');
+          if(response.headers.get('content-type')?.includes('application/json')){const data=parseExactJSON(await response.text());previewData=data;if(data.ok===false)throw Error(data.message||'Unable to load this record.');rendered=renderJSON(rec.row.dataset.factoryReceipt==='true'?'factory_receipts':config.kind,data);}else{const html=await response.text();rendered=renderPage(html,config.kind);}
+        }
         if(ticket!==revision)return;
         if(rendered.compact){
           const fragment=document.createElement('template');fragment.innerHTML=rendered.compact;
@@ -632,6 +663,11 @@
         kpis.querySelectorAll('.ar-kpi').forEach((card,index)=>{const metric=newMetrics[index];if(metric){card.querySelector('small').textContent=metric.label;card.querySelector('strong').textContent=fmt(metric.value);}else card.querySelector('strong').textContent='—';});
         if(options.cardsOnly){
           current=oldSelection?records.findIndex(record=>record.url===oldSelection):-1;
+          if(config.kind==='transfer'){
+            const view=detail.querySelector('.ar-detail-footer .transfer-out-view-trigger');
+            if(view)delete view.transferPreview;
+            if(current<0)invalidatePreview();
+          }
           if(current>=0)list.children[current]?.setAttribute('aria-pressed','true');
           list.scrollTop=oldScroll.top;list.scrollLeft=oldScroll.left;
         }else{detail.innerHTML='<div class="ar-empty">Select a record to view its details.</div>';list.scrollTop=0;}

@@ -79,6 +79,7 @@ def calculate_snapshot(source, *, number_of_breads, number_of_meals, selected_bo
             raise DeliveryRequestValidationError("Each Celiac calculation Item must have one unique canonical identity.")
         identities.add(identity)
         label = str(item.get("item_name") or item.get("item_code") or identity)
+        prior_errors=len(errors)
         category = item.get("item_category")
         applied = item.get("boxes", {}).get(selected_box)
         multiplier = breads if category == "BREAD" else meals if category == "MEALS" else None
@@ -98,6 +99,11 @@ def calculate_snapshot(source, *, number_of_breads, number_of_meals, selected_bo
                         is_required=bool(applied["is_required"]), unit_of_measure=applied["unit_of_measure"])
                 except (ValueError, KeyError) as exc:
                     errors.append(f"{label}: {exc}")
+        if source.get('defer_note_scope'):
+            # An unrelated hospital or PO must not prevent the request. Only the
+            # selected note's assortment can be validated by Warehouse.
+            item['configuration_error']=' '.join(errors[prior_errors:])
+            del errors[prior_errors:]
         # A zero category count creates no actionable requirement, even when
         # the other box or unused category is not configured yet.
         item.update(applied_denomination=denomination, requested_qty=str(amount),
@@ -105,7 +111,7 @@ def calculate_snapshot(source, *, number_of_breads, number_of_meals, selected_bo
         if category in totals:
             totals[category] += amount
     for category, count in (("BREAD", breads), ("MEALS", meals)):
-        if count > 0 and totals[category] == 0:
+        if not source.get('defer_note_scope') and count > 0 and totals[category] == 0:
             errors.append(f"Number of {'Breads' if category == 'BREAD' else 'Meals'} is positive, but no applicable {CATEGORY_LABELS[category]} item has a non-zero {BOX_TYPES[selected_box]} denomination.")
     if errors:
         raise DeliveryRequestValidationError("Celiac denomination configuration needs correction. " + " ".join(errors[:12]) +
@@ -114,7 +120,7 @@ def calculate_snapshot(source, *, number_of_breads, number_of_meals, selected_bo
 
 
 def capture_submission_snapshot(*, owner, area_id, number_of_breads, number_of_meals, selected_box,
-                                selected_item_ids=None):
+                                selected_item_ids=None, defer_note_scope=False):
     """Freeze denominations for the selected PO, or all items for bridge intake.
 
     The request service authorizes its owner and selected Area before calling
@@ -140,6 +146,8 @@ def capture_submission_snapshot(*, owner, area_id, number_of_breads, number_of_m
     source = {"schema_version": 1, "snapshot_version": 1,
               "requirement_scope": DENOMINATION_MASTER_SCOPE if selected_item_ids is None else "SELECTED_SALES_PO", "area_id": str(area_id),
               "captured_at": utcnow().isoformat(), "items": []}
+    if defer_note_scope:
+        source['defer_note_scope']=True
     for item in items:
         config = configs.get(item.id)
         source["items"].append({"item_id": str(item.id), "item_code": item.item_code,

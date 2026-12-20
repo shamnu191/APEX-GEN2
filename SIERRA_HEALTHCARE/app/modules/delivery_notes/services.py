@@ -67,6 +67,8 @@ def authorize_notes(user, *, edit=False, reconcile=False, export=False):
 def visible_statement(user, *, note_ids=None):
     """Whole-document scope, including preserved zero-quantity history."""
     stmt = select(DeliveryNote)
+    if note_ids is None:
+        stmt=stmt.where(~DeliveryNote.note_ref.startswith('CV-'))
     ids = tuple(sorted({int(identity) for identity in note_ids})) if note_ids is not None else None
     def selected(statement, column):
         return statement.where(column.in_(ids)) if ids is not None else statement
@@ -352,6 +354,7 @@ def create(user, payload):
 def _amend_prepare(user, note_id, payload, *, lock=False):
     authorize_notes(user, edit=True)
     note, lines = load_note(user, note_id, lock=lock)
+    if note.note_ref.startswith('CV-'):raise DeliveryNoteError('Use the Celiac request to review this assignment.')
     if note.status != 'ACTIVE': raise DeliveryNoteError('Cancelled Delivery Notes are read-only.')
     meta, rows, reason = _normalise(payload, note)
     prior = {line.id: line for line in lines}
@@ -433,6 +436,7 @@ def cancel(user, note_id, payload):
     if replay:
         load_note(user, note_id); return dict(action.result)
     note, lines = load_note(user, note_id, lock=True)
+    if note.note_ref.startswith('CV-'):raise DeliveryNoteError('Use the Celiac request to cancel this assignment.')
     if type(payload.get('expected_version')) is not int or payload['expected_version'] != note.version:
         raise DeliveryNoteError('This Delivery Note changed. Reload it before cancellation.')
     if note.status != 'ACTIVE': raise DeliveryNoteError('This Delivery Note is already cancelled.')

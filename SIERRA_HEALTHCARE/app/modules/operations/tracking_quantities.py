@@ -43,6 +43,23 @@ class TrackingQuantitySnapshot:
         return self.remaining_qty - self.delivered_uninvoiced_qty
 
 
+def _value_request():
+    from ..delivery_requests.models import DeliveryRequest as Request
+    return select(Request.id).where(Request.celiac_note_id.is_not(None),
+        Request.celiac_calculation_snapshot['mode'].astext=='VALUE')
+
+
+def _value_lines():
+    return select(DeliveryRequestLine.id).where(DeliveryRequestLine.delivery_request_id.in_(_value_request()))
+
+
+def _value_issued():
+    b=OperationsBooking
+    return select(func.coalesce(func.sum(case((b.status=='DELIVERED',b.booked_qty),
+        else_=b.delivered_coverage_qty)),0)).where(b.operations_entry_id==OperationsOrderLine.id,
+        b.source_delivery_request_line_id.in_(_value_lines()),b.status!='RETURNED').correlate(OperationsOrderLine).scalar_subquery()
+
+
 def active_booked_qty_subquery(name: str = "active_booked_qty", *, line_ids=None):
     """One row per Operations line with effective ACTIVE Booking Quantity."""
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import booking_invoiced_subquery
@@ -54,7 +71,9 @@ def active_booked_qty_subquery(name: str = "active_booked_qty", *, line_ids=None
                 - OperationsBooking.delivered_coverage_qty - func.coalesce(invoiced.c.invoiced_qty, 0))), 0).label("booked_qty"),
         )
         .outerjoin(invoiced, invoiced.c.booking_id == OperationsBooking.id)
-        .where(OperationsBooking.status == ACTIVE_BOOKING_STATUS)
+        .where(OperationsBooking.status == ACTIVE_BOOKING_STATUS,
+               OperationsBooking.source_delivery_request_line_id.is_(None) |
+               OperationsBooking.source_delivery_request_line_id.not_in(_value_lines()))
         .group_by(OperationsBooking.operations_entry_id)
     )
     if line_ids is not None:
@@ -94,6 +113,7 @@ def active_on_hold_qty_subquery(name: str = "active_on_hold_qty", *, line_ids=No
         .where(
             DeliveryRequestLine.operations_entry_id.is_not(None),
             active_offer_header_predicate(),
+            DeliveryRequestLine.delivery_request_id.not_in(_value_request()),
             DeliveryRequestOffer.id != int(exclude_offer_id) if exclude_offer_id is not None else True,
             DeliveryRequestOfferLine.disposition == OFFER_LINE_STOCK_PROPOSED,
         )
@@ -128,7 +148,7 @@ def remaining_qty_expression(*, invoiced=0, booked=0, held=0, doe=0, historical=
 def bookable_qty_expression(*, invoiced=0, historical_invoiced=0, **kwargs):
     """Protect committed physical issues pending invoicing at every fulfilment entry point."""
     line = OperationsOrderLine
-    uninvoiced = func.greatest(0, func.coalesce(line.delivered, 0)
+    uninvoiced = func.greatest(0, func.coalesce(line.delivered, 0) - _value_issued()
         - func.coalesce(line.opening_delivered_qty, 0)
         - func.coalesce(invoiced, 0) + func.coalesce(historical_invoiced, 0))
     return remaining_qty_expression(invoiced=invoiced, **kwargs) - uninvoiced
@@ -156,7 +176,7 @@ def tracking_quantity_snapshots_by_line_ids(line_ids: Iterable[int], *, exclude_
             func.coalesce(OperationsOrderLine.quantity, 0).label("quantity"),
             func.coalesce(OperationsOrderLine.opening_delivered_qty, 0).label("opening_delivered_qty"),
             OperationsOrderLine.historical_remaining_adjustment, OperationsOrderLine.is_cancelled,
-            OperationsOrderLine.opening_invoiced_overlap_qty, OperationsOrderLine.delivered,
+            OperationsOrderLine.opening_invoiced_overlap_qty, OperationsOrderLine.delivered, _value_issued().label("value_issued"),
             func.coalesce(invoices.c.invoiced_qty, 0).label("invoiced_qty"),
             func.coalesce(invoices.c.historical_invoiced_qty, 0).label("historical_invoiced_qty"),
             func.coalesce(bookings.c.booked_qty, 0).label("booked_qty"),
@@ -188,7 +208,7 @@ def tracking_quantity_snapshots_by_line_ids(line_ids: Iterable[int], *, exclude_
             opening_delivered_qty=int(row.opening_delivered_qty or 0),
             opening_invoiced_overlap_qty=int(row.opening_invoiced_overlap_qty or 0),
             delivered_qty=int(row.delivered or 0),
-            delivered_uninvoiced_qty=max(0, int(row.historical_invoiced_qty or 0) + int(row.delivered or 0) - invoiced - int(row.opening_delivered_qty or 0)),
+            delivered_uninvoiced_qty=max(0, int(row.historical_invoiced_qty or 0) + int(row.delivered or 0) - int(row.value_issued) - invoiced - int(row.opening_delivered_qty or 0)),
             historical_invoiced_qty=int(row.historical_invoiced_qty or 0),
         )
     return result

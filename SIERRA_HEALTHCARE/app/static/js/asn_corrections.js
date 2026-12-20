@@ -27,6 +27,23 @@
     for(const frame of [window.top,...Array.from(doc.querySelectorAll('iframe[id^=apexView-]'),e=>e.contentWindow)]){
       try{
         const scope=frame.document;
+        if(updated.invoice_ids?.length){
+          const ids=new Set(updated.invoice_ids);
+          const changed=old=>{
+            if(!old||old==='—'||old.trim().toUpperCase()===current.asn_number.toUpperCase())return number;
+            const parts=old.split(/(\s+-\s+|\s*[,;|\n]\s*)/);
+            if(!parts.some(v=>v.trim().toUpperCase()===current.asn_number.toUpperCase()))return parts.includes(number)?old:old+' - '+number;
+            return parts.map(v=>v.trim().toUpperCase()===current.asn_number.toUpperCase()?number:v).join('');
+          };
+          for(const node of scope.querySelectorAll('[data-current-invoice-asn],[data-invoice-asn-card]')){
+            if(ids.has(node.dataset.invoiceAsnCard)){
+              const v=JSON.parse(node.dataset.cardValues);v.asn_number=changed(v.asn_number);node.dataset.cardValues=JSON.stringify(v);
+            }else if(ids.has(node.dataset.currentInvoiceAsn)){
+              if(node.matches('input')){if(node.value===node.defaultValue)node.value=node.defaultValue=changed(node.value);}
+              else node.textContent=changed(node.textContent);
+            }
+          }
+        }
         for(const node of [...scope.querySelectorAll(selector),...(scope.getElementById('glTableTemplate')?.content.querySelectorAll(selector)||[])]){
           if(!number){
             if(node.matches('[data-linked-asn]'))node.textContent='—';else node.remove();

@@ -1,0 +1,52 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Select Delivery Note · {{ row.request_ref }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/celiac_notes.css') }}">{% endblock %}
+{% block content %}
+{% set path=url_for('delivery_requests.edit_stock_response',request_id=row.id) %}
+<section class="panel" id="cnAssignment">
+  <div class="panel-head"><a class="btn btn-ghost" data-compact-module-back href="{{ url_for('delivery_requests.request_details', request_id=row.id) }}">← Back to Request</a><strong>{{ row.request_ref }} · {{ row.hospital_name }} · {{ row.celiac_area_name }}</strong></div>
+  <h2>Select Delivery Note</h2>
+  <p>{{ row.number_of_meals }} meals · {{ row.number_of_breads }} breads · {{ row.box_size }} · SAR including VAT</p>
+  {% if error %}<p role="alert" class="modal-error">{{ error }}</p>{% endif %}
+  {% if not view %}
+  <form class="cn-flex" id="cnSearchForm" action="{{ path }}"><input type="hidden" name="origin_workspace" value="healthcare"><input type="hidden" name="review_note" value="1">
+    <label class="form-field">Note number, hospital, external PO or internal PO<input id="cnNoteSearch" type="search" name="q" maxlength="150" value="{{ q }}"></label><button class="btn btn-primary">Search</button>
+  </form>
+  <div class="cn-scroll"><table class="data-table" id="cnEligible"><thead><tr><th>Delivery Note</th><th>Sales PO</th><th>Internal PO</th><th>Available SAR</th><th></th></tr></thead>
+  <tbody>{% for option in notes %}{% set n=option.note %}<tr><td>{{ n.reference }}</td><td>{{ n.po_number }}</td><td>{{ n.internal_po }}</td><td>{{ sar(option.totals.available_value) }}</td>
+  <td><a class="btn btn-secondary" id="cnChoose-{{ n.id }}" href="{{ url_for('delivery_requests.edit_stock_response',request_id=row.id,review_note=1,note=n.id) }}">Select</a></td></tr>
+  {% else %}<tr><td colspan="5">No available notes for this hospital and area on this page. Check the search and access scope.</td></tr>{% endfor %}</tbody></table></div>
+  {% if page>1 %}<a href="{{ url_for('delivery_requests.edit_stock_response',request_id=row.id,review_note=1,q=q,page=page-1) }}">Previous</a>{% endif %}
+  {% if more %}<a href="{{ url_for('delivery_requests.edit_stock_response',request_id=row.id,review_note=1,q=q,page=page+1) }}">Next</a>{% endif %}
+  {% else %}
+  {% set n=view.note %}{% set sums=view.totals %}
+  <div class="cn-flex"><strong>{{ n.reference }} · {{ n.po_number }} · {{ n.internal_po }}</strong><a href="{{ url_for('delivery_requests.edit_stock_response',request_id=row.id,review_note=1,q='') }}" id="cnChangeNote">Change note</a></div>
+  <p>Total {{ sar(sums.total_value) }} · Delivered {{ sar(sums.delivered_value) }} · Booked {{ sar(sums.booked_value) }} · Other commitments {{ sar(sums.pending_value) }} · <strong>Available SAR {{ sar(sums.available_value) }}</strong></p>
+  <form class="cn-flex" id="cnMode" action="{{ path }}"><input type="hidden" name="origin_workspace" value="healthcare">
+    <input type="hidden" name="review_note" value="1"><input type="hidden" name="note" value="{{ n.id }}">
+    <fieldset class="cn-flex"><legend>Deliver by</legend>
+    {% for code in ['QUANTITY','VALUE'] %}<label><input type="radio" name="mode" id="cnMode-{{ code }}" value="{{ code }}" {% if mode==code %}checked{% endif %} required> {{ code|title }}</label>{% endfor %}</fieldset>
+    <label id="cnTargetField" class="form-field" {% if mode!='VALUE' %}hidden{% endif %}>Target value in SAR including VAT<input type="number" step="0.001" min="0.001" max="{{ sar(sums.available_value) }}" name="target" id="cnTarget" value="{{ target }}"></label>
+    <button class="btn btn-secondary" id="cnCalculate">Calculate</button>
+  </form>
+  {% if rows %}
+  <form method="post" id="cnConfirm" data-available="{{ sums.available_value }}" action="{{ url_for('delivery_requests.select_celiac_po',request_id=row.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="bind_note" value="1">
+    <input type="hidden" name="note" value="{{ n.id }}"><input type="hidden" name="version" value="{{ version }}">
+    <input type="hidden" name="mode" value="{{ mode }}"><input type="hidden" name="target" value="{{ target }}"><input type="hidden" name="reviewed">
+    <div class="cn-scroll"><table id="cnAssignmentTable" class="data-table"><thead><tr><th>Item / UOM</th><th>Category</th><th>Calculated</th>
+    {% if mode=='QUANTITY' %}<th>Remaining</th><th>Booked</th><th>Available</th>{% endif %}<th>Assigned</th><th>Unit SAR</th><th>Line SAR</th></tr></thead><tbody>
+    {% for r in rows %}<tr id="cnLine-{{ r.id }}"><td>{{ r.name }}<small>{{ r.code }} · {{ r.unit }} · Line {{ r.line }}</small></td><td>{{ r.category|title }}</td><td>{{ r.calculated }}</td>
+    {% if mode=='QUANTITY' %}<td>{{ r.remaining }}</td><td>{{ r.booked }}</td><td>{{ r.available }}</td>{% endif %}
+    <td><input id="cnAssign-{{ r.id }}" name="qty_{{ r.id }}" aria-label="{{ r.name }} quantity" data-price="{{ r.price }}" data-uom="{{ r.unit }}" data-splits='{{ r.prices|tojson }}' type="number" min="0" step="1" required value="{{ r.assigned }}" {% if mode=='QUANTITY' %}max="{{ r.available }}"{% endif %}><small role="alert"></small></td>
+    <td>{{ sar(r.price) if r.price else '—' }}</td><td><output id="cnAmount-{{ r.id }}"></output></td></tr>{% endfor %}
+    </tbody></table></div>
+    <p id="cnSummary" aria-live="polite"></p>
+    <label id="cnVarianceLabel" hidden><input type="checkbox" id="cnVariance" name="variance" value="yes"> I confirm the actual total and the difference from the target.</label>
+    <p id="cnConflict" role="alert"></p><button type="submit" id="cnContinue" class="btn btn-primary">Confirm and prepare stock →</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/celiac_assignment.js') }}" defer></script>{% endblock %}

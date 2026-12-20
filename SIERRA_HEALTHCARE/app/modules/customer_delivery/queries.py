@@ -680,7 +680,7 @@ def unbilled_note_commitments_by_line_ids(line_ids,exclude_note_ids=()):
     rows=list(db.session.execute(select(DeliveryNoteLine.id,DeliveryNoteLine.delivery_note_id,DeliveryNoteLine.operations_order_line_id,
         DeliveryNoteLine.effective_qty,DeliveryNote.source_booking_header_id)
         .join(DeliveryNote,DeliveryNote.id==DeliveryNoteLine.delivery_note_id)
-        .where(DeliveryNoteLine.operations_order_line_id.in_(ids),DeliveryNote.status=='ACTIVE').order_by(DeliveryNoteLine.id)))
+        .where(DeliveryNoteLine.operations_order_line_id.in_(ids),~DeliveryNote.note_ref.startswith('CV-'),DeliveryNote.status=='ACTIVE').order_by(DeliveryNoteLine.id)))
     headers={int(r.source_booking_header_id) for r in rows if r.source_booking_header_id}
     represented=defaultdict(int)
     if headers:
@@ -884,7 +884,7 @@ def additional_note_delivery_commitments_by_line_ids(line_ids):
     for nid,lid,bid,qty in db.session.execute(select(DeliveryNoteLine.id,DeliveryNoteLine.operations_order_line_id,DeliveryShipment.operations_booking_id,func.sum(DeliveryCoverage.covered_qty))
             .join(DeliveryCoverage,DeliveryCoverage.delivery_note_line_id==DeliveryNoteLine.id).join(DeliveryShipment,DeliveryShipment.id==DeliveryCoverage.shipment_id)
             .join(OperationsBooking,OperationsBooking.id==DeliveryShipment.operations_booking_id).join(DeliveryNote,DeliveryNote.id==DeliveryNoteLine.delivery_note_id)
-            .where(DeliveryNoteLine.operations_order_line_id.in_(ids),DeliveryNote.status=='ACTIVE',OperationsBooking.status=='DELIVERED')
+            .where(DeliveryNoteLine.operations_order_line_id.in_(ids),~DeliveryNote.note_ref.startswith('CV-'),DeliveryNote.status=='ACTIVE',OperationsBooking.status=='DELIVERED')
             .group_by(DeliveryNoteLine.id,DeliveryNoteLine.operations_order_line_id,DeliveryShipment.operations_booking_id)):
         if (int(nid),int(bid)) not in seen:related[int(lid)]+=int(qty)
     tracking=tracking_quantity_snapshots_by_line_ids(ids)
@@ -939,7 +939,7 @@ def note_outstanding_commitments_subquery(name='customer_note_outstanding_commit
     link_released=select(released.c.po_link_coverage_id,func.sum(released.c.qty).label('qty')).where(
         released.c.po_link_coverage_id.is_not(None)).group_by(released.c.po_link_coverage_id).subquery(name+'_link_released')
     notes=select(DeliveryNoteLine.delivery_note_id.label('note_id'),DeliveryNoteLine.operations_order_line_id.label('line_id'),
-        DeliveryNoteLine.effective_qty.label('base_qty'),literal(0).label('linked_qty'),func.coalesce(note_released.c.qty,0).label('released_qty'))        .join(DeliveryNote,DeliveryNote.id==DeliveryNoteLine.delivery_note_id)        .outerjoin(note_released,note_released.c.delivery_note_line_id==DeliveryNoteLine.id)        .where(DeliveryNote.status=='ACTIVE',DeliveryNoteLine.operations_order_line_id.is_not(None))
+        DeliveryNoteLine.effective_qty.label('base_qty'),literal(0).label('linked_qty'),func.coalesce(note_released.c.qty,0).label('released_qty'))        .join(DeliveryNote,DeliveryNote.id==DeliveryNoteLine.delivery_note_id)        .outerjoin(note_released,note_released.c.delivery_note_line_id==DeliveryNoteLine.id)        .where(DeliveryNote.status=='ACTIVE',~DeliveryNote.note_ref.startswith('CV-'),DeliveryNoteLine.operations_order_line_id.is_not(None))
     links=select(DeliveryNotePOLink.delivery_note_id.label('note_id'),DeliveryNotePOLinkCoverage.operations_order_line_id.label('line_id'),
         literal(0).label('base_qty'),DeliveryNotePOLinkCoverage.covered_qty.label('linked_qty'),func.coalesce(link_released.c.qty,0).label('released_qty'))        .join(DeliveryNotePOLink,DeliveryNotePOLink.id==DeliveryNotePOLinkCoverage.link_id)        .join(DeliveryNote,DeliveryNote.id==DeliveryNotePOLink.delivery_note_id)        .outerjoin(link_released,link_released.c.po_link_coverage_id==DeliveryNotePOLinkCoverage.id).where(DeliveryNote.status=='ACTIVE',active_po_link())
     if note_ids is not None:

@@ -169,7 +169,7 @@ def validate_celiac_po_lines(*, po_id, area_id, requested_lines, owner, actor,
 
 def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_of_meals,
                           replacement_allowed, submission_key, number_of_breads=None, box_size=None, remarks=None, po_id=None, requested_lines=None,
-                          requested_delivery=None, delivery_location=None, hospital_id=None, po_choice=None):
+                          requested_delivery=None, delivery_location=None, hospital_id=None, po_choice=None, delivery_source=None):
     """Create intake once; caller commits its audit and central notifications."""
     order_perm = module_permissions(requested_by_user, "operations_order_tracking")
     req_perm = module_permissions(requested_by_user, "operations_delivery_request")
@@ -195,12 +195,19 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
     from .celiac_snapshots import request_counts, capture_submission_snapshot
     breads, meals = request_counts(number_of_breads, number_of_meals)
     from apex_runtime.overlap import stage
+    if delivery_source not in ('INVOICE','NOTE'):
+        raise DeliveryRequestValidationError('Select Invoice or Delivery Note before choosing a delivery date.')
+    if delivery_source=='NOTE':
+        if po_id or po_choice or requested_lines:
+            raise DeliveryRequestValidationError('Warehouse selects the Delivery Note and its PO after approval.')
+        po_id=None
     choice = None
     if stage() != 'bridge':
         from .celiac_selection import hospital_for, read_choice, lock_selection
         hospital_id = _positive(hospital_id, 'Hospital')
-        po_id = _positive(po_id, 'Sales PO')
-        choice = read_choice(requested_by_user, po_choice, hospital_id, area_id, po_id)
+        if delivery_source=='INVOICE':
+            po_id = _positive(po_id, 'Sales PO')
+            choice = read_choice(requested_by_user, po_choice, hospital_id, area_id, po_id)
         mapped = hospital_for(requested_by_user, hospital_id, lock=True)
         if mapped.area_id != area_id or hospital_name != mapped.name:
             raise DeliveryRequestValidationError('Choose the hospital and its Sales PO again. The mapping changed.')
@@ -228,6 +235,8 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
         DeliveryRequest.requested_by_user_id == actor_id, DeliveryRequest.celiac_submission_key == key,
     ))
     if existing is not None:
+        if existing.delivery_source != delivery_source or existing.celiac_hospital_id!=hospital_id:
+            raise DeliveryRequestValidationError('This request already has a different source or hospital.')
         if (existing.requested_delivery_mode, existing.requested_delivery_from, existing.requested_delivery_to) != (timing["mode"], timing["from"], timing["to"]):
             raise DeliveryRequestValidationError("This form was already submitted with different delivery timing. Open a new Celiac request form.")
         if (existing.celiac_area_id, existing.hospital_name, existing.number_of_breads, existing.number_of_meals, existing.box_size, existing.replacement_allowed, existing.remarks, existing.delivery_location) != (area_id, hospital, breads, meals, box_size, allowed, clean_remarks, delivery_location):
@@ -244,7 +253,9 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
     members = lock_selection(requested_by_user, mapped, choice) if choice else None
     calculation = capture_submission_snapshot(owner=requested_by_user, area_id=area_id,
         number_of_breads=breads, number_of_meals=meals, selected_box=box_size,
-        selected_item_ids={line.item_id for line in members} if members else None)
+        selected_item_ids={line.item_id for line in members} if members else None,
+        defer_note_scope=delivery_source=='NOTE')
+    calculation.update(source=delivery_source)
     if choice:
         calculation.update(hospital_id=str(hospital_id), sales_po_id=str(po_id),
             internal_po=choice['internal'], membership_digest=choice['fingerprint'])
@@ -269,6 +280,8 @@ def create_celiac_request(*, requested_by_user, area_id, hospital_name, number_o
         status=DELIVERY_REQUEST_PENDING_WAREHOUSE, remarks=clean_remarks, delivery_location=delivery_location,
         source_order_id=None, operations_order_id=po_id,
     )
+    if delivery_source=='NOTE':
+        row.celiac_hospital_id=hospital_id
     if choice:
         row.celiac_hospital_id, row.celiac_internal_po = hospital_id, choice['internal']
     apply_requested_delivery(row, timing)
@@ -420,7 +433,7 @@ def select_celiac_purchase_order(*, request_id, po_id, requested_lines=None, act
         raise DeliveryRequestValidationError("The PO cannot be changed after a Warehouse response is submitted.")
     if db.session.scalar(authorized_area_statement(row.requested_by).where(SalesArea.id == row.celiac_area_id)) is None:
         raise DeliveryRequestValidationError("The requester no longer has authorized Celiac access to this Area.")
-    if row.celiac_note_id:
+    if row.delivery_source=='NOTE':
         raise DeliveryRequestValidationError('The invoice lines on a Celiac Delivery Note cannot be reassigned.')
     plan = celiac_po_plan(row, po_id, actor_user, lock=True)
     entries, wanted = _require_complete_celiac_plan(plan, requested_lines)

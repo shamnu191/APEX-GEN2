@@ -11,10 +11,7 @@
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/celiac_notes.css') }}">{% endblock %}
 {% block content %}
 <section class="panel" id="celiacNotes">
-{% if selector %}
-<nav class="cn-flex" aria-label="Celiac delivery source"><a class="btn btn-secondary" href="{{ url_for('delivery_requests.celiac_request_page') }}">PO Delivery</a><span class="btn btn-primary" aria-current="page">Delivery Note Delivery</span></nav>
-{% endif %}
-<header class="panel-head"><div><p class="eyebrow">Operations · {{ 'Delivery Request' if selector else 'Celiac Delivery Notes' }}</p>
+<header class="panel-head"><div {% if page %}data-page-info-part="heading"{% endif %}><p class="eyebrow">Operations · {{ 'Delivery Request' if selector else 'Celiac Delivery Notes' }}</p>
 <h2>{{ n.hospital ~ ' – ' ~ n.area if n else 'Create Celiac Delivery Note' if editor else 'Select Delivery Note' if selector else 'Celiac Delivery Notes' }}</h2></div>
 <div class="cn-flex">{% if not page %}<a class="btn btn-ghost" id="cnBack" href="{{ url_for(endpoint,q=q) }}">← All notes</a>{% elif edit %}<a class="btn btn-primary" href="{{ url_for(endpoint,new=1) }}" id="cnNew">Create New Record</a>{% endif %}</div></header>
 {% if message %}<p role="alert">{{ message }}</p>
@@ -52,10 +49,21 @@
 {% if not selector and edit %}<button type="button" class="btn btn-primary" id="cnAdd" aria-controls="cnDelivery">Add Delivery</button>{% endif %}
 </div>
 {% if not selector %}
-<div class="cn-scroll"><table class="data-table" id="cnGrid"><thead><tr><th>Item</th><th>Total Invoiced Qty</th>{% for col in view.columns %}<th>Delivery {{ loop.index }}<small>{{ col.event.delivered_on.strftime('%d %b %Y') }} · {{ 'Reversed' if col.event.voided_at else 'System' if col.event.transfer_id else 'Manual' }}</small></th>{% endfor %}<th>Booked Qty</th><th>Remaining Qty</th></tr></thead>
-<tbody>{% for row in view.rows %}<tr id="cnItem-{{ row.id }}"><td>{{ row.name }}<small>{{ row.code }} · {{ row.uom }}</small></td><td>{{ row.qty }}</td>
-{% for col in view.columns %}<td>{% if col.event.voided_at %}<s>{{ col.qty.get(row.id,0) }}</s>{% else %}{{ col.qty.get(row.id,0) }}{% endif %}</td>{% endfor %}
-<td>{{ row.booked }}</td><td><strong>{{ row.remaining }}</strong><small>Available {{ row.available }}{% if row.pending %} · Requested {{ row.pending }}{% endif %}</small></td></tr>{% endfor %}</tbody></table></div>
+<p id="cnValueBasis">SAR including VAT · Delivered {{ view.sar(view.totals.delivered_value) }} · Booked {{ view.sar(view.totals.booked_value) }} · Other commitments {{ view.sar(view.totals.pending_value) }} · <strong>Available {{ view.sar(view.totals.available_value) }}</strong></p>
+{% macro units(values) %}{% for unit,count in values.items() %}<small>{{ count }} {{ unit }}</small>{% endfor %}{% endmacro %}
+<div class="cn-scroll"><table class="data-table" id="cnGrid"><thead>
+<tr><th rowspan="2">Item / UOM</th><th colspan="2">Total</th>
+{% for col in view.columns %}<th colspan="2">Delivery {{ loop.index }}<small>{{ col.event.delivered_on.strftime('%d %b %Y') }}{% if col.physical %} · By value{% endif %}{% if col.event.voided_at %} · Reversed{% endif %}</small></th>{% endfor %}
+<th colspan="2">Booked</th><th colspan="2">Remaining</th></tr><tr>{% for unused in range(view.columns|length+3) %}<th>Qty</th><th>Value</th>{% endfor %}</tr></thead>
+<tbody>{% for row in view.rows %}<tr id="cnItem-{{ row.id }}"><td>{{ row.name }}<small>{{ row.code }} · {{ row.uom }} · {{ 'Physical delivery' if row.extra else 'Invoiced' }}</small></td>
+<td>{{ row.qty }}</td><td>{{ view.sar(row.total_value) }}</td>
+{% for col in view.columns %}<td>{{ 0 if col.event.voided_at else col.qty.get(row.id,0) }}</td><td>{{ view.sar(0 if col.event.voided_at else col.value.get(row.id,0)) }}</td>{% endfor %}
+<td>{{ row.booked }}</td><td>{{ view.sar(row.booked_value) }}</td>
+<td><strong>{{ row.remaining }}</strong><small>Available {{ row.available }}</small></td><td>{{ view.sar(row.remaining_value) }}<small>Available {{ view.sar(row.available_value) }}</small></td></tr>{% endfor %}</tbody>
+<tfoot><tr><th>Total</th><td>{{ units(view.units.qty) }}</td><td>{{ view.sar(view.totals.total_value) }}</td>
+{% for col in view.columns %}<td>{{ units(col.units) if not col.event.voided_at else 0 }}</td><td>{{ view.sar(0 if col.event.voided_at else col.amount) }}</td>{% endfor %}
+<td>{{ units(view.units.booked) }}</td><td>{{ view.sar(view.totals.booked_value) }}</td><td>{{ units(view.units.remaining) }}</td><td>{{ view.sar(view.totals.remaining_value) }}</td></tr></tfoot></table></div>
+<small>Value deliveries show physical items. Remaining quantities show whole units still covered by the original invoices.</small>
 {% endif %}
 {% if selector or edit %}
 <form id="cnDelivery" data-cn-submit action="{{ url_for('celiac_notes.request_note' if selector else 'celiac_notes.record') }}" method="post" {% if not selector %}hidden{% endif %}>
@@ -66,7 +74,7 @@
 <label class="form-field">Original reference (if available)<input name="reference" id="cnReference" maxlength="150"></label></div>
 {% endif %}
 <div class="cn-scroll"><table class="data-table" id="cnEntry"><thead><tr><th>Item</th><th>Remaining Qty</th><th>Booked Qty</th><th>Available Qty</th><th>{{ 'Request Qty' if selector else 'Delivered Qty' }}</th></tr></thead>
-<tbody>{% for row in view.rows %}<tr><td>{{ row.code }} · {{ row.name }} ({{ row.uom }})</td><td>{{ row.remaining }}</td><td>{{ row.booked }}</td><td>{{ row.available }}</td>
+<tbody>{% for row in view.rows if not row.extra %}<tr><td>{{ row.code }} · {{ row.name }} ({{ row.uom }})</td><td>{{ row.remaining }}</td><td>{{ row.booked }}</td><td>{{ row.available }}</td>
 <td><input type="number" id="cnQty-{{ row.id }}" name="qty_{{ row.id }}" min="1" step="1" max="{{ row.available }}" aria-label="Quantity for {{ row.name }}" {% if not row.available %}disabled{% endif %}></td></tr>{% endfor %}</tbody></table></div>
 {% if selector %}<div class="cn-flex">
 <label class="form-field">Requested delivery date<input id="cnRequestedDate" type="date" name="requested_delivery_from" required></label>

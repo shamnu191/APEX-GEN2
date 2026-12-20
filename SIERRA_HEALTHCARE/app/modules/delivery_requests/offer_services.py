@@ -1362,6 +1362,12 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         celiac_request_id=request_row.id if request_row.is_celiac else None)
     from .reopening_connections import offer_invoice_credit
     converted_invoice_credit = offer_invoice_credit(offer)
+    from ..celiac_notes import fulfillment
+    value_note=fulfillment.by_value(request_row)
+    if value_note:
+        from ..celiac_notes.intake import validate as validate_assignment
+        validate_assignment(request_row,lock=True,strict=True)
+        converted_invoice_credit={part.id:int(part.original_qty_consumed) for part in stock_offer_lines}
 
     validated_groups: dict[int, list[dict]] = {}
     audit_rows: list[dict] = []
@@ -1457,7 +1463,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         # The offer's own ACTIVE hold has already reduced Remaining. Acceptance is
         # a conversion of that same business Quantity from Hold -> Booking, so the Quantity
         # must be covered by current Hold, not by Remaining a second time.
-        if int(tracking.bookable_qty) < 0:
+        if not value_note and int(tracking.bookable_qty) < 0:
             raise DeliveryRequestOfferError(
                 f"Line {op_line.line_number}: Current invoices, bookings, pending Celiac quantities, response holds and unbilled Delivery Note commitments exceed Order Quantity; acceptance cannot continue."
             )
@@ -1633,7 +1639,10 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
         )
 
     from .reopening_connections import convert_offer_connections
-    convert_offer_connections(request_row, offer, bookings_by_offer_line, int(actor_id))
+    if value_note:
+        fulfillment.issue(request_row,header,created_bookings,int(actor_id))
+    else:
+        convert_offer_connections(request_row, offer, bookings_by_offer_line, int(actor_id))
     # ACCEPTED is the stable persisted business state for a requester decision.
     # The source_delivery_request_id BIGINT link on the new Booking Header proves
     # that this accepted Offer has been converted, avoiding dependency on an older

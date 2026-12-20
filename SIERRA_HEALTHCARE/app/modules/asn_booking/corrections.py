@@ -43,6 +43,43 @@ def _audit(user,a,kind,metadata):
         metadata={'original_id':str(a.id),'time':utcnow().isoformat(),**metadata})
 
 
+def _invoice_references(asn_id, lines, old, value, actor_id):
+    """Resolve identities first. Archived line workflows and issued documents stay immutable."""
+    import re
+    from ..invoices.models import Invoice, InvoiceWorkflow, InvoiceLine, InvoiceLineWorkflow
+    from ..customer_delivery.models import BookingInvoiceAllocation as Applied
+    ids = select(InvoiceWorkflow.invoice_id).where(InvoiceWorkflow.asn_booking_id == asn_id).union(
+        select(InvoiceLine.invoice_id).join(InvoiceLineWorkflow,
+            InvoiceLineWorkflow.invoice_line_id == InvoiceLine.id).where(InvoiceLineWorkflow.asn_booking_id == asn_id),
+        select(InvoiceLine.invoice_id).join(Applied, Applied.invoice_line_id == InvoiceLine.id)
+            .join(Booking, Booking.id == Applied.booking_id)
+            .where(Booking.id.in_([b.id for b in lines]), Applied.revoked_correction_id.is_(None),
+                   InvoiceLine.operations_order_line_id == Booking.operations_entry_id,
+                   InvoiceLine.item_id == Booking.item_id))
+    invoices = db.session.scalars(select(Invoice).where(Invoice.id.in_(ids))
+        .order_by(Invoice.id).with_for_update().execution_options(populate_existing=True))
+    changed = []
+    for invoice in invoices:
+        current = invoice.asn_number or ''
+        parts = re.split(r'(\s+-\s+|\s*[,;|\n]\s*)', current)
+        if current.strip().upper() == old.upper():
+            result = value
+        else:
+            matches = [i for i in range(0,len(parts),2) if parts[i].strip().upper() == old.upper()]
+            for i in matches:
+                parts[i] = value
+            result = ''.join(parts)
+            if not matches and value not in (s.strip().upper() for s in parts[::2]):
+                result = (result + ' - ' if result.strip() else '') + value
+        if result != current:
+            invoice.asn_number = result
+            invoice.workflow_version += 1
+            invoice.updated_by_user_id = actor_id
+            changed.append(str(invoice.id))
+    db.session.flush()
+    return changed
+
+
 def rename(user,identity,data):
     value=services.normalize_number(data.get('number'))
     db.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended('asn-number:'+value,0))))
@@ -61,8 +98,9 @@ def rename(user,identity,data):
         if getattr(exc.orig,'sqlstate',None)=='23505':
             raise ValueError(DUPLICATE) from exc
         raise
-    _audit(user,a,'asn_number_corrected',dict(old=old,new=value))
-    return dict(number=value,snapshot=editor.snapshot(a,lines),changed=True)
+    changed=_invoice_references(a.id,lines,old,value,user.id)
+    _audit(user,a,'asn_number_corrected',dict(old=old,new=value,invoices=changed))
+    return dict(number=value,invoice_ids=changed,snapshot=editor.snapshot(a,lines),changed=True)
 
 
 def _protected(a,ids):

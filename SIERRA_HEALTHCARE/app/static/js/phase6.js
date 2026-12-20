@@ -2212,7 +2212,9 @@
       if (successMessage) { window.ApexWorkspaceStorage?.session?.removeItem?.('erpTransferOutSuccess'); window.erpPhase4?.toast?.(successMessage); }
     } catch (_) { /* Optional persisted success toast; authoritative state is on the server. */ }
     const modal = document.getElementById('transferOutViewModal');
-    if (!modal) return;
+    const panel = document.getElementById('transferOutListPanel');
+    if (!modal || !panel || modal.dataset.transferViewBound) return;
+    modal.dataset.transferViewBound = '1';
     const loading = document.getElementById('troViewLoading');
     const content = document.getElementById('troViewContent');
     const error = document.getElementById('troViewError');
@@ -2243,20 +2245,52 @@
       return card;
     };
 
-    const openTransfer = async (button) => {
-      loading.hidden = false;
+    let active = null;
+    const discard = () => {
+      active?.controller.abort();
+      active = null;
+      for (const id of ['troPdfAction', 'troReturnAction']) {
+        const link = document.getElementById(id);
+        if (link) { link.hidden = true; link.removeAttribute('href'); }
+      }
+      setText('troViewRef', '—');
       content.hidden = true;
       error.hidden = true;
-      batches.innerHTML = '';
+      loading.hidden = true;
+      batches.replaceChildren();
+    };
+    const dismiss = () => {
+      discard();
+      closeModal(modal);
+    };
+    const loadTransfer = async (url, signal) => {
+      const response = await fetch(url, { credentials:'same-origin', cache:'no-store', redirect:'error', signal,
+        headers:{Accept:'application/json','X-Requested-With':'XMLHttpRequest'} });
+      if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Unable to load Transfer Out details.');
+      // Keep BIGINT identities exact on direct opens and retries as in the record preview.
+      const data = JSON.parse((await response.text()).replace(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
+        token => /^-?\d{16,}$/.test(token) ? JSON.stringify(token) : token));
+      if (!response.ok || !data.ok) throw new Error(data.message || 'Unable to load Transfer Out details.');
+      return data;
+    };
+    const openTransfer = async (button) => {
+      const {transferId:id, detailsUrl:url} = button.dataset;
+      if (!/^[1-9]\d{0,18}$/.test(id) || !url || button.disabled || button.selectionSignal?.aborted) return;
+      if (active?.id === id && modal.classList.contains('open')) return;
+      discard();
+      const controller = new AbortController();
+      const turn = active = {id, controller};
+      button.selectionSignal?.addEventListener('abort', dismiss, {once:true, signal:controller.signal});
+      const preview = button.transferPreview;
+      delete button.transferPreview;
+      loading.hidden = false;
       openModal(modal);
       try {
-        const response = await fetch(button.dataset.detailsUrl, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
-        const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-        if (!contentType.includes('application/json')) throw new Error('Transfer Out details could not be loaded because the server returned an unexpected response.');
-        const data = await response.json();
-        if (!response.ok || !data.ok) throw new Error(data.message || `Unable to load Transfer Out details (HTTP ${response.status}).`);
+        const data = await (preview || loadTransfer(url, controller.signal));
+        if (active !== turn || !modal.classList.contains('open')) return;
         const t = data.transfer;
-        window.ApexInvoiceConnections?.mountTransfer(content,{...t,id:button.dataset.transferId});
+        if (String(t?.id) !== id) throw new Error('The response did not match the selected transfer.');
+        window.ApexInvoiceConnections?.mountTransfer(content,{...t,id});
         content.querySelectorAll('.apex-workflow').forEach(el=>el.remove());window.ApexWorkflow?.mount(content,data.workflow);
         setText('troViewRef', t.transfer_ref);
         setText('troViewStatus', t.status);
@@ -2345,14 +2379,30 @@
         loading.hidden = true;
         content.hidden = false;
       } catch (exc) {
-        loading.hidden = true;
+        if (active !== turn || !modal.classList.contains('open')) return;
+        discard();
         error.textContent = exc.message || 'Unable to load Transfer Out.';
         error.hidden = false;
       }
     };
 
-    document.querySelectorAll('.transfer-out-view-trigger').forEach((button) => button.addEventListener('click', () => openTransfer(button)));
-    modal.querySelectorAll('[data-tro-view-close]').forEach((button) => button.addEventListener('click', () => closeModal(modal)));
+    // The queue and its right pane are rebuilt independently. Both live in
+    // this module's document, including when its APEX tab resumes.
+    document.addEventListener('click', event => {
+      const button = event.target.closest?.('button.transfer-out-view-trigger');
+      if (!button || !button.isConnected || event.defaultPrevented) return;
+      const workspace = panel.closest('.ar-workspace[data-kind="transfer"]');
+      if (!panel.contains(button) && !workspace?.querySelector('.ar-detail-footer')?.contains(button)) return;
+      event.preventDefault();
+      void openTransfer(button);
+    });
+    modal.addEventListener('click', event => {
+      if (event.target.closest?.('[data-tro-view-close]')) dismiss();
+    });
+    document.addEventListener('apex:results-updated', event => {
+      if (!event.detail?.cardsOnly && modal.classList.contains('open')) dismiss();
+    });
+    window.addEventListener('apex:workspace-access-revoked', dismiss);
     const autoId = document.getElementById('transferOutListPanel')?.dataset.autoOpen;
     if (autoId && document.getElementById('transferOutListPanel')?.dataset.auroraHistory !== 'true') {
       const button = document.querySelector(`.transfer-out-view-trigger[data-transfer-id="${CSS.escape(autoId)}"]`);

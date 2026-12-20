@@ -30,7 +30,7 @@
       <div id="invoiceQuickInvoiceReference-{{ invoice.id }}"><span>NUPCO Invoice Number</span><strong class="mono">{{ values.get('nupco_invoice_number') or parent.get('nupco_invoice_number') or '—' }}</strong></div>
       {% for key, label in [('asn_number','ASN Number'),('proforma_number','Proforma Number'),('rgr_number','RGR Number'),('marketplace_reference','Marketplace Reference'),('hospital_portal_reference','Hospital Upload Reference'),('hospital_approval_reference','Hospital Approval Reference'),('payment_reference','Payment Reference')] %}
         {% set reference = values.get(key) or parent.get(key) %}
-        {% if reference %}<div id="invoiceQuickReference-{{ invoice.id }}-{{ key }}"><span>{{ label }}</span><strong class="mono">{{ reference }}</strong></div>{% endif %}
+        {% if reference %}<div id="invoiceQuickReference-{{ invoice.id }}-{{ key }}"><span>{{ label }}</span><strong class="mono" {% if key=='asn_number' %}data-current-invoice-asn="{{ invoice.id }}"{% endif %}>{{ reference }}</strong></div>{% endif %}
       {% endfor %}
       {% if invoice.sus_number %}<div><span>SUS</span><strong class="mono">{{ invoice.sus_number }}</strong></div>{% endif %}
       {% if active_invoice_remarks %}<div class="invoice-drawer-wide"><span>Remarks</span>{% for remark in active_invoice_remarks %}<article class="iv-remark" data-remark-id="{{ remark.id }}"><div class="iv-remark-head"><strong>{{ remark.actor_name }}</strong><time>{{ remark.created_display }}</time></div><p>{{ remark.text }}</p></article>{% endfor %}</div>{% endif %}

@@ -4,7 +4,16 @@ const config=window.APEX_PAGE_INFO_CONFIG,main=document.getElementById('apexMain
 const html=document.documentElement;
 let control=null,toggle=null,scanQueued=false;
 const excluded='.ar-detail,.aw-detail,.iv-detail,#asnPreview,#commitmentPreview,#icPreview,.osh-preview,dialog,.erp-modal,[data-invoice-detail-page="true"]';
-const tag=(node,name)=>{if(!node||node.closest(excluded))return;if(node.matches('[data-compact-module-back]')||node.querySelector('[data-compact-module-back]')){[...node.children].filter(child=>!child.matches('[data-compact-module-back]')&&!child.querySelector('[data-compact-module-back]')).forEach((child,index)=>tag(child,name+'-'+index));return;}node.dataset.pageInfoPart=name;if(!node.id)node.id='apexPageInfo-'+config.identity.replace(/[^a-zA-Z0-9_-]/g,'-')+'-'+name;};
+const tag=(node,name)=>{if(!node||node.closest(excluded))return;
+ if(node.matches('a,button,input,select,textarea,[role="button"]'))return;
+ if(node.querySelector('a,button,form,input,select,textarea,[role="button"]')){
+   if(node.hasAttribute('data-page-info-part'))node.removeAttribute('data-page-info-part');
+   for(const child of node.querySelectorAll(':scope > .phase-tag,:scope > .eyebrow,:scope > .page-caption,:scope > .workspace-caption,:scope > .page-heading,:scope > .wf-title,:scope > .ar-heading-copy')){
+     if(!child.querySelector('a,button,input,select,textarea'))child.dataset.pageInfoPart=name;
+   }
+   return;
+ }
+ if(node.matches('[data-compact-module-back]')||node.querySelector('[data-compact-module-back]')){[...node.children].filter(child=>!child.matches('[data-compact-module-back]')&&!child.querySelector('[data-compact-module-back]')).forEach((child,index)=>tag(child,name+'-'+index));return;}node.dataset.pageInfoPart=name;if(!node.id)node.id='apexPageInfo-'+config.identity.replace(/[^a-zA-Z0-9_-]/g,'-')+'-'+name;};
 function apply(value){config.visible=value;html.dataset.pageInfoVisible=String(value);toggle?.setAttribute('aria-expanded',String(value));document.dispatchEvent(new Event('apex:layout-sections-changed'));}
 function mount(){
  if(control)return;
@@ -24,6 +33,7 @@ function scan(){
    tag(heading,'register-heading-'+(heading.parentElement.id||heading.parentElement.className.split(/\s+/).find(v=>v!=='panel')||'main'));
   }
  }
+ for(const caption of main.querySelectorAll('.drq-workspace-context,[data-workspace-caption],:scope>.workspace-caption,:scope>.aw-workspace>.aw-page-caption'))tag(caption,'workspace-caption');
  tag(main.querySelector('.ar-heading-copy'),'heading-copy');tag(main.querySelector('.ar-heading-actions'),'page-actions');
  tag(main.querySelector('#invoiceWorkspace>.iv-heading'),'invoice-heading');
  tag(main.querySelector('#dnWorkspace>.iv-heading'),'delivery-note-heading');

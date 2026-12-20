@@ -135,6 +135,8 @@ def _saved_context_lines(row):
 def _context_lines(row, actor, po_id=None):
     # An existing requested-line identity is business history, including an
     # earlier approved PO selection. Opening this editor never replaces it.
+    if row.delivery_source=='NOTE' and not row.celiac_note_id:
+        raise _error('Select the Delivery Note before preparing stock.',status=409)
     po_locked = bool(row.is_celiac and row.lines)
     selected = None
     if not row.is_celiac:

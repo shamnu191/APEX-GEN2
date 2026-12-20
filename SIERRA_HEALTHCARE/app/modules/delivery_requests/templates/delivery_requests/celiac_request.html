@@ -4,10 +4,9 @@
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_comparison_0195.css') }}?v=0195">
 {% include 'delivery_requests/_workspace_identity.html' %}
-{% if hospital_first %}<nav class="form-actions" aria-label="Celiac delivery source" id="celiacSourceChoice"><span class="btn btn-primary" aria-current="page">PO Delivery</span><a class="btn btn-secondary" href="{{ url_for('celiac_notes.request_note') }}">Delivery Note Delivery</a></nav>{% endif %}
-<section class="hero-strip phase4-hero delivery-request-hero"><div><span class="phase-tag">OPERATIONS · CELIAC</span><div><h2>Celiac Delivery Request</h2><p>Choose a hospital{% if hospital_first %} and Sales PO{% endif %}, then enter the delivery details.</p></div></div></section>
+<section class="hero-strip phase4-hero delivery-request-hero"><div><span class="phase-tag">OPERATIONS · CELIAC</span><div><h2>Celiac Delivery Request</h2><p>Choose a hospital, enter the counts and choose a delivery source.</p></div></div></section>
 <section class="panel delivery-request-page celiac-delivery-page" id="celiacRequestPage">
-  <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" href="{{ return_url }}">← Back</a></div><div><p class="eyebrow">NEW CELIAC REQUEST</p><h2>Request Details</h2><p>Submit the hospital, bread and meal counts, and box size. Requested quantities use the saved Bread or Meals category and matching box denomination. {% if hospital_first %}The approved Sales PO and its requested lines go directly to Warehouse.{% else %}Warehouse selects the Celiac Tender PO after first-stage approval.{% endif %}</p></div></div>
+  <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" data-compact-module-back href="{{ return_url }}">← Back</a></div><div><p class="eyebrow">NEW CELIAC REQUEST</p><h2>Request Details</h2><p>Submit the hospital, bread and meal counts, and box size. Requested quantities use the saved Bread or Meals category and matching box denomination. {% if hospital_first %}Choose Invoice for a Sales PO. For Delivery Note, Warehouse selects the note after approval.{% else %}Warehouse selects the Celiac Tender PO after first-stage approval.{% endif %}</p></div></div>
   <div class="modal-error" id="celiacError" role="alert" hidden></div>
   {% if request_stock_visible(current_user) %}<p class="drq-coverage-note">The submitted request keeps its calculated quantities. Warehouse reviews available stock during preparation.</p>{% endif %}
   <form method="post" action="{{ url_for('delivery_requests.create_celiac_request') }}" id="celiacRequestForm">
@@ -16,7 +15,7 @@
     <div class="celiac-entry-grid">
       {% if hospital_first %}
       {% for key,title,tip in [('Hospital','Hospital','Type a name and press Enter'),('SalesPo','Sales PO','Search external or internal PO')] %}
-      <div class="form-field celiac-area-field">
+      <div class="form-field celiac-area-field" {% if key=="SalesPo" %}id="celiacSalesPoField" hidden{% endif %}>
         <label for="celiac{{ key }}Search">{{ title }} *</label>
         <div class="transfer-filter-combobox celiac-lookup">
           <div class="celiac-search-row">
@@ -51,6 +50,13 @@
       <fieldset class="drq-replacement-choice celiac-box-choice"><legend>Box Size *</legend><div><label><input type="radio" name="box_size" value="SMALL_BOX" required autocomplete="off" aria-describedby="celiacBoxError"> Small Box</label><label><input type="radio" name="box_size" value="BIG_BOX" required autocomplete="off" aria-describedby="celiacBoxError"> Big Box</label></div><small class="drq-inline-error" id="celiacBoxError" data-box-error role="alert" hidden>Please select Big Box or Small Box.</small></fieldset>
       <fieldset class="drq-replacement-choice"><legend>Replacement Allowed *</legend><div><label><input type="radio" name="replacement_allowed" value="yes" required autocomplete="off"> Yes</label><label><input type="radio" name="replacement_allowed" value="no" required autocomplete="off"> No</label></div><small class="drq-inline-error" data-replacement-error role="alert" hidden>Please choose Yes or No.</small></fieldset>
     </div>
+    <fieldset id="celiacSourceChoice" class="drq-replacement-choice">
+      <legend>Delivery source *</legend><div>
+      {% for code,label in [('INVOICE','Invoice'),('NOTE','Delivery Note')] %}
+        <label><input type="radio" name="delivery_source" id="celiacSource-{{ code }}" value="{{ code }}" autocomplete="off" required {% if (form_values|default({})).get('delivery_source')==code %}checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+      </div><small id="celiacSourceHelp" aria-live="polite"></small>
+    </fieldset>
       {% include 'delivery_requests/_requested_delivery_timing.html' %}
     <label class="form-field celiac-remarks"><span>Remarks</span><textarea name="remarks" rows="2" maxlength="2000" placeholder="Request instructions (optional)"></textarea></label>
     <div class="form-actions"><a class="btn btn-ghost" id="celiacCancel" href="{{ return_url }}">Cancel</a><button type="submit" class="btn btn-primary" id="celiacSubmit" {% if hospital_first %}disabled{% endif %}>Submit for Approval</button></div>
@@ -59,4 +65,4 @@
 <script type="application/json" id="celiacConfig">{{ {'hospitalFirst':hospital_first|default(false),'hospitalUrl':url_for('delivery_requests.lookup_intake_hospitals'),'orderUrl':url_for('delivery_requests.lookup_intake_orders'),'areaUrl':url_for('delivery_requests.lookup_celiac_areas'),'initialArea':initial_area|default(none),'formValues':form_values|default({})}|tojson }}</script>
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0195" defer></script><script src="{{ url_for('static', filename='js/celiac_delivery.js') }}?v=0344" defer></script>{% endblock %}
+<script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0195" defer></script><script src="{{ url_for('static', filename='js/celiac_delivery.js') }}?v=0348" defer></script>{% endblock %}

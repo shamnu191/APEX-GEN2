@@ -2,6 +2,7 @@
 {% from 'components/_transfer_navigation.html' import show_transfer_out with context %}
 {% from 'delivery_requests/_status_badge_0208.html' import status_badge with context %}
 {% set compact = (quick|default(false)) and schedule_history is not defined %}
+{% if row.pending_batches %}<p id="asnPendingSplits" class="wf-note">Unreserved until approval {% for split in row.pending_batches %} · {{ split.lot[1] }} × {{ split.qty }} ({{ split.lot[2] }} – {{ split.lot[3] }}){% endfor %}</p>{% endif %}
 <section class="wf-page asn-editor{% if compact %} asn-compact{% endif %}" data-asn-editor data-asn-data='{{ row|tojson }}' {% if quick|default(false) %}data-asn-quick{% endif %} data-actor="{{ current_user.id }}" data-base="{{ url_for('asn_booking.detail',asn_id=row.id) }}">
   {% if compact %}
   <header class="asn-header"><h1 data-current-number>{{ row.asn_number }}</h1><span class="wf-badge" data-status="{{ row.status }}">{{ row.status }}</span>

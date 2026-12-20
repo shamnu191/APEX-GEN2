@@ -89,7 +89,7 @@ if(mode==='asn-upload'){
  let token=null,previewToken=null;
  function showUpload(data){
   $('asnUploadRows').replaceChildren();
-  for(const row of data.rows){const tr=el('tr');tr.id='asnUploadRow-'+row.row;tr.dataset.excelRow=String(row.row);[row.row,row.asn_number,row.proforma_number,[row.po_number,row.line_number].filter(Boolean).join(' / '),row.item,row.area,row.quantity,row.message].forEach(value=>cell(tr,value));if(!row.ok)tr.className='wf-error';$('asnUploadRows').append(tr);}
+  for(const row of data.rows){const tr=el('tr');tr.id='asnUploadRow-'+row.row;tr.dataset.excelRow=String(row.row);[row.row,row.asn_number,row.proforma_number,[row.po_number,row.line_number].filter(Boolean).join(' / '),row.item,row.area,row.quantity,row.batch,row.mfg,row.exp,row.message].forEach(value=>cell(tr,value));if(!row.ok)tr.className='wf-error';$('asnUploadRows').append(tr);}
   $('asnUploadSummary').textContent=`${data.total} rows · ${data.asn_count} ASNs · ${data.valid?'Ready to Apply':'Correct the reported rows and upload again.'}`;
   const pager=$('asnUploadPager');pager.hidden=data.pages<=1;pager.replaceChildren();
   const navigate=page=>run(async()=>showUpload(await api(root.dataset.previewPage,{preview_token:previewToken,page})));

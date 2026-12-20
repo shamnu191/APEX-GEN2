@@ -337,7 +337,7 @@ def create_celiac_request():
         except (BadSignature, SignatureExpired):
             raise DeliveryRequestValidationError("This request form expired or is invalid. Reload the Celiac form and try again.") from None
         row = create_intake(requested_by_user=current_user, area_id=payload.get("area_id"),
-            hospital_id=payload.get("hospital_id"), po_id=payload.get("po_id"), po_choice=payload.get("po_choice"),
+            delivery_source=payload.get("delivery_source"), hospital_id=payload.get("hospital_id"), po_id=payload.get("po_id"), po_choice=payload.get("po_choice"),
             hospital_name=payload.get("hospital_name"), number_of_breads=payload.get("number_of_breads"),
             number_of_meals=payload.get("number_of_meals"),
             replacement_allowed=payload.get("replacement_allowed"), box_size=payload.get("box_size"), submission_key=token.get("key"),
@@ -383,6 +383,8 @@ def _celiac_warehouse_request(request_id):
     row = db.session.execute(delivery_request_by_id_statement(request_id, user=current_user)).scalar_one_or_none()
     if row is None or not row.is_celiac:
         abort(404)
+    if row.delivery_source=='NOTE':
+        abort(409,description='Use Warehouse Delivery Note selection.')
     return row
 
 
@@ -433,6 +435,17 @@ def lookup_celiac_po_lines(request_id):
 @bp.route("/<int:request_id>/celiac/select-po", methods=["GET", "POST"])
 @login_required
 def select_celiac_po(request_id):
+    _warehouse_edit_required()
+    if request.method=='POST' and request.form.get('bind_note')=='1':
+        from ..celiac_notes.assignment import assign
+        try:
+            assign(request_id,current_user,request.form)
+            db.session.commit()
+        except (ValueError,DeliveryRequestOfferError,IntegrityError) as exc:
+            db.session.rollback()
+            return jsonify(ok=False,error='The request changed. Review the note again.' if isinstance(exc,IntegrityError) else str(exc)),409
+        return jsonify(ok=True,redirect=url_for('delivery_requests.edit_stock_response',request_id=request_id))
+
     _celiac_warehouse_request(request_id)
     if request.method == "POST":
         # Previously open clients cannot persist preparation through the former
@@ -1187,6 +1200,12 @@ def edit_stock_response(request_id: int):
             abort(exc.status_code, description=str(exc))
         flash(str(exc), "warning")
         return redirect(url_for("delivery_requests.request_details", request_id=request_id))
+    if row.delivery_source=='NOTE' and (not row.celiac_note_id or request.args.get('review_note')):
+        from .celiac_preparation import _prep
+        if row.celiac_note_id and (_prep(row) or row.offer):
+            return render_template('delivery_requests/assigned_note.html',row=row)
+        from ..celiac_notes.assignment import screen
+        return screen(row,current_user,request.args)
     from .celiac_preparation import uses_holding_workflow
     if uses_holding_workflow(row):
         return render_template("delivery_requests/celiac_stock_response.html", delivery_request=row,

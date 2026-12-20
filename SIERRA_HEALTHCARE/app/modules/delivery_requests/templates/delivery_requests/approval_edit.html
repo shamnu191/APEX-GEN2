@@ -22,6 +22,7 @@
       <div class="drq-candidate-pagination" id="drqCandidatePagination" hidden><button type="button" class="btn btn-ghost btn-small" id="drqCandidatePrevious">Previous</button><span id="drqCandidatePage" role="status"></span><button type="button" class="btn btn-ghost btn-small" id="drqCandidateNext">Next</button></div>
     </section>
     {% if editor_config.requestType == 'CELIAC' %}
+    <p id="drqEditSource">Delivery source · {{ 'Delivery Note' if delivery_request.delivery_source=='NOTE' else 'Invoice' }}</p>
     <section class="detail-section"><div class="detail-section-heading"><span>02</span><div><strong>Celiac Request Details</strong><small>{{ 'The selected PO and area remain attached to this request. Correct its item quantities below.' if editor_config.boundPo else 'Warehouse selects the Celiac PO after approval; item quantities are calculated automatically from box denominations.' }}</small></div></div>
       <div class="drq-editor-fields">
         {% if delivery_request.celiac_hospital_id %}<label class="form-field"><span>Sales PO</span><input id="drqEditorCeliacPO" value="{{ delivery_request.order_reference }}{% if delivery_request.celiac_internal_po %} - {{ delivery_request.celiac_internal_po }}{% endif %}" readonly></label>{% endif %}

@@ -1,23 +1,38 @@
-#celiacNotes{padding:clamp(12px,1.4vw,22px);min-width:0}
-#celiacNotes .cn-flex,#celiacNotes .panel-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
-#celiacNotes .panel-head{justify-content:space-between}
-#celiacNotes .cn-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:10px;padding:12px;border-radius:12px;background:rgba(54,171,173,.08)}
-#celiacNotes .form-field{display:grid;gap:5px;font-weight:600;min-width:0}
-#celiacNotes input,#celiacNotes select{border:1px solid rgba(110,144,169,.4);border-radius:8px;min-height:34px;padding:6px 9px;color:inherit;background:transparent;min-width:0}
-#celiacNotes input[readonly]{border:none;padding:0;font-weight:700;min-height:22px;width:100%}
-#celiacNotes input[type=number]{width:9em}
-#celiacNotes input[type=search]{width:min(420px,72vw)}
-#celiacNotes .cn-scroll{max-width:100%;overflow:auto;border:1px solid rgba(110,144,169,.24);border-radius:10px;margin:13px 0}
-#celiacNotes table{min-width:100%;width:max-content;border-spacing:0;font-variant-numeric:tabular-nums}
-#celiacNotes th,#celiacNotes td{padding:10px 14px;text-align:start;white-space:nowrap}
-#celiacNotes th{background:rgba(82,137,180,.09)}
-#celiacNotes small{display:block;opacity:.82;font-weight:400;margin-top:4px}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment){padding:clamp(12px,1.4vw,22px);min-width:0}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) .cn-flex,:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) .panel-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) .panel-head{justify-content:space-between}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) .cn-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:10px;padding:12px;border-radius:12px;background:rgba(54,171,173,.08)}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) .form-field{display:grid;gap:5px;font-weight:600;min-width:0}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) input,:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) select{border:1px solid rgba(110,144,169,.4);border-radius:8px;min-height:34px;padding:6px 9px;color:inherit;background:transparent;min-width:0}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) input[readonly]{border:none;padding:0;font-weight:700;min-height:22px;width:100%}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) input[type=number]{width:9em}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) input[type=search]{width:min(420px,72vw)}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) .cn-scroll{max-width:100%;overflow:auto;border:1px solid rgba(110,144,169,.24);border-radius:10px;margin:13px 0}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) table{min-width:100%;width:max-content;border-spacing:0;font-variant-numeric:tabular-nums}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) th,:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) td{padding:10px 14px;text-align:start;white-space:nowrap}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) th{background:rgba(82,137,180,.09)}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) small{display:block;opacity:.82;font-weight:400;margin-top:4px}
 #cnGrid :is(th,td):last-child{position:sticky;right:0;background:var(--surface,#f0f7f8);box-shadow:-1px 0 rgba(90,140,165,.22)}
 [data-theme=dark] #cnGrid :is(th,td):last-child{background:#172938;color:#eef8ff}
-#celiacNotes summary{cursor:pointer;font-weight:600}
-#celiacNotes details{max-width:100%}
-#celiacNotes .cn-error{color:#bf4938;font-weight:600}
-#celiacNotes .cn-history,#cnDelivery{margin:10px 0;padding:14px;border:1px solid rgba(110,144,169,.3);border-radius:12px}
-#celiacNotes [hidden]{display:none!important}
-#celiacNotes .cn-flex button{white-space:normal}
-#celiacNotes h3{margin:14px 0 6px}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) summary{cursor:pointer;font-weight:600}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) details{max-width:100%}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) .cn-error{color:#bf4938;font-weight:600}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) .cn-history,#cnDelivery{margin:10px 0;padding:14px;border:1px solid rgba(110,144,169,.3);border-radius:12px}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) [hidden]{display:none!important}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) .cn-flex button{white-space:normal}
+:is(#celiacNotes,#cnAssignment,#cnReviewedAssignment) h3{margin:14px 0 6px}
+
+#cnAssignment #cnMode{padding:10px 14px;border-radius:10px;background:rgba(55,158,158,.07)}
+#cnMode fieldset{border:0;margin:0;padding:0}
+#cnMode fieldset label,#cnVarianceLabel{display:inline-flex;gap:6px;align-items:center;margin-inline-end:12px}
+#cnAssignment input[type=radio],#cnAssignment input[type=checkbox]{margin:0;min-height:0;accent-color:var(--apex-primary,#008c72)}
+#cnAssignment [role=alert]{color:var(--apex-danger,#b0433c)}
+#cnSummary,#cnValueBasis{font-variant-numeric:tabular-nums;font-weight:600}
+#cnAssignment #cnAssignmentTable input{max-width:105px;text-align:right;font-variant-numeric:tabular-nums}
+#cnAssignment #cnAssignmentTable input:invalid{border-color:#bb5848}
+#cnAssignment #cnAssignmentTable td small{display:block}
+#cnGrid thead th{text-align:center}
+#cnGrid tfoot td{font-weight:650;background:rgba(55,158,158,.06)}
+#cnGrid tbody td:not(:first-child),#cnGrid tfoot td{text-align:end;font-variant-numeric:tabular-nums}
+#cnGrid :is(td,th):nth-child(2n){border-inline-start:1px solid rgba(110,144,169,.25)}
+#cnGrid tr:first-child th:last-child{z-index:1}

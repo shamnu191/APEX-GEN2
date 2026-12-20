@@ -46,7 +46,7 @@ def _po_membership(user):
             Member.delivery_request_id == D.id, Member.operations_entry_id == PO.id,
             Member.item_id == PO.item_id).correlate(PO, D).exists()
         source = source.where(or_(
-            and_(D.celiac_hospital_id.is_(None), D.celiac_internal_po.is_(None)),
+            and_(D.celiac_hospital_id.is_(None), D.celiac_internal_po.is_(None),D.celiac_calculation_snapshot['source'].astext.is_distinct_from('NOTE')),
             and_(internal_ref() == D.celiac_internal_po, recorded)))
     return source.correlate(D).scalar_subquery()
 

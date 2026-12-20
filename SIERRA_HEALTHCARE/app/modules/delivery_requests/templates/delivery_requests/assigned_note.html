@@ -1,0 +1,16 @@
+{% extends 'layouts/base.html' %}
+{% block title %}{{ row.request_ref }} · Delivery Note{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/celiac_notes.css') }}">{% endblock %}
+{% block content %}
+{% set cfg=row.celiac_calculation_snapshot %}
+<section class="panel" id="cnReviewedAssignment">
+ <a class="btn btn-ghost" href="{{ url_for('delivery_requests.edit_stock_response',request_id=row.id) }}">← Back to Stock Response</a>
+ <h2>Delivery Note {{ row.celiac_note_reference }} · {{ row.hospital_name }}</h2>
+ <p>{{ row.request_ref }} · {{ row.operations_order.external_po_number }} · {{ row.celiac_internal_po }} · {{ cfg.mode|title }} · SAR including VAT</p>
+ <table class="data-table" id="cnAssignedLines"><thead><tr><th>Item</th><th>UOM</th><th>Calculated</th><th>Assigned</th><th>Unit price</th><th>Line value</th></tr></thead>
+ <tbody>{% for line in row.lines %}{% for p in cfg.assignments if p.line==line.operations_entry_id|string %}
+ <tr id="cnAssignedLine-{{ line.id }}"><td>{{ line.item.item_code }} · {{ line.item.item_name }}</td><td>{{ p.unit }}</td><td>{{ p.calculated }}</td><td>{{ p.qty }}</td><td>{{ '%0.3f'|format(p.price/1000) }}</td><td>{{ '%0.3f'|format(p.mills/1000) }}</td></tr>
+ {% endfor %}{% endfor %}</tbody></table>
+ <p>{% if cfg.target %}Target SAR {{ cfg.target }} · {% endif %}<strong>Confirmed SAR {{ cfg.actual }}</strong></p>
+</section>
+{% endblock %}

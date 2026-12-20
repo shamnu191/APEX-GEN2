@@ -122,7 +122,7 @@ def load(user, area_id, invoice_ids, *, lock=False, event_rows=None, summary=Fal
     rows = list(db.session.execute(
         select(Invoice.id, Invoice.invoice_number, Invoice.currency, PO.id, PO.external_po_number,
                _internal(), IL.id, Line.id, Item.id, Item.item_code, Item.item_name, Item.stock_uom,
-               IL.effective_qty)
+               IL.effective_qty,IL.effective_value)
         .select_from(Invoice).join(IL, IL.invoice_id == Invoice.id)
         .join(Line, Line.id == IL.operations_order_line_id)
         .join(PO, PO.id == IL.operations_order_id).join(Item, Item.id == IL.item_id)
@@ -146,12 +146,12 @@ def load(user, area_id, invoice_ids, *, lock=False, event_rows=None, summary=Fal
         for line, _, _, qty in _booking_rows(lines):
             booked[line] += int(qty)
     documents = {}
-    for iid, number, cur, oid, po, internal, lid, pid, item, code, name, unit, qty in rows:
+    for iid, number, cur, oid, po, internal, lid, pid, item, code, name, unit, qty, value in rows:
         doc = documents.setdefault(iid, dict(id=iid, number=number, currency=cur, order_id=oid,
             po_number=po, internal_po=internal, qty=0, lines=[]))
         doc['qty'] += int(qty)
         line = dict(id=lid, po_line_id=pid, item_id=item, code=code, name=name,
-                    uom=label(unit or 'H87'), qty=int(qty))
+                    uom=label(unit or 'H87'), qty=int(qty), total_value=int(value*1000))
         if not summary or lock:
             line.update(delivered=delivered[lid], booked=booked[lid])
         doc['lines'].append(line)

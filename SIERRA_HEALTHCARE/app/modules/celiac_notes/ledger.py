@@ -145,14 +145,23 @@ def pending(n,exclude=None):
         Offer.workflow_cycle==Request.workflow_cycle, Offer.status=='AWAITING_RESPONSE',
         Offer.expires_at<=func.current_timestamp()).correlate(Request).exists()
     stmt=(select(Request,RequestLine).join(RequestLine,RequestLine.delivery_request_id==Request.id)
-          .where(Request.celiac_note_id==n.id,~overdue,Request.status.notin_(tuple(DELIVERY_REQUEST_TERMINAL_STATUSES|{DELIVERY_REQUEST_ACCEPTED})),
+          .where(Request.celiac_note_id==n.id,func.coalesce(Request.celiac_calculation_snapshot['mode'].astext,'QUANTITY')!='VALUE',~overdue,Request.status.notin_(tuple(DELIVERY_REQUEST_TERMINAL_STATUSES|{DELIVERY_REQUEST_ACCEPTED})),
                  RequestLine.status.notin_(tuple(DELIVERY_REQUEST_TERMINAL_STATUSES|{DELIVERY_REQUEST_ACCEPTED}))))
     if exclude:
         stmt=stmt.where(Request.id!=exclude)
     counts=defaultdict(int)
     remaining={}
     previous={}
+    plans={}
+    assigned={}
     for r,line in db.session.execute(stmt):
+        if r.workflow_cycle==1:
+            if r.id not in plans:
+                cfg=r.celiac_calculation_snapshot or {}
+                plans[r.id]={int(p['line']):p['slices'] for p in cfg.get('assignments',[])
+                             if cfg.get('mode')=='QUANTITY'}
+            if line.operations_entry_id in plans[r.id]:
+                assigned[line.id]=(line.operations_entry_id,plans[r.id][line.operations_entry_id])
         if r.workflow_cycle>1 and r.id not in previous:
             previous[r.id]=prior_delivered_quantities(r)
         demand=max(0,line.requested_qty-previous.get(r.id,{}).get(line.id,0))
@@ -161,6 +170,7 @@ def pending(n,exclude=None):
     # Protect an awaiting proposal's exact invoice slices before distributing
     # the other requests' unassigned PO-line demand. Never count both.
     exact=defaultdict(int)
+    applied=defaultdict(int)
     if remaining:
         from ..customer_delivery.models import BookingInvoiceAllocation as Link
         proposals=(select(RequestLine.id, RequestLine.operations_entry_id, Link.invoice_line_id, Link.quantity)
@@ -175,8 +185,19 @@ def pending(n,exclude=None):
         for rid,pid,lid,qty in db.session.execute(proposals):
             used=min(qty,remaining[rid])
             exact[lid]+=used
+            applied[rid,lid]+=used
             remaining[rid]-=used
             counts[pid]-=used
+    # An assignment may use a later invoice for the same PO line when
+    # earlier contributions are already committed by value. Keep that identity.
+    for rid,(pid,slices) in assigned.items():
+        for part in slices:
+            lid=int(part['invoice_line'])
+            used=min(remaining[rid],max(0,part['qty']-applied[rid,lid]))
+            if used:
+                exact[lid]+=used
+                remaining[rid]-=used
+                counts[pid]-=used
     return counts,exact
 
 
@@ -191,7 +212,7 @@ def snapshot(n,user,exclude=None):
         same_group(n,doc)
         for v in doc['lines']:
             c=saved.get(v['id'])
-            if not c or (c.po_line_id,c.item_id,c.uom,c.qty)!=(v['po_line_id'],v['item_id'],v['uom'],v['qty']):
+            if not c or (c.po_line_id,c.item_id,c.uom)!=(v['po_line_id'],v['item_id'],v['uom']):
                 raise ValueError(f"Invoice {doc['number']} changed. Review its original items and quantities.")
             lines[v['id']]=dict(v,cid=c.id,manual=0,number=doc['number'])
     if lines.keys()!=saved.keys():
@@ -207,14 +228,20 @@ def snapshot(n,user,exclude=None):
     net=defaultdict(list)
     for entry in event_rows:
         net[entry['transfer_id']].append((lines[entry['invoice_line_id']],entry['qty']))
+    from .values import project,slice_value
+    covered=defaultdict(int)
     columns={}
     for e in events:
         group=e.event_group or e.id
         col=columns.setdefault(group,dict(event=e,refs=[],actor=actors.get(e.actor_id,'—'),
-            corrected_by=actors.get(e.voided_by),qty=defaultdict(int)))
+            corrected_by=actors.get(e.voided_by),qty=defaultdict(int),value=defaultdict(int)))
         col['refs'].append(e.reference)
         for v,qty in (net[e.transfer_id] if e.transfer_id else manual[e.id]):
             col['qty'][v['item_id']]+=qty
+            before=covered[v['id']]
+            col['value'][v['item_id']]+=slice_value(v,before+qty)-slice_value(v,before)
+            if not e.voided_at:
+                covered[v['id']]+=qty
             if not e.transfer_id and not e.voided_at:
                 v['manual']+=qty
     requests,exact=pending(n,exclude)
@@ -240,7 +267,7 @@ def snapshot(n,user,exclude=None):
             row[key]+=v[key]
     if any(requests.values()) or any(exact.values()):
         raise ValueError('A linked request exceeds the current invoice balance. Review its commitments.')
-    return dict(note=n,docs=docs,lines=list(lines.values()),rows=list(items.values()),columns=list(columns.values()))
+    return project(n,docs,lines,columns,exclude)
 
 
 def quantities(form):

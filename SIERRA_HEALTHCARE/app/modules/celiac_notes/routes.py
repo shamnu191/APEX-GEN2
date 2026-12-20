@@ -114,11 +114,7 @@ def write(action):
     try:
         form=request.form
         if action=='request':
-            r=intake.create(current_user,form.get('note_id'),form)
-            target=(url_for('delivery_requests.operations_request_details',request_id=r.id)
-                    if module_permissions(current_user,'operations_delivery_request').view else url_for('operations.order_tracking'))
-            reference=r.request_ref
-            saved=r.id
+            raise ValueError('Warehouse selects the note after approval.')
         else:
             require('edit')
             if action=='save':
@@ -161,5 +157,8 @@ def correct():
 def request_note():
     from ..delivery_requests.routes import _require_order_tracking_edit
     _require_order_tracking_edit()
-    return render(True) if request.method=='GET' else write('request')
+    from flask import redirect
+    if request.method=='GET':
+        return redirect(url_for('delivery_requests.celiac_request_page'))
+    return jsonify(ok=False,error='Submit a Celiac request first. Warehouse assigns the note after approval.'),409
 

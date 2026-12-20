@@ -1,8 +1,10 @@
-# APEX GEN2 0347 · Production Studio and Healthcare operations
+# APEX GEN2 0349 · Transfer Out details
 
-**From 0346**, push this complete tree to the existing deployment branch with automatic deployments enabled. Keep the installed Stage 2 App Spec, PRE_DEPLOY job, both database bindings and signing keys. The job validates and upgrades both databases. The web service checks readiness without applying migrations. Wait for 0347 to become active and the previous containers to drain before using the new production controls or deleting a mistaken ASN.
+For an existing 0348 Stage 2 installation, deploy this complete tree through the current GitHub release process. Retain the installed App Spec, PRE_DEPLOY job, service settings, database pair and stable keys. Web migration stays disabled. This update adds no database revision.
 
-See the [0347 changes, rollback precautions and verification results](docs/RELEASE_0347.md). Confirm that the release header on /readyz identifies 0347. The earlier 0343 compatibility transition in [the deployment guide](DIGITALOCEAN_DEPLOY.md) applies only to installations still on that original strict release.
+See [0349 release and verification notes](docs/RELEASE_0349.md) for the tested cases, live acceptance checklist and rollback steps. After cutover, open a fresh Transfer Out page to load the versioned JavaScript. Save work in older tabs before reloading.
+
+## Earlier release guidance
 
 Start with the [0345 setup and verification notes](docs/RELEASE_0345.md). In Healthcare, configure access to Operations → Celiac Delivery Notes. Choose a hospital and one or more Celiac invoices sharing the same Sales PO and Internal PO Number. Record past deliveries only if they have not already been posted through APEX.
 

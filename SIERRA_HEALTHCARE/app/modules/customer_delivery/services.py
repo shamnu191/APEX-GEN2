@@ -350,6 +350,13 @@ def _delivery_remarks(context, supplied):
 
 
 def _assert_context_sources(context,source_rows):
+    from ..celiac_notes.fulfillment import document
+    nid=document(context.get('request'))
+    for src in source_rows:
+        internal=src['kind']=='DELIVERY_NOTE' and src['document'].note_ref.startswith('CV-')
+        if (internal or nid) and not (internal and src['document_id']==nid and context.get('header')
+                and src['document'].source_booking_header_id==context['header'].id):
+            raise CustomerDeliveryError('Use only the assigned Delivery Note for this Celiac booking.')
     bookings=context['bookings'];request=context['request']
     if context.get('holding') and any(row['customer_key']!=context['holding']['customer_key'] for row in source_rows):
         raise CustomerDeliveryError('The source document must match the customer / facility of this Holding.')
@@ -426,7 +433,7 @@ def document_data(user,payload):
         selections=_rows(payload.get('sources'),'Source documents')
         documents,rows=_load_sources(user,selections,validate_delivery=False,lookup=True)
         return {'ok':True,'sources':[{'kind':kind,'id':str(identity),
-            'number':document.invoice_number if kind=='INVOICE' else document.note_ref,
+            'number':document.invoice_number if kind=='INVOICE' else (document.customer_reference if document.note_ref.startswith('CV-') else document.note_ref),
             'status':document.status} for (kind,identity),document in documents.items()],
             'lines':[_public_line(row) for row in rows.values() if row['requested_qty']>0]}
 
@@ -441,8 +448,8 @@ def source_data(user,payload):
     connected=connected_booking_sources(user,context=context)
     added=False
     for row in connected:
-        key=('INVOICE',row['id'])
-        if key not in selections:selections[key]={'kind':'INVOICE','id':row['id']};added=True
+        key=(row['kind'],row['id'])
+        if key not in selections:selections[key]={'kind':row['kind'],'id':row['id']};added=True
     if added:documents,rows=_load_sources(user,list(selections.values()))
     _limit_other_booking_connections(context,rows)
     relevant=[r for r in rows.values() if r['requested_qty']>0 and (not context['bookings'] or r['operations_line_id'] in {b.operations_entry_id for b in context['bookings']})]
@@ -483,8 +490,8 @@ def source_data(user,payload):
     for arrangement in arrangements:arrangement['line_keys']=sorted(set(arrangement_lines[int(arrangement['id'])]))
     sample=relevant[0]
     result={'ok':True,'mode':'BOOKING' if context['bookings'] or context['request'] else 'DIRECT','lines':lines,'allowed':True,'group_allowed':True,
-        'sources':[{'kind':kind,'id':str(identity),'number':document.invoice_number if kind=='INVOICE' else document.note_ref,
-            'connected':any(row['id']==str(identity) for row in connected) if kind=='INVOICE' else False}
+        'sources':[{'kind':kind,'id':str(identity),'number':document.invoice_number if kind=='INVOICE' else (document.customer_reference if document.note_ref.startswith('CV-') else document.note_ref),
+            'connected':any(row['id']==str(identity) and row['kind']==kind for row in connected)}
             for (kind,identity),document in documents.items()],
         'arrangements':arrangements,'business_today':business_today().isoformat(),
         'request':{'id':str(context['request'].id) if context['request'] else None,'reference':context['request'].request_ref if context['request'] else context['header'].booking_ref if context['header'] else 'Customer delivery',
@@ -509,6 +516,14 @@ def connected_booking_sources(user,payload=None,*,context=None):
     from .booking_connections import pending_connection_rows
     context=context or _context(user,payload or {})
     if not context['bookings'] and not context.get('request'):return []
+    from ..celiac_notes.fulfillment import document
+    nid=document(context.get('request'))
+    if nid:
+        from ..delivery_notes.services import load_note
+        note,_=load_note(user,nid)
+        if not context['header'] or note.source_booking_header_id!=context['header'].id:
+            raise CustomerDeliveryError('Check the Celiac note and booking header.')
+        return [dict(kind='DELIVERY_NOTE',id=str(nid),number=note.customer_reference,connected=True)]
     rows=pending_connection_rows(context)
     identities={int(row['invoice_id']):row['invoice_number'] for row in rows}
     if not identities:return []
@@ -524,6 +539,9 @@ def _booking_source_assignments(context,source_rows,*,auto_only=False):
     """Use already connected invoice quantities first, then explicit additions."""
     from .booking_connections import pending_connection_rows
     connections=pending_connection_rows(context)
+    from ..celiac_notes.fulfillment import by_value
+    if by_value(context.get('request')):
+        auto_only=False
     from SIERRA_HEALTHCARE.app.modules.operations.delivery_progress import booking_outstanding, offer_outstanding
     available={row['key']:int(row['outstanding_qty']) for row in source_rows}
     rows_by_key={row['key']:row for row in source_rows}
@@ -731,7 +749,7 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
         from .preparation_context import resolve_source_context
         _,_,payload=resolve_source_context(user,payload,initial_documents,require_selection=True)
     initial_connections=connected_booking_sources(user,payload) if payload.get('booking_header_id') or payload.get('request_id') else []
-    for row in initial_connections:selections[('INVOICE',int(row['id']))]={'kind':'INVOICE','id':int(row['id'])}
+    for row in initial_connections:selections[(row['kind'],int(row['id']))]={'kind':row['kind'],'id':int(row['id'])}
     locked_sources=None;locked_invoice_ids=[]
     if lock and (payload.get('booking_header_id') or payload.get('request_id')):
         from SIERRA_HEALTHCARE.app.modules.invoices.booking_locks import (
@@ -865,6 +883,9 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
         validate_booking_delivery_window(bookings=context['bookings'], request=context['request'], error_type=CustomerDeliveryError)
         _validate_booking_groups(user,context,groups)
         _validate_existing_booking_connections(context,groups,rows)
+    from ..celiac_notes.fulfillment import by_value,validate as validate_note
+    if by_value(context.get('request')):
+        validate_note(context['request'],lock)
     from ..celiac_notes.source import validate_transfer
     celiac_event = validate_transfer(groups)
     return {'documents':documents,'rows':rows,'groups':groups,'stock':dict(selected_stock),'context':context,'celiac_event':celiac_event,
@@ -898,6 +919,8 @@ def _validate_existing_booking_connections(context,groups,source_rows):
 
 def _connect_booking_delivery_documents(user,context,groups):
     """Record explicit new invoice overlap in the same final delivery transaction."""
+    from ..celiac_notes.fulfillment import by_value
+    if by_value(context.get('request')):return
     from .models import DeliveryConnectionCorrection
     from .booking_connections import pending_connection_rows
     current=pending_connection_rows(context)
@@ -1145,6 +1168,12 @@ def confirm_delivery(user,payload,commit=False,_holding_sources=None,_physical_l
             summary=f'{request.request_ref}: {"completed" if complete else "partial"} customer delivery confirmed.',
             entity_type='delivery_request',entity_id=request.id,reference=request.request_ref,actor_id=user.id,
             metadata={'transfer_ids':[t.id for t in transfers],'booking_ids':[b.id for b in context['bookings']], 'progress':progress})
+    from ..celiac_notes.fulfillment import by_value
+    if by_value(context.get('request')):
+        row=context['request']
+        cfg=row.celiac_calculation_snapshot
+        row.celiac_calculation_snapshot={**cfg,'delivery_groups':[*cfg.get('delivery_groups',[]),
+            dict(actor=str(user.id),transfers=[str(t.id) for t in transfers])]}
     result={'ok':True,'transfer_ids':[str(t.id) for t in transfers],'transfers':[{'id':str(t.id),'reference':t.transfer_ref} for t in transfers],
         'shipment_ids':[str(s.id) for s in shipments],'message':'Customer delivery confirmed.'}
     action.result=result;db.session.flush()
