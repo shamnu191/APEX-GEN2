@@ -209,13 +209,25 @@ def _private_schedule_statement(*, state, user, effective_status=None):
     return stmt
 
 
+def _schedule_line_state(state):
+    # The status and tab describe the canonical schedule. All remaining
+    # search criteria must match the same booking in each workbook sheet.
+    return {**state, 'status': '', 'cf_status': '', '_schedule_history': True}
+
+
+def _filtered_export_state(state):
+    values = _schedule_line_state(state)
+    return values if any(value and key not in ('_schedule_history', 'tab', 'queue_order', 'home')
+                         for key, value in values.items()) else None
+
+
 def _schedule_candidates(*, state, user):
     """One scoped existing schedule identity; no active-only booking condition.
 
     All old booking cycles remain eligible search evidence. Current lifecycle
     classification happens after the canonical parent has been qualified.
     """
-    parent_state = {**state, 'status': '', 'cf_status': '', '_schedule_history': True}
+    parent_state = _schedule_line_state(state)
     base = (booking_list_statement(state=parent_state, user=user, include_asn_management=True)
         .order_by(None).with_only_columns(OperationsBooking.id.label('booking_id'),
             OperationsBooking.booking_header_id.label('header_id'),
@@ -372,7 +384,7 @@ class DeliveryScheduleRecord:
         return (self.invoice_info or {}).get('invoice_number','Pending Invoicing')
 
 
-def load_schedule_records(identities, *, user):
+def load_schedule_records(identities, *, user, export_state=None):
     identities = list(identities)
     request_ids = [int(row.identity) for row in identities if row.kind == "drq"]
     booking_ids = [int(row.identity) for row in identities if row.kind == "booking"]
@@ -382,7 +394,7 @@ def load_schedule_records(identities, *, user):
     if request_ids:
         requests = {row.id: row for row in db.session.scalars(
             operations_delivery_request_statement(user=user).where(DeliveryRequest.id.in_(request_ids)))}
-    child_stmt = booking_list_statement(user=user, include_asn_management=True).order_by(OperationsBooking.id).where(or_(
+    child_stmt = booking_list_statement(user=user, state=export_state, include_asn_management=True).order_by(OperationsBooking.id).where(or_(
         OperationsBooking.id.in_(booking_ids), booking_request_id_expression().in_(request_ids), OperationsBooking.booking_header_id.in_(asn_ids)))
     children = list(db.session.scalars(child_stmt)) if request_ids or booking_ids or asn_ids else []
     grouped, by_id = defaultdict(list), {}
@@ -393,7 +405,8 @@ def load_schedule_records(identities, *, user):
             grouped[int(parent.id)].append(child)
     private_ids = [key for key, row in requests.items() if row.is_private]
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries,reference_summary
-    invoice_summaries=invoice_reference_summaries(user,booking_ids=[row.id for row in children],request_ids=request_ids)
+    invoice_summaries=invoice_reference_summaries(user,booking_ids=[row.id for row in children],
+        request_ids=private_ids if export_state else request_ids)
     transfers = defaultdict(list)
     if private_ids:
         rows = db.session.scalars(select(TransferOut).where(
@@ -432,6 +445,10 @@ def load_schedule_records(identities, *, user):
             continue
         lines = visible_operations_request_lines(user, parent)
         bookings = tuple(grouped[parent.id])
+        if export_state and not parent.is_private:
+            line_ids = {b.source_delivery_request_line_id for b in bookings if b.source_delivery_request_line_id}
+            entries = {b.operations_entry_id for b in bookings if not b.source_delivery_request_line_id}
+            lines = [line for line in lines if line.id in line_ids or line.operations_entry_id in entries]
         actual_transfers = tuple(transfers[parent.id])
         status = label or delivery_lifecycle(parent)["label"]
         summary = parent.hospital_name or parent.request_type_label
@@ -626,7 +643,8 @@ def schedule_booking_export_statement(*, state, user):
     requests = select(schedules.c.identity).where(schedules.c.kind == 'drq')
     headers = select(schedules.c.identity).where(schedules.c.kind == 'asn')
     bookings = select(schedules.c.identity).where(schedules.c.kind == 'booking')
-    return booking_list_statement(user=user, include_asn_management=True).where(or_(
+    return booking_list_statement(state=_filtered_export_state(state), user=user,
+        include_asn_management=True).where(or_(
         OperationsBooking.id.in_(bookings), OperationsBooking.booking_header_id.in_(headers),
         booking_request_id_expression().in_(requests)))
 
@@ -649,7 +667,7 @@ def schedule_parent_export_rows(*, state, user):
             break
         from .schedule_lifecycle_projection import evidence_by_keys
         history = evidence_by_keys([('drq', int(row.identity)) for row in identities], user=user)
-        for record in load_schedule_records(identities, user=user):
+        for record in load_schedule_records(identities, user=user, export_state=_filtered_export_state(state)):
             timing = record.timing or {}
             requested, final = timing.get("requested") or {}, timing.get("final") or {}
             parent = record.request
@@ -676,6 +694,15 @@ def schedule_asn_export_rows(*,state,user):
         codes={row.identity:row.status_code for row in rows}
         if not ids:break
         headers={row.id:row for row in db.session.scalars(select(ASNBooking).where(ASNBooking.id.in_(ids)))}
-        for row in payloads(user,[headers[identity] for identity in ids],schedule_export=True):
+        child_ids = None
+        line_state = _filtered_export_state(state)
+        if line_state:
+            child_ids = (booking_list_statement(state=line_state, user=user,
+                include_asn_management=True, include_details=False)
+                .where(OperationsBooking.booking_header_id.in_(ids))
+                .order_by(None).with_only_columns(OperationsBooking.id).correlate(None))
+        for row in payloads(user,[headers[identity] for identity in ids],schedule_export=True,booking_ids=child_ids):
+            if not row['lines']:
+                continue
             yield (row['asn_number'],_status_label(codes[int(row['id'])]),row['delivery_date'] or 'Not Scheduled',row['item_count'],row['line_count'],', '.join(row['po_references']),row['asn_qty'],row['booked'],row['allocated'],sum(x['remaining'] for x in row['lines']),row['invoice_numbers'])
         offset+=len(ids)

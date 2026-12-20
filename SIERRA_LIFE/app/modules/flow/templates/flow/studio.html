@@ -12,6 +12,7 @@
   <div class="tools">
    <button class="outline" id="navQuality" data-view="quality"><span data-icon="shield"></span>Quarantine<span class="counter" id="navQCount"></span></button>
    <button class="primary" data-pickmode="add" id="addProduction"><span data-icon="plus"></span>Add to production</button>
+   <a id="directProduction" class="outline" href="{{url_for('flow.direct_production',line_id=data.line)}}" hidden><span data-icon="factory"></span>Direct Production</a>
    <div class="relative"><button class="ico outline" id="more" aria-label="Preview options" title="Preview options" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h.2M12 12h.2M19 12h.2" stroke-width="3.5"/></svg></button>
    <div class="popup" id="moreMenu" hidden><button id="tourBtn"><span data-icon="playcircle"></span>Preview cycle</button></div></div>
   </div>

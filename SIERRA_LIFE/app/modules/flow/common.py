@@ -366,6 +366,16 @@ def audit(action,obj,before=None,after=None,reason=None,*,work_id=None,line_id=N
     # Aggregate repetitive material events per transaction. No supplier, recipe,
     # customer, or quantities are embedded in notification text.
     table = obj.__tablename__
+    if table in ('flow_direct_order', 'flow_direct_usage'):
+        # Direct and sales production share these view clocks. Invalidate the
+        # projection without interpreting a direct key as an unrelated sales ID.
+        # The existing deferred journal coalesces changes at transaction commit.
+        domain = 'flow_material_usage' if table == 'flow_direct_usage' else 'flow_production_order'
+        db.session.execute(text("""
+            INSERT INTO browser_cache_pending(transaction_id,source_id)
+            SELECT txid_current(),id FROM browser_cache_sources WHERE source_table=:domain
+            ON CONFLICT (transaction_id,source_id) DO UPDATE SET record_ids=NULL,operations=NULL
+        """), dict(domain=domain))
     key = ('flow_quality' if table.startswith(('flow_quality','flow_check','flow_batch')) else
            'flow_shipping' if table.startswith('flow_load') else
            'flow_planner' if table.startswith(('flow_slot','flow_production_event','flow_line_block')) else

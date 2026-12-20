@@ -761,6 +761,10 @@ def export_invoices():
             return control
         money = not permissions(current_user)["money_hidden"]
         selected = filters()
+        from apex_runtime.report_filters import validate
+        validate(choices={'scope': ('filtered', 'full')},
+                 fields=(*selected, 'dataset', 'csv_job', 'paid', 'asn', 'origin_workspace',
+                         'invoice_id', 'selected_invoice', 'invoice_page', 'invoice_item_page'))
         sublist = normalize_sublist(selected.get("sublist"))
         scope = "full" if request.args.get("scope") == "full" else "filtered"
         if scope == "full":

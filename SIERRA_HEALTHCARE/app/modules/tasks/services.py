@@ -13,7 +13,7 @@ from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.notifications.services import create_notification, emit_event
 from SIERRA_HEALTHCARE.app.modules.tasks.assignments import (
-    MAX_TASK_ASSIGNEES, TaskValidationError, active_assignee_ids,
+    MAX_TASK_ASSIGNEES, TaskValidationError, active_assignee_ids, eligible_ids,
     assigned_task_predicate, normalize_assignee_ids,
 )
 from SIERRA_HEALTHCARE.app.modules.tasks.models import (
@@ -45,6 +45,9 @@ def _eligible_users(user_ids, *, retained_ids=()) -> dict[int, User]:
         for uid, user in users.items()
     ):
         raise TaskValidationError("Select active ERP Users. Missing, blocked or inactive users cannot be newly assigned.")
+    additions = [user for uid, user in users.items() if uid not in retained]
+    if additions and len(eligible_ids(additions)) != len(additions):
+        raise TaskValidationError("Select users with current access to this workspace.")
     return users
 
 
@@ -70,8 +73,14 @@ def can_access_task(user, task: Task) -> bool:
     return bool(db.session.execute(select(assigned_task_predicate(user.id, task_id=task.id))).scalar_one())
 
 
+def can_manage_task(user, task: Task) -> bool:
+    return int(task.created_by_user_id) == int(user.id) or can_team_edit(user)
+
+
 def can_reassign_task(user, task: Task) -> bool:
-    return bool(can_team_edit(user) or int(task.created_by_user_id) == int(user.id))
+    if can_manage_task(user, task):
+        return True
+    return bool(db.session.scalar(select(assigned_task_predicate(user.id, task_id=task.id))))
 
 
 def create_task(*, actor, title, description, assigned_to_user_id=None,
@@ -131,7 +140,7 @@ def create_task(*, actor, title, description, assigned_to_user_id=None,
 
 def add_task_message(*, task: Task, actor, message_text, client_token: str) -> TaskMessage:
     task = _locked_current_task(task)
-    if not can_access_task(actor, task):
+    if not can_reassign_task(actor, task):
         raise TaskValidationError("You are not authorized to reply to this Task.")
     token = _clean_text(client_token, "Reply token", max_length=64)
     existing = db.session.execute(select(TaskMessage).where(TaskMessage.client_token == token)).scalar_one_or_none()
@@ -139,12 +148,17 @@ def add_task_message(*, task: Task, actor, message_text, client_token: str) -> T
         if int(existing.task_id) != int(task.id) or int(existing.sender_user_id) != int(actor.id):
             raise TaskValidationError("This reply token is invalid.")
         return existing
+    if task.status in {TASK_CLOSED, TASK_CANCELLED}:
+        raise TaskValidationError("Reopen this task before replying.")
     text = _clean_text(message_text, "Reply", max_length=10000)
     message = TaskMessage(task_id=task.id, sender_user_id=int(actor.id), client_token=token, message_text=text)
     db.session.add(message)
     task.updated_at = utcnow()
     db.session.flush()
     recipients = (active_assignee_ids(task.id) | {int(task.created_by_user_id)}) - {int(actor.id)}
+    add_audit_event(module="tasks", action="task_reply", summary=f"Reply added to {task.task_ref}.",
+        entity_type="task", entity_id=task.id, reference=task.task_ref, actor_id=int(actor.id),
+        metadata={"message_id": message.id})
     preview = " ".join(text.split())[:180]
     if recipients:
         emit_event(
@@ -161,10 +175,11 @@ def change_task_status(*, task: Task, actor, new_status: str) -> Task:
     status = str(new_status or "").strip().upper()
     if status not in TASK_STATUSES:
         raise TaskValidationError("Task status is invalid.")
-    if not can_access_task(actor, task):
+    if not can_reassign_task(actor, task):
         raise TaskValidationError("You are not authorized to update this Task.")
     if task.status in {TASK_CLOSED, TASK_CANCELLED}:
-        raise TaskValidationError("Closed or Cancelled Tasks are read-only.")
+        if int(task.created_by_user_id) != int(actor.id) or status not in {TASK_OPEN, TASK_RESOLVED}:
+            raise TaskValidationError("Only the requester can reopen or resolve a closed or cancelled task.")
     if status in {TASK_CLOSED, TASK_CANCELLED} and not (can_team_edit(actor) or int(task.created_by_user_id) == int(actor.id)):
         raise TaskValidationError("Only the Task creator or an authorized Task supervisor may close/cancel this Task.")
     if status == task.status:
@@ -238,6 +253,13 @@ def reassign_task(*, task: Task, actor, new_user_id=None, new_user_ids=None,
     else:
         _eligible_users(ids, retained_ids=current)
         desired = current | requested if mode == "ADD" else requested
+    if not can_manage_task(actor, task):
+        # An assignee can hand off their own responsibility only. Preserve
+        # colleagues even when an older client sends just a replacement ID.
+        if mode == "REMOVE" and requested != {int(actor.id)}:
+            raise TaskValidationError("Only a requester or supervisor can remove another assignee.")
+        if mode == "REPLACE":
+            desired |= current - {int(actor.id)}
     if not desired:
         raise TaskValidationError("A Task must retain at least one assigned user.")
     if len(desired) > MAX_TASK_ASSIGNEES:
@@ -250,6 +272,14 @@ def reassign_task(*, task: Task, actor, new_user_id=None, new_user_ids=None,
     rows = {row.user_id: row for row in db.session.execute(select(TaskAssignment).where(
         TaskAssignment.task_id == task.id, TaskAssignment.user_id.in_(sorted(added | removed)),
     ).execution_options(populate_existing=True)).scalars()}
+    # The normalized table retains one projection per task/user. Persist
+    # complete immutable cycle evidence before updating an existing row.
+    prior_cycles = [
+        {"id": row.id, "user_id": row.user_id, "assigned_by": row.assigned_by_user_id,
+         "assigned_at": row.assigned_at.isoformat(), "removed_by": row.removed_by_user_id,
+         "removed_at": row.removed_at.isoformat()}
+        for row in rows.values() if row.user_id in added and row.removed_at is not None
+    ]
     for uid in sorted(added):
         row = rows.get(uid)
         if row is None:
@@ -269,7 +299,7 @@ def reassign_task(*, task: Task, actor, new_user_id=None, new_user_ids=None,
     add_audit_event(
         module="tasks", action="task_reassigned", summary=f"Task {task.task_ref} assignments updated: {len(added)} added, {len(removed)} removed.",
         entity_type="task", entity_id=task.id, reference=task.task_ref, actor_id=int(actor.id),
-        metadata={"assignment_mode": mode, "old_assigned_to_user_ids": sorted(current),
+        metadata={"assignment_mode": mode, "prior_cycles": prior_cycles, "changed_at": now.isoformat(), "old_assigned_to_user_ids": sorted(current),
                   "new_assigned_to_user_ids": sorted(desired), "added_user_ids": sorted(added),
                   "removed_user_ids": sorted(removed), "assignment_version": task.assignment_version,
                   "old_assigned_to_user_id": min(current), "new_assigned_to_user_id": min(desired), "reason": reason_text},

@@ -31,6 +31,7 @@
     filterOptionsKey:null, filterOptionsLoaded:false, filterOptionsRequest:0, secondaryRunning:false, secondaryAgain:false};
   let listController, detailController, summaryController, filterOptionsController, searchTimer, optionTimer, toastTimer, viewSaveTimer, resizeQueued = false, savingViews=false;
   const detailSections=new Map(),dependentSelections=new Map(),filterChoices=new Map();
+  let exportedFilters=null;
   let committedFilters=null,remarkWatchController=null;
   const viewCache=new Map(),viewVersions=new Map(),viewSaved=new Map(),pendingViewSaves=new Map();
   const workflowBaseline=new Map(),reviewBaseline=new Map();
@@ -475,7 +476,7 @@
         if(serial!==state.listRequest||viewScope!==query().toString()||!Array.isArray(data.items)||!data.pagination)return;
         state.items=data.items;state.pagination=data.pagination;state.page=state.pagination.page;state.perPage=state.pagination.per_page;state.registerLoaded=true;
         if(!state.preferences){state.preferences=normalizePrefs(data.preferences);state.cardDraft=structuredClone(state.preferences);renderCardEditor();}
-        renderNavigation(data.counts_by_operation);renderRecords();renderPagination();renderFull();loaded=true;
+        renderNavigation(data.counts_by_operation);renderRecords();renderPagination();renderFull();loaded=true;exportedFilters=new URLSearchParams(params);
         $('invoiceListTitle').textContent=state.summaries.find(summary=>summary.key===state.queue)?.label||label();
         syncLocation();setView();fitPanels();$('invoiceRecords').scrollTop=leftScroll;viewScope=query().toString();
       };
@@ -1239,7 +1240,10 @@
   $('invoiceExport').addEventListener('click',event=>{
     if(!allowed('export'))return;
     const filtered=new URL(config.urls.export,location.origin),full=new URL(config.urls.export,location.origin);
-    const selected=query();
+    if(!exportedFilters||state.listLoading||state.viewLoading||exportedFilters.get('sublist')!==state.sublist||exportedFilters.get('queue')!==String(state.queue)){
+      errorAt('invoicePageError','Wait for the invoice list or apply Search again before exporting.');return;
+    }
+    const selected=new URLSearchParams(exportedFilters);
     for(const key of ['page','per_page','view','selected'])selected.delete(key);
     selected.set('scope','filtered');
     filtered.search=selected.toString();

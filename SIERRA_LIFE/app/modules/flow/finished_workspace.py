@@ -23,6 +23,7 @@ from .common import page, require, scope, tr, work_scope
 from .master_models import ProductionLine
 from .models import Child, Work
 from .production_models import Batch, BatchAllocation as Allocation, ProductionEvent
+from .direct_models import DirectOutput
 from .shipping_models import Load, LoadLine, LoadPick
 from .shipping_positions import pick_remaining_expression
 
@@ -207,7 +208,8 @@ def batch_summaries(batches):
         result[batch.id] = dict(id=str(batch.id), item_id=str(batch.item_id),
             item=batch.item.item_name, item_code=batch.item.item_code, unit=batch.item.uom_display,
             line=batch.line.name, batch=batch.batch_number, mfg=batch.mfg_date, exp=batch.exp_date,
-            production_ref='PRD-' + str(batch.production_order_id) if batch.production_order_id else
+            production_ref=('PRD-D'+str(batch.direct_output.order_id)+' · Direct Production') if batch.direct_output else
+                'PRD-' + str(batch.production_order_id) if batch.production_order_id else
                 ('BATCH-' + str(batch.id) if batch.slot_id else tr('Opening stock', 'رصيد افتتاحي')),
             item_ref=ref.item_ref if ref else '', item_ref_count=int(ref.item_ref_count) if ref else 0,
             sales_order_ref=(ref.sales_order_ref or '—') if ref else '—',
@@ -223,7 +225,7 @@ def batch_summaries(batches):
 def _query():
     return (select(Batch).join(Item, Item.id == Batch.item_id)
         .where(ops.visible_batches('finished'), ~Batch.is_run, Batch.status == 'COMPLETED', Batch.produced_qty > 0)
-        .options(joinedload(Batch.item).joinedload(Item.uom), joinedload(Batch.line)))
+        .options(joinedload(Batch.direct_output),joinedload(Batch.item).joinedload(Item.uom), joinedload(Batch.line)))
 
 
 def _detail_allocations(batch_id):
@@ -261,7 +263,7 @@ def workspace():
     criteria = {'QUARANTINE': Batch.produced_qty > Batch.released_qty + Batch.rejected_qty,
         'RELEASED': Batch.released_qty > 0, 'HELD': Batch.held,
         'EXPIRED': Batch.exp_date <= ops.today(),
-        'OPENING': Batch.production_order_id.is_(None) & Batch.slot_id.is_(None)}
+        'OPENING': Batch.production_order_id.is_(None) & Batch.slot_id.is_(None) & ~Batch.direct_output.has()}
     statement = _query()
     if line:
         statement = statement.where(Batch.line_id == line)
@@ -276,7 +278,8 @@ def workspace():
                 OperationsOrder.operations_ref.icontains(q, autoescape=True), OperationsOrder.external_po_number.icontains(q, autoescape=True))))
         statement = statement.where(or_(Item.item_name.icontains(q, autoescape=True),
             Item.item_code.icontains(q, autoescape=True), Batch.batch_number.icontains(q, autoescape=True),
-            (('PRD-' + cast(Batch.production_order_id, String))).icontains(q, autoescape=True), Batch.id.in_(reference_batches)))
+            (('PRD-' + cast(Batch.production_order_id, String))).icontains(q, autoescape=True), Batch.id.in_(reference_batches),
+            Batch.direct_output.has(('PRD-D' + cast(DirectOutput.order_id,String) + ' Direct Production').icontains(q,autoescape=True))))
     rows = page(statement.order_by(Batch.id.asc() if request.args.get('sort') == 'oldest' else Batch.id.desc()))
     selected_id = request.args.get('batch_id', type=int)
     selected = None

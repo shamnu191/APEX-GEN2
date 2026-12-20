@@ -37,6 +37,18 @@ def _render(name,**kwargs):
 def _arg(k):
     return request.args.get(k,0,type=int)
 
+
+def _validate_report(ids, states=None):
+    if request.args.get('download') != 'xlsx':
+        return
+    from apex_runtime.report_filters import validate
+    choices = {'sort': ('new', 'oldest')}
+    if states is not None:
+        choices['state'] = states
+    validate(ids=ids, choices=choices, fields=('state','size','download'))
+    if request.args.get('action_required'):
+        abort(400, description='Action Required is unavailable for this report. Reapply Search.')
+
 def _field(k,n=2000,optional=False):
     v=request.form.get(k,'').strip()
     if len(v)>n or (not v and not optional):
@@ -84,6 +96,7 @@ def _responses(line_ids):
 @bp.get('/materials')
 def materials():
     require(MAT_READ)
+    _validate_report(('work_id','material_id','line_id','requirement_id'))
     stmt=(select(Requirement).join(Work,Work.id==Requirement.work_id)
         .join(Item,Item.id==Requirement.material_id).outerjoin(Child,Child.id==Work.child_id)
         .join(PO,PO.id==Work.po_id).outerjoin(LifeCustomerOrder,LifeCustomerOrder.purchase_order_id==Work.po_id)
@@ -365,6 +378,7 @@ def raw_update(lot_id):
 @bp.get('/materials/supply')
 def raw_supply():
     require(PO_READ)
+    _validate_report(('material_id',), ('pending','surplus','open'))
     stmt=(_raw_lines().join(Item,Item.id==Line.item_id).join(Supplier,Supplier.id==PO.supplier_id)
         .where(~PO.status.in_(['CANCELLED','RECEIVED_IN_WAREHOUSE'])))
     if _arg('material_id'):
@@ -517,29 +531,12 @@ def guard_material_po():
 @bp.get('/materials/usage')
 def raw_usage():
     require(('materials','planner','reports','production','quality'))
-    from .production_models import Batch
-    u=MaterialUsage
-    stmt=(select(u).join(Work,Work.id==u.work_id).join(Child,Child.id==Work.child_id)
-        .join(Batch,Batch.id==u.batch_id).join(Item,Item.id==u.material_id)
-        .join(RawLot,RawLot.id==u.lot_id).join(Position,Position.id==RawLot.allocation_id)
-        .join(Receipt,Receipt.id==Position.receipt_id)
-        .where(work_scope()).options(joinedload(u.material).joinedload(Item.uom),
-            joinedload(u.work).joinedload(Work.child),joinedload(u.work).joinedload(Work.po_line),
-            joinedload(u.lot).joinedload(RawLot.allocation).joinedload(Position.receipt)))
-    if _arg('work_id'):
-        stmt=stmt.where(u.work_id==_arg('work_id'))
-    if _arg('material_id'):
-        stmt=stmt.where(u.material_id==_arg('material_id'))
-    if request.args.get('state')=='variance':
-        stmt=stmt.where(u.settled,or_(u.expected!=u.consumed,u.loss>0))
-    elif request.args.get('state')=='issued':
-        stmt=stmt.where(~u.settled)
-    elif request.args.get('state')=='settled':
-        stmt=stmt.where(u.settled)
-    stmt=_filter(stmt,[Child.reference,Batch.batch_number,Item.item_code,Item.item_name,Receipt.batch,Receipt.inventory_ref],u.id)
+    _validate_report(('work_id','material_id'), ('issued','variance','settled'))
+    rows=material_reports.usage_rows()
     if request.args.get('download')=='xlsx':
-        return material_reports.usage_report(stmt)
-    pg=page(stmt)
-    batches=dict(db.session.execute(select(Batch.id,Batch.batch_number)
-        .where(Batch.id.in_([v.batch_id for v in pg.items]))).all())
-    return _render('raw_usage',pg=pg,batches=batches)
+        return material_reports.usage_report(rows)
+    order = material_reports._order(rows.c.usage_id)
+    pg=page(select(rows.c.key).order_by(order,rows.c.key))
+    if pg.items:
+        pg.items=db.session.execute(select(rows).where(rows.c.key.in_(pg.items)).order_by(order,rows.c.key)).all()
+    return _render('raw_usage',pg=pg)

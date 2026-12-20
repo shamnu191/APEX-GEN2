@@ -649,6 +649,8 @@ def update_booking(*, booking_id: int, booked_qty, remarks, delivery_date=None, 
     old_remarks = booking.remarks
     old_delivery_date = booking.delivery_date
     qty_changed = qty != current_qty
+    if qty_changed and booking.source_delivery_request_line_id is not None:
+        raise BookingValidationError("Use Edit Booked Qty in Delivery Schedule to revise a linked request.")
     if qty_changed:
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import booking_invoiced_subquery
         invoiced = booking_invoiced_subquery('edit_booking_invoice_overlap')

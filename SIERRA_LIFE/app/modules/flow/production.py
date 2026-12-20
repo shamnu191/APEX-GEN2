@@ -87,6 +87,8 @@ def _record(b, action, before, reason, obj=None, downtime=0, extra=None):
         obj = log
     db.session.flush()
     after = _state(b)
+    if b.direct_output:
+        after['direct_reference'] = 'PRD-D' + str(b.direct_output.order_id)
     after.update(extra or {})
     for work_id in [a.work_id for a in b.allocations] or [None]:
         audit(action, obj or b, before=before, after=after, reason=reason,
@@ -137,7 +139,7 @@ def read_batch(batch_id, role, edit=False, revision=None, request_key=None):
     if edit:
         q = q.with_for_update(of=Batch).execution_options(populate_existing=True)
     w = selectinload(Batch.allocations).joinedload(BatchAllocation.work)
-    b = db.session.scalar(q.options(w.joinedload(Work.child), w.joinedload(Work.po_line),
+    b = db.session.scalar(q.options(joinedload(Batch.direct_output),w.joinedload(Work.child), w.joinedload(Work.po_line),
                                    selectinload(Batch.checks), joinedload(Batch.operator),
                                    joinedload(Batch.line), joinedload(Batch.item).joinedload(Item.uom),
                                    joinedload(Batch.location).joinedload(Location.warehouse),
@@ -232,7 +234,7 @@ def _register_lot(b, data):
     if b.mfg_date > today() or b.exp_date <= b.mfg_date:
         raise ValueError(tr('Manufacture cannot be in the future. Expiry must follow manufacture.',
                             'لا يمكن أن يكون الإنتاج في المستقبل. يجب أن يكون الانتهاء بعد تاريخ الإنتاج.'))
-    if b.production_order_id or b.slot_id:
+    if b.production_order_id or b.slot_id or b.direct_output:
         # Production output always enters Quarantine. A stale browser cannot
         # bypass this path by supplying a former warehouse location field.
         location = _quarantine_location()
@@ -472,7 +474,7 @@ def assign_opening(b, data, *, for_dispatch=False):
         require('finished', edit=True, line_id=b.line_id)
         require('materials', edit=True, line_id=b.line_id)
     before = _state(b)
-    if b.slot_id or b.production_order_id:
+    if b.slot_id or b.production_order_id or b.direct_output:
         raise ValueError(tr('Only opening stock may be assigned here.', 'يمكن تخصيص الرصيد الافتتاحي فقط هنا.'))
     _clear(b)
     _position(b)
@@ -834,7 +836,7 @@ def decide(b, data):
         amounts[aid] = plus
         plus_total += plus
         rejected += minus
-        breakdown[str(aid) if aid else 'opening'] = [plus if step == 'release' else 0, minus]
+        breakdown[str(aid) if aid else ('direct' if b.direct_output else 'opening')] = [plus if step == 'release' else 0, minus]
     if not 0 < plus_total + rejected <= b.quarantine_qty or (step != 'reject' and not plus_total):
         raise ValueError(tr('Enter a quantity within the available balance.', 'أدخل كمية ضمن الرصيد المتاح.'))
     source, receipt = _position(b)

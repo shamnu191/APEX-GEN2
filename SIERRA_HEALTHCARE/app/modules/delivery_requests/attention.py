@@ -77,8 +77,14 @@ def actionable_predicate(user, group):
                 DeliveryRequestApproval.status == 'RETURNED')).correlate(DeliveryRequest))
         if not tracking.view or not (permissions.edit or tracking.edit):
             returned = false()
+        from ..operations.models import BookingQuantityReview as Review, OperationsBooking as Booking
+        amendment = exists(select(Review.id).join(Booking,Booking.id==Review.booking_id).where(
+            Review.request_id==DeliveryRequest.id, Review.status=='PENDING',
+            DeliveryRequest.status=='ACCEPTED', Booking.status=='AWAITING_DELIVERY',
+            Booking.source_workflow_cycle==DeliveryRequest.workflow_cycle)).correlate(DeliveryRequest)
         return and_(permitted, DeliveryRequest.requested_by_user_id == user.id,
-            or_(and_(DeliveryRequest.status == 'AWAITING_REQUESTER_RESPONSE', response), returned))
+            or_(and_(DeliveryRequest.status == 'AWAITING_REQUESTER_RESPONSE', response), returned,
+                amendment if permissions.edit else false()))
     if group == 'approval':
         permissions = approval_permissions(user)
         if not permissions['view'] or not any(permissions[key] for key in ('approve', 'reject', 'return_for_edit')):

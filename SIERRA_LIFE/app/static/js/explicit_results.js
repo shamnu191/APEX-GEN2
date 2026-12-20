@@ -145,11 +145,16 @@
           if(!value)continue;
           if(['checkbox','radio'].includes(field.type))field.checked=[...fresh.elements].some(el=>el.name===field.name&&el.value===field.value&&el.checked);
           else if(field.multiple)for(const opt of field.options)opt.selected=[...value.selectedOptions].some(o=>o.value===opt.value);
-          else field.value=value.value;
+          else {
+            if(field.tagName==='SELECT'&&value.value&&![...field.options].some(o=>o.value===value.value))
+              field.add(new Option(value.selectedOptions[0]?.text||value.value,value.value));
+            field.value=value.value;
+          }
         }
       }
       if(historyMode==='push')history.pushState(history.state,'',url);else if(historyMode==='replace')history.replaceState(history.state,'',url);
       commitReports();
+      window.ApexAppliedReports?.commit(url);
       document.dispatchEvent(new CustomEvent('apex:results-updated',{detail:{url:url.href,cardsOnly}}));
       document.dispatchEvent(new Event('apex:queue-ready'));window.ApexEmptyPreviews?.scan();window.ApexTableViewport?.refresh();
       requestAnimationFrame(()=>{if(request===ticket)window.scrollTo(x,y);});return true;

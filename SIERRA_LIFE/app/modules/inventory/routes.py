@@ -36,7 +36,7 @@ from SIERRA_LIFE.app.modules.inventory.item_analysis import (
     ITEM_STATUS_KEYS, REQUIREMENT_STATUS_KEYS, SORT_DIRECTIONS, SORT_KEYS, STOCK_STATUS_KEYS,
     item_analysis_detail_for_items_statement, item_analysis_detail_statement, item_analysis_statement,
 )
-from SIERRA_LIFE.app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, SFDA_NOT_APPLICABLE, SFDA_NOT_RECORDED, sfda_status_label
+from SIERRA_LIFE.app.modules.inventory.sfda import SFDA_CLEARED, SFDA_PENDING, SFDA_NOT_APPLICABLE, SFDA_NOT_RECORDED, SFDA_STATUSES, sfda_status_label
 from SIERRA_LIFE.app.modules.inventory.queries import (
     inventory_by_id_statement, inventory_list_statement, inventory_stock_report_location_statement,
     inventory_stock_report_statement, inventory_summary_detail_statement, inventory_summary_statement,
@@ -639,8 +639,10 @@ def export_inventory_summary():
     rows (rather than the current ten-row browser page).
     """
     from apex_runtime.report_filters import validate
-    validate(ids=('warehouse_id', 'supplier_id', 'item_type_id'), choices={'sfda_status': (SFDA_CLEARED, SFDA_PENDING),
-        'flag_status': (STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED)})
+    validate(ids=('warehouse_id', 'supplier_id', 'item_type_id'), dates=('expiry_from','expiry_to'),
+        choices={'action_required': (), 'sfda_status': SFDA_STATUSES,
+        'flag_status': (STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED)},
+        fields=('batch','location','sort','direction','expiry_operator'))
     try:
         filters = _inventory_summary_filter_values()
     except InventoryValidationError as exc:
@@ -1645,11 +1647,15 @@ def movement_history_details(activity_id: int):
 def export_movement_history():
     from apex_runtime.report_filters import validate, ordered
     from ...core.queue_sort import preference
-    validate(ids=('inventory_id', 'warehouse_id', 'supplier_id'), dates=('date_from', 'date_to'))
-    filters = _movement_filters()
+    validate(ids=('inventory_id', 'warehouse_id', 'supplier_id', 'open_activity'), dates=('date_from', 'date_to'),
+             choices={'action_required': ()}, fields=('po', 'item', 'batch', 'movement_type', 'current_state', 'reference', 'user', 'sort'))
+    # Match the list when a movement is opened via a record link.
+    activity_id = request.args.get('open_activity', type=int)
+    filters = _movement_filters({}) if activity_id else _movement_filters()
     if filters['date_from'] and filters['date_to'] and filters['date_from'] > filters['date_to']:
         abort(400, description='The movement start date must not follow the end date.')
-    statement = ordered(movement_statement(filters=filters), StockActivity, preference, 'inventory.movement_history')
+    statement = ordered(movement_statement(filters=filters, activity_ids=[activity_id] if activity_id else None),
+                        StockActivity, preference, 'inventory.movement_history')
     result = db.session.execute(statement.execution_options(stream_results=True, max_row_buffer=1000)).unique().scalars().yield_per(1000)
 
     def rows():
@@ -2007,7 +2013,8 @@ def confirm_upload():
 @inventory_view_required
 def export_inventory():
     from apex_runtime.report_filters import validate
-    validate(ids=('warehouse_id', 'open_inventory'), choices={'sfda_status': (SFDA_CLEARED, SFDA_PENDING),
+    validate(ids=('warehouse_id', 'open_inventory'), choices={
+        'action_required': ('inventory.sfda', 'inventory.issue'), 'sfda_status': SFDA_STATUSES,
         'flag_status': (STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED)}, fields=())
     q = request.args.get("q", "").strip()
     sfda_status = request.args.get("sfda_status", "").strip().upper()
@@ -2046,7 +2053,7 @@ def export_inventory():
             else "Clear" if flag_status == STOCK_ISSUE_CLEAR
             else "All"
         ),
-        "Warehouse": selected_warehouse.code if selected_warehouse else "All",
+        "Warehouse": selected_warehouse.warehouse_code if selected_warehouse else "All",
     }
 
     output = xlsx_multi_sheet_response_bytes([

@@ -70,6 +70,7 @@ class Batch(db.Model):
     location = relationship('Location')
     inventory_position = relationship('InventoryReceiptLocation', foreign_keys=[inventory_position_id])
     released_position = relationship('InventoryReceiptLocation', foreign_keys=[released_position_id])
+    direct_output = relationship('DirectOutput', back_populates='batch', uselist=False)
     allocations = relationship('BatchAllocation', order_by='BatchAllocation.id')
     checks = relationship('QualityCheck', order_by='QualityCheck.id')
 

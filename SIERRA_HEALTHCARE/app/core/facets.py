@@ -55,7 +55,7 @@ def _nest_facet_ctes(statement, shared_ctes=()):
         pending.extend(node.get_children())
 
 
-def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_jit=False):
+def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_jit=False, symmetric=False):
     args = dict(request.args if args is None else args)
     smart = args.get('_smart') == '1'
     wanted = {k for k in str(args.pop('_facet_fields', '')).split(',') if k}
@@ -70,7 +70,7 @@ def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_ji
         if wanted and key not in wanted:
             continue
         included[key] = definition
-        other = cascade_args(args,key,definition.aliases) if smart else {k: v for k, v in args.items() if k not in (key, *definition.aliases)}
+        other = cascade_args(args,key,definition.aliases) if smart and not symmetric else {k: v for k, v in args.items() if k not in (key, *definition.aliases)}
         other[key] = definition.clear_value
         if definition.values and smart:
             fixed[key] = [{'value':value,'label':label} for value,label in definition.values]

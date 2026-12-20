@@ -18,11 +18,11 @@
 <th class="ff-number" data-layout-align="right" data-layout-column="loss" data-layout-label="Loss" data-layout-width="98">{{tr('Loss','الفاقد')}}</th>
 <th title="{{tr('Actual consumption minus the expected BOM quantity','الاستهلاك الفعلي ناقص الكمية المتوقعة')}}" class="ff-number" data-layout-align="right" data-layout-column="variance" data-layout-label="Variance" data-layout-width="98">{{tr('Variance','الفرق')}}</th>
 </tr></thead>
-<tbody>{% for u in pg.items %}{% set rec=u.lot.allocation.receipt %}
-<tr id="ff-usage-{{u.id}}"><td>{{u.work.child.reference}} · {{u.work.po_line.line_number}}</td><td>{{batches[u.batch_id]}}</td>
-<td>{{u.material.item_code}} · {{u.material.item_name}} · {{u.material.uom_display}}</td><td>{{rec.batch}} · {{rec.inventory_ref}}</td>
+<tbody>{% for u in pg.items %}
+<tr id="ff-usage-{{u.key}}"><td>{{u.reference}}{% if u.work_id %} · {{u.line_number}}{% endif %}</td><td>{{u.batch_number}}</td>
+<td>{{u.item_code}} · {{u.item_name}} · {{u.display_label or '—'}}</td><td>{{u.batch}} · {{u.inventory_ref}}</td>
 <td class="ff-number">{{fmt(u.expected)}}</td><td class="ff-number">{{fmt(u.issued)}}</td>
-{% for quantity in [u.consumed,u.returned,u.loss,u.consumed-u.expected] %}<td class="ff-number">{{fmt(quantity) if u.settled else '—'}}</td>{% endfor %}</tr>
+{% for quantity in [u.consumed,u.returned,u.loss,u.consumed-u.expected] %}<td class="ff-number">{{fmt(quantity) if u.state=='Settled' else '—'}}</td>{% endfor %}</tr>
 {% else %}<tr><td colspan="10">{{tr('No matching material issues.','لا توجد مواد مصروفة مطابقة.')}}</td></tr>{% endfor %}
 </tbody></table></div>{{pager(pg)}}</section>
 {% endblock %}

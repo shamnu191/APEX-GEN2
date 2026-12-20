@@ -1,0 +1,42 @@
+/* Healthcare quantity review lives outside the editor fieldset and scroll area. */
+.bq-actions,.bq-review{display:grid;gap:6px;margin-block:10px}
+.bq-actions>div,.bq-review-actions{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
+.bq-review{padding:12px;border:1px solid var(--apex-border);border-radius:12px;color:var(--apex-text);background:var(--apex-surface)}
+.bq-review p{margin:0;overflow-wrap:anywhere}
+.bq-review-actions{justify-content:flex-end}
+#bookingQuantityDialog{box-sizing:border-box;width:min(890px,96vw);max-height:92dvh;padding:0;margin:auto;background:var(--apex-surface,#fff);color:var(--apex-text,#152c37);font-size:13px;line-height:1.45;border:1px solid var(--apex-border);border-radius:17px;box-shadow:var(--apex-shadow-lg);font-variant-numeric:tabular-nums}
+#bookingQuantityDialog[open]{display:flex;flex-direction:column}
+#bookingQuantityDialog::backdrop{background:rgba(9,25,38,.48)}
+#bookingQuantityDialog h2{font-size:17px;margin:0;padding:14px 18px;border-bottom:1px solid var(--apex-border)}
+#bookingQuantityDialog .bq-body{display:grid;gap:10px;padding:12px 18px 6px;min-height:0;overflow:auto;overscroll-behavior:contain;grid-template-columns:minmax(0,1fr)}
+#bookingQuantityDialog p{margin:0;font-size:12px;color:var(--apex-text-secondary)}
+#bookingQuantityDialog .bq-fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+#bookingQuantityDialog label{display:grid;gap:5px;font-size:12px;color:var(--apex-text-secondary);font-weight:600}
+#bookingQuantityDialog input,#bookingQuantityDialog output{box-sizing:border-box;min-width:0;display:block;width:100%;min-height:33px;font-size:13px;font-variant-numeric:tabular-nums;border:1px solid var(--apex-border-strong);background:var(--apex-input-bg);color:var(--apex-text);padding:6px 9px;border-radius:8px}
+#bookingQuantityDialog output{background:var(--apex-surface-soft);border-color:transparent;overflow-wrap:anywhere}
+#bookingQuantityDialog .bq-scroll{max-height:37dvh;overflow:auto;overscroll-behavior:contain;scroll-padding-top:36px;border-radius:10px;border:1px solid var(--apex-border)}
+#bookingQuantityDialog table{width:100%;border-collapse:separate;border-spacing:0;font-size:12px;color:inherit}
+#bookingQuantityDialog :is(td,th){padding:6px 9px;border:0;border-bottom:1px solid var(--apex-border);text-align:right;white-space:nowrap;color:var(--apex-text);background:var(--apex-surface)}
+#bookingQuantityDialog :is(td,th):nth-child(-n+4){text-align:left}
+#bookingQuantityDialog th{position:sticky;top:0;z-index:1;background:var(--apex-table-head);font-weight:600}
+#bookingQuantityDialog td input{width:96px;text-align:right}
+#bookingQuantityDialog .bq-edited td,#bookingQuantityDialog .bq-balance{background:var(--apex-primary-soft);color:var(--apex-primary)}
+#bookingQuantityDialog .bq-invalid td,#bookingQuantityDialog [aria-invalid="true"]{background:var(--apex-danger-soft);color:var(--apex-danger)}
+#bookingQuantityDialog .bq-msg{padding:6px 18px;overflow-wrap:anywhere}
+#bookingQuantityDialog footer{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--apex-border)}
+@media(max-width:620px){#bookingQuantityDialog .bq-fields{grid-template-columns:repeat(2,minmax(0,1fr))}#bookingQuantityDialog .bq-body{padding:10px}#bookingQuantityDialog .bq-scroll{max-height:32dvh}}
+/* The preview, full editor and schedule inject the same batch markup. */
+html[data-theme="dark"] body.aurora-ui [data-asn-editor] :is(.asn-source-row>td,.asn-delivery,.asn-header-fields,.asn-totals,.asn-original-remarks,.asn-batch-summary span,.wf-scroll,.wf-counters>div,.wf-form-box,.asn-historical-sources,.wf-table,.wf-table td){
+ background:var(--apex-surface)!important;border-color:var(--apex-border)!important;color:var(--apex-text)!important}
+html[data-theme="dark"] body.aurora-ui [data-asn-editor] :is(.wf-table th,.asn-batch-summary span){background:var(--apex-table-head)!important;color:var(--apex-text-secondary)!important;border-color:var(--apex-border-strong)!important}
+html[data-theme="dark"] body.aurora-ui [data-asn-editor] :is(.wf-note,label,small,.wf-table td small,.wf-counters span,.asn-batch-summary,.asn-totals span){color:var(--apex-text-secondary)!important}
+html[data-theme="dark"] body.aurora-ui [data-asn-editor] :is(h1,h2,h3,strong,b,.wf-table td strong,.wf-table td span,.asn-totals span b){color:var(--apex-text)!important}
+html[data-theme="dark"] body.aurora-ui [data-asn-editor] :is(.asn-batch-summary em,.asn-unsaved){background:var(--apex-warning-soft)!important;color:var(--apex-warning)!important}
+html[data-theme="dark"] body.aurora-ui [data-asn-editor] :is(.asn-source-selected,.asn-source-selected td,[aria-selected=true] td,.wf-table tr:hover td,.asn-notice){background:var(--apex-primary-soft)!important;color:var(--apex-primary)!important}
+html[data-theme="dark"] body.aurora-ui :is([data-asn-editor],#bookingQuantityDialog) :is(input,select,textarea,option){color-scheme:dark;background-color:var(--apex-input-bg)!important;color:var(--apex-text)!important;border-color:var(--apex-border-strong)!important;-webkit-text-fill-color:currentColor}
+html[data-theme="dark"] body.aurora-ui :is([data-asn-editor],#bookingQuantityDialog) :is(input,textarea)::placeholder{color:var(--apex-text-muted);opacity:1}
+html[data-theme="dark"] body.aurora-ui [data-asn-editor] :is(.btn-secondary,.btn-ghost){background-color:var(--apex-surface-soft)!important;color:var(--apex-text)!important;border-color:var(--apex-border-strong)!important}
+html[data-theme="dark"] body.aurora-ui :is([data-asn-editor],#bookingQuantityDialog) :focus-visible{outline:2px solid var(--apex-primary)!important;outline-offset:2px}
+html[data-theme="dark"] body.aurora-ui [data-asn-editor] .wf-error{background:var(--apex-danger-soft)!important;color:var(--apex-danger)!important}
+html[data-theme="dark"] body.aurora-ui [data-asn-editor] :is(button,input,label) svg{color:currentColor;stroke:currentColor}
+

@@ -6,7 +6,7 @@
   let listAbort=null,detailAbort=null,historyAbort=null,summaryAbort=null,summaryKey=null;
   const fieldValue=(row,name)=>name==='note_date'?date(row[name]):name.endsWith('_qty')?amount(row[name]):({delivery_status:row.delivery_label,po_status:row.po_label,invoice_status:row.invoice_label}[name]??row[name]??'—');
   function query(){return new URLSearchParams(Object.entries(state.filters).filter(([,value])=>value!==''&&value!=null));}
-  function syncUrl(){const params=query();if(state.selected)params.set('selected',state.selected);history.replaceState(null,'',`${config.urls.home}?${params}`);if($('dnExport'))$('dnExport').href=`${config.urls.export}?${query()}`;}
+  function syncUrl(){const params=query();if(state.selected)params.set('selected',state.selected);history.replaceState(null,'',`${config.urls.home}?${params}`);}
   function cardHTML(row){const pref=state.preferences,labels=Object.fromEntries(pref.fields_available.map(field=>[field.id,field.label]));return `<button id="dnCard-${esc(row.id)}" type="button" class="dn-card ${state.selected===row.id?'is-selected':''}" data-note-id="${esc(row.id)}" aria-pressed="${state.selected===row.id}"><strong>${esc(row.note_ref)}</strong><div class="dn-card-metadata">${pref.fields.map((field,index)=>`<div class="dn-card-field" style="--dn-field-width:${pref.column_widths[index]}px"><small>${esc(labels[field]||field)}</small><span>${esc(fieldValue(row,field))}</span></div>`).join('')}</div>${statuses(row)}</button>`;}
   function registerRowHTML(row){return `<tr id="dnRegisterRow-${esc(row.id)}"><td><button id="dnRegisterSelect-${esc(row.id)}" type="button" class="btn btn-secondary" data-note-id="${esc(row.id)}">${esc(row.note_ref)}</button></td><td>${esc(date(row.note_date))}</td><td>${esc(row.customer_name)}</td><td>${esc(row.area)}</td><td class="dn-number">${amount(row.total_qty)}</td><td class="dn-number">${amount(row.delivered_qty)}</td><td class="dn-number">${amount(row.pending_qty)}</td><td>${statuses(row)}</td></tr>`;}
   function renderSummary(){const summary=state.summary||{};$('dnSummary').innerHTML=[['notes','Delivery Notes'],['document_qty','Current Qty'],['pending_qty','Pending Delivery'],['awaiting_po','Awaiting PO'],['uninvoiced_physical_qty','Uninvoiced Physical Qty'],['fully_reconciled','Fully Reconciled']].map(([key,label])=>`<div id="dnSummary-${key}"><small>${esc(label)}</small><strong>${esc(key.endsWith('_qty')?amount(summary[key]):summary[key]??0)}</strong></div>`).join('');}
@@ -48,7 +48,9 @@
     const read=window.ApexModuleLoading?.begin({host:$('dnRecords'),key:'delivery-notes-list',label:'Delivery Notes'});
     const scroll=$('dnRecords').scrollTop;error('dnPageError',null);$('dnRecords').setAttribute('aria-busy','true');
     try{const data=await api(`${config.urls.list}?${query()}`,undefined,{signal:controller.signal});if(current!==generation)return;state={...state,...data,rows:data.results,preferences:data.preferences};state.filters.page=data.page;state.filters.per_page=data.per_page;
-      renderCards();renderPreferences();syncUrl();$('dnRecords').scrollTop=scroll;loadSummary();}
+      renderCards();renderPreferences();syncUrl();
+      const link=$('dnExport');
+      if(link){const applied=query();for(const key of ['page','per_page','selected']) applied.delete(key);link.href=config.urls.export+'?'+applied;link.removeAttribute('aria-disabled');}$('dnRecords').scrollTop=scroll;loadSummary();}
     catch(exc){if(exc.name!=='AbortError'&&current===generation)error('dnPageError',exc);}finally{read?.done();if(current===generation)$('dnRecords').setAttribute('aria-busy','false');if(listAbort===controller)listAbort=null;}
   }
   function refList(references,target){return references.map(ref=>target==='invoice'?`<a href="${esc(config.urls.invoice_home)}?selected=${encodeURIComponent(ref.id)}">${esc(ref.reference)}</a>`:esc(ref.reference)).join(', ')||'—';}

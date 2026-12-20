@@ -1016,12 +1016,22 @@ def export_excel():
     control = csv_control()
     if control is not None:
         return control
+    from apex_runtime.report_filters import validate
     state = _query_state()
+    validate(ids=('open_line',), choices={'scope': ('filtered', 'full')},
+             fields=(*state, 'action_required', 'csv_job', 'view', 'mode', 'columns',
+                     'origin_workspace', 'po_id', 'po_page', 'item_page', 'line_page', 'page_size'))
     scope = "full" if request.args.get("scope") == "full" else "filtered"
+    line_ids = None
     if scope == "full":
         state = {k: v if k in ("sort", "dir") else "" for k, v in state.items()}
+    elif request.args.get("open_line") and request.args.get("view") == "full":
+        # Match full_line_page's direct-link restriction even if that line is
+        # no longer visible. A missing line must never expand into every PO.
+        line_ids = [int(request.args['open_line'])]
+        state = {}
     money = not _sales_order_view()
-    statement, _ = line_statement(state, user=current_user)
+    statement, _ = line_statement(state, user=current_user, line_ids=line_ids)
     statement = csv_projection(statement)
     queue = request.args.get("queue_order")
     if request.args.get("view") == "full":
@@ -1043,7 +1053,7 @@ def export_excel():
         module="operations", action="operations_exported",
         summary="Sales Orders CSV download requested.", entity_type="operations_export",
         metadata={"mode": request.args.get("mode", "visible"), "columns": list(HEADERS),
-                  "filters": state, "queue_order": queue, "scope": scope,
+                  "filters": state, "queue_order": queue, "scope": scope, "line_ids": line_ids,
                   "action_required": request.args.get("action_required"),
                   "format": "CSV", "financial_values_visible": money},
         actor_id=current_user.id,
@@ -1507,7 +1517,9 @@ def delivery_request_schedule_preview(request_id: int):
     transfer_navigation = source_transfer_navigation(current_user, 'REQUEST', request_id)
     from .schedule_lifecycle_projection import schedule_history
     history = schedule_history(current_user, 'REQUEST', request_id)
+    from .booking_amendments import available_lines
     response = current_app.make_response(render_template("operations/_schedule_request_preview.html",
+        quantity_lines=available_lines(current_user,record.bookings,parent=row),
         schedule=record, delivery_request=scoped, comparison_groups=request_summary['comparisons'],
         schedule_history=history, schedule_history_key=record.key,
         transfer_navigation=transfer_navigation,
@@ -2077,8 +2089,11 @@ def export_bookings():
                                    schedule_booking_export_statement, source_request, normalize_schedule_tab)
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.delivery_timing import finalized_delivery_window
     from .schedule_queries import SCHEDULE_TABS, SCHEDULE_STATUS_LABELS, normalized_schedule_status
-    validate(choices={'tab': dict(SCHEDULE_TABS)})
     state = _booking_query_state()
+    validate(choices={'tab': dict(SCHEDULE_TABS),
+                      'no_delivery_date': ('1','true','TRUE','yes','YES','0','false','FALSE','no','NO')},
+             fields=(*state, 'action_required', 'origin_workspace', 'register_page', '_schedule_register',
+                     'open_booking', 'schedule_selected', 'sort', 'view', 'page_size'))
     for field in ('status', 'cf_status'):
         code = normalized_schedule_status(state.get(field))
         if code and code != 'ALL' and code not in SCHEDULE_STATUS_LABELS:
@@ -2673,3 +2688,48 @@ def cancel_request_delivery(request_id: int):
     except Exception:
         current_app.logger.warning("Committed cancellation header cleanup deferred request_id=%s", request_id)
     return response
+
+
+@bp.route('/booked-qty/bookings/<int:booking_id>/quantity', methods=['GET','POST'])
+@login_required
+def booking_quantity(booking_id):
+    from . import booking_amendments
+    if not 0 < booking_id <= 9223372036854775807:
+        abort(404)
+    try:
+        if request.method == 'POST':
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                raise ValueError('Submit a booking correction.')
+            result = booking_amendments.save(current_user,booking_id,payload)
+            db.session.commit()
+        else:
+            result = booking_amendments.preview(current_user,booking_id)
+        response=jsonify(ok=True,result=result)
+        response.headers['Cache-Control']='private, no-store'
+        return response
+    except (ValueError, PermissionError, IntegrityError) as exc:
+        db.session.rollback()
+        if isinstance(exc, IntegrityError):
+            return _error('The saved booking changed. Refresh and review the current quantities.',409)
+        return _error(str(exc),403 if isinstance(exc,PermissionError) else 409)
+
+
+@bp.post('/booked-qty/reviews/<int:review_id>')
+@login_required
+def booking_quantity_decision(review_id):
+    from . import booking_amendments
+    if not 0 < review_id <= 9223372036854775807:
+        abort(404)
+    try:
+        payload=request.get_json(silent=True)
+        decision=payload.get('decision') if isinstance(payload,dict) else None
+        result=booking_amendments.decide(current_user,review_id,decision)
+        db.session.commit()
+        return jsonify(ok=True,result=result)
+    except (ValueError, PermissionError, IntegrityError) as exc:
+        db.session.rollback()
+        if isinstance(exc, IntegrityError):
+            return _error('The saved booking changed. Reload the request.',409)
+        return _error(str(exc),403 if isinstance(exc,PermissionError) else 409)
+

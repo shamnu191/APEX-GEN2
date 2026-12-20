@@ -553,7 +553,8 @@ def _issue(batch_id,allocations,*,bom_ids=None):
         audit('Material issued',row,after=_snapshot(row,'batch_id lot_id issued'),work_id=row.work_id)
     reconcile(plans)
 
-def _used(batch_id,lock=True):
+def _used(batch_id,lock=True, *, usage_model=MaterialUsage):
+    MaterialUsage = usage_model
     stmt=(select(MaterialUsage,RawLot,Position,Receipt,Location,Warehouse)
         .join(RawLot,RawLot.id==MaterialUsage.lot_id).join(Position,Position.id==RawLot.allocation_id)
         .join(Receipt,Receipt.id==Position.receipt_id).join(Location,Location.id==Position.location_id)
@@ -574,14 +575,15 @@ def _balances(lot_ids):
             held[lid]=held.get(lid,D(0))+qty
     return held
 
-def extra_issue(batch_id,usage_id,qty,reason):
+def extra_issue(batch_id,usage_id,qty,reason, *, usage_model=MaterialUsage):
     _lock()
     reason=str(reason or '').strip()
     amount=measure(qty)
     from .material_inventory import free_quantity
-    records=_used(batch_id)
-    reconcile({row[0].work_id for row in records})
-    for u,lot,pos,rec,loc,wh in _used(batch_id):
+    records=_used(batch_id, usage_model=usage_model)
+    if usage_model is MaterialUsage:
+        reconcile({row[0].work_id for row in records})
+    for u,lot,pos,rec,loc,wh in _used(batch_id, usage_model=usage_model):
         if u.id!=int(usage_id):
             continue
         if (not reason or u.settled or not _eligible(lot,pos,rec,loc,wh)

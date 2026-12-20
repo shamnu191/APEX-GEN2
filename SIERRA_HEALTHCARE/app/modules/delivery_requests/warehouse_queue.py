@@ -59,10 +59,11 @@ def pending_download(user):
     # The authenticated warehouse route enforces module grants before entering
     # here. Require explicit unambiguous criteria, even for direct requests.
     args = request.args
-    if (args.getlist('download') != [_REPORT] or args.getlist('request_type') != ['CELIAC']
-            or args.getlist('status') != ['PENDING'] or '_facets' in args
-            or any(len(args.getlist(key)) > 1 for key in (
-                *_TEXT, 'attention', 'requested_date', 'requested_date_to', 'action_required'))):
+    from apex_runtime.report_filters import validate
+    validate(fields=(*_TEXT, 'attention', 'requested_date', 'requested_date_to',
+                     'action_required', 'download', 'request_type', 'status', 'origin_workspace', 'sort'))
+    if (args.get('download') != _REPORT or args.get('request_type') != 'CELIAC'
+            or args.get('status') != 'PENDING' or '_facets' in args):
         abort(400, description='Select Celiac Delivery Request and Pending before downloading.')
     from .pending_celiac_excel import workbook_response
     return workbook_response(queue_statement(user, queue_filters(args)), user)

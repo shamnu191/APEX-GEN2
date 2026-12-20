@@ -83,9 +83,32 @@ def exact_po_terms(po_number='', po_line=''):
     return terms
 
 
-def visible_header_statement(user, *, po_number='', po_line=''):
-    stmt=select(OperationsBooking.booking_header_id).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id)
+def line_filters(args):
+    return {key: str(args.get(key) or '').strip() for key in
+            ('po_number', 'po_line', 'facility_name', 'item_id', 'delivery_from', 'delivery_to')}
+
+
+def line_terms(po_number='', po_line='', facility_name='', item_id='', delivery_from='', delivery_to=''):
+    from SIERRA_HEALTHCARE.app.modules.operations.date_ranges import date_window
     terms = exact_po_terms(po_number, po_line)
+    if facility_name:
+        terms.append(OperationsOrderLine.facility_name == facility_name)
+    if item_id:
+        identity = whole(item_id, 'Item')
+        if identity > 9223372036854775807:
+            raise ValueError('Choose a valid item.')
+        terms.append(OperationsBooking.item_id == identity)
+    start, end = date_window(dict(delivery_from=delivery_from, delivery_to=delivery_to), 'delivery', 'Delivery Date')
+    if start:
+        terms.append(OperationsBooking.delivery_date >= start)
+    if end:
+        terms.append(OperationsBooking.delivery_date <= end)
+    return terms
+
+
+def visible_header_statement(user, **filters):
+    stmt=select(OperationsBooking.booking_header_id).join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id)
+    terms = line_terms(**filters)
     if terms:
         stmt = stmt.join(OperationsOrder, OperationsOrder.id == OperationsOrderLine.operations_order_id).where(*terms)
     scope=line_visibility_predicate(user)
@@ -166,10 +189,10 @@ def payload(user,asn,*,rows=None,totals=None,invoice_summaries=None,statuses=Non
     card.update(proforma_number=asn.proforma_number or '—',invoice_number=invoice_summary['invoice_number'],created_date=to_business_tz(asn.header.created_at).date().isoformat(),created_by=authorship['created_by'],creation_method=authorship['creation_method'],uploaded_by=authorship['uploaded_by'] or '—',allocation_status='Closed' if state in RELEASED_STATES+('Returned',) else 'Delivered' if state=='Delivered' else 'Fully Allocated' if lines and all(x['unallocated']==0 for x in lines) else 'Allocation Required')
     return {**invoice_summary,'authorship':authorship,'created_by':authorship['created_by'],'creation_method':authorship['creation_method'],'uploaded_by':authorship['uploaded_by'],'card_metadata':card,'id':str(asn.id),'asn_number':asn.asn_number,'proforma_number':asn.proforma_number,'status':state,'readonly':state in RELEASED_STATES+('Returned',),'closed':asn.status in RELEASED_STATES,'closure_information':closure_information(asn,rows),'original_remarks':asn.header.remarks,'return_information':stock_lifecycle.history(rows,user=user),**amounts,'created_at':authorship['created_at']}
 
-def payloads(user,headers,*,schedule_export=False):
+def payloads(user,headers,*,schedule_export=False,booking_ids=None):
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import invoice_reference_summaries
     headers=list(headers)
-    rows=visible_bookings(user,[h.id for h in headers]) if headers else []
+    rows=visible_bookings(user,[h.id for h in headers],booking_ids=booking_ids) if headers else []
     totals=allocation_totals(rows);grouped=defaultdict(list)
     invoice_summaries=invoice_reference_summaries(user,booking_ids=[row.id for row in rows])
     from .status import statuses_by_ids

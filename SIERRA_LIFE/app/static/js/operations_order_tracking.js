@@ -27,7 +27,7 @@
   document.getElementById('opsExportButton')?.addEventListener('click',event=>{
     event.stopPropagation();closePopovers(null);
     const filtered=new URL(window.OPS_EXPORT_URL,location.origin),full=new URL(window.OPS_EXPORT_URL,location.origin);
-    new URLSearchParams(location.search).forEach((value,key)=>{if(!['page','columns','mode','scope'].includes(key))filtered.searchParams.set(key,value);});
+    (window.ApexAppliedReports?.search()||new URLSearchParams(location.search)).forEach((value,key)=>{if(!['page','columns','mode','scope'].includes(key))filtered.searchParams.append(key,value);});
     filtered.searchParams.set('scope','filtered');full.searchParams.set('scope','full');
     window.erpExcelExport.choose({filtered:filtered.toString(),full:full.toString(),trigger:event.currentTarget});
   });

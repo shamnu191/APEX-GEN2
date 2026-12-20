@@ -93,7 +93,7 @@
         const field = form.querySelector(`input[name="${key}"]`);
         if (field) field.value = params.get(key) || defaults[key];
       }
-      updateExportURL(); scopeText(); showError(next.dataset.invoiceFilterError || '');
+      updateExportURL(); window.ApexAppliedReports?.commit(url); scopeText(); showError(next.dataset.invoiceFilterError || '');
       document.dispatchEvent(new CustomEvent('apex:invoice-results-updated'));
       requestAnimationFrame(() => {
         if(ownRequest!==requestNumber)return;

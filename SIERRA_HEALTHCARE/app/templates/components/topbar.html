@@ -19,6 +19,15 @@
   {% if current_user.is_authenticated %}
   <div class="topbar-actions">
     <button hidden type="button" id="apexTabsToggle" aria-label="Show tabs" title="Show tabs" aria-controls="apexWorkspaceTabs" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><rect x="3" y="7" width="14" height="14" rx="3"/><path d="M3 11h14"/></svg>Tabs<span id="apexTabsCount">0</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <button type="button" id="apexTasksInbox" title="Tasks inbox" aria-label="Tasks inbox" aria-haspopup="dialog" aria-expanded="false" aria-controls="apexTaskPanel"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.5 13 6 5.6A1.8 1.8 0 0 1 7.6 4.5h8.8A1.8 1.8 0 0 1 18 5.6l3.5 7.4v5a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z"/>
+            <path d="M2.5 13h5l2.3 3h4.4l2.3-3h5"/>
+          </svg><span hidden id="apexTasksCount"></span></button>
+    <section hidden id="apexTaskPanel" role="dialog" aria-labelledby="apexInboxHeading" data-user="{{ current_user.id }}" data-workspace="{{ workspace_key }}" data-source="{{ workspace_url_for('notifications.inbox_api') }}">
+      <header><strong id="apexInboxHeading">Tasks inbox</strong><button type="button" id="apexInboxClose" aria-label="Close Tasks inbox">×</button></header>
+      <div id="apexInboxList" aria-live="polite"></div>
+      <a id="apexAllTasks" href="{{ workspace_url_for('tasks.list_tasks', tab='mine') }}">View All Tasks</a>
+    </section>
     <div class="workspace-profile-dropdown" id="workspaceProfileDropdown">
       <button class="btn btn-secondary workspace-switch-button workspace-profile-button" id="workspaceProfileButton" type="button" aria-label="Current workspace: {{ workspace_name|title }}"{% if workspace_switch %} aria-haspopup="menu" aria-expanded="false" aria-controls="workspaceProfileMenu"{% else %} disabled{% endif %}>
         {{ nav_icon('building' if workspace_key == 'life' else 'delivery') }}<span>{{ workspace_name|title }}</span><svg class="workspace-profile-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"{% if not workspace_switch %} hidden{% endif %}><path d="m4 6 4 4 4-4"/></svg>

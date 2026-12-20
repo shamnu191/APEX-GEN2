@@ -203,9 +203,10 @@ def count_payload(user, workspace=None):
     workspace = workspace or _workspace()
     ctx, catalog = _visible_catalog(user, workspace)
     N = ctx.module('modules.notifications.models').Notification
-    n,last,stamp,unseen,observed = ctx.db.session.execute(select(
+    from .task_inbox import summary
+    n,last,stamp,unseen,observed,inbox = ctx.db.session.execute(select(
         func.count(N.id), func.max(N.id), cast(func.max(N.action_updated_at), String),
-        func.count(N.id).filter(in_bell(N)), func.statement_timestamp())
+        func.count(N.id).filter(in_bell(N)), func.statement_timestamp(), summary(workspace, user))
         .where(N.recipient_user_id==user.id,N.action_pending==true(),
                N.action_provider.in_(tuple(catalog)))).one()
     # Checkpoints for newly granted historical work can run in parallel. Never
@@ -213,6 +214,7 @@ def count_payload(user, workspace=None):
     ready = user.notification_actions_reconciled_at is not None
     return {'ok': True, **identity(ctx), 'ready': ready, 'pending_count':int(n),
             'bell_count':int(unseen), 'through_id':str(last or 0),
+            'task_count':int(inbox[0]), 'task_updated':inbox[1],
             'as_of':int(observed.timestamp()*1000000),
             'revision':_revision([n,last,stamp,ready,unseen])}
 

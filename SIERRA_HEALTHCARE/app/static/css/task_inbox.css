@@ -1,0 +1,22 @@
+#apexTasksInbox{width:34px;height:34px;flex:none;justify-content:center;border:1px solid #b8dfd8;background:linear-gradient(165deg,#f5fefa,#e3f6f1);border-radius:10px;color:#007765;box-shadow:0 2px 4px #006c5805}
+#apexTasksInbox:hover,#apexTasksInbox:focus-visible{background:#d5f2e9;border-color:#75bfae;color:#005d50}
+#apexTasksInbox:active{background:#007c6b;color:white}
+#apexTasksInbox{display:inline-flex;align-items:center;position:relative;cursor:pointer;padding:0}
+#apexTasksInbox[aria-expanded=true]{background:#d5f2e9;border-color:#75bfae}
+#apexTasksCount{position:absolute;top:-7px;right:-7px;min-width:17px;padding:0 4px;border-radius:12px;background:#007966;color:white;font-size:10px;font-weight:750;line-height:17px;font-variant-numeric:tabular-nums}
+#apexTaskPanel[hidden],#apexTasksCount[hidden]{display:none!important}
+#apexTaskPanel{position:fixed;z-index:110050;display:flex;flex-direction:column;width:min(358px,calc(100vw - 16px));background:#fff;color:#173146;border:1px solid #8cb4bc61;border-radius:16px;box-shadow:0 14px 45px #173a5624;font-size:13px;overflow:hidden;line-height:1.45}
+#apexTaskPanel header,#apexAllTasks{display:flex;align-items:center;justify-content:space-between;padding:10px 15px}
+#apexTaskPanel button{color:inherit;background:transparent;cursor:pointer;border:0;font:inherit}
+#apexTaskPanel #apexInboxClose{font-size:20px;line-height:1.2}
+#apexTaskPanel #apexAllTasks{justify-content:center;font-weight:700;color:#007865;text-decoration:none}
+#apexInboxList{overflow:auto;overscroll-behavior:contain;max-height:390px;border-block:1px solid #98b3c03d}
+#apexInboxList p,#apexInboxList button{padding:16px;margin:0;text-align:center;width:100%}
+#apexInboxList a{color:inherit;text-decoration:none;padding:11px 15px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 9px;align-items:start;border-block-end:1px solid #9bb5b626}
+#apexInboxList a strong{overflow-wrap:anywhere}#apexInboxList small{grid-column:1/-1;font-size:11px;opacity:.82}
+#apexInboxList b{color:#2560b4;background:#e8f1ff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:7px}
+#apexInboxList b.IN_PROGRESS{background:#fff2ce;color:#825000}
+#apexTaskPanel :is(a,button):is(:focus-visible,:hover){background:#26978217;outline-offset:-3px}
+[data-theme=dark] :is(#apexTaskPanel,#apexTasksInbox){background:#182e3d;color:#e4f7ff}
+[data-theme=dark] #apexTaskPanel #apexAllTasks{color:#73ead4}
+@media(max-width:500px){#apexTasksInbox{width:30px;height:30px}#apexTasksCount{right:-5px}}

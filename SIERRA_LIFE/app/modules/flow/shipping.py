@@ -697,7 +697,7 @@ def _unassigned_stock_query():
         allocated.batch_id==Batch.id).correlate(Batch).scalar_subquery()
     free=func.least(Batch.released_qty-assigned,_physical_free_stock())
     statement=(select(Batch).join(Item,Item.id==Batch.item_id).where(visible_batches('shipping'),
-        Batch.production_order_id.is_(None),Batch.slot_id.is_(None),Batch.status=='COMPLETED',
+        Batch.production_order_id.is_(None),Batch.slot_id.is_(None),~Batch.direct_output.has(),Batch.status=='COMPLETED',
         Item.is_active,~Batch.held,Batch.exp_date>business_today(),
         ~Batch.checks.any(QualityCheck.status!='PASSED'),free>0))
     return statement,free

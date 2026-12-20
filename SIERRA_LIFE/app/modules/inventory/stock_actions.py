@@ -155,17 +155,18 @@ def _balances(receipt_id, position_ids=None):
 def _commitments(position_ids):
     """One grouped query per existing commitment class; never per position."""
     from ..flow.material_models import RawLot, Reservation, Requirement
-    from ..flow.production_order_models import ProductionBooking, ProductionOrder
+    from ..flow.production_orders import pending_positions
     totals, references = {}, []
-    pending = db.session.execute(select(RawLot.allocation_id, ProductionOrder.id, func.sum(ProductionBooking.qty))
-        .join(ProductionBooking, ProductionBooking.lot_id == RawLot.id)
-        .join(ProductionOrder, ProductionOrder.id == ProductionBooking.order_id)
-        .where(RawLot.allocation_id.in_(position_ids), ProductionOrder.status == 'PENDING')
-        .group_by(RawLot.allocation_id, ProductionOrder.id))
-    for position, order, amount in pending:
+    booked = pending_positions()
+    c = booked.c
+    pending = db.session.execute(select(RawLot.allocation_id, c.order_id, c.source, func.sum(c.qty))
+        .join(booked, c.lot_id == RawLot.id)
+        .where(RawLot.allocation_id.in_(position_ids))
+        .group_by(RawLot.allocation_id, c.order_id, c.source))
+    for position, order, prefix, amount in pending:
         totals[position] = totals.get(position, ZERO) + Decimal(amount)
         if len(references) < 8:
-            references.append(f'Pending Production #{order} ({exact(amount)})')
+            references.append(f'Pending Production #{prefix}{order} ({exact(amount)})')
     hard = db.session.execute(select(RawLot.allocation_id, Requirement.work_id, func.sum(Reservation.qty))
         .join(Reservation, Reservation.lot_id == RawLot.id)
         .join(Requirement, Requirement.id == Reservation.requirement_id)

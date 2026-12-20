@@ -1,16 +1,29 @@
 {% extends 'flow/base.html' %}
 {% block flow %}
 <section class="ff-card" id="production-booking">
+{% if direct %}
+<header class="ff-toolbar"><h1>{{title}}</h1>
+<span>{{w.line.name}} · {{w.item.item_name}} · BOM {{w.bom.version}}{% if w.pieces_per_unit>1 %} · {{w.pieces_per_unit}} {{tr('pieces per unit','قطعة لكل وحدة')}}{% endif %}</span>
+<a class="ff-secondary" id="booking-back" href="{{url_for('flow.direct_production',line_id=w.line_id)}}">{{tr('Change product','تغيير المنتج')}}</a>
+<a class="ff-secondary" id="booking-floor" href="{{url_for('flow.production',line_id=w.line_id)}}">{{tr('Back to Production','العودة للإنتاج')}}</a></header>
+{% else %}
 <header class="ff-toolbar"><h1>{{tr('Add to Production','إضافة للإنتاج')}}</h1>
 <span>Life PO {{w.item_line_reference}} · {{w.item.item_name}} · <bdi>{{schedule.due_date}}</bdi></span>
 <a class="ff-secondary" id="booking-back" href="{{url_for('operations.order_tracking',work_id=w.id)}}">{{tr('Order','الطلب')}}</a></header>
+{% endif %}
 <form class="ff-toolbar" id="booking-quantity">
-<label>{{tr('Quantity','الكمية')}} · {{w.item.uom_display}}<input id="booking-qty" name="qty" type="number" min="1" max="{{remaining}}" value="{{amount}}" required></label>
+<label>{{tr('Quantity','الكمية')}} · {{w.item.uom_display}}<input id="booking-qty" name="qty" type="number" min="1" {% if not direct %}max="{{remaining}}"{% endif %} value="{{amount}}" required></label>
 <button id="booking-recalculate" class="ff-secondary">{{tr('Recalculate','إعادة الحساب')}}</button>
-<span class="ff-muted">{{tr('Remaining approved','المعتمد المتبقي')}} {{remaining}}</span>
+{% if not direct %}<span class="ff-muted">{{tr('Remaining approved','المعتمد المتبقي')}} {{remaining}}</span>{% endif %}
 <label style="margin-inline-start:auto">{{tr('Booking method','طريقة الحجز')}}<select id="booking-method" form="booking-confirm" name="booking_method"><option value="FEFO">{{tr('Automatic FEFO','تلقائي حسب الانتهاء')}}</option><option value="MANUAL">{{tr('Manual Batch Selection','اختيار الدفعات يدوياً')}}</option></select></label>
 </form>
-<form id="booking-confirm" action="{{url_for('flow.production_booking',schedule_id=schedule.id)}}" method="post" data-production-form>
+<form id="booking-confirm" action="{{url_for('flow.direct_production',item_id=w.item_id,line_id=w.line_id) if direct else url_for('flow.production_booking',schedule_id=schedule.id)}}" method="post" data-production-form>
+{% if direct %}
+<input type="hidden" id="direct-book-line" name="line_id" value="{{w.line_id}}">
+<input type="hidden" id="direct-book-item" name="item_id" value="{{w.item_id}}">
+<input type="hidden" id="direct-pack-rate" name="rate" value="{{w.pack_rate_id or ''}}">
+<input type="hidden" id="direct-proposal" name="proposal" value="{{proposal}}">
+{% endif %}
 <input id="booking-csrf" name="csrf_token" value="{{csrf_token()}}" type="hidden">
 <input id="booking-key" name="request_key" value="{{key}}" type="hidden">
 <input id="booking-bom" name="bom_id" value="{{w.bom_id}}" type="hidden">
@@ -36,7 +49,7 @@
 </tbody></table></div>
 {% if truncated %}<small>{{tr('Manual selection shows the first 500 eligible lots. FEFO includes all eligible lots.','يظهر أول ٥٠٠ دفعة للاختيار اليدوي. يشمل الاختيار التلقائي جميع الدفعات المؤهلة.')}}</small>{% endif %}
 <div class="ff-toolbar"><span id="booking-result" role="status" aria-live="polite" class="ff-error"></span>
-<button id="booking-submit" style="margin-inline-start:auto" class="ff-btn" {{'disabled' if not can_book}}>{{tr('Confirm Booking & Add to Production','تأكيد الحجز والإضافة للإنتاج')}}</button></div>
+<button id="booking-submit" style="margin-inline-start:auto" class="ff-btn" {{'disabled' if not can_book}}>{{tr('Book Raw Materials','حجز المواد الخام') if direct else tr('Confirm Booking & Add to Production','تأكيد الحجز والإضافة للإنتاج')}}</button></div>
 </form></section>
 {% endblock %}
 {% block scripts_flow %}<script src="{{url_for('static',filename='js/production_orders.js')}}?v=0324" defer></script>{% endblock %}

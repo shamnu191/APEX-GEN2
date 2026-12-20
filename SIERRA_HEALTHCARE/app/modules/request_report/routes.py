@@ -135,6 +135,9 @@ def details(source_kind, source_id, source_line_id):
 
 @bp.get("/export.xlsx")
 def export():
+    from apex_runtime.report_filters import validate
+    validate(fields=(*FILTER_KEYS, 'origin_workspace', 'sort', 'action_required'),
+             choices={'request_frequency': ('first', 'repeated', 'all')})
     filters = _filters()
     order = _sort()
     headers = [column["label"] for column in COLUMNS]

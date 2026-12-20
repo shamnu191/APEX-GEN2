@@ -14,6 +14,14 @@
   {% include 'delivery_requests/_preview_comparison_0206.html' %}
   <section class="drq-preview-outcome-0206" aria-label="Response status and actions">
     {% with coverage_show_message=false %}{% include 'delivery_requests/_coverage_0202.html' %}{% endwith %}
+    {% if quantity_lines %}
+    <div id="scheduleQuantityLines-{{ delivery_request.id }}" class="bq-actions">
+      {% for booking in schedule.bookings if booking.id in quantity_lines %}
+      <div><span>{{ booking.item.item_name }} · {{ booking.operations_entry.order.external_po_number }} / {{ booking.operations_entry.line_number }} · {{ booking.booked_qty }}</span>
+        <button type="button" id="scheduleEditQuantity-{{ booking.id }}" class="btn btn-secondary btn-small" data-booking-quantity="{{ url_for('operations.booking_quantity',booking_id=booking.id) }}">Edit Booked Qty</button></div>
+      {% endfor %}
+    </div>
+    {% endif %}
     <footer class="drq-preview-actions-0202">
       {{ show_transfer_out(transfer_navigation,'scheduleShowTransferOut-request-' ~ delivery_request.id) }}
       {% if delivery_actions.view_request_url %}<a class="btn btn-primary btn-small" href="{{ delivery_actions.view_request_url }}">View Request</a>{% endif %}

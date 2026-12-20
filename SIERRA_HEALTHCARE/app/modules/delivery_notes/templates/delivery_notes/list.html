@@ -4,7 +4,7 @@
 {% block content %}
 <section id="dnWorkspace" class="iv-workspace dn-workspace" data-unsaved-changes="false">
   <header class="iv-heading"><div><a class="iv-back" href="{{ workspace_url_for('auth.module_hub',module_key='operations') }}">← Back to Operations</a><h1>Delivery Notes</h1><p>Customer deliveries, PO connections and invoice reconciliation</p></div>
-    <div class="iv-toolbar"><button id="dnFullViewButton" type="button" class="btn btn-secondary">Full View</button>{% if config.permissions.export %}<a id="dnExport" class="btn btn-secondary" href="{{ config.urls.export }}">↓ Export Excel</a>{% endif %}{% if config.permissions.edit %}<a id="dnAddNote" class="btn btn-primary" href="{{ config.urls.add }}">＋ Add Delivery Note</a>{% endif %}</div>
+    <div class="iv-toolbar"><button id="dnFullViewButton" type="button" class="btn btn-secondary">Full View</button>{% if config.permissions.export %}<a id="dnExport" class="btn btn-secondary" data-excel-export-choice aria-disabled="true" role="button" tabindex="0">↓ Export Excel</a>{% endif %}{% if config.permissions.edit %}<a id="dnAddNote" class="btn btn-primary" href="{{ config.urls.add }}">＋ Add Delivery Note</a>{% endif %}</div>
   </header>
   <section class="iv-tools" aria-label="Delivery Note tools"><div class="iv-tools-bar">
     <button id="dnSummaryToggle" type="button" data-dn-toggle="dnSummaryPanel" aria-expanded="false" aria-controls="dnSummaryPanel">▸ Delivery Summary</button>

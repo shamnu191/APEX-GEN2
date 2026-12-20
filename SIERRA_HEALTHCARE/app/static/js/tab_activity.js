@@ -41,7 +41,7 @@
     function publish(data, force=false, broadcast=true) {
       if (!running) return;
       if (!valid(data)) return revoke();
-      const {alerts, adjustments, ...minimal} = data;
+      const {alerts, adjustments, changed_tasks, ...minimal} = data;
       if (!summary || (data.as_of || 0) >= summary.as_of) summary = minimal;
       if (broadcast) channel?.postMessage({data, force});
       notify(view => { if (view.active()) view.paint(data, force); });

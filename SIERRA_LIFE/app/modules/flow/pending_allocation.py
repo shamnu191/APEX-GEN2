@@ -104,6 +104,16 @@ def factory_line_references(lines, *, unit_labels=None):
             refs.setdefault(line_id, {})[reference] = None
         if line_id and unit:
             units.setdefault(line_id, set()).add('H87' if unit == 'PCS' else unit)
+    from .direct_models import DirectOutput
+    outputs = db.session.execute(select(InventoryReceiptLocation.receipt_id,Batch.item_id,DirectOutput.order_id)
+        .select_from(Batch).join(InventoryReceiptLocation,InventoryReceiptLocation.id == Batch.inventory_position_id)
+        .join(DirectOutput,DirectOutput.batch_id == Batch.id)
+        .where(InventoryReceiptLocation.receipt_id.in_([key[0] for key in owner]),Batch.managed_quarantine,
+               Batch.released_position_id.is_not(None),placement_scope()))
+    for receipt_id,item_id,order_id in outputs:
+        line_id = owner.get((receipt_id,item_id))
+        if line_id:
+            refs.setdefault(line_id,{})['PRD-D'+str(order_id)+' · Direct Production'] = None
     if unit_labels is not None:
         unit_labels.update({key: next(iter(values)) for key, values in units.items() if len(values) == 1})
     return {key: tuple(values) for key, values in refs.items()}
@@ -226,6 +236,8 @@ def allocate_factory_line(line, *, actor_id, rows, placement_token, free_locatio
                   'pending_qty': int(source.quantity), 'placements': canonical}, actor_id=actor_id)
     db.session.flush()
     ops._positions([batch])
+    if batch.direct_output:
+        return [receipt]
     # Physical placement changes customer-deliverable quantity without changing
     # Work or producing another receipt. Publish this exact local lineage in the
     # same transaction so Healthcare can request the newly placed balance.

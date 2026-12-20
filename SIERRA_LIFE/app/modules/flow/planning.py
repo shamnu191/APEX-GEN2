@@ -759,6 +759,12 @@ def production_schedule_history():
     from .production_models import Batch
     require(READ)
     args, now = request.args, utcnow()
+    states = ('PROPOSED','CONFIRMED','RUNNING','DONE','CANCELLED','LATE','CONFLICT','SUPPLY','QUARANTINE')
+    if args.get('export') == '1':
+        from apex_runtime.report_filters import validate
+        validate(ids=('line_id', 'work_id', 'slot_id', 'production_order_id'), dates=('day',),
+                 choices={'view': ('day','week','month'), 'status': states, 'sort': ('asc','desc'),
+                          'action_required': ()}, fields=('agenda','agenda_size','size','export'))
     today = now.astimezone(_tz()).date()
     day = _date(args['day']) if args.get('day') else today
     view = args.get('view') if args.get('view') in ('day','week','month') else 'week'
@@ -791,7 +797,6 @@ def production_schedule_history():
     ids = [l.id for l in lines]
     window = Window(ids,start,end)
     status, term = args.get('status',''), args.get('q','').strip()[:100]
-    states = ('PROPOSED','CONFIRMED','RUNNING','DONE','CANCELLED','LATE','CONFLICT','SUPPLY','QUARANTINE')
     stmt = select(Slot,Work,Batch).join(Work, Slot.work_id == Work.id).outerjoin(Batch, Batch.slot_id == Slot.id).where(
         work_scope(), Slot.line_id.in_(ids), Slot.start_at < end, Slot.end_at > start)
     if status != 'CANCELLED':
@@ -865,6 +870,9 @@ def production_schedule_history():
     arrivals,schedules = _details(work_ids)
     def link(**values):
         opts = {k:args.get(k) for k in ('view','day','line_id','q','status','sort','size','agenda_size')}
+        if values.get('export'):
+            # Focused orders and slots may select a line absent from the URL.
+            opts.update(view=view, day=day, line_id=line_id)
         opts.update(values)
         return url_for('flow.production_schedule_history', **opts)
     weekdays = (('Monday','الاثنين'),('Tuesday','الثلاثاء'),('Wednesday','الأربعاء'),

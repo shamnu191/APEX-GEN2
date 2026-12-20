@@ -192,7 +192,7 @@ _ENDPOINT_POLICIES["email_connections.disconnect"] = {"POST": ((AUTHENTICATED_SE
 # Central Tasks/Notifications self-service. Row-level access is enforced again in
 # each route; tasks_team is used only for all/team visibility and supervision.
 for ep in ("tasks.list_tasks", "tasks.new_task", "tasks.user_lookup", "tasks.task_details", "tasks.reply_task", "tasks.update_status", "tasks.reassign",
-           "notifications.count_api", "notifications.feed_api", "notifications.actions_summary_api", "notifications.action_records_api", "notifications.reminder_preferences_api",
+           "notifications.count_api", "notifications.inbox_api", "notifications.feed_api", "notifications.actions_summary_api", "notifications.action_records_api", "notifications.reminder_preferences_api",
            "notifications.list_notifications", "notifications.recent_api", "notifications.open_notification", "notifications.mark_read", "notifications.mark_all_read"):
     _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),), "POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
 
@@ -508,6 +508,11 @@ for ep in (
 ):
     _policy(ep, get_edit=("operations_booked_qty",), edit=("operations_booked_qty",))
 _policy("operations.booking_download_template", get_edit=("operations_booked_qty",))
+# This shared route has two actual owners. Source-specific edit, allocation,
+# request ownership and line scope are revalidated by booking_amendments.
+_policy("operations.booking_quantity", get_edit=("asn_create", "operations_booked_qty"),
+        post_edit=("asn_create", "operations_booked_qty"))
+_policy("operations.booking_quantity_decision", post_edit=("operations_delivery_request",))
 
 # Healthcare-only Auto Allocation reuses existing Booking permissions, not a new grant.
 for ep in ("auto_allocation.hub", "auto_allocation.drafts", "auto_allocation.draft_view", "auto_allocation.draft_list", "auto_allocation.draft_details", "auto_allocation.export_committed", "auto_allocation.guarantee_committed"):

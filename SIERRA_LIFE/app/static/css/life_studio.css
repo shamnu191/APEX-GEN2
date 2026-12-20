@@ -414,3 +414,8 @@ body{background:#f2f6f8;padding:0}.shell{min-height:100dvh;background:linear-gra
 
 
 }
+
+#lifeStudio #floorHead .tools {flex-wrap:wrap}
+#lifeStudio #directProduction:not([hidden]) {display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 12px;min-height:39px;border-radius:10px;font-size:12.7px;font-weight:650;white-space:nowrap;text-decoration:none;color:var(--ink,inherit)}
+#lifeStudio #directProduction[hidden] {display:none!important}
+@media(max-width:1190px){#lifeStudio #floorHead {flex-wrap:wrap}#lifeStudio #directProduction:not([hidden]){padding:0 8px;min-height:34px;font-size:12px}}

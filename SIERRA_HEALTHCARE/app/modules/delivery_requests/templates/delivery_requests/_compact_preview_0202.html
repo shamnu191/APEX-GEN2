@@ -13,6 +13,7 @@
   {% if asn_reply %}{% include 'delivery_requests/_asn_reply.html' %}{% else %}{% include 'delivery_requests/_preview_comparison_0206.html' %}{% endif %}
   <section class="drq-preview-outcome-0206" aria-label="Response status and actions">
     {% with coverage_show_message=false %}{% include 'delivery_requests/_coverage_0202.html' %}{% endwith %}
+    {% include 'delivery_requests/_booking_reviews.html' %}
     {% if can_respond|default(false) %}<p class="drq-summary-note drq-decision-required">Your decision is required.</p>{% endif %}
     {% if (canonical_request.workflow_cycle|default(1)) > 1 %}<small class="drq-reopened-cycle">Reopened · Cycle {{ canonical_request.workflow_cycle }}{% if canonical_request.status == 'PENDING_DELIVERY_APPROVAL' %} · fresh review required{% endif %}</small>{% endif %}
     <footer class="drq-preview-actions-0202"><a class="btn btn-primary btn-small" href="{{ full_request_url }}">View Request</a>

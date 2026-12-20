@@ -59,6 +59,17 @@ def master_download(kind,mode):
     require(_roles(kind))
     if mode not in ('export','template') or (kind=='finished' and mode=='template'):
         abort(404)
+    if mode == 'export':
+        from apex_runtime.report_filters import validate
+        validate(choices={'status': ('active', 'inactive'), 'sort': ('old', 'code'),
+            'bom': ('draft', 'approved', 'missing') if kind == 'finished' else ()}, fields=('size','line_id','issue_page'))
+        if request.args.get('action_required'):
+            abort(400, description='Action Required is unavailable for this report. Reapply Search.')
+        if request.args.get('line_id'):
+            if kind != 'finished':
+                abort(400, description='Production line is unavailable for Raw Materials.')
+            if request.args['line_id'] != 'unassigned':
+                validate(ids=('line_id',))
     book = Workbook(write_only=True)
     for name, columns in SCHEMA[kind].items():
         sheet = book.create_sheet(name)
@@ -72,14 +83,6 @@ def master_download(kind,mode):
                 sheet.column_dimensions[column].number_format = '@'
         _append(sheet, columns, header=True)
     if mode == 'export':
-        from apex_runtime.report_filters import validate
-        validate(choices={'status': ('active', 'inactive'), 'sort': ('old', 'code'),
-            'bom': ('draft', 'approved', 'missing') if kind == 'finished' else ()})
-        if request.args.get('line_id'):
-            if kind != 'finished':
-                abort(400, description='Production line is unavailable for Raw Materials.')
-            if request.args['line_id'] != 'unassigned':
-                validate(ids=('line_id',))
         stmt = _filter(kind,permit_unclassified=False)
         products = stmt.add_columns(ProductionLine.name,FactoryItem.content_qty,MeasurementUnit.display_label).outerjoin(
             ProductionLine,FactoryItem.line_id==ProductionLine.id).outerjoin(
@@ -91,9 +94,11 @@ def master_download(kind,mode):
         if kind == 'finished':
             material = aliased(Item)
             ids = stmt.with_only_columns(Item.id, maintain_column_froms=True).order_by(None)
-            # Exports prefer approved recipes. An initial draft can be exported before first approval.
+            # A draft-filtered register must show that revision even if an older approval exists.
             prior = aliased(Bom)
             active = select(prior.id).where(prior.item_id==Bom.item_id,prior.status=='APPROVED').exists()
+            revision = ((Bom.status=='DRAFT') if request.args.get('bom')=='draft' else
+                        (Bom.status=='APPROVED') | ((Bom.status=='DRAFT') & ~active))
             source = aliased(MeasurementUnit)
             recipes = select(Item.item_code,material.item_code,BomEntry.qty,MeasurementUnit.display_label,
                 BomEntry.measured_qty,source.display_label,Bom.version,Bom.status).select_from(Item).join(
@@ -102,7 +107,7 @@ def master_download(kind,mode):
                 MeasurementUnit,MeasurementUnit.id==BomEntry.uom_id).outerjoin(
                 UnitConversion,UnitConversion.id==BomEntry.conversion_id).outerjoin(
                 source,source.id==func.coalesce(BomEntry.measured_uom_id,UnitConversion.source_id)).where(
-                Item.id.in_(ids), (Bom.status=='APPROVED') | ((Bom.status=='DRAFT') & ~active)
+                Item.id.in_(ids), revision
             ).order_by(Item.id,BomEntry.id)
             for code,raw,qty,unit,entered,measured,ver,status in db.session.execute(recipes.execution_options(yield_per=400)):
                 _append(book.worksheets[1], (code,raw,format_qty(qty),unit,format_qty(entered or qty),measured or unit,ver,status))

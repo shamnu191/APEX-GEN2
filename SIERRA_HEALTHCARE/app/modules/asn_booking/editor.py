@@ -134,7 +134,10 @@ def view(user,asn,rights,*,line_page=1,line_size=100):
         OperationsOrderLine.is_cancelled,OperationsOrder.po_status,OperationsOrder.is_closed)
         .join(OperationsOrder,OperationsOrder.id==OperationsOrderLine.operations_order_id)
         .where(OperationsOrderLine.id.in_([b.operations_entry_id for b in page_bookings])))}
+    from ..operations.booking_amendments import available_lines
+    editable = available_lines(user,page_bookings,asn=asn) if not result['readonly'] else set()
     for line,b in zip(result['lines'],page_bookings):
+        line['can_edit_quantity'] = b.id in editable
         line['sources']=sources(b)
         line['active_sources']=[s for s in line['sources'] if s['status'] in ('ACTIVE','CONSUMED')]
         summary={}

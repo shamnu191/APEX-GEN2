@@ -27,8 +27,8 @@
   document.getElementById('opsExportButton')?.addEventListener('click',event=>{
     event.stopPropagation();closePopovers(null);
     const filtered=new URL(window.OPS_EXPORT_URL,location.origin),full=new URL(window.OPS_EXPORT_URL,location.origin);
-    new URLSearchParams(location.search).forEach((value,key)=>{
-      if(!['page','po_page','item_page','columns','mode','scope'].includes(key))filtered.searchParams.set(key,value);
+    (window.ApexAppliedReports?.search()||new URLSearchParams(location.search)).forEach((value,key)=>{
+      if(!['page','po_page','item_page','columns','mode','scope'].includes(key))filtered.searchParams.append(key,value);
       if(['sort','dir','queue_order'].includes(key))full.searchParams.set(key,value);
     });
     const view=document.querySelector('.operations-fullscreen-shell')?'full':'split';

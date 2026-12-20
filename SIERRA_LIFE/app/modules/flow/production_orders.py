@@ -22,13 +22,24 @@ from .production_models import Batch, BatchAllocation
 from .planning_models import Slot, SlotPart, Shift, LineBlock
 from .production_order_models import ProductionOrder as Order, ProductionBooking as Booking, ProductionCompletion as Completion, ProductionConsumption as Consumption
 from . import production as ops, materials
+from .direct_models import DirectOrder, DirectOutput, DirectBooking, DirectUsage, DirectCompletion, DirectConsumption
 from .material_inventory import free_quantity, with_balances
+
+
+def pending_positions():
+    """One row per sales or direct lot reservation, before physical issue."""
+    def positions(order, booking, source):
+        from sqlalchemy import literal
+        return select(booking.lot_id, booking.material_id, booking.qty, booking.order_id,
+                      literal(source).label('source')).join(order, order.id==booking.order_id).where(order.status=='PENDING')
+    return positions(Order, Booking, '').union_all(positions(DirectOrder, DirectBooking, 'D')).subquery()
 
 
 def hard_booked(lot_ids):
     if not lot_ids:return {}
-    return dict(db.session.execute(select(Booking.lot_id,func.sum(Booking.qty)).join(Order).where(
-        Booking.lot_id.in_(lot_ids),Order.status=='PENDING').group_by(Booking.lot_id)).all())
+    pending = pending_positions().c
+    return dict(db.session.execute(select(pending.lot_id,func.sum(pending.qty)).where(
+        pending.lot_id.in_(lot_ids)).group_by(pending.lot_id)).all())
 
 
 def pending_materials(work_ids):
@@ -241,16 +252,42 @@ def _order(oid,edit=False):
     return o
 
 
+def _reconcile(o):
+    if isinstance(o, DirectOrder):
+        materials.reconcile(material_ids={b.material_id for b in o.bookings})
+    else:
+        materials.reconcile([o.work_id])
+
+
+def _key(o):
+    return o.key if isinstance(o, DirectOrder) else str(o.id)
+
+
+def _usage(o):
+    return DirectUsage if isinstance(o, DirectOrder) else MaterialUsage
+
+
+def _run_source(o):
+    if not isinstance(o, DirectOrder):
+        return work_for(o.work_id, True)
+    from .direct import _line
+    _line(o.line_id, True)
+    return o
+
+
 def _start(o,data):
     if o.status=='RUNNING' and not o.clock_stop and not o.parked_at:return
     if o.status!='PENDING':raise ValueError('Only Pending Production can start.')
     materials._lock()
-    w=work_for(o.work_id,True)
-    if w.status!='CONFIRMED' or w.error or not w.item.is_active or not w.line.active:raise ValueError('Review the approved order before starting.')
+    direct = isinstance(o, DirectOrder)
+    w = _run_source(o)
+    if (not direct and (w.status!='CONFIRMED' or w.error)) or not w.item.is_active or not w.line.active:raise ValueError('Review the approved order before starting.')
     now=utcnow()
     if db.session.scalar(select(Batch.id).where(Batch.line_id==o.line_id,Batch.status.in_(['RUNNING','PAUSED'])).limit(1)):
         raise ValueError('Another production order is running on this line.')
     slotid=data.get('slot_id') or o.slot_id
+    if slotid and direct:
+        raise ValueError('Direct production cannot use a sales schedule.')
     if slotid:
         from .planning import start_slot, slot_parts
         if o.slot_id is not None and ops._whole(slotid,minimum=1)!=o.slot_id:
@@ -270,36 +307,41 @@ def _start(o,data):
             from .planning import _shifts
             from datetime import timedelta
             if not any(a<=now<b for a,b,_ in _shifts(shifts,now,now+timedelta(minutes=1))):raise ValueError('Outside configured production shifts.')
-    b=Batch(line_id=o.line_id,item_id=w.item_id,planned_qty=o.qty,batch_number='RUN-'+str(o.id),status='RUNNING',
-        production_order_id=o.id,is_run=True,operator_id=current_user.id,started_at=now,remarks=ops._text(data.get('remarks'),required=False))
+    b=Batch(line_id=o.line_id,item_id=w.item_id,planned_qty=o.qty,batch_number='RUN-'+_key(o),status='RUNNING',
+        production_order_id=None if direct else o.id,is_run=True,operator_id=current_user.id,started_at=now,remarks=ops._text(data.get('remarks'),required=False))
     db.session.add(b);db.session.flush()
-    stmt=(select(Booking,RawLot,materials.Position,materials.Receipt,materials.Location,materials.Warehouse)
-        .join(RawLot,RawLot.id==Booking.lot_id).join(materials.Position,materials.Position.id==RawLot.allocation_id)
+    booking = DirectBooking if direct else Booking
+    stmt=(select(booking,RawLot,materials.Position,materials.Receipt,materials.Location,materials.Warehouse)
+        .join(RawLot,RawLot.id==booking.lot_id).join(materials.Position,materials.Position.id==RawLot.allocation_id)
         .join(materials.Receipt,materials.Receipt.id==materials.Position.receipt_id).join(materials.Location,materials.Location.id==materials.Position.location_id)
-        .join(materials.Warehouse,materials.Warehouse.id==materials.Location.warehouse_id).where(Booking.order_id==o.id)
-        .order_by(Booking.id).with_for_update(of=(Booking,RawLot,materials.Position)))
+        .join(materials.Warehouse,materials.Warehouse.id==materials.Location.warehouse_id).where(booking.order_id==o.id)
+        .order_by(booking.id).with_for_update(of=(booking,RawLot,materials.Position)))
     rows=list(db.session.execute(with_balances(stmt,allocation_ids=select(RawLot.allocation_id)
-        .join(Booking,Booking.lot_id==RawLot.id).where(Booking.order_id==o.id))))
+        .join(booking,booking.lot_id==RawLot.id).where(booking.order_id==o.id))))
     if not rows:raise ValueError('This production order has no reviewed material bookings.')
     held=materials._balances([row[1].id for row in rows])
     for r,lot,pos,rec,loc,wh in rows:
         if not materials._eligible(lot,pos,rec,loc,wh) or free_quantity(pos)<held.get(lot.id,0) or rec.item_id!=r.material_id:
             raise ValueError('Booked material is held, expired or unavailable. Review the booking before starting.')
-        materials.movement(pos,rec,-r.qty,'RAW_ISSUE','Production started','Production '+str(o.id))
-        db.session.add(MaterialUsage(batch_id=b.id,work_id=w.id,material_id=r.material_id,lot_id=lot.id,expected=r.qty,issued=r.qty))
+        materials.movement(pos,rec,-r.qty,'RAW_ISSUE','Production started','Production '+_key(o))
+        db.session.add(_usage(o)(batch_id=b.id,work_id=o.work_id,material_id=r.material_id,lot_id=lot.id,expected=r.qty,issued=r.qty))
     o.status='RUNNING';o.started_at=now;o.started_by=current_user.id;o.run_batch_id=b.id;o.revision+=1
-    audit('Production started',o,after={'run':str(b.id),'qty':str(o.qty)},work_id=w.id,line_id=o.line_id)
-    materials.reconcile([w.id])
+    audit('Production started',o,after={'run':str(b.id),'qty':str(o.qty)},work_id=o.work_id,line_id=o.line_id)
+    _reconcile(o)
 
 
 def _complete(o,data):
     serialize();materials._lock()
-    o=db.session.scalar(select(Order).where(Order.id==o.id).with_for_update(of=Order).execution_options(populate_existing=True))
-    work_for(o.work_id,True)
+    direct = isinstance(o, DirectOrder)
+    model = type(o)
+    completion = DirectCompletion if direct else Completion
+    consumption_model = DirectConsumption if direct else Consumption
+    o=db.session.scalar(select(model).where(model.id==o.id).with_for_update(of=model).execution_options(populate_existing=True))
+    source = _run_source(o)
     key=idempotency_key(data.get('request_key'))
     rows=data.get('batches');consumption=data.get('consumption')
     digest=_digest([o.id,rows,consumption,data.get('material_totals'),data.get('remarks')])
-    prior=db.session.scalar(select(Completion).where(Completion.request_key==key))
+    prior=db.session.scalar(select(completion).where(completion.request_key==key))
     if prior:
         if prior.order_id!=o.id or prior.digest!=digest or prior.actor_id!=current_user.id:raise ValueError('Completion key belongs to another submission.')
         return prior
@@ -311,20 +353,20 @@ def _complete(o,data):
         if not isinstance(row,dict):raise ValueError('Check the output batches.')
         n=ops._whole(row.get('qty'));waste=ops._whole(row.get('loss'))
         if n+waste<=0:raise ValueError('Enter produced or rejected quantity on each row.')
-        number=ops._batch_number(o.work.item_id,row.get('batch'))
+        number=ops._batch_number(source.item_id,row.get('batch'))
         if number in numbers:raise ValueError('Enter each batch number once.')
         numbers.add(number)
         values.append((row,number,n,waste));qty+=n;loss+=waste
     if qty+loss>o.remaining:raise ValueError('Output and waste exceed the production order balance.')
     reason=ops._text(data.get('remarks'),required=bool(loss))
-    c=Completion(order_id=o.id,request_key=key,digest=digest,actor_id=current_user.id,qty=qty,loss_qty=loss,remarks=reason)
+    c=completion(order_id=o.id,request_key=key,digest=digest,actor_id=current_user.id,qty=qty,loss_qty=loss,remarks=reason)
     db.session.add(c);db.session.flush()
     final=qty+loss==o.remaining
     if 'material_totals' in data:
         from .completion_usage import record
         total_consumed=record(o,c,data.get('material_totals'),final=final,reason=reason)
     else:
-        uses=materials._used(o.run_batch_id)
+        uses=materials._used(o.run_batch_id, usage_model=_usage(o))
         if not isinstance(consumption,list) or len(consumption)!=len(uses):raise ValueError('Record actual consumption, return and waste for every issued lot.')
         entered={ops._whole(r.get('id'),minimum=1):r for r in consumption}
         if len(entered)!=len(uses) or set(entered)!={u.id for u,*_ in uses}:raise ValueError('Each issued lot must be recorded once.')
@@ -346,20 +388,23 @@ def _complete(o,data):
             if sum(converted)>left or (final and sum(converted)!=left):raise ValueError('Reconcile each issued lot. Final completion must account for all material.')
             if converted[1]:
                 if not materials._eligible(lot,pos,rec,loc,wh):raise ValueError('Returned stock requires an eligible original lot or a reviewed stock correction.')
-                materials.movement(pos,rec,converted[1],'RAW_RETURN',reason or 'Unused production material returned','Production '+str(o.id))
+                materials.movement(pos,rec,converted[1],'RAW_RETURN',reason or 'Unused production material returned','Production '+_key(o))
             before=materials._snapshot(u,'issued consumed returned loss settled')
             u.consumed+=converted[0];u.returned+=converted[1];u.loss+=converted[2]
             u.settled=u.consumed+u.returned+u.loss==u.issued
-            db.session.add(Consumption(completion_id=c.id,usage_id=u.id,unit_id=int(option['source']),
+            db.session.add(consumption_model(completion_id=c.id,usage_id=u.id,unit_id=int(option['source']),
                 conversion_id=int(option['conversion']) if option['conversion'] else None,
                 entered_consumed=amounts[0],entered_returned=amounts[1],entered_loss=amounts[2],consumed=converted[0],returned=converted[1],loss=converted[2]))
             audit('Production consumption recorded',u,before,materials._snapshot(u,'consumed returned loss settled'),reason,work_id=o.work_id,line_id=o.line_id)
     if qty and not total_consumed:raise ValueError('Record actual consumption for the produced output.')
     for row,number,n,waste in values:
-        b=Batch(production_order_id=o.id,completion_id=c.id,line_id=o.line_id,item_id=o.work.item_id,batch_number=number,
+        b=Batch(production_order_id=None if direct else o.id,completion_id=None if direct else c.id,line_id=o.line_id,item_id=source.item_id,batch_number=number,
             planned_qty=n+waste,produced_qty=n,loss_qty=waste,status='COMPLETED',operator_id=current_user.id,
             started_at=o.started_at,completed_at=utcnow(),quarantine_at=utcnow() if n else None,remarks=reason)
-        b.allocations=[BatchAllocation(work_id=o.work_id,schedule_id=o.schedule_id,bom_id=o.bom_id,planned_qty=n+waste,produced_qty=n)]
+        if direct:
+            b.direct_output = DirectOutput(order_id=o.id, completion_id=c.id)
+        else:
+            b.allocations=[BatchAllocation(work_id=o.work_id,schedule_id=o.schedule_id,bom_id=o.bom_id,planned_qty=n+waste,produced_qty=n)]
         db.session.add(b)
         if n and (row.get('location') not in ('FG-QUARANTINE',None,'Quarantine') or ops._date(row.get('exp_date')) <= ops.today()):
             raise ValueError('Choose protected Quarantine and an unexpired batch.')
@@ -367,7 +412,8 @@ def _complete(o,data):
         db.session.flush()
         ops._record(b,'Batch entered quarantine' if n else 'Production loss',None,reason or 'Production completion')
     o.draft_text=None
-    o.produced_qty+=qty;o.loss_qty+=loss;o.work.produced+=qty;o.revision+=1
+    o.produced_qty+=qty;o.loss_qty+=loss;o.revision+=1
+    if not direct:o.work.produced+=qty
     if final:
         o.status='COMPLETED';o.completed_at=utcnow()
         run=db.session.get(Batch,o.run_batch_id);run.status='COMPLETED';run.completed_at=o.completed_at
@@ -375,7 +421,7 @@ def _complete(o,data):
             from .planning import finish_slot
             finish_slot(o.slot_id)
     audit('Production completion recorded',o,after={'completion':str(c.id),'produced':str(qty),'waste':str(loss),'remaining':str(o.remaining)},reason=reason,work_id=o.work_id,line_id=o.line_id)
-    materials.reconcile([o.work_id])
+    _reconcile(o)
     return c
 
 
@@ -384,7 +430,7 @@ def _correct(o,data):
     if ops._whole(data.get('revision'),minimum=1)!=o.revision:raise ValueError(tr('Production changed. Review the current quantities.', 'تغير الإنتاج. راجع الكميات الحالية.'))
     reason=ops._text(data.get('remarks'))
     uid=ops._whole(data.get('usage_id'),minimum=1)
-    selected=next((row for row in materials._used(o.run_batch_id) if row[0].id==uid),None)
+    selected=next((row for row in materials._used(o.run_batch_id, usage_model=_usage(o)) if row[0].id==uid),None)
     if not selected:raise ValueError(tr('Select an issued material lot.', 'اختر دفعة مادة مصروفة.'))
     u,lot,pos,rec,loc,wh=selected
     consumed,returned,loss=(materials.measure(data.get(k),True) for k in ('consumed','returned','loss'))
@@ -394,13 +440,13 @@ def _correct(o,data):
         held=materials._balances([lot.id]).get(lot.id,D(0))
         if not materials._eligible(lot,pos,rec,loc,wh) or (delta<0 and free_quantity(pos)+delta<held):
             raise ValueError(tr('This correction requires eligible unreserved stock in the original lot.', 'يتطلب التصحيح مخزوناً صالحاً غير محجوز في الدفعة الأصلية.'))
-        materials.movement(pos,rec,delta,'RAW_RETURN' if delta>0 else 'RAW_ISSUE',reason,'Production correction '+str(o.id))
+        materials.movement(pos,rec,delta,'RAW_RETURN' if delta>0 else 'RAW_ISSUE',reason,'Production correction '+_key(o))
     before=materials._snapshot(u,'issued consumed returned loss settled')
     u.consumed,u.returned,u.loss=consumed,returned,loss
     u.settled=consumed+returned+loss==u.issued
     o.revision+=1
     audit('Active production material correction',u,before,materials._snapshot(u,'issued consumed returned loss settled'),reason,work_id=o.work_id,line_id=o.line_id)
-    materials.reconcile([o.work_id])
+    _reconcile(o)
 
 
 def _cancel(o,data):
@@ -416,7 +462,7 @@ def _cancel(o,data):
     before=dict(status=o.status,qty=str(o.qty),produced=str(o.produced_qty),loss=str(o.loss_qty),remaining=str(o.remaining))
     now=utcnow()
     if o.status=='RUNNING':
-        uses=materials._used(o.run_batch_id)
+        uses=materials._used(o.run_batch_id, usage_model=_usage(o))
         consumption=data.get('consumption')
         if not isinstance(consumption,list) or len(consumption)!=len(uses) or not all(isinstance(r,dict) for r in consumption):
             raise ValueError('Reconcile the remaining consumed, returned and waste quantities for every issued material before cancelling.')
@@ -447,7 +493,7 @@ def _cancel(o,data):
             for u,pos,rec,amounts,converted,option in changes:
                 old=materials._snapshot(u,'issued consumed returned loss settled')
                 if converted[1]:
-                    materials.movement(pos,rec,converted[1],'RAW_RETURN',reason,'Production cancellation '+str(o.id))
+                    materials.movement(pos,rec,converted[1],'RAW_RETURN',reason,'Production cancellation '+_key(o))
                 u.consumed+=converted[0];u.returned+=converted[1];u.loss+=converted[2];u.settled=True
                 after=materials._snapshot(u,'issued consumed returned loss settled')
                 after['input']={**{k:str(n) for k,n in zip(('consumed','returned','loss'),amounts)},
@@ -455,7 +501,7 @@ def _cancel(o,data):
                     'production_order_id':str(o.id)}
                 audit('Production cancellation material reconciled',u,old,after,reason,work_id=o.work_id,line_id=o.line_id)
         run=db.session.scalar(select(Batch).where(Batch.id==o.run_batch_id).with_for_update())
-        if not run or run.production_order_id!=o.id or not run.is_run or run.status not in ('RUNNING','PAUSED'):
+        if not run or run.production_order_id!=(None if isinstance(o, DirectOrder) else o.id) or not run.is_run or run.status not in ('RUNNING','PAUSED'):
             raise ValueError('Review the active production run before cancelling.')
         run.status='COMPLETED';run.completed_at=now
         ops._record(run,'Production cancelled',None,reason,extra={'remaining_cancelled':str(o.remaining)})
@@ -469,10 +515,10 @@ def _cancel(o,data):
         audit('Production slot cancelled',slot,previous,{'status':slot.status,'version':slot.version},reason,
               work_id=o.work_id,line_id=o.line_id)
     o.status='CANCELLED';o.completed_at=now;o.remarks=reason;o.revision+=1
-    audit('Production cancelled and balance returned to Sales PO',o,before,
+    audit('Direct Production cancelled' if isinstance(o, DirectOrder) else 'Production cancelled and balance returned to Sales PO',o,before,
         {'status':o.status,'remaining_cancelled':str(o.remaining),'produced_retained':str(o.produced_qty)},
         reason,work_id=o.work_id,line_id=o.line_id)
-    materials.reconcile([o.work_id])
+    _reconcile(o)
 
 
 @bp.route('/production/book/<int:schedule_id>',methods=['GET','POST'])
@@ -546,6 +592,20 @@ def _legacy_order_queue(selected=None):
 @bp.route('/production/orders/<int:order_id>',methods=['GET','POST'])
 def production_order(order_id):
     o=_order(order_id,request.method=='POST')
+    return _order_response(o)
+
+
+@bp.post('/production/direct/<int:order_id>')
+def direct_action(order_id):
+    from .direct import load_order
+    o=load_order(order_id, True)
+    if not request.is_json or not isinstance(request.json, dict) or request.json.get('action') not in ('extra_issue','correct'):
+        abort(400)
+    return _order_response(o)
+
+
+def _order_response(o):
+    direct = isinstance(o, DirectOrder)
     if request.method=='POST':
         data=request.get_json() if request.is_json else request.form
         if not hasattr(data,'get'):abort(400)
@@ -559,13 +619,17 @@ def production_order(order_id):
         elif action=='extra_issue':
             if o.status!='RUNNING' or ops._whole(data.get('revision'),minimum=1)!=o.revision:raise ValueError('Review the active production order before issuing additional material.')
             uid=ops._whole(data.get('usage_id'),minimum=1)
-            usage=db.session.scalar(select(MaterialUsage).where(MaterialUsage.id==uid,MaterialUsage.batch_id==o.run_batch_id))
+            usage_model=_usage(o)
+            usage=db.session.scalar(select(usage_model).where(usage_model.id==uid,usage_model.batch_id==o.run_batch_id))
             if not usage:raise ValueError('Choose an issued material lot.')
             usage.settled=False
-            materials.extra_issue(o.run_batch_id,uid,data.get('qty'),ops._text(data.get('remarks')))
+            materials.extra_issue(o.run_batch_id,uid,data.get('qty'),ops._text(data.get('remarks')),usage_model=usage_model)
             o.revision+=1
-            materials.reconcile([o.work_id])
+            _reconcile(o)
         else:raise ValueError('Choose a production action.')
+        if direct:
+            db.session.commit()
+            return jsonify(ok=True,url=url_for('flow.production',order_id=o.key),id=o.key)
         from .sales import sync_sales_quantities
         sync_sales_quantities([o.work_id])
         db.session.commit()
@@ -592,12 +656,22 @@ def _production_details(o):
 
 @bp.get('/production/orders/<int:order_id>/materials/<int:material_id>/extra')
 def production_extra_stock(order_id, material_id):
-    o=_order(order_id)
+    return _extra_stock(_order(order_id), material_id)
+
+
+@bp.get('/production/direct/<int:order_id>/materials/<int:material_id>/extra')
+def direct_extra_stock(order_id,material_id):
+    from .direct import load_order
+    return _extra_stock(load_order(order_id),material_id)
+
+
+def _extra_stock(o,material_id):
     require('production',edit=True,line_id=o.line_id)
     if o.status!='RUNNING':
         raise ValueError('Additional material selection is available only for running production.')
-    source=db.session.scalar(select(MaterialUsage.id).where(MaterialUsage.batch_id==o.run_batch_id,
-        MaterialUsage.material_id==material_id).limit(1))
+    usage=_usage(o)
+    source=db.session.scalar(select(usage.id).where(usage.batch_id==o.run_batch_id,
+        usage.material_id==material_id).limit(1))
     if not source:abort(404)
     term=request.args.get('q','').strip()[:120]
     q=materials._lot_rows([material_id])

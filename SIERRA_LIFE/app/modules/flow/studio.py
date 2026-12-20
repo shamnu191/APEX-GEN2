@@ -2,7 +2,7 @@
 import json
 
 from flask import abort, jsonify, render_template, request, url_for
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, or_, select, cast, String, literal
 from sqlalchemy.orm import joinedload
 
 from ...core.timezone import utcnow
@@ -16,17 +16,39 @@ from .models import Work, Schedule
 from .production_models import Batch, BatchAllocation, QualityCheck
 from .production_order_models import ProductionOrder as Order
 from .planning_models import LineBlock, Slot
+from .direct_models import DirectOrder, DirectOutput
+from .direct import load_order
 
-def _live():
-    return (Order.status == 'RUNNING') & Order.parked_at.is_(None)
+def _source(order):
+    return select(order.id.label('id'), order.line_id, order.status, order.parked_at,
+        order.clock_stop, order.created_at,
+        ((literal('D') if order == DirectOrder else literal('')) + cast(order.id,String)).label('key'))
 
 
-def _queue():
-    return (Order.status == 'PENDING') | Order.parked_at.is_not(None)
+def _queue_rows(term='', *, line_search=False):
+    """Combine only authorized keys for counting, sorting and limiting before hydration."""
+    sales = _source(Order).join(Work, Work.id == Order.work_id).where(work_scope())
+    direct = _source(DirectOrder).where(scope(DirectOrder.line_id))
+    if term:
+        lines = select(Line.id).where(Line.name.icontains(term,autoescape=True))
+        sales = _search(sales.join(Item, Work.item_id == Item.id), term, Order.line_id.in_(lines) if line_search else False)
+        direct = direct.join(Item, DirectOrder.item_id == Item.id).where(or_(
+            Item.item_name.icontains(term,autoescape=True), Item.item_code.icontains(term,autoescape=True),
+            ('PRD-D' + cast(DirectOrder.id,String)).icontains(term,autoescape=True),
+            literal('Direct Production').icontains(term,autoescape=True), DirectOrder.line_id.in_(lines) if line_search else False))
+    return sales.union_all(direct).subquery('authorized_production').c
 
 
-def _sort():
-    return func.coalesce(Order.parked_at, Order.created_at)
+def _live(c):
+    return (c.status == 'RUNNING') & c.parked_at.is_(None)
+
+
+def _queue(c):
+    return (c.status == 'PENDING') | c.parked_at.is_not(None)
+
+
+def _sort(c):
+    return func.coalesce(c.parked_at, c.created_at)
 
 
 def _order_query():
@@ -35,17 +57,36 @@ def _order_query():
                               joinedload(Order.schedule), joinedload(Order.line))
 
 
+def _get(key, edit=False):
+    if str(key).startswith('D'):
+        return load_order(str(key)[1:],edit)
+    return runs._order(key,edit)
+
+
+def _hydrate(keys):
+    sales = [int(key) for key in keys if not key.startswith('D')]
+    direct = [int(key[1:]) for key in keys if key.startswith('D')]
+    found = {}
+    if sales:
+        found.update((str(o.id),o) for o in db.session.scalars(_order_query().where(Order.id.in_(sales))))
+    if direct:
+        found.update((o.key,o) for o in db.session.scalars(select(DirectOrder).where(
+            DirectOrder.id.in_(direct),scope(DirectOrder.line_id)).options(
+            joinedload(DirectOrder.bom),joinedload(DirectOrder.item).joinedload(Item.uom),joinedload(DirectOrder.line))))
+    return [found[k] for k in keys if k in found]
+
+
 def _customers(works):
-    ids = {w.po_id for w in works}
+    ids = {w.po_id for w in works if w is not None}
     return dict(db.session.execute(select(Customer.purchase_order_id, Customer.customer_order_reference)
                                    .where(Customer.purchase_order_id.in_(ids))).all()) if ids else {}
 
 
-def _search(q, term):
+def _search(q, term, additional=False):
     if not term:
         return q
     oid = term.upper().removeprefix('PRD-')
-    return q.where(or_(Item.item_name.icontains(term,autoescape=True), Item.item_code.icontains(term,autoescape=True),
+    return q.where(or_(additional, Item.item_name.icontains(term,autoescape=True), Item.item_code.icontains(term,autoescape=True),
         Work.item_line_reference.icontains(term,autoescape=True), Work.po_id.in_(select(Customer.purchase_order_id).where(
             Customer.customer_order_reference.icontains(term,autoescape=True))),
         Order.id == int(oid) if oid.isdecimal() and len(oid)<20 and int(oid)<2**63 else False))
@@ -54,7 +95,9 @@ def _search(q, term):
 def _row(o, refs=None):
     full = refs is None
     data = view._order_data(o,full)
-    if not full:
+    if isinstance(o, DirectOrder):
+        data['customerRef'] = 'Direct Production'
+    elif not full:
         data['customerRef'] = refs.get(o.work.po_id) or o.work.item_line_reference
     elif not data['customerRef']:
         data['customerRef'] = o.work.item_line_reference
@@ -85,6 +128,8 @@ def _batch_list(quality, line_id, term, newest, selected=None):
         key=term.upper().removeprefix('PRD-')
         q=q.where(or_(Batch.batch_number.icontains(term,autoescape=True),Item.item_name.icontains(term,autoescape=True),
             Item.item_code.icontains(term,autoescape=True),Batch.id.in_(refs),
+            Batch.direct_output.has(or_(('PRD-D' + cast(DirectOutput.order_id,String)).icontains(term,autoescape=True),
+                literal('Direct Production').icontains(term,autoescape=True))),
             Batch.production_order_id==int(key) if key.isdecimal() and len(key)<20 and int(key)<2**63 else False))
     left=Batch.produced_qty-Batch.released_qty-Batch.rejected_qty
     count,total=db.session.execute(q.with_only_columns(func.count(Batch.id),func.coalesce(func.sum(left),0)).where(left>0)).one()
@@ -101,7 +146,7 @@ def _batch_list(quality, line_id, term, newest, selected=None):
     rows=view._batch_page(p.items)
     refs=_customers(a.work for b in p.items for a in b.allocations)
     for r,b in zip(rows,p.items):
-        r['customerRef']=' · '.join(dict.fromkeys(refs.get(a.work.po_id) or a.work.item_line_reference for a in b.allocations))
+        r['customerRef']='Direct Production' if b.direct_output else ' · '.join(dict.fromkeys(refs.get(a.work.po_id) or a.work.item_line_reference for a in b.allocations))
         r['qa']['checks']=[dict(name=c.name,status=ops.inspection_state(c)) for c in b.checks]
     detail=None
     if quality:
@@ -124,23 +169,26 @@ def page_data(mode, selected=None):
     require('production')
     lines=list(db.session.scalars(select(Line).where(Line.active,scope(Line.id)).order_by(Line.name)))
     sel=selected or request.args.get('order_id') or request.args.get('selected')
-    order=runs._order(sel) if sel else None
+    order=_get(sel) if sel else None
     lid=order.line_id if order else request.args.get('line_id',type=int) or (lines[0].id if lines else None)
     if lid and lid not in [l.id for l in lines]:abort(403)
     panel=request.args.get('panel','queue')
     if panel not in ('queue','history','materials','batches'):abort(400)
-    q=_order_query()
-    counts={k:(n,live,stop) for k,n,live,stop in db.session.execute(q.with_only_columns(Order.line_id,
-        func.count().filter(_queue()),func.count().filter(_live()),func.count().filter(_live() & Order.clock_stop.is_not(None)))
-        .group_by(Order.line_id))}
-    q=q.where(Order.line_id==lid)
-    running=db.session.scalar(q.where(_live()))
-    next_order=db.session.scalar(q.where(_queue()).order_by(_sort(),Order.id).limit(1))
+    c = _queue_rows()
+    counts={k:(n,live,stop) for k,n,live,stop in db.session.execute(select(c.line_id,
+        func.count().filter(_queue(c)),func.count().filter(_live(c)),func.count().filter(_live(c) & c.clock_stop.is_not(None)))
+        .group_by(c.line_id))}
+    q=select(c.key).where(c.line_id==lid)
+    active=db.session.scalar(q.where(_live(c)))
+    waiting=db.session.scalar(q.where(_queue(c)).order_by(_sort(c),c.id,c.key).limit(1))
+    running = _get(active) if active else None
+    next_order = _get(waiting) if waiting else None
     focus=running or next_order
     quality=can(ops.QA)
     pending=Batch.produced_qty>Batch.released_qty+Batch.rejected_qty
     result=dict(mode=mode,quality=quality,production=True,line=str(lid or ''),panel=panel,
         lines=[dict(id=str(l.id),name=l.name,counts=counts.get(l.id,(0,0,0))) for l in lines],
+        directAllowed=bool(lid and can('production',edit=True,line_id=lid)),
         editable=bool(lid and runs.can_book_production(lid)),queueCount=sum(counts.get(lid,(0,0,0))[:2]),
         batchCount=db.session.scalar(select(func.count(Batch.id)).where(ops.visible_batches('production'),Batch.line_id==lid,
           ~Batch.is_run,Batch.status=='COMPLETED',Batch.produced_qty>0)),
@@ -152,13 +200,16 @@ def page_data(mode, selected=None):
         batches=_batch_list(False,lid,term,not newest)
         result.update(rows=batches['rows'],pager=batches['pager'])
     else:
-        q=_search(q,term)
+        if term:
+            c=_queue_rows(term)
+            q=select(c.key).where(c.line_id==lid)
         if panel=='history':
-            q=q.where(Order.status!='PENDING').order_by(Order.id.asc() if newest else Order.id.desc())
+            q=q.where(c.status!='PENDING').order_by(c.created_at if newest else c.created_at.desc(),c.id,c.key)
         else:
-            q=q.where(_queue() | _live()).order_by(_live().desc(),_sort().desc() if newest else _sort(),
-                Order.id.desc() if newest else Order.id)
+            q=q.where(_queue(c) | _live(c)).order_by(_live(c).desc(),_sort(c).desc() if newest else _sort(c),
+                c.id.desc() if newest else c.id, c.key)
         p=_paginate(q)
+        p.items=_hydrate(p.items)
         refs=_customers(o.work for o in p.items)
         result.update(rows=[_row(o,refs) for o in p.items],pager=view._pagination(p))
     return result
@@ -172,7 +223,7 @@ def studio(mode, selected):
 @bp.get('/production/studio/<mode>')
 def studio_read(mode):
     if mode=='order':
-        return jsonify(_row(runs._order(request.args.get('id'))))
+        return jsonify(_row(_get(request.args.get('id'))))
     if mode in ('production','quality'):
         return jsonify(page_data(mode))
     if mode not in ('eligible','waiting'):abort(404)
@@ -181,7 +232,9 @@ def studio_read(mode):
     require('production',edit=True,line_id=lid)
     term=request.args.get('q','').strip()[:120]
     if mode=='waiting':
-        p=_paginate(_search(_order_query().where(Order.line_id==lid,_queue()),term).order_by(_sort(),Order.id),30)
+        c=_queue_rows(term)
+        p=_paginate(select(c.key).where(c.line_id==lid,_queue(c)).order_by(_sort(c),c.id,c.key),30)
+        p.items=_hydrate(p.items)
         refs=_customers(o.work for o in p.items)
         return jsonify(rows=[_row(o,refs) for o in p.items],pager=view._pagination(p))
     q=select(Schedule).join(Work,Work.id==Schedule.work_id).join(Item,Item.id==Work.item_id).where(
@@ -205,7 +258,7 @@ def studio_read(mode):
 
 
 def _locked(key, rev):
-    order=runs._order(key, True)
+    order=_get(key, True)
     if order.revision!=ops._whole(rev,minimum=1):
         raise ValueError('The production order changed. Refresh before continuing.')
     return order
@@ -214,10 +267,10 @@ def _locked(key, rev):
 def _change(o, verb, reason=''):
     now=utcnow()
     run=db.session.scalar(select(Batch).where(Batch.id==o.run_batch_id,Batch.is_run,
-        Batch.production_order_id==o.id).with_for_update())
+        Batch.production_order_id==(None if isinstance(o,DirectOrder) else o.id)).with_for_update())
     if not run or o.status!='RUNNING':
         raise ValueError('Select an unfinished production run.')
-    work=work_for(o.work_id,True)
+    work=runs._run_source(o)
     before=dict(state=run.status,queued=bool(o.parked_at))
     if verb in ('pause','return'):
         if o.parked_at or (verb=='pause' and run.status!='RUNNING'):
@@ -234,7 +287,7 @@ def _change(o, verb, reason=''):
     elif verb=='resume':
         if not o.parked_at and run.status!='PAUSED':
             raise ValueError('The line state changed.')
-        if work.status!='CONFIRMED' or work.error or not work.item.is_active or not work.line.active:
+        if (o.work_id and (work.status!='CONFIRMED' or work.error)) or not work.item.is_active or not work.line.active:
             raise ValueError('Review the work order before resuming.')
         if db.session.scalar(select(Batch.id).where(Batch.line_id==o.line_id,Batch.id!=run.id,
                 Batch.status.in_(['RUNNING','PAUSED'])).limit(1)):
@@ -327,8 +380,8 @@ def studio_write():
                 raise ValueError('The selected order has already started.')
             if data.get('outgoing'):
                 prior=_locked(data['outgoing'],data.get('outgoing_revision'))
-                if prior.line_id!=o.line_id or prior.id==o.id:abort(403)
-                _change(prior,'return','Switch to PRD-'+str(o.id))
+                if prior.line_id!=o.line_id or runs._key(prior)==runs._key(o):abort(403)
+                _change(prior,'return','Switch to PRD-'+runs._key(o))
             if o.parked_at:
                 _change(o,'resume',reason)
             else:
@@ -348,17 +401,18 @@ def studio_write():
             else:
                 c=runs._complete(o,data)
                 db.session.flush()
+                recorded = Batch.direct_output.has(DirectOutput.completion_id==c.id) if isinstance(o,DirectOrder) else Batch.completion_id==c.id
                 result['batches']=[dict(id=str(b.id),batch=b.batch_number,qty=b.produced_qty,location='FG-QUARANTINE')
-                    for b in db.session.scalars(select(Batch).where(Batch.completion_id==c.id,Batch.produced_qty>0).order_by(Batch.id))]
+                    for b in db.session.scalars(select(Batch).where(recorded,Batch.produced_qty>0).order_by(Batch.id))]
                 if data.get('park') and o.remaining:
                     _change(o,'return',reason)
         elif verb=='cancel' and o.status=='PENDING':
             runs._cancel(o,data)
         else:abort(400)
-        if verb in ('complete','cancel','start'):
+        if o.work_id and verb in ('complete','cancel','start'):
             from .sales import sync_sales_quantities
             sync_sales_quantities([o.work_id])
-        result.update(id=str(o.id),revision=o.revision)
+        result.update(id=runs._key(o),revision=o.revision)
     db.session.commit()
     return jsonify(ok=True,**result)
 

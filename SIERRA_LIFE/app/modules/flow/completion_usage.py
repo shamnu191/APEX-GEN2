@@ -13,8 +13,8 @@ from ...extensions import db
 from . import materials
 from .common import audit
 from .material_inventory import free_quantity
-from .material_models import MaterialUsage, RawLot
-from .production_order_models import CompletionMaterial, ProductionBooking, ProductionConsumption
+from .material_models import MaterialUsage as SalesUsage, RawLot
+from . import production_order_models as sales, direct_models as direct
 from .usage_units import options
 
 SCALE = D('.000000001')
@@ -39,7 +39,12 @@ def _record(order, completion, entries, *, final, reason):
     """Record increments for this completion, retaining cumulative source totals."""
     from .production import _whole
     materials._lock()
-    used = materials._used(order.run_batch_id)
+    standalone = isinstance(order, direct.DirectOrder)
+    MaterialUsage = direct.DirectUsage if standalone else SalesUsage
+    ProductionBooking = direct.DirectBooking if standalone else sales.ProductionBooking
+    ProductionConsumption = direct.DirectConsumption if standalone else sales.ProductionConsumption
+    CompletionMaterial = direct.DirectCompletionMaterial if standalone else sales.CompletionMaterial
+    used = materials._used(order.run_batch_id, usage_model=MaterialUsage)
     grouped = defaultdict(list)
     for row in used:
         grouped[row[0].material_id].append(row)
@@ -122,7 +127,7 @@ def _record(order, completion, entries, *, final, reason):
                 consumed=0, returned=0, loss=0, settled=False)
             db.session.add(usage)
             sources.append((usage, lot, pos, rec, loc, wh))
-        materials.movement(pos, rec, -qty, 'RAW_ISSUE', reason, f'Production {order.id} completion {completion.id}')
+        materials.movement(pos, rec, -qty, 'RAW_ISSUE', reason, f'Production {order.key if standalone else order.id} completion {completion.id}')
         db.session.flush([usage])
         audit('Additional completion material issued', usage, after={'issued_extra': str(qty),
             'completion_id': str(completion.id), 'lot_id': str(lid), 'position_id': str(pos.id),
@@ -147,7 +152,7 @@ def _record(order, completion, entries, *, final, reason):
             before = materials._snapshot(usage, 'issued consumed returned loss settled')
             if returned:
                 materials.movement(pos, rec, returned, 'RAW_RETURN', reason or 'Unused production material returned',
-                    f'Production {order.id} completion {completion.id}')
+                    f'Production {order.key if standalone else order.id} completion {completion.id}')
             usage.consumed += consumed
             usage.returned += returned
             usage.loss += loss

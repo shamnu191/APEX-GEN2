@@ -4,7 +4,7 @@ from datetime import date,datetime,time,timedelta
 from zoneinfo import ZoneInfo
 from flask import current_app
 from sqlalchemy import and_,case,func,literal,or_,select
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, joinedload
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.models import User
 from SIERRA_HEALTHCARE.app.core.timezone import business_today,format_business_datetime
@@ -135,7 +135,29 @@ def details(user,item_id,f,*,session=None,include_history=True):
     summary=session.execute(item_statement(user,f,item_ids=[item_id])).mappings().first()
     if summary is None:raise PermissionError('Item has no active references in your authorized report scope.')
     booking_query=booking_statement(user,f,item_ids=[item_id]).subquery('report_item_bookings')
-    bookings=list(session.execute(select(booking_query).where(booking_query.c.item_id==item_id).order_by(booking_query.c.created_at.desc(),booking_query.c.id)).mappings())
+    visible = select(booking_query, L.facility_name).outerjoin(
+        L, L.id == booking_query.c.operations_entry_id).where(booking_query.c.item_id == item_id)
+    # Keep the physical item counters unchanged. Include a pending line without
+    # sources only within an already visible item and outside warehouse filters.
+    if not f.get('warehouse_id') and f['kind'] != 'holdings':
+        state = func.coalesce(ASNBooking.status, 'Awaiting Delivery')
+        pending = (select(literal('booking'), B.id, B.item_id, B.booking_header_id,
+                          B.booking_ref, B.operations_entry_id, B.created_by, B.created_at,
+                          B.delivery_date, O.external_po_number, L.line_number, ASNBooking.asn_number,
+                          state, B.booked_qty, literal(0), L.facility_name)
+                   .join(L, L.id == B.operations_entry_id).join(O, O.id == L.operations_order_id)
+                   .outerjoin(ASNBooking, ASNBooking.id == B.booking_header_id)
+                   .where(B.item_id == item_id, B.status == 'AWAITING_DELIVERY',
+                          B.fulfillment_mode == 'NORMAL', state.in_(('New','Approved','Awaiting Delivery')),
+                          ~select(A.id).where(A.operations_booking_id == B.id, A.status == 'ACTIVE').exists()))
+        guard = operations_line_scope_predicate(user)
+        if guard is not None:
+            pending = pending.where(guard)
+        if f['status'] != 'All Active':
+            pending = pending.where(state == f['status'])
+        visible = visible.union_all(dated(pending, B.created_at, f))
+    lines = visible.subquery('report_booking_breakdown')
+    bookings = list(session.execute(select(lines).order_by(lines.c.created_at.desc(), lines.c.id)).mappings())
     hs=holding_statement(user,f,item_ids=[item_id]).subquery('report_detail_holds')
     old_location=aliased(Location)
     holds=list(session.execute(select(hs,InventoryReceipt.batch,InventoryReceipt.mfg_date,InventoryReceipt.exp_date,
@@ -151,6 +173,7 @@ def details(user,item_id,f,*,session=None,include_history=True):
     positions=position_statement(user,f,item_ids=[item_id]).subquery('report_detail_positions')
     sources=defaultdict(list)
     for row in session.execute(select(positions,InventoryReceipt,Location,Item.item_name.label('source_item'),Item.item_code.label('source_code'))
+        .options(joinedload(Location.warehouse))
         .join(InventoryReceipt,InventoryReceipt.id==positions.c.receipt_id).join(Item,Item.id==positions.c.item_id)
         .join(Location,Location.id==positions.c.location_id).where(positions.c.item_id==item_id).order_by(positions.c.position_id)):
         lot,loc=row._mapping[InventoryReceipt],row._mapping[Location]
@@ -162,8 +185,8 @@ def details(user,item_id,f,*,session=None,include_history=True):
         key=('asn' if row.asn_number else row.kind,row.booking_header_id or row.id)
         group=grouped.setdefault(key,{'id':str(row.booking_header_id or row.id),'reference':row.asn_number or row.booking_ref,
             'booked':0,'allocated':0,'status':row.display_status,'creators':set(),'dates':[], 'lines':[]})
-        child={'booking_id':str(row.id),'booking_reference':row.booking_ref,'po':row.po_number,'line':row.line_number,
-            'booked':int(row.booked_qty),'allocated':sum(s['quantity'] for s in sources[(row.kind,row.id)]),
+        child={'kind':row.kind,'booking_id':str(row.id),'booking_reference':row.booking_ref,'po':row.po_number,'line':row.line_number,
+            'facility':row.facility_name or '—','booked':int(row.committed_qty),'allocated':sum(s['quantity'] for s in sources[(row.kind,row.id)]),
             'sources':sources[(row.kind,row.id)],'delivery_date':row.delivery_date,'status':row.display_status,
             'creator':identity_name(users,row.created_by),'created_at':format_business_datetime(row.created_at)}
         group['lines'].append(child);group['booked']+=child['booked'];group['allocated']+=child['allocated']

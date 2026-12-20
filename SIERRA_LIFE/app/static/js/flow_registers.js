@@ -103,7 +103,8 @@
       !el.matches('[type=hidden],button')&&(!el.matches('select')||el.selectedIndex>0)).length;
     byId('ff-filters-count').textContent=count?'('+count+')':'';
     const next=doc.querySelector('#ff-export-finished,#ff-export-raw');
-    const existing=root.querySelector('#ff-export-finished,#ff-export-raw');
+    const existing=document.querySelector('#ff-export-finished,#ff-export-raw');
+    if(existing&&next){existing.replaceWith(next);return;}
     if(existing)existing.remove();
     if(next)root.querySelector('#ff-master-grid').closest('.ff-register').querySelector('.ff-register-head').append(next);
   }
@@ -143,6 +144,7 @@
     selection();
     if(paging){
       history.replaceState(history.state,'',url);
+      window.ApexAppliedReports?.commit(url);
       const size=current.querySelector('.ff-pager [name=size]')?.value;
       if(size)root.querySelectorAll('#ff-control-panels input[name=size]').forEach(el=>el.value=size);
     }

@@ -27,6 +27,7 @@
 <div class="aurora-workspace">
 <header class="aw-request-head"><div><h1>{{ delivery_request.request_ref }}</h1>{{ lifecycle_badge(delivery_request) }}<p>{{ delivery_request.request_type_label }}</p></div><div class="aw-actions">{% if offer %}<a class="btn btn-secondary" href="{{ url_for('delivery_requests.operations_request_po_summary_pdf',request_id=delivery_request.request.id) }}">Summary PDF ↓</a>{% endif %}<a class="btn btn-secondary" href="#requestMessages">Messages &amp; History</a></div></header>
 {% include 'delivery_requests/_request_summary_0202.html' %}
+{% include 'delivery_requests/_booking_reviews.html' %}
 
 {% set warehouse_rejection_pdf_url = url_for('delivery_requests.warehouse_rejection_pdf', request_id=delivery_request.request.id) %}
 {% include 'delivery_requests/_warehouse_rejection_details.html' %}

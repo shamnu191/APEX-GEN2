@@ -1355,17 +1355,68 @@
     if(!value.startsWith('error.'))return '';
     try{let raw=value.slice(6).replace(/-/g,'+').replace(/_/g,'/');while(raw.length%4)raw+='=';return decodeURIComponent(escape(atob(raw)));}catch(_){return 'Excel export failed on the server.';}
   };
-  // Never submit current form controls. The server-rendered link represents
-  // the last successful query, including module-specific status / tab defaults.
+  // Each live frame owns its most recently *rendered* list query. A pending
+  // search, lazy preview or replacement history entry cannot change that query.
+  const paging=new Set(['page','page_size','size','po_page','invoice_page','invoice_item_page','item_page','line_page','per_page','queue_page','offset','cursor','limit']);
+  const transient=new Set(['_erp_download_token','_facets','_smart','_facet_fields','_partial','fragment','csv_job','csv_status','_workspace','workspace','origin_workspace','queue_selected','selected','schedule_selected','selected_invoice','open_booking','csrf_token','cache_bust','open_task','preview','_ts','download','export','export_scope','scope','format','dataset','mode']);
+  const cleanURL=url=>{const u=new URL(url,location.href);for(const key of paging)u.searchParams.delete(key);return u;};
+  let appliedPage=cleanURL(location.href);
+  let reportMap=new Map();
+  const reportLinks='a[data-apex-list-report]';
+  const snapshot=(root,page)=>{
+    const next=new Map();
+    for(const link of root.querySelectorAll(reportLinks)){
+      if(!link.hasAttribute('href')||link.dataset.reportUnavailable)continue;
+      const url=cleanURL(new URL(link.getAttribute('href'),page));
+      if(url.origin!==location.origin)continue;
+      next.set(link.dataset.apexListReport,{url,full:link.getAttribute('data-full-export-url')});
+    }
+    return next;
+  };
+  const commit=(url,root=document)=>{
+    const page=cleanURL(url);
+    if(page.origin!==location.origin||page.pathname!==appliedPage.pathname)return;
+    reportMap=snapshot(root,page);appliedPage=page;
+  };
+  const fail=()=>{notifyError('The export could not be matched to these results. Apply Search again.');return null;};
   const appliedFile=link=>{
-    const file=new URL(link.href,location.href);
-    if(link.dataset.apexListReport){
-      const applied=new URL(location.href).searchParams;
-      for(const key of ['queue_order','action_required'])if(applied.has(key))file.searchParams.set(key,applied.get(key));
-      for(const key of ['page','po_page','invoice_page','item_page','per_page'])file.searchParams.delete(key);
+    if(!link?.getAttribute('href')||link.dataset.reportUnavailable)return fail();
+    const report=link.dataset.apexListReport;
+    const current=reportMap.get(report);
+    if(report&&!current)return fail();
+    const file=cleanURL(current?.url||link.href);
+    if(file.origin!==location.origin)return fail();
+    if(report){
+      // Keep server-owned route switches and defaults. Restore all applied
+      // criteria, including repeated values dropped by a template mapping.
+      const p=appliedPage.searchParams;
+      for(const key of new Set(p.keys())){
+        if(paging.has(key)||transient.has(key)||key.startsWith('_'))continue;
+        const values=p.getAll(key);
+        if(!values.some(Boolean)&&!file.searchParams.has(key))continue;
+        if(values.length===1&&file.searchParams.has(key)&&file.searchParams.get(key)!==''
+           &&key!=='action_required'&&key!=='queue_order')continue;
+        file.searchParams.delete(key);
+        for(const v of values)file.searchParams.append(key,v);
+      }
+      if(file.searchParams.get('scope')==='full'||file.searchParams.get('export_scope')==='full')return fail();
     }
     return file.href;
   };
+  window.ApexAppliedReports=Object.freeze({commit,search:()=>new URLSearchParams(appliedPage.search)});
+  // Capture before handlers detach toolbar links. Publish replacements only
+  // after the matching response passes the workspace and request checks.
+  commit(location.href);
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>{
+    if(!reportMap.size)commit(location.href);
+  },{once:true});
+  document.addEventListener('click',event=>{
+    const link=event.target.closest?.(reportLinks);
+    if(!link)return;
+    const href=appliedFile(link);
+    if(!href){event.preventDefault();event.stopImmediatePropagation();return;}
+    link.href=href;
+  },true);
   document.addEventListener('click',event=>{
     if(event.target.closest('a[data-report-unavailable]')){
       event.preventDefault();event.stopImmediatePropagation();
@@ -1557,6 +1608,7 @@
   };
   const stripFilters=url=>{try{const u=new URL(url,location.href);u.search='';return u.toString();}catch(_){return url;}};
   const choose=({filtered,full,filteredDescription,fullDescription,trigger,csv=false,datasets}={})=>{
+    if(!filtered)return Promise.resolve(false);
     const focusTarget=trigger instanceof HTMLElement?trigger:document.activeElement;
     const m=ensureModal();if(isOpen())close(false);
     generation+=1;returnFocus=focusTarget;filteredUrl=filtered||'';fullUrl=full||stripFilters(filteredUrl);
@@ -1588,7 +1640,7 @@
     if(!link||link.hasAttribute('download')||link.target==='_blank')return;
     const label=(link.textContent||'').trim().toLowerCase();
     if(!link.hasAttribute('data-excel-export-choice')&&!label.includes('export'))return;
-    event.preventDefault();choose({filtered:window.erpFileDownload.appliedFile(link),full:link.dataset.fullExportUrl||stripFilters(link.href),filteredDescription:link.dataset.exportFilteredDescription,fullDescription:link.dataset.exportFullDescription,trigger:link});
+    event.preventDefault();const filtered=window.erpFileDownload.appliedFile(link);if(!filtered)return;choose({filtered,full:link.dataset.fullExportUrl||stripFilters(link.href),filteredDescription:link.dataset.exportFilteredDescription,fullDescription:link.dataset.exportFullDescription,trigger:link});
   });
 })();
 

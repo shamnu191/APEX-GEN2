@@ -512,3 +512,24 @@ class OperationsBatchAllocationLine(db.Model):
     inventory_receipt = relationship("InventoryReceipt")
     inventory_allocation = relationship("InventoryReceiptLocation")
     location = relationship("Location")
+
+class BookingQuantityReview(db.Model):
+    """Non-binding amendment until the original requester accepts it."""
+    __tablename__ = 'booking_quantity_reviews'
+    __table_args__ = (
+        UniqueConstraint('pending_booking_id',name='uq_booking_qty_pending'),
+        Index('ix_booking_qty_request','request_id','status'),
+    )
+    pending_booking_id = db.Column(BigInteger, ForeignKey('operations_bookings.id'))
+    id = db.Column(BigInteger, Identity(), primary_key=True)
+    booking_id = db.Column(BigInteger, ForeignKey('operations_bookings.id'), nullable=False)
+    request_id = db.Column(BigInteger, ForeignKey('delivery_requests.id'), nullable=False)
+    actor_id = db.Column(BigInteger, ForeignKey('users.id'), nullable=False)
+    decided_by = db.Column(BigInteger, ForeignKey('users.id'))
+    before_qty = db.Column(BigInteger, nullable=False)
+    after_qty = db.Column(BigInteger, nullable=False)
+    payload = db.Column(db.JSON, nullable=False)
+    status = db.Column(String(12), nullable=False)
+    created_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow)
+    decided_at = db.Column(DateTime(timezone=True))
+

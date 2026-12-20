@@ -1,0 +1,12 @@
+{% for revision, item, reference in quantity_reviews|default([]) %}
+<section id="bookingReview-{{ revision.id }}" class="bq-review" data-booking-review="{{ url_for('operations.booking_quantity_decision', review_id=revision.id) }}">
+  <strong>Review Booked Qty · {{ reference }} · {{ item }}</strong>
+  <p>{{ revision.before_qty }} → {{ revision.after_qty }} · {{ revision.payload.reason }}</p>
+  {% for row in revision.payload.positions %}<div>{{ row.batch }} · {{ row.location }} · {{ row.reserved }} → {{ row.after }}</div>{% endfor %}
+  <div class="bq-review-actions">
+    <button id="bookingReviewReject-{{ revision.id }}" type="button" class="btn btn-secondary btn-small" data-booking-decision="REJECT">Reject</button>
+    <button id="bookingReviewApprove-{{ revision.id }}" type="button" class="btn btn-primary btn-small" data-booking-decision="APPROVE">Approve change</button>
+  </div>
+  <p role="alert" hidden></p>
+</section>
+{% endfor %}

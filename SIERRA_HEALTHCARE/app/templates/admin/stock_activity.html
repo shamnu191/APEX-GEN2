@@ -8,7 +8,7 @@
     <span class="phase-tag">STOCK HISTORY</span>
     <div><h2>Stock Activity</h2><p>Complete inventory movement and adjustment history with source traceability and audit context.</p></div>
   </div>
-  <a data-excel-export-choice class="btn btn-secondary" href="{{ url_for('admin.export_stock_activity', q=q, activity=activity_filter) }}">Export Excel</a>
+  <a data-apex-list-report="admin.export_stock_activity" data-excel-export-choice class="btn btn-secondary" href="{{ url_for('admin.export_stock_activity', q=q, activity=activity_filter) }}">Export Excel</a>
 </section>
 
 <section class="panel items-panel" id="stockActivityPanel">

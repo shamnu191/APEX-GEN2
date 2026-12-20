@@ -283,12 +283,17 @@
   function paint(data,force=false,cached=false){
     if(!valid() || !data?.ok || !count(data.pending_count))return;
     context(data);
-    const {alerts:items,adjustments,samples,...minimal}=data;
+    const {alerts:items,adjustments,samples,changed_tasks,...minimal}=data;
     // A delayed count must not put acknowledged rows back in another tab.
     // Delivery alerts and operational events still have their own lifecycles.
     if (!summary?.as_of || (data.as_of || 0) >= summary.as_of) {
       const changed=summary && summary.revision!==data.revision;
       summary=minimal;
+      if (count(data.task_count)) {
+        window.apexInboxSummary={count:data.task_count,updated:data.task_updated};
+        window.dispatchEvent(new CustomEvent('apex:inbox-summary',{detail:{...window.apexInboxSummary,
+          ids:cached?[]:(changed_tasks||[]),force:!cached&&force,cached}}));
+      }
       const unseen=count(data.bell_count) ? data.bell_count : data.pending_count;
       badge.textContent=unseen.toLocaleString();
       badge.hidden=unseen===0;
@@ -423,6 +428,7 @@
   window.addEventListener('click', event => {
     if (event.target.closest?.('#notificationViewAll')) closePanel();
   }, true);
+  window.addEventListener('apex:inbox-open',()=>closePanel());
   bell.addEventListener('click',()=>{
     if(!panel.hidden){closePanel();return;}
     panel.hidden=false;
@@ -433,7 +439,7 @@
   $('apexCompactReminderClose').addEventListener('click',hideAlert);
   document.addEventListener('click',event=>{
     const link=event.target.closest('a[href]');
-    if(link && activeAction && !link.hasAttribute('data-action-filter-clear')){
+    if(link && activeAction && !link.closest('#apexTaskPanel') && !link.hasAttribute('data-action-filter-clear')){
       const target=url(link.href);
       if(target && localPath(target.pathname)===pagePath)link.href=scoped(target).href;
     }

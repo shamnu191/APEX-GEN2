@@ -2,6 +2,11 @@
   'use strict';
   if (window.ApexProductionForms) return;
   const byId=id=>document.getElementById(id);
+  byId('direct-line')?.addEventListener('change',event=>{
+    const review=byId('direct-review');
+    if(review)review.disabled=true;
+    event.target.form.requestSubmit();
+  });
   const tr=(en,ar)=>byId('ff')?.dir==='rtl'?ar:en;
   let serial=0;
   async function fragment(url) {

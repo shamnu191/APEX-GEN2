@@ -8,7 +8,7 @@
 <label>{{tr('Exact status or action','الحالة أو الإجراء')}}<input name="status" value="{{request.args.get('status','')}}"></label>
 <label>{{tr('Sort','الترتيب')}}<select name="sort"><option value="newest">{{tr('Newest','الأحدث')}}</option><option value="oldest" {{'selected' if request.args.get('sort')=='oldest'}}>{{tr('Oldest','الأقدم')}}</option></select></label>
 {% if kind=='orders' %}<label><input type="checkbox" name="late" value="1" {{'checked' if request.args.get('late')}}>{{tr('Late production','إنتاج متأخر')}}</label>{% endif %}
-<button class="ff-btn">{{tr('Search','بحث')}}</button><a href="{{download}}" class="ff-secondary">{{tr('Export Excel','تنزيل إكسل')}}</a></form>
+<button class="ff-btn">{{tr('Search','بحث')}}</button><a data-apex-list-report="flow.reports" href="{{download}}" class="ff-secondary">{{tr('Export Excel','تنزيل إكسل')}}</a></form>
 <div class="ff-toolbar"><h2>{{tr(*options[kind])}}</h2>{% if can(('materials','reports')) %}<a href="{{url_for('flow.materials')}}">{{tr('Requirements & shortages','الاحتياج والعجز')}}</a>{% endif %}
 {% if inventory_nav_permissions.view %}<a id="ff-report-inventory" href="{{url_for('inventory.inventory_summary')}}">{{tr('Inventory Summary','ملخص المخزون')}}</a>{% endif %}
 {% if can(('procurement','materials','reports')) %}<a href="{{url_for('flow.raw_supply')}}">{{tr('Pending & incoming supply','التوريد المعلق والوارد')}}</a>{% endif %}

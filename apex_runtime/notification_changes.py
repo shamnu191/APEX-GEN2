@@ -321,6 +321,22 @@ def install_change_capture(app):
                 if obj.__table__.name=='password_reset_requests' and snapshot.get('user_id') is not None:pending['roots']['access'].add(int(snapshot['user_id']))
             roots=_roots_from_changes(session,db,pending)
             if not roots and not pending['users']:return
+            if roots.get('task'):
+                # The general bell may have been cleared. Wake active participants
+                # and removed assignees independently, still in this transaction.
+                # PostgreSQL emits the opaque hints only after the outer commit.
+                changed = [int(row['id']) for row in pending['rows'].get('task_assignments', ())
+                           if row.get('id') is not None]
+                session.execute(text('''SELECT pg_notify('apex_actions_0337',
+                    concat('t:',uid,':',task_id,':',txid_current()))
+                    FROM (
+                        SELECT id AS task_id, created_by_user_id AS uid FROM tasks
+                        WHERE id = ANY(CAST(:ids AS bigint[]))
+                        UNION
+                        SELECT task_id, user_id FROM task_assignments
+                        WHERE task_id = ANY(CAST(:ids AS bigint[]))
+                        AND (removed_at IS NULL OR id = ANY(CAST(:changed AS bigint[])))
+                    ) recipients'''), dict(ids=sorted(roots['task']), changed=changed))
             if (defer_actions and workspace=='healthcare' and not pending['users']
                     and not roots.get('access') and not roots.get('task')):
                 pairs = sorted((root, int(pk)) for root, ids in roots.items() for pk in ids)

@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from flask import abort, jsonify, render_template, request, url_for
 from apex_runtime.workflow import safe_output
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, cast, String
 from sqlalchemy.orm import joinedload, selectinload
 
 from ...core.models import AuditEvent, User
@@ -27,7 +27,8 @@ from .master_models import ProductionLine
 from .material_models import RawLot
 from .models import Child, Work
 from .production_models import Batch, BatchAllocation, ProductionEvent, QualityCheck, QualityDecision
-from .production_order_models import ProductionBooking, ProductionOrder
+from .production_order_models import ProductionBooking as SalesBooking, ProductionOrder
+from .direct_models import DirectBooking, DirectOrder, DirectOutput, DirectUsage
 from .qa_models import QualityApproval, QualityApprovalPart
 
 
@@ -63,7 +64,7 @@ def _pagination(p):
 
 def _batch_options():
     parts = selectinload(Batch.allocations).joinedload(BatchAllocation.work)
-    return [joinedload(Batch.item).joinedload(Item.uom), joinedload(Batch.line),
+    return [joinedload(Batch.direct_output),joinedload(Batch.item).joinedload(Item.uom), joinedload(Batch.line),
             joinedload(Batch.location).joinedload(Location.warehouse),
             joinedload(Batch.released_position).joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
             joinedload(Batch.inventory_position).joinedload(InventoryReceiptLocation.receipt)
@@ -182,12 +183,17 @@ def _batch_data(b, full=False, approved=0):
                                    production=can('production', line_id=b.line_id)),
                   blockers=blockers,
                   qa=dict(since=_time(b.quarantine_at), held=bool(b.held), estimate=_date(b.expected_release_date)))
+    if b.direct_output:
+        key = 'D'+str(b.direct_output.order_id)
+        result.update(direct=True,productionId=key, productionRef='PRD-'+key,child=b.item.item_code,
+                      customerRef='Direct Production', allocationMode='direct',
+                      productionUrl=url_for('flow.production',order_id=key) if can('production',line_id=b.line_id) else None)
     if not full:
         return result
     customer = db.session.execute(select(LifeCustomer.name, LifeCustomerOrder.customer_order_reference)
         .join_from(LifeCustomerOrder, LifeCustomer, LifeCustomer.id == LifeCustomerOrder.customer_id)
         .where(LifeCustomerOrder.purchase_order_id.in_({w.po_id for w in works}))).all() if works else []
-    result['customerRef'] = ' · '.join(dict.fromkeys(x[1] for x in customer if x[1]))
+    result['customerRef'] = 'Direct Production' if b.direct_output else ' · '.join(dict.fromkeys(x[1] for x in customer if x[1]))
     result['customer'] = ' · '.join(dict.fromkeys(x[0] for x in customer if x[0]))
     result['allocations'] = [dict(id=str(a.id), reference=a.work.item_line_reference,
         line=str(getattr(a.work.po_line, 'line_number', '') or ''), produced=_number(a.produced_qty),
@@ -228,28 +234,33 @@ def _batch_data(b, full=False, approved=0):
 
 def _order_data(o, full=False):
     editable = can('production', edit=True, line_id=o.line_id)
-    result = dict(id=str(o.id), reference='PRD-' + str(o.id), item=o.work.item.item_name,
-        itemCode=o.work.item.item_code, child=o.work.item_line_reference,
-        customer='', customerRef='', line=o.line.name, lineId=str(o.line_id),
-        due=_date(o.schedule.due_date), unit=o.work.item.uom_display,
+    direct = isinstance(o, DirectOrder)
+    source = o if direct else o.work
+    key = o.key if direct else str(o.id)
+    result = dict(id=key, reference='PRD-' + key, item=source.item.item_name,
+        itemCode=source.item.item_code, child=("BOM "+str(o.bom.version)) if direct else o.work.item_line_reference,
+        customer='', customerRef='Direct Production' if direct else '', line=o.line.name, lineId=str(o.line_id),
+        due=None if direct else _date(o.schedule.due_date), unit=source.item.uom_display,
         qty=_number(o.qty), produced=_number(o.produced_qty), loss=_number(o.loss_qty),
         remaining=_number(o.remaining), status=o.status, started=_time(o.started_at),
         completed=_time(o.completed_at), created=_time(o.created_at), revision=o.revision,
-        actionUrl=url_for('flow.production_order', order_id=o.id), remarks=o.remarks or '',
-        salesUrl=url_for('operations.order_tracking',work_id=o.work_id), cancelQty=_number(o.remaining),
+        direct=direct, actionUrl=url_for('flow.direct_action' if direct else 'flow.production_order', order_id=o.id), remarks=o.remarks or '',
+        salesUrl=None if direct else url_for('operations.order_tracking',work_id=o.work_id), cancelQty=_number(o.remaining),
         permissions=dict(start=editable and o.status == 'PENDING', finish=editable and o.status == 'RUNNING',
             cancel=editable and o.status in ('PENDING','RUNNING'), correct=editable and o.status == 'RUNNING',
             extraIssue=editable and o.status == 'RUNNING', quality=can(ops.QA, line_id=o.line_id)))
     if not full:
         return result
-    customer = db.session.execute(select(LifeCustomer.name, LifeCustomerOrder.customer_order_reference)
+    customer = None if direct else db.session.execute(select(LifeCustomer.name, LifeCustomerOrder.customer_order_reference)
         .join_from(LifeCustomerOrder, LifeCustomer, LifeCustomer.id == LifeCustomerOrder.customer_id)
         .where(LifeCustomerOrder.purchase_order_id == o.work.po_id)).first()
     if customer:
         result.update(customer=customer[0], customerRef=customer[1] or '')
     result['requestKey'] = uuid4().hex
     result['today'] = ops.today().isoformat()
-    uses = materials._used(o.run_batch_id, lock=False) if o.run_batch_id else []
+    ProductionBooking = DirectBooking if direct else SalesBooking
+    from .production_orders import _usage
+    uses = materials._used(o.run_batch_id, lock=False, usage_model=_usage(o)) if o.run_batch_id else []
     from .usage_units import options
     units, _ = options([u for u, *_ in uses])
     bookings = list(db.session.scalars(select(ProductionBooking).where(ProductionBooking.order_id == o.id)
@@ -277,7 +288,7 @@ def _order_data(o, full=False):
         entry = totals.setdefault(row['materialId'], dict(id=row['materialId'],name=row['name'],
             uom=row['uom'],unitId=row['unitId'],units=row['units'],booked=Decimal(0),issued=Decimal(0),
             consumed=Decimal(0),returned=Decimal(0),loss=Decimal(0),remaining=Decimal(0),sources=[],
-            extraUrl=url_for('flow.production_extra_stock',order_id=o.id,material_id=row['materialId'])))
+            extraUrl=url_for('flow.direct_extra_stock' if direct else 'flow.production_extra_stock',order_id=o.id,material_id=row['materialId'])))
         for key in ('booked','issued','consumed','returned','loss','remaining'):
             entry[key]+=Decimal(row[key])
         if row.get('usageId'):entry['sources'].append(row)
@@ -285,7 +296,8 @@ def _order_data(o, full=False):
     result['materialTotals'] = [{**entry, **{key:_decimal(entry[key]) for key in
         ('booked','issued','consumed','returned','loss','remaining')}} for entry in totals.values()]
 
-    base = select(Batch).where(Batch.production_order_id == o.id, ~Batch.is_run)
+    linked = Batch.direct_output.has(DirectOutput.order_id == o.id) if direct else Batch.production_order_id == o.id
+    base = select(Batch).where(linked, ~Batch.is_run)
     bpager = db.paginate(base.options(*_batch_options()).order_by(Batch.id.desc()),
         page=max(1, request.args.get('batch_page', 1, type=int)),
         per_page=max(1, min(100, request.args.get('batch_size', 10, type=int))), error_out=False)
@@ -294,17 +306,17 @@ def _order_data(o, full=False):
     totals = db.session.execute(select(func.coalesce(func.sum(Batch.produced_qty), 0),
         func.coalesce(func.sum(Batch.produced_qty - Batch.released_qty - Batch.rejected_qty), 0),
         func.coalesce(func.sum(Batch.released_qty), 0), func.coalesce(func.sum(Batch.rejected_qty), 0))
-        .where(Batch.production_order_id == o.id, ~Batch.is_run)).one()
+        .where(linked, ~Batch.is_run)).one()
     result['qualityTotals'] = {k: _number(v) for k, v in zip(('produced', 'quarantine', 'released', 'rejected'), totals)}
-    result['qualityBatchId'] = _id(db.session.scalar(select(Batch.id).where(Batch.production_order_id == o.id,
+    result['qualityBatchId'] = _id(db.session.scalar(select(Batch.id).where(linked,
         ~Batch.is_run, Batch.produced_qty > 0).order_by(
             (Batch.produced_qty > Batch.released_qty + Batch.rejected_qty).desc(), Batch.id.desc()).limit(1)))
-    related_batches = select(Batch.id).where(Batch.production_order_id == o.id)
+    related_batches = select(Batch.id).where(linked)
     related_usages = [u.id for u, *_ in uses]
     audit_events = list(db.session.scalars(select(AuditEvent).where(AuditEvent.module == 'FactoryFlow', or_(
-        and_(AuditEvent.entity_type == 'flow_production_order', AuditEvent.entity_id == o.id),
+        and_(AuditEvent.entity_type == o.__tablename__, AuditEvent.entity_id == o.id),
         and_(AuditEvent.entity_type == 'flow_batch', AuditEvent.entity_id.in_(related_batches)),
-        and_(AuditEvent.entity_type == 'flow_material_usage', AuditEvent.entity_id.in_(related_usages))))
+        and_(AuditEvent.entity_type == _usage(o).__tablename__, AuditEvent.entity_id.in_(related_usages))))
         .options(joinedload(AuditEvent.actor)).order_by(AuditEvent.id.desc()).limit(50)))
     events = [dict(id='audit-' + str(e.id), title=e.action, time=_time(e.created_at),
         detail=(e.event_metadata or {}).get('reason') or e.summary, actor=actor_label(e.actor)) for e in audit_events]
@@ -321,34 +333,25 @@ def _order_data(o, full=False):
 
 def production_data(selected=None):
     require('production')
-    from .production_orders import _order
+    from .studio import _get, _hydrate, _queue_rows
     state = request.args.get('state', '')
     if state not in ('PENDING', 'RUNNING', 'COMPLETED', 'CANCELLED'):
         state = ''
     term = request.args.get('q', '').strip()[:120]
     sort = 'oldest' if request.args.get('sort') == 'oldest' else 'newest'
-    q = (select(ProductionOrder).join(Work, Work.id == ProductionOrder.work_id).join(Item, Item.id == Work.item_id)
-         .join(Child, Child.id == Work.child_id).join(ProductionLine, ProductionLine.id == ProductionOrder.line_id)
-         .where(work_scope()))
+    c = _queue_rows(term, line_search=True)
     line = request.args.get('line_id', type=int)
+    q = select(c.key)
     if line:
-        q = q.where(ProductionOrder.line_id == line)
-    if term:
-        criteria = [col.icontains(term, autoescape=True) for col in (Item.item_name, Item.item_code, Work.item_line_reference, ProductionLine.name)]
-        key = term.upper().removeprefix('PRD-')
-        if key.isdecimal() and len(key) <= 19 and int(key) < 2 ** 63:
-            criteria.append(ProductionOrder.id == int(key))
-        q = q.where(or_(*criteria))
-    sub = q.with_only_columns(ProductionOrder.id, ProductionOrder.status).subquery()
-    grouped = dict(db.session.execute(select(sub.c.status, func.count()).group_by(sub.c.status)).all())
+        q = q.where(c.line_id == line)
+    grouped = dict(db.session.execute(q.with_only_columns(c.status,func.count()).group_by(c.status)).all())
     counts = {k.lower(): int(grouped.get(k, 0)) for k in ('PENDING', 'RUNNING', 'COMPLETED', 'CANCELLED')}
     if state:
-        q = q.where(ProductionOrder.status == state)
-    rows = page(q.options(joinedload(ProductionOrder.work).joinedload(Work.item).joinedload(Item.uom),
-        joinedload(ProductionOrder.work).joinedload(Work.child), joinedload(ProductionOrder.line), joinedload(ProductionOrder.schedule))
-        .order_by(ProductionOrder.id.asc() if sort == 'oldest' else ProductionOrder.id.desc()))
+        q = q.where(c.status == state)
+    rows = page(q.order_by(c.created_at if sort == 'oldest' else c.created_at.desc(), c.id, c.key))
+    rows.items = _hydrate(rows.items)
     selected_id = selected or request.args.get('selected')
-    o = _order(selected_id) if selected_id else (rows.items[0] if rows.items else None)
+    o = _get(selected_id) if selected_id else (rows.items[0] if rows.items else None)
     lines = db.session.scalars(select(ProductionLine).where(scope(ProductionLine.id)).order_by(ProductionLine.name))
     return dict(rows=[_order_data(r) for r in rows.items], selected=_order_data(o, True) if o else None,
         pagination=_pagination(rows), counts=counts, lines=[dict(id=str(l.id), name=l.name) for l in lines],
@@ -370,7 +373,7 @@ def _quality_criteria(approved):
             (Batch.exp_date > ops.today()) & Item.is_active & active_storage & active_destination,
         RELEASED=Batch.released_qty > 0, REJECTED=Batch.rejected_qty > 0,
         PENDING=Batch.checks.any(QualityCheck.status == 'PENDING'), FAILED=Batch.checks.any(QualityCheck.status == 'FAILED'),
-        OPENING=Batch.slot_id.is_(None) & Batch.production_order_id.is_(None))
+        OPENING=Batch.slot_id.is_(None) & Batch.production_order_id.is_(None) & ~Batch.direct_output.has())
 
 
 def _quality_counts(ids, criteria, totals_by_batch, approved):
@@ -425,7 +428,8 @@ def quality_data(selected=None):
         parts = select(BatchAllocation.batch_id).join(Work, Work.id == BatchAllocation.work_id).join(Child, Child.id == Work.child_id)
         related = parts.where(Work.item_line_reference.icontains(term, autoescape=True))
         terms = [Item.item_name.icontains(term, autoescape=True), Item.item_code.icontains(term, autoescape=True),
-                 Batch.batch_number.icontains(term, autoescape=True), Batch.id.in_(related)]
+                 Batch.batch_number.icontains(term, autoescape=True), Batch.id.in_(related),
+                 Batch.direct_output.has(('PRD-D'+cast(DirectOutput.order_id,String)+' Direct Production').icontains(term,autoescape=True))]
         key = term.upper().removeprefix('PRD-')
         if key.isdecimal() and len(key) <= 19 and int(key) < 2 ** 63:
             terms.append(Batch.production_order_id == int(key))

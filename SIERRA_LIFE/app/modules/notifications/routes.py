@@ -353,6 +353,13 @@ def actions_summary_api():
         count_url=url_for("notifications.count_api"), feed_url=url_for("notifications.feed_api")), 410, {"Cache-Control": "no-store, private"}
 
 
+@bp.get("/api/task-inbox")
+@login_required
+def inbox_api():
+    from apex_runtime.task_inbox import page
+    return _action_response(lambda: page("life", current_user, request.args.get('before')))
+
+
 @bp.get("/api/count")
 @login_required
 def count_api():

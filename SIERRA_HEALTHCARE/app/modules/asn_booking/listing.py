@@ -16,7 +16,7 @@ from .models import RELEASED_STATES
 from .status import statuses_by_ids
 
 
-def card_payloads(user, headers, *, fields=None):
+def card_payloads(user, headers, *, fields=None, line_filters=None):
     headers = list(headers)
     ids = [header.id for header in headers]
     if not ids:
@@ -26,6 +26,11 @@ def card_payloads(user, headers, *, fields=None):
     fields = set(fields)
     visible = (select(Booking.id).join(Line, Line.id == Booking.operations_entry_id)
                .where(Booking.booking_header_id.in_(ids)))
+    if line_filters:
+        from .services import line_terms
+        terms = line_terms(**line_filters)
+        if terms:
+            visible = visible.join(Order, Order.id == Line.operations_order_id).where(*terms)
     scope = line_visibility_predicate(user)
     if scope is not None:
         visible = visible.where(scope)

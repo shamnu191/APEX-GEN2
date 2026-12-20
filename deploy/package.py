@@ -10,6 +10,33 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/_booking_reviews.html',
+    'SIERRA_HEALTHCARE/app/modules/operations/booking_amendments.py',
+    'SIERRA_HEALTHCARE/app/modules/tasks/cards.py',
+    'SIERRA_HEALTHCARE/app/static/css/asn_choices.css',
+    'SIERRA_HEALTHCARE/app/static/css/booking_quantity.css',
+    'SIERRA_HEALTHCARE/app/static/css/commitment_lines.css',
+    'SIERRA_HEALTHCARE/app/static/css/task_cards.css',
+    'SIERRA_HEALTHCARE/app/static/css/task_font.css',
+    'SIERRA_HEALTHCARE/app/static/css/task_inbox.css',
+    'SIERRA_HEALTHCARE/app/static/js/asn_choices.js',
+    'SIERRA_HEALTHCARE/app/static/js/booking_quantity.js',
+    'SIERRA_HEALTHCARE/app/static/js/task_cards.js',
+    'SIERRA_HEALTHCARE/app/static/js/task_inbox.js',
+    'SIERRA_HEALTHCARE/migrations/versions/20261220_0354_qty.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261220_0354_qty.py',
+    'SIERRA_LIFE/app/modules/flow/direct.py',
+    'SIERRA_LIFE/app/modules/flow/direct_models.py',
+    'SIERRA_LIFE/app/modules/flow/templates/flow/direct.html',
+    'SIERRA_LIFE/app/modules/tasks/cards.py',
+    'SIERRA_LIFE/app/static/css/task_cards.css',
+    'SIERRA_LIFE/app/static/css/task_font.css',
+    'SIERRA_LIFE/app/static/css/task_inbox.css',
+    'SIERRA_LIFE/app/static/js/task_cards.js',
+    'SIERRA_LIFE/app/static/js/task_inbox.js',
+    'SIERRA_LIFE/migrations_life/versions/life_0052_direct.py',
+    'apex_runtime/task_inbox.py',
+    'docs/RELEASE_0354.md',
     'docs/RELEASE_0353.md',
     'SIERRA_HEALTHCARE/app/modules/asn_booking/export.py',
     'SIERRA_HEALTHCARE/app/modules/asn_booking/routes.py',
@@ -149,9 +176,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0353_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0354_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0353_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0354_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

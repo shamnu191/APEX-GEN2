@@ -34,6 +34,8 @@ def normalize_assignee_ids(values) -> list[int]:
         user_id = int(text)
         if not 0 < user_id <= MAX_BIGINT:
             raise TaskValidationError("Select a valid ERP User from the search results.")
+        if user_id in result:
+            raise TaskValidationError("Each user may appear only once.")
         result.add(user_id)
         if len(result) > MAX_TASK_ASSIGNEES:
             raise TaskValidationError(f"A Task supports up to {MAX_TASK_ASSIGNEES} assigned users.")
@@ -89,3 +91,9 @@ def task_assignees_by_task(task_ids) -> dict[int, list[dict]]:
         result[row.task_id].append({"id": str(row.id), "username": row.username,
                                    "display_name": row.display_name or row.username})
     return result
+
+
+def eligible_ids(users):
+    from apex_runtime.user_access import central_access_states
+    states = central_access_states(users)
+    return {uid for uid, state in states.items() if state['healthcare']}

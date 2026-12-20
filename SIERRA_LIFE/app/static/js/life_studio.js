@@ -393,7 +393,7 @@ let returnId=null,startId=null,switchId=null;
 function returnOrder(){
  const o=live();if(!o)return;
  returnId=o.id;
- $('returnInfo').innerHTML=reviewCard(o)+`<div class="notice">${esc(o.customerRef)} will return to the end of the queue with <b>${nf(remaining(o))} pcs</b> remaining. ${o.draft?'Your draft will stay with this order. ':''}Existing batches and material balances stay with this PO. The line will be available for another order.</div>`;
+ $('returnInfo').innerHTML=reviewCard(o)+`<div class="notice">${esc(o.customerRef)} will return to the end of the queue with <b>${nf(remaining(o))} ${outputUnit(o)}</b> remaining. ${o.draft?'Your draft will stay with this order. ':''}Existing batches and material balances stay with this run. The line will be available for another order.</div>`;
  $('returnDialog').showModal()
 }
 function openStart(){
@@ -405,12 +405,13 @@ function openStart(){
  text('startTitle',(again?'Resume production on ':'Start production on ')+shortLine(line)+'?');
  text('startSubtitle',idTitle(o)+' · '+o.child+' · '+o.customerRef);
  $('switchNote').hidden=!prior&&!again;
- $('switchNote').innerHTML=(prior?`<div class="notice warning"><b>Switch from ${esc(prior.customerRef)}</b><br>Its ${nf(remaining(prior))} remaining pcs will return to the queue. ${prior.draft?'The saved draft stays with this PO.':''}</div>`:'')+(again?`<div class="notice"><b>${nf(remaining(o))} pcs to produce</b> · ${nf(o.produced)} produced · ${nf(o.loss)} waste. Existing materials will carry forward.</div>`:'');
+ $('switchNote').innerHTML=(prior?`<div class="notice warning"><b>Switch from ${esc(prior.customerRef)}</b><br>Its ${nf(remaining(prior))} remaining ${outputUnit(prior)} will return to the queue. ${prior.draft?'The saved draft stays with this run.':''}</div>`:'')+(again?`<div class="notice"><b>${nf(remaining(o))} ${outputUnit(o)} to produce</b> · ${nf(o.produced)} produced · ${nf(o.loss)} waste. Existing materials will carry forward.</div>`:'');
  qs('#startForm h3').textContent=again?'Issued material balances':'Reserved materials';
  qs('#startForm .dialog-body > .notice').hidden=again;
  $('startMaterials').innerHTML=again?table(['Material','Batch','Available on line','Unit'],o.materials.map(m=>[esc(m.name),esc(m.batch),nf(unreconciled(m)),esc(m.uom)])):materialTable(o);
  $('slotId').value=o.slot||'';$('startRemarks').value='';text('startError','');
- $('slotId').disabled=again;qs('#startForm .primary').textContent=(prior?'Switch & ':'Confirm ')+(again?'resume':'start');
+ $('slotId').closest('label').hidden=Boolean(o.direct);
+ $('slotId').disabled=again||Boolean(o.direct);qs('#startForm .primary').textContent=(prior?'Switch & ':'Confirm ')+(again?'resume':'start');
  $('startDialog').showModal()
 }
 const queueAfter=()=>qs('#afterChoice input[value="queue"]').checked;
@@ -470,13 +471,13 @@ function renderPanel(){
  if(sub==='output'){
  const q=o.batches.reduce((n,x)=>n+x.quarantine,0),rel=o.batches.reduce((n,x)=>n+x.released,0),rej=o.batches.reduce((n,x)=>n+x.rejected,0);
  data=!o.batches.length?'<div class="notice">No batches recorded for this order.</div>':table(['Batch number','MFG','EXP','Produced','Location','Quality status',''],o.batches.map(x=>[
- x.qty?`<button class="quiet" data-openq="${qBatchKey(o,x)}">${esc(x.batch)}</button>`:esc(x.batch),dateShort(x.mfg),dateShort(x.exp),nf(x.qty)+' pcs',esc(x.location),x.qty?qaMark(x):'No output',x.qty?`<button class="quiet" title="View batch in Quarantine & Quality" data-openq="${qBatchKey(o,x)}" aria-label="View quality record for ${esc(x.batch)}">${icon('right')}</button>`:''
+ x.qty?`<button class="quiet" data-openq="${qBatchKey(o,x)}">${esc(x.batch)}</button>`:esc(x.batch),dateShort(x.mfg),dateShort(x.exp),nf(x.qty)+' '+outputUnit(o),esc(x.location),x.qty?qaMark(x):'No output',x.qty?`<button class="quiet" title="View batch in Quarantine & Quality" data-openq="${qBatchKey(o,x)}" aria-label="View quality record for ${esc(x.batch)}">${icon('right')}</button>`:''
  ]))+`<div class="sumline"><span>${icon('shield')}${nf(q)} in quarantine &nbsp;·&nbsp; ${nf(rel)} released &nbsp;·&nbsp; ${nf(rej)} rejected</span>${o.batches.some(x=>x.qty)?`<button class="quiet" data-openq="${qBatchKey(o,o.batches.find(x=>x.quarantine)||o.batches.find(x=>x.qty))}">View quality ${icon('arrow')}</button>`:''}</div>`;
  }else if(sub==='materials'){
  data=pending?materialTable(o):o.status==='CANCELLED'?'<div class="notice">This booking was cancelled. Reserved materials were released.</div>':table(['Material / lot','Booked','Issued','Consumed','Returned','Waste','Open'],o.materials.map(m=>[esc(m.name)+`<small>${esc(m.batch)} · ${esc(m.uom)}</small>`,...[m.booked,m.issued,m.consumed,m.returned,m.loss,unreconciled(m)].map(nf)]))+(run?editMaterials(o):'');
  }else if(sub==='history')data=historyTable(b?b.qa.events:o.history);
  else if(sub==='details'){
- data=facts([['Production order','PRD-'+o.id],['Production line',o.line],['Customer',o.customer],['Customer PO',o.customerRef],['Sales order',o.child],['Delivery due',dateShort(o.due)],...(b?[['Batch',b.batch],['Storage location',b.location],['MFG',dateShort(b.mfg)],['EXP',dateShort(b.exp)],['Quarantine started',dateText(b.qa.since)],['Estimated release',b.qa.estimate?dateShort(b.qa.estimate):'—']]:[['Planned slot',o.slot||'—'],['Started',dateText(o.started)],['Finished',dateText(o.completed)],['Unit',o.unit]])]);
+ data=facts([['Production order','PRD-'+o.id],['Production line',o.line],...(o.direct?[['Source','Direct Production']]:[['Customer',o.customer],['Customer PO',o.customerRef],['Sales order',o.child]]),...(o.direct?[['Recipe',esc(o.child)]]:[['Delivery due',dateShort(o.due)]]),...(b?[['Batch',b.batch],['Storage location',b.location],['MFG',dateShort(b.mfg)],['EXP',dateShort(b.exp)],['Quarantine started',dateText(b.qa.since)],['Estimated release',b.qa.estimate?dateShort(b.qa.estimate):'—']]:[...(o.direct?[]:[['Planned slot',o.slot||'—']]),['Started',dateText(o.started)],['Finished',dateText(o.completed)],['Unit',o.unit]])]);
  if(pending&&o.editable)data+=`<details class="dangerzone"><summary>Cancel booking</summary><div class="usage-edit"><div class="flex"><input id="cancelReason" aria-label="Reason for cancellation" maxlength="2000" placeholder="Reason for cancellation"><button class="danger" id="cancelOrder">Cancel and release materials</button></div><span id="cancelError" class="error"></span></div></details>`;
  }else if(sub==='checks'){
  data=inspectionRows(b);
@@ -522,14 +523,15 @@ function packshot(o){
  const c=/Junior|Energy/.test(o.item)?'sun':/Plus|Low|Gluten/.test(o.item)?'lilac':/Infant|Nutrition/.test(o.item)?'blue':'jade';
  return `<span aria-hidden="true" class="pack ${c}"><i><b></b><em>SIERRA</em><s></s></i></span>`
 }
+const outputUnit=o=>o?.direct?esc(o.unit||'pcs'):'pcs';
 const idTitle=o=>o.id?'PRD-'+o.id:'Opening stock';
 function reviewCard(o){
- return `<div class="reviewCard">${packshot(o)}<div><b>${esc(o.item)}</b><small>${esc(o.line)} · Due ${dateShort(o.due)}</small></div><strong>${nf(o.qty)} <em>pcs</em></strong></div>`
+ return `<div class="reviewCard">${packshot(o)}<div><b>${esc(o.item)}</b><small>${esc(o.line)} · ${o.direct?'Direct Production':'Due '+dateShort(o.due)}</small></div><strong>${nf(o.qty)} <em>${outputUnit(o)}</em></strong></div>`
 }
 function machinePanel(o,next){
  const paused=o?.status==='PAUSED',running=!!o,mode=running?'running':'standby',v=visualData[mode],f=running?percent(o):0;
  model={o:o||{item:lineTitle(line),line:lineTitle(line),id:'—'},mode,title:lineTitle(line),elapsed:running};
- const kpi=(l,n,cls='')=>`<div class="reading ${cls}"><span>${l}</span><b>${nf(n)}<small>pcs</small></b></div>`;
+ const kpi=(l,n,cls='')=>`<div class="reading ${cls}"><span>${l}</span><b>${nf(n)}<small>${outputUnit(o)}</small></b></div>`;
  const stats=running?`<div class="meters">
     ${kpi('Planned',o.qty)}${kpi('Produced',o.produced,'made')}${kpi('Waste',o.loss,'scrap')}${kpi('Remaining',remaining(o))}
     <div class="readProgress" title="Produced plus waste divided by planned quantity"><div><span>Order progress</span><b>${Number(f.toFixed(1))}%</b></div><div class="rail"><i style="width:${o.produced*100/o.qty}%"></i><i style="width:${o.loss*100/o.qty}%"></i></div></div>
@@ -545,10 +547,10 @@ function controlPanel(r,next){
  const o=r||next;
  const row=(k,v)=>`<div><span>${k}</span><b>${v}</b></div>`;
  $('control').innerHTML=o?`<div class="cardLabel"><span class="eyebrow">${r?(r.status==='PAUSED'?'Paused order':'Current order'):'Next in queue'}</span><button class="quiet" data-open="${o.id}">${idTitle(o)} ${icon('arrowup')}</button></div>
-  <div class="bigProduct">${packshot(o)}<div><h2>${esc(o.item)}</h2><small>${!r&&o.started?nf(remaining(o))+' pcs remaining':nf(o.qty)+' pcs'} &nbsp;·&nbsp; ${esc(o.customer)}</small></div></div>
-  <div class="jobFacts">${row('Sales order',esc(o.child))}${row('Customer PO',esc(o.customerRef))}${row('Delivery due',dateShort(o.due))}${row('Materials',`<button class="quiet" data-open="${o.id}" data-tab="materials">${icon('ok')} ${o.started?'Issued':'Reserved'} ${icon('right')}</button>`)}</div>
+  <div class="bigProduct">${packshot(o)}<div><h2>${esc(o.item)}</h2><small>${!r&&o.started?nf(remaining(o))+' '+outputUnit(o)+' remaining':nf(o.qty)+' '+outputUnit(o)+''}${o.customer?' · '+esc(o.customer):''}</small></div></div>
+  <div class="jobFacts">${row(o.direct?'Recipe':'Sales order',esc(o.child))}${row(o.direct?'Source':'Customer PO',esc(o.customerRef))}${o.direct?'':row('Delivery due',dateShort(o.due))}${row('Materials',`<button class="quiet" data-open="${o.id}" data-tab="materials">${icon('ok')} ${o.started?'Issued':'Reserved'} ${icon('right')}</button>`)}</div>
   ${commands(r,next)}`:
-  `<div class="cardLabel"><span class="eyebrow">Next in queue</span></div><div class="noOrder"><span>${icon('tray')}</span><h2>No orders queued</h2><p>Choose an approved sales order to reserve materials for ${esc(shortLine(line))}.</p></div><div class="operate"><button class="primary" data-pickmode="add">${icon('plus')} Add to production</button></div>`;
+  `<div class="cardLabel"><span class="eyebrow">Next in queue</span></div><div class="noOrder"><span>${icon('tray')}</span><h2>No orders queued</h2><p>Choose a sales order or Direct Production to reserve materials for ${esc(shortLine(line))}.</p></div><div class="operate"><button class="primary" data-pickmode="add">${icon('plus')} Add to production</button></div>`;
 }
 function resetPanel(key='queue'){panel=key;query='';page=1;sortNew=false;filterStatus=''}
 function renderBench(){
@@ -565,13 +567,13 @@ function renderRows(){
  const arrow=(data,label='Details')=>`<button class="quiet edge" ${data}>${label} ${icon('right')}</button>`;
  $('records').classList.toggle('lineQueue',panel==='queue');
  if(panel==='queue'){
-  headers=['Product / order','Customer PO','Due date','Planned','Produced','Remaining','Status',''];
+  headers=['Product / order','Customer PO / source','Due date','Planned','Produced','Remaining','Status',''];
   const list=state.rows.map(x=>getOrder(x.id));
-  rows=list.map(x=>[product(x),`<b class="po">${esc(x.customerRef)}</b><small>${esc(x.child)}</small>`,dateShort(x.due),nf(x.qty),`<span>${nf(x.produced)}${x.loss?`<small>${nf(x.loss)} waste</small>`:''}</span>`,`<span><b>${nf(remaining(x))}</b> pcs</span>`,stateMark(x)+(x.draft?'<small class="savedTag">Draft saved</small>':''),rowAction(x,r)]);
+  rows=list.map(x=>[product(x),`<b class="po">${esc(x.customerRef)}</b><small>${esc(x.child)}</small>`,dateShort(x.due),nf(x.qty),`<span>${nf(x.produced)}${x.loss?`<small>${nf(x.loss)} waste</small>`:''}</span>`,`<span><b>${nf(remaining(x))}</b> ${outputUnit(x)}</span>`,stateMark(x)+(x.draft?'<small class="savedTag">Draft saved</small>':''),rowAction(x,r)]);
   empty=`<b>No orders waiting on ${esc(shortLine(line))}</b>`
  }else if(panel==='batches'){
-  headers=['Batch number','Product / order','Customer PO','Manufactured','Produced','Location','Quality status',''];
-  rows=batchRows().map(({o,b,key})=>[`<button class="quiet" data-openq="${key}">${esc(b.batch)}</button>`,product(o),esc(o.customerRef),dateShort(b.mfg),`<b>${nf(b.qty)}</b> pcs`,esc(b.location),qaMark(b),arrow(`data-openq="${key}"`,'Inspect')]);
+  headers=['Batch number','Product / order','Customer PO / source','Manufactured','Produced','Location','Quality status',''];
+  rows=batchRows().map(({o,b,key})=>[`<button class="quiet" data-openq="${key}">${esc(b.batch)}</button>`,product(o),esc(o.customerRef),dateShort(b.mfg),`<b>${nf(b.qty)}</b> ${outputUnit(o)}`,esc(b.location),qaMark(b),arrow(`data-openq="${key}"`,'Inspect')]);
   empty='No output batches on this line.'
  }else if(panel==='materials'){
   headers=['Material / lot','Production order','Reserved','Issued','Consumed','Unreconciled',''];
@@ -579,7 +581,7 @@ function renderRows(){
   empty='No materials assigned to this line.'
  }else{
   headers=['Product / order','Status','Started','Finished','Produced','Waste',''];
-  rows=state.rows.map(x=>getOrder(x.id)).map(x=>[product(x),stateMark(x),dateText(x.started),dateText(x.completed),nf(x.produced)+' pcs',nf(x.loss)+' pcs',arrow(`data-open="${x.id}" data-tab="history"`,'History')]);empty='No runs recorded on this line.'
+  rows=state.rows.map(x=>getOrder(x.id)).map(x=>[product(x),stateMark(x),dateText(x.started),dateText(x.completed),nf(x.produced)+' '+outputUnit(x),nf(x.loss)+' '+outputUnit(x),arrow(`data-open="${x.id}" data-tab="history"`,'History')]);empty='No runs recorded on this line.'
  }
  const needle=query.trim().toLowerCase();
  if(needle&&panel==='materials')rows=rows.filter(row=>row.join(' ').replace(/<[^>]*>/g,' ').toLowerCase().includes(needle));
@@ -599,18 +601,18 @@ function openPicker(mode,choose=null){pickRows.clear();pickPage=1;
  const add=mode==='add';
  text('pickLine',lineTitle(line)+'   /   '+(add?'Sales orders':'Queued orders'));
  text('pickTitle',add?'Add to production':'Start production');
- text('pickHint',add?'Select one or more POs to add to this line. Adding POs leaves any running or paused order unchanged.':'Select a PO to start or resume. Each order retains its previous batches and remaining quantity.');
+ text('pickHint',add?'Select one or more POs to add to this line. Adding POs leaves any running or paused order unchanged.':'Select a production order to start or resume. Each order retains its previous batches and remaining quantity.');
  $('pickQuery').value='';choices();$('picker').showModal();$('picker').scrollTop=0
 }
 function paintChoices(){
  const add=pickMode==='add',q=$('pickQuery').value.toLowerCase().trim();
  const rows=eligible();
- $('choices').innerHTML=rows.map(o=>`<label class="pickRow"><input type="${add?'checkbox':'radio'}" name="order-selection" value="${o.id}" ${picked.has(o.id)?'checked':''}>${packshot(o)}<span><b>${esc(o.item)}</b><small>${add?esc(o.child):idTitle(o)} &nbsp;·&nbsp; ${esc(o.customerRef)}</small></span><span><b>${nf(remaining(o))} ${o.started?'pcs left':'pcs'}</b><small>Due ${dateShort(o.due)}</small></span></label>`).join('')||`<div class="none">${icon('tray')}${q?'No matching orders.':add?'All sample orders have been assigned.':'This queue is empty.'}</div>`;
+ $('choices').innerHTML=rows.map(o=>`<label class="pickRow"><input type="${add?'checkbox':'radio'}" name="order-selection" value="${o.id}" ${picked.has(o.id)?'checked':''}>${packshot(o)}<span><b>${esc(o.item)}</b><small>${add?esc(o.child):idTitle(o)} &nbsp;·&nbsp; ${esc(o.customerRef)}</small></span><span><b>${nf(remaining(o))} ${outputUnit(o)}${o.started?' left':''}</b><small>${o.direct?esc(o.child):'Due '+dateShort(o.due)}</small></span></label>`).join('')||`<div class="none">${icon('tray')}${q?'No matching orders.':add?'All sample orders have been assigned.':'This queue is empty.'}</div>`;
  updateChoice()
 }
 function updateChoice(){
  const n=picked.size,add=pickMode==='add';
- text('pickTotal',n?`${n} selected · ${nf([...picked].reduce((t,k)=>t+remaining(pickRows.get(k)),0))} pcs`:`${eligible().length} available`);
+ text('pickTotal',n?`${n} selected · ${nf([...picked].reduce((t,k)=>t+remaining(pickRows.get(k)),0))} ${!add&&pickRows.get([...picked][0])?.direct?pickRows.get([...picked][0]).unit:'pcs'}`:`${eligible().length} available`);
  $('pickSubmit').disabled=!n;
  $('pickSubmit').innerHTML=add?icon('plus')+' Add to '+esc(shortLine(line)):icon('play')+' Review'
 }
@@ -644,7 +646,7 @@ function drawRecord(){
  text('recordScope',qa?'Sierra Life  /  All lines':o.line+'  /  '+idTitle(o));
  text('recordTitle',qa?'Quarantine & quality':o.item);
  if(qa)filterBatches();
- const mode=visualMode(o,b),context=qa?`<div class="batchHeading"><div><h3>${esc(b.batch)}</h3><small>${esc(o.item)} · <b>${esc(o.customerRef)}</b> · ${idTitle(o)} · ${esc(b.location)}</small></div>${qaMark(b)}</div>`:`<div class="batchHeading"><b>${nf(o.qty)} pcs · ${esc(o.customerRef)} · ${esc(o.child)} · Due ${dateShort(o.due)}</b>${stateMark(o)}</div>`;
+ const mode=visualMode(o,b),context=qa?`<div class="batchHeading"><div><h3>${esc(b.batch)}</h3><small>${esc(o.item)} · <b>${esc(o.customerRef)}</b> · ${idTitle(o)} · ${esc(b.location)}</small></div>${qaMark(b)}</div>`:`<div class="batchHeading"><b>${nf(o.qty)} ${outputUnit(o)} · ${esc(o.customerRef)} · ${esc(o.child)}${o.direct?'':' · Due '+dateShort(o.due)}</b>${stateMark(o)}</div>`;
  const count=(name,n)=>`<div><small>${name}</small><b>${nf(n)}</b></div>`;
  $('contextHero').innerHTML=context+`<div class="miniScene">${lineArt(mode,'record')}</div><div class="recordStats">${qa?count('Produced',b.qty)+count('Quarantine',b.quarantine)+count('Released',b.released)+count('Rejected',b.rejected):count('Planned',o.qty)+count('Produced',o.produced)+count('Waste',o.loss)+count('Remaining',o.status==='CANCELLED'?0:remaining(o))}${!qa&&o.editable&&waiting(o)&&!live()?`<button class="primary" data-start="${o.id}">${icon('play')} ${o.started?'Resume':'Start'}</button>`:qa&&b.permissions.release&&canReviewRelease(b)?`<button class="primary" data-qdecision="release">Release to inventory</button>`:''}</div>`;
  recordTick=motionScene(qs('#contextHero .line-art'),mode);recordTick(!qa&&o.frameTime!=null?o.frameTime:.35);
@@ -670,8 +672,8 @@ function completionReview(o,b,q,l,full){
  const title=full?'Finish production?':'Record partial output?',dest=b.filter(x=>x.qty);
  $('review').innerHTML=`<div class="dialog-header"><div><p class="eyebrow">${esc(o.line)} / ${idTitle(o)} / ${esc(o.customerRef)}</p><h2 id="reviewTitle">${title}</h2></div><button class="ico" data-dismiss aria-label="Back to edit">${icon('x')}</button></div>
   <div class="dialog-body"><div class="routeHeading">${icon('factory')} ${esc(shortLine(line))} ${icon('arrow')} ${icon(q?'shield':'waste')} ${q?'Quarantine':'Waste only'}</div>
-  <h3>${esc(o.item)}</h3>${q?table(['Batch','Quantity','Quarantine location'],dest.map(x=>[esc(x.batch),nf(x.qty)+' pcs',esc(x.location)])):''}
-  <div class="modal-summary"><div><small>To quarantine</small><strong>${nf(q)} pcs</strong></div><div><small>Waste</small><strong>${nf(l)} pcs</strong></div><div><small>Remaining</small><strong>${nf(remaining(o)-q-l)} pcs</strong></div></div>
+  <h3>${esc(o.item)}</h3>${q?table(['Batch','Quantity','Quarantine location'],dest.map(x=>[esc(x.batch),nf(x.qty)+' '+outputUnit(o),esc(x.location)])):''}
+  <div class="modal-summary"><div><small>To quarantine</small><strong>${nf(q)} ${outputUnit(o)}</strong></div><div><small>Waste</small><strong>${nf(l)} ${outputUnit(o)}</strong></div><div><small>Remaining</small><strong>${nf(remaining(o)-q-l)} ${outputUnit(o)}</strong></div></div>
   <div class="notice">${full?'This will complete the order and return the line to standby.':queueAfter()?'The remaining quantity will return to the queue and free this line.':'This order will continue running.'} ${q?'The new output stays in quarantine until Quality releases it.':'No output will move to quarantine.'}</div></div>
   <div class="dialog-foot"><button data-dismiss>Edit quantities</button><button class="primary" id="postOutput">${icon(q?'truck':'ok')}${q?(full?'Finish & send to quarantine':queueAfter()?'Send & requeue balance':'Send to quarantine'):'Confirm waste'}</button></div>`;
  $('review').showModal()
@@ -681,7 +683,7 @@ function journey(mode,o,batches,full){
  const labels=start?['Materials reserved','Issuing to line','Production started']:['Output recorded','In transit','In quarantine'];
  $('transport').innerHTML=`<div class="moveHead"><div><p class="eyebrow">${esc(o.customerRef)} &nbsp; / &nbsp; ${idTitle(o)} &nbsp; / &nbsp; ${esc(o.item)}</p><h2 id="moveTitle">${start?'Starting '+shortLine(line):'Delivering to quarantine'}</h2></div><button id="skip" class="quiet">Skip animation ${icon('right')}</button></div>
   <div class="routeScene">${lineArt(mode,'route')}</div><div class="track"><div class="routeRail"><i id="tripProgress"></i></div>${labels.map((l,i)=>`<span id="milestone${i}"><i>${icon(['box','truck',start?'factory':'shield'][i])}</i>${l}</span>`).join('')}</div>
-  <div class="moveFoot" id="tripCaption" aria-live="polite">${start?nf(o.qty)+' pcs · '+o.materials.length+' material lots':nf(q)+' pcs · '+batches.map(b=>esc(b.location)).join(' / ')}</div>`;
+  <div class="moveFoot" id="tripCaption" aria-live="polite">${start?nf(o.qty)+' '+outputUnit(o)+' · '+o.materials.length+' material lots':nf(q)+' '+outputUnit(o)+' · '+batches.map(b=>esc(b.location)).join(' / ')}</div>`;
  $('transport').showModal();transit={o,start,batches,q,full,t:performance.now(),tick:motionScene(qs('#transport svg.line-art'),mode)};
  moveJourney(transit.t);if(dim.matches)finishJourney();
 }
@@ -698,7 +700,7 @@ function finishJourney(){
  if(start){$('transport').close();mainTime=.02;notify(shortLine(line)+' is running · '+idTitle(o)+' started.');return}
  text('moveTitle','Delivered to quarantine');$('skip').hidden=true;
  $('tripProgress').style.width='100%';for(let i=0;i<3;i++)$('milestone'+i).classList.add('reached');
- $('tripCaption').innerHTML=`<div><b>${nf(q)} pcs · ${batches.map(x=>esc(x.location)).join(' / ')}</b><small>${full?'Order finished. '+shortLine(line)+' is on standby.':o.status==='QUEUED'?nf(remaining(o))+' pcs returned to the queue.':nf(remaining(o))+' pcs remaining. '+shortLine(line)+' is still running.'}</small></div>
+ $('tripCaption').innerHTML=`<div><b>${nf(q)} ${outputUnit(o)} · ${batches.map(x=>esc(x.location)).join(' / ')}</b><small>${full?'Order finished. '+shortLine(line)+' is on standby.':o.status==='QUEUED'?nf(remaining(o))+' '+outputUnit(o)+' returned to the queue.':nf(remaining(o))+' '+outputUnit(o)+' remaining. '+shortLine(line)+' is still running.'}</small></div>
  <div class="flex"><button class="outline" data-dismiss>Back to line</button><button class="primary" id="toQuality" data-openq="${qBatchKey(o,batches[0])}">Open quarantine ${icon('right')}</button></div>`;
  $('toQuality').focus({preventScroll:true})
 }
@@ -758,7 +760,7 @@ function updateFinish() { annotateFields();
     $('finishNote').classList.toggle('warning', left < 0);
     $('afterChoice').hidden=left<=0;
     text('reviewFinish',left===0?'Review completion →':'Review output →');
-    $('finishNote').textContent=left<0?'Output and waste exceed the production order balance.':left===0?'All remaining pieces are accounted for. Confirm material use to finish this order.':(q?'Only '+nf(q)+' finished pcs will enter quarantine for '+o.customerRef+'. ':'Enter the quantity produced in this update. ')+(queueAfter()?nf(left)+' pcs will return to the queue.':'This order will keep running.');
+    $('finishNote').textContent=left<0?'Output and waste exceed the production order balance.':left===0?'The entire quantity is accounted for. Confirm material use to finish this order.':(q?'Only '+nf(q)+' finished '+(o.direct?o.unit:'pcs')+' will enter quarantine for '+o.customerRef+'. ':'Enter the quantity produced in this update. ')+(queueAfter()?nf(left)+' '+(o.direct?o.unit:'pcs')+' will return to the queue.':'This order will keep running.');
 }
 $('finishForm').addEventListener('input', suggestUsage);
 $('addBatch').onclick = () => {
@@ -1136,6 +1138,12 @@ function qAll(){
 function guard(){
  if(!state.quality)root.querySelectorAll('[data-openq],[data-view=quality]').forEach(b=>{if(b.hasAttribute('data-openq'))b.disabled=true;else b.hidden=true});
  if(!qualityPage){
+  const direct=$('directProduction');
+  if(direct){
+    direct.hidden=!state.directAllowed;
+    const target=new URL(direct.href,location.href);target.searchParams.set('line_id',state.line);
+    direct.href=target.href;
+  }
   root.querySelectorAll('[data-pickmode=add]').forEach(b=>b.hidden=!state.editable);
   root.querySelectorAll('#motionToggle').forEach(b=>b.hidden=!live()?.editable)
  }

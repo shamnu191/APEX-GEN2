@@ -23,6 +23,8 @@ from SIERRA_LIFE.app.modules.tasks.services import (
     change_task_status, create_task, reassign_task,
 )
 
+from . import cards
+
 bp = Blueprint("tasks", __name__, url_prefix="/tasks", template_folder="templates")
 
 
@@ -113,22 +115,18 @@ def _filtered_list_tasks(args):
 @bp.get("/")
 @login_required
 def list_tasks():
-    if request.args.get("_facets") == "1":
-        from SIERRA_LIFE.app.core.facets import Facet, enum, render_facets
-        return render_facets(lambda a: _filtered_list_tasks(a)[0], {'status': enum('ACTION_REQUIRED',*TASK_STATUSES), 'priority': Facet(Task.priority)})
-    stmt, tab, q, status, priority, assigned_to, assigned_by = _filtered_list_tasks(request.args)
-    page_obj = paginate(stmt, page=max(1, request.args.get("page", 1, type=int) or 1), per_page=10)
-    return render_template(
-        "tasks/list.html", task_page=page_obj, tab=tab, q=q, status=status, priority=priority,
-        assigned_to=assigned_to, assigned_by=assigned_by, status_options=TASK_STATUSES,
-        priority_options=TASK_PRIORITIES, can_team=can_team_view(current_user),
-        task_assignees_by_task=task_assignees_by_task(task.id for task in page_obj.items),
-    )
+    if request.args.get('_desk'):
+        return cards.listing()
+    return cards.home()
 
 
 @bp.route("/new", methods=["GET", "POST"])
 @login_required
 def new_task():
+    if request.method == 'GET':
+        return cards.home(new=True)
+    if request.args.get('_desk'):
+        return cards.save('create')
     token = str(request.form.get("creation_token") or "") if request.method == "POST" else secrets.token_urlsafe(24)
     selected_ids = request.form.getlist("assigned_to_user_ids") if "assigned_to_user_ids" in request.form else None
     if request.method == "POST":
@@ -170,57 +168,19 @@ def new_task():
 @bp.get("/users/lookup")
 @login_required
 def user_lookup():
-    q = str(request.args.get("q") or "").strip().casefold()
-    if len(q) < 1:
-        return jsonify(ok=True, results=[])
-    pattern = q + "%"
-    stmt = (
-        select(User.id, User.username, User.email, SalesProfile.display_name)
-        .outerjoin(SalesProfile, SalesProfile.user_id == User.id)
-        .where(
-            User.is_active.is_(True), User.access_status == "ACTIVE",
-            or_(func.lower(User.username).like(pattern), func.lower(func.coalesce(User.email, "")).like(pattern), func.lower(func.coalesce(SalesProfile.display_name, "")).like(pattern)),
-        )
-        .order_by(User.username.asc(), User.id.asc()).limit(20)
-    )
-    return jsonify(ok=True, results=[{
-        "id": str(row.id), "username": row.username, "email": row.email,
-        "display_name": row.display_name or row.username,
-    } for row in db.session.execute(stmt)])
+    if request.args.get('_desk'):
+        return cards.lookup()
+    if not request.args.get('q','').strip():
+        return jsonify(ok=True,results=[])
+    return cards.lookup()
 
 
 @bp.get("/<int:task_id>")
 @login_required
 def task_details(task_id: int):
-    task = db.session.execute(
-        select(Task).where(Task.id == int(task_id)).options(joinedload(Task.created_by), lazyload(Task.assigned_to))
-    ).scalar_one_or_none()
-    if task is None:
-        abort(404)
-    if not can_access_task(current_user, task):
-        abort(403)
-    message_stmt = select(TaskMessage).where(TaskMessage.task_id == task.id).options(
-        joinedload(TaskMessage.sender)).order_by(TaskMessage.created_at.asc(), TaskMessage.id.asc())
-    message_number = request.args.get('message_page', 1, type=int) or 1
-    if request.args.get('message_page') == 'last':
-        count = int(db.session.scalar(select(func.count(TaskMessage.id)).where(TaskMessage.task_id == task.id)) or 0)
-        message_number = max(1, (count + 19) // 20)
-    message_page = paginate(message_stmt, page=message_number, per_page=20, max_per_page=100)
-    messages = message_page.items
-    assignment_history = paginate(select(AuditEvent).where(AuditEvent.module == 'tasks',
-        AuditEvent.entity_type == 'task', AuditEvent.entity_id == task.id,
-        AuditEvent.action == 'task_reassigned').options(joinedload(AuditEvent.actor))
-        .order_by(AuditEvent.id.desc()), page=request.args.get('history_page', 1, type=int) or 1, per_page=10)
-    history_ids = {int(uid) for event in assignment_history.items
-        for key in ('old_assigned_to_user_ids', 'new_assigned_to_user_ids')
-        for uid in (event.event_metadata or {}).get(key, [])}
-    return render_template(
-        "tasks/details.html", task=task, messages=messages, message_page=message_page, status_options=TASK_STATUSES,
-        reply_token=secrets.token_urlsafe(24), can_reassign=can_reassign_task(current_user, task),
-        task_assignees=task_assignees_by_task([task.id])[task.id],
-        assignment_version=str(task.assignment_version), max_assignees=MAX_TASK_ASSIGNEES,
-        assignment_history=assignment_history, assignment_history_users={int(u['id']): u for u in user_labels(history_ids)},
-    )
+    if request.args.get('_desk'):
+        return cards.detail(task_id)
+    return cards.home(task_id)
 
 
 @bp.post("/<int:task_id>/reply")
@@ -229,6 +189,8 @@ def reply_task(task_id: int):
     task = _locked_task(task_id)
     if task is None:
         abort(404)
+    if request.args.get('_desk'):
+        return cards.save('reply',task)
     try:
         add_task_message(task=task, actor=current_user, message_text=request.form.get("message_text"), client_token=request.form.get("client_token"))
         db.session.commit()
@@ -255,6 +217,8 @@ def update_status(task_id: int):
     task = _locked_task(task_id)
     if task is None:
         abort(404)
+    if request.args.get('_desk'):
+        return cards.save('status',task)
     try:
         change_task_status(task=task, actor=current_user, new_status=request.form.get("status"))
         db.session.commit(); flash("Task status updated.", "success")
@@ -272,6 +236,8 @@ def reassign(task_id: int):
     task = _locked_task(task_id)
     if task is None:
         abort(404)
+    if request.args.get('_desk'):
+        return cards.save('reassign',task)
     try:
         plural = "assigned_to_user_ids" in request.form or "assignment_mode" in request.form
         reassign_task(task=task, actor=current_user,

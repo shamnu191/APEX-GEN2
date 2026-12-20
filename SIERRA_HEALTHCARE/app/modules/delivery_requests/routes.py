@@ -831,8 +831,10 @@ def operations_request_details(request_id: int):
     from .reopening import can_reopen_request, rejection_reason, reopening_timing, reopen_history
     reopen_allowed = can_reopen_request(current_user, row)
     from .asn_reply import details as asn_details
+    from ..operations.booking_amendments import pending_reviews
     return render_template(
         "delivery_requests/operations_details.html",
+        quantity_reviews=pending_reviews(current_user,row),
         asn_reply=asn_details(row, scoped.lines) if response_is_public(row) else None,
         return_to=_request_return_url(warehouse=False),
         requester_review_summary=requester_review_summary(comparisons, has_response=response_is_public(row)),

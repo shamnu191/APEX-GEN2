@@ -1,8 +1,8 @@
-# APEX GEN2 0353 · Sierra Healthcare ASN export
+# APEX GEN2 0354 · Tasks, bookings, reporting and direct production
 
-For an existing 0352 Stage 2 installation, deploy this complete tree through the current GitHub release process. Retain the installed App Spec, PRE_DEPLOY job, service settings, database pair and stable keys. Web migration stays disabled. This update adds no database revision.
+On an existing 0353 Stage 2 installation, deploy this complete tree through the current GitHub release process. Keep the installed App Spec, PRE_DEPLOY job, service settings, database pair and stable keys. The job applies one additive revision per database. Web migration stays disabled.
 
-See [0353 release and verification notes](docs/RELEASE_0353.md) for the tested cases, live acceptance checklist and rollback steps. Download a fresh ASN workbook after cutover. The upload template stays unchanged.
+Read the [0354 release and verification notes](docs/RELEASE_0354.md) before rollout. Wait for all old workers to drain before using the new booking corrections and Direct Production. Preserve the upgraded databases on rollback.
 
 ## Earlier release guidance
 

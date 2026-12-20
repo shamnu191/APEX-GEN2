@@ -1,0 +1,41 @@
+{% extends 'flow/base.html' %}
+{% block flow %}
+<section class="ff-card" id="direct-production" aria-labelledby="direct-title">
+  <header class="ff-toolbar">
+    <h1 id="direct-title">{{title}}</h1>
+    <a class="ff-secondary" id="direct-floor" href="{{url_for('flow.production',line_id=line.id)}}">{{tr('Back to Production','العودة للإنتاج')}}</a>
+  </header>
+  <form class="ff-toolbar" id="direct-line-filter" method="get">
+    <label>{{tr('Production line','خط الإنتاج')}}
+      <select name="line_id" required id="direct-line">{% for l in lines %}<option value="{{l.id}}" {{'selected' if l.id==line.id}}>{{l.name}}</option>{% endfor %}</select>
+    </label>
+    <label>{{tr('Finished product','المنتج النهائي')}}
+      <input id="direct-search" type="search" name="q" value="{{term}}" maxlength="120" placeholder="{{tr('Item name or code','اسم المنتج أو رمزه')}}">
+    </label>
+    <button type="submit" id="direct-search-submit" class="ff-secondary">{{tr('Show products','عرض المنتجات')}}</button>
+  </form>
+  {% if products %}
+  <form id="direct-choice" method="get">
+    <input type="hidden" id="direct-selected-line" name="line_id" value="{{line.id}}">
+    <div class="ff-scroll">
+      <table class="ff-table erp-table" id="direct-products">
+        <thead><tr><th>{{tr('Product','المنتج')}}</th><th>{{tr('Code','الرمز')}}</th><th>{{tr('Unit','الوحدة')}}</th><th>{{tr('Approved BOM','المكونات المعتمدة')}}</th></tr></thead>
+        <tbody>{% for item,bom in products %}
+          <tr id="direct-product-{{item.id}}"><td><label><input id="direct-pick-{{item.id}}" type="radio" name="item_id" value="{{item.id}}" required> {{item.item_name}}</label></td>
+          <td>{{item.item_code}}</td><td>{{item.uom_display}}</td><td>BOM {{bom.version}}</td></tr>
+        {% endfor %}</tbody>
+      </table>
+    </div>
+    <div class="ff-toolbar">
+      {% if page>1 %}<a class="ff-secondary" id="direct-prev" href="{{url_for('flow.direct_production',line_id=line.id,page=page-1,q=term)}}">{{tr('Previous','السابق')}}</a>{% endif %}
+      {% if more %}<a class="ff-secondary" id="direct-next" href="{{url_for('flow.direct_production',line_id=line.id,page=page+1,q=term)}}">{{tr('Next','التالي')}}</a>{% endif %}
+      <label>{{tr('Planned quantity','الكمية المخططة')}} <input id="direct-qty" name="qty" type="number" min="1" step="1" required></label>
+      <button id="direct-review" class="ff-btn" type="submit">{{tr('Review BOM and lots','مراجعة المكونات والدفعات')}}</button>
+    </div>
+  </form>
+  {% else %}
+  <p role="status">{{tr('No matching finished products with an approved BOM and eligible unit on this line.','لا توجد منتجات مطابقة بمكونات معتمدة ووحدة مؤهلة لهذا الخط.')}}</p>
+  {% endif %}
+</section>
+{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/production_orders.js')}}" defer></script>{% endblock %}

@@ -94,4 +94,4 @@ from . import order_review
 from . import production_orders
 from . import production_workspace
 
-from . import dispatch_selection, studio
+from . import dispatch_selection, studio, direct

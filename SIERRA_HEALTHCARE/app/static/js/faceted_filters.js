@@ -58,7 +58,7 @@
     params.sort();return params;
   };
   const ranks=[['area_id','area','cf_area'],['facility_id','facility_name','hospital','cf_hospital'],['po_type_id','tender_type_id','type','cf_type','cf_po_type'],['item_type_id','item_type','cf_item_type'],['item_id','product_id']];
-  const rank=el=>{const index=ranks.findIndex(group=>group.includes(keyFor(el)));return index<0?99:index;};
+  const rank=el=>{if(endpoint==='asn_booking.index')return 99;const index=ranks.findIndex(group=>group.includes(keyFor(el)));return index<0?99:index;};
   let ancestor=-1;
   const visibleScope=(level)=>controls().filter(el=>isVisible(el)&&rank(el)>level);
   const refresh=async(force=false,level=-1)=>{
@@ -114,6 +114,7 @@
   };
   window.ApexFacets={refresh:()=>{last='';check();}};
   document.addEventListener('change',changed);
+  if(endpoint==='asn_booking.index')document.addEventListener('apex:filters-cleared',()=>{last='';check();});
 
   document.addEventListener('toggle',event=>{if(event.target.matches('details'))check();},true);
   document.addEventListener('apex:layout-sections-changed',check);document.addEventListener('apex:results-updated',check);

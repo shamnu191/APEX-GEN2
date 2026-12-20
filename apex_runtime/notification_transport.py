@@ -147,7 +147,7 @@ class Hub:
         uid = token = key = None
         if payload:
             parts = payload.split(':')
-            if parts[0] not in ('a','d','l','c','s','m') or len(parts) not in (2,4) or not all(p.isdecimal() for p in parts[1:]):
+            if parts[0] not in ('a','d','l','c','s','m','t') or len(parts) not in (2,4) or not all(p.isdecimal() for p in parts[1:]):
                 return
             uid = int(parts[1])
             if uid<=0:
@@ -227,11 +227,15 @@ def snapshot(user,workspace):
         alerts = {}
         adjustments = set()
         samples = set()
+        tasks = set()
         for hint in hints.split(',')[:32]:
             try:
                 data = cipher.decrypt(hint.encode(),ttl=45).decode()
                 kind, uid, key, change = data.split(':')
                 if int(uid) != int(user.id):
+                    continue
+                if kind=='t':
+                    tasks.add(key)
                     continue
                 if kind=='m':
                     samples.add(int(key))
@@ -251,6 +255,8 @@ def snapshot(user,workspace):
             except (InvalidToken, ValueError, PermissionError):
                 continue
         payload['alerts'] = list(alerts.values())
+        if tasks:
+            payload['changed_tasks'] = sorted(tasks)
         if samples and workspace=='healthcare' and os.getenv('APEX_ROLLOUT_STAGE','').lower()!='bridge':
             from sqlalchemy import select
             from .action_registry import Context

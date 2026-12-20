@@ -39,7 +39,7 @@ def rights():
     return result
 def signer():return URLSafeTimedSerializer(current_app.secret_key,salt='asn-preview-0216')
 def _po_filters(args):
-    return {name: (args.get(name) or '').strip() for name in ('po_number', 'po_line')}
+    return services.line_filters(args)
 
 
 def listing(args=None):
@@ -52,14 +52,6 @@ def listing(args=None):
         invoices=source_invoice_rows_subquery('asn_invoice_search',user=current_user,invoice_pattern=pattern)
         stmt=stmt.where(or_(ASNBooking.asn_number.ilike(pattern),ASNBooking.proforma_number.ilike(pattern),
             ASNBooking.id.in_(select(invoices.c.header_id))))
-    from SIERRA_HEALTHCARE.app.modules.operations.date_ranges import date_window
-    from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking
-    start,end=date_window(args,'delivery','Delivery Date')
-    if start or end:
-        dates=select(OperationsBooking.booking_header_id)
-        if start:dates=dates.where(OperationsBooking.delivery_date>=start)
-        if end:dates=dates.where(OperationsBooking.delivery_date<=end)
-        stmt=stmt.where(ASNBooking.id.in_(dates))
     if args.get('status'):
         from .status import status_rows,filter_value
         states=status_rows(stmt.with_only_columns(ASNBooking.id).order_by(None))
@@ -76,13 +68,37 @@ def index():
             states = status_rows(ids)
             return select(states.c.status.label('value'), states.c.status.label('label')).distinct()
 
-        return render_facets(listing, {'status': Facet(query=matching_statuses)}, disable_jit=True)
+        def choices(args, field):
+            from sqlalchemy import String, cast
+            from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking as B, OperationsOrderLine as L, OperationsOrder as O
+            from SIERRA_HEALTHCARE.app.modules.items.models import Item
+            ids = listing(args).with_only_columns(ASNBooking.id).order_by(None)
+            value = L.facility_name if field == 'facility_name' else cast(Item.id, String)
+            label = value if field == 'facility_name' else func.concat(Item.item_name, ' · ', Item.item_code)
+            stmt = (select(value.label('value'), label.label('label')).select_from(B)
+                    .join(L, L.id == B.operations_entry_id).join(O, O.id == L.operations_order_id)
+                    .where(B.booking_header_id.in_(ids), *services.line_terms(**_po_filters(args))))
+            if field == 'item_id':
+                stmt = stmt.join(Item, Item.id == B.item_id)
+            scope = services.line_visibility_predicate(current_user)
+            if scope is not None:
+                stmt = stmt.where(scope)
+            needle = request.args.get('_find_' + field, '').strip()
+            if needle:
+                stmt = stmt.where(label.icontains(needle, autoescape=True))
+            return stmt.distinct()
+
+        return render_facets(listing, {
+            'status': Facet(query=matching_statuses),
+            'facility_name': Facet(query=lambda args: choices(args, 'facility_name')),
+            'item_id': Facet(query=lambda args: choices(args, 'item_id')),
+        }, disable_jit=True, symmetric=True)
     from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
     per_page = list_size()
     stmt=listing();total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))
     pages=max(1,ceil(total/per_page));page=min(pages,max(1,request.args.get('page',1,type=int) or 1))
     from .listing import card_payloads
-    rows=card_payloads(current_user,db.session.scalars(stmt.limit(per_page).offset((page-1)*per_page)))
+    rows=card_payloads(current_user,db.session.scalars(stmt.limit(per_page).offset((page-1)*per_page)), line_filters=_po_filters(request.args))
     prefs=preferences.read(current_user,'cards','operations.asn_booking')
     display_statuses=tuple(value for state in STATUSES for value in (('Partially Delivered',state) if state=='Delivered' else (state,)))
     return render_template('asn_booking/index.html',rows=rows,page=page,pages=pages,total=total,statuses=display_statuses,rights=rights(),prefs=prefs)

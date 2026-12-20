@@ -31,8 +31,8 @@ WRAPPED_COLUMNS = {BATCH_HEADERS.index(name) for name in
                    ('Proforma Number', 'Invoice Number', 'Facility Name', 'Item', 'Warehouse Location')}
 
 
-def rows_statement(user, listing, *, po_number='', po_line='', status_filter=None):
-    from .services import exact_po_terms
+def rows_statement(user, listing, *, status_filter=None, **filters):
+    from .services import line_terms
     from .status import filter_value, status_rows
     headers = listing.with_only_columns(ASNBooking.id).order_by(None).cte('asn_export_headers')
     ids = select(headers.c.id)
@@ -74,7 +74,7 @@ def rows_statement(user, listing, *, po_number='', po_line='', status_filter=Non
         .outerjoin(positions,positions.c.booking_id==B.id)
         .outerjoin(InventoryReceipt,InventoryReceipt.id==positions.c.receipt_id)
         .outerjoin(Location,Location.id==positions.c.location_id).outerjoin(Warehouse,Warehouse.id==Location.warehouse_id)
-        .where(ASNBooking.id.in_(ids), *exact_po_terms(po_number, po_line)))
+        .where(ASNBooking.id.in_(ids), *line_terms(**filters)))
     if states is not None:
         stmt = stmt.join(states, states.c.id == ASNBooking.id)
     scope=line_visibility_predicate(user)

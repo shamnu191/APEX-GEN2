@@ -1,0 +1,10 @@
+#asnFilters .asn-choice select{width:clamp(145px,15vw,230px);max-width:100%;text-overflow:ellipsis}
+#asnChoiceMenu{padding:14px;width:min(400px,90vw);margin:auto;background:var(--surface,#fff);color:var(--text,#19354c);border:1px solid #839fa64d;border-radius:16px;box-shadow:0 14px 60px #11344538}
+#asnChoiceMenu::backdrop{background:#12293655}
+#asnChoiceMenu header{display:flex;align-items:center;justify-content:space-between}
+#asnChoiceMenu button,#asnChoiceMenu input{font:inherit;color:inherit;background:transparent;border:none;text-align:start;padding:9px;border-radius:7px}
+#asnChoiceMenu button{cursor:pointer}#asnChoiceMenu input{width:100%;border:1px solid #8195a980;margin:6px 0}
+#asnChoiceRows{overflow:auto;max-height:50dvh}
+#asnChoiceRows button{width:100%;display:block;overflow-wrap:anywhere}
+#asnChoiceRows button:is(:hover,:focus,[aria-pressed=true]){background:#21ac9924}
+[data-theme=dark] #asnChoiceMenu{background:#172635;color:#e7f6ff}

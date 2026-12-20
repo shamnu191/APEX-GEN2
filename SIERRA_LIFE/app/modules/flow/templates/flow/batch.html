@@ -30,6 +30,7 @@
       <span>{{actor_name(b.operator)}} · {{fmt(b.started_at or b.quarantine_at)}}{% if b.completed_at and b.slot_id %} → {{fmt(b.completed_at)}}{% endif %}</span>
       <span>{{tr('Planned','المخطط')}} {{b.planned_qty}}</span>
       {% if b.status=='COMPLETED' %}<span>{{tr('Production loss','فاقد الإنتاج')}} {{b.loss_qty}}</span>{% endif %}
+      {% if b.direct_output %}<b id="batch-direct-source-{{b.id}}">{{tr('Direct Production','إنتاج مباشر')}} · PRD-D{{b.direct_output.order_id}}</b>{% endif %}
       {% if b.production_order_id and can('production') %}<a id="batch-production-order-{{b.id}}" href="{{url_for('flow.production_order',order_id=b.production_order_id)}}">{{tr('Production / actual material history','الإنتاج / سجل المواد الفعلية')}}</a>{% endif %}
       {% if mode not in ('quality','finished') and b.status=='COMPLETED' and b.produced_qty and can('quality') %}<a href="{{url_for('flow.quality',batch_id=b.id)}}">{{tr('Quarantine & Quality','الحجر والجودة')}}</a>{% endif %}
       {% if mode!='finished' and b.status=='COMPLETED' and b.produced_qty and can('finished') %}<a href="{{url_for('flow.finished',batch_id=b.id)}}">{{tr('Finished Products Inventory','مخزون المنتجات النهائية')}}</a>{% endif %}

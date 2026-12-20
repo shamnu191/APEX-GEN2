@@ -129,13 +129,13 @@ def _stock_totals(keys, *, bookings=True):
     grouped=(select(stock.c.item_id,stock.c.customer_id,func.sum(stock.c.quantity))
         .group_by(stock.c.item_id,stock.c.customer_id).execution_options(apex_factory_stock_projection=True))
     if bookings:
-        from .production_order_models import ProductionOrder, ProductionBooking
+        from .production_orders import pending_positions
+        ProductionBooking = pending_positions().c
         # Collapse pending bookings by lot before the join so overlapping orders cannot
         # multiply physical quantity. Started production has already issued the stock.
         held=(select(ProductionBooking.lot_id,func.sum(ProductionBooking.qty).label('qty'))
-            .join(ProductionOrder,ProductionOrder.id==ProductionBooking.order_id)
             .join(stock,stock.c.lot_id==ProductionBooking.lot_id)
-            .where(ProductionOrder.status=='PENDING').group_by(ProductionBooking.lot_id).subquery())
+            .group_by(ProductionBooking.lot_id).subquery())
         grouped=grouped.outerjoin(held,held.c.lot_id==stock.c.lot_id).add_columns(func.coalesce(func.sum(held.c.qty),0))
     else:
         grouped=grouped.add_columns(literal(0))

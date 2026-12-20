@@ -103,6 +103,7 @@ def query(kind):
         state=a.action
         sort=a.id
     else:
+        from .direct_models import DirectOutput, DirectOrder
         b=Batch
         q=select(b.id,line.name,Item.item_code,Item.item_name,b.batch_number).select_from(b).join(
             line,line.id==b.line_id).join(Item,Item.id==b.item_id).where(visible_batches())
@@ -133,6 +134,14 @@ def query(kind):
             headings+=['Decision ID','Released','Rejected','Remaining','Verified','Approver ID','When','Remarks']
             q=q.join(d,d.batch_id==b.id).add_columns(d.id,d.released_qty,d.rejected_qty,d.remaining_qty,d.verified,d.approver_id,d.created_at,d.remarks)
             sort=d.id
+        direct_id=func.coalesce(DirectOutput.order_id,DirectOrder.id)
+        reference=case((direct_id.is_not(None),'PRD-D'+cast(direct_id,String)+' · Direct Production'),
+            (b.production_order_id.is_not(None),'PRD-'+cast(b.production_order_id,String)),
+            (b.slot_id.is_not(None),'BATCH-'+cast(b.id,String)),else_='Opening stock')
+        q=(q.outerjoin(DirectOutput,DirectOutput.batch_id==b.id)
+             .outerjoin(DirectOrder,DirectOrder.run_batch_id==b.id).add_columns(reference))
+        headings.append('Production reference')
+        terms.append(reference)
     kw=request.args.get('q','').strip()[:160]
     if kw:
         q=q.where(or_(*(term.icontains(kw,autoescape=True) for term in terms)))
@@ -216,6 +225,12 @@ def reports():
     kind=request.args.get('kind','orders')
     if kind not in REPORTS:
         abort(404)
+    if request.args.get('export') == 'xlsx':
+        from apex_runtime.report_filters import validate
+        validate(ids=('line_id',), fields=('size','status','export'),
+                 choices={'kind': tuple(REPORTS), 'sort': ('newest','oldest'), 'late': ('1',)})
+        if request.args.get('action_required'):
+            abort(400, description='Action Required is unavailable for this report. Reapply Search.')
     headings,stmt=query(kind)
     if kind=='orders':
         from .material_refresh import refresh_view

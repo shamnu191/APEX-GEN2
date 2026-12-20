@@ -5,7 +5,6 @@ from ...core.measures import Measure
 from ...core.timezone import business_today
 from ..flow.material_models import RawLot
 from ..flow.material_inventory import eligible_clause
-from ..flow.production_order_models import ProductionOrder, ProductionBooking
 from ..locations.models import Location
 from ..locations.selection import approved_aisle_clause
 from ..warehouses.models import Warehouse
@@ -27,12 +26,11 @@ def stock_display(name, *, item_ids=None, receipt_ids=None, include_reservations
     from .balances import inventory_location_balance_subquery
     base = inventory_location_balance_subquery(name + '_physical', item_ids=item_ids,
         receipt_ids=receipt_ids, include_reservations=include_reservations)
-    booking = ProductionBooking
+    from ..flow.production_orders import pending_positions
+    booking = pending_positions().c
     # Restrict actual pending commitments to the selected items or receipts.
     # Planning coverage is provisional. Started orders have already moved stock.
-    pending = (select(booking.lot_id, func.sum(booking.qty).label('qty'))
-               .join(ProductionOrder, ProductionOrder.id == booking.order_id)
-               .where(ProductionOrder.status == 'PENDING'))
+    pending = select(booking.lot_id, func.sum(booking.qty).label('qty'))
     if item_ids is not None:
         pending = pending.where(booking.material_id.in_(item_ids))
     if receipt_ids is not None:

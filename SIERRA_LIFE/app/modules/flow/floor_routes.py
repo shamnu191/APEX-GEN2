@@ -112,6 +112,11 @@ def _queue(mode, role, title):
     if batch_id:
         b = ops.read_batch(batch_id, role)
         if b.is_run:
+            if not b.production_order_id:
+                from .direct_models import DirectOrder
+                oid = db.session.scalar(select(DirectOrder.id).where(DirectOrder.run_batch_id == b.id))
+                if not oid: abort(404)
+                return redirect(url_for('flow.production', order_id='D'+str(oid)))
             return redirect(url_for('flow.production_order', order_id=b.production_order_id))
         if mode != 'production' and (b.status != 'COMPLETED' or not b.produced_qty):
             abort(404)
@@ -127,7 +132,7 @@ def _queue(mode, role, title):
             decisions = list(db.session.scalars(select(QualityDecision).where(QualityDecision.batch_id == b.id)
                              .options(joinedload(QualityDecision.approver)).order_by(QualityDecision.id.desc()).limit(20)))
             docs = files('batch', b.id)
-        if mode == 'finished' and not b.slot_id and not b.production_order_id and can('materials', edit=True):
+        if mode == 'finished' and not b.slot_id and not b.production_order_id and not b.direct_output and can('materials', edit=True):
             q = select(Work).where(work_scope(), Work.item_id == b.item_id, Work.line_id == b.line_id,
                                    Work.status == 'CONFIRMED', Work.confirmed > Work.produced)
             if b.allocations:
@@ -226,7 +231,7 @@ def _queue(mode, role, title):
                         COMPLETED=Batch.status == 'COMPLETED', HELD=Batch.held, QUARANTINE=waiting,
                         REVIEW=waiting & ops.outstanding_approvals().where(ops.QualityApproval.batch_id == Batch.id).exists() & ~Batch.held & ~Batch.checks.any(QualityCheck.status != 'PASSED')
                         & (Batch.exp_date > ops.today()),
-                        RELEASED=Batch.released_qty > 0, OPENING=Batch.slot_id.is_(None) & Batch.production_order_id.is_(None),
+                        RELEASED=Batch.released_qty > 0, OPENING=Batch.slot_id.is_(None) & Batch.production_order_id.is_(None) & ~Batch.direct_output.has(),
                         FAILED=Batch.checks.any(QualityCheck.status == 'FAILED'),
                         PENDING=Batch.checks.any(QualityCheck.status == 'PENDING'))
         if state in criteria:
@@ -285,7 +290,7 @@ def batch_action():
         else:
             role, mode = 'quality', 'quality'
         b = ops.read_batch(data.get('batch_id'), role, edit=True, revision=data.get('revision'), request_key=data.get('request_key'))
-        if b.is_run and b.production_order_id:
+        if b.is_run:
             raise ValueError('Use the production order controls for this run.')
         if action == 'extra':
             if b.status != 'RUNNING':

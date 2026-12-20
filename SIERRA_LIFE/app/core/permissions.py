@@ -156,7 +156,7 @@ _ENDPOINT_POLICIES["email_connections.disconnect"] = {"POST": ((AUTHENTICATED_SE
 # Central Tasks/Notifications self-service. Row-level access is enforced again in
 # each route; tasks_team is used only for all/team visibility and supervision.
 for ep in ("tasks.list_tasks", "tasks.new_task", "tasks.user_lookup", "tasks.task_details", "tasks.reply_task", "tasks.update_status", "tasks.reassign",
-           "notifications.count_api", "notifications.feed_api", "notifications.actions_summary_api", "notifications.action_records_api", "notifications.reminder_preferences_api",
+           "notifications.count_api", "notifications.inbox_api", "notifications.feed_api", "notifications.actions_summary_api", "notifications.action_records_api", "notifications.reminder_preferences_api",
            "notifications.list_notifications", "notifications.recent_api", "notifications.open_notification", "notifications.mark_read", "notifications.mark_all_read"):
     _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),), "POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}
 
@@ -617,6 +617,9 @@ _policy('flow.delivery_destinations',view=('flow_shipping',))
 
 
 _booking_editors=('flow_production','flow_planner','factory_order_requests','factory_confirmed_orders')
+_policy('flow.direct_production',get_edit=('flow_production',), edit=('flow_production',))
+_policy('flow.direct_action',edit=('flow_production',))
+_policy('flow.direct_extra_stock',get_edit=('flow_production',))
 _policy('flow.production_booking',get_edit=_booking_editors, edit=_booking_editors)
 _policy('flow.production_order',view=('flow_production',),edit=('flow_production',))
 _policy('flow.production_ui_data',view=('flow_production',))
