@@ -3,8 +3,22 @@
 #ff{--ink:var(--apex-text);--sea:var(--apex-primary);--edge:var(--apex-border);--dim:var(--apex-text-secondary);
   font:inherit;font-size:13px;line-height:1.4;color:var(--ink);width:100%;margin:0;position:relative;min-width:0;padding-bottom:10px;overflow-wrap:anywhere}
 #ff *{box-sizing:border-box}
-#ff[data-factory-details-visible=false] [data-factory-top-details]:not(:has(button,a,input,select,textarea,nav,details)),
+/* Native Life registers use Show Top Details. Match the actual header
+   while the HTML is being parsed and on replacement, before any JS scan. */
+#ff[data-factory-details-visible=false] #ff-content > :is(#ff-po-tools:not(:has(>dialog[open])),#ff-batch-heading),
+#ff[data-factory-details-visible=false] #ff-content > .ff-register > .ff-register-head:has(>h2:not([data-page-info-keep])),
+#ff[data-factory-details-visible=false] #dispatched-register > .ff-toolbar:has(>#dispatched-title),
+#ff[data-factory-details-visible=false][data-screen=flow-reports] #ff-content > h1,
+#ff[data-factory-details-visible=false][data-screen=flow-reports] #ff-content > .ff-card > .ff-toolbar:has(>h2),
+#ff[data-factory-details-visible=false] #ff-content [data-factory-top-details],
+#ff[data-factory-details-visible=false] #ff-po-tools > :not(dialog),
+#ff[data-factory-details-visible=false] #ship-heading > :not(#ship-stage),
+#ff[data-factory-details-visible=false] #shortages-selection > .ff-register-head > :is(h2,.ff-related),
+#ff[data-factory-details-visible=false] #shortages-selection > .ff-register-head:not(:has(input,button)),
 #ff[data-factory-details-visible=false] #ff-content .ff-toolbar:has(> [data-factory-top-details]):not(:has(> :not([data-factory-top-details]))){display:none!important}
+/* The stage filter and transaction controls are independent of page actions. */
+#ff[data-factory-details-visible=false] #ship-heading,
+#ff[data-factory-details-visible=false] #ff-po-tools:has(>dialog[open]){display:contents!important}
 #ff .factory-ui-save-status{font-size:11px;color:var(--dim);margin-inline-start:6px}
 #ff .factory-ui-save-status.is-error{color:var(--apex-danger)}
 #ff #ff-controls .apex-section-toggle{min-height:30px;padding:7px 8px;font-size:12px;font-weight:650}

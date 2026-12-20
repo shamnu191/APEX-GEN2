@@ -2,7 +2,7 @@
 {% block title %}{{ title|default(tr('Factory','المصنع')) }} · Sierra Life{% endblock %}
 {% block extra_head %}{{super()}}
 {% if not module_section_configuration %}<link rel="stylesheet" href="{{url_for('static',filename='css/module_sections.css')}}">{% endif %}
-<link rel="stylesheet" href="{{url_for('static',filename='css/factoryflow.css')}}?v=0351">
+<link rel="stylesheet" href="{{url_for('static',filename='css/factoryflow.css')}}?v=0352">
 {% block head_flow %}{% endblock %}{% endblock %}
 {% block content %}
 <div id="ff" data-factory-details-visible="false" dir="{{'rtl' if rtl else 'ltr'}}" lang="{{'ar' if rtl else 'en'}}" data-screen="{{ request.endpoint|replace('.','-') }}" data-owner="{{current_user.id}}">

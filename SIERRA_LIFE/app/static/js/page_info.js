@@ -19,80 +19,92 @@
     'dialog','.erp-modal','[role="dialog"]','[data-invoice-detail-page="true"]','[data-aurora-source-heading]',
     '.ar-source-panel','.drq-record-header','.ar-queue','.aw-queue','[data-record-header]','[data-page-info-keep]'
   ].join(',');
-  const functional = [
-    'a','button','form','input','select','textarea','label','summary','details','nav','table','output',
-    '[tabindex]','[contenteditable]','[data-compact-module-back]','[data-page-navigation]',
-    '[role="button"]','[role="link"]','[role="tab"]','[role="tablist"]','[role="status"]','[aria-live]',
-    '.badge','.status-badge','.summary-card','.metric-card','.kpi','.wf-stats','.aw-stats','.ar-kpis','.status-pill','[role=alert]','.ar-pill','.wf-badge','.summary','.workflow-stages','.apex-section-controls'
-  ].join(',');
-  // These are the top rows of registers. Detail headings, workflow sections,
-  // queue titles, table captions and forms are deliberately outside this list.
+  // Only register-level headings belong to Page Info. Aurora may replace
+  // the server hero with .ar-heading, moving the original actions with it.
   const hosts = [
     ':scope > .hero-strip', ':scope > .ar-detail-page > .hero-strip',
-    ':scope > :is(#stockResponsePage,#celiacStockResponsePage) > .sr-page-head', ':scope > :is(.aurora-workspace,.ar-workspace,.operations-holdings-page,.osh-workspace) > .hero-strip',
-    ':scope > .panel:not(.drq-po-context) > .panel-head',
-    ':scope > :is(.aurora-workspace,.ar-workspace,.operations-holdings-page,.osh-workspace) > .panel > .panel-head',
+    ':scope > :is(#stockResponsePage,#celiacStockResponsePage) > .sr-page-head',
+    ':scope > :is(.aurora-workspace,.ar-workspace,.operations-holdings-page,.osh-workspace) > .hero-strip',
+    ':scope > .panel:not(.drq-po-context,#celiacNotes) > .panel-head:first-of-type',
+    ':scope > :is(.aurora-workspace,.ar-workspace,.operations-holdings-page,.osh-workspace) > .panel > .panel-head:first-of-type',
     ':scope > .wf-page > .wf-top:not(footer)', '#glWorkspace > .gl-heading',
-    '.ar-workspace > .ar-heading', '#invoiceWorkspace > .iv-heading', '#dnWorkspace > .iv-heading',
-    '#invoiceWorkspace .invoice-workspace-controls > .invoice-workspace-head',
-    '#oshApp > .osh-panel > .panel-head', '#oshApp > .panel > .panel-head', '#oshApp > .osh-top',
-    '.aa-workspace > .page-heading','.aa298 .aa-heading > .aa-heading-main','#expiredReturnHeading',
-    '#requestReportHeader', '#celiacNotes .panel-head:first-child'
+    ':scope > .ar-heading', '.ar-workspace > .ar-heading', ':scope > .iv-heading', '#invoiceWorkspace > .iv-heading', '#dnWorkspace > .iv-heading',
+    '#invoiceWorkspace > .invoice-workspace-controls > .invoice-workspace-head',
+    '#oshApp > .panel > .panel-head', '#oshApp > .osh-top',
+    '.aa-workspace > .page-heading','.aa298 > .aa-heading','#expiredReturnHeading',
+    '#requestReportHeader', '#celiacNotes > .panel-head:has([data-page-info-part])'
   ].join(',');
-  const copies = [
-    '[data-page-info-part]', '.drq-workspace-context','[data-workspace-caption]',':scope > .workspace-caption',
-    '.aw-workspace > .aw-page-caption', '.ar-heading-copy', '.wf-top > .wf-heading', '.wf-top > .wf-title'
+  // Some controllers install an action slot or caption outside the title.
+  // Never infer module actions from generic buttons or their translated labels.
+  const parts = [
+    '[data-page-info-part]', '[data-page-info-actions]', '.drq-workspace-context',
+    '[data-workspace-caption]', ':scope > .workspace-caption', '.aw-workspace > .aw-page-caption',
+    '.ar-heading-copy', '.wf-top > .wf-heading', '.wf-top > .wf-title',
+    '.operations-hero-actions', '.ops-booking-actions', '.ar-heading-actions', ':scope > .iv-toolbar',
+    ':scope > .ops-title-action',
+    '#invoiceWorkspace .invoice-list-actions', '#invoiceWorkspace .iv-toolbar', '#dnWorkspace .iv-toolbar',
+    '.wf-page > .wf-toolbar', '.wf-page > .apex-visible-actions', '.aa298 > .aa-heading-actions', '#glWorkspace > .gl-actions',
+    ':scope > .apex-visible-actions', '.panel > .apex-visible-actions', '.ar-workspace > .apex-visible-actions'
   ].join(',');
-  const label = 'h1,h2,.eyebrow,.phase-tag,.page-caption,.workspace-caption,.page-heading,.wf-title,.ar-heading-copy,.invoice-workspace-title,[data-page-info-part]';
-  const marked = new Set();
-  // Walk only the heading's text branches. Compact navigation can insert
-  // Back inside an H1, so isolate its text without replacing the link.
-  function collect(node, found, isCopy = false) {
-    if (node.closest(excluded) || node.matches(functional)) return;
-    const copy = isCopy || node.matches(label);
-    if (!node.querySelector(functional) && !node.querySelector(excluded) && (copy ||
-        (node.matches('div,header,section,span') && node.querySelector(label)))) {
-      found.add(node);
-      return;
-    }
-    const title = node.matches('h1,h2');
-    if (title) {
-      for (const text of [...node.childNodes]) {
-        if (text.nodeType !== Node.TEXT_NODE || !text.textContent.trim()) continue;
-        const span = document.createElement('span');
-        span.dataset.pageInfoText = '';
-        text.before(span);
-        span.append(text);
-      }
-    }
-    for (const child of node.children) {
-      if (child.matches('script,style,template,svg,[hidden]')) continue;
-      const description = child.matches('p,small,hr,.page-divider,.heading-divider') &&
-        !child.matches('[role],.alert,.message,.wf-note,.status');
-      if (child.matches(label) || description || title || child.hasAttribute('data-page-info-text') ||
-          child.querySelector(label) || (node.matches('.hero-strip,.delivery-request-page-head') && child.matches('div') && child.querySelector('strong'))) {
-        collect(child,found,title || description || child.matches('[data-page-info-text]') ||
-          (node.matches('.hero-strip,.delivery-request-page-head') && !!child.querySelector('strong')));
-      }
-    }
+  const keep = [
+    excluded, '#apexPageInfoControl', '[data-page-navigation]', '[data-compact-module-back]',
+    '.apex-compact-back', '.ar-back', '.iv-back', '.ar-detail-nav', '.page-return-nav',
+    ':is(.delivery-request-page-head,.delivery-type-page-head) > :first-child:has(a)', '[data-delivery-exit]', '[data-drq-editor-exit]',
+    '#srLeave', '#cnBack', '#aa298BackModules', '.invoice-fullscreen-shell #invoiceFullViewButton',
+    '.apex-section-strip', '.apex-section-controls', '.apex-section-control', '.iv-tools', '.iv-tools-bar',
+    '[data-card-customization]', '[data-invoice-card-customization]', '#requestReportCustomization',
+    '.rr-order', '.select-filters-picker', '.apex-filterbar', '.ar-filter', 'form', 'table',
+    'nav', '[role="navigation"]', '[role="tablist"]', '.master-tabs', '.workflow-stages',
+    '.aw-stats', '.wf-stats', '.ar-kpis', '.summary-strip', '.summary-card', '.metric-card'
+  ].join(',');
+  // A fragment can bring its own Back link when the original was already
+  // moved out of the header. Keep one authoritative navigation landmark.
+  function placeBack(back) {
+    const rail = control.parentElement;
+    const current = rail.querySelector('#apexPageNavigation');
+    if (current === back) return;
+    if (!current) rail.prepend(back);
+    else if (current.isEqualNode(back)) back.remove();
+    else current.replaceWith(back);
   }
+  const marked = new Map();
   function markRegions() {
-    const found = new Set();
-    for (const row of main.querySelectorAll(hosts)) {
-      if (row.hidden || row.closest(excluded)) continue;
-      // A row with only copy and empty action slots should leave no gap.
-      if (row.querySelector(label) && !row.querySelector(functional) && !row.querySelector(excluded)) {
-        found.add(row);
-      } else collect(row, found);
+    const found = new Map();
+    // A control strip may share the header. Keep its original nodes, focus,
+    // forms and event handlers. Only split branches that actually contain it.
+    function collect(node) {
+      if (node.matches(keep) || found.has(node)) return;
+      if (!node.querySelector(keep)) {
+        found.set(node, 'region');
+        return;
+      }
+      found.set(node, 'shell');
+      for (const child of node.children) collect(child);
     }
-    for (const node of main.querySelectorAll(copies)) collect(node,found,true);
-    for (const node of marked) if (!found.has(node)) {
-      node.removeAttribute('data-page-info-region');
+    for (const row of main.querySelectorAll(hosts)) {
+      if (row.closest(excluded)) continue;
+      if (row.matches('.panel-head,.wf-top') && !row.querySelector('h1,h2,.eyebrow,.wf-title,[data-page-info-part]')) continue;
+      // Compact navigation can inject Back even inside the heading's H1.
+      // Reuse that exact link in the persistent strip, once per new header.
+      const back = row.querySelector('#apexPageNavigation');
+      if (back && !row.contains(control)) placeBack(back);
+      collect(row);
+    }
+    for (const part of main.querySelectorAll(parts)) {
+      if (!part.closest(excluded) && !part.parentElement.closest('form,table')) collect(part);
+    }
+    for (const [node,kind] of marked) {
+      if (found.get(node) === kind) continue;
+      node.removeAttribute('data-page-info-' + kind);
       marked.delete(node);
     }
-    for (const node of found) {
-      if (!node.hasAttribute('data-page-info-region')) node.setAttribute('data-page-info-region','');
-      marked.add(node);
+    for (const [node,kind] of found) {
+      if (!marked.has(node)) {
+        // A cloned fragment may already carry its old, now stale grouping.
+        node.removeAttribute(kind === 'region' ? 'data-page-info-shell' : 'data-page-info-region');
+        node.setAttribute('data-page-info-' + kind, '');
+      }
+      marked.set(node, kind);
     }
   }
 
@@ -104,7 +116,7 @@
   toggle.type = 'button';
   toggle.className = 'apex-page-info-toggle';
   toggle.setAttribute('aria-controls','apexMainContent');
-  toggle.title = 'Show or hide the page title and description';
+  toggle.title = 'Show or hide the module heading and actions';
   toggle.innerHTML = '<span class="apex-page-info-chevron" aria-hidden="true">▸</span>Page Info';
   control.append(toggle);
   let visible = html.dataset.pageInfoVisible === 'true';
@@ -140,14 +152,18 @@
         strip = document.createElement('div');
         strip.id = 'apexPageInfoStrip';
         strip.className = 'apex-page-info-strip';
-        const first = main.querySelector('.aw-split,.ar-split,.wf-grid,.osh-list-layout,#invoiceWorkspace,.panel');
+        const first = main.querySelector('.aw-split,.ar-split,.wf-grid,.osh-list-layout,#invoiceWorkspace,.panel') || main.querySelector(hosts);
         if (first) first.before(strip);
         else main.append(strip);
       }
       if (control.parentElement !== strip) strip.append(control);
     }
     const empty = main.querySelector('#apexPageInfoStrip');
-    if (empty && !empty.children.length) empty.remove();
+    if (empty && control.parentElement !== empty) {
+      const back = empty.querySelector('#apexPageNavigation');
+      if (back) placeBack(back);
+      if (!empty.children.length) empty.remove();
+    }
   }
   let queued = false;
   function scan() {
@@ -173,7 +189,7 @@
     if (!control.isConnected && !control.hidden) return schedule();
     for (const change of changes) {
       if (change.target.closest('tbody,.ar-detail,.aw-detail,.iv-detail,dialog,.erp-modal,.ar-queue,.wf-grid')) continue;
-      if (change.target.closest('[data-page-info-region],[data-compact-nav-host]') ||
+      if (change.target.closest('[data-page-info-region],[data-page-info-shell],[data-compact-nav-host]') ||
           [...change.addedNodes,...change.removedNodes].some(n => n.nodeType === 1 && n !== control)) {
         schedule();
         return;

@@ -1,8 +1,8 @@
-# APEX GEN2 0351 · Page Info in both workspaces
+# APEX GEN2 0352 · Page Info and module actions in both workspaces
 
-For an existing 0350 Stage 2 installation, deploy this complete tree through the current GitHub release process. Retain the installed App Spec, PRE_DEPLOY job, service settings, database pair and stable keys. Web migration stays disabled. This update adds no database revision.
+For an existing 0351 Stage 2 installation, deploy this complete tree through the current GitHub release process. Retain the installed App Spec, PRE_DEPLOY job, service settings, database pair and stable keys. Web migration stays disabled. This update adds no database revision.
 
-See [0351 release and verification notes](docs/RELEASE_0351.md) for the tested cases, live acceptance checklist and rollback steps. After cutover, open fresh module pages in both workspaces to load the updated assets. Save work in older tabs before reloading.
+See [0352 release and verification notes](docs/RELEASE_0352.md) for the tested cases, live acceptance checklist and rollback steps. After cutover, open fresh module pages in both workspaces to load the updated assets. Save work in older tabs before reloading.
 
 ## Earlier release guidance
 

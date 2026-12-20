@@ -1,14 +1,22 @@
-/* Collapse only isolated page copy. Mixed toolbars retain their own layout. */
-html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexErpContainer #apexMainContent
-  :is([data-page-info-region],[data-page-info-part],.drq-workspace-context,[data-workspace-caption]):not([data-compact-nav-host]):not(:is(a,button,form,input,select,textarea,nav)):not(:has(a,button,form,input,select,textarea,nav,[role=button],[data-compact-module-back])) {
+/* The bootstrap sets the document state before the register is revealed.
+   Hide entire rows, including their focus targets and layout boxes. */
+html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexErpContainer #apexMainContent.content-wrap
+  :is([data-page-info-region],.drq-workspace-context,[data-workspace-caption]) {
   display:none!important;
 }
-html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexMainContent
-  :is(.hero-strip,.ar-heading,.wf-top,.iv-heading,.panel-head,.invoice-workspace-head,.gl-heading,.er-heading):has([data-page-info-region]) {
-  min-height:0;
-  row-gap:4px;
+html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexErpContainer #apexMainContent.content-wrap
+  [data-page-info-shell]:not([hidden],.rr-actions) {
+  display:contents!important;
 }
-html[data-page-info-enabled="true"][data-page-info-visible="false"] #apexMainContent .ar-heading:has(.ar-heading-copy) {margin-bottom:6px}
+/* Respect the restored Full View action even under narrow flex rules. */
+html[data-page-info-enabled="true"] #invoiceWorkspace.iv-workspace > #invoiceSplit[hidden] {
+  display:none!important;
+}
+/* The Life invoice wrapper also contains a filter error. Retain the message. */
+html[data-page-info-enabled="true"][data-page-info-visible="false"] #invoiceWorkspace
+  > .invoice-workspace-controls:has(> .invoice-workspace-head[data-page-info-region]):not(:has(> :not(.invoice-workspace-head,[hidden]))) {
+  display:none!important;
+}
 html[data-page-info-enabled="true"][data-page-info-visible="true"] #apexMainContent .hero-strip [data-page-info-region] p:not([hidden]),
 html[data-page-info-enabled="true"][data-page-info-visible="true"] #apexMainContent .hero-strip[data-page-info-region] p:not([hidden]) {display:block}
 .apex-page-info-control{display:inline-flex;align-items:center;gap:6px;min-width:0}
