@@ -241,7 +241,7 @@ def save_preferences():
 def export():
     from .export import workbook
     from SIERRA_HEALTHCARE.app.core.timezone import business_now
-    content=workbook(current_user,listing(),**_po_filters(request.args))
+    content=workbook(current_user, listing(), status_filter=request.args.get('status'), **_po_filters(request.args))
     return send_file(content,as_attachment=True,download_name='ASN_Export_'+business_now().strftime('%Y%m%d_%H%M%S')+'.xlsx')
 
 

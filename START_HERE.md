@@ -1,8 +1,8 @@
-# APEX GEN2 0352 · Page Info and module actions in both workspaces
+# APEX GEN2 0353 · Sierra Healthcare ASN export
 
-For an existing 0351 Stage 2 installation, deploy this complete tree through the current GitHub release process. Retain the installed App Spec, PRE_DEPLOY job, service settings, database pair and stable keys. Web migration stays disabled. This update adds no database revision.
+For an existing 0352 Stage 2 installation, deploy this complete tree through the current GitHub release process. Retain the installed App Spec, PRE_DEPLOY job, service settings, database pair and stable keys. Web migration stays disabled. This update adds no database revision.
 
-See [0352 release and verification notes](docs/RELEASE_0352.md) for the tested cases, live acceptance checklist and rollback steps. After cutover, open fresh module pages in both workspaces to load the updated assets. Save work in older tabs before reloading.
+See [0353 release and verification notes](docs/RELEASE_0353.md) for the tested cases, live acceptance checklist and rollback steps. Download a fresh ASN workbook after cutover. The upload template stays unchanged.
 
 ## Earlier release guidance
 
