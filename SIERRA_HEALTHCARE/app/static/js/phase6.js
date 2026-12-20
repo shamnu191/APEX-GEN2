@@ -144,6 +144,17 @@
     let itemPage = 1;
     let itemController = null;
     let locationController = null;
+    let locationScroll = 0;
+    locationResults?.addEventListener('focusin', ({target}) => {
+      const group = target.closest('[data-batch-location-group]');
+      if (!group) return;
+      const field = target.getBoundingClientRect();
+      const panel = locationResults.getBoundingClientRect();
+      const offset = target.matches('[data-location-qty]') ? group.querySelector('.transfer-location-header').offsetHeight : 0;
+      const top = panel.top + offset + 4;
+      if (field.top < top) locationResults.scrollTop -= top - field.top;
+      else if (field.bottom > panel.bottom - 8) locationResults.scrollTop += field.bottom - panel.bottom + 8;
+    });
     let lastItemResults = [];
     let submitting = false;
     let validatingDetails = false;
@@ -865,6 +876,8 @@
     };
 
     const resetActiveItem = ({ keepMessage = false } = {}) => {
+      locationController?.abort();
+      locationScroll = 0;
       selectedItem = null;
       batchOptions = new Map();
       selectedBatchIds = new Set();
@@ -1045,16 +1058,19 @@
         section.dataset.batchLocationGroup = String(inventoryId);
         const locationHtml = rows.map((source) => {
           sourceByAllocation.set(String(source.allocation_id), source);
-          const qty = temp?.has(String(source.allocation_id)) ? temp.get(String(source.allocation_id)) : (existingBySource.get(String(source.allocation_id)) || 0);
+          // Once edited, a missing allocation in the draft means the operator cleared it.
+          const qty = (temp ?? existingBySource).get(String(source.allocation_id)) || 0;
           return `<div class="transfer-threecol-location-row${qty ? ' selected' : ''}">
-            <div class="transfer-threecol-location-name"><strong>${escapeHtml(locationDisplay(source))}</strong><small>Available ${formatQty(source.available_qty)}</small></div>
-            <label class="transfer-threecol-location-input"><span>Quantity</span><input class="quantity-manual" type="text" inputmode="numeric" pattern="[0-9]*" data-no-wheel="1" data-location-qty data-allocation-id="${escapeHtml(source.allocation_id)}" data-available="${escapeHtml(source.available_qty)}" value="${qty || ''}" placeholder="0"></label>
+            <div class="transfer-threecol-location-name"><strong>${escapeHtml(locationDisplay(source))}</strong></div><span class="transfer-location-available">${formatQty(source.available_qty)}</span>
+            <label class="transfer-threecol-location-input"><span>Quantity</span><input class="quantity-manual" type="text" inputmode="numeric" pattern="[0-9]*" id="transferLocationQty-${escapeHtml(source.allocation_id)}" aria-label="Quantity · ${escapeHtml(batch?.batch)} · ${escapeHtml(locationDisplay(source))}" data-location-qty data-allocation-id="${escapeHtml(source.allocation_id)}" data-available="${escapeHtml(source.available_qty)}" value="${qty || ''}" placeholder="0"></label>
             <div class="transfer-threecol-location-remaining"><span>Remaining</span><strong data-location-remaining>${formatQty(intValue(source.available_qty) - qty)}</strong></div>
             <small class="quantity-overage-message" data-location-overage hidden></small>
           </div>`;
         }).join('');
-        section.innerHTML = `<div class="transfer-threecol-batch-location-head"><div><span>BATCH</span><strong class="mono">${escapeHtml(batch?.batch || '—')}</strong><small>EXP ${escapeHtml(batch?.exp_date || '—')} · MFG ${escapeHtml(batch?.mfg_date || '—')}</small></div><button type="button" class="btn btn-ghost transfer-remove-selected-batch">Remove</button></div>
+        section.innerHTML = `<div class="transfer-location-header"><div class="transfer-threecol-batch-location-head"><div><span>BATCH</span><strong class="mono">${escapeHtml(batch?.batch || '—')}</strong><small>EXP ${escapeHtml(batch?.exp_date || '—')} · MFG ${escapeHtml(batch?.mfg_date || '—')}</small></div><button type="button" class="btn btn-ghost transfer-remove-selected-batch">Remove</button></div>
           <div class="transfer-threecol-batch-live"><div><span>Available</span><strong>${formatQty(batch?.available_qty || 0)}</strong></div><div><span>Selected</span><strong data-batch-selected-total>0</strong></div><div><span>Remaining</span><strong data-batch-remaining-total>${formatQty(batch?.available_qty || 0)}</strong></div><div><span>Locations</span><strong data-batch-location-count>0</strong></div></div>
+          <div class="transfer-location-labels"><span>Location</span><span>Available</span><span>Quantity</span><span>Remaining</span></div>
+          </div>
           <small class="quantity-overage-message" data-batch-overage hidden></small>
           <div class="transfer-threecol-location-list">${locationHtml || '<div class="transfer-selector-empty compact"><strong>No transferable Locations.</strong><span>Remove this Batch and choose another.</span></div>'}</div>`;
         section.querySelector('.transfer-remove-selected-batch')?.addEventListener('click', async () => {
@@ -1066,7 +1082,6 @@
         });
         section.querySelectorAll('[data-location-qty]').forEach((input) => {
           input.addEventListener('input', updateLocationTotals);
-          input.addEventListener('wheel', (event) => event.currentTarget.blur(), { passive: true });
         });
         locationResults.appendChild(section);
       });
@@ -1075,23 +1090,34 @@
 
     const loadSelectedBatchLocations = async () => {
       captureLocationInputs();
-      if (locationController) locationController.abort();
+      locationController?.abort();
+      if (locationResults.querySelector('[data-batch-location-group]')) locationScroll = locationResults.scrollTop;
       if (!selectedItem || !selectedBatchIds.size) {
+        locationScroll = 0;
         locationRowsByBatch = new Map();
         renderSelectedBatchLocations();
         return;
       }
       const ids = Array.from(selectedBatchIds);
       locationResults.innerHTML = window.ApexModuleLoading?.localCard('Locations',true).outerHTML || '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading exact Locations…</span></div>';
-      locationController = new AbortController();
+      const controller = locationController = new AbortController();
+      if (addSelectedButton) addSelectedButton.disabled = true;
       try {
-        const response = await fetch(`${batchLocationsUrl}?inventory_ids=${encodeURIComponent(ids.join(','))}&destination_type=${encodeURIComponent(stockDestinationParam())}`, { headers: { Accept: 'application/json' }, signal: locationController.signal });
-        const data = await responsePayload(response);
-        if (!response.ok || !data.ok) throw new Error(data.message || 'Unable to load Locations.');
-        locationRowsByBatch = new Map(ids.map((id) => [String(id), data.results?.[String(id)] || []]));
+        // The existing lookup accepts up to 20 batch IDs per request, with all locations.
+        const rows = new Map();
+        for (let start = 0; start < ids.length; start += 20) {
+          const chunk = ids.slice(start, start + 20);
+          const response = await fetch(`${batchLocationsUrl}?inventory_ids=${encodeURIComponent(chunk.join(','))}&destination_type=${encodeURIComponent(stockDestinationParam())}`, { headers: { Accept: 'application/json' }, signal: controller.signal });
+          const data = await responsePayload(response);
+          if (controller.signal.aborted) return;
+          if (!response.ok || !data.ok) throw new Error(data.message || 'Unable to load Locations.');
+          chunk.forEach(id => rows.set(String(id), data.results?.[String(id)] || []));
+        }
+        locationRowsByBatch = rows;
         renderSelectedBatchLocations();
+        locationResults.scrollTop = locationScroll;
       } catch (error) {
-        if (error.name === 'AbortError') return;
+        if (controller.signal.aborted || error.name === 'AbortError') return;
         locationResults.innerHTML = `<div class="transfer-selector-empty compact"><strong>Unable to load Locations.</strong><span>${escapeHtml(error.message)}</span></div>`;
         if (addSelectedButton) addSelectedButton.disabled = true;
       }

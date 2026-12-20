@@ -2,7 +2,7 @@
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Celiac Hospital · {{ app_name }}{% endblock %}
 {% block page_heading %}Celiac Hospital{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/celiac_delivery.css') }}?v=0344">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/celiac_delivery.css') }}?v=0350">{% endblock %}
 {% block content %}
 {% include 'components/master_tabs.html' %}
 <section class="panel" id="celiacHospitalMaster">
@@ -13,15 +13,22 @@
     <input type="hidden" name="id" value="{{ values.get('id','') }}"><input type="hidden" name="version" value="{{ values.get('version','') }}">
     <label class="form-field" for="celiacMasterName">Hospital Name
       <input name="name" id="celiacMasterName" required maxlength="300" value="{{ values.get('name','') }}" placeholder="Enter Hospital Name"></label>
+    {% if areas %}
+    <label class="form-field" for="celiacMasterAreaSearch">Area Search
+      <input type="search" id="celiacMasterAreaSearch" autocomplete="off" aria-controls="celiacMasterArea" placeholder="Filter eligible areas"></label>
+    {% endif %}
     <label class="form-field" for="celiacMasterArea">Area
-      <select name="area_id" id="celiacMasterArea" class="filter-select" required>
-        <option value="">Choose Sales Area</option>{% for area in areas %}<option value="{{ area.id }}" {% if values.get('area_id')==area.id|string %}selected{% endif %}>{{ area.name }}</option>{% endfor %}
+      <select name="area_id" id="celiacMasterArea" class="filter-select" required {% if not areas and not retained %}disabled{% endif %}>
+        <option value="">{{ 'Choose Sales Area' if areas else 'No eligible areas' }}</option>
+        {% if retained %}<option value="keep" {% if values.get('area_id') in ['keep', retained.id|string] %}selected{% endif %}>Keep current area · {{ retained.name }}</option>{% endif %}
+        {% for area in areas %}<option value="{{ area.id }}" {% if values.get('area_id')==area.id|string %}selected{% endif %}>{{ area.name }}</option>{% endfor %}
       </select></label>
     <label class="form-field" for="celiacMasterActive">Status
       <select name="is_active" class="filter-select" id="celiacMasterActive"><option value="yes">Active</option><option value="no" {% if values.get('is_active')=='no' %}selected{% endif %}>Inactive</option></select></label>
-    <div class="form-actions"><button class="btn btn-primary" id="celiacMasterSave" type="submit">{{ 'Save Changes' if values.get('id') else 'Add Hospital' }}</button>
+    <div class="form-actions"><button class="btn btn-primary" id="celiacMasterSave" type="submit" {% if not areas and not retained %}disabled{% endif %}>{{ 'Save Changes' if values.get('id') else 'Add Hospital' }}</button>
     {% if values %}<a class="btn btn-ghost" href="{{ url_for('celiac_hospitals.index') }}" id="celiacMasterCancel">Cancel</a>{% endif %}</div>
   </form>
+  {% if not areas %}<p id="celiacMasterEmpty" role="status">No areas have an eligible Celiac Tender Sales PO in your scope.{% if retained %} You can keep the current area.{% endif %}</p>{% endif %}
   {% if error %}<p class="modal-error" id="celiacMasterError" role="alert">{{ error }}</p>{% endif %}
   {% endif %}
   <form method="get" class="table-toolbar compact-toolbar apex-filterbar" id="celiacHospitalFilters">
@@ -41,3 +48,6 @@
 </section>
 {% endblock %}
 
+{% block extra_scripts %}
+{% if can_edit and areas %}<script src="{{ url_for('static',filename='js/celiac_hospital_areas.js') }}" defer></script>{% endif %}
+{% endblock %}

@@ -1,0 +1,112 @@
+/* Keep the action row outside the scrolling stock records in both Transfer Out pickers. */
+#transferThreeColumnSelector {
+  gap: 10px;
+  grid-template-columns: minmax(0, 30fr) minmax(0, 26fr) minmax(0, 44fr);
+}
+#transferLocationStage {
+  grid-column: auto;
+  display: grid;
+  grid-template-rows: auto minmax(0,1fr) auto;
+  min-height: 0;
+  height: clamp(362px, calc(100dvh - 198px), 680px);
+  align-self: start;
+}
+#transferLocationStage .transfer-column-head {padding: 6px 10px}
+#transferLocationStage .transfer-column-head .eyebrow {display: none}
+#transferLocationResults,
+#stockResponsePage.cd264 #srStockResults > .sr-table-wrap {
+  overflow: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+  scrollbar-color: var(--apex-text-muted,#778ea2) transparent;
+  scroll-padding-block: 54px 14px;
+  overflow-anchor: none;
+  padding-bottom: 16px;
+}
+#transferLocationResults {
+  display: block;
+  min-height: 0;
+  padding: 0 6px 16px;
+  scroll-padding-top: 100px;
+  font-variant-numeric: tabular-nums;
+}
+#transferLocationResults::-webkit-scrollbar {width: 12px}
+#transferLocationResults .transfer-threecol-batch-location {display:block; padding:0 4px; margin-bottom:8px}
+#transferLocationResults .transfer-location-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  padding-top: 4px;
+  background: var(--apex-surface,#fff);
+  border-bottom: 1px solid var(--line);
+}
+html[data-theme=dark] #transferLocationResults .transfer-location-header {background: #192e3c}
+#transferLocationResults .transfer-threecol-batch-location-head > div {
+  grid-template-columns: auto 1fr; align-items: baseline; column-gap: 5px;
+}
+#transferLocationResults .transfer-threecol-batch-location-head strong {overflow-wrap:anywhere}
+#transferLocationResults .transfer-threecol-batch-location-head small {grid-column:1/-1}
+#transferLocationResults .transfer-threecol-batch-live {margin:4px 0; gap:3px}
+#transferLocationResults .transfer-threecol-batch-live > div,
+#transferItemSummaryCard .transfer-item-summary-metrics > div {padding:2px 4px;overflow-wrap:anywhere}
+#transferLocationResults .transfer-threecol-location-list {display:block}
+#transferLocationResults :is(.transfer-location-labels,.transfer-threecol-location-row) {
+  display:grid;
+  align-items:center;
+  grid-template-columns:minmax(0,1.5fr) minmax(54px,1fr) minmax(58px,1fr) minmax(63px,1fr);
+  text-align:end;
+  gap:5px;
+  padding:3px 5px;
+  font-size:12px;
+  overflow-wrap:anywhere;
+}
+#transferLocationResults .transfer-location-labels {font-size:10.5px; font-weight:700}
+#transferLocationResults .transfer-threecol-location-row {margin:3px 0}
+#transferLocationResults .transfer-threecol-location-row:focus-within {border-color:var(--apex-primary,#008c72)}
+#transferLocationResults :is(.transfer-location-labels,.transfer-threecol-location-row) > :first-child {text-align:start}
+#transferLocationResults .transfer-threecol-location-name strong {white-space:normal;overflow:visible}
+#transferLocationResults :is(.transfer-threecol-location-input,.transfer-threecol-location-remaining) > span {display:none}
+#transferLocationResults input[data-location-qty] {min-width:0;min-height:32px;height:32px;padding:3px 6px}
+#transferItemSummaryCard {gap:4px;margin:3px 6px 6px;padding:6px}
+#transferItemSummaryCard .transfer-column-actions {padding:0;margin:0}
+@media(max-width:1040px) {
+  #transferThreeColumnSelector {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #transferLocationStage {grid-column:1/-1}
+}
+@media(max-width:760px) {
+  #transferThreeColumnSelector {grid-template-columns:minmax(0,1fr)}
+}
+#stockResponsePage.cd264 #srStockResults > .sr-table-wrap {
+  max-height:clamp(212px,calc(100dvh - 340px),550px);
+  scroll-margin-block:10px 70px;
+}
+#stockResponsePage.cd264 #srStockResults .sr-stock-table {
+  width:100%;
+  min-width:790px;
+  table-layout:fixed;
+}
+#stockResponsePage.cd264 #srStockResults .sr-stock-table :is(td,th) {
+  white-space:normal;
+  overflow-wrap:anywhere;
+  padding:5px 6px;
+  line-height:1.3;
+  vertical-align:middle;
+}
+#stockResponsePage.cd264 #srStockResults .sr-stock-table thead {
+  position:sticky;
+  top:0;
+  z-index:2;
+  background:var(--surface,#eef5fa);
+}
+#stockResponsePage.cd264 #srStockResults .sr-qty-input {min-width:0;max-width:100%;height:32px}
+#stockResponsePage.cd264 #srStockResults .sr-stock-table tr:focus-within {background:var(--apex-primary-soft,rgba(0,150,122,.09))}
+#stockResponsePage.cd264 #srStockResults .sr-pagination {margin:6px 0}
+#stockResponsePage.cd264 #srStage:has(#srStockResults) .sr-footer {
+  padding-block:8px;
+}
+
+#stockResponsePage.cd264 #srStage:has(#srStockResults) .sr-panel-body {padding-bottom:8px}
+#stockResponsePage.cd264 #srStage:has(#srStockResults) :is(.sr-stats,.sr-history) {margin:6px 0 0}
+#stockResponsePage.cd264 #srStage:has(#srStockResults) :is(.sr-stat,.sr-history > summary) {padding:5px 10px}
+#stockResponsePage.cd264 #srStage:has(#srStockResults) .sr-stat small {margin-bottom:2px}
+#stockResponsePage.cd264 #srStage:has(#srStockResults) .sr-stat strong {font-size:15px}

@@ -1,8 +1,8 @@
-# APEX GEN2 0349 · Transfer Out details
+# APEX GEN2 0350 · Celiac Hospital areas and Transfer Out locations
 
-For an existing 0348 Stage 2 installation, deploy this complete tree through the current GitHub release process. Retain the installed App Spec, PRE_DEPLOY job, service settings, database pair and stable keys. Web migration stays disabled. This update adds no database revision.
+For an existing 0349 Stage 2 installation, deploy this complete tree through the current GitHub release process. Retain the installed App Spec, PRE_DEPLOY job, service settings, database pair and stable keys. Web migration stays disabled. This update adds no database revision.
 
-See [0349 release and verification notes](docs/RELEASE_0349.md) for the tested cases, live acceptance checklist and rollback steps. After cutover, open a fresh Transfer Out page to load the versioned JavaScript. Save work in older tabs before reloading.
+See [0350 release and verification notes](docs/RELEASE_0350.md) for the tested cases, live acceptance checklist and rollback steps. After cutover, open fresh Celiac Hospital and Transfer Out pages to load the versioned JavaScript. Save work in older tabs before reloading.
 
 ## Earlier release guidance
 

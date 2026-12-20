@@ -3,6 +3,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/stock_response_0260.css') }}?v=0275">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/customer_delivery_0264.css') }}?v=0289">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/transfer_locations_0350.css') }}">
 {% endblock %}
 {% block content %}
 <div class="sr260 cd264" id="stockResponsePage" aria-busy="true">
@@ -23,5 +24,5 @@
 {% block extra_scripts %}
 <script src="{{ url_for('static', filename='js/delivery_document_lookup_0298.js') }}?v=0298" defer></script>
 <script src="{{ url_for('static', filename='js/customer_delivery_0264.js') }}?v=0298" defer></script>
-<script src="{{ url_for('static', filename='js/stock_response_0260.js') }}?v=0275" defer></script>
+<script src="{{ url_for('static', filename='js/stock_response_0260.js') }}?v=0350" defer></script>
 {% endblock %}

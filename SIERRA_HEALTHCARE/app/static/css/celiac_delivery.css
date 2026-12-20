@@ -51,3 +51,14 @@ body.apex-ref-ui .panel.celiac-delivery-page{overflow:visible}
 @media(max-width:560px) {
   #celiacHospitalMaster .celiac-master-entry {grid-template-columns:minmax(0,1fr)}
 }
+
+@media(min-width:1100px) {
+  #celiacHospitalMaster .celiac-master-entry:has(#celiacMasterAreaSearch) {
+    grid-template-columns:minmax(165px,1.7fr) minmax(140px,1fr) minmax(170px,1.4fr) minmax(105px,.75fr) auto;
+  }
+}
+@media(min-width:761px) and (max-width:1099px) {
+  #celiacHospitalMaster .celiac-master-entry:has(#celiacMasterAreaSearch) {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+}

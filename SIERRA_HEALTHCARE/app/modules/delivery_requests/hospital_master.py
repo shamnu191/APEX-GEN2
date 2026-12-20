@@ -1,5 +1,6 @@
 """Healthcare Celiac hospital mappings. Hospital List codes stay independent."""
 import unicodedata
+from types import SimpleNamespace
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -29,6 +30,17 @@ def available():
 
 
 def _areas():
+    """Assignment choices use the same line, scope and tender rules as a new request."""
+    from .celiac import eligible_celiac_lines_statement
+    context = SimpleNamespace(requested_by=current_user, celiac_area_id=SalesArea.id)
+    lines = (eligible_celiac_lines_statement(context).order_by(None)
+             .with_only_columns(OperationsOrderLine.id, maintain_column_froms=True)
+             .correlate(SalesArea))
+    return select(SalesArea).where(lines.exists()).order_by(func.lower(SalesArea.name), SalesArea.id)
+
+
+def _record_areas():
+    """Keep existing record access independent of open tender availability."""
     stmt = select(SalesArea)
     if scope_for_user(current_user).restricted:
         source = select(OperationsOrderLine.id).where(
@@ -39,7 +51,7 @@ def _areas():
 
 def _visible():
     return select(CeliacHospital).where(
-        CeliacHospital.area_id.in_(_areas().with_only_columns(SalesArea.id).order_by(None)))
+        CeliacHospital.area_id.in_(_record_areas().with_only_columns(SalesArea.id).order_by(None)))
 
 
 def _render(values=None, error=None):
@@ -54,19 +66,24 @@ def _render(values=None, error=None):
         stmt = stmt.where(CeliacHospital.is_active.is_(status == 'ACTIVE'))
     page = paginate(stmt.order_by(CeliacHospital.name_key, SalesArea.name, CeliacHospital.id),
                     request.args.get('page', 1, type=int))
-    if values is None and can_edit and request.args.get('edit'):
+    edit = request.args.get('edit') if values is None else values.get('id')
+    row = None
+    if can_edit and edit:
         try:
-            identity = positive_int64(request.args.get('edit'), 'Hospital')
+            identity = positive_int64(edit, 'Hospital')
         except ValueError:
             abort(404)
         row = db.session.scalar(_visible().where(CeliacHospital.id == identity))
         if row is None:
             abort(404)
+    if row is not None and values is None:
         values = {'id': str(row.id), 'name': row.name, 'area_id': str(row.area_id),
                   'is_active': 'yes' if row.is_active else 'no', 'version': row.updated_at.isoformat()}
+    areas = list(db.session.scalars(_areas())) if can_edit else []
+    retained = row.area if row and all(area.id != row.area_id for area in areas) else None
     return render_template('delivery_requests/celiac_hospitals.html', page=page, q=q, status=status,
         can_edit=can_edit, values=values or {}, error=error,
-        areas=list(db.session.scalars(_areas())) if can_edit else []), 400 if error else 200
+        areas=areas, retained=retained), 400 if error else 200
 
 
 @bp.get('/')
@@ -82,9 +99,6 @@ def _snapshot(row):
 
 
 def _save(values):
-    area_id = positive_int64(values.get('area_id'), 'Sales Area')
-    if db.session.scalar(_areas().where(SalesArea.id == area_id)) is None:
-        raise ValueError('Select a valid Sales Area.')
     name = hospital_name(unicodedata.normalize('NFC', values.get('name', '')))
     if any(unicodedata.category(c) in {'Cc', 'Cs'} for c in name):
         raise ValueError('Enter a valid Hospital Name.')
@@ -101,6 +115,10 @@ def _save(values):
     else:
         row = CeliacHospital(created_by_user_id=current_user.id)
         before = None
+    selection = values.get('area_id')
+    area_id = row.area_id if before and selection == 'keep' else positive_int64(selection, 'Sales Area')
+    if area_id != row.area_id and db.session.scalar(_areas().where(SalesArea.id == area_id)) is None:
+        raise ValueError('Choose an area with an eligible Celiac Tender Sales PO in your scope.')
     # Exact, unique Hospital List matches may retain their source identity.
     # There is no inferred association from a partial name or a historic PO.
     row.hospital_id = db.session.scalar(select(Hospital.id).where(Hospital.name_key == name.casefold()))
