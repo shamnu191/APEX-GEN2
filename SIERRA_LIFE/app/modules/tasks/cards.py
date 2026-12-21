@@ -10,14 +10,16 @@ from SIERRA_LIFE.app.core.models import AuditEvent, SalesProfile, User
 from SIERRA_LIFE.app.core.timezone import business_today
 from SIERRA_LIFE.app.extensions import db
 from .assignments import eligible_ids, user_labels, MAX_BIGINT, TaskValidationError
-from .models import Task, TaskAssignment as A, TaskMessage as M, TASK_STATUSES, TASK_PRIORITIES
+from .models import Task, TaskAssignment as A, TaskMessage as M, TASK_STATUSES, TASK_PRIORITIES, TASK_ACTION_REQUIRED_STATUSES
 from .services import (can_team_edit, can_team_view, create_task, reassign_task,
                        change_task_status, add_task_message)
 
 EPOCH = date(1970, 1, 1)
 DISPLAY = getattr(User, 'display_name_snapshot', None)
 NAME = func.coalesce(DISPLAY, SalesProfile.display_name, User.username)
-OPEN = TASK_STATUSES[:2]
+# Both current histories store pending work as OPEN or IN_PROGRESS.
+OPEN = tuple(state for state in TASK_STATUSES
+             if state in TASK_ACTION_REQUIRED_STATUSES or state == 'PENDING')
 
 
 def _id(raw):
@@ -37,10 +39,11 @@ def _choice(values, raw):
 
 def home(task_id=None, new=False):
     tab = request.args.get('tab', 'mine')
+    quick = 'unresolved'
     if tab not in ('mine', 'team', 'created'):
         tab = 'mine'
     if task_id is not None:
-        row = db.session.execute(select(Task.created_by_user_id, A.id, A.removed_at)
+        row = db.session.execute(select(Task.created_by_user_id, A.id, A.removed_at, Task.status)
             .outerjoin(A, and_(A.task_id == Task.id, A.user_id == current_user.id))
             .where(Task.id == _id(task_id))).one_or_none()
         if not row:
@@ -51,9 +54,13 @@ def home(task_id=None, new=False):
             tab = 'created'
         else:
             tab = 'mine' if row.id else 'team'
+        # A direct link to a completed/previous assignment must still open
+        # that exact task rather than auto-selecting an unrelated open card.
+        if row.status not in OPEN or (tab == 'mine' and row.removed_at is not None):
+            quick = 'all'
     if tab == 'team' and not can_team_view(current_user):
         abort(403)
-    return render_template('tasks/list.html', tab=tab, chosen=str(task_id or ''), new=new)
+    return render_template('tasks/list.html', tab=tab, quick=quick, chosen=str(task_id or ''), new=new)
 
 
 def _members(uid):
@@ -142,14 +149,25 @@ def listing():
     status = _choice(TASK_STATUSES, args.get('s'))
     by_state = active if args.get('s') == 'active' else (c.state == status if status else true())
     today = business_today()
-    late = and_(active, c.due_date < today)
+    # The state in this CTE is personal to this view. A former assignee
+    # sees RESOLVED even when the original requester still has an open task.
+    late = and_(active, c.due_date.is_not(None), c.due_date < today)
     due = and_(active, c.due_date == today)
-    by_due = {'late': late, 'today': due}.get(args.get('due'), true())
+    by_due = {'unresolved': active, 'late': late, 'all': true(),
+              'today': due}.get(args.get('due'), active)
     count = func.count()
-    metrics = db.session.execute(select(count.filter(by_state), count.filter(by_state, late),
-        count.filter(by_state, due), count.filter(by_state, by_due),
+    # Keep the 0357 deadlines tuple for already open clients. Calculate the
+    # quick counts before the selected quick view, ordering and page limit.
+    metrics = db.session.execute(select(
+        count.filter(by_state).label('all_tasks'),
+        count.filter(by_state, late).label('overdue'),
+        count.filter(by_state, due).label('today'),
+        count.filter(by_state, active).label('unresolved'),
+        count.filter(by_state, by_due).label('total'),
         *(count.filter(by_due, c.state == s) for s in TASK_STATUSES))).one()
-    total = metrics[3]
+    total = metrics.total
+    quick_counts = dict(unresolved=metrics.unresolved, late=metrics.overdue, all=metrics.all_tasks)
+    statuses = list(metrics[5:])
     if args.get('_menu'):
         # Filter identities come only from this authorized scope.
         if 'member_q' in args:
@@ -159,7 +177,7 @@ def listing():
                 ids = ids.where(User.id.in_(_match('%' + term + '%')))
             matches = list(db.session.scalars(ids.order_by(User.username, User.id).limit(41)))
             return jsonify(ok=True, people=_labels(matches[:40]), more=len(matches) > 40)
-        return jsonify(ok=True, statuses=list(metrics[4:]), total=total, people=_labels(db.session.scalars(eligible)))
+        return jsonify(ok=True, statuses=statuses, total=total, people=_labels(db.session.scalars(eligible)))
     scopes = dict(mine=db.session.scalar(select(func.count()).where(A.user_id == uid)),
                   created=db.session.scalar(select(func.count()).where(Task.created_by_user_id == uid)))
     if can_team_view(current_user):
@@ -185,7 +203,8 @@ def listing():
     for field in ('author', 'owner'):
         if args.get(field) and total:
             names.add(_id(args[field]))
-    return jsonify(ok=True, tasks=tasks, scopes=scopes, statuses=list(metrics[4:]), deadlines=list(metrics[:3]), total=total,
+    return jsonify(ok=True, tasks=tasks, scopes=scopes, statuses=statuses, deadlines=list(metrics[:3]),
+                   quick_counts=quick_counts, total=total,
                    people=_labels(names), page=page, today=(today-EPOCH).days)
 
 

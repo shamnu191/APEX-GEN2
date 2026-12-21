@@ -27,7 +27,7 @@
     if(compact){
       const applied=new URLSearchParams(location.search);
       for(const key of ['po_number','po_line','facility_name','item_id','delivery_from','delivery_to']){
-        if(applied.has(key))url.searchParams.set(key,applied.get(key));
+        for(const value of applied.getAll(key))url.searchParams.append(key,value);
       }
     }
     const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'text/html'},erpSkipLoading:true});

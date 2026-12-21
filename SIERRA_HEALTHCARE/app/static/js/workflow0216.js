@@ -78,6 +78,8 @@ if(mode==='asn-list'){
   if(!next)throw Error('ASN results were not returned.');
   return()=>{const top=queue.scrollTop,left=queue.scrollLeft;
    queue.replaceChildren(...next.childNodes);
+   const filters=doc.getElementById('asnFilters');
+   if(filters?.querySelector('[data-asn-selected]'))document.getElementById('asnFilters')?.dispatchEvent(new CustomEvent('apex:asn-filter-labels',{detail:filters}));
    const oldPager=root.querySelector('.pagination-row'),newPager=fresh.querySelector('.pagination-row');if(oldPager&&newPager)oldPager.replaceWith(newPager);
    if(!options.cardsOnly){++ticket;previewAbort?.abort();selected='';preview.innerHTML=empty;preview.setAttribute('aria-busy','false');}
    highlight();queue.scrollTop=top;queue.scrollLeft=left;

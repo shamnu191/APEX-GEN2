@@ -6,7 +6,7 @@
 <link rel="preload" as="style" href="{{ url_for('static',filename='css/task_cards.css') }}">
 {% endblock %}
 {% block content %}
-<div id="apexTaskDesk" data-enter-managed data-tab="{{ tab }}" data-chosen="{{ chosen }}" data-new="{{ '1' if new else '' }}"
+<div id="apexTaskDesk" data-enter-managed data-tab="{{ tab }}" data-quick="{{ quick|default('unresolved') }}" data-chosen="{{ chosen }}" data-new="{{ '1' if new else '' }}"
      data-viewer="{{ current_user.id }}" data-workspace="{{ workspace_key }}"
      data-base="{{ workspace_url_for('tasks.list_tasks') }}">
   <template>
@@ -30,7 +30,7 @@
           </div>
           <p id="taskSearchHint" class="searchHint">Press Enter to search</p>
           <div class="quick">
-            <nav id="quickNav" aria-label="Deadline views"></nav>
+            <nav id="quickNav" aria-label="Task views"></nav>
             <button id="sortButton" class="iconBtn" data-do="menu" data-menu="sort" aria-expanded="false" aria-label="Sort tasks"><i data-icon="sort"></i></button>
           </div>
           <div id="filterTrail" hidden></div>

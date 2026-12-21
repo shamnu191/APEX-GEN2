@@ -83,21 +83,34 @@ def exact_po_terms(po_number='', po_line=''):
     return terms
 
 
+def _selections(values, field):
+    # MultiDict.get() alone loses every value after the first. Keep old
+    # single-value links and internal callers working without any delimiters.
+    if not isinstance(values, (tuple, list)):
+        values = (values,)
+    cleaned = (str(value).strip() for value in values if value is not None)
+    return tuple(dict.fromkeys(whole(value, 'Item') if field == 'item_id' else value
+                               for value in cleaned if value))
+
+
 def line_filters(args):
-    return {key: str(args.get(key) or '').strip() for key in
-            ('po_number', 'po_line', 'facility_name', 'item_id', 'delivery_from', 'delivery_to')}
+    result = {key: str(args.get(key) or '').strip() for key in
+              ('po_number', 'po_line', 'delivery_from', 'delivery_to')}
+    for key in ('facility_name', 'item_id'):
+        values = args.getlist(key) if hasattr(args, 'getlist') else args.get(key)
+        result[key] = _selections(values, key)
+    return result
 
 
-def line_terms(po_number='', po_line='', facility_name='', item_id='', delivery_from='', delivery_to=''):
+def line_terms(po_number='', po_line='', facility_name=(), item_id=(), delivery_from='', delivery_to=''):
     from SIERRA_HEALTHCARE.app.modules.operations.date_ranges import date_window
     terms = exact_po_terms(po_number, po_line)
-    if facility_name:
-        terms.append(OperationsOrderLine.facility_name == facility_name)
-    if item_id:
-        identity = whole(item_id, 'Item')
-        if identity > 9223372036854775807:
-            raise ValueError('Choose a valid item.')
-        terms.append(OperationsBooking.item_id == identity)
+    facilities = _selections(facility_name, 'facility_name')
+    items = _selections(item_id, 'item_id')
+    if facilities:
+        terms.append(func.btrim(OperationsOrderLine.facility_name).in_(facilities))
+    if items:
+        terms.append(OperationsBooking.item_id.in_(items))
     start, end = date_window(dict(delivery_from=delivery_from, delivery_to=delivery_to), 'delivery', 'Delivery Date')
     if start:
         terms.append(OperationsBooking.delivery_date >= start)

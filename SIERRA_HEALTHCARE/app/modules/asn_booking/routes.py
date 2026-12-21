@@ -13,7 +13,7 @@ from SIERRA_HEALTHCARE.app.core.excel import xlsx_multi_sheet_response_bytes
 from SIERRA_HEALTHCARE.app.core import presentation_preferences as preferences
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 from .models import ASNBooking,STATUSES,MANUAL_STATUSES,INITIAL_STATUSES
-from . import services,excel,editor
+from . import services,excel,editor,choices
 from .access import require_action
 bp=Blueprint('asn_booking',__name__,url_prefix='/operations/asn-booking',template_folder='templates');install_errors(bp)
 @bp.before_request
@@ -66,45 +66,41 @@ def index():
         from SIERRA_HEALTHCARE.app.core.facets import Facet, render_facets
         from .status import status_rows
 
+        field = request.args.get('_facet_fields')
+        if field in choices.FIELDS and '_choice_page' in request.args:
+            return choices.page(current_user, listing, field)
+
+        # Existing clients may still request several facets in one response.
+        # Restore the repeated keys after the generic facet metadata projection.
+        def repeated(args, omitted=None):
+            return {**args, **{key: request.args.getlist(key) for key in choices.FIELDS
+                               if key != omitted}}
+
         def matching_statuses(args):
-            ids = listing(args).with_only_columns(ASNBooking.id).order_by(None)
+            ids = listing(repeated(args)).with_only_columns(ASNBooking.id).order_by(None)
             states = status_rows(ids)
             return select(states.c.status.label('value'), states.c.status.label('label')).distinct()
 
-        def choices(args, field):
-            from sqlalchemy import String, cast
-            from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking as B, OperationsOrderLine as L, OperationsOrder as O
-            from SIERRA_HEALTHCARE.app.modules.items.models import Item
-            ids = listing(args).with_only_columns(ASNBooking.id).order_by(None)
-            value = L.facility_name if field == 'facility_name' else cast(Item.id, String)
-            label = value if field == 'facility_name' else func.concat(Item.item_name, ' · ', Item.item_code)
-            stmt = (select(value.label('value'), label.label('label')).select_from(B)
-                    .join(L, L.id == B.operations_entry_id).join(O, O.id == L.operations_order_id)
-                    .where(B.booking_header_id.in_(ids), *services.line_terms(**_po_filters(args))))
-            if field == 'item_id':
-                stmt = stmt.join(Item, Item.id == B.item_id)
-            scope = services.line_visibility_predicate(current_user)
-            if scope is not None:
-                stmt = stmt.where(scope)
-            needle = request.args.get('_find_' + field, '').strip()
-            if needle:
-                stmt = stmt.where(label.icontains(needle, autoescape=True))
-            return stmt.distinct()
+        def options(args, key):
+            return choices.option_statement(current_user, listing, key, repeated(args, key),
+                                            request.args.get('_find_' + key, '').strip())
 
-        return render_facets(listing, {
+        return render_facets(lambda args: listing(repeated(args)), {
             'status': Facet(query=matching_statuses),
-            'facility_name': Facet(query=lambda args: choices(args, 'facility_name')),
-            'item_id': Facet(query=lambda args: choices(args, 'item_id')),
+            'facility_name': Facet(query=lambda args: options(args, 'facility_name')),
+            'item_id': Facet(query=lambda args: options(args, 'item_id')),
         }, disable_jit=True, symmetric=True)
     from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
     per_page = list_size()
     stmt=listing();total=int(db.session.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())))
     pages=max(1,ceil(total/per_page));page=min(pages,max(1,request.args.get('page',1,type=int) or 1))
     from .listing import card_payloads
-    rows=card_payloads(current_user,db.session.scalars(stmt.limit(per_page).offset((page-1)*per_page)), line_filters=_po_filters(request.args))
+    filters = _po_filters(request.args)
+    rows=card_payloads(current_user,db.session.scalars(stmt.limit(per_page).offset((page-1)*per_page)), line_filters=filters)
+    selected = choices.selected_labels(current_user, filters)
     prefs=preferences.read(current_user,'cards','operations.asn_booking')
     display_statuses=tuple(value for state in STATUSES for value in (('Partially Delivered',state) if state=='Delivered' else (state,)))
-    return render_template('asn_booking/index.html',rows=rows,page=page,pages=pages,total=total,statuses=display_statuses,rights=rights(),prefs=prefs)
+    return render_template('asn_booking/index.html',selected_choices=selected,rows=rows,page=page,pages=pages,total=total,statuses=display_statuses,rights=rights(),prefs=prefs)
 
 @bp.get('/summary')
 def summary():

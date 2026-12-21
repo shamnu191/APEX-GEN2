@@ -65,7 +65,7 @@ const stamp=t=>`${bizDay(t)===bizDay()?'Today':bizDay(t)===bizDay()-1?'Yesterday
 const fullStamp=t=>mdy.format(t)+' · '+hm.format(t);
 const shortNames=a=>a.map(i=>fullName(i)).join(', ');
 const firstPrefs=()=>({ref:true,who:true,due:true,flag:true,compact:false,width:0,size:10,sort:'updated'});
-const blank=()=>({q:'',s:'',p:'',owner:'',author:'',due:'all'});
+const blank=()=>({q:'',s:'',p:'',owner:'',author:'',due:'unresolved'});
 const read=key=>{try{return JSON.parse(localStorage.getItem(prefix+key))}catch{return null}};
 const write=(key,value)=>{try{localStorage.setItem(prefix+key,JSON.stringify(value));return true}catch{return false}};
 
@@ -77,14 +77,16 @@ if(!Object.hasOwn(sorts,prefs.sort))prefs.sort='updated';
 const cache=()=>write('settings',prefs);
 const saveDrafts=()=>{try{sessionStorage.setItem(prefix+'drafts',JSON.stringify(drafts))}catch{}};
 let filters=blank(),scope=cfg.tab,page=1,chosen=cfg.chosen||null,results=[],tab='chat',focused=false,showTask=!!chosen;
-let totalRows=0,counts={},deadlines=[0,0,0],selection=null;
+let totalRows=0,counts={},quickCounts={unresolved:0,late:0,all:0},selection=null;
 const current=()=>selection?.id===chosen?selection:null;
 const params=new URLSearchParams(location.search);
 let actionScope=cfg.chosen?'':params.get('action_required')||'';
+if(cfg.chosen&&cfg.quick==='all')filters.due='all';
 if(!cfg.chosen){
  filters.q=params.get('q')||'';$('search').value=filters.q;
  const state=['OPEN','IN_PROGRESS','RESOLVED','CLOSED','CANCELLED'].indexOf(params.get('status'));
  filters.s=params.get('status')==='ACTION_REQUIRED'?'active':state<0?'':String(state);
+ if(state>=2)filters.due='all';
  const p=['LOW','NORMAL','HIGH','URGENT'].indexOf(params.get('priority'));
  filters.p=p<0?'':String(p);
  for(const k of ['assigned_to','assigned_by'])if(params.get(k))filters[k]=params.get(k);
@@ -191,8 +193,14 @@ function paintScopes(){
 }
 function paintTools(){
  searchHint();
- const values=[['all','All',deadlines[0]],['late','Overdue',deadlines[1]],['today','Due today',deadlines[2]]];
- $('quickNav').innerHTML=values.map(([k,txt,n])=>`<button id="quick-${k}" data-do="due" data-value="${k}" aria-pressed="${proposed.due===k}">${txt}${counter(n)}</button>`).join('');
+ const views=[['unresolved','Unresolved'],['late','Overdue'],['all','All']];
+ const nav=$('quickNav');
+ nav.classList.toggle('large-counts',quickCounts.all>=1000);
+ const focusKey=nav.contains(root.activeElement)?root.activeElement.dataset.value:null;
+ nav.innerHTML=views.map(([key,text])=>
+  `<button type="button" id="quick-${key}" data-do="due" data-value="${key}" aria-pressed="${filters.due===key}">${text}${counter(quickCounts[key])}</button>`
+ ).join('');
+ if(focusKey)$('quick-'+focusKey)?.focus({preventScroll:true});
  $('sortButton').title='Sort by '+sorts[prefs.sort].toLowerCase();
  const extras=['s','p','owner','author'].filter(k=>proposed[k]!=='');
  $('filterNumber').textContent=extras.length;$('filterNumber').hidden=!extras.length;
@@ -231,17 +239,25 @@ async function render(opts={}){
   const data=await api('',q);
   if(ticket!==queryVersion)return;
   Object.assign(people,data.people);
-  results=data.tasks;counts=data.scopes;deadlines=data.deadlines;page=data.page;totalRows=data.total;
+  results=data.tasks;counts=data.scopes;page=data.page;totalRows=data.total;
+  quickCounts=data.quick_counts;
+  if(!quickCounts){
+   // An already loaded tab can meet the 0357 endpoint during a cutover.
+   const [all,late]=data.deadlines, [open,progress]=data.statuses;
+   const unresolved=filters.s==='0'?open:filters.s==='1'?progress:
+     filters.s==='active'||filters.s===''?open+progress:0;
+   quickCounts={all,late,unresolved};
+  }
   // Status metrics already belong to this response. The filter menu starts
   // with people on the authorized page and can look up others on Enter.
   const ids=new Set(results.flatMap(t=>[assignedBy(t),...t.owners]));
   facets={statuses:data.statuses||[0,0,0,0,0],people:memberOptions(ids)};
-  const keep=!opts.first&&!opts.pageSelect&&results.some(t=>t.id===chosen);
+  const keep=(!opts.first||opts.quickView)&&!opts.pageSelect&&results.some(t=>t.id===chosen);
   if(!keep)chosen=(opts.end?results.at(-1):results[0])?.id||null;
   if(chosen!==old)tab='chat';
   if(!chosen){focused=false;showTask=false;selection=null}
   syncView();paintScopes();paintTools();paintCards(opts);
-  if(chosen)await loadTask(chosen,opts);
+  if(chosen)await loadTask(chosen,opts.quickView&&!keep?{...opts,preserve:false}:opts);
   else paintReader();
  }catch(err){if(ticket===queryVersion)notice(err.message)}
  finally{if(ticket===queryVersion)$('cards').removeAttribute('aria-busy')}
@@ -388,7 +404,10 @@ function searchHint(){
  $('taskSearchHint').textContent=draft?'Press Enter to search · Changes pending':'Press Enter to search'
 }
 function submitSearch(){
- closeMenu();filters={...proposed,q:$('search').value};searchHint();
+ closeMenu();
+ // An explicit search for terminal states belongs under All.
+ if(['2','3','4'].includes(proposed.s)&&proposed.s!==filters.s)proposed.due='all';
+ filters={...proposed,q:$('search').value};searchHint();
  render({first:true,resetScroll:true})
 }
 $('search').oninput=searchHint;
@@ -693,7 +712,13 @@ function handleClick(e){
  case 'back':back();break;
  case 'page':if(page!==Number(button.dataset.page)){page=Number(button.dataset.page);render({pageSelect:true,resetScroll:true})}break;
  case 'sort':prefs.sort=v;cache();render({first:true,resetScroll:true});break;
- case 'due':proposed.due=proposed.due===v?'all':v;paintTools();$('search').focus();break;
+ case 'due':
+  if(filters.due===v)break;
+  // Apply only this tab. Typed text and unsubmitted menu choices stay local.
+  filters.due=v;proposed.due=v;
+  paintTools();
+  render({first:true,quickView:true,resetScroll:true,preserve:true});
+  break;
  case 'clear':clearApplied();break;
  case 'filterState':proposed.s=proposed.s===v?'':v;all('[data-do=filterState]',popup).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===proposed.s)));paintTools();break;
  case 'focusSearch':$('search').focus();break;

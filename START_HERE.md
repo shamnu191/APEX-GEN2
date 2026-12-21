@@ -1,3 +1,11 @@
+# APEX GEN2 0358 · ASN Booking filters and Tasks
+
+See the [0358 release and verification notes](docs/RELEASE_0358.md) for the Healthcare ASN filters and the three Tasks views in both workspaces.
+
+Deploy through the existing 0357 Stage 2 GitHub workflow. Keep the live App Spec bindings, keys, database pair and PRE_DEPLOY job. No schema change, data backfill or App Spec upload is required for this update. Verify the 0358 response from `/readyz` before completing the rollout.
+
+## Previous release · 0357
+
 # APEX GEN2 0357 · ASN Booking, search and Tasks
 
 See the [0357 release and verification notes](docs/RELEASE_0357.md) for the reservation changes, Enter-only searches and compact task cards.

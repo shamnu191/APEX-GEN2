@@ -14,13 +14,50 @@
 }
 #asnFilters label { grid-template-columns: minmax(0, 1fr); align-content: end; }
 #asnFilters :is(select,input:not([type=hidden])) { height: 38px; }
-#asnFilters .asn-choice select { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#asnChoiceMenu{padding:14px;width:min(400px,90vw);margin:auto;background:var(--surface,#fff);color:var(--text,#19354c);border:1px solid #839fa64d;border-radius:16px;box-shadow:0 14px 60px #11344538}
-#asnChoiceMenu::backdrop{background:#12293655}
-#asnChoiceMenu header{display:flex;align-items:center;justify-content:space-between}
-#asnChoiceMenu button,#asnChoiceMenu input{font:inherit;color:inherit;background:transparent;border:none;text-align:start;padding:9px;border-radius:7px}
-#asnChoiceMenu button{cursor:pointer}#asnChoiceMenu input{width:100%;border:1px solid #8195a980;margin:6px 0}
-#asnChoiceRows{overflow:auto;max-height:50dvh}
-#asnChoiceRows button{width:100%;display:block;overflow-wrap:anywhere}
-#asnChoiceRows button:is(:hover,:focus,[aria-pressed=true]){background:#21ac9924}
-[data-theme=dark] #asnChoiceMenu{background:#172635;color:#e7f6ff}
+#asnFilters .asn-choice-trigger {
+  box-sizing:border-box; display:flex; align-items:center; justify-content:space-between;
+  height:38px; width:100%; min-width:0; gap:8px; padding:0 11px;
+  border:1px solid var(--border,#d6e0e6); border-radius:10px;
+  background:var(--surface,#fff); color:var(--text,#19354c);
+  font-size:13px; font-family:inherit; font-weight:400; text-align:start; cursor:pointer;
+}
+#asnFilters .asn-choice-trigger span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#asnFilters .asn-choice-trigger svg { flex:none; opacity:.7; }
+#asnFilters .asn-choice-trigger[aria-expanded=true],
+#asnFilters .asn-choice-trigger:focus-visible { outline:2px solid #159381; outline-offset:1px; }
+#asnFilters .asn-choice-trigger.has-selection { border-color:#129380; }
+#asnFilters > .wf-toolbar { align-self:end; min-height:38px; align-items:center; }
+#asnFilters #asnApplyFilters { width:auto; min-width:64px; padding-inline:15px; }
+#asnChoiceMenu {
+  position:fixed; z-index:10100; width:min(400px,100vw - 16px);
+  box-sizing:border-box; padding:12px; overflow:auto; overscroll-behavior:contain;
+  background:var(--surface,#fff); color:var(--text,#19354c);
+  border:1px solid #839fa64d; border-radius:14px; box-shadow:0 14px 44px #11344535;
+  font-size:13px;
+}
+#asnChoiceMenu:not([hidden]) { display:flex; flex-direction:column; gap:7px; }
+#asnChoiceMenu .asn-choice-head { display:flex; align-items:center; gap:8px; }
+#asnChoiceTitle { margin-inline-end:auto; }
+#asnChoiceMenu button {
+  padding:5px 8px; font:inherit; font-weight:600; border:0; border-radius:7px;
+  cursor:pointer; background:#21ac991a; color:inherit; white-space:nowrap;
+}
+#asnChoiceMenu button:disabled { opacity:.55; cursor:default; }
+#asnChoiceMenu #asnChoiceClose { font-size:19px; line-height:1; }
+#asnChoiceMenu #asnChoiceFind {
+  box-sizing:border-box; flex:none; padding:7px 10px; width:100%; height:35px;
+  font:inherit; color:inherit; background:transparent; border:1px solid #8195a980; border-radius:8px;
+}
+#asnChoiceStatus:empty { display:none; }
+#asnChoiceStatus { font-size:12px; }
+#asnChoiceRows { min-height:0; overflow:auto; overscroll-behavior:contain; }
+#asnChoiceRows label {
+  display:flex; gap:10px; align-items:center; margin:0; padding:8px;
+  font-size:13px; font-weight:400; border-radius:7px; cursor:pointer; color:inherit;
+}
+#asnChoiceRows input[type=checkbox] { margin:0; flex:none; width:16px; height:16px; accent-color:#087e70; }
+#asnChoiceRows span { overflow-wrap:anywhere; }
+#asnChoiceRows label:has(:checked) { background:#21ac9916; font-weight:600; }
+#asnChoiceRows label:is(:hover,:focus-within), #asnChoiceMenu button:enabled:hover { background:#21ac9929; }
+[data-theme=dark] #asnFilters .asn-choice-trigger,
+[data-theme=dark] #asnChoiceMenu { background:#172635; color:#e7f6ff; border-color:#607c8f; }

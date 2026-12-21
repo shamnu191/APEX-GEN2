@@ -102,7 +102,7 @@ h1{font-size:clamp(26px,2vw,31px);line-height:1.2;font-weight:740;letter-spacing
 .quick nav button[aria-pressed=true]{font-weight:670;border-color:var(--accent)}
 .quick nav button[data-value=all][aria-pressed=true] .counter{color:var(--deep);background:var(--pale)}
 .quick nav [data-value=late] .counter{color:var(--danger);background:var(--blush)}
-.quick nav [data-value=today] .counter{color:var(--warning);background:var(--apricot)}
+.quick nav [data-value=unresolved][aria-pressed=true] .counter{color:var(--deep);background:var(--pale)}
 #filterTrail{padding:8px 0 11px;display:flex;gap:5px;flex-wrap:wrap;align-items:center}
 #filterTrail button{font-size:12px;display:flex;align-items:center;gap:4px;background:var(--paler);border:1px solid var(--outline);color:var(--deep);padding:4px 7px;border-radius:7px;font-weight:570}
 #filterTrail .i{width:13px;height:13px}
@@ -642,3 +642,20 @@ main{padding-inline:clamp(1px, .6vw, 12px);padding-bottom:6px}
 :host([data-dark]) .tone3{--fg:#e0e9f8;--bg:#374759;--edge:#5c7084}
 :host([data-dark]) .tone4{--fg:#ffb4ba;--bg:#523246;--edge:#8b495e}
 :host([data-dark]) :is(input,textarea)::placeholder{color:#a8bfd0}
+
+/* Keep all three counts legible at narrow saved widths and on phones. */
+#quickNav { min-width:0; flex:1; gap:clamp(5px,2.5cqw,16px); }
+#quickNav button { gap:4px; padding-inline:0; font-variant-numeric:tabular-nums; }
+@container queue (max-width: 380px) {
+ #quickNav { justify-content:space-between;gap:4px; }
+ #quickNav button { font-size:12px;gap:3px; }
+ #quickNav .counter { padding-inline:3px;min-width:16px; }
+}
+@container queue (max-width: 317px) {
+ #quickNav button { font-size:11.5px;gap:2px; }
+ .quick #sortButton { width:25px; min-width:25px; }
+}
+@container queue (max-width: 380px) {
+ #quickNav.large-counts button { flex-direction:column; gap:1px; height:47px; }
+ #quickNav.large-counts .counter { line-height:1; height:16px; font-size:11px; }
+}
