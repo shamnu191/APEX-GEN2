@@ -7,8 +7,8 @@
   box.innerHTML='<header><strong id="asnChoiceTitle"></strong><button type="button" aria-label="Close">×</button></header><input id="asnChoiceFind" type="search" placeholder="Search" autocomplete="off"><div role="status"></div><div id="asnChoiceRows"></div>';
   document.body.append(box);
   const [title,close,search,note,rows]=box.querySelectorAll('strong,button,input,div');
-  let active,controller,seq=0,timer=0;
-  function cancel(){++seq;clearTimeout(timer);controller?.abort();}
+  let active,controller,seq=0;
+  function cancel(){++seq;controller?.abort();}
   function draw(list){
     const fragment=document.createDocumentFragment();
     for(const row of list){
@@ -18,12 +18,12 @@
     }
     rows.replaceChildren(fragment);
   }
-  function update(wait){
+  async function update(){
     cancel();
     const turn=seq, key=active.name;
     controller=new AbortController();
     note.textContent='Loading…';rows.replaceChildren();
-    timer=setTimeout(async()=>{
+    {
       const url=new URL(location.href);
       for(const [k,v] of new FormData(form))if(k)url.searchParams.set(k,String(v).trim());
       url.searchParams.set('_facets','1');url.searchParams.set('_smart','1');url.searchParams.set('_facet_fields',key);
@@ -38,12 +38,13 @@
         note.textContent=choices.length?(data.truncated?'Refine your search for more results.':''):'No matching choices.';
         draw([{value:'',label:active.options[0].text},...choices]);
       }catch(error){if(turn===seq)note.textContent='Could not load choices. Try searching again.';}
-    },wait);
+    }
   }
   function open(field){
     active=field;search.value='';title.textContent=field.dataset.asnChoice;
     search.setAttribute('aria-label','Search '+title.textContent);
-    box.showModal();search.focus();update(0);
+    cancel();rows.replaceChildren();note.textContent='Press Enter to search';
+    box.showModal();search.focus();
   }
   for(const field of form.querySelectorAll('[data-asn-choice]')){
     field.setAttribute('aria-haspopup','dialog');
@@ -54,18 +55,19 @@
     const b=e.target.closest('button[data-value]');
     if(e.key==='ArrowDown'){e.preventDefault();(b?b.nextElementSibling:rows.firstElementChild)?.focus();}
     if(e.key==='ArrowUp'){e.preventDefault();(b?.previousElementSibling||search).focus();}
-    if(e.key==='Enter'&&e.target===search){e.preventDefault();rows.children[search.value?1:0]?.click();}
+    if(e.key==='Enter'&&e.target===search){e.preventDefault();if(!e.repeat&&!e.isComposing)void update();}
   });
   rows.onclick=e=>{
     const btn=e.target.closest('button[data-value]');if(!btn)return;
     const val=btn.dataset.value;
     if(![...active.options].some(o=>o.value===val))active.add(new Option(btn.textContent,val));
+    if(val && btn.textContent)for(const opt of active.options)if(opt.value===val)opt.textContent=btn.textContent;
     active.value=val;active.dispatchEvent(new Event('change',{bubbles:true}));
     box.close();
   };
   close.onclick=()=>box.close();
   box.addEventListener('click',e=>{if(e.target===box)box.close();});
   box.addEventListener('close',()=>{cancel();active?.focus();});
-  search.oninput=()=>update(180);
+  search.oninput=()=>{cancel();rows.replaceChildren();note.textContent='Press Enter to search';};
   window.addEventListener('pagehide',cancel);
 })();

@@ -149,7 +149,7 @@
           const chosen=String(row.po_number||'');if(!chosen)return;
           if(chosen!==poNumber&&lines.length&&!await confirmDiscard('Changing the PO removes the unsaved item selection. The existing DRQ is not changed until you save.'))return;
           if(chosen!==poNumber){poNumber=chosen;lines=[];renderLines();mark();}
-          $('drqEditorPoNumber').textContent=poNumber;kind='lines';$('drqCandidateSearch').value='';committedSearch='';searchLabels();loadCandidates(1);
+          $('drqEditorPoNumber').textContent=poNumber;kind='lines';$('drqCandidateSearch').value='';committedSearch='';searchLabels();resetCandidates();
         });
       }else if(kind==='areas'){
         field('area',row.area_name||'—');button.textContent=String(row.area_id)===areaId?'Selected':'Select Area';button.disabled=String(row.area_id)===areaId;
@@ -164,6 +164,12 @@
     }
     refreshCandidateButtons();$('drqCandidateResults').hidden=!items.length;
     window.ApexTableViewport?.refresh?.();
+  };
+  const resetCandidates=()=>{
+    ++searchSerial;searchController?.abort();searchPage=searchPages=1;
+    $('drqCandidateRows')?.replaceChildren();$('drqCandidatePagination')?.replaceChildren();
+    $('drqCandidateSearchButton').disabled=busy;
+    message($('drqCandidateStatus'),'Press Enter to search');
   };
   const loadCandidates=async page=>{
     searchController?.abort();searchController=new AbortController();const serial=++searchSerial;
@@ -186,11 +192,11 @@
   const startSearch=()=>{committedSearch=value('drqCandidateSearch').trim();loadCandidates(1);};
   $('drqCandidateSearchButton').addEventListener('click',startSearch);
   $('drqCandidateSearch').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();startSearch();}});
-  $('drqCandidateClear').addEventListener('click',()=>{fieldValue('drqCandidateSearch','');committedSearch='';loadCandidates(1);});
+  $('drqCandidateClear').addEventListener('click',()=>{fieldValue('drqCandidateSearch','');committedSearch='';resetCandidates();});
   $('drqCandidatePrevious').addEventListener('click',()=>loadCandidates(searchPage-1));
   $('drqCandidateNext').addEventListener('click',()=>loadCandidates(searchPage+1));
-  $('drqChangePo')?.addEventListener('click',()=>{kind='pos';fieldValue('drqCandidateSearch','');committedSearch='';searchLabels();loadCandidates(1);$('drqCandidateSearch').focus();});
-  $('drqBackToLines')?.addEventListener('click',()=>{kind='lines';fieldValue('drqCandidateSearch','');committedSearch='';searchLabels();loadCandidates(1);});
+  $('drqChangePo')?.addEventListener('click',()=>{kind='pos';fieldValue('drqCandidateSearch','');committedSearch='';searchLabels();resetCandidates();$('drqCandidateSearch').focus();});
+  $('drqBackToLines')?.addEventListener('click',()=>{kind='lines';fieldValue('drqCandidateSearch','');committedSearch='';searchLabels();resetCandidates();});
   const collect=()=>{
     message(error);if(requestType==='CELIAC'&&!config.noteBased&&!form.querySelector('[name="box_size"]:checked')){form.querySelector('[data-box-error]').hidden=false;message(error,'Please select Big Box or Small Box.');return null;}if(!form.querySelector('[name="replacement_allowed"]:checked')){form.querySelector('[data-replacement-error]').hidden=false;message(error,'Replacement Allowed is required. Choose Yes or No.');return null;}if(!form.checkValidity()){form.reportValidity();return null;}
     const state=current(),reason=state.edit_reason.trim();

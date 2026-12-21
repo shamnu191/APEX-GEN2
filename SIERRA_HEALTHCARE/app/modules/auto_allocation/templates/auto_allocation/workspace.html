@@ -19,7 +19,7 @@
       <label class="form-field aa-coverage-filter"><span>Minimum PO Coverage (%)</span><input id="aaMinimumCoverage" name="minimum_coverage" type="number" min="0.01" max="100" step="0.01" value="" placeholder="Optional" aria-describedby="aaCoverageError aaStrategyError"><small id="aaCoverageError" class="aa-invalid" role="alert" hidden></small></label>
       <label class="form-field aa-global-distribution"><span>Distribution (%)</span><input id="aaGlobalDistribution" name="distribution_percent" type="text" inputmode="decimal" maxlength="6" placeholder="Blank = default" autocomplete="off" aria-describedby="aaGlobalDistributionError"><small id="aaGlobalDistributionError" class="aa-invalid" data-distribution-error role="alert" hidden></small></label>
       <label class="form-field">Area (exact match)<input name="area" maxlength="200" autocomplete="off"></label>
-      <div class="aa-actions"><button class="btn btn-primary" type="submit" id="aaAutoAllocate">Auto Allocate</button><button class="btn btn-secondary" type="button" id="aaClearFilters">Clear Filters</button><button class="btn btn-secondary" type="button" id="aaClearSelection">Clear Selection</button><button class="btn btn-secondary" type="button" id="aaStartNew">Start New Allocation</button></div>
+      <div class="aa-actions"><button class="btn btn-primary" type="submit" id="aaAutoAllocate" hidden>Apply Strategy &amp; Recalculate</button><small data-enter-hint>Press Enter to search</small><button class="btn btn-secondary" type="button" id="aaClearFilters">Clear Filters</button><button class="btn btn-secondary" type="button" id="aaClearSelection">Clear Selection</button><button class="btn btn-secondary" type="button" id="aaStartNew">Start New Allocation</button></div>
     <p id="aaStrategyError" class="aa-invalid aa-strategy-error" role="alert" hidden></p>
     </form>
     <div class="aa-results-heading"><div><h2>Eligible PO Lines</h2><p class="text-muted">Funded lines only · Shared stock budget · Earliest Schedule Date first · Minimum coverage: <span id="aaAppliedCoverage">Not entered</span></p></div><div class="aa-table-actions"><button type="button" id="aaExportPage" class="btn btn-secondary" disabled aria-describedby="aaPageExportNote">Download Allocation Excel</button></div></div>
@@ -45,7 +45,7 @@
     <p class="text-muted" id="aaGroupingNote" {% if aa.mode == 'create' %}hidden{% endif %}>Existing Booking headers belong to one PO. Use a different reference for each PO. Delivery Date remains optional per line.</p>
     {% if aa.mode != 'view' %}<div class="aa-distribution-toolbar">
       <button type="button" class="btn btn-secondary" id="aaRecalculate">Recalculate Allocation</button><button type="button" class="btn btn-secondary" id="aaResetAuto">Reset to Auto</button>
-      <p class="text-muted" id="aaDistributionNote" role="status">Auto Allocate updates the global planning scope and Distribution (%). Recalculate Allocation uses the last applied filters. Reset to Auto removes only manual quantity overrides.</p>
+      <p class="text-muted" id="aaDistributionNote" role="status">Press Enter in Search to update the global planning scope and Distribution (%). Recalculate Allocation uses the last applied filters. Reset to Auto removes only manual quantity overrides.</p>
     </div>{% endif %}
     <div class="aa-scroll" id="aaReview"><p>Select an eligible PO line to calculate its allocation.</p></div>
     <section id="aaSkippedRows" class="aa-skipped-section" hidden></section>

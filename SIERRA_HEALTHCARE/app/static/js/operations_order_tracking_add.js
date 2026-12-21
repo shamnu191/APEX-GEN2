@@ -144,7 +144,7 @@
     }).catch(()=>{classificationOptionsRequest=null;});
   };
   // Populate shared suggestions only on demand; no individual dropdown request.
-  document.addEventListener('focusin',event=>{if(event.target.matches?.('input[list="opsAreaChoices"],input[list="opsFacilityNameChoices"]'))loadClassificationOptions();});
+  document.addEventListener('keydown',event=>{if(event.key==='Enter' && event.target.matches?.('input[list="opsAreaChoices"],input[list="opsFacilityNameChoices"]')){event.preventDefault();if(!event.repeat && !event.isComposing)loadClassificationOptions();}});
 
   const normalizedType = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
   const isMarketplaceType = value => marketplacePoTypeIds.has(String(value)) ||
@@ -457,20 +457,16 @@
       input.setAttribute('aria-label', `${mode === 'nupco' ? 'NUPCO Code' : 'Product Name'} — search Item Code, NUPCO Code or Name`);
       input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list');
       input.setAttribute('aria-controls', 'opsEntryItemResults'); input.setAttribute('aria-expanded', 'false');
-      const queueSearch = () => { clearTimeout(itemSearchTimer); itemSearchTimer = setTimeout(() => runItemSearch(row, mode), 300); };
+      ApexEnter.describe(input);
       input.addEventListener('input', event => {
         clearItemSelection(row, mode); closeItemOverlay(); markDirty();
-        if (!event.isComposing && input.value.trim()) queueSearch();
+        
       });
       input.addEventListener('focus', () => {
         if (overlayAnchor && overlayAnchor !== input) closeItemOverlay();
         if (!input.readOnly && !row._selectedItem) {
-          if (input.value.trim()) queueSearch();
-          else renderItemOverlay(row, input, [], {message:'Type an Item Code, NUPCO Code or Product Name.'});
+          renderItemOverlay(row, input, [], {message:'Press Enter to search'});
         }
-      });
-      input.addEventListener('click', () => {
-        if (!input.readOnly && !row._selectedItem && (!itemOverlay || itemOverlay.hidden)) queueSearch();
       });
       input.addEventListener('keydown', event => {
         if (event.isComposing || input.readOnly) return;
@@ -479,7 +475,7 @@
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault();
           if (options.length) setActiveItem(event.key === 'ArrowDown' ? activeItemIndex + 1 : activeItemIndex < 0 ? options.length - 1 : activeItemIndex - 1);
-          else runItemSearch(row, mode);
+          
         } else if (event.key === 'Enter') {
           event.preventDefault();
           if (options.length) options[Math.max(0, activeItemIndex)].click(); else runItemSearch(row, mode);

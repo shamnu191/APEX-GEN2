@@ -98,7 +98,7 @@
       close();
     });
     input.addEventListener('keydown', event => {
-      if (event.key === 'Enter') { event.preventDefault(); load(); }
+      if (event.key === 'Enter') { event.preventDefault(); load(1,false,autoSingle); }
       else if (event.key === 'Escape') close();
       else if (event.key === 'ArrowDown' && !options.hidden) { event.preventDefault(); options.querySelector('button')?.focus(); }
     });
@@ -115,7 +115,7 @@
       if (!input.closest('.celiac-lookup').contains(document.activeElement)) close();
     }, 0));
     if (initial && initial.id) choose(initial);
-    else if (!defer) load(1, false, true);
+    else status.textContent='Press Enter to search';
     return {load, choose, reset};
   }
 
@@ -155,7 +155,7 @@
         poSearch.required=invoice;
         submit.disabled=!ready||!(note||(invoice&&token.value));
         byId('celiacSourceHelp').textContent=note?'Warehouse selects a matching note after approval.':invoice?'Choose the Sales PO above. This request does not issue an invoice.':'Choose one source.';
-        if(load&&invoice&&ready&&!token.value){poSearch.focus();orders.load();}
+        if(load&&invoice&&ready&&!token.value){poSearch.focus();}
       }
       const clearChoice = () => { token.value = ''; syncSource(); };
       const orders = lookup({prefix: 'celiacSalesPo', defer: true,

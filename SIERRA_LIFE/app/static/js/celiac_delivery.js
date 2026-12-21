@@ -89,7 +89,7 @@
       close();
     });
     input.addEventListener('keydown', event => {
-      if (event.key === 'Enter') { event.preventDefault(); load(); }
+      if (event.key === 'Enter') { event.preventDefault(); load(1,false,autoSingle); }
       else if (event.key === 'Escape') close();
       else if (event.key === 'ArrowDown' && !options.hidden) { event.preventDefault(); options.querySelector('button')?.focus(); }
     });

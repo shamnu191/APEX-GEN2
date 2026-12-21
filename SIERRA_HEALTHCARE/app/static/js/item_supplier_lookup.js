@@ -27,13 +27,13 @@
     if (contact) contact.textContent = [row.supplier_email, row.rep_name, row.contact_number].filter(Boolean).join(' · ') || 'Supplier selected.';
     clearResult();
   };
-  const search = async () => {
+  let seq=0;const search = async () => {const ticket=++seq;
     const q = input.value.trim();
     if (!q) { hidden.value = ''; clearResult(); return; }
     button.disabled = true; button.textContent = 'Searching…';
     try {
       const r = await fetch(`${endpoint}?q=${encodeURIComponent(q)}`, {credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}});
-      const data = await r.json().catch(()=>({}));
+      const data = await r.json().catch(()=>({}));if(ticket!==seq)return;
       if (!r.ok) throw new Error(data.message || 'Unable to search Suppliers.');
       results.innerHTML = '';
       const rows = data.results || [];
@@ -44,11 +44,11 @@
         b.addEventListener('click',()=>choose(row)); results.append(b);
       });
       results.hidden = false;
-    } catch (e) {
+    } catch (e) {if(ticket!==seq)return;
       results.innerHTML = `<div class="lookup-empty">${escapeHtml(e.message || 'Unable to search Suppliers.')}</div>`; results.hidden = false;
     } finally { button.disabled=false; button.textContent='Search'; }
   };
-  input.addEventListener('input',()=>{ if (input.value !== selectedName) { hidden.value='';showUnit(false); if(contact)contact.textContent='Select an active Supplier from Supplier Master.'; } clearResult(); });
+  input.addEventListener('input',()=>{seq++; if (input.value !== selectedName) { hidden.value='';showUnit(false); if(contact)contact.textContent='Select an active Supplier from Supplier Master.'; } clearResult(); });
   input.addEventListener('keydown',(e)=>{ if(e.key==='Enter'){ e.preventDefault(); search(); }});
   button.addEventListener('click',search);
   form.addEventListener('submit',(e)=>{ if(!hidden.value){ e.preventDefault(); input.focus(); if(contact)contact.textContent='Select a Supplier from the search results before saving.'; }});

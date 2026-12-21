@@ -213,7 +213,7 @@
     if(!link||event.defaultPrevented||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
     if(link.matches('#shortages-clear,#ff-mat-clear,#ff-master-reset,#ff-line-clear')){
       event.preventDefault();
-      // Clearing only resets pending criteria. Enter or Search applies them in either language.
+      // Clearing only resets pending criteria. Enter applies them in either language.
       const form=link.closest('form');
       if(window.ApexResults)window.ApexResults.clear(form);
       else form.reset();

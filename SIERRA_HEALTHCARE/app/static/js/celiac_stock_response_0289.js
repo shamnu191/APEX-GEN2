@@ -123,8 +123,8 @@
     if(cfg.selected_po&&!cfg.requires_po&&!state.poPickerOpen)return `<div class="sr-po-selector"><div class="sr-po-current"><span>Applicable Celiac Tender PO: <strong>${esc(cfg.selected_po.po_number||cfg.selected_po.label)}</strong></span>${button('change-po','Change PO')}</div></div>`;
     return `<div class="sr-po-selector"><h3>Select the applicable Celiac Tender PO</h3><p class="sr-help">Choose an eligible Sales PO to calculate its requested item quantities from the saved denomination requirements.</p><div class="sr-po-search"><input id="srPoQuery" class="sr-text-input" type="search" placeholder="Search PO number" aria-label="Search eligible Celiac Tender POs" value="${esc(state.poQuery)}" autocomplete="off">${button('search-po','Search')}</div><div id="srPoResults">${poResults()}</div></div>`;
   }
-  async function searchPo(page=1){
-    const sequence=++poSequence;poAbort?.abort();poAbort=new AbortController();state.poQuery=document.getElementById('srPoQuery')?.value.trim()??state.poQuery;state.poPage=page;state.poLoading=true;state.poSearched=true;state.poError='';document.getElementById('srPoResults').innerHTML=poResults();
+  async function searchPo(page=1,submit=true){
+    const sequence=++poSequence;poAbort?.abort();poAbort=new AbortController();if(submit)state.poQuery=document.getElementById('srPoQuery')?.value.trim()??state.poQuery;state.poPage=page;state.poLoading=true;state.poSearched=true;state.poError='';document.getElementById('srPoResults').innerHTML=poResults();
     try{const data=await requestJson(url('po_search',{q:state.poQuery,page}),{signal:poAbort.signal});if(sequence!==poSequence)return;state.poRows=data.results||data.items||[];state.poPages=Math.max(1,Number(data.pages)||1);}
     catch(error){if(error.name!=='AbortError')state.poError=error.message;}
     finally{if(sequence===poSequence){state.poLoading=false;const node=document.getElementById('srPoResults');if(node)node.innerHTML=poResults();}}
@@ -309,7 +309,7 @@
     if(action==='continue-stock'){const problem=dateProblem();if(problem){message(problem);return;}const data=await mutate(url('timing'),{delivery_timing:timingPayload(),remarks:state.remarks});if(data){adopt(data);state.step=3;render();}return;}
     if(action==='change-po'){state.poPickerOpen=true;renderSelection();return;}
     if(action==='search-po')return searchPo();
-    if(action==='po-prev'||action==='po-next')return searchPo(state.poPage+(action==='po-next'?1:-1));
+    if(action==='po-prev'||action==='po-next')return searchPo(state.poPage+(action==='po-next'?1:-1),false);
     if(action==='select-po')return load(control.dataset.poId);
     if(action==='allocate')return openPopup(control.dataset.line);
     if(action==='shortage')return openShortage(control.dataset.line);

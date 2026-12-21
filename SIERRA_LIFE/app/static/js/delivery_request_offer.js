@@ -215,7 +215,7 @@
 
   function buildGroup(card,kind,{item=null,complete=false}={}){
     const original=originalItem(card);const isOriginal=kind==='original';const chosen=item||(isOriginal?original:null);const group=document.createElement('section');group.className='delivery-offer-selector-group';group.dataset.offerFulfillmentGroup='1';group.dataset.kind=kind;group.dataset.completed=complete?'1':'0';
-    group._stockRows=[];group._rowByAllocation=new Map();group._selectedBatches=new Set();group._quantities=new Map();group._item=chosen;group._supplierId=Number(chosen?.supplier_id||0);group._supplierName=String(chosen?.supplier_name||'');group._pickerPage=1;
+    group._stockRows=[];group._rowByAllocation=new Map();group._selectedBatches=new Set();group._quantities=new Map();group._item=chosen;group._supplierId=String(chosen?.supplier_id||'');group._supplierName=String(chosen?.supplier_name||'');group._pickerPage=1;
     if(chosen)group.dataset.itemId=String(chosen.id);
     const replacementNo=activeGroups(card).filter(g=>g.dataset.kind==='replacement').length+1;
     group.innerHTML=`<div class="delivery-offer-selector-head"><div><span>${isOriginal?'ORIGINAL FULFILLMENT':`REPLACEMENT ${replacementNo}`}</span><strong>${isOriginal?esc(original.item_name):'Select Replacement Stock'}</strong></div>${!isOriginal?'<button type="button" class="btn btn-ghost btn-small" data-offer-remove-group>Remove</button>':''}</div><div class="delivery-offer-completed-summary" data-offer-completed-summary hidden></div><div class="transfer-three-column-selector delivery-offer-three-card-selector" data-offer-selector-body><section class="transfer-stock-column transfer-stock-column-items"><div class="transfer-column-head"><div><span class="transfer-column-number">1</span><div><p class="eyebrow">${isOriginal?'Item':'Items'}</p><h3>${isOriginal?'Requested Item':'Transferable Items'}</h3></div></div></div><div class="delivery-offer-item-column-body">${selectorItemColumn(group,chosen||original,isOriginal)}</div></section><section class="transfer-stock-column transfer-stock-column-batches"><div class="transfer-column-head"><div><span class="transfer-column-number">2</span><div><p class="eyebrow">Available Batches</p><small>FEFO Preferred</small><h3>Select Batch(es)</h3></div></div><span class="transfer-column-count" data-offer-selected-batch-count>0 selected</span></div><div class="transfer-column-scroll transfer-batch-grid transfer-batch-multiselect-grid" data-offer-batch-results><div class="transfer-selector-empty compact"><strong>${isOriginal?'Loading usable Batches…':'Select an Item first.'}</strong><span>FEFO usable stock will appear here.</span></div></div></section><section class="transfer-stock-column transfer-stock-column-locations"><div class="transfer-column-head"><div><span class="transfer-column-number">3</span><div><p class="eyebrow">Locations &amp; Quantity</p><h3>Selected Batches / Locations</h3></div></div></div><div class="transfer-column-scroll transfer-multi-batch-location-groups" data-offer-location-results><div class="transfer-selector-empty compact"><strong>Select one or more Batches.</strong><span>Exact Locations and quantities will appear here.</span></div></div><div class="transfer-item-summary-card delivery-offer-live-summary"><div class="transfer-item-summary-title"><span>LIVE SUMMARY</span><strong data-offer-summary-name>${esc(chosen?.item_name||'No Item Selected')}</strong></div><div class="transfer-item-summary-metrics">${[0,1,2,3].map(()=>'<div data-offer-summary-metric><span>—</span><strong data-offer-summary-value>0</strong></div>').join('')}</div>${!isOriginal?'<button type="button" class="btn btn-primary delivery-offer-complete-replacement" data-offer-complete-replacement>Complete Replacement</button>':''}</div></section></div>`;
@@ -226,25 +226,27 @@
     return group;
   }
 
-  async function searchItems(g,requestedPage=1){
+  async function searchItems(g,requestedPage=1,submit=false){
     const card=g.closest('[data-offer-line]'),input=g.querySelector('[data-offer-item-search]'),host=g.querySelector('[data-offer-item-results]'),status=g.querySelector('[data-offer-search-status]');
     if(!host)return;
-    const q=String(input?.value||'').trim();const itemTypeId=Number(g.querySelector('[data-offer-item-type]')?.value||0);
+    const ticket=g._pickerTicket=(g._pickerTicket||0)+1;
+    if(submit)g._appliedCriteria={q:String(input?.value||'').trim(),itemTypeId:String(g.querySelector('[data-offer-item-type]')?.value||''),supplierId:String(g._supplierId||'')};
+    const {q,itemTypeId,supplierId}=g._appliedCriteria||{q:'',itemTypeId:0,supplierId:0};
     const prev=g.querySelector('[data-offer-item-prev]'),next=g.querySelector('[data-offer-item-next]'),pageLabel=g.querySelector('[data-offer-item-page-label]'),pager=g.querySelector('[data-offer-item-pager]');
     const page=Math.max(1,Number(requestedPage||g._pickerPage||1));
-    const supplierId=Number(g._supplierId||0);
+    
     const hasCriteria=qtyCore?.hasCommittedItemCriteria?qtyCore.hasCommittedItemCriteria({q,supplierId,itemTypeId}):Boolean(q||supplierId>0||itemTypeId>0);
     if(!hasCriteria){g._pickerPage=1;if(qtyCore?.setInitialItemSearchState)qtyCore.setInitialItemSearchState({results:host,status,pager,prev,next,pageLabel});else{host.hidden=false;host.innerHTML='<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div>';if(status)status.textContent='Search by Supplier, Item Type or Item to view eligible stock.';if(pager)pager.hidden=true;}return;}
     if(status)status.textContent='Loading Items…';host.hidden=false;host.innerHTML=window.ApexModuleLoading?.localCard('Items',true).outerHTML || '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Loading Items…</span></div>';if(prev)prev.disabled=true;if(next)next.disabled=true;if(pager)pager.hidden=true;
     try{
       const url=new URL(cfg.itemLookupUrl,document.baseURI);url.searchParams.set('q',q);url.searchParams.set('page',String(page));url.searchParams.set('request_line_id',card.dataset.requestLineId);
-      if(Number(g._supplierId||0)>0)url.searchParams.set('supplier_id',String(g._supplierId));
+      if(supplierId>0)url.searchParams.set('supplier_id',String(supplierId));
       if(itemTypeId>0)url.searchParams.set('item_type_id',String(itemTypeId));
-      const data=await getJson(url);g._pickerPage=Math.max(1,Number(data.page||page));host.replaceChildren();host.hidden=false;if(pager)pager.hidden=Number(data.total||0)<=Number(data.per_page||10);
+      const data=await getJson(url);if(ticket!==g._pickerTicket)return;g._pickerPage=Math.max(1,Number(data.page||page));host.replaceChildren();host.hidden=false;if(pager)pager.hidden=Number(data.total||0)<=Number(data.per_page||10);
       (data.results||[]).forEach(item=>{const b=document.createElement('button');b.type='button';b.className='transfer-threecol-item apex-item-result';b.innerHTML=qtyCore?.itemResultHtml?qtyCore.itemResultHtml(item,{actionLabel:'+'}):`<span class="transfer-threecol-item-copy"><strong>${esc(item.item_name)} · <span class="mono">${esc(item.item_code||'')}</span></strong></span><span class="transfer-plus-action">+</span>`;b.addEventListener('click',()=>selectItem(g,item));host.append(b);});
       if(!host.children.length)host.innerHTML='<div class="transfer-selector-empty compact"><strong>No eligible items found.</strong><span>Try changing Supplier, Item Type or search.</span></div>';
       if(qtyCore?.applyPagination)qtyCore.applyPagination(data,{status,prev,next,pageLabel,pager,onPage:target=>searchItems(g,target),noun:'Items',emptyText:'No eligible items found.'});
-    }catch(e){host.hidden=false;host.innerHTML=`<div class="transfer-selector-empty compact"><strong>Item search failed.</strong><span>${esc(e.message)}</span></div>`;if(status)status.textContent='Item search failed.';if(prev)prev.disabled=true;if(next)next.disabled=true;}
+    }catch(e){if(ticket!==g._pickerTicket)return;host.hidden=false;host.innerHTML=`<div class="transfer-selector-empty compact"><strong>Item search failed.</strong><span>${esc(e.message)}</span></div>`;if(status)status.textContent='Item search failed.';if(prev)prev.disabled=true;if(next)next.disabled=true;}
   }
 
   function selectItem(g,item){
@@ -272,24 +274,24 @@
   function wireGroup(g){
     const card=g.closest('[data-offer-line]');
     const input=g.querySelector('[data-offer-item-search]');
-    input?.addEventListener('input',()=>{const status=g.querySelector('[data-offer-search-status]');if(status)status.textContent='Press Enter or Search to apply Item search.';});
-    input?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();g._pickerPage=1;searchItems(g,1);}else if(e.key==='Escape'){const host=g.querySelector('[data-offer-item-results]');if(host)host.hidden=true;}});
-    g.querySelector('.apex-item-picker-search-submit')?.addEventListener('click',()=>{g._pickerPage=1;searchItems(g,1);});
-    g.querySelector('[data-offer-item-type]')?.addEventListener('change',()=>{g._pickerPage=1;searchItems(g,1);});
+    input?.addEventListener('input',()=>{const status=g.querySelector('[data-offer-search-status]');if(status)status.textContent='Press Enter to apply Item search.';});
+    input?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();g._pickerPage=1;searchItems(g,1,true);}else if(e.key==='Escape'){const host=g.querySelector('[data-offer-item-results]');if(host)host.hidden=true;}});
+    g.querySelector('.apex-item-picker-search-submit')?.addEventListener('click',()=>{g._pickerPage=1;searchItems(g,1,true);});
+    ApexEnter.bind(g.querySelector('[data-offer-item-type]'),()=>{g._pickerPage=1;searchItems(g,1,true);});
     if(g.dataset.kind==='replacement'){
       const supplierInput=g.querySelector('[data-offer-item-supplier]'),supplierResults=g.querySelector('[data-offer-supplier-results]');
       if(qtyCore?.bindCommittedSupplierSelector){
         g._supplierSelector=qtyCore.bindCommittedSupplierSelector({
           input:supplierInput, results:supplierResults, url:cfg.supplierLookupUrl,
-          onSelect:selected=>{g._supplierId=Number(selected.id);g._supplierName=selected.name;showError('');g._pickerPage=1;searchItems(g,1);},
-          onClear:(_previous,meta)=>{g._supplierId=0;g._supplierName='';if(meta?.commit){g._pickerPage=1;searchItems(g,1);}},
+          onSelect:selected=>{g._supplierId=String(selected.id);g._supplierName=selected.name;showError('');},
+          onClear:(_previous,meta)=>{g._supplierId=0;g._supplierName='';},
         });
       }
       g.querySelector('[data-offer-item-clear]')?.addEventListener('click',()=>{
         g._supplierId=0;g._supplierName='';g._supplierSelector?.clear?.({notify:false});
         const type=g.querySelector('[data-offer-item-type]');if(type)type.value='';
         const search=g.querySelector('[data-offer-item-search]');if(search)search.value='';
-        g._pickerPage=1;searchItems(g,1);
+        g._pickerPage=1;searchItems(g,1,true);
       });
       g.querySelector('[data-offer-item-prev]')?.addEventListener('click',()=>{if(Number(g._pickerPage||1)>1)searchItems(g,Number(g._pickerPage)-1);});
       g.querySelector('[data-offer-item-next]')?.addEventListener('click',()=>searchItems(g,Number(g._pickerPage||1)+1));

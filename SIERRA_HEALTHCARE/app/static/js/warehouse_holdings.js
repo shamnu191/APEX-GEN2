@@ -141,9 +141,12 @@
   async function selectBooking(row) {
     if(!createUnlocked())return;
     if(state.draft.size&&!(await window.erpDiscard('Selecting another booking clears the current unsaved stock selection. Continue?')))return;
-    state.epoch++;state.booking=row;state.draft.clear();state.stockRows=[];state.stockQuery='';state.warehouse='';
+    state.epoch++;state.booking=row;state.draft.clear();state.stockRows=[];state.stockQuery='';state.stockPage=0;state.warehouse='';
     $('whhStockSearch').value='';$('whhWarehouse').replaceChildren(new Option('Select Warehouse',''));$('whhHoldingArea').replaceChildren(new Option('Select Holding Area',''));
-    $('whhBookingMeta').replaceChildren(...bookingMeta(row));error('whhCreateError');renderSelected();step('stock');loadStock(1);
+    $('whhBookingMeta').replaceChildren(...bookingMeta(row));error('whhCreateError');renderSelected();step('stock');
+    $('whhStockTable').setAttribute('aria-busy','false');$('whhStockPager').replaceChildren();
+    emptyRow($('whhStockRows'),'Press Enter in the stock search to see eligible warehouses and stock.',8);
+    $('whhStockSearch').focus();
   }
   function stockPath(page=1,q=state.stockQuery) {
     const source=bookingIdentity(state.booking),params=new URLSearchParams({page,q});
@@ -171,8 +174,8 @@
       const data=await api(stockPath(page));
       if(epoch!==state.epoch||requestId!==state.stockRequest)return;
       updateStockContext(data);
-      if(!state.warehouse&&state.warehouses.length===1){state.warehouse=String(state.warehouses[0].id);$('whhWarehouse').value=state.warehouse;await loadStock(1);return;}
-      if(!state.warehouse){state.stockRows=[];emptyRow($('whhStockRows'),'Select a Warehouse containing this booking’s allocated stock.',8);$('whhStockPager').replaceChildren();renderSelected();return;}
+      if(!state.warehouse&&state.warehouses.length===1){state.warehouse=String(state.warehouses[0].id);$('whhWarehouse').value=state.warehouse;}
+      if(!state.warehouse){state.stockRows=[];emptyRow($('whhStockRows'),'Select a Warehouse and press Enter to see the allocated stock.',8);$('whhStockPager').replaceChildren();renderSelected();return;}
       state.stockRows=data.rows||[];state.stockPage=data.page;
       state.stockRows.forEach(row=>{const selected=state.draft.get(row.key);if(selected)state.draft.set(row.key,{...row,quantity:selected.quantity});});
       renderStock();renderSelected();pager('whhStockPager',data,loadStock);
@@ -236,26 +239,41 @@
     try{
       error('whhCreateError');state.pendingCreate=readPending('create');
       if(state.pendingCreate){renderReview(state.pendingCreate.review||{booking:{reference:'Previously submitted Holding'},rows:state.pendingCreate.body.lines||[],remarks:state.pendingCreate.body.remarks});step('review');error('whhCreateError','An earlier Holding request has no verified response. Retry uses its original saved quantities and request identity.');}
-      else{step(state.booking?'stock':'booking');if(!state.booking)loadBookings(1);}
+      else{
+        step(state.booking?'stock':'booking');
+        if(!state.booking&&!$('whhBookingRows').childElementCount)emptyRow($('whhBookingRows'),'Press Enter to search active bookings.',7);
+      }
       lockForm('whhCreate',!!state.pendingCreate,'whhCreateConfirm');open('whhCreate');
     }catch(e){notice(e.message);}
   });
-  $('whhBookingSearchButton').onclick=()=>{if(!createUnlocked())return;state.bookingQuery=$('whhBookingSearch').value.trim();error('whhCreateError');loadBookings(1);};
-  $('whhBookingSearch').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();$('whhBookingSearchButton').click();}});
-  $('whhBookingClear').onclick=()=>{$('whhBookingSearch').value='';$('whhBookingSearchButton').click();};
-  $('whhStockSearchButton').onclick=()=>{if(!createUnlocked())return;state.stockQuery=$('whhStockSearch').value.trim();error('whhCreateError');loadStock(1);};
-  $('whhStockSearch').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();$('whhStockSearchButton').click();}});
-  $('whhStockClear').onclick=()=>{$('whhStockSearch').value='';$('whhStockSearchButton').click();};
+  for(const kind of ['Booking','Stock']){
+    const input=$('whh'+kind+'Search');
+    $('whh'+kind+'SearchButton').hidden=true;
+    input.placeholder+=' · Press Enter';
+    const submit=()=>{
+      if(!createUnlocked()||state.selectingAll)return;
+      error('whhCreateError');
+      if(kind==='Booking'){state.bookingQuery=input.value.trim();loadBookings(1);}
+      else {state.stockQuery=input.value.trim();loadStock(1);}
+    };
+    window.ApexEnter.bind(input,submit);
+    if(kind==='Stock')window.ApexEnter.bind($('whhWarehouse'),submit);
+    $('whh'+kind+'Clear').onclick=()=>{input.value='';submit();};
+  }
   $('whhWarehouse').onchange=async ()=>{
     if(!createUnlocked())return;
     if(state.draft.size&&!(await window.erpDiscard('Changing Warehouse clears the current unsaved stock selection. Continue?'))){$('whhWarehouse').value=state.warehouse;return;}
-    state.epoch++;state.warehouse=$('whhWarehouse').value;state.draft.clear();state.stockRows=[];$('whhHoldingArea').value='';renderSelected();loadStock(1);
+    state.epoch++;state.warehouse=$('whhWarehouse').value;state.draft.clear();state.stockRows=[];$('whhHoldingArea').replaceChildren(new Option('Select Holding Area',''));
+    $('whhStockPager').replaceChildren();$('whhStockTable').setAttribute('aria-busy','false');
+    emptyRow($('whhStockRows'),'Press Enter to see stock for this warehouse.',8);renderSelected();
+    state.stockQuery='';state.stockPage=0;
   };
   $('whhHoldingArea').onchange=()=>{renderStock();renderSelected();};
   $('whhSelectPage').onchange=event=>{if(!createUnlocked())return;state.stockRows.filter(selectable).forEach(row=>{if(event.target.checked){if(!state.draft.has(row.key))state.draft.set(row.key,{...row,quantity:allocated(row)});}else state.draft.delete(row.key);});renderStock();renderSelected();};
   $('whhClearSelected').onclick=()=>{if(!createUnlocked())return;state.draft.clear();renderStock();renderSelected();};
   $('whhSelectAllStock').onclick=async()=>{
     if(!createUnlocked()||!state.warehouse||state.selectingAll)return;
+    if(!state.stockPage){$('whhStockSearch').focus();return;}
     const epoch=state.epoch,source=bookingIdentity(state.booking),query=state.stockQuery,previous=new Map(state.draft);state.selectingAll=true;$('whhSelectAllStock').disabled=true;
     try{
       let page=1,pages=1;do{
@@ -269,7 +287,7 @@
       renderStock();
     }catch(e){if(epoch===state.epoch){state.draft=previous;renderStock();renderSelected();error('whhCreateError',e.message);}}finally{state.selectingAll=false;$('whhSelectAllStock').disabled=false;$('whhCreateProgress').textContent='';}
   };
-  $('whhCreateBack').onclick=()=>{if(!createUnlocked())return;error('whhCreateError');step(state.createStep==='review'?'stock':'booking');if(state.createStep==='booking')loadBookings(1);};
+  $('whhCreateBack').onclick=()=>{if(!createUnlocked())return;error('whhCreateError');step(state.createStep==='review'?'stock':'booking');if(state.createStep==='booking')$('whhBookingSearch').focus();};
   $('whhCreateReview').onclick=()=>{if(!createUnlocked()||state.selectingAll)return;try{error('whhCreateError');if(!$('whhCreateForm').reportValidity())return;selectedLines();renderReview();step('review');}catch(e){error('whhCreateError',e.message);}};
   $('whhCreateForm').addEventListener('submit',event=>event.preventDefault());
   $('whhCreateConfirm').addEventListener('click',async()=>{
@@ -282,7 +300,8 @@
         try{savePending('create',state.pendingCreate);}catch(storageError){state.pendingCreate=null;throw storageError;}
       }
       state.busy=true;lockForm('whhCreate',true,'whhCreateConfirm');$('whhCreateConfirm').disabled=true;$('whhCreateProgress').textContent='Confirming movement…';
-      const data=await api('create',state.pendingCreate.body);savePending('create',null);state.pendingCreate=null;state.draft.clear();state.booking=null;state.stockRows=[];state.epoch++;$('whhCreateForm').reset();state.busy=false;close('whhCreate');
+      const data=await api('create',state.pendingCreate.body);savePending('create',null);state.pendingCreate=null;state.draft.clear();state.booking=null;state.stockRows=[];state.epoch++;
+      $('whhBookingRows').replaceChildren();$('whhBookingPager').replaceChildren();$('whhCreateForm').reset();state.busy=false;close('whhCreate');
       notice(data.message);await refreshQueue();await loadHolding(data.result.holding_id);
     }catch(e){
       if(e.notApplied){savePending('create',null);state.pendingCreate=null;}
@@ -409,17 +428,21 @@
     search.setAttribute('aria-label',`Search return location ${pos.id}`);
     const button=node('button','Search','btn btn-ghost');button.id='whhReturnSearchButton_'+technical(pos.id);button.type='button';
     const status=node('small');status.setAttribute('role','status');
-    button.addEventListener('click',async()=>{
+    let revision=0;
+    button.hidden=true;search.placeholder='Return location · Press Enter';
+    search.addEventListener('input',()=>{revision++;status.textContent=''});
+    window.ApexEnter.bind(search,async()=>{
       if(!search.value.trim())return;
-      button.disabled=true;
+      const stamp=++revision;
       try{const data=await api(`${h.id}/return-locations?${new URLSearchParams({q:search.value.trim()})}`);
+        if(stamp!==revision||!select.isConnected)return;
         const old=select.value,oldText=select.selectedOptions[0]?.textContent||old;
         select.replaceChildren(new Option(oldText,old));
         data.rows.filter(r=>r.id!==old).forEach(r=>select.append(new Option(r.label,r.id)));
         status.textContent=data.rows.length?'Select a destination from the results.':'No approved location found.';
-      }catch(e){status.textContent=e.message;}finally{button.disabled=false;}
+      }catch(e){if(stamp===revision)status.textContent=e.message;}
     });
-    search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();button.click();}});
+
     box.append(search,button,status);return box;
   }
   function renderCeliacAction(kind, previous=null){

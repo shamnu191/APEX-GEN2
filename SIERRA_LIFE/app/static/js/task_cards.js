@@ -89,6 +89,7 @@ if(!cfg.chosen){
  filters.p=p<0?'':String(p);
  for(const k of ['assigned_to','assigned_by'])if(params.get(k))filters[k]=params.get(k);
 }
+let proposed={...filters};
 const fullName=i=>people[i]?.[0]||'Unknown user';
 const suspended=()=>document.documentElement.hasAttribute('data-apex-suspended');
 let queryVersion=0,detailVersion=0,filterVersion=0,lookupVersion=0,pending=false;
@@ -125,7 +126,7 @@ function notice(text,viewId){
  toastTimer=setTimeout(()=>toastBox.hidden=true,viewId?6400:3200);
 }
 function resetView(to=scope){
- scope=to;actionScope="";filters=blank();$('search').value='';chosen=null;page=1;tab='chat';showTask=false;focused=false;
+ scope=to;actionScope="";filters=blank();proposed={...filters};$('search').value='';chosen=null;page=1;tab='chat';showTask=false;focused=false;
  render({first:true,resetScroll:true});
 }
 function applyWidth(){
@@ -135,7 +136,7 @@ function applyWidth(){
  else split.style.removeProperty('--left');
  const dr=$('divider');
  dr.setAttribute('aria-valuemin',326);dr.setAttribute('aria-valuemax',max);
- dr.setAttribute('aria-valuenow',$('queue').offsetWidth||Math.min(440,max));
+ dr.setAttribute('aria-valuenow',$('queue').offsetWidth||Math.min(360,max));
 }
 const personName=(id,short=false)=>short&&id===me?'You':esc(fullName(id));
 const avatar=(id,sm=false)=>`<span class="avatar av${id%7} ${sm?'sm':''}" aria-hidden="true">${esc(fullName(id).split(' ').map(x=>x[0]).join('').slice(0,2))}</span>`;
@@ -148,26 +149,55 @@ function when(t,full=false){
  return full?`<div class="duePair"><span class="${cls}">${icon(cls==='late'?'clock':'date')}${label||dt}</span>${label?`<span class="dateInfo"><i class="dot"></i>${dt}</span>`:''}</div>`:`<span class="deadline ${cls}" title="Due ${showDate(t.due,true)}">${icon(cls==='late'?'clock':'date')}${label||dt}</span>`;
 }
 function card(t){
- const n=scope==='mine'?t.author:t.owners[0],extra=scope==='mine'?0:t.owners.length-1;
- const who=scope==='mine'?'From ':'Assigned to ';
- const owner=scope==='mine'?personName(n):esc(shortNames(t.owners));
- return `<button type="button" class="taskCard${prefs.compact?' condensed':''}" data-do="select" data-id="${t.id}" id="card-${t.id}" aria-pressed="${chosen===t.id}" title="${esc(t.title)}">
- <span class="cardHeader"><span class="inline">${prefs.ref?'<span class="ref">'+esc(t.ref)+'</span>':''}${prefs.flag&&t.p>=2?priority(t.p,true):''}${drafts[t.id]?.trim()?'<span class="draftMark">Draft</span>':''}</span>${t.former?'<span class="tag tone2 retired">Resolved — Reassigned</span>':tag(t.s)}</span>
- <span class="cardTitle">${esc(t.title)}</span>
- ${prefs.who||prefs.due?`<span class="cardFoot">${prefs.who?`<span class="person" title="${who+owner}">${icon('mine')}<span class="crop">${scope==='mine'?'From ':'To '}${n===me?'you':personName(n)}${extra?' +'+extra:''}</span></span>`:''}${prefs.due?when(t):''}</span>`:''}</button>`;
+ const sender=fullName(assignedBy(t)), created=mdy.format(t.created);
+ const deadline=t.due==null?'—':showDate(t.due,true), late=isLate(t);
+ const state=t.former?'Resolved · Reassigned':statuses[t.s];
+ const draft=!!drafts[t.id]?.trim();
+ const text=[t.ref,'From '+sender,created,t.title,
+   t.due==null?'No due date':(late?'Overdue ':'Due ')+deadline,state,priorityNames[t.p]+' priority',draft?'Draft':''].filter(Boolean).join(' · ');
+ const sep='<span class="taskSep"></span>';
+ return `<button type="button" class="taskCard${prefs.compact?' condensed':''}" data-do="select" data-id="${t.id}" id="card-${t.id}" aria-pressed="${chosen===t.id}" title="${esc(text)}" aria-label="${esc(text)}">
+ <span class="cardHeader">
+  ${prefs.ref?'<span class="ref crop">'+esc(t.ref)+'</span>'+sep:''}
+  <span class="sender crop">${prefs.who?esc(sender):''}</span>
+  ${prefs.who?sep:''}<time class="created">${created}</time>
+ </span>
+ <span class="cardFoot">
+  <span class="cardStatus tone${t.s}" title="${state}">${icon(signs[t.s])}</span>
+  <span class="cardTitle crop">${esc(t.title)}</span>
+  ${draft?'<span class="draftMark">Draft</span>':''}${prefs.flag&&t.p>=2?priority(t.p,true):''}
+  ${prefs.due?'<span class="deadline '+(late?'late':isToday(t)?'today':'')+'">'+(t.due!=null?icon(late?'clock':'date'):'')+deadline+'</span>':''}
+ </span></button>`;
 }
+// A keyboard user can inspect the full text without expanding the two-row card.
+const cardTip=$('cardTip');
+function hideCardTip(){cardTip.hidden=true}
+$('cards').addEventListener('focusin',e=>{
+ const b=e.target.closest('.taskCard');
+ hideCardTip();
+ if(!b?.matches(':focus-visible')||!all('.crop',b).some(el=>el.scrollWidth>el.clientWidth))return;
+ cardTip.textContent=b.title;cardTip.hidden=false;
+ const rect=b.getBoundingClientRect(), room=innerWidth-cardTip.offsetWidth-8;
+ cardTip.style.left=Math.max(8,Math.min(rect.left,room))+'px';
+ cardTip.style.top=(rect.bottom+cardTip.offsetHeight+12<innerHeight?rect.bottom+5:Math.max(8,rect.top-cardTip.offsetHeight-5))+'px'
+});
+$('cards').addEventListener('focusout',hideCardTip);
+$('cards').addEventListener('pointerdown',hideCardTip);
+$('cards').addEventListener('scroll',hideCardTip);
+window.addEventListener('resize',hideCardTip);
 function paintScopes(){
  $('scopes').innerHTML=Object.keys(scopeNames).filter(k=>k in counts).map(k=>`<button id="scope-${k}" data-do="scope" data-value="${k}" aria-current="${scope===k}">${icon(scopeIcons[k])}${scopeNames[k]}${counter(counts[k])}</button>`).join('');
 
 }
 function paintTools(){
+ searchHint();
  const values=[['all','All',deadlines[0]],['late','Overdue',deadlines[1]],['today','Due today',deadlines[2]]];
- $('quickNav').innerHTML=values.map(([k,txt,n])=>`<button id="quick-${k}" data-do="due" data-value="${k}" aria-pressed="${filters.due===k}">${txt}${counter(n)}</button>`).join('');
+ $('quickNav').innerHTML=values.map(([k,txt,n])=>`<button id="quick-${k}" data-do="due" data-value="${k}" aria-pressed="${proposed.due===k}">${txt}${counter(n)}</button>`).join('');
  $('sortButton').title='Sort by '+sorts[prefs.sort].toLowerCase();
- const extras=['s','p','owner','author'].filter(k=>filters[k]!=='');
+ const extras=['s','p','owner','author'].filter(k=>proposed[k]!=='');
  $('filterNumber').textContent=extras.length;$('filterNumber').hidden=!extras.length;
  $('filterButton').classList.toggle('on',extras.length>0);
- const fieldLabels={s:filters.s==='active'?'Action required':statuses[filters.s],p:priorityNames[filters.p]+' priority',owner:'To '+people[filters.owner]?.[0],author:'From '+people[filters.author]?.[0]};
+ const fieldLabels={s:proposed.s==='active'?'Action required':statuses[proposed.s],p:priorityNames[proposed.p]+' priority',owner:'To '+people[proposed.owner]?.[0],author:'From '+people[proposed.author]?.[0]};
  $('filterTrail').innerHTML=extras.map(k=>`<button type="button" data-do="removeFilter" data-value="${k}" aria-label="Clear ${esc(fieldLabels[k])}">${esc(fieldLabels[k])}${icon('x')}</button>`).join('');
  $('filterTrail').hidden=!extras.length;
 }
@@ -175,6 +205,7 @@ function empty(iconName,title,text,button=''){
  return `<div class="empty"><span class="emptyicon">${icon(iconName)}</span><strong>${title}</strong><p>${text}</p>${button}</div>`;
 }
 function paintCards(opts={}){
+ hideCardTip();
  const list=$('cards'),y=list.scrollTop,start=(page-1)*prefs.size,n=totalRows,pages=Math.ceil(n/prefs.size)||1;
  const chunk=results;
  list.innerHTML=chunk.map(card).join('')||empty('search','No matching tasks','Try another subject or change your filters.','<button class="link" data-do="clear">Clear filters</button>');
@@ -201,6 +232,10 @@ async function render(opts={}){
   if(ticket!==queryVersion)return;
   Object.assign(people,data.people);
   results=data.tasks;counts=data.scopes;deadlines=data.deadlines;page=data.page;totalRows=data.total;
+  // Status metrics already belong to this response. The filter menu starts
+  // with people on the authorized page and can look up others on Enter.
+  const ids=new Set(results.flatMap(t=>[assignedBy(t),...t.owners]));
+  facets={statuses:data.statuses||[0,0,0,0,0],people:memberOptions(ids)};
   const keep=!opts.first&&!opts.pageSelect&&results.some(t=>t.id===chosen);
   if(!keep)chosen=(opts.end?results.at(-1):results[0])?.id||null;
   if(chosen!==old)tab='chat';
@@ -245,7 +280,7 @@ function thread(t){
   return `<li><span class="eventIcon ${theme}">${icon(sign)}</span><b>${personName(e.by)}</b> ${details}${e.reason?'<p class="reason">'+esc(e.reason)+'</p>':''}<time>${fullStamp(e.at)}</time></li>`
  }).join('')}</ol>`
 }
-function assignedBy(t){return t.by}
+function assignedBy(t){return people[t.by]?t.by:t.author}
 function facts(t,by){
  const shared=t.owners.length>1;
  const ids=t.owners.includes(me)?[me,...t.owners.filter(id=>id!==me)]:t.owners;
@@ -335,7 +370,7 @@ $('reply').addEventListener('input',e=>{
  sizeReply();saveDrafts()
 });
 
-let replyAttempt=null,searchTimer,lookupTimer;
+let replyAttempt=null;
 $('replyForm').addEventListener('submit',async e=>{
  e.preventDefault();
  const task=current(),message=$('reply').value.trim();
@@ -348,16 +383,25 @@ $('replyForm').addEventListener('submit',async e=>{
  },{last:true});
  if(current()?.id===task.id)$('reply').focus();
 });
-$('search').oninput=e=>{
- filters.q=e.target.value;clearTimeout(searchTimer);++queryVersion;
- searchTimer=setTimeout(()=>render({first:true,resetScroll:true}),185)
-};
+function searchHint(){
+ const draft=Object.keys(proposed).some(k=>k==='q'?$('search').value!==filters.q:proposed[k]!==filters[k]);
+ $('taskSearchHint').textContent=draft?'Press Enter to search · Changes pending':'Press Enter to search'
+}
+function submitSearch(){
+ closeMenu();filters={...proposed,q:$('search').value};searchHint();
+ render({first:true,resetScroll:true})
+}
+$('search').oninput=searchHint;
+// Native submit covers mobile Search/Go. A handled keydown cancels that
+// default, so one keystroke has just one submission path.
+$('taskSearch').onsubmit=e=>{e.preventDefault();submitSearch()};
+$('personLookup').onsubmit=e=>{e.preventDefault();if(pickState)searchPeople()};
 $('pager').onchange=e=>{if(e.target.id==='pageSize'){prefs.size=Number(e.target.value);cache();render({reveal:true,listOnly:true})}};
 /* Compact menus */
-let anchor=null,menu='',proposed=null;
+let anchor=null,menu='';
 function closeMenu(restore=false){
  if(anchor){anchor.setAttribute('aria-expanded','false');if(restore&&anchor.isConnected)anchor.focus({preventScroll:true})}
- anchor=null;menu='';popup.hidden=true;popup.replaceChildren()
+ ++filterVersion;anchor=null;menu='';popup.hidden=true;popup.replaceChildren()
 }
 function placeMenu(){
  if(!anchor||!anchor.isConnected)return closeMenu();
@@ -377,7 +421,7 @@ function opt(action,v,label,sign,active=false,cls=''){
 function options(list,currentValue){return list.map((s,i)=>`<option value="${i}" ${String(currentValue)===String(i)?'selected':''}>${esc(s)}</option>`).join('')}
 function filtersUI(){
 
- const f=proposed,selected=facets.statuses,n=facets.total;
+ const f=proposed,selected=facets.statuses;
  const statusButton=(id,label,ic,quantity)=>`<button class="pick ${Number.isInteger(id)?'tone'+id:''}" type="button" data-do="filterState" data-value="${id}" aria-pressed="${String(f.s)===String(id)}">${ic?icon(ic):''}${label} <small>${quantity}</small></button>`;
  const field=(key,label,names,any)=>`<label class="field"><span>${label}</span><select id="ff-${key}" data-field="${key}"><option value="">${any}</option>${key==='p'?options(names,f[key]):Object.entries(names).map(([id,v])=>'<option value="'+id+'" '+(f[key]===id?'selected':'')+'>'+esc(v[0])+'</option>').join('')}</select></label>`;
 
@@ -385,38 +429,50 @@ function filtersUI(){
  return menuTitle('Filter tasks')+`<div class="fgroup"><strong>Status</strong>
  <div class="buttons">${statusButton('','All','',selected.reduce((a,b)=>a+b,0))}${statuses.map((s,i)=>statusButton(i,s,signs[i],selected[i])).join('')}${statusButton('active','Action required','tasks',selected[0]+selected[1])}</div>
  </div><div class="fgroup">${field('p','Priority',priorityNames,'All priorities')}</div>
- <div class="twocols fgroup">${field('owner','Assigned to',names,'Anyone')}${field('author','Assigned by',names,'Anyone')}</div>
- <div class="popFoot"><button class="link" data-do="clearFilters">Reset filters</button><button class="btn primary" data-do="applyFilters" id="applyFilters">Show ${n} task${n===1?'':'s'}</button></div>`
+ <div class="fgroup">
+ <form id="memberLookup" data-enter-managed role="search">
+  <label class="search">${icon('search')}<input type="search" id="filterPerson" enterkeyhint="search" data-enter-managed placeholder="Find people · Press Enter to search" autocomplete="off" maxlength="90" aria-label="Find people in this task list"></label>
+  <span id="memberSummary" class="note" role="status"></span>
+ </form>
+ <div class="twocols" id="memberChoices">${field('owner','Assigned to',names,'Anyone')}${field('author','Assigned by',names,'Anyone')}</div></div>
+ <div class="popFoot"><button class="link" data-do="clearFilters">Reset filters</button><button class="btn primary" data-do="focusSearch" id="applyFilters">Done</button></div>`
 }
-let facets={statuses:[0,0,0,0,0],people:{},total:0};
-async function previewFilters(){
+let facets={statuses:[0,0,0,0,0],people:{}};
+function memberOptions(ids){
+ const options={};
+ for(const id of [...ids,proposed.owner,proposed.author])if(id&&people[id])options[id]=people[id];
+ return options
+}
+async function findMembers(){
  const version=++filterVersion;
+ const input=$('filterPerson');
  try{
-  const fresh=await api('',{...query(proposed),_menu:'1'});
-  if(version!==filterVersion||menu!=='filters')return;
-  const focus=root.activeElement, id=focus?.id,value=focus?.dataset?.value;
-  if(proposed.owner&&people[proposed.owner])fresh.people[proposed.owner]=people[proposed.owner];
-  if(proposed.author&&people[proposed.author])fresh.people[proposed.author]=people[proposed.author];
+  const fresh=await api('',{...query(filters),_menu:'1',member_q:input.value});
+  if(version!==filterVersion||menu!=='filters'||!input.isConnected)return;
   Object.assign(people,fresh.people);
-  facets=fresh;renderMenu(true);
-  if(id)$(id)?.focus({preventScroll:true});
-  else if(focus?.dataset.do==='filterState')all('[data-do=filterState]',popup).find(b=>b.dataset.value===value)?.focus({preventScroll:true})
- }catch(err){notice(err.message)}
+  facets.people=memberOptions(Object.keys(fresh.people));
+  const next=document.createElement('template');next.innerHTML=filtersUI();
+  $('memberChoices').replaceChildren(...next.content.querySelector('#memberChoices').children);
+  $('memberSummary').textContent=fresh.more?'First 40 matches. Refine the name.':Object.keys(fresh.people).length?'Choose a person below.':'No matching people.'
+ }catch(err){if(version===filterVersion)notice(err.message)}
 }
-function renderMenu(loaded=false){
- if(menu==='filters'&&!loaded)previewFilters();
+function renderMenu(){
  const t=current();let html='';
  if(menu==='sort')html='<div class="popLabel">Sort by</div>'+Object.keys(sorts).map(k=>opt('sort',k,sorts[k],k==='priority'?'flag':k==='deadline'?'date':'clock',prefs.sort===k)).join('');
  if(menu==='status'&&t)html=`<div class="popLabel">Change status</div>${t.changes.map(i=>opt('status',i,i===0&&t.s>=2?'Reopen':statuses[i],signs[i],t.s===i,'tone'+i+(i===t.s?' tinted':''))).join('')}`;
- if(menu==='settings')html=menuTitle('Card settings')+`<div class="popLabel">Show on request cards</div>${[['ref','Task reference'],['who','Requester or assignee'],['due','Due date'],['flag','High and urgent flags'],['compact','Compact cards']].map(([key,label])=>`<label class="toggleRow">${label}<input type="checkbox" role="switch" data-pref="${key}" ${prefs[key]?'checked':''}></label>`).join('')}
+ if(menu==='settings')html=menuTitle('Card settings')+`<div class="popLabel">Show on request cards</div>${[['ref','Task reference'],['who','Sender'],['due','Due date'],['flag','High and urgent flags'],['compact','Tighter spacing']].map(([key,label])=>`<label class="toggleRow">${label}<input type="checkbox" role="switch" data-pref="${key}" ${prefs[key]?'checked':''}></label>`).join('')}
  <div class="popFoot"><button class="link" data-do="resetCards">Reset layout</button><button class="btn primary" data-do="closeMenu">Done</button></div>`;
  if(menu==='filters')html=filtersUI();
  popup.className=menu;
- popup.innerHTML=html;popup.hidden=false;placeMenu()
+ popup.innerHTML=html;popup.hidden=false;placeMenu();
+ if(menu==='filters'){
+  $('memberLookup').onsubmit=e=>{e.preventDefault();findMembers()};
+  $('filterPerson').oninput=()=>{++filterVersion;$('memberSummary').textContent=''}
+ }
 }
 function openMenu(el){
  if(anchor===el){closeMenu();return}
- closeMenu();anchor=el;menu=el.dataset.menu;anchor.setAttribute('aria-expanded','true');proposed={...filters};renderMenu();
+ closeMenu();anchor=el;menu=el.dataset.menu;anchor.setAttribute('aria-expanded','true');renderMenu();
  if(el.matches(':focus-visible'))popup.querySelector('.option,.pick,button,input')?.focus()
 }
 popup.onchange=e=>{
@@ -424,7 +480,7 @@ popup.onchange=e=>{
  if(el.dataset.pref){prefs[el.dataset.pref]=el.checked;cache();paintCards({reveal:true})}
  if(el.dataset.field){
    proposed[el.dataset.field]=el.value;
-   const i=el.id;renderMenu();$(i)?.focus({preventScroll:true});
+   paintTools()
  }
 };
 
@@ -445,7 +501,7 @@ function showModal(kind,title,ic,html,submit,focus,danger=false){
  if(focus)$(focus)?.focus({preventScroll:true});
  $('editor').onsubmit=submitEditor
 }
-function hideModal(){++lookupVersion;clearTimeout(lookupTimer);
+function hideModal(){++lookupVersion;
  if(modal.open)modal.close();
  modal.replaceChildren();pickState=null;pendingTransition=null;
  if(previousFocus?.isConnected)previousFocus.focus({preventScroll:true});previousFocus=null
@@ -456,7 +512,7 @@ function recap(t,include=false){
 }
 function picker(){
  return `<div class="field" id="picker"><div class="sectionLine"><label for="personSearch" id="assignLabel">Assign to</label><span id="pickedCount"></span></div>
- <div id="chosen"></div><label class="search">${icon('search')}<input id="personSearch" type="search" autocomplete="off" placeholder="Search name, username or email" maxlength="90"></label>
+ <div id="chosen"></div><label class="search">${icon('search')}<input id="personSearch" type="search" form="personLookup" data-enter-managed enterkeyhint="search" autocomplete="off" placeholder="Name, username or email · Press Enter to search" maxlength="90"></label>
  <div id="matches" class="scroll" role="group" aria-label="Select assignees"></div>
  <p class="note" id="after" aria-live="polite" hidden></p></div>`
 }
@@ -494,10 +550,10 @@ let matching=[],morePeople=false;
 async function searchPeople(more=false){
  if(!pickState)return;
  const version=++lookupVersion;
- if(!more){matching=[];morePeople=false}
+ if(!more){matching=[];morePeople=false;pickState.applied=$('personSearch').value.trim()}
  if(pickState.mode==='remove'){updatePicker();return}
  try{
-  const data=await api('users/lookup',{q:$('personSearch').value,skip:more?pickState.skip:0});
+  const data=await api('users/lookup',{q:pickState.applied,skip:more?pickState.skip:0});
   if(version!==lookupVersion||!pickState)return;
   for(const row of data.results){
    people[row.id]=[row.display_name,row.username];
@@ -509,24 +565,24 @@ async function searchPeople(more=false){
  }catch(err){if(pickState&&version===lookupVersion)$('formError').textContent=err.message}
 }
 function updatePicker(top=false){
- const {ids,mode}=pickState,t=current(),q=$('personSearch').value.trim().toLowerCase();
+ const {ids,mode}=pickState,t=current();
  const labels={replace:'New assignees',add:'People to add',remove:'People to remove',create:'Assign to'};
  $('assignLabel').textContent=labels[mode];
  $('pickedCount').textContent=ids.size?ids.size+' selected':'Select one or more';
  $('chosen').innerHTML=[...ids].map(id=>`<button type="button" class="token" data-do="person" data-id="${id}" aria-label="Deselect ${personName(id)}">${avatar(id,true)}${personName(id)}${icon('x')}</button>`).join('');
 
  if(top){
-  clearTimeout(lookupTimer);++lookupVersion;
-  matching=[];morePeople=false;
-  lookupTimer=setTimeout(()=>searchPeople(),q?175:0)
+  ++lookupVersion;matching=[];morePeople=false;
+  pickState.applied=null
  }
+ const q=(pickState.applied||'').toLowerCase();
  const who=mode==='remove'?t.owners.filter(i=>(t.manage||i===me)&&people[i].join(' ').toLowerCase().includes(q)):
   matching.filter(i=>mode==='add'?!t.owners.includes(i):true);
  if(mode==='replace')who.sort((a,b)=>Number(t.owners.includes(a))-Number(t.owners.includes(b)));
  const list=$('matches'),y=list.scrollTop;
  list.innerHTML=who.map(id=>`<button type="button" class="match" id="match-${id}" data-do="person" data-id="${id}" aria-pressed="${ids.has(id)}">
  ${avatar(id,true)}<span class="who crop">${personName(id)}${id===me?' (you)':''}</span><span class="role crop">${esc(people[id][1])}</span><span class="check">${icon('tick')}</span>
- </button>`).join('')||'<p class="note">No matching people found.</p>';
+ </button>`).join('')||(pickState.applied===null?'<p class="note">Press Enter to search</p>':'<p class="note">No matching people found.</p>');
 
  if(morePeople&&mode!=='remove')list.insertAdjacentHTML('beforeend','<button type="button" class="link" data-do="morePeople">More people</button>');
  list.scrollTop=top?0:y;
@@ -542,7 +598,7 @@ function choosePerson(id,keyboard){
  if(keyboard)($('match-'+id)||$('personSearch')).focus({preventScroll:true})
 }
 modal.oninput=e=>{
- if(e.target.id==='personSearch')updatePicker(true);
+ if(e.target.id==='personSearch')++lookupVersion;
  if(e.target.id==='reason')all('.presets .pick').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===e.target.value)));
  if($('formError'))$('formError').textContent=''
 };
@@ -602,7 +658,7 @@ function submitEditor(e){
   f.set('token',pickState.token);
   mutate('new',f,'Task created',data=>{
    scope=owners.includes(me)?'mine':'created';chosen=data.id;tab='chat';showTask=true;
-   actionScope='';filters=blank();$('search').value='';
+   actionScope='';filters=blank();proposed={...filters};$('search').value='';
   },{animate:true});
  }else if(kind==='reassign'){
   if(t?.id!==pickState.id||!t.canAssign)return fail('Review the current assignment.');
@@ -621,7 +677,7 @@ async function copyRef(){
  }
 }
 function clearApplied(){actionScope='';
- filters=blank();$('search').value='';page=1;render({first:true,resetScroll:true})
+ filters=blank();proposed={...filters};$('search').value='';page=1;render({first:true,resetScroll:true})
 }
 function handleClick(e){
  const button=e.target.closest('[data-do]');
@@ -637,11 +693,11 @@ function handleClick(e){
  case 'back':back();break;
  case 'page':if(page!==Number(button.dataset.page)){page=Number(button.dataset.page);render({pageSelect:true,resetScroll:true})}break;
  case 'sort':prefs.sort=v;cache();render({first:true,resetScroll:true});break;
- case 'due':filters.due=filters.due===v?'all':v;render({first:true,resetScroll:true});break;
+ case 'due':proposed.due=proposed.due===v?'all':v;paintTools();$('search').focus();break;
  case 'clear':clearApplied();break;
- case 'filterState':proposed.s=proposed.s===v?'':v;renderMenu();break;
- case 'applyFilters':filters={...proposed};render({first:true,resetScroll:true});break;
- case 'removeFilter':filters[button.dataset.value]='';render({first:true,resetScroll:true});break;
+ case 'filterState':proposed.s=proposed.s===v?'':v;all('[data-do=filterState]',popup).forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===proposed.s)));paintTools();break;
+ case 'focusSearch':$('search').focus();break;
+ case 'removeFilter':proposed[v]='';paintTools();$('search').focus();break;
  case 'clearFilters':clearApplied();break;
  case 'closeMenu':closeMenu(true);break;
  case 'status':editStatus(Number(v));break;
@@ -670,16 +726,25 @@ document.addEventListener('pointerdown',e=>{if(anchor&&!e.composedPath().include
 document.addEventListener('focusin',e=>{if(anchor&&!e.composedPath().includes(popup)&&!e.composedPath().includes(anchor))closeMenu()});
 root.addEventListener('keydown',e=>{
  if(e.isComposing)return;
+ if((e.key==='Enter'||e.keyCode===13)&&e.target.matches('input[data-enter-managed]')){
+  e.preventDefault();e.stopPropagation();
+  if(e.repeat)return;
+  if(e.target.id==='search')submitSearch();
+  else if(e.target.id==='filterPerson')findMembers();
+  else if(e.target.id==='personSearch')searchPeople();
+  return
+ }
  if(modal.open){
-  if(e.target.id==='personSearch'&&['Enter','ArrowDown'].includes(e.key)){
+  if(e.target.id==='personSearch'&&e.key==='ArrowDown'){
    e.preventDefault();const b=modal.querySelector('#matches button');
-   if(b){if(e.key==='Enter')b.click();else b.focus()}
+   if(b)b.focus()
   }
   return
  }
  if(e.key==='Escape'){
+  hideCardTip();
   if(anchor){closeMenu(true);return}
-  if(e.target.id==='search'&&filters.q)return;
+  if(e.target.id==='search'&&e.target.value)return;
   if(focused||(showTask&&mobile.matches))back();
   else if(e.target.id==='reply')e.target.blur();
   else if(toastBox.hidden===false)toastBox.hidden=true;

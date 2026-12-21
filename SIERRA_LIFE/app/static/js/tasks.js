@@ -2,7 +2,7 @@
   'use strict';
 
   const picker = document.querySelector('[data-task-assignee-picker]');
-  if (picker) initAssigneePicker(picker);
+  if (picker&&!picker.dataset.enterBound) {picker.dataset.enterBound='1';initAssigneePicker(picker);}
 
   function initAssigneePicker(picker) {
     const search = document.getElementById('taskAssigneeSearch');
@@ -20,7 +20,7 @@
     const originalSubmitText = submitButton.textContent;
     const maxAssignees = Number(picker.dataset.maxAssignees) || 100;
     const selected = new Map(), current = new Map();
-    let timer = null, controller = null, serial = 0, activeIndex = -1;
+    let controller = null, serial = 0, activeIndex = -1;
     let visibleRows = [], submitting = false;
     const label = row => row.display_name || row.username;
     const fullLabel = row => row.display_name && row.display_name !== row.username ? `${row.display_name} (${row.username})` : row.username;
@@ -50,7 +50,7 @@
       search.setCustomValidity(message);search.reportValidity();
     };
     const cancelLookup = () => {
-      clearTimeout(timer);timer = null;serial += 1;
+      serial += 1;
       if (controller) controller.abort();controller = null;
       search.removeAttribute('aria-busy');
     };
@@ -149,23 +149,27 @@
         if (serial === requestSerial) {controller = null;search.removeAttribute('aria-busy');}
       }
     };
-    const queueLookup = () => {
-      close();clearError();
-      if (!search.value.trim() && action() !== 'REMOVE') return;
-      // Edits are local. Enter/Search explicitly performs the authorized lookup.
+    search.addEventListener('input', () => {close();clearError();});
+    // Isolate the lookup from the task form even on mobile implicit submit.
+    const lookup = document.createElement('form');
+    lookup.id = 'taskAssigneeLookup';lookup.hidden = true;lookup.dataset.enterManaged='';
+    document.body.appendChild(lookup);
+    search.setAttribute('form',lookup.id);
+    const searchOrSelect = () => {
+      if (!results.hidden && activeIndex >= 0) choose(visibleRows[activeIndex]);else runLookup();
     };
-    search.addEventListener('input', queueLookup);
-    window.ApexResults?.lookupButton(search,runLookup);
+    lookup.onsubmit = event => {event.preventDefault();searchOrSelect();};
     search.addEventListener('keydown', event => {
+      if(event.isComposing)return;
       if (event.key === 'Escape') {event.preventDefault();close();}
       else if (event.key === 'Tab') close();
       else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         if (!results.hidden && visibleRows.length) activate(activeIndex < 0 && event.key === 'ArrowUp' ? visibleRows.length - 1 : activeIndex + (event.key === 'ArrowDown' ? 1 : -1));
-        // Opening the options with arrows does not query. Use Enter or Search.
-      } else if (event.key === 'Enter') {
-        event.preventDefault();
-        if (!results.hidden && activeIndex >= 0) choose(visibleRows[activeIndex]);else runLookup();
+        // Arrows only navigate the last submitted results.
+      } else if (event.key === 'Enter' || event.keyCode === 13) {
+        event.preventDefault();event.stopPropagation();
+        if(!event.repeat)searchOrSelect();
       }
     });
     search.addEventListener('blur', () => {window.setTimeout(() => {if (document.activeElement !== search && !results.contains(document.activeElement)) close();}, 0);});

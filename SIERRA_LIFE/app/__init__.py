@@ -554,6 +554,8 @@ def create_app(config_class=Config):
     from .modules.flow.common import install_windows
     install_windows(app)
     install_business_cache(app, db, 'SIERRA_LIFE', 'life')
+    from apex_runtime.quick_jump import install as install_quick_jump
+    install_quick_jump(app, 'life')
     return app
 
 

@@ -48,7 +48,7 @@
     for(const d of selected.values()){
       const input=document.createElement('input');
       input.type='hidden';input.name='invoice_id';input.value=d.id;list.append(input);
-      button(list,d.number+' ×','cnRemove-'+d.id,()=>{selected.delete(d.id);draw();lookup(false);});
+      button(list,d.number+' ×','cnRemove-'+d.id,()=>{selected.delete(d.id);draw();resetInvoices();});
       for(const line of d.lines){
         if(!totals.has(line.id))totals.set(line.id,{...line,total:0n});
         totals.get(line.id).total+=BigInt(line.qty);
@@ -65,17 +65,22 @@
     }
   }
   let generation=0, controller;
-  async function lookup(hosp,page=1){
+  const applied=new Map();
+  function resetInvoices(){
+    generation++;controller?.abort();applied.delete(false);
+    el('cnResults').textContent='Press Enter to search';
+  }
+  async function lookup(hosp,page=1,submit=true){
     const seq=++generation;
     controller?.abort(); controller=new AbortController();
     const results=el(hosp?'cnHospitals':'cnResults'), input=el(hosp?'cnFindHospital':'cnInvoiceSearch');
     const url=new URL(form.dataset.source,location.href);
-    url.searchParams.set('page',page);url.searchParams.set('q',input.value.trim());
-    if(!hosp){
-      url.searchParams.set('hospital',el('cnHospitalId').value);
-      url.searchParams.set('order',fixed||selected.values().next().value?.order||'');
-      url.searchParams.set('internal',el('cnInternal').value);
-    }
+    if(submit)applied.set(hosp,{q:input.value.trim(),...(hosp?{}:{
+      hospital:el('cnHospitalId').value,order:fixed||selected.values().next().value?.order||'',internal:el('cnInternal').value
+    })});
+    if(!applied.has(hosp))return;
+    url.searchParams.set('page',page);
+    for(const [key,value] of Object.entries(applied.get(hosp)))url.searchParams.set(key,value);
     results.textContent='Loading…';error.textContent='';
     try{
       const res=await fetch(url,{signal:controller.signal,cache:'no-store',headers:{Accept:'application/json'}});
@@ -87,15 +92,15 @@
         if(hosp)button(results,d.name+' – '+d.area,'cnHospital-'+d.id,()=>{
           if(d.id!==el('cnHospitalId').value)selected.clear();
           el('cnHospitalId').value=d.id;el('cnHospital').value=d.name;el('cnArea').value=d.area;
-          el('cnInvoices').hidden=false;results.replaceChildren();el('cnInvoiceSearch').value='';draw();lookup(false);
+          el('cnInvoices').hidden=false;results.replaceChildren();el('cnInvoiceSearch').value='';draw();resetInvoices();
         });
         else if(!selected.has(d.id))button(results,'+ '+d.number+' · '+d.po+' - '+d.internal,'cnPick-'+d.id,()=>{
-          selected.set(d.id,d);el('cnInvoiceSearch').value='';draw();lookup(false);
+          selected.set(d.id,d);el('cnInvoiceSearch').value='';draw();resetInvoices();
         });
       }
       if(!results.childElementCount)results.textContent=hosp?'No matching hospital.':'No additional eligible invoices on this page.';
-      if(page>1)button(results,'Previous','cnPrev-'+hosp,()=>lookup(hosp,page-1));
-      if(page<data.pages)button(results,'Next','cnNext-'+hosp,()=>lookup(hosp,page+1));
+      if(page>1)button(results,'Previous','cnPrev-'+hosp,()=>lookup(hosp,page-1,false));
+      if(page<data.pages)button(results,'Next','cnNext-'+hosp,()=>lookup(hosp,page+1,false));
     }catch(ex){if(seq===generation){results.textContent='';error.textContent=ex.message;}}
   }
   for(const [id,btn,hosp] of [['cnFindHospital','cnHospitalFind',true],['cnInvoiceSearch','cnFind',false]]){
@@ -105,5 +110,5 @@
   }
   draw();
   window.ApexWorkspaceSwitch?.trackDraft(form,()=>[el('cnHospitalId').value,...selected.keys()]);
-  if(fixed)lookup(false);
+  if(fixed)resetInvoices();
 })();

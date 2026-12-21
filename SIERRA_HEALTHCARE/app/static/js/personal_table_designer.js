@@ -372,7 +372,7 @@
     input.addEventListener('change',()=>{if(!input.checkValidity())input.reportValidity();});
   }
   $('designerDensity').addEventListener('change',()=>mutate(()=>{current.draft.appearance.density=$('designerDensity').value||null;}));
-  $('designerColumnSearch').addEventListener('input',renderColumns);
+  ApexEnter.bind($('designerColumnSearch'),renderColumns);
   $('designerMoveLeft').addEventListener('click',()=>nudge(-1));$('designerMoveRight').addEventListener('click',()=>nudge(1));
   $('designerClearFormatting').addEventListener('click',()=>mutate(()=>{
     if(selection.kind==='table'){current.draft.appearance={borders:null,density:null,wrap_text:null,formatting:{}};for(const spec of Object.values(current.draft.columns)){delete spec.header_alignment;delete spec.body_alignment;spec.formatting={};}}

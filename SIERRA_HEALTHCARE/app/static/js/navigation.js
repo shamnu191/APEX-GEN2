@@ -58,7 +58,7 @@
       });
       if (empty) empty.hidden = visible !== 0;
     };
-    search.addEventListener('input', filter);
+    ApexEnter.bind(search,filter);
   }
 
 
@@ -200,7 +200,7 @@
         });
         if (quickFilterEmpty) quickFilterEmpty.hidden = visible !== 0;
       };
-      quickSearch.addEventListener('input', filterQuickDestinations);
+      ApexEnter.bind(quickSearch,filterQuickDestinations);
     }
 
     quickForm.querySelectorAll('[data-quick-limit-preset]').forEach(button => {

@@ -606,6 +606,7 @@
     let cameraTween = null;
     let selectedStockPage = 1;
     let searchResults = [];
+    let appliedSearchQuery = '', searchRequestVersion = 0;
     let searchIndex = -1;
     let searchBusy = false;
     let focusLabelMode = false;
@@ -1296,9 +1297,8 @@
     };
 
     let relocationLookupEpoch = 0;
-    const runRelocationLocationSearch = async (page = 1) => {
+    const runRelocationLocationSearch = async (page, query) => {
       if (!relocationState || !relocationLocationLookupUrl || !relocationLocationInput) return;
-      const query = String(relocationLocationInput.value || '').trim();
       const lookupEpoch = ++relocationLookupEpoch;
       const lookupState = relocationState;
       const sourceLocationId = relocationLocationId(relocationState.sourceMesh);
@@ -1319,9 +1319,10 @@
           return;
         }
         renderRelocationLocationResults(rows);
-        window.ApexLocationPicker.pages(relocationLocationResults, data, runRelocationLocationSearch);
+        window.ApexLocationPicker.pages(relocationLocationResults, data, target => runRelocationLocationSearch(target, query));
         showSearchMessage(`Select the exact destination location from ${rows.length} match${rows.length === 1 ? '' : 'es'}.`, 'info');
       } catch (error) {
+        if (lookupEpoch !== relocationLookupEpoch || relocationState !== lookupState) return;
         console.error('Relocation location search failed:', error);
         showSearchMessage(error.message || 'Unable to search active warehouse locations.', 'error');
       } finally {
@@ -1407,10 +1408,7 @@
     };
 
     relocateButton?.addEventListener('click', beginRelocation);
-    relocationLocationFind?.addEventListener('click', () => runRelocationLocationSearch(1));
-    relocationLocationInput?.addEventListener('keydown', event => {
-      if (event.key === 'Enter') { event.preventDefault(); runRelocationLocationSearch(); }
-    });
+    window.ApexEnter.bind(relocationLocationInput, () => runRelocationLocationSearch(1, relocationLocationInput.value.trim()));
     relocationLocationInput?.addEventListener('input', () => {
       relocationLookupEpoch++;
       clearRelocationLocationResults();
@@ -1606,7 +1604,7 @@
       const result = searchResults[searchIndex];
       renderSearchState();
       const mesh = byCode.get(result.position_code) || managementTargets.find(
-        item => item.userData?.storageAisle === true && Number(item.userData.locationId) === Number(result.location_id)
+        item => item.userData?.storageAisle === true && String(item.userData.locationId) === String(result.location_id)
       );
       if (!mesh || !mesh.visible) {
         console.warn('Active ERP location found but 3D object is unavailable.', result);
@@ -1615,11 +1613,12 @@
         return;
       }
       showSearchMessage('');
-      selectMesh(mesh, {previewQuery:String(searchInput?.value || '').trim()});
+      selectMesh(mesh, {previewQuery:appliedSearchQuery});
       focusCameraOnMesh(mesh, {source:'search'});
     };
 
     const runSearch = async () => {
+      const ticket = ++searchRequestVersion;
       const query = String(searchInput?.value || '').trim();
       if (!query) {
         clearSearchState({clearInput:false, clearSelection:false});
@@ -1630,6 +1629,8 @@
       showSearchMessage('Searching current active warehouse Inventory…', 'info');
       try {
         const data = await fetchJson(withQuery(searchUrl, `q=${encodeURIComponent(query)}`));
+        if (ticket !== searchRequestVersion) return;
+        appliedSearchQuery = query;
         searchResults = Array.isArray(data.results) ? data.results : [];
         searchIndex = searchResults.length ? 0 : -1;
         if (!searchResults.length) {
@@ -1641,6 +1642,7 @@
         renderSearchState();
         focusSearchResult(0);
       } catch (error) {
+        if (ticket !== searchRequestVersion) return;
         console.error('Warehouse stock search failed:', error);
         searchResults = [];
         searchIndex = -1;
@@ -1652,6 +1654,7 @@
     };
 
     function clearSearchState(options = {}) {
+      ++searchRequestVersion; appliedSearchQuery = '';
       searchResults = [];
       searchIndex = -1;
       searchBusy = false;
@@ -1662,13 +1665,7 @@
       if (options.clearSelection) clearSelection();
     }
 
-    searchButton?.addEventListener('click', runSearch);
-    searchInput?.addEventListener('keydown', event => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        runSearch();
-      }
-    });
+    window.ApexEnter.bind(searchInput, runSearch);
     searchClear?.addEventListener('click', () => {clearSearchState({clearInput:true, clearSelection:true});animateCameraTo('front-overview');});
     searchPrev?.addEventListener('click', () => {
       if (!searchBusy && searchIndex > 0) focusSearchResult(searchIndex - 1);

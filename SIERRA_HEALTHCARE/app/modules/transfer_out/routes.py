@@ -302,6 +302,9 @@ def list_transfers():
     stmt = visible_transfer_statement(current_user, transfer_out_list_statement(q, include_details=False))
     if source_filter is not None:
         stmt = stmt.where(TransferOut.id.in_(source_filter['transfer_ids']))
+    if 'quick_jump' in request.args:
+        from apex_runtime.quick_jump import transfer_filter
+        stmt = transfer_filter(stmt, TransferOut)
     open_id = request.args.get("open_transfer", type=int)
     if open_id:
         if source_filter is not None and open_id not in source_filter['transfer_ids']:
@@ -1108,6 +1111,9 @@ def export_transfers():
     except PermissionError as exc:
         abort(403, description=str(exc))
     statement = visible_transfer_statement(current_user, export_lines_statement(q))
+    if 'quick_jump' in request.args:
+        from apex_runtime.quick_jump import transfer_filter
+        statement = transfer_filter(statement, TransferOut)
     if source_filter is not None:
         statement = statement.where(TransferOut.id.in_(source_filter['transfer_ids']))
     open_id = request.args.get('open_transfer', type=int)

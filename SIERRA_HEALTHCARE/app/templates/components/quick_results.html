@@ -1,0 +1,36 @@
+{% extends 'layouts/base.html' %}
+{% block title %}{{ jump_title }} · {{ app_name }}{% endblock %}
+{% block content %}
+<section id="jumpRegister" class="card apex-jump-register" aria-label="{{ jump_title }}">
+  <div class="apex-jump-tools">
+    <strong>{{ jump_title }}</strong>
+    <a class="apex-jump-filter" id="jumpRemoveFilter" href="{{ reset_url }}" aria-label="Remove Quick Jump filter">Quick Jump · {{ jump_value }} <span aria-hidden="true">×</span></a>
+    {% if detail is not defined %}<span>{{ total }} {{ 'record' if total==1 else 'records' }}</span>{% endif %}
+  </div>
+  {% if detail is defined %}
+  <h2 id="jumpRecordTitle">{{ detail }}</h2>
+  <dl class="apex-jump-fields">{% for name,value in fields %}
+    <div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>
+  {% endfor %}</dl>
+  <a id="jumpOpenList" href="{{ record_link }}" class="btn btn-secondary">Open register</a>
+  {% elif rows %}
+  <table id="jumpRegisterTable">
+    <thead><tr><th scope="col">Reference</th><th scope="col">Details</th><th scope="col">Action</th></tr></thead>
+    <tbody>{% for row in rows %}
+      <tr id="jump-{{ row.kind }}-{{ row.id }}">
+        <td><strong>{{ row.reference }}</strong></td>
+        <td>{{ row.state|replace('_',' ') }}</td>
+        <td><a href="{{ row.link }}" class="btn btn-secondary" aria-label="View {{ row.reference }}">View</a></td>
+      </tr>
+    {% endfor %}</tbody>
+  </table>
+  {% if next_url or prev_url %}
+  <nav class="apex-jump-pages" aria-label="Matching records">
+    {% if prev_url %}<a class="btn btn-secondary" rel="prev" href="{{ prev_url }}">← Previous</a>{% endif %}
+    <span>Page {{ page }} of {{ (total+9)//10 }}</span>
+    {% if next_url %}<a class="btn btn-secondary" rel="next" href="{{ next_url }}">Next →</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% else %}<p>No matching records.</p>{% endif %}
+</section>
+{% endblock %}

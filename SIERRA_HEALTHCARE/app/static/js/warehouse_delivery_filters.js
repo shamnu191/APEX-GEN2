@@ -19,7 +19,8 @@
     celiac.setAttribute('aria-pressed', String(active));
     celiac.classList.toggle('btn-primary', active);
     celiac.classList.toggle('btn-secondary', !active);
-    report.hidden = !(active && status.value === 'PENDING' && report.hasAttribute('href'));
+    // Only the committed response can expose an export for a result set.
+    report.hidden = !report.hasAttribute('href');
   };
   type.addEventListener('change', () => {
     if (type.value === 'CELIAC' && !status.value) status.value = 'PENDING';
@@ -28,7 +29,8 @@
   celiac.addEventListener('click', () => {
     type.value = type.value === 'CELIAC' ? '' : 'CELIAC';
     type.dispatchEvent(new Event('change', {bubbles:true}));
-    form.requestSubmit();
+    const search=form.querySelector('input[type="search"],input[name="q"]')||type;
+    search.focus();
   });
   status.addEventListener('change', sync);
   form.addEventListener('apex:filters-cleared', sync);

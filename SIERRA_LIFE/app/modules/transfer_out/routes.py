@@ -288,6 +288,9 @@ def list_transfers():
     q = request.args.get("q", "").strip()
     page = request.args.get("page", 1, type=int)
     stmt = transfer_out_list_statement(q, include_details=False)
+    if 'quick_jump' in request.args:
+        from apex_runtime.quick_jump import transfer_filter
+        stmt = transfer_filter(stmt, TransferOut)
     open_id = request.args.get("open_transfer", type=int)
     if open_id:
         stmt = stmt.where(TransferOut.id == open_id)
@@ -1035,7 +1038,11 @@ def export_transfers():
     from apex_runtime.report_filters import validate
     validate(ids=('open_transfer', 'source_id'))
     q = request.args.get("q", "").strip()
-    result = db.session.execute(export_lines_statement(q).execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
+    statement = export_lines_statement(q)
+    if 'quick_jump' in request.args:
+        from apex_runtime.quick_jump import transfer_filter
+        statement = transfer_filter(statement, TransferOut)
+    result = db.session.execute(statement.execution_options(stream_results=True, max_row_buffer=1000)).yield_per(1000)
     def rows():
         for page in result.partitions(1000):
             names = actor_labels_by_id(row.created_by_user_id for row in page)

@@ -519,22 +519,23 @@
   const picker = $('groupItemPicker');
   function openItemSearch() {
     if (!active || active.kind !== 'replacement' || !canSwitch()) return;
-    searchPage = 1; searchSerial++; $('groupItemResults').replaceChildren(); $('groupItemQuery').value = '';
-    $('groupPickerStatus').textContent = 'Enter an item code or name, then Search.';
+    appliedItem = ''; searchPage = 1; searchSerial++; $('groupItemResults').replaceChildren(); $('groupItemQuery').value = '';
+    $('groupPickerStatus').textContent = 'Press Enter to search';
     $('groupItemPrev').disabled = true; $('groupItemNext').disabled = true; window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:1,pages:1,label:false,disabled:true}); if (!picker.open) picker.showModal(); $('groupItemQuery').focus();
   }
   $('chooseStockItem').onclick = openItemSearch;
   $('closeGroupPicker').onclick = () => { searchSerial++; picker.close(); };
-  async function searchItems() {
-    const owner = active, query = $('groupItemQuery').value.trim(), group = findGroup(owner?.groupUid);
+  let appliedItem = '';
+  async function searchItems(page, query = appliedItem) {
+    const owner = active, group = findGroup(owner?.groupUid);
     if (!query || !group) return;
     const serial = ++searchSerial; $('groupPickerStatus').textContent = 'Searching…';
     try {
-      const url = new URL(cfg.itemUrl,location.origin); url.searchParams.set('q',query); url.searchParams.set('page',searchPage); url.searchParams.set('request_line_id',group.originals[0].request_line_id);
+      const url = new URL(cfg.itemUrl,location.origin); url.searchParams.set('q',query); url.searchParams.set('page',page); url.searchParams.set('request_line_id',group.originals[0].request_line_id);
       const data = await api(url); if (serial !== searchSerial || active !== owner || !picker.open || findGroup(owner.groupUid) !== group) return;
       $('groupPickerStatus').textContent = `${data.start || 0}–${data.end || 0} of ${data.total || 0} eligible items`;
       $('groupItemPrev').disabled = !data.has_prev; $('groupItemNext').disabled = !data.has_next; $('groupItemResults').replaceChildren();
-      searchPage=Number(data.page||1);window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:searchPage,pages:data.pages||Math.max(1,Math.ceil(Number(data.total||0)/Number(data.per_page||10))),total:data.total,recordLabel:'eligible items',onPageChange:target=>{searchPage=target;searchItems();}});
+      appliedItem=query;searchPage=Number(data.page||1);window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:searchPage,pages:data.pages||Math.max(1,Math.ceil(Number(data.total||0)/Number(data.per_page||10))),total:data.total,recordLabel:'eligible items',onPageChange:target=>searchItems(target)});
       (data.results || []).forEach(item => {
         const iid = String(item.item_id ?? item.id), originalOnly = group.originals.some(row=>iid === byId(row.request_line_id).item_id);
         const duplicate = group.items.some(row => row.item_id === iid);
@@ -549,9 +550,10 @@
       });
     } catch (error) { if (serial === searchSerial) $('groupPickerStatus').textContent = error.message; }
   }
-  $('groupItemSearch').onsubmit = event => { event.preventDefault(); searchPage = 1; searchItems(); };
-  $('groupItemPrev').onclick = () => { if (searchPage > 1) searchPage--; searchItems(); };
-  $('groupItemNext').onclick = () => { searchPage++; searchItems(); };
+  $('groupItemSearch').onsubmit = event => event.preventDefault();
+  ApexEnter.bind($('groupItemQuery'), () => searchItems(1, $('groupItemQuery').value.trim()));
+  $('groupItemPrev').onclick = () => { if (searchPage > 1) searchItems(searchPage - 1); };
+  $('groupItemNext').onclick = () => searchItems(searchPage + 1);
 
   function makeDraftTable(rows) {
     const wrap = document.createElement('div'); wrap.className = 'table-wrap';
@@ -749,7 +751,7 @@
     }
 
     if(o.eligible-qty(direct.get(rid))-replacementCoverage(rid)<=0n)return fail('No uncovered requirement remains.');
-    suggestionSerial++;suggestionPage=1;
+    suggestionSerial++;suggestionPage=1;appliedSuggestion='';
     const draft=suggestionDrafts.get(`${rid}:${existing?.item_id||'new'}`);
     suggestionEdit={rid,existing,item:draft?.item || (existing?{item_id:existing.item_id,item:clone(existing.item)}:null)};
     $('suggestionOriginal').innerHTML=`<strong>${esc(o.item.item_name)}</strong>${poIdentity(o.id)}<small>${esc(o.item.item_code)} · NUPCO ${esc(o.item.nupco_code || '—')}</small><span>Requested ${fmt(o.requested)} · Original stock selected ${fmt(qty(direct.get(rid)))} · Remaining uncovered ${fmt(o.eligible-qty(direct.get(rid))-replacementCoverage(rid))}</span>`;
@@ -759,20 +761,21 @@
     $('addSuggestion').textContent=existing?'Update Response Item':'Add to Response';$('addSuggestion').hidden=cfg.requestType==='PRIVATE';updateAlternativeAvailability();suggestionError();
     $('suggestionPicker').showModal();$('suggestionQuery').focus();
   }
-  async function searchSuggestions() {
-    if(!suggestionEdit)return;const owner=suggestionEdit,query=$('suggestionQuery').value.trim();
-    if(query.length<2)return suggestionError('Enter at least two characters, then Search.');
+  let appliedSuggestion = '';
+  async function searchSuggestions(page,query=appliedSuggestion) {
+    if(!suggestionEdit)return;const owner=suggestionEdit;
+    if(query.length<2)return suggestionError('Enter at least two characters and press Enter to search.');
     const serial=++suggestionSerial;const url=new URL(cfg.itemUrl,location.origin);
-    url.searchParams.set('suggestion','1');url.searchParams.set('request_line_id',owner.rid);url.searchParams.set('q',query);url.searchParams.set('page',suggestionPage);
+    url.searchParams.set('suggestion','1');url.searchParams.set('request_line_id',owner.rid);url.searchParams.set('q',query);url.searchParams.set('page',page);
     try { const data=await api(url); if(serial!==suggestionSerial||owner!==suggestionEdit||!$('suggestionPicker').open)return;
       suggestionError();$('suggestionResults').replaceChildren();$('suggestionPrev').disabled=!data.has_prev;$('suggestionNext').disabled=!data.has_next;
-      suggestionPage=Number(data.page||1);window.ApexPagination.enhance($('suggestionPrev').parentElement,{page:suggestionPage,pages:data.pages,total:data.total,recordLabel:'eligible items',onPageChange:target=>{suggestionPage=target;searchSuggestions();}});
+      appliedSuggestion=query;suggestionPage=Number(data.page||1);window.ApexPagination.enhance($('suggestionPrev').parentElement,{page:suggestionPage,pages:data.pages,total:data.total,recordLabel:'eligible items',onPageChange:target=>searchSuggestions(target)});
       (data.results||[]).forEach(item=>{const iid=String(item.item_id||item.id),duplicate=suggestions.some(s=>s!==owner.existing&&s.request_line_id===owner.rid&&s.item_id===iid);
         const button=document.createElement('button');button.type='button';button.className='group-picker-result';button.disabled=duplicate||iid===byId(owner.rid).item_id;
         button.innerHTML=`<span><strong>${esc(item.item_name)}</strong><small>${esc(item.item_code)} · ${esc(item.nupco_code||'')}</small></span><small>${duplicate?'Already suggested · use Edit':item.available_qty===undefined?'Availability rechecked on stock selection':`${fmt(item.available_qty)} eligible available`}</small>`;
         button.onclick=()=>{if(owner!==suggestionEdit)return;owner.item={item_id:iid,available_qty:item.available_qty===undefined?null:String(item.available_qty),item:{item_name:item.item_name,item_code:item.item_code,nupco_code:item.nupco_code||''}};$('suggestionSelected').textContent=item.item_name;updateAlternativeAvailability();$('suggestionQty').focus();saveSuggestionDraft();};$('suggestionResults').append(button);
       });if(!(data.results||[]).length)suggestionError('No matching active Items found.');
-    }catch(error){if(owner===suggestionEdit)suggestionError(error.message);}
+    }catch(error){if(serial===suggestionSerial&&owner===suggestionEdit)suggestionError(error.message);}
   }
   function updateAlternativeAvailability() {
     const item=suggestionEdit?.item,known=item?.available_qty!==null && item?.available_qty!==undefined;
@@ -805,9 +808,10 @@
       saveDraft();
     }catch(error){suggestionError(error.message);}
   };
-  $('suggestionSearch').onsubmit=e=>{e.preventDefault();suggestionPage=1;searchSuggestions();};
-  $('suggestionPrev').onclick=()=>{if(suggestionPage>1)suggestionPage--;searchSuggestions();};
-  $('suggestionNext').onclick=()=>{suggestionPage++;searchSuggestions();};
+  $('suggestionSearch').onsubmit=e=>e.preventDefault();
+  ApexEnter.bind($('suggestionQuery'),()=>searchSuggestions(1,$('suggestionQuery').value.trim()));
+  $('suggestionPrev').onclick=()=>{if(suggestionPage>1)searchSuggestions(suggestionPage-1);};
+  $('suggestionNext').onclick=()=>searchSuggestions(suggestionPage+1);
   function saveSuggestionDraft(){if(!suggestionEdit)return;const e=suggestionEdit;suggestionDrafts.set(`${e.rid}:${e.existing?.item_id||'new'}`,{item:e.item,quantity:$('suggestionQty').value,remarks:$('suggestionRemarks').value,query:$('suggestionQuery').value});saveDraft();}
   $('backSuggestion').onclick=()=>{saveSuggestionDraft();$('suggestionPicker').close();suggestionSerial++;};
   $('suggestionPicker').addEventListener('cancel',saveSuggestionDraft);

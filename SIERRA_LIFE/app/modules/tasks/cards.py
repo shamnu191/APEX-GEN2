@@ -87,7 +87,7 @@ def _query(tab, uid):
     former = A.removed_at.is_not(None) if tab == 'mine' else ~true()
     by = func.coalesce(case((A.removed_at.is_(None), A.assigned_by_user_id)), latest, Task.created_by_user_id)
     if tab == 'mine':
-        by = A.assigned_by_user_id
+        by = func.coalesce(A.assigned_by_user_id, Task.created_by_user_id)
     state = case((former, 'RESOLVED'), else_=Task.status)
     stmt = select(Task.id, Task.title, Task.task_ref, Task.created_at, Task.priority, Task.due_date,
         case((former, A.removed_at), else_=Task.updated_at).label('updated'),
@@ -152,8 +152,14 @@ def listing():
     total = metrics[3]
     if args.get('_menu'):
         # Filter identities come only from this authorized scope.
-        ids = eligible
-        return jsonify(ok=True, statuses=list(metrics[4:]), total=total, people=_labels(db.session.scalars(ids)))
+        if 'member_q' in args:
+            ids = select(User.id).where(User.id.in_(eligible))
+            term = args['member_q'].strip()[:90]
+            if term:
+                ids = ids.where(User.id.in_(_match('%' + term + '%')))
+            matches = list(db.session.scalars(ids.order_by(User.username, User.id).limit(41)))
+            return jsonify(ok=True, people=_labels(matches[:40]), more=len(matches) > 40)
+        return jsonify(ok=True, statuses=list(metrics[4:]), total=total, people=_labels(db.session.scalars(eligible)))
     scopes = dict(mine=db.session.scalar(select(func.count()).where(A.user_id == uid)),
                   created=db.session.scalar(select(func.count()).where(Task.created_by_user_id == uid)))
     if can_team_view(current_user):
@@ -179,7 +185,7 @@ def listing():
     for field in ('author', 'owner'):
         if args.get(field) and total:
             names.add(_id(args[field]))
-    return jsonify(ok=True, tasks=tasks, scopes=scopes, deadlines=list(metrics[:3]), total=total,
+    return jsonify(ok=True, tasks=tasks, scopes=scopes, statuses=list(metrics[4:]), deadlines=list(metrics[:3]), total=total,
                    people=_labels(names), page=page, today=(today-EPOCH).days)
 
 

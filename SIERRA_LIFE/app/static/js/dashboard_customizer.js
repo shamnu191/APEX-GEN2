@@ -695,7 +695,7 @@
     syncDemandScopeVisibility();
     syncParameterSelection();
     openModal(configModal);
-    configFields.querySelectorAll('[data-option-kind]').forEach(select => loadFilterOptions(select.dataset.configField));
+    configFields.querySelectorAll('[data-option-status]').forEach(status => {status.textContent='Press Enter to search';});
   };
   const readConfig = () => {
     const spec = deepCopy(findSpec(configuringInstance)), def = definitionForSpec(spec);
@@ -977,7 +977,7 @@
     }
   });
   addSlot?.addEventListener('click', () => addButton?.click());
-  catalogSearch?.addEventListener('input', () => renderCatalog(catalogSearch.value));
+  ApexEnter.bind(catalogSearch, () => renderCatalog(catalogSearch.value));
   catalogGroups?.addEventListener('click', event => { const button = event.target.closest('[data-add-widget]'); if (button) addWidget(button.dataset.addWidget); });
   catalogModal?.querySelectorAll('[data-widget-catalog-close]').forEach(el => el.addEventListener('click', () => closeModal(catalogModal)));
   configModal?.querySelectorAll('[data-widget-config-close]').forEach(el => el.addEventListener('click', () => closeModal(configModal)));

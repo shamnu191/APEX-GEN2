@@ -7,7 +7,7 @@
   const tr = (en, ar) => root.dir === 'rtl' ? ar : en;
   let picks = byId('ship-picks');
   let inputs = [...(picks?.querySelectorAll('[data-free]') || [])];
-  // Stage and text filters are draft values until Enter or Search is used.
+  // Stage and text filters are draft values until Enter is used.
 
   function sum() {
     picks = byId('ship-picks');

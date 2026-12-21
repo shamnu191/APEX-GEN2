@@ -5,6 +5,8 @@
 (() => {
   'use strict';
   const root = document.getElementById('salesPoImportWorkspace');
+  let submittedFilters = {q:'',status:''};
+  const takeFilters = () => {submittedFilters = {q:$('poImportSearch').value.trim(),status:$('poImportStatus').value};};
   if (!root) return;
   const $ = id => document.getElementById(id);
   const base = root.dataset.root.replace(/\/$/, '');
@@ -48,7 +50,7 @@
   function rememberLocation() {
     const url = new URL(location.href);
     if (batch) url.searchParams.set('comparison', String(batch.id)); else url.searchParams.delete('comparison');
-    for (const [key, value] of [['q', $('poImportSearch').value.trim()], ['status', $('poImportStatus').value], ['page', page > 1 ? String(page) : '']]) {
+    for (const [key, value] of [['q', submittedFilters.q], ['status', submittedFilters.status], ['page', page > 1 ? String(page) : '']]) {
       if (value && batch) url.searchParams.set(key, value); else url.searchParams.delete(key);
     }
     history.replaceState(null, '', url);
@@ -241,7 +243,7 @@
   }
   async function loadPreview() {
     if (!batch) return;
-    const params = new URLSearchParams({page: String(page), status: $('poImportStatus').value, q: $('poImportSearch').value.trim()});
+    const params = new URLSearchParams({page: String(page), ...submittedFilters});
     const data = await api(pathFor('') + '?' + params);
     page = number(data.page) || 1; renderBatch(data.batch); renderRows(data.rows || []);
     // Only server-generated pagination markup is inserted; imported values are escaped above.
@@ -309,7 +311,7 @@
     batch = null; token = null; uploadKey = null; page = 1; uncertain = false; confirmationUncertain = false;
     cancelRequested = false; committedResult = null; busy = false; confirming = false;
     $('poImportPreview').hidden = true; $('poImportRows').replaceChildren(); $('poImportPager').replaceChildren();
-    $('poImportSearch').value = ''; $('poImportStatus').value = ''; message('');
+    $('poImportSearch').value = ''; $('poImportStatus').value = ''; takeFilters(); message('');
     if (dialog.open) dialog.close(); pending(null); rememberLocation(); sync();
   }
 
@@ -331,8 +333,8 @@
     });
   });
   $('poImportCheck').addEventListener('click', () => task(checkCurrent));
-  $('poImportFilters').addEventListener('submit', event => { event.preventDefault(); task(async () => { page = 1; await loadPreview(); }); });
-  $('poImportClearFilter').addEventListener('click', () => task(async () => { $('poImportSearch').value = ''; $('poImportStatus').value = ''; page = 1; await loadPreview(); }));
+  $('poImportFilters').addEventListener('submit', event => { event.preventDefault(); task(async () => { takeFilters(); page = 1; await loadPreview(); }); });
+  $('poImportClearFilter').addEventListener('click', () => task(async () => { $('poImportSearch').value = ''; $('poImportStatus').value = ''; takeFilters(); page = 1; await loadPreview(); }));
   function pagerClick(event, isHistory) {
     const anchor = event.target.closest('a[href]'); if (!anchor) return; event.preventDefault();
     const url = new URL(anchor.href, location.href), next = number(anchor.dataset.page || url.searchParams.get('history_page') || url.searchParams.get('page'));
@@ -448,7 +450,7 @@
   }
   const initial = new URL(location.href);
   $('poImportSearch').value = initial.searchParams.get('q') || '';
-  $('poImportStatus').value = initial.searchParams.get('status') || '';
+  $('poImportStatus').value = initial.searchParams.get('status') || ''; takeFilters();
   page = Math.max(1, number(initial.searchParams.get('page')) || 1);
   sync();
   const restoreInitial = fn => task(async () => {

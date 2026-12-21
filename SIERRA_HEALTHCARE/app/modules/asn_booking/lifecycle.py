@@ -228,7 +228,9 @@ def closure_information(asn,bookings):
     if asn.status=='Review':return None
     if asn.status not in UNSUCCESSFUL+('Returned',):return None
     from SIERRA_HEALTHCARE.app.core.models import AuditEvent,User
+    from .remarks import current_cycle
     events=list(db.session.scalars(select(AuditEvent).where(AuditEvent.entity_type=='asn_booking',AuditEvent.entity_id==asn.id,
+        current_cycle() if asn.status in UNSUCCESSFUL else True,
         AuditEvent.action.in_(('asn_status','asn_reconciled','asn_created'))).order_by(AuditEvent.id)))
     ids={str(b.id):b for b in bookings};groups={str(a.id):b.id for b in bookings for a in b.batch_allocations}
     state=asn.status

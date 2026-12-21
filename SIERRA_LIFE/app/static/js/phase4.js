@@ -213,7 +213,7 @@
     indicators.forEach((el,i)=>{const n=i+1;el.classList.toggle('active',n===Math.min(step,3));el.classList.toggle('complete',n<Math.min(step,4));});
     const cancelEditor=document.getElementById('cancelReturnedEditor');if(cancelEditor)cancelEditor.hidden=step>=3;
     clearError();
-    if(step===2){renderSelected();loadProducts(productPage);}
+    if(step===2){renderSelected();if(!availableRows.length&&productPageStatus)productPageStatus.textContent='Press Enter to search';}
     if(step===3 && !updateEditor)renderReview();
     if(!updateEditor)stepEls[step-1]?.scrollIntoView({behavior:'smooth',block:'nearest'});
   }
@@ -230,7 +230,7 @@
     const changed=supplier&&supplier.id!==next.id;
     if(changed&&selected.size&&!(await window.erpConfirm({title:'Change Supplier?',message:'Changing Supplier will clear the Products already selected for this PO.',confirmText:'Change Supplier',cancelText:'Keep Current Supplier'})))return;
     if(changed)selected.clear();
-    supplier=next;productPage=1;committedTerm='';availableRows=[];productSearch.value='';supplierSearch.value=next.name;supplierResults.hidden=true;renderSelectedSupplier();clearError();
+    supplier=next;productPage=1;committedTerm='';availableRows=[];productRequest++;productSearch.value='';productResults.replaceChildren();productPagination?.replaceChildren();supplierSearch.value=next.name;supplierResults.hidden=true;renderSelectedSupplier();clearError();
   }
 
   function renderSuppliers(rows){
@@ -310,7 +310,7 @@
   const commitProductSearch=()=>{committedTerm=productSearch.value.trim();productPage=1;loadProducts(1);};
   productSearch.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();commitProductSearch();}});
   productSearchButton?.addEventListener('click',commitProductSearch);
-  productSearch.addEventListener('input',()=>{if(productPageStatus)productPageStatus.textContent='Press Enter or Search to apply this Supplier Item search.';});
+  productSearch.addEventListener('input',()=>{if(productPageStatus)productPageStatus.textContent='Press Enter to apply this Supplier Item search.';});
   document.getElementById('backPoSupplier')?.addEventListener('click',()=>setStep(1));
   continueReview.addEventListener('click',()=>{if(!selected.size){showError('Select at least one Product.');return;}if([...selected.values()].some(row=>!validQty(row))){showError('Enter positive quantities. Use up to 9 decimal places for raw materials and whole quantities for other products.');return;}setStep(3);});
 
@@ -344,7 +344,7 @@
 
   function reset(){
     const plannedEtd = document.getElementById('purchaseOrderPlannedEtd'); if(plannedEtd)plannedEtd.value='';
-    supplier=null;selected.clear();availableRows=[];productPage=1;productPageData={page:1,pages:1,total:0,page_numbers:[1]};supplierSearch.value='';productSearch.value='';supplierResults.innerHTML='';supplierResults.hidden=true;selectedSupplier.hidden=true;selectedSupplier.innerHTML='';productResults.innerHTML='';productPagination?.replaceChildren();selectedItems.innerHTML='';continueSupplier.disabled=true;continueReview.disabled=true;reviewBox.innerHTML='';setStep(1);setTimeout(()=>supplierSearch.focus(),0);
+    supplier=null;selected.clear();availableRows=[];productPage=1;productPageData={page:1,pages:1,total:0,page_numbers:[1]};supplierSearch.value='';productRequest++;productSearch.value='';supplierResults.innerHTML='';supplierResults.hidden=true;selectedSupplier.hidden=true;selectedSupplier.innerHTML='';productResults.innerHTML='';productPagination?.replaceChildren();selectedItems.innerHTML='';continueSupplier.disabled=true;continueReview.disabled=true;reviewBox.innerHTML='';setStep(1);setTimeout(()=>supplierSearch.focus(),0);
   }
   document.getElementById('createAnotherPo')?.addEventListener('click',reset);
 
@@ -799,7 +799,7 @@
   function renderDispatchQuantityTotals(){const rows=dispatchSelectionRows();const total=rows.reduce((sum,line)=>sum+quantityValue(line.id),0);setText('dispatchQtyProductCount',rows.length);setText('dispatchQtyTotal',money(total));const continueButton=document.getElementById('dispatchStep2Continue');if(continueButton)continueButton.disabled=Boolean(validateDispatchQuantities());}
   function validateDispatchQuantities(){for(const line of dispatchSelectionRows()){const id=Number(line.id),qty=quantityValue(id),remaining=Number(line.remaining_dispatch||0);if(!qty)return `Enter Dispatch Now quantity for ${line.item_name}.`;if(qty>remaining)return `Dispatch quantity for ${line.item_name} exceeds its remaining quantity of ${money(remaining)}.`;const batches=dispatchBatchDrafts.get(id)||[];if(batches.length&&dispatchBatchTotal(batches)!==qty)return `Batch quantities for ${line.item_name} total ${money(dispatchBatchTotal(batches))} pcs. Update Batch quantities to match Dispatch Quantity ${money(qty)} pcs.`;}return '';}
   function renderDispatchReview(){if(!dispatchReview)return;const rows=dispatchSelectionRows(),total=rows.reduce((sum,line)=>sum+quantityValue(line.id),0),mode=document.getElementById('newDispatchMode').value,date=document.getElementById('newDispatchDate').value,eta=document.getElementById('newDispatchEta').value,bl=document.getElementById('newDispatchBl').value.trim(),container=document.getElementById('newDispatchContainer').value.trim();dispatchReview.innerHTML=`<div class="system-detail-grid compact-system-grid"><div class="system-detail"><span>PO</span><strong class="mono">${escapeHtml(current?.po_ref||'—')}</strong></div><div class="system-detail"><span>Transport</span><strong>${escapeHtml(mode==='SEA'?'Sea':'Air')}</strong></div><div class="system-detail"><span>Dispatch Date</span><strong>${escapeHtml(date||'—')}</strong></div><div class="system-detail"><span>ETA</span><strong>${escapeHtml(eta||'—')}</strong></div><div class="system-detail"><span>BL No</span><strong class="mono">${escapeHtml(bl||'—')}</strong></div><div class="system-detail"><span>Container</span><strong class="mono">${escapeHtml(container||'—')}</strong></div><div class="system-detail"><span>Products</span><strong>${rows.length}</strong></div><div class="system-detail"><span>Total Quantity</span><strong>${money(total)}</strong></div></div><div class="dispatch-review-lines">${rows.map(line=>`<div><span><strong>${escapeHtml(line.item_name)}</strong><small class="mono">${escapeHtml(line.item_code)}</small></span><span><b>${money(quantityValue(line.id))}</b>${(dispatchBatchDrafts.get(Number(line.id))||[]).length?`<small class="cell-secondary">${dispatchBatchDrafts.get(Number(line.id)).length} Batch${dispatchBatchDrafts.get(Number(line.id)).length===1?'':'es'} · ${money(dispatchBatchTotal(dispatchBatchDrafts.get(Number(line.id))))} pcs</small>`:''}</span></div>`).join('')}</div>`;}
-  document.getElementById('dispatchProductSearch')?.addEventListener('input',renderDispatchProducts);
+  ApexEnter.bind(document.getElementById('dispatchProductSearch'),renderDispatchProducts);
   document.getElementById('dispatchStep1Continue')?.addEventListener('click',()=>{if(!dispatchSelected.size){dispatchMessage('Select at least one Product for this Dispatch.',true);return;}setText('dispatchStep1SummaryText',`${dispatchSelected.size} Product${dispatchSelected.size===1?'':'s'} Selected · ${dispatchSelectionRows().map(x=>x.item_name).join(', ')}`);setDispatchStep(2);});
   document.getElementById('dispatchStep2Back')?.addEventListener('click',()=>{if(dispatchEligible().length!==1)setDispatchStep(1);});
   document.getElementById('dispatchStep2Continue')?.addEventListener('click',()=>{const msg=validateDispatchQuantities();if(msg){dispatchMessage(msg,true);return;}const total=dispatchSelectionRows().reduce((sum,line)=>sum+quantityValue(line.id),0);setText('dispatchStep2SummaryText',`${dispatchSelected.size} Product${dispatchSelected.size===1?'':'s'} · ${money(total)} Units`);setDispatchStep(3);});

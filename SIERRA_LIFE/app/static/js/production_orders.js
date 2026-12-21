@@ -4,8 +4,8 @@
   const byId=id=>document.getElementById(id);
   byId('direct-line')?.addEventListener('change',event=>{
     const review=byId('direct-review');
-    if(review)review.disabled=true;
-    event.target.form.requestSubmit();
+    if(review)review.disabled=event.target.value !== event.target.querySelector('option[selected]')?.value;
+    byId('direct-search')?.focus();
   });
   const tr=(en,ar)=>byId('ff')?.dir==='rtl'?ar:en;
   let serial=0;

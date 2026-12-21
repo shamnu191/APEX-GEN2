@@ -40,3 +40,17 @@ html[data-theme="dark"] body.aurora-ui :is([data-asn-editor],#bookingQuantityDia
 html[data-theme="dark"] body.aurora-ui [data-asn-editor] .wf-error{background:var(--apex-danger-soft)!important;color:var(--apex-danger)!important}
 html[data-theme="dark"] body.aurora-ui [data-asn-editor] :is(button,input,label) svg{color:currentColor;stroke:currentColor}
 
+
+/* The ASN amendment uses the live PO balance and releases the unissued stock. */
+#bookingQuantityDialog.bq-asn {width:min(548px,96vw)}
+#bookingQuantityDialog.bq-asn .bq-fields {grid-template-columns:repeat(3,minmax(0,1fr));align-items:end}
+#bookingQuantityDialog.bq-asn .bq-fields label {min-width:0;overflow-wrap:anywhere}
+#bookingQuantityDialog.bq-asn .bq-fields :is(output,input) {font-size:14px;line-height:1.4;text-align:end}
+#bookingQuantityDialog.bq-asn .bq-meta, #bookingQuantityDialog.bq-asn strong {overflow-wrap:anywhere}
+#bookingQuantityDialog.bq-asn .bq-balance {border-radius:8px;color:var(--apex-text);padding:8px 10px;line-height:1.55}
+#bookingQuantityDialog.bq-asn .bq-balance[hidden] {display:none}
+@media(max-width:500px) {
+  #bookingQuantityDialog.bq-asn .bq-fields {gap:6px}
+  #bookingQuantityDialog.bq-asn .bq-fields label {font-size:11px}
+  #bookingQuantityDialog.bq-asn .bq-fields :is(output,input) {padding-inline:5px}
+}

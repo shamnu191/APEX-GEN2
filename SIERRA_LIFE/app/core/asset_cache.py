@@ -44,7 +44,7 @@ def install_asset_cache(app):
         manifest = app.extensions["apex_asset_manifest"]
         # Only the reviewed predecessors can resolve a prior tab's late
         # asset request. Keep old immutable cache keys free of new bytes.
-        if asset_version in ("01022879525751f3ce2b598c", "65b99ba9825cc9510484b8e3", "36c2f0d6306c5ed993fedcf2", "f1a6901813c86f8e9810ebf2", "a569c4f5a809201248b66a3d", "e5e5567b4146c187c419f186", "7d0f4dbd010e27db78ae12af", "517e6cb18b8a916b535be32c", "a2abb275e2dccf1d3913b707", "12015819eb2b8e18e08f8442", "45fbb8b09468a9f52f5d9339") and asset_version != manifest["version"] and filename in manifest["files"]:
+        if asset_version in ("1927ff25057f04875177b184", "002a726eb66ed78f2b149e71", "01022879525751f3ce2b598c", "65b99ba9825cc9510484b8e3", "36c2f0d6306c5ed993fedcf2", "f1a6901813c86f8e9810ebf2", "a569c4f5a809201248b66a3d", "e5e5567b4146c187c419f186", "7d0f4dbd010e27db78ae12af", "517e6cb18b8a916b535be32c", "a2abb275e2dccf1d3913b707", "12015819eb2b8e18e08f8442", "45fbb8b09468a9f52f5d9339") and asset_version != manifest["version"] and filename in manifest["files"]:
             response = redirect(url_for("versioned_static", asset_version=manifest["version"], filename=filename), code=307)
             response.headers["Cache-Control"] = "private, no-store"
             return response

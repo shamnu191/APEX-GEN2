@@ -71,14 +71,11 @@
     };
     trigger.addEventListener('click', () => dialog.open ? close() : open());
     closeButton.addEventListener('click', () => close());
-    search.addEventListener('input', filter);
+    ApexEnter.bind(search,filter);
     search.addEventListener('keydown', event => {
       if (event.key === 'ArrowDown') {
         const first = items.find(item => !item.hidden);
         if (first) {event.preventDefault(); first.focus();}
-      } else if (event.key === 'Enter') {
-        const first = items.find(item => !item.hidden);
-        if (first) {event.preventDefault(); first.click();}
       }
     });
     dialog.addEventListener('cancel', event => {event.preventDefault(); close();});
@@ -130,7 +127,7 @@
       if (hubEmpty) hubEmpty.hidden = matches !== 0;
       if (hubCount) hubCount.textContent = String(matches);
     };
-    hubSearch.addEventListener('input', filterHub);
+    ApexEnter.bind(hubSearch,filterHub);
     document.querySelector('[data-aurora-clear-hub]')?.addEventListener('click', () => {hubSearch.value = ''; filterHub(); hubSearch.focus();});
   }
 })();

@@ -1,4 +1,4 @@
-/* All record IDs stay strings. Search is committed with Enter or Search. */
+/* All record IDs stay strings. Search is committed with Enter. */
 (() => {
   'use strict';
   const initialize = area => {
@@ -167,12 +167,13 @@
       if(!search) return;
       const results = el('results-'+resource);
       const button = el('find-'+resource);
+      let lookupVersion = 0;
       const run = async () => {
-        if(button.disabled) return;
+        const version = ++lookupVersion;
         results.replaceChildren(window.ApexModuleLoading?.localCard() || text('Searching…','جارٍ البحث…'));
-        button.disabled = true;
         try {
           const data = await json(box.dataset.search+'?q='+encodeURIComponent(search.value.trim()));
+          if(version !== lookupVersion || !box.isConnected) return;
           results.replaceChildren();
           data.results.forEach(row=>{
             const b = document.createElement('button');
@@ -185,11 +186,12 @@
           });
           if(!data.results.length) results.textContent=text('No results. Check the exact code or name.', 'لا نتائج. تحقق من الرمز أو الاسم.');
           else if(data.more) results.append(text('Refine the search for more results.', 'حدد البحث لمزيد من النتائج.'));
-        } catch(error) { results.textContent=describe(error); }
-        finally { button.disabled=false; }
+        } catch(error) { if(version === lookupVersion) results.textContent=describe(error); }
       };
-      search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();run();}});
-      button.addEventListener('click',run);
+      button.hidden=true;
+      search.placeholder=text('Press Enter to search','اضغط إدخال للبحث');
+      search.addEventListener('input',()=>{++lookupVersion;results.replaceChildren();});
+      window.ApexEnter.bind(search,run);
     });
     el('recipe')?.addEventListener('click',e=>{
       const id=e.target.dataset.remove;

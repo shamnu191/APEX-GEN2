@@ -16,7 +16,7 @@
     placeholder.text = count ? prompt : 'No matching eligible area';
     search.setCustomValidity(select.selectedOptions[0]?.hidden ? 'Choose a matching area or clear the area search.' : '');
   }
-  search.addEventListener('input', filter);
+  ApexEnter.bind(search,()=>{filter();select.focus();});
   search.addEventListener('keydown', event => {
     if (event.key === 'Enter') {
       event.preventDefault();

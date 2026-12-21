@@ -52,7 +52,7 @@
     root.removeAttribute('aria-busy');message('');message('',false,true);
     if(!keepFile)$('openingFile').value='';$('openingPreview').hidden=true;
     for(const id of ['openingRows','openingSummary','openingReference','openingFilename','openingBatchState','openingJobPhase','openingJobDetail','openingJobError','openingCommitHelp','openingPageState'])$(id).replaceChildren();
-    $('openingSearch').value='';$('openingStatus').value='';$('openingErrors').removeAttribute('href');
+    $('openingSearch').value='';$('openingStatus').value='';submittedFilters={q:'',status:''};$('openingErrors').removeAttribute('href');
     $('openingProgressBar').hidden=true;$('openingProgressBar').removeAttribute('value');$('openingProgressBar').removeAttribute('max');$('openingJobError').hidden=true;
     if(admin){$('openingGlobalMode').value='UNCLASSIFIED';$('openingGlobalAck').checked=false;$('openingGlobalReason').value='';$('openingRowReason').value='';$('openingInvoiceRows').replaceChildren();if(dialog.open)dialog.close();review=null;invoiceDirty=false;}
     syncControls();
@@ -98,9 +98,10 @@
     if(admin){$('openingGlobalMode').value=value.existing_invoice_mode||'UNCLASSIFIED';$('openingGlobalAck').checked=!!value.acknowledge_commitments;$('openingGlobalReason').value=value.reconciliation_reason||'';}
     syncControls();
   }
+  let submittedFilters = {q:'',status:''};
   async function loadPreview(){
     if(!batch)return;
-    const params=new URLSearchParams({page:String(page),per_page:'50',status:$('openingStatus').value,q:$('openingSearch').value.trim()});
+    const params=new URLSearchParams({page:String(page),per_page:'50',...submittedFilters});
     const data=await api(`/batches/${encodeURIComponent(batch.id)}?${params}`);
     renderBatch(data.batch);shown=data.rows;page=data.page;pages=data.pages;
     $('openingRows').innerHTML=data.rows.map(r=>`<tr><td>${qty(r.excel_row)}</td><td><strong>${esc(r.po_number)}</strong><small>Line ${esc(r.line_number)}</small></td><td>${esc(r.nupco_code)}<small>${esc(r.item_name)}</small></td><td>${qty(r.po_qty)}</td><td>${qty(r.imported_remaining_qty)}</td><td>${qty(r.historical_invoiced_qty)}</td><td>${qty(r.existing_effective_qty)}</td><td>${qty(r.projected_effective_qty)}</td><td>${qty(r.booked_qty)} / ${qty(r.on_hold_qty)}</td><td>${qty(r.current_remaining_qty)} / <strong>${qty(r.projected_remaining_qty)}</strong></td><td>${esc(r.line_type||'NORMAL')}<small>${esc(r.value??'—')}</small><small>${esc(r.indicator||'')}</small></td><td><strong>${esc(r.status)}</strong>${(r.errors||[]).map(e=>`<small>Row ${esc(e.row??r.excel_row)} · ${esc(e.column)} · ${esc(e.value)}: ${esc(e.reason)}</small>`).join('')}</td>${admin?`<td><button class="btn btn-row-action" data-review="${esc(r.id)}" type="button">Review</button></td>`:''}</tr>`).join('')||'<tr><td colspan="13">No rows match this filter.</td></tr>';
@@ -145,8 +146,11 @@
     resetAttempt();
     if(id&&oldToken)fetch(`${base}/batches/${encodeURIComponent(id)}/dismiss`,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','X-CSRFToken':csrf,'X-Import-Token':oldToken}}).catch(()=>{});
   });
-  $('openingApplyFilter').addEventListener('click',()=>task(async()=>{page=1;await loadPreview();}));
-  $('openingSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('openingApplyFilter').click();}});
+  $('openingApplyFilter').hidden=true;
+  for(const input of [$('openingSearch'),$('openingStatus')])ApexEnter.bind(input,()=>task(async()=>{
+    submittedFilters={q:$('openingSearch').value.trim(),status:$('openingStatus').value};
+    page=1;await loadPreview();
+  }));
   $('openingPrev').addEventListener('click',()=>task(async()=>{page--;await loadPreview();}));
   $('openingNext').addEventListener('click',()=>task(async()=>{page++;await loadPreview();}));
   $('openingRevalidate').addEventListener('click',()=>task(async()=>{const data=await post(`/batches/${batch.id}/refresh`);renderBatch(data.batch);await validateCurrent();}));
@@ -206,8 +210,10 @@
       await post(`/batches/${batch.id}/rows/${review.row.id}/policy`,{existing_invoice_mode:$('openingRowMode').value,acknowledge_commitments:$('openingRowAck').checked,reason:$('openingRowReason').value,selections});
       invoiceDirty=false; await loadPreview(); await validateCurrent(); message('Row policy saved and current workbook revalidated.',false,true);
     },true));
+    let openingCriteria=null;
     async function findOpenings() {
-      const params = new URLSearchParams({po:$('openingFindPo').value.trim(),line:$('openingFindLine').value.trim(),page:String(searchPage),per_page:'50'});
+      if(!openingCriteria)return;
+      const params = new URLSearchParams({...openingCriteria,page:String(searchPage),per_page:'50'});
       const data = await api('/openings?'+params); searchPages=data.pages || 1;
       $('openingExistingRows').replaceChildren();
       for (const r of data.rows) {
@@ -218,7 +224,7 @@
       if (!data.rows.length) $('openingExistingRows').innerHTML='<tr><td colspan="8">No historical openings match this exact PO / line.</td></tr>';
       $('openingFindPage').textContent=`Page ${searchPage} of ${searchPages}`; syncControls();
     }
-    $('openingFind').addEventListener('submit',e=>{e.preventDefault();searchPage=1;task(findOpenings);});
+    $('openingFind').addEventListener('submit',e=>{e.preventDefault();openingCriteria={po:$('openingFindPo').value.trim(),line:$('openingFindLine').value.trim()};searchPage=1;task(findOpenings);});
     $('openingFindPrev').addEventListener('click',()=>task(async()=>{searchPage--;await findOpenings();}));
     $('openingFindNext').addEventListener('click',()=>task(async()=>{searchPage++;await findOpenings();}));
     $('openingCorrect').addEventListener('click',async ()=>{

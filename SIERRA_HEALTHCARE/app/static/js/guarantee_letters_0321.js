@@ -275,7 +275,7 @@ if(mode==='create'){
  $('glPOSearchForm').onsubmit=event=>{event.preventDefault();poQuery=$('glPOSearch').value;guard(()=>loadPOs())();};
  $('glLineSearchForm').onsubmit=event=>{event.preventDefault();lineQuery=$('glLineSearch').value;guard(()=>loadLines())();};
  $('glBatchSearchForm').onsubmit=event=>{event.preventDefault();batchQuery=$('glBatchSearch').value;guard(()=>loadBatches())();};
- $('glBatchLine').onchange=guard(async()=>{batchQuery='';$('glBatchSearch').value='';await loadBatches();});
+ $('glBatchLine').onchange=guard(async()=>{$('glBatchSearch').value='';});
  $('glNext').onclick=guard(async()=>{
   if(step===1){if(!po)throw Error('Select a Sales PO.');showStep(2);await loadLines();}
   else if(step===2){selection();for(const line of lines.values())if(qty(line.quantity)>BigInt(line.available_to_book))throw Error('A GL quantity exceeds its PO line capacity.');batchLineOptions();showStep(3);await loadBatches();}

@@ -584,6 +584,8 @@ def create_app(config_class=Config):
     from apex_runtime.release_0321 import install_healthcare_datasets
     install_healthcare_datasets(app)
     install_business_cache(app, db, 'SIERRA_HEALTHCARE', 'healthcare')
+    from apex_runtime.quick_jump import install as install_quick_jump
+    install_quick_jump(app, 'healthcare')
     return app
 
 

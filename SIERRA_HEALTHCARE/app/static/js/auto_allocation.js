@@ -108,7 +108,10 @@
   function exactUI(){
     root.classList.toggle('aa-excel-targets',exactMode());
     if($('aaFilters'))$('aaFilters').hidden=false;
-    if($('aaAutoAllocate'))$('aaAutoAllocate').textContent=exactMode()?'Apply Strategy & Recalculate':'Auto Allocate';
+    if($('aaAutoAllocate')) {
+      $('aaAutoAllocate').hidden=!exactMode();
+      $('aaAutoAllocate').textContent='Apply Strategy & Recalculate';
+    }
     if($('aaExcelNotice'))$('aaExcelNotice').hidden=!exactMode();
     if($('aaResetAuto'))$('aaResetAuto').hidden=exactMode();
     if($('aaContinue'))$('aaContinue').textContent=exactMode()?'Review Eligible Lines':'Continue to Allocation Summary';
@@ -298,7 +301,7 @@
       renderLines(result.rows,before);showPager(result.pagination,p=>loadLines(p));renderPlan();renderPools(result.pools,result.pool_count);persist();
       const invalid=plan.summary.invalid;
       if($('aaPlanStatus'))$('aaPlanStatus').textContent=highlight?'Allocation updated. Extra stock comes from unused balance, then latest-due unprotected lines. Newly unfunded selections remain below for review.':`${result.pagination.total} funded eligible lines · ${result.plan_summary?.funded_items??'—'} funded items · One shared plan across all result pages.`;
-      if($('aaDistributionNote'))$('aaDistributionNote').textContent='Applied plan uses one stock budget across the candidate scope and retained selections. Pending filter edits are not applied until Auto Allocate.';
+      if($('aaDistributionNote'))$('aaDistributionNote').textContent='Applied plan uses one stock budget across the candidate scope and retained selections. Press Enter in Search to apply pending filter edits.';
       if(invalid)notify(exactMode()?'Review Eligible Lines to continue. Skipped lines stay visible and will not be booked.':'Some selected lines need attention. Correct or remove them before booking.',!exactMode());
       else notify('Shared allocation plan updated. No stock has been reserved.');
       return true;
@@ -525,8 +528,8 @@
     }finally{refreshBusy=false;if(button)button.disabled=false;}
   }
   async function diagnose(){
-    const form=$('aaFilters'),filters=Object.fromEntries(new FormData(form));
-    if(!String(filters.q||'').trim()){notify('Enter a PO number, line, or item in Search first, then explain its eligibility.',true);form.elements.q.focus();return;}
+    const form=$('aaFilters'),filters=state.filters;
+    if(!String(filters.q||'').trim()){notify('Enter a PO number, line, or item and press Enter to search before checking eligibility.',true);form.elements.q.focus();return;}
     diagnosticController?.abort();diagnosticController=new AbortController();const ticket=++diagnosticTicket;
     const panel=$('aaDiagnostics');panel.hidden=false;panel.innerHTML='<p role="status">Checking authorized PO lines and canonical stock sources…</p>';
     try{const result=await api('/api/diagnostics',{method:'POST',data:{...payload(),diagnostic_query:filters.q},signal:diagnosticController.signal});if(ticket!==diagnosticTicket)return;
@@ -591,7 +594,7 @@
   function strategyValid(filters){
     const valid=hasStrategy(filters),hint=$('aaStrategyError');
     if(hint){hint.hidden=valid;hint.textContent=valid?'':'Enter Minimum PO Coverage (%) or Distribution (%), or both.';}
-    if(!valid){notify('Enter Minimum PO Coverage (%) or Distribution (%), or both, then Auto Allocate.',true);$('aaMinimumCoverage')?.focus();}
+    if(!valid){notify('Enter Minimum PO Coverage (%) or Distribution (%), or both, then press Enter in Search.',true);$('aaMinimumCoverage')?.focus();}
     return valid;
   }
   async function applyFilterContext(context,initialize=false){
@@ -599,8 +602,15 @@
     if(exactMode())context={...state.filters,...context,mode:'excel_booking',excel_line_ids:[...state.filters.excel_line_ids],manual_quantities:{...state.manual_quantities}};
     return refreshWorkspace(context,{page:1,initialize});
   }
-  $('aaFilters')?.addEventListener('submit',event=>{event.preventDefault();if(validCoverage(event.currentTarget)&&distributionInputsValid()){state.pendingFilters=Object.fromEntries(new FormData(event.currentTarget));applyFilterContext(state.pendingFilters);}});
-  $('aaClearFilters')?.addEventListener('click',()=>{if(transactionBusy)return;state.pendingFilters=defaultFilters();$('aaMinimumCoverage')?.setCustomValidity('');if($('aaCoverageError'))$('aaCoverageError').hidden=true;$('aaGlobalDistribution')?.setCustomValidity('');if($('aaGlobalDistributionError'))$('aaGlobalDistributionError').hidden=true;filtersToForm();persist();notify('Filters cleared locally: Minimum PO Coverage and Distribution are blank. Press Auto Allocate to update results. Selected lines are unchanged.');});
+  for (const field of root.querySelectorAll('#aaFilters input[type=search], #aaFilters input[name=area], #aaDraftSearch input[type=search]')) {
+    window.ApexEnter.bind(field, () => field.form.requestSubmit());
+  }
+  $('aaFilters')?.addEventListener('submit',event=>{event.preventDefault();if(validCoverage(event.currentTarget)&&distributionInputsValid()){state.pendingFilters=Object.fromEntries(new FormData(event.currentTarget));
+      // Excel strategy changes recalculate the applied scope only.
+      if(event.submitter?.id==='aaAutoAllocate'){
+        if(exactMode())applyFilterContext({...state.filters,minimum_coverage:state.pendingFilters.minimum_coverage,distribution_percent:state.pendingFilters.distribution_percent});
+      }else applyFilterContext(state.pendingFilters);}});
+  $('aaClearFilters')?.addEventListener('click',()=>{if(transactionBusy)return;state.pendingFilters=defaultFilters();$('aaMinimumCoverage')?.setCustomValidity('');if($('aaCoverageError'))$('aaCoverageError').hidden=true;$('aaGlobalDistribution')?.setCustomValidity('');if($('aaGlobalDistributionError'))$('aaGlobalDistributionError').hidden=true;filtersToForm();persist();notify('Filters cleared locally: Minimum PO Coverage and Distribution are blank. Press Enter in Search to update results. Selected lines are unchanged.');});
   $('aaRecalculate')?.addEventListener('click',()=>recalculate());
   $('aaResetAuto')?.addEventListener('click',()=>{
     if(transactionBusy||committed)return;
@@ -643,7 +653,7 @@
   $('aaExport')?.addEventListener('click',download);
   $('aaDiagnose')?.addEventListener('click',diagnose);
   $('aaDraftRefresh')?.addEventListener('click',()=>refreshDrafts().catch(e=>notify(e.message,true)));
-  $('aaDraftClear')?.addEventListener('click',()=>{$('aaDraftSearch').reset();$('aaDraftSearch').elements.validation.disabled=false;notify('Filters cleared locally. Press Search to apply.');});
+  $('aaDraftClear')?.addEventListener('click',()=>{$('aaDraftSearch').reset();$('aaDraftSearch').elements.validation.disabled=false;notify('Filters cleared locally. Press Enter to search.');});
   $('aaDraftSearch')?.elements.scope?.addEventListener('change',()=>{const form=$('aaDraftSearch');form.elements.validation.disabled=form.elements.scope.value==='history';if(form.elements.validation.disabled)form.elements.validation.value='';});
   window.addEventListener('pageshow',event=>{if(event.persisted&&config.mode==='drafts')loadDrafts().catch(e=>notify(e.message,true));});
   $('aaDraftSearch')?.addEventListener('submit',event=>{event.preventDefault();const candidate=Object.fromEntries(new FormData(event.currentTarget));loadDrafts(1,candidate).catch(e=>{if(e.name!=='AbortError')notify(e.message+' Applied filters were not changed.',true);});});
@@ -654,7 +664,7 @@
     if(state.legacyDistributionWarning)notify('Old saved selection had different per-line percentages. Choose one global Distribution (%) and Recalculate Allocation.',true);
     if(config.mode==='create') {
       if(hasStrategy(state.filters)){if(state.initialHandled)await loadLines(state.page);else await applyFilterContext(state.filters,true);}
-      else{notify('Enter Minimum PO Coverage (%) or Distribution (%), then Auto Allocate. No stock is reserved.');updateButtons();}
+      else{notify('Enter Minimum PO Coverage (%) or Distribution (%), then press Enter in Search. No stock is reserved.');updateButtons();}
     }else if(hasStrategy(state.filters))await recalculate();
     else notify('Enter a percentage on Create Auto Allocation before reviewing or booking.',true);
   })().catch(error=>notify(error.message,true));

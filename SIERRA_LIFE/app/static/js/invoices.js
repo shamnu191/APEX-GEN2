@@ -1,5 +1,6 @@
 (()=>{
-  const page=document.getElementById('invoiceAddPage'); if(!page)return;
+  const page=document.getElementById('invoiceAddPage'); if(!page||page.dataset.invoicesBound)return;
+  page.dataset.invoicesBound='1';
   const csrf=document.querySelector('meta[name="csrf-token"]')?.content||'';
   const moneyHidden=page.dataset.moneyHidden==='1';
   const error=document.getElementById('invoiceAddError'), number=document.getElementById('invoiceNumber'), check=document.getElementById('invoiceCheckNumber'), numberState=document.getElementById('invoiceNumberState');
@@ -19,9 +20,11 @@
   number.addEventListener('input',()=>{if(numberValid)resetNumber();});
   const checkNumber=async()=>{showError('');const value=number.value.trim();if(!value){showError('Invoice Number is required.');number.focus();return;}check.disabled=true;numberState.textContent='Checking…';try{const url=new URL(page.dataset.checkUrl,location.origin);url.searchParams.set('invoice_number',value);const data=await fetchJson(url);if(data.exists){numberValid=false;numberState.textContent='Invoice number already exists.';numberState.className='field-state error';builder.classList.add('is-locked');return;}numberValid=true;numberState.textContent='Invoice number available.';numberState.className='field-state success';builder.classList.remove('is-locked');poInput.focus();renderDraft();}catch(e){showError(e.message);numberValid=false;}finally{check.disabled=false;}};
   check.addEventListener('click',checkNumber); number.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();checkNumber();}});
-  const closePo=()=>{poResults.hidden=true;poResults.replaceChildren();};
-  const searchPo=async()=>{if(!numberValid){showError('Check a unique Invoice Number first.');return;}showError('');const q=poInput.value.trim();if(!q){showError('Enter a PO Number to search.');return;}poButton.disabled=true;try{const url=new URL(page.dataset.poUrl,location.origin);url.searchParams.set('q',q);const data=await fetchJson(url);poResults.replaceChildren();(data.results||[]).forEach(row=>{const b=document.createElement('button');b.type='button';b.className='lookup-option';b.innerHTML=`<strong class="mono">${esc(row.po_number)}</strong><span>Select PO</span>`;b.addEventListener('click',()=>{selectedOrder=row;poInput.value=row.po_number;closePo();loadLines(row.operations_order_id);});poResults.appendChild(b);});if(!(data.results||[]).length)poResults.innerHTML='<div class="lookup-empty">No authorized Operations PO found.</div>';poResults.hidden=false;}catch(e){showError(e.message);}finally{poButton.disabled=false;}};
-  poButton.addEventListener('click',searchPo);poInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();searchPo();}});poInput.addEventListener('input',()=>{selectedOrder=null;closePo();});
+  let poVersion=0;
+  const closePo=()=>{++poVersion;poButton.disabled=false;poResults.hidden=true;poResults.replaceChildren();};
+  const searchPo=async()=>{if(!numberValid){showError('Check a unique Invoice Number first.');return;}showError('');const q=poInput.value.trim();if(!q){showError('Enter a PO Number to search.');return;}const version=++poVersion;poButton.disabled=true;try{const url=new URL(page.dataset.poUrl,location.origin);url.searchParams.set('q',q);const data=await fetchJson(url);if(version!==poVersion||!numberValid||poInput.value.trim()!==q)return;poResults.replaceChildren();(data.results||[]).forEach(row=>{const b=document.createElement('button');b.type='button';b.className='lookup-option';b.innerHTML=`<strong class="mono">${esc(row.po_number)}</strong><span>Select PO</span>`;b.addEventListener('click',()=>{selectedOrder=row;poInput.value=row.po_number;closePo();loadLines(row.operations_order_id);});poResults.appendChild(b);});if(!(data.results||[]).length)poResults.innerHTML='<div class="lookup-empty">No authorized Operations PO found.</div>';poResults.hidden=false;}catch(e){if(version===poVersion)showError(e.message);}finally{if(version===poVersion)poButton.disabled=false;}};
+  window.ApexEnter.bind(poInput,searchPo);
+  poInput.addEventListener('input',()=>{selectedOrder=null;closePo();});
   const reconcileAdmin=page.dataset.reconcileAdmin==='1';
   const draftQtyFor=(id,mode)=>draft.filter(x=>x.operations_line_id===id&&x.invoice_mode===mode).reduce((a,b)=>a+b.invoice_qty,0);
   const availableFor=(line,mode)=>Math.max(0,Number(mode==='HISTORICAL'?line.unmatched_historical_qty:line.remaining_qty)-draftQtyFor(line.operations_line_id,mode));

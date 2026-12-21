@@ -133,12 +133,12 @@ dialog.onclick=e=>{if(e.target.closest('[data-close]'))closeModule()};
 $('spotClose').onclick=closeModule;
 $('spotOpen').onclick=()=>{const m=state.active;if(m&&!window.ApexTabs?.open(m.direct||hubs.get(m.key)))location.assign(m.direct||hubs.get(m.key))};
 $('spotPin').onclick=()=>{if(state.active)togglePin(state.active.key)};
-$('subSearch').oninput=pages;
+ApexEnter.bind($('subSearch'),pages);
 $('categories').onclick=e=>{
  const b=e.target.closest('[data-group]');
  if(b){state.group=b.dataset.group;render()}
 };
-$('moduleSearch').oninput=e=>{state.search=e.target.value;render()};
+ApexEnter.bind($('moduleSearch'),e=>{state.search=e.target.value;render()});
 $('moduleGrid').onclick=e=>{
  const pin=e.target.closest('[data-pin]');
  if(pin){togglePin(pin.dataset.pin);return}

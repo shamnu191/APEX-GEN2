@@ -20,7 +20,7 @@
     <header><h2 id="excludedDialogTitle">Add PO to Excluded</h2><button type="button" id="excludedClose" class="btn btn-ghost" aria-label="Close">×</button></header>
     <div class="aa-exclusion-step" id="excludedStepOne">
       <h3>1. Select an open Sales PO</h3>
-      <div class="aa-exclusion-search"><label class="form-field">Search PO<input type="search" maxlength="120" id="excludedCandidateQ" placeholder="PO number, customer or area" autocomplete="off"></label><button type="button" id="excludedCandidateSearch" class="btn btn-secondary">Search</button></div>
+      <div class="aa-exclusion-search"><label class="form-field">Search PO<input type="search" maxlength="120" id="excludedCandidateQ" placeholder="PO number, customer or area" autocomplete="off"></label><button type="button" id="excludedCandidateSearch" class="btn btn-secondary" hidden data-enter-action>Search</button><small data-enter-hint>Press Enter to search</small></div>
       <div class="aa-scroll"><table class="table aa-table" data-layout-key="auto_allocation.exclusion_po_selection" data-layout-defaults="source" data-layout-module="Operations" data-layout-label="Auto Allocation · Purchase Order Selection" data-layout-permissions="operations_booked_qty" data-layout-workspaces="healthcare"><thead><tr><th data-layout-column="sales_po" data-layout-label="Sales PO" data-layout-required="true" data-layout-fixed="true">Sales PO</th><th data-layout-column="action" data-layout-label="Action" data-layout-required="true" data-layout-fixed="true">Action</th></tr></thead><tbody id="excludedCandidates"></tbody></table></div>
       <nav class="aa-pager" id="excludedCandidatePager" aria-label="Sales PO search pages"></nav>
     </div>

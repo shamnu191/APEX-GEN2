@@ -191,16 +191,22 @@
       error('whhCreateError'); state.pendingCreate=readPending('create');
       if(state.pendingCreate){const b=state.pendingCreate.body;$('whhWarehouse').value=b.warehouse_id;$('whhHeldFor').value=b.held_for;$('whhRemarks').value=b.remarks;
         error('whhCreateError','An earlier Holding request has no verified response. Retry uses its original saved quantities; no new Holding identity will be created.');}
-      lockForm('whhCreate',!!state.pendingCreate,'whhCreateConfirm');$('whhCreateConfirm').textContent=state.pendingCreate?'Retry saved request':'Confirm Holding';open('whhCreate');loadCreateOptions();
+      lockForm('whhCreate',!!state.pendingCreate,'whhCreateConfirm');$('whhCreateConfirm').textContent=state.pendingCreate?'Retry saved request':'Confirm Holding';open('whhCreate');
     }catch(e){notice(e.message);}
   });
   $('whhWarehouse').addEventListener('change',async ()=>{
     if(state.draft.size && !(await window.erpDiscard('Changing Warehouse clears this unsaved Holding draft. Continue?'))){$('whhWarehouse').value=state.filters.warehouse_id || '';return;}
-    state.draft.clear();renderDraft();state.epoch++;state.item=null;state.batch=null;placeholders();$('whhItems').replaceChildren(node('p','Press Search to load Items.'));$('whhItemsPager').replaceChildren();
+    state.draft.clear();renderDraft();state.epoch++;state.item=null;state.batch=null;placeholders();$('whhItems').replaceChildren(node('p','Press Enter to load Items.'));$('whhItemsPager').replaceChildren();
     state.filters={warehouse_id:$('whhWarehouse').value};
   });
-  $('whhSearchButton').addEventListener('click',commitSearch);
-  $('whhSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();commitSearch();}});
+  $('whhSearchButton').hidden=true;
+  $('whhSearch').placeholder='Item name or code · Press Enter';
+  for (const id of ['whhWarehouse','whhSearch'])window.ApexEnter.bind($(id),commitSearch);
+  for (const id of ['whhSupplier','whhType']){
+    const field=$(id);
+    field.options[0].text+=' · Enter to load';
+    window.ApexEnter.bind(field,()=>optionsLoaded?commitSearch():loadCreateOptions());
+  }
   $('whhClearSearch').addEventListener('click',()=>{$('whhSupplier').value='';$('whhType').value='';$('whhSearch').value='';commitSearch();});
   $('whhCreateForm').addEventListener('submit',e=>e.preventDefault());
   $('whhCreateConfirm').addEventListener('click',async()=>{
@@ -279,17 +285,21 @@
     search.setAttribute('aria-label',`Search return location ${pos.id}`);
     const button=node('button','Search','btn btn-ghost');button.type='button';
     const status=node('small');status.setAttribute('role','status');
-    button.addEventListener('click',async()=>{
+    let revision=0;
+    button.hidden=true;search.placeholder='Return location · Press Enter';
+    search.addEventListener('input',()=>{revision++;status.textContent=''});
+    window.ApexEnter.bind(search,async()=>{
       if(!search.value.trim())return;
-      button.disabled=true;
+      const stamp=++revision;
       try{const data=await api(`${h.id}/return-locations?${new URLSearchParams({q:search.value.trim()})}`);
+        if(stamp!==revision||!select.isConnected)return;
         const old=select.value,oldText=select.selectedOptions[0]?.textContent||old;
         select.replaceChildren(new Option(oldText,old));
         data.rows.filter(r=>r.id!==old).forEach(r=>select.append(new Option(r.label,r.id)));
         status.textContent=data.rows.length?'Select a destination from the results.':'No approved location found.';
-      }catch(e){status.textContent=e.message;}finally{button.disabled=false;}
+      }catch(e){if(stamp===revision)status.textContent=e.message;}
     });
-    search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();button.click();}});
+
     box.append(search,button,status);return box;
   }
   function openAction(requested){

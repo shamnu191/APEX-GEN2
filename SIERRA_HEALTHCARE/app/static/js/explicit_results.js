@@ -200,13 +200,10 @@
   for(const name of ['pagehide','apex:workspace-transition-start','apex:workspace-access-revoked'])window.addEventListener(name,()=>{ticket++;controller?.abort();busyURL='';lastError?.remove();});
   function lookupButton(input,run){
     if(!input||input.dataset.explicitSearchButton)return;
-    input.dataset.explicitSearchButton='true';const controls=document.createElement('div');controls.className='apex-lookup-controls';
-    const button=document.createElement('button');button.type='button';button.className='btn btn-secondary btn-small';button.textContent='Search';
-    button.setAttribute('aria-label','Search '+(input.getAttribute('aria-label')||input.placeholder||'matches'));
-    input.before(controls);controls.append(input,button);
-    button.addEventListener('mousedown',event=>event.preventDefault());
-    button.addEventListener('click',async event=>{event.preventDefault();event.stopPropagation();if(button.disabled||input.disabled||input.readOnly)return;button.disabled=true;input.focus();try{await run();}finally{button.disabled=false;}});
-    return button;
+    input.dataset.explicitSearchButton='true';
+    // Existing keyboard handlers keep ownership of the selected result.
+    window.ApexEnter.describe(input);
+    return input;
   }
   window.ApexResults=Object.freeze({register:item=>adapters.push(item),supports:()=>Boolean(adapter()),refresh,clear,formURL,lookupButton});
 })();

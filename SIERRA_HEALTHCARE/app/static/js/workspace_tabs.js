@@ -91,9 +91,29 @@ h1,h2,h3,p{margin:0}
       /[&<>"']/g,
       (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
     );
+  let motion, intentional=false, targetOpen;
+  function slide(open) {
+    if(targetOpen===open)return;
+    const old=node.getBoundingClientRect().height;
+    if(motion){motion.onfinish=null;motion.cancel();motion=null;}
+    targetOpen=open;
+    node.inert=!open;
+    node.hidden=false;
+    const height=node.getBoundingClientRect().height,to=open?height:0;
+    if(!intentional||!node.animate||matchMedia('(prefers-reduced-motion:reduce)').matches||Math.abs(old-to)<1){
+      node.hidden=!open;node.style.overflow='';return;
+    }
+    const fraction=height?old/height:0;
+    node.style.overflow='clip';
+    motion=node.animate([
+      {height:old+'px',opacity:fraction,transform:'translateY('+(-4*(1-fraction))+'px)'},
+      {height:to+'px',opacity:open?1:0,transform:open?'translateY(0)':'translateY(-4px)'}
+    ],{duration:open?190:150,easing:open?'cubic-bezier(.22,.76,.32,1)':'cubic-bezier(.42,0,.58,1)',fill:'both'});
+    motion.onfinish=()=>{node.hidden=!open;motion.cancel();motion=null;node.style.overflow='';};
+  }
   function syncTabVisibility() {
     // Embedded detail pages can deliberately omit the application header.
-    node.hidden = state.collapsed || !toggle;
+    slide(!state.collapsed && !!toggle);
     if (!toggle) return;
     const label = state.collapsed ? 'Show tabs' : 'Hide tabs';
     const total = tabs().length;
@@ -229,7 +249,8 @@ h1,h2,h3,p{margin:0}
   }
   function toggleTabs() {
     if (!api) return;
-    api.toggle();
+    intentional=true;
+    try{api.toggle();}finally{intentional=false;}
     toggle?.focus({ preventScroll: true });
   }
   if (toggle) toggle.onclick = toggleTabs;
@@ -328,6 +349,19 @@ h1,h2,h3,p{margin:0}
   api = host.attach(window, cfg, node, { paint, dirty, permit, notify: broadcast });
   if (!api) return;
   window.ApexTabs = api;
+  // The initial hosted frame can be about:blank. Some browsers cannot
+  // cancel that first visit via Navigation API, so check before assigning.
+  window.ApexJumpNavigate = async (url, current) => {
+    if (!api.active || host.leaving || asking || !current()) return;
+    if (dirty()) {
+      asking=true;
+      try {
+        if (!(await window.erpDiscard()) || !api.active || host.leaving || !current()) return;
+        permit();
+      } finally { asking=false; }
+    }
+    api.open(url);
+  };
   document.addEventListener(
     'submit',
     (event) => {

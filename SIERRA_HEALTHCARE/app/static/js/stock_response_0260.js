@@ -212,9 +212,9 @@
     state.replacementQuery='';state.replacementItems=[];state.replacementItemPage=1;state.replacementItemPages=1;state.replacementItemSearched=false;state.replacementItemLoading=false;state.replacementItemError='';
     state.search='';state.warehouse='';state.warehouses=[];state.showSelected=false;state.page=1;state.stockRows=[];state.stockTotal=0;state.stockPages=1;state.stockLoading=false;state.stockError='';
   }
-  async function searchReplacementItems(page=1) {
+  async function searchReplacementItems(page=1, submit=false) {
     if(!itemFirstReplacement()||state.replacementItem||state.methodChooser||state.summaryMode||state.replacementItemLoading)return;
-    const query=document.getElementById('srReplacementQuery')?.value.trim()??state.replacementQuery;
+    const query=submit?(document.getElementById('srReplacementQuery')?.value.trim()??state.replacementQuery):state.replacementQuery;
     if(!query){message('Enter an item name, item code or NUPCO code.',true);return;}
     if(query!==state.replacementQuery)page=1;
     state.replacementQuery=query;state.replacementItemPage=page;state.replacementItemLoading=true;state.replacementItemError='';state.replacementItemSearched=true;
@@ -466,9 +466,9 @@
     if (!state.poRows.length) return '<p class="sr-help">No eligible Celiac Tender POs match this search.</p>';
     return `<div class="sr-po-results">${state.poRows.map(po => `<button type="button" class="sr-po-result" data-action="select-po" data-po-id="${esc(po.id)}"><span><strong>${esc(po.po_number || po.label || po.text)}</strong>${po.area_name || po.status ? `<small>${esc([po.area_name,po.status].filter(Boolean).join(' · '))}</small>` : ''}</span><span>Select →</span></button>`).join('')}</div>${state.poPages > 1 ? `<div class="sr-pagination sr-po-pagination"><span>Page ${state.poPage} of ${state.poPages}</span><div class="sr-pagination-controls">${button('po-prev','Previous','secondary',state.poPage <= 1 ? 'disabled' : '')}${button('po-next','Next','secondary',state.poPage >= state.poPages ? 'disabled' : '')}</div></div>` : ''}`;
   }
-  async function fetchPos(page = 1) {
+  async function fetchPos(page = 1, submit = false) {
     const token = ++poSequence; poAbort?.abort(); poAbort = new AbortController();
-    state.poQuery = document.getElementById('srPoQuery')?.value.trim() ?? state.poQuery;
+    if (submit) state.poQuery = document.getElementById('srPoQuery')?.value.trim() ?? state.poQuery;
     state.poPage = page; state.poLoading = true; state.poSearched = true; state.poError = '';
     const host = document.getElementById('srPoResults'); if (host) host.innerHTML = poResults();
     try {
@@ -546,10 +546,17 @@
             <span data-asn-total aria-live="polite"></span><div data-asn-sources></div>`;
           const warehouse = picker.querySelector('select');
           warehouse.onchange = () => {
+            choice.sequence++;
+            choice.loading = false;
             choice.warehouse = warehouse.value;
             chosen.clear();
-            loadAsnSources(section, 1);
+            picker.querySelector('[data-asn-sources]').replaceChildren();
+            picker.querySelector('[data-asn-total]').textContent=warehouse.value?'Press Enter to search':'';
           };
+          ApexEnter.bind(warehouse, () => {
+            if(choice.warehouse!==warehouse.value)warehouse.onchange();
+            if(choice.warehouse)loadAsnSources(section,1);
+          });
         } catch (e) { if (seq === choice.sequence && picker.isConnected) picker.textContent = e.message; }
       };
     });
@@ -1354,7 +1361,7 @@
     if (action === 'edit-delivery-date') {rememberAction();state.step=2;render();return;}
     if (action === 'method') {chooseMethod(control.dataset.method);return;}
     if (action === 'apply-replacement-target') {applyReplacementTarget();return;}
-    if(action==='replacement-search'){searchReplacementItems(1);return;}
+    if(action==='replacement-search'){searchReplacementItems(1,true);return;}
     if(action==='replacement-prev'&&state.replacementItemPage>1){searchReplacementItems(state.replacementItemPage-1);return;}
     if(action==='replacement-next'&&state.replacementItemPage<state.replacementItemPages){searchReplacementItems(state.replacementItemPage+1);return;}
     if(action==='replacement-item'){chooseReplacementItem(control.dataset.itemId);return;}
@@ -1396,7 +1403,7 @@
     if (action === 'send-asn') {sendAsn();return;}
     if (action === 'send-response') {sendResponse();return;}
     if (action === 'summary-pdf') {summaryPdf();return;}
-    if (action === 'search-po') {fetchPos(1);return;}
+    if (action === 'search-po') {fetchPos(1,true);return;}
     if (action === 'po-prev' && state.poPage>1) {fetchPos(state.poPage-1);return;}
     if (action === 'po-next' && state.poPage<state.poPages) {fetchPos(state.poPage+1);return;}
     if (action === 'select-po') {choosePo(control.dataset.poId);return;}
@@ -1422,7 +1429,7 @@
     if (el.name==='srPlanning') {state.planning=el.value==='item'?'item':el.value==='group'&&cfg.group_allowed&&selectedLines().length>=2?'group':'';updateSelection();return;}
     if(el.id==='srActualDeliveryDate'){state.from=el.value;state.to=el.value;updateDate();return;}
     if (el.name==='srDateChoice') {state.dateChoice=el.value;document.getElementById('srChangedDate').hidden=el.value!=='CHANGE';updateDate();return;}
-    if (el.id==='srWarehouse') {state.warehouse=el.value;fetchStock(1);return;}
+    if (el.id==='srWarehouse') return;
     if (el.id==='srShowSelected') {state.showSelected=el.checked;refreshStockRows();return;}
     if (el.matches('[data-pick-stock]')) {
       if(itemFirstReplacement()&&(!state.replacementItem||!state.replacementTargetConfirmed||state.stockLoading||state.stockError)){refreshStockRows();return;}
@@ -1459,9 +1466,14 @@
   root.addEventListener('keydown',event=>{
     if(event.key!=='Enter'||!cfg||state.busy)return;
     if(event.target.id==='srReplacementTarget'){event.preventDefault();applyReplacementTarget();return;}
-    if(event.target.id==='srReplacementQuery'){event.preventDefault();searchReplacementItems(1);return;}
-    if(event.target.id==='srStockSearch'){event.preventDefault();state.search=event.target.value.trim();fetchStock(1);}
-    if(event.target.id==='srPoQuery'){event.preventDefault();fetchPos(1);}
+    if(event.target.id==='srReplacementQuery'){event.preventDefault();searchReplacementItems(1,true);return;}
+    if(event.target.matches('#srStockSearch,#srWarehouse')){
+      event.preventDefault();
+      state.search=document.getElementById('srStockSearch')?.value.trim()||'';
+      state.warehouse=document.getElementById('srWarehouse')?.value||'';
+      fetchStock(1);
+    }
+    if(event.target.id==='srPoQuery'){event.preventDefault();fetchPos(1,true);}
   });
   root.addEventListener('apex:date-selected',event=>{
     if(!cfg||event.target.dataset.dateRange!=='warehouse_response_delivery')return;

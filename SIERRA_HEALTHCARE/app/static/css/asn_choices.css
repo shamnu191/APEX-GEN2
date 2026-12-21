@@ -1,4 +1,20 @@
-#asnFilters .asn-choice select{width:clamp(145px,15vw,230px);max-width:100%;text-overflow:ellipsis}
+/* The common filter bar may wrap fields at any zoom. Each field owns one cell. */
+#asnFilters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 16px;
+  min-width: 0;
+}
+#asnFilters label,
+#asnFilters .asn-choice,
+#asnFilters :is(input,select) {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+#asnFilters label { grid-template-columns: minmax(0, 1fr); align-content: end; }
+#asnFilters :is(select,input:not([type=hidden])) { height: 38px; }
+#asnFilters .asn-choice select { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #asnChoiceMenu{padding:14px;width:min(400px,90vw);margin:auto;background:var(--surface,#fff);color:var(--text,#19354c);border:1px solid #839fa64d;border-radius:16px;box-shadow:0 14px 60px #11344538}
 #asnChoiceMenu::backdrop{background:#12293655}
 #asnChoiceMenu header{display:flex;align-items:center;justify-content:space-between}

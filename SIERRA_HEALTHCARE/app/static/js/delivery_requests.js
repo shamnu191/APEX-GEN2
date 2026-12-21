@@ -110,10 +110,11 @@
     [...poBody.querySelectorAll('[data-po-row]')].forEach(row=>row.classList.toggle('is-selected',Boolean(candidatePo&&row.dataset.poNumber===candidatePo)));
   };
 
+  let appliedPoQuery='';
   const renderPagination=(pageInfo)=>{
     if(!poPagination)return;
     const pages=Math.max(1,Number(pageInfo?.pages||1));poPagination.hidden=pages<=1;
-    window.ApexPagination.mount(poPagination,{page:pageInfo?.page,pages,label:false,onPageChange:loadPos});
+    window.ApexPagination.mount(poPagination,{page:pageInfo?.page,pages,label:false,onPageChange:page=>loadPos(page,appliedPoQuery)});
   };
 
   const chooseCandidate=async(poNumber)=>{
@@ -148,7 +149,7 @@
     renderPagination(pagination);updatePoSelectionUi();
   };
 
-  async function loadPos(page=1){
+  async function loadPos(page=1,q=String(poSearch?.value||'').trim()){
     const sequence=++poLoadSequence;
     let completedSuccessfully=false;
     showError('');
@@ -156,12 +157,11 @@
     setPoLoading(true);
     try{
       const url=new URL(cfg.poLookupUrl,location.origin);
-      const q=String(poSearch?.value||'').trim();
       if(q)url.searchParams.set('q',q);
       url.searchParams.set('page',String(page));
       const data=await api(url);
       if(sequence!==poLoadSequence)return;
-      renderPos(data);
+      appliedPoQuery=q;renderPos(data);
       completedSuccessfully=true;
     }catch(error){
       if(sequence!==poLoadSequence)return;
@@ -285,5 +285,5 @@
   const prefill=new URLSearchParams(location.search);
   if(cfg.initial){showPoData(cfg.initial);}
   else if(restorePending){loadPoLines(restored.restored_po_number||restored.po_number);}
-  else if(prefill.get('po_number')){loadPoLines(prefill.get('po_number')).then(()=>{const selected=boxes().find(box=>box.value===prefill.get('line_id'));if(selected){selected.checked=true;refreshSelection();selected.closest('tr')?.querySelector('.delivery-required-qty')?.focus();}});}else loadPos(1);
+  else if(prefill.get('po_number')){loadPoLines(prefill.get('po_number')).then(()=>{const selected=boxes().find(box=>box.value===prefill.get('line_id'));if(selected){selected.checked=true;refreshSelection();selected.closest('tr')?.querySelector('.delivery-required-qty')?.focus();}});}else if(poResultCount)poResultCount.textContent='Press Enter to search';
 })();

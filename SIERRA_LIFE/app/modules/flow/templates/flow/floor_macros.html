@@ -91,19 +91,25 @@
 (()=> {function bindFloor(){
   const btn=document.getElementById('ff-place-go'), q=document.getElementById('ff-place-search'), loc=document.getElementById('ff-place');
   if(btn && !btn.dataset.bound){btn.dataset.bound='1';
-    q.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();btn.click()}});
-    btn.addEventListener('click',async()=>{
-      btn.disabled=true;
+    btn.hidden=true;
+    q.enterKeyHint='search';
+    q.placeholder={{tr('Warehouse or rack · Press Enter','المستودع أو الرف · اضغط إدخال')|tojson}};
+    let turn=0;
+    window.ApexEnter.bind(q,async e=>{
+      if(!['Enter','Search','Go'].includes(e.key))return;
+      e.preventDefault();e.stopPropagation();
+      if(e.repeat||e.isComposing)return;
+      const serial=++turn;
       try{
         const res=await fetch({{url_for('flow.batch_locations')|tojson}}+'?q='+encodeURIComponent(q.value),{headers:{Accept:'application/json'}});
         if(!res.ok) throw Error();
         const rows=await res.json();
+        if(serial!==turn || !loc.isConnected)return;
         loc.replaceChildren(new Option(rows.length ? {{tr('Select a location','اختر موقعاً')|tojson}} : {{tr('No matches','لا نتائج')|tojson}},''));
         rows.forEach(r=>loc.add(new Option(r.name+' · '+r.ref,r.ref)));
         if(rows.length===1)loc.selectedIndex=1;
         loc.focus()
-      }catch{loc.replaceChildren(new Option({{tr('Search failed. Retry.','تعذر البحث. أعد المحاولة.')|tojson}},''))}
-      finally{btn.disabled=false}
+      }catch{if(serial!==turn)return;loc.replaceChildren(new Option({{tr('Search failed. Retry.','تعذر البحث. أعد المحاولة.')|tojson}},''))}
     })
   }
   document.querySelectorAll('#ff form[data-floor-confirm]').forEach(form=>{if(!form.dataset.confirmBound){form.dataset.confirmBound="1";form.addEventListener('submit',e=>{

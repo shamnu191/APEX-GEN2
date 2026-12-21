@@ -1106,7 +1106,7 @@
   function renderSearch(host, options) {
     const token = uuid();
     host.dataset.searchToken = token;
-    host.innerHTML = `<div class="stock-search"><form class="stock-search-form" data-replacement-search><input type="search" data-search-query value="${esc(options.query || "")}" placeholder="Item code, NUPCO or name" aria-label="Search replacement Items" autocomplete="off"><button type="submit" class="btn btn-secondary btn-small">Search</button></form><p class="stock-search-status" data-search-status role="status">Enter at least two characters, then Search.</p><div class="stock-search-results" data-search-results hidden></div><div class="stock-search-paging" data-search-paging hidden><button type="button" class="btn btn-ghost btn-small" data-search-prev>Previous</button><span data-search-page></span><button type="button" class="btn btn-ghost btn-small" data-search-next>Next</button></div></div>`;
+    host.innerHTML = `<div class="stock-search"><form class="stock-search-form" data-replacement-search><input type="search" data-search-query value="${esc(options.query || "")}" placeholder="Item code, NUPCO or name" aria-label="Search replacement Items" autocomplete="off"><button type="submit" class="btn btn-secondary btn-small">Search</button></form><p class="stock-search-status" data-search-status role="status">Enter at least two characters, then press Enter.</p><div class="stock-search-results" data-search-results hidden></div><div class="stock-search-paging" data-search-paging hidden><button type="button" class="btn btn-ghost btn-small" data-search-prev>Previous</button><span data-search-page></span><button type="button" class="btn btn-ghost btn-small" data-search-next>Next</button></div></div>`;
     let page = options.page || 1,
       sequence = 0,
       controller = null;
@@ -1116,7 +1116,7 @@
     const search = async () => {
       const q = query.value.trim();
       if (q.length < 2) {
-        status.textContent = "Enter at least two characters, then Search.";
+        status.textContent = "Enter at least two characters, then press Enter.";
         return;
       }
       controller?.abort();
@@ -1176,7 +1176,7 @@
       controller?.abort();
       results.hidden = true;
       host.querySelector("[data-search-paging]").hidden = true;
-      status.textContent = "Press Search to load matching Items.";
+      status.textContent = "Press Enter to load matching Items.";
       options.onQuery?.(query.value);
     };
     host.querySelector("[data-search-prev]").onclick = () => {

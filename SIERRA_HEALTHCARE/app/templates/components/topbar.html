@@ -7,22 +7,45 @@
       <img src="{{ url_for('static', filename='brand/apex-mark.svg') }}" alt="" aria-hidden="true">
       <span><strong>{{ workspace_name|upper }}</strong><em>APEX GEN2</em></span>
     </a>
+    {% if current_user.is_authenticated %}<div class="apex-tab-dock">
+    <button hidden type="button" id="apexTabsToggle" aria-label="Show tabs" title="Show tabs" aria-controls="apexWorkspaceTabs" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><rect x="3" y="7" width="14" height="14" rx="3"/><path d="M3 11h14"/></svg>Tabs<span id="apexTabsCount">0</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    </div>{% endif %}
+    {% set module = aurora_nav.active %}
+    {% set sub = namespace(name=current_page_title|default('')|trim) %}
+    {% if module and request.endpoint != 'auth.module_hub' %}
+      {% for link in module.shortcut_links if link.active and not link.alias_for %}{% if link.label %}{% set sub.name=link.label %}{% endif %}{% endfor %}
+    {% endif %}
+    {% if request.endpoint not in ('home.dashboard','workspaces.life_home') and (module or (sub.name and sub.name!='Home')) %}
     <nav class="aurora-breadcrumb" aria-label="Breadcrumb">
-      <a href="{{ workspace_home_url }}"{% if request.endpoint in ('home.dashboard','workspaces.life_home') %} aria-current="page"{% endif %}>Home</a>
-      {% if aurora_nav.active %}
-        <span aria-hidden="true">/</span>
-        {% if request.endpoint == 'auth.module_hub' or (aurora_nav.active.single and request.endpoint == aurora_nav.active.landing_endpoint) %}<strong aria-current="page">{{ aurora_nav.active.name }}</strong>
-        {% else %}<a href="{{ aurora_nav.active.landing_url }}" title="Open {{ aurora_nav.active.name }}{% if aurora_nav.active.landing_endpoint == 'auth.module_hub' %} submodules{% endif %}">{{ aurora_nav.active.name }}</a><span aria-hidden="true">/</span><strong aria-current="page">{{ current_page_title }}</strong>{% endif %}
-      {% elif request.endpoint not in ('home.dashboard','workspaces.life_home') %}<span aria-hidden="true">/</span><strong aria-current="page">{{ current_page_title }}</strong>{% endif %}
+      {% if module and not module.single and request.endpoint!='auth.module_hub' and sub.name and sub.name not in ('Home',module.name) %}
+        <a href="{{ module.landing_url }}" title="{{ module.name }}">{{ module.name }}</a><strong aria-current="page" title="{{ sub.name }}">{{ sub.name }}</strong>
+      {% else %}<strong aria-current="page">{{ module.name if module else sub.name }}</strong>{% endif %}
     </nav>
+    {% endif %}
   </div>
   {% if current_user.is_authenticated %}
   <div class="topbar-actions">
-    <button hidden type="button" id="apexTabsToggle" aria-label="Show tabs" title="Show tabs" aria-controls="apexWorkspaceTabs" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><rect x="3" y="7" width="14" height="14" rx="3"/><path d="M3 11h14"/></svg>Tabs<span id="apexTabsCount">0</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
     <button type="button" id="apexTasksInbox" title="Tasks inbox" aria-label="Tasks inbox" aria-haspopup="dialog" aria-expanded="false" aria-controls="apexTaskPanel"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M2.5 13 6 5.6A1.8 1.8 0 0 1 7.6 4.5h8.8A1.8 1.8 0 0 1 18 5.6l3.5 7.4v5a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z"/>
             <path d="M2.5 13h5l2.3 3h4.4l2.3-3h5"/>
           </svg><span hidden id="apexTasksCount"></span></button>
+    <button id="apexQuickJump" type="button" aria-label="Quick Jump" aria-haspopup="dialog" aria-controls="apexJumpPopover" aria-expanded="false" title="Quick Jump · Search this workspace" data-glyph="search" data-user="{{ current_user.id }}" data-workspace="{{ workspace_key }}" data-source="{{ workspace_url_for('quick_jump') }}"></button>
+    <div id="apexJumpPopover" hidden>
+      <section id="quickPanel" role="dialog" aria-labelledby="quickHead">
+        <div class="jHeader"><div class="jHeaderTop"><h2 class="jHead" id="quickHead">Quick Jump</h2>
+          <div class="jSub" data-glyph="{{ 'factory' if workspace_key=='life' else 'building' }}">{{ workspace_name|title }}</div>
+          <button class="iconBtn" id="jumpClose" type="button" data-glyph="x" aria-label="Close Quick Jump"></button>
+        </div>
+        <form id="jumpForm" method="get" data-module-loading="off" class="jForm" role="search" aria-label="Workspace search">
+          <div class="jBox" data-glyph="search"><input type="text" id="jumpQuery" placeholder="Enter a reference number" aria-label="Search by exact reference in this workspace" autocomplete="off" spellcheck="false" maxlength="120">
+          <button type="button" id="jumpClear" class="iconBtn" data-glyph="x" aria-label="Clear number" hidden></button></div>
+          <button type="submit" id="jumpSubmit" hidden data-enter-action tabindex="-1" aria-hidden="true">Search</button>
+          <small data-enter-hint>Press Enter to search</small>
+        </form></div>
+        <div id="jumpResults" aria-live="polite"></div>
+        <div class="jFooter" data-glyph="section">Opens in this tab<kbd>Esc</kbd></div>
+      </section>
+    </div>
     <section hidden id="apexTaskPanel" role="dialog" aria-labelledby="apexInboxHeading" data-user="{{ current_user.id }}" data-workspace="{{ workspace_key }}" data-source="{{ workspace_url_for('notifications.inbox_api') }}">
       <header><strong id="apexInboxHeading">Tasks inbox</strong><button type="button" id="apexInboxClose" aria-label="Close Tasks inbox">×</button></header>
       <div id="apexInboxList" aria-live="polite"></div>

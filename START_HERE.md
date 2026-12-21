@@ -1,8 +1,22 @@
-# APEX GEN2 0354 · Tasks, bookings, reporting and direct production
+# APEX GEN2 0357 · ASN Booking, search and Tasks
 
-On an existing 0353 Stage 2 installation, deploy this complete tree through the current GitHub release process. Keep the installed App Spec, PRE_DEPLOY job, service settings, database pair and stable keys. The job applies one additive revision per database. Web migration stays disabled.
+See the [0357 release and verification notes](docs/RELEASE_0357.md) for the reservation changes, Enter-only searches and compact task cards.
 
-Read the [0354 release and verification notes](docs/RELEASE_0354.md) before rollout. Wait for all old workers to drain before using the new booking corrections and Direct Production. Preserve the upgraded databases on rollback.
+Use the existing 0356 Stage 2 deployment and normal GitHub workflow. Keep the deployed App Spec, database pair, PRE_DEPLOY job and key bindings. This build adds no database revision or backfill. After the rollout, finish or save any open work and reopen existing module tabs to load the updated controls. Review earlier release instructions only if upgrading from an older installation.
+
+## Previous release · 0356
+
+# APEX GEN2 0356 · Healthcare ASN Booking
+
+This release corrects Search & Filters and displays booking remarks and closure reasons on screen and in Excel. See the [0356 release and verification notes](docs/RELEASE_0356.md).
+
+For an existing 0355 Stage 2 installation, deploy the complete source through the current GitHub workflow. Keep the deployed App Spec, database pair, PRE_DEPLOY job and key bindings. This update needs no new schema revision or data backfill. Once the old instances drain, reopen ASN Booking to refresh a tab that was already open.
+
+## Previous release · 0355
+
+On an existing 0354 Stage 2 installation, deploy this complete tree through the current GitHub release process. Keep the installed App Spec, PRE_DEPLOY job, service settings, database pair and stable keys. The job creates the new reference and join indexes online in each database. No Alembic revision or data rewrite is required. Web migration stays disabled.
+
+Read the [0355 release and verification notes](docs/RELEASE_0355.md) before rollout. Wait for the previous service instances to drain before using the new navigation. Keep the indexes on application rollback.
 
 ## Earlier release guidance
 

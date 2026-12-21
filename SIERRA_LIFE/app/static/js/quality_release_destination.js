@@ -34,10 +34,8 @@
       prev.disabled = next.disabled = true;
       pager.append(prev, status, next); box.append(label, search, select, pager); host.append(box);
       control[kind] = {search, select, prev, next, status};
-      search.addEventListener('keydown', event => {
-        if (event.key === 'Enter') {event.preventDefault(); event.stopPropagation(); load(kind, 1);}
-      });
-      search.addEventListener('search', () => load(kind, 1));
+      search.placeholder += ' · Press Enter';
+      window.ApexEnter.bind(search, () => load(kind, 1, search.value.trim()));
       prev.addEventListener('click', () => load(kind, state[kind].page - 1));
       next.addEventListener('click', () => load(kind, state[kind].page + 1));
     }
@@ -50,15 +48,15 @@
       control.location.search.disabled = control.location.select.disabled = !control.warehouse.select.value;
       control.location.status.textContent = ''; control.location.search.value = '';
     }
-    control.warehouse.select.addEventListener('change', () => {clearLocation(); if (control.warehouse.select.value) load('location', 1);});
-    async function load(kind, page) {
+    control.warehouse.select.addEventListener('change', clearLocation);
+    async function load(kind, page, applied = state[kind].query || '') {
       if (disposed || !urls[kind] || (kind === 'location' && !control.warehouse.select.value)) return;
       const current = state[kind], fields = control[kind];
       current.abort?.abort(); current.abort = new AbortController();
       const serial = current.serial = (current.serial || 0) + 1;
       const warehouse = control.warehouse.select.value;
       const url = new URL(urls[kind], location.href);
-      url.searchParams.set('q', fields.search.value.trim()); url.searchParams.set('page', String(Math.max(1, page)));
+      url.searchParams.set('q', applied); url.searchParams.set('page', String(Math.max(1, page)));
       url.searchParams.set('size', '10');
       if (kind === 'location') url.searchParams.set('warehouse_id', warehouse);
       fields.select.disabled = true; fields.prev.disabled = fields.next.disabled = true;
@@ -77,6 +75,7 @@
           fields.select.add(new Option([row.code || row.ref, row.name].filter(Boolean).join(' · '), String(row.id)));
         }
         fields.select.value = selectedId;
+        current.query = applied;
         current.page = data.pagination?.page || 1; current.pages = data.pagination?.pages || 1;
         fields.status.textContent = data.results.length ? 'Page ' + current.page + ' of ' + current.pages : 'No matches';
         fields.prev.disabled = current.page <= 1; fields.next.disabled = current.page >= current.pages;
@@ -88,7 +87,7 @@
     }
     const api = {value: () => ({warehouse_id: control.warehouse.select.value, location_id: control.location.select.value}),
       destroy: () => {disposed = true; for (const current of Object.values(state)) current.abort?.abort();}};
-    host._qualityDestination = api; load('warehouse', 1); return api;
+    host._qualityDestination = api; return api;
   }
   window.ApexQualityDestination = {mount};
   document.addEventListener('DOMContentLoaded', () => {

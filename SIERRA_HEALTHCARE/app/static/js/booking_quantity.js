@@ -66,19 +66,28 @@
     try{data=await api(url);}catch(e){alert.textContent=e.message;return;}
     if(!modal.open||!trigger.isConnected){modal.close();return;}
     const old=BigInt(data.qty),issued=BigInt(data.issued),base=BigInt(data.allocated);
+    const isASN=Boolean(data.asn);
+    modal.classList.toggle('bq-asn',isASN);
     const identity=[data.asn,data.booking_ref,data.request_ref,'PO '+data.po+' / '+data.line].filter(Boolean).join('  ·  ');
     body.append(make('p',identity,'bq-meta'),make('strong',data.item+' · '+data.code+' · '+data.unit));
     const fields=make('div',null,'bq-fields');
     const current=make('output',number(old)), qty=field('bqQuantity'),diff=make('output','0'),allocated=make('output',number(base));
     qty.value=data.qty;
-    fields.append(label('Booked Qty','bqCurrent',current),label('New Booked Qty','bqQuantity',qty),
-      label('Difference','bqDifference',diff),label('Allocated','bqCurrentAllocated',allocated));
-    const limits=['Allowed '+number(data.minimum)+' – '+number(data.maximum),'Issued '+number(issued),
+    if(isASN){
+      fields.append(label('PO Remaining Qty','bqPORemaining',make('output',number(data.po_remaining))),
+        label('Current Booked Qty','bqCurrent',current),label('New Booked Qty','bqQuantity',qty));
+      qty.setAttribute('aria-describedby','bqLimits bqBalance');
+    }else{
+      fields.append(label('Booked Qty','bqCurrent',current),label('New Booked Qty','bqQuantity',qty),
+        label('Difference','bqDifference',diff),label('Allocated','bqCurrentAllocated',allocated));
+    }
+    const limits=[isASN?'Maximum revised qty '+number(data.maximum):'Allowed '+number(data.minimum)+' – '+number(data.maximum),'Issued '+number(issued),
       'Invoiced '+number(data.invoiced),data.request_limit?'Request limit '+number(data.request_limit):''];
-    body.append(fields,make('p',limits.filter(Boolean).join('  ·  '),'bq-meta'));
+    if(isASN&&BigInt(data.minimum)>1n)limits.push('Minimum '+number(data.minimum));
+    body.append(fields,make('p',limits.filter(Boolean).join('  ·  '),'bq-meta','bqLimits'));
     const inputs=[];
     let changeLabel;
-    if(data.stock.length){
+    if(!isASN&&data.stock.length){
       const scroller=make('div',null,'bq-scroll','bqPositions');
       const grid=make('table',null,'','bqPositionTable');
       const head=grid.createTHead().insertRow();
@@ -100,7 +109,7 @@
       }
       scroller.append(grid);body.append(scroller);
     }
-    const balance=make('output',null,'bq-balance','bqBalance');
+    const balance=make(isASN?'p':'output',null,'bq-balance','bqBalance');
     const reason=make('input');reason.maxLength=2000;reason.placeholder='Required';reason.autocomplete='off';
     body.append(balance,label('Edit reason','bqReason',reason));
     let saving=false;
@@ -108,7 +117,7 @@
       if(saving)return;
       const value=whole(qty.value), delta=(value??old)-old;
       diff.textContent=signed(delta);
-      let total=base,invalid=false;
+      let total=isASN?0n:base,invalid=false;
       const rows=[];
       if(changeLabel)changeLabel.textContent=delta<0n?'Release':delta>0n?'Add':'Change';
       for(const {tr,input,row,after} of inputs){
@@ -126,14 +135,19 @@
         if(change>0n)rows.push({...row,quantity:String(change)});
       }
       const remaining=(value??old)-issued-total;
-      balance.textContent='After change · Allocated '+number(total)+'  ·  Unallocated '+number(remaining);
+      if(isASN){
+        const projected=value!==null&&value>=BigInt(data.minimum)&&value<=BigInt(data.maximum)&&delta!==0n;
+        balance.textContent=base>0n?'Changing the quantity releases the entire reservation of '+number(base)+' '+data.unit+'. Allocate again after the change.':'';
+        if(projected)balance.textContent+=(base>0n?' ':'')+'Remaining to allocate after change · '+number(remaining);
+        balance.hidden=!balance.textContent;
+      }else balance.textContent='After change · Allocated '+number(total)+'  ·  Unallocated '+number(remaining);
       const warn=value===null||value<BigInt(data.minimum)||value>BigInt(data.maximum)?'Enter a whole quantity within the allowed limits.':
         !delta?'Enter a different Booked Qty.':invalid?'Review the highlighted stock changes.':
         remaining<0n?'Release the excess units from the reserved locations.':
-        data.full&&remaining>0n?'Select the additional stock to keep full coverage.':
+        !isASN&&data.full&&remaining>0n?'Select the additional stock to keep full coverage.':
         !reason.value.trim()?'Enter an edit reason.':'';
       const review=data.direct&&String(value)!==data.request_limit;
-      confirm.textContent=review?(data.requester?'Approve and save':'Send for approval'):'Confirm change';
+      confirm.textContent=review?(data.requester?'Approve and save':'Send for approval'):isASN?'Confirm':'Confirm change';
       alert.textContent=warn||(review?(data.requester?'Confirm this revised supply as the requester.':'Booking and stock will stay unchanged until the original requester approves.'):'The on-hand quantity will stay unchanged.');
       confirm.disabled=!!warn;
       return {snapshot:data.snapshot,quantity:String(value),changes:rows,reason:reason.value.trim(),confirm_revision:review&&data.requester};
@@ -155,7 +169,7 @@
         saved=await api(url,{...payload,request_key:key});
         alert.textContent=saved.message;
         if(!saved.pending&&trigger.isConnected){
-          if(asn)await window.ApexASNRefresh(asn);
+          if(asn)await window.ApexASNRefresh(asn,{quantityEdit:true});
           else if(schedule&&!(await window.ApexSchedule0271?.refreshRecord(schedule)))location.reload();
         }
         if(!saved.pending)modal.close();

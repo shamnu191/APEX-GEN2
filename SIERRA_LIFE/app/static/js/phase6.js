@@ -54,7 +54,8 @@
 
   function initTransferForm() {
     const form = document.getElementById('transferOutForm');
-    if (!form) return;
+    if (!form || form.dataset.transferWizardBound === 'true') return;
+    form.dataset.transferWizardBound = 'true';
 
     const itemLookupUrl = form.dataset.itemLookupUrl;
     const supplierLookupUrl = form.dataset.supplierLookupUrl;
@@ -135,8 +136,6 @@
     let tempSourceQtyByBatch = new Map();
     let sourceByAllocation = new Map();
     let editingItemId = null;
-    let itemTimer = null;
-    let supplierTimer = null;
     let supplierController = null;
     let selectedSupplierName = '';
     let selectedSupplierId = 0;
@@ -148,9 +147,7 @@
     let currentWorkflowStep = 1;
     let selectedReviewItemId = null;
     let returnToReviewAfterEdit = false;
-    let originalTimer = null;
     let originalController = null;
-    let originalSupplierTimer = null;
     let originalSupplierController = null;
     let selectedOriginalSupplierName = '';
     let selectedOriginalSupplierId = 0;
@@ -374,7 +371,7 @@
       });
       if (step === 4) renderReviewColumns();
       if (step === 5) renderFinalSummary();
-      if (step === 2) { renderOriginalSelections(); searchOriginalPoItems({ immediate: true }); }
+      if (step === 2) renderOriginalSelections();
       if (scroll && activeSection) activeSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
 
@@ -434,7 +431,6 @@
           replacementOriginals.set(key, { ...row, reference_qty: '' });
           renderOriginalSelections();
           renderOriginalResults();
-          searchOriginalPoItems({ immediate: true, page: originalPage });
         });
         originalResults.appendChild(button);
       });
@@ -457,7 +453,7 @@
         originalSelected.querySelectorAll('[data-remove-original]').forEach((button) => button.addEventListener('click', () => {
           replacementOriginals.delete(String(button.dataset.removeOriginal));
           renderOriginalSelections();
-          searchOriginalPoItems({ immediate: true, page: originalPage });
+          if (appliedOriginal) renderOriginalResults();
         }));
         originalSelected.querySelectorAll('[data-original-qty]').forEach((input) => input.addEventListener('input', () => {
           input.value = input.value.replace(/[^0-9]/g, '');
@@ -484,20 +480,24 @@
       if (originalPrev) originalPrev.disabled = !data.has_prev;
       if (originalNext) originalNext.disabled = !data.has_next;
       if (originalPageLabel) originalPageLabel.textContent = total ? `Page ${originalPage}` : 'Page 1';
-      if (originalPager) {originalPager.hidden = total <= Number(data.per_page || 10);window.ApexPagination.enhance(originalPager,{page:originalPage,pages:Math.max(1,Math.ceil(total/Number(data.per_page||10))),label:false,onPageChange:target=>searchOriginalPoItems({immediate:true,page:target})});}
+      if (originalPager) {originalPager.hidden = total <= Number(data.per_page || 10);window.ApexPagination.enhance(originalPager,{page:originalPage,pages:Math.max(1,Math.ceil(total/Number(data.per_page||10))),label:false,onPageChange:target=>searchOriginalPoItems(target)});}
       if (originalStatus) originalStatus.textContent = total
         ? `Showing ${data.start}–${data.end} of ${total} Items · Reference only`
         : 'No eligible items found.';
     };
 
-    const hasCommittedOriginalSearch = () => Boolean(
-      (originalSearch?.value.trim() || '') || selectedOriginalSupplierId > 0 || Number(originalItemTypeFilter?.value || 0) > 0
-    );
+    // Page the last successful search, even if fields now contain an unsubmitted draft.
+    let appliedOriginal = null;
+    const draftOriginal = () => { if (originalStatus) originalStatus.textContent = 'Press Enter to search'; };
     const showInitialOriginalSearchState = () => {
+      originalController?.abort();
+      originalSupplierController?.abort();
+      if (originalSupplierResults) originalSupplierResults.hidden = true;
+      appliedOriginal = null;
       originalPage = 1;
       lastOriginalResults = [];
       if (originalResults) originalResults.innerHTML = '<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div>';
-      if (originalStatus) originalStatus.textContent = 'Search by Supplier, Item Type or Item to view eligible stock.';
+      if (originalStatus) originalStatus.textContent = 'Press Enter to search';
       if (originalPager) originalPager.hidden = true;
       if (originalPrev) originalPrev.disabled = true;
       if (originalNext) originalNext.disabled = true;
@@ -505,17 +505,18 @@
     };
 
     const searchOriginalSuppliers = () => {
-      clearTimeout(originalSupplierTimer);
       if (originalSupplierController) originalSupplierController.abort();
       const q = originalSupplierFilter?.value.trim() || '';
       if (!originalSupplierResults) return;
       if (!q) { originalSupplierResults.hidden = true; originalSupplierResults.innerHTML = ''; return; }
       (async () => {
-        originalSupplierController = new AbortController();
+        const controller = originalSupplierController = new AbortController();
+        originalSupplierResults.hidden = true;
         try {
           const params = new URLSearchParams({ q, scope: 'reference' });
-          const response = await fetch(`${supplierLookupUrl}?${params}`, { headers: { Accept: 'application/json' }, signal: originalSupplierController.signal });
+          const response = await fetch(`${supplierLookupUrl}?${params}`, { headers: { Accept: 'application/json' }, signal: controller.signal });
           const data = await responsePayload(response);
+          if (controller.signal.aborted || !form.isConnected) return;
           if (!response.ok || !data.ok) throw new Error(data.message || 'Unable to search Suppliers.');
           originalSupplierResults.innerHTML = '';
           (data.results || []).forEach((row) => {
@@ -529,53 +530,54 @@
               if (originalSupplierFilter) originalSupplierFilter.value = selectedOriginalSupplierName;
               originalSupplierResults.hidden = true;
               originalSupplierResults.innerHTML = '';
-              originalPage = 1;
-              searchOriginalPoItems({ immediate: true, page: 1 });
+              draftOriginal();
+              originalSearch?.focus();
             });
             originalSupplierResults.appendChild(button);
           });
           originalSupplierResults.hidden = !(data.results || []).length;
         } catch (error) {
-          if (error.name === 'AbortError') return;
+          if (controller.signal.aborted || error.name === 'AbortError') return;
           originalSupplierResults.hidden = true;
         }
       })();
     };
 
-    const searchOriginalPoItems = ({ immediate = false, page = originalPage } = {}) => {
+    const commitOriginal = () => {
       if (!originalPoLookupUrl || !isReplacementMode()) return;
-      clearTimeout(originalTimer);
-      if (originalController) originalController.abort();
-      if (!hasCommittedOriginalSearch()) {
-        showInitialOriginalSearchState();
-        return;
+      const q = originalSearch?.value.trim() || '';
+      const supplierQuery = originalSupplierFilter?.value.trim() || selectedOriginalSupplierName;
+      const itemTypeId = originalItemTypeFilter?.value || '';
+      if (!q && !selectedOriginalSupplierId && !itemTypeId && !supplierQuery) return showInitialOriginalSearchState();
+      const destination = isExpiredOrDamaged() ? '' : (form.querySelector('[name="destination_name"]')?.value.trim() || '');
+      const criteria = new URLSearchParams({ q, destination_name: destination });
+      if (selectedOriginalSupplierId > 0) criteria.set('supplier_id', String(selectedOriginalSupplierId));
+      else if (supplierQuery) criteria.set('supplier', supplierQuery);
+      if (itemTypeId) criteria.set('item_type_id', itemTypeId);
+      return searchOriginalPoItems(1, criteria);
+    };
+
+    const searchOriginalPoItems = async (page, criteria = appliedOriginal) => {
+      if (!criteria || !isReplacementMode()) return;
+      originalController?.abort();
+      const controller = originalController = new AbortController();
+      if (originalStatus) originalStatus.textContent = 'Searching Item Master…';
+      try {
+        const params = new URLSearchParams(criteria);
+        params.set('page', String(page));
+        appendExcludedItemIds(params, excludedOriginalItemIds());
+        const response = await fetch(originalPoLookupUrl + '?' + params, { headers: { Accept: 'application/json' }, signal: controller.signal });
+        const data = await responsePayload(response);
+        if (controller.signal.aborted || !form.isConnected) return;
+        if (!response.ok || !data.ok) throw new Error(data.message || 'Unable to load Original Items.');
+        appliedOriginal = criteria;
+        renderOriginalResults(data.results || []);
+        renderOriginalPagination(data);
+      } catch (error) {
+        if (controller.signal.aborted || error.name === 'AbortError') return;
+        if (originalResults) originalResults.innerHTML = '<div class="transfer-selector-empty compact"><strong>Item Master search failed.</strong><span>' + escapeHtml(error.message || 'Try again.') + '</span></div>';
+        if (originalStatus) originalStatus.textContent = 'Unable to load active Item Master records.';
       }
-      const run = async () => {
-        originalController = new AbortController();
-        const q = originalSearch?.value.trim() || '';
-        const supplierQuery = originalSupplierFilter?.value.trim() || selectedOriginalSupplierName;
-        const itemTypeId = Number(originalItemTypeFilter?.value || 0);
-        const destinationName = isExpiredOrDamaged() ? '' : (form.querySelector('[name="destination_name"]')?.value.trim() || '');
-        const requestedPage = Math.max(1, Number(page || 1));
-        if (originalStatus) originalStatus.textContent = q ? 'Searching Item Master…' : 'Loading active Item Master records…';
-        try {
-          const params = new URLSearchParams({ q, destination_name: destinationName, page: String(requestedPage) });
-          if (selectedOriginalSupplierId > 0) params.set('supplier_id', String(selectedOriginalSupplierId));
-          else if (supplierQuery) params.set('supplier', supplierQuery);
-          if (itemTypeId > 0) params.set('item_type_id', String(itemTypeId));
-          appendExcludedItemIds(params, excludedOriginalItemIds());
-          const response = await fetch(`${originalPoLookupUrl}?${params}`, { headers: { Accept: 'application/json' }, signal: originalController.signal });
-          const data = await responsePayload(response);
-          if (!response.ok || !data.ok) throw new Error(data.message || 'Unable to load Original Items.');
-          renderOriginalResults(data.results || []);
-          renderOriginalPagination(data);
-        } catch (error) {
-          if (error.name === 'AbortError') return;
-          if (originalResults) originalResults.innerHTML = `<div class="transfer-selector-empty compact"><strong>Item Master search failed.</strong><span>${escapeHtml(error.message || 'Try again.')}</span></div>`;
-          if (originalStatus) originalStatus.textContent = 'Unable to load active Item Master records.';
-        }
-      };
-      if (immediate) run(); else originalTimer = setTimeout(run, 300);
     };
 
     function renderReplacementReferenceSections() {
@@ -709,27 +711,25 @@
       if (itemPrev) itemPrev.disabled = !data.has_prev;
       if (itemNext) itemNext.disabled = !data.has_next;
       if (itemPageLabel) itemPageLabel.textContent = total ? `Page ${itemPage}` : 'Page 1';
-      if (itemPager) {itemPager.hidden = total <= Number(data.per_page || 10);window.ApexPagination.enhance(itemPager,{page:itemPage,pages:Math.max(1,Math.ceil(total/Number(data.per_page||10))),label:false,onPageChange:target=>searchItems({immediate:true,page:target})});}
+      if (itemPager) {itemPager.hidden = total <= Number(data.per_page || 10);window.ApexPagination.enhance(itemPager,{page:itemPage,pages:Math.max(1,Math.ceil(total/Number(data.per_page||10))),label:false,onPageChange:target=>searchItems(target)});}
       if (itemStatus) itemStatus.textContent = total ? `Showing ${data.start}–${data.end} of ${total} Items` : 'No eligible items found.';
     };
 
     const itemPickerCore = window.ApexItemPickerCore || window.ApexReplacementSelectorCore;
-    const hasCommittedItemSearch = () => {
-      const criteria = {
-        q: itemSearch?.value.trim() || '',
-        supplierId: selectedSupplierId,
-        itemTypeId: Number(itemTypeFilter?.value || 0),
-      };
-      return itemPickerCore?.hasCommittedItemCriteria ? itemPickerCore.hasCommittedItemCriteria(criteria) : Boolean(criteria.q || criteria.supplierId > 0 || criteria.itemTypeId > 0);
-    };
+    let appliedItems = null;
+    const draftItems = () => { if (itemStatus) itemStatus.textContent = 'Press Enter to search'; };
     const showInitialItemSearchState = () => {
+      itemController?.abort();
+      supplierController?.abort();
+      if (supplierResults) supplierResults.hidden = true;
+      appliedItems = null;
       itemPage = 1;
       lastItemResults = [];
       if (itemPickerCore?.setInitialItemSearchState) {
         itemPickerCore.setInitialItemSearchState({ results: itemResults, status: itemStatus, pager: itemPager, prev: itemPrev, next: itemNext, pageLabel: itemPageLabel });
       } else {
         if (itemResults) itemResults.innerHTML = '<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div>';
-        if (itemStatus) itemStatus.textContent = 'Search by Supplier, Item Type or Item to view eligible stock.';
+        if (itemStatus) itemStatus.textContent = 'Press Enter to search';
         if (itemPager) itemPager.hidden = true;
         if (itemPrev) itemPrev.disabled = true;
         if (itemNext) itemNext.disabled = true;
@@ -738,16 +738,17 @@
     };
 
     const searchSuppliers = () => {
-      clearTimeout(supplierTimer);
       if (supplierController) supplierController.abort();
       const q = supplierFilter?.value.trim() || '';
       if (!supplierResults) return;
       if (!q) { supplierResults.hidden = true; supplierResults.innerHTML = ''; return; }
       (async () => {
-        supplierController = new AbortController();
+        const controller = supplierController = new AbortController();
+        supplierResults.hidden = true;
         try {
-          const response = await fetch(`${supplierLookupUrl}?q=${encodeURIComponent(q)}&destination_type=${encodeURIComponent(stockDestinationParam())}`, { headers: { Accept: 'application/json' }, signal: supplierController.signal });
+          const response = await fetch(`${supplierLookupUrl}?q=${encodeURIComponent(q)}&destination_type=${encodeURIComponent(stockDestinationParam())}`, { headers: { Accept: 'application/json' }, signal: controller.signal });
           const data = await responsePayload(response);
+          if (controller.signal.aborted || !form.isConnected) return;
           if (!response.ok || !data.ok) throw new Error(data.message || 'Unable to search Suppliers.');
           supplierResults.innerHTML = '';
           (data.results || []).forEach((row) => {
@@ -761,49 +762,50 @@
               if (supplierFilter) supplierFilter.value = selectedSupplierName;
               supplierResults.hidden = true;
               supplierResults.innerHTML = '';
-              itemPage = 1;
-              searchItems({ immediate: true, page: 1 });
+              draftItems();
+              itemSearch?.focus();
             });
             supplierResults.appendChild(button);
           });
           supplierResults.hidden = !(data.results || []).length;
         } catch (error) {
-          if (error.name === 'AbortError') return;
+          if (controller.signal.aborted || error.name === 'AbortError') return;
           supplierResults.hidden = true;
         }
       })();
     };
 
-    const searchItems = ({ immediate = false, page = itemPage } = {}) => {
-      clearTimeout(itemTimer);
-      if (itemController) itemController.abort();
-      if (!bookingDeliveryMode && !hasCommittedItemSearch()) {
-        showInitialItemSearchState();
-        return;
+    const commitItems = () => {
+      const q = itemSearch?.value.trim() || '';
+      const itemTypeId = itemTypeFilter?.value || '';
+      if (!q && !selectedSupplierId && !itemTypeId) return showInitialItemSearchState();
+      const criteria = new URLSearchParams({ q, destination_type: stockDestinationParam() });
+      if (selectedSupplierId > 0) criteria.set('supplier_id', String(selectedSupplierId));
+      if (itemTypeId) criteria.set('item_type_id', itemTypeId);
+      return searchItems(1, criteria);
+    };
+
+    const searchItems = async (page, criteria = appliedItems) => {
+      if (!criteria) return;
+      itemController?.abort();
+      const controller = itemController = new AbortController();
+      if (itemStatus) itemStatus.textContent = 'Loading transferable Items…';
+      try {
+        const params = new URLSearchParams(criteria);
+        params.set('page', String(page));
+        appendExcludedItemIds(params, excludedInventoryItemIds());
+        const response = await fetch(itemLookupUrl + '?' + params, { headers: { Accept: 'application/json' }, signal: controller.signal });
+        const data = await responsePayload(response);
+        if (controller.signal.aborted || !form.isConnected) return;
+        if (!response.ok || !data.ok) throw new Error(data.message || 'Unable to search Inventory.');
+        appliedItems = criteria;
+        renderItemResults(data.results || []);
+        renderItemPagination(data);
+      } catch (error) {
+        if (controller.signal.aborted || error.name === 'AbortError') return;
+        if (itemResults) itemResults.innerHTML = '<div class="transfer-selector-empty compact"><strong>Inventory search failed.</strong><span>' + escapeHtml(error.message || 'Refresh and try again.') + '</span></div>';
+        if (itemStatus) itemStatus.textContent = 'Unable to search Inventory.';
       }
-      const run = async () => {
-        itemController = new AbortController();
-        const q = itemSearch?.value.trim() || '';
-        const itemTypeId = Number(itemTypeFilter?.value || 0);
-        const requestedPage = Math.max(1, Number(page || 1));
-        if (itemStatus) itemStatus.textContent = 'Loading transferable Items…';
-        try {
-          const params = new URLSearchParams({ q, page: String(requestedPage), destination_type: stockDestinationParam() });
-          if (selectedSupplierId > 0) params.set('supplier_id', String(selectedSupplierId));
-          if (itemTypeId > 0) params.set('item_type_id', String(itemTypeId));
-          appendExcludedItemIds(params, excludedInventoryItemIds());
-          const response = await fetch(`${itemLookupUrl}?${params}`, { headers: { Accept: 'application/json' }, signal: itemController.signal });
-          const data = await responsePayload(response);
-          if (!response.ok || !data.ok) throw new Error(data.message || 'Unable to search Inventory.');
-          renderItemResults(data.results || []);
-          renderItemPagination(data);
-        } catch (error) {
-          if (error.name === 'AbortError') return;
-          if (itemResults) itemResults.innerHTML = `<div class="transfer-selector-empty compact"><strong>Inventory search failed.</strong><span>${escapeHtml(error.message || 'Refresh and try again.')}</span></div>`;
-          if (itemStatus) itemStatus.textContent = 'Unable to search Inventory.';
-        }
-      };
-      if (immediate) run(); else itemTimer = setTimeout(run, 400);
     };
 
     const resetActiveItem = ({ keepMessage = false } = {}) => {
@@ -1050,7 +1052,7 @@
       tempSourceQtyByBatch = new Map();
       sourceByAllocation = new Map();
       renderSelectedItemContext();
-      if (!bookingDeliveryMode) searchItems({ immediate: true, page: itemPage });
+      if (!bookingDeliveryMode && appliedItems) renderItemResults();
       await loadBatches({ restoreLocations: selectedBatchIds.size > 0 });
       message('');
     };
@@ -1083,7 +1085,7 @@
       if (String(selectedReviewItemId || '') === String(itemId)) selectedReviewItemId = null;
       updateSummary();
       renderReviewColumns();
-      if (!bookingDeliveryMode) searchItems({ immediate: true });
+      if (!bookingDeliveryMode && appliedItems) renderItemResults();
       syncBookingDeliveryCounter();
       if (!cart.size && currentWorkflowStep > logicalStockStep()) goToWorkflowStep(logicalStockStep());
     };
@@ -1129,7 +1131,7 @@
       resetActiveItem({ keepMessage: true });
       returnToReviewAfterEdit = false;
       updateSummary();
-      searchItems({ immediate: true });
+      if (appliedItems) renderItemResults();
       message(`${itemName} ${wasEditing ? 'updated' : 'added'} in this Transfer draft: ${newGroups.length} Batch${newGroups.length === 1 ? '' : 'es'}, ${formatQty(total)} units. No Inventory has moved yet.`);
       if (returnToReview) {
         selectedReviewItemId = itemId;
@@ -1249,14 +1251,16 @@
       renderOriginalSelections();
     };
 
-    originalSearch?.addEventListener('input', () => { if(originalStatus) originalStatus.textContent='Press Enter to apply Item search.'; });
-    originalSearch?.addEventListener('keydown', (event) => { if(event.key==='Enter'){event.preventDefault();originalPage=1;searchOriginalPoItems({immediate:true,page:1});} });
+    originalSearch?.addEventListener('input', draftOriginal);
+    ApexEnter.bind(originalSearch, commitOriginal);
+    ApexEnter.bind(originalSupplierFilter, searchOriginalSuppliers);
+    ApexEnter.bind(originalItemTypeFilter, commitOriginal);
+    originalItemTypeFilter?.addEventListener('change', draftOriginal);
     originalSupplierFilter?.addEventListener('input', () => {
+      originalSupplierController?.abort();
       if (originalSupplierFilter.value.trim() !== selectedOriginalSupplierName) { selectedOriginalSupplierName = ''; selectedOriginalSupplierId = 0; }
       if(originalSupplierResults){originalSupplierResults.hidden=true;originalSupplierResults.innerHTML='';}
     });
-    originalSupplierFilter?.addEventListener('keydown', (event) => { if(event.key==='Enter'){event.preventDefault();searchOriginalSuppliers();} });
-    originalItemTypeFilter?.addEventListener('change', () => { originalPage = 1; searchOriginalPoItems({ immediate: true, page: 1 }); });
     originalClearFilters?.addEventListener('click', () => {
       selectedOriginalSupplierName = '';
       selectedOriginalSupplierId = 0;
@@ -1267,8 +1271,8 @@
       originalPage = 1;
       showInitialOriginalSearchState();
     });
-    originalPrev?.addEventListener('click', () => { if (originalPage > 1) searchOriginalPoItems({ immediate: true, page: originalPage - 1 }); });
-    originalNext?.addEventListener('click', () => { searchOriginalPoItems({ immediate: true, page: originalPage + 1 }); });
+    originalPrev?.addEventListener('click', () => { if (originalPage > 1) searchOriginalPoItems(originalPage - 1); });
+    originalNext?.addEventListener('click', () => { searchOriginalPoItems(originalPage + 1); });
     originalBack?.addEventListener('click', () => goToWorkflowStep(1));
     originalContinue?.addEventListener('click', () => {
       if (!originalSelectionValid()) {
@@ -1278,18 +1282,19 @@
       if (originalMessage) { originalMessage.hidden = true; originalMessage.textContent = ''; originalMessage.classList.remove('error'); }
       serializeOriginalReferences();
       goToWorkflowStep(3);
-      if (!lastItemResults.length) searchItems({ immediate: true });
     });
 
-    itemSearch?.addEventListener('input', () => { if(itemStatus) itemStatus.textContent='Press Enter or Search to apply Item search.'; });
-    itemSearch?.addEventListener('keydown', (event) => { if(event.key==='Enter'){event.preventDefault();itemPage=1;searchItems({immediate:true,page:1});} });
-    itemSearchButton?.addEventListener('click', () => { itemPage=1; searchItems({immediate:true,page:1}); });
+    itemSearch?.addEventListener('input', draftItems);
+    if (itemSearchButton) itemSearchButton.hidden = true;
+    ApexEnter.bind(itemSearch, commitItems);
+    ApexEnter.bind(supplierFilter, searchSuppliers);
+    ApexEnter.bind(itemTypeFilter, commitItems);
+    itemTypeFilter?.addEventListener('change', draftItems);
     supplierFilter?.addEventListener('input', () => {
+      supplierController?.abort();
       if (supplierFilter.value.trim() !== selectedSupplierName) { selectedSupplierName = ''; selectedSupplierId = 0; }
       if(supplierResults){supplierResults.hidden=true;supplierResults.innerHTML='';}
     });
-    supplierFilter?.addEventListener('keydown', (event) => { if(event.key==='Enter'){event.preventDefault();searchSuppliers();} });
-    itemTypeFilter?.addEventListener('change', () => { itemPage = 1; searchItems({ immediate: true, page: 1 }); });
     clearFilters?.addEventListener('click', () => {
       selectedSupplierName = '';
       selectedSupplierId = 0;
@@ -1300,14 +1305,14 @@
       itemPage = 1;
       showInitialItemSearchState();
     });
-    itemPrev?.addEventListener('click', () => { if (itemPage > 1) searchItems({ immediate: true, page: itemPage - 1 }); });
-    itemNext?.addEventListener('click', () => { searchItems({ immediate: true, page: itemPage + 1 }); });
-    selectorCancel?.addEventListener('click', () => { returnToReviewAfterEdit = false; resetActiveItem(); searchItems({ immediate: true }); message('Current unfinished Item was cancelled. Existing Transfer Items are unchanged.'); });
+    itemPrev?.addEventListener('click', () => { if (itemPage > 1) searchItems(itemPage - 1); });
+    itemNext?.addEventListener('click', () => { searchItems(itemPage + 1); });
+    selectorCancel?.addEventListener('click', () => { returnToReviewAfterEdit = false; resetActiveItem(); if (appliedItems) renderItemResults(); message('Current unfinished Item was cancelled. Existing Transfer Items are unchanged.'); });
     addSelectedButton?.addEventListener('click', addSelectedBatches);
     addAnother?.addEventListener('click', () => {
       if (selectedItem) return message('Add or cancel the current Item first.', true);
       if (itemSearch) itemSearch.value = '';
-      searchItems({ immediate: true });
+      showInitialItemSearchState();
       itemSearch?.focus();
       document.getElementById('transferThreeColumnSelector')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -1356,8 +1361,8 @@
       }
       lastDestinationType = next;
       syncSpecialDestinationFields();
-      if (itemPage) itemPage = 1;
-      searchItems({ immediate: true, page: 1 });
+      showInitialOriginalSearchState();
+      showInitialItemSearchState();
     });
 
     detailsContinue?.addEventListener('click', () => {
@@ -1376,7 +1381,6 @@
         goToWorkflowStep(2);
       } else {
         goToWorkflowStep(2);
-        if (!lastItemResults.length) searchItems({ immediate: true });
       }
     });
     itemsBack?.addEventListener('click', () => goToWorkflowStep(isReplacementMode() ? 2 : 1));
@@ -1706,7 +1710,6 @@
       const search = wrapper.querySelector('.return-location-search');
       const results = wrapper.querySelector('.return-location-results');
       const browse = wrapper.querySelector('.return-location-browse');
-      let searchTimer = null;
       let controller = null;
 
       const updateTotals = () => {
@@ -1754,11 +1757,14 @@
         updateTotals();
       };
 
+      let locationSearch=0;
       const showResults = async (query = '') => {
+        const turn=++locationSearch;
         results.hidden = false;
         results.innerHTML = window.ApexModuleLoading?.localCard('Locations',true).outerHTML || '<div class="transfer-selector-loading"><span class="loading-ring"></span><span>Searching Locations…</span></div>';
         try {
           const rows = await findLocation(query);
+          if (turn!==locationSearch) return;
           const used = new Set((group.locations || []).map((row) => Number(row.location_id)));
           const available = rows.filter((row) => !used.has(Number(row.location_id)));
           if (!available.length) {
@@ -1780,16 +1786,14 @@
             results.appendChild(button);
           });
         } catch (exc) {
+          if (turn !== locationSearch) return;
           results.innerHTML = `<div class="transfer-selector-empty"><strong>Location search failed.</strong><span>${escapeHtml(exc.message || 'Try again.')}</span></div>`;
         }
       };
 
-      search.addEventListener('input', () => {
-        clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => showResults(search.value.trim()), 220);
-      });
-      search.addEventListener('focus', () => { if (!results.children.length) showResults(search.value.trim()); else results.hidden = false; });
-      browse.addEventListener('click', () => showResults(search.value.trim()));
+      search.addEventListener('input', () => { ++locationSearch;results.hidden=true; });
+      ApexEnter.bind(search,()=>showResults(search.value.trim()));
+      browse.hidden=true;
       renderRows();
       return wrapper;
     };

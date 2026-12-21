@@ -3,7 +3,8 @@
 (() => {
   'use strict';
   const page = document.getElementById('invoiceAddPage');
-  if (!page) return;
+  if (!page || page.dataset.invoicesBound) return;
+  page.dataset.invoicesBound = '1';
   const $ = id => document.getElementById(id);
   const amending = page.dataset.mode === 'amend';
   const embedded = amending && page.dataset.embedded === '1' && window.parent !== window;
@@ -34,11 +35,11 @@
     return '';
   };
   let creationMethod = null, selectedBooking = null, bookingPage = 1, bookingPerPage = 10;
-  let bookingController = null, bookingEpoch = 0, bookingLoading = false, bookingSearchTimer = null;
+  let bookingController = null, bookingEpoch = 0, bookingLoading = false, bookingQuery = '';
   let busy = false, searching = false, loading = false, committed = false;
   let editingId = null, editValue = '', editPrice = '', editVat = '', review = null, reviewedPayload = null, reviewToken = null;
   let requestKey = null, submittedValues = null, checkEpoch = 0, checkController = null;
-  let sourceController = null, sourceEpoch = 0, searchTimer = null, sourcePage = 1, sourcePerPage = 10;
+  let sourceController = null, sourceEpoch = 0, sourceQuery = '', poVersion = 0, sourcePage = 1, sourcePerPage = 10;
   let currentType = $('invoiceOperationType')?.value || '', tablesDirect = false;
   let normalCreationType = currentType, lastPdfBusy = false;
   let connections=null,bookingConnections=[],reconciliationChanges=null,canManualPrice=false,amendmentViewContext=null,amendmentDirty=false,amendmentPoTouched=false;
@@ -578,7 +579,7 @@
         } else tr.append(cell(source.line_number, 'po_line'), itemCell(source), remaining, entered, action); }
       body.append(tr);
     });
-    if (!eligibleRows) { const tr = el('tr'), td = el('td', '', $('invoiceItemSearch').value.trim() ? 'No eligible items match this search.' : noPo() ? 'No authorized active items are available.' : 'This PO has no eligible items with a positive ' + (amending ? 'Remaining Qty.' : 'Invoiceable Qty.')); tr.id = 'invoiceAvailableItemsEmpty'; td.colSpan = 5; tr.append(td); body.append(tr); }
+    if (!eligibleRows) { const tr = el('tr'), td = el('td', '', sourceQuery ? 'No eligible items match this search.' : noPo() ? 'No authorized active items are available.' : 'This PO has no eligible items with a positive ' + (amending ? 'Remaining Qty.' : 'Invoiceable Qty.')); tr.id = 'invoiceAvailableItemsEmpty'; td.colSpan = 5; tr.append(td); body.append(tr); }
     $('invoiceLineResults').replaceChildren(element); renderPagination(data); renderAdded(); document.dispatchEvent(new Event('apex:results-updated')); updateControls();
   }
   function humanDate(value) {
@@ -639,13 +640,13 @@
     }
     renderBookingPagination(data); updateControls();
   }
-  function abortBookings() { bookingEpoch++; bookingController?.abort(); bookingController = null; bookingLoading = false; clearTimeout(bookingSearchTimer); }
-  async function fetchBookings(nextPage = 1) {
+  function abortBookings() { bookingEpoch++; bookingController?.abort(); bookingController = null; bookingLoading = false; }
+  async function fetchBookings(nextPage = 1, term = bookingQuery) {
     if (busy || !bookingMode() || step !== -1) return;
     abortBookings(); const epoch = bookingEpoch, controller = new AbortController(); bookingController = controller; bookingLoading = true;
     showError(''); updateControls(); $('invoiceBookingTable').setAttribute('aria-busy', 'true');
-    const params = new URLSearchParams({q:$('invoiceBookingSearch').value.trim(), page:String(nextPage), per_page:String(bookingPerPage)});
-    try { const data = await json(page.dataset.bookingsUrl + '?' + params, {signal:controller.signal}); if (epoch === bookingEpoch) renderBookings(data); }
+    const params = new URLSearchParams({q:term, page:String(nextPage), per_page:String(bookingPerPage)});
+    try { const data = await json(page.dataset.bookingsUrl + '?' + params, {signal:controller.signal}); if (epoch === bookingEpoch) { bookingQuery = term; renderBookings(data); } }
     catch (error) { if (error.name !== 'AbortError' && epoch === bookingEpoch) showError(error.message, true); }
     finally { if (epoch === bookingEpoch) { bookingController = null; bookingLoading = false; $('invoiceBookingTable').removeAttribute('aria-busy'); updateControls(); } }
   }
@@ -727,33 +728,36 @@
     refreshMode();
     if (method === 'booking') {
       if (!$('invoiceBookingSearch').value && page.dataset.suggestedBookingRef) $('invoiceBookingSearch').value = page.dataset.suggestedBookingRef;
-      changeStep(-1); void fetchBookings(bookingPage);
+      changeStep(-1); $('invoiceBookingSearch').focus();
     } else changeStep(1);
   }
-  function clearSources() { lineSelections.clear(); $('invoiceLineResults').replaceChildren(); sources.clear(); prepared.clear(); original.clear(); finances.clear(); editingId = null; sourcePage = 1; $('invoiceItemSearch').value = ''; $('invoiceSourcePagination').hidden = true; invalidateReview(); renderAdded(); }
+  function clearSources() { lineSelections.clear(); $('invoiceLineResults').replaceChildren(); sources.clear(); prepared.clear(); original.clear(); finances.clear(); editingId = null; sourcePage = 1; sourceQuery = $('invoiceItemSearch').value = ''; $('invoiceSourcePagination').hidden = true; invalidateReview(); renderAdded(); }
   function clearProposedSources(){
-    $('invoiceLineResults').replaceChildren();prepared.clear();finances.clear();for(const [key,source]of sources){if(!original.has(key))sources.delete(key);else source.qtyDraft='';}editingId=null;sourcePage=1;$('invoiceItemSearch').value='';$('invoiceSourcePagination').hidden=true;reconciliationChanges=null;invalidateReview();renderAdded();renderConnections();
+    $('invoiceLineResults').replaceChildren();prepared.clear();finances.clear();for(const [key,source]of sources){if(!original.has(key))sources.delete(key);else source.qtyDraft='';}editingId=null;sourcePage=1;sourceQuery=$('invoiceItemSearch').value='';$('invoiceSourcePagination').hidden=true;reconciliationChanges=null;invalidateReview();renderAdded();renderConnections();
   }
-  function abortSources() { sourceEpoch++; sourceController?.abort(); sourceController = null; loading = false; clearTimeout(searchTimer); }
-  async function fetchSources(nextPage = 1) {
+  function abortSources() { sourceEpoch++; sourceController?.abort(); sourceController = null; loading = false; }
+  async function fetchSources(nextPage = 1, term = sourceQuery) {
     if (busy || bookingMode() || (!order && !noPo())) return;
     if (noPo() && !moneyVisible) { showError('Direct invoicing without a PO requires permission to enter financial values. Choose an authorized Sales PO or ask authorized invoicing staff.'); return; }
     abortSources(); const epoch = sourceEpoch, controller = new AbortController(); sourceController = controller; loading = true; showError(''); updateControls(); $('invoiceLineResults').setAttribute('aria-busy', 'true');
     const url = amending?page.dataset.optionsUrl:noPo() ? page.dataset.itemsUrl : page.dataset.linesUrlTemplate.replace('/0/lines', '/' + encodeURIComponent(order.operations_order_id) + '/lines');
-    const params = new URLSearchParams({q:$('invoiceItemSearch').value.trim(),page:String(nextPage),per_page:String(sourcePerPage)});
+    const params = new URLSearchParams({q:term,page:String(nextPage),per_page:String(sourcePerPage)});
     if(amending)params.set('operations_order_id',order?.operations_order_id||'');
-    try { const data = await json(url + '?' + params, {signal:controller.signal}); if (epoch !== sourceEpoch) return; if (!Array.isArray(data.results)) throw new Error('Invoice items could not be loaded. Try again.'); if (order && data.po_number) order.po_number = data.po_number; if (direct() && !amending && order) { const first = data.results[0] || {}; if (!$('invoiceCustomerName').value.trim()) $('invoiceCustomerName').value = first.customer_name || first.facility_name || ''; if (!$('invoiceCity').value.trim()) $('invoiceCity').value = first.city || ''; } renderSource(data); }
+    try { const data = await json(url + '?' + params, {signal:controller.signal}); if (epoch !== sourceEpoch) return; if (!Array.isArray(data.results)) throw new Error('Invoice items could not be loaded. Try again.'); if (order && data.po_number) order.po_number = data.po_number; if (direct() && !amending && order) { const first = data.results[0] || {}; if (!$('invoiceCustomerName').value.trim()) $('invoiceCustomerName').value = first.customer_name || first.facility_name || ''; if (!$('invoiceCity').value.trim()) $('invoiceCity').value = first.city || ''; } sourceQuery = term; renderSource(data); }
     catch (error) { if (error.name !== 'AbortError' && epoch === sourceEpoch) showError(error.message); }
     finally { if (epoch === sourceEpoch) { loading = false; sourceController = null; $('invoiceLineResults').removeAttribute('aria-busy'); updateControls(); } }
   }
   async function search(directDetails = false) {
-    if (busy || searching) return;
+    if (busy) return;
     const input = $(directDetails ? 'invoiceDirectPoSearch' : 'invoicePoSearch'), query = input.value.trim(); if (!query) { input.focus(); return; }
+    const version = ++poVersion;
     searching = true; showError(''); updateControls();
-    try { const data = await json(page.dataset.poUrl + '?' + new URLSearchParams({q:query})), results = $(directDetails ? 'invoiceDirectPoResults' : 'invoicePoResults'); results.replaceChildren(); results.hidden = false;
+    try { const data = await json(page.dataset.poUrl + '?' + new URLSearchParams({q:query})), results = $(directDetails ? 'invoiceDirectPoResults' : 'invoicePoResults');
+      if (version !== poVersion || input.value.trim() !== query) return;
+      results.replaceChildren(); results.hidden = false;
       if (!Array.isArray(data.results)) throw new Error('Sales PO search could not be completed. Try again.'); if (!data.results.length) results.append(el('p', '', 'No eligible Sales POs matched your search.'));
       data.results.forEach(item => results.append(button((directDetails ? 'invoiceDirectChoosePo-' : 'invoiceChoosePo-') + item.operations_order_id, item.po_number, () => loadOrder(item), 'lookup-option invoice-po-option')));
-    } catch (error) { showError(error.message); } finally { searching = false; updateControls(); }
+    } catch (error) { if (version === poVersion) showError(error.message); } finally { if (version === poVersion) { searching = false; updateControls(); } }
   }
   async function loadOrder(selected) {
     if (busy || bookingMode()) return;
@@ -769,7 +773,7 @@
     if (busy || bookingMode() || !direct()) return;
     if ((prepared.size || [...sources.values()].some(source => source.qtyDraft)) && !(await window.erpConfirm({title:"Remove PO",message:'Removing the Sales PO will clear the items entered for this invoice. Continue?',confirmText:"Remove PO"}))) return;
     abortSources(); order = null; if(amending){amendmentPoTouched=true;clearProposedSources();}else clearSources(); for (const id of ['invoicePoSearch','invoiceDirectPoSearch']) if ($(id)) $(id).value = '';
-    refreshMode(); if (step === 2) await fetchSources(1);
+    refreshMode();
   }
   function refreshMode() {
     selectTables(); if ($('invoiceDirectDetails')) $('invoiceDirectDetails').hidden = !direct();
@@ -1008,7 +1012,7 @@
     for (const id of ['invoiceReviewFacts','invoiceReviewRows','invoiceDirectReviewRows','invoiceFinancialSummary','invoiceSelectedBookingFacts','invoiceBookingPriceRows']) $(id)?.replaceChildren();
     const defaultDate = result.invoice_date_default || result.next_invoice_date || page.dataset.invoiceDateDefault;
     if (/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(defaultDate || '')) { $('invoiceDate').value = defaultDate; page.dataset.invoiceDateDefault = defaultDate; $('invoiceDate').dispatchEvent(new Event('change', {bubbles:true})); }
-    bookingPage = 1; $('invoiceBookingPagination').replaceChildren(); $('invoiceBookingPagination').hidden = true;
+    bookingPage = 1; bookingQuery = sourceQuery = ''; ++poVersion; searching = false; $('invoiceBookingPagination').replaceChildren(); $('invoiceBookingPagination').hidden = true;
     $('invoiceBookingRows').replaceChildren();
     const empty = el('tr'), hint = el('td', 'invoice-booking-empty', 'Search active bookings to select the next invoice.'); hint.colSpan = 6; empty.append(hint); $('invoiceBookingRows').append(empty);
     delete page.dataset.suggestedBookingRef;
@@ -1067,7 +1071,6 @@
       (data.existing_lines||data.results).forEach(raw=>registerSource(raw,true));refreshMode();for(const id of ['invoicePoSearch','invoiceDirectPoSearch'])if($(id))$(id).value=order?.po_number||'';if((noPo()&&!moneyVisible)||(!order&&!noPo()))renderAdded();else renderSource(data,false);renderConnections();notice(data.message||'Revise the Invoice Number, Sales PO, items or quantities, then review the changes.');
     } catch (error) { showError(error.message, true); }
     finally { loading = false; setBusy(false); }
-    if (noPo() && invoice && moneyVisible) await fetchSources(1);
   }
   page.addEventListener('submit', event => { event.preventDefault(); });
   $('invoiceNumberCheck').addEventListener('click',checkNumber);
@@ -1076,18 +1079,20 @@
   $('invoiceItemsContinue').addEventListener('click', prepareReview);
   $('invoiceReviewBack').addEventListener('click', () => { if (!busy) { changeStep(bookingWithPo() ? 1 : 2); invalidateReview(); } });
   $('invoiceSave').addEventListener('click', confirm);
-  $('invoiceItemSearch').addEventListener('input', () => { abortSources(); updateControls(); searchTimer = setTimeout(() => { void fetchSources(1); }, 300); });
-  $('invoiceItemSearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); clearTimeout(searchTimer); void fetchSources(1); } });
+  window.ApexEnter.bind($('invoiceItemSearch'), () => fetchSources(1, $('invoiceItemSearch').value.trim()));
+
   if (!amending) {
     $('invoiceChooseBookingMethod').addEventListener('click', () => chooseMethod('booking'));
     $('invoiceChooseDirectMethod').addEventListener('click', () => chooseMethod('direct'));
     $('invoiceBookingMethodBack').addEventListener('click', () => chooseMethod('direct'));
     $('invoiceLastDownload').addEventListener('click', downloadLastInvoice);
-    $('invoiceDetailsMethodBack').addEventListener('click', () => { if (!busy) { invalidateReview(); if (bookingMode()) { changeStep(-1); void fetchBookings(bookingPage); } else changeStep(0); } });
-    $('invoiceBookingSearchButton').addEventListener('click', () => { if (busy) return; clearTimeout(bookingSearchTimer); if (step !== -1) changeStep(-1, false); void fetchBookings(1); });
-    $('invoiceBookingSearch').addEventListener('input', () => { if (step !== -1) changeStep(-1, false); abortBookings(); updateControls(); bookingSearchTimer = setTimeout(() => { void fetchBookings(1); }, 300); });
-    $('invoiceBookingSearch').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); clearTimeout(bookingSearchTimer); if (step !== -1) changeStep(-1, false); void fetchBookings(1); } });
-    $('invoiceDetailsContinue').addEventListener('click', () => { showError(''); if (validateDetails()) { if (bookingWithPo()) { void prepareReview(); return; } changeStep(2); if (bookingMode()) { renderBookingPrices(); updateControls(); } else if (noPo() && !sources.size) void fetchSources(1); } });
+    $('invoiceDetailsMethodBack').addEventListener('click', () => { if (!busy) { invalidateReview(); if (bookingMode()) { changeStep(-1); $('invoiceBookingSearch').focus(); } else changeStep(0); } });
+    window.ApexEnter.bind($('invoiceBookingSearch'), () => {
+      if (busy) return;
+      if (step !== -1) changeStep(-1, false);
+      void fetchBookings(1, $('invoiceBookingSearch').value.trim());
+    });
+    $('invoiceDetailsContinue').addEventListener('click', () => { showError(''); if (validateDetails()) { if (bookingWithPo()) { void prepareReview(); return; } changeStep(2); if (bookingMode()) { renderBookingPrices(); updateControls(); } } });
     $('invoiceItemsBack').addEventListener('click', () => { if (!busy) { invalidateReview(); changeStep(1); } });
     $('invoiceDate').addEventListener('change', invalidateReview);
     for (const id of ['invoiceCustomerName','invoiceCity','invoiceCustomerReference']) $(id).addEventListener('input', () => { $(id).setCustomValidity(''); invalidateReview(); });
@@ -1098,11 +1103,18 @@
       abortSources(); currentType = normalCreationType = next; order = null; clearSources(); refreshMode();
     });
   } else $('invoiceAmendReason').addEventListener('input', invalidateReview);
-  $('invoicePoSearchButton').addEventListener('click',()=>search(false));$('invoiceDirectPoSearchButton')?.addEventListener('click',()=>search(true));
-  for(const [id,details]of [['invoicePoSearch',false],['invoiceDirectPoSearch',true]])$(id)?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();void search(details);}});
-  $('invoiceChangePo')?.addEventListener('click',()=>{if(busy)return;if(!amending)changeStep(1,false);$('invoiceSourceControls').hidden=false;const input=$(!amending&&direct()?'invoiceDirectPoSearch':'invoicePoSearch');$('invoicePoSearchArea').hidden=!amending&&direct();input.value=order?.po_number||'';input.focus();});
+  for (const [id, details] of [['invoicePoSearch', false], ['invoiceDirectPoSearch', true]]) {
+    const field = $(id);
+    if (!field) continue;
+    window.ApexEnter.bind(field, () => search(details));
+    field.addEventListener('input', () => {
+      ++poVersion; searching = false;
+      const results = $(details ? 'invoiceDirectPoResults' : 'invoicePoResults');
+      results.hidden = true; results.replaceChildren(); updateControls();
+    });
+  }
   $('invoiceClearPo').addEventListener('click',clearOrder);$('invoiceDirectClearPo')?.addEventListener('click',clearOrder);
-  $('invoiceRestorePreviousPo')?.addEventListener('click',async()=>{if(busy||!(await window.erpConfirm({title:"Restore PO",message:'Restore the previous Sales PO and issued invoice items? Proposed item and connection changes will be cleared.',confirmText:"Restore PO"})))return;abortSources();clearProposedSources();amendmentPoTouched=false;order=invoice.operations_order_id?{operations_order_id:String(invoice.operations_order_id),po_number:invoice.po_number}:null;for(const [key,qty]of original)if(qty>0n)prepared.set(key,qty);for(const id of ['invoicePoSearch','invoiceDirectPoSearch'])if($(id))$(id).value=order?.po_number||'';refreshMode();renderAdded();if(order||(noPo()&&moneyVisible))await fetchSources(1);});
+  $('invoiceRestorePreviousPo')?.addEventListener('click',async()=>{if(busy||!(await window.erpConfirm({title:"Restore PO",message:'Restore the previous Sales PO and issued invoice items? Proposed item and connection changes will be cleared.',confirmText:"Restore PO"})))return;abortSources();clearProposedSources();amendmentPoTouched=false;order=invoice.operations_order_id?{operations_order_id:String(invoice.operations_order_id),po_number:invoice.po_number}:null;for(const [key,qty]of original)if(qty>0n)prepared.set(key,qty);for(const id of ['invoicePoSearch','invoiceDirectPoSearch'])if($(id))$(id).value=order?.po_number||'';refreshMode();renderAdded();if(order)await fetchSources(1);});
   $('invoiceAmendReconciliation')?.addEventListener('click',()=>{if(!connections)return;if(editingId){showError('Save or cancel the current item edit before reviewing connections.');return;}window.ApexInvoiceConnections?.editAmendment(connections,{invoice_number:invoice.invoice_number,reason:$('invoiceAmendReason').value,changes:reconciliationChanges,targets:amendmentTargetOptions,onApply:(changes,reason)=>{reconciliationChanges=changes;$('invoiceAmendReason').value=reason;invalidateReview();renderConnections();}});});
   if(embedded){window.addEventListener('message',event=>{if(event.origin!==location.origin||event.source!==window.parent||event.data?.type!=='apex:invoice-amendment-context'||String(event.data.invoice_id)!==String(page.dataset.invoiceId))return;amendmentViewContext={sublist:event.data.sublist||'all',view_filters:event.data.view_filters||{},visible_ids:event.data.visible_ids||[]};});window.parent.postMessage({type:'apex:invoice-amendment-ready',invoice_id:String(page.dataset.invoiceId)},location.origin);}
   if (!amending) {

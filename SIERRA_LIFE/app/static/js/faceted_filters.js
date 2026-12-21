@@ -39,11 +39,11 @@
     if(!status.isConnected){const control=controls().find(isVisible);const anchor=control?.closest('.apex-collapsible-body,form,.ar-filter');if(anchor)anchor.append(status);}
     status.textContent=message;status.hidden=!message;
     if (message === 'Loading…' && window.ApexModuleLoading) status.replaceChildren(window.ApexModuleLoading.localCard());
-    if(retry){const button=document.createElement('button');button.id='apexFacetRetry';button.type='button';button.className='btn btn-secondary btn-small';button.textContent='Retry';button.onclick=()=>refresh(true);status.append(' ',button);}
+    if(retry)status.append(' Press Enter on Linked choices to retry.');
   };
   const parameters=current=>{
     const params=new URLSearchParams(location.search);
-    // Free text belongs to the committed URL until Enter or Search.
+    // Free text belongs to the committed URL until Enter.
     const keys=new Set();
     for(const control of document.querySelectorAll('form[method="get"] input:is([type=date],[type=checkbox],[type=radio]),'+filterSelector)){
       const key=keyFor(control);
@@ -96,27 +96,44 @@
           // categorical selections (SELECT) can be removed automatically.
         }
       }
-      showStatus(removed?'Incompatible selections were cleared. Press Search to apply your filters.':data.truncated?'Refine the filters to see additional options.':'');
+      showStatus(removed?'Incompatible selections were cleared. Press Enter to apply your filters.':data.truncated?'Refine the filters to see additional options.':'');
       document.dispatchEvent(new CustomEvent('apex:facets-updated',{detail:{metadataOnly:true,hasMatches:data.has_matches,endpoint}}));
-      if(pruned){last='';timer=setTimeout(()=>refresh(),0);}
+      if(pruned)last='';
     }catch(error){if(turn===serial&&error.name!=='AbortError'){last='';showStatus('Filter choices could not be refreshed. Your selections are retained.',true);}}
     finally{applying=false;if(turn===serial){pending='';if(status.querySelector('.apex-data-panel'))showStatus('');}}
   };
-  const check=()=>{if(document.hidden)return;if(controls().some(isVisible))void refresh();else if(pending){serial++;controller?.abort();pending='';last='';showStatus('');}};
-  const changed=event=>{
-    if(applying)return;const control=event.target;
-    if(!control.matches(filterSelector)&&!control.closest('form[method="get"]'))return;
-    if(control.closest('.modal,dialog')||!control.matches('select,input:is([type=date],[type=checkbox],[type=radio])')||excluded.has(keyFor(control)))return;
-    const level=rank(control)===99?-1:rank(control);
-    ancestor=timer?Math.min(ancestor,level):level;
-    // Cancel immediately, before debouncing, so an old response cannot put back an invalid value.
-    serial++;controller?.abort();pending='';last='';clearTimeout(timer);timer=setTimeout(()=>{timer=null;void refresh(false,ancestor);},70);
+  // Choosing a filter is a draft edit. A user can request linked choices
+  // with Enter on the explicit option control without submitting the list.
+  const cancel=()=>{
+    ++serial;controller?.abort();clearTimeout(timer);pending='';last='';showStatus('');
   };
-  window.ApexFacets={refresh:()=>{last='';check();}};
+  const changed=event=>{
+    if(!applying && event.target.matches?.(filterSelector+',form[method=get] input'))cancel();
+  };
+  document.addEventListener('input',changed);
   document.addEventListener('change',changed);
-
-  document.addEventListener('toggle',event=>{if(event.target.matches('details'))check();},true);
-  document.addEventListener('apex:layout-sections-changed',check);document.addEventListener('apex:results-updated',check);
-  for(const name of ['pagehide','apex:workspace-transition-start','apex:workspace-access-revoked'])window.addEventListener(name,()=>{serial++;controller?.abort();clearTimeout(timer);pending='';});
-  requestAnimationFrame(()=>requestAnimationFrame(check));
+  document.addEventListener('apex:filters-cleared',cancel);
+  function offer(){
+    if(endpoint==='asn_booking.index')return; // Own search dialogs use the same endpoint.
+    const group=controls();
+    if(!group.length)return;
+    const host=group[0].closest('form,.ar-filter');
+    if(!host||host.querySelector('[data-facet-enter]'))return;
+    const key=document.createElement('span');
+    key.id='apexFacetChoices';key.dataset.facetEnter='';key.tabIndex=0;
+    key.setAttribute('role','group');
+    key.textContent='Linked choices · Enter';
+    key.title='Focus here and press Enter to refresh available filter choices';
+    key.addEventListener('keydown',e=>{
+      if(e.key!=='Enter')return;
+      e.preventDefault();e.stopPropagation();
+      if(!e.isComposing&&!e.repeat)void refresh(true);
+    });
+    host.append(key);
+  }
+  // Enter in a list control still performs just the list request.
+  window.ApexFacets={refresh:offer};
+  offer();
+  document.addEventListener('apex:results-updated',offer);
+  for(const name of ['pagehide','apex:workspace-transition-start','apex:workspace-access-revoked'])window.addEventListener(name,cancel);
 })();

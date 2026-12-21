@@ -48,9 +48,10 @@
     }catch(e){if(version===locationRevision)report(e.message,true);}
   };
   const findLocation=()=>{locationTerm=searchLoc.value.trim();loadLocations()};
-  warehouse.addEventListener('change',()=>{clearLocation();searchLoc.value='';findLocation()});
+  warehouse.addEventListener('change',()=>{clearLocation();searchLoc.value='';locationTerm='';});
+  ApexEnter.bind(warehouse,findLocation);
   by('directRawFind').addEventListener('click',findLocation);
-  searchLoc.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findLocation()}});
+  ApexEnter.bind(searchLoc,findLocation);
   rawSize.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();locationSize=Math.min(100,Math.max(1,Math.floor(Number(rawSize.value)||10)));rawSize.value=String(locationSize);loadLocations()}});
   by('directRawPrev').addEventListener('click',()=>loadLocations(locationPage-1));
   by('directRawNext').addEventListener('click',()=>loadLocations(locationPage+1));
@@ -172,7 +173,7 @@
     const searchButton=pickerHost.querySelector('.apex-item-picker-search-submit');
     let selectedItem=initialItem?.id?initialItem:null;
     let searchVersion=0;
-    let page=1,itemSize=10,committed='',pendingSearch='';
+    let page=1,itemSize=10,applied=null,pendingSearch='';
     const pager=by('directPickerPager');
     const sizeLabel=document.createElement('label');
     sizeLabel.htmlFor='directPickerSize';
@@ -185,7 +186,7 @@
       e.preventDefault();
       itemSize=Math.min(100,Math.max(1,Math.floor(Number(sizeField.value)||10)));
       sizeField.value=String(itemSize);
-      runSearch(1,true);
+      runSearch(1);
     });
 
     const paintSelected=()=>{
@@ -201,12 +202,11 @@
       refresh();
     };
     let supplierSelector=null;
-    const runSearch=async(requestedPage=1,paging=false)=>{
-      if(!paging)committed=String(search.value||'').trim();
-      const q=committed;
+    const runSearch=async(requestedPage=1,submit=false)=>{
+      if(submit)applied={q:String(search.value||'').trim(),supplierId:String(supplierSelector?.getSelected()?.id||''),typeId:String(itemType.value||'')};
+      if(!applied)return;
       page=Math.max(1,Number(requestedPage||1));
-      const supplierId=String(supplierSelector?.getSelected()?.id||'');
-      const typeId=String(itemType.value||'');
+      const {q,supplierId,typeId}=applied;
       if(!q&&!supplierId&&!typeId){resetResultsToInitial();return;}
       const key=JSON.stringify([q,supplierId,typeId,page,itemSize]);
       if(pendingSearch===key)return;
@@ -244,7 +244,7 @@
           results.appendChild(button);
         }
         if(!results.children.length)results.innerHTML='<div class="transfer-selector-empty compact"><strong>No eligible items found.</strong><span>Try changing Supplier, Item Type or search.</span></div>';
-        core.applyPagination(data,{status,prev,next,pageLabel,pager,onPage:target=>runSearch(target,true),noun:'Items',emptyText:'No eligible items found.'});
+        core.applyPagination(data,{status,prev,next,pageLabel,pager,onPage:target=>runSearch(target),noun:'Items',emptyText:'No eligible items found.'});
         pager.append(sizeLabel);
         pager.hidden=!data.total;
         pager.querySelectorAll('button[data-page-boundary],button[data-page-number]').forEach(b=>b.id='directPickerPage-'+(b.dataset.pageBoundary||b.dataset.pageNumber));
@@ -257,7 +257,7 @@
       }finally{if(version===searchVersion)pendingSearch='';}
     };
     const resetResultsToInitial=()=>{
-      searchVersion++;pendingSearch='';committed='';
+      searchVersion++;pendingSearch='';applied=null;
       page=1;
       if(results){results.hidden=true;results.replaceChildren();}
       if(status)status.textContent='Use the filters or search above to find an item.';
@@ -269,13 +269,13 @@
       input:supplier,
       results:supplierResults,
       url:form.dataset.supplierLookupUrl,
-      onSelect:()=>{clearItem();resetResultsToInitial();if(status)status.textContent='Supplier selected. Press Search to load matching Items.';},
+      onSelect:()=>{clearItem();resetResultsToInitial();if(status)status.textContent='Supplier selected. Press Enter to load matching Items.';},
       onClear:()=>{clearItem();resetResultsToInitial();},
     });
-    search.addEventListener('input',()=>{status.textContent='Press Enter or Search to apply Item search.';});
-    search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();runSearch(1);}else if(event.key==='Escape'){results.hidden=true;}});
-    searchButton?.addEventListener('click',()=>runSearch(1));
-    itemType.addEventListener('change',()=>{clearItem();resetResultsToInitial();if(status)status.textContent=itemType.value?'Item Type selected. Press Search to load matching Items.':'Use the filters or search above to find an item.';});
+    search.addEventListener('input',()=>{status.textContent='Press Enter to apply Item search.';});
+    search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();runSearch(1,true);}else if(event.key==='Escape'){results.hidden=true;}});
+    searchButton?.addEventListener('click',()=>runSearch(1,true));
+    ApexEnter.bind(itemType,()=>runSearch(1,true));itemType.addEventListener('change',()=>{clearItem();resetResultsToInitial();if(status)status.textContent=itemType.value?'Item Type selected. Press Enter to load matching Items.':'Use the filters or search above to find an item.';});
     clear.addEventListener('click',()=>{
       supplierSelector?.clear({notify:false});
       itemType.value='';

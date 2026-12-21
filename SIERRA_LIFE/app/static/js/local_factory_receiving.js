@@ -4,9 +4,9 @@ const host=document.getElementById('localFactoryReceiving');if(!host)return;
 const warehouse=document.getElementById('localWarehouse'),box=document.getElementById('localReceivingMessage'),rows=document.getElementById('localReceivingRows');let busy=false,warehousePage=1,warehouseRequest=0;
 const show=(text,error=false)=>{box.hidden=false;box.textContent=text;box.className=`inline-message ${error?'is-error':'is-success'}`;};
 const qty=value=>{const raw=String(value??'').trim()||'0';if(!/^\d+$/.test(raw)||BigInt(raw)>9223372036854775807n)throw Error('Quantities must be whole nonnegative numbers.');return BigInt(raw);};
-async function findWarehouse(page=1){
+async function findWarehouse(page=1,q=document.getElementById('localWarehouseSearch').value.trim()){
  if(!warehouse)return;
- const q=document.getElementById('localWarehouseSearch').value.trim(),url=new URL(host.dataset.warehouseUrl,location.origin);
+ const url=new URL(host.dataset.warehouseUrl,location.origin);
  const token=++warehouseRequest;
  url.searchParams.set('q',q);url.searchParams.set('page',page);
  const before=warehouse.value;warehouse.disabled=true;
@@ -18,12 +18,12 @@ async function findWarehouse(page=1){
    for(const row of saved.results)warehouse.add(new Option(row.label,row.id));
    warehouse.disabled=true;
   }}):await live();
-  if(token!==warehouseRequest || q!==document.getElementById('localWarehouseSearch').value.trim())return;
+  if(token!==warehouseRequest)return;
   warehousePage=data.page;warehouse.replaceChildren(new Option('Select Warehouse',''));
   for(const row of data.results)warehouse.add(new Option(row.label,row.id));
   if([...warehouse.options].some(option=>option.value===before))warehouse.value=before;
   if(warehouse.value!==before)warehouse.dispatchEvent(new Event('change'));
-  window.ApexPagination.mount(document.getElementById('localWarehousePages'),{page:data.page,pages:data.pages,total:data.total,recordLabel:'Warehouses',onPageChange:findWarehouse});
+  window.ApexPagination.mount(document.getElementById('localWarehousePages'),{page:data.page,pages:data.pages,total:data.total,recordLabel:'Warehouses',onPageChange:target=>findWarehouse(target,q)});
  }catch(error){if(token!==warehouseRequest)return;warehouse.replaceChildren(new Option('Search again online',''));if(before)warehouse.dispatchEvent(new Event('change'));show(error.message,true);}
  finally{if(token===warehouseRequest)warehouse.disabled=false;}
 }

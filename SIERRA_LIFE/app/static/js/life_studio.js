@@ -508,7 +508,7 @@ function notify(t) {
 
 
 /* The line is the primary workspace. Queue, production and quality records use committed workspace data. */
-let line=1, panel='queue', sub='', qKey='', inspector=null,model=null,recordTick=null,transit=null, pickMode='add',picked=new Set(),query='',sortNew=false,filterStatus='',page=1,pageSize=10;
+let line=1, panel='queue', sub='', qKey='', inspector=null,model=null,recordTick=null,transit=null, pickMode='add',picked=new Set(),query='',lookupDraft='',sortNew=false,filterStatus='',page=1,pageSize=10;
 const tone=s=>s==='RUNNING'?'running':s==='PENDING'?'pending':s==='COMPLETED'?'completed':'cancelled';
 Object.assign(icons,{
  queue:'<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9h.2M7 15h.2M11 9h6m-6 6h6"/>',
@@ -552,13 +552,17 @@ function controlPanel(r,next){
   ${commands(r,next)}`:
   `<div class="cardLabel"><span class="eyebrow">Next in queue</span></div><div class="noOrder"><span>${icon('tray')}</span><h2>No orders queued</h2><p>Choose a sales order or Direct Production to reserve materials for ${esc(shortLine(line))}.</p></div><div class="operate"><button class="primary" data-pickmode="add">${icon('plus')} Add to production</button></div>`;
 }
-function resetPanel(key='queue'){panel=key;query='';page=1;sortNew=false;filterStatus=''}
+function resetPanel(key='queue'){panel=key;query=lookupDraft='';page=1;sortNew=false;filterStatus=''}
 function renderBench(){
  const tabs=[['queue','queue','Order queue',state.queueCount],['batches','layers','Batches',state.batchCount],['materials','cubes','Materials'],['history','history','Run history']];
  $('sections').innerHTML=tabs.map(([k,ic,l,n])=>`<button id="view-${k}" aria-pressed="${k===panel}" data-panel="${k}">${icon(ic)}${l}${n!=null?`<span class="counter">${n}</span>`:''}</button>`).join('');
- $('benchActions').innerHTML=`<label class="find">${icon('search')}<input type="search" id="lookup" value="${esc(query)}" placeholder="${panel==='queue'?'Search PO or product':panel==='batches'?'Search batches':panel==='materials'?'Search materials':'Search history'}" aria-label="Search current section"></label>
+ $('benchActions').innerHTML=`<label class="find">${icon('search')}<input type="search" id="lookup" value="${esc(lookupDraft)}" placeholder="${panel==='queue'?'Search PO or product':panel==='batches'?'Search batches':panel==='materials'?'Search materials':'Search history'} · Press Enter" aria-label="Search current section"></label>
   <button class="ico outline" id="reverse" title="Reverse display order" aria-label="Reverse display order" aria-pressed="${sortNew}">${icon('sort')}</button>`;
- $('lookup').oninput=e=>{query=e.target.value;page=1;searchLater()};
+ $('lookup').oninput=e=>{lookupDraft=e.target.value};
+ window.ApexEnter.bind($('lookup'),()=>{
+   query=$('lookup').value.trim();page=1;
+   if(panel==='materials')renderRows();else refresh();
+ });
  renderRows();
 }
 function renderRows(){
@@ -602,10 +606,12 @@ function openPicker(mode,choose=null){pickRows.clear();pickPage=1;
  text('pickLine',lineTitle(line)+'   /   '+(add?'Sales orders':'Queued orders'));
  text('pickTitle',add?'Add to production':'Start production');
  text('pickHint',add?'Select one or more POs to add to this line. Adding POs leaves any running or paused order unchanged.':'Select a production order to start or resume. Each order retains its previous batches and remaining quantity.');
- $('pickQuery').value='';choices();$('picker').showModal();$('picker').scrollTop=0
+ pickVersion++;candidates=[];pickQuery=$('pickQuery').value='';
+ $('choices').replaceChildren();$('pickSubmit').disabled=true;text('pickTotal','Press Enter to search');
+ $('picker').showModal();$('picker').scrollTop=0;$('pickQuery').focus()
 }
 function paintChoices(){
- const add=pickMode==='add',q=$('pickQuery').value.toLowerCase().trim();
+ const add=pickMode==='add',q=pickQuery.toLowerCase().trim();
  const rows=eligible();
  $('choices').innerHTML=rows.map(o=>`<label class="pickRow"><input type="${add?'checkbox':'radio'}" name="order-selection" value="${o.id}" ${picked.has(o.id)?'checked':''}>${packshot(o)}<span><b>${esc(o.item)}</b><small>${add?esc(o.child):idTitle(o)} &nbsp;·&nbsp; ${esc(o.customerRef)}</small></span><span><b>${nf(remaining(o))} ${outputUnit(o)}${o.started?' left':''}</b><small>${o.direct?esc(o.child):'Due '+dateShort(o.due)}</small></span></label>`).join('')||`<div class="none">${icon('tray')}${q?'No matching orders.':add?'All sample orders have been assigned.':'This queue is empty.'}</div>`;
  updateChoice()
@@ -1049,7 +1055,7 @@ $('tourPrev').onclick=()=>changeStage(stage-1);
 const menuItems=[['more','moreMenu']];
 function closeMenus(){for(const [trigger,menu] of menuItems){$(trigger).setAttribute('aria-expanded',false);$(menu).hidden=true}}
 function popMenu(id){const name=menuItems.find(([key])=>key===id)[1],off=$(name).hidden;closeMenus();if(off){$(name).hidden=false;$(id).setAttribute('aria-expanded','true')}}
-$('pickQuery').oninput=()=>{pickPage=1;choices()};
+window.ApexEnter.bind($('pickQuery'),()=>{pickQuery=$('pickQuery').value.trim();pickPage=1;choices()});
 $('choices').onchange=e=>{
  const id=e.target.value;
  if(pickMode==='start')picked.clear();
@@ -1057,7 +1063,8 @@ $('choices').onchange=e=>{
  updateChoice()
 };
 $('pickSubmit').onclick=useSelection;
-$('batchQuery').oninput=$('batchFilter').onchange=filterQuality;
+window.ApexEnter.bind($('batchQuery'),filterQuality);
+window.ApexEnter.bind($('batchFilter'),filterQuality);
 $('production-preview').addEventListener('close',()=>{
  if($('production-preview').open||qualityPage)return;
  inspector=null;recordTick=null;
@@ -1110,7 +1117,7 @@ dim.addEventListener?.('change',e=>{widePaused=e.matches||(!touring&&live()?.sta
 
 // Local view state is discarded on navigation. Issued lots, draft rows and clocks all come from Life.
 const config=root.dataset,manualUse=new Set(),pad=n=>String(n).padStart(2,'0'),pickRows=new Map();
-let state=JSON.parse($('studioData').textContent),busy=false,version=0,pickVersion=0,raf=0,delay,pickPage=1,candidates=[];
+let state=JSON.parse($('studioData').textContent),busy=false,version=0,pickVersion=0,raf=0,pickQuery='',pickPage=1,candidates=[];
 const lineTitle=i=>state.lines?.find(x=>x.id===i)?.name||'No assigned line',shortLine=lineTitle;
 const getOrder=id=>orders.find(o=>o.id===id),live=()=>state.focus&&isLive(state.focus)?state.focus:null;
 const queue=()=>[state.focus,state.next].filter(waiting),batchRows=()=>qAll(),qBatchKey=(o,b)=>b.id;
@@ -1178,22 +1185,21 @@ async function requestJSON(url,body){
  return data
 }
 function read(mode,params){return requestJSON(config.post+'/'+mode+'?'+new URLSearchParams(params))}
-function searchLater(){
- clearTimeout(delay);
- delay=setTimeout(()=>panel==='materials'?renderRows():refresh(),200)
+function filterQuality(){
+ if(qModal)return;
+ query=$('batchQuery').value.trim();filterStatus=$('batchFilter').value;page=1;refresh()
 }
-function filterQuality(){page=1;closeQualityAction();searchLater()}
 async function refresh(batchId){
  const stamp=++version,params={page,panel,q:query,reverse:sortNew?'1':'0'};
- if(qualityPage){params.q=$('batchQuery').value;params.filter=$('batchFilter').value;if(batchId)params.batch_id=batchId}
+ if(qualityPage){params.filter=filterStatus||'all';if(batchId)params.batch_id=batchId}
  else params.line_id=line;
  try{
   const data=await read(state.mode,params);
   if(stamp!==version)return;
   const focus=document.activeElement===$('lookup');
   state=data;render();
-  if(focus){$('lookup').focus();$('lookup').setSelectionRange(query.length,query.length)}
- }catch(e){notify(e.message)}
+  if(focus){$('lookup').focus();$('lookup').setSelectionRange(lookupDraft.length,lookupDraft.length)}
+ }catch(e){if(stamp===version)notify(e.message)}
 }
 function goPage(id){
  const url=new URL(id===false?config.floor:config.quality,location.href);
@@ -1203,7 +1209,7 @@ function goPage(id){
 }
 async function perform(url,body,ok,fail=notify){
  if(busy)return;
- busy=true;version++;clearTimeout(delay);root.setAttribute('aria-busy','true');
+ busy=true;version++;root.setAttribute('aria-busy','true');
  try{
   const saved=await requestJSON(url,body);
   await ok(saved)
@@ -1245,7 +1251,7 @@ $('saveDraft').onclick=()=>{
 async function choices(){
  const stamp=++pickVersion;$('pickSubmit').disabled=true;
  try{
-  const result=await read(pickMode==='add'?'eligible':'waiting',{line_id:line,q:$('pickQuery').value,page:pickPage});
+  const result=await read(pickMode==='add'?'eligible':'waiting',{line_id:line,q:pickQuery,page:pickPage});
   if(stamp!==pickVersion)return;
   candidates=result.rows.map(o=>({produced:0,loss:0,...o}));
   candidates.forEach(o=>pickRows.set(o.id,o));paintChoices();
@@ -1254,7 +1260,7 @@ async function choices(){
    const o=pickRows.get(row.querySelector('input').value);
    const detail=document.createElement('a');detail.textContent='Choose lots or partial quantity';detail.href=o.manual;row.children[2].append(detail)
   }
- }catch(e){notify(e.message)}
+ }catch(e){if(stamp===pickVersion)notify(e.message)}
 }
 function useSelection(){
  const chosen=[...picked].map(id=>pickRows.get(id));if(!chosen.length)return;

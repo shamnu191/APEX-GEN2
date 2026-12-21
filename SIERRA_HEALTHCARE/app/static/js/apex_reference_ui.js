@@ -31,13 +31,13 @@
       panel.hidden = false;
       input.setAttribute('aria-expanded', 'true');
     };
-    input.addEventListener('focus', show);
-    input.addEventListener('input', show);
+    ApexEnter.bind(input,show);
+    input.addEventListener('input', () => close(false));
     root.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); close(true); return; }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
-        if (panel.hidden) show();
+        if (panel.hidden) return;
         if (!visible.length) return;
         const current = visible.indexOf(document.activeElement);
         const next = event.key === 'ArrowDown' ? (current + 1) % visible.length : (current <= 0 ? visible.length - 1 : current - 1);
@@ -45,12 +45,12 @@
         visible[next].scrollIntoView({block: 'nearest'});
       } else if (event.key === 'Enter' && event.target === input) {
         event.preventDefault();
-        if (visible[0]) visible[0].click();
+        show();
       }
     });
     document.addEventListener('keydown', event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !document.querySelector('.erp-modal.open')) {
-        event.preventDefault(); input.focus(); show();
+        event.preventDefault(); input.focus();
       }
     });
     document.addEventListener('pointerdown', event => { if (!root.contains(event.target)) close(); }, {passive: true});

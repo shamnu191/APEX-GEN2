@@ -218,16 +218,58 @@ def _limits(b, asn, response):
         request_limit = response_requested_quantity(response.request_line)
         ceiling = min(ceiling, request_limit)
         minimum = max(minimum, response.delivered_coverage_qty)
-    return dict(minimum=str(minimum),maximum=str(max(0,ceiling)),issued=str(issued),
-                invoiced=str(invoiced),request_limit=str(request_limit) if response else None)
+    result = dict(minimum=str(minimum),maximum=str(max(0,ceiling)),issued=str(issued),
+                  invoiced=str(invoiced),request_limit=str(request_limit) if response else None)
+    if asn:
+        # Actual Sales PO remaining already deducts this booking. Only the
+        # amendment ceiling above credits its own contribution back once.
+        result['po_remaining'] = str(snap.canonical.remaining_qty)
+    return result
 
 
-def _stock(user, b, asn, lock, extra):
+def _asn_reservations(user, b, lock):
+    """Validate every active group without searching for replacement stock.
+
+    An ASN can have several incremental allocations. Preserve every source
+    identity, including any historical issue from the same receipt position.
+    """
+    active = b.active_batch_allocations
+    if not active:
+        return 0
+    require_action(user, 'allocate')
+    for group in active:
+        if group.item_id != b.item_id or group.operations_entry_id != b.operations_entry_id:
+            raise ValueError('Revise mixed or replacement stock through the original request.')
+        if group.allocated_qty != sum(p.allocated_qty for p in group.lines):
+            raise ValueError('The stock positions need reconciliation before editing.')
+    positions = [p for group in active for p in group.lines if remaining_allocation(p)]
+    if not positions:
+        return 0
+    if lock:
+        # Only the held receipts can be affected. Take the canonical receipt
+        # and position locks, in order, before reading the final identities.
+        from ..inventory.internal_movements import lock_inventory_receipts
+        receipts, sources = lock_inventory_receipts(p.inventory_receipt_id for p in positions)
+    else:
+        receipts = {p.inventory_receipt_id: p.inventory_receipt for p in positions}
+        ids = {p.inventory_allocation_id for p in positions}
+        sources = {row.id: row for row in db.session.scalars(select(InventoryReceiptLocation)
+                   .where(InventoryReceiptLocation.id.in_(ids)))}
+    allowed = getattr(user, 'warehouse_ids', None)
+    for p in positions:
+        src = sources.get(p.inventory_allocation_id)
+        if (src is None or src.receipt_id != p.inventory_receipt_id or src.location_id != p.location_id
+                or receipts[p.inventory_receipt_id].item_id != b.item_id):
+            raise ValueError('A reserved position changed. Review the exact receipt and location.')
+        if allowed is not None and p.location.warehouse_id not in allowed:
+            raise PermissionError('Your access must cover every currently reserved warehouse.')
+    return sum(remaining_allocation(p) for p in positions)
+
+
+def _stock(user, b, lock, extra):
     active = [g for g in b.batch_allocations if g.status=='ACTIVE']
     if len(active)>1 or any(g.item_id!=b.item_id for g in active):
         raise ValueError('Revise mixed or replacement stock through the original request.')
-    if active and asn:
-        require_action(user,'allocate')
     if not active:
         return [], None
     group=active[0]
@@ -280,8 +322,12 @@ def _stock(user, b, asn, lock, extra):
 def _load(user, booking_id, *, lock=False, extra=()):
     b, asn, parent, offer, response = _graph(user, booking_id, lock)
     limits = _limits(b,asn,response)
-    stock, group = _stock(user,b,asn,lock,extra)
-    allocated = sum(int(r['reserved']) for r in stock)
+    if asn:
+        stock, group = [], None
+        allocated = _asn_reservations(user, b, lock)
+    else:
+        stock, group = _stock(user,b,lock,extra)
+        allocated = sum(int(r['reserved']) for r in stock)
     required = int(b.booked_qty) - int(limits['issued'])
     if allocated > required:
         raise ValueError('Existing reservations exceed outstanding demand. Review the allocation first.')
@@ -333,6 +379,12 @@ def _validate(stock, quantity, changes):
         raise ValueError('Enter a different Booked Qty.')
     if not int(stock['minimum']) <= quantity <= int(stock['maximum']):
         raise ValueError(f"Booked Qty must be between {stock['minimum']} and {stock['maximum']}.")
+    if stock['asn'] is not None:
+        # The server resolves ASN ownership from the booking header. Never
+        # apply an old client's batch deltas or retain a partial reservation.
+        if changes['rows']:
+            raise ValueError('Reopen this ASN correction. Batch changes require a new allocation after confirming.')
+        return {}, 0
     reserved=int(stock['allocated'])
     positions={int(row['allocation_id']):row for row in stock['stock']}
     updates={}
@@ -446,6 +498,10 @@ def _apply(user, booking_id, body, *, reviewer=None, review_id=None):
     audit=dict(booking_id=str(b.id),po_line_id=str(b.operations_entry_id),before=b.booked_qty,after=quantity,
         allocated_before=int(stock['allocated']),allocated_after=allocated,reason=reason,
         positions=list(updates.values()),editor_id=str(user.id),request_id=str(parent.id) if parent else None)
+    if asn:
+        audit.update(asn_id=str(asn.id), issued=int(stock['issued']), released_qty=int(stock['allocated']),
+            positions=[dict(source, reserved=str(source['quantity']), after='0', released_qty=source['quantity'])
+                       for source in editor.sources(b) if source['status']=='ACTIVE'])
     if prior and not review_id:
         _finish(prior,user,'SUPERSEDED')
     if stock['direct']:
@@ -480,13 +536,20 @@ def _apply(user, booking_id, body, *, reviewer=None, review_id=None):
     old=b.booked_qty
     # Keep the existing denormalized balance in sync using the original
     # outstanding amount only. Protected and invoiced stock is never reissued.
+    if asn and (line.booked or 0) < old - b.delivered_coverage_qty:
+        raise ValueError('The Sales PO commitment changed. Review this booking before editing.')
     line.booked=max(0,(line.booked or 0)-(old-b.delivered_coverage_qty))+quantity-b.delivered_coverage_qty
     canonical.sync_operations_quantities(line)
     line.updated_at=original_date
     if response:
         record_revision(offer,'BEFORE_QTY_EDIT',actor.id,'Before booking quantity correction',
                         asn_header_id=asn.id if asn else None)
-    if group and updates and not allocated and not int(stock['issued']):
+    if asn:
+        # The status change releases only outstanding holds. Never zero
+        # allocation lines or change issued quantities and Transfer Out links.
+        if b.active_batch_allocations:
+            canonical.release_active_booking_allocation(booking=b, reason=reason, actor_id=actor.id)
+    elif group and updates and not allocated and not int(stock['issued']):
         # A partial booking can lose its final reservation. Preserve the old
         # allocation group for history instead of leaving a zero active group.
         canonical.release_active_booking_allocation(booking=b,reason=reason,actor_id=user.id)
@@ -507,6 +570,10 @@ def _apply(user, booking_id, body, *, reviewer=None, review_id=None):
     if asn:
         asn_service.audit(actor,asn,'booking_quantity_updated',{'booking_id':str(b.id),'qty':old},audit)
     _audit(actor,b,audit,'operations_booking_updated')
+    if asn:
+        return dict(pending=False, booking_id=str(b.id), asn_id=str(asn.id), qty=str(quantity),
+                    allocated='0', remaining=str(quantity-int(stock['issued'])), released=stock['allocated'],
+                    message='Booked Qty updated. Allocate the revised quantity before delivery.')
     return dict(pending=False,message='Booked Qty and reservations updated.')
 
 

@@ -164,10 +164,12 @@
     await loadStock({restoreLines});
   };
 
+  let replacementRequest=0;
   const runReplacementSearch = async () => {
+    const currentRequest=++replacementRequest;
     const query = replacementSearch.value.trim();
     if (!query) {
-      showError('Type a Replacement Item Name / Code, then press Enter or Search.');
+      showError('Type a Replacement Item Name / Code, then press Enter.');
       return;
     }
     replacementSearchButton.disabled = true;
@@ -176,6 +178,7 @@
       const url = new URL(app.dataset.itemUrl, location.origin);
       url.searchParams.set('q', query);
       const data = await api(url);
+      if(currentRequest!==replacementRequest)return;
       replacementResults.replaceChildren();
       const results = data.results || [];
       if (!results.length) {
@@ -193,9 +196,9 @@
       });
       replacementResults.hidden = false;
     } catch (error) {
-      showError(error.message);
+      if(currentRequest===replacementRequest)showError(error.message);
     } finally {
-      replacementSearchButton.disabled = false;
+      if(currentRequest===replacementRequest)replacementSearchButton.disabled = false;
     }
   };
   replacementSearchButton?.addEventListener('click', runReplacementSearch);

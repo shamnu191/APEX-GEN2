@@ -170,18 +170,18 @@
       setRule(button,state.itemLoading);container.append(button);
     });
   }
-  async function searchItems(page=1){
-    if(frozen()||state.itemLoading)return;
-    const query=$('whhCeliacItemSearch').value.trim();
-    if(!query){state.itemRows=[];state.itemSearched=false;$('whhCeliacItemPager').replaceChildren();renderItems();return;}
+  async function searchItems(page=1,query=state.itemQuery){
+    if(frozen())return;
+    if(!query){stopRead('item');state.itemQuery='';state.itemRows=[];state.itemSearched=false;$('whhCeliacItemPager').replaceChildren();renderItems();controls();return;}
     error();stopRead('item');const sequence=state.itemSequence,controller=new AbortController();
-    state.itemController=controller;state.itemLoading=true;state.itemQuery=query;state.itemPage=page;renderItems();controls();
+    state.itemController=controller;state.itemLoading=true;renderItems();controls();
     try{
       const data=await api('celiac/items?'+new URLSearchParams({q:query,page:String(page)}),null,controller);
       if(sequence!==state.itemSequence)return;
+      state.itemQuery=query;state.itemPage=page;
       state.itemRows=(data.rows||[]).map(row=>({...row,item_id:identity(row.item_id??row.id)}));state.itemSearched=true;
-      renderItems();pager('whhCeliacItemPager',data,searchItems,'whhCeliacItemPage');
-    }catch(e){if(sequence===state.itemSequence&&e.name!=='AbortError'){error(e.message);renderItems('Item search failed. Click Search to retry.');}}
+      renderItems();pager('whhCeliacItemPager',data,p=>searchItems(p),'whhCeliacItemPage');
+    }catch(e){if(sequence===state.itemSequence&&e.name!=='AbortError'){error(e.message);renderItems('Item search failed. Press Enter to retry.');}}
     finally{if(sequence===state.itemSequence){state.itemLoading=false;state.itemController=null;renderItems();controls();}}
   }
   function showCurrent(){
@@ -204,7 +204,7 @@
     showCurrent();renderItems();renderStock();renderCounter();
   }
   function choose(row){
-    clearCurrent();state.item={...row,item_id:identity(row.item_id)};showCurrent();error();$('whhCeliacRequired').focus();loadStock(1,true);
+    clearCurrent();state.item={...row,item_id:identity(row.item_id)};showCurrent();renderCounter();controls();error();$('whhCeliacRequired').focus();
   }
   async function loadStock(page=1,preview=false){
     if(frozen()||state.stockLoading)return;
@@ -357,16 +357,18 @@
     }
   });
   $('whhCeliacForm').onsubmit=event=>event.preventDefault();
-  $('whhCeliacItemSearchButton').onclick=()=>searchItems(1);
-  $('whhCeliacItemSearch').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();searchItems(1);}};
-  $('whhCeliacItemClearSearch').onclick=()=>{if(frozen())return;stopRead('item');state.itemRows=[];state.itemSearched=false;$('whhCeliacItemSearch').value='';$('whhCeliacItemPager').replaceChildren();renderItems();controls();};
+  $('whhCeliacItemSearchButton').hidden=true;
+  $('whhCeliacItemSearch').placeholder='Item name or code · Press Enter';
+  window.ApexEnter.bind($('whhCeliacItemSearch'),()=>searchItems(1,$('whhCeliacItemSearch').value.trim()));
+  $('whhCeliacItemClearSearch').onclick=()=>{if(frozen())return;stopRead('item');state.itemQuery='';state.itemRows=[];state.itemSearched=false;$('whhCeliacItemSearch').value='';$('whhCeliacItemPager').replaceChildren();renderItems();controls();};
   $('whhCeliacChangeItem').onclick=$('whhCeliacCancelEdit').onclick=()=>{if(frozen())return;clearCurrent();error();$('whhCeliacItemSearch').focus();};
   $('whhCeliacRequired').oninput=()=>{if(!frozen())recalculate();};
-  $('whhCeliacRequired').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();loadStock(1);}};
+  window.ApexEnter.bind($('whhCeliacRequired'),()=>loadStock(1));
+  window.ApexEnter.bind($('whhCeliacWarehouse'),()=>loadStock(1,!target()));
   $('whhCeliacWarehouse').onchange=()=>{
     if(state.groups.size||state.selected.size){$('whhCeliacWarehouse').value=state.warehouse;error('Keep one Warehouse per Holding. Remove prepared items and current selections before changing it.');return;}
     stopRead('stock');state.warehouse=$('whhCeliacWarehouse').value;state.rows=[];state.stockLoaded=false;state.available=null;
-    $('whhCeliacStockStep').hidden=true;$('whhCeliacPager').replaceChildren();renderStock();renderCounter();error();if(state.item)loadStock(1,true);
+    $('whhCeliacStockStep').hidden=true;$('whhCeliacPager').replaceChildren();renderStock();renderCounter();error();
   };
   $('whhCeliacShowStock').onclick=()=>loadStock(1);
   $('whhCeliacStockRetry').onclick=()=>loadStock(state.stockPage);

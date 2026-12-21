@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from flask import abort, g, has_request_context
+from flask import abort, g, has_request_context, request
 from sqlalchemy import and_, exists, false, func, or_, select
 from sqlalchemy.orm import aliased, selectinload
 
@@ -60,12 +60,17 @@ def scope_for_user(user) -> SalesScope:
         return SalesScope("SALES_DISABLED", None, int(user.id), ())
     if profile.sales_role == "SALESMAN":
         return SalesScope("SALES", "SALESMAN", int(user.id), ())
+    reports = request.environ.get("apex.quick_jump.sales_reports") if has_request_context() else None
+    if reports is not None and int(user.id) in reports:
+        return SalesScope("SALES", "SUPERVISOR", int(user.id), reports[int(user.id)])
     ids = tuple(int(value) for value in db.session.execute(
         select(SalesProfile.user_id).where(
             SalesProfile.sales_role == "SALESMAN",
             SalesProfile.supervisor_user_id == int(user.id),
         ).order_by(SalesProfile.user_id)
     ).scalars())
+    if reports is not None:
+        reports[int(user.id)] = ids
     return SalesScope("SALES", "SUPERVISOR", int(user.id), ids)
 
 

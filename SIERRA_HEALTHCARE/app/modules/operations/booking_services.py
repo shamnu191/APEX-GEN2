@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Iterable
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.exc import IntegrityError
 
@@ -892,6 +892,12 @@ def allocate_booking_stock(
         if active_source_ids.intersection(source_id for source_id, _ in parsed):
             raise BookingValidationError('This stock source is already allocated to this ASN line. Edit its existing allocation instead of adding it again.')
         already = sum(int(row.allocated_qty) for row in existing_rows if row.status in ('ACTIVE','CONSUMED'))
+        # A released ASN group no longer holds stock, but its posted issues
+        # remain fulfilled. Never reserve that part of the revised quantity again.
+        released = [row.id for row in existing_rows if row.status == 'RELEASED']
+        if released and booking.delivered_coverage_qty:
+            already += int(db.session.scalar(select(func.sum(OperationsBatchAllocationLine.issued_qty))
+                .where(OperationsBatchAllocationLine.allocation_id.in_(released))) or 0)
         proposed = sum(qty for _, qty in parsed)
         if proposed <= 0 or proposed + already > physical_qty:
             raise BookingValidationError('Allocation exceeds the remaining booked quantity.')

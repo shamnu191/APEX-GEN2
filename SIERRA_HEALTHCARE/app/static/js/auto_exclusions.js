@@ -1,7 +1,8 @@
 /* 0187: one canonical Sales PO, deliberate whole/line scope; no stock writes. */
 (() => {
   'use strict';
-  const root = document.getElementById('aaExcludedWorkspace'); if (!root) return;
+  const root = document.getElementById('aaExcludedWorkspace'); if (!root || root.dataset.exclusionsBound) return;
+  root.dataset.exclusionsBound = '1';
   const $ = id => document.getElementById(id), esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const base = root.dataset.api, csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
   const mayEdit = root.dataset.canEdit === '1';
@@ -78,9 +79,9 @@
   }
   function close() {if(saving)return;++lineVersion;++searchVersion;$('excludedDialog').close();}
   $('excludedSearch').addEventListener('submit',e=>{e.preventDefault();appliedSearch=$('excludedQ').value.trim();page=1;load();});
-  $('excludedAdd')?.addEventListener('click',()=>{po=null;selected=new Set();candidatePage=1;candidateSearch='';$('excludedCandidateQ').value='';$('excludedReason').value='';$('excludedStepOne').hidden=false;$('excludedStepTwo').hidden=true;$('excludedSave').disabled=true;error('');$('excludedDialog').showModal();searchCandidates();});
-  $('excludedCandidateSearch').addEventListener('click',()=>{candidateSearch=$('excludedCandidateQ').value.trim();candidatePage=1;searchCandidates();});
-  $('excludedCandidateQ').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('excludedCandidateSearch').click();}});
+  $('excludedAdd')?.addEventListener('click',()=>{po=null;selected=new Set();candidatePage=1;candidateSearch='';$('excludedCandidateQ').value='';$('excludedReason').value='';$('excludedStepOne').hidden=false;$('excludedStepTwo').hidden=true;$('excludedSave').disabled=true;error('');++searchVersion;++lineVersion;$('excludedCandidates').replaceChildren();$('excludedCandidatePager').replaceChildren();$('excludedDialog').showModal();$('excludedCandidateQ').focus();});
+  window.ApexEnter.bind($('excludedCandidateQ'),()=>{candidateSearch=$('excludedCandidateQ').value.trim();candidatePage=1;searchCandidates();});
+  window.ApexEnter.bind($('excludedQ'),()=>$('excludedSearch').requestSubmit());
   $('excludedCandidates').addEventListener('click',e=>{const b=e.target.closest('[data-candidate]');if(b)selectPO(b.dataset.candidate);});
   $('excludedChangePO').addEventListener('click',()=>{++lineVersion;po=null;selected.clear();$('excludedStepTwo').hidden=true;$('excludedStepOne').hidden=false;$('excludedSave').disabled=true;error('');});
   document.querySelectorAll('input[name="excludedScope"]').forEach(input=>input.addEventListener('change',()=>{$('excludedConversion').checked=false;updateScope();}));

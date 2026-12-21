@@ -58,8 +58,10 @@
     $('openingCorrectionAck').checked = false; $('openingRowReason').value = '';
     message('', false, true); dialog.showModal(); await loadInvoices();
   }
+  let appliedOpening=null;
   async function findOpenings() {
-    const params = new URLSearchParams({po: $('openingFindPo').value.trim(), line: $('openingFindLine').value.trim(), page: String(searchPage), per_page: '50'});
+    if(!appliedOpening)return;
+    const params = new URLSearchParams({...appliedOpening, page: String(searchPage), per_page: '50'});
     const data = await api('/openings?' + params); searchPages = data.pages || 1; searchPage = data.page || 1;
     $('openingExistingRows').replaceChildren();
     for (const row of data.rows || []) {
@@ -76,7 +78,7 @@
     $('openingBusinessReview').hidden = !$('openingBusinessReview').hidden;
     $('openingBusinessReviewToggle').setAttribute('aria-expanded', String(!$('openingBusinessReview').hidden));
   });
-  $('openingFind').addEventListener('submit', event => { event.preventDefault(); searchPage = 1; task(findOpenings); });
+  $('openingFind').addEventListener('submit', event => { event.preventDefault(); appliedOpening={po:$('openingFindPo').value.trim(),line:$('openingFindLine').value.trim()}; searchPage = 1; task(findOpenings); });
   for (const [id, delta] of [['openingFindPrev', -1], ['openingFindNext', 1]]) $(id).addEventListener('click', () => task(async () => { searchPage += delta; await findOpenings(); }));
   for (const [id, delta] of [['openingInvoicePrev', -1], ['openingInvoiceNext', 1]]) $(id).addEventListener('click', () => task(async () => { invoicePage += delta; await loadInvoices(); }, true));
   $('openingCorrect').addEventListener('click', async () => {

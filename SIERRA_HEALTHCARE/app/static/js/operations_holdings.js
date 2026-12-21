@@ -120,15 +120,22 @@
       for (const item of items) {
         const chip=node('span',null,'osh-chip'+(item.item_id===state.current?' is-current':''));
         chip.append(button(`${title(item)} · ${complete(item)?'Ready':'Incomplete'}`,() => run(async()=>{state.current=item.item_id;await showQuantity(true);}),'') );
-        chip.append(button('×',() => run(async()=>{state.items.delete(item.item_id);if(state.current===item.item_id){state.current=null;step(1);await loadItems(1);}prepared();saveDraft();}),'osh-remove-item'));
+        chip.append(button('×',() => run(async()=>{state.items.delete(item.item_id);if(state.current===item.item_id){state.current=null;step(1);resetItems();}prepared();saveDraft();}),'osh-remove-item'));
         chip.lastChild.setAttribute('aria-label',`Remove Item ${title(item)}`); $('oshItemChips').append(chip);
       }
     }
-    async function loadItems(page=1) {
-      const epoch=++state.searchEpoch, query=new URLSearchParams({q:$('oshItemSearch').value,page});
+    let itemQuery='';
+    function resetItems(){
+      state.searchEpoch++;itemQuery='';$('oshItemSearch').value='';
+      $('oshItems').replaceChildren();$('oshItemsPager').replaceChildren();
+      const tr=node('tr');cell(tr,'Press Enter to search items.').colSpan=4;$('oshItems').append(tr);
+    }
+    async function loadItems(page=1,term=itemQuery) {
+      const epoch=++state.searchEpoch, query=new URLSearchParams({q:term,page});
       if(state.warehouse) query.set('warehouse_id',state.warehouse);
       const data=await api('/items?'+query);
       if(epoch!==state.searchEpoch || state.step!==1) return;
+      itemQuery=term;
       $('oshItems').replaceChildren();
       for(const row of data.rows) {
         const tr=node('tr');tr.classList.toggle('is-selected',state.items.has(row.item_id)); const name=node('span',title(row),'osh-item-title');name.title=title(row);cell(tr,name,'osh-item-name'); cell(tr,row.nupco_code,'osh-nupco');cell(tr,fmt(row.available_qty),'osh-number');
@@ -237,11 +244,11 @@
       if(!data.rows.length){const tr=node('tr');const c=cell(tr,'No eligible Inventory available for this Item in the selected Warehouse.');c.colSpan=8;$('oshSources').append(tr);}
       pager('oshSourcesPager',data,p=>run(()=>loadSources(p)));counters();
     }
-    async function showStock() {
+    async function showStock(review=true) {
       const item=current();$('oshStockItem').textContent=title(item);$('oshStockNupco').textContent=`NUPCO ${item.nupco_code} · ${item.uom}`;
       $('oshEditRequired').value=item.required;$('oshWarehouse').value=state.warehouse;step(3);showSelected();counters();
       $('oshSources').replaceChildren();$('oshSourcesPager').replaceChildren();
-      if(state.warehouse)await loadSources(1);else{const tr=node('tr');cell(tr,'Select a source Warehouse to see eligible stock.').colSpan=8;$('oshSources').append(tr);}
+      if(state.warehouse&&review)await loadSources(1);else{const tr=node('tr');cell(tr,'Select a source Warehouse and press Enter to see eligible stock.').colSpan=8;$('oshSources').append(tr);}
     }
     function review() {
       $('oshReviewItems').replaceChildren();$('oshReviewWarehouse').textContent=`Warehouse: ${$('oshWarehouse').selectedOptions[0]?.textContent || ''}`;
@@ -264,19 +271,21 @@
       }catch(e){if(e.notApplied){store('pending-create',null);state.pending=null;}error(e);}
       finally{disabled(false);}
     }
-    $('oshItemSearchForm').onsubmit=e=>{e.preventDefault();run(()=>loadItems(1));};
-    $('oshBackItems').onclick=()=>run(async()=>{step(1);await loadItems(1);});
+    $('oshItemSearchForm').onsubmit=e=>{e.preventDefault();run(()=>loadItems(1,$('oshItemSearch').value.trim()));};
+    window.ApexEnter.bind($('oshItemSearch'),()=>$('oshItemSearchForm').requestSubmit());
+    window.ApexEnter.bind($('oshWarehouse'),()=>run(()=>loadSources(1)));
+    $('oshBackItems').onclick=()=>run(async()=>{step(1);resetItems();});
     $('oshQuantityForm').onsubmit=e=>{e.preventDefault();run(async()=>{const item=current(),qty=digits($('oshRequired').value),limit=available(item);
       if(limit===null||qty>limit)throw Error('Qty to Hold exceeds eligible stock. Review the available quantity.');
       item.required=qty.toString();await showStock();});};
     $('oshEditRequired').oninput=()=>{if(state.busy||state.pending)return;current().required=$('oshEditRequired').value.trim();counters();};
-    $('oshWarehouse').onchange=()=>run(async()=>{if(selectionsExist()){$('oshWarehouse').value=state.warehouse;throw new Error('Clear selected stock before changing the Holding Warehouse.');}state.warehouse=$('oshWarehouse').value;for(const item of state.items.values())item.source_available=null;await showStock();});
+    $('oshWarehouse').onchange=()=>run(async()=>{if(selectionsExist()){$('oshWarehouse').value=state.warehouse;throw new Error('Clear selected stock before changing the Holding Warehouse.');}state.warehouse=$('oshWarehouse').value;for(const item of state.items.values())item.source_available=null;await showStock(false);});
     $('oshBackQuantity').onclick=()=>run(async()=>showQuantity());
     $('oshAuto').onclick=()=>run(async()=>{const item=current(),data=await api('/proposal',{warehouse_id:state.warehouse,item_id:item.item_id,required_qty:target(item).toString()});
       item.sources=new Map(data.rows.map(row=>[row.allocation_id,row]));item.source_available=data.available_qty;showSelected();counters();await loadSources(1);if(data.message)message('oshNotice',data.message);});
     $('oshRefresh').onclick=()=>run(async()=>{await loadSources(state.sourcePage);await api('/check',payload(current()));});
     $('oshClear').onclick=()=>run(async()=>{current().sources.clear();showSelected();counters();if(state.warehouse)await loadSources(state.sourcePage);});
-    $('oshAddItem').onclick=()=>run(async()=>{await api('/check',{...payload(current()),complete:true});state.current=null;step(1);prepared();$('oshItemSearch').value='';await loadItems(1);});
+    $('oshAddItem').onclick=()=>run(async()=>{await api('/check',{...payload(current()),complete:true});state.current=null;step(1);prepared();resetItems();});
     $('oshReview').onclick=()=>run(async()=>{if(![...state.items.values()].every(complete))throw new Error('Fully select every prepared Item before review. Use the Item buttons above to complete or remove an Item.');await api('/check',{...payload(),complete:true});review();});
     $('oshBackStock').onclick=()=>run(()=>showStock());
     $('oshHeldFor').oninput=saveDraft;$('oshRemarks').oninput=saveDraft;
@@ -293,8 +302,8 @@
       if(saved){state.items=new Map(saved.items.map(item=>[item.item_id,{...item,sources:new Map(item.sources.map(row=>[row.allocation_id,row]))}]));state.current=saved.current;state.warehouse=saved.warehouse||'';$('oshHeldFor').value=saved.held_for||'';$('oshRemarks').value=saved.remarks||'';}
       state.pending=read('pending-create');
       if(state.pending){prepared();disabled(false);message('oshNotice','Retry the saved confirmation to check whether this Holding was already created.');}
-      else if(current()){run(async()=>{try{target(current());await showStock();}catch(_){await showQuantity(true);}});}
-      else {step(1);prepared();run(()=>loadItems(1));}
+      else if(current()){run(async()=>{try{target(current());await showStock(false);}catch(_){await showQuantity(true);}});}
+      else {step(1);prepared();resetItems();}
     }catch(e){$('oshWizard').disabled=true;error(new Error('The saved draft could not be read. Keep this page open and check browser storage before confirming a Holding.'));}
   }
   function initDetail() {
@@ -315,7 +324,7 @@
         const chosen=node('select');chosen.setAttribute('aria-label',`Return location ${line.batch} ${pos.id}`);const opt=node('option',pos.return_location||line.original_location);opt.value=pos.return_location_id||line.original_location_id;chosen.append(opt);
         if(action==='transfer'||holding.reservation_mode==='IN_PLACE')cell(tr,holding.reservation_mode==='IN_PLACE'?'Stays in current location':'—');else{
           const search=node('input');search.type='search';search.placeholder='Find another return location';search.setAttribute('aria-label',`Find return location ${pos.id}`);let seq=0,timer;
-          search.oninput=()=>{clearTimeout(timer);const requestId=++seq;timer=setTimeout(async()=>{try{const data=await api(`/${holding.id}/return-locations?q=`+encodeURIComponent(search.value));if(requestId!==seq)return;const selected=chosen.value;for(const row of data.rows){if(![...chosen.options].some(o=>o.value===row.id)){const o=node('option',row.label);o.value=row.id;chosen.append(o);}}chosen.value=selected;}catch(e){error(e);}},250);};destination.append(chosen,search);cell(tr,destination);}
+          search.oninput=()=>{++seq;};ApexEnter.bind(search,async()=>{const requestId=++seq;try{const data=await api(`/${holding.id}/return-locations?q=`+encodeURIComponent(search.value));if(requestId!==seq)return;const selected=chosen.value;for(const row of data.rows){if(![...chosen.options].some(o=>o.value===row.id)){const o=node('option',row.label);o.value=row.id;chosen.append(o);}}chosen.value=selected;}catch(e){if(requestId===seq)error(e);}});destination.append(chosen,search);cell(tr,destination);}
         cell(tr,fmt(pos.quantity),'osh-number');const qty=quantityInput(action==='cancel'?pos.quantity:'',`Action Quantity ${line.batch} ${pos.id}`);qty.disabled=action==='cancel';cell(tr,qty,'osh-number');$('oshActionRows').append(tr);actionRows.push({line,pos,qty,chosen});}
       $('oshAction').scrollIntoView({block:'start',behavior:'smooth'});
     }

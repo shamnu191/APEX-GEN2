@@ -1,0 +1,24 @@
+/* Keep the native form association and existing application IDs. */
+html body :is(button,input)[data-enter-action] { display: none !important; }
+[data-enter-hint] {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--apex-text-secondary,currentColor);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.35;
+  align-self: center;
+  font-weight: 500;
+}
+#apexJumpPopover [data-enter-hint] { max-width: 75px; }
+
+
+[data-facet-enter] {
+  align-self: center;
+  font-size: 11px;
+  color: inherit;
+  opacity: .82;
+  white-space: nowrap;
+  max-width: 100%;
+}
+[data-facet-enter]:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

@@ -2,7 +2,8 @@
   'use strict';
   const form=document.getElementById('transferOutForm');
   const panel=document.getElementById('transferReplacementPairStep');
-  if(!form||!panel)return;
+  if(!form||!panel||panel.dataset.pairSearchBound==='true')return;
+  panel.dataset.pairSearchBound='true';
 
   const details=document.getElementById('transferWorkflowStep1');
   const detailsContinue=document.getElementById('transferDetailsContinue');
@@ -178,17 +179,23 @@
     renderBatches(group,child);renderLocations(group,child);syncSummary(group,child);refreshConfirm();
   }
 
-  async function searchItems(group,kind,child=null,page=null){
+  async function searchItems(group,kind,child=null,page=null,apply=false){
     const groupNode=groupList.querySelector(`[data-group-id="${group.uid}"]`),scope=kind==='original'?groupNode:childNode(group,child);
     if(!scope)return;
     const state=kind==='original'?group:child;
-    const search=scope.querySelector(`[data-${kind}-search]`),results=scope.querySelector(`[data-${kind}-results]`),itemTypeId=Number(scope.querySelector(`[data-${kind}-item-type]`)?.value||0);
+    const search=scope.querySelector(`[data-${kind}-search]`),results=scope.querySelector(`[data-${kind}-results]`);
     const status=scope.querySelector(`[data-${kind}-search-status]`),prev=scope.querySelector(`[data-${kind}-prev]`),next=scope.querySelector(`[data-${kind}-next]`),pageLabel=scope.querySelector(`[data-${kind}-page-label]`),pager=scope.querySelector(`[data-${kind}-pager]`);
     const requestedPage=Math.max(1,Number(page||state?._pickerPage||1));
-    const q=String(search?.value||'').trim();
-    const supplierId=kind==='original'?Number(group.original_supplier_id||0):Number(child?.supplier_id||0);
+    const criteria = apply ? {
+      q: String(search?.value || '').trim(),
+      itemTypeId: scope.querySelector('[data-' + kind + '-item-type]')?.value || '',
+      supplierId: kind === 'original' ? group.original_supplier_id : child?.supplier_id,
+    } : state._pickerApplied;
+    if (!criteria) return;
+    const {q, itemTypeId, supplierId} = criteria;
+    const turn = state._pickerTurn = (state._pickerTurn || 0) + 1;
     const hasCriteria=qtyCore?.hasCommittedItemCriteria?qtyCore.hasCommittedItemCriteria({q,supplierId,itemTypeId}):Boolean(q||supplierId>0||itemTypeId>0);
-    if(!hasCriteria){state._pickerPage=1;if(qtyCore?.setInitialItemSearchState)qtyCore.setInitialItemSearchState({results,status,pager,prev,next,pageLabel});else{results.hidden=false;results.innerHTML='<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div>';if(status)status.textContent='Search by Supplier, Item Type or Item to view eligible stock.';if(pager)pager.hidden=true;}return;}
+    if(!hasCriteria){state._pickerApplied=null;state._pickerPage=1;if(qtyCore?.setInitialItemSearchState)qtyCore.setInitialItemSearchState({results,status,pager,prev,next,pageLabel});else{results.hidden=false;results.innerHTML='<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div>';if(status)status.textContent='Search by Supplier, Item Type or Item to view eligible stock.';if(pager)pager.hidden=true;}return;}
     showMessage('');
     if(status)status.textContent='Loading Items…';
     if(pager)pager.hidden=true;
@@ -208,6 +215,8 @@
         group.replacements.filter(other=>other!==child&&other.replacement_item_id).forEach(other=>url.searchParams.append('exclude_item_id',other.replacement_item_id));
       }
       const data=await fetchJson(url);
+      if(turn!==state._pickerTurn||!scope.isConnected)return;
+      state._pickerApplied=criteria;
       state._pickerPage=Math.max(1,Number(data.page||requestedPage));
       results.replaceChildren();
       for(const item of data.results||[]){
@@ -224,6 +233,7 @@
         if(status)status.textContent=Number(data.total||0)?`Showing ${data.start}–${data.end} of ${data.total} Items`:'No eligible items found.';
       }
     }catch(error){
+      if(turn!==state._pickerTurn||!scope.isConnected)return;
       results.innerHTML=`<div class="transfer-selector-empty compact"><strong>Item search failed.</strong><span>${esc(error.message)}</span></div>`;
       if(status)status.textContent='Item search failed.';
       if(prev)prev.disabled=true;if(next)next.disabled=true;
@@ -234,11 +244,14 @@
   function bindSearch(group,scope,kind,child=null){
     const state=kind==='original'?group:child;
     const search=scope.querySelector(`[data-${kind}-search]`),results=scope.querySelector(`[data-${kind}-results]`),status=scope.querySelector(`[data-${kind}-search-status]`);
-    const runFirst=()=>{state._pickerPage=1;searchItems(group,kind,child,1);};
-    search?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();runFirst();}else if(e.key==='Escape'){results.hidden=true;}});
-    search?.addEventListener('input',()=>{if(status)status.textContent='Press Enter or Search to apply Item search.';});
-    scope.querySelector('.apex-item-picker-search-submit')?.addEventListener('click',runFirst);
-    scope.querySelector(`[data-${kind}-item-type]`)?.addEventListener('change',runFirst);
+    const runFirst=()=>searchItems(group,kind,child,1,true);
+    const draft=()=>{ if(status)status.textContent='Press Enter to search'; };
+    const type=scope.querySelector('[data-' + kind + '-item-type]');
+    ApexEnter.bind(search,runFirst);
+    ApexEnter.bind(type,runFirst);
+    search?.addEventListener('keydown',event=>{if(event.key==='Escape')results.hidden=true;});
+    search?.addEventListener('input',draft);
+    type?.addEventListener('change',draft);
     const supplierInput=scope.querySelector(`[data-${kind}-supplier]`),supplierResults=scope.querySelector(`[data-${kind}-supplier-results]`),supplierStatus=scope.querySelector(`[data-${kind}-supplier-status]`);
     if(qtyCore?.bindCommittedSupplierSelector&&supplierInput&&supplierResults){
       const selector=qtyCore.bindCommittedSupplierSelector({
@@ -246,8 +259,8 @@
         results:supplierResults,
         status:supplierStatus,
         url:kind==='original'?(originalSupplierUrl||supplierUrl):supplierUrl,
-        onSelect:selected=>{if(kind==='original'){group.original_supplier_id=Number(selected.id);group.original_supplier_name=selected.name;}else{child.supplier_id=Number(selected.id);child.supplier_name=selected.name;}showMessage('');runFirst();},
-        onClear:(_previous,meta)=>{if(kind==='original'){group.original_supplier_id=0;group.original_supplier_name='';}else{child.supplier_id=0;child.supplier_name='';}if(meta?.commit)runFirst();},
+        onSelect:selected=>{if(kind==='original'){group.original_supplier_id=Number(selected.id);group.original_supplier_name=selected.name;}else{child.supplier_id=Number(selected.id);child.supplier_name=selected.name;}showMessage('');draft();search?.focus();},
+        onClear:(_previous,meta)=>{if(kind==='original'){group.original_supplier_id=0;group.original_supplier_name='';}else{child.supplier_id=0;child.supplier_name='';}draft();},
       });
       if(kind==='original'){
         group._originalSupplierSelector=selector;

@@ -1,6 +1,13 @@
 (() => {
   'use strict';
   const {config,$,esc,quantity,amount,date,error,url,api,key,facts,table,pager}=window.DN;
+  if ($('dnEditor').dataset.editorBound) return;
+  $('dnEditor').dataset.editorBound = 'true';
+  for (const name of ['dnPoQuery', 'dnItemQuery', 'dnPoItemQuery']) {
+    const field=$(name);
+    if(field)field.placeholder='Press Enter to search · '+field.placeholder;
+  }
+  let appliedPo = '', appliedItem = '', appliedPoLine = '';
   const amending=config.mode==='amend';
   const note=config.note||{};
   let selectedPo=note.operations_order_id?String(note.operations_order_id):null;
@@ -71,37 +78,43 @@
       for(const [id,value] of [['dnCustomer',source.customer_name],['dnFacility',source.facility_name],['dnArea',source.area],['dnCity',source.city],['dnDestination',source.destination]])$(id).value=value||'';
     }
   }
-  async function searchPo(page=1){
+  async function searchPo(page=1,query=appliedPo){
     poPage=page;const sequence=++poSequence;$('dnSearchPo').disabled=true;
     try{
-      const data=await api(config.urls.orders+'?'+new URLSearchParams({q:$('dnPoQuery').value,page:String(page),per_page:String(poSize)}));
+      const data=await api(config.urls.orders+'?'+new URLSearchParams({q:query,page:String(page),per_page:String(poSize)}));
       if(sequence!==poSequence)return;
+      appliedPo=query;
+
       $('dnPoResults').innerHTML=(data.results||[]).map(row=>`<button id="dnChoosePo-${esc(row.id)}" type="button" data-po-id="${esc(row.id)}" data-po-text="${esc(row.po_number||row.text)}">${esc(row.po_number||row.text)}${row.facility_name?`<small>${esc(row.facility_name)}</small>`:''}</button>`).join('')||'<p class="dn-help">No eligible Sales PO was found.</p>';
       $('dnPoPagination').innerHTML=pager('dnPoPager',data,poSize);
-    }catch(exc){error('dnEditorError',exc);}finally{$('dnSearchPo').disabled=amending;}
+    }catch(exc){if(sequence===poSequence)error('dnEditorError',exc);}finally{$('dnSearchPo').disabled=amending;}
   }
-  async function loadPo(page=1){
+  async function loadPo(page=1,query=appliedPoLine){
     if(!selectedPo)return;sourcePage=page;const sequence=++lineSequence;
     $('dnSourceItems').innerHTML=window.ApexModuleLoading?.localCard('PO Items',true).outerHTML || '<p class="dn-empty">Loading PO items…</p>';
     try{
-      const params=new URLSearchParams({q:$('dnPoItemQuery').value,page:String(page),per_page:String(sourceSize)});
+      const params=new URLSearchParams({q:query,page:String(page),per_page:String(sourceSize)});
       if(bookingId)params.set('booking_header_id',bookingId);
       const data=await api(url('order_lines',selectedPo)+'?'+params);
       if(sequence!==lineSequence)return;
+      appliedPoLine=query;
+
       renderSources(data.results||[]);applyMetadata(data);
       $('dnSourcePagination').innerHTML=pager('dnItemsPager',data,sourceSize);
       const bookings=data.bookings||[];$('dnBookingLabel').hidden=!bookings.length;
       $('dnBooking').innerHTML='<option value="">No existing booking</option>'+bookings.map(row=>`<option value="${esc(row.id)}" ${String(row.id)===bookingId?'selected':''}>${esc(row.reference)}</option>`).join('');
       $('dnBooking').disabled=amending;
-    }catch(exc){error('dnEditorError',exc);}
+    }catch(exc){if(sequence===lineSequence)error('dnEditorError',exc);}
   }
-  async function searchItems(page=1){
+  async function searchItems(page=1,query=appliedItem){
     sourcePage=page;const sequence=++itemSequence;$('dnSearchItems').disabled=true;
     $('dnSourceItems').innerHTML=window.ApexModuleLoading?.localCard('Item Master',true).outerHTML || '<p class="dn-empty">Loading Item Master…</p>';
     try{
-      const data=await api(config.urls.items+'?'+new URLSearchParams({q:$('dnItemQuery').value,page:String(page),per_page:String(sourceSize)}));
-      if(sequence!==itemSequence)return;renderSources(data.results||[]);$('dnSourcePagination').innerHTML=pager('dnItemsPager',data,sourceSize);
-    }catch(exc){error('dnEditorError',exc);}finally{$('dnSearchItems').disabled=false;}
+      const data=await api(config.urls.items+'?'+new URLSearchParams({q:query,page:String(page),per_page:String(sourceSize)}));
+      if(sequence!==itemSequence)return;
+      appliedItem=query;
+      renderSources(data.results||[]);$('dnSourcePagination').innerHTML=pager('dnItemsPager',data,sourceSize);
+    }catch(exc){if(sequence===itemSequence)error('dnEditorError',exc);}finally{$('dnSearchItems').disabled=false;}
   }
   function setupItems(){
     const withPo=mode()==='WITH_PO';
@@ -113,7 +126,8 @@
     $('dnPoMetadata').hidden=!withPo||!selectedPo;
     $('dnItemsInstruction').textContent=withPo?'Choose a Sales PO, then add the required quantities.':'Enter the delivery details and add products from Item Master.';
     if(amending){$('dnPoQuery').disabled=true;$('dnSearchPo').disabled=true;}
-    if(withPo&&selectedPo)void loadPo(sourcePage);else if(!withPo)void searchItems(sourcePage);
+    if(withPo&&selectedPo&&amending)void loadPo(sourcePage);
+    if(!withPo&&!sources.size)$('dnSourceItems').innerHTML='<p class="dn-empty">Press Enter to search</p>';
     renderAdded();
   }
   async function chooseMode(value){
@@ -122,6 +136,8 @@
       if(lines.size&&!(await window.erpDiscard('Changing the creation method clears the items added to this unsaved Delivery Note. Continue?'))){
         $(selectedMode==='WITH_PO'?'dnWithPo':'dnWithoutPo').checked=true;return;
       }
+      ++poSequence;++itemSequence;++lineSequence;
+      appliedPo=appliedItem=appliedPoLine='';
       lines.clear();editing.clear();sources.clear();selectedPo=null;poMetadata=null;poText='';bookingId=null;
       $('dnChosenPo').textContent='';$('dnPoResults').innerHTML='';$('dnPoPagination').innerHTML='';$('dnSourceItems').innerHTML='<p class="dn-empty">Select a Sales PO to view its eligible items.</p>';$('dnSourcePagination').innerHTML='';
       if(value==='WITHOUT_PO')for(const id of ['dnCustomer','dnFacility','dnCity','dnArea','dnDestination'])$(id).value='';
@@ -141,24 +157,30 @@
   }
   function bindPager(id,load,sizeName){
     $(id).addEventListener('click',event=>{const button=event.target.closest('[data-dn-page]');if(button&&!button.disabled)void load(Number(button.dataset.dnPage));});
-    $(id).addEventListener('keydown',event=>{if(event.key!=='Enter'||!event.target.matches('[data-dn-page-size]'))return;event.preventDefault();const value=Number(event.target.value);if(!Number.isInteger(value)||value<1||value>100){error('dnEditorError','Enter a page size from 1 to 100.');return;}if(sizeName==='po')poSize=value;else sourceSize=value;void load(1);});
+    $(id).addEventListener('keydown',event=>{if(event.key!=='Enter'||!event.target.matches('[data-dn-page-size]'))return;event.preventDefault();if(event.repeat||event.isComposing)return;const value=Number(event.target.value);if(!Number.isInteger(value)||value<1||value>100){error('dnEditorError','Enter a page size from 1 to 100.');return;}if(sizeName==='po')poSize=value;else sourceSize=value;void load(1);});
   }
   for(const [id,value]of [['dnWithPo','WITH_PO'],['dnWithoutPo','WITHOUT_PO']])$(id).addEventListener('click',()=>chooseMode(value));
   $('dnItemsBack').addEventListener('click',()=>setStep(1));
   $('dnReviewBack').addEventListener('click',()=>{review=null;$('dnConfirm').disabled=true;setStep(2);});
-  $('dnSearchPo').addEventListener('click',()=>searchPo());$('dnSearchItems').addEventListener('click',()=>searchItems());$('dnSearchPoItems').addEventListener('click',()=>loadPo());
-  for(const [id,load]of [['dnPoQuery',searchPo],['dnItemQuery',searchItems],['dnPoItemQuery',loadPo]])$(id).addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();void load(1);}});
+  for (const [id, load] of [['dnPoQuery',searchPo], ['dnItemQuery',searchItems], ['dnPoItemQuery',loadPo]]) {
+    ApexEnter.bind($(id), () => load(1, $(id).value.trim()));
+  }
   bindPager('dnPoPagination',searchPo,'po');bindPager('dnSourcePagination',page=>mode()==='WITH_PO'?loadPo(page):searchItems(page),'source');
   $('dnPoResults').addEventListener('click',async event=>{
     const choice=event.target.closest('[data-po-id]');if(!choice)return;
     if(selectedPo&&selectedPo!==choice.dataset.poId&&lines.size&&!(await window.erpDiscard('Changing the Sales PO clears the items added to this unsaved Delivery Note. Continue?')))return;
     if(selectedPo!==choice.dataset.poId){lines.clear();editing.clear();bookingId=null;}
+    ++poSequence;appliedPoLine='';
     selectedPo=choice.dataset.poId;poText=choice.dataset.poText;$('dnPoResults').innerHTML='';$('dnPoPagination').innerHTML='';$('dnPoQuery').value=poText;$('dnPoItemQuery').value='';
     $('dnPoItemQuery').disabled=false;$('dnSearchPoItems').disabled=false;changed();renderAdded();void loadPo();
   });
   $('dnBooking').addEventListener('change',async ()=>{
     if(lines.size&&!(await window.erpConfirm({title:"Change Selection",message:'Changing the source booking clears the added items. Continue?',confirmText:"Change Selection"}))){$('dnBooking').value=bookingId||'';return;}
-    bookingId=$('dnBooking').value||null;lines.clear();editing.clear();changed();renderAdded();void loadPo();
+    bookingId=$('dnBooking').value||null;lines.clear();editing.clear();changed();renderAdded();
+    ++lineSequence;sources.clear();appliedPoLine='';
+    $('dnSourcePagination').replaceChildren();
+    $('dnSourceItems').innerHTML='<p class="dn-empty">Press Enter to search for items in this booking.</p>';
+    $('dnPoItemQuery').focus();
   });
   $('dnSourceItems').addEventListener('click',event=>{
     const button=event.target.closest('[data-add]');if(!button)return;

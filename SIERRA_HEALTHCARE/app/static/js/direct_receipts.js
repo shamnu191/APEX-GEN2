@@ -81,11 +81,13 @@
       refresh();
     };
     let supplierSelector=null;
-    const runSearch=async(requestedPage=1)=>{
+    let applied=null, generation=0;
+    const runSearch=async(requestedPage=1,submit=false)=>{
+      const ticket=++generation;
+      if(submit)applied={q:String(search.value||'').trim(),supplierId:String(supplierSelector?.getSelected()?.id||''),typeId:String(itemType.value||'')};
+      if(!applied)return;
       page=Math.max(1,Number(requestedPage||1));
-      const q=String(search.value||'').trim();
-      const supplierId=Number(supplierSelector?.getSelected()?.id||0);
-      const typeId=Number(itemType.value||0);
+      const {q,supplierId,typeId}=applied;
       if(!q&&!supplierId&&!typeId){resetResultsToInitial();return;}
       status.textContent='Loading Items…';
       results.hidden=false;
@@ -97,7 +99,7 @@
         target.searchParams.set('page',String(page));
         if(supplierId) target.searchParams.set('supplier_id',String(supplierId));
         if(typeId) target.searchParams.set('item_type_id',String(typeId));
-        const data=await fetchJson(target.toString());
+        const data=await fetchJson(target.toString());if(ticket!==generation)return;
         page=Math.max(1,Number(data.page||page));
         results.replaceChildren();
         for(const item of data.results||[]){
@@ -117,16 +119,16 @@
         }
         if(!results.children.length)results.innerHTML='<div class="transfer-selector-empty compact"><strong>No eligible items found.</strong><span>Try changing Supplier, Item Type or search.</span></div>';
         core.applyPagination(data,{status,prev,next,pageLabel,pager:document.getElementById('directPickerPager'),onPage:target=>runSearch(target),noun:'Items',emptyText:'No eligible items found.'});
-      }catch(error){
+      }catch(error){if(ticket!==generation)return;
         results.innerHTML='<div class="transfer-selector-empty compact"><strong>Item search failed.</strong><span>Try again.</span></div>';
         results.hidden=false;
         status.textContent=error?.message||'Item search failed.';
         if(prev)prev.disabled=true;if(next)next.disabled=true;
       }
     };
-    const resetResultsToInitial=()=>{
+    const resetResultsToInitial=()=>{generation++;applied=null;
       page=1;
-      if(results){results.hidden=false;results.innerHTML=core.initialItemSearchHtml?core.initialItemSearchHtml():'<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Find an item</strong><span>Use Supplier, Item Type or Item Search, then press Search.</span></div>';}
+      if(results){results.hidden=false;results.innerHTML=core.initialItemSearchHtml?core.initialItemSearchHtml():'<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Find an item</strong><span>Use Supplier, Item Type or Item Search, then press Enter.</span></div>';}
       if(status)status.textContent='Use the filters or search above to find an item.';
       if(prev)prev.disabled=true;if(next)next.disabled=true;
       const pager=document.getElementById('directPickerPager');if(pager)pager.hidden=true;
@@ -136,13 +138,13 @@
       input:supplier,
       results:supplierResults,
       url:form.dataset.supplierLookupUrl,
-      onSelect:()=>{clearItem();resetResultsToInitial();if(status)status.textContent='Supplier selected. Press Search to load matching Items.';},
+      onSelect:()=>{clearItem();resetResultsToInitial();if(status)status.textContent='Supplier selected. Press Enter to load matching Items.';},
       onClear:()=>{clearItem();resetResultsToInitial();},
     });
-    search.addEventListener('input',()=>{status.textContent='Press Enter or Search to apply Item search.';});
-    search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();runSearch(1);}else if(event.key==='Escape'){results.hidden=true;}});
-    searchButton?.addEventListener('click',()=>runSearch(1));
-    itemType.addEventListener('change',()=>{clearItem();resetResultsToInitial();if(status)status.textContent=itemType.value?'Item Type selected. Press Search to load matching Items.':'Use the filters or search above to find an item.';});
+    search.addEventListener('input',()=>{status.textContent='Press Enter to apply Item search.';});
+    search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();runSearch(1,true);}else if(event.key==='Escape'){results.hidden=true;}});
+    searchButton?.addEventListener('click',()=>runSearch(1,true));
+    ApexEnter.bind(itemType,()=>runSearch(1,true));itemType.addEventListener('change',()=>{clearItem();resetResultsToInitial();if(status)status.textContent=itemType.value?'Item Type selected. Press Enter to load matching Items.':'Use the filters or search above to find an item.';});
     clear.addEventListener('click',()=>{
       supplierSelector?.clear({notify:false});
       itemType.value='';

@@ -14,27 +14,29 @@ from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 from SIERRA_HEALTHCARE.app.modules.operations.models import (
-    OperationsBooking as B, OperationsOrderLine as L, OperationsOrder as O,
+    OperationsBooking as B, OperationsBookingHeader, OperationsOrderLine as L, OperationsOrder as O,
     OperationsBatchAllocation as Allocation, OperationsBatchAllocationLine as Source,
 )
 from .models import ASNBooking, RELEASED_STATES
+from .remarks import closure_rows, line_remarks
 from .services import line_visibility_predicate
 
-HEADERS = ['ASN','Proforma Number','Invoice Number','Status','PO','PO Line','Area','Facility Name','Item','Schedule Date','Booked Qty','Allocated Qty','Allocation Status','Delivery Date']
+HEADERS = ['ASN','Proforma Number','Invoice Number','Status','PO','PO Line','Area','Facility Name','Item','Schedule Date','Booked Qty','Allocated Qty','Allocation Status','Delivery Date','Remarks']
 BATCH_HEADERS = HEADERS + ['Batch Number','MFG Date','EXP Date','Warehouse Location']
-WIDTHS = [22,28,34,18,23,14,22,34,45,17,17,17,20,17,24,17,17,42]
+WIDTHS = [22,28,34,18,23,14,22,34,45,17,17,17,20,17,52,24,17,17,42]
 BOOKED_COLUMN = HEADERS.index('Booked Qty')
 ALLOCATED_COLUMN = HEADERS.index('Allocated Qty')
 STATUS_COLUMN = HEADERS.index('Allocation Status')
 QUANTITY_COLUMNS = (BOOKED_COLUMN, ALLOCATED_COLUMN)
 WRAPPED_COLUMNS = {BATCH_HEADERS.index(name) for name in
-                   ('Proforma Number', 'Invoice Number', 'Facility Name', 'Item', 'Warehouse Location')}
+                   ('Proforma Number', 'Invoice Number', 'Facility Name', 'Item', 'Warehouse Location','Remarks')}
 
 
 def rows_statement(user, listing, *, status_filter=None, **filters):
     from .services import line_terms
     from .status import filter_value, status_rows
-    headers = listing.with_only_columns(ASNBooking.id).order_by(None).cte('asn_export_headers')
+    headers = listing.with_only_columns(ASNBooking.id, ASNBooking.status).order_by(None).cte('asn_export_headers')
+    closure = closure_rows(headers)
     ids = select(headers.c.id)
     # A status-filtered listing already proved that state for every result.
     # Otherwise resolve it exactly as the ASN screen does, once per header.
@@ -58,6 +60,8 @@ def rows_statement(user, listing, *, status_filter=None, **filters):
         .group_by(invoices.c.booking_id).subquery('asn_export_invoices'))
     stmt=(select(B.id.label('booking_id'), ASNBooking.asn_number,ASNBooking.proforma_number,ASNBooking.status,O.external_po_number,L.line_number,
         L.area,L.facility_name,Item.item_name,L.schedule_date,B.delivery_date,
+        OperationsBookingHeader.remarks.label('original_remarks'),
+        closure.c.reason.label('closure_reason'), B.cancellation_reason,
         effective.label('effective_state'),
         B.booked_qty.label('booked_qty'), B.status.label('line_status'),
         B.fulfillment_owner_booking_id, B.actual_fulfillment_qty,
@@ -68,6 +72,8 @@ def rows_statement(user, listing, *, status_filter=None, **filters):
         Warehouse.warehouse_code,Location.main_location,Location.rack,Location.level,Location.location_kind,Location.aisle_name,
         func.coalesce(invoice_numbers.c.invoice_numbers,'Pending Invoicing').label('invoice_numbers'))
         .select_from(ASNBooking).join(B,B.booking_header_id==ASNBooking.id)
+        .join(OperationsBookingHeader, OperationsBookingHeader.id==ASNBooking.id)
+        .outerjoin(closure, closure.c.asn_id==ASNBooking.id)
         .join(L,L.id==B.operations_entry_id).join(O,O.id==L.operations_order_id).join(Item,Item.id==B.item_id)
         .outerjoin(invoice_numbers,invoice_numbers.c.booking_id==B.id)
         .outerjoin(issued, issued.c.booking_id == B.id)
@@ -139,6 +145,9 @@ def workbook(user, listing, **filters):
                 row['external_po_number'], str(row['line_number']), row['area'], row['facility_name'],
                 row['item_name'], row['schedule_date'], int(row['booked_qty']), total,
                 _allocation_status(row, total), row['delivery_date'],
+                line_remarks(row['original_remarks'], row['status'],
+                             {'reason': row['closure_reason'], 'final_status': row['status']},
+                             row['cancellation_reason'], row['asn_number']),
             ]
             append(sheets[0], summary)
             counts[0] += 1

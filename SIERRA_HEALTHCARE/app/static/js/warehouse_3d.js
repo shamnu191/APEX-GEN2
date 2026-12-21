@@ -1398,9 +1398,8 @@
     };
 
     let relocationLookupEpoch = 0;
-    const runRelocationLocationSearch = async (page = 1) => {
+    const runRelocationLocationSearch = async (page, query) => {
       if (!relocationState || !relocationLocationLookupUrl || !relocationLocationInput) return;
-      const query = String(relocationLocationInput.value || '').trim();
       const lookupEpoch = ++relocationLookupEpoch;
       const lookupState = relocationState;
       const sourceLocationId = String(relocationState.sourceMesh?.userData?.locationId || '');
@@ -1421,9 +1420,10 @@
           return;
         }
         renderRelocationLocationResults(rows);
-        window.ApexLocationPicker.pages(relocationLocationResults, data, runRelocationLocationSearch);
+        window.ApexLocationPicker.pages(relocationLocationResults, data, target => runRelocationLocationSearch(target, query));
         showSearchMessage(`Select the exact destination location from ${rows.length} match${rows.length === 1 ? '' : 'es'}.`, 'info');
       } catch (error) {
+        if (lookupEpoch !== relocationLookupEpoch || relocationState !== lookupState) return;
         console.error('Relocation location search failed:', error);
         showSearchMessage(error.message || 'Unable to search active warehouse locations.', 'error');
       } finally {
@@ -1509,10 +1509,7 @@
     };
 
     listen(relocateButton, 'click', beginRelocation);
-    listen(relocationLocationFind, 'click', () => runRelocationLocationSearch(1));
-    listen(relocationLocationInput, 'keydown', event => {
-      if (event.key === 'Enter') { event.preventDefault(); runRelocationLocationSearch(); }
-    });
+    window.ApexEnter.bind(relocationLocationInput, () => runRelocationLocationSearch(1, relocationLocationInput.value.trim()));
     listen(relocationLocationInput, 'input', () => {
       relocationLookupEpoch++;
       clearRelocationLocationResults();
@@ -1753,7 +1750,7 @@
       showSearchMessage('Searching this warehouse…', 'info');
       try {
         const data = await fetchJson(withQuery(searchUrl, `q=${encodeURIComponent(query)}`), searchAbort.signal);
-        if (ticket !== searchRequestVersion || query !== searchInput.value.trim() || pageDisposed) return;
+        if (ticket !== searchRequestVersion || pageDisposed) return;
         searchResults = Array.isArray(data.results) ? data.results : []; searchIndex = -1;
         searchHighlights.clear(); searchResults.forEach(row => searchHighlights.add(String(row.location_id)));
         paintSearchHighlights(); renderSearchState();
@@ -1778,14 +1775,7 @@
       if (options.clearSelection) clearSelection();
     }
 
-    listen(searchButton, 'click', runSearch);
-    listen(searchInput, 'keydown', event => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        runSearch();
-      }
-    });
-    listen(searchInput, 'input', () => {++searchRequestVersion;searchAbort?.abort();if(searchButton)searchButton.disabled=false;if(!searchInput.value.trim())clearSearchState({clearInput:false,clearSelection:false});});
+    window.ApexEnter.bind(searchInput, () => { if (!pageDisposed) void runSearch(); });
     listen(searchClear, 'click', () => {clearSearchState({clearInput:true, clearSelection:true});animateCameraTo('front-overview');});
     listen(searchPrev, 'click', () => {
       if (!searchBusy && searchIndex > 0) focusSearchResult(searchIndex - 1);
@@ -1799,7 +1789,7 @@
       if(Array.isArray(state.camera)&&Array.isArray(state.target)){camera.position.fromArray(state.camera);controls.target.fromArray(state.target);controls.update();navigation?.safeCamera(camera.position);}
       for(const [id,key] of [['warehouseRoof','roofVisible'],['warehouseStockToggle','stockVisible'],['warehouseLabels','labelsVisible']]){const wanted=Boolean(state[key]);if(byId(id).getAttribute('aria-pressed')!==String(wanted))byId(id).click();}
       const mesh=meshForLocationId(state.locationId);if(mesh?.userData.active&&mesh.visible)selectMesh(mesh);
-      if(state.query){searchInput.value=state.query;void runSearch();}
+      if(searchInput)searchInput.value=state.query||'';
     };
     const refreshMap = async () => {
       const button = byId('warehouseRefreshMap'); if (button) button.disabled = true;

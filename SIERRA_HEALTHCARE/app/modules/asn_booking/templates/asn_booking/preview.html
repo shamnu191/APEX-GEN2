@@ -1,1 +1,2 @@
 <article data-schedule-record="asn:{{ row.id }}" data-workspace="healthcare" {% if schedule_history is defined %}data-schedule-tab="{{ schedule_history.tab }}"{% endif %} data-schedule-booking-ids='{{ row.lines|map(attribute="id")|list|tojson }}'>{% with quick=true %}{% include 'asn_booking/_editor.html' %}{% endwith %}</article>
+{% if refreshed_card %}<template data-asn-refreshed-card>{% with row=refreshed_card %}{% include 'asn_booking/_card.html' %}{% endwith %}</template>{% endif %}

@@ -11,13 +11,14 @@
 </section>
 
 
+{% if g.apex_jump_value %}<a class="apex-jump-filter" id="jumpRemoveFilter" aria-label="Remove Quick Jump filter" href="{{ url_for('transfer_out.list_transfers') }}">Quick Jump · {{ g.apex_jump_value }} <span aria-hidden="true">×</span></a>{% endif %}
 <section class="panel items-panel" id="transferOutListPanel" data-auto-open="{{ request.args.get('open_transfer', '') }}" data-aurora-source-panel="transfer_out.list" hidden>
   <div class="panel-head items-panel-head">
     <div><p class="eyebrow">Transfer History</p><h2>Confirmed Transfer Outs</h2><p>Maximum 10 rows/page. Detailed Item, Batch, Location and procurement traceability is available in View.</p></div>
-    <div class="toolbar-actions"><a data-apex-list-report="transfer_out.export_transfers" data-excel-export-choice class="btn btn-ghost" href="{{ url_for('transfer_out.export_transfers', q=q) }}">Export Excel</a></div>
+    <div class="toolbar-actions"><a data-apex-list-report="transfer_out.export_transfers" data-excel-export-choice class="btn btn-ghost" href="{{ url_for('transfer_out.export_transfers', quick_jump=request.args.get('quick_jump'), q=q) }}">Export Excel</a></div>
   </div>
 
-  <form class="items-searchbar apex-filterbar" method="get">
+  <form class="items-searchbar apex-filterbar" method="get">{% if g.apex_jump_value %}<input type="hidden" name="quick_jump" value="{{ request.args.quick_jump }}">{% endif %}
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ q }}" placeholder="Search Transfer ID, destination, reference, item or batch"></div>
     <button class="btn btn-primary" type="submit">Search</button>
     <a class="btn btn-ghost" href="{{ url_for('transfer_out.list_transfers') }}">Clear</a>

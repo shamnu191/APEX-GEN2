@@ -124,7 +124,7 @@
         <div class="detail-wide"><span>Current Location</span><strong id="inventoryRelocationFrom">—</strong></div>
       </div>
       <div class="inventory-relocation-search">
-        <label class="detail-field detail-wide"><span>New Location *</span><div class="inventory-relocation-search-row"><input id="inventoryRelocationLocationInput" type="search" maxlength="120" autocomplete="off" placeholder="Type Location Code, e.g. MW-B05-L4"><button class="btn btn-secondary" id="inventoryRelocationLocationFind" type="button">Find</button></div></label>
+        <label class="detail-field detail-wide"><span>New Location *</span><div class="inventory-relocation-search-row"><input id="inventoryRelocationLocationInput" type="search" maxlength="120" autocomplete="off" placeholder="Type Location Code, e.g. MW-B05-L4"><button class="btn btn-secondary" id="inventoryRelocationLocationFind" type="button" hidden data-enter-action>Find</button><small data-enter-hint>Press Enter to search</small></div></label>
         <div class="inventory-relocation-results" id="inventoryRelocationLocationResults" hidden></div>
       </div>
       <div class="inventory-relocation-selected" id="inventoryRelocationSelected" hidden><span>Selected Destination</span><strong id="inventoryRelocationTo">—</strong></div>

@@ -40,12 +40,12 @@
       index=entries.length?0:-1;list.hidden=false;input.setAttribute('aria-expanded','true');highlight();
     }
     function select(i){if(!entries[i])return;input.value=entries[i].label;choose(entries[i].value);close();input.focus();}
-    input.addEventListener('focus',()=>{if(!input.disabled)render(true);});
-    input.addEventListener('click',()=>{if(!input.disabled&&list.hidden)render(true);});
-    input.addEventListener('input',()=>{choose('');render();});
+    ApexEnter.describe(input);
+    
+    input.addEventListener('input',()=>{choose('');close();});
     input.addEventListener('keydown',event=>{
-      if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();if(list.hidden)render(true);else{index=(index+(event.key==='ArrowDown'?1:-1)+entries.length)%Math.max(entries.length,1);highlight();}}
-      else if(event.key==='Enter'&&!list.hidden){event.preventDefault();select(index);}
+      if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();if(!list.hidden){index=(index+(event.key==='ArrowDown'?1:-1)+entries.length)%Math.max(entries.length,1);highlight();}}
+      else if(event.key==='Enter'){event.preventDefault();if(!list.hidden && index>=0)select(index);else render();}
       else if(event.key==='Escape'&&!list.hidden){event.preventDefault();close();}
       else if(event.key==='Tab')close();
     });

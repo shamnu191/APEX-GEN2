@@ -46,6 +46,9 @@ def listing(args=None):
     if args is None:
         args = request.args
     stmt=services.visible_header_statement(current_user, **_po_filters(args))
+    if 'quick_jump' in request.args:
+        from apex_runtime.quick_jump import asn_filter
+        stmt=asn_filter(stmt,ASNBooking)
     if args.get('q'):
         pattern='%'+args['q']+'%'
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.booking_connections import source_invoice_rows_subquery
@@ -136,7 +139,7 @@ def history(asn_id):
     from .history import status_history
     asn=services.get_header(current_user,asn_id)
     after=services.whole(request.args.get('after'),'History cursor') if request.args.get('after') else None
-    events=status_history(asn,after_id=after,limit=101)
+    events=status_history(asn,user=current_user,after_id=after,limit=101)
     more=len(events)>100;events=events[:100]
     return render_template('asn_booking/_history.html',events=events,
         next_url=url_for('asn_booking.history',asn_id=asn.id,after=events[-1]['id']) if more else None,
@@ -150,7 +153,8 @@ def lines_page(asn_id):
     if not compare_digest(str(request.args.get('snapshot') or ''),row['snapshot']):
         return jsonify(ok=False,message='This ASN changed after it was opened. Reload and review its current lines before continuing.'),409
     return jsonify(ok=True,lines=row['lines'],line_page=row['line_page'],line_next_page=row['line_next_page'],
-        rows_html=render_template('asn_booking/_line_rows.html',row=row,compact=request.args.get('compact')=='1'),
+        rows_html=render_template('asn_booking/_line_rows.html',row=row,compact=request.args.get('compact')=='1',
+            show_remarks=request.args.get('schedule')!='1'),
         history_html=render_template('asn_booking/_released_rows.html',row=row))
 
 @bp.post('/<int:asn_id>/reopen')
@@ -165,14 +169,29 @@ def update(asn_id):return commit_result(editor.update(current_user,asn_id,body()
 def edit_sources(asn_id):return jsonify(ok=True,**editor.preview_sources(current_user,asn_id,body()))
 @bp.get('/<int:asn_id>/preview')
 def preview(asn_id):
-    permissions=rights();row=editor.view(current_user,services.get_header(current_user,asn_id),permissions)
+    permissions=rights()
+    header=services.get_header(current_user,asn_id)
+    row=editor.view(current_user,header,permissions)
+    template='asn_booking/preview.html'
     schedule_context = {}
     if request.args.get('schedule') == '1':
         authorize(current_user, 'operations_booked_qty')
         from SIERRA_HEALTHCARE.app.modules.operations.schedule_lifecycle_projection import schedule_history
         schedule_context = {'schedule_history': schedule_history(current_user, 'ASN', asn_id),
                             'schedule_history_key': 'asn:' + str(asn_id)}
-    response=current_app.make_response(render_template('asn_booking/preview.html',row=row,rights=permissions,
+    elif request.args.get('after_edit') == 'detail':
+        template='asn_booking/_editor.html'
+    elif request.args.get('after_edit') == 'compact':
+        # The applied line filters may narrow this card's totals. Do not
+        # repeat the register search or count the other ASNs after a save.
+        filters = _po_filters(request.args)
+        if any(filters.values()):
+            from .listing import card_payloads
+            card = next(iter(card_payloads(current_user, [header], line_filters=filters)), None)
+        else:
+            card = row
+        schedule_context['refreshed_card'] = card
+    response=current_app.make_response(render_template(template,row=row,rights=permissions,
         warehouses=list(db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code))),
         **schedule_context))
     response.headers['X-APEX-Preview-Record']='asn:'+str(asn_id);response.headers['X-APEX-Workspace']='healthcare';return response

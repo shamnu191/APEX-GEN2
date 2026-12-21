@@ -73,11 +73,11 @@
         if (e.name !== 'AbortError') state.textContent = 'Unable to search. Reopen this field to retry.';
       }
     };
-    field.addEventListener('focus', find);
+    ApexEnter.bind(field, find);
     field.addEventListener('input', () => {
       clearTimeout(timer);
       active?.abort();
-      if (!selected()) timer = setTimeout(find, 180);
+      if (!selected()) state.textContent = 'Press Enter to search';
     });
     field.addEventListener('change', selected);
     window.addEventListener('apex:tab-activity', e => {

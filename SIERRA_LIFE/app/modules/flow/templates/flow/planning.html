@@ -143,7 +143,7 @@
    <div class="cal-hint">{{ tr('Enter the start and finish. Suggestions use that duration and line availability only. Confirm a revised customer date before scheduling beyond it. Give a reason when moving or cancelling a slot.','أدخل البداية والنهاية. تعتمد المقترحات على هذه المدة وتوفر الخط فقط. اعتمد تعديل موعد العميل قبل تجاوزه. اذكر سبب تغيير أو إلغاء الموعد.') }}</div>
    <div class="ff-toolbar" id="cal-options" aria-live="polite"></div>
    <div class="ff-toolbar">
-    <button type="button" class="ff-btn ff-secondary" id="cal-suggest">{{ tr('Find available times','البحث عن مواعيد متاحة') }}</button>
+    <small id="cal-suggest">{{ tr('Press Enter in a quantity or time field to find available times.','اضغط إدخال في حقل الكمية أو الوقت للبحث عن مواعيد متاحة.') }}</small>
     {% if not focus %}<button type="submit" class="ff-btn" name="action" value="propose">{{ tr('Save proposal','حفظ المقترح') }}</button>
     {% else %}
     {% if focus.status=='PROPOSED' %}<button class="ff-btn ff-secondary" name="action" value="revise">{{ tr('Update proposal','تحديث المقترح') }}</button>{% endif %}
@@ -305,18 +305,19 @@
 (() => {
  const form=document.getElementById('slot-form');
  if(!form)return;
- const area=document.getElementById('cal-options'), button=document.getElementById('cal-suggest');
+ const area=document.getElementById('cal-options');let turn=0;
  const message={{ tr('No suitable shift in the next 31 days. Review the calendar and quantity.','لا توجد وردية متاحة خلال ٣١ يوماً. راجع التقويم والكمية.')|tojson }};
  const prefix={{ tr('Proposed','مقترح')|tojson }};
- button.addEventListener('click',async()=>{
+ async function suggest(){
    if(!form.reportValidity())return;
-   button.disabled=true;
+   const ticket=++turn;
    area.textContent='…';
    try{
      const params=new URLSearchParams(new FormData(form));
      params.delete('csrf_token');params.delete('reason');
      const response=await fetch({{ url_for('flow.planning_suggestions')|tojson }}+'?'+params.toString(), {headers:{'Accept':'application/json'}});
      const data=await response.json();
+     if(ticket!==turn)return;
      if(!response.ok || !data.proposals) throw Error(data.error||data.message||message);
      area.replaceChildren();
      if(data.reason)area.append(document.createTextNode(data.reason));
@@ -328,10 +329,11 @@
        pick.addEventListener('click',()=>{form.elements.start.value=opt.start;form.elements.end.value=opt.end;area.replaceChildren();});
        area.append(pick);
      });
-   }catch(error){area.textContent=error.message;}
-   finally{button.disabled=false;}
- });
- form.addEventListener('input',()=>area.replaceChildren());
+   }catch(error){if(ticket===turn)area.textContent=error.message;}
+ }
+ for(const input of form.querySelectorAll('input[type="number"],input[type="datetime-local"],#cal-production-order:not([readonly])'))
+   window.ApexEnter.bind(input,suggest);
+ form.addEventListener('input',()=>{turn++;area.replaceChildren()});
  form.addEventListener('submit',e=>{
    const act=e.submitter?.value;
    if(!['confirm','cancel'].includes(act))return;

@@ -33,7 +33,7 @@
  }
  select.onchange=()=>{
    if(select.value==='+'){reset(); el('stockCustomPanel').hidden=false;el('stockCustom').focus();return;}
-   if(select.value==='?'){ reset();panel.hidden=false;term.value='';term.focus();search();return; }
+   if(select.value==='?'){ reset();panel.hidden=false;term.value='';term.focus();results.replaceChildren();return; }
    chosen.value=select.value;reset();
  };
  el('stockApply').onclick=()=>{
@@ -41,8 +41,9 @@
    if(!name||select.disabled)return;
    show('CUSTOM:'+name,name);select.dispatchEvent(new Event('change',{bubbles:true}));
  };
- term.oninput=()=>{++seq;clearTimeout(timer);timer=setTimeout(search,180)};
- term.onkeydown=e=>{if(['ArrowDown','Enter'].includes(e.key)){e.preventDefault();results.focus();results.selectedIndex=0;}};
+ term.oninput=()=>{++seq;results.replaceChildren();};
+ ApexEnter.bind(term,search);
+ term.onkeydown=e=>{if(e.key==='ArrowDown'&&results.options.length){e.preventDefault();results.focus();results.selectedIndex=0;}};
  function pick(){
    if(!results.value||select.disabled)return;
    show(results.value,results.selectedOptions[0].text.split(' [')[0]);

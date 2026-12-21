@@ -71,7 +71,7 @@ h1{font-size:clamp(26px,2vw,31px);line-height:1.2;font-weight:740;letter-spacing
 .tools{margin-left:auto;gap:12px}
 #newTask{min-height:40px;padding-inline:17px;font-size:14px}
 #newTask .i{width:18px;height:18px}
-#split{--left:clamp(384px,31.35%,508px);display:grid;grid-template-columns:var(--left) var(--gap) minmax(0,1fr);min-height:0;flex:1}
+#split{--left:360px;display:grid;grid-template-columns:var(--left) var(--gap) minmax(0,1fr);min-height:0;flex:1}
 #divider{cursor:col-resize;display:grid;place-items:center;touch-action:none;align-self:stretch}
 #divider:after{content:'';height:37px;width:4px;background:#ccdce4;border-radius:10px}
 #divider:is(:hover,:focus-visible):after,:host(.dragging) #divider:after{background:#7bbbad;width:5px}
@@ -83,7 +83,12 @@ h1{font-size:clamp(26px,2vw,31px);line-height:1.2;font-weight:740;letter-spacing
 #split.focused :is(#queue,#divider){display:none}
 /* Request cards */
 .listTop{flex:none;padding:16px 15px 0;border-bottom:1px solid var(--sep)}
-.searchrow{display:flex;align-items:center;gap:9px}
+.searchrow{display:flex;align-items:center;gap:8px}
+#taskSearch{flex:1;min-width:0}
+.searchHint{margin-top:4px;color:var(--sub);font-size:11px}
+#memberLookup{margin-bottom:8px}
+#memberLookup .note:empty{display:none}
+#memberLookup .note{display:block}
 .search{height:39px;display:flex;align-items:center;padding:0 11px;gap:8px;min-width:0;background:#fff;border-radius:9px;border:1px solid var(--line);color:var(--sub);flex:1}
 .search input,.search input:focus{border:0;box-shadow:none;height:100%;font-size:13.5px;color:var(--ink);padding:0;background:none}
 .search:focus-within kbd,.search:has(input:not(:placeholder-shown)) kbd{display:none}
@@ -102,27 +107,31 @@ h1{font-size:clamp(26px,2vw,31px);line-height:1.2;font-weight:740;letter-spacing
 #filterTrail button{font-size:12px;display:flex;align-items:center;gap:4px;background:var(--paler);border:1px solid var(--outline);color:var(--deep);padding:4px 7px;border-radius:7px;font-weight:570}
 #filterTrail .i{width:13px;height:13px}
 #filterTrail button:hover{background:var(--pale)}
-.cardList{flex:1;padding:12px;background:#f7f9fc;display:flex;flex-direction:column;gap:9px;scroll-padding:10px}
-.taskCard{position:relative;overflow:hidden;background:#fff;border:1px solid #dfe7ef;border-radius:12px;padding:13px 15px;display:flex;flex-direction:column;gap:7px;justify-content:center;flex:none;min-width:0;width:100%;text-align:left;box-shadow:0 1px 2px #162e4303}
+.cardList{flex:1;padding:8px;background:#f7f9fc;display:flex;flex-direction:column;gap:5px;scroll-padding:9px}
+.taskCard{position:relative;overflow:hidden;background:#fff;border:1px solid #dfe7ef;border-radius:9px;padding:7px 10px;height:58px;display:flex;flex-direction:column;gap:4px;justify-content:center;flex:none;min-width:0;width:100%;text-align:left;box-shadow:0 1px 2px #162e4303}
 .taskCard:hover{background:#fbfefd;border-color:#aad5d0}
 .taskCard[aria-pressed=true]{background:#effbf8;border-color:#159784;box-shadow:0 1px 4px #0076650b}
 .taskCard[aria-pressed=true]:before{content:'';position:absolute;top:0;left:0;height:100%;width:4px;background:#008875}
-.taskCard[aria-pressed=true] .cardTitle{color:#0e3a3c}
-.cardHeader,.cardFoot,.barLine,.detailActions,.sectionLine,.tabs,.dialogHead,.formFooter,.popTitle{display:flex;align-items:center;justify-content:space-between;min-width:0;gap:8px}
-.cardHeader,.cardFoot{width:100%}
+:host(:not([data-dark])) .taskCard[aria-pressed=true] .cardTitle{color:#0e3a3c}
+.barLine,.detailActions,.sectionLine,.tabs,.dialogHead,.formFooter,.popTitle{display:flex;align-items:center;justify-content:space-between;min-width:0;gap:8px}
+.cardHeader,.cardFoot{display:flex;align-items:center;gap:6px;width:100%;min-width:0;line-height:1.3;color:var(--sub)}
+.cardHeader{font-size:11.5px}
+.cardHeader .ref{max-width:49%;font-size:11.5px;font-weight:600;letter-spacing:0}
+.cardHeader .taskSep{height:12px;flex:none;width:1px;background:var(--line)}
+.cardHeader .sender,.cardFoot .cardTitle{flex:1}
+.cardHeader .created,.cardFoot .deadline{margin-left:auto;flex:none;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:11.5px}
+.cardFoot .deadline{font-weight:550;gap:4px}
+.cardFoot :is(.late,.today){font-weight:670}
+.cardFoot .i{width:13px;height:13px}
+.cardStatus{color:var(--fg);display:inline-flex}
+.cardStatus .i{stroke-width:2.3}
+#cardTip{position:fixed;pointer-events:none;max-width:min(410px,calc(100vw - 16px));font-size:12.5px;line-height:1.5;background:var(--ink);color:var(--muted);padding:8px 10px;border-radius:8px;z-index:2000;overflow-wrap:anywhere}
+
 .ref{font-size:12px;font-weight:560;color:#64788d;letter-spacing:.13px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.cardTitle{font-size:15.5px;font-weight:645;letter-spacing:-.26px;color:var(--ink);line-height:1.34;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;max-width:100%}
-.cardFoot{font-size:12px;color:var(--sub);line-height:1.35;margin-top:1px}
-.cardFoot .i{width:14px;height:14px}
-.cardFoot .person{gap:5px;min-width:0;font-weight:480}
+.cardTitle{font-size:13.5px;font-weight:630;letter-spacing:-.1px;color:var(--ink);line-height:1.32}
 .crop{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.cardFoot .deadline{flex:none;margin-left:auto;font-weight:540;gap:5px;font-variant-numeric:tabular-nums}
-.cardFoot .noDate{font-weight:430;color:var(--quiet)}
 .deadline.late,.late{color:var(--danger)}
 .deadline.today,.today{color:var(--warning)}
-.cardFoot :is(.late,.today){font-weight:620}
-.cardFoot .priority{font-size:12px;gap:4px}
-.cardHeader .inline{gap:9px}
 .flagOnly{display:inline-grid;place-items:center;line-height:1}
 .flagOnly .i{width:13px;height:13px}
 .tone0{--fg:#245fb7;--bg:#e9f2ff;--edge:#c8dfff}
@@ -141,9 +150,7 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
 .p1 .ic-flag{color:#4982c6;fill:#e2efff}
 .p0 .ic-flag{color:#68829a}
 .priority.p3{color:var(--danger)}
-.taskCard.condensed{gap:4px;padding-block:9px}
-.taskCard.condensed .tag{padding-block:3px}
-.taskCard.condensed .cardTitle{font-size:14.5px}
+.taskCard.condensed{height:54px;gap:2px}
 .pager{display:flex;gap:6px;padding:9px 14px;align-items:center;justify-content:space-between;min-height:48px;border-top:1px solid var(--sep);background:white;font-size:12px;color:var(--sub);font-weight:520}
 .pager .inline{gap:3px}
 .pager .iconBtn{width:28px;min-height:28px;font-size:12px}
@@ -353,8 +360,7 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
 /* Fit laptops, narrow windows and phones */
 @media(min-width:1600px) and (min-height:900px){
  :host{--gap:20px}
- .taskCard{padding:15px 18px;gap:9px}.cardTitle{font-size:16px}
- .ref,.cardFoot{font-size:13px}.cardList{padding:14px;gap:10px}
+ .ref{font-size:13px}
  .listTop{padding:18px 18px 0}
  #facts{padding:19px 0;margin-bottom:26px}
  .prose,.message .prose{font-size:15.5px}
@@ -375,8 +381,6 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
  #replyForm{padding-top:9px;padding-bottom:15px}
  .listTop{padding:13px 13px 0}
  .quick{margin-top:4px}.quick nav button{height:41px}
- .cardList{padding:10px;gap:8px}
- .taskCard{gap:5px;padding:11px 14px}
  .pager{min-height:42px;padding-block:6px}
  .dialogHead{padding-block:14px}.dialogBody{gap:13px;padding-block:14px}
  .formFooter{padding-block:12px}
@@ -444,9 +448,6 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
  .quick nav{gap:10px}
  .quick nav button{font-size:12.5px;gap:5px}
  #scopes button .i{display:none}
- .cardList{padding:9px}
- .cardFoot{font-size:11.5px}
- .taskCard{padding-inline:12px}
  .prose{font-size:14px}
 }
 @media(max-width:860px){
@@ -472,10 +473,6 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
  #taskStage:has(#split.showTask) .pageTop{display:none}
  #split.showTask{padding-top:11px}
  .listTop{padding:13px 14px 0}.quick nav{gap:20px}.quick nav button{font-size:13px}
- .cardList{padding:11px}
- .taskCard{padding:12px 14px}.cardFoot{font-size:12.5px}
- .taskCard[aria-pressed=true]{background:#fff;border-color:#dfe7ef}
- .taskCard[aria-pressed=true]:before{display:none}
  #toast{width:max-content;bottom:16px}
 }
 @media(max-width:590px){
@@ -495,10 +492,6 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
  .tools{gap:2px}
  #cardSettings{padding-inline:9px}
  .quick nav{gap:15px}
- .cardFoot{font-size:12px}
- .cardList{padding:8px;gap:8px}
- .taskCard{padding:11px 13px;gap:6px}
- .cardTitle{font-size:14.5px}
  .listTop{padding:11px 11px 0}
  .panel{border-radius:14px}
  .detailTop{padding-top:12px}
@@ -541,14 +534,10 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
  
  .quick nav{gap:11px}.quick nav button{font-size:12px}
  #scopes button{font-size:11.5px;padding-inline:4px}
- .cardFoot{font-size:11px}
- .cardTitle{font-size:14px}
- .cardHeader .ref{font-size:11px}
  .pager{padding-inline:10px}
  .barLine .inline{gap:4px}
  .barLine .detailActions .iconBtn{width:25px}
  .match .role{display:none}.match .check{margin-left:auto}
- .flagOnly{display:none}
 }
 @media(max-width:350px){#scopes .counter{display:none}.barLine .ref{display:none}.quick nav{gap:7px}.quick nav .counter{min-width:16px;padding-inline:3px}.pager .pageSelect{display:none}}
 @media(max-width:370px){
@@ -577,13 +566,10 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
 #modal #picker .search{border-color:var(--line)}
 #modal #picker .search:focus-within{border-color:#249684}
 #subject{text-wrap:pretty}
-@media(min-width:1051px){.cardFoot{font-size:12.5px}}
 @media(max-width:590px){
  #toast{flex-wrap:wrap;gap:4px 8px}
  #toast>span{flex-basis:calc(100% - 30px)}
  #toast button{font-size:12px}
- .cardFoot .person{flex:1}
- .cardFoot{gap:5px}
 }
 @media(max-width:375px){.tag{font-size:11.5px}}
 
@@ -602,17 +588,24 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
 }
 @container reader (max-width:310px){.barLine .ref{display:none}}
 .queue{container-name:queue;container-type:inline-size}
+@container queue (max-width:380px){
+ #quickNav{gap:10px}
+ #quickNav button{font-size:12px;gap:4px}
+ #quickNav .counter{font-size:10.5px;padding-inline:4px;min-width:16px}
+ .pager{gap:3px;padding-inline:7px}
+ .pager .inline{gap:1px}
+ .pager .iconBtn{width:25px}
+ .pager .quantity{font-size:11px}
+ .pager select{font-size:11px;padding-inline:3px}
+}
 @container queue (max-width:347px){
+ .taskCard{padding-inline:9px}
+ .cardHeader,.cardFoot{gap:5px}
+ .cardHeader,.cardHeader .ref,.cardHeader .created,.cardFoot .deadline{font-size:11px}
+
  .quick nav{gap:9px}.quick nav button{font-size:12px;gap:5px}
  .quick nav .counter{padding-inline:4px;min-width:17px}
  .listTop{padding-inline:11px}
- .taskCard{padding-inline:11px}
- .cardHeader .inline{gap:5px}
- .cardHeader:has(.draftMark) .flagOnly{display:none}
- .cardHeader .ref{font-size:11px}
- .cardHeader .tag{font-size:11.5px;padding-inline:6px}
- .cardFoot{font-size:11.5px}
- .cardList{padding-inline:8px}
  .pager{padding-inline:10px}
 }
 

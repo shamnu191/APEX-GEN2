@@ -25,9 +25,10 @@
       root.addEventListener('change', event => {
         const input = event.target;
         if (input.matches('[data-access-workspace]')) this.change(input);
-        else if (input.matches('[data-access-workspace-filter],[data-access-grant-filter]')) this.filter();
+        
       });
-      root.querySelector('[data-access-search]').addEventListener('input', () => this.filter());
+      this.appliedFilters = {};
+      for(const control of root.querySelectorAll('[data-access-search],[data-access-workspace-filter],[data-access-grant-filter]')) ApexEnter.bind(control, () => this.filter(true));
       root.addEventListener('click', event => {
         const button = event.target.closest('button');
         if (!button || button.disabled) return;
@@ -223,10 +224,13 @@
       });
       this.root.querySelector('[data-access-legacy-help]').hidden = !mixed;
     }
-    filter() {
-      const query = this.root.querySelector('[data-access-search]').value.trim().toLocaleLowerCase();
-      const workspace = this.root.querySelector('[data-access-workspace-filter]').value;
-      const grant = this.root.querySelector('[data-access-grant-filter]').value;
+    filter(apply = false) {
+      if (apply || !this.appliedFilters?.workspace) this.appliedFilters = {
+        query:this.root.querySelector('[data-access-search]').value.trim().toLocaleLowerCase(),
+        workspace:this.root.querySelector('[data-access-workspace-filter]').value,
+        grant:this.root.querySelector('[data-access-grant-filter]').value
+      };
+      const {query,workspace,grant} = this.appliedFilters;
       const scopes = workspace === 'all' ? WORKSPACES : [workspace];
       const visibleGroups = new Set(); let visible = 0;
       this.rows.forEach(row => {

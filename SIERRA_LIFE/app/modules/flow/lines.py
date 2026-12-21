@@ -46,9 +46,14 @@ def production_lines():
 @bp.get('/production-lines/staff')
 def line_staff():
     require('lines',edit=True)
-    result = staff_page(request.args.get('q',''),request.args.get('page',1,type=int),
-                        request.args.get('size',10,type=int))
-    reply = dict(rows=[_person(u) for u in result.items], page=result.page, pages=result.pages)
+    # Editing must preserve current membership before saving. Defer directory
+    # searches until the operator submits criteria, even on an empty query.
+    if request.args.get('line_id') and request.args.get('members_only') == '1':
+        reply = dict(rows=[], page=1, pages=1)
+    else:
+        result = staff_page(request.args.get('q',''),request.args.get('page',1,type=int),
+                            request.args.get('size',10,type=int))
+        reply = dict(rows=[_person(u) for u in result.items], page=result.page, pages=result.pages)
     if request.args.get('line_id'):
         lid = _id(request.args['line_id'])
         require('lines',edit=True,line_id=lid)

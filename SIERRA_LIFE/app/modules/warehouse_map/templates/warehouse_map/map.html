@@ -96,7 +96,7 @@
       <label for="warehouseStockSearch">Find current stock</label>
       <input id="warehouseStockSearch" type="search" maxlength="120" autocomplete="off" placeholder="Search Item Code, NUPCO, Item Name or Batch...">
     </div>
-    <button class="btn btn-primary" type="button" id="warehouseSearchButton">Search</button>
+    <button class="btn btn-primary" type="button" id="warehouseSearchButton" hidden data-enter-action>Search</button><small data-enter-hint>Press Enter to search</small>
     <button class="btn btn-ghost" type="button" id="warehouseSearchClear">Clear</button>
     <div class="warehouse-search-state" id="warehouseSearchState" hidden>
       <div>
@@ -131,7 +131,7 @@
         <div class="warehouse-relocation-mode-copy"><span>RELOCATION MODE</span><strong id="warehouseRelocationModeText">Select the destination shelf.</strong><small id="warehouseRelocationSelectedDestination" hidden></small></div>
         <div class="warehouse-relocation-location-search">
           <input id="warehouseRelocationLocationInput" type="search" maxlength="120" autocomplete="off" placeholder="Search Location Code">
-          <button class="warehouse-view-btn" type="button" id="warehouseRelocationLocationFind">Find</button>
+          <button class="warehouse-view-btn" type="button" id="warehouseRelocationLocationFind" hidden data-enter-action>Find</button><small data-enter-hint>Press Enter to search</small>
           <button class="warehouse-view-btn warehouse-relocation-continue" type="button" id="warehouseRelocationContinue" hidden>Confirm Destination</button>
           <div class="warehouse-relocation-location-results" id="warehouseRelocationLocationResults" hidden></div>
         </div>

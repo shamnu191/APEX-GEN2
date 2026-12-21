@@ -6,7 +6,7 @@
 <link rel="preload" as="style" href="{{ url_for('static',filename='css/task_cards.css') }}">
 {% endblock %}
 {% block content %}
-<div id="apexTaskDesk" data-tab="{{ tab }}" data-chosen="{{ chosen }}" data-new="{{ '1' if new else '' }}"
+<div id="apexTaskDesk" data-enter-managed data-tab="{{ tab }}" data-chosen="{{ chosen }}" data-new="{{ '1' if new else '' }}"
      data-viewer="{{ current_user.id }}" data-workspace="{{ workspace_key }}"
      data-base="{{ workspace_url_for('tasks.list_tasks') }}">
   <template>
@@ -25,9 +25,10 @@
       <section class="panel queue" id="queue" aria-label="Task requests">
         <div class="listTop">
           <div class="searchrow">
-            <label class="search"><i data-icon="search"></i><input type="search" id="search" placeholder="Search tasks" autocomplete="off" aria-label="Search tasks by subject, reference, description or name" maxlength="200"><kbd>/</kbd></label>
+            <form id="taskSearch" data-enter-managed role="search"><label class="search"><i data-icon="search"></i><input type="search" id="search" data-enter-managed enterkeyhint="search" aria-describedby="taskSearchHint" placeholder="Search tasks" autocomplete="off" aria-label="Search tasks by subject, reference, description or name" maxlength="200"><kbd>/</kbd></label></form>
             <button class="btn" data-do="menu" data-menu="filters" id="filterButton" aria-expanded="false"><i data-icon="tune"></i>Filters<span id="filterNumber" hidden></span></button>
           </div>
+          <p id="taskSearchHint" class="searchHint">Press Enter to search</p>
           <div class="quick">
             <nav id="quickNav" aria-label="Deadline views"></nav>
             <button id="sortButton" class="iconBtn" data-do="menu" data-menu="sort" aria-expanded="false" aria-label="Sort tasks"><i data-icon="sort"></i></button>
@@ -51,6 +52,8 @@
     </div>
   </main>
 </div>
+<div id="cardTip" role="tooltip" hidden></div>
+<form id="personLookup" data-enter-managed role="search" hidden></form>
 <div id="floating" hidden></div>
 <dialog id="modal" aria-labelledby="modalTitle"></dialog>
 <div id="toast" role="status" aria-live="polite" hidden></div>

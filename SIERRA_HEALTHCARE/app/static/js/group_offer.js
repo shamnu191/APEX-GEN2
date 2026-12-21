@@ -417,22 +417,23 @@
     if(active.savedItem || qty(active.draft)>0n || Object.values(active.inputs||{}).some(v=>String(v).trim())) {
       if(!canSwitch())return;
     }
-    searchPage = 1; searchSerial++; $('groupItemResults').replaceChildren(); $('groupItemQuery').value = '';
-    $('groupPickerStatus').textContent = 'Enter an item code or name, then Search.';
+    appliedItem = ''; searchPage = 1; searchSerial++; $('groupItemResults').replaceChildren(); $('groupItemQuery').value = '';
+    $('groupPickerStatus').textContent = 'Press Enter to search';
     $('groupItemPrev').disabled = true; $('groupItemNext').disabled = true; window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:1,pages:1,label:false,disabled:true}); if (!picker.open) picker.showModal(); $('groupItemQuery').focus();
   }
   $('chooseStockItem').onclick = openItemSearch;
   $('closeGroupPicker').onclick = () => { searchSerial++; picker.close(); };
-  async function searchItems() {
-    const owner = active, query = $('groupItemQuery').value.trim(), group = findGroup(owner?.groupUid);
+  let appliedItem = '';
+  async function searchItems(page, query = appliedItem) {
+    const owner = active, group = findGroup(owner?.groupUid);
     if (!query || !group) return;
     const serial = ++searchSerial; $('groupPickerStatus').textContent = 'Searching…';
     try {
-      const url = new URL(cfg.itemUrl,location.origin); url.searchParams.set('q',query); url.searchParams.set('page',searchPage); url.searchParams.set('request_line_id',group.originals[0].request_line_id); if(group.originalOnlyProposal)url.searchParams.set('suggestion','1');
+      const url = new URL(cfg.itemUrl,location.origin); url.searchParams.set('q',query); url.searchParams.set('page',page); url.searchParams.set('request_line_id',group.originals[0].request_line_id); if(group.originalOnlyProposal)url.searchParams.set('suggestion','1');
       const data = await api(url); if (serial !== searchSerial || active !== owner || !picker.open || findGroup(owner.groupUid) !== group) return;
       $('groupPickerStatus').textContent = `${data.start || 0}–${data.end || 0} of ${data.total || 0} eligible items`;
       $('groupItemPrev').disabled = !data.has_prev; $('groupItemNext').disabled = !data.has_next; $('groupItemResults').replaceChildren();
-      searchPage=Number(data.page||1);window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:searchPage,pages:data.pages||Math.max(1,Math.ceil(Number(data.total||0)/Number(data.per_page||10))),total:data.total,recordLabel:'eligible items',onPageChange:target=>{searchPage=target;searchItems();}});
+      appliedItem=query;searchPage=Number(data.page||1);window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:searchPage,pages:data.pages||Math.max(1,Math.ceil(Number(data.total||0)/Number(data.per_page||10))),total:data.total,recordLabel:'eligible items',onPageChange:target=>searchItems(target)});
       (data.results || []).forEach(item => {
         const iid = String(item.item_id ?? item.id), originalOnly = group.originals.length === 1 && iid === byId(group.originals[0].request_line_id).item_id;
         const duplicate = group.items.some(row => row.item_id === iid);
@@ -447,9 +448,10 @@
       });
     } catch (error) { if (serial === searchSerial) $('groupPickerStatus').textContent = error.message; }
   }
-  $('groupItemSearch').onsubmit = event => { event.preventDefault(); searchPage = 1; searchItems(); };
-  $('groupItemPrev').onclick = () => { if (searchPage > 1) searchPage--; searchItems(); };
-  $('groupItemNext').onclick = () => { searchPage++; searchItems(); };
+  $('groupItemSearch').onsubmit = event => event.preventDefault();
+  ApexEnter.bind($('groupItemQuery'), () => searchItems(1, $('groupItemQuery').value.trim()));
+  $('groupItemPrev').onclick = () => { if (searchPage > 1) searchItems(searchPage - 1); };
+  $('groupItemNext').onclick = () => searchItems(searchPage + 1);
 
   function makeDraftTable(rows) {
     const wrap = document.createElement('div'); wrap.className = 'table-wrap';

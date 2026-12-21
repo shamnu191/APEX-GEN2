@@ -19,7 +19,51 @@
       catch(e){error.textContent=e.message;error.hidden=false;}finally{busy=false;controls();}
     };
   }}
-  window.ApexASNRefresh=async root=>{
+  async function refreshQuantity(root){
+    const previous=JSON.parse(root.dataset.asnData);
+    const compact=root.classList.contains('asn-compact');
+    const url=new URL(root.dataset.base+'/preview',location.href);
+    url.searchParams.set('after_edit',compact?'compact':'detail');
+    if(compact){
+      const applied=new URLSearchParams(location.search);
+      for(const key of ['po_number','po_line','facility_name','item_id','delivery_from','delivery_to']){
+        if(applied.has(key))url.searchParams.set(key,applied.get(key));
+      }
+    }
+    const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{Accept:'text/html'},erpSkipLoading:true});
+    if(!response.ok)throw Error('Refresh the current ASN.');
+    const template=document.createElement('template');
+    template.innerHTML=await response.text();
+    const next=template.content.querySelector('[data-asn-editor]');
+    if(!next||template.content.querySelector('script')||JSON.parse(next.dataset.asnData).id!==previous.id)throw Error('Unexpected ASN preview.');
+    window.ApexASNLinePagesMount(next);
+    await next._asnRestorePages(previous.line_page);
+    if(!root.isConnected)return;
+    const scroll=[];
+    for(let parent=root.parentElement;parent;parent=parent.parentElement)scroll.push([parent,parent.scrollTop,parent.scrollLeft]);
+    const table=root.querySelector('.asn-lines').parentElement;
+    scroll.push([next.querySelector('.asn-lines').parentElement,table.scrollTop,table.scrollLeft]);
+    const choice=root.querySelector('#asnDeliveryChoice')?.value;
+    if(compact){
+      const card=template.content.querySelector('[data-asn-refreshed-card]')?.content.querySelector('[data-asn-id]');
+      const old=document.getElementById('asnCard_'+previous.id);
+      root.closest('[data-schedule-record]').replaceWith(next.closest('[data-schedule-record]'));
+      if(old&&card&&card.dataset.asnId===previous.id){
+        scroll.push([old.parentElement,old.parentElement.scrollTop,old.parentElement.scrollLeft]);
+        card.setAttribute('aria-pressed','true');card.classList.add('is-selected');old.replaceWith(card);
+        document.dispatchEvent(new Event('apex:queue-ready'));
+      }
+    }else root.replaceWith(next);
+    document.dispatchEvent(new Event('apex:asn-preview-ready'));
+    const selector=next.querySelector('#asnDeliveryChoice');
+    if(selector&&choice&&Array.from(selector.options).some(o=>o.value===choice)){
+      selector.value=choice;selector.dispatchEvent(new Event('change'));
+    }
+    const restore=()=>{for(const [element,top,left] of scroll){element.scrollTop=top;element.scrollLeft=left;}};
+    restore();requestAnimationFrame(restore);
+  }
+  window.ApexASNRefresh=async (root,{quantityEdit=false}={})=>{
+    if(quantityEdit&&root.querySelector('table[data-asn-remarks]'))return refreshQuantity(root);
     if(!root.hasAttribute('data-asn-quick')){location.reload();return;}
     const id=JSON.parse(root.dataset.asnData).id,container=root.closest('[data-schedule-record]').parentElement;
     if(root.closest('#deliverySchedule')&&window.ApexSchedule0271){

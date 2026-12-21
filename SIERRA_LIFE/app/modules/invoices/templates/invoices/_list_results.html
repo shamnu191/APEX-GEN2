@@ -39,7 +39,7 @@
             {% elif key=='status' %}
               <label class="invoice-filter-control" data-invoice-filter="status"><select class="ops-column-filter-control" name="status" aria-label="Filter Invoice Status"><option value="ACTIVE"{% if not filters.status or filters.status=='ACTIVE' %} selected{% endif %}>Active</option><option value="CANCELLED"{% if filters.status=='CANCELLED' %} selected{% endif %}>Cancelled</option><option value="ALL"{% if filters.status=='ALL' %} selected{% endif %}>All Statuses</option></select></label>
             {% elif key=='action' %}
-              <div class="invoice-filter-actions"><button class="btn btn-primary btn-small" type="submit">Apply</button><a class="btn btn-ghost btn-small" id="invoiceFiltersClear" href="{{ url_for(invoice_view_endpoint) }}">Clear</a></div>
+              <div class="invoice-filter-actions"><button class="btn btn-primary btn-small" type="submit" hidden data-enter-action>Apply</button><small data-enter-hint>Press Enter to search</small><a class="btn btn-ghost btn-small" id="invoiceFiltersClear" href="{{ url_for(invoice_view_endpoint) }}">Clear</a></div>
             {% else %}<span class="invoice-column-filter-empty" aria-hidden="true"></span>{% endif %}
           </th>
         {% endfor %}

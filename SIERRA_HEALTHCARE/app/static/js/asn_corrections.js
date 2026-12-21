@@ -1,7 +1,8 @@
 (() => {
   'use strict';
   const $=id=>document.getElementById(id);
-  const root=document.querySelector('[data-asn-editor]'), dialog=$('asnCorrection');
+  let root=document.querySelector('[data-asn-editor]');
+  const dialog=$('asnCorrection');
   if(!root||!dialog)return;
   const field=$('asnNewNumber'), submit=$('asnConfirm'), error=$('asnProblem');
   const normalize=v=>v.trim().replace(/\s+/g,' ').toUpperCase();
@@ -105,7 +106,11 @@
       submit.disabled=false
     }catch(e){area.replaceChildren();problem(e.message)}
   }
-  $('asnRename')?.addEventListener('click',()=>open(false));
+  document.addEventListener('apex:asn-preview-ready',()=>{
+    const refreshed=document.querySelector('[data-asn-editor]');
+    if(refreshed)root=refreshed;
+  });
+  document.addEventListener('click',event=>{if(event.target.closest('#asnRename'))open(false);});
   $('asnRemove')?.addEventListener('click',()=>open(true));
   $('asnBack').onclick=()=>{if(!busy)dialog.close()};
   dialog.oncancel=e=>{if(busy)e.preventDefault()};

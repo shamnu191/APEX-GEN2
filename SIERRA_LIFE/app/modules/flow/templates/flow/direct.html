@@ -12,7 +12,7 @@
     <label>{{tr('Finished product','المنتج النهائي')}}
       <input id="direct-search" type="search" name="q" value="{{term}}" maxlength="120" placeholder="{{tr('Item name or code','اسم المنتج أو رمزه')}}">
     </label>
-    <button type="submit" id="direct-search-submit" class="ff-secondary">{{tr('Show products','عرض المنتجات')}}</button>
+    <button type="submit" id="direct-search-submit" data-enter-action hidden class="ff-secondary">{{tr('Show products','عرض المنتجات')}}</button><small>{{tr('Press Enter to search','اضغط إدخال للبحث')}}</small>
   </form>
   {% if products %}
   <form id="direct-choice" method="get">

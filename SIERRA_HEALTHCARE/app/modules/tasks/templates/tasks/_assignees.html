@@ -9,7 +9,8 @@
   <label for="taskAssigneeSearch">{{ label }} <b>*</b></label>
   <div class="task-assignee-chips" id="taskAssigneeChips" aria-label="Selected users"></div>
   <div id="taskAssigneeInputs"></div>
-  <input type="search" id="taskAssigneeSearch" autocomplete="off" spellcheck="false" placeholder="Search active users by name or username" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="taskAssigneeResults" aria-describedby="taskAssigneeSelected taskAssigneeHint taskAssigneeError">
+  <input type="search" id="taskAssigneeSearch" data-enter-managed enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Search active users by name or username" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="taskAssigneeResults" aria-describedby="taskAssigneeInstruction taskAssigneeSelected taskAssigneeHint taskAssigneeError">
+  <small id="taskAssigneeInstruction">Press Enter to search</small>
   <div class="task-user-results" id="taskAssigneeResults" role="listbox" aria-label="Matching users" hidden></div>
   <small id="taskAssigneeSelected" role="status" aria-live="polite">No users selected</small>
   <small id="taskAssigneeHint">{% if reassign %}Add selected users; all current assignees stay.{% else %}Select one or more users for this shared Task.{% endif %} Up to {{ max_assignees }} assigned users.</small>

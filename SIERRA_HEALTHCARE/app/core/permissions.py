@@ -191,7 +191,7 @@ _ENDPOINT_POLICIES["email_connections.disconnect"] = {"POST": ((AUTHENTICATED_SE
 
 # Central Tasks/Notifications self-service. Row-level access is enforced again in
 # each route; tasks_team is used only for all/team visibility and supervision.
-for ep in ("tasks.list_tasks", "tasks.new_task", "tasks.user_lookup", "tasks.task_details", "tasks.reply_task", "tasks.update_status", "tasks.reassign",
+for ep in ("quick_jump", "tasks.list_tasks", "tasks.new_task", "tasks.user_lookup", "tasks.task_details", "tasks.reply_task", "tasks.update_status", "tasks.reassign",
            "notifications.count_api", "notifications.inbox_api", "notifications.feed_api", "notifications.actions_summary_api", "notifications.action_records_api", "notifications.reminder_preferences_api",
            "notifications.list_notifications", "notifications.recent_api", "notifications.open_notification", "notifications.mark_read", "notifications.mark_all_read"):
     _ENDPOINT_POLICIES[ep] = {"GET": ((AUTHENTICATED_SELF_SERVICE, "view"),), "POST": ((AUTHENTICATED_SELF_SERVICE, "edit"),)}

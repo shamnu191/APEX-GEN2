@@ -1,7 +1,8 @@
 (() => {
   const panel = document.getElementById('warehouseReceiptPanel');
   const modal = document.getElementById('warehouseReceiptModal');
-  if (!panel || !modal || !window.erpPhase4) return;
+  if (!panel || !modal || !window.erpPhase4 || panel.dataset.receiptBound) return;
+  panel.dataset.receiptBound='1';
   const { fetchJson, setModal, escapeHtml, dateOnly, toast, timelineHtml, openShipmentBatchEditor } = window.erpPhase4;
   const loading = document.getElementById('wrModalLoading');
   const content = document.getElementById('wrModalContent');
@@ -69,7 +70,7 @@
     popup.querySelector('[data-wrp-warehouse]').textContent=receivingWarehouse.selectedOptions[0]?.textContent||'';
     function addLocation(initial=null){
       const r=document.createElement('div');r.dataset.wrpLocation='1';r.className='wrp-physical-location-row';
-      r.innerHTML=`<div class="wrp-location-picker"><div class="wrp-location-searchbar"><input type="search" data-wrp-search placeholder="Location name or rack / level" autocomplete="off" aria-label="Search physical Locations"><button type="button" class="btn btn-secondary" data-wrp-find>Search</button><button type="button" class="btn btn-ghost" data-wrp-reset>Clear</button></div><div class="wrp-location-selected" data-wrp-selected hidden></div><div class="wrp-location-results" data-wrp-results aria-label="Warehouse physical Locations"><div class="wrp-location-message">Loading physical Locations…</div></div><div class="wrp-location-pager" data-wrp-pager hidden></div></div><input class="wrp-location-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-wrp-qty placeholder="Quantity" aria-label="Location allocation Quantity" value=""><button type="button" class="btn btn-ghost" data-wrp-remove aria-label="Remove location allocation">×</button>`;
+      r.innerHTML=`<div class="wrp-location-picker"><div class="wrp-location-searchbar"><input type="search" data-wrp-search placeholder="Location name or rack / level" autocomplete="off" aria-label="Search physical Locations"><button type="button" class="btn btn-secondary" data-wrp-find hidden data-enter-action>Search</button><small data-enter-hint>Press Enter to search</small><button type="button" class="btn btn-ghost" data-wrp-reset>Clear</button></div><div class="wrp-location-selected" data-wrp-selected hidden></div><div class="wrp-location-results" data-wrp-results aria-label="Warehouse physical Locations" hidden></div><div class="wrp-location-pager" data-wrp-pager hidden></div></div><input class="wrp-location-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-wrp-qty placeholder="Quantity" aria-label="Location allocation Quantity" value=""><button type="button" class="btn btn-ghost" data-wrp-remove aria-label="Remove location allocation">×</button>`;
       r.dataset.locationId=initial?.location_id||'';
       r.dataset.locationLabel=initial?.label||'';
       const search=r.querySelector('[data-wrp-search]');
@@ -130,16 +131,14 @@
         r.dataset.locationId='';r.dataset.locationLabel='';showSelected();
         results.hidden=true;pager.hidden=true;
       });
-      search.addEventListener('focus',()=>{if(results.children.length)results.hidden=false;});
-      r.querySelector('[data-wrp-find]').onclick=()=>loadLocations(1,search.value.trim());
+      window.ApexEnter.bind(search,()=>loadLocations(1,search.value.trim()));
       r.querySelector('[data-wrp-reset]').onclick=()=>{
+        ++requestId;
         search.value='';r.dataset.locationId='';r.dataset.locationLabel='';showSelected();
-        loadLocations(1,'');
+        results.replaceChildren();pager.replaceChildren();results.hidden=pager.hidden=true;
+        search.focus();
       };
-      search.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();loadLocations(1,search.value.trim());}});
       rowsBox.append(r);showSelected();update();
-      // The first 10 locations appear immediately on modal opening with a blank search.
-      loadLocations(1,'');
     }
     existing.forEach(addLocation);if(!existing.length)addLocation();
     popup.querySelector('[data-wrp-add]').onclick=()=>addLocation();

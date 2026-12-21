@@ -53,22 +53,25 @@
       this.customName = root.querySelector('[data-custom-unit-name]');
       this.selectedText = this.input.value;
       this.controller = null;
-      this.timer = null;
       this.sequence = 0;
       this.active = -1;
       this.editable = !this.input.readOnly;
-      this.input.addEventListener('focus', () => { if (this.editable) this.search(this.id.value ? '' : this.input.value); });
-      this.openButton.addEventListener('click', () => { if (this.options.hidden) { const focused = document.activeElement === this.input; this.input.focus(); if (focused) this.search(this.id.value ? '' : this.input.value); } else this.close(); });
+      window.ApexEnter.bind(this.input, event => this.keydown(event));
+      this.input.enterKeyHint = 'search';
+      this.input.title = this.openButton.title = 'Press Enter to search';
+      this.openButton.addEventListener('click', () => {
+        if (!this.options.hidden) this.close();
+        this.input.focus();
+        if (this.editable) this.help.textContent = 'Press Enter to search units.';
+      });
       this.input.addEventListener('input', () => {
         if (!this.editable) return;
         if (this.input.value !== this.selectedText) {
           this.id.value = '';
           this.syncCustom();
         }
-        clearTimeout(this.timer);
-        this.cancelRequest();
-        this.render([], false, 'Searching…');
-        this.timer = setTimeout(() => this.search(this.input.value), 220);
+        this.close();
+        this.help.textContent = 'Press Enter to search units.';
       });
       this.input.addEventListener('keydown', event => this.keydown(event));
       this.customName.addEventListener('input', () => this.customName.setCustomValidity(''));
@@ -80,7 +83,6 @@
     }
     cancelRequest() { this.sequence += 1; this.controller?.abort(); this.controller = null; }
     close() {
-      clearTimeout(this.timer);
       this.cancelRequest();
       this.options.hidden = true;
       this.input.setAttribute('aria-expanded', 'false');
@@ -129,7 +131,7 @@
       this.input.value = item.uom_label || item.uom_display || item.uom_legacy_value || '';
       this.selectedText = this.input.value;
       this.customName.value = '';
-      this.help.textContent = item.uom_correction_required ? `Review the existing unit${this.input.value ? ': ' + this.input.value : ''}. Select the applicable unit without changing recorded quantities.` : 'Search standard units or choose + Custom Unit.';
+      this.help.textContent = item.uom_correction_required ? `Review the existing unit${this.input.value ? ': ' + this.input.value : ''}. Select the applicable unit without changing recorded quantities.` : 'Press Enter to search units or choose + Custom Unit.';
       this.input.setCustomValidity('');
       this.syncCustom();
     }
@@ -209,7 +211,6 @@
     }
     async search(rawQuery) {
       if (!this.editable) return;
-      clearTimeout(this.timer);
       const query = String(rawQuery || '').trim();
       const key = this.root.dataset.unitLookupUrl + '\n' + query;
       this.cancelRequest();
@@ -238,21 +239,24 @@
       this.render(choices, false, 'Choose the applicable existing unit.');
     }
     keydown(event) {
+      if (event.key === 'Enter' || event.key === 'Search' || event.key === 'Go') {
+        event.preventDefault(); event.stopPropagation();
+        if (event.repeat || event.isComposing || !this.editable) return;
+        if (!this.options.hidden && this.active >= 0) this.options.querySelectorAll('[role="option"]')[this.active]?.click();
+        else this.search(this.id.value ? '' : this.input.value);
+        return;
+      }
       if (!this.editable) return;
       const options = Array.from(this.options.querySelectorAll('[role="option"]'));
       if (event.key === 'Escape' && !this.options.hidden) { event.preventDefault(); event.stopPropagation(); this.close(); return; }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
-        if (this.options.hidden) { this.search(this.id.value ? '' : this.input.value); return; }
+        if (this.options.hidden) { this.help.textContent = 'Press Enter to search units.'; return; }
         if (!options.length) return;
         this.active = event.key === 'ArrowDown' ? (this.active + 1) % options.length : (this.active <= 0 ? options.length - 1 : this.active - 1);
         options.forEach((option, index) => option.classList.toggle('is-active', index === this.active));
         this.input.setAttribute('aria-activedescendant', options[this.active].id);
         options[this.active].scrollIntoView({block: 'nearest'});
-      } else if (event.key === 'Enter') {
-        event.preventDefault();
-        if (!this.options.hidden && this.active >= 0) options[this.active]?.click();
-        else this.search(this.id.value ? '' : this.input.value);
       } else if (event.key === 'Tab') this.close();
     }
     validate() {
@@ -279,8 +283,9 @@
       this.editable = !this.input.readOnly;
       this.controller = null;
       this.sequence = 0;
-      this.button.addEventListener('click', () => this.search());
-      this.input.addEventListener('keydown', event => { if (event.key === 'Enter' && this.editable) { event.preventDefault(); this.search(); } });
+      this.button.hidden = true;
+      this.input.placeholder = 'Supplier · Press Enter to search';
+      window.ApexEnter.bind(this.input, () => this.search());
       this.input.addEventListener('input', () => {
         if (this.input.value !== this.selectedText) this.id.value = '';
         this.input.setCustomValidity('');
@@ -289,7 +294,7 @@
       document.addEventListener('pointerdown', event => { if (!root.contains(event.target)) this.close(); });
     }
     close() { this.sequence += 1; this.controller?.abort(); this.controller = null; this.options.hidden = true; }
-    setEditable(enabled) { this.editable = Boolean(enabled); this.input.readOnly = !enabled; this.button.hidden = !enabled; if (!enabled) this.close(); }
+    setEditable(enabled) { this.editable = Boolean(enabled); this.input.readOnly = !enabled; this.button.hidden = true; if (!enabled) this.close(); }
     setItem(item) {
       this.close();
       this.id.value = item.supplier_id == null ? '' : String(item.supplier_id);

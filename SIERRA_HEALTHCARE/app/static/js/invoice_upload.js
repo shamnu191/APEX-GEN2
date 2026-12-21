@@ -3,6 +3,7 @@
 (() => {
   'use strict';
   const root = document.getElementById('invoiceExcelWorkspace');
+  let submittedFilters = {q:'',status:''};
   if (!root) return;
   const $ = id => document.getElementById(id);
   const cfg = JSON.parse($('invoiceExcelConfig').textContent);
@@ -257,7 +258,7 @@
     if (busy) return;
     let body; try { body = formData(); } catch (error) { showError(error.message); return; }
     token = ''; validatedFile = null; cacheToken = ''; dirty = false; committed = false;
-    $('invoiceExcelResult').hidden = true; $('invoiceExcelSearch').value = ''; $('invoiceExcelStatus').value = '';
+    $('invoiceExcelResult').hidden = true; $('invoiceExcelSearch').value = ''; $('invoiceExcelStatus').value = ''; submittedFilters={q:'',status:''};
     showError(''); busy = true; sync(); progress('Uploading workbook','The workbook is being uploaded for comparison.',true);
     try {
       const {status,data} = await postWorkbook(cfg.previewUrl,body,'Validating workbook'); render(data);
@@ -270,7 +271,7 @@
     if (busy || !cacheToken) return;
     const pageSize = Math.max(1,Math.min(100,Number($('invoiceExcelPageSize').value) || 10));
     $('invoiceExcelPageSize').value = pageSize; busy = true; showError(''); sync();
-    try { render(await postJSON(cfg.pageUrl,{preview_cache_token:cacheToken,page:Math.max(1,number),per_page:pageSize,view:'invoices',q:$('invoiceExcelSearch').value.trim(),status:$('invoiceExcelStatus').value})); }
+    try { render(await postJSON(cfg.pageUrl,{preview_cache_token:cacheToken,page:Math.max(1,number),per_page:pageSize,view:'invoices',...submittedFilters})); }
     catch (error) { showError(error.message); }
     finally { busy = false; sync(); }
   }
@@ -298,8 +299,8 @@
     invalidate('Opening treatment applied to all actual opening rows. Upload & Compare again to review the complete result.');
     if (preview) renderOpening(preview);
   });
-  $('invoiceExcelFilters').addEventListener('submit',event => { event.preventDefault(); page(1); });
-  $('invoiceExcelFilterClear').addEventListener('click',() => { $('invoiceExcelSearch').value = ''; $('invoiceExcelStatus').value = ''; page(1); });
+  $('invoiceExcelFilters').addEventListener('submit',event => { event.preventDefault(); if(!busy)submittedFilters={q:$('invoiceExcelSearch').value.trim(),status:$('invoiceExcelStatus').value}; page(1); });
+  $('invoiceExcelFilterClear').addEventListener('click',() => { $('invoiceExcelSearch').value = ''; $('invoiceExcelStatus').value = ''; submittedFilters={q:'',status:''}; page(1); });
   $('invoiceExcelPrev').addEventListener('click',() => page((preview?.page || 1)-1));
   $('invoiceExcelNext').addEventListener('click',() => page((preview?.page || 1)+1));
   $('invoiceExcelPageSize').addEventListener('change',() => page(1));

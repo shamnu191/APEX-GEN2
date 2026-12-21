@@ -766,7 +766,7 @@
     gear.focus({preventScroll: true});
   });
   save.addEventListener('click', () => { void saveShortcuts(); });
-  search.addEventListener('input', () => { query = search.value; renderSettings(); scheduleLayout(); });
+  ApexEnter.bind(search, () => { query = search.value; renderSettings(); scheduleLayout(); });
   list.addEventListener('change', event => {
     const key = event.target.dataset.choice;
     if (!editing || saving || !destinations.has(key)) return;

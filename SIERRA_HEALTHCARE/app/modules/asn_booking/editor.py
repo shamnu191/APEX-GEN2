@@ -16,6 +16,7 @@ from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.queries import sour
 from SIERRA_HEALTHCARE.app.modules.operations_stock_holdings.rules import normalize_draft,validate_fefo,fefo_proposal
 from . import services
 from .access import require_action
+from .remarks import line_remarks
 
 OPEN=('New','Approved')
 ALLOCATABLE=('Approved',)
@@ -137,6 +138,8 @@ def view(user,asn,rights,*,line_page=1,line_size=100):
     from ..operations.booking_amendments import available_lines
     editable = available_lines(user,page_bookings,asn=asn) if not result['readonly'] else set()
     for line,b in zip(result['lines'],page_bookings):
+        line['remarks'] = line_remarks(result['original_remarks'], asn.status,
+            result['closure_information'], b.cancellation_reason, asn.asn_number)
         line['can_edit_quantity'] = b.id in editable
         line['sources']=sources(b)
         line['active_sources']=[s for s in line['sources'] if s['status'] in ('ACTIVE','CONSUMED')]
@@ -301,7 +304,7 @@ def preview_sources(user,asn_id,data):
     rows=[r for r in rows if r['available_qty']>0]
     search=str(data.get('q') or '').strip().casefold()[:160]
     if search:rows=[r for r in rows if search in (' '.join(str(serialize_source(r).get(k) or '') for k in ('batch','location','warehouse_code'))).casefold()]
-    remaining=int(b.physical_delivery_qty)-(0 if bid in released else services.allocation_total(b))
+    remaining=booking_physical_outstanding(b)-(0 if bid in released else services.allocation_total(b))
     needed=max(0,remaining-other_warehouses)
     proposed,shortfall=fefo_proposal(rows,needed) if needed else ([],0)
     page=max(1,int(data.get('page') or 1));pages=max(1,(len(rows)+9)//10);page=min(page,pages)

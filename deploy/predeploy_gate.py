@@ -379,6 +379,9 @@ def main(argv=None):
             raise GateError('Reciprocal database pairing/signing verification failed. Review the reported direction and existing identity evidence; no pairing was changed.')
         reconcile = (args.migrate and not COMPATIBILITY_ONLY
                      and not any(r.get('verified_ahead') for r in reports.values()))
+        if reconcile:
+            from deploy.reference_indexes import prepare
+            result['reference_indexes'] = {w: prepare(sessions[w], w) for w in WORKSPACES}
         reconciliation = {workspace: _reconcile_notifications(workspace) for workspace in WORKSPACES} if reconcile else None
         if reconciliation is not None:
             result['notification_reconciliation'] = reconciliation

@@ -7,6 +7,9 @@
   const form = el('line-form'), search = el('staff-query'), size = el('staff-size');
   const tr = (en, ar) => document.getElementById('ff').lang === 'ar' ? ar : en;
   const selected = new Map();
+  const hint = tr('Press Enter to search staff.', 'اضغط إدخال للبحث عن الموظفين.');
+  el('staff-search').hidden = true;
+  search.placeholder = hint;
   let rows = [], page = 1, pages = 1, query = '', perPage = 10;
   let busy = false, saving = false, controller;
   const retry = tr('Could not verify the account list. Retry or reload the page.', 'تعذّر التحقق من قائمة الحسابات. أعد المحاولة أو حدّث الصفحة.');
@@ -81,11 +84,14 @@
     el('staff-list').replaceChildren(fragment);
     renderSelected();
   }
-  async function requestPage(n, limit, signal, initial=false) {
+  async function requestPage(n, limit, signal, initial=false, membersOnly=false) {
     const url = new URL(dialog.dataset.lookup,location.origin);
-    url.searchParams.set('page',n);
-    url.searchParams.set('size',limit);
-    url.searchParams.set('q',query);
+    if (membersOnly) url.searchParams.set('members_only','1');
+    else {
+      url.searchParams.set('page',n);
+      url.searchParams.set('size',limit);
+      url.searchParams.set('q',query);
+    }
     if (initial && el('line-id').value) {
       url.searchParams.set('line_id',el('line-id').value);
       url.searchParams.set('snapshot',el('line-snapshot').value);
@@ -95,7 +101,7 @@
     if (!response.ok || !Array.isArray(body.rows)) throw new Error(body.error || retry);
     return body;
   }
-  async function load(n, every=false) {
+  async function load(n, every=false, membersOnly=false) {
     if (busy) return;
     const signal = (controller = new AbortController()).signal;
     const initial = el('staff-loaded').value !== '1';
@@ -116,7 +122,7 @@
         renderSelected();
         return;
       }
-      const result = await requestPage(n,perPage,signal,initial);
+      const result = await requestPage(n,perPage,signal,initial,membersOnly);
       if (signal.aborted) return;
       page = result.page;
       pages = result.pages;
@@ -128,6 +134,7 @@
         el('staff-loaded').value = '1';
       }
       renderRows();
+      if (membersOnly) el('staff-list').textContent = hint;
     } catch (error) {
       if (!signal.aborted) message(error.message || retry);
     } finally {
@@ -156,7 +163,13 @@
     renderSelected();
     dialog.showModal();
     el(edit ? 'line-name' : 'line-code').focus();
-    load(1);
+    message('');
+    if (edit) load(1,false,true);
+    else {
+      el('staff-loaded').value = '1';
+      el('staff-list').textContent = hint;
+      state(false);
+    }
   }
   function close() {
     if (saving) return;
@@ -172,11 +185,14 @@
   dialog.addEventListener('cancel', e => {e.preventDefault();close();});
   el('line-close').addEventListener('click',close);
   el('line-cancel').addEventListener('click',close);
-  el('staff-search').addEventListener('click', () => {query = search.value.trim(); load(1);});
-  el('staff-clear').addEventListener('click', () => {query = search.value = ''; load(1);});
-  search.addEventListener('keydown', e => {
-    if (e.key === 'Enter') { e.preventDefault(); el('staff-search').click(); }
+  window.ApexEnter.bind(search, () => {
+    if (saving) return;
+    controller?.abort();
+    busy = false;
+    query = search.value.trim();
+    load(1);
   });
+  el('staff-clear').addEventListener('click', () => {query = search.value = ''; load(1);});
   size.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return;
     e.preventDefault();

@@ -151,7 +151,7 @@
     if(byId('stockUnit'))byId('stockUnit').disabled=!editing;
     if(orderUnit)orderUnit.disabled=!editing||orderUnit.closest("label").hidden;
     if(itemTypeSearchTools)itemTypeSearchTools.hidden=!editing;
-    if(editing && itemTypesLoadedFor !== currentItemId)searchItemTypes();
+    if(editing && itemTypesLoadedFor !== currentItemId && itemTypeStatus)itemTypeStatus.textContent='Press Enter to search';
     if(!editing){itemTypeController?.abort();itemTypeController=null;if(itemTypeSearchButton)itemTypeSearchButton.disabled=false;}
     if(supplierSearch){supplierSearch.readOnly=!editing;supplierSearch.classList.toggle('is-editable',editing);} if(supplierSearchButton)supplierSearchButton.hidden=!editing;
     if(activeEditControl)activeEditControl.hidden=!editing;if(editBadge)editBadge.hidden=!editing;if(saveButton)saveButton.hidden=!editing;if(cancelButton)cancelButton.hidden=!editing;if(editReasonSection)editReasonSection.hidden=!editing;
@@ -870,7 +870,7 @@
   }
   function selectInventoryRelocationDestination(entry) {
     if (!inventoryRelocationSource || !entry?.id) return;
-    if (Number(entry.id) === Number(inventoryRelocationSource.location_id)) {
+    if (String(entry.id) === String(inventoryRelocationSource.location_id)) {
       clearInventoryRelocationDestination();
       showInventoryRelocationError('Select a different destination location.');
       return;
@@ -897,9 +897,8 @@
     });
     inventoryRelocationLocationResults.hidden = !(rows || []).length;
   }
-  async function searchInventoryRelocationLocations(page = 1) {
+  async function searchInventoryRelocationLocations(page, query) {
     if (!inventoryRelocationSource || !inventoryRelocationLocationInput) return;
-    const query = inventoryRelocationLocationInput.value.trim();
     const endpoint = modal.dataset.locationLookupUrl || '';
     if (!endpoint) return showInventoryRelocationError('Location search is unavailable.');
     clearInventoryRelocationError();
@@ -923,12 +922,12 @@
       if (controller !== inventoryRelocationSearchController || !inventoryRelocationSource || query !== inventoryRelocationLocationInput.value.trim()) return;
       const rows = Array.isArray(data.results) ? data.results : [];
       if (!rows.length) return showInventoryRelocationError(data.message || 'Location not found.');
-      const exact = data.exact_match_id ? rows.find((row) => Number(row.id) === Number(data.exact_match_id)) : null;
+      const exact = data.exact_match_id ? rows.find((row) => String(row.id) === String(data.exact_match_id)) : null;
       if (exact) return selectInventoryRelocationDestination(exact);
       renderInventoryRelocationResults(rows);
-      window.ApexLocationPicker.pages(inventoryRelocationLocationResults, data, searchInventoryRelocationLocations);
+      window.ApexLocationPicker.pages(inventoryRelocationLocationResults, data, target => searchInventoryRelocationLocations(target, query));
     } catch (error) {
-      if (error?.name !== 'AbortError') showInventoryRelocationError(error?.message || 'Unable to search active locations.');
+      if (controller === inventoryRelocationSearchController && error?.name !== 'AbortError') showInventoryRelocationError(error?.message || 'Unable to search active locations.');
     } finally {
       if (inventoryRelocationSearchController === controller) inventoryRelocationSearchController = null;
       if (inventoryRelocationLocationFind) { inventoryRelocationLocationFind.disabled = false; inventoryRelocationLocationFind.textContent = 'Find'; }
@@ -1177,8 +1176,7 @@
   sfdaClearButton?.addEventListener('click', openSfdaClearModal); sfdaClearConfirm?.addEventListener('click', confirmSfdaClearance); sfdaClearModal?.querySelectorAll('[data-sfda-clear-close]').forEach((button)=>button.addEventListener('click', closeSfdaClearModal));
   viewAllocatedButton?.addEventListener('click', () => openBreakdown('allocated')); viewOnHoldButton?.addEventListener('click', () => openBreakdown('on_hold')); breakdownModal?.querySelectorAll('[data-inventory-breakdown-close]').forEach((button)=>button.addEventListener('click', closeBreakdownModal));
   issueAction?.addEventListener('click', openIssueModal); flagViewAllocated?.addEventListener('click',()=>{closeIssueModal();openBreakdown('allocated');}); flagViewOnHold?.addEventListener('click',()=>{closeIssueModal();openBreakdown('on_hold');}); issueConfirm?.addEventListener('click', confirmIssueAction); issueModal?.querySelectorAll('[data-inventory-issue-close]').forEach((button)=>button.addEventListener('click', closeIssueModal));
-  inventoryRelocationLocationFind?.addEventListener('click', () => searchInventoryRelocationLocations(1));
-  inventoryRelocationLocationInput?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); searchInventoryRelocationLocations(); } });
+  window.ApexEnter.bind(inventoryRelocationLocationInput, () => searchInventoryRelocationLocations(1, inventoryRelocationLocationInput.value.trim()));
   inventoryRelocationLocationInput?.addEventListener('input', () => { inventoryRelocationSearchController?.abort(); inventoryRelocationSearchController = null; clearInventoryRelocationResults(); clearInventoryRelocationDestination(); clearInventoryRelocationError(); });
   confirmInventoryRelocation?.addEventListener('click', submitInventoryRelocation);
   inventoryRelocationModal?.querySelectorAll('[data-inventory-relocation-close]').forEach((button) => button.addEventListener('click', closeInventoryRelocation));
