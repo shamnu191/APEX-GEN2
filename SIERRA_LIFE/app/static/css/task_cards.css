@@ -95,9 +95,10 @@ h1{font-size:clamp(26px,2vw,31px);line-height:1.2;font-weight:740;letter-spacing
 .searchrow .btn{height:39px;font-size:13px;gap:6px}
 #filterButton.on{background:var(--paler);color:var(--deep);border-color:var(--outline)}
 #filterNumber{background:var(--accent);color:white;font-size:11px;border-radius:5px;min-width:17px;padding:2px 5px}
-.quick{display:flex;align-items:center;justify-content:space-between;gap:5px;margin-top:6px}
-.quick nav{display:flex;align-items:stretch;gap:clamp(11px,1.15vw,22px)}
-.quick nav button{height:44px;display:inline-flex;align-items:center;justify-content:center;gap:6px;border-bottom:2.5px solid transparent;position:relative;top:1px;font-size:13px;font-weight:570;white-space:nowrap;color:var(--sub);padding:0 1px}
+.quick{display:flex;align-items:center;gap:5px;margin-top:6px}
+/* Spare room follows the last tab and keeps the sort control at the edge. */
+#quickNav{display:flex;flex:1 1 auto;min-width:0;justify-content:flex-start;align-items:stretch;flex-wrap:wrap;gap:0 12px}
+.quick nav button{height:44px;display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;font-variant-numeric:tabular-nums;border-bottom:2.5px solid transparent;position:relative;top:1px;font-size:13px;font-weight:570;white-space:nowrap;color:var(--sub);padding:0}
 .quick nav button[aria-pressed=true],.quick nav button:hover{color:var(--accent)}
 .quick nav button[aria-pressed=true]{font-weight:670;border-color:var(--accent)}
 .quick nav button[data-value=all][aria-pressed=true] .counter{color:var(--deep);background:var(--pale)}
@@ -445,8 +446,8 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
  
  #split{--left:348px}
  .listTop{padding-inline:11px}
- .quick nav{gap:10px}
- .quick nav button{font-size:12.5px;gap:5px}
+ 
+ .quick nav button{font-size:12.5px}
  #scopes button .i{display:none}
  .prose{font-size:14px}
 }
@@ -472,7 +473,7 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
  #expand,.detailActions .sep{display:none}
  #taskStage:has(#split.showTask) .pageTop{display:none}
  #split.showTask{padding-top:11px}
- .listTop{padding:13px 14px 0}.quick nav{gap:20px}.quick nav button{font-size:13px}
+ .listTop{padding:13px 14px 0}.quick nav button{font-size:13px}
  #toast{width:max-content;bottom:16px}
 }
 @media(max-width:590px){
@@ -491,7 +492,7 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
  #scopes .counter{min-width:17px;padding:1px 4px;font-size:10.5px}
  .tools{gap:2px}
  #cardSettings{padding-inline:9px}
- .quick nav{gap:15px}
+ 
  .listTop{padding:11px 11px 0}
  .panel{border-radius:14px}
  .detailTop{padding-top:12px}
@@ -532,14 +533,14 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
 @media(max-width:380px){
  :host{--inset:11px}
  
- .quick nav{gap:11px}.quick nav button{font-size:12px}
+ .quick nav button{font-size:12px}
  #scopes button{font-size:11.5px;padding-inline:4px}
  .pager{padding-inline:10px}
  .barLine .inline{gap:4px}
  .barLine .detailActions .iconBtn{width:25px}
  .match .role{display:none}.match .check{margin-left:auto}
 }
-@media(max-width:350px){#scopes .counter{display:none}.barLine .ref{display:none}.quick nav{gap:7px}.quick nav .counter{min-width:16px;padding-inline:3px}.pager .pageSelect{display:none}}
+@media(max-width:350px){#scopes .counter{display:none}.barLine .ref{display:none}.quick nav .counter{min-width:16px;padding-inline:3px}.pager .pageSelect{display:none}}
 @media(max-width:370px){
  #facts:not(.shared){grid-template-columns:minmax(0,1.16fr) minmax(0,.84fr)}
 }
@@ -589,9 +590,8 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
 @container reader (max-width:310px){.barLine .ref{display:none}}
 .queue{container-name:queue;container-type:inline-size}
 @container queue (max-width:380px){
- #quickNav{gap:10px}
- #quickNav button{font-size:12px;gap:4px}
- #quickNav .counter{font-size:10.5px;padding-inline:4px;min-width:16px}
+ #quickNav button{font-size:12px}
+ #quickNav .counter{font-size:10.5px;padding-inline:3px;min-width:16px}
  .pager{gap:3px;padding-inline:7px}
  .pager .inline{gap:1px}
  .pager .iconBtn{width:25px}
@@ -603,8 +603,6 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
  .cardHeader,.cardFoot{gap:5px}
  .cardHeader,.cardHeader .ref,.cardHeader .created,.cardFoot .deadline{font-size:11px}
 
- .quick nav{gap:9px}.quick nav button{font-size:12px;gap:5px}
- .quick nav .counter{padding-inline:4px;min-width:17px}
  .listTop{padding-inline:11px}
  .pager{padding-inline:10px}
 }
@@ -643,19 +641,14 @@ main{padding-inline:clamp(1px, .6vw, 12px);padding-bottom:6px}
 :host([data-dark]) .tone4{--fg:#ffb4ba;--bg:#523246;--edge:#8b495e}
 :host([data-dark]) :is(input,textarea)::placeholder{color:#a8bfd0}
 
-/* Keep all three counts legible at narrow saved widths and on phones. */
-#quickNav { min-width:0; flex:1; gap:clamp(5px,2.5cqw,16px); }
-#quickNav button { gap:4px; padding-inline:0; font-variant-numeric:tabular-nums; }
-@container queue (max-width: 380px) {
- #quickNav { justify-content:space-between;gap:4px; }
- #quickNav button { font-size:12px;gap:3px; }
- #quickNav .counter { padding-inline:3px;min-width:16px; }
+/* Keep each count inline, including four-digit and larger totals. */
+@container queue (max-width: 355px) {
+ #quickNav.large-counts { column-gap:6px; }
+ #quickNav.large-counts button { gap:2px; font-size:11.5px; }
+ #quickNav.large-counts .counter { padding-inline:2px; font-size:10px; }
 }
 @container queue (max-width: 317px) {
- #quickNav button { font-size:11.5px;gap:2px; }
+ #quickNav { column-gap:7px; }
+ #quickNav button { font-size:11.5px; gap:2px; }
  .quick #sortButton { width:25px; min-width:25px; }
-}
-@container queue (max-width: 380px) {
- #quickNav.large-counts button { flex-direction:column; gap:1px; height:47px; }
- #quickNav.large-counts .counter { line-height:1; height:16px; font-size:11px; }
 }

@@ -1,3 +1,9 @@
+# APEX GEN2 0359 · Compact Tasks tabs
+
+[0359 release and local verification](docs/RELEASE_0359.md) covers the layout adjustment in Sierra Healthcare and Sierra Life. Use the current Stage 2 deployment and PRE_DEPLOY job unchanged. No new migration, backfill or App Spec upload is required. Check for build 0359 on `/readyz`.
+
+## Previous release · 0358
+
 # APEX GEN2 0358 · ASN Booking filters and Tasks
 
 See the [0358 release and verification notes](docs/RELEASE_0358.md) for the Healthcare ASN filters and the three Tasks views in both workspaces.
