@@ -1,3 +1,9 @@
+# APEX GEN2 0366 · ASN reporting, Sales PO history, DOE and BOM Excel
+
+[0366 instructions and verification](docs/RELEASE_0366.md) cover the 13-column ASN report, four Sales PO tabs, manual DOE on cancelled lines and the seven-column Sierra Life BOM workbook. Keep the existing Stage 2 deployment configuration. This release introduces no new database revision.
+
+## Previous release · 0365
+
 # APEX GEN2 0365 · Minimum ASN Qty in the Healthcare Excel planner
 
 [0365 instructions and verification](docs/RELEASE_0365.md) cover the two Excel templates and the optional full-line rule in **Operations → Auto Allocation → Allocation method → Excel**. Existing deployments keep the Stage 2 DigitalOcean configuration, PRE_DEPLOY job, separate databases and current keys. There is no schema change from 0364.

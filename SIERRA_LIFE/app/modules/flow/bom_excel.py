@@ -54,13 +54,15 @@ def _get(row, i):
 class Products:
     """Batched snapshots of only visible finished goods and their editable recipes."""
 
-    def __init__(self, manifest=None, lock=False):
+    def __init__(self, manifest=None, lock=False, rows=None):
         source = _source()
         query = masters._filter('finished').options(joinedload(Item.uom))
         if manifest is not None:
             if manifest.get('source') != source or 'products' not in manifest:
                 raise ValueError('Use a template from this Sierra Life database.')
-            ids = [p[0] for p in manifest['products']]
+            # Never lock unrelated products from a filtered template.
+            codes = {r[0] for r in rows if any(r[4:])}
+            ids = [p[0] for p in manifest['products'] if p[1] in codes]
             query = query.where(Item.id.in_(ids)).order_by(None).order_by(Item.id)
         if lock:
             query = query.with_for_update(of=Item)
@@ -99,7 +101,6 @@ class Products:
         self.lines = {str(line.id): line.name for line in masters._lines() if line.active}
         self.initial, self.versions, self.old = {}, {}, {}
         products = []
-        groups = 2
         for pk in ids:
             item, profile, bom = items[pk], self.profiles[pk], self.current[pk]
             content = bom or profile
@@ -112,18 +113,19 @@ class Products:
                     display = [_material(materials[e.material_id]), _qty(e.measured_qty or e.qty), self.units.labels[uid]]
                     previous[e.material_id] = display
                     values.extend(display)
-            groups = max(groups, len(previous))
             self.old[pk], self.initial[pk] = previous, values
             revision = _digest([item.uom_id, profile.line_id, profile.content_qty, profile.content_uom_id,
                                 [(b.id, b.version, b.status) for b in
                                  (versions.get((pk, 'DRAFT')), versions.get((pk, 'APPROVED'))) if b], values])
             products.append([pk, item.item_code, item.item_name, revision])
             self.versions[pk] = revision
-        if groups > sheet.MAX_GROUPS:
-            raise ValueError('A current recipe exceeds the supported material count. Review it in the individual editor.')
-        self.manifest = manifest or dict(source=source, groups=groups, products=products,
+        self.manifest = manifest or dict(source=source, layout='components', products=products,
             materials={label: [m.id, m.uom_id] for label, m in self.raw.items()},
             units={str(uid): label for uid, label in self.units.live.items()})
+
+        self.identities = {p[1]: p for p in self.manifest['products']}
+        if len(self.identities) != len(self.manifest['products']):
+            raise ValueError('The product list contains an ambiguous code. Review Finished Products.')
 
     def material_labels(self):
         return [s for s, m in self.raw.items() if self.manifest['materials'].get(s) == [m.id, m.uom_id]]
@@ -132,21 +134,13 @@ class Products:
         return [s for s, uid in self.units.canonical.items() if self.manifest['units'].get(str(uid)) == s]
 
     def view(self, rows):
-        return dict(token=sheet.pack(self.manifest), groups=self.manifest['groups'], limit=sheet.MAX_GROUPS,
+        return dict(token=sheet.pack(self.manifest),
                     rows=rows, materials=self.material_labels(), units=self.unit_labels(), lines=self.lines)
 
-    def identity(self, records):
-        seen = {}
-        for r, (values, (pk, code, name, stamp)) in enumerate(zip(records, self.manifest['products']), 2):
-            if not any(values):
-                values[:] = [code, name]
-            if values[0] in seen:
-                raise ValueError(sheet.at(r, 0, f'Duplicate product from row {seen[values[0]]}.'))
-            seen[values[0]] = r
-            if values[0] != code or self.items[pk].item_code != code:
-                raise ValueError(sheet.at(r, 0, 'Product code changed. Download the original product list again.'))
-            if _get(values, 1) != name or self.items[pk].item_name != name:
-                raise ValueError(sheet.at(r, 1, 'Product name does not match the original code.'))
+    def component_rows(self):
+        for pk, values in self.initial.items():
+            for triple in self.old[pk].values() or [('', '', '')]:
+                yield [*values[:4], *triple]
 
     def resolve(self, value):
         uid = self.units.resolve(value)
@@ -154,99 +148,125 @@ class Products:
             raise ValueError('Unit identity changed. Download a fresh template.')
         return uid
 
-    def check_row(self, number, record, values, selected):
-        pk, code, name, revision = record
+    def check_product(self, record, rows, selected):
+        """Validate every component before constructing a single Save & Activate form."""
+        first, head = rows[0]
+        code = head[0]
+        errors, removed, proposal = [], [], []
+        report = dict(row=first, status='unchanged', errors=errors, removed=removed,
+                      line='', choose=False, previous=[], replacement=False, proposed=proposal)
+
+        def problem(r, column, message):
+            errors.append(f'{code or "Missing product"} · {sheet.at(r, column, message)}')
+            report['status'] = 'invalid'
+
+        if not record:
+            problem(first, 0, 'Use an exact finished product code included in this template.')
+            return report, None
+        pk, _, name, revision = record
         item, profile, bom = self.items[pk], self.profiles[pk], self.current[pk]
-        initial = self.initial[pk]
         line = str(profile.line_id or '')
-        errors, removed = [], []
-        report = dict(row=number, status='unchanged', errors=errors, removed=removed, line=self.lines.get(line, ''),
-                      choose=False, previous=initial[2:] if bom else [], replacement=bool(bom))
-        if revision != self.versions[pk]:
-            errors.append(sheet.at(number, 0, 'The BOM, product or production line changed. Download a fresh template.'))
-        # Clearing an entire recipe, including its content, is never a deletion.
-        if not any(values[2:]) or values[2:] == initial[2:]:
-            if errors:
-                report['status'] = 'invalid'
+        initial = self.initial[pk]
+        report.update(previous=initial[2:] if bom else [], replacement=bool(bom),
+                      line=self.lines.get(line, ''))
+        if len(rows) > sheet.MAX_COMPONENTS:
+            problem(rows[sheet.MAX_COMPONENTS][0], 4, 'The BOM editor supports up to 1,000 different materials per recipe.')
+            return report, None
+        if item.item_code != code or item.item_name != name:
+            problem(first, 0, 'Product identity changed. Download a fresh template.')
             return report, None
 
-        def problem(c, message):
-            errors.append(sheet.at(number, c, message))
+        # An exact, untouched recipe stays read-only even if one of its
+        # old units or materials has since been retired. No substitution or
+        # activation is allowed on this path.
+        if (bom and all(values[:4] == initial[:4] for _, values in rows)
+                and Counter(tuple(values[4:]) for _, values in rows)
+                == Counter(map(tuple, self.old[pk].values()))):
+            return report, None
 
-        def weight(c):
+        def weight(r, values, c):
             try:
-                qty = masters._decimal(_get(values, c))
+                qty = masters._decimal(values[c])
                 values[c] = format_qty(qty)
                 return qty
             except ValueError as exc:
-                problem(c, str(exc))
+                problem(r, c, str(exc))
 
-        def unit(c):
+        def unit(r, values, c):
             try:
-                uid = self.resolve(_get(values, c))
+                uid = self.resolve(values[c])
                 values[c] = self.units.live[uid]
                 return uid
             except ValueError as exc:
-                if _get(values, c) in self.units.technical:
+                if values[c] in self.units.technical:
                     values[c] = ''
-                problem(c, str(exc))
+                problem(r, c, str(exc))
 
-        qty, content_unit = weight(2), unit(3)
-        recipe, seen = {}, set()
-        for c in range(4, len(values), 3):
-            group = values[c:c+3]
-            if not any(group):
+        qty = content_unit = None
+        recipe, seen = {}, {}
+        for r, values in rows:
+            if values[1] != name:
+                problem(r, 1, 'Item Name does not match the original code.')
+            row_qty, row_unit = weight(r, values, 2), unit(r, values, 3)
+            if r == first:
+                qty, content_unit = row_qty, row_unit
+                proposal.extend(values[2:4])
+            else:
+                if row_qty and qty and row_qty != qty:
+                    problem(r, 2, f'Repeat the per-piece weight from row {first}.')
+                if row_unit and content_unit and row_unit != content_unit:
+                    problem(r, 3, f'Repeat the product unit from row {first}.')
+            for c in (4, 5, 6):
+                if not values[c]:
+                    problem(r, c, 'Complete this ingredient or clear all three material cells.')
+            entered = weight(r, values, 5) if values[5] else None
+            source = unit(r, values, 6) if values[6] else None
+            proposal.extend(values[4:])
+            if not values[4]:
                 continue
-            for offset in range(3):
-                if not _get(group, offset):
-                    problem(c+offset, 'Complete this material group or clear all three cells.')
-            material = self.raw.get(group[0])
-            entered = weight(c+1) if _get(group, 1) else None
-            source = unit(c+2) if _get(group, 2) else None
-            if not group[0]:
-                continue
-            if not material or self.manifest['materials'].get(group[0]) != [material.id, material.uom_id]:
-                problem(c, 'Choose the exact active material code and name from the original list.')
+            material = self.raw.get(values[4])
+            if not material or self.manifest['materials'].get(values[4]) != [material.id, material.uom_id]:
+                problem(r, 4, 'Choose the exact active material code and name from the original list.')
                 continue
             mid = material.id
             if mid in seen:
-                problem(c, 'Duplicate material. Use it only once in this recipe.')
+                problem(r, 4, f'Duplicate material from row {seen[mid]}. Use each ingredient once.')
                 continue
-            seen.add(mid)
+            seen[mid] = r
             if not entered or not source:
                 continue
             opts = [o for o in self.options[mid] if o['source'] == str(source)]
             if len(opts) != 1:
                 allowed = ', '.join(dict.fromkeys(self.units.live[int(o['source'])] for o in self.options[mid]))
-                problem(c+2, 'Choose one compatible unit with a single conversion. Available units include ' + allowed + '.')
+                problem(r, 6, 'Choose a compatible unit with one approved conversion. Available units include ' + allowed + '.')
                 continue
-            option = opts[0]
             try:
-                canonical = in_stock_units(entered, option)
+                canonical = in_stock_units(entered, opts[0])
             except ValueError as exc:
-                problem(c+1, str(exc))
+                problem(r, 5, str(exc))
                 continue
-            recipe[mid] = (values[c:c+3], option['id'], format_qty(canonical))
-        if not seen:
-            problem(4, 'Add at least one complete material. A blank recipe cannot replace a saved BOM.')
+            recipe[mid] = (values[4:], opts[0]['id'], format_qty(canonical))
+
         old = self.old[pk]
-        removed.extend(triple for mid, triple in old.items() if mid not in seen)
-        if not errors and initial[2:4] == values[2:4] and old == {mid: data[0] for mid, data in recipe.items()}:
+        # Compare by material ID. Moving a component in Excel is not a revision.
+        if not errors and initial[2:4] == head[2:4] and old == {mid: data[0] for mid, data in recipe.items()}:
             return report, None
+        if revision != self.versions[pk]:
+            problem(first, 0, 'The BOM, product or production line changed. Download a fresh template.')
+        removed.extend(triple for mid, triple in old.items() if mid not in seen)
         if (not item.is_active or not item.uom or not item.uom.is_active or item.uom_correction_required
                 or item.id in self.blocked):
-            problem(0, 'Check the active product, order unit and Healthcare synchronization in Finished Products.')
+            problem(first, 0, 'Check the active product, order unit and Healthcare synchronization in Finished Products.')
         if not line:
             report['choose'] = True
-            line = selected.get(str(number), '')
+            line = selected.get(str(first), '')
             if not isinstance(line, str) or line not in self.lines:
-                problem(0, 'Choose an authorized active production line during review.')
+                problem(first, 0, 'Choose an authorized active production line during review.')
             else:
                 report['line'] = self.lines[line]
         elif line not in self.lines:
-            problem(0, 'The assigned production line is inactive or out of scope.')
+            problem(first, 0, 'The assigned production line is inactive or out of scope.')
         if errors:
-            report['status'] = 'invalid'
             return report, None
         report['status'] = 'changed' if bom else 'new'
         form = MultiDict({'line': line, 'content_qty': format_qty(qty), 'content_unit': str(content_unit),
@@ -255,16 +275,19 @@ class Products:
             form.add('material', str(mid))
             form[f'qty-{mid}'] = triple[1]
             form[f'unit-{mid}'] = choice
-        return report, (pk, form, recipe, number)
-
+        return report, (pk, form, recipe, first)
 
     def review(self, records, selected):
-        self.identity(records)
         if not isinstance(selected, dict):
             raise ValueError('Choose a valid production line.')
-        reports, edits = [], []
-        for r, (original, values) in enumerate(zip(self.manifest['products'], records), 2):
-            report, change = self.check_row(r, original, values, selected)
+        reports, edits, by_code = [], [], {}
+        for r, row in enumerate(records, 2):
+            if not any(row[4:]):
+                continue  # Empty starters and omitted products cannot delete a recipe.
+            row.extend([''] * (len(sheet.HEADINGS) - len(row)))
+            by_code.setdefault(row[0], []).append((r, row))
+        for code, rows in by_code.items():
+            report, change = self.check_product(self.identities.get(code), rows, selected)
             reports.append(report)
             if change:
                 edits.append(change)
@@ -282,14 +305,12 @@ def _request_data(lock=False):
     if not isinstance(data, dict):
         raise ValueError('Open a BOM Excel Template first.')
     manifest = sheet.unpack(data.get('token'))
-    groups = data.get('groups')
     rows = data.get('rows')
-    if ('products' not in manifest or type(groups) is not int
-            or not manifest['groups'] <= groups <= sheet.MAX_GROUPS
-            or not isinstance(rows, list) or len(rows) != len(manifest['products'])):
-        raise ValueError('Keep the template product list and complete material groups.')
+    if (manifest.get('layout') != 'components' or 'products' not in manifest
+            or not isinstance(rows, list) or len(rows) > sheet.MAX_SHEET_ROWS):
+        raise ValueError('Use the seven-column BOM template and add one ingredient per row.')
     for r, row in enumerate(rows, 2):
-        if not isinstance(row, list) or len(row) > 4 + groups * 3:
+        if not isinstance(row, list) or len(row) > len(sheet.HEADINGS):
             raise ValueError(sheet.at(r, 0, 'Unexpected row or column.'))
         for c, value in enumerate(row):
             if not isinstance(value, str) or len(value) > 1024 or re.search(r'[\x00-\x08\x0b-\x0c\x0e-\x1f]', value):
@@ -298,8 +319,7 @@ def _request_data(lock=False):
                 row[c] = value.strip()
         while row and not row[-1]:
             row.pop()
-    manifest['groups'] = groups
-    return Products(manifest, lock), rows, data
+    return Products(manifest, lock, rows), rows, data
 
 
 def _json(**result):
@@ -312,31 +332,32 @@ def _json(**result):
 def master_bom_template():
     _access()
     products = Products()
-    return _json(**products.view(list(products.initial.values())))
+    return _download(products, list(products.component_rows()))
 
 
 @bp.post('/masters/finished/bom-excel/download')
 def master_bom_download():
     _access()
     products, rows, _ = _request_data()
-    products.identity(rows)
-    # Incomplete work may be downloaded and completed offline. Never refresh
-    # the saved product/version snapshot just because columns were added.
-    material_set = set(products.material_labels())
-    for r, (row, original) in enumerate(zip(rows, products.manifest['products']), 2):
-        pk = original[0]
-        if products.versions[pk] != original[3]:
+    # Re-export entered data without rebasing any signed product versions.
+    for r, row in enumerate(rows, 2):
+        if not any(row[4:]):
+            continue
+        identity = products.identities.get(row[0])
+        if not identity or _get(row, 1) != identity[2]:
+            raise ValueError(sheet.at(r, 0, 'Keep the original product code and name.'))
+        if products.versions[identity[0]] != identity[3]:
             raise ValueError(sheet.at(r, 0, 'The recipe has changed. Download a fresh template.'))
-        for c in range(3, len(row)):
-            if not row[c] or _get(products.initial[pk], c) == row[c]:
-                continue
-            if c % 3 == 0:
+        for c in (3, 6):
+            if _get(row, c):
                 try:
                     row[c] = products.units.live[products.resolve(row[c])]
                 except ValueError as exc:
                     raise ValueError(sheet.at(r, c, str(exc))) from None
-            elif c % 3 == 1 and row[c] not in material_set:
-                raise ValueError(sheet.at(r, c, 'Select an existing material by code and name.'))
+    return _download(products, rows)
+
+
+def _download(products, rows):
     out = sheet.write_sheet(products.manifest, rows, products.material_labels(), products.unit_labels())
     response = send_file(out, as_attachment=True, download_name='Sierra_Life_BOM_Template.xlsx',
                          mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -348,7 +369,7 @@ def master_bom_download():
 def master_bom_upload():
     _access()
     manifest, rows = sheet.read_sheet(request.files.get('file'))
-    products = Products(manifest)
+    products = Products(manifest, rows=rows)
     result, _ = products.review(rows, {})
     return _json(**products.view(rows), **result)
 
@@ -381,7 +402,7 @@ def master_bom_confirm():
         try:
             masters._configure(products.items[pk], products.profiles[pk], form, reason)
         except ValueError as exc:
-            raise ValueError(sheet.at(number, 0, str(exc))) from None
+            raise ValueError(f"{products.items[pk].item_code} · {sheet.at(number, 0, str(exc))}") from None
     db.session.commit()
     return _json(saved=len(changes))
 

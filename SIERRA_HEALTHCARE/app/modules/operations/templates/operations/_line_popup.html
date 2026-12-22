@@ -3,20 +3,20 @@
 <svg class="opd-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="#opd-icon-{{ icon }}"/></svg>
 {%- endmacro %}
 {% macro card(kind, icon, title, labels) %}
-<section class="opd-panel opd-{{ kind }}" aria-labelledby="opd-{{ kind }}-title">
+<section class="opd-panel opd-{{ kind }}" id="opd-panel-{{ kind }}" role="tabpanel" aria-labelledby="opd-tab-{{ kind }}" hidden>
   <div class="opd-card-head">
     <span class="opd-square">{{ symbol(icon) }}</span>
     <h3 id="opd-{{ kind }}-title">{{ title }}</h3>
     <span id="opd-{{ kind }}-count" class="opd-count"></span>
     {% if kind == 'invoices' %}
       <span id="opd-gr" class="opd-counter">GR received <strong id="opd-received"></strong></span>
-    {% else %}
+    {% elif kind == 'bookings' %}
       <span id="opd-fail" class="opd-counter">{{ symbol('warning') }}<strong id="opd-failed"></strong></span>
     {% endif %}
   </div>
   <div class="opd-grid-scroll" tabindex="0" role="region" aria-label="{{ title }}">
     <table class="opd-grid apex-shared-layout" data-table-borders="off" data-table-viewport="off" aria-labelledby="opd-{{ kind }}-title">
-      <colgroup><col><col><col><col></colgroup>
+      {% if kind != 'sus' %}<colgroup><col><col><col><col></colgroup>{% endif %}
       <thead><tr>{% for label in labels %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
       <tbody id="opd-{{ kind }}-rows"></tbody>
     </table>
@@ -75,16 +75,13 @@
     <div class="opd-scroll">
       <div class="modal-loading" id="opsDetailLoading"><span class="loading-ring"></span>Loading line details…</div>
       <form class="ops-entry-form" id="opsDetailForm" hidden>
-        <div class="opd-columns">
-          {{ card('invoices','receipt','Invoices',['Invoice No.','Invoice Date','Qty','GR Status']) }}
-          {{ card('bookings','history','ASN & booking history',['ASN / Booking No.','Delivery Date','Qty','Status']) }}
-        </div>
         <section class="opd-panel opd-details" aria-labelledby="opd-details-label">
           <div class="opd-details-head">
             <h3 id="opd-details-label">{{ symbol('layers') }}Line details</h3>
             <span class="opd-ids"><span id="opd-id"></span><span id="opsDetailRef"></span></span>
             <span id="opd-stock">{{ symbol('stock') }}<span id="opsDetailStockStatus"></span></span>
           </div>
+          <div class="opd-pinned">
           <div class="opd-quantities">
             {% for key,label in [('quantity','Ordered'),('invoiced_qty','Invoiced'),('requested_qty','Requested'),('on_hold','On Hold'),('booked','Booked'),('remaining','Remaining')] %}
             <label><span>{{ label }}</span><span class="opd-number">
@@ -92,6 +89,13 @@
             </span></label>
             {% endfor %}
           </div>
+          <div class="opd-tabs" role="tablist" aria-label="Sales PO line">
+            {% for key, icon, label in [('details','layers','Line Details'),('invoices','receipt','Invoices'),('bookings','history','Booking History'),('sus','pod','GR & SUS')] %}
+            <button type="button" role="tab" id="opd-tab-{{ key }}" data-opd-tab="{{ key }}" aria-controls="opd-panel-{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ symbol(icon) }}{{ label }}</button>
+            {% endfor %}
+          </div>
+          </div>
+          <div id="opd-panel-details" role="tabpanel" aria-labelledby="opd-tab-details">
           <p id="opsQuantityPreviewState" class="cell-secondary" role="status" aria-live="polite"></p><div class="ops-quantity-warning" id="opsInvoiceOverageWarning" hidden>Effective Invoice + DOE + Active Booking + Active On Hold exceeds Order Quantity. Review the business history; the negative Remaining value is shown intentionally.</div>
           <details class="opd-section" id="opd-order">
             {{ summary('order', 'order', 'Order Information') }}
@@ -113,6 +117,10 @@
             {{ summary('doe-info', 'doe', 'DOE Details') }}
             <section class="detail-section" id="opsDoeDetails" aria-labelledby="opsDoeTitle">
     <div class="detail-section-heading"><span>DOE</span><div><strong id="opsDoeTitle">DOE Details</strong><small>Posted quantities and preserved transaction history for this PO line.</small></div></div>
+    <div class="opd-doe-action" id="opsDoeAction" hidden>
+      <button type="button" class="btn btn-primary btn-small" id="opsAddDoe">+ Add DOE</button>
+      <span id="opsDoeAvailability"></span>
+    </div>
     <div class="ops-form-grid"><div class="detail-field"><span>Total Posted DOE Qty</span><strong id="opsDoeQty">0</strong></div><div class="detail-field" data-ops-doe-money hidden><span>Effective DOE Unit Price Difference</span><strong id="opsDoeRate">0.000</strong></div><div class="detail-field" data-ops-doe-money hidden><span>Total DOE Value</span><strong id="opsDoeValue">0.000</strong></div></div>
     <p id="opsDoeEmpty" class="cell-secondary">No DOE records available for this PO line.</p>
     <div class="table-wrap" id="opsDoeTable" hidden tabindex="0" aria-label="DOE transaction history"><table class="erp-table compact-table" data-layout-key="operations.doe_history" data-layout-defaults="source" data-layout-module="Sales Orders" data-layout-label="Sales Orders · DOE History" data-layout-permissions="operations_order_tracking" data-layout-workspaces="healthcare"><thead><tr><th data-layout-column="doe_reference" data-layout-label="DOE Reference" data-layout-required="true" data-layout-fixed="true">DOE Reference</th><th data-layout-column="date" data-layout-label="Date" data-layout-required="true" data-layout-fixed="true">Date</th><th class="numeric-cell" data-layout-column="doe_qty" data-layout-label="DOE Qty" data-layout-required="true" data-layout-fixed="true">DOE Qty</th><th class="numeric-cell" data-ops-doe-money hidden data-layout-column="unit_price_difference" data-layout-label="Unit Price Difference" data-layout-required="true" data-layout-fixed="true">Unit Price Difference</th><th class="numeric-cell" data-ops-doe-money hidden data-layout-column="doe_value" data-layout-label="DOE Value" data-layout-required="true" data-layout-fixed="true">DOE Value</th><th data-layout-column="status" data-layout-label="Status" data-layout-required="true" data-layout-fixed="true">Status</th><th data-layout-column="remarks" data-layout-label="Remarks" data-layout-required="true" data-layout-fixed="true">Remarks</th></tr></thead><tbody id="opsDoeRows"></tbody></table></div>
@@ -153,6 +161,10 @@
 {% endif %}
 <section class="detail-section" id="opsChangeReview" hidden><div class="detail-section-heading"><strong>Sales Changes / Staff Review</strong></div><div id="opsChangeHistory"></div><label class="form-field" id="opsChangeRemarksLabel" hidden><span>Review remarks (required for Reject / Return)</span><textarea id="opsChangeRemarks" maxlength="1000"></textarea></label></section>
 
+          </div>
+          {{ card('invoices','receipt','Invoices',['Invoice No.','Invoice Date','Qty','GR Status']) }}
+          {{ card('bookings','history','Booking History',['ASN / Booking No.','Delivery Date','Qty','Status']) }}
+          {{ card('sus','pod','GR & SUS',['Invoice Number','Qty','GR Number','SUS (NUPCO Invoice Number)','Value']) }}
         </section>
       </form>
     </div>
@@ -169,4 +181,5 @@
       {% endif %}
     </footer>
   </div>
+  {% include 'operations/_record_doe.html' %}
 </div>

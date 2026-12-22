@@ -76,8 +76,9 @@ class Report:
         self.book = Workbook(write_only=True)
         self.rows = {}
         self.allocations = self._sheet('ASN Allocation',
-            ('PO', 'Line', 'Item Name', 'Batch', 'MFG', 'EXP', 'Qty', 'Shelf Life %', 'GL', 'ASN Type'),
-            (21, 14, 51, 21, 16, 16, 16, 17, 10, 27))
+            ('PO', 'Line', 'Area', 'Item Name', 'Batch', 'MFG', 'EXP', 'Requested Qty',
+             'Qty', 'Shelf Life %', 'GL', 'ASN Type', 'Priority'),
+            (21, 14, 24, 51, 21, 16, 16, 21, 16, 17, 10, 27, 15))
         self.usage = self._sheet('Inventory Usage',
             ('Item Name', 'Batch', 'MFG', 'EXP', 'Allocated', 'Remaining'),
             (51, 21, 16, 16, 18, 18))
@@ -271,8 +272,9 @@ def plan(demand, stock, today, options):
             serial += 1
             label = f"ASN-{serial} {'With' if gl else 'Without'} GL"
             for lot, amount, fraction in group:
-                report.append(report.allocations, line.po, line.line, line.name, lot.batch, lot.mfg,
-                              lot.exp, amount, fraction, 'Yes' if gl else 'No', label)
+                report.append(report.allocations, line.po, line.line, line.area, line.name, lot.batch,
+                              lot.mfg, lot.exp, line.qty, amount, fraction, 'Yes' if gl else 'No',
+                              label, line.priority)
     for s in stock:
         report.append(report.usage, s.name, s.batch, s.mfg, s.exp, s.qty - remaining[s], remaining[s])
     return report.finish(), dict(groups=serial, allocated=str(allocated), unfilled=str(short),

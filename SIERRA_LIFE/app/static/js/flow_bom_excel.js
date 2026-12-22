@@ -25,8 +25,8 @@
     el('notice').classList.toggle('bx-error', error);
   };
   function payload() {
-    const {token, rows, groups, selected} = data;
-    return {token, rows, groups, selected};
+    const {token, rows, selected} = data;
+    return {token, rows, selected};
   }
   function existingFilters(url) {
     const source = new URL(document.getElementById('ff-export-finished')?.href || location.href);
@@ -48,7 +48,7 @@
       }
     } else existingFilters(url);
     const res = await fetch(url, opts);
-    if (res.ok && action === 'download' && (res.headers.get('content-type') || '').includes('spreadsheetml')) {
+    if (res.ok && ['template','download'].includes(action) && (res.headers.get('content-type') || '').includes('spreadsheetml')) {
       return res.blob();
     }
     const result = await res.json().catch(() => null);
@@ -77,7 +77,7 @@
     for (const label of values) frag.append(new Option(label, label));
     el(name).replaceChildren(frag);
   }
-  const pageSize = () => reviewing ? 25 : Math.min(25, Math.max(1, Math.floor(3100 / (4 + data.groups * 3))));
+  const pageSize = () => 25;
   const visibleReports = () => filter ? data.reports.filter(r => r.status === filter) : data.reports;
   function pages() {
     const size = pageSize(), len = reviewing ? visibleReports().length : data.rows.length;
@@ -90,17 +90,17 @@
     return [begin, end];
   }
   function count() {
-    el('count').textContent = data.rows.length + (data.rows.length === 1 ? tr(' product · ', ' منتج · ') : tr(' products · ', ' منتج · ')) +
-      data.groups + tr(' material groups', ' مجموعات مواد');
+    el('count').textContent = data.reports.length + tr(' recipes · ', ' وصفات · ') +
+      data.rows.length + tr(' rows', ' صفوف');
   }
-  const rawLabel = n => tr('Raw Material ', 'المادة الخام ') + n;
-  const type = c => c < 2 ? ['code', 'name'][c] : ['unit', 'material', 'weight'][c % 3];
-  const title = c => c < 4 ? [tr('Item Code', 'رمز الصنف'), tr('Product Name', 'اسم المنتج'),
-    tr('Product Weight', 'وزن المنتج'), tr('UOM', 'الوحدة')][c] :
-    [tr('UOM', 'الوحدة'), rawLabel(Math.floor((c-4)/3)+1), tr('Weight', 'الوزن')][c % 3];
-  function appendCells(row, index, start, end, last) {
+  const type = c => ['code','name','weight','unit','material','weight','unit'][c];
+  const title = c => [tr('Item Code','رمز الصنف'), tr('Item Name','اسم الصنف'),
+    tr('Product Weight','وزن المنتج'), tr('Product UOM','وحدة المنتج'),
+    tr('Raw Material','المادة الخام'), tr('Raw Material Weight','وزن المادة الخام'),
+    tr('Raw Material UOM','وحدة المادة الخام')][c];
+  function appendCells(row, index) {
     const frag = document.createDocumentFragment();
-    for (let c = start; c < end; c++) {
+    for (let c = 0; c < 7; c++) {
       const kind = type(c);
       const cell = node(index < 0 ? 'th' : 'td', undefined, 'bx-' + kind);
       const label = title(c);
@@ -108,7 +108,7 @@
         cell.textContent = label;
         cell.scope = 'col';
       } else if (c < 2) {
-        cell.textContent = cell.title = data.rows[index][c];
+        cell.textContent = cell.title = data.rows[index][c] || '';
       } else {
         const input = node('input');
         input.type = 'text';
@@ -118,27 +118,18 @@
         input.autocomplete = 'off';
         input.spellcheck = false;
         input.title = input.value = data.rows[index][c] || '';
-        input.setAttribute('aria-label', data.rows[index][0] + ' · ' +
-          (c >= 5 && kind !== 'material' ? rawLabel(Math.floor((c-4)/3)+1) + ' · ' : '') + label);
+        input.setAttribute('aria-label', [tr('Row ', 'الصف ') + (index+2), data.rows[index][0], label].join(' · '));
         if (kind === 'weight') input.inputMode = 'decimal';
         else input.setAttribute('list', kind === 'material' ? 'ff-bom-materials' : 'ff-bom-units');
         cell.append(input);
       }
       frag.append(cell);
     }
-    row.insertBefore(frag, last || null);
+    row.append(frag);
   }
   function header() {
     const row = node('tr');
-    appendCells(row, -1, 0, 4 + data.groups * 3);
-    const end = node('th', undefined, 'bx-last');
-    const button = node('button', tr('+ Add Raw Material', '+ إضافة مادة خام'), 'ff-secondary');
-    button.id = 'ff-bom-add';
-    button.type = 'button';
-    button.disabled = data.groups >= data.limit;
-    button.addEventListener('click', addGroup);
-    end.append(button);
-    row.append(end);
+    appendCells(row, -1);
     grid.tHead.replaceChildren(row);
   }
   function body() {
@@ -146,29 +137,10 @@
     for (let i = from; i < end; i++) {
       const row = node('tr');
       row.dataset.index = i;
-      appendCells(row, i, 0, 4 + data.groups * 3);
-      row.append(node('td', tr('Row ', 'الصف ') + (i+2), 'bx-last'));
+      appendCells(row, i);
       frag.append(row);
     }
     grid.tBodies[0].replaceChildren(frag);
-  }
-  function addGroup() {
-    if (data.groups >= data.limit) return;
-    const size = pageSize(), start = 4 + data.groups * 3;
-    data.groups++;
-    const head = grid.tHead.rows[0];
-    appendCells(head, -1, start, start+3, head.lastElementChild);
-    if (size !== pageSize()) {
-      page = Math.floor(page * size / pageSize());
-      body();
-    } else {
-      for (const row of grid.tBodies[0].rows) appendCells(row, Number(row.dataset.index), start, start+3, row.lastElementChild);
-    }
-    el('add').disabled = data.groups >= data.limit;
-    data.review = null;
-    dirty = true;
-    count();
-    wrap.scrollLeft = wrap.scrollWidth;
   }
   grid.addEventListener('input', event => {
     const field = event.target;
@@ -231,14 +203,14 @@
       const next = node('div');
       next.append(node('small', report.status === 'unchanged' ? tr('Saved', 'محفوظ') :
         tr('Proposed per piece', 'المقترح لكل قطعة')),
-        recipe(report.status === 'unchanged' && report.previous.length ? report.previous : row.slice(2)));
+        recipe(report.status === 'unchanged' && report.previous.length ? report.previous : report.proposed));
       details.append(next);
       const alerts = node('div', undefined, 'bx-error');
       for (const msg of report.errors) alerts.append(node('div', msg));
       for (const removal of report.removed) {
         alerts.append(node('div', tr('Remove ingredient · ', 'حذف مادة · ') + removal[0] + ' · ' + removal.slice(1).join(' ')));
       }
-      const edit = node('button', tr('Edit row', 'تعديل الصف'), 'ff-secondary');
+      const edit = node('button', tr('Edit rows', 'تعديل الصفوف'), 'ff-secondary');
       edit.type = 'button';
       edit.id = 'ff-bom-edit-' + report.row;
       edit.addEventListener('click', () => {
@@ -285,7 +257,6 @@
     el('replace').checked = false;
     count();
     actions();
-    if (!data.rows.length) notify(tr('No matching products. Change the register filters and reopen the template.', 'لا توجد منتجات مطابقة. غيّر عوامل التصفية وأعد فتح القالب.'));
     if (reviewing) {
       const order = {invalid: 0, changed: 1, new: 2, unchanged: 3};
       data.reports.sort((a, b) => order[a.status] - order[b.status] || a.row - b.row);
@@ -305,26 +276,48 @@
     if (loading || !allowDiscard()) return;
     if (!modal.open) modal.showModal();
     run(async () => {
-      let result;
-      if (file) {
-        const form = new FormData();
-        form.append('file', file);
-        result = await api('upload', form);
-      } else result = await api('template');
-      data = result;
+      const form = new FormData();
+      form.append('file', file);
+      data = await api('upload', form);
       data.selected = {};
       el('reason').value = '';
       filter = '';
       dirty = false;
       page = 0;
-      reviewing = Boolean(file);
+      reviewing = true;
       scroll = [0,0];
       options('materials', data.materials);
       options('units', data.units);
       show();
     });
   }
-  el('template').addEventListener('click', () => open());
+  function saveFile(blob) {
+    const link = node('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'Sierra_Life_BOM_Template.xlsx';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  }
+  el('template').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    button.disabled = true;
+    button.setAttribute('aria-busy', 'true');
+    el('feedback')?.remove();
+    try {
+      saveFile(await api('template'));
+    } catch (error) {
+      const feedback = node('div', error.message, 'ff-feedback modal-error');
+      feedback.id = 'ff-bom-feedback';
+      feedback.setAttribute('role', 'alert');
+      document.getElementById('ff-master-finished').querySelector('.ff-register-head').after(feedback);
+    } finally {
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+    }
+  });
   for (const trigger of ['open', 'upload']) el(trigger).addEventListener('click', () => el('file').click());
   el('file').addEventListener('change', event => {
     const file = event.target.files[0];
@@ -353,14 +346,7 @@
     show();
   });
   el('download').addEventListener('click', () => run(async () => {
-    const blob = await api('download', payload());
-    const link = node('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = 'Sierra_Life_BOM_Template.xlsx';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    saveFile(await api('download', payload()));
     dirty = Object.keys(data.selected).length > 0;
   }));
   el('replace').addEventListener('change', actions);

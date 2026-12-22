@@ -51,7 +51,9 @@ def _header(book, fields, custom):
                 break
             if custom and row != custom.get('row'):
                 continue
-            titles, found = _columns(cells, fields)
+            optional_area = fields == HEADERS['po']
+            titles, found = _columns(cells, fields + ('Area',) if optional_area else fields)
+            area_index = found.get('Area')
             if not titles:
                 continue
             if custom:
@@ -61,6 +63,8 @@ def _header(book, fields, custom):
             data = dict(sheet=sheet.title, row=row, titles=titles, fields=fields, columns=found)
             selected = [str(found.get(f, '')) for f in fields]
             if all(i in titles for i in selected) and len(set(selected)) == len(fields):
+                if optional_area and area_index and area_index not in selected:
+                    data['area_column'] = int(area_index) - 1
                 return sheet, data, [int(i)-1 for i in selected]
             if custom:
                 return sheet, data, None
@@ -129,6 +133,11 @@ def _read(book, kind, filename, custom, today, errors, mappings, sharing):
         errors.append([filename, title, start, ', '.join(missing) or 'Headers',
                        'Select a different source column for each field below and allocate again.'])
         return []
+    # Retain a supplied Area for reporting even when quotas are disabled.
+    # Optional here, so the legacy template and its mapping remain valid.
+    if 'area_column' in header:
+        fields += ('Area',)
+        indices.append(header['area_column'])
     seen, dates, totals, demand = {}, {}, {}, []
     used = 0
     width = max(i for i in indices if i is not None) + 1
@@ -142,7 +151,7 @@ def _read(book, kind, filename, custom, today, errors, mappings, sharing):
         values = {}
         for key, i in zip(fields, indices):
             if key == 'Area':
-                if values.get('Qty') == 0:
+                if values.get('Qty') == 0 or (not sharing and (i >= len(cells) or not _present(cells[i]))):
                     values[key] = ''
                     continue
                 if i is None or i >= len(cells) or not _present(cells[i]):

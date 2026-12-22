@@ -81,9 +81,7 @@ body.apex-ref-ui #opsDetailModal.erp-modal>.erp-modal-card.opd-card {
 #opsDetailModal .opd-scroll {overflow:auto;min-height:0;min-width:0;flex:1 1 auto;position:relative;overscroll-behavior:contain;scroll-padding-block-start:calc(var(--opd-q) + 12px);scrollbar-width:thin;scrollbar-color:#aebec9 transparent}
 #opsDetailModal #opsDetailLoading {min-height:160px}
 #opsDetailModal #opsDetailForm {display:flex;flex-direction:column;align-items:stretch;gap:var(--opd-gap);padding:var(--opd-y) calc(var(--opd-x) - 1px);margin:0;min-width:0;overflow:visible}
-#opsDetailModal .opd-columns {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--opd-gap);align-items:stretch}
 #opsDetailModal .opd-panel {border:1px solid var(--line);border-radius:15px;background:var(--paper);min-width:0;box-shadow:0 1px 3px #17405b0a,0 0 1px #1a344610;margin:0}
-#opsDetailModal .opd-columns .opd-panel {overflow:hidden}
 #opsDetailModal .opd-card-head,#opsDetailModal .opd-details-head {display:flex;align-items:center;gap:11px;padding:0 clamp(12px,1.31vw,20px);height:var(--opd-grid-head)}
 #opsDetailModal .opd-square,#opsDetailModal .opd-count {display:grid;place-items:center;flex:none;border-radius:9px;width:32px;height:32px;background:color-mix(in srgb,var(--mint) 74%,var(--paper));color:var(--primary);font-size:16px}
 #opsDetailModal .opd-count {border-radius:6px;font-size:var(--opd-small);width:auto;min-width:24px;height:24px;padding:0 6px;font-weight:650}
@@ -244,7 +242,6 @@ body.apex-ref-ui #opsDetailModal.erp-modal>.erp-modal-card.opd-card {
   #opsDetailModal .opd-pairs b {font-size:12px}
 }
 @media(max-width:820px) {
-  #opsDetailModal .opd-columns {grid-template-columns:minmax(0,1fr)}
   #opsDetailModal .opd-quantities {grid-template-columns:repeat(3,minmax(0,1fr))}
   #opsDetailModal .opd-quantities label:nth-child(4):before {display:none}
   #opsDetailModal .opd-quantities label:last-child {border-start-end-radius:0}
@@ -287,4 +284,37 @@ body.apex-ref-ui #opsDetailModal.erp-modal>.erp-modal-card.opd-card {
   #opsDetailModal .opd-quantities .opd-number {font-size:15px}
   #opsDetailModal .opd-header {min-height:44px}
   #opsDetailModal .opd-footer {min-height:40px}
+}
+
+/* Keep the strip and the active tab together while the details scroll. */
+#opsDetailModal .opd-scroll {scroll-padding-block-start:calc(var(--opd-q) + 56px)}
+#opsDetailModal .opd-pinned {position:sticky;top:0;z-index:4;background:var(--paper);box-shadow:0 -6px 0 5px var(--paper)}
+#opsDetailModal .opd-pinned .opd-quantities {position:static;margin-bottom:5px}
+#opsDetailModal .opd-tabs {display:flex;align-items:stretch;gap:clamp(2px,1.3vw,18px);border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:thin}
+#opsDetailModal .opd-tabs button {display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap;
+  background:none;color:var(--label);border:0;border-bottom:3px solid transparent;border-radius:0;padding:11px clamp(6px,1vw,16px);
+  font:inherit;font-weight:600;cursor:pointer}
+#opsDetailModal .opd-tabs button[aria-selected=true] {color:var(--primary);border-color:currentColor}
+#opsDetailModal .opd-tabs button:hover {background:var(--soft);color:var(--primary)}
+#opsDetailModal .opd-tabs button:focus-visible {outline:2px solid var(--teal);outline-offset:-4px}
+#opsDetailModal .opd-tabs .opd-icon {width:17px;height:17px}
+#opsDetailModal .opd-panel[role=tabpanel] {border:0;box-shadow:none;overflow:hidden;border-radius:0}
+#opsDetailModal .opd-card-head {height:44px;padding-inline:6px;gap:8px}
+#opsDetailModal .opd-card-head .opd-square {width:26px;height:26px}
+#opsDetailModal .opd-grid-scroll {height:clamp(145px,36dvh,420px)}
+#opsDetailModal .opd-grid tbody tr {height:40px}
+#opsDetailModal .opd-invoices tbody tr {height:52px}
+#opsDetailModal .opd-sus :is(th,td):nth-child(3) {font-weight:inherit;text-align:start;padding-inline-start:10px}
+#opsDetailModal .opd-sus :is(th,td):is(:nth-child(2),:nth-child(5)){text-align:end;padding-inline:12px;font-variant-numeric:tabular-nums}
+#opsDetailModal .opd-sus th:nth-child(2) {width:11%}
+#opsDetailModal .opd-sus th:nth-child(4) {width:28%}
+#opsDetailModal .opd-doe-action {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0;color:var(--label)}
+#opsDetailModal .opd-empty button {margin-inline-start:8px}
+#opsDetailModal .spf-dialog {background:var(--paper);color:var(--ink)}
+#opsDetailModal .spf-dialog h2 {font-size:18px}
+#opsDetailModal .spf-dialog-context {color:var(--label);margin:8px 0}
+@media(max-width:740px){
+ #opsDetailModal .opd-tabs button {font-size:12px;padding-inline:6px}
+ #opsDetailModal .opd-tabs .opd-icon{display:none}
+ #opsDetailModal .opd-sus table{min-width:580px}
 }

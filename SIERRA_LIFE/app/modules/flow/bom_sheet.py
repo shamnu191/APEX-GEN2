@@ -20,7 +20,10 @@ from .master_excel import MAX_FILE, MAX_ROWS
 from .masters import _decimal
 from .uom_conversion import format_qty
 
-MAX_GROUPS = 1000
+MAX_COMPONENTS = 1000  # existing Save & Activate limit, per product
+MAX_SHEET_ROWS = 50000  # bound expanded work, independently of the product count
+HEADINGS = ('Item Code', 'Item Name', 'Product Weight', 'Product UOM',
+            'Raw Material', 'Raw Material Weight', 'Raw Material UOM')
 TITLE = 'Finished Products'
 _LIST = 'Selections'
 _KEY = 'APEX BOM'
@@ -47,18 +50,14 @@ def unpack(token):
     raise ValueError('The APEX template identity is missing or invalid. Download a fresh BOM Excel Template.')
 
 
-def headings(groups):
-    cols = ['Item Code', 'Product Name', 'Product Weight', 'UOM']
-    for i in range(1, groups + 1):
-        cols.extend([f'Raw Material {i}', 'Weight', 'UOM'])
-    return cols
-
-
 def field(index):
-    if index < 4:
-        return headings(0)[index]
-    n, part = divmod(index - 4, 3)
-    return f'Raw Material {n+1}' + ('', ' Weight', ' UOM')[part]
+    return HEADINGS[index] if index < len(HEADINGS) else 'Unexpected column'
+
+
+def _precision_key(values, c):
+    # Keep full-precision numeric snapshots with their identity, even after
+    # sorting, inserting or moving components to the end of the worksheet.
+    return json.dumps([values[0], values[4] if c == 5 else None], ensure_ascii=False)
 
 
 def at(row, index, message):
@@ -66,7 +65,7 @@ def at(row, index, message):
 
 
 def is_weight(index):
-    return index == 2 or (index >= 5 and index % 3 == 2)
+    return index in (2, 5)
 
 
 def _text(cell, value):
@@ -97,37 +96,40 @@ def write_sheet(manifest, rows, materials, units):
     ws.freeze_panes = 'C2'
     ws.sheet_properties.tabColor = '008776'
     ws.row_dimensions[1].height = 29
-    ws.protection.sheet = True
-    ws.protection.autoFilter = False
-    ws.protection.selectLockedCells = False
-    ws.protection.selectUnlockedCells = False
+    # Operators can insert, move and copy rows. The signed product list
+    # authenticates item identities independently of sheet positions.
+    if len(rows) > MAX_SHEET_ROWS:
+        raise ValueError('Too many component rows. Narrow the Finished Products filters.')
     book.create_sheet(_LIST).sheet_state = 'veryHidden'
     mat_rule = _choice(book, 'LifeMaterials', 1, materials)
+    if mat_rule is not None:
+        mat_rule.showInputMessage = True
+        mat_rule.promptTitle = 'One ingredient per row'
+        mat_rule.prompt = ('For another ingredient, copy columns A to D onto the next row. '
+                           'Enter the material and amount for one finished piece in E to G.')
     unit_rule = _choice(book, 'LifeUnits', 2, units)
     unlocked = Protection(locked=False)
-    labels = headings(manifest['groups'])
+    labels = HEADINGS
     end = len(rows) + 1
     ws.auto_filter.ref = f'A1:{letter(len(labels))}{end}'
     for c, label in enumerate(labels):
         col = letter(c+1)
         dim = ws.column_dimensions[col]
-        dim.width = (21, 44, 22, 18)[c] if c < 4 else (43, 20, 18)[(c-4) % 3]
-        if c >= 2:
-            dim.protection = unlocked
+        dim.width = (21, 44, 22, 20, 52, 27, 25)[c]
+        dim.protection = unlocked
         dim.number_format = 'General' if is_weight(c) else '@'
         h = ws.cell(1, c+1)
         _text(h, label)
         h.font = Font(name='Calibri', size=11, color='FFFFFF', bold=True)
-        h.fill = PatternFill('solid', fgColor='153649' if c < 4 else
-                             ('007A6C' if ((c-4)//3)%2 == 0 else '24566A'))
+        h.fill = PatternFill('solid', fgColor='153649' if c < 4 else '007A6C')
         h.alignment = Alignment(vertical='center', indent=1)
-        if end > 1 and c >= 3 and not is_weight(c):
-            rule = mat_rule if c % 3 == 1 else unit_rule
+        if c in (3, 4, 6):
+            rule = mat_rule if c == 4 else unit_rule
             if rule is not None:
-                rule.add(f'{col}2:{col}{end}')
+                rule.add(f'{col}2:{col}1048576')
     precise = {}
     # Explicit unlocked blanks also work in spreadsheet readers that ignore
-    # inherited column styles. Keep very wide, sparse templates bounded.
+    # inherited column styles. Limit extra blank cells in large templates.
     materialize_blanks = len(labels) * len(rows) <= 180000
     for r, values in enumerate(rows, 2):
         if materialize_blanks:
@@ -149,7 +151,7 @@ def write_sheet(manifest, rows, materials, units):
                 cell.value = number
                 # Restore exact decimals when Excel returns their numeric projection.
                 if len(number.normalize().as_tuple().digits) > 15:
-                    precise[cell.coordinate] = format_qty(number)
+                    precise[_precision_key(values, c)] = format_qty(number)
             else:
                 _text(cell, value)
             if c < 2:
@@ -192,7 +194,7 @@ def _check_package(data):
                     raise ValueError('Use a macro-free workbook without external links.')
 
 
-def _value(cell, r, c, precise):
+def _value(cell, r, c, old=None):
     v = cell.value
     if v is None:
         return ''
@@ -204,7 +206,6 @@ def _value(cell, r, c, precise):
         v = Decimal(str(v))
         if not v.is_finite() or abs(v.adjusted()) > 40:
             raise ValueError(at(r, c, 'Invalid number.'))
-        old = precise.get(cell.coordinate)
         if old and v in {Decimal(format(Decimal(old), f'.{n}g')) for n in (15, 16, 17)} | {
                 Decimal(format(float(old), '.16g')), Decimal(str(float(old)))}:
             return old
@@ -226,29 +227,58 @@ def _read(book):
         parts.append(str(row[0]))
     manifest = unpack(''.join(parts))
     precise = manifest.pop('precise', {})
-    headers = headings(manifest['groups'])
+    legacy = 'groups' in manifest
+    if legacy:
+        # Previously issued, signed wide workbooks can still be reviewed.
+        groups = manifest.pop('groups')
+        if type(groups) is not int or not 1 <= groups <= MAX_COMPONENTS:
+            raise ValueError('Use the original BOM template.')
+        headers = ['Item Code', 'Product Name', 'Product Weight', 'UOM']
+        for n in range(1, groups + 1):
+            headers.extend([f'Raw Material {n}', 'Weight', 'UOM'])
+    else:
+        if manifest.get('layout') != 'components':
+            raise ValueError('Use a template downloaded from Finished Products.')
+        headers = list(HEADINGS)
+    manifest['layout'] = 'components'
     ws = book[TITLE]
     ws.reset_dimensions()
     records = []
+    found_header = False
     for r, cells in enumerate(ws.iter_rows(), 1):
-        if r > MAX_ROWS + 1:
-            raise ValueError(f'Use at most {MAX_ROWS:,} product rows per workbook.')
-        if len(cells) > 4+3*MAX_GROUPS:
-            raise ValueError(f'Row {r} exceeds the material limit.')
-        values = [_value(cell, r, c, precise) for c, cell in enumerate(cells)]
+        if r > MAX_SHEET_ROWS + 1:
+            raise ValueError('Too many worksheet rows. Narrow your filters or split the file by product.')
+        if r == 1:
+            if [cell.value for cell in cells[:len(headers)]] != headers:
+                raise ValueError('Row 1 must match the original BOM template headings.')
+            found_header = True
+        for c in range(len(headers), len(cells)):
+            if cells[c].value is not None:
+                raise ValueError(at(r, c, 'Keep the original columns and add each ingredient on a new row.'))
+        if r == 1:
+            continue
+        values = []
+        for c, cell in enumerate(cells[:len(headers)]):
+            old = None
+            if legacy:
+                old = precise.get(getattr(cell, 'coordinate', ''))
+            elif is_weight(c):
+                old = precise.get(_precision_key(values, c))
+            try:
+                values.append(_value(cell, r, c, old))
+            except ValueError as exc:
+                raise ValueError(f'{values[0] if values else "Product"} · {exc}') from None
         while values and not values[-1]:
             values.pop()
-        if r == 1:
-            if values != headers:
-                raise ValueError('Row 1 must match the template. Use + Add Raw Material in APEX to add complete groups.')
-        elif len(values) > len(headers):
-            raise ValueError(at(r, len(headers), 'Add the material group in APEX first.'))
-        elif r <= len(manifest['products']) + 1:
+        if legacy:
+            for c in range(4, max(len(values), 5), 3):
+                records.append(values[:4]+values[c:c+3])
+        else:
             records.append(values)
-        elif values:
-            raise ValueError(at(r, 0, 'Unexpected product. Download the filtered list again.'))
-    if len(records) != len(manifest['products']):
-        raise ValueError('Product rows are missing. Keep the original rows and leave unused recipes blank.')
+        if len(records) > MAX_SHEET_ROWS:
+            raise ValueError('Too many components. Split the workbook by finished product.')
+    if not found_header:
+        raise ValueError('Keep the seven original headings on row 1.')
     return manifest, records
 
 

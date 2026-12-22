@@ -1,6 +1,7 @@
 (() => {
   'use strict';
-  const root = document.getElementById('salesPoFulfillment');
+  const embedded = document.querySelector('#opsDetailModal #spfDoeDialog');
+  const root = document.getElementById('salesPoFulfillment') || embedded?.closest('#opsDetailModal');
   if (!root) return;
   const $ = id => document.getElementById(id);
   const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
@@ -133,6 +134,10 @@
       // The write response is emitted only after the backend commit. A later
       // history refresh cannot turn that successful write into a false failure.
       state.busy = false; dialog.close();
+      if (embedded) {
+        current.onPosted(result);
+        return;
+      }
       if (result.line && result.permissions) render(result);
       else {
         try { await refresh(); }
@@ -147,13 +152,14 @@
     }
   }
 
-  $('spfRecordDoe').addEventListener('click', () => {
+  function recordDoe() {
     if (!current?.permissions.post_doe || !current.line.doe_eligible) return;
     open($('spfDoeDialog'));
     text($('spfDoeRemaining'), fmt(current.line.doe_balance));
     $('spfDoeForm').elements.quantity.max = String(current.line.doe_balance);
     $('spfEntryValue').textContent = '—';
-  });
+  }
+  $('spfRecordDoe')?.addEventListener('click', recordDoe);
   $('spfDoeForm').addEventListener('input', () => {
     const form = $('spfDoeForm'), quantity = form.elements.quantity.value, rate = form.elements.unit_price_difference.value;
     // Exact thousandths for the preview. Server Decimal validation is authoritative.
@@ -167,12 +173,24 @@
   $('spfDoeForm').addEventListener('submit', event => {
     event.preventDefault(); const form = event.currentTarget;
     if (!current?.permissions.post_doe || !form.reportValidity()) return;
-    save($('spfDoeDialog'), root.dataset.doeUrl, {
+    save($('spfDoeDialog'), current.postUrl || root.dataset.doeUrl, {
       quantity: form.elements.quantity.value, unit_price_difference: form.elements.unit_price_difference.value,
       effective_date: form.elements.effective_date.value, remarks: form.elements.remarks.value.trim(),
       updated_at: current.line.updated_at,
+      reviewed_balance: String(current.line.doe_balance),
     }, 'DOE recorded successfully.');
   });
+  if (embedded) {
+    window.OpsRecordDoe = (details, onPosted) => {
+      const line = details?.summary;
+      if (embedded.open || !details?.post_url || !line?.doe_eligible || line.doe_post_reason) return;
+      current = {line, postUrl:details.post_url, permissions:{post_doe:true}, onPosted};
+      text(embedded.querySelector('.spf-dialog-context'),
+        ['PO ' + line.po_number, 'Line ' + line.line_number, line.item_name, line.item_code].filter(Boolean).join(' · '));
+      recordDoe();
+    };
+    return;
+  }
   $('spfReverseForm').addEventListener('submit', event => {
     event.preventDefault(); const form = event.currentTarget, state = states.get($('spfReverseDialog'));
     if (!current?.permissions.reverse_doe || !current.line.doe_eligible || !state?.entry || !form.reportValidity()) return;

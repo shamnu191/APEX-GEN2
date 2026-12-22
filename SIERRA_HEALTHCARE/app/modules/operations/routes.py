@@ -119,7 +119,7 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
         marketplace_asn_po=bool(line.order.marketplace_asn_po),
         order_updated_at=line.order.updated_at.isoformat() if line.order.updated_at else '')
     data["stock_status"] = line_value(line, "stock_availability_qty", quantity_snapshot=quantities[int(line.id)])
-    if include_opening and (request.args.get('history') == '1' or request.method == 'POST'):
+    if include_opening and (request.args.get('history') == '1' or request.args.get('popup') == '1' or request.method == 'POST'):
         from ..items.routes import stock_label
         for field in ("id", "po_type_id", "item_id", "supervisor_user_id", "salesman_user_id"):
             if data.get(field) is not None:
@@ -133,8 +133,10 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
         from SIERRA_HEALTHCARE.app.modules.delivery_requests.services import active_requested_qty_by_entry
         data["requested_qty"] = active_requested_qty_by_entry([line.id]).get(int(line.id), 0)
         from .fulfillment_services import line_history
-        history=line_history(current_user,line.id)
-        data['doe_details']={'summary':history['line'],'entries':history['doe_entries'],'financial_visible':history['permissions']['view_doe_money']}
+        history=line_history(current_user,line.id, pending=data['requested_qty'])
+        data['doe_details']={'summary':history['line'],'entries':history['doe_entries'],'financial_visible':history['permissions']['view_doe_money'],
+                             'post_url':url_for('sales_fulfillment.post_doe', line_id=line.id)
+                             if history['permissions']['post_doe'] else None}
         if not _sales_order_view():
             from .quantity_corrections import correction_context,context_version
             context=correction_context([line.id])[int(line.id)]
@@ -783,6 +785,12 @@ def line_details(line_id: int):
     ).scalar_one_or_none()
     if line is None:
         return _error("Operations record not found.", 404)
+    kind = request.args.get('history')
+    if kind in ('invoices', 'bookings'):
+        from .line_documents import documents_for_line
+        response = jsonify(ok=True, line_id=str(line.id), documents=documents_for_line(current_user, line, kind))
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
     from .line_change_services import can_propose, can_review, change_history, FIELDS
     sales_scope = scope_for_user(current_user)
     proposal_allowed = can_propose(current_user) and line.line_type == 'NORMAL'

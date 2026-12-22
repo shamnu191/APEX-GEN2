@@ -1,0 +1,16 @@
+  <dialog class="spf-dialog" id="spfDoeDialog" aria-labelledby="spfDoeTitle">
+    <form id="spfDoeForm">
+      <header><h2 id="spfDoeTitle">Record DOE</h2><button class="modal-close-button" type="button" data-spf-close aria-label="Close DOE form">×</button></header>
+      <p class="spf-dialog-context">{% if line is defined and line %}PO {{ line.order.external_po_number }} · Line {{ line.line_number }}<br>{{ line.item.item_name if line.item else line.product_description or 'Non-stock line' }} - {{ line.item.item_code if line.item else line.item_code or '—' }}{% endif %}</p>
+      <p>Available DOE Quantity: <strong id="spfDoeRemaining">—</strong></p>
+      <div class="modal-error" data-spf-error role="alert" hidden></div>
+      <div class="spf-form-grid">
+        <label class="form-field"><span>DOE Quantity *</span><input name="quantity" type="number" min="1" step="1" required inputmode="numeric"></label>
+        <label class="form-field"><span>Unit Price Difference *</span><input name="unit_price_difference" type="number" step="0.001" required inputmode="decimal"><small>Enter 0 when there is no price difference.</small></label>
+        <label class="form-field"><span>DOE Date *</span><input name="effective_date" type="date" required></label>
+        <div class="form-field"><span>DOE Value</span><output id="spfEntryValue">—</output></div>
+        <label class="form-field spf-wide"><span>Remarks / Reason</span><textarea name="remarks" rows="3" maxlength="2000"></textarea></label>
+      </div>
+      <footer><button type="button" class="btn btn-ghost" data-spf-close>Cancel</button><button class="btn btn-primary" type="submit">Post DOE</button></footer>
+    </form>
+  </dialog>

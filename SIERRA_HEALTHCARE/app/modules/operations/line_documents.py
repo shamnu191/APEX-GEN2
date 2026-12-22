@@ -2,7 +2,7 @@
 from collections import defaultdict
 
 from flask import url_for
-from sqlalchemy import or_, select
+from sqlalchemy import literal, or_, select
 
 from ...core.security import module_permissions
 from ...extensions import db
@@ -17,7 +17,7 @@ from ..invoices.register_queries import authorized_ids
 from .booking_queries import (_booking_cost_scope, booking_delivery_window_expressions,
                               booking_request_id_expression)
 from .models import OperationsBooking as Booking, OperationsBookingHeader as Header, OperationsOrderLine as Line
-from .sales_scope import apply_operations_scope
+from .sales_scope import apply_operations_scope, scope_for_user
 from .schedule_queries import _status_label
 
 
@@ -33,7 +33,7 @@ def _booking_state(codes):
     return min(codes)
 
 
-def _bookings(user, line, show_asn, show_bookings):
+def _bookings(user, line, show_asn, show_bookings, *, links_only=False):
     # Each child contributes its booked quantity once, irrespective of the
     # number of batches, positions, issues, returns or invoices on that child.
     base = (select(Booking.id, Booking.booking_header_id, Booking.item_id, Booking.booked_qty)
@@ -52,6 +52,12 @@ def _bookings(user, line, show_asn, show_bookings):
         for row in db.session.execute(stmt):
             groups[row.booking_header_id].append(row)
             children[row.id] = (row.booking_header_id, row.item_id)
+    if links_only:
+        # Derive only the verified link targets. The schedule and status
+        # queries belong exclusively to the booking history tab.
+        return [], {key: dict(reference=rows[0].reference or rows[0].booking_ref,
+                              url=url_for('asn_booking.detail', asn_id=key))
+                    for key, rows in groups.items()}, children
     states = statuses_by_ids(groups.keys())
     if show_bookings:
         scheduled, _ = booking_delivery_window_expressions(historical=True)
@@ -126,6 +132,7 @@ def _asn_links(rows, asns, children):
 def _invoices(user, line, asns, children):
     # The detail page authorizes the whole invoice, including its other lines.
     # These two optional workflow joins are both unique by their parent.
+    money = not scope_for_user(user).restricted
     stmt = (authorized_ids(user, bounded=True).select_from(Invoice)
             .join(InvoiceLine, InvoiceLine.invoice_id == Invoice.id)
             .with_only_columns(Invoice.id, Invoice.invoice_number, Invoice.invoice_date, Invoice.gr_status,
@@ -133,6 +140,9 @@ def _invoices(user, line, asns, children):
                    InvoiceWorkflow.asn_booking_id.label('parent_asn'),
                    InvoiceLineWorkflow.asn_booking_id.label('line_asn'),
                    InvoiceLine.id.label('line_id'), InvoiceLine.item_id,
+                   InvoiceWorkflow.nupco_invoice_number,
+                   (Invoice.currency if money else literal(None)).label('currency'),
+                   (InvoiceLine.effective_value if money else literal(None)).label('amount'),
                    InvoiceLine.effective_qty.label('qty'))
             .outerjoin(InvoiceWorkflow, InvoiceWorkflow.invoice_id == Invoice.id)
             .outerjoin(InvoiceLineWorkflow, InvoiceLineWorkflow.invoice_line_id == InvoiceLine.id)
@@ -151,22 +161,37 @@ def _invoices(user, line, asns, children):
             documents[row.id] = dict(id=str(row.id), reference=row.invoice_number,
                 url=url_for('invoices.invoice_full_detail', invoice_id=row.id),
                 date=row.invoice_date.isoformat() if row.invoice_date else None,
-                qty=0, gr=row.gr_status, gr_number=number, asns=[])
+                qty=0, gr=row.gr_status, gr_number=number, asns=[],
+                sus=row.nupco_invoice_number)
+            if money:
+                documents[row.id].update(value=0, currency=row.currency or line.order.currency)
         documents[row.id]['qty'] += row.qty
+        if money:
+            documents[row.id]['value'] += row.amount
         linked[row.id].update(links[row.line_id])
     for identity, doc in documents.items():
+        if money:
+            doc['value'] = format(doc['value'], ',.3f')
         doc['asns'] = [asns[key] for key in sorted(linked[identity], reverse=True)]
     return list(documents.values())
 
 
-def documents_for_line(user, line):
+def documents_for_line(user, line, kind='all'):
     show_invoices = module_permissions(user, 'invoices').view
     show_asn = module_permissions(user, 'operations_asn').view
     show_bookings = module_permissions(user, 'operations_booked_qty').view
-    bookings, asns, children = _bookings(user, line, show_asn, show_bookings)
-    invoices = _invoices(user, line, asns, children) if show_invoices else []
-    return dict(invoices=invoices if show_invoices else None,
-                bookings=bookings if show_asn or show_bookings else None,
-                received=sum(row['gr'] == 'GR' for row in invoices),
-                failed=sum(row['status'] in ('Rejected', 'Not Delivered') for row in bookings))
+    result = {}
+    if kind == 'invoices' and not show_invoices:
+        return dict(invoices=None, received=0, financial_visible=False)
+    bookings, asns, children = _bookings(user, line, show_asn, show_bookings,
+                                        links_only=kind == 'invoices')
+    if kind != 'bookings':
+        invoices = _invoices(user, line, asns, children) if show_invoices else []
+        result.update(invoices=invoices if show_invoices else None,
+                      financial_visible=show_invoices and not scope_for_user(user).restricted,
+                      received=sum(row['gr'] == 'GR' for row in invoices))
+    if kind != 'invoices':
+        result.update(bookings=bookings if show_asn or show_bookings else None,
+                      failed=sum(row['status'] in ('Rejected', 'Not Delivered') for row in bookings))
+    return result
 

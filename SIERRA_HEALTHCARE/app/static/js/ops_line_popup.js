@@ -88,16 +88,110 @@
     body.replaceChildren(fragment);
     body.closest('.opd-grid-scroll').scrollTop = 0;
   }
-  function documents(data) {
-    history('invoices', data.invoices);
-    history('bookings', data.bookings);
-    byId('opd-gr').hidden = !data.invoices;
-    byId('opd-fail').hidden = !data.bookings;
-    text('opd-received', data.invoices ? data.received + ' of ' + data.invoices.length : '');
-    text('opd-failed', data.bookings ? data.failed + ' failed' : '');
-    byId('opd-fail').classList.toggle('opd-none', !data.failed);
-    modal.querySelector('.opd-footer').hidden = false;
+  const tabs = [...modal.querySelectorAll('[data-opd-tab]')];
+  const panels = modal.querySelectorAll('[role="tabpanel"]');
+  const view = modal.querySelector('.opd-scroll');
+  let active = 'details', source = null;
+  function cancel() {
+    source?.controller.abort();
+    source = null;
   }
+  function notice(key, message, retry = false) {
+    const body = byId('opd-' + key + '-rows');
+    const tr = element('tr'), cell = element('td',message,'opd-empty');
+    cell.colSpan = body.closest('table').tHead.rows[0].cells.length;
+    if (retry) {
+      const button = element('button','Retry','btn btn-secondary btn-small');
+      button.type = 'button';
+      button.addEventListener('click', () => select(key));
+      cell.append(' ',button);
+    }
+    tr.append(cell);
+    body.replaceChildren(tr);
+  }
+  function sus(rows, visible) {
+    const body = byId('opd-sus-rows'), count = byId('opd-sus-count');
+    count.hidden = !rows;
+    count.textContent = rows ? amount.format(rows.length) : '';
+    body.closest('table').tHead.rows[0].lastElementChild.hidden = !visible;
+    if (!rows?.length) return notice('sus', rows ? 'No invoices for this line' : 'Access restricted');
+    const fragment = document.createDocumentFragment();
+    for (const row of rows) {
+      const tr = element('tr'), number = element('td');
+      number.append(reference(row));
+      tr.append(number,element('td',amount.format(row.qty)),element('td',row.gr_number || '—'),
+        element('td',row.sus || '—'));
+      if (visible) tr.append(element('td',[row.currency,row.value].filter(Boolean).join(' ') || '—'));
+      fragment.append(tr);
+    }
+    body.replaceChildren(fragment);
+    body.closest('.opd-grid-scroll').scrollTop = 0;
+  }
+  async function load(key) {
+    const context = source, invoices = key === 'invoices';
+    if (!context || context.loaded.has(key)) return;
+    context.loaded.add(key);
+    const keys = invoices ? ['invoices','sus'] : ['bookings'];
+    const url = new URL(context.url,location.href);
+    url.searchParams.set('history',key);
+    for (const tab of keys) notice(tab,'Loading…');
+    try {
+      const response = await fetch(url,{headers:{Accept:'application/json'},cache:'no-store',
+        credentials:'same-origin',signal:context.controller.signal});
+      const result = await response.json();
+      if (source !== context) return;
+      const data = result.documents;
+      if (!response.ok || !result.ok || String(result.line_id)!==context.id || !data || !(key in data))
+        throw new Error();
+      history(key, data[key]);
+      if (invoices) {
+        sus(data.invoices,data.financial_visible);
+        byId('opd-gr').hidden = !data.invoices;
+        text('opd-received', data.invoices ? data.received + ' of ' + data.invoices.length : '');
+      } else {
+        byId('opd-fail').hidden = !data.bookings;
+        text('opd-failed', data.bookings ? data.failed + ' failed' : '');
+        byId('opd-fail').classList.toggle('opd-none', !data.failed);
+      }
+    } catch (error) {
+      if (source!==context || error.name==='AbortError') return;
+      context.loaded.delete(key);
+      for (const tab of keys) notice(tab,'Could not load this history.',true);
+    }
+  }
+  function select(key) {
+    if (source) source.positions[active]=view.scrollTop;
+    active=key;
+    for (const tab of tabs) {
+      const selected=tab.dataset.opdTab===key;
+      tab.setAttribute('aria-selected',String(selected));
+      tab.tabIndex=selected ? 0 : -1;
+    }
+    for (const panel of panels) panel.hidden=panel.id!=='opd-panel-'+key;
+    view.scrollTop=source?.positions[key] || 0;
+    if (key!=='details') void load(key==='sus'?'invoices':key);
+  }
+  function connect(url,id,key='details') {
+    cancel();
+    for (const node of modal.querySelectorAll('.opd-counter,.opd-count')) node.hidden=true;
+    for (const body of modal.querySelectorAll('.opd-grid tbody')) body.replaceChildren();
+    source={url,id:String(id),controller:new AbortController(),loaded:new Set(),positions:{}};
+    modal.querySelector('.opd-footer').hidden=false;
+    select(key);
+  }
+  function invalidate() {
+    if (source) connect(source.url,source.id,active);
+  }
+  tabs.forEach((tab,i)=>{
+    tab.addEventListener('click',()=>select(tab.dataset.opdTab));
+    tab.addEventListener('keydown', event=>{
+      const index={ArrowRight:(i+1)%tabs.length,ArrowLeft:(i+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1}[event.key];
+      if (index==null) return;
+      event.preventDefault();
+      tabs[index].focus();
+      tabs[index].click();
+    });
+  });
   function summary(section, pairs) {
     const host = byId('opd-' + section + '-summary');
     if (!host) return;
@@ -146,6 +240,8 @@
     summary('management', [['Supervisor',row.supervisor], ['MedRep',row.med_rep], ['Remarks',row.remarks]]);
   }
   function reset() {
+    cancel();
+    select("details");
     modal.querySelector('.opd-scroll').scrollTop = 0;
     modal.querySelectorAll('.opd-section').forEach(section => {section.open = false;});
     modal.querySelector('.opd-footer').hidden = true;
@@ -166,11 +262,11 @@
       const view = modal.querySelector('.opd-scroll');
       const bottom = view.getBoundingClientRect().bottom;
       const rect = section.getBoundingClientRect();
-      const top = view.getBoundingClientRect().top + modal.querySelector('.opd-quantities').offsetHeight + 4;
+      const top = view.getBoundingClientRect().top + modal.querySelector('.opd-pinned').offsetHeight + 4;
       if (rect.bottom > bottom || rect.top < top) {
         view.scrollTop += Math.min(rect.top - top, rect.bottom - bottom + 12);
       }
     });
   });
-  window.OpsLinePopup = {reset, line, documents, stock};
+  window.OpsLinePopup = {reset, line, stock, connect, cancel, invalidate, showDetails:()=>select('details')};
 })();

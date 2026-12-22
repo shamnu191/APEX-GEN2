@@ -164,9 +164,33 @@ def calculate_doe_value(quantity, rate):
         return (Decimal(quantity) * rate).quantize(Decimal('0.001'))
 
 
+def _capacity(line, snap, pending):
+    return _doe_balance(line, snap) - snap.delivered_uninvoiced_qty - max(0, int(pending) - snap.on_hold_qty)
+
+
+def _posting_reason(line, snap, pending, capacity):
+    if not line.is_active:
+        return "Removed lines are read-only."
+    if line.line_type != 'NORMAL':
+        return "DOE is only available on normal Sales PO lines."
+    if not line.is_cancelled:
+        return "DOE is available only after this Sales PO line is cancelled."
+    if not line.item_id or line.item is None:
+        return "Link this line to its Item Master record before recording DOE."
+    if capacity <= 0:
+        factors = [('ordered', snap.quantity), ('invoiced', snap.invoiced_qty),
+                   ('DOE', snap.doe_qty), ('booked', snap.booked_qty), ('on hold', snap.on_hold_qty),
+                   ('delivered without invoice', snap.delivered_uninvoiced_qty),
+                   ('other pending requests', max(0, int(pending) - snap.on_hold_qty)),
+                   ('historical adjustment', snap.historical_remaining_adjustment)]
+        detail = ' · '.join(f'{label} {value:,}' for label, value in factors if value or label == 'ordered')
+        return f"No eligible quantity remains. {detail}."
+    return ""
+
+
 def validate_doe_capacity(line, snap, pending, quantity):
     """Canonical fulfilment guard, also used for an Excel target's final state."""
-    capacity = _doe_balance(line, snap) - snap.delivered_uninvoiced_qty - max(0, int(pending) - snap.on_hold_qty)
+    capacity = _capacity(line, snap, pending)
     if quantity > capacity:
         raise FulfillmentConflict(f"DOE Quantity exceeds the eligible fulfilment balance of {max(0, capacity):,}. "
             f"Effective invoiced: {snap.invoiced_qty:,}; delivered: {int(getattr(line, 'delivered', 0) or 0):,}; "
@@ -229,7 +253,7 @@ def _touch(lines, actor, at):
 
 def post_doe(actor, line_id, payload):
     _require_actor(actor, "sales_doe_post")
-    payload = _data(payload, {"quantity", "unit_price_difference", "effective_date", "remarks", "submission_token", "updated_at"})
+    payload = _data(payload, {"quantity", "unit_price_difference", "effective_date", "remarks", "submission_token", "updated_at", "reviewed_balance"})
     token = _token(payload); digest = _digest(payload, f"line:{line_id}")
     _actor_lock(actor)
     line = get_line(actor, line_id, lock=True)
@@ -256,6 +280,8 @@ def post_doe(actor, line_id, payload):
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.services import active_requested_qty_by_entry
     pending = int(active_requested_qty_by_entry([line.id]).get(line.id, 0))
     validate_doe_capacity(line, snap, pending, quantity)
+    if 'reviewed_balance' in payload and str(payload['reviewed_balance']) != str(_capacity(line, snap, pending)):
+        raise FulfillmentConflict("The eligible DOE balance changed. Reopen this line to review the current quantity.")
     value = calculate_doe_value(quantity, rate)
     at = utcnow()
     values = dict(doe_reference="DOE-" + uuid4().hex.upper(), operations_order_id=line.operations_order_id,
@@ -457,7 +483,7 @@ def correct_penalty(actor, penalty_id, payload):
     return row, penalty, True
 
 
-def line_history(actor, line_id):
+def line_history(actor, line_id, *, pending=None):
     line = get_line(actor, line_id)
     perms = capabilities(actor)
     snap = tracking_quantity_snapshots_by_line_ids([line.id])[int(line.id)]
@@ -467,6 +493,11 @@ def line_history(actor, line_id):
         .where(SalesDOEEntry.operations_order_line_id == line.id).order_by(SalesDOEEntry.created_at.desc(), SalesDOEEntry.id.desc())))
     penalties, corrections = penalty_records_for_lines([line.id], [line.operations_order_id])
     money = perms["view_doe_money"]
+    if pending is None and _doe_eligible(line):
+        from ..delivery_requests.services import active_requested_qty_by_entry
+        pending = active_requested_qty_by_entry([line.id]).get(line.id, 0)
+    capacity = max(0, _capacity(line, snap, pending or 0))
+    reason = _posting_reason(line, snap, pending or 0, capacity)
     def evidence(record):
         return {"id": str(record.id), "description": record.description, "penalty_date": record.penalty_date.isoformat() if record.penalty_date else None,
             "remarks": record.remarks or "", "created_by": str(record.created_by), "created_at": record.created_at.isoformat(),
@@ -478,7 +509,8 @@ def line_history(actor, line_id):
         "quantity": snap.quantity, "remaining_qty": snap.remaining_qty, "doe_qty": snap.doe_qty,
         "doe_value": str(summary.doe_value) if money else None,
         "doe_unit_price_difference": str(summary.doe_unit_price_difference) if money and summary.doe_unit_price_difference is not None else None,
-        "updated_at": line.updated_at.isoformat(), "doe_eligible": _doe_eligible(line), "doe_balance": _doe_balance(line, snap), "is_open": bool(line.is_active and not line.is_cancelled and not line.order.is_closed and line.order.po_status == 'Active' and line.line_type == "NORMAL" and line.item_id)},
+        "updated_at": line.updated_at.isoformat(), "doe_eligible": _doe_eligible(line), "doe_balance": capacity if line.is_cancelled else _doe_balance(line, snap),
+        "doe_post_reason": reason, "is_open": bool(line.is_active and not line.is_cancelled and not line.order.is_closed and line.order.po_status == 'Active' and line.line_type == "NORMAL" and line.item_id)},
         "doe_entries": [{"id": str(entry.id), "doe_reference": entry.doe_reference,
             "quantity": entry.quantity, "unit_price_difference": str(entry.unit_price_difference) if money else None,
             "doe_value": str(entry.doe_value) if money else None, "effective_date": entry.effective_date.isoformat(),

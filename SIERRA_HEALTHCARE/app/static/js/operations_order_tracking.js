@@ -143,6 +143,15 @@
     refreshQuantityPreview();
   };
   const renderDoe=details=>{
+    const action=document.getElementById('opsDoeAction');
+    if(action){
+      action.hidden=!details?.post_url;
+      const line=details?.summary;
+      const reason=line?.doe_post_reason;
+      document.getElementById('opsAddDoe').disabled=Boolean(reason||!details?.post_url);
+      document.getElementById('opsDoeAvailability').textContent=reason||
+        'Eligible balance · '+Number(line?.doe_balance||0).toLocaleString('en-US');
+    }
     const data=details||{},rows=data.entries||[],financial=Boolean(data.financial_visible),summary=data.summary||{};
     document.getElementById('opsDoeQty').textContent=Number(summary.doe_qty||0).toLocaleString('en-US');
     document.getElementById('opsDoeRate').textContent=financial?money(summary.doe_unit_price_difference):'';
@@ -210,18 +219,61 @@
   }
   let lineLoad=null;
   const cancelLineLoad=()=>{
+    popup.cancel?.();
     lineLoad?.abort();
     lineLoad=null;
     clearTimeout(quantityPreviewTimer);
     quantityPreviewRun++;
   };
+  document.getElementById('opsAddDoe')?.addEventListener('click',()=>{
+    if(savingLine || !currentLine?.doe_details?.post_url)return;
+    if(different(savedLine).length){
+      showError(detailError,'Save or discard your line changes before recording DOE.');
+      return;
+    }
+    const identity=currentLine;
+    detailError.hidden=true;
+    window.OpsRecordDoe(identity.doe_details, async result=>{
+      if(identity!==currentLine || String(identity.id)!==result.line.id)return;
+      // The posting response is the committed history. Preserve it even if
+      // a subsequent refresh of the live operational quantities fails.
+      identity.doe_details.summary=result.line;
+      identity.doe_details.entries=result.doe_entries;
+      renderDoe(identity.doe_details);
+      popup.line(identity);
+      popup.invalidate?.();
+      const message=document.getElementById('opsDetailState');
+      message.textContent=result.message;
+      savingLine=true;
+      detailForm.inert=true;
+      try{
+        const url=new URL(currentUrl,location.href);
+        url.searchParams.set('popup','1');
+        const response=await fetch(url,{headers:{'Accept':'application/json'},credentials:'same-origin',cache:'no-store'});
+        const refreshed=await response.json();
+        if(!response.ok||!refreshed.ok||String(refreshed.line?.id)!==result.line.id)throw new Error();
+        if(currentLine!==identity)return;
+        lineCapabilities=refreshed;
+        populate(refreshed.line);
+        renderLineWorkflow(refreshed);
+        setEditing(editing);
+        rebaseLine();
+      }catch{
+        showError(detailError,'DOE was saved. Reopen the line to refresh the other quantities.');
+      }finally{
+        detailForm.inert=false;
+        savingLine=false;
+        if(window.ApexResults?.supports()&&window.ApexTabActivity?.active!==false)refreshRegister();
+      }
+    });
+  });
   const openDetails=async(source,{edit=false}={})=>{
     if(!detailModal || savingLine)return;
     if(currentLine && detailModal.classList.contains('open') && !await confirmDiscard())return;
     cancelLineLoad();
     currentUrl=typeof source==='string'?source:source.dataset.url;
     const url=new URL(currentUrl,location.href);
-    if(window.OpsLinePopup)url.searchParams.set('history','1');
+    if(window.OpsLinePopup)url.searchParams.set(popup.connect?'popup':'history','1');
     const pending=new AbortController();
     lineLoad=pending;
     currentLine=null;
@@ -241,7 +293,7 @@
       const data=await response.json();
       if(lineLoad!==pending)return;
       if(!response.ok||!data.ok)throw new Error(data.error||'Unable to load Operations record.');
-      if((window.OpsLinePopup && !data.documents) || String(data.line?.id)!==url.pathname.split('/').filter(Boolean).pop())
+      if((window.OpsLinePopup && !popup.connect && !data.documents) || String(data.line?.id)!==url.pathname.split('/').filter(Boolean).pop())
         throw new Error('The line could not be verified. Close the window and try again.');
       lineCapabilities=data;
       editableKeys.clear();
@@ -250,7 +302,8 @@
       populate(data.line);
       renderLineWorkflow(data);
       if(transferAction)transferAction.hidden=!Boolean(data.can_transfer);
-      popup.documents(data.documents);
+      if (popup.connect) popup.connect(currentUrl, data.line.id);
+      else popup.documents(data.documents);
       detailForm.hidden=false;
       document.getElementById('opsDetailState').textContent='';
       rebaseLine();
@@ -266,7 +319,7 @@
   });
   detailForm?.addEventListener('invalid',event=>{
     const section=event.target.closest('.opd-section');
-    if(section)section.open=true;
+    if(section){ popup.showDetails?.(); section.open=true; }
   },true);
   document.addEventListener('click',e=>{const row=e.target.closest('[data-ops-row]');if(!row||e.defaultPrevented||e.target.closest('a,button,input,select,textarea,label,[data-ops-no-row-open]'))return;openDetails(row);});
   document.addEventListener('keydown',e=>{const row=e.target.closest('[data-ops-row]');if(!row||e.target!==row||!(e.key==='Enter'||e.key===' '))return;e.preventDefault();openDetails(row);});
@@ -304,6 +357,7 @@
     else for (const [field,value] of submitted) {
       if (field.type==='checkbox') field.checked=value; else field.value=value;
     }
+    popup.invalidate?.();
     setEditing(false);
     rebaseLine();
     if (pendingEdits.length) {

@@ -15,7 +15,7 @@
     <button type="button" id="ff-toggle-import" class="ff-secondary" aria-controls="ff-file-wrapper" aria-expanded="false">{{tr('Upload Excel','رفع إكسل')}}</button>{% endif %}
     {% if not fg %}<a id="ff-template-{{kind}}" class="ff-secondary" href="{{url_for('flow.master_download',kind=kind,mode='template')}}">{{tr('Template','القالب')}}</a>{% endif %}
     {% if bom_excel %}
-    <button type="button" class="ff-secondary" id="ff-bom-template" aria-haspopup="dialog" aria-controls="ff-bom-excel">{{tr('BOM Excel Template','قالب إكسل لقائمة المواد')}}</button>
+    <button type="button" class="ff-secondary" id="ff-bom-template">{{tr('Download BOM Template','تنزيل قالب قائمة المواد')}}</button>
     <button type="button" class="btn btn-primary ff-btn" id="ff-bom-upload" aria-haspopup="dialog" aria-controls="ff-bom-excel">{{tr('Upload BOM Excel','رفع إكسل لقائمة المواد')}}</button>
     {% endif %}
     {% if state != 'unclassified' %}<a data-apex-list-report="flow.master_download" id="ff-export-{{kind}}" class="ff-secondary" href="{{url_for('flow.master_download',kind=kind,mode='export',q=request.args.get('q',''),status=state,line_id=request.args.get('line_id',''),bom=request.args.get('bom',''),sort=request.args.get('sort',''))}}">{{tr('Download Excel','تنزيل إكسل')}}</a>{% endif %}
