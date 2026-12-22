@@ -1,3 +1,9 @@
+# APEX GEN2 0364 · Healthcare ASN allocation in Excel
+
+[0364 release and verification](docs/RELEASE_0364.md) covers the two-workbook planner in **Operations → Auto Allocation → Allocation method → Excel**. It produces a planning report without changing live demand, bookings or inventory. Continue with the current Stage 2 DigitalOcean App Spec, database pair, signing keys and PRE_DEPLOY job. Both schemas are unchanged from 0363.
+
+## Previous release · 0363
+
 # APEX GEN2 0363 · Healthcare Stock UOM corrections
 
 [0363 release and verification](docs/RELEASE_0363.md) explains one-step confirmation in Item Master and Excel, limits on conversions and the evidence kept for each correction. Retain the existing Stage 2 DigitalOcean App Spec, database bindings, keys and PRE_DEPLOY job. The Healthcare and Life schemas are unchanged from 0362.

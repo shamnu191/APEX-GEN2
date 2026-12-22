@@ -30,6 +30,11 @@ def healthcare_only():
     if current_workspace() != "healthcare":
         abort(404)
     limit = 3 * 1024 * 1024 if request.path.endswith(("/api/excel/upload", "/api/direct/upload", "/api/workspace/excel/validate")) else 2 * 1024 * 1024
+    if request.endpoint == "auto_allocation.workspace_excel_allocate":
+        limit = 5 * 1024 * 1024  # two 2 MiB workbooks plus multipart fields
+        request.max_content_length = limit
+        if request.content_length and request.content_length > limit:
+            return jsonify(ok=False, message="Choose two .xlsx workbooks up to 2 MB each."), 413
     if request.content_length and request.content_length > limit:
         abort(413)
 

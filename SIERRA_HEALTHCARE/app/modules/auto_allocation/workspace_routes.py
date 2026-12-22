@@ -1,7 +1,9 @@
 """The approved Healthcare allocation workspace API and navigation context."""
 from __future__ import annotations
+from base64 import b64encode
 from functools import wraps
 from io import BytesIO
+from pathlib import Path
 
 from flask import current_app, jsonify, request, send_file, url_for
 from flask_login import current_user, login_required
@@ -123,28 +125,42 @@ def register_workspace(bp):
     def workspace_stock(item_id):return jsonify(ok=True,**service.stock_rows(current_user,item_id,
         request.args.get('min_shelf_life','40'),request.args.get('page',1),request.args.get('per_page',10)))
 
-    @bp.get(BASE + '/excel/template')
+    @bp.get(BASE + '/excel/template/<kind>')
     @login_required
-    @view
-    def workspace_excel_template():return _download(reports.template_xlsx(),'Auto_Allocation_Upload_Template.xlsx')
+    @edit
+    @_handled
+    def workspace_asn_template(kind):
+        service._require(current_user, edit=True)
+        filename = {'po': 'PO_Requirements.xlsx', 'stock': 'Available_Stock.xlsx'}.get(kind)
+        if filename is None:
+            return jsonify(ok=False, message='Choose a valid ASN workbook template.'), 404
+        return _download((Path(__file__).parent / 'assets' / filename).read_bytes(), filename)
+
+    @bp.post(BASE + '/excel/allocate')
+    @login_required
+    @edit
+    @_handled
+    def workspace_excel_allocate():
+        from . import asn_plan, asn_upload
+        service._require(current_user, edit=True)
+        today = business_today()
+        options = asn_plan.settings(request.form)
+        data, errors, mappings = asn_upload.inputs(
+            request.files, request.form, today, sharing=0 < options[1] < 1)
+        if errors:
+            return jsonify(ok=False, message='Review the highlighted workbook entries and try again.',
+                           errors=errors, mappings=mappings), 400
+        # Return the report and any shortfalls together. No draft, validation
+        # token, cached download or second request is needed to retrieve it.
+        report, summary = asn_plan.plan(data['po'], data['stock'], today, options)
+        return jsonify(ok=True, workbook=b64encode(report).decode('ascii'), **summary)
 
     @bp.post(BASE + '/excel/validate')
     @login_required
     @edit
-    @_handled
     def workspace_excel_validate():
-        upload = request.files.get('file')
-        if upload is None:raise rules.AllocationError('Choose the completed Excel workbook.')
-        result = service.validate_excel(current_user,upload.read(2 * 1024 * 1024 + 1),upload.filename)
-        db.session.commit()
-        return jsonify(ok=True,**result)
-
-    @bp.post(BASE + '/excel/errors')
-    @login_required
-    @view
-    @_handled
-    def workspace_excel_errors():return _download(service.excel_errors(current_user,_body().get('validation_token')),
-        'Auto_Allocation_Validation_Errors.xlsx')
+        # A tab from a previous deployment must never submit a live PO validation here.
+        return jsonify(ok=False, message='Reopen Auto Allocation and select Excel to plan from both workbooks.'), 410
 
     @bp.post(BASE + '/calculate')
     @login_required

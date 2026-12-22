@@ -21,3 +21,17 @@ dialog.aa298.aa-dialog{border:1px solid #d1e1e2;border-radius:15px;padding:0;max
 
 /* 0304 bounded first-step filters use all desktop width without an empty end-date cell. */
 .aa298 .aa-demand-filters .aa-schedule-range{min-width:0}.aa298 .aa-overdue-field>.aa-check-label{min-height:37px;font-weight:400}.aa298 #aa298FilterStatus:empty{display:none}@media(min-width:1450px){.aa298 .aa-demand-filters{grid-template-columns:minmax(210px,1.3fr) repeat(7,minmax(120px,1fr));gap:10px}}
+
+/* Excel uses the existing allocation cards. It has no live review or booking step. */
+.aa298 .aa-excel-panel .aa-upload-zone{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:10px;margin:0;min-width:0}
+.aa298 .aa-excel-file-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:15px;color:var(--aa-teal-dark)}
+.aa298 .aa-excel-panel .aa-upload-pick{flex:0 0 auto}
+.aa298 .aa-excel-name{overflow-wrap:anywhere;font-size:13px;min-width:7rem}
+.aa298 .aa-excel-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:18px}
+.aa298 .aa-excel-mapping{padding-top:16px}
+.aa298 .aa-excel-mapping .aa-excel-fields{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:10px}
+.aa298 .aa-excel-panel .aa-card-foot,.aa298 #aa298ExcelResults .aa-card-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.aa298 #aa298ExcelResults td{overflow-wrap:anywhere;white-space:normal;max-width:340px}
+@media(max-width:850px){.aa298 .aa-excel-fields,.aa298 .aa-excel-panel .aa-method-grid{grid-template-columns:1fr}}
+
+.aa298 .aa-excel-file-head .aa-text-button{margin-inline-start:auto;white-space:nowrap}

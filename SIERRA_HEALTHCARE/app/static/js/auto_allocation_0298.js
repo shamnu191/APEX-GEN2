@@ -90,19 +90,19 @@
     finally{S.mutation=false;locked.forEach(n=>{if(n.isConnected)n.disabled=false;});loading('mutation',false);updateNavigation();}
   }
   async function download(path,name,{method='GET',data}={}) {const result=await api(path,{method,data,blob:true,timeout:120000});if(!result)return;const a=document.createElement('a');const match=/filename\*?=(?:UTF-8''|"?)([^";]+)/i.exec(result.filename);let filename=name;if(match){try{filename=decodeURIComponent(match[1]);}catch(_){filename=match[1];}}const url=URL.createObjectURL(result.blob);a.href=url;a.download=filename;a.hidden=true;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
-  function updateNavigation() { for(const view of ['new','saved']){const n=$('aa298Nav'+(view==='new'?'New':'Saved'));n.toggleAttribute('aria-current',false);if(S.view===view)n.setAttribute('aria-current','page');n.disabled=view==='new'&&!edit();}$('aa298Title').textContent=S.view==='saved'?'Saved Allocations':'Auto Allocation';$('aa298Subtitle').textContent=S.view==='saved'?'Review planned batches and confirm ASN or normal bookings.':'Select your demand. Set the priority. Review every allocation.';const c=$('aa298SavedCount');c.hidden=S.plansPagination?.total==null;if(!c.hidden)c.textContent=num(S.plansPagination.total); }
-  function updateURL() { const u=new URL(location.href);u.searchParams.set('view',S.view);if(S.view==='saved'&&S.activePlan)u.searchParams.set('plan',S.activePlan);else u.searchParams.delete('plan');history.replaceState(null,'',u); }
+  function updateNavigation() { for(const view of ['new','saved']){const n=$('aa298Nav'+(view==='new'?'New':'Saved'));n.toggleAttribute('aria-current',false);if(S.view===view)n.setAttribute('aria-current','page');n.disabled=view==='new'&&!edit();}$('aa298Title').textContent=S.view==='saved'?'Saved Allocations':'Auto Allocation';$('aa298Subtitle').textContent=S.view==='saved'?'Review planned batches and confirm ASN or normal bookings.':S.method==='excel'?'Plan ASN groups and download inventory usage.':'Select your demand. Set the priority. Review every allocation.';const c=$('aa298SavedCount');c.hidden=S.plansPagination?.total==null;if(!c.hidden)c.textContent=num(S.plansPagination.total); }
+  function updateURL() { const u=new URL(location.href);u.searchParams.set('view',S.view);if(S.view==='new'&&S.method==='excel')u.searchParams.set('method','excel');else u.searchParams.delete('method');if(S.view==='saved'&&S.activePlan)u.searchParams.set('plan',S.activePlan);else u.searchParams.delete('plan');history.replaceState(null,'',u); }
   function markDirty() { if(S.draft)S.dirty=true;const n=$('aa298Outdated');if(n)n.hidden=!(S.dirty||S.draft?.plan?.requires_recalculation);const b=$('aa298SavePlan');if(b)b.disabled=S.dirty||S.draft?.plan?.requires_recalculation||!edit()||!positive(S.draft?.plan?.allocated_line_count??S.draft?.plan?.pending_count??S.draft?.pagination?.total); }
-  function resetNew() {cancelDemandReads();if(S.initialOptions)S.options=clone(S.initialOptions);S.optionSearch={};S.optionDraft={};S.itemDraft='';S.step=1;S.method=null;S.filters=filters();S.filterDraft=filters();S.selectedItems=null;S.selectedItemsDraft=null;S.selectedPOs=[];S.demand=null;S.demandCommitted=false;S.demandCurrent=false;S.demandUpdated=null;S.poQuery='';S.itemSearch='';S.itemShown=18;S.rules={min_shelf_life:40,coverage_percent:60,distribution_percent:40,small_line_threshold:50,...(S.options.defaults||{})};S.itemLimits={};S.areaPriority=[];S.stockScope=null;S.draft=null;S.dirty=false;S.excluded=[];S.selectedRows.clear();S.expanded.clear();S.batchCache.clear();S.poExpanded.clear();S.poCache.clear();S.reviewPage=1;S.reviewQuery='';delete S.resultDraft.new;S.reviewItem='';S.removed=null;S.removedOpen=false;}
+  function resetNew() {excel=emptyExcel();cancelDemandReads();if(S.initialOptions)S.options=clone(S.initialOptions);S.optionSearch={};S.optionDraft={};S.itemDraft='';S.step=1;S.method=null;S.filters=filters();S.filterDraft=filters();S.selectedItems=null;S.selectedItemsDraft=null;S.selectedPOs=[];S.demand=null;S.demandCommitted=false;S.demandCurrent=false;S.demandUpdated=null;S.poQuery='';S.itemSearch='';S.itemShown=18;S.rules={min_shelf_life:40,coverage_percent:60,distribution_percent:40,small_line_threshold:50,...(S.options.defaults||{})};S.itemLimits={};S.areaPriority=[];S.stockScope=null;S.draft=null;S.dirty=false;S.excluded=[];S.selectedRows.clear();S.expanded.clear();S.batchCache.clear();S.poExpanded.clear();S.poCache.clear();S.reviewPage=1;S.reviewQuery='';delete S.resultDraft.new;S.reviewItem='';S.removed=null;S.removedOpen=false;}
   function cancelDemandReads(){window.ApexBrowserCache?.unwatch?.(base+'/demand');for(const [key,controller] of S.requestControllers){if(key==='demand'||key==='filter-options'||key.startsWith('po-')||key==='stock-scope'){controller.abort();S.requestTickets.set(key,(S.requestTickets.get(key)||0)+1);}}}
-  function scopeBody(){return {method:S.method,filters:clone(S.filters),selected_po_ids:[...S.selectedPOs],selected_item_ids:S.selectedItems===null?null:[...S.selectedItems],rules:{...S.rules},item_limits:{...S.itemLimits},area_priority:[...S.areaPriority],excel_token:S.upload?.excel_token,excluded_line_ids:[...S.excluded]};}
+  function scopeBody(){return {method:S.method,filters:clone(S.filters),selected_po_ids:[...S.selectedPOs],selected_item_ids:S.selectedItems===null?null:[...S.selectedItems],rules:{...S.rules},item_limits:{...S.itemLimits},area_priority:[...S.areaPriority],excluded_line_ids:[...S.excluded]};}
   function resultParams(){return S.view==='saved'?{page:S.savedPage,per_page:S.savedSize,q:S.savedQuery,item_id:S.savedItem,pending_only:true}:{page:S.reviewPage,per_page:S.reviewSize,q:S.reviewQuery,item_id:S.reviewItem,allocated_only:S.reviewAllocated};}
   function adoptResult(data,view=S.view){if(!data?.plan)return;const before=view==='saved'?S.saved:S.draft,changed=sid(before?.plan?.id)!==sid(data.plan.id)||sid(before?.plan?.version)!==sid(data.plan.version);if(view==='saved'){S.saved=data;S.activePlan=sid(data.plan.id);}else S.draft=data;if(changed){S.batchCache.clear();S.expanded.clear();S.removed=null;S.selectedRows.clear();}if(view==='new'&&data.plan?.configuration?.excluded_line_ids)S.excluded=data.plan.configuration.excluded_line_ids.map(sid);updateNavigation();}
 
   function pager(p,kind) { if(!p)return '';const page=Number(p.page||1),size=Number(p.per_page||10),total=Number(p.total||0),pages=Math.max(1,Number(p.pages||Math.ceil(total/size)||1));const start=Math.max(1,Math.min(page-2,pages-4));const button=(label,n,off,current=false)=>`<button type="button" class="aa-page-button" id="aa298Page_${kind}_${n}_${idAttr(label)}" data-action="page" data-kind="${kind}" data-page="${n}"${disabled(off)}${current?' aria-current="page"':''} aria-label="${esc(label==='‹'?'Previous page':label==='›'?'Next page':'Page '+label)}">${label}</button>`;return `<div class="aa-pagination" id="aa298Pager_${kind}"><span class="aa-page-range">${total?(page-1)*size+1:0}–${Math.min(page*size,total)} of ${num(total)}</span><nav class="aa-page-buttons" aria-label="${esc(kind)} pages">${button('‹',page-1,page<=1)}${Array.from({length:Math.min(5,pages)},(_,i)=>button(String(start+i),start+i,false,start+i===page)).join('')}${button('›',page+1,page>=pages)}</nav><label class="aa-page-size" for="aa298Size_${kind}"><input id="aa298Size_${kind}" data-size="${kind}" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="4" value="${size}" aria-label="${esc(kind)} records per page" autocomplete="off"><span>/ page</span><small>Enter to apply</small></label></div>`; }
   function empty(title,text,columns=1){return `<tr><td colspan="${columns}"><div class="aa-empty"><h3>${esc(title)}</h3><p>${esc(text)}</p></div></td></tr>`;}
-  function steps(){const labels=S.method==='excel'?['Upload & validate','Shelf life & stock','Review allocation']:['Filters & select POs','Rules & priority','Review allocation'];return `<nav class="aa-steps" aria-label="Allocation steps">${labels.map((label,i)=>`<button type="button" class="aa-step ${S.step>i+1?'aa-done':''}" id="aa298Step${i+1}" data-action="step" data-step="${i+1}"${S.step===i+1?' aria-current="step"':''}${disabled(i===1&&(!S.selectedPOs.length&&S.method!=='excel'||S.method==='excel'&&!S.upload?.excel_token)||i===2&&!S.draft)}><span class="aa-step-number">${S.step>i+1?icon('check','small'):i+1}</span>${label}</button>`).join('')}</nav>`;}
-  function methodSelector(){return `<section class="aa-card"><div class="aa-card-head"><div><h2>Allocation method</h2><p class="aa-sub">Choose how you want to prepare your allocation.</p></div></div><div class="aa-card-body aa-method-grid">${[['choose','Choose POs','Select POs and items, then apply allocation rules.','layers'],['excel','Excel Upload','Upload exact PO-line quantities and allocate eligible batches.','file']].map(([key,title,sub,image])=>`<button type="button" class="aa-method-choice" id="aa298Method${key==='choose'?'PO':'Excel'}" data-action="method" data-method="${key}" aria-pressed="${S.method===key}"${disabled(!edit())}><span class="aa-method-icon">${icon(image,'large')}</span><span class="aa-grow"><strong>${title}</strong><small>${sub}</small></span>${icon(S.method===key?'check':'right')}</button>`).join('')}</div></section>`;}
+  function steps(){const labels=['Filters & select POs','Rules & priority','Review allocation'];return `<nav class="aa-steps" aria-label="Allocation steps">${labels.map((label,i)=>`<button type="button" class="aa-step ${S.step>i+1?'aa-done':''}" id="aa298Step${i+1}" data-action="step" data-step="${i+1}"${S.step===i+1?' aria-current="step"':''}${disabled(i===1&&(!S.selectedPOs.length)||i===2&&!S.draft)}><span class="aa-step-number">${S.step>i+1?icon('check','small'):i+1}</span>${label}</button>`).join('')}</nav>`;}
+  function methodSelector(){return `<section class="aa-card"><div class="aa-card-head"><div><h2>Allocation method</h2><p class="aa-sub">Choose how you want to prepare your allocation.</p></div></div><div class="aa-card-body aa-method-grid">${[['choose','Choose POs','Select POs and items, then apply allocation rules.','layers'],['excel','Excel','Plan ASN batches from PO requirements and available stock.','file']].map(([key,title,sub,image])=>`<button type="button" class="aa-method-choice" id="aa298Method${key==='choose'?'PO':'Excel'}" data-action="method" data-method="${key}" aria-pressed="${S.method===key}"${disabled(!edit())}><span class="aa-method-icon">${icon(image,'large')}</span><span class="aa-grow"><strong>${title}</strong><small>${sub}</small></span>${icon(S.method===key?'check':'right')}</button>`).join('')}</div></section>`;}
   const optionList = field => S.options[{area_ids:'areas',facility_ids:'facilities',tender_type_ids:'tender_types',item_type_ids:'item_types',item_ids:'items'}[field]]||[];
   function pickerValues(field){const values=S.filterDraft[field],excluded=S.filterDraft.excluded_filters?.[field]||[],search=(S.optionSearch[field]||'').toLowerCase();const all=optionList(field),filtered=all.filter(x=>(String(x.label||x.name)+' '+String(x.code||'')).toLowerCase().includes(search));return filtered.slice(0,75).map(x=>`<label class="aa-check-label"><input id="aa298Filter_${field}_${idAttr(x.id)}" type="checkbox" data-filter-option="${field}" value="${esc(x.id)}"${checked(values===null?!excluded.includes(sid(x.id)):values?.includes(sid(x.id)))}><span>${esc(x.label||x.name)}${x.code?`<small class="aa-item-code">${esc(x.code)}</small>`:''}</span></label>`).join('')+(filtered.length>75||S.options.complete?.[field]===false?'<p class="aa-help">Type a more specific name and press Enter to find more choices.</p>':'')||(S.optionSearch[field]===undefined?'':'<p class="aa-help">No matching options.</p>');}
   function pickerLabel(field){const values=S.filterDraft[field],excluded=S.filterDraft.excluded_filters?.[field]||[];if(values===null)return excluded.length?'All except '+excluded.length:'All';if(!values?.length)return 'None selected';if(values.length===1)return optionList(field).find(x=>sid(x.id)===values[0])?.label||optionList(field).find(x=>sid(x.id)===values[0])?.name||'1 selected';return values.length+' selected';}
@@ -112,10 +112,111 @@
   function poDetails(p){const key=sid(p.id),result=S.poCache.get(key);return `<tr class="aa-expanded-row" id="aa298PODetails_${idAttr(key)}"><td colspan="9">${!result?inlineLoading('Loading matching PO lines…'):`<div class="aa-batch-detail"><div class="aa-batch-detail-head"><strong>Matching items · PO ${esc(p.number)}</strong></div><div class="aa-table-wrap"><table class="aa-table"><thead><tr><th>PO line</th><th>Item</th><th>Schedule date</th><th class="aa-col-qty">Operational remaining</th></tr></thead><tbody>${(result.rows||result.lines||[]).map(r=>`<tr id="aa298POLine_${idAttr(r.id||r.operations_line_id)}"><td>${esc(r.line_number)}</td><td><span class="aa-item-title">${esc(r.item_name)}</span><span class="aa-item-code">${esc(r.item_code)}</span></td><td>${date(r.schedule_date)}</td><td class="aa-col-qty aa-number">${num(r.remaining_qty??r.open_qty)}</td></tr>`).join('')||empty('No eligible lines','The PO no longer has matching open lines.',4)}</tbody></table></div></div>`}</td></tr>`;}
   function choosePOs(){const d=S.demand,selected=new Set(S.selectedPOs),all=(d?.all_matching_po_ids||[]).map(sid);return demandFilters()+(!d?`<section class="aa-card"><div class="aa-empty" id="aa298DemandPrompt"><h3>Select your demand</h3><p>Select filters and press Enter in PO Search to load matching demand.</p></div></section>`:scopeItems()+`<section class="aa-card" id="aa298POSelection"><div class="aa-card-head"><div><h2>Open purchase orders</h2><p class="aa-sub">Select matching POs from the committed search. Quantities are revalidated before allocation.</p></div><span class="aa-badge">Cancelled POs excluded</span></div><div class="aa-result-toolbar"><span id="aa298DemandSync" class="aa-help" role="status">${S.demandCurrent?`Updated ${dateTime(S.demandUpdated)}`:'Checking current quantities…'}</span><span class="aa-grow"></span><button type="button" class="aa-text-button" data-action="clear-po-selection"${disabled(!canUseDemand())}>Clear selection</button></div><div class="aa-table-wrap"><table class="aa-table" id="aa298POTable"><thead><tr><th class="aa-col-check"><input id="aa298SelectAllPOs" type="checkbox" data-change="all-pos" aria-label="Select all matching POs across pages"${checked(all.length>0&&all.every(id=>selected.has(id)))}${disabled(!all.length||!canUseDemand())}></th><th>PO number</th><th>Tender type</th><th>Facility</th><th>Area</th><th>Matching items</th><th class="aa-col-qty">Open lines</th><th>Next schedule</th><th>Status</th></tr></thead><tbody>${(d.pos||[]).map(p=>`<tr id="aa298PORow_${idAttr(p.id)}" class="${selected.has(sid(p.id))?'aa-selected-row':''}"><td class="aa-col-check"><input id="aa298SelectPO_${idAttr(p.id)}" type="checkbox" data-change="po" value="${esc(p.id)}"${checked(selected.has(sid(p.id)))} aria-label="Select PO ${esc(p.number)}"${disabled(!canUseDemand())}></td><td><span class="aa-item-title">${esc(p.number)}</span></td><td>${esc(p.tender_type||'Multiple')}</td><td>${esc(p.facility)}</td><td>${esc(p.area)}</td><td><button type="button" class="aa-text-button" id="aa298ExpandPO_${idAttr(p.id)}" data-action="expand-po" data-id="${esc(p.id)}" aria-expanded="${S.poExpanded.has(sid(p.id))}">${icon(S.poExpanded.has(sid(p.id))?'up':'down','small')}View items</button><span class="aa-item-code aa-po-items">${esc(Array.isArray(p.item_names)?p.item_names.slice(0,3).join(', ')+(p.item_names.length>3?' · +'+(p.item_names.length-3)+' more':''):p.item_names||'')}</span></td><td class="aa-col-qty aa-number">${num(p.line_count)}</td><td class="aa-col-date">${date(p.next_schedule)}</td><td><span class="aa-badge">${esc(p.status||'Open')}</span></td></tr>${S.poExpanded.has(sid(p.id))?poDetails(p):''}`).join('')||empty('No matching open POs','Change your demand filters, selected items or search.',9)}</tbody></table></div>${pager(d.pagination,'demand')}<div class="aa-card-foot aa-selection-summary" id="aa298SelectionSummary"><span><b>${num(d.selection?.po_count??S.selectedPOs.length)}</b> POs selected</span><span><b>${num(d.selection?.line_count??0)}</b> eligible lines</span><span><b>${num(d.selection?.item_count??0)}</b> items</span></div></section>`)+`<div class="aa-action-bar"><span class="aa-bar-note">Only matching open lines from your selected POs will be offered.</span><button type="button" class="aa-btn aa-primary" id="aa298ToRules" data-action="to-rules"${disabled(!S.selectedPOs.length||!canUseDemand())}>Set rules & priority ${icon('right','small')}</button></div>`;}
 
-  function excelScreen() {
-    const u=S.upload,valid=!!u?.excel_token&&Number(u.invalid_count||0)===0;
-    return `<section class="aa-card"><div class="aa-card-head"><div><h2>Upload PO-line quantities</h2><p class="aa-sub">Use the five-column template to request exact quantities for existing PO lines.</p></div><button type="button" class="aa-btn aa-small" id="aa298DownloadTemplate" data-action="excel-template">${icon('download','small')}Download template</button></div><div class="aa-card-body"><div class="aa-upload-template aa-table-wrap"><table class="aa-table"><thead><tr><th>PO Number</th><th>PO Line</th><th>Item (Optional)</th><th>Ordered Qty (Optional)</th><th>Qty to Allocate</th></tr></thead></table></div><p class="aa-help">Keep PO and line references exactly as they appear in Sales POs. Repeated lines are combined and checked against their operational remaining quantity.</p><div class="aa-upload-zone" id="aa298UploadZone">${icon('file','large')}<div class="aa-grow"><strong>${u?.filename?esc(u.filename):'Choose your allocation workbook'}</strong><p class="aa-sub">Excel .xlsx · Required: PO Number, PO Line and Qty to Allocate</p></div><label class="aa-btn aa-primary aa-small aa-upload-pick" for="aa298UploadFile"><span>${u?'Replace file':'Choose file'}</span><input id="aa298UploadFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Choose allocation Excel workbook"${disabled(S.loading.has('upload'))}></label></div>${u?`<div class="aa-selection-summary"><span><b>${num(u.valid_count)}</b> valid rows</span><span><b>${num(u.invalid_count)}</b> invalid rows</span>${Number(u.row_count)>Number(u.preview_count)?`<span class="aa-help">Previewing ${num(u.preview_count)} of ${num(u.row_count)} rows; every row has been validated.</span>`:''}${valid?'<span class="aa-badge aa-success">Ready to allocate</span>':'<span class="aa-badge aa-warning">Correct the file and upload again</span>'}<span class="aa-grow"></span>${Number(u.invalid_count)>0?`<button type="button" class="aa-text-button" id="aa298ValidationErrors" data-action="excel-errors"${disabled(!u.validation_token&&!u.excel_token)}>${icon('download','small')}Download errors</button>`:''}</div>`:''}</div></section>${u?`<section class="aa-card"><div class="aa-card-head"><div><h2>Validation preview</h2><p class="aa-sub">Actual PO data and combined requests are checked before allocation.</p></div></div><div class="aa-table-wrap aa-validation-wrap"><table class="aa-table" id="aa298ValidationTable"><thead><tr><th>Excel row</th><th>PO number / line</th><th class="aa-col-item">Actual item</th><th class="aa-col-qty">Ordered</th><th class="aa-col-qty">Open qty</th><th class="aa-col-qty">Requested</th><th class="aa-col-qty">Combined</th><th>Validation result</th></tr></thead><tbody>${(u.rows||[]).map((r,i)=>`<tr id="aa298ValidationRow_${idAttr(r.row??i+1)}"><td>${esc(r.row)}</td><td><span class="aa-item-title">${esc(r.po_number)}</span><span class="aa-item-code">Line ${esc(r.line_number)}</span></td><td><span class="aa-item-title">${esc(r.item_name||'—')}</span>${r.item_code?`<span class="aa-item-code">${esc(r.item_code)}</span>`:''}</td><td class="aa-col-qty aa-number">${num(r.ordered_qty)}</td><td class="aa-col-qty aa-number">${num(r.remaining_qty)}</td><td class="aa-col-qty aa-number">${num(r.requested_qty)}</td><td class="aa-col-qty aa-number">${num(r.combined_qty)}</td><td><span class="aa-badge ${r.valid?'aa-success':'aa-warning'}">${r.valid?'Valid':'Invalid'}</span>${r.error?`<span class="aa-item-code">${esc(r.error)}</span>`:''}</td></tr>`).join('')||empty('No allocation rows','Add PO-line quantities to the template and upload it again.',8)}</tbody></table></div>${Number(u.invalid_count)>0?'<div class="aa-card-foot">All rows must pass validation. Correct the reported rows and replace this file to continue.</div>':''}</section>`:''}<div class="aa-action-bar"><span class="aa-bar-note">Uploaded quantities remain the maximum for each requested line.</span><button type="button" class="aa-btn aa-primary" id="aa298ToExcelRules" data-action="to-rules"${disabled(!valid)}>Check shelf life & stock ${icon('right','small')}</button></div>`;
+  // Workbook-only planning. File objects live only in the active allocation view.
+  const excelFiles = [
+    ['po','aa298UploadFile','aa298UploadZone','PO Requirements','PO · Line · Item Name · Qty · Area · Priority'],
+    ['stock','aa298StockFile','aa298StockZone','Available Stock','Item Name · Batch · MFG · EXP · Qty']
+  ];
+  const excelOptions = [
+    ['coverage','Minimum PO Coverage','Any positive quantity','Skip a line if its combined allocation falls below this share.'],
+    ['distribution','Stock Distribution','100% of requested qty','Between 0% and 100%, enter Area for each PO line. Excess stock is shared by remaining demand.'],
+    ['shelf','Minimum Shelf Life','All unexpired batches','Include batches that meet or exceed the selected percentage.']
+  ];
+  const emptyExcel = () => ({files:{}, values:{}, mappings:{}, result:null, page:0});
+  let excel = emptyExcel();
+
+  function fileCard([key,id,zone,label,columns]) {
+    const file=excel.files[key];
+    return `<div class="aa-upload-zone" id="${zone}">
+      <div class="aa-excel-file-head">${icon('file')}<strong>${label}</strong><button type="button" class="aa-text-button aa-small" id="aa298ExcelTemplate_${key}" data-action="excel-template-new" data-kind="${key}"${disabled(!edit())}>${icon('download','small')}Download Template</button></div>
+      <p class="aa-sub">${columns}</p>
+      <div class="aa-button-row"><label class="aa-btn aa-small aa-upload-pick" for="${id}">
+      ${file?'Replace file':'Choose file'}<input type="file" accept=".xlsx" data-excel-file="${key}" id="${id}" aria-label="${label}"${disabled(!edit())}></label>
+      <span class="aa-excel-name aa-grow">${file?esc(file.name):'No file selected'}</span>${file?icon('check','small'):''}</div>
+    </div>`;
   }
+  function mappingCard([key,,,label]) {
+    const m=excel.mappings[key];
+    if(!m)return '';
+    return `<div class="aa-excel-mapping"><h3>Match columns · ${label}</h3><p class="aa-help">${esc(m.sheet)} · Row ${num(m.row)}</p>
+      <div class="aa-excel-fields">${m.fields.map((field,i)=>{
+        const id='aa298Map_'+key+'_'+i;
+        return `<div class="aa-field"><label for="${id}">${esc(field)}</label><select id="${id}" data-map-file="${key}" data-map-field="${esc(field)}">
+          <option value="">Choose column</option>${Object.entries(m.titles).map(([col,title])=>`<option value="${esc(col)}"${m.columns[field]===col?' selected':''}>${esc(title)}</option>`).join('')}</select></div>`;
+      }).join('')}</div></div>`;
+  }
+  function excelResults() {
+    const r=excel.result;
+    if(!r)return '';
+    const errors=!!r.errors, rows=r.errors||r.notes, start=excel.page*25;
+    const headings=errors?['File','Sheet','Row','Field','Correction']:['PO / Source','Line / Batch','Item Name','Requested','Unfilled','Reason'];
+    return `<section class="aa-card" aria-live="polite"><div class="aa-card-head">
+      <div><h2>${errors?'Check workbook entries':'ASN allocation ready'}</h2>
+      ${errors?'':`<p class="aa-sub">${date(r.date)} · Riyadh · Your two-sheet download has started.</p>`}</div>
+      ${errors?'':`<div class="aa-selection-summary"><span><b>${num(r.groups)}</b> ASN groups</span><span><b>${num(r.allocated)}</b> allocated</span><span><b>${num(r.unfilled)}</b> unfilled</span></div>`}</div>
+      ${rows.length?`<div class="aa-table-wrap aa-validation-wrap"><table class="aa-table" id="aa298ValidationTable"><thead><tr>${headings.map(h=>`<th>${h}</th>`).join('')}</tr></thead>
+      <tbody>${rows.slice(start,start+25).map((row,i)=>`<tr id="aa298ValidationRow_${start+i+1}">${row.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <div class="aa-card-foot"><span>${num(start+1)}–${num(Math.min(start+25,rows.length))} of ${num(rows.length)} ${errors?'issues':'allocation notes'}</span>
+      ${rows.length>25?`<div class="aa-button-row"><button type="button" class="aa-btn aa-small" id="aa298ExcelPrevious" data-action="excel-prev"${disabled(!start)}>Previous</button>
+      <button type="button" class="aa-btn aa-small" id="aa298ExcelNext" data-action="excel-next"${disabled(start+25>=rows.length)}>Next</button></div>`:''}</div>`:
+      '<div class="aa-card-body aa-help">No shortfalls or unmatched items.</div>'}</section>`;
+  }
+  function excelScreen() {
+    return `<section class="aa-card aa-excel-panel" id="aa298ExcelPlanner">
+      <div class="aa-card-head"><div><h2>ASN allocation planner</h2>
+      <p class="aa-sub">Use two .xlsx files, up to 2 MB each. This report leaves stock, orders and bookings unchanged.</p></div>
+      <span class="aa-badge aa-success">Planning only</span></div>
+      <div class="aa-card-body"><div class="aa-method-grid">${excelFiles.map(fileCard).join('')}</div>
+      ${excelFiles.map(mappingCard).join('')}
+      <div class="aa-excel-fields">${excelOptions.map(([key,label,placeholder,hint])=>`<div class="aa-field">
+      <label for="aa298Excel_${key}">${label} (%)</label>
+      <input type="text" inputmode="decimal" autocomplete="off" id="aa298Excel_${key}" data-excel-value="${key}" value="${esc(excel.values[key])}" placeholder="${placeholder}" maxlength="40">
+      <span class="aa-help">${hint}</span></div>`).join('')}</div></div>
+      <div class="aa-card-foot"><span class="aa-help">Optional settings · Priority 1 first · Earliest expiry first</span>
+      <div class="aa-button-row"><button type="button" id="aa298ExcelReset" class="aa-btn" data-action="excel-reset">Reset</button>
+      <button type="button" id="aa298ToExcelRules" class="aa-btn aa-primary" data-action="excel-allocate"${disabled(!edit()||!excel.files.po||!excel.files.stock)}>${icon('download','small')}Allocate</button></div></div></section>
+      <div id="aa298ExcelResults">${excelResults()}</div>`;
+  }
+  function clearExcelResults() {
+    excel.result=null;
+    excel.page=0;
+    $('aa298ExcelResults')?.replaceChildren();
+    notify('');
+  }
+  async function allocateExcel() {
+    if(!edit()||S.method!=='excel'||S.view!=='new'||S.mutation)return;
+    clearExcelResults();
+    const form=new FormData(), active=excel;
+    for(const [key] of excelFiles) {
+      const file=excel.files[key];
+      if(!file||!file.name.toLowerCase().endsWith('.xlsx')||file.size>2097152)throw new Error('Choose two .xlsx workbooks up to 2 MB each.');
+      form.append(key,file);
+      const mapping=excel.mappings[key];
+      if(mapping)form.append(key+'_mapping', JSON.stringify({sheet:mapping.sheet,row:mapping.row,columns:mapping.columns}));
+    }
+    for(const [key] of excelOptions)form.append(key,excel.values[key]||'');
+    await mutate('Validating workbooks and planning batches…',async()=>{
+      try {
+        const data=await api('/excel/allocate',{method:'POST',file:form,readKey:'excel-planner',timeout:120000});
+        if(!data||excel!==active||!$('aa298ExcelPlanner'))return;
+        const {workbook,...summary}=data;
+        const bytes=Uint8Array.from(atob(workbook),c=>c.charCodeAt(0));
+        const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+        const link=document.createElement('a');
+        link.href=url;link.download='ASN_Allocation_'+summary.date+'.xlsx';link.hidden=true;
+        document.body.append(link);link.click();link.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),15000);
+        excel.result=summary;
+      } catch(e) {
+        if(excel!==active)return;
+        if(!e.result?.errors)throw e;
+        Object.assign(excel.mappings,e.result.mappings||{});
+        excel.result=e.result;notify(e.message);
+      }
+    });
+    if(excel===active&&$('aa298ExcelPlanner'))render();
+  }
+
   function ruleField(key,label,description,suffix,max) {
     return `<div class="aa-field"><label for="aa298Rule_${key}">${label}</label><div class="aa-rule-number"><input id="aa298Rule_${key}" data-rule="${key}" type="number" min="0"${max?' max="'+max+'"':''} step="${max?'any':'1'}" inputmode="decimal" value="${esc(S.rules[key])}" aria-describedby="aa298RuleHint_${key}"><span>${suffix}</span></div><p class="aa-help" id="aa298RuleHint_${key}">${description}</p></div>`;
   }
@@ -175,7 +276,7 @@
   function render() {
     const active=document.activeElement,restoreFocus=active&&$('aa298View').contains(active)?active.id:null;
     updateNavigation();updateURL();
-    $('aa298View').innerHTML=S.view==='saved'?savedScreen():methodSelector()+(S.method?steps()+(S.step===1?(S.method==='excel'?excelScreen():choosePOs()):S.step===2?rulesScreen():reviewScreen()):`<div class="aa-notice">${icon('info','small')}Start with eligible purchase orders or upload exact PO-line quantities. Both methods use current ERP demand and eligible stock.</div>`);
+    $('aa298View').innerHTML=S.view==='saved'?savedScreen():methodSelector()+(S.method==='excel'?excelScreen():S.method?steps()+(S.step===1?choosePOs():S.step===2?rulesScreen():reviewScreen()):`<div class="aa-notice">${icon('info','small')}Choose POs to work with live orders, or select Excel for a report based only on your files.</div>`);
     if($('aa298ScheduleDate'))window.apexDateRanges?.mount();
     const allRows=$('aa298SelectAllRows');if(allRows){const visible=rows().filter(canEditRow);const selected=visible.filter(r=>S.selectedRows.has(sid(r.id)));allRows.indeterminate=selected.length>0&&selected.length<visible.length;}
     const allPO=$('aa298SelectAllPOs');if(allPO){const all=(S.demand?.all_matching_po_ids||[]).map(sid),selected=all.filter(id=>S.selectedPOs.includes(id));allPO.indeterminate=selected.length>0&&selected.length<all.length;}
@@ -266,7 +367,7 @@
     if(S.method==='choose')for(const [id,value] of Object.entries(S.itemLimits)){if(!/^\d+$/.test(String(value))){$('aa298Limit_'+idAttr(id))?.focus();throw new Error('Enter a whole quantity of zero or more for each item allocation limit.');}}
   }
   async function calculate() {
-    if(!edit())return;if(S.method==='choose'&&!canUseDemand())throw new Error('Press Enter in PO Search to apply the filters and check current demand before continuing.');validateRules();if(S.method==='choose'&&!S.selectedPOs.length)throw new Error('Select at least one eligible PO before allocating.');if(S.method==='excel'&&!S.upload?.excel_token)throw new Error('Upload a valid workbook before allocating.');
+    if(!edit())return;if(S.method==='choose'&&!canUseDemand())throw new Error('Press Enter in PO Search to apply the filters and check current demand before continuing.');validateRules();if(S.method==='choose'&&!S.selectedPOs.length)throw new Error('Select at least one eligible PO before allocating.');if(S.method==='excel')return;
     await mutate('Allocating eligible stock…',async()=>{const body=scopeBody();if(S.draft?.plan&&!S.draft.plan.saved){body.plan_id=sid(S.draft.plan.id);body.version=S.draft.plan.version;}const data=await api('/calculate',{method:'POST',data:body,timeout:120000});if(!data)return;adoptResult(data,'new');S.dirty=false;S.step=3;S.reviewPage=1;S.reviewQuery='';delete S.resultDraft.new;S.reviewItem='';S.reviewAllocated=false;S.reviewSort='schedule:asc';S.removedOpen=false;S.rowErrors.clear();render();if(!data.pagination||Number(data.pagination.per_page)!==S.reviewSize)await loadPlan(data.plan.id,'new');toast('Allocation ready','Review the proposed quantities and all selected batches before saving.');});
   }
   async function reallocate() {
@@ -282,14 +383,7 @@
     if(!edit()||!plan())return;const planId=sid(plan().id),view=S.view;
     await mutate('Restoring the removed line…',async()=>{const data=await api('/plans/'+encodeURIComponent(planId)+'/restore',{method:'POST',data:{line_ids:[sid(id)],version:plan().version}});if(data?.plan)adoptResult(data,view);render();toast('Line restored','Review the current quantity and use Reallocate Remaining to update the plan.');await refreshAfterMutation(planId,view,{plans:view==='saved'});});
   }
-  async function uploadWorkbook(file) {
-    if(!file||!edit())return;if(!/\.xlsx$/i.test(file.name))throw new Error('Choose an .xlsx allocation workbook.');
-    loading('upload',true,'Validating the workbook against current Sales PO lines…');
-    try{const form=new FormData();form.append('file',file);const data=await api('/excel/validate',{method:'POST',file:form,readKey:'upload',timeout:120000});if(!data)return;S.upload={...data,filename:file.name};S.stockScope=null;S.itemLimits={};S.areaPriority=[];markDirty();render();if(Number(data.invalid_count)>0)notify('The workbook has validation errors. Correct the reported rows and upload it again.','warning');else notify('');}
-    catch(e){S.upload=null;S.stockScope=null;markDirty();render();throw e;}
-    finally {loading('upload',false);}
-  }
-  async function toRules() {if(S.method==='choose'&&!canUseDemand())throw new Error('Press Enter in PO Search to apply the filters and check current demand before continuing.');if(S.method==='choose'&&!S.selectedPOs.length)throw new Error('Select at least one eligible PO before setting allocation rules.');if(S.method==='excel'&&!S.upload?.excel_token)throw new Error('Upload a valid workbook before checking stock.');window.ApexBrowserCache?.unwatch?.(base+'/demand');S.step=2;render();await loadStockScope();}
+  async function toRules() {if(S.method==='choose'&&!canUseDemand())throw new Error('Press Enter in PO Search to apply the filters and check current demand before continuing.');if(S.method==='choose'&&!S.selectedPOs.length)throw new Error('Select at least one eligible PO before setting allocation rules.');if(S.method==='excel')return;window.ApexBrowserCache?.unwatch?.(base+'/demand');S.step=2;render();await loadStockScope();}
   async function setView(view) {
     if(S.mutation)return;if(view==='new'&&!edit())return;closeDialog();if(view==='saved')window.ApexBrowserCache?.unwatch?.(base+'/demand');S.view=view;S.selectedRows.clear();S.expanded.clear();S.removed=null;S.removedOpen=false;notify('');render();if(view==='saved')await loadPlans({openDefault:!S.saved});
   }
@@ -300,7 +394,7 @@
   }
   function closeDialog(){const d=$('aa298Dialog');if(d.open)d.close();S.modal=null;const origin=S.origin;S.origin=null;if(origin?.isConnected)origin.focus();}
   function rulesHelp() {
-    openDialog('help','How allocation works',`<p class="aa-sub">Both starting methods use current eligible stock and choose the earliest-expiring batches first.</p><h3 class="aa-top-gap">Choose POs</h3><p class="aa-help">Filter open demand, select matching items and POs, then set rules, item limits and area priority. The first pass follows area priority and the earliest schedules within each area. The second pass follows earliest due dates across all selected areas.</p><div class="aa-dialog-info">The first-pass target is the largest of the coverage gap, the initial distribution quantity and full remaining quantity for an eligible small line. It is capped at operational remaining demand, available stock and the item limit.</div><h3 class="aa-top-gap">Excel Upload</h3><p class="aa-help">Upload specific PO lines and maximum quantities. Every row must pass validation. Only shelf life applies; line targets stay within the uploaded quantities and stock shortages remain visible.</p><h3 class="aa-top-gap">Save and confirm</h3><p class="aa-help">Saving keeps a pending plan. Set each line’s ASN choice and future delivery date in Saved Allocations. Confirming a line rechecks current demand and stock, then creates its booking and reservation. Removed and confirmed lines remain in history and the full Excel report.</p>`);
+    openDialog('help','How allocation works',`<p class="aa-sub">Both methods use the earliest-expiring eligible batches first.</p><h3 class="aa-top-gap">Choose POs</h3><p class="aa-help">Filter open demand, select matching items and POs, then set rules, item limits and area priority. The first pass follows area priority and the earliest schedules within each area. The second pass follows earliest due dates across all selected areas.</p><div class="aa-dialog-info">The first-pass target is the largest of the coverage gap, the initial distribution quantity and full remaining quantity for an eligible small line. It is capped at operational remaining demand, available stock and the item limit.</div><h3 class="aa-top-gap">Excel</h3><p class="aa-help">Upload demand and stock with the full item names. Use Excel dates or DD-MM-YYYY. Lower priority numbers come first. Ties follow file order. Each line can draw from multiple batches. Blank settings allow partial fills up to the full request from all unexpired batches.</p><p class="aa-help">Stock Distribution sets the first target for each line. Leave blank or use 100% for priority only. Use 0% to allocate nothing. For a percentage between 0 and 100, include Area on every positive PO line. Remaining stock covers the same share of each area’s unmet demand for that item. Each area’s share is split proportionally among its lines. Whole-piece ties follow the order in your file.</p><p class="aa-help">Mixed lines split when the batches with at least 66% shelf life supply both 100 pieces and 30% of the allocation. Otherwise the entire mixed group needs a GL. Allocate downloads a report only. It creates no bookings, stock movements or letters.</p><h3 class="aa-top-gap">Save and confirm · Choose POs</h3><p class="aa-help">Saving keeps a pending plan. Set each line’s ASN choice and future delivery date in Saved Allocations. Confirming a line rechecks current demand and stock, then creates its booking and reservation. Removed and confirmed lines remain in history and the full Excel report.</p>`);
   }
   function saveDialog() {
     if(!canSave())return;openDialog('save','Save allocation',`<p class="aa-sub">Save ${num(plan().pending_count)} positively allocated PO lines and their batches. Zero-quantity lines remain in review history only.</p><div class="aa-field aa-top-gap"><label for="aa298PlanName">Allocation name</label><input id="aa298PlanName" type="text" maxlength="100" value="${esc(plan()?.name||'')}" placeholder="Enter a name for this allocation" required autofocus></div><div class="aa-dialog-info">Saving does not book the lines. Configure ASN and delivery dates in Saved Allocations, then confirm the lines when ready.</div>`,`<button type="button" class="aa-btn" data-action="close-dialog">Cancel</button><button type="button" class="aa-btn aa-primary" id="aa298SaveConfirm" data-action="save-confirm">${icon('save','small')}Save pending plan</button>`);
@@ -385,7 +479,7 @@
     if(a==='help'){rulesHelp();return;}
     if(a==='close-dialog'){if(!S.mutation)closeDialog();return;}
     if(a==='new-plan'){resetNew();S.view='new';render();return;}
-    if(a==='method'){if(!edit())return;if(S.method!==button.dataset.method){resetNew();S.method=button.dataset.method;S.upload=null;}S.step=1;render();return;}
+    if(a==='method'){if(!edit()||(S.method==='excel'&&button.dataset.method==='excel'))return;if(S.method!==button.dataset.method){resetNew();S.method=button.dataset.method;}S.step=1;render();return;}
     if(a==='step'){const step=Number(button.dataset.step);if(step===2){await toRules();return;}S.step=step;render();return;}
     if(a==='filter-all'||a==='filter-none'){const field=button.dataset.field;S.filterDraft[field]=a==='filter-all'?null:[];if(S.filterDraft.excluded_filters)delete S.filterDraft.excluded_filters[field];$('aa298PickerValues_'+field).innerHTML=pickerValues(field);$('aa298PickerText_'+field).textContent=pickerLabel(field);markDirty();invalidateOptions();return;}
     if(a==='clear-filters'){S.filterDraft=filters();S.optionDraft={};S.optionSearch={};S.options=clone(S.initialOptions);S.selectedItemsDraft=null;markDirty();render();invalidateOptions();return;}
@@ -417,8 +511,17 @@
     if(a==='plan-history'){await planHistory();return;}
     if(a==='delete-pending-dialog'){await deletePendingDialog();return;}
     if(a==='delete-pending-confirm'){await deletePending();return;}
-    if(a==='excel-template'){await download('/excel/template','APEX_Allocation_Template.xlsx');return;}
-    if(a==='excel-errors'){await download('/excel/errors','APEX_Allocation_Validation_Errors.xlsx',{method:'POST',data:{validation_token:S.upload?.validation_token,excel_token:S.upload?.excel_token}});return;}
+    if(a==='excel-template-new'){
+      const key=button.dataset.kind;
+      if(!edit()||S.method!=='excel'||S.view!=='new'||!['po','stock'].includes(key))return;
+      await download('/excel/template/'+key,key==='po'?'PO_Requirements.xlsx':'Available_Stock.xlsx');return;
+    }
+    if(a==='excel-reset'){excel=emptyExcel();notify('');render();return;}
+    if(a==='excel-allocate'){await allocateExcel();return;}
+    if(a==='excel-prev'||a==='excel-next'){
+      excel.page+=a==='excel-next'?1:-1;
+      $('aa298ExcelResults').innerHTML=excelResults();return;
+    }
     if(a==='export'){if(!plan())return;await download('/plans/'+encodeURIComponent(sid(plan().id))+'/export','APEX_Allocation.xlsx');return;}
     if(a==='gl'){if(!plan())return;await download('/plans/'+encodeURIComponent(sid(plan().id))+'/lines/'+encodeURIComponent(sid(id))+'/gl','APEX_Guarantee_Letter.pdf');return;}
   }
@@ -445,6 +548,17 @@
   }
   function inputChanged(target) {
     if(S.mutation)return;
+    if(target.dataset.excelValue){
+      if(target.dataset.excelValue==='distribution'&&excel.mappings.po){
+        const pct=Number(target.value);
+        if(excel.mappings.po.fields.includes('Area')!==(pct>0&&pct<100)){
+          delete excel.mappings.po;
+          $('aa298Map_po_0')?.closest('.aa-excel-mapping')?.remove();
+        }
+      }
+      excel.values[target.dataset.excelValue]=target.value;
+      clearExcelResults();return;
+    }
     if(target.id==='aa298ResultSearch')rememberResultDraft();
     if(target.id==='aa298ScopeItemSearch')S.itemDraft=target.value;
     if(target.id==='aa298PlanSearch')S.plansDraft=target.value;
@@ -456,7 +570,15 @@
   }
   async function changed(target) {
     if(S.mutation)return;const change=target.dataset.change;
-    if(target.id==='aa298UploadFile'){await uploadWorkbook(target.files?.[0]);return;}
+    if(target.dataset.excelFile){
+      const key=target.dataset.excelFile, file=target.files?.[0];
+      if(!file)return;
+      clearExcelResults();delete excel.mappings[key];excel.files[key]=file;render();return;
+    }
+    if(target.dataset.mapFile){
+      excel.mappings[target.dataset.mapFile].columns[target.dataset.mapField]=target.value;
+      clearExcelResults();return;
+    }
     if(target.dataset.filterOption){const field=target.dataset.filterOption,id=sid(target.value);if(S.filterDraft[field]===null){const excluded=S.filterDraft.excluded_filters||(S.filterDraft.excluded_filters={}),values=excluded[field]||[];const next=target.checked?values.filter(x=>x!==id):[...new Set([...values,id])];if(next.length)excluded[field]=next;else delete excluded[field];}else{const values=S.filterDraft[field]||[];S.filterDraft[field]=target.checked?[...new Set([...values,id])]:values.filter(x=>x!==id);}$('aa298PickerText_'+field).textContent=pickerLabel(field);markDirty();invalidateOptions();return;}
     if(target.dataset.bookingDate){const id=target.dataset.bookingDate,value=target.value;try{await saveBooking(id,{delivery_date:value});}catch(e){S.rowErrors.set(sid(id),e.message);const input=$('aa298Delivery_'+idAttr(id));if(input)input.value=value;throw e;}return;}
     if(target.dataset.rule==='min_shelf_life'){if(/^\d+(?:\.\d+)?$/.test(String(S.rules.min_shelf_life))&&Number(S.rules.min_shelf_life)<=100)await loadStockScope();return;}
@@ -505,10 +627,12 @@
     // The filter endpoint returns authorized choices for the current scope.
     // Request it only from the active picker, even on a fresh workspace.
     S.initialOptions=clone(S.options);
+    if(S.view==='new'&&edit()&&initialQuery.get('method')==='excel')S.method='excel';
     render();stableControls(root);
     if(S.view==='saved')await loadPlans({openDefault:true});
   }
   function hideProtectedAllocation(){
+    excel=emptyExcel();S.requestControllers.get('excel-planner')?.abort();
     cancelDemandReads();closeDialog();S.demand=null;S.draft=null;S.saved=null;S.plans=[];S.stockScope=null;
     S.selectedPOs=[];S.demandCurrent=false;S.poCache.clear();S.batchCache.clear();
     $('aa298View').innerHTML='<section class="aa-card"><div class="aa-empty"><h3>Access changed</h3><p>Your current authorization must be verified before allocation data can be shown. Open Saved Allocations again or refresh this page.</p></div></section>';
