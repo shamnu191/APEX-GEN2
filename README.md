@@ -1,3 +1,9 @@
+# APEX GEN2 0362 · Healthcare Item Master Excel updates
+
+[0362 release and local verification](docs/RELEASE_0362.md) covers item matching, review, stock unit corrections and rollout. Keep the existing Stage 2 App Spec, database bindings and secrets. The normal PRE_DEPLOY job applies one Healthcare migration. Sierra Life stays on its existing schema.
+
+## Previous release · 0361
+
 # APEX GEN2 0361 · Sierra Life BOM Excel entry
 
 [0361 release and local verification](docs/RELEASE_0361.md) covers the Finished Products template, review and activation workflow. Keep the existing Stage 2 App Spec, secrets, database bindings and normal PRE_DEPLOY job. Both migration histories are unchanged.

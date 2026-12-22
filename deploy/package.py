@@ -10,6 +10,16 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'docs/RELEASE_0362.md',
+    'SIERRA_HEALTHCARE/migrations/versions/20261222_0362_units.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261222_0362_units.py',
+    'SIERRA_HEALTHCARE/app/modules/items/excel_import.py',
+    'SIERRA_HEALTHCARE/app/modules/items/excel_units.py',
+    'SIERRA_HEALTHCARE/app/modules/items/services.py',
+    'SIERRA_HEALTHCARE/app/modules/items/routes.py',
+    'SIERRA_HEALTHCARE/app/modules/items/templates/items/upload.html',
+    'SIERRA_HEALTHCARE/app/modules/items/templates/items/preview.html',
+    'SIERRA_HEALTHCARE/app/core/excel.py',
     'docs/RELEASE_0361.md',
     'SIERRA_LIFE/app/modules/flow/bom_excel.py',
     'SIERRA_LIFE/app/modules/flow/bom_sheet.py',
@@ -228,9 +238,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0361_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0362_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0361_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0362_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

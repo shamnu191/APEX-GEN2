@@ -1,4 +1,122 @@
 {% extends 'layouts/base.html' %}
 {% from 'components/pagination.html' import render_pagination %}
-{% block title %}Item Import Preview · {{ app_name }}{% endblock %}{% block page_heading %}Import Preview{% endblock %}
-{% block content %}<div class="preview-metrics"><article><span>Total Rows</span><strong>{{ preview.total }}</strong></article><article><span>Valid</span><strong>{{ preview.valid_count }}</strong></article><article><span>Invalid</span><strong>{{ preview.invalid_count }}</strong></article></div><section class="panel"><div class="panel-head"><div><p class="eyebrow">Validation result</p><h2>Review Excel rows</h2><p>Only rows with valid Supplier and Item Type Master relationships can be imported.</p></div><div class="toolbar-actions"><a class="btn btn-ghost" href="{{ url_for('items.upload_items') }}">Choose Another File</a>{% if preview.valid_count %}<form method="post" action="{{ url_for('items.confirm_upload') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="preview_token" value="{{ preview_token }}"><button class="btn btn-primary" type="submit">Confirm {{ preview.valid_count }} Valid Row{% if preview.valid_count != 1 %}s{% endif %}</button></form>{% endif %}</div></div><form method="get" id="itemPreviewFilter" class="table-toolbar"><label for="itemPreviewValidation">Validation</label><select id="itemPreviewValidation" name="validation"><option value="">All rows</option><option value="valid" {{ 'selected' if validation == 'valid' }}>Valid rows</option><option value="invalid" {{ 'selected' if validation == 'invalid' }}>Invalid rows</option></select><button id="itemPreviewApply" type="submit" class="btn btn-secondary">Apply</button></form><div class="table-wrap"><table data-layout-key="items.preview" class="erp-table preview-table" data-layout-module="Item Master" data-layout-label="Excel Upload Preview" data-layout-permissions="items" data-layout-workspaces="healthcare" data-layout-access-rules="[[&quot;items&quot;,&quot;edit&quot;]]"><thead><tr><th data-layout-column="row" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Row</th><th data-layout-column="item_code" data-layout-min-width="56" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Item Code</th><th data-layout-column="nupco" data-layout-min-width="90" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">NUPCO</th><th data-layout-column="item_name" data-layout-min-width="140" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Item Name</th><th data-layout-column="item_type" data-layout-min-width="56" data-layout-width="260" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Item Type</th><th data-layout-column="stock_uom">Stock UOM</th><th data-layout-column="supplier" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Supplier</th><th data-layout-column="validation" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Validation</th></tr></thead><tbody>{% for row in preview_page.items %}<tr class="{{ 'preview-invalid' if not row.valid else '' }}"><td>{{ row.excel_row }}</td><td class="truncate" title="{{ row.item_code }}">{{ row.item_code or '—' }}</td><td class="mono truncate" title="{{ row.nupco_code }}">{{ row.nupco_code or '—' }}</td><td class="truncate" title="{{ row.item_name }}">{{ row.item_name or '—' }}</td><td class="mono">{{ row.item_type or '—' }}</td><td>{{ stock_label(row.stock_uom) }}</td><td class="truncate" title="{{ row.supplier_name }}">{{ row.supplier_name or '—' }}</td><td>{% if row.valid %}<span class="validation-ok">Valid</span>{% else %}<div class="validation-errors">{% for error in row.errors %}<span>{{ error }}</span>{% endfor %}</div>{% endif %}</td></tr>{% endfor %}</tbody></table></div>{{ render_pagination(preview_page, 'Preview rows', 'items.import_preview', page_param='preview_page', query_args=dict(request.args, token=preview_token)) }}</section>{% endblock %}
+{% block title %}Item Import Preview · {{ app_name }}{% endblock %}
+{% block page_heading %}Import Preview{% endblock %}
+{% block extra_head %}{{ super() }}
+<style>
+#itemPreviewMetrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+#itemPreviewMetrics article{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 15px}
+#itemPreviewMetrics span{margin:0;font-size:12px}
+#itemPreviewMetrics strong{font-size:20px}
+#itemPreviewPanel .item-review-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-block-end:1px solid var(--apex-border)}
+#itemPreviewPanel .item-review-bar input[type=text]{flex:1 1 190px;min-width:0}
+#itemPreviewPanel .item-review-bar label{font-weight:600;font-size:12px}
+#itemPreviewPanel .item-unit-checks{flex-basis:100%;max-height:170px;overflow:auto;padding:10px 12px;border-radius:10px;background:var(--apex-surface-subtle,var(--surface-soft))}
+#itemPreviewPanel .item-unit-checks label{display:flex;align-items:flex-start;gap:9px;padding:6px 0;font-weight:400}
+#itemPreviewPanel .item-unit-checks input{width:16px;height:16px;flex-shrink:0;accent-color:var(--apex-primary)}
+#itemPreviewPanel .item-result{display:inline-block;font-size:11px;font-weight:700;line-height:1.4;padding:3px 7px;border-radius:6px}
+#itemPreviewPanel .new{color:var(--apex-primary);background:color-mix(in srgb,currentColor 10%,transparent)}
+#itemPreviewPanel .updated{color:var(--apex-info,#3376b9);background:color-mix(in srgb,currentColor 10%,transparent)}
+#itemPreviewPanel .unchanged{color:var(--apex-text-secondary);background:color-mix(in srgb,currentColor 10%,transparent)}
+#itemPreviewPanel .error,#itemPreviewPanel .item-problem,#itemPreviewMetrics [data-count=error] strong{color:var(--apex-danger,#bd3b50)}
+#itemPreviewPanel .error{background:color-mix(in srgb,currentColor 10%,transparent)}
+#itemPreviewPanel .item-diff,#itemPreviewPanel .item-problem,#itemPreviewPanel .item-notice{white-space:normal;overflow-wrap:anywhere;line-height:1.5;margin-top:4px;font-size:12px}
+#itemPreviewPanel .item-diff span{color:var(--apex-text-secondary)}
+#itemPreviewPanel .item-diff strong{color:var(--apex-primary)}
+#itemPreviewPanel td small{display:block;color:var(--apex-text-secondary);font-size:11px;margin-top:3px}
+#itemPreviewPanel td.item-validation{white-space:normal;vertical-align:middle;min-width:225px}
+#itemPreviewPanel td.item-identity{white-space:normal;overflow-wrap:anywhere}
+#itemPreviewPanel .table-wrap{overflow:auto}
+#itemPreviewFilter{display:flex;align-items:center;gap:10px;padding:10px 16px;flex-wrap:wrap;font-size:12px}
+#itemPreviewFilter label{font-weight:600}
+#itemPreviewValidation{width:auto;max-width:100%;min-width:210px}
+@media(max-width:850px){ #itemPreviewMetrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+{% endblock %}
+{% block content %}
+{% set labels = {'new':'New', 'updated':'Updated', 'unchanged':'Rejected — No changes', 'error':'Errors'} %}
+<div class="preview-metrics" id="itemPreviewMetrics">
+  {% for key, label in labels.items() %}
+  <article id="itemPreviewCount-{{key}}" data-count="{{key}}"><span>{{label}}</span><strong>{{preview.count(key)}}</strong></article>
+  {% endfor %}
+</div>
+<section class="panel" id="itemPreviewPanel">
+  <div class="panel-head">
+    <div>
+      <p class="eyebrow">Validation result</p>
+      <h2>Review Excel rows · {{ preview.total }}</h2>
+      <p>Confirmation applies all new and updated rows across every page. Errors and unchanged rows are skipped.</p>
+    </div>
+    <div class="toolbar-actions"><a class="btn btn-ghost" href="{{ url_for('items.upload_items') }}">Choose Another File</a></div>
+  </div>
+  {% if preview.valid_count %}
+  <form id="itemPreviewConfirm" method="post" class="item-review-bar" action="{{ url_for('items.confirm_upload') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="preview_token" value="{{ preview_token }}">
+    {% set reviews = preview.unit_reviews %}
+    {% if reviews %}
+    <div class="item-unit-checks" id="itemPreviewUnitReviews">
+      <strong>Review Stock UOM corrections · {{ reviews|length }}</strong>
+      {% for row in reviews %}
+      <label for="itemReviewUnit-{{row.excel_row}}">
+        <input type="checkbox" id="itemReviewUnit-{{row.excel_row}}" name="unit_reviews" value="{{ row.excel_row }}" required>
+        <span><b>Row {{row.excel_row}} · {{row.item_ref}} · {{ row.item_name }}</b> — I confirm this correction. {{row.notice}}</span>
+      </label>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if preview.count('updated') %}
+    <label for="itemPreviewReason">Reason for Edit</label>
+    <input type="text" name="edit_reason" id="itemPreviewReason" required maxlength="1000" placeholder="Reason for these updates" autocomplete="off">
+    {% endif %}
+    <button class="btn btn-primary" id="itemPreviewSubmit" type="submit">Confirm {{preview.valid_count}} Valid Row{% if preview.valid_count != 1 %}s{% endif %}</button>
+  </form>
+  {% endif %}
+  <form method="get" action="{{ url_for('items.import_preview', token=preview_token) }}" id="itemPreviewFilter" class="table-toolbar">
+    <label for="itemPreviewValidation">Validation</label>
+    <select id="itemPreviewValidation" name="validation">
+      <option value="">All rows</option>
+      {% for value, label in labels.items() %}<option value="{{value}}" {{'selected' if validation == value}}>{{label}}</option>{% endfor %}
+      <option value="valid" {{'selected' if validation == 'valid'}}>Valid rows</option>
+      <option value="invalid" {{'selected' if validation == 'invalid'}}>All skipped rows</option>
+    </select>
+    <button id="itemPreviewApply" type="submit" class="btn btn-secondary">Show rows</button>
+  </form>
+  <div class="table-wrap">
+    <table data-layout-key="items.preview" class="erp-table preview-table" data-layout-module="Item Master" data-layout-label="Excel Upload Preview" data-layout-permissions="items" data-layout-workspaces="healthcare" data-layout-access-rules="[[&quot;items&quot;,&quot;edit&quot;]]">
+      <thead><tr>
+        <th data-layout-column="row" data-layout-min-width="48" data-layout-width="57" data-layout-required="true" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Row</th>
+        <th data-layout-column="item_code" data-layout-min-width="95" data-layout-width="130" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Item Code / ID</th>
+        <th data-layout-column="nupco" data-layout-min-width="90" data-layout-width="135" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">NUPCO Code</th>
+        <th data-layout-column="item_name" data-layout-min-width="100" data-layout-width="194" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Item Name</th>
+        <th data-layout-column="item_type" data-layout-min-width="64" data-layout-width="99" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Item Type</th>
+        <th data-layout-column="stock_uom" data-layout-min-width="72" data-layout-width="100" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Stock UOM</th>
+        <th data-layout-column="supplier" data-layout-min-width="85" data-layout-width="153" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Supplier</th>
+        <th data-layout-column="validation" data-layout-min-width="225" data-layout-width="348" data-layout-required="true" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="true">Validation &amp; changes</th>
+      </tr></thead>
+      <tbody>
+      {% for row in preview_page.items %}
+      <tr id="itemPreviewRow-{{row.excel_row}}" data-result="{{row.status}}" class="{{ 'preview-invalid' if row.errors else '' }}">
+        <td>{{row.excel_row}}</td>
+        <td class="item-identity"><b>{{row.item_code or '—'}}</b>{% if row.item_ref %}<small>{{row.item_ref}}</small>{% endif %}</td>
+        <td class="mono item-identity">{{row.nupco_code or '—'}}</td>
+        <td class="item-identity">{{row.item_name or '—'}}{% if row.active_display == 'Inactive' %}<small>Inactive</small>{% endif %}</td>
+        <td>{{row.item_type or '—'}}</td>
+        <td>{{row.stock_display}}{% if row.submitted.factory_order_uom %}<small>Factory · {{row.factory_order_uom}}</small>{% endif %}</td>
+        <td class="item-identity">{{row.supplier_name or '—'}}</td>
+        <td class="item-validation">
+          <span class="item-result {{row.status}}">{{labels[row.status] if row.status != 'error' else 'Error'}}</span>
+          {% for error in row.errors %}<div class="item-problem">{{error}}</div>{% endfor %}
+          {% for change in row.changes %}
+          <div class="item-diff"><b>{{change.field}}</b> <span>{{change.old}}</span> → <strong>{{change.new}}</strong></div>
+          {% endfor %}
+          {% if row.notice %}<div class="item-notice">{{row.notice}}</div>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ render_pagination(preview_page, 'Preview rows', 'items.import_preview', page_param='preview_page', query_args=dict(request.args, token=preview_token)) }}
+</section>
+{% endblock %}

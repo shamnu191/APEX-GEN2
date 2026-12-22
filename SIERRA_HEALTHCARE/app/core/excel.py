@@ -1117,7 +1117,7 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
     wb = Workbook()
     ws = wb.active
     ws.title = "Items"
-    headers = ["Item Code", "NUPCO Code", "Item Name", "Supplier", "Item Type","Stock UOM"]
+    headers = ["Item Code", "NUPCO Code", "Item Name", "Supplier", "Item Type", "Stock UOM", "Item ID", "Factory Order UOM"]
     _template_header(ws, headers)
 
     supplier_rows = [
@@ -1141,26 +1141,39 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
     _named_range(wb, "ACTIVE_ITEM_TYPES", types_ws.title, "D", len(item_type_rows) + 1)
 
     from apex_runtime.stock_units import catalog
-    options=[[code,name] for code,(name,_) in catalog()[0].items()]
-    units=_helper_sheet(wb,"_STOCK_UNITS",["Code","Unit"],options)
+    from SIERRA_HEALTHCARE.app.modules.items.excel_units import display
+    options = [[display(code) if code in {'H87','GRM','KGM','MGM','LTR','MLT'} else code, name, code]
+               for code,(name,_) in catalog()[0].items()]
+    units=_helper_sheet(wb,"_STOCK_UNITS",["Entry","Unit","Code"],options)
     _named_range(wb,"STOCK_UNITS",units.title,"A",len(options)+1)
-    _list_validation(ws,f"F2:F{TEMPLATE_INPUT_ROWS+1}","=STOCK_UNITS",title="Stock UOM",message="Select a stock unit code.",allow_blank=True)
-    widths = {"A": 20, "B": 20, "C": 38, "D": 34, "E": 30,"F":20}
+    _list_validation(ws,f"F2:F{TEMPLATE_INPUT_ROWS+1}","=STOCK_UNITS",title="Stock UOM",message="Select or type a unit name or catalogue code. Leave blank to retain the current unit.",allow_blank=True)
+    ws.data_validations.dataValidation[-1].showErrorMessage = False
+    from openpyxl.comments import Comment
+    for col, note in {
+        "A": "Keep leading zeros. To change both codes, supply the exported Item ID.",
+        "B": "Enter digits as text. This code or Item Code may identify an existing item.",
+        "G": "Optional stable reference from Item Master export. Leave blank for new items.",
+        "H": "Optional. For Sierra Life order packaging only. A blank keeps the existing order unit."
+    }.items():
+        ws[col + "1"].comment = Comment(note, "APEX GEN2")
+    widths = {"A": 20, "B": 20, "C": 38, "D": 34, "E": 30,"F":20, "G":21, "H":26}
     for col, width in widths.items():
         ws.column_dimensions[col].width = width
     for row in range(2, TEMPLATE_INPUT_ROWS + 2):
         ws.cell(row=row, column=1).number_format = "@"
         ws.cell(row=row, column=2).number_format = "@"
-        for col in range(1, 6):
+        for col in (6,7,8):
+            ws.cell(row=row, column=col).number_format = "@"
+        for col in range(1, 9):
             ws.cell(row=row, column=col).fill = TEMPLATE_INPUT_FILL
 
     _list_validation(
         ws, f"D2:D{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_SUPPLIERS",
-        title="Supplier", message="Select an active Supplier from Supplier Master.",
+        title="Supplier", allow_blank=True, message="Select an active Supplier from Supplier Master.",
     )
     _list_validation(
         ws, f"E2:E{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_ITEM_TYPES",
-        title="Item Type", message="Select an active Item Type from Item Type Master.",
+        title="Item Type", allow_blank=True, message="Select an active Item Type from Item Type Master.",
     )
 
     output = BytesIO()

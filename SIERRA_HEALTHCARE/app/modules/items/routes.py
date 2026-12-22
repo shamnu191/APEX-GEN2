@@ -81,7 +81,8 @@ def _preview_path(token: str) -> Path:
 def _save_preview(rows: tuple[ImportRow, ...]) -> str:
     _cleanup_old_previews()
     token = secrets.token_hex(24)
-    payload = {"user_id": int(current_user.id), "rows": [row.as_dict() for row in rows]}
+    payload = {"schema": 2, "user_id": int(current_user.id), "created": time.time(),
+               "rows": [row.as_dict() for row in rows]}
     _preview_path(token).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return token
 
@@ -94,10 +95,11 @@ def _load_preview(token: str) -> list[dict]:
         rows = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         raise ItemValidationError("This import preview could not be read. Upload the Excel file again.") from None
-    if isinstance(rows, dict):
-        if rows.get("user_id") != int(current_user.id):
-            raise ItemValidationError("This import preview belongs to another user.")
-        rows = rows.get("rows")
+    if not isinstance(rows, dict) or rows.get("schema") != 2 or time.time() - rows.get("created", 0) > 86400:
+        raise ItemValidationError("This preview expired. Upload the workbook again for a current comparison.")
+    if rows.get("user_id") != int(current_user.id):
+        raise ItemValidationError("This import preview belongs to another user.")
+    rows = rows.get("rows")
     if not isinstance(rows, list):
         raise ItemValidationError("This import preview could not be read. Upload the Excel file again.")
     return rows
@@ -458,7 +460,7 @@ def upload_items():
         temp_path = _preview_dir() / f"upload-{token}-{safe_name}"
         upload.save(temp_path)
         try:
-            preview = validate_import_file(temp_path)
+            preview = validate_import_file(temp_path, actor_id=current_user.id)
             preview_token = _save_preview(preview.rows)
         except ItemValidationError as exc:
             flash(str(exc), "error")
@@ -481,7 +483,12 @@ def import_preview(token):
         return redirect(url_for("items.upload_items"))
     preview = ImportPreview(tuple(ImportRow(**{**row, "errors": tuple(row.get("errors") or ())}) for row in rows))
     state = request.args.get("validation", "")
-    matching = [row for row in preview.rows if state not in {"valid", "invalid"} or row.valid == (state == "valid")]
+    if state in {"valid", "invalid"}:
+        matching = [row for row in preview.rows if row.valid == (state == "valid")]
+    elif state in {"new", "updated", "unchanged", "error"}:
+        matching = [row for row in preview.rows if row.status == state]
+    else:
+        matching = preview.rows
     page_number = max(1, request.args.get("preview_page", 1, type=int) or 1)
     if page_number > max(1, (len(matching) + 49) // 50):
         page_number = 1
@@ -496,14 +503,24 @@ def confirm_upload():
     token = request.form.get("preview_token", "")
     try:
         rows = _load_preview(token)
-        valid_rows = [row for row in rows if not row.get("errors")]
-        created = import_valid_rows(valid_rows, actor_id=current_user.id)
-        _preview_path(token).unlink(missing_ok=True)
-        flash(f"Imported {len(created)} Item(s) successfully.", "success")
-        return redirect(url_for("items.list_items"))
-    except (ItemValidationError, ItemDuplicateError) as exc:
+    except ItemValidationError as exc:
         flash(str(exc), "error")
         return redirect(url_for("items.upload_items"))
+    try:
+        import_valid_rows(rows, actor_id=current_user.id, edit_reason=request.form.get("edit_reason"),
+                          unit_reviews=request.form.getlist("unit_reviews"), preview_token=token)
+    except ItemValidationError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("items.import_preview", token=token))
+    # The database has committed. Failure to delete an expired file must not
+    # turn a successful upload into a second attempt.
+    try:
+        _preview_path(token).unlink(missing_ok=True)
+    except OSError:
+        current_app.logger.warning("Item preview cleanup deferred.")
+    counts = {key: sum(r["status"] == key for r in rows) for key in ("new", "updated", "unchanged", "error")}
+    flash(f"New {counts['new']} · Updated {counts['updated']} · Rejected — No changes {counts['unchanged']} · Errors {counts['error']}.", "success")
+    return redirect(url_for("items.list_items"))
 
 
 @bp.get("/export.xlsx")

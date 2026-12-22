@@ -2,7 +2,7 @@
 import os
 from sqlalchemy import text
 
-from .evolution import plan, GL_HISTORY
+from .evolution import plan, GL_HISTORY, UNIT_REVIEW, _UNIT_GUARD_BODY
 from .proof import VERSION
 
 
@@ -21,6 +21,11 @@ def expansion_checks(workspace):
     for revision in fingerprints:
         tables, columns, indexes = changes[revision]
         required = []
+        if revision == UNIT_REVIEW:
+            required.append(f"""EXISTS (SELECT FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+                WHERE t.tgrelid=to_regclass('public.items') AND t.tgname='stock_default'
+                AND t.tgenabled IN ('O','A') AND p.oid=to_regprocedure('public.apex_stock_default()')
+                AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='{_UNIT_GUARD_BODY}')""")
         if revision == GL_HISTORY:
             for host, trigger, function in (
                 ('healthcare_guarantee_letter_asns', 'hc_gl_asns_immutable', 'hc_archive_asn_link'),

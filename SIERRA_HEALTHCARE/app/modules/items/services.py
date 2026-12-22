@@ -1,18 +1,16 @@
 from __future__ import annotations
 
-from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from apex_runtime.product_supplier import matches_catalog
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.change_control import ChangeReasonError, normalize_reason
-from SIERRA_HEALTHCARE.app.core.references import next_serial_reference, reserve_serial_references
+from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
@@ -78,22 +76,22 @@ class ImportRow:
     stock_uom: str = ""
     factory_order_uom: str = ""
 
+    item_ref: str = ""
+    status: str = "error"
+    changes: list = field(default_factory=list)
+    notice: str = ""
+    review: bool = False
+    submitted: dict = field(default_factory=dict)
+    snapshot: str = ""
+    stock_display: str = ""
+    active_display: str = ""
+
     @property
     def valid(self) -> bool:
-        return not self.errors
+        return self.status in ("new", "updated") and not self.errors
 
     def as_dict(self) -> dict:
-        return {
-            "excel_row": self.excel_row,
-            "item_code": self.item_code,
-            "nupco_code": self.nupco_code,
-            "item_name": self.item_name,
-            "item_type": self.item_type,
-            "supplier_name": self.supplier_name,
-            "stock_uom": self.stock_uom,
-            **({"factory_order_uom": self.factory_order_uom} if self.factory_order_uom else {}),
-            "errors": list(self.errors),
-        }
+        return asdict(self)
 
 
 @dataclass(frozen=True)
@@ -111,6 +109,14 @@ class ImportPreview:
     @property
     def invalid_count(self) -> int:
         return self.total - self.valid_count
+
+
+    def count(self, status):
+        return sum(r.status == status for r in self.rows)
+
+    @property
+    def unit_reviews(self):
+        return [r for r in self.rows if r.valid and r.review]
 
 
 def normalize_item_values(*, item_code, nupco_code, item_name) -> dict[str, str]:
@@ -357,156 +363,14 @@ def _cell_text(value) -> str:
     return str(value).strip()
 
 
-def validate_import_file(path: Path) -> ImportPreview:
-    wb = load_workbook(path, read_only=True, data_only=True)
-    try:
-        ws = wb.active
-        it = ws.iter_rows(values_only=True)
-        first = next(it, None)
-        headers = [_cell_text(v) for v in (first or [])]
-        new_format = headers[:len(REQUIRED_HEADERS)] == REQUIRED_HEADERS
-        legacy_format = headers[:len(LEGACY_REQUIRED_HEADERS)] == LEGACY_REQUIRED_HEADERS
-        if not new_format and not legacy_format:
-            raise ItemValidationError(
-                "Excel headers must be exactly: " + ", ".join(REQUIRED_HEADERS)
-            )
-
-        has_unit = _FACTORY_HEADER in headers
-        if len(set(headers[5:]) - {"", "Stock UOM", _FACTORY_HEADER}) or any(headers.count(k)>1 for k in ("Stock UOM",_FACTORY_HEADER)):
-            raise ItemValidationError("Use optional Stock UOM and Factory Order UOM columns once each.")
-        raw_rows = []
-        for excel_row, row in enumerate(it, start=2):
-            values = list(row[:5]) + [None] * max(0, 5 - len(row))
-            if all(_cell_text(v) == "" for v in values[:5]):
-                continue
-            if new_format:
-                supplier_value = _cell_text(values[3])
-                item_type_value = _cell_text(values[4])
-            else:
-                item_type_value = _cell_text(values[3])
-                supplier_value = _cell_text(values[4])
-            raw_rows.append({
-                "excel_row": excel_row,
-                "item_code": _cell_text(values[0]),
-                "nupco_code": _cell_text(values[1]),
-                "item_name": _cell_text(values[2]),
-                "item_type_input": item_type_value,
-                "supplier_name": supplier_value,
-                "stock_uom": _cell_text(row[headers.index("Stock UOM")]) if "Stock UOM" in headers and len(row)>headers.index("Stock UOM") else "",
-                "factory_order_uom": _cell_text(row[headers.index(_FACTORY_HEADER)]) if has_unit and len(row)>headers.index(_FACTORY_HEADER) else "",
-            })
-    finally:
-        wb.close()
-
-    code_counts = Counter(r["item_code"] for r in raw_rows if r["item_code"])
-    nupco_counts = Counter(r["nupco_code"] for r in raw_rows if r["nupco_code"])
-    existing_codes = set(db.session.execute(select(Item.item_code).where(Item.item_code.in_(list(code_counts)))).scalars()) if code_counts else set()
-    existing_nupcos = set(db.session.execute(select(Item.nupco_code).where(Item.nupco_code.in_(list(nupco_counts)))).scalars()) if nupco_counts else set()
-
-    type_rows = list(db.session.execute(select(ItemType).where(ItemType.is_active.is_(True))).scalars())
-    type_by_code = {row.code.casefold(): row for row in type_rows}
-    type_by_display = {f"{row.code} — {row.name}".casefold(): row for row in type_rows}
-    # Also accept a plain hyphen from manually edited workbooks while the generated template uses an em dash.
-    type_by_display.update({f"{row.code} - {row.name}".casefold(): row for row in type_rows})
-
-    supplier_keys = {" ".join(row["supplier_name"].split()).casefold() for row in raw_rows if row["supplier_name"]}
-    supplier_rows = list(db.session.scalars(select(Supplier).where(Supplier.is_active.is_(True), Supplier.identity_key.in_(supplier_keys)))) if supplier_keys else []
-    supplier_map = {s.identity_key: s for s in supplier_rows}
-
-    preview = []
-    for raw in raw_rows:
-        errors = []
-        item_type_input = raw["item_type_input"].strip()
-        item_type = type_by_code.get(item_type_input.casefold()) or type_by_display.get(item_type_input.casefold())
-        canonical_type = item_type.code if item_type is not None else item_type_input.upper()
-        supplier_key = " ".join(raw["supplier_name"].split()).casefold()
-
-        for key, label in (("item_code", "Item Code"), ("nupco_code", "NUPCO Code"), ("item_name", "Item Name"), ("supplier_name", "Supplier")):
-            if not raw[key]:
-                errors.append(f"{label} is required.")
-        if not item_type_input:
-            errors.append("Item Type is required.")
-        if raw["nupco_code"] and not raw["nupco_code"].isdigit():
-            errors.append("NUPCO Code must contain digits only.")
-        if item_type_input and item_type is None:
-            errors.append(f"Item Type {item_type_input} is not an active Item Type Master value.")
-        if raw["supplier_name"] and supplier_key not in supplier_map:
-            errors.append(f"Supplier {raw['supplier_name']} is not an active Supplier Master record.")
-        unit = stock = ""
-        try:
-            if raw['stock_uom'].startswith('CUSTOM:'):
-                raise ItemValidationError('Register a custom unit in Item Master first.')
-            if item_type and raw['stock_uom']:
-                stock=stock_fields(raw['stock_uom'],item_type)['stock_uom']
-            unit = _factory_unit(raw["factory_order_uom"], supplier_map.get(supplier_key), raw["item_name"])
-        except ItemValidationError as exc:
-            errors.append(str(exc))
-        if raw["item_code"] and code_counts[raw["item_code"]] > 1:
-            errors.append(f"Item Code {raw['item_code']} is duplicated in this file.")
-        if raw["nupco_code"] and nupco_counts[raw["nupco_code"]] > 1:
-            errors.append(f"NUPCO Code {raw['nupco_code']} is duplicated in this file.")
-        if raw["item_code"] in existing_codes:
-            errors.append(f"Item Code {raw['item_code']} already exists.")
-        if raw["nupco_code"] in existing_nupcos:
-            errors.append(f"NUPCO Code {raw['nupco_code']} already exists.")
-
-        preview.append(ImportRow(
-            excel_row=raw["excel_row"], item_code=raw["item_code"], nupco_code=raw["nupco_code"],
-            item_name=raw["item_name"], item_type=canonical_type, supplier_name=raw["supplier_name"],
-            errors=tuple(dict.fromkeys(errors)), stock_uom=stock, factory_order_uom=unit,
-        ))
-    return ImportPreview(tuple(preview))
+def validate_import_file(path: Path, *, actor_id=None) -> ImportPreview:
+    """Use the same comparison at initial review and under transaction locks."""
+    from .excel_import import read_workbook, compare
+    return compare(read_workbook(path), actor_id=actor_id)[0]
 
 
-def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Item]:
-    rows=list(rows)
-    if not rows: raise ItemValidationError("There are no valid rows to import.")
-    normalized=[]
-    for row in rows:
-        core=normalize_item_values(item_code=row.get("item_code"),nupco_code=row.get("nupco_code"),item_name=row.get("item_name"))
-        normalized.append({**core,"item_type":str(row.get("item_type") or "").strip().upper(),"supplier_name":str(row.get("supplier_name") or "").strip(),
-                           "stock_uom": _cell_text(row.get("stock_uom")),
-                           "factory_order_uom": _cell_text(row.get("factory_order_uom"))})
-    _require_cost_item_editor(actor_id, *(row["item_name"] for row in normalized))
-    codes=[r["item_code"] for r in normalized]; nupcos=[r["nupco_code"] for r in normalized]
-    if len(codes)!=len(set(codes)): raise ItemValidationError("The confirmed import contains duplicate Item Codes.")
-    if len(nupcos)!=len(set(nupcos)): raise ItemValidationError("The confirmed import contains duplicate NUPCO Codes.")
-    if db.session.execute(select(Item.item_code).where(Item.item_code.in_(codes)).limit(1)).scalar_one_or_none(): raise ItemDuplicateError("One confirmed Item Code already exists.")
-    if db.session.execute(select(Item.nupco_code).where(Item.nupco_code.in_(nupcos)).limit(1)).scalar_one_or_none(): raise ItemDuplicateError("One confirmed NUPCO Code already exists.")
-    type_codes = {row["item_type"] for row in normalized}
-    supplier_keys = {" ".join(row["supplier_name"].split()).casefold() for row in normalized}
-    type_map={r.code:r for r in db.session.scalars(select(ItemType).where(ItemType.is_active.is_(True), ItemType.code.in_(type_codes)))}
-    suppliers = select(Supplier).where(Supplier.is_active.is_(True), Supplier.identity_key.in_(supplier_keys))
-    if any(row["factory_order_uom"] for row in normalized):
-        _require_factory_editor(actor_id)
-        suppliers = suppliers.order_by(Supplier.id).with_for_update(read=True).execution_options(populate_existing=True)
-    supplier_map={s.identity_key:s for s in db.session.scalars(suppliers)}
-    created=[]
-    try:
-        refs=reserve_serial_references("ITM",len(normalized),pad=6)
-        pending = []
-        def flush_batch():
-            # SQLAlchemy batches INSERT ... RETURNING while retaining each BIGINT
-            # identity, its canonical relationships and its individual audit row.
-            db.session.add_all(pending)
-            db.session.flush()
-            for item in pending:
-                add_audit_event(module="items",action="item_imported",summary=f"Item {item.item_ref} ({item.item_code}) was imported from Excel.",entity_type="item",entity_id=item.id,reference=item.item_ref,metadata={"item_code":item.item_code,"nupco_code":item.nupco_code,"item_type_id":item.item_type_id,"supplier_id":item.supplier_id,"factory_order_uom":item.factory_order_uom},actor_id=actor_id)
-            created.extend(pending)
-            pending.clear()
-        for values,ref in zip(normalized,refs,strict=True):
-            item_type=type_map.get(values["item_type"]); supplier=supplier_map.get(" ".join(values["supplier_name"].split()).casefold())
-            if item_type is None: raise ItemValidationError(f"Item Type {values['item_type']} is no longer active.")
-            if supplier is None: raise ItemValidationError(f"Supplier {values['supplier_name']} is no longer active.")
-            unit = _factory_unit(values["factory_order_uom"], supplier, values["item_name"])
-            pending.append(Item(**stock_fields(values["stock_uom"],item_type),item_ref=ref,item_code=values["item_code"],nupco_code=values["nupco_code"],item_name=values["item_name"],item_type=item_type.code,item_type_id=item_type.id,manufacturer=supplier.name,email=None,supplier_id=supplier.id,created_by=actor_id,updated_by=actor_id,factory_order_uom=unit or "H87"))
-            if len(pending) >= 250:
-                flush_batch()
-        if pending:
-            flush_batch()
-        add_audit_event(module="items",action="item_import_batch",summary=f"Excel Item import completed with {len(created)} valid row(s).",entity_type="item_import",metadata={"imported_count":len(created)},actor_id=actor_id)
-        db.session.commit();return created
-    except IntegrityError as exc:
-        db.session.rollback();raise _friendly_integrity_error(exc) from None
-    except Exception:
-        db.session.rollback();raise
+def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None, edit_reason=None,
+                      unit_reviews=(), preview_token=None) -> list[Item]:
+    """Post exactly the identities and changes shown in this user's preview."""
+    from .excel_import import apply_review
+    return apply_review(list(rows), actor_id, edit_reason, unit_reviews, preview_token)

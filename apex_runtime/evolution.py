@@ -82,11 +82,14 @@ def _part(node, new_table=False):
 # This specific audited history transition preserves old reads and writes.
 # Its entire source is pinned. Ordinary future additive migrations still
 # use the literal policy and need no entry here or rollout configuration.
+UNIT_REVIEW = '20261222_0362_units'
+_UNIT_SOURCE = '125ff0c8615840e3ba9dee91492ed8ff7b634effcb23525e3c10290d9ddc7ca2'
+_UNIT_GUARD_BODY = '39e252980e5eee6e2f24e6a7bf9852fb6d269d27ac2dca33c1ae7dde3c18427e'
 GL_HISTORY = '20261219_0347_gl_archive'
 _GL_SOURCE = '35c92f627d7fff9b5c7349f98b31ec3e2dff4df84a77d49e3828a61071ae500a'
 
 
-def _declarations(module, *, archive=False):
+def _declarations(module, *, reviewed_sql=False):
     """Return precise new tables/columns or stop before touching either database.
 
     Restrict the executable upgrade to inspectable, additive operations. No
@@ -143,8 +146,8 @@ def _declarations(module, *, archive=False):
             name = _name(_literal(col.args[0]))
         elif kind == 'execute':
             _require(len(args)==1 and not op.keywords)
-            if archive:
-                # Only the byte-for-byte reviewed link archive below is admitted.
+            if reviewed_sql:
+                # Only audited, fingerprinted extensions may contain procedural SQL.
                 continue
             found = _RAW_ADD.fullmatch(_literal(args[0]))
             _require(found)
@@ -207,10 +210,10 @@ def lineage(workspace, directory):
             changes[revision] = (frozenset(TABLES.get(revision,())),frozenset(COLUMNS[revision]),frozenset())
         else:
             _require(re.fullmatch('[A-Za-z0-9_]{1,32}',revision))
-            archive = revision == GL_HISTORY
-            if archive:
-                _require(workspace == 'healthcare' and fingerprint == _GL_SOURCE)
-            changes[revision] = _declarations(ast.parse(raw), archive=archive)
+            reviewed_sql = {GL_HISTORY: _GL_SOURCE, UNIT_REVIEW: _UNIT_SOURCE}.get(revision)
+            if reviewed_sql:
+                _require(workspace == 'healthcare' and fingerprint == reviewed_sql)
+            changes[revision] = _declarations(ast.parse(raw), reviewed_sql=bool(reviewed_sql))
             fingerprints[revision] = fingerprint
     return chain,changes,fingerprints
 
