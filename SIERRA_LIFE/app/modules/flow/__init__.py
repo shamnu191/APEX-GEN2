@@ -13,12 +13,13 @@ bp = Blueprint('flow', __name__, url_prefix='/factory/flow', template_folder='te
 @bp.before_request
 @login_required
 def authorize():
-    if request.endpoint in ('flow.shipping_review','flow.shipping_dispatch'):
+    if request.endpoint in ('flow.shipping_review','flow.shipping_dispatch','flow.master_bom_confirm'):
         # A lock wait must not occupy a web worker indefinitely. These are
         # local to this transaction; ordinary Factory workflows are unchanged.
         db.session.execute(text("SET LOCAL lock_timeout = '8s'"))
         db.session.execute(text("SET LOCAL statement_timeout = '30s'"))
-    if request.method == 'POST' and request.endpoint != 'flow.shipping_review':
+    if request.method == 'POST' and request.endpoint not in (
+            'flow.shipping_review', 'flow.master_bom_download', 'flow.master_bom_upload', 'flow.master_bom_review'):
         serialize()
 
 
@@ -68,6 +69,10 @@ def _uncertain_dispatch():
 
 @bp.errorhandler(OperationalError)
 def dispatch_timeout(exc):
+    if (request.endpoint == 'flow.master_bom_confirm' and
+            getattr(exc.orig, 'sqlstate', None) in ('55P03', '57014', '40P01')):
+        db.session.rollback()
+        return jsonify(ok=False, error='The recipe is busy. Review the workbook again before saving.'), 409
     if (request.endpoint not in ('flow.shipping_review','flow.shipping_dispatch') or
             getattr(exc.orig,'sqlstate',None) not in ('55P03','57014')):
         raise exc
@@ -95,3 +100,4 @@ from . import production_orders
 from . import production_workspace
 
 from . import dispatch_selection, studio, direct
+from . import bom_excel

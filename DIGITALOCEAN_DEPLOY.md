@@ -1,3 +1,15 @@
+# APEX GEN2 0361 · Sierra Life BOM Excel entry
+
+[0361 release and local verification](docs/RELEASE_0361.md) covers the Finished Products template, review and activation workflow. Keep the existing Stage 2 App Spec, secrets, database bindings and normal PRE_DEPLOY job. Both migration histories are unchanged.
+
+## Previous release · 0360
+
+# APEX GEN2 0360 · Sales PO line details
+
+[0360 release and local verification](docs/RELEASE_0360.md) covers the Sierra Healthcare Sales PO line popup. Keep the existing Stage 2 App Spec, environment bindings and PRE_DEPLOY job. This release requires no schema change or data backfill.
+
+## Previous release · 0359
+
 # APEX GEN2 0359 · Compact Tasks tabs
 
 [0359 release and local verification](docs/RELEASE_0359.md) covers the layout adjustment in Sierra Healthcare and Sierra Life. Use the current Stage 2 deployment and PRE_DEPLOY job unchanged. No new migration, backfill or App Spec upload is required. Check for build 0359 on `/readyz`.

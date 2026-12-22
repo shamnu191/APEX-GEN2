@@ -119,6 +119,15 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
         marketplace_asn_po=bool(line.order.marketplace_asn_po),
         order_updated_at=line.order.updated_at.isoformat() if line.order.updated_at else '')
     data["stock_status"] = line_value(line, "stock_availability_qty", quantity_snapshot=quantities[int(line.id)])
+    if include_opening and (request.args.get('history') == '1' or request.method == 'POST'):
+        from ..items.routes import stock_label
+        for field in ("id", "po_type_id", "item_id", "supervisor_user_id", "salesman_user_id"):
+            if data.get(field) is not None:
+                data[field] = str(data[field])
+        unit = line.item.stock_uom if line.item else None
+        data["stock_unit"] = stock_label(unit) if unit else ""
+        if not scope_for_user(current_user).restricted:
+            data["currency"] = line.order.currency
     if include_opening:
         data.pop("delivered",None)
         from SIERRA_HEALTHCARE.app.modules.delivery_requests.services import active_requested_qty_by_entry
@@ -793,9 +802,15 @@ def line_details(line_id: int):
         and sales_scope.sales_role in {"SALESMAN", "SUPERVISOR"}
         and line.is_active
     )
-    return jsonify({
+    details = _serialize_operations_line_for_current_user(line, include_opening=True)
+    extra = {}
+    if request.args.get("history") == "1":
+        from .line_documents import documents_for_line
+        extra["documents"] = documents_for_line(current_user, line)
+    response = jsonify({
         "ok": True,
-        "line": _serialize_operations_line_for_current_user(line, include_opening=True),
+        "line": details,
+        **extra,
         "can_edit": can_edit,
         "can_transfer": can_transfer,
         "can_propose": proposal_allowed,
@@ -805,6 +820,8 @@ def line_details(line_id: int):
                       for row in change_history(current_user, line.id)],
         "delivery_url": delivery_url,
     })
+    response.cache_control.no_store = True
+    return response
 
 
 @bp.get("/lines/<int:line_id>/transfer-targets")

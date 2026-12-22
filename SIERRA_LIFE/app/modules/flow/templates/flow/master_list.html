@@ -1,16 +1,23 @@
 {% extends 'flow/_register_window.html' if request.headers.get('X-Apex-Material')=='window' else 'flow/base.html' %}
 {% from 'flow/macros.html' import pager with context %}
 {% set fg = kind == 'finished' %}
+{% set bom_excel = fg and editable and can('bom', edit=True) and request.headers.get('X-Apex-Material') != 'window' %}
 {% set state = request.args.get('status','') %}
 {% block head_flow %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_master.css')}}?v=0319">
-<link rel="stylesheet" href="{{url_for('static',filename='css/flow_registers.css')}}?v=0312">{% endblock %}
+<link rel="stylesheet" href="{{url_for('static',filename='css/flow_registers.css')}}?v=0312">
+{% if bom_excel %}<link rel="stylesheet" href="{{url_for('static',filename='css/flow_bom_excel.css')}}">{% endif %}{% endblock %}
 {% block flow %}
 <section id="ff-master-{{kind}}" class="ff-register panel ff-card">
   <div class="ff-register-head ff-toolbar">
-    <h2 style="margin-inline-end:auto">{{title}}</h2>
+    {% if bom_excel %}<div data-factory-top-details style="margin-inline-end:auto"><h2>{{title}}</h2></div>
+    {% else %}<h2 style="margin-inline-end:auto">{{title}}</h2>{% endif %}
     {% if editable and not fg %}<a id="ff-add-{{kind}}" data-master-open class="btn btn-primary ff-btn" href="{{url_for('flow.master_details',kind=kind)}}">＋ {{tr('Add material','إضافة مادة')}}</a>
     <button type="button" id="ff-toggle-import" class="ff-secondary" aria-controls="ff-file-wrapper" aria-expanded="false">{{tr('Upload Excel','رفع إكسل')}}</button>{% endif %}
     {% if not fg %}<a id="ff-template-{{kind}}" class="ff-secondary" href="{{url_for('flow.master_download',kind=kind,mode='template')}}">{{tr('Template','القالب')}}</a>{% endif %}
+    {% if bom_excel %}
+    <button type="button" class="ff-secondary" id="ff-bom-template" aria-haspopup="dialog" aria-controls="ff-bom-excel">{{tr('BOM Excel Template','قالب إكسل لقائمة المواد')}}</button>
+    <button type="button" class="btn btn-primary ff-btn" id="ff-bom-upload" aria-haspopup="dialog" aria-controls="ff-bom-excel">{{tr('Upload BOM Excel','رفع إكسل لقائمة المواد')}}</button>
+    {% endif %}
     {% if state != 'unclassified' %}<a data-apex-list-report="flow.master_download" id="ff-export-{{kind}}" class="ff-secondary" href="{{url_for('flow.master_download',kind=kind,mode='export',q=request.args.get('q',''),status=state,line_id=request.args.get('line_id',''),bom=request.args.get('bom',''),sort=request.args.get('sort',''))}}">{{tr('Download Excel','تنزيل إكسل')}}</a>{% endif %}
   </div>
   {% if editable and not fg %}{% include 'flow/master_upload.html' %}{% endif %}
@@ -100,6 +107,8 @@
   {{pager(records)}}
   </div>
 </section>
+{% if bom_excel %}{% include "flow/bom_excel.html" %}{% endif %}
 <dialog id="ff-master-dialog" class="ff-register-dialog" aria-labelledby="ff-master-title"></dialog>
 {% endblock %}
-{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_master.js')}}?v=0319" defer></script><script src="{{url_for('static',filename='js/flow_registers.js')}}?v=0327" defer></script>{% endblock %}
+{% block scripts_flow %}<script src="{{url_for('static',filename='js/flow_master.js')}}?v=0319" defer></script><script src="{{url_for('static',filename='js/flow_registers.js')}}?v=0327" defer></script>
+{% if bom_excel %}<script src="{{url_for('static',filename='js/flow_bom_excel.js')}}" defer></script>{% endif %}{% endblock %}

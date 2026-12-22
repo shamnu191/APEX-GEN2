@@ -1,0 +1,111 @@
+/* Scope the sheet to the Life Finished Products master dialog. */
+#ff #ff-bom-excel {
+  --bx-bg:var(--apex-surface); --bx-muted:color-mix(in srgb,var(--bx-bg),var(--sea) 6%);
+  --bx-danger:var(--apex-danger,#b63e4d); --bx-code:92px; --bx-name:180px;
+  width:min(1520px,96vw); max-width:none; max-height:91dvh; margin:auto; padding:0;
+  color:var(--ink); background:var(--bx-bg); border:1px solid var(--edge);
+  border-radius:16px; box-shadow:0 18px 75px #10293940; overflow:hidden;
+}
+#ff #ff-bom-excel::backdrop {background:rgb(15 38 57 / .37);backdrop-filter:blur(2px)}
+#ff #ff-bom-excel[open],#ff #ff-bom-work {display:flex;flex-direction:column;min-height:0}
+#ff #ff-bom-excel :is(header,footer,.bx-heading,.bx-info,#ff-bom-pages,#ff-bom-totals,#ff-bom-approval) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+}
+#ff #ff-bom-excel :is(header,footer) {padding:13px 17px;flex-shrink:0}
+#ff #ff-bom-excel header {background:linear-gradient(112deg,var(--bx-muted),var(--bx-bg));border-bottom:1px solid var(--edge)}
+#ff #ff-bom-excel .bx-heading {margin-inline-end:auto;gap:12px}
+#ff #ff-bom-title {font-size:17px;font-weight:750;color:var(--ink);margin:0;letter-spacing:-.02em}
+#ff #ff-bom-excel :is(#ff-bom-count,.bx-info,.bx-last,small) {font-size:12px;color:var(--dim)}
+#ff #ff-bom-close {font-size:20px;padding:0 9px}
+#ff #ff-bom-excel .bx-info {padding:11px 16px;justify-content:space-between}
+#ff #ff-bom-excel button:disabled {opacity:.5;cursor:default}
+#ff #ff-bom-notice {padding:9px 16px;background:var(--bx-muted);color:var(--ink);max-height:14vh;overflow:auto}
+#ff #ff-bom-excel[aria-busy=true] #ff-bom-notice::before {
+  content:"";display:inline-block;vertical-align:-2px;width:13px;height:13px;border:2px solid var(--edge);
+  border-top-color:var(--sea);border-radius:50%;margin-inline-end:8px;animation:bx-spin .8s linear infinite;
+}
+@keyframes bx-spin {to {transform:rotate(360deg)}}
+#ff :is(#ff-bom-scroll,#ff-bom-results) {
+  overflow:auto; min-height:0; max-height:62dvh; overscroll-behavior:contain; margin:0 15px 14px;
+  border:1px solid var(--edge); border-radius:10px; scrollbar-color:var(--apex-border-strong) transparent;
+}
+#ff #ff-bom-scroll {direction:ltr;scroll-padding:45px 0 0 calc(var(--bx-code) + var(--bx-name) + 3px)}
+#ff #ff-bom-grid {
+  border-collapse:separate; border-spacing:0; table-layout:auto; min-width:100%; width:max-content;
+  color:var(--ink); font-size:12px; isolation:isolate; margin:0;
+}
+#ff #ff-bom-grid :is(th,td) {
+  text-align:left; padding:4px; border:0; border-right:1px solid var(--edge); border-bottom:1px solid var(--edge);
+  background:var(--bx-bg); white-space:nowrap; line-height:1.35; vertical-align:middle;
+}
+#ff #ff-bom-grid th {
+  color:var(--ink); font-size:12px; text-transform:none; letter-spacing:0; position:sticky; top:0; z-index:3;
+  font-weight:650; padding:7px 10px; background:var(--bx-muted);
+}
+#ff #ff-bom-grid tr:last-child td {border-bottom:0}
+#ff #ff-bom-grid :is(.bx-code,.bx-name) {
+  position:sticky;left:0;z-index:2;background:var(--bx-muted);padding:6px 10px;font-weight:650;
+  min-width:var(--bx-code);max-width:var(--bx-code);width:var(--bx-code);white-space:normal;overflow-wrap:anywhere;
+}
+#ff #ff-bom-grid .bx-name {
+  left:var(--bx-code);min-width:var(--bx-name);max-width:var(--bx-name);width:var(--bx-name);
+  box-shadow:4px 0 6px -5px #11384666;
+}
+#ff #ff-bom-grid th:is(.bx-code,.bx-name) {z-index:4}
+#ff #ff-bom-grid .bx-material {min-width:171px;border-left:2px solid color-mix(in srgb,var(--sea),transparent 58%)}
+#ff #ff-bom-grid th.bx-material {color:var(--sea)}
+#ff #ff-bom-grid .bx-weight {min-width:83px}
+#ff #ff-bom-grid .bx-unit {min-width:73px}
+#ff #ff-bom-grid .bx-last {text-align:center;border-right:0}
+#ff #ff-bom-grid input {
+  width:100%;min-width:0;height:30px;padding:4px 6px;font-size:12px;line-height:1.25;
+  border:1px solid var(--edge);border-radius:6px;box-shadow:none;
+}
+#ff #ff-bom-grid .bx-weight input {text-align:right;font-variant-numeric:tabular-nums}
+#ff #ff-bom-grid input:focus {outline:2px solid var(--sea);outline-offset:-1px}
+#ff #ff-bom-grid tr:focus-within td {background:var(--bx-muted)}
+#ff #ff-bom-excel .bx-status {
+  border:1px solid transparent; padding:4px 9px; border-radius:7px; background:var(--bx-muted);
+  color:var(--dim);font-size:12px;font-weight:650;line-height:1.3;
+}
+#ff #ff-bom-excel button.bx-status {cursor:pointer}
+#ff #ff-bom-excel .bx-status[aria-pressed=true] {border-color:currentColor}
+#ff #ff-bom-excel .bx-new {color:var(--sea)}
+#ff #ff-bom-excel .bx-changed {background:color-mix(in srgb,var(--bx-bg),#6491fa 14%);color:var(--apex-primary-hover)}
+#ff #ff-bom-excel :is(.bx-invalid,.bx-error) {background:color-mix(in srgb,var(--bx-bg),#ec5d6a 9%);color:var(--bx-danger)}
+#ff #ff-bom-results .bx-entry {
+  display:grid;grid-template-columns:minmax(175px,24%) minmax(0,1fr) auto;gap:8px 16px;
+  align-items:start; padding:12px; border-bottom:1px solid var(--edge);
+}
+#ff #ff-bom-results .bx-entry:last-child {border:0}
+#ff #ff-bom-results .bx-product {display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+#ff #ff-bom-results .bx-product strong {width:100%}
+#ff #ff-bom-results .bx-product :is(select,span:not(.bx-status)) {max-width:100%;font-size:12px}
+#ff #ff-bom-results .bx-comparison {display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
+#ff #ff-bom-results .bx-recipe {margin-top:4px}
+#ff #ff-bom-results .bx-recipe div {display:flex;justify-content:space-between;gap:10px;font-size:12px;margin-top:4px}
+#ff #ff-bom-results .bx-recipe b {white-space:nowrap;font-variant-numeric:tabular-nums}
+#ff #ff-bom-results .bx-error {grid-column:1/-1;padding:6px 10px;border-radius:6px}
+#ff #ff-bom-results .bx-error:empty {display:none}
+#ff #ff-bom-excel footer {border-top:1px solid var(--edge);justify-content:flex-end}
+#ff #ff-bom-approval {flex:1 1 360px;min-width:0}
+#ff #ff-bom-reason {flex:1 1 170px;min-width:0}
+@media(max-width:900px) {
+  #ff #ff-bom-excel {--bx-code:88px;--bx-name:140px;max-height:96dvh}
+  #ff #ff-bom-excel :is(header,footer,.bx-info) {padding:8px 10px}
+  #ff #ff-bom-excel footer {max-height:32dvh;overflow:auto}
+  #ff #ff-bom-results .bx-entry {grid-template-columns:1fr auto}
+  #ff #ff-bom-results .bx-comparison {grid-column:1/-1;grid-row:2}
+}
+@media(max-width:520px) {
+  #ff #ff-bom-excel {--bx-code:66px;--bx-name:92px}
+  #ff #ff-bom-grid :is(.bx-code,.bx-name) {padding:4px}
+  #ff #ff-bom-grid .bx-material {min-width:158px}
+  #ff #ff-bom-count {display:none}
+  #ff #ff-bom-excel .bx-heading {gap:4px}
+}
+#ff #ff-master-finished .ff-register-head:has(#ff-bom-template) {justify-content:flex-end}
+@media(min-width:900px) {
+  #ff #ff-bom-grid .bx-last {position:sticky;right:0;box-shadow:-4px 0 6px -5px #11384666}
+  #ff #ff-bom-scroll {scroll-padding-right:156px}
+}

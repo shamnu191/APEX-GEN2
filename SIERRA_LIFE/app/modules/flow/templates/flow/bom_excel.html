@@ -1,0 +1,45 @@
+<input id="ff-bom-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+<dialog id="ff-bom-excel" aria-labelledby="ff-bom-title" data-csrf="{{csrf_token()}}"
+  data-template="{{url_for('flow.master_bom_template')}}" data-upload="{{url_for('flow.master_bom_upload')}}"
+  data-download="{{url_for('flow.master_bom_download')}}" data-review="{{url_for('flow.master_bom_review')}}"
+  data-confirm="{{url_for('flow.master_bom_confirm')}}">
+  <header>
+    <div class="bx-heading">
+      <h2 id="ff-bom-title">{{tr('BOM Excel Template','قالب إكسل لقائمة المواد')}}</h2>
+      <span id="ff-bom-count"></span>
+    </div>
+    <button type="button" class="ff-secondary" id="ff-bom-open">{{tr('Upload BOM Excel','رفع إكسل لقائمة المواد')}}</button>
+    <button type="button" class="ff-secondary" id="ff-bom-close" aria-label="{{tr('Close','إغلاق')}}">×</button>
+  </header>
+  <div id="ff-bom-notice" role="status" aria-live="polite" hidden></div>
+  <section id="ff-bom-work" hidden>
+    <div class="bx-info">
+      <span id="ff-bom-guide">{{tr('Enter product content and material weights for one finished piece. Empty rows keep the saved recipe.','أدخل محتوى المنتج وأوزان المواد لقطعة واحدة. الصفوف الفارغة لا تغير الوصفة المحفوظة.')}}</span>
+      <div id="ff-bom-totals"></div>
+      <div id="ff-bom-pages">
+        <button type="button" id="ff-bom-prev" class="ff-secondary">{{tr('Previous','السابق')}}</button>
+        <span id="ff-bom-range"></span>
+        <button type="button" id="ff-bom-next" class="ff-secondary">{{tr('Next','التالي')}}</button>
+      </div>
+    </div>
+    <div id="ff-bom-scroll" tabindex="0">
+      <table class="apex-shared-layout" id="ff-bom-grid" data-table-viewport="off" data-table-borders="off" dir="ltr" aria-labelledby="ff-bom-title">
+        <thead></thead><tbody></tbody>
+      </table>
+    </div>
+    <div id="ff-bom-results" hidden></div>
+    <datalist id="ff-bom-materials"></datalist>
+    <datalist id="ff-bom-units"></datalist>
+  </section>
+  <footer id="ff-bom-actions" hidden>
+    <div id="ff-bom-approval" hidden>
+      <label for="ff-bom-reason">{{tr('Change reason','سبب التغيير')}}</label>
+      <input type="text" id="ff-bom-reason" autocomplete="off" maxlength="500" required>
+      <label id="ff-bom-replace-label"><input type="checkbox" id="ff-bom-replace">{{tr('Replace existing recipes, including the listed removals','استبدال الوصفات الحالية بما في ذلك المواد المحذوفة المعروضة')}}</label>
+    </div>
+    <button type="button" class="ff-secondary" id="ff-bom-back">{{tr('Edit template','تعديل القالب')}}</button>
+    <button type="button" class="ff-secondary" id="ff-bom-download">{{tr('Download Excel Template','تنزيل قالب إكسل')}}</button>
+    <button type="button" class="btn btn-primary ff-btn" id="ff-bom-review">{{tr('Review changes','مراجعة التغييرات')}}</button>
+    <button type="button" class="btn btn-primary ff-btn" id="ff-bom-confirm">{{tr('Save & Activate BOM','حفظ وتفعيل قائمة المواد')}}</button>
+  </footer>
+</dialog>

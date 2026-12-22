@@ -125,7 +125,7 @@
         const data=await response.json();if(run!==quantityPreviewRun)return;
         if(!response.ok||!data.ok)throw new Error(data.error||'Unable to validate quantities.');
         detailForm.querySelector('[data-ops-detail-field="remaining"]').value=data.quantities.remaining;
-        if(data.stock_status)document.getElementById('opsDetailStockStatus').textContent=data.stock_status;
+        if(data.stock_status)popup.stock(data.stock_status);
         quantityMessage(`Proposed Remaining: ${Number(data.quantities.remaining).toLocaleString('en-US')}. Review the correction reason before saving.`);
       }catch(error){if(run===quantityPreviewRun)quantityMessage(error.message,true);}
     },180);
@@ -134,7 +134,7 @@
     if(!detailForm||!currentLine)return;
     const val=k=>Number(String(detailForm.querySelector(`[data-ops-detail-field="${k}"]`)?.value||0).replaceAll(',',''));
     const basis=currentLine.quantity_basis||{};
-    const remaining=currentLine.line_status==='Cancelled'?0:currentLine.quantity_basis?val('quantity')-val('invoiced_qty')-val('booked')-val('on_hold')-Number(currentLine.doe_qty||0)+Number(basis.adjustment||0):Number(currentLine.remaining||0)+val('quantity')-Number(currentLine.quantity||0);
+    const remaining=!editing&&currentLine.remaining!=null?Number(currentLine.remaining):currentLine.line_status==='Cancelled'?0:currentLine.quantity_basis?val('quantity')-val('invoiced_qty')-val('booked')-val('on_hold')-Number(currentLine.doe_qty||0)+Number(basis.adjustment||0):Number(currentLine.remaining||0)+val('quantity')-Number(currentLine.quantity||0);
     detailForm.querySelector('[data-ops-detail-field="remaining"]').value=remaining;
     const warning=document.getElementById('opsInvoiceOverageWarning');if(warning)warning.hidden=remaining>=0;
     const priceWo=val('price_wo_vat'),vat=String(detailForm.querySelector('[data-ops-detail-field="vat_rate"]')?.value||''),price=vat==='15'?priceWo*1.15:vat==='0'?priceWo:val('price_w_vat');
@@ -160,13 +160,21 @@
   const editToggle=document.getElementById('opsEnableEdit'),editBadge=document.getElementById('opsDetailEditBadge');
   const transferAction=document.getElementById('opsSalesTransferAction'),transferToggle=document.getElementById('opsTransferLineToggle'),transferForm=document.getElementById('opsSalesTransferInlineForm'),transferError=document.getElementById('opsSalesTransferError'),transferSearch=document.getElementById('opsSalesTransferSearch'),transferSearchButton=document.getElementById('opsSalesTransferSearchButton'),transferSearchStatus=document.getElementById('opsSalesTransferSearchStatus'),transferResults=document.getElementById('opsSalesTransferResults'),transferTargetId=document.getElementById('opsSalesTransferTargetId'),transferSelected=document.getElementById('opsSalesTransferSelected'),transferSelectedName=document.getElementById('opsSalesTransferSelectedName'),transferReason=document.getElementById('opsSalesTransferReason'),transferReview=document.getElementById('opsReviewSalesTransfer'),transferConfirmPanel=document.getElementById('opsSalesTransferConfirmPanel'),transferConfirmText=document.getElementById('opsSalesTransferConfirmText'),transferConfirmRemark=document.getElementById('opsSalesTransferConfirmRemark'),transferConfirm=document.getElementById('opsConfirmSalesTransfer');
   let selectedTransferTarget=null;
-  const setEditing=(on)=>{editing=Boolean(on&&(lineCapabilities.can_edit||lineCapabilities.can_propose));detailForm?.querySelectorAll('[data-ops-detail-field]').forEach(el=>{const key=el.dataset.opsDetailField;let allow=editableKeys.has(key);if(key==='invoiced_qty'&&!currentLine?.can_correct_invoiced)allow=false;if(['adjustment_value','adjustment_description'].includes(key)&&currentLine?.line_type!=='PENALTY')allow=false;if(currentLine?.line_type==='PENALTY'&&['quantity','invoiced_qty','vat_rate','price_wo_vat'].includes(key))allow=false;if(el.tagName==='SELECT')el.disabled=!(editing&&allow);else if(el.type!=='hidden')el.readOnly=!(editing&&allow);el.classList.toggle('is-editable',editing&&allow);});if(detailNupco)detailNupco.readOnly=!(editing&&!lineCapabilities.can_propose);if(detailProduct)detailProduct.readOnly=!(editing&&!lineCapabilities.can_propose);if(editToggle)editToggle.checked=editing;if(editBadge)editBadge.hidden=!editing;document.getElementById('opsSaveEdit')?.toggleAttribute('hidden',!editing);document.getElementById('opsEditReasonSection')?.toggleAttribute('hidden',!editing);const label=document.getElementById('opsDetailModeLabel');if(label)label.textContent=editing?'Edit mode':'Read-only details';if(!editing){const reason=document.getElementById('opsEditReason');if(reason)reason.value='';}};
-  const populate=(data)=>{detailForm?.querySelectorAll('option[data-historical]').forEach(o=>o.remove());currentLine=data;quantityMessage('');renderDoe(data.doe_details);const penaltySection=document.getElementById('opsPenaltyEntrySection');if(penaltySection)penaltySection.hidden=data.line_type!=='PENALTY';detailItemSelectionDirty=false;document.getElementById('opsDetailRef').textContent=data.operations_ref||'—';document.getElementById('opsDetailTitle').textContent=`ID ${data.id??'—'} · ${data.po_number||'PO'} · ${data.line_number||'Line'}`;detailForm?.querySelectorAll('[data-ops-detail-field]').forEach(el=>{const key=el.dataset.opsDetailField;let value=data[key]??'';if(key.startsWith('total_price')||key==='price_w_vat')value=value===''?'':money(value);if(el.tagName==='SELECT'&&value!==''&&!Array.from(el.options).some(o=>o.value===String(value))){const opt=document.createElement('option');opt.value=String(value);opt.textContent=key==='po_type_id'?`${data.po_type||'Historical PO Type'} (Inactive)`:key==='facility_type_id'?`${data.facility_type||'Historical Facility Type'} (Inactive)`:key==='delivery_mode'?`${value} (Historical)`:(key==='supervisor_user_id'?data.supervisor:data.med_rep)||`Historical User ${value}`;if(['po_type_id','facility_type_id','delivery_mode'].includes(key))opt.disabled=true;opt.dataset.historical='1';el.appendChild(opt);}el.value=value;if(key==='salesman_user_id'&&el.selectedOptions?.[0])el.selectedOptions[0].dataset.supervisorId=String(data.supervisor_user_id||'');});if(detailItemCode)detailItemCode.value=data.item_code||'';if(detailItemType)detailItemType.value=data.item_type||'';setDetailNupcoText(data.nupco_code||'');setDetailProductText(data.product_name||data.product_description||'');recalcTotals();};
+  // A 0359 tab can finish loading its versioned script during a rolling release.
+  const popup=window.OpsLinePopup || {
+    reset(){}, documents(){},
+    stock(value){ document.getElementById('opsDetailStockStatus').textContent=value||'—'; },
+    line(row){
+      this.stock(row.stock_status);
+      document.getElementById('opsDetailTitle').textContent=['ID '+row.id,row.po_number,row.line_number].join(' · ');
+    }
+  };
+  const setEditing=(on)=>{editing=Boolean(on&&(lineCapabilities.can_edit||lineCapabilities.can_propose));detailModal?.classList.toggle("opd-editing",editing);detailForm?.querySelectorAll('[data-ops-detail-field]').forEach(el=>{const key=el.dataset.opsDetailField;let allow=editableKeys.has(key);if(key==='invoiced_qty'&&!currentLine?.can_correct_invoiced)allow=false;if(['adjustment_value','adjustment_description'].includes(key)&&currentLine?.line_type!=='PENALTY')allow=false;if(currentLine?.line_type==='PENALTY'&&['quantity','invoiced_qty','vat_rate','price_wo_vat'].includes(key))allow=false;if(el.tagName==='SELECT')el.disabled=!(editing&&allow);else if(el.type!=='hidden')el.readOnly=!(editing&&allow);el.classList.toggle('is-editable',editing&&allow);});if(detailNupco)detailNupco.readOnly=!(editing&&!lineCapabilities.can_propose);if(detailProduct)detailProduct.readOnly=!(editing&&!lineCapabilities.can_propose);if(editToggle)editToggle.checked=editing;if(editBadge)editBadge.hidden=!editing;document.getElementById('opsSaveEdit')?.toggleAttribute('hidden',!editing);document.getElementById('opsEditReasonSection')?.toggleAttribute('hidden',!editing);const label=document.getElementById('opsDetailModeLabel');if(label)label.textContent=editing?'Edit mode':'Read-only details';if(!editing){const reason=document.getElementById('opsEditReason');if(reason)reason.value='';}};
+  const populate=(data)=>{detailForm?.querySelectorAll('option[data-historical]').forEach(o=>o.remove());currentLine=data;quantityMessage('');renderDoe(data.doe_details);const penaltySection=document.getElementById('opsPenaltyEntrySection');if(penaltySection)penaltySection.hidden=data.line_type!=='PENALTY';detailItemSelectionDirty=false;document.getElementById('opsDetailRef').textContent=data.operations_ref||'—';popup.line(data);detailForm?.querySelectorAll('[data-ops-detail-field]').forEach(el=>{const key=el.dataset.opsDetailField;let value=data[key]??'';if(key.startsWith('total_price')||key==='price_w_vat')value=value===''?'':money(value);if(el.tagName==='SELECT'&&value!==''&&!Array.from(el.options).some(o=>o.value===String(value))){const opt=document.createElement('option');opt.value=String(value);opt.textContent=key==='po_type_id'?`${data.po_type||'Historical PO Type'} (Inactive)`:key==='facility_type_id'?`${data.facility_type||'Historical Facility Type'} (Inactive)`:key==='delivery_mode'?`${value} (Historical)`:(key==='supervisor_user_id'?data.supervisor:data.med_rep)||`Historical User ${value}`;if(['po_type_id','facility_type_id','delivery_mode'].includes(key))opt.disabled=true;opt.dataset.historical='1';el.appendChild(opt);}el.value=value;if(key==='salesman_user_id'&&el.selectedOptions?.[0])el.selectedOptions[0].dataset.supervisorId=String(data.supervisor_user_id||'');});if(detailItemCode)detailItemCode.value=data.item_code||'';if(detailItemType)detailItemType.value=data.item_type||'';setDetailNupcoText(data.nupco_code||'');setDetailProductText(data.product_name||data.product_description||'');recalcTotals();};
   const resetTransferForm=()=>{selectedTransferTarget=null;if(transferForm)transferForm.hidden=true;if(transferError){transferError.hidden=true;transferError.textContent='';}if(transferSearch)transferSearch.value='';if(transferSearchStatus){transferSearchStatus.hidden=true;transferSearchStatus.textContent='';}if(transferResults){transferResults.hidden=true;transferResults.replaceChildren();}if(transferTargetId)transferTargetId.value='';if(transferSelected)transferSelected.hidden=true;if(transferSelectedName)transferSelectedName.textContent='—';if(transferReason)transferReason.value='';if(transferConfirmPanel)transferConfirmPanel.hidden=true;};
   const renderLineWorkflow=data=>{
     const classification=document.getElementById('opsOpenPoClassification');if(classification){classification.hidden=!data.can_edit||!data.line.po_editor_url;classification.href=data.line.po_editor_url||'#';}
     const history=document.getElementById('opsFulfillmentHistory');if(history){history.hidden=false;history.href=String(window.OPS_FULFILLMENT_URL_TEMPLATE||'').replace(/\/0(?=\/|$)/,`/${encodeURIComponent(String(data.line.id))}`);}
-    const status=document.getElementById('opsDetailStockStatus');if(status)status.textContent=data.line.stock_status||'—';
     const delivery=document.getElementById('opsRequestDelivery');if(delivery){delivery.hidden=!data.delivery_url;delivery.href=data.delivery_url||'#';}
     if(editToggle){editToggle.disabled=!(data.can_edit||data.can_propose);editToggle.closest('label').hidden=!(data.can_edit||data.can_propose);}
     const save=document.getElementById('opsSaveEdit');if(save)save.textContent=data.can_propose?'Submit Changes for Approval':'Save Changes';
@@ -200,7 +208,66 @@
       location.reload();
     }
   }
-  const openDetails=async(source,{edit=false}={})=>{currentUrl=typeof source==='string'?source:source.dataset.url;currentLine=null;resetTransferForm();if(transferAction)transferAction.hidden=true;setModal(detailModal,true);detailLoading.hidden=false;detailForm.hidden=true;detailError.hidden=true;setEditing(false);try{const r=await fetch(currentUrl,{headers:{'Accept':'application/json'},credentials:'same-origin'});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||'Unable to load Operations record.');lineCapabilities=data;editableKeys.clear();(data.can_propose?data.proposal_fields:[...staffEditableKeys]).forEach(k=>editableKeys.add(k));proposalToken=crypto.randomUUID().replaceAll('-','');populate(data.line);renderLineWorkflow(data);if(transferAction)transferAction.hidden=!Boolean(data.can_transfer);detailForm.hidden=false;document.getElementById("opsDetailState").textContent="";rebaseLine();if(edit&&(data.can_edit||data.can_propose))setEditing(true);}catch(e){showError(detailError,e.message);}finally{detailLoading.hidden=true;}};
+  let lineLoad=null;
+  const cancelLineLoad=()=>{
+    lineLoad?.abort();
+    lineLoad=null;
+    clearTimeout(quantityPreviewTimer);
+    quantityPreviewRun++;
+  };
+  const openDetails=async(source,{edit=false}={})=>{
+    if(!detailModal || savingLine)return;
+    if(currentLine && detailModal.classList.contains('open') && !await confirmDiscard())return;
+    cancelLineLoad();
+    currentUrl=typeof source==='string'?source:source.dataset.url;
+    const url=new URL(currentUrl,location.href);
+    if(window.OpsLinePopup)url.searchParams.set('history','1');
+    const pending=new AbortController();
+    lineLoad=pending;
+    currentLine=null;
+    savedLine=new Map();
+    lineCapabilities={};
+    resetTransferForm();
+    if(transferAction)transferAction.hidden=true;
+    detailLoading.hidden=false;
+    detailForm.hidden=true;
+    detailError.hidden=true;
+    setEditing(false);
+    popup.reset();
+    setModal(detailModal,true);
+    try{
+      const response=await fetch(url,{headers:{'Accept':'application/json'},credentials:'same-origin',
+        signal:pending.signal,cache:'no-store'});
+      const data=await response.json();
+      if(lineLoad!==pending)return;
+      if(!response.ok||!data.ok)throw new Error(data.error||'Unable to load Operations record.');
+      if((window.OpsLinePopup && !data.documents) || String(data.line?.id)!==url.pathname.split('/').filter(Boolean).pop())
+        throw new Error('The line could not be verified. Close the window and try again.');
+      lineCapabilities=data;
+      editableKeys.clear();
+      (data.can_propose?data.proposal_fields:[...staffEditableKeys]).forEach(k=>editableKeys.add(k));
+      proposalToken=crypto.randomUUID().replaceAll('-','');
+      populate(data.line);
+      renderLineWorkflow(data);
+      if(transferAction)transferAction.hidden=!Boolean(data.can_transfer);
+      popup.documents(data.documents);
+      detailForm.hidden=false;
+      document.getElementById('opsDetailState').textContent='';
+      rebaseLine();
+      if(edit&&(data.can_edit||data.can_propose))setEditing(true);
+    }catch(e){
+      if(lineLoad===pending && e.name!=='AbortError')showError(detailError,e.message);
+    }finally{
+      if(lineLoad===pending){detailLoading.hidden=true;lineLoad=null;}
+    }
+  };
+  detailModal?.addEventListener('click',event=>{
+    if(savingLine && event.target.closest('.opd-grid a'))event.preventDefault();
+  });
+  detailForm?.addEventListener('invalid',event=>{
+    const section=event.target.closest('.opd-section');
+    if(section)section.open=true;
+  },true);
   document.addEventListener('click',e=>{const row=e.target.closest('[data-ops-row]');if(!row||e.defaultPrevented||e.target.closest('a,button,input,select,textarea,label,[data-ops-no-row-open]'))return;openDetails(row);});
   document.addEventListener('keydown',e=>{const row=e.target.closest('[data-ops-row]');if(!row||e.target!==row||!(e.key==='Enter'||e.key===' '))return;e.preventDefault();openDetails(row);});
   document.addEventListener('click',e=>{const button=e.target.closest('[data-ops-edit-line]');if(button){e.stopPropagation();openDetails(button);}});
@@ -210,12 +277,13 @@
     if(row)openDetails(row);
     else if(window.OPS_LINE_DETAILS_URL_TEMPLATE){const url=new URL(window.OPS_LINE_DETAILS_URL_TEMPLATE,location.origin);url.pathname=url.pathname.replace(/\/0\/?$/,`/${encodeURIComponent(linkedLine)}`);openDetails(url.toString());}
   }
-  detailModal?.querySelectorAll('[data-ops-detail-close]').forEach(el=>el.addEventListener('click',async()=>{if(!await confirmDiscard())return;clearTimeout(quantityPreviewTimer);quantityPreviewRun++;rebaseLine();setModal(detailModal,false);}));
+  detailModal?.querySelectorAll('[data-ops-detail-close]').forEach(el=>el.addEventListener('click',async()=>{if(!await confirmDiscard())return;cancelLineLoad();rebaseLine();setModal(detailModal,false);currentLine=null;}));
   editToggle?.addEventListener('change',async()=>{
     if (!editToggle.checked) {
       if (!await confirmDiscard()) {editToggle.checked=true;return;}
+      setEditing(false);
       if (currentLine) populate(currentLine);
-      setEditing(false);rebaseLine();
+      rebaseLine();
     } else setEditing(true);
   });
   document.getElementById('opsOpenPoClassification')?.addEventListener('click',async event=>{const target=event.currentTarget;const changes=detailChanges(collect(detailForm,'data-ops-detail-field'),currentLine);if(!editing||!Object.keys(changes).some(key=>!['updated_at','quantity_version'].includes(key)))return;event.preventDefault();if(await window.erpConfirm({title:'Open PO editor?',message:'Discard unsaved line changes and open the PO Type / ASN PO editor?',confirmText:'Discard & Open PO',cancelText:'Keep Editing'})) {rebaseLine();location.assign(target.href);}});
