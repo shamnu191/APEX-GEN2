@@ -145,6 +145,12 @@ def register_workspace(bp):
         service._require(current_user, edit=True)
         today = business_today()
         options = asn_plan.settings(request.form)
+        # All access checks are complete. End the read transaction before
+        # parsing the two files so large reports do not tie up a pool slot.
+        session = db.session()
+        if session.in_transaction() and not (
+                session.in_nested_transaction() or session.new or session.dirty or session.deleted):
+            session.rollback()
         data, errors, mappings = asn_upload.inputs(
             request.files, request.form, today, sharing=0 < options[1] < 1)
         if errors:

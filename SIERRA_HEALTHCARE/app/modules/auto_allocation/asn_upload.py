@@ -9,7 +9,7 @@ from zipfile import ZipFile
 from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
-from .asn_plan import Demand, Stock, item_key
+from .asn_plan import MAX_QTY, Demand, Stock, item_key
 
 FILES = {'po': 'PO Requirements', 'stock': 'Available Stock'}
 HEADERS = {'po': ('PO', 'Line', 'Item Name', 'Qty', 'Priority'),
@@ -102,7 +102,7 @@ def _parse(field, cell):
         except InvalidOperation:
             number = Decimal('NaN')
         if (len(text) > 64 or not number.is_finite() or number < (1 if field == 'Priority' else 0)
-                or number != number.to_integral_value() or number >= 10**15 or '_' in text):
+                or number != number.to_integral_value() or number > MAX_QTY or '_' in text):
             raise ValueError('Use a positive whole priority' if field == 'Priority' else 'Use a nonnegative whole quantity')
         return int(number)
     if len(text) > 500:
@@ -182,7 +182,7 @@ def _read(book, kind, filename, custom, today, errors, mappings, sharing):
         seen[signature] = row
         dates.setdefault(key, (mfg, exp, row))
         original, total = totals.get(key, (name, 0))
-        if total + qty >= 10**15:
+        if total + qty > MAX_QTY:
             errors.append([filename, title, row, 'Qty', 'Combined batch quantity exceeds Excel integer precision'])
         totals[key] = (original, total + qty)
     if not used:

@@ -13,6 +13,11 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 
+# The PO upload and the screen share Excel's exact whole-quantity range.
+MAX_QTY = 10**15 - 1
+FULL_REQUIRED = 'Full quantity required at or below Minimum ASN Qty'
+
+
 @dataclass(frozen=True)
 class Demand:
     po: str
@@ -36,6 +41,22 @@ def item_key(name):
     return ' '.join(name.split()).casefold()
 
 
+def _minimum_asn_qty(form):
+    value = str(form.get('minimum_asn_qty', '')).strip()
+    if hasattr(form, 'getlist') and len(form.getlist('minimum_asn_qty')) > 1:
+        raise ValueError('Enter Minimum ASN Qty only once.')
+    if not value:
+        return 0
+    # Accept plain digits or correctly grouped thousands. Do not silently
+    # round decimals, strip signs, or turn malformed input into a blank.
+    if not re.fullmatch(r'[0-9]+|[1-9][0-9]{0,2}(?:,[0-9]{3})+', value):
+        raise ValueError('Minimum ASN Qty must be a whole number of PCS. Leave blank or enter 0 to disable it.')
+    digits = value.replace(',', '').lstrip('0') or '0'
+    if len(digits) > len(str(MAX_QTY)):
+        raise ValueError(f'Minimum ASN Qty cannot exceed {MAX_QTY:,} PCS.')
+    return int(digits)
+
+
 def settings(form):
     values = []
     for key, label, fallback in (('coverage', 'Minimum PO Coverage', 0),
@@ -47,7 +68,7 @@ def settings(form):
         values.append(Fraction(text) / 100)
     if values[1] < values[0]:
         raise ValueError('Stock Distribution must be equal to or greater than Minimum PO Coverage.')
-    return values
+    return (*values, _minimum_asn_qty(form))
 
 
 class Report:
@@ -153,7 +174,7 @@ def _share(lines, stock, funded, minimum):
 
 
 def plan(demand, stock, today, options):
-    coverage, distribution, cutoff = options
+    coverage, distribution, cutoff, threshold = options
     sharing = 0 < distribution < 1
     inventory = defaultdict(deque)
     available = defaultdict(int)
@@ -176,7 +197,10 @@ def plan(demand, stock, today, options):
 
     picks = defaultdict(dict)
     funded = defaultdict(int)
-    minimum = {line: ceil(coverage * line.qty) for line in demand}
+    # Classify each original line once, before either pass or any GL split.
+    # Zero distribution still means no allocation, even on a small line.
+    full = {line for line in demand if 0 < line.qty <= threshold} if threshold and distribution else set()
+    minimum = {line: line.qty if line in full else ceil(coverage * line.qty) for line in demand}
 
     def take(line, quantity):
         key = item_key(line.name)
@@ -193,12 +217,18 @@ def plan(demand, stock, today, options):
 
     ordered = sorted(demand, key=lambda row: row.priority)
     skipped = {}
+    eligible_at_turn = {}
     for line in ordered:
         key = item_key(line.name)
-        target = floor(distribution * line.qty)
+        target = line.qty if line in full else floor(distribution * line.qty)
         proposed = min(target, available[key])
         if proposed and proposed >= minimum[line]:
             take(line, proposed)
+        elif line in full:
+            # No partial pick and no change to the FEFO queue. Later lines
+            # may use this balance, so retain the value seen at this turn.
+            eligible_at_turn[line] = available[key]
+            skipped[line] = FULL_REQUIRED
         elif key not in stock_names:
             skipped[line] = 'No matching stock item'
         elif distribution == 0:
@@ -213,7 +243,8 @@ def plan(demand, stock, today, options):
     if sharing:
         extras = {}
         for key, lines in by_item.items():
-            extras.update(_share(lines, available[key], funded, minimum))
+            participants = (line for line in lines if line not in full)
+            extras.update(_share(participants, available[key], funded, minimum))
         # Only after all quotas are fixed does priority matter for batch selection.
         for line in ordered:
             if extras.get(line):
@@ -229,7 +260,10 @@ def plan(demand, stock, today, options):
             reason = skipped.get(line, 'Insufficient eligible stock')
             if line in skipped and qty:
                 reason += f'. Area sharing supplied {qty}.'
-            notes.append([line.po, line.line, line.name, line.qty, line.qty - qty, reason])
+            note = [line.po, line.line, line.name, line.qty, line.qty - qty, reason]
+            if line in eligible_at_turn:
+                note.append(eligible_at_turn[line])
+            notes.append(note)
         if not qty:
             continue
         rows = [(s, n, life[s]) for s, n in picks[line].items()]

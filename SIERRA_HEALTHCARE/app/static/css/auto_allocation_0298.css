@@ -28,6 +28,14 @@ dialog.aa298.aa-dialog{border:1px solid #d1e1e2;border-radius:15px;padding:0;max
 .aa298 .aa-excel-panel .aa-upload-pick{flex:0 0 auto}
 .aa298 .aa-excel-name{overflow-wrap:anywhere;font-size:13px;min-width:7rem}
 .aa298 .aa-excel-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:18px}
+.aa298 .aa-excel-settings{grid-template-columns:repeat(4,minmax(0,1fr))}
+.aa298 .aa-excel-pieces{position:relative}
+.aa298 .aa-excel-pieces input{padding-inline-end:50px;font-variant-numeric:tabular-nums}
+.aa298 #aa298ExcelUnit{position:absolute;inset-inline-end:12px;top:50%;transform:translateY(-50%);color:var(--aa-teal-dark);font-weight:650;font-size:12px;pointer-events:none}
+.aa298 .aa-excel-pieces input[aria-invalid=true]{border-color:var(--aa-red)}
+.aa298 .aa-help.aa-excel-error{color:var(--aa-red);font-weight:600}
+.aa298 .aa-excel-eligible{margin-top:3px;color:var(--aa-teal-dark);font-weight:600;font-size:12px}
+@media(max-width:1080px){.aa298 .aa-excel-settings{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .aa298 .aa-excel-mapping{padding-top:16px}
 .aa298 .aa-excel-mapping .aa-excel-fields{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-top:10px}
 .aa298 .aa-excel-panel .aa-card-foot,.aa298 #aa298ExcelResults .aa-card-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}

@@ -1,3 +1,9 @@
+# APEX GEN2 0365 · Minimum ASN Qty in the Healthcare Excel planner
+
+[0365 instructions and verification](docs/RELEASE_0365.md) cover the two Excel templates and the optional full-line rule in **Operations → Auto Allocation → Allocation method → Excel**. Existing deployments keep the Stage 2 DigitalOcean configuration, PRE_DEPLOY job, separate databases and current keys. There is no schema change from 0364.
+
+## Previous release · 0364
+
 # APEX GEN2 0364 · Healthcare ASN allocation in Excel
 
 [0364 release and verification](docs/RELEASE_0364.md) covers the two-workbook planner in **Operations → Auto Allocation → Allocation method → Excel**. It produces a planning report without changing live demand, bookings or inventory. Continue with the current Stage 2 DigitalOcean App Spec, database pair, signing keys and PRE_DEPLOY job. Both schemas are unchanged from 0363.

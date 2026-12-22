@@ -120,7 +120,8 @@
   const excelOptions = [
     ['coverage','Minimum PO Coverage','Any positive quantity','Skip a line if its combined allocation falls below this share.'],
     ['distribution','Stock Distribution','100% of requested qty','Between 0% and 100%, enter Area for each PO line. Excess stock is shared by remaining demand.'],
-    ['shelf','Minimum Shelf Life','All unexpired batches','Include batches that meet or exceed the selected percentage.']
+    ['shelf','Minimum Shelf Life','All unexpired batches','Include batches that meet or exceed the selected percentage.'],
+    ['minimum_asn_qty','Minimum ASN Qty','','Fill lines at or below this quantity in full or skip them. Only larger lines use percentage distribution.']
   ];
   const emptyExcel = () => ({files:{}, values:{}, mappings:{}, result:null, page:0});
   let excel = emptyExcel();
@@ -145,6 +146,42 @@
           <option value="">Choose column</option>${Object.entries(m.titles).map(([col,title])=>`<option value="${esc(col)}"${m.columns[field]===col?' selected':''}>${esc(title)}</option>`).join('')}</select></div>`;
       }).join('')}</div></div>`;
   }
+  function minimumQtyError(value) {
+    const text=String(value??'').trim();
+    if(!text)return '';
+    if(!/^(?:[0-9]+|[1-9][0-9]{0,2}(?:,[0-9]{3})+)$/.test(text))
+      return 'Enter a whole number of PCS. Leave blank or enter 0 to disable this rule.';
+    return text.replaceAll(',','').replace(/^0+/,'').length>15
+      ? 'Minimum ASN Qty cannot exceed 999,999,999,999,999 PCS.' : '';
+  }
+  function checkExcelMinimum() {
+    const field=$('aa298Excel_minimum_asn_qty'), error=$('aa298ExcelMinimumError');
+    const message=minimumQtyError(field.value);
+    error.hidden=!message;
+    error.textContent=message;
+    field.setAttribute('aria-invalid',String(!!message));
+    return !message;
+  }
+  function excelField([key,label,placeholder,hint]) {
+    const id='aa298Excel_'+key, value=excel.values[key]??'';
+    if(key==='minimum_asn_qty') {
+      const problem=minimumQtyError(value);
+      return `<div class="aa-field">
+        <label for="${id}">${label}</label>
+        <div class="aa-excel-pieces">
+          <input type="text" inputmode="numeric" autocomplete="off" id="${id}" data-excel-value="${key}"
+            value="${esc(value)}" aria-invalid="${!!problem}" aria-describedby="aa298ExcelUnit aa298ExcelMinimumHelp aa298ExcelMinimumError">
+          <span id="aa298ExcelUnit">PCS</span>
+        </div>
+        <span class="aa-help aa-excel-error" id="aa298ExcelMinimumError" role="alert"${problem?'':' hidden'}>${esc(problem)}</span>
+        <span class="aa-help" id="aa298ExcelMinimumHelp">${hint}</span>
+      </div>`;
+    }
+    return `<div class="aa-field">
+      <label for="${id}">${label} (%)</label>
+      <input type="text" inputmode="decimal" autocomplete="off" id="${id}" data-excel-value="${key}" value="${esc(value)}" placeholder="${placeholder}" maxlength="40">
+      <span class="aa-help">${hint}</span></div>`;
+  }
   function excelResults() {
     const r=excel.result;
     if(!r)return '';
@@ -155,7 +192,11 @@
       ${errors?'':`<p class="aa-sub">${date(r.date)} · Riyadh · Your two-sheet download has started.</p>`}</div>
       ${errors?'':`<div class="aa-selection-summary"><span><b>${num(r.groups)}</b> ASN groups</span><span><b>${num(r.allocated)}</b> allocated</span><span><b>${num(r.unfilled)}</b> unfilled</span></div>`}</div>
       ${rows.length?`<div class="aa-table-wrap aa-validation-wrap"><table class="aa-table" id="aa298ValidationTable"><thead><tr>${headings.map(h=>`<th>${h}</th>`).join('')}</tr></thead>
-      <tbody>${rows.slice(start,start+25).map((row,i)=>`<tr id="aa298ValidationRow_${start+i+1}">${row.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <tbody>${rows.slice(start,start+25).map((row,i)=>`<tr id="aa298ValidationRow_${start+i+1}">${headings.map((_,column)=>{
+        const detail=!errors&&column===5&&row[6]!=null
+          ? `<div class="aa-excel-eligible">Eligible Qty at this turn · ${num(row[6])} PCS</div>` : '';
+        return `<td>${esc(row[column])}${detail}</td>`;
+      }).join('')}</tr>`).join('')}</tbody></table></div>
       <div class="aa-card-foot"><span>${num(start+1)}–${num(Math.min(start+25,rows.length))} of ${num(rows.length)} ${errors?'issues':'allocation notes'}</span>
       ${rows.length>25?`<div class="aa-button-row"><button type="button" class="aa-btn aa-small" id="aa298ExcelPrevious" data-action="excel-prev"${disabled(!start)}>Previous</button>
       <button type="button" class="aa-btn aa-small" id="aa298ExcelNext" data-action="excel-next"${disabled(start+25>=rows.length)}>Next</button></div>`:''}</div>`:
@@ -168,10 +209,7 @@
       <span class="aa-badge aa-success">Planning only</span></div>
       <div class="aa-card-body"><div class="aa-method-grid">${excelFiles.map(fileCard).join('')}</div>
       ${excelFiles.map(mappingCard).join('')}
-      <div class="aa-excel-fields">${excelOptions.map(([key,label,placeholder,hint])=>`<div class="aa-field">
-      <label for="aa298Excel_${key}">${label} (%)</label>
-      <input type="text" inputmode="decimal" autocomplete="off" id="aa298Excel_${key}" data-excel-value="${key}" value="${esc(excel.values[key])}" placeholder="${placeholder}" maxlength="40">
-      <span class="aa-help">${hint}</span></div>`).join('')}</div></div>
+      <div class="aa-excel-fields aa-excel-settings">${excelOptions.map(excelField).join('')}</div></div>
       <div class="aa-card-foot"><span class="aa-help">Optional settings · Priority 1 first · Earliest expiry first</span>
       <div class="aa-button-row"><button type="button" id="aa298ExcelReset" class="aa-btn" data-action="excel-reset">Reset</button>
       <button type="button" id="aa298ToExcelRules" class="aa-btn aa-primary" data-action="excel-allocate"${disabled(!edit()||!excel.files.po||!excel.files.stock)}>${icon('download','small')}Allocate</button></div></div></section>
@@ -185,6 +223,7 @@
   }
   async function allocateExcel() {
     if(!edit()||S.method!=='excel'||S.view!=='new'||S.mutation)return;
+    if(!checkExcelMinimum()){$('aa298Excel_minimum_asn_qty').focus();return;}
     clearExcelResults();
     const form=new FormData(), active=excel;
     for(const [key] of excelFiles) {
@@ -394,7 +433,7 @@
   }
   function closeDialog(){const d=$('aa298Dialog');if(d.open)d.close();S.modal=null;const origin=S.origin;S.origin=null;if(origin?.isConnected)origin.focus();}
   function rulesHelp() {
-    openDialog('help','How allocation works',`<p class="aa-sub">Both methods use the earliest-expiring eligible batches first.</p><h3 class="aa-top-gap">Choose POs</h3><p class="aa-help">Filter open demand, select matching items and POs, then set rules, item limits and area priority. The first pass follows area priority and the earliest schedules within each area. The second pass follows earliest due dates across all selected areas.</p><div class="aa-dialog-info">The first-pass target is the largest of the coverage gap, the initial distribution quantity and full remaining quantity for an eligible small line. It is capped at operational remaining demand, available stock and the item limit.</div><h3 class="aa-top-gap">Excel</h3><p class="aa-help">Upload demand and stock with the full item names. Use Excel dates or DD-MM-YYYY. Lower priority numbers come first. Ties follow file order. Each line can draw from multiple batches. Blank settings allow partial fills up to the full request from all unexpired batches.</p><p class="aa-help">Stock Distribution sets the first target for each line. Leave blank or use 100% for priority only. Use 0% to allocate nothing. For a percentage between 0 and 100, include Area on every positive PO line. Remaining stock covers the same share of each area’s unmet demand for that item. Each area’s share is split proportionally among its lines. Whole-piece ties follow the order in your file.</p><p class="aa-help">Mixed lines split when the batches with at least 66% shelf life supply both 100 pieces and 30% of the allocation. Otherwise the entire mixed group needs a GL. Allocate downloads a report only. It creates no bookings, stock movements or letters.</p><h3 class="aa-top-gap">Save and confirm · Choose POs</h3><p class="aa-help">Saving keeps a pending plan. Set each line’s ASN choice and future delivery date in Saved Allocations. Confirming a line rechecks current demand and stock, then creates its booking and reservation. Removed and confirmed lines remain in history and the full Excel report.</p>`);
+    openDialog('help','How allocation works',`<p class="aa-sub">Both methods use the earliest-expiring eligible batches first.</p><h3 class="aa-top-gap">Choose POs</h3><p class="aa-help">Filter open demand, select matching items and POs, then set rules, item limits and area priority. The first pass follows area priority and the earliest schedules within each area. The second pass follows earliest due dates across all selected areas.</p><div class="aa-dialog-info">The first-pass target is the largest of the coverage gap, the initial distribution quantity and full remaining quantity for an eligible small line. It is capped at operational remaining demand, available stock and the item limit.</div><h3 class="aa-top-gap">Excel</h3><p class="aa-help">Upload demand and stock with the full item names. Use Excel dates or DD-MM-YYYY. Lower priority numbers come first. Ties follow file order. Each line can draw from multiple batches. Blank settings allow partial fills up to the full request from all unexpired batches.</p><p class="aa-help">Minimum ASN Qty applies to the original quantity on each PO line. At or below the entered quantity, the entire line must be available or it is skipped. Only larger lines use percentage distribution and share excess stock. Leave blank or enter 0 to disable this rule. A GL split may still produce a smaller ASN.</p><p class="aa-help">Stock Distribution sets the first target for eligible lines. Leave blank or use 100% for priority only. Use 0% to allocate nothing. For a percentage between 0 and 100, include Area on every positive PO line. Remaining stock covers the same share of each area’s unmet demand for that item. Each area’s share is split proportionally among its lines. Whole-piece ties follow the order in your file.</p><p class="aa-help">Mixed lines split when the batches with at least 66% shelf life supply both 100 pieces and 30% of the allocation. Otherwise the entire mixed group needs a GL. Allocate downloads a report only. It creates no bookings, stock movements or letters.</p><h3 class="aa-top-gap">Save and confirm · Choose POs</h3><p class="aa-help">Saving keeps a pending plan. Set each line’s ASN choice and future delivery date in Saved Allocations. Confirming a line rechecks current demand and stock, then creates its booking and reservation. Removed and confirmed lines remain in history and the full Excel report.</p>`);
   }
   function saveDialog() {
     if(!canSave())return;openDialog('save','Save allocation',`<p class="aa-sub">Save ${num(plan().pending_count)} positively allocated PO lines and their batches. Zero-quantity lines remain in review history only.</p><div class="aa-field aa-top-gap"><label for="aa298PlanName">Allocation name</label><input id="aa298PlanName" type="text" maxlength="100" value="${esc(plan()?.name||'')}" placeholder="Enter a name for this allocation" required autofocus></div><div class="aa-dialog-info">Saving does not book the lines. Configure ASN and delivery dates in Saved Allocations, then confirm the lines when ready.</div>`,`<button type="button" class="aa-btn" data-action="close-dialog">Cancel</button><button type="button" class="aa-btn aa-primary" id="aa298SaveConfirm" data-action="save-confirm">${icon('save','small')}Save pending plan</button>`);
@@ -557,6 +596,7 @@
         }
       }
       excel.values[target.dataset.excelValue]=target.value;
+      if(target.dataset.excelValue==='minimum_asn_qty')checkExcelMinimum();
       clearExcelResults();return;
     }
     if(target.id==='aa298ResultSearch')rememberResultDraft();
