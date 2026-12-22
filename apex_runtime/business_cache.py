@@ -650,7 +650,7 @@ def install(app, db, namespace, workspace):
                         catalog=registry()['workspaces'][workspace]
                         allowed=set(policy['fields']) if 'fields' in policy else set(catalog['common_fields'])|set(catalog['fields'][policy['fields_profile']])
                         if policy['endpoint']=='items.item_details':
-                            allowed.update(('stock_uom','stock_label','stock_confirmed','factory_order_uom','catalog_product'))
+                            allowed.update(('item_version','stock_uom','stock_label','stock_confirmed','factory_order_uom','catalog_product'))
                         payload=_safe_json(response.get_json(),allowed)
                         if isinstance(payload,dict) and payload.get('ok') is False:
                             return response

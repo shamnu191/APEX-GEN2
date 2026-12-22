@@ -22,8 +22,12 @@ def _sources(user, ids, lock):
     allowed = getattr(user,'warehouse_ids',None)
     source=eligible_sources(None,sorted(ids)).where(item_cost_visibility_predicate(user)).add_columns(
         InventoryReceipt.stock_uom.label('receipt_unit'),Item.stock_uom.label('item_unit')).subquery()
-    for row in db.session.execute(select(source).order_by(*source_order(source.c))).mappings():
-        if (row['receipt_unit'] or row['item_unit'] or 'H87')!=(row['item_unit'] or 'H87'):
+    from ..items.excel_units import valid_labels
+    rows = db.session.execute(select(source).order_by(*source_order(source.c))).mappings().all()
+    aliases = valid_labels({(r['item_id'], r['receipt_unit'], r['item_unit']) for r in rows})
+    for row in rows:
+        if ((row['receipt_unit'] or row['item_unit'] or 'H87') != (row['item_unit'] or 'H87')
+                and (row['item_id'], row['receipt_unit'], row['item_unit']) not in aliases):
             continue
         if allowed is not None and row['warehouse_id'] not in allowed:
             continue

@@ -153,7 +153,7 @@
       <button type="submit" name="edit" id="ds-edit" value="1" class="btn btn-secondary">Edit</button>
     </form>
   {% elif mode=='detail' %}
-    <p class="wf-note"><strong>{{ record.reference }}</strong> · {{ record.kind|title }} · {{ record.qty }} {{ record.uom }}
+    <p class="wf-note"><strong>{{ record.reference }}</strong> · {{ record.kind|title }} · {{ record.qty }} {{ current.unit if current and current.unit else record.uom }}
       <span class="wf-badge" data-status="{{ labels[record.status] }}">{{ labels[record.status] }}</span></p>
     <p class="wf-note">Requested by {{ users[record.requested_by] }} · {{ stamp(record.created_at) }}
       {% if record.serial_number %} · Destruction Form Serial Number <strong>{{ record.serial_number }}</strong>{% endif %}

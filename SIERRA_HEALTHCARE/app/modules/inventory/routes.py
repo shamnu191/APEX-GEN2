@@ -193,7 +193,7 @@ def _receipt_payload(receipt: InventoryReceipt, *, can_edit: bool, snapshot: dic
         "inventory_ref": receipt.display_reference,
         "item_id": receipt.item_id,
         "item_code": receipt.item.item_code,
-        "item_name": receipt.item.item_name, "stock_uom":receipt.stock_uom or receipt.item.stock_uom,
+        "item_name": receipt.item.item_name, "stock_uom":receipt.item.stock_uom or receipt.stock_uom,
         "batch": receipt.batch,
         "received_qty": str(received_qty),
         "transferred_out_qty": transferred_out_qty,

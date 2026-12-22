@@ -488,8 +488,20 @@ def receive(event,signature):
         raise ValueError('Unknown Healthcare catalog version.')
     if version!=4: _validate_records(event['records'],legacy=version<3)
     session.info['integration_suppress']=True
+    receipt = None
     if version==4:
         _sync_raw(peer,revision,event['records'])
+        # Keep signed proof with this exact source revision. Never assign a
+        # new manufacturing unit to an already configured Life material.
+        proof = {}
+        for row in event['records']:
+            prior = row.get('corrected_labels')
+            if row.get('eligible') and row.get('unit') and prior:
+                if not isinstance(prior, list) or not all(isinstance(v, str) and v for v in prior):
+                    raise ValueError('Invalid raw label history.')
+                proof[str(int(row['id']))] = [row['unit'], prior]
+        if proof:
+            receipt = {'stock_labels': proof}
     elif version==3:
         _sync(peer,revision,event['records'])
     else:
@@ -500,7 +512,7 @@ def receive(event,signature):
             entity_type='flow_catalog_state',summary='Legacy product page retained pending authenticated refresh.',
             metadata=dict(source=peer,revision=str(revision),event=event_id))
     session.add(IntercompanyInbox(source_instance=peer,event_id=event_id,stream=stream,
-                                  revision=revision,payload_sha256=digest))
+                                  revision=revision,payload_sha256=digest,result_payload=receipt))
     session.commit()
     return {'status':'delivered','event_id':event_id}
 

@@ -106,7 +106,7 @@ def placement_details(lines, *, life=False, factory_refs=None, factory_units=Non
             label = 'Sierra Life'
             supplier_name = supplier_name or 'Sierra Life'
         unit = ((factory_units or {}).get(line.id) or line.item.uom_display) if life else (
-            line.stock_uom or line.item.stock_uom or 'UOM pending')
+            line.item.stock_uom or line.stock_uom or 'UOM pending')
         info = dict(source=label, supplier=supplier_name,
                     supplier_ref=(order and order.supplier_reference) or '',
                     po_ref=(order and order.po_ref) or '', shipment_ref=(ship and ship.shipment_ref) or '',

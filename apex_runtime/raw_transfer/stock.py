@@ -3,6 +3,40 @@ from sqlalchemy import select, func, or_
 from .exchange import Local, require, number, wire
 
 
+def current_labels(w, rows):
+    """Project confirmed Healthcare labels onto active demand, never onto saved documents.
+
+    Healthcare uses the local review ledger. Life requires a signed receipt
+    on the exact peer, item, catalog stream, revision and unit of its raw link.
+    The local manufacturing unit and conversion checks remain independent.
+    """
+    active = [r for r in rows if r.get('dispatched', 0) < r['qty']
+              or r['received'] + r['missing'] < r.get('dispatched', 0)]
+    ids = sorted({r['healthcare_item_id'] for r in active})
+    if not ids:
+        return {}
+    if not w.life:
+        proof = w.mod('modules.items.excel_units').label_history(w.db, ids)
+    else:
+        proof = {}
+        peer = w.pair()['healthcare']
+        for saved in w.rows("""SELECT m.healthcare_item_id, m.unit_code,
+                b.result_payload->'stock_labels'->CAST(m.healthcare_item_id AS text) AS evidence
+            FROM raw_links m JOIN intercompany_inbox b
+              ON b.source_instance=m.healthcare_instance AND b.revision=m.source_revision
+              AND b.stream=:stream
+            WHERE m.healthcare_instance=:peer AND m.healthcare_item_id=ANY(:ids)
+              AND b.result_payload ? 'stock_labels'""", peer=peer, stream=f"{peer}:finished-products", ids=ids):
+            attested = saved['evidence']
+            if attested and attested[0] == saved['unit_code']:
+                proof[saved['healthcare_item_id']] = attested
+    for row in active:
+        target, previous = proof.get(row['healthcare_item_id'], (None, ()))
+        if row['unit_code'] in previous:
+            row['unit_code'] = target
+    return proof
+
+
 def conversion(source,target):
     from decimal import Decimal
     if source==target and source and source!='PENDING':
@@ -99,6 +133,7 @@ def read_service(here, operation, payload):
     require(r['healthcare_instance'] == pair['healthcare'] and r['life_instance'] == pair['life'],
             'The request belongs to another pair.')
     lines = w.rows('SELECT * FROM raw_lines WHERE request_id=:rid', rid=rid)
+    current_labels(w, lines)
     current = links(w, [x['healthcare_item_id'] for x in lines])
     return dict(pair=pair, rows={str(x['life_line_id']): str(m['life_item_id']) for x in lines
         if (m := current.get(x['healthcare_item_id'])) and m['unit_code'] == x['unit_code']})

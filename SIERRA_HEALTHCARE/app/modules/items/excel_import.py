@@ -153,6 +153,7 @@ class Catalog:
             actor_id = current_user.id
         self.actor_id = actor_id
         actor = db.session.get(User, actor_id) if actor_id else None
+        self.actor = actor
         self.cost_access = bool(actor and delivery_cost_allowed(actor))
         self.items = _load_items(rows, lock)
         self.by_key = {k: {getattr(x, k): x for x in self.items.values()} for k in _IDENTIFIERS}
@@ -339,11 +340,12 @@ def compare(rows, *, actor_id=None, lock=False):
     targets = {p.item.id: p.item.stock_uom for p in plans
                if p.item and not p.errors and p.item.stock_uom != p.values['stock_uom']}
     usage = units.impact(targets, lock=lock)
+    scope = units.visible_scope(context.actor) if targets else None
     for p in plans:
         if p.item and not p.errors and p.item.id in targets:
             p.usage = usage[p.item.id]
             try:
-                p.review, p.notice = units.review_unit(p.item, p.values['stock_uom'], p.usage, context.custom)
+                p.review, p.notice = units.review_unit(p.item, p.values['stock_uom'], p.usage, context.custom, scope)
             except ValueError as exc:
                 p.errors.append(f'Stock UOM — {exc}')
     return ImportPreview(tuple(p.describe(context) for p in plans)), (plans, context)
@@ -360,21 +362,14 @@ def _unit_evidence(plans, actor_id, reason):
         # spreadsheet omission never opts the item into a new default unit.
         preserve = (item.item_type_id != p.values['item_type_id'] and item.stock_uom == unit
                     and not item.stock_confirmed)
-        if not preserve and (not item.stock_uom or item.stock_uom == unit):
+        if not preserve and not p.review:
             continue
-        evidence = dict(decision='preserve' if preserve else 'reviewed', row=p.raw['excel_row'],
-                        confirmed_before=item.stock_confirmed, review_required=p.review,
-                        usage=p.usage, notice=p.notice)
-        pending.append(dict(item=item.id, actor=actor_id, old=item.stock_uom, new=unit,
-                            reason=reason, evidence=json.dumps(evidence)))
-    if pending:
-        db.session.execute(text("""INSERT INTO item_stock_unit_reviews
-            (item_id,actor_id,transaction_id,old_unit,new_unit,reason,evidence,reviewed_at)
-            VALUES(:item,:actor,txid_current(),:old,:new,:reason,CAST(:evidence AS json),clock_timestamp())"""), pending)
-    return [r['item'] for r in pending]
+        pending.append(units.review_record(item, unit, actor_id, p.usage, row=p.raw['excel_row'],
+                                           preserve=preserve, reason=reason))
+    return units.record_reviews(pending)
 
 
-def _store(plans, context, reason, unit_checks):
+def _store(plans, context, reason):
     actor_id = context.actor_id
     new_count = sum(p.item is None for p in plans)
     refs = iter(reserve_serial_references('ITM', new_count, pad=6) if new_count else ())
@@ -401,21 +396,17 @@ def _store(plans, context, reason, unit_checks):
             if 'item_type_id' in changes:
                 item.item_type = kind.code
             item.updated_by, item.updated_at = actor_id, utcnow()
-            audit.update(changes=changes, changed_fields=list(changes), edit_reason=reason)
-            if 'stock_uom' in changes:
-                audit.update(unit_review=p.raw['excel_row'] in unit_checks, unit_decision=p.notice,
-                             stock_impact=p.usage)
+            unit_only = p.review and not (changes.keys() - {'stock_uom','stock_confirmed'})
+            audit.update(changes=changes, changed_fields=list(changes),
+                         edit_reason=units.AUTO_REASON if unit_only else reason)
+            if p.review:
+                audit.update(unit_review=True, stock_reason=units.AUTO_REASON, quantities_unchanged=True)
             action = 'item_edited'
         saved.append(item)
         events.append((item, action, audit))
 
     db.session.flush()
-    if pending:
-        applied = db.session.scalar(text("""SELECT count(*) FROM item_stock_unit_reviews
-            WHERE transaction_id=txid_current() AND item_id=ANY(:ids) AND applied_at IS NOT NULL"""),
-            dict(ids=pending))
-        if applied != len(pending):
-            raise ItemValidationError('Stock UOM review was not applied. No item changes were saved.')
+    units.verify_reviews(pending)
     for item, action, audit in events:
         verb = 'created' if action == 'item_imported' else 'updated'
         add_audit_event(module='items', action=action, entity_type='item', entity_id=item.id,
@@ -436,7 +427,7 @@ def _store(plans, context, reason, unit_checks):
     return saved
 
 
-def apply_review(rows, actor_id, reason, unit_reviews, token):
+def apply_review(rows, actor_id, reason, stock_action, token):
     try:
         selected = [r for r in rows if r.get('status') in ('new', 'updated') and not r.get('errors')]
         if not selected:
@@ -449,20 +440,23 @@ def apply_review(rows, actor_id, reason, unit_reviews, token):
                                dict(key='items.excel.' + token))
         _require_factory_editor(actor_id)
         review, (plans, context) = compare([r['submitted'] for r in selected], actor_id=actor_id, lock=True)
-        checks = {int(n) for n in (unit_reviews or ()) if re.fullmatch('[0-9]{1,8}', str(n))}
+        if stock_action and stock_action != units.CONFIRM:
+            raise ItemValidationError('This import cannot convert quantities.')
         for expected, current in zip(selected, review.rows, strict=True):
             if (not current.valid or current.status != expected['status']
                     or not hmac.compare_digest(expected['snapshot'], current.snapshot)):
                 why = current.errors[0] if current.errors else 'The item, identifier or reviewed values changed.'
                 raise ItemValidationError(f'Excel row {current.excel_row} — {why} Upload again for a fresh review.')
-            if current.review and current.excel_row not in checks:
+            if current.review and stock_action != units.CONFIRM:
                 raise ItemValidationError(f'Excel row {current.excel_row} — Confirm the Stock UOM review.')
-        if review.count('updated'):
+        if review.requires_reason:
             try:
                 reason = normalize_reason(reason, label='Reason for Edit')
             except ChangeReasonError as exc:
                 raise ItemValidationError(str(exc)) from None
-        return _store(plans, context, reason, checks)
+        else:
+            reason = units.AUTO_REASON if review.unit_reviews else None
+        return _store(plans, context, reason)
     except IntegrityError as exc:
         db.session.rollback()
         raise _friendly_integrity_error(exc) from None

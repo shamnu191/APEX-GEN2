@@ -52,6 +52,7 @@ def history(w, owners, term, offset, size, rid=None):
     by_id = {r['id']: dict(r, lines=[], dispatches=[]) for r in records}
     ids = list(by_id)
     lines = w.rows('SELECT * FROM raw_lines WHERE request_id=ANY(:ids) ORDER BY id', ids=ids)
+    stock.current_labels(w, lines)
     for line in lines:
         by_id[line['request_id']]['lines'].append(line)
     if w.life:
@@ -267,6 +268,7 @@ def install(app, workspace):
             lots = w.rows("""SELECT t.*,l.healthcare_item_id,l.item_name,l.item_code,l.unit_code,i.item_name AS life_name,
                 t.qty-t.received-t.missing AS open_qty FROM raw_lots t JOIN raw_lines l ON l.id=t.line_id
                 JOIN items i ON i.id=t.life_item_id WHERE t.dispatch_id=:id ORDER BY t.id""", id=dispatch_id)
+            stock.current_labels(w, (t for t in lots if t['open_qty'] > 0))
             mappings=stock.links(w,[t['healthcare_item_id'] for t in lots])
             for t in lots:
                 entry=mappings.get(t['healthcare_item_id'])

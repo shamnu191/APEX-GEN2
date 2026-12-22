@@ -2,7 +2,7 @@
 <span>Stock UOM</span>
 <select id="stockUnit" aria-label="Stock UOM" {% if modal %}disabled{% endif %}>
 <option value="">Choose unit</option>
-{% for code,entry in stock_common %}<option value="{{code}}">{{entry[0]}} [{{code}}]</option>{% endfor %}
+{% for code,entry in stock_common %}<option value="{{code}}">{{entry}}</option>{% endfor %}
 <option value="?">Search catalog…</option>
 <option value="+">Custom…</option>
 </select>

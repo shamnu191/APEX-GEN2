@@ -290,11 +290,16 @@ def _stock(user, b, lock, extra):
     query = select(src).order_by(*source_order(src.c))
     if lock:
         query = query.where(src.c.allocation_id.in_(ids))
-    for record in db.session.execute(query).mappings():
+    from ..items.excel_units import valid_labels
+    source_rows = db.session.execute(query).mappings().all()
+    current_unit = b.operations_entry.item.stock_uom or 'H87'
+    aliases = valid_labels({(b.item_id, r['receipt_unit'], current_unit) for r in source_rows})
+    for record in source_rows:
         aid = int(record['allocation_id'])
         if allowed is not None and record['warehouse_id'] not in allowed:
             continue
-        if ((record['receipt_unit'] or b.operations_entry.item.stock_uom or 'H87') != (b.operations_entry.item.stock_uom or 'H87')
+        if (((record['receipt_unit'] or current_unit) != current_unit and
+             (b.item_id, record['receipt_unit'], current_unit) not in aliases)
                 or (b.delivery_date and record['exp_date'] < b.delivery_date)):
             continue
         old = remaining_allocation(current[aid]) if aid in current else 0

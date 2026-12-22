@@ -24,7 +24,7 @@ class WorkflowProvider:
         item=getattr(row,'item',None)
         if hasattr(item,'stock_uom'):
             from apex_runtime.stock_units import label
-            return label(getattr(row,'stock_uom',None) or item.stock_uom)
+            return label(item.stock_uom or getattr(row,'stock_uom',None))
         return getattr(row,'celiac_uom',None) or getattr(row,'uom',None) or getattr(item,'uom',None) or getattr(item,'unit',None) or 'PCS'
     def actor(self, identity):
         if not identity:return None
@@ -601,7 +601,7 @@ class WorkflowProvider:
             po = ((r.shipment_line and r.shipment_line.purchase_order_id)
                   or (r.warehouse_receipt and r.warehouse_receipt.purchase_order_id)
                   or r.receipt.purchase_order_id)
-            unit = unit_label(r.stock_uom or r.item.stock_uom or 'UOM pending')
+            unit = unit_label(r.item.stock_uom or r.stock_uom or 'UOM pending')
         if r.receipt.source_type in ('PURCHASE', 'RAW_TRANSFER', 'FACTORY'):
             lookup = self.mod('modules.inventory.services').unallocated_placement_state_for_batches
             balances = lookup([b.id for b in r.batches if b.inventory_receipt_id],

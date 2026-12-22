@@ -633,6 +633,17 @@ def _shipment_steps(shipment: Shipment, activities: list[ShipmentActivity]) -> l
     ]
 
 
+def _open_stock_unit(line, status=None):
+    # The order line retains its original snapshot. Active quantities follow the item.
+    from apex_runtime.stock_units import label
+    if status in ('CANCELLED', 'RECEIVED_IN_WAREHOUSE'):
+        unit = line.stock_uom
+    else:
+        unit = line.item.stock_uom or line.stock_uom
+    readable = {'KGM': 'kg', 'KGS': 'kg/s'}.get(unit)
+    return dict(stock_uom=unit, stock_unit=readable or (label(unit) if unit else ''))
+
+
 def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> dict:
     state = supplier_review_state(po.id)
     response = po.supplier_response
@@ -660,7 +671,7 @@ def _supplier_review_payload(po: PurchaseOrder, *, can_edit: bool = False) -> di
             "additional_confirmed_qty": str(progress_row.get("excess_confirmed",0)),
             "confirmation_status": line_confirmation(int(progress_row["remaining_ordered"]), int(progress_row["recorded_approved"]),responded=progress_row["responded"])["status"],
             "confirmation_status_label": line_confirmation(int(progress_row["remaining_ordered"]), int(progress_row["recorded_approved"]),responded=progress_row["responded"])["status_label"],
-            "item_code": line.item.item_code, "item_name": line.item.item_name, "nupco_code": line.item.nupco_code,
+            **_open_stock_unit(line, po.status), "item_code": line.item.item_code, "item_name": line.item.item_name, "nupco_code": line.item.nupco_code,
             "ordered_qty": int(line.ordered_qty),
             "current_qty": int(progress_row["remaining_ordered"]),
             "approved_qty": int(progress_row["approved"]) if progress_row["responded"] else None,
@@ -904,7 +915,7 @@ def _build_po_payload(po: PurchaseOrder, *, can_edit: bool, allow_dispatch_delet
     line_payloads=[]
     for line in lines:
         lp=line_progress[line.id]
-        line_payloads.append({"id":line.id,"id_exact":str(line.id),"comments_text":line_comment_text.get(line.id,""),"item_id":line.item_id,"item_code":line.item.item_code,"item_name":line.item.item_name,"nupco_code":line.item.nupco_code,"manufacturer":po.supplier.name,"ordered_qty":int(line.ordered_qty),"supplier_approved_qty":int(lp["approved"]),"supplier_shortfall_qty":int(lp["shortfall"]),"supplier_excess_confirmed_qty":int(lp.get("excess_confirmed",0)),"cancelled_qty":int(lp["cancelled"]),"remaining_ordered_qty":int(lp["remaining_ordered"]),"effective_qty":int(lp["effective"]),"dispatched_qty":int(lp["dispatched"]),"remaining_dispatch":int(lp["remaining_dispatch"]),"cancellable_qty":int(lp["cancellable"]),
+        line_payloads.append({**_open_stock_unit(line, po.status),"id":line.id,"id_exact":str(line.id),"comments_text":line_comment_text.get(line.id,""),"item_id":line.item_id,"item_code":line.item.item_code,"item_name":line.item.item_name,"nupco_code":line.item.nupco_code,"manufacturer":po.supplier.name,"ordered_qty":int(line.ordered_qty),"supplier_approved_qty":int(lp["approved"]),"supplier_shortfall_qty":int(lp["shortfall"]),"supplier_excess_confirmed_qty":int(lp.get("excess_confirmed",0)),"cancelled_qty":int(lp["cancelled"]),"remaining_ordered_qty":int(lp["remaining_ordered"]),"effective_qty":int(lp["effective"]),"dispatched_qty":int(lp["dispatched"]),"remaining_dispatch":int(lp["remaining_dispatch"]),"cancellable_qty":int(lp["cancellable"]),
             "eligible_outstanding_qty": int(lp["remaining_dispatch"]), "line_number":line.line_number,
             "ordered_qty_exact":str(line.ordered_qty),"supplier_approved_qty_exact":str(lp["approved"]),
             "cancelled_qty_exact":str(lp["cancelled"]),
@@ -960,7 +971,7 @@ def _build_status_payload(po: PurchaseOrder, *, can_request: bool = True) -> dic
     po_comment_text, line_comment_text = comments_by_identity([po.id], line_ids=[line.id for line in lines])
     line_payloads=[]
     for line in lines:
-        lp=line_progress[line.id];line_payloads.append({"id":line.id,"item_code":line.item.item_code,"item_name":line.item.item_name,"nupco_code":line.item.nupco_code,"ordered_qty":int(line.ordered_qty),"supplier_approved_qty":int(lp["approved"]),"supplier_shortfall_qty":int(lp["shortfall"]),"supplier_excess_confirmed_qty":int(lp.get("excess_confirmed",0)),"cancelled_qty":int(lp["cancelled"]),"remaining_ordered_qty":int(lp["remaining_ordered"]),"effective_qty":int(lp["effective"]),"dispatched_qty":int(lp["dispatched"]),"remaining_dispatch":int(lp["remaining_dispatch"]),"cancellable_qty":int(lp["cancellable"])})
+        lp=line_progress[line.id];line_payloads.append({**_open_stock_unit(line, po.status),"id":line.id,"item_code":line.item.item_code,"item_name":line.item.item_name,"nupco_code":line.item.nupco_code,"ordered_qty":int(line.ordered_qty),"supplier_approved_qty":int(lp["approved"]),"supplier_shortfall_qty":int(lp["shortfall"]),"supplier_excess_confirmed_qty":int(lp.get("excess_confirmed",0)),"cancelled_qty":int(lp["cancelled"]),"remaining_ordered_qty":int(lp["remaining_ordered"]),"effective_qty":int(lp["effective"]),"dispatched_qty":int(lp["dispatched"]),"remaining_dispatch":int(lp["remaining_dispatch"]),"cancellable_qty":int(lp["cancellable"])})
     # The requester status view uses the same canonical routing/response fields
     # as Procurement. Previously show_downstream read a missing dictionary key
     # as soon as a response existed, raising HTTP500 for either supplier route.

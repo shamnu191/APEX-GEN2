@@ -116,7 +116,6 @@
     if(supplierIdInput) supplierIdInput.value = item.supplier_id ? String(item.supplier_id) : '';
     if(supplierSearch) supplierSearch.value = item.supplier_name || '';
     selectedSupplierName = item.supplier_name || '';
-    byId('stockUnit')?.restore?.(item);
     if (orderUnit) orderUnit.value = item.factory_order_uom || 'H87';
     showOrderUnit(item.catalog_product);
     setText('modalSupplierEmail', item.supplier_email);
@@ -139,7 +138,7 @@
   }
   function fillItem(item){
     byId('modalItemRef').textContent=item.item_ref||'—'; byId('modalItemCode').value=item.item_code||''; byId('modalNupcoCode').value=item.nupco_code||''; byId('modalItemName').value=item.item_name||'';
-    ensureItemTypeOption(item); if(itemTypeSelect)itemTypeSelect.value=String(item.item_type_id||''); fillSupplier(item);
+    byId('stockUnit')?.restore?.(item); ensureItemTypeOption(item); if(itemTypeSelect)itemTypeSelect.value=String(item.item_type_id||''); fillSupplier(item);
     setText('modalCreated',item.created_at); setText('modalUpdated',item.updated_at); setStatus(Boolean(item.is_active));
     if(dangerZone)dangerZone.hidden=!(item.can_remove&&item.is_active); const removeChoice=removeProductImage?.closest('label'); if(removeChoice)removeChoice.hidden=!item.has_product_image; resetProductImageEditor(item); dirty=false;
   }
@@ -201,15 +200,107 @@
 
   async function openItem({itemId,detailsUrl,updateUrl,removeUrl}){currentItemId=itemId;currentDetailsUrl=detailsUrl;currentUpdateUrl=updateUrl;currentRemoveUrl=removeUrl||`/items/${itemId}/remove`;openShell();detailsController?.abort();detailsController=new AbortController();const controller=detailsController;const timeoutId=window.setTimeout(()=>controller.abort(),12000);try{const response=await fetch(detailsUrl,{headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store',signal:controller.signal});const contentType=response.headers.get('content-type')||'';if(!response.ok){if(response.status===403)throw new Error('You do not have permission to view this Item.');if(response.status===404)throw new Error('This Item no longer exists.');throw new Error(`Unable to load Item details (HTTP ${response.status}).`);}if(!contentType.includes('application/json'))throw new Error('Item details returned an invalid response.');const payload=await response.json();if(!payload?.ok||!payload?.item)throw new Error(payload?.message||'Unable to load Item details.');originalItem=cloneItem(payload.item);fillItem(originalItem);if(editControls)editControls.hidden=!originalItem.can_edit;if(form)form.hidden=false;setEditMode(false);}catch(error){if(error?.name==='AbortError'){if(modal.classList.contains('open'))showError('Item details took too long to load. Close this popup and try again.');}else showError(error?.message||'Unable to load Item details.');if(form)form.hidden=true;}finally{window.clearTimeout(timeoutId);if(detailsController===controller)detailsController=null;if(loading)loading.hidden=true;}}
   function updateVisibleRow(item){const row=document.querySelector(`[data-item-row="${CSS.escape(String(item.id))}"]`);if(!row)return;const values={item_ref:item.item_ref,item_code:item.item_code,nupco_code:item.nupco_code,item_name:item.item_name,item_type:item.item_type,stock_label:item.stock_label,supplier_name:item.supplier_name};Object.entries(values).forEach(([key,value])=>{const cell=row.querySelector(`[data-row-field="${key}"]`);if(cell){cell.textContent=value||'';cell.title=value||'';}});row.classList.toggle('row-inactive',!item.is_active);const badge=row.querySelector('[data-row-status]');if(badge){badge.textContent=item.is_active?'Active':'Inactive';badge.classList.toggle('active',!!item.is_active);badge.classList.toggle('inactive',!item.is_active);}}
+  const proposedUnit = () => byId('stockSelected')?.value || '';
+  const correctingUnit = () => Boolean(proposedUnit() && proposedUnit() !== originalItem?.stock_uom);
+  function otherChanges() {
+    return editableInputs.some(el => el.value.trim() !== String(originalItem[el.name] ?? '')) ||
+      String(itemTypeSelect.value) !== String(originalItem.item_type_id) ||
+      String(supplierIdInput.value) !== String(originalItem.supplier_id) ||
+      Boolean(activeInput && activeInput.checked !== Boolean(originalItem.is_active)) ||
+      Boolean(orderUnit && !orderUnit.disabled && orderUnit.value !== originalItem.factory_order_uom) ||
+      Boolean(removeProductImage?.checked || productImageInput?.files?.length);
+  }
+  function reasonVisibility(){
+    if (editReasonSection && originalItem && enableEdit?.checked) {
+      editReasonSection.hidden = correctingUnit() && !otherChanges();
+    }
+  }
+  form?.addEventListener('input',reasonVisibility);
+  form?.addEventListener('change',reasonVisibility);
   async function saveChanges(){
-    clearMessages();if(!originalItem?.can_edit||!enableEdit?.checked)return showError('Enable Edit before saving changes.');if(!form?.reportValidity())return;if(!supplierIdInput?.value)return showError('Select a Supplier from the Supplier Master search results.');if(!itemTypeSelect?.value)return showError('Select an Item Type.');
-    const payload=new FormData();payload.set('item_code',byId('modalItemCode').value);payload.set('nupco_code',byId('modalNupcoCode').value);payload.set('item_name',byId('modalItemName').value);payload.set('item_type_id',itemTypeSelect.value);payload.set('supplier_id',supplierIdInput.value);payload.set('is_active',activeInput?String(activeInput.checked):String(Boolean(originalItem?.is_active)));payload.set('edit_reason',editReason?.value.trim()||'');payload.set('edit_enabled','true');if(removeProductImage?.checked)payload.set('remove_product_image','true');const replacementImage=productImageInput?.files?.[0];if(replacementImage)payload.set('product_image',replacementImage,replacementImage.name);
-    if(byId('stockSelected')?.value)payload.set('stock_uom',byId('stockSelected').value);
+    if(saveController) return;
+    clearMessages();
+    if(!originalItem?.can_edit||!enableEdit?.checked)return showError('Enable Edit before saving changes.');
+    if(!form?.reportValidity())return;
+    if(!supplierIdInput?.value)return showError('Select a Supplier from the Supplier Master search results.');
+    if(!itemTypeSelect?.value)return showError('Select an Item Type.');
+    const correcting=correctingUnit();
+    if((!correcting || otherChanges()) && !editReason?.value.trim()) {
+      reasonVisibility();
+      editReason?.focus();
+      return showError('Enter a reason for the item changes.');
+    }
+    const payload=new FormData();
+    editableInputs.forEach(input=>payload.set(input.name,input.value));
+    payload.set('item_type_id',itemTypeSelect.value);
+    payload.set('supplier_id',supplierIdInput.value);
+    payload.set('is_active',String(activeInput?activeInput.checked:Boolean(originalItem.is_active)));
+    payload.set('edit_reason',editReason?.value.trim()||'');
+    payload.set('edit_enabled','true');
+    if(originalItem.item_version)payload.set('item_version',originalItem.item_version);
+    if(removeProductImage?.checked)payload.set('remove_product_image','true');
+    const image=productImageInput?.files?.[0];
+    if(image)payload.set('product_image',image,image.name);
+    if(correcting)payload.set('stock_uom',proposedUnit());
     if(orderUnit && !orderUnit.disabled && orderUnit.value !== originalItem.factory_order_uom) {
       payload.set('factory_order_uom',orderUnit.value);
     }
-    if(saveButton){saveButton.disabled=true;saveButton.textContent='Saving…';}saveController?.abort();saveController=new AbortController();const controller=saveController;const timeoutId=window.setTimeout(()=>controller.abort(),20000);
-    try{const response=await fetch(currentUpdateUrl,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','X-CSRFToken':csrfToken},body:payload,signal:controller.signal});const result=await response.json().catch(()=>({}));if(!response.ok){if(response.status===403)throw new Error('You do not have Edit permission for this Item.');throw new Error(result.message||`Unable to save Item changes (HTTP ${response.status}).`);}if(!result?.ok||!result?.item)throw new Error(result?.message||'Unable to save Item changes.');originalItem=cloneItem(result.item);fillItem(originalItem);updateVisibleRow(originalItem);void window.ApexBrowserCache?.invalidate(['sales_items','inventory_items']);dirty=false;forceClose();window.erpPhase4?.toast?.(result.message||'Item updated successfully.');}catch(error){if(error?.name==='AbortError'){if(modal.classList.contains('open'))showError('Saving took too long. Please try again.');}else showError(error?.message||'Unable to save Item changes.');}finally{window.clearTimeout(timeoutId);if(saveController===controller)saveController=null;if(saveButton){saveButton.disabled=false;saveButton.textContent='Save Changes';}}
+    const controller=new AbortController(), target=currentUpdateUrl, owner=currentItemId;
+    saveController=controller;
+    const active=()=>saveController===controller && owner===currentItemId && !controller.signal.aborted;
+    const post = async body => {
+      const timer=window.setTimeout(()=>controller.abort(),20000);
+      try {
+        const res=await fetch(target,{method:'POST',credentials:'same-origin',cache:'no-store',
+          headers:{Accept:'application/json','X-CSRFToken':csrfToken},body,signal:controller.signal});
+        const result=await res.json().catch(()=>({}));
+        if(res.status===403)throw new Error('You do not have Edit permission for this Item.');
+        if(!res.ok || !result?.ok)throw new Error(result?.message||'Unable to save item changes.');
+        return result;
+      } finally {window.clearTimeout(timer);}
+    };
+    saveButton.disabled=true;
+    modal.inert=true;
+    try {
+      if(correcting) {
+        saveButton.textContent='Checking…';
+        const draft=new FormData();
+        draft.set('stock_action','review_label');
+        for(const key of ['edit_enabled','stock_uom','item_version'])draft.set(key,payload.get(key)||'');
+        const {unit_review: review}=await post(draft);
+        if(!active())return;
+        if(!review?.token || !window.erpConfirm)throw new Error('Reopen Item Master to review this correction.');
+        const confirmed=await window.erpConfirm({
+          title:'Correct Stock UOM?',
+          message:review.item+'\n\n'+review.before+' → '+review.after+'\n'+review.summary,
+          detail:'Confirm that the quantities were recorded in '+review.after+' and only the unit label was wrong. All quantities and values will stay the same.',
+          confirmText:'Confirm & Save',cancelText:'Cancel'
+        });
+        if(!confirmed || !active())return;
+        payload.set('review_token',review.token);
+        payload.set('stock_action','correct_label');
+      }
+      saveButton.textContent='Saving…';
+      const result=await post(payload);
+      if(!active())return;
+      if(!result.item)throw new Error('Unable to update the item.');
+      originalItem=cloneItem(result.item);
+      fillItem(originalItem);
+      updateVisibleRow(originalItem);
+      void window.ApexBrowserCache?.invalidate(['sales_items','inventory_items']);
+      dirty=false;
+      forceClose();
+      window.erpPhase4?.toast?.(result.message||'Item updated successfully.');
+    } catch(error) {
+      if(saveController===controller)showError(error?.name==='AbortError'?'Request timed out. Reopen the item to check the current values.':error?.message||'Unable to save item changes.');
+    } finally {
+      if(saveController===controller)saveController=null;
+      if(!saveController) {
+        modal.inert=false;
+        saveButton.disabled=false;
+        saveButton.textContent='Save Changes';
+      }
+    }
   }
   function showRemoveConfirm(){clearMessages();if(!originalItem?.can_remove||!originalItem?.is_active)return showError('This Item cannot be removed.');setEditMode(false);if(removalConfirm)removalConfirm.hidden=false;removalReason?.focus();}
   async function confirmRemoval(){clearMessages();const reason=removalReason?.value.trim()||'',password=removalPassword?.value||'';if(!reason)return showError('Reason for removal is required.');if(!password)return showError('Current Password is required.');if(confirmRemove){confirmRemove.disabled=true;confirmRemove.textContent='Removing…';}removeController?.abort();removeController=new AbortController();const controller=removeController;const timeoutId=window.setTimeout(()=>controller.abort(),12000);try{const response=await fetch(currentRemoveUrl,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json','X-CSRFToken':csrfToken},body:JSON.stringify({reason,password}),signal:controller.signal});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.message||`Unable to remove Item (HTTP ${response.status}).`);if(!result?.ok||!result?.item)throw new Error(result?.message||'Unable to remove Item.');updateVisibleRow(result.item);void window.ApexBrowserCache?.invalidate(['sales_items','inventory_items']);forceClose();window.erpPhase4?.toast?.(result.message||'Item removed from future use.');}catch(error){if(error?.name==='AbortError')showError('Removal took too long. Please try again.');else showError(error?.message||'Unable to remove Item.');}finally{window.clearTimeout(timeoutId);if(removeController===controller)removeController=null;if(confirmRemove){confirmRemove.disabled=false;confirmRemove.textContent='Confirm Remove Item';}if(removalPassword)removalPassword.value='';}}
@@ -224,7 +315,7 @@
   cancelButton?.addEventListener('click',requestClose);saveButton?.addEventListener('click',saveChanges);
   productImageInput?.addEventListener('change',()=>{dirty=true;clearProductImageObjectUrl();const file=productImageInput.files?.[0];if(!file)return resetProductImageEditor(originalItem);if(!/^image\/(jpeg|png|webp)$/i.test(file.type||'')){productImageInput.value='';paintProductImage(originalItem?.product_image_url||null);return showError('Choose a JPG, JPEG, PNG or WEBP Product Image.');}if(removeProductImage)removeProductImage.checked=false;productImageObjectUrl=URL.createObjectURL(file);paintProductImage(productImageObjectUrl,'New Product Image selected');});
   removeProductImage?.addEventListener('change',()=>{dirty=true;if(!removeProductImage.checked)return resetProductImageEditor(originalItem);clearProductImageObjectUrl();if(productImageInput)productImageInput.value='';paintProductImage(null,'Product Image will be removed after Save Changes');});
-  removeButton?.addEventListener('click',showRemoveConfirm);cancelRemove?.addEventListener('click',hideRemovalConfirm);confirmRemove?.addEventListener('click',confirmRemoval);document.addEventListener('keydown',event=>{if(event.key==='Escape'&&modal.classList.contains('open'))requestClose();});
+  removeButton?.addEventListener('click',showRemoveConfirm);cancelRemove?.addEventListener('click',hideRemovalConfirm);confirmRemove?.addEventListener('click',confirmRemoval);document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!saveController&&modal.classList.contains('open'))requestClose();});
   const autoOpenId=document.getElementById('itemListPanel')?.dataset.autoOpenItem;if(/^[1-9][0-9]{0,18}$/.test(autoOpenId)){const existingButton=document.querySelector(`.item-details-trigger[data-item-id="${CSS.escape(String(autoOpenId))}"]`);if(existingButton)existingButton.click();else openItem({itemId:autoOpenId,detailsUrl:`/items/${autoOpenId}/details`,updateUrl:`/items/${autoOpenId}/update`,removeUrl:`/items/${autoOpenId}/remove`});}
 })();
 

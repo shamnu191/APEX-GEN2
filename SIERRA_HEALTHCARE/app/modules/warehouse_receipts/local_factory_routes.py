@@ -293,7 +293,7 @@ def local_order_details(po_id):
             permitted=min(source.remaining, balances[line.id].remaining) if line.id in balances else 0
             rows.append(dict(id=str(line.id), line_number=line.line_number, item_name=line.item.item_name,
                 item_code=line.item.item_code, nupco_code=line.item.nupco_code,
-                uom=unit_label(source.stock_uom or line.item.stock_uom or line.item.factory_order_uom),
+                uom=unit_label(line.item.stock_uom or source.stock_uom or line.item.factory_order_uom),
                 shipment_qty=str(source.dispatched), good_received_qty=str(source.good),
                 remaining_qty=str(permitted), requires_dispatch=True, selected_dispatch_id=str(source.dispatch_line_id),
                 dispatch_options=dispatch_options.get(line.id,[]), dispatch_has_next=False))

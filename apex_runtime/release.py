@@ -1,3 +1,3 @@
 """Source properties. The App Spec never selects an application build."""
-BUILD = '0362'
+BUILD = '0363'
 COMPATIBILITY_ONLY = False

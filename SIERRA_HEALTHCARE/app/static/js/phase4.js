@@ -523,7 +523,7 @@
     rows.forEach((line,i)=>{
       const el=document.createElement('div');
       el.className=`po-line-row${openOrdersMode?' is-open-order':''}${pageMode==='all'?' is-purchase-history':''}${pendingHasEffectiveCancellation?' is-pending-cancellation':''}`;
-      const identity=`<span class="po-line-number">${escapeHtml(line.po_line||i+1)}</span><div><strong class="supplier-item-inline">${escapeHtml(line.item_name)} - ${escapeHtml(line.item_code)}</strong>${line.confirmation_status_label?`<small>${escapeHtml(line.confirmation_status_label)}</small>`:''}</div>`;
+      const identity=`<span class="po-line-number">${escapeHtml(line.po_line||i+1)}</span><div><strong class="supplier-item-inline">${escapeHtml(line.item_name)} - ${escapeHtml(line.item_code)}${line.stock_unit?' · '+escapeHtml(line.stock_unit):''}</strong>${line.confirmation_status_label?`<small>${escapeHtml(line.confirmation_status_label)}</small>`:''}</div>`;
       if(pageMode==='all'){
         el.innerHTML=identity+`<div class="po-line-metric"><span>Ordered</span><strong>${money(line.ordered_qty)}</strong></div><div class="po-line-metric"><span>Dispatched</span><strong>${money(line.dispatched_qty)}</strong></div><div class="po-line-metric"><span>Cancelled</span><strong>${money(line.cancelled_qty)}</strong></div><div class="po-line-metric"><span>Remaining</span><strong>${money(line.cancellable_qty)}</strong></div>`;
       }else if(pendingHasEffectiveCancellation){

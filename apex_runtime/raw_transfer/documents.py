@@ -2,7 +2,7 @@
 from datetime import datetime
 
 from .exchange import number, require, wire
-from .stock import sources, links, issue
+from .stock import sources, links, issue, current_labels
 
 
 def submit(w, uid, key, quantities):
@@ -53,6 +53,7 @@ def dispatch(w, uid, key, rid, picks):
         return old
     request = w.request(rid, True)
     lines = {x['id']: x for x in w.rows('SELECT * FROM raw_lines WHERE request_id=:i ORDER BY id FOR UPDATE', i=rid)}
+    current_labels(w, lines.values())
     positions = sources(w, list(lines.values()), picks)
     did = w.next_id('dispatches')
     doc = w.add('dispatches', id=did, request_id=rid, healthcare_id=did, reference=f'RMD-{did:07}', **history)
@@ -125,6 +126,7 @@ def confirm(w, uid, key, did, warehouse_id, rows):
     lots = {x['id']: x for x in w.rows("""SELECT t.*,l.healthcare_item_id,l.unit_code FROM raw_lots t
         JOIN raw_lines l ON l.id=t.line_id WHERE t.dispatch_id=:i ORDER BY t.id FOR UPDATE""", i=did)}
     mapped = links(w, [l['healthcare_item_id'] for l in lots.values()], True)
+    current_labels(w, lots.values())
     warehouse = w.db.scalar(select(wh.Warehouse).where(wh.Warehouse.id == warehouse_id,
                             wh.destination_warehouse_clause()).with_for_update())
     require(warehouse, 'Select an active receiving warehouse outside quarantine.')
@@ -221,12 +223,17 @@ def apply(w, pair, rid, body):
         doc = w.add('dispatches', request_id=req['id'], healthcare_id=source_id, **meta)
         lines = {x['life_line_id']: x for x in w.rows(
             'SELECT * FROM raw_lines WHERE request_id=:r ORDER BY id FOR UPDATE', r=req['id'])}
+        proof = current_labels(w, lines.values())
         for x in body['lots']:
             line = lines.get(number(x['life_line_id']))
-            require(line and line['healthcare_item_id'] == number(x['healthcare_item_id'])
-                    and line['unit_code'] == x['unit_code'] and w.one("""SELECT id FROM raw_links
+            source = number(x['healthcare_item_id'])
+            # An earlier signed dispatch can arrive after its correction.
+            target, prior = proof.get(source, (None, ()))
+            unit = target if x['unit_code'] in prior else x['unit_code']
+            require(line and line['healthcare_item_id'] == source
+                    and line['unit_code'] == unit and w.one("""SELECT id FROM raw_links
                 WHERE healthcare_instance=:s AND healthcare_item_id=:h AND life_item_id=:l AND unit_code=:u""",
-                s=pair['healthcare'], h=line['healthcare_item_id'], l=number(x['life_item_id']), u=x['unit_code']),
+                s=pair['healthcare'], h=line['healthcare_item_id'], l=number(x['life_item_id']), u=unit),
                 'The dispatch does not match the verified request line.')
             add_lot(w, doc['id'], line, dict(healthcare_lot_id=number(x['healthcare_lot_id']),
                 position_id=number(x['position_id']), life_item_id=number(x['life_item_id']), qty=number(x['qty']),

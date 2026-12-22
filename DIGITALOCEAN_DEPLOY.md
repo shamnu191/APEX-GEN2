@@ -1,3 +1,9 @@
+# APEX GEN2 0363 · Healthcare Stock UOM corrections
+
+[0363 release and verification](docs/RELEASE_0363.md) explains one-step confirmation in Item Master and Excel, limits on conversions and the evidence kept for each correction. Retain the existing Stage 2 DigitalOcean App Spec, database bindings, keys and PRE_DEPLOY job. The Healthcare and Life schemas are unchanged from 0362.
+
+## Previous release · 0362
+
 # APEX GEN2 0362 · Healthcare Item Master Excel updates
 
 [0362 release and local verification](docs/RELEASE_0362.md) covers item matching, review, stock unit corrections and rollout. Keep the existing Stage 2 App Spec, database bindings and secrets. The normal PRE_DEPLOY job applies one Healthcare migration. Sierra Life stays on its existing schema.

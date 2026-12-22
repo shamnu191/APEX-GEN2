@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 
 from apex_runtime.product_supplier import matches_catalog
@@ -28,15 +28,32 @@ class ItemValidationError(ValueError):
     pass
 
 
-def stock_fields(value,kind,current=None,actor=None):
+def validate_custom_name(value):
+    from apex_runtime.stock_units import catalog
+    name = ' '.join(value[7:].split())
+    if (not name or len(name) > 100 or not any(c.isalnum() for c in name)
+            or name.casefold() in catalog()[1] or ('symbol', name) in catalog()[1]):
+        raise ItemValidationError('Use a distinct Custom unit name or choose the standard unit.')
+    return name
+
+
+def stock_fields(value,kind,current=None,actor=None,*,reviewed=None):
+    # Missing cells and unrelated item edits never recalculate the stock default.
+    if current and not str(value or '').strip():
+        return {}
+    if current and not reviewed:
+        from .unit_review import resolve
+        code, _ = resolve(value)
+        if code == current.stock_uom:
+            return {}
+        raise ItemValidationError('Review and confirm the Stock UOM correction first.')
+    if current and value != reviewed:
+        raise ItemValidationError('The reviewed Stock UOM changed. Please review again.')
     from sqlalchemy import text
     from uuid import uuid4
     if str(value or '').startswith('CUSTOM:'):
         _require_factory_editor(actor)
-        name=' '.join(value[7:].split())
-        from apex_runtime.stock_units import catalog
-        if not name or len(name)>100 or not any(c.isalnum() for c in name) or name.casefold() in catalog()[1]:
-            raise ItemValidationError('Use a distinct Custom unit name or choose the standard unit.')
+        name = validate_custom_name(value)
         value=db.session.scalar(text("""INSERT INTO stock_custom_units(code,name,identity_key,created_by)
           VALUES(:code,:name,:key,:actor) ON CONFLICT(identity_key) DO UPDATE SET identity_key=excluded.identity_key
           RETURNING code"""),dict(name=name,key=name.casefold(),code='CUS-'+uuid4().hex.upper(),actor=actor))
@@ -50,13 +67,8 @@ def stock_fields(value,kind,current=None,actor=None):
             code=resolve(value)
     except ValueError as exc:
         raise ItemValidationError(str(exc)) from None
-    if current and current.stock_uom and code and code!=current.stock_uom and not kind.raw_material:
-        if db.session.scalar(text("SELECT EXISTS(SELECT FROM inventory_receipts WHERE item_id=:id)"),dict(id=current.id)):
-            raise ItemValidationError('This item already has inventory history. Review the conversion before changing units.')
-    if current and current.stock_confirmed:
-        if code and code!=current.stock_uom:
-            raise ItemValidationError('Changing a confirmed stock unit requires a reviewed inventory conversion.')
-        return {}
+    if current and (not code or code == current.stock_uom):
+        raise ItemValidationError('This Stock UOM is already current. Reopen the item.')
     return dict(stock_uom=code or (None if kind.raw_material else 'H87'),stock_confirmed=bool(code))
 
 
@@ -113,6 +125,11 @@ class ImportPreview:
 
     def count(self, status):
         return sum(r.status == status for r in self.rows)
+
+    @property
+    def requires_reason(self):
+        return any(r.valid and r.status == 'updated' and any(
+            change['field'] != 'Stock UOM' for change in r.changes) for r in self.rows)
 
     @property
     def unit_reviews(self):
@@ -200,7 +217,7 @@ def _require_factory_editor(actor_id):
     from SIERRA_HEALTHCARE.app.core.security import module_permissions
     actor = db.session.get(User, actor_id, populate_existing=True) if actor_id else None
     if not module_permissions(actor, "items").edit:
-        raise ItemValidationError("Item Master Edit access is required to specify a factory order unit.")
+        raise ItemValidationError("Item Master Edit access is required.")
 
 
 def _factory_unit(value, supplier, item_name):
@@ -264,13 +281,29 @@ def create_item(*, actor_id: int | None, supplier_id, item_type_id, product_imag
         raise
 
 
-def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, edit_reason=None, is_active: bool | None = None, product_image_path=_IMAGE_UNCHANGED, **raw_values) -> Item:
+def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, edit_reason=None, is_active: bool | None = None, product_image_path=_IMAGE_UNCHANGED,
+                item_version=None, stock_action=None, review_token=None, **raw_values) -> Item:
+    from . import excel_units as units, unit_review
     stock = raw_values.pop("stock_uom",None)
     unit = raw_values.pop("factory_order_uom", None)
-    values = normalize_item_values(**raw_values)
-    _require_cost_item_editor(actor_id, item.item_name, values["item_name"])
-    desired_active = item.is_active if is_active is None else bool(is_active)
     try:
+        _require_factory_editor(actor_id)
+        db.session.execute(text("SET LOCAL lock_timeout = '8s'"))
+        item = db.session.scalar(select(Item).where(Item.id == item.id)
+            .with_for_update().execution_options(populate_existing=True))
+        if not item:
+            raise ItemValidationError('The item no longer exists.')
+        if item_version is not None or stock_action:
+            unit_review.check_version(item, item_version)
+        values = normalize_item_values(**raw_values)
+        _require_cost_item_editor(actor_id, item.item_name, values["item_name"])
+        desired_active = item.is_active if is_active is None else bool(is_active)
+        usage, reviewed = None, None
+        if stock_action:
+            if stock_action != units.CONFIRM:
+                raise ItemValidationError('Only a label correction can be confirmed here.')
+            reviewed, usage = unit_review.review(item, actor_id, stock, item_version, token=review_token, commit=True)
+            stock = reviewed
         _assert_unique(values["item_code"], values["nupco_code"], exclude_item_id=item.id)
         supplier = _supplier(supplier_id, current_id=item.supplier_id)
         if unit is not None:
@@ -282,7 +315,7 @@ def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, 
                 raise ItemValidationError("Choose an Order UOM.")
             values["factory_order_uom"] = _factory_unit(unit, supplier, values["item_name"])
         item_type = _item_type(item_type_id, current_id=item.item_type_id)
-        values.update(stock_fields(stock,item_type,item,actor_id))
+        values.update(stock_fields(stock,item_type,item,actor_id,reviewed=reviewed))
         field_changes: dict[str, dict[str, object]] = {}
         for key, value in values.items():
             if getattr(item, key) != value:
@@ -296,10 +329,19 @@ def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, 
         status_changed = bool(item.is_active) != desired_active
         if not field_changes and not status_changed:
             raise ItemValidationError("No changes to save.")
-        try:
-            reason = normalize_reason(edit_reason, label="Reason for Edit")
-        except ChangeReasonError as exc:
-            raise ItemValidationError(str(exc)) from None
+        only_label = reviewed and not status_changed and not (field_changes.keys() - {'stock_uom', 'stock_confirmed'})
+        if only_label:
+            reason = units.AUTO_REASON
+        else:
+            try:
+                reason = normalize_reason(edit_reason, label="Reason for Edit")
+            except ChangeReasonError as exc:
+                raise ItemValidationError(str(exc)) from None
+
+        pending = []
+        if reviewed or ('item_type_id' in field_changes and not item.stock_confirmed):
+            pending = units.record_reviews([units.review_record(item, values.get('stock_uom', item.stock_uom),
+                actor_id, usage, reason=reason, preserve=not reviewed)])
 
         for key, change in field_changes.items():
             if key not in {"supplier_id", "item_type_id", "product_image_path"}:
@@ -313,10 +355,15 @@ def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, 
             item.product_image_path = product_image_path
         item.is_active = desired_active
         item.updated_by = actor_id; item.updated_at = utcnow()
+        db.session.flush()
+        units.verify_reviews(pending)
+        audit = dict(changes=field_changes, changed_fields=list(field_changes), edit_reason=reason)
+        if reviewed:
+            audit.update(stock_reason=units.AUTO_REASON, quantities_unchanged=True, unit_review=True)
         add_audit_event(
             module="items", action="item_edited", summary=f"Item {item.item_ref} was updated.",
             entity_type="item", entity_id=item.id, reference=item.item_ref,
-            metadata={"changes": field_changes, "changed_fields": list(field_changes), "edit_reason": reason}, actor_id=actor_id,
+            metadata=audit, actor_id=actor_id,
         )
         if status_changed:
             add_audit_event(
@@ -370,7 +417,7 @@ def validate_import_file(path: Path, *, actor_id=None) -> ImportPreview:
 
 
 def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None, edit_reason=None,
-                      unit_reviews=(), preview_token=None) -> list[Item]:
+                      stock_action=None, preview_token=None) -> list[Item]:
     """Post exactly the identities and changes shown in this user's preview."""
     from .excel_import import apply_review
-    return apply_review(list(rows), actor_id, edit_reason, unit_reviews, preview_token)
+    return apply_review(list(rows), actor_id, edit_reason, stock_action, preview_token)

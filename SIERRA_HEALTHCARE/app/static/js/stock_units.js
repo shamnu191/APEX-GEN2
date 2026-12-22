@@ -3,10 +3,10 @@
   term=el('stockTerm'), panel=el('stockSearchPanel'), results=el('stockResults'),
   chosen=el('stockSelected'), type=el('modalItemType')||el('item_type_id'),
   raw=new Set(JSON.parse(field.dataset.types));
- let saved='', timer, seq=0;
+ let saved='', seq=0;
  function show(code,label){
    if(code && !Array.from(select.options).some(o=>o.value===code)){
-     const caption=code.startsWith('CUSTOM:')?code.slice(7)+' — Custom':(label||code)+' ['+code+']';
+     const caption=code.startsWith('CUSTOM:')?code.slice(7)+' — Custom':(['KGS','KGM'].includes(code)?label:(label||code)+' ['+code+']');
      select.add(new Option(caption,code),select.lastElementChild);
    }
    select.value=code; panel.hidden=true;el('stockCustomPanel').hidden=true; ++seq;
@@ -15,7 +15,7 @@
  select.restore=item=>{
    for(const opt of Array.from(select.options))if(opt.value.startsWith('CUSTOM:'))opt.remove();
    el('stockCustom').value='';
-   chosen.value=''; saved=item.stock_confirmed?item.stock_uom:'';
+   chosen.value=''; saved=item.stock_uom||'';
    show(item.stock_uom||'',item.stock_label);
  };
  type?.addEventListener('change',reset);
@@ -26,7 +26,7 @@
      const res=await fetch(field.dataset.url+'?q='+encodeURIComponent(term.value));
      const data=await res.json();
      if(n!==seq)return;
-     for(const [code,label] of data.rows)results.add(new Option(label+' ['+code+']',code));
+     for(const [code,label] of data.rows)results.add(new Option(label,code));
      results.selectedIndex=-1;
      if(!data.rows.length)results.add(new Option('No matching units',''));
    }catch{if(n===seq)results.add(new Option('Lookup unavailable',''));}

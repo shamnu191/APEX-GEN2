@@ -201,10 +201,13 @@ def review(user, record, *, lock=False):
     changed = False
     if not record.lines or sum(line.change_qty for line in record.lines) != record.qty:
         problems.add('The stored split is incomplete.')
+    from ..items.excel_units import valid_labels
+    aliases = valid_labels({(record.item_id, record.uom, r['unit']) for r in places.values()})
     for line in record.lines:
         row = places.get(line.position_id)
-        if not row or (row['receipt'].id, row['receipt'].batch, row['unit'], row['location'].id, row['warehouse'].id) != (
-                line.receipt_id, line.batch, record.uom, line.location_id, line.warehouse_id):
+        if (not row or (row['unit'] != record.uom and (record.item_id,record.uom,row['unit']) not in aliases)
+                or (row['receipt'].id, row['receipt'].batch, row['location'].id, row['warehouse'].id) != (
+                    line.receipt_id, line.batch, line.location_id, line.warehouse_id)):
             problems.add(f'Position #{line.position_id} is no longer eligible on the original batch.')
             continue
         rows[line.position_id] = row
@@ -215,7 +218,7 @@ def review(user, record, *, lock=False):
             problems.add(f"{row['location'].display_name} · Position #{line.position_id} · Available {row['available']:,}. {exc}")
     token = fingerprint(user.id, record.digest,
         [(pid, row['snapshot']) for pid, row in rows.items()]) if not problems else ''
-    return dict(rows=rows, changed=changed, problems=sorted(problems), token=token)
+    return dict(rows=rows, unit=next((r['unit'] for r in rows.values()), record.uom), changed=changed, problems=sorted(problems), token=token)
 
 
 def post(user, record, current):
@@ -231,11 +234,11 @@ def post(user, record, current):
                 issue_id=str(record.id), issue_line_id=str(line.id), direction='DECREASE',
                 issue_reference=record.reference, destruction_serial=record.serial_number, remarks=record.remarks,
                 requested_by=str(record.requested_by), requested_at=record.created_at.isoformat(),
-                decided_by=str(user.id), inventory_ref=receipt.inventory_ref, batch=receipt.batch, uom=record.uom,
+                decided_by=str(user.id), inventory_ref=receipt.inventory_ref, batch=receipt.batch, uom=row['unit'],
                 before=str(row['before']), after=str(row['after']), available=str(row['available']),
                 reviewed_snapshot=row['snapshot'], warehouse_id=str(line.warehouse_id), location_id=str(line.location_id)))
         activity.source_reference = record.reference
-        activity.stock_uom = record.uom
+        activity.stock_uom = row['unit']
         db.session.flush()
         line.stock_activity_id = activity.id
     db.session.flush()

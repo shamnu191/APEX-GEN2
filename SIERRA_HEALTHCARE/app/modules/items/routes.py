@@ -37,6 +37,8 @@ from SIERRA_HEALTHCARE.app.modules.items.services import (
     validate_import_file,
 )
 
+from . import excel_units, unit_review
+
 bp = Blueprint("items", __name__, url_prefix="/items", template_folder="templates")
 item_view_required = permission_required("items", "view")
 item_edit_required = permission_required("items", "edit")
@@ -81,7 +83,7 @@ def _preview_path(token: str) -> Path:
 def _save_preview(rows: tuple[ImportRow, ...]) -> str:
     _cleanup_old_previews()
     token = secrets.token_hex(24)
-    payload = {"schema": 2, "user_id": int(current_user.id), "created": time.time(),
+    payload = {"schema": 3, "scope": list(excel_units.visible_scope(current_user)), "user_id": int(current_user.id), "created": time.time(),
                "rows": [row.as_dict() for row in rows]}
     _preview_path(token).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return token
@@ -95,10 +97,12 @@ def _load_preview(token: str) -> list[dict]:
         rows = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         raise ItemValidationError("This import preview could not be read. Upload the Excel file again.") from None
-    if not isinstance(rows, dict) or rows.get("schema") != 2 or time.time() - rows.get("created", 0) > 86400:
+    if not isinstance(rows, dict) or rows.get("schema") != 3 or time.time() - rows.get("created", 0) > 86400:
         raise ItemValidationError("This preview expired. Upload the workbook again for a current comparison.")
     if rows.get("user_id") != int(current_user.id):
         raise ItemValidationError("This import preview belongs to another user.")
+    if rows.get("scope") != list(excel_units.visible_scope(current_user)):
+        raise ItemValidationError("Your access has changed. Upload the items for a fresh review.")
     rows = rows.get("rows")
     if not isinstance(rows, list):
         raise ItemValidationError("This import preview could not be read. Upload the Excel file again.")
@@ -109,6 +113,7 @@ def _item_payload(item: Item, *, can_edit: bool) -> dict:
     from apex_runtime.product_supplier import matches_catalog
     return {
         "id": str(item.id),
+        "item_version": unit_review.revision(item) if can_edit else None,
         "stock_uom": item.stock_uom, "stock_label": stock_label(item.stock_uom), "stock_confirmed":item.stock_confirmed,
         "factory_order_uom": item.factory_order_uom,
         "catalog_product": bool(item.supplier and matches_catalog(item.supplier.name)),
@@ -183,11 +188,18 @@ def stock_label(code):
             names[code]=db.session.scalar(unit_query("SELECT name FROM stock_custom_units WHERE code=:code"),dict(code=code)) or code
             g._stock_custom_names=names
         return names[code]
-    return standard_label(code)
+    return excel_units.display(code) if code in ('KGS','KGM') else standard_label(code)
+
+def unit_caption(code, label):
+    if code in ('KGM','KGS'):
+        return excel_units.display(code)
+    return f'{label} [{code}]'
+
 
 @bp.context_processor
 def stock_context():
-    return dict(stock_label=stock_label,stock_common=list(stock_catalog()[0].items())[:16],
+    return dict(stock_label=stock_label,stock_common=[(code, unit_caption(code, stock_catalog()[0][code][0]))
+            for code in dict.fromkeys(['KGM','KGS',*list(stock_catalog()[0])[:16]])],
         raw_type_ids=[str(i) for i in db.session.scalars(select(ItemType.id).where(ItemType.raw_material))])
 
 @bp.get("/lookup/stock-units")
@@ -196,8 +208,10 @@ def stock_context():
 def stock_lookup():
     from itertools import islice
     q=request.args.get('q','')[:100].strip().casefold()
-    entries=list(islice(([code,name] for code,(name,index) in stock_catalog()[0].items()
-        if q in index),40))
+    rows = stock_catalog()[0]
+    ranked = dict.fromkeys(['KGM','KGS', *rows])
+    entries = list(islice(([code, unit_caption(code,rows[code][0])] for code in ranked
+        if q in rows[code][1] or q in unit_caption(code,rows[code][0]).casefold()), 40))
     custom=db.session.execute(unit_query("SELECT code,name FROM stock_custom_units WHERE strpos(identity_key,:q)>0 ORDER BY id LIMIT 10"),dict(q=q))
     return dict(rows=entries+[[c,n+' — Custom'] for c,n in custom])
 
@@ -293,6 +307,16 @@ def update_item_popup(item_id: int):
     try:
         if not _parse_boolean(data.get("edit_enabled")):
             return jsonify({"ok": False, "message": "Enable Edit before saving changes."}), 400
+        action = data.get('stock_action')
+        if action and action not in ('review_label', excel_units.CONFIRM):
+            raise ItemValidationError('Use this action only to correct a label with unchanged quantities.')
+        if any(k in data for k in ('conversion_factor','convert','convert_qty','stock_conversion','new_qty','rescale')):
+            raise ItemValidationError('Quantity conversions require a separate reviewed stock operation.')
+        if action == 'review_label':
+            draft = unit_review.review(item, current_user.id, data.get('stock_uom'), data.get('item_version'))
+            response = jsonify(ok=True, unit_review=draft)
+            response.headers['Cache-Control'] = 'no-store'
+            return response
         upload = request.files.get("product_image") if is_multipart else None
         remove_image = _parse_boolean(data.get("remove_product_image"))
         if upload is not None and str(upload.filename or "").strip() and remove_image:
@@ -314,6 +338,7 @@ def update_item_popup(item_id: int):
             stock_uom=data.get("stock_uom"), factory_order_uom=data.get("factory_order_uom"),
             is_active=item.is_active if "is_active" not in data else _parse_boolean(data.get("is_active")),
             edit_reason=data.get("edit_reason"),
+            item_version=data.get("item_version"), stock_action=action, review_token=data.get("review_token"),
         )
         if image_changed:
             update_kwargs["product_image_path"] = new_image
@@ -507,8 +532,10 @@ def confirm_upload():
         flash(str(exc), "error")
         return redirect(url_for("items.upload_items"))
     try:
+        if any(k in request.form for k in ('conversion_factor','convert','convert_qty','stock_conversion','new_qty','rescale')):
+            raise ItemValidationError('The Item Master upload cannot convert quantities.')
         import_valid_rows(rows, actor_id=current_user.id, edit_reason=request.form.get("edit_reason"),
-                          unit_reviews=request.form.getlist("unit_reviews"), preview_token=token)
+                          stock_action=request.form.get("stock_action"), preview_token=token)
     except ItemValidationError as exc:
         flash(str(exc), "error")
         return redirect(url_for("items.import_preview", token=token))

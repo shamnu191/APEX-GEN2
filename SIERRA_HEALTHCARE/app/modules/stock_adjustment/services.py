@@ -158,7 +158,8 @@ def active_item(user):
 def live_unit(receipt, item):
     if LIFE:
         return item.uom.code
-    return receipt.stock_uom or item.stock_uom or 'H87'
+    from ..items.excel_units import effective_unit
+    return effective_unit(item, receipt.stock_uom) or 'H87'
 
 
 def unit_display(receipt, item):
@@ -332,8 +333,14 @@ def review(user, proposal, *, lock=False):
     changes = {}
     changed = False
     problems = set()
+    unit = live_unit(receipt, item) if receipt and item else None
+    label_ok = proposal.uom == unit
+    if not LIFE and not label_ok and unit:
+        from ..items.excel_units import valid_labels
+        pair = (item.id, proposal.uom, unit)
+        label_ok = pair in valid_labels([pair])
     if not (proposal.lines and receipt and proposal.batch == receipt.batch and proposal.item_id == item.id
-            and proposal.uom == live_unit(receipt, item)):
+            and label_ok):
         problems.add('The original batch or unit is no longer eligible.')
     for line in proposal.lines:
         row = rows.get(line.position_id)
@@ -348,7 +355,7 @@ def review(user, proposal, *, lock=False):
             problems.add(str(exc))
     token = fingerprint(WORKSPACE, user.id, proposal.id, proposal.digest,
         [row['snapshot'] for row in changes.values()]) if not problems else ''
-    return dict(receipt=receipt, rows=changes, changed=changed, problems=sorted(problems), token=token)
+    return dict(receipt=receipt, unit=unit, rows=changes, changed=changed, problems=sorted(problems), token=token)
 
 
 def decide(user, adjustment_id, decision, token):
@@ -385,12 +392,12 @@ def decide(user, adjustment_id, decision, token):
                 metadata=dict(adjustment_position_id=str(line.position_id), adjustment_id=str(proposal.id),
                     adjustment_line_id=str(line.id), adjustment_ref=proposal.reference, direction=line.direction,
                     requested_by=str(proposal.requested_by), requested_at=proposal.created_at.isoformat(),
-                    approved_by=str(user.id), remarks=proposal.remarks, inventory_ref=receipt.inventory_ref, batch=receipt.batch, uom=proposal.uom,
+                    approved_by=str(user.id), remarks=proposal.remarks, inventory_ref=receipt.inventory_ref, batch=receipt.batch, uom=current['unit'],
                     before=number(row['before']), after=number(row['after']), available=number(row['available']),
                     reviewed_snapshot=row['snapshot'], warehouse_id=str(line.warehouse_id), location_id=str(line.location_id)))
             activity.source_reference = proposal.reference
             if not LIFE:
-                activity.stock_uom = proposal.uom
+                activity.stock_uom = current['unit']
             db.session.flush()
             line.stock_activity_id = activity.id
         db.session.flush()

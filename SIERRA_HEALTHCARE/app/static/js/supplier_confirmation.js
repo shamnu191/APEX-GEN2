@@ -10,7 +10,7 @@
   const lineStatus=line=>{const b=balance(line);return line.confirmation_status_label||(line.awaiting_requester_approval?'Awaiting Purchaser Decision':label(b.ordered,b.confirmed,b.responded));};
   const tone=text=>/Partially Confirmed/i.test(text)?'partial':/Awaiting.*(Purchaser|Buyer|Requester)/i.test(text)?'decision':/Unable|Reject/i.test(text)?'danger':/Cancel|No Active/i.test(text)?'neutral':/^Confirmed|^Fully Confirmed/i.test(text)?'success':/Pending|Waiting|Shortfall/i.test(text)?'warning':'neutral';
   const badge=text=>`<span class="status-badge supplier-confirmation-${tone(text)}">${esc(text)}</span>`;
-  const itemText=line=>[line.item_name,line.item_code].filter(Boolean).join(' - ');
+  const itemText=line=>[line.item_name,line.item_code,line.stock_unit].filter(Boolean).join(' - ');
   const additional=(ordered,confirmed,responded)=>responded&&confirmed>ordered?`<small class="supplier-additional-info">Additional: ${fmt(confirmed-ordered)}</small>`:'';
   const canSelect=(line,review,correction)=>{
     const {ordered,responded}=balance(line);

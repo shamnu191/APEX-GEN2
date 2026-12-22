@@ -91,6 +91,14 @@ def enqueue_raw(size=80):
                       active=r.is_active,eligible=bool(r.raw_material),supplier=str(r.supplier_id),
                       company=r.name,custom=r.custom_name,email=r.email,enabled=r.enabled) if r.raw_material else
                  dict(id=str(r.source_id),eligible=False) for r in rows]
+        # Keep the v4 envelope. Attest only to the exact source item's reviewed
+        # corrections, including when several dirty updates have coalesced.
+        from ..modules.items.excel_units import label_history
+        proof = label_history(session, [r.source_id for r in rows if r.raw_material])
+        for record in records:
+            target, old = proof.get(int(record['id']), (None, None))
+            if old and target == record.get('unit'):
+                record['corrected_labels'] = old
         if records:
             conn=session.connection()
             peer=conn.scalar(select(IntercompanyPeer.instance_id).where(

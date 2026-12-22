@@ -1142,7 +1142,7 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
 
     from apex_runtime.stock_units import catalog
     from SIERRA_HEALTHCARE.app.modules.items.excel_units import display
-    options = [[display(code) if code in {'H87','GRM','KGM','MGM','LTR','MLT'} else code, name, code]
+    options = [[display(code) if code in {'H87','GRM','KGM','KGS','MGM','LTR','MLT'} else code, name, code]
                for code,(name,_) in catalog()[0].items()]
     units=_helper_sheet(wb,"_STOCK_UNITS",["Entry","Unit","Code"],options)
     _named_range(wb,"STOCK_UNITS",units.title,"A",len(options)+1)

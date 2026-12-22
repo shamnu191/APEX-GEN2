@@ -110,7 +110,7 @@
   </form>
   {% else %}<p class="wf-note">No eligible stock remains on this receipt.</p>{% endif %}
   {% elif mode=='detail' %}
-    <p class="wf-note">{{ proposal.reference }} · Batch <strong>{{ proposal.batch }}</strong> · {{ reference or '' }} · Receipt #{{ proposal.receipt_id }} · {{ proposal.uom }}
+    <p class="wf-note">{{ proposal.reference }} · Batch <strong>{{ proposal.batch }}</strong> · {{ reference or '' }} · Receipt #{{ proposal.receipt_id }} · {{ current.unit if current and current.unit else proposal.uom }}
     <span class="wf-badge" data-status="{{ labels[proposal.status] }}">{{ labels[proposal.status] }}</span></p>
     <p class="wf-note">Requested by {{ users[proposal.requested_by] }} · {{ stamp(proposal.created_at) }}
       {% if proposal.decided_at %} · {{ labels[proposal.status] }} by {{ users[proposal.decided_by] }} · {{ stamp(proposal.decided_at) }}{% endif %}</p>
