@@ -88,5 +88,11 @@ def saved_asn_review(letter_id):return jsonify(ok=True,**services.review_asn(cur
 @bp.post('/<int:letter_id>/add-asn')
 def add_asn(letter_id):return commit_result(services.add_asn(current_user,letter_id,body()))
 
-@bp.post('/<int:letter_id>/void')
-def void(letter_id):return commit_result(services.void(current_user,letter_id,body()))
+@bp.post('/delete-review')
+def delete_review():
+    return jsonify(ok=True, **services.delete_review(current_user, body()))
+
+
+@bp.post('/delete')
+def delete_records():
+    return commit_result(services.delete_records(current_user, body()))

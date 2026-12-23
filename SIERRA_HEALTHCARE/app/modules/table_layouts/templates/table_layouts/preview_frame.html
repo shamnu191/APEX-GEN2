@@ -5,6 +5,8 @@
   <title>{{ preview.definition.label }} · Screen Preview</title>
   {% for asset in stylesheets %}<link rel="stylesheet" href="{{ url_for('static',filename=asset) }}">{% endfor %}
   <link rel="stylesheet" href="{{ url_for('static',filename='css/table_preview_frame.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static',filename='css/apex_dates_0367.css') }}">
+  <script src="{{ url_for('static',filename='js/apex_dates_0367.js') }}" defer></script>
 </head>
 <body class="apex-ref-ui aurora-ui navigation-mode-launcher module-{{ preview.context.blueprint }}{% if preview.context.endpoint in ('invoices.list_invoices','invoices.full_view') %} invoice-workspace-mode{% endif %}{% if preview.context.endpoint in ('operations.full_view','invoices.full_view') %} operations-fullscreen-mode{% endif %}{% if preview.context.endpoint == 'invoices.full_view' %} invoice-fullscreen-mode{% endif %}" data-table-preview-frame data-workspace="{{ workspace_key }}">
   <div class="app-shell"><main class="main-area"><header class="topbar"><span class="table-preview-page-label">{{ preview.definition.module }} · {{ preview.definition.label }}</span></header><section class="content-wrap apex-table-preview-surface" id="apexMainContent" aria-label="Representative operational table context"></section></main></div>

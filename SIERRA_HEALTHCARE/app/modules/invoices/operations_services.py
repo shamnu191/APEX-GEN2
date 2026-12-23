@@ -47,6 +47,9 @@ OPERATIONS = (
     ('direct_customers','Direct Customers','direct'),
 )
 OPERATION_BY_KEY = {key:{'key':key,'label':label,'workflow':family} for key,label,family in OPERATIONS}
+# Internal group for NUPCO deliveries of other commercial types. It has
+# no user-selectable classification, master entry or separate invoice page.
+OPERATION_BY_KEY['other_po'] = {'key':'other_po','label':'Other Sales PO','workflow':'asn'}
 OPERATION_BY_KEY['mixed'] = {'key':'mixed','label':'Multiple','workflow':'mixed'}
 ASN_TYPES = ('bags_tender','direct_purchase','formula_tender')
 RGR_TYPES = ('celiac_tender','low_protein_tender','gluten_free_tender')
@@ -629,7 +632,8 @@ def _card(row,*,money=True):
         payment_status='PAID' if row['paid'] else row.get('payment_status') or 'PENDING',payment_date=_iso(row['payment_date']),
         asn_proforma_number=row.get('asn_number') if family=='asn' else row.get('proforma_number'),
         asn_delivery_date=_iso(row['asn_delivery_date']),url=url_for('invoices.list_invoices',selected=str(row['id'])))
-    if card['marketplace_asn_po'] and card['operation_type']=='marketplace':card['operation_label']+=' (ASN PO)'
+    if card['marketplace_asn_po'] and card['operation_type']=='marketplace':
+        card['operation_label']+=' (Mixed workflows)' if len(row.get('workflow_families') or [])>1 else ' (ASN invoicing)'
     card['workflow_families']=reference_rules.families_for(row)
     if len(card['workflow_families']) == 1:card['workflow_family']=card['workflow_families'][0]
     card['facility_name']=card.get('facility')
@@ -1098,7 +1102,7 @@ def detail_data(user,invoice_id,sublist='all'):
             'marketplace_capacity':max(0,4-int(row['marketplace_used'])),'final_submissions':finals,
             'final_submission_id':str(final_link.final_submission_id) if final_link else None,'asn_options':asn_options,
             'asn_booking_id':str(workflow.asn_booking_id) if workflow and workflow.asn_booking_id else None,
-            'edit_url':url_for('invoices.'+row['operation_type'],selected=str(invoice_id)) if row['operation_type'] in OPERATION_BY_KEY and row['operation_type']!='mixed' else url_for('invoices.list_invoices',selected=str(invoice_id))},
+            'edit_url':url_for('invoices.'+row['operation_type'],selected=str(invoice_id)) if row['operation_type'] in OPERATION_BY_KEY and row['operation_type'] not in ('mixed','other_po') else url_for('invoices.list_invoices',selected=str(invoice_id))},
         monetary_scale=3,rounding='ROUND_HALF_UP')
     stage_row=dict(row);stage_row['payment_evidence']=any(p.status in ('PARTIAL','PAID') for p in payment_records)
     stages=reference_rules.stage_metadata(stage_row,values,dates,editable=editable,workflow_allowed=perms['workflow'])
@@ -1159,7 +1163,7 @@ def update_gr(user,invoice_id,payload):
     status=payload.get('gr_status')
     if status not in ('NO','POD','GR'):raise InvoiceValidationError('Choose No, POD or GR.')
     workflow=ensure_workflow(invoice,user);row=register_row(user,invoice_id,include_delivery=False);before_status=row['workflow_status']
-    if row['operation_type']=='direct_customers' and status not in ('NO','POD'):
+    if routing_family(row)=='direct' and status not in ('NO','POD'):
         raise InvoiceValidationError('Direct Customers Document Status must be No or POD.')
     if invoice.gr_status==status:return invoice
     reason=text_value(payload.get('reason'),'Reason',2000)
@@ -1460,6 +1464,8 @@ def _prepare_workflow(user, *, operation_type, values, invoice=None, po_ids=(), 
     before['marketplace_submission_id']=str(row['marketplace_submission_id']) if row.get('marketplace_submission_id') else None
     merged=dict(before)
     incoming={key:value for key,value in values.items() if not imported or not _blank(value)}
+    if family!='direct' and family not in WORKFLOW_INPUTS:
+        raise InvoiceValidationError('Review the conflicting line destination or unresolved invoice route before continuing.')
     allowed=({'gr_status','payment_status'} if family=='direct' else WORKFLOW_INPUTS[family]|COMMON_WORKFLOW_INPUTS)
     for key in set(incoming)-allowed:errors.append(f'{key.replace("_"," ").title()} is not applicable to this invoice operation type.')
     incoming={key:value for key,value in incoming.items() if key in allowed}
@@ -1968,7 +1974,7 @@ def review_invoice(user,invoice_id,payload):
     if set(payload)-allowed:raise InvoiceValidationError('The review includes unsupported fields.')
     if 'operation_type' in payload:
         selected=normalize_sublist(payload['operation_type'])
-        if selected not in OPERATION_BY_KEY or selected=='mixed':raise InvoiceValidationError('Select the actual operation type supported by the issued invoice.')
+        if selected not in OPERATION_BY_KEY or selected in ('mixed','other_po'):raise InvoiceValidationError('Select the actual operation type supported by the issued invoice.')
         from .line_workflows import canonical_operation
         canonical={canonical_operation(line) for line in lines if line.operations_order_line_id is not None}
         if row['operation_type']=='direct_customers':
@@ -1982,10 +1988,16 @@ def review_invoice(user,invoice_id,payload):
         before['operation_type']=row['operation_type'];after['operation_type']=selected
         workflow.resolved_operation_type=selected;workflow.classification_reason=reason;workflow.classified_by_user_id=user.id;workflow.classified_at=utcnow()
         reviewed=[]
+        from .destination import validate_destination
+        needs_review = [line.operations_order_line_id for line in lines if line.operation_type_snapshot=='review' and line.operations_order_line_id]
+        sources = {s.id:s for s in db.session.scalars(select(OperationsOrderLine).where(OperationsOrderLine.id.in_(needs_review))
+            .execution_options(populate_existing=True).order_by(OperationsOrderLine.id).with_for_update())} if needs_review else {}
         for line in lines:
             if line.operation_type_snapshot=='review':
-                reviewed.append({'invoice_line_id':str(line.id),'previous_workflow':line.workflow_family_snapshot,'new_workflow':OPERATION_BY_KEY[selected]['workflow']})
-                line.workflow_family_snapshot=OPERATION_BY_KEY[selected]['workflow']
+                source = sources.get(line.operations_order_line_id)
+                workflow_family = 'asn' if source and validate_destination(source)=='nupco' else OPERATION_BY_KEY[selected]['workflow']
+                reviewed.append({'invoice_line_id':str(line.id),'previous_workflow':line.workflow_family_snapshot,'new_workflow':workflow_family})
+                line.workflow_family_snapshot=workflow_family
         if reviewed:after['reviewed_routing']=reviewed
     if 'invoice_date' in payload:
         actual=_parse_date(payload['invoice_date'],'Original Invoice Date')

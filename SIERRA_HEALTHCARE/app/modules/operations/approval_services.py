@@ -60,7 +60,7 @@ def submit_sales_order(payload, actor):
     if salesman != actor.id:
         raise OperationsValidationError('Your Sales Profile cannot be resolved to your authenticated account.')
     po_date=parse_date(payload.get('po_date'),'PO Date')
-    from .po_classification import entry_mode, type_records, assigned_type, flag_value, is_marketplace_type
+    from .po_classification import entry_mode, type_records, assigned_type
     mode = entry_mode(payload)
     masters = type_records([payload.get('po_type_id'), *[
         row.get('po_type_id') for row in raw if isinstance(row,dict) and mode == 'multiple']])
@@ -90,8 +90,6 @@ def submit_sales_order(payload, actor):
     # Existing POs may receive additional lines only after scope validation.
     target=db.session.execute(select(OperationsOrder).where(OperationsOrder.external_po_number==po)).scalar_one_or_none()
     if target:
-        if 'marketplace_asn_po' in payload and flag_value(payload['marketplace_asn_po']) != target.marketplace_asn_po:
-            raise OperationsValidationError('Changing ASN PO on an existing PO requires authorized Staff access through Edit PO.')
         from SIERRA_HEALTHCARE.app.modules.operations.queries import operations_line_statement
         from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrderLine
         visible=db.session.execute(operations_line_statement({},user=actor).where(OperationsOrderLine.operations_order_id==target.id).limit(1)).scalar_one_or_none()
@@ -103,8 +101,7 @@ def submit_sales_order(payload, actor):
     common={key:clean_text(payload.get(key),max_length=limit) for key,limit in {'area':180,'hospital':300,'delivery_location':300,'hospital_internal_po':180,'tender':180,'moh_code':160,'hospital_code':160,'remarks':4000}.items()}
     req=SalesOrderApproval(request_ref=next_reference('SOR'),requester_id=actor.id,submission_token=token,payload_digest=digest,
         po_number=po,po_date=po_date,operations_order_id=target.id if target else None,supervisor_user_id=supervisor,salesman_user_id=salesman,po_type_id=po_type_id,
-        po_type_mode=mode,marketplace_asn_po=bool(target.marketplace_asn_po) if target else (
-            flag_value(payload.get('marketplace_asn_po',False)) and any(is_marketplace_type(masters.get(row['po_type_id'])) for row in prepared)),**common)
+        po_type_mode=mode,marketplace_asn_po=False,**common)
     db.session.add(req);db.session.flush()
     for n,row in enumerate(prepared,1):
         db.session.add(SalesOrderApprovalLine(approval_id=req.id,position=n,**row))

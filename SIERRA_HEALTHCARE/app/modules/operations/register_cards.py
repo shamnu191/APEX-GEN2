@@ -26,7 +26,7 @@ def cards_for_orders(order_ids, args, user):
         func.max(case((source.c.remaining > 0,1),else_=0)).label('has_open'))
         .group_by(source.c.order_id)).subquery('sales_card_totals')
     statement = (select(Order.id,Order.external_po_number.label('number'),Order.po_date,
-        Order.created_at,Order.updated_at,Order.is_closed,Order.po_status,Order.marketplace_asn_po,
+        Order.created_at,Order.updated_at,Order.is_closed,Order.po_status,
         *[column for column in grouped.c if column.key != 'order_id'])
         .join(grouped,grouped.c.order_id == Order.id).where(Order.id.in_(ids)))
     records = {row['id']:dict(row) for row in db.session.execute(statement).mappings()}
@@ -51,8 +51,13 @@ def metadata_for_orders(order_ids, user, *, fields=None):
     base,quantities = line_statement({},user=user,order_ids=ids,quantities=needs_quantities,
         include_sort=False,prefix='sales_metadata')
     base = base.outerjoin(FacilityType,FacilityType.id == Line.facility_type_id)
+    from ..invoices.destination import destination_sql
+    from ..invoices.line_workflows import canonical_source_operation_expr
+    marketplace = canonical_source_operation_expr()=='marketplace'
+    place = destination_sql()
     columns = [Line.operations_order_id.label('order_id'),func.count().label('line_count'),
-        func.sum(Line.quantity).label('ordered_qty'),func.bool_or(Order.marketplace_asn_po).label('marketplace_asn_po')]
+        func.sum(Line.quantity).label('ordered_qty'),func.bool_or(and_(marketplace,place=='nupco')).label('marketplace_asn_po'),
+        func.bool_or(and_(marketplace,place.in_(('hospital','other')))).label('standard_mp')]
     classifications = {'delivery_mode':Line.delivery_mode,'facility_name':Line.facility_name,
         'facility_type':FacilityType.name,'hospital':Line.hospital,'tender':Line.tender,
         'po_type':POType.name,'legacy_type':Line.type,'area':Line.area}
@@ -102,9 +107,8 @@ def metadata_for_orders(order_ids, user, *, fields=None):
         from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import operation_key
         asn_po = bool(row['marketplace_asn_po']) and any(operation_key(str(value or '')) == 'marketplace' for value in types or ())
         metadata['marketplace_asn_po'] = asn_po
-        if asn_po and operation_key(metadata['po_type_summary']) == 'marketplace':
-            metadata['po_type_summary'] += ' (ASN PO)'
-        titles['marketplace_asn_po'] = 'Marketplace lines use the ASN invoice workflow.' if asn_po else 'No Marketplace ASN workflow override.'
+        route_label = ('Mixed' if row['standard_mp'] else 'ASN') if asn_po else ('Marketplace' if row['standard_mp'] else '—')
+        titles['marketplace_asn_po'] = route_label
         metadata['area_summary'] = area_summary(row['area'] or ())
         _,titles['area'] = _classification([{'area':value} for value in row['area'] or ()],'area','Multiple Areas')
         if wants('schedule_date'):
@@ -129,7 +133,7 @@ def metadata_for_orders(order_ids, user, *, fields=None):
                 schedule_scope='outstanding' if outstanding else 'historical',schedule_date_label=label,schedule_date_hint=hint)
             titles['schedule_date'] = hint
         values = {'po_type':metadata['po_type_summary'],'delivery_mode':metadata['delivery_mode_summary'],
-            'marketplace_asn_po':'ASN PO' if asn_po else '—',
+            'marketplace_asn_po':route_label,
             'facility_name':metadata['facility_name_summary'],'facility_type':metadata['facility_type_summary'],
             'hospital':metadata['hospital_summary'],'area':metadata['area_summary'],'tender':metadata['tender_summary'],
             'item_count':str(row['line_count']) + (' line' if row['line_count'] == 1 else ' lines'),

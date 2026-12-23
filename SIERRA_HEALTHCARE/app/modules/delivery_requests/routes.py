@@ -1632,8 +1632,12 @@ def cancel_requester_delivery_request(request_id: int):
             cancellation_reason=payload.get("cancellation_reason"),
             expected_cycle=payload.get("workflow_cycle", 1),
         )
+        reference = row.request_ref
+        from apex_runtime.notification_changes import signal_cancelled_request
+        signal_cancelled_request(db.session, request_id)
         db.session.commit()
-        return jsonify({"ok": True, "message": f"Delivery Request {row.request_ref} cancelled successfully."})
+        return jsonify(ok=True, request_id=str(request_id), status="CANCELLED",
+                       status_label="Cancelled", message=f"Delivery Request {reference} cancelled successfully.")
     except DeliveryRequestOfferError as exc:
         db.session.rollback()
         return jsonify({"ok": False, "error": str(exc)}), getattr(exc, 'status_code', 400)

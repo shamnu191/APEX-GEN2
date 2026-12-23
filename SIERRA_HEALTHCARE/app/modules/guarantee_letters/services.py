@@ -357,18 +357,89 @@ def add_asn(user,letter_id,payload):
     action.result=result(letter,asn);return action.result
 
 
-def void(user,letter_id,payload):
-    require(user,'void')
-    action,replay=begin_action(user,'gl_void',{**payload,'letter_id':str(letter_id)})
-    letter=queries.get_letter(user,letter_id,lock=True)
-    if replay:return action.result
-    reason=str(payload.get('reason') or '').strip()
-    if not reason or len(reason)>2000:raise ValueError('Enter the authorized void reason (at most 2,000 characters).')
-    if letter.document_status=='Void':raise ValueError('This GL is already void.')
-    letter.document_status='Void';letter.voided_by=user.id;letter.voided_at=utcnow();letter.void_reason=reason
-    add_audit_event(module='guarantee_letters',action='gl_voided',summary=f'{letter.reference} voided.',entity_type='guarantee_letter',
-        entity_id=letter.id,reference=letter.reference,actor_id=user.id,metadata={'reason':reason,'asn_link_retained':bool(letter.asn_link)})
-    action.result={'id':str(letter.id),'message':'GL voided. Its document history and any linked ASN are retained.'};return action.result
+def _delete_set(user, payload, *, lock=False):
+    """Read only selected, wholly visible documents. Lock parents before children."""
+    require(user, 'void')  # existing action permission, including legacy grants
+    values = payload.get('ids')
+    if not isinstance(values, list) or not values or len(values) > 1000:
+        raise ValueError('Select between 1 and 1,000 saved Guarantee Letters.')
+    ids = sorted(queries.identity(value, 'GL') for value in values)
+    if len(ids) != len(set(ids)):
+        raise ValueError('Select each Guarantee Letter only once.')
+
+    def read(model, stmt):
+        stmt = stmt.order_by(model.id).execution_options(populate_existing=True)
+        if lock:
+            stmt = stmt.with_for_update(of=model)
+        return list(db.session.scalars(stmt))
+
+    letters = read(GuaranteeLetter, queries.visible_letters(user).where(GuaranteeLetter.id.in_(ids)))
+    if len(letters) != len(ids):
+        raise PermissionError('A selected GL is missing or outside your authorized scope. Review the register.')
+    links = read(GuaranteeLetterASN, select(GuaranteeLetterASN).where(GuaranteeLetterASN.letter_id.in_(ids)))
+    lines = read(GuaranteeLetterLine, select(GuaranteeLetterLine).where(GuaranteeLetterLine.letter_id.in_(ids)))
+    link_ids = [r.id for r in links]
+    line_ids = [r.id for r in lines]
+    evidence = read(GuaranteeLetterStockEvidence, select(GuaranteeLetterStockEvidence).where(
+        GuaranteeLetterStockEvidence.letter_line_id.in_(line_ids)))
+    splits = read(GuaranteeLetterASNAllocation, select(GuaranteeLetterASNAllocation).where(or_(
+        GuaranteeLetterASNAllocation.link_id.in_(link_ids), GuaranteeLetterASNAllocation.letter_line_id.in_(line_ids))))
+    owners = {row.id: row.letter_id for row in lines}
+    linked = {row.id: row.letter_id for row in links}
+    if any(linked.get(r.link_id) != owners.get(r.letter_line_id) for r in splits):
+        raise ValueError('The selected GL has inconsistent ASN evidence. No documents were deleted.')
+    asns = read(ASNBooking, select(ASNBooking).where(ASNBooking.id.in_([r.asn_id for r in links]))) if links else []
+    numbers = {r.id: r.asn_number for r in asns}
+    by_letter = {r.letter_id: dict(id=str(r.asn_id), reference=numbers[r.asn_id]) for r in links}
+    records = [(GuaranteeLetterASNAllocation, splits), (GuaranteeLetterStockEvidence, evidence),
+               (GuaranteeLetterASN, links), (GuaranteeLetterLine, lines), (GuaranteeLetter, letters)]
+    stamp = digest([[[getattr(r, col.key) for col in model.__table__.columns] for r in rows]
+                    for model, rows in records] + [by_letter])
+    return letters, by_letter, records, stamp
+
+
+def delete_review(user, payload):
+    letters, linked, _, stamp = _delete_set(user, payload)
+    return dict(count=len(letters), linked=len(linked), references=[r.reference for r in letters],
+                review=token(user, 'delete-gl', dict(stamp=stamp)))
+
+
+def delete_records(user, payload):
+    from sqlalchemy import delete
+    require(user, 'void')
+    action, replay = begin_action(user, 'gl_delete', payload)
+    if replay:
+        return action.result
+    reviewed = read_token(user, payload.get('review'), 'delete-gl')
+    letters, linked, records, stamp = _delete_set(user, payload, lock=True)
+    if not compare_digest(stamp, reviewed['stamp']):
+        raise ValueError('A selected GL or linked ASN changed. Review the selection again.')
+    events = []
+    deleted_at = utcnow().isoformat()
+    for letter in letters:
+        events.append(add_audit_event(module='guarantee_letters', action='gl_deleted', actor_id=user.id,
+            entity_type='guarantee_letter', entity_id=letter.id, reference=letter.reference,
+            summary=f'{letter.reference} permanently deleted.',
+            metadata={'deleted_at': deleted_at, 'previous_status': letter.document_status,
+                      'retained_asn': linked.get(letter.id), 'po': letter.po_number, 'request_id': str(action.id)}))
+    db.session.flush()
+    from sqlalchemy import text
+    db.session.execute(text('''
+        INSERT INTO hc_gl_record_keys(id,reference,deleted_event_id)
+        SELECT l.id,l.reference,e.id FROM healthcare_guarantee_letters l
+        JOIN audit_events e ON e.entity_id=l.id WHERE e.id=ANY(:ids)
+        ON CONFLICT(id) DO UPDATE SET deleted_event_id=excluded.deleted_event_id
+        WHERE hc_gl_record_keys.deleted_event_id IS NULL
+    '''), {'ids':[event.id for event in events]})
+    # None of these five models is a business booking, reservation or stock ledger.
+    for model, rows in records:
+        if rows:
+            removed = db.session.execute(delete(model).where(model.id.in_([r.id for r in rows]))
+                .execution_options(synchronize_session=False))
+            if removed.rowcount != len(rows):
+                raise ValueError('A selected letter changed. Review the selection again.')
+    action.result = {'count':len(letters), 'message':f'Deleted {len(letters)} Guarantee Letter(s).'}
+    return action.result
 
 
 def propose(user,payload):

@@ -735,7 +735,7 @@
     node.dataset.state=state;node.textContent=state==='cached'?'Saved records · Checking for changes…':
       state==='syncing'?'Synchronizing records…':state==='error'?'Synchronization unavailable · Reconnect to refresh':
       `Synchronized ${new Date(updatedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})}`;
-    node.title=`Last updated: ${new Date(updatedAt).toLocaleString()}`;
+    node.title=`Last updated: ${new Date(updatedAt).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'}).replaceAll('/','-')}`;
   }
   function authenticationRedirect(response) {
     if(!response.redirected)return false;

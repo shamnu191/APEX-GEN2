@@ -162,7 +162,7 @@
     const format=config.fields_available?.find(f=>f.id===key)?.format;
     if(format==='date'||key==='delivery_date'){
       const match=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(raw));
-      if(match)return new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(+match[1],+match[2]-1,+match[3])));
+      if(match)return window.ApexDates?.format(raw)||raw;
     }
     if(config.layout==='asn'&&key==='item_count')return number(raw)+(String(raw)==='1'?' item':' items');
     const label=config.layout==='asn'?{asn_qty:'ASN Qty',booked:'Booked',allocated:'Allocated',unallocated:'Unallocated'}[key]:config.value_labels?.[key];
@@ -180,11 +180,7 @@
     return 'text';
   }
   function shortDate(shown){
-    const named=/^(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})$/.exec(shown);
-    if(named)return `${named[1]} ${named[2]} ${named[3].slice(2)}`;
-    const iso=/^(\d{4})-(\d{2})-(\d{2})$/.exec(shown);
-    if(iso)return new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'short',year:'2-digit',timeZone:'UTC'}).format(new Date(Date.UTC(+iso[1],+iso[2]-1,+iso[3])));
-    return shown;
+    return window.ApexDates?.display(String(shown))||shown;
   }
   function shortNumber(shown,key,config){
     const count=/^([-+−]?[\d,]+(?:\.\d+)?)\s+(?:products?|items?|lines?)$/i.exec(shown);

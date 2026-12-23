@@ -1,13 +1,20 @@
 {% extends 'layouts/base.html' %}{% from 'components/pagination.html' import render_pagination %}{% block content %}
-<link rel="stylesheet" href="{{ url_for('static',filename='css/workflow0216.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/guarantee_letters_0321.css') }}?v=0330">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/workflow0216.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/guarantee_letters_0321.css') }}?v=0367">
 <section id="glWorkspace" class="wf-page gl-page" data-gl-mode="register" data-gl-base="{{ url_for('guarantee_letters.index') }}" data-actor="{{ current_user.id }}">
   <div class="gl-heading"><div><p class="eyebrow">Warehouse · Guarantee Letter</p><h1 id="glRegisterTitle">GL Created</h1></div><div class="gl-actions"><button type="button" class="btn btn-secondary" id="glViewToggle">Table view</button>{% if rights.create %}<a id="glCreate" class="btn btn-primary" href="{{ url_for('guarantee_letters.new') }}">Create GL</a>{% endif %}</div></div>
+  {% if rights.void %}<div id="glDeleteBar" role="group" aria-label="Selected Guarantee Letters">
+    <span id="glSelectedCount" role="status">0 selected</span>
+    <button type="button" class="btn btn-danger btn-small" id="glDeleteSelected" disabled>Delete Selected</button>
+  </div>{% endif %}
   <div class="wf-error" id="glError" role="alert" hidden></div>
   <form id="glFilters" class="gl-filters" method="get"><label for="glSearch">Search<input id="glSearch" name="q" value="{{ request.args.get('q','') }}" placeholder="GL, PO, item, batch or ASN"></label><label for="glDateFrom">Date From<input id="glDateFrom" name="date_from" type="date" value="{{ request.args.get('date_from','') }}"></label><label for="glDateTo">Date To<input id="glDateTo" name="date_to" type="date" value="{{ request.args.get('date_to','') }}"></label><label for="glDocumentStatus">Document<select id="glDocumentStatus" name="document_status"><option value="">All</option>{% for status in ('Issued','Void') %}<option{% if request.args.get('document_status')==status %} selected{% endif %}>{{ status }}</option>{% endfor %}</select></label><label for="glBookingStatus">ASN Status<select id="glBookingStatus" name="booking_status"><option value="">All</option>{% for status in ('No ASN','New','Approved','Partially Delivered','Delivered','Cancelled','Not Delivered','Rejected','Review','Returned') %}<option{% if request.args.get('booking_status')==status %} selected{% endif %}>{{ status }}</option>{% endfor %}</select></label><button id="glApplyFilters" class="btn btn-secondary" type="submit">Apply</button></form>
   <div class="wf-grid" id="glCardView">
     <div class="wf-queue-frame">
       <div id="glCards" class="wf-queue">
         {% for row in data.rows %}
+        {% if rights.void %}<div class="gl-choice">
+          <input type="checkbox" data-gl-check="{{ row.id }}" id="glPickCard-{{ row.id }}" aria-label="Select {{ row.reference }}" data-workspace-ignore>
+        {% endif %}
         <button type="button" id="glCard-{{ row.id }}" class="wf-card gl-card" data-gl-select="{{ row.id }}"
                 data-preview-url="{{ url_for('guarantee_letters.preview',letter_id=row.id) }}"
                 aria-controls="glPreview" aria-pressed="false" data-card-values='{{ row|tojson }}'>
@@ -17,14 +24,14 @@
           </span>
           <span class="gl-card-meta"><span>PO {{ row.po_number }}</span><time datetime="{{ row.issue_date }}">{{ row.issue_date }}</time></span>
           {% if row.document_status == 'Void' %}<span class="gl-void">Void</span>{% endif %}
-        </button>
+        </button>{% if rights.void %}</div>{% endif %}
         {% else %}<p class="wf-note">No GLs match your filters.</p>{% endfor %}
       </div>
     </div>
     <div id="glPreview" aria-busy="false"><div class="wf-empty"><h2>Select a GL</h2><p>Open its saved document and ASN details.</p></div></div>
   </div>
-  <div id="glTableView" class="wf-scroll" hidden><template id="glTableTemplate"><table id="glRegisterTable" class="wf-table" data-layout-key="guarantee_letters.register" data-layout-module="Warehouse" data-layout-module-id="warehouse" data-layout-submodule-id="gl" data-layout-submodule="GL" data-layout-label="GL Created" data-layout-permissions="warehouse_gl" data-layout-workspaces="healthcare"><thead><tr>{% for key,label in (('reference','GL Reference'),('issue_date','Date'),('po_number','PO Number'),('line_count','Lines'),('item_count','Items'),('creator','Created By'),('asn_number','ASN Number'),('proforma_number','Proforma Number'),('booking_status','ASN Status'),('delivery_date','Delivery Date'),('document_status','Document')) %}<th id="glRegisterHead-{{ key }}" data-layout-column="{{ key }}">{{ label }}</th>{% endfor %}</tr></thead><tbody>{% for row in data.rows %}<tr id="glRegisterRow-{{ row.id }}"><td><a href="{{ url_for('guarantee_letters.detail',letter_id=row.id) }}">{{ row.reference }}</a></td>{% for key in ('issue_date','po_number','line_count','item_count','creator','asn_number','proforma_number','booking_status','delivery_date','document_status') %}<td{% if key=="asn_number" %} data-linked-asn="{{ row.asn_id or '' }}"{% endif %}>{{ row[key] if row[key] is not none else '—' }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></template></div>
+  <div id="glTableView" class="wf-scroll" hidden><template id="glTableTemplate"><table id="glRegisterTable" class="wf-table" data-layout-key="guarantee_letters.register" data-layout-module="Warehouse" data-layout-module-id="warehouse" data-layout-submodule-id="gl" data-layout-submodule="GL" data-layout-label="GL Created" data-layout-permissions="warehouse_gl" data-layout-workspaces="healthcare"><thead><tr>{% for key,label in (('reference','GL Reference'),('issue_date','Date'),('po_number','PO Number'),('line_count','Lines'),('item_count','Items'),('creator','Created By'),('asn_number','ASN Number'),('proforma_number','Proforma Number'),('booking_status','ASN Status'),('delivery_date','Delivery Date'),('document_status','Document')) %}<th id="glRegisterHead-{{ key }}" data-layout-column="{{ key }}">{{ label }}</th>{% endfor %}</tr></thead><tbody>{% for row in data.rows %}<tr id="glRegisterRow-{{ row.id }}"><td>{% if rights.void %}<input type="checkbox" id="glPickRow-{{ row.id }}" data-gl-check="{{ row.id }}" aria-label="Select {{ row.reference }}" data-workspace-ignore>{% endif %} <a href="{{ url_for('guarantee_letters.detail',letter_id=row.id) }}">{{ row.reference }}</a></td>{% for key in ('issue_date','po_number','line_count','item_count','creator','asn_number','proforma_number','booking_status','delivery_date','document_status') %}<td{% if key=="asn_number" %} data-linked-asn="{{ row.asn_id or '' }}"{% endif %}>{{ row[key] if row[key] is not none else '—' }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></template></div>
   {{ render_pagination(list_pagination_page(data.page,data.total), 'GLs') }}
   {% include 'guarantee_letters/_popup.html' %}
-</section><script src="{{ url_for('static',filename='js/guarantee_letters_0321.js') }}?v=0330" defer></script>
+</section><script src="{{ url_for('static',filename='js/guarantee_letters_0321.js') }}?v=0367" defer></script>
 {% endblock %}

@@ -23,12 +23,7 @@
   };
   const amount = new Intl.NumberFormat('en-US', {maximumFractionDigits: 6});
   const money = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
-  const day = new Intl.DateTimeFormat('en-GB', {day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'});
-  const date = value => {
-    if (!value) return '—';
-    const parsed = new Date(String(value).slice(0, 10) + 'T00:00:00Z');
-    return Number.isNaN(parsed.valueOf()) ? '—' : day.format(parsed);
-  };
+  const date = value => window.ApexDates.format(String(value || '').slice(0,10)) || '—';
   const badgeStyles = {
     'No GR / POD':['amber','wait'], 'POD Received':['blue','pod'], 'GR Received':['green','check'],
     'Approved':['blue','approved'], 'Delivered':['green','check'], 'Not Delivered':['red','failure'],
@@ -227,7 +222,7 @@
     modal.querySelectorAll('[data-opd-unit]').forEach(unit => {
       unit.textContent = unit.title = row.stock_unit || '';
     });
-    const poType = [row.po_type, row.marketplace_asn_po ? '(ASN PO)' : ''].filter(Boolean).join(' ');
+    const poType = [row.po_type, row.marketplace_asn_po ? '(ASN invoicing)' : ''].filter(Boolean).join(' ');
     summary('order', [['PO type',poType], ['Delivery',row.delivery_mode || row.delivery_location], ['Schedule',date(row.schedule_date)]]);
     summary('product-info', [['NUPCO',row.nupco_code], ['Item code',row.item_code], ['Item type',row.item_type]]);
     const price = value => value == null || value === '' ? '—' :

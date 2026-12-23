@@ -370,7 +370,9 @@ def create_app(config_class=Config):
 
     @app.template_filter("business_datetime")
     def business_datetime_filter(value):
-        return format_business_datetime(value)
+        from apex_runtime.date_formats import ui_date
+        from SIERRA_LIFE.app.core.timezone import to_business_tz
+        return ui_date(value, to_business_tz, with_time=True)
 
     @app.template_filter("upload_date")
     def upload_date_filter(value):
@@ -379,7 +381,9 @@ def create_app(config_class=Config):
 
     @app.template_filter("business_date")
     def business_date_filter(value):
-        return format_business_date(value)
+        from apex_runtime.date_formats import ui_date
+        from SIERRA_LIFE.app.core.timezone import to_business_tz
+        return ui_date(value, to_business_tz, with_time=False)
 
     @app.template_filter("task_status_class")
     def task_status_class_filter(value):

@@ -219,7 +219,7 @@ def check_number():
 def lookup_orders():
     try:
         from .manual import orders
-        rows = orders(current_user, request.args.get("q", ""))
+        rows = orders(current_user, request.args.get("q", ""), workflow=request.args.get("workflow",""))
     except InvoiceValidationError as exc:
         return jsonify(ok=False, error=str(exc)), 400
     return jsonify(ok=True, results=rows)
@@ -232,7 +232,7 @@ def lookup_order_lines(order_id: int):
     from .manual import order_lines
     from .commitments import booking_id_from_payload
     try:
-        return jsonify(ok=True, **order_lines(current_user, order_id, include_money=not _money_hidden(),
+        return jsonify(ok=True, **order_lines(current_user, order_id, workflow=request.args.get('workflow',''), include_money=not _money_hidden(),
             booking_header_id=booking_id_from_payload(request.args), query=request.args.get('q',''),
             page=request.args.get('page',1), per_page=request.args.get('per_page',10)))
     except InvoiceValidationError as exc:

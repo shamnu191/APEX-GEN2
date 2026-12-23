@@ -498,7 +498,7 @@
     document.dispatchEvent(new Event('apex:results-updated')); updateControls();
   }
   function contextText(rows) {
-    return [['po_type', ''], ['delivery_mode', 'Delivery'], ['facility_name', 'Facility'], ['facility_type', 'Facility Type'], ['area', 'Area'], ['sales_rep', 'Sales Representative']].map(([key, label]) => {
+    return [['po_type', ''], ['route_label', 'Workflow'], ['delivery_mode', 'Delivery'], ['facility_name', 'Facility'], ['facility_type', 'Facility Type'], ['area', 'Area'], ['sales_rep', 'Sales Representative']].map(([key, label]) => {
       const values = [...new Set(rows.map(row => row[key]).filter(Boolean))]; return values.length ? (label ? label + ': ' : '') + values.join(', ') : '';
     }).filter(Boolean).join(' · ');
   }
@@ -742,6 +742,7 @@
     abortSources(); const epoch = sourceEpoch, controller = new AbortController(); sourceController = controller; loading = true; showError(''); updateControls(); $('invoiceLineResults').setAttribute('aria-busy', 'true');
     const url = amending?page.dataset.optionsUrl:noPo() ? page.dataset.itemsUrl : page.dataset.linesUrlTemplate.replace('/0/lines', '/' + encodeURIComponent(order.operations_order_id) + '/lines');
     const params = new URLSearchParams({q:term,page:String(nextPage),per_page:String(sourcePerPage)});
+    if(!amending&&!noPo()&&currentType)params.set('workflow',currentType);
     if(amending)params.set('operations_order_id',order?.operations_order_id||'');
     try { const data = await json(url + '?' + params, {signal:controller.signal}); if (epoch !== sourceEpoch) return; if (!Array.isArray(data.results)) throw new Error('Invoice items could not be loaded. Try again.'); if (order && data.po_number) order.po_number = data.po_number; if (direct() && !amending && order) { const first = data.results[0] || {}; if (!$('invoiceCustomerName').value.trim()) $('invoiceCustomerName').value = first.customer_name || first.facility_name || ''; if (!$('invoiceCity').value.trim()) $('invoiceCity').value = first.city || ''; } sourceQuery = term; renderSource(data); }
     catch (error) { if (error.name !== 'AbortError' && epoch === sourceEpoch) showError(error.message); }
@@ -752,7 +753,7 @@
     const input = $(directDetails ? 'invoiceDirectPoSearch' : 'invoicePoSearch'), query = input.value.trim(); if (!query) { input.focus(); return; }
     const version = ++poVersion;
     searching = true; showError(''); updateControls();
-    try { const data = await json(page.dataset.poUrl + '?' + new URLSearchParams({q:query})), results = $(directDetails ? 'invoiceDirectPoResults' : 'invoicePoResults');
+    try { const data = await json(page.dataset.poUrl + '?' + new URLSearchParams({q:query,workflow:amending?'':currentType})), results = $(directDetails ? 'invoiceDirectPoResults' : 'invoicePoResults');
       if (version !== poVersion || input.value.trim() !== query) return;
       results.replaceChildren(); results.hidden = false;
       if (!Array.isArray(data.results)) throw new Error('Sales PO search could not be completed. Try again.'); if (!data.results.length) results.append(el('p', '', 'No eligible Sales POs matched your search.'));
@@ -875,6 +876,7 @@
     }
     if (amending) { const reason = $('invoiceAmendReason').value.trim(); if (!reason) { $('invoiceAmendReason').focus(); throw new Error('Enter an Amendment Reason before continuing.'); } return {expected_version:invoice.version,invoice_number:$('invoiceNumber').value.trim(),e_inv_number:$('invoiceEInvNumber').value.trim(),reason,...(amendmentPoTouched?{operations_order_id:order?.operations_order_id||null}:{}),lines,...(reconciliationChanges?{reconciliation:reconciliationChanges}:{}),...(amendmentViewContext||{})}; }
     return {invoice_number:$('invoiceNumber').value.trim(), e_inv_number:$('invoiceEInvNumber').value.trim(), invoice_date:$('invoiceDate').value,
+      invoice_workflow:currentType,
       ...(direct() ? {operation_type:'direct_customers',customer_name:$('invoiceCustomerName').value.trim(),city:$('invoiceCity').value.trim(),customer_reference:$('invoiceCustomerReference').value.trim(),operations_order_id:order?.operations_order_id || null} : {}),
       ...(bookingMode() ? {booking_source:bookingIdentity(selectedBooking)} : {}),
       ...(entryMode() ? {line_bookings:[...lineSelections.entries()].flatMap(([lineId, bookings]) =>

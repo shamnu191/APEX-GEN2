@@ -554,13 +554,27 @@
       const i=records.findIndex(rec=>rec.row.dataset.drqRequestId===String(event.detail?.request_id));
       if(i<0)return;
       const rec=records[i],state=window.ApexDeliveryStatus0208?.presentation(event.detail,'Cancelled');
+      if(event.detail?.status==='CANCELLED'){
+        if(event.detail.fromEvent&&rec.row.dataset.cancelledSeen)return;
+        rec.row.dataset.cancelledSeen='1';
+        // A status or pending-only filter can change membership, totals and pager.
+        const applied=new URL(location.href).searchParams;
+        if((applied.get('attention')||applied.get('status')) && window.ApexResults?.supports()){
+          void window.ApexResults.refresh(location.href,{historyMode:'none',cardsOnly:true});
+        }
+        rec.row.querySelectorAll('[data-drq-reject-trigger],[data-delivery-cancel],[data-delivery-start]').forEach(n=>n.remove());
+      }
       rec.statusText=state?.label||String(event.detail.status_label||'Cancelled');
       rec.statusClass='status-delivery-badge '+(state?.css_class||'status-delivery-neutral');
       const sourceBadge=rec.fields[config.status]?.node.querySelector('.status-badge');
       if(sourceBadge){window.ApexDeliveryStatus0208?.apply(sourceBadge,event.detail,'Cancelled');sourceBadge.dataset.requestStatus=String(event.detail.status||'CANCELLED');}
       const badge=list.children[i]?.querySelector('.sc-status');if(badge)window.ApexDeliveryStatus0208?.apply(badge,event.detail,'Cancelled');
       list.children[i]?.setAttribute('aria-label',config.queue.map(rec.val).join(', ')+', '+rec.statusText);
-      if(current===i){const offset=detail.scrollTop;void select(i).then(()=>{detail.scrollTop=offset;});}
+      if(current===i){
+        const offset=detail.scrollTop;
+        detail.querySelectorAll('[data-drq-reject-trigger],[data-delivery-cancel],[data-delivery-start]').forEach(n=>n.remove());
+        void select(i,{force:true,preserveScroll:true}).then(()=>{detail.scrollTop=offset;});
+      }
     });
     document.addEventListener('apex:shipment-saved',event=>{
       if(config.kind!=='shipments'||!event.detail?.shipment_id)return;
@@ -667,6 +681,10 @@
             const view=detail.querySelector('.ar-detail-footer .transfer-out-view-trigger');
             if(view)delete view.transferPreview;
             if(current<0)invalidatePreview();
+          }
+          if(config.kind==='requests'&&oldSelection&&current<0){
+            invalidatePreview();
+            detail.innerHTML='<div class="ar-empty">This request no longer matches the current filters.</div>';
           }
           if(current>=0)list.children[current]?.setAttribute('aria-pressed','true');
           list.scrollTop=oldScroll.top;list.scrollLeft=oldScroll.left;

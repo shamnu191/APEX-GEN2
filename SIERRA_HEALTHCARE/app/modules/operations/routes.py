@@ -114,9 +114,10 @@ def _serialize_operations_line_for_current_user(line, *, include_opening=False) 
     attach_stock_availability([line])
     quantities = tracking_quantity_snapshots_by_line_ids([line.id])
     data = serialize_line(line, quantity_snapshot=quantities[int(line.id)])
+    from ..invoices.destination import line_destination
     data.update(operations_order_id=str(line.operations_order_id),
         po_editor_url=url_for('operations.order_tracking_add_entry', po_id=line.operations_order_id),
-        marketplace_asn_po=bool(line.order.marketplace_asn_po),
+        marketplace_asn_po=line_destination(line)=="nupco",
         order_updated_at=line.order.updated_at.isoformat() if line.order.updated_at else '')
     data["stock_status"] = line_value(line, "stock_availability_qty", quantity_snapshot=quantities[int(line.id)])
     if include_opening and (request.args.get('history') == '1' or request.args.get('popup') == '1' or request.method == 'POST'):
@@ -484,7 +485,7 @@ def order_tracking_check_po():
         common["supervisor"] = _consistent_line_value(all_active, "supervisor") if all_active else None
         common["med_rep"] = _consistent_line_value(all_active, "med_rep") if all_active else None
         from .po_classification import header_classification
-        classification = header_classification(all_active, marketplace_asn_po=order.marketplace_asn_po)
+        classification = header_classification(all_active)
         common.update(classification)
         return jsonify({
             "ok": True,
@@ -510,7 +511,7 @@ def order_classification_preview():
     from .po_classification import prepare_existing_classification, preview_classification
     from .line_change_services import can_review
     if not can_review(current_user):
-        return _error("PO Type and ASN PO changes require authorized Staff access.", 403)
+        return _error("PO Type changes require authorized Staff access.", 403)
     payload = request.get_json(silent=True) or {}
     try:
         po_number = str(payload.get("po_number") or "").strip()
@@ -586,8 +587,6 @@ def create_order_tracking_entry():
             order = db.session.scalar(select(OperationsOrder).where(OperationsOrder.external_po_number == po_number))
             if order is None:
                 return _error('PO not found or not available to your account.', 404)
-            if "marketplace_asn_po" in payload and payload["marketplace_asn_po"] != order.marketplace_asn_po:
-                return _error("ASN PO changes require authorized Staff access.", 403)
             if 'po_closed' in payload and payload['po_closed'] != order.is_closed:
                 anchor = db.session.scalar(operations_line_statement({}, user=current_user)
                     .where(OperationsOrderLine.operations_order_id == order.id).order_by(None).order_by(OperationsOrderLine.id).limit(1))
@@ -692,8 +691,7 @@ def create_order_tracking_entry():
         }
         from .po_classification import header_classification
         current_lines = result["classification_header_lines"]
-        response_payload.update(header_classification(current_lines,
-            marketplace_asn_po=result["order"].marketplace_asn_po))
+        response_payload.update(header_classification(current_lines))
         response_payload["classification_impact"] = result.get("classification_impact")
         db.session.commit()
         return jsonify(response_payload), status

@@ -88,7 +88,7 @@
 <div class="operations-filter-panel aw-filter-popover" id="opsFilterPanel" hidden>
 <div class="operations-filter-grid apex-filter-grid">
 
-      <label class="form-field"><span>Marketplace Workflow</span><select id="salesMarketplaceAsnFilter" name="marketplace_asn_po"><option value="">All Marketplace Workflows</option><option value="yes" {% if state.marketplace_asn_po=='yes' %}selected{% endif %}>ASN PO</option><option value="no" {% if state.marketplace_asn_po=='no' %}selected{% endif %}>Normal Marketplace</option></select></label>
+      <label class="form-field"><span>Marketplace Workflow</span><select id="salesMarketplaceAsnFilter" name="marketplace_asn_po"><option value="">All Marketplace Workflows</option><option value="yes" {% if state.marketplace_asn_po=='yes' %}selected{% endif %}>ASN invoicing</option><option value="no" {% if state.marketplace_asn_po=='no' %}selected{% endif %}>Normal Marketplace</option></select></label>
 
       {% for key,label in [('item_type','Item Type'),('hospital','Delivery Type'),('delivery_location','Delivery Location'),('supervisor','Supervisor'),('med_rep','Salesman')] %}
       <label class="form-field"><span>{{ label }}</span><select name="{{ key }}" data-ops-filter-select="{{ key }}" data-current="{{ state[key] }}"><option value="">All {{ label }}</option>{% if state[key] %}<option value="{{ state[key] }}" selected>{{ state[key] }}</option>{% endif %}</select></label>

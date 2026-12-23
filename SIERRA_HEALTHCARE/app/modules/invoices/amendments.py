@@ -284,6 +284,13 @@ def _capacity(user, lines, source_ids):
 def _existing_public(line, *, include_money=True):
     source = line.operations_line
     context = _context(source) if source is not None else {}
+    if line.workflow_family_snapshot:
+        from .reference_workflow import FAMILY_LABELS
+        family = line.workflow_family_snapshot
+        operation = line.operation_type_snapshot
+        context.update(po_type=line.po_type_name_snapshot, operation_type=operation,
+            workflow_family=family, route_label=FAMILY_LABELS.get(family, 'Review'),
+            marketplace_asn_po=operation == 'marketplace' and family == 'asn')
     return {'key': 'line-' + str(line.id), 'invoice_line_id': str(line.id),
         'operations_order_id': str(line.operations_order_id) if line.operations_order_id else None,
         'operations_line_id': str(line.operations_order_line_id) if line.operations_order_line_id else None,
@@ -339,16 +346,25 @@ def options(user, invoice_id, *, include_money=True, operations_order_id=None, o
         facts = list(db.session.execute(statement.outerjoin(POType, POType.id == OperationsOrderLine.po_type_id)
             .with_only_columns(OperationsOrderLine.id, OperationsOrderLine.line_number,
                 OperationsOrderLine.price_wo_vat, OperationsOrderLine.vat_rate,
+                OperationsOrderLine.delivery_mode, OperationsOrderLine.delivery_location,
                 POType.workflow_key.label('type_workflow'), POType.canonical_type_id,
                 func.coalesce(POType.name, OperationsOrderLine.type).label('type_name'))
             .order_by(OperationsOrderLine.id)))
         from .operations_services import operation_key
         celiac_ids = set(db.session.scalars(select(POType.id).where(POType.workflow_key == 'CELIAC_TENDER')))
         eligible = []
+        from .destination import validate_destination
         for fact in facts:
+            try:
+                place = validate_destination(fact)
+                if row['operation_type'] == DIRECT_CUSTOMERS and place == 'nupco':
+                    raise InvoiceValidationError(f'Line {fact.line_number} requires ASN invoicing.')
+            except InvoiceValidationError as exc:
+                if len(problems) < 20: problems.append(str(exc))
+                continue
             operation = ('celiac_tender' if fact.type_workflow == 'CELIAC_TENDER' or fact.canonical_type_id in celiac_ids
                 else operation_key(fact.type_name))
-            if operation == 'review':
+            if operation == 'review' and place != 'nupco':
                 if len(problems) < 20:
                     problems.append(f'Line {fact.line_number}: unsupported or missing canonical PO Type {fact.type_name!r}. Correct this source PO line before adding it.')
                 continue
@@ -548,6 +564,14 @@ def _prepare(user, invoice_id, payload, *, lock=False):
                 and old.item_id == source.item_id)
             if source.id not in eligible and not (same_identity and qty <= old.effective_qty):
                 raise InvoiceValidationError('A revised Sales PO Line is inactive, cancelled, closed or outside your authorized scope.')
+            if not same_identity or qty>old.effective_qty:
+                from .destination import validate_destination
+                from .line_workflows import line_family
+                place = validate_destination(source)
+                if direct and place=='nupco':
+                    raise InvoiceValidationError(f'Line {source.line_number} requires ASN invoicing.')
+                if same_identity and line_family(source)!=line_family(old) and not direct:
+                    raise InvoiceValidationError(f'Line {source.line_number} now has a different destination workflow. Invoice additional quantities separately.')
             if _context(source)['operation_type'] == 'review':
                 saved_type = (source.po_type.name if source.po_type else None) or source.type
                 raise InvoiceValidationError(f'PO {source.order.external_po_number} / Line {source.line_number}: '

@@ -36,7 +36,7 @@ def bootstrap(sublist='all',full_view=False,detail_id=None):
     if selected and not str(selected).isdigit():selected=None
     from SIERRA_HEALTHCARE.app.core.workspaces import workspace_url_for
     return {'sublist':sublist,'full_view':full_view,'detail_page':detail_id is not None,'selected_id':selected,'user_id':str(current_user.id),
-        'operations':[dict(op,url=url_for('invoices.'+key)) for key,op in service.OPERATION_BY_KEY.items() if key!='mixed']+
+        'operations':[dict(op,url=url_for('invoices.'+key)) for key,op in service.OPERATION_BY_KEY.items() if key not in ('mixed','other_po')]+
             [{'key':'cancelled','label':'Cancelled Invoices','workflow':'cancelled','url':url_for('invoices.cancelled')}],
         'permissions':service.permissions(current_user),'filters':filters(),
         'main_stage_for_detail':service.reference_rules.MAIN_STAGE_FOR_DETAIL,

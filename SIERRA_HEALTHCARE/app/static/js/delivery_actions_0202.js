@@ -15,6 +15,7 @@
     if(button){event.preventDefault();if(busy)return;source=button;error.hidden=true;reason.value='';dialog.querySelector('[data-delivery-cancel-description]').textContent='Cancel '+(button.dataset.deliveryReference||'this delivery')+' and release its eligible stock commitments. This action requires a reason.';dialog.showModal();reason.focus();}
     if(event.target.closest('[data-delivery-cancel-close]')&&!busy)dialog.close();
   });
+  dialog.addEventListener('close',()=>{if(!busy){reason.value='';window.ApexWorkspaceSwitch?.markClean(form);}});
   dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
   form.addEventListener('submit',async event=>{
     event.preventDefault();if(busy||!source)return;
@@ -26,6 +27,7 @@
       if(!type.includes('application/json'))throw Error(response.status===401||response.status===403?'Your session expired or you do not have permission. Sign in again and retry.':'Cancellation could not be completed (HTTP '+response.status+'). Your reason has been kept.');
       const data=exactJSON(await response.text());
       if(!response.ok||data.ok!==true)throw Error(data.message||data.error||'Cancellation could not be completed (HTTP '+response.status+').');
+      window.ApexWorkspaceSwitch?.markClean(form);
       dialog.close();
       const article=source.closest('[data-request-id],[data-schedule-record]');
       article?.querySelectorAll('[data-delivery-status]').forEach(node=>{window.ApexDeliveryStatus0208?.apply(node,data,'Cancelled');});

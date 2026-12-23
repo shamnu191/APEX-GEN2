@@ -74,6 +74,8 @@
 <link rel="stylesheet" href="{{url_for('static',filename='css/appearance_0347.css')}}">
 <script defer src="{{url_for('static',filename='js/appearance_0347.js')}}"></script>
   {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static',filename='css/quick_jump.css') }}">{% endif %}
+  <link rel="stylesheet" href="{{ url_for('static',filename='css/apex_dates_0367.css') }}">
+  <script src="{{ url_for('static',filename='js/apex_dates_0367.js') }}" defer></script>
 </head>
 <body data-workspace="{{ workspace_key|default('healthcare') }}" data-workspace-user-id="{{ shared_login_id if current_user.is_authenticated else '' }}" data-sidebar-user="{{ current_user.id if current_user.is_authenticated else '' }}" data-sidebar-version="{{ current_user.sidebar_preference_version if current_user.is_authenticated else 0 }}" data-sidebar-save-url="{{ workspace_url_for('auth.sidebar_preference') }}" class="{% if current_user.is_authenticated %}apex-ref-ui aurora-ui {% endif %}module-{{ request.blueprint or 'core' }}{% if request.endpoint in ['invoices.list_invoices','invoices.full_view','invoices.invoice_full_detail','invoices.bags_tender','invoices.direct_purchase','invoices.formula_tender','invoices.celiac_tender','invoices.low_protein_tender','invoices.gluten_free_tender','invoices.marketplace','invoices.hospital_po'] %} invoice-workspace-mode{% endif %}{% if request.endpoint == 'operations.full_view' %} operations-fullscreen-mode{% endif %}{% if current_user.is_authenticated %} navigation-mode-launcher{% endif %}">
 <script src="{{ url_for('static',filename='js/workspace_storage.js') }}"></script>
@@ -153,11 +155,11 @@
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/table_viewport.js') }}?v=0282" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/upload_error_downloads.js') }}?v=20261024" defer></script>
 {% if current_user.is_authenticated %}<span id="displayPreferences" hidden data-endpoint="{{ request.endpoint }}" data-url="{{ url_for('home.display_preferences') }}"></span><script src="{{ url_for('static',filename='js/controlled_display.js') }}?v=20261027-flow" defer></script>{% endif %}
-<script src="{{ url_for('static',filename='js/business_date_ranges.js') }}?v=0253" defer></script>
+<script src="{{ url_for('static',filename='js/business_date_ranges.js') }}?v=0367" defer></script>
 <script src="{{ url_for('static',filename='js/preview_loading.js') }}?v=0158"></script>
 {% if current_user.is_authenticated %}<script src="{{ url_for('static',filename='js/empty_previews.js') }}" data-empty-preview-assets="{{ url_for('static',filename='img/empty/shipments.svg') }}" defer></script>{% endif %}
 <script src="{{ url_for('static', filename='js/launcher_customization.js') }}?v=0181-compact-panel" defer></script>
-<link rel="stylesheet" href="{{ url_for('static',filename='css/business_dates_0235.css') }}"><script src="{{ url_for('static',filename='js/business_dates_0235.js') }}?v=0264" defer></script>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/business_dates_0235.css') }}"><script src="{{ url_for('static',filename='js/business_dates_0235.js') }}?v=0367" defer></script>
 {% if request.blueprint == 'asn_booking' or request.endpoint in ('operations.booked_qty', 'delivery_requests.operations_requests', 'delivery_requests.operations_request_details') %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/booking_quantity.css') }}">
 <script defer src="{{ url_for('static',filename='js/booking_quantity.js') }}"></script>

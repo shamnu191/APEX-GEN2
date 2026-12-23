@@ -10,7 +10,15 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'docs/RELEASE_0367.md',
     'docs/RELEASE_0366.md',
+    'SIERRA_HEALTHCARE/app/modules/invoices/destination.py',
+    'SIERRA_HEALTHCARE/app/static/js/apex_dates_0367.js',
+    'SIERRA_HEALTHCARE/app/static/css/apex_dates_0367.css',
+    'SIERRA_LIFE/app/static/js/apex_dates_0367.js',
+    'SIERRA_LIFE/app/static/css/apex_dates_0367.css',
+    'SIERRA_HEALTHCARE/migrations/versions/20261223_0367_gl_delete.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261223_0367_gl_delete.py',
     'SIERRA_HEALTHCARE/app/modules/operations/templates/operations/_record_doe.html',
     'SIERRA_HEALTHCARE/app/static/js/sales_po_fulfillment_0204.js',
     'SIERRA_HEALTHCARE/app/static/css/sales_po_fulfillment_0204.css',
@@ -254,6 +262,9 @@ def files():
 
 
 def verify(folder):
+    for asset in ('js/apex_dates_0367.js', 'css/apex_dates_0367.css'):
+        if (folder/'SIERRA_HEALTHCARE/app/static'/asset).read_bytes() != (folder/'SIERRA_LIFE/app/static'/asset).read_bytes():
+            raise ValueError('Both workspaces must ship the same date controls.')
     env = {**os.environ,'PYTHONDONTWRITEBYTECODE':'1','PYTHONPATH':str(folder),'APEX_ENV':'development'}
     for profile in ('local','cloud'):
         subprocess.run([sys.executable,'-m','deploy.predeploy_gate','--source-only'],
@@ -262,9 +273,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0366_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0367_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0366_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0367_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

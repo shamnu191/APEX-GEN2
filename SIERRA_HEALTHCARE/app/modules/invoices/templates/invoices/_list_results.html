@@ -49,7 +49,7 @@
     {% for line in rows %}{% set inv=line.invoice %}{% set item=line.item %}{% set pt=line.operations_line.po_type if line.operations_line and line.operations_line.po_type_id == line.po_type_id_snapshot else none %}<tr class="{{ 'po-type-row' if pt else '' }}" style="{{ po_type_style(pt) }}">
       <td data-invoice-column="po"><strong class="mono">{{ line.operations_order.external_po_number if line.operations_order else '—' }}</strong></td>
       <td data-invoice-column="line" class="mono">{{ line.operations_line.line_number if line.operations_line else '—' }}</td>
-      <td data-invoice-column="po_type" data-invoice-always-visible="true">{{ line.po_type_name_snapshot or '—' }}{% if line.operation_type_snapshot == 'marketplace' and line.workflow_family_snapshot == 'asn' %} (ASN PO){% endif %}</td>
+      <td data-invoice-column="po_type" data-invoice-always-visible="true">{{ line.po_type_name_snapshot or '—' }}{% if line.operation_type_snapshot == 'marketplace' and line.workflow_family_snapshot == 'asn' %} (ASN invoicing){% endif %}</td>
       <td data-invoice-column="invoice_number"><span class="reference-chip mono">{{ inv.invoice_number }}</span></td>
       <td data-invoice-column="item"><strong>{{ item.item_code if item else '—' }} — {{ item.item_name if item else 'Unknown Item' }}</strong>{% if item and item.nupco_code %}<small class="cell-secondary table-subline mono">NUPCO {{ item.nupco_code }}</small>{% endif %}</td>
       <td data-invoice-column="invoice_qty" class="quantity-cell"><strong>{{ '{:,}'.format(line.invoice_qty or 0) }}</strong></td>

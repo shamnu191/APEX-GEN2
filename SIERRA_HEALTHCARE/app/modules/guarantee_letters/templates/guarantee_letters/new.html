@@ -1,5 +1,5 @@
 {% extends 'layouts/base.html' %}{% block content %}
-<link rel="stylesheet" href="{{ url_for('static',filename='css/workflow0216.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/guarantee_letters_0321.css') }}?v=0330">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/workflow0216.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/guarantee_letters_0321.css') }}?v=0367">
 <section id="glWorkspace" class="wf-page gl-page" data-gl-mode="create" data-gl-base="{{ url_for('guarantee_letters.index') }}" data-actor="{{ current_user.id }}">
   <div class="gl-heading"><div><p class="eyebrow">Warehouse · Guarantee Letter</p><h1>Create GL</h1></div><a id="glBackRegister" href="{{ url_for('guarantee_letters.index') }}" class="btn btn-secondary">GL Created</a></div>
   <ol class="gl-steps" id="glSteps"><li id="glStepLabel1" aria-current="step">1 · Select PO</li><li id="glStepLabel2">2 · Lines & quantities</li><li id="glStepLabel3">3 · Select batches</li><li id="glStepLabel4">4 · Review</li></ol>
@@ -10,5 +10,5 @@
   <section id="glStep4" hidden><div id="glReviewContent"></div></section>
   <div class="gl-actions"><button type="button" class="btn btn-secondary" id="glPrevious" hidden>Back</button><button type="button" class="btn btn-primary" id="glNext">Next</button><button type="button" class="btn btn-primary" id="glCompleted" hidden>Completed</button></div>
   {% include 'guarantee_letters/_popup.html' %}
-</section><script src="{{ url_for('static',filename='js/guarantee_letters_0321.js') }}?v=0330" defer></script>
+</section><script src="{{ url_for('static',filename='js/guarantee_letters_0321.js') }}?v=0367" defer></script>
 {% endblock %}

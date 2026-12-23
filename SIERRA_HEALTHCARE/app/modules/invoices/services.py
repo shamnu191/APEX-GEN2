@@ -563,6 +563,8 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
     for line in line_map.values():
         if not _can_access_line_with_scope(sales_scope, line):
             raise InvoiceValidationError("One or more PO Lines are outside your authorized Sales scope.")
+        from .destination import validate_destination
+        validate_destination(line)
         if not line.is_active:
             raise InvoiceValidationError(f"PO {line.order.external_po_number} / Line {line.line_number} is inactive.")
         if line.item_id is None or line.item is None:
@@ -925,6 +927,8 @@ def resolve_bulk_po_lines(rows: list[dict], *, actor_user, include_money: bool =
             result["errors"].append("PO Line is not linked to Item Master.")
             continue
         try:
+            from .destination import validate_destination
+            validate_destination(line)
             state = line_state(line, invoiced_qty=invoice_map.get(int(line.id), 0), tracking_snapshot=tracking_map.get(int(line.id)), opening_state=opening_map.get(int(line.id)))
             result.update(serialize_line_state(state, include_money=include_money))
             result["resolved"] = True
@@ -1057,6 +1061,8 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
         state = None
         if line is not None and not row_errors:
             try:
+                from .destination import validate_destination
+                validate_destination(line)
                 state = line_state(line, invoiced_qty=invoice_map.get(int(line.id), 0), tracking_snapshot=tracking_map.get(int(line.id)), opening_state=opening_map.get(int(line.id)))
                 if require_nupco:
                     row_errors.extend(message for _,message in context_errors(entry['raw'], line, entry['invoice_qty']))

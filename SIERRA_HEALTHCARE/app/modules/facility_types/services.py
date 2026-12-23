@@ -17,6 +17,11 @@ class FacilityTypeValidationError(ValueError):
 
 def normalize_delivery_mode(value, *, current=None):
     value = str(value or "").strip() or None
+    if value and value not in DELIVERY_MODES and value != current:
+        from ..invoices.destination import destination
+        place = destination(value, None)
+        if place == 'nupco':return 'NUPCO WH'
+        if place == 'hospital':return 'HOSPITAL WH'
     if value is not None and value not in DELIVERY_MODES and value != current:
         raise FacilityTypeValidationError("Delivery Mode must be NUPCO WH or HOSPITAL WH.")
     return value

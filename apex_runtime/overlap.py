@@ -2,7 +2,7 @@
 import os
 from sqlalchemy import text
 
-from .evolution import plan, GL_HISTORY, UNIT_REVIEW, _UNIT_GUARD_BODY
+from .evolution import plan, GL_HISTORY, GL_DELETE, UNIT_REVIEW, _UNIT_GUARD_BODY
 from .proof import VERSION
 
 
@@ -26,6 +26,25 @@ def expansion_checks(workspace):
                 WHERE t.tgrelid=to_regclass('public.items') AND t.tgname='stock_default'
                 AND t.tgenabled IN ('O','A') AND p.oid=to_regprocedure('public.apex_stock_default()')
                 AND encode(sha256(convert_to(p.prosrc,'UTF8')),'hex')='{_UNIT_GUARD_BODY}')""")
+        if revision == GL_DELETE:
+            required.append('''EXISTS (SELECT FROM pg_constraint WHERE conname='hc_gl_history_key_fk'
+              AND conrelid=to_regclass('public.hc_gl_link_history') AND convalidated
+              AND confrelid=to_regclass('public.hc_gl_record_keys'))''')
+            for table, trigger, function in (
+                ('healthcare_guarantee_letters','hc_gl_snapshot_immutable','hc_gl_protect_snapshot'),
+                ('healthcare_guarantee_letter_lines','hc_gl_lines_immutable','hc_gl_protect_snapshot'),
+                ('healthcare_guarantee_letter_stock','hc_gl_stock_immutable','hc_gl_protect_snapshot'),
+                ('hc_gl_record_keys','hc_gl_record_verified','hc_check_gl_record')):
+                required.append(f'''EXISTS (SELECT FROM pg_trigger WHERE tgrelid=to_regclass('public.{table}')
+                    AND tgname='{trigger}' AND tgfoid=to_regprocedure('public.{function}()') AND tgenabled IN ('O','A'))''')
+            for func, signature in (
+                ('hc_gl_deleting(bigint)','a05f123b88bf2df6fbb7de1aa405217cb599a31cac797ea3a6647abe36bac3cf'),
+                ('hc_check_gl_record()','3c142615e505e44dc475bee91b98a7a266c9278feed7126918baaebfe98ec5ff'),
+                ('hc_gl_protect_snapshot()','09f91fd8840f645661daae8ddaf628342504dbc87dda27b63d5486fded856a66'),
+                ('hc_archive_asn_link()','5151d7bb68c5c0afd83856adf0edd060f440309f9de87d14a8f70325aea9d213'),
+            ):
+                required.append(f'''EXISTS (SELECT FROM pg_proc WHERE oid=to_regprocedure('public.{func}')
+                    AND encode(sha256(convert_to(prosrc,'UTF8')),'hex')='{signature}')''')
         if revision == GL_HISTORY:
             for host, trigger, function in (
                 ('healthcare_guarantee_letter_asns', 'hc_gl_asns_immutable', 'hc_archive_asn_link'),

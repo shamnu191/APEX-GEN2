@@ -8,7 +8,7 @@ from sqlalchemy import Text, and_, case, cast, func, literal, not_, or_
 from sqlalchemy.dialects.postgresql import ARRAY
 
 FAMILY_TYPES = {
-    'asn': ('formula_tender', 'bags_tender', 'direct_purchase'),
+    'asn': ('formula_tender', 'bags_tender', 'direct_purchase', 'other_po'),
     'rgr': ('celiac_tender', 'low_protein_tender', 'gluten_free_tender'),
     'marketplace': ('marketplace',), 'hospital': ('hospital_po',),
     'direct': ('direct_customers',),
@@ -293,7 +293,8 @@ FAMILY_ACTIONS = {
 def action_options(operation='all'):
     family=operation if operation in FAMILY_ACTIONS else next((f for f,types in FAMILY_TYPES.items() if operation in types),None)
     keys=FAMILY_ACTIONS[family] if family else ('cancelled','deleted') if operation=='cancelled' else tuple(ACTION_LABELS)
-    if operation == 'marketplace':
+    # Every commercial PO family can include a NUPCO warehouse line.
+    if family in ('marketplace','rgr','hospital'):
         keys = tuple(dict.fromkeys((*keys, *FAMILY_ACTIONS['asn'])))
     return [{'key':key,'label':ACTION_LABELS[key]} for key in keys]
 
@@ -320,7 +321,7 @@ MAIN_STAGE_FOR_DETAIL = {detail: key for key, _label, keys in MAIN_STAGE_FILTERS
 
 
 def main_action_options(operation='all'):
-    """One authoritative grouping; Marketplace also includes saved ASN routes."""
+    """Include each original PO family and its possible issued ASN routes."""
     if operation == 'cancelled':
         return []
     applicable = {entry['key'] for entry in action_options(operation)}

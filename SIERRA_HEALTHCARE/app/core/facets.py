@@ -157,7 +157,7 @@ def sales_facets(user, args=None):
         return union(assigned, mixed)
     defs['po_type_id'] = Facet(query=po_types, aliases=('cf_po_type',))
     defs['cf_po_type'] = Facet(query=po_types, aliases=('po_type_id',))
-    defs['marketplace_asn_po'] = Facet(values=choices((('yes','ASN PO'),('no','Standard PO'))))
+    defs['marketplace_asn_po'] = Facet(values=choices((('yes','ASN invoicing'),('no','Standard Marketplace'))))
     defs['cf_vat_rate'] = Facet(L.vat_rate)
     def stock(a):
         a = {**a, 'sort': ''}

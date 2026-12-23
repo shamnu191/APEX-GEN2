@@ -53,3 +53,10 @@
 #glPreview .gl-preview-message[role=alert]{background:#fff9ef;border-color:#f4d4ac;color:#804311}
 #glPreview .gl-lines :is(th,td)+:is(th,td){border-inline-start:1px solid var(--apex-border,#d5e3ed)}
 #glPreview .gl-pager{flex-wrap:wrap}
+
+#glWorkspace .gl-choice{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:7px;min-width:0}
+#glWorkspace input[data-gl-check]{width:16px;height:16px;min-height:0;accent-color:var(--primary,#008677);cursor:pointer;vertical-align:middle}
+#glSelectedCount{font-size:12px;font-weight:650;white-space:nowrap}
+
+#glDeleteBar{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-block:2px 6px}
+#glDeleteBar #glSelectedCount{font-size:12px;font-weight:650}

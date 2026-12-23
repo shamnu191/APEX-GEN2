@@ -6,6 +6,7 @@ signed actual-record snapshot, then changes only eligible invoice routing fields
 Multi-PO imports evaluate a shared invoice once, after all proposed lines combine.
 """
 from collections import defaultdict
+from types import SimpleNamespace
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
@@ -89,18 +90,16 @@ def _prepare(plans, actor, *, lock=False):
         identity = int(order.id)
         if identity in normalized:
             raise InvoiceValidationError('Each Sales PO must appear once in a classification review.')
-        flag = plan.get('marketplace_asn_po', False)
-        if not isinstance(flag, bool):
-            raise InvoiceValidationError('ASN PO must be an explicit Boolean value.')
         raw = plan.get('proposed_types') or {}
         if not isinstance(raw, dict):
             raise InvoiceValidationError('Supply actual PO Line and PO Type identities for classification changes.')
         try:
             types = {int(key): int(value) if value is not None else None for key, value in raw.items()}
-            new_types = sorted({int(value) for value in (plan.get('new_type_ids') or ())})
+            new_types = [int(value) for value in (plan.get('new_type_ids') or ())]
         except (ValueError, TypeError):
             raise InvoiceValidationError('Invalid PO Line or PO Type identity.') from None
-        normalized[identity] = dict(order=order, proposed_types=types, marketplace_asn_po=flag, new_type_ids=new_types)
+        normalized[identity] = dict(order=order, proposed_types=types, destinations=plan.get('destinations') or {},
+            new_destinations=plan.get('new_destinations') or [],new_type_ids=new_types)
     ids = sorted(normalized)
     if lock and ids:
         list(db.session.scalars(select(OperationsOrder.id).where(OperationsOrder.id.in_(ids)).order_by(OperationsOrder.id).with_for_update()))
@@ -136,23 +135,26 @@ def _prepare(plans, actor, *, lock=False):
                 raise InvoiceValidationError(f'PO line {source.line_number}: choose an existing PO Type.')
             if requested != source.po_type_id and (master is None or not master.is_active):
                 raise InvoiceValidationError(f'PO line {source.line_number}: choose an active PO Type for a new assignment.')
-            before = snapshot_values(source, marketplace_asn_po=order.marketplace_asn_po)
-            after = snapshot_values(source, po_type=master, marketplace_asn_po=plan['marketplace_asn_po'])
+            before = snapshot_values(source)
+            edits = plan['destinations'].get(source.id,{})
+            target = SimpleNamespace(type=source.type, delivery_mode=edits.get('delivery_mode',source.delivery_mode),
+                delivery_location=edits.get('delivery_location',source.delivery_location))
+            after = snapshot_values(target, po_type=master)
             original[source.id], proposed[source.id] = before, after
             old_families.add(before['workflow_family_snapshot']); new_families.add(after['workflow_family_snapshot'])
-            if before != after:
+            if requested != source.po_type_id and before != after:
                 changed[source.id] = dict(id=str(source.id), operations_order_id=str(identity), po_number=order.external_po_number,
                     po_line=source.line_number, previous_po_type_id=str(before['po_type_id_snapshot']) if before['po_type_id_snapshot'] else None,
                     new_po_type_id=str(after['po_type_id_snapshot']) if after['po_type_id_snapshot'] else None,
                     previous_po_type=before['po_type_name_snapshot'], new_po_type=after['po_type_name_snapshot'],
                     previous_workflow=_label({before['workflow_family_snapshot']}), new_workflow=_label({after['workflow_family_snapshot']}))
-        for type_id in plan['new_type_ids']:
+        for index,type_id in enumerate(plan['new_type_ids']):
             master=masters.get(type_id)
             if master is None or not master.is_active:
                 raise InvoiceValidationError('A proposed new product line must use an active real PO Type.')
-            new_families.add(snapshot_values(master,po_type=master,marketplace_asn_po=plan['marketplace_asn_po'])['workflow_family_snapshot'])
+            location = plan['new_destinations'][index] if index < len(plan['new_destinations']) else {}
+            new_families.add(snapshot_values(SimpleNamespace(**location),po_type=master)['workflow_family_snapshot'])
         order_summaries.append(dict(id=str(identity), po_number=order.external_po_number,
-            previous_marketplace_asn_po=bool(order.marketplace_asn_po), marketplace_asn_po=plan['marketplace_asn_po'],
             previous_workflow=_label(old_families), new_workflow=_label(new_families), new_invoice_workflow=_label(new_families)))
     invoice_ids = sorted(set(db.session.scalars(select(InvoiceLine.invoice_id).where(InvoiceLine.operations_order_line_id.in_(changed))))) if changed else []
     if invoice_ids:
@@ -214,6 +216,7 @@ def _prepare(plans, actor, *, lock=False):
     document = dict(workspace='healthcare', summary=result,
         orders=[_row_values(orders[identity]) for identity in ids],
         source_lines=[_row_values(source) for source in sources],
+        destinations={str(identity): [plan['destinations'],plan['new_destinations']] for identity,plan in sorted(normalized.items())},
         proposed_types={str(identity): {str(k): str(v) if v is not None else None for k,v in sorted(plan['proposed_types'].items())} for identity,plan in sorted(normalized.items())},
         new_type_ids={str(identity):[str(value) for value in plan['new_type_ids']] for identity,plan in sorted(normalized.items())},
         type_masters=[_row_values(masters[identity]) for identity in sorted(masters)], invoices=evidence)
@@ -261,10 +264,10 @@ def apply_po_routing_changes(plans, *, actor, reason, confirmation_token=None):
     return summary
 
 
-def preview_po_routing_change(order, *, proposed_types, marketplace_asn_po, actor, new_type_ids=()):
-    return preview_po_routing_changes([dict(order=order, proposed_types=proposed_types, marketplace_asn_po=marketplace_asn_po, new_type_ids=new_type_ids)], actor=actor)
+def preview_po_routing_change(order, *, proposed_types, actor, new_type_ids=(), destinations=None, new_destinations=()):
+    return preview_po_routing_changes([dict(order=order, proposed_types=proposed_types, destinations=destinations, new_destinations=new_destinations, new_type_ids=new_type_ids)], actor=actor)
 
 
-def apply_po_routing_change(order, *, proposed_types, marketplace_asn_po, actor, reason, confirmation_token=None, new_type_ids=()):
-    return apply_po_routing_changes([dict(order=order, proposed_types=proposed_types, marketplace_asn_po=marketplace_asn_po, new_type_ids=new_type_ids)],
+def apply_po_routing_change(order, *, proposed_types, actor, reason, confirmation_token=None, new_type_ids=(), destinations=None, new_destinations=()):
+    return apply_po_routing_changes([dict(order=order, proposed_types=proposed_types, destinations=destinations, new_destinations=new_destinations, new_type_ids=new_type_ids)],
         actor=actor, reason=reason, confirmation_token=confirmation_token)

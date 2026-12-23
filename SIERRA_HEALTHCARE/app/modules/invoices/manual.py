@@ -26,7 +26,9 @@ from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, OperationsOrderLine, OperationsBookingHeader
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line_scope_predicate, scope_for_user
 from SIERRA_HEALTHCARE.app.modules.operations.tracking_quantities import tracking_quantity_snapshots_by_line_ids
-from .operations_services import OPERATION_BY_KEY, operation_key
+from .destination import (entry_filter, line_destination, validate_destination,
+                          destination_sql, source_family_sql)
+from .operations_services import OPERATION_BY_KEY
 from .services import (
     InvoiceValidationError, _can_access_line_with_scope, _load_locked_lines,
     canonical_financial_snapshot, clean_text, normalize_invoice_number,
@@ -138,8 +140,9 @@ def validate_review_token(user, purpose, document, token):
 
 
 def _options():
+    from ..po_types.models import POType
     return (joinedload(OperationsOrderLine.order), joinedload(OperationsOrderLine.item),
-        joinedload(OperationsOrderLine.po_type), joinedload(OperationsOrderLine.facility_type),
+        joinedload(OperationsOrderLine.po_type).joinedload(POType.canonical_type), joinedload(OperationsOrderLine.facility_type),
         joinedload(OperationsOrderLine.sales_area), joinedload(OperationsOrderLine.salesman_user))
 
 
@@ -157,11 +160,25 @@ def _line_statement(user):
     return stmt
 
 
-def orders(user, query):
+def orders(user, query, *, workflow=''):
     authorize(user, 'invoices', edit=True)
     query = clean_text(query, max_length=120)
     if not query: return []
-    eligible = _line_statement(user).with_only_columns(OperationsOrderLine.operations_order_id)
+    from ..po_types.models import POType
+    workflow = entry_filter(workflow)
+    # Compute financial capacity only inside this scoped PO search. All routes
+    # spend the same effective quantity, including historical opening matches.
+    from .aggregates import effective_invoiced_qty_subquery
+    line = OperationsOrderLine
+    matched = _line_statement(user).where(OperationsOrder.external_po_number.ilike('%' + query + '%'))
+    billed = effective_invoiced_qty_subquery(line_ids=matched.with_only_columns(line.id))
+    eligible = (matched.outerjoin(billed, billed.c.operations_order_line_id == line.id)
+                .where(line.quantity > func.coalesce(billed.c.invoiced_qty, 0))
+                .with_only_columns(line.operations_order_id))
+    if workflow:
+        eligible = eligible.outerjoin(POType, POType.id==OperationsOrderLine.po_type_id)
+        eligible = eligible.where(destination_sql().not_in(('nupco','conflict')) if workflow=='direct_customers'
+                                  else source_family_sql()==workflow)
     stmt = (select(OperationsOrder.id, OperationsOrder.external_po_number)
         .where(OperationsOrder.external_po_number.ilike('%' + query + '%'), OperationsOrder.id.in_(eligible))
         .order_by(OperationsOrder.external_po_number, OperationsOrder.id).limit(20))
@@ -171,11 +188,13 @@ def orders(user, query):
 def _context(line):
     from .line_workflows import canonical_operation, line_family
     operation = canonical_operation(line)
+    family = line_family(line)
     return {
-        'operation_type': operation, 'workflow_family': line_family(line),
-        'marketplace_asn_po': bool(operation == 'marketplace' and line_family(line) == 'asn'),
+        'operation_type': operation, 'workflow_family': family,
+        'route_label': {'asn':'ASN','marketplace':'Marketplace','rgr':'RGR','hospital':'Hospital','direct':'Direct'}.get(family,'Review'),
+        'marketplace_asn_po': bool(operation == 'marketplace' and family == 'asn'),
         'po_type': (line.po_type.name if line.po_type else line.type) if operation != 'review' else 'Review Required',
-        'delivery_mode': line.delivery_mode,
+        'delivery_mode': line.delivery_mode, 'delivery_location': line.delivery_location,
         'facility_name': line.facility_name or line.hospital,
         'facility_type': line.facility_type.name if line.facility_type else None,
         'area': line.sales_area.name if line.sales_area else line.area,
@@ -210,7 +229,7 @@ def _validate_booking_order(order_ids):
 
 
 def order_lines(user, order_id, *, include_money=True, booking_header_id=None,
-        query='', page=1, per_page=10, item_ids=None):
+        query='', page=1, per_page=10, item_ids=None, workflow=''):
     """Search the entire selected PO, returning only one eligible server page.
 
     Quantity projections use canonical exact-line aggregates. Only scalar IDs
@@ -227,8 +246,11 @@ def order_lines(user, order_id, *, include_money=True, booking_header_id=None,
         statement = statement.where(or_(Item.item_name.ilike(pattern, escape='\\'),
             Item.item_code.ilike(pattern, escape='\\'), Item.nupco_code.ilike(pattern, escape='\\'),
             OperationsOrderLine.line_number.ilike(pattern, escape='\\')))
+    workflow = entry_filter(workflow)
     candidates = list(db.session.execute(statement.outerjoin(POType, POType.id == OperationsOrderLine.po_type_id)
         .with_only_columns(OperationsOrderLine.id, OperationsOrderLine.line_number,
+            OperationsOrderLine.delivery_mode, OperationsOrderLine.delivery_location,
+            source_family_sql().label('family'),
             OperationsOrderLine.price_wo_vat, OperationsOrderLine.vat_rate,
             OperationsOrder.currency,
             func.coalesce(POType.name, OperationsOrderLine.type).label('po_type'))
@@ -245,7 +267,10 @@ def order_lines(user, order_id, *, include_money=True, booking_header_id=None,
     for line in candidates:
         if available.get(line.id, 0) <= 0: continue
         try:
-            if operation_key(line.po_type) == 'review':
+            place = validate_destination(line)
+            if workflow and (place=='nupco' if workflow=='direct_customers' else line.family!=workflow):
+                continue
+            if line.family == 'review':
                 raise InvoiceValidationError('Record a supported canonical PO Type before invoicing.')
             if (line.price_wo_vat is None or line.vat_rate is None or not Decimal(line.price_wo_vat).is_finite()
                     or not Decimal(line.vat_rate).is_finite() or line.price_wo_vat < 0 or not 0 <= line.vat_rate <= 100):
@@ -253,7 +278,7 @@ def order_lines(user, order_id, *, include_money=True, booking_header_id=None,
             invoice_line_amounts(1, Decimal(line.price_wo_vat), Decimal(line.vat_rate))
             canonical_invoice_currency(line.currency)
         except InvoiceValidationError as exc:
-            if len(problems) < 20: problems.append(f'Line {line.line_number}: {exc}')
+            if len(problems) < 20: problems.append(str(exc) if str(exc).startswith(f'Line {line.line_number} ') else f'Line {line.line_number}: {exc}')
             continue
         eligible.append(line.id)
     total = len(eligible); pages = max(1, ceil(total / per_page)); page = min(page, pages)
@@ -411,6 +436,7 @@ def _selection(user, rows, *, lock=False):
                 or line.order.po_status != 'Active' or line.order.is_closed
                 or line.item is None or not line.item.is_active):
             raise InvoiceValidationError('A selected Sales PO line is inactive, cancelled, closed or otherwise ineligible.')
+        validate_destination(line)
         if row['source_fingerprint'] is not None and not compare_digest(row['source_fingerprint'], _fingerprint(line)):
             raise InvoiceValidationError('Sales PO information changed after selection. Select the PO again and review its current quantities and financial values.')
         maximum = max(0, available.get(line.id, 0))
@@ -469,10 +495,20 @@ def _validate_direct_po_customer(customer_name, sources):
     # identity is introduced. The same actual destination supports delivery.
     normalized_customer = ' '.join(str(customer_name or '').split()).casefold()
     for source in sources:
+        if validate_destination(source)=='nupco':
+            raise InvoiceValidationError(f'Line {source.line_number} delivers to a NUPCO Store. Use ASN invoicing.')
         destination = next((str(value) for value in (source.facility_name, source.hospital)
             if value and str(value).strip()), '')
         if destination and normalized_customer != ' '.join(destination.split()).casefold():
             raise InvoiceValidationError('Customer Name must match the actual customer or facility on the selected Sales PO items.')
+
+
+def _verify_filter(payload, evidence):
+    route = entry_filter(payload.get('invoice_workflow'))
+    if route in ('marketplace','asn'):
+        for row in evidence['lines']:
+            if row.get('workflow_family') != route:
+                raise InvoiceValidationError(f"Line {row.get('line_number') or '—'} does not belong to the selected invoice workflow. Review its destination.")
 
 
 def _review_selection(user, number, when, rows, metadata, *, lock=False, include_money=True):
@@ -508,6 +544,7 @@ def _preview(user, payload, *, include_money=True):
     credits, selections = validate_selections(user, rows, payload.get('line_bookings'), direct=bool(metadata))
     with credit_scope(credits if not metadata else None):
         evidence = _review_selection(user, number, when, rows, metadata)
+    _verify_filter(payload, evidence)
     if not metadata:
         evidence['line_bookings'] = [{key: str(value) if key != 'booking_ref' else value for key,value in selection.items()}
             for selection in selections]
@@ -562,6 +599,7 @@ def _create(user, payload):
     locked_credits, locked_selections = validate_selections(user, rows, requested_connections, lock=True)
     if locked_credits != credits or locked_selections != selections:
         raise InvoiceValidationError('The selected active booking quantities changed. Reopen Select Booking and review this invoice.')
+    _verify_filter(payload, evidence)
     if not metadata:
         evidence['line_bookings'] = [{key: str(value) if key != 'booking_ref' else value for key,value in selection.items()}
             for selection in locked_selections]

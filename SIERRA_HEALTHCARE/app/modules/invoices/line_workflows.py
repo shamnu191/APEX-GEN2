@@ -28,7 +28,14 @@ def source_operation(source, po_type=None):
         from SIERRA_HEALTHCARE.app.modules.po_types.services import is_celiac_po_type
         if is_celiac_po_type(po_type):
             return 'celiac_tender'
-    return _ops().operation_key(getattr(po_type, 'name', None) or getattr(source, 'type', None))
+    key = _ops().operation_key(getattr(po_type, 'name', None) or getattr(source, 'type', None))
+    # A local PO type outside the built-in invoice menus can still have a
+    # definite ASN route. Its actual commercial ID and name stay on the line.
+    if key == 'review':
+        from .destination import line_destination
+        if line_destination(source) == 'nupco':
+            return 'other_po'
+    return key
 
 
 def canonical_operation(line):
@@ -46,14 +53,16 @@ def canonical_operation(line):
 def snapshot_values(source=None, *, po_type=None, marketplace_asn_po=None):
     operation = source_operation(source, po_type)
     master = po_type if po_type is not None else getattr(source, 'po_type', None)
-    if marketplace_asn_po is None:
-        marketplace_asn_po = bool(getattr(getattr(source, 'order', None), 'marketplace_asn_po', False))
+    from .destination import line_destination
+    place = line_destination(source)
     family = _ops().OPERATION_BY_KEY.get(operation, {}).get('workflow', 'review')
-    if operation == 'marketplace' and marketplace_asn_po:
+    if place == 'nupco':
         family = 'asn'
+    elif place == 'conflict':
+        family = 'review'
     return dict(po_type_id_snapshot=getattr(master, 'id', None),
         po_type_name_snapshot='Direct Customers' if source is None else (
-            getattr(master, 'name', None) or getattr(source, 'type', None) or 'Review Required'),
+            getattr(master, 'name', None) or getattr(source, 'type', None) or ('Not Assigned' if operation=='other_po' else 'Review Required')),
         operation_type_snapshot=operation, workflow_family_snapshot=family)
 
 
@@ -90,6 +99,9 @@ def initialize_new_line_snapshots(session, flush_context, instances):
         source = sources.get(line.operations_order_line_id) if line.operations_order_line_id is not None else getattr(line, 'operations_line', None)
         if source is None and line.operations_order_line_id is not None:
             raise ValueError('The canonical Sales PO line is missing; invoice routing cannot be established.')
+        if source is not None:
+            from .destination import validate_destination
+            validate_destination(source)
         for key, value in snapshot_values(source).items():
             setattr(line, key, value)
 

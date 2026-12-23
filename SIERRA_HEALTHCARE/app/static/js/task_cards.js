@@ -60,7 +60,7 @@ const sorts={updated:'Last updated',deadline:'Due date',priority:'Highest priori
 const D=86400000,bizDay=(t=Date.now())=>Math.floor((t+10800000)/D), dateObj=d=>new Date(d*D+12*3600000);
 const fmt=(opts,locale='en-GB')=>new Intl.DateTimeFormat(locale,{...opts,timeZone:'Asia/Riyadh'});
 const md=fmt({day:'numeric',month:'short'}),mdy=fmt({day:'numeric',month:'short',year:'numeric'}),hm=fmt({hour:'numeric',minute:'2-digit',hour12:true},'en-US');
-const showDate=(d,year=false)=>(year||dateObj(d).getUTCFullYear()!==dateObj(bizDay()).getUTCFullYear()?mdy:md).format(dateObj(d));
+const showDate=d=>window.ApexDates.format(dateObj(d).toISOString());
 const stamp=t=>`${bizDay(t)===bizDay()?'Today':bizDay(t)===bizDay()-1?'Yesterday':showDate(bizDay(t))} · ${hm.format(t)}`;
 const fullStamp=t=>mdy.format(t)+' · '+hm.format(t);
 const shortNames=a=>a.map(i=>fullName(i)).join(', ');

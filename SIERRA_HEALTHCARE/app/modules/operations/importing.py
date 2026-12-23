@@ -267,6 +267,8 @@ def _header_mapping(ws) -> tuple[int, dict[str, int], list[ImportError]]:
             normalized_header = _header_key(raw)
             if normalized_header == "id":
                 continue  # internal ID never controls import matching or persistence
+            if normalized_header in {_header_key(k) for k in ('ASN PO','Marketplace ASN PO','marketplace_asn_po','ASN_PO')}:
+                continue
             key = _HEADER_ALIASES.get(normalized_header)
             if key is None:
                 unknown.append(ImportError(row_number, raw, raw, "Unexpected column. Use the supported Operations import format."))

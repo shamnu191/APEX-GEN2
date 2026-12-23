@@ -1,3 +1,9 @@
+# APEX GEN2 0367 · Dates, delivery requests, GL deletion and invoice routing
+
+Read the [0367 release, deployment and verification notes](docs/RELEASE_0367.md) before deployment. Keep the existing DigitalOcean App Spec and PRE_DEPLOY job. This release adds one backward-compatible Healthcare revision for audited GL deletion. Sierra Life retains its existing schema.
+
+## Previous release · 0366
+
 # APEX GEN2 0366 · ASN reporting, Sales PO history, DOE and BOM Excel
 
 [0366 instructions and verification](docs/RELEASE_0366.md) cover the 13-column ASN report, four Sales PO tabs, manual DOE on cancelled lines and the seven-column Sierra Life BOM workbook. Keep the existing Stage 2 deployment configuration. This release introduces no new database revision.

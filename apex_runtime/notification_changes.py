@@ -58,6 +58,20 @@ def adjustment_changed(session, adjustment):
     touch_sources(session,stock_adjustment=[adjustment.id])
 
 
+def signal_cancelled_request(session, request_id):
+    """The existing trigger alerts the requester and last responder. Include
+    prior reviewers before the action projection removes them. PostgreSQL
+    coalesces identical hints in the same transaction and drops them on abort.
+    """
+    session.execute(text("""
+        SELECT pg_notify('apex_actions_0337',
+            concat('d:', recipient_user_id, ':', action_parent_id, ':', txid_current()))
+        FROM notifications
+        WHERE action_pending = true AND action_parent_id = :request_id
+          AND action_provider = 'delivery_requests.warehouse'
+    """), {'request_id': int(request_id)})
+
+
 def touch_sources(session, **roots):
     if session.info.get(GUARD): return
     pending = _pending(session)

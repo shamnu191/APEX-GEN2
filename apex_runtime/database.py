@@ -330,12 +330,14 @@ def preview(workspace, path):
 
 def _claim_ddl_window(connection, workspace, revision):
     """Try a short lock window without forming a blocking queue behind users."""
-    from .evolution import INVENTORY, NOTES, GL_HISTORY, additions
+    from .evolution import INVENTORY, NOTES, GL_HISTORY, GL_DELETE, additions
     tables,columns,_ = additions(workspace,[revision])
     alter = {table for table,_ in columns} - tables
     # Existing FK targets / trigger hosts for the frozen multi-statement SQL.
     # Read traffic may continue on these targets. A conflicting writer wins.
     share = {
+        GL_DELETE: {'audit_events','healthcare_guarantee_letters','hc_gl_link_history',
+                    'healthcare_guarantee_letter_asns','healthcare_guarantee_letter_asn_allocations'},
         GL_HISTORY: {'audit_events','healthcare_guarantee_letters','healthcare_guarantee_letter_asns',
                      'healthcare_guarantee_letter_asn_allocations'},
         INVENTORY['healthcare']: {'items','users','inventory_receipts','inventory_receipt_locations',
@@ -343,6 +345,8 @@ def _claim_ddl_window(connection, workspace, revision):
         NOTES: {'celiac_hospitals','sales_areas','operations_orders','users','invoices','invoice_lines',
                 'operations_order_lines','items','transfer_outs','customer_delivery_coverages'},
     }.get(revision,set())
+    if revision == GL_DELETE:
+        alter.add('hc_gl_link_history')
     for group,mode in ((share,'SHARE ROW EXCLUSIVE'),(alter,'ACCESS EXCLUSIVE')):
         if group:
             names = ','.join('public.'+connection.dialect.identifier_preparer.quote(name)

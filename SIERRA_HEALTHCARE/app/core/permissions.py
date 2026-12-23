@@ -16,7 +16,7 @@ class PermissionDefinition:
 PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition('warehouse_gl','GL — View / Create','WAREHOUSE'),
     PermissionDefinition('gl_print','GL — Print / Download','WAREHOUSE'),
-    PermissionDefinition('gl_void','GL — Void Document','WAREHOUSE'),
+    PermissionDefinition('gl_void','GL — Delete Record','WAREHOUSE'),
     PermissionDefinition('inventory_expired_return', 'Expired Return — View', 'WAREHOUSE'),
     PermissionDefinition('inventory_expired_return_create', 'Expired Return — Create / Review', 'WAREHOUSE'),
     PermissionDefinition('inventory_expired_return_confirm', 'Expired Return — Confirm Physical Receipt', 'WAREHOUSE'),
@@ -831,4 +831,5 @@ _policy('guarantee_letters.new',get_edit=('warehouse_gl',))
 for _ep in ('review','asn_review','saved_asn_review','create','add_asn'):
     _policy('guarantee_letters.'+_ep,edit=('warehouse_gl',))
 _policy('guarantee_letters.download',view=('gl_print',))
-_policy('guarantee_letters.void',edit=('gl_void',))
+_policy('guarantee_letters.delete_review',edit=('gl_void',))
+_policy('guarantee_letters.delete_records',edit=('gl_void',))

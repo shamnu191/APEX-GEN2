@@ -138,8 +138,52 @@ root.addEventListener('click',guard(async event=>{
    err(Error('An earlier ASN save has an unknown outcome. Reopen the original GL before retrying.'));return;
   }
   openPopup(add.dataset.glAdd,add.dataset.proforma||'');return;}
- const cancel=event.target.closest('[data-gl-void]');if(cancel){const reason=(await window.erpPrompt('Authorized GL void reason. Any linked ASN remains unchanged.', "Void Guarantee Letter", "Void Letter"));if(reason===null)return;await api(cancel.dataset.glVoid+'/void',{reason,request_key:key()});window.location.reload();}
+ const one=event.target.closest('[data-gl-delete]');
+ if(one || event.target.closest('#glDeleteSelected')){
+   await removeLetters(one ? [one.dataset.glDelete] : Array.from(marked));
+ }
 }));
+const marked=new Set();
+let deleting=false;
+function syncChecks(){
+ for(const box of root.querySelectorAll('[data-gl-check]')){
+   box.checked=marked.has(box.dataset.glCheck);box.disabled=deleting;
+ }
+ if($('glSelectedCount')){
+   $('glSelectedCount').textContent=marked.size+' selected';
+   $('glDeleteSelected').disabled=deleting||!marked.size;
+ }
+}
+root.addEventListener('change',event=>{
+ const box=event.target.closest('[data-gl-check]');
+ if(!box||deleting)return;
+ if(box.checked)marked.add(box.dataset.glCheck);else marked.delete(box.dataset.glCheck);
+ syncChecks();
+});
+async function removeLetters(ids){
+ if(deleting||!ids.length||busy||pending)return;
+ deleting=true;syncChecks();clearError();
+ try{
+  const data=await api('delete-review',{ids});
+  const labels=data.references.slice(0,6).join(', ')+(data.count>6?' …':'');
+  if(!await window.erpConfirm({title:ids.length>1?'Delete Selected':'Delete Record',
+     message:'Permanently delete '+data.count+(data.count===1?' Guarantee Letter? ':' Guarantee Letters? ')+labels+
+       '. '+data.linked+(data.linked===1?' letter has a linked ASN. ':' letters have linked ASNs. ')+'Linked ASNs and bookings will keep their current status. This cannot be undone.',
+     confirmText:ids.length>1?'Delete Selected':'Delete Record',danger:true}))return;
+  const {result}=await api('delete',{ids,review:data.review,request_key:key()});
+  window.erpPhase4?.toast?.(result.message);
+  const url=new URL(mode==='register'?location.href:base,location.href);
+  url.searchParams.delete('gl');
+  if(mode==='register'){
+    stopPreview();$('glPreview').replaceChildren();
+    if(ids.length===$('glCards').querySelectorAll('[data-gl-select]').length&&Number(url.searchParams.get('page'))>1){
+      url.searchParams.set('page',String(Number(url.searchParams.get('page'))-1));
+    }
+    marked.clear();syncChecks();
+  }
+  location.replace(url.href);
+ }finally{deleting=false;syncChecks();}
+}
 // A selection owns both its request and the controls in the right pane.
 // Never reuse a response across selections, including A → B → A.
 let activePreview=null;
@@ -256,7 +300,7 @@ if(mode==='register'){
  $('glViewToggle').onclick=()=>{
   const table=$('glTableView'),show=table.hidden;
   if(show&&$('glTableTemplate'))table.replaceChildren($('glTableTemplate').content);
-  table.hidden=!show;$('glCardView').hidden=show;
+  syncChecks();table.hidden=!show;$('glCardView').hidden=show;
   $('glViewToggle').textContent=show?'Card view':'Table view';
  };
  const selected=new URLSearchParams(window.location.search).get('gl');

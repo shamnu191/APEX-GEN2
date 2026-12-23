@@ -123,7 +123,10 @@ def _booking_header(user,source,*,lock=False):
         if available:groups[booking.operations_entry_id].append((booking,available))
     rows=[];allocations={}
     for identity,pairs in groups.items():
-        line=selected[identity]; finance=canonical_financial_snapshot(line,1)
+        from .destination import validate_destination
+        line=selected[identity]
+        validate_destination(line)
+        finance=canonical_financial_snapshot(line,1)
         maximum=max(0,min(sum(q for _,q in pairs),tracking[identity].quantity-tracking[identity].invoiced_qty))
         if maximum<=0:continue
         allocations[identity]=pairs

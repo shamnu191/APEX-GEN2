@@ -70,6 +70,8 @@ def patch_header_mapping(ws):
             raw_headers.append(raw)
             if not raw:
                 continue
+            if header_key(raw) in {header_key(k) for k in ('ASN PO','Marketplace ASN PO','marketplace_asn_po','ASN_PO')}:
+                continue
             key = ('penalty_report_description' if revised and header_key(raw) == header_key('Penalty Description')
                    else accepted.get(header_key(raw)))
             if key is None:

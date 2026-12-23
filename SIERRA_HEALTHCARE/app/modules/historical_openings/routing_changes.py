@@ -24,14 +24,9 @@ from .smart_comparison import require_import_actor, StaleComparison
 
 
 def _plans(batch):
-    """Resolve only changed parents and their resulting Marketplace presence.
-
-    All source lookup is set based. No invoice is queried here and no type
-    master is created. The saved ASN flag is preserved when Excel omits it;
-    it is cleared only when no applicable Marketplace line will remain.
-    """
+    """Bind type corrections to the exact old and proposed line destinations."""
     changes = db.session.execute(select(Stage.operations_order_id,
-        Stage.operations_line_id, Stage.po_type_id)
+        Stage.operations_line_id, Stage.po_type_id, Stage.payload)
         .join(Change, Change.stage_row_id == Stage.id)
         .where(Stage.batch_id == batch.id, Stage.status == 'VALID',
             Stage.action == 'UPDATE_LINE', Change.field_name == 'po_type_id',
@@ -40,39 +35,30 @@ def _plans(batch):
     if not changes:
         return []
     proposed = defaultdict(dict)
-    for order_id, line_id, type_id in changes:
+    destinations = defaultdict(dict)
+    def address(payload):
+        return {k: payload[k] for k in ('delivery_mode', 'delivery_location') if k in payload}
+    for order_id, line_id, type_id, payload in changes:
         if order_id is None or line_id is None:
             raise StaleComparison('A changed PO classification has lost its source identity. Compare again.')
+        destinations[int(order_id)][int(line_id)] = address(payload)
         proposed[int(order_id)][int(line_id)] = int(type_id) if type_id is not None else None
     orders = list(db.session.scalars(select(OperationsOrder)
         .where(OperationsOrder.id.in_(sorted(proposed))).order_by(OperationsOrder.id)
         .execution_options(populate_existing=True)))
     if {int(order.id) for order in orders} != set(proposed):
         raise StaleComparison('A Sales PO changed after comparison. Compare the workbook again.')
-    marketplace_ids = [row.id for row in db.session.scalars(select(POType)) if is_marketplace_type(row)]
     new_types = defaultdict(list)
-    for order_id, type_id in db.session.execute(select(Stage.operations_order_id, Stage.po_type_id)
+    new_destinations = defaultdict(list)
+    for order_id, type_id, payload in db.session.execute(select(Stage.operations_order_id, Stage.po_type_id, Stage.payload)
             .where(Stage.batch_id == batch.id, Stage.status == 'VALID', Stage.action == 'NEW_LINE',
                 Stage.operations_order_id.in_(sorted(proposed)), Stage.item_id.is_not(None),
-                Stage.payload['line_type'].as_string() == 'NORMAL', Stage.po_type_id.is_not(None))):
+                Stage.payload['line_type'].as_string() == 'NORMAL', Stage.po_type_id.is_not(None)).order_by(Stage.id)):
         new_types[int(order_id)].append(int(type_id))
-    has_marketplace = set()
-    if marketplace_ids:
-        update_row = aliased(Stage)
-        proposed_type = case((update_row.id.is_not(None), update_row.po_type_id),
-            else_=OperationsOrderLine.po_type_id)
-        has_marketplace.update(db.session.scalars(select(OperationsOrderLine.operations_order_id)
-            .outerjoin(update_row, and_(update_row.batch_id == batch.id,
-                update_row.status == 'VALID', update_row.action == 'UPDATE_LINE',
-                update_row.operations_line_id == OperationsOrderLine.id))
-            .where(OperationsOrderLine.operations_order_id.in_(sorted(proposed)),
-                OperationsOrderLine.is_active.is_(True), OperationsOrderLine.line_type == 'NORMAL',
-                OperationsOrderLine.item_id.is_not(None), proposed_type.in_(marketplace_ids)).distinct()))
-        has_marketplace.update(order_id for order_id, type_ids in new_types.items()
-            if set(type_ids).intersection(marketplace_ids))
+        new_destinations[int(order_id)].append(address(payload))
     return [{'order': order, 'proposed_types': proposed[int(order.id)],
-             'marketplace_asn_po': bool(order.marketplace_asn_po and order.id in has_marketplace),
-             'new_type_ids': new_types[int(order.id)]}
+             'new_type_ids': new_types[int(order.id)], 'destinations': destinations[int(order.id)],
+             'new_destinations': new_destinations[int(order.id)]}
             for order in orders]
 
 
@@ -123,7 +109,6 @@ def apply_import_routing(batch, *, actor, reason):
     # still owns the actual PO/source updates and their existing field audit.
     for plan in plans:
         order = plan['order']
-        order.marketplace_asn_po = plan['marketplace_asn_po']
         order.updated_by = actor.id
         order.updated_at = utcnow()
     batch.reconciliation_reason = reason

@@ -1,5 +1,6 @@
 <article id="glSaved-{{ row.id }}" class="gl-saved" data-gl-id="{{ row.id }}">
   <div class="gl-heading"><div><h2>{{ row.reference }}</h2><span class="wf-badge">{{ row.document_status }}</span> <span class="wf-badge" data-status="{{ row.booking_status }}">{{ row.booking_status }}</span></div><div class="gl-actions">
+    {% if rights.void %}<button type="button" class="btn btn-danger" id="glDelete-{{ row.id }}" data-gl-delete="{{ row.id }}">Delete Record</button>{% endif %}
     {% if rights.print %}<a id="glPrint-{{ row.id }}" class="btn btn-secondary" href="{{ url_for('guarantee_letters.download',letter_id=row.id) }}" target="_blank" rel="noopener">Print PDF</a><a id="glDownload-{{ row.id }}" class="btn btn-secondary" href="{{ url_for('guarantee_letters.download',letter_id=row.id,download=1) }}">Download PDF</a>{% endif %}
     {% if row.asn_id %}<a id="glOpenASN-{{ row.id }}" class="btn btn-primary" href="{{ url_for('asn_booking.detail',asn_id=row.asn_id) }}">Open ASN Booking</a>{% elif rights.link and row.document_status=='Issued' %}<button id="glAddASN-{{ row.id }}" type="button" class="btn btn-primary" data-gl-add="{{ row.id }}" data-proforma="{{ row.proforma_number or '' }}">Add ASN</button>{% endif %}
   </div></div>
@@ -7,6 +8,5 @@
   <p class="gl-recipient">To: {{ row.recipient }} · Attention: {{ row.attention }}</p>
   <div class="wf-scroll"><table id="glDocumentLines-{{ row.id }}" class="wf-table gl-lines" data-table-borders="off"><thead><tr><th id="glItemHead-{{ row.id }}">Item description</th><th id="glMfgHead-{{ row.id }}">MFG date</th><th id="glExpHead-{{ row.id }}">EXP date</th><th id="glBatchHead-{{ row.id }}">Batch no.</th><th id="glQtyHead-{{ row.id }}" class="num">Qty</th><th id="glPOLineHead-{{ row.id }}">PO line</th><th id="glPOHead-{{ row.id }}">PO number</th></tr></thead><tbody>{% for line in row.lines %}<tr id="glDocumentLine-{{ line.id }}"><td>{{ line.item_name }}</td><td>{{ line.mfg_date }}</td><td>{{ line.exp_date }}</td><td>{{ line.batch }}</td><td class="num">{{ '{:,}'.format(line.quantity|int) }}</td><td>{{ line.line_number }}</td><td>{{ row.po_number }}</td></tr>{% endfor %}</tbody></table></div>
   <details id="glDocumentHistory-{{ row.id }}"><summary>Document details</summary><p>{{ row.wording }}</p><p>{{ row.closing_wording }}</p><small>Approved template {{ row.template_version }} · Original issue snapshot</small>{% if row.void_reason %}<p>Void reason: {{ row.void_reason }}</p>{% endif %}
-    {% if rights.void and row.document_status=='Issued' %}<button type="button" class="btn btn-secondary" id="glVoid-{{ row.id }}" data-gl-void="{{ row.id }}">Void GL</button>{% endif %}
   </details>
 </article>

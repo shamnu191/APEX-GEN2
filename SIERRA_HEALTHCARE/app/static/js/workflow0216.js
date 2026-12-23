@@ -26,13 +26,83 @@ if(mode==='asn-new'){
   qty.type='number';qty.min='1';qty.step='1';qty.value=saved.qty||'';
   po.required=true;line.required=true;qty.required=true;
   po.setAttribute('aria-label','PO Number');line.setAttribute('aria-label','Line Number');qty.setAttribute('aria-label','Booked Quantity');
-  cell(tr,po);cell(tr,line);const item=cell(tr,'Resolve PO / Line'),area=cell(tr,'—'),available=cell(tr,'—','num');cell(tr,qty);const actions=cell(tr,'');
-  tr.lookup=async()=>{const v=await api(root.dataset.base+'lookup?'+new URLSearchParams({po_number:po.value,line_number:line.value}));item.textContent=v.line.item;area.textContent=v.line.area;available.textContent=v.line.available;tr.resolved=v.line;return v.line;};
-  const lookup=button('Look Up',tr.lookup);lookup.id='asnLookup-'+id;
-  const remove=button('Remove',()=>{tr.remove();if(!$('asnLines').children.length)addRow();saveDraft();});remove.id='asnRemove-'+id;
-  actions.replaceChildren(lookup,remove);
+  // Mark these controls before insertion. The shared Enter adapter otherwise
+  // treats a button named Lookup as an invisible list-search action.
+  const lookup=el('button','Lookup','btn btn-secondary');
+  lookup.type='button';lookup.id='asnLookup-'+id;lookup.dataset.enterManaged='';
+  const group=el('div',null,'asn-line-lookup');
+  group.append(line,lookup);cell(tr,po);cell(tr,group);
+  const item=cell(tr,'—'),area=cell(tr,'—'),available=cell(tr,'—','num');
+  item.id='asnLookupResult-'+id;item.setAttribute('aria-live','polite');
+  item.setAttribute('aria-atomic','true');item.dataset.dateRaw='';
+  lookup.setAttribute('aria-controls',item.id);
+  cell(tr,qty);
+  const remove=button('Remove',()=>{tr.remove();if(!$('asnLines').children.length)addRow();saveDraft();});
+  remove.id='asnRemove-'+id;cell(tr,remove);
   tr.read=()=>({id,po:po.value,line:line.value,qty:qty.value});
-  tr.oninput=()=>{tr.resolved=null;saveDraft();};$('asnLines').append(tr);
+
+  let revision=0,lastPO=po.value,lastLine=line.value;
+  const ready=()=>!!(po.value.trim()&&line.value.trim());
+  function clearResult(){
+   tr.resolved=null;item.textContent=area.textContent=available.textContent='—';
+   item.classList.remove('asn-line-error');
+  }
+  function invalidate(){
+   if(lastPO===po.value&&lastLine===line.value)return;
+   lastPO=po.value;lastLine=line.value;revision++;
+   clearResult();lookup.disabled=!ready();lookup.removeAttribute('aria-busy');
+  }
+  function message(text){
+   item.textContent=text;item.classList.add('asn-line-error');
+  }
+  tr.lookup=async()=>{
+   invalidate();clearResult();
+   if(!ready()){message('Enter both PO Number and Line Number.');return null;}
+   const ticket=++revision,number=po.value.trim(),position=line.value.trim();
+   const current=()=>ticket===revision&&tr.isConnected&&number===po.value.trim()&&position===line.value.trim();
+   lookup.disabled=true;lookup.setAttribute('aria-busy','true');item.textContent='Looking up…';
+   try{
+    const query=new URLSearchParams({po_number:number,line_number:position});
+    const {line:result}=await api(root.dataset.base+'lookup?'+query);
+    if(!current())return null;
+    if(!result||String(result.po_number).trim()!==number||String(result.line_number).trim()!==position){
+     message('This PO line is unavailable. Check the PO and line numbers.');return null;
+    }
+    if(result.item_name!=null){
+     item.replaceChildren(el('span',result.item_name),el('small','Item Code · '+(result.item_code||'—')));
+    }else item.textContent=result.item||'—';
+    area.textContent=result.area||'—';
+    available.textContent=result.remaining_qty??result.available;
+    if(String(available.textContent)==='0')item.append(el('small','No remaining quantity available to book.','asn-line-error'));
+    tr.resolved=result;
+    return result;
+   }catch(e){
+    if(current())message(e.notApplied?e.message:'Unable to look up this PO line. Check your connection and try again.');
+    return null;
+   }finally{
+    if(ticket===revision){lookup.disabled=!ready();lookup.removeAttribute('aria-busy');}
+   }
+  };
+  function lookupRow(){
+   if(busy||pending||lookup.hasAttribute('aria-busy'))return;
+   void tr.lookup();
+  }
+  lookup.disabled=!ready();lookup.onclick=lookupRow;
+  for(const input of [po,line]){
+   input.dataset.enterManaged='';input.enterKeyHint='search';
+   input.addEventListener('input',invalidate);
+   input.addEventListener('change',invalidate);
+   input.addEventListener('keydown',e=>{
+    if(e.key!=='Enter'||e.isComposing||e.keyCode===229)return;
+    e.preventDefault();e.stopPropagation();
+    if(!e.repeat)lookupRow();
+   });
+   input.addEventListener('beforeinput',e=>{
+    if(e.isComposing||!['insertLineBreak','insertParagraph'].includes(e.inputType))return;
+    e.preventDefault();lookupRow();
+   });
+  }
+  tr.oninput=saveDraft;$('asnLines').append(tr);
  }
  function saveDraft(){sessionStorage.setItem(key+':draft',JSON.stringify({asn:$('asnNumber').value,proforma:$('asnProformaNumber').value,status:$('asnStatus').value,date:$('asnDate').value,lines:[...$('asnLines').children].map(tr=>tr.read())}));}
  let draft;try{draft=JSON.parse(sessionStorage.getItem(key+':draft')||'null');}catch(_){}
@@ -47,7 +117,7 @@ if(mode==='asn-new'){
   if(!$('asnNumber').value.trim())throw Error('ASN Number is required.');
   const proforma=$('asnProformaNumber').value.trim();
   if(proforma.length>200)throw Error('Proforma Number must be at most 200 characters.');
-  for(const tr of $('asnLines').children){const r=tr.read();integer(r.qty);await tr.lookup();rows.push({po_number:r.po,line_number:r.line,quantity:r.qty,asn_number:$('asnNumber').value,proforma_number:proforma,status:$('asnStatus').value,delivery_date:$('asnDate').value});}
+  for(const tr of $('asnLines').children){const r=tr.read();integer(r.qty);if(!await tr.lookup())return;rows.push({po_number:r.po,line_number:r.line,quantity:r.qty,asn_number:$('asnNumber').value,proforma_number:proforma,status:$('asnStatus').value,delivery_date:$('asnDate').value});}
   if(!rows.length)throw Error('Add at least one PO line to this ASN.');
   await post(root.dataset.action,{rows});
  });

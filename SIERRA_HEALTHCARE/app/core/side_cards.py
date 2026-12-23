@@ -58,7 +58,7 @@ ASN_KEY = "asn_booking.index"
 SALES_KEY = "operations.order_tracking"
 SALES_FIELD_ALIASES = {"location": "facility_name", "delivery_type": "delivery_mode", "line_count": "item_count", "po_number": "reference"}
 LABELS.update({"item_count":"Line Count", "invoiced_qty":"Effective Invoiced Qty", "po_value":"PO Value", "stock_availability":"Stock Availability", "facility_type":"Facility Type", "hospital":"Customer / Destination"})
-LABELS["marketplace_asn_po"] = "ASN PO"
+LABELS["marketplace_asn_po"] = "Marketplace Workflow"
 LABELS.update({'invoice_number': 'Invoice Number', 'e_inv_number': 'E-Inv Number', 'operation_type': 'Operation Type', 'invoice_date': 'Invoice Date',
                'gr_status': 'GR Status', 'total_quantity': 'Total Quantity', 'invoice_value': 'Invoice Value',
                'asn_proforma_number': 'ASN / Proforma Number', 'asn_delivery_date': 'ASN Delivery Date',

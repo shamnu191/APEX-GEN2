@@ -100,6 +100,9 @@ def rows(workspace):
             if not link.candidates:
                 continue
             nav_key = link.key or link.candidates[0][1]
+            # Separate launch destination, sharing the original two grant owners.
+            if nav_key == 'delivery_requests.request_page':
+                continue
             endpoint = NAVIGATION_ALIASES.get(nav_key, link.candidates[0][1])
             # Personal tasks and notifications retain their established
             # authenticated access. Only team task supervision is assignable.
@@ -277,6 +280,7 @@ _EXACT_OWNERS.update({
     'flow.initialize_sales': ('flow.teams',),
     'shipments.delete_dispatch_route': ('procurement.open_orders',),
     'procurement.update_order_etd': ('procurement.open_orders',),
+    'delivery_requests.request_page': ('operations.order_tracking', 'delivery_requests.operations_requests'),
     'delivery_requests.po_request_page': ('operations.order_tracking', 'delivery_requests.operations_requests'),
     'delivery_requests.request_from_sales_po': ('operations.order_tracking', 'delivery_requests.operations_requests'),
     'delivery_requests.private_request_page': ('operations.order_tracking', 'delivery_requests.operations_requests'),

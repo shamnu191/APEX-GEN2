@@ -255,14 +255,14 @@ def _line_options():
     from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
     fields = ('id', 'operations_order_id', 'line_number', 'item_id', 'item_code', 'item_type',
         'product_description', 'type', 'po_type_id', 'facility_name', 'facility_type_id',
-        'hospital', 'area', 'area_id', 'delivery_mode', 'med_rep', 'tender',
+        'hospital', 'area', 'area_id', 'delivery_mode', 'delivery_location', 'med_rep', 'tender',
         'salesman_user_id', 'supervisor_user_id', 'price_wo_vat', 'price_w_vat', 'vat_rate',
         'is_active', 'is_cancelled', 'line_type')
     def related(relation, names):
         model = relation.property.mapper.class_
         return joinedload(relation).load_only(*(getattr(model, name) for name in names), raiseload=True)
     return (load_only(*(getattr(OperationsOrderLine, name) for name in fields), raiseload=True),
-        related(OperationsOrderLine.order, ('id', 'external_po_number', 'currency', 'po_status', 'is_closed', 'marketplace_asn_po')),
+        related(OperationsOrderLine.order, ('id', 'external_po_number', 'currency', 'po_status', 'is_closed')),
         related(OperationsOrderLine.item, ('id', 'item_code', 'item_name', 'nupco_code', 'is_active')),
         # The representative may also be the signed-in actor in this session.
         # Preserve its complete authorization state across populate_existing.
@@ -661,6 +661,12 @@ def _build_business_preview(raw_rows, user, *, options=None, include_money=True,
             if source is None:continue
             source_id = int(source.id); saved = matched.get(number); opening = openings.get(source_id)
             operation = canonical_operation(saved) if saved is not None else operations[number]
+            if saved is None:
+                from .destination import validate_destination
+                try:
+                    validate_destination(source)
+                except InvoiceValidationError as exc:
+                    issue(number,'Delivery Mode',str(exc))
             family = line_family(saved if saved is not None else source)
             actual_type = saved.po_type_name_snapshot if saved is not None else (source.po_type.name if source.po_type else source.type)
             group_types.add(operation)
@@ -679,7 +685,7 @@ def _build_business_preview(raw_rows, user, *, options=None, include_money=True,
                     nupco_code=source.item.nupco_code if source.item else None,
                     operation_type=operation, workflow_family=family,
                     marketplace_asn_po=operation=='marketplace' and family=='asn',
-                    po_type=OPERATION_BY_KEY.get(operation,{}).get('label','Review Required'),
+                    po_type=(actual_type or 'Not Assigned') if operation=='other_po' else OPERATION_BY_KEY.get(operation,{}).get('label','Review Required'),
                     saved_po_type=actual_type or '', delivery_mode=source.delivery_mode,
                     facility_name=source.facility_name or source.hospital,
                     facility_type=source.facility_type.name if source.facility_type else None,
@@ -760,11 +766,11 @@ def _build_business_preview(raw_rows, user, *, options=None, include_money=True,
             states.append({'row':number,'line':str(source.id),'po':str(source.operations_order_id),'item':str(source.item_id),
                 'canonical_identifiers':[source.order.external_po_number,source.line_number],
                 'active':[source.is_active,source.is_cancelled,source.order.po_status,source.order.is_closed],
-                'type':operation,'workflow_family':family,'marketplace_asn_po':bool(source.order.marketplace_asn_po),'saved_type':actual_type,'finance':finance,'quantity':qty,'saved_id':str(saved.id) if saved else None,
+                'type':operation,'workflow_family':family,'marketplace_asn_po':operation=='marketplace' and family=='asn','saved_type':actual_type,'finance':finance,'quantity':qty,'saved_id':str(saved.id) if saved else None,
                 'cancelled':int(saved.cancelled_qty) if saved else 0,'invoice_classification':display['invoice_classification'],
                 'remaining':display['remaining_qty'],'unmatched':opening.unmatched_qty if opening else None,
                 'assignment':[source.salesman_user_id,display['sales_rep']],
-                'context':[display['facility_name'],display['facility_type'],display['area'],source.delivery_mode]})
+                'context':[display['facility_name'],display['facility_type'],display['area'],source.delivery_mode,source.delivery_location]})
         group['operation_types']=sorted(group_types)
         group['workflow_families']=sorted(group_families)
         group['operation_type']='review' if 'review' in group_types or not group_types else next(iter(group_types)) if len(group_type_names)==1 and len(group_types)==1 else 'mixed'

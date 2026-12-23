@@ -2,3 +2,11 @@
 .wf-fields>.btn{align-self:end;justify-self:start;min-height:38px;width:auto}.wf-table .num input{text-align:right;max-width:220px;display:inline-block}.wf-page .wf-top h1{margin-top:10px}.wf-page #asnPreview{border:1px solid #d5e3ed;padding:18px;border-radius:12px;min-width:0}.wf-page #asnPreview:has(.wf-empty){padding:0;border:0}
 
 .wf-badge[data-status="Review"]{background:#fff1ce;color:#795316;border:1px solid #ebd59b}.asn-review-actions{padding:12px 0}.asn-review-information .stock-return-remarks p{white-space:pre-wrap}
+
+/* Manual ASN rows only. Keep the original table column keys and saved layouts. */
+#asnLines .asn-line-lookup{display:flex;gap:6px;align-items:center;min-width:158px}
+#asnLines .asn-line-lookup input{flex:1 1 90px;min-width:78px;width:0}
+#asnLines .asn-line-lookup button{flex:none;white-space:nowrap;padding:8px 11px}
+#asnLines [id^="asnPO-"]{min-width:112px}
+#asnLines [id^="asnLookupResult-"]{min-width:148px;white-space:normal;overflow-wrap:anywhere}
+#asnLines .asn-line-error{color:var(--apex-danger,#bb3544);font-weight:600}

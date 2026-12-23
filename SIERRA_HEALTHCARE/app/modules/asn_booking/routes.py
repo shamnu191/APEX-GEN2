@@ -118,7 +118,13 @@ def lookup():
     require_action(current_user,'create')
     line=services.resolve_line(current_user,request.args.get('po_number'),request.args.get('line_number'))
     data=services.canonical.booking_line_payload(line)
-    return jsonify(ok=True,line={'po_number':line.order.external_po_number,'line_number':line.line_number,'item':f'{line.item.item_name} - {line.item.item_code}','area':line.area,'available':data['remaining'],'id':str(line.id)})
+    # Keep the combined label and numeric balance for already-open tabs.
+    return jsonify(ok=True, line={
+        'id': str(line.id), 'po_number': data['po_number'], 'line_number': data['line_number'],
+        'item': f'{line.item.item_name} - {line.item.item_code}',
+        'item_name': data['product_name'], 'item_code': data['item_code'], 'area': line.area,
+        'available': data['remaining'], 'remaining_qty': str(data['remaining']),
+    })
 @bp.get('/<int:asn_id>')
 def detail(asn_id):
     permissions=rights()

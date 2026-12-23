@@ -41,10 +41,13 @@
     function publish(data, force=false, broadcast=true) {
       if (!running) return;
       if (!valid(data)) return revoke();
-      const {alerts, adjustments, changed_tasks, ...minimal} = data;
+      const {alerts, adjustments, changed_tasks, cancelled_requests, ...minimal} = data;
       if (!summary || (data.as_of || 0) >= summary.as_of) summary = minimal;
       if (broadcast) channel?.postMessage({data, force});
-      notify(view => { if (view.active()) view.paint(data, force); });
+      notify(view => {
+        if(view.active())view.paint(data,force);
+        else for(const id of cancelled_requests||[])view.pendingCancellations.add(id);
+      });
     }
     function wake(tokens=[]) {
       if (!running) return;
@@ -128,9 +131,13 @@
     return {
       namespace, stop, get running(){return running;},
       join(view) {
+        view.pendingCancellations=new Set();
         subscribers.add(view);
         function resume() {
-          if (running && summary && view.active()) view.paint(summary,false,true);
+          if (running && summary && view.active()){
+            view.paint({...summary,cancelled_requests:[...view.pendingCancellations]},false,true);
+            view.pendingCancellations.clear();
+          }
         }
         resume();
         return Object.freeze({

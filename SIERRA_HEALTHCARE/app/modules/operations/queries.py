@@ -288,7 +288,11 @@ def _apply_filters(stmt, args):
         stmt = stmt.where(OperationsOrderLine.po_type_id == int(type_filter)) if type_filter.isascii() and type_filter.isdigit() and len(type_filter) <= 19 and 0 < int(type_filter) <= 9223372036854775807 else stmt.where(false())
     asn_filter = str(args.get("marketplace_asn_po", "") or "").strip().lower()
     if asn_filter in {"yes", "no"}:
-        stmt = stmt.where(OperationsOrder.marketplace_asn_po.is_(asn_filter == "yes"))
+        from ..invoices.destination import destination_sql
+        from ..invoices.line_workflows import canonical_source_operation_expr
+        place=destination_sql()
+        stmt = stmt.where(canonical_source_operation_expr()=='marketplace',
+                          place=='nupco' if asn_filter=='yes' else place.in_(('other','hospital')))
     elif asn_filter:
         stmt = stmt.where(false())
     from .date_ranges import date_window

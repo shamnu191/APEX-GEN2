@@ -236,7 +236,7 @@ def create_operations_line(payload: dict, *, actor_id: int, _po_type_records=Non
     quantity, vat_rate, price_wo_vat = amounts.quantity, amounts.vat_rate, amounts.unit_price
     values = _common_text_and_dates(payload)
     values.update(_classification_values(payload))
-    from .po_classification import assigned_type, entry_mode, flag_value, is_marketplace_type, type_records
+    from .po_classification import assigned_type, entry_mode, type_records
     records = _po_type_records if _po_type_records is not None else type_records([payload.get("po_type_id")])
     po_type = assigned_type(payload.get("po_type_id"), records,
         required=entry_mode(payload) == "multiple" and amounts.line_type == "NORMAL", label=f"PO Line {line_number}")
@@ -281,8 +281,6 @@ def create_operations_line(payload: dict, *, actor_id: int, _po_type_records=Non
                 required=True, label=f"PO Line {line_number}")
             values["po_type_id"] = po_type.id
             values["type"] = po_type.name
-    if order is not None and "marketplace_asn_po" in payload and flag_value(payload["marketplace_asn_po"]) != order.marketplace_asn_po:
-        raise OperationsValidationError("Change ASN PO through Edit PO and review the affected invoices before saving.")
     if order is None and amounts.line_type == 'PENALTY':
         raise OperationsValidationError('A penalty must reference an existing PO. Create its genuine normal PO lines first.')
     if order is None:
@@ -291,7 +289,7 @@ def create_operations_line(payload: dict, *, actor_id: int, _po_type_records=Non
             external_po_number=po_number,
             po_date=parse_date(payload.get("po_date"), "PO Date"),
             currency=parse_po_currency(payload.get("currency")),
-            marketplace_asn_po=flag_value(payload.get("marketplace_asn_po", False)) and is_marketplace_type(po_type),
+            marketplace_asn_po=False,
             created_by=actor_id,
             updated_by=actor_id,
         )
@@ -366,7 +364,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
     }
     common.update(_sales_assignment_values(payload, actor_id=actor_id))
     common.update(_classification_values(payload))
-    from .po_classification import assigned_type, entry_mode, flag_value, is_marketplace_type, type_records
+    from .po_classification import assigned_type, entry_mode, type_records
     mode = entry_mode(payload)
     records = type_records([payload.get("po_type_id"), *[
         row.get("po_type_id") for row in raw_lines if isinstance(row, dict) and mode == "multiple"]])
@@ -396,6 +394,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
             "po_type_id": po_type.id if po_type else None,
             "type": po_type.name if po_type else None,
             **_classification_values({**common, **row}),
+            "delivery_location": clean_text(row.get("delivery_location",common["delivery_location"]), max_length=300),
             "area": clean_text(row.get("area", common["area"]), max_length=180),
             "item_id": item_id,
             "schedule_date": schedule_date,
@@ -425,8 +424,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
         external_po_number=po_number,
         po_date=parse_date(payload.get("po_date"), "PO Date"),
         currency=parse_po_currency(payload.get("currency")),
-        marketplace_asn_po=flag_value(payload.get("marketplace_asn_po", False)) and any(
-            row["line_type"] == "NORMAL" and is_marketplace_type(records.get(row["po_type_id"])) for row in prepared),
+        marketplace_asn_po=False,
         created_by=actor_id,
         updated_by=actor_id,
         created_at=now,
@@ -454,7 +452,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
             facility_type_id=row["facility_type_id"],
             delivery_mode=row["delivery_mode"],
             hospital=common["hospital"],
-            delivery_location=common["delivery_location"],
+            delivery_location=row["delivery_location"],
             schedule_date=row["schedule_date"],
             price_wo_vat=row["price_wo_vat"],
             vat_rate=row["vat_rate"],
@@ -498,7 +496,7 @@ def create_operations_order_with_lines(payload: dict, *, actor_id: int) -> list[
                 "multi_line_submission": True,
                 "currency": order.currency,
                 "po_type_id": str(line.po_type_id) if line.po_type_id is not None else None,
-                "marketplace_asn_po": order.marketplace_asn_po,
+                "delivery_mode": line.delivery_mode, "delivery_location": line.delivery_location,
             },
             actor_id=actor_id,
         )
@@ -559,7 +557,7 @@ def save_operations_order_add_or_edit(
         currency_changed = proposed_currency != order.currency
         if currency_changed and not str(currency_change.get("reason") or "").strip():
             raise OperationsValidationError("Enter an update remark explaining the PO Currency change.")
-    if not raw_existing and not raw_new and not closure_change and type_change is None and currency_change is None and "marketplace_asn_po" not in payload:
+    if not raw_existing and not raw_new and not closure_change and type_change is None and currency_change is None:
         raise OperationsValidationError("No Sales Orders changes were submitted.")
 
     # Lock submitted stored lines before validating optimistic timestamps or edits.
@@ -699,16 +697,13 @@ def save_operations_order_add_or_edit(
             line_numbers.append(line_number)
             next_number += 10
 
-    if classification["changed_ids"] or classification["flag_changed"]:
-        previous_flag = bool(order.marketplace_asn_po)
-        order.marketplace_asn_po = classification["marketplace_asn_po"]
+    if classification["changed_ids"]:
         add_audit_event(module="operations", action="operations_po_classification_updated",
             summary=f"PO {po_number} commercial classification or invoice workflow was updated.",
             entity_type="operations_order", entity_id=order.id, reference=order.operations_ref,
             actor_id=actor_id, metadata={"po_number": po_number,
                 "affected_line_ids": sorted({str(identity) for identity in classification["changed_ids"]} |
                     {str(row["id"]) for row in (classification_impact or {}).get("affected_lines", [])}),
-                "previous_marketplace_asn_po": previous_flag, "marketplace_asn_po": order.marketplace_asn_po,
                 "reason": classification["reason"], "classification_impact": classification_impact})
 
     closed_changed = False
@@ -717,7 +712,7 @@ def save_operations_order_add_or_edit(
         actor = db.session.get(User, actor_id)
         closed_changed = set_po_closed(order, payload["po_closed"], actor=actor,
             expected_version=payload.get("closed_version"), reason=payload.get("closure_reason"))
-    if not updated and not created and not closed_changed and not currency_changed and not classification["flag_changed"]:
+    if not updated and not created and not closed_changed and not currency_changed:
         return {"mode":"unchanged", "created":[], "updated":[], "order":order, "closed_changed":False,
             "classification_header_lines": header_lines}
     order.updated_by = actor_id
@@ -846,8 +841,6 @@ def update_operations_line(line: OperationsOrderLine, payload: dict, *, actor_id
         raise OperationsValidationError("Remarks must be at most 1,000 characters.")
     if not line.is_active:
         raise OperationsValidationError("This Operations line has already been removed.")
-    if "marketplace_asn_po" in payload:
-        raise OperationsValidationError("Change ASN PO through Edit PO and review the affected invoices before saving.")
     if "po_type_id" in payload:
         from SIERRA_HEALTHCARE.app.modules.po_types.presentation import parse_type_id
         if parse_type_id(payload.get("po_type_id")) != line.po_type_id and not _classification_reviewed:
@@ -1102,25 +1095,6 @@ def remove_operations_line(line: OperationsOrderLine, *, actor_id: int, reason: 
     line.removed_by = actor_id
     line.removal_reason = reason
     line.order.updated_by = actor_id
-    if line.order.marketplace_asn_po:
-        from sqlalchemy.orm import joinedload
-        from .po_classification import is_marketplace_type
-        remaining_lines = list(db.session.scalars(select(OperationsOrderLine).where(
-            OperationsOrderLine.operations_order_id == line.operations_order_id,
-            OperationsOrderLine.id != line.id, OperationsOrderLine.is_active.is_(True),
-            OperationsOrderLine.line_type == "NORMAL", OperationsOrderLine.item_id.is_not(None))
-            .options(joinedload(OperationsOrderLine.po_type))))
-        if not any(is_marketplace_type(row.po_type) for row in remaining_lines):
-            # Removed lines retain their invoice snapshots/history; this only
-            # removes obsolete parent intent for any future new product lines.
-            line.order.marketplace_asn_po = False
-            add_audit_event(module="operations", action="operations_po_classification_updated",
-                summary="ASN PO cleared after the last Marketplace product line was removed.",
-                entity_type="operations_order",entity_id=line.operations_order_id,
-                reference=line.order.operations_ref,actor_id=actor_id,
-                metadata={"po_number":line.order.external_po_number,"affected_line_ids":[str(line.id)],
-                    "previous_marketplace_asn_po":True,"marketplace_asn_po":False,"reason":reason,
-                    "invoice_workflows_preserved":True})
     add_audit_event(
         module="operations",
         action="operations_line_removed",

@@ -25,6 +25,10 @@ def normalize_excel_delivery_mode(value):
     if value is None or not str(value).strip():
         return None
     actual = normalized_name(value).upper()
+    from ..invoices.destination import destination
+    place = destination(actual, None)
+    if place=='nupco':return 'NUPCO WH'
+    if place=='hospital':return 'HOSPITAL WH'
     if actual not in ALLOWED_DELIVERY_MODES:
         raise ValueError(
             f"Invalid Delivery Mode '{str(value).strip()[:120]}'. "

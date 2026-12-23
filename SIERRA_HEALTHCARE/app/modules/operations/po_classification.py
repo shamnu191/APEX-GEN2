@@ -24,12 +24,6 @@ def entry_mode(payload):
     return value
 
 
-def flag_value(value):
-    if not isinstance(value, bool):
-        raise ValueError("ASN PO must be checked or unchecked.")
-    return value
-
-
 def is_marketplace_type(po_type):
     from SIERRA_HEALTHCARE.app.modules.invoices.operations_services import operation_key
     return po_type is not None and operation_key(po_type.name) == "marketplace"
@@ -75,18 +69,16 @@ def applicable(line):
             and getattr(line, "item_id", None) is not None)
 
 
-def header_classification(lines, *, marketplace_asn_po=False):
+def header_classification(lines):
     product_lines = [line for line in lines if applicable(line)]
     types = {int(line.po_type_id): line.po_type for line in product_lines if line.po_type_id is not None}
     multiple = len(types) > 1
     po_type = next(iter(types.values())) if len(types) == 1 else None
     name = "Multiple" if multiple else po_type.name if po_type is not None else "Not Assigned"
     has_marketplace = any(is_marketplace_type(row) for row in types.values())
-    if marketplace_asn_po and po_type is not None and is_marketplace_type(po_type):
-        name += " (ASN PO)"
     return {"po_type_mode": "multiple" if multiple else "single",
         "po_type_id": str(po_type.id) if po_type is not None else None,
-        "po_type_label": name, "marketplace_asn_po": bool(marketplace_asn_po and has_marketplace),
+        "po_type_label": name,
         "has_marketplace_lines": has_marketplace}
 
 
@@ -159,42 +151,36 @@ def prepare_existing_classification(order, lines, payload, *, actor):
         new_types.append(assigned_type(value, records,
             required=mode == "multiple" and str(row.get("line_type") or "NORMAL").upper() == "NORMAL",
             label=f"New Line {row.get('line_number') or index}"))
-    has_marketplace = any(applicable(by_id[identity]) and is_marketplace_type(records.get(type_id))
-        for identity, type_id in proposed.items()) or any(
-        str(row.get("line_type") or "NORMAL").upper() == "NORMAL" and is_marketplace_type(master)
-        for row, master in zip(raw_new, new_types))
-    flag = flag_value(payload["marketplace_asn_po"]) if "marketplace_asn_po" in payload else bool(order.marketplace_asn_po)
-    # Clearing the last Marketplace line clears obsolete workflow intent, so a
-    # later unrelated edit cannot silently re-enable ASN for a new line.
-    flag = flag and has_marketplace
     changed = {identity for identity, type_id in proposed.items() if type_id != by_id[identity].po_type_id}
-    flag_changed = flag != bool(order.marketplace_asn_po)
     reason = str(payload.get("classification_reason") or (header_change or {}).get("reason") or "").strip()
     if not reason:
         reason = next((str(submitted[identity].get("reason") or "").strip()
             for identity in sorted(changed) if identity in submitted and str(submitted[identity].get("reason") or "").strip()), "")
     if not reason:
         reason = str(payload.get("remarks") or "").strip()
-    if changed or flag_changed:
+    if changed:
         if actor is None or not can_review(actor):
-            raise PermissionError("PO Type and ASN PO changes require authorized Staff access.")
-        checked = lines if flag_changed or header_change is not None else [by_id[identity] for identity in changed]
+            raise PermissionError("PO Type changes require authorized Staff access.")
+        checked = lines if header_change is not None else [by_id[identity] for identity in changed]
         if any(not can_access_operations_line(actor, line) for line in checked):
             raise PermissionError("Changing this classification requires access to every affected PO Line.")
-        if flag_changed:
-            if str(payload.get("order_updated_at") or "") != (order.updated_at.isoformat() if order.updated_at else ""):
-                raise OperationsEditConflict("The PO changed. Reload before changing ASN PO.")
         for identity in changed:
             if header_change is None:
                 row = submitted[identity]
                 if str(row.get("updated_at") or "") != (by_id[identity].updated_at.isoformat() if by_id[identity].updated_at else ""):
                     raise OperationsEditConflict(f"PO Line {by_id[identity].line_number} changed. Reload before saving.")
         if not reason or len(reason) > 1000:
-            raise ValueError("Enter an update reason of at most 1,000 characters for PO Type or ASN PO changes.")
+            raise ValueError("Enter an update reason of at most 1,000 characters for PO Type changes.")
     previous_ids = {line.po_type_id for line in lines if applicable(line) and line.po_type_id is not None}
     resulting_ids = {proposed[int(line.id)] for line in lines if applicable(line) and proposed[int(line.id)] is not None}
-    return dict(order=order, lines=lines, proposed_types=proposed, marketplace_asn_po=flag,
-        changed_ids=changed, flag_changed=flag_changed, reason=reason, type_records=records,
+    destinations = {identity:{k:v for k,v in (row.get('changes') or {}).items()
+                    if k in ('delivery_mode','delivery_location')} for identity,row in submitted.items()}
+    new_destinations = [dict(delivery_mode=row.get('delivery_mode',payload.get('delivery_mode')),
+                             delivery_location=row.get('delivery_location',payload.get('delivery_location')))
+                        for row,master in zip(raw_new,new_types) if master is not None
+                        and str(row.get('line_type') or 'NORMAL').upper()=='NORMAL']
+    return dict(order=order, lines=lines, proposed_types=proposed, destinations=destinations, new_destinations=new_destinations,
+        changed_ids=changed, reason=reason, type_records=records,
         new_types=new_types, new_type_ids=[row.id for source, row in zip(raw_new, new_types)
             if row is not None and str(source.get("line_type") or "NORMAL").upper() == "NORMAL"],
         requires_line_confirmation=bool(header_change is not None and len(previous_ids) > 1 and len(resulting_ids) <= 1))
@@ -203,14 +189,14 @@ def prepare_existing_classification(order, lines, payload, *, actor):
 def preview_classification(plan, *, actor):
     from SIERRA_HEALTHCARE.app.modules.invoices.po_routing import preview_po_routing_change
     impact = preview_po_routing_change(plan["order"], proposed_types=plan["proposed_types"],
-        marketplace_asn_po=plan["marketplace_asn_po"], actor=actor, new_type_ids=plan["new_type_ids"])
+        actor=actor, new_type_ids=plan["new_type_ids"], destinations=plan["destinations"], new_destinations=plan["new_destinations"])
     impact["confirmation_required"] = bool(impact.get("confirmation_required") or plan["requires_line_confirmation"])
     return impact
 
 
 def apply_classification(plan, payload, *, actor):
     from SIERRA_HEALTHCARE.app.modules.invoices.po_routing import apply_po_routing_change
-    if not plan["changed_ids"] and not plan["flag_changed"]:
+    if not plan["changed_ids"]:
         return None
     impact = preview_classification(plan, actor=actor)
     token = str(payload.get("classification_confirmation_token") or "")
@@ -219,8 +205,8 @@ def apply_classification(plan, payload, *, actor):
     from SIERRA_HEALTHCARE.app.modules.invoices.services import InvoiceValidationError
     try:
         apply_po_routing_change(plan["order"], proposed_types=plan["proposed_types"],
-            marketplace_asn_po=plan["marketplace_asn_po"], actor=actor,
-            reason=plan["reason"], confirmation_token=token, new_type_ids=plan["new_type_ids"])
+            actor=actor,
+            reason=plan["reason"], confirmation_token=token, new_type_ids=plan["new_type_ids"], destinations=plan["destinations"], new_destinations=plan["new_destinations"])
     except InvoiceValidationError:
         if impact["confirmation_required"]:
             raise ClassificationConfirmationRequired(impact) from None

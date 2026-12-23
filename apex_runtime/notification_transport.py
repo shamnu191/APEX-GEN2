@@ -225,6 +225,7 @@ def snapshot(user,workspace):
     if hints and len(hints) <= 6144:
         cipher = _cipher(current_app,workspace)
         alerts = {}
+        delivery_ids = set()
         adjustments = set()
         samples = set()
         tasks = set()
@@ -243,6 +244,8 @@ def snapshot(user,workspace):
                 if kind=='s':
                     adjustments.add(int(key))
                     continue
+                if kind=='d' and workspace=='healthcare':
+                    delivery_ids.add(int(key))
                 from .notification_alerts import delivery_alert
                 alert = delivery_alert(user,workspace,kind,int(key))
                 if alert:
@@ -255,6 +258,23 @@ def snapshot(user,workspace):
             except (InvalidToken, ValueError, PermissionError):
                 continue
         payload['alerts'] = list(alerts.values())
+        # Resolved warehouse actions may have left the pending set. Send only
+        # their scoped identities, separately from participant-only alerts.
+        if delivery_ids:
+            from sqlalchemy import select, or_
+            from .action_registry import Context
+            ctx = Context(user, workspace)
+            allowed = []
+            D = ctx.module('modules.delivery_requests.models').DeliveryRequest
+            approval = ctx.module('modules.delivery_requests.approval_services')
+            if ctx.endpoint_allowed('delivery_requests.operations_requests') and ctx.permitted('operations_delivery_request', 'view'):
+                allowed.append(D.requested_by_user_id == user.id)
+            if ctx.endpoint_allowed('delivery_requests.list_requests') and ctx.permitted('warehouse_delivery_requests', 'view'):
+                allowed.append(approval.warehouse_approved_predicate())
+            if allowed:
+                scope = approval.full_request_scope_predicate(user)
+                payload['cancelled_requests'] = [str(key) for key in ctx.db.session.scalars(
+                    select(D.id).where(D.id.in_(delivery_ids), D.status=='CANCELLED', scope, or_(*allowed)))]
         if tasks:
             payload['changed_tasks'] = sorted(tasks)
         if samples and workspace=='healthcare' and os.getenv('APEX_ROLLOUT_STAGE','').lower()!='bridge':

@@ -47,3 +47,11 @@ def display_date(value):
     except ValueError:
         return str(value)
     return parsed.strftime("%d-%m-%Y") if parsed else "—"
+
+
+def ui_date(value, to_business_tz, *, with_time=False):
+    """Format a UI date after applying the workspace's existing clock policy."""
+    if value is None:
+        return '—'
+    local = to_business_tz(value) if isinstance(value, datetime) else value
+    return local.strftime('%d-%m-%Y, %I:%M %p' if with_time else '%d-%m-%Y')

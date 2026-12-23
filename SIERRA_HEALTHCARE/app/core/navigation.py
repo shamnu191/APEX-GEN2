@@ -207,7 +207,10 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         key="operations", name="Operations", icon="workflow", description="Sales orders, bookings, delivery requests and invoicing", group="OPERATIONS",
         launcher_order=10, sidebar_section="Operations", sidebar_section_icon="workflow", sidebar_order=10,
         links=(
-            _link("Sales Orders", "tracking", "operations_order_tracking", "operations.order_tracking", active_prefixes=("operations.order_tracking", "operations.full_view", "operations.line_details"), active_endpoints=("delivery_requests.request_page", "delivery_requests.create_request"), key='operations.order_tracking'),
+            _link("Sales Orders", "tracking", "operations_order_tracking", "operations.order_tracking", active_prefixes=("operations.order_tracking", "operations.full_view", "operations.line_details"), key='operations.order_tracking'),
+            _link("Request for Delivery", "delivery", "operations_delivery_request", "delivery_requests.request_page",
+                  active_endpoints=("delivery_requests.request_page","delivery_requests.create_request","delivery_requests.po_request_page","delivery_requests.celiac_request_page","delivery_requests.private_request_page"),
+                  workspaces=("healthcare",), key='delivery_requests.request_page'),
             _link("ASN Booking", "calendar", "operations_asn", "asn_booking.index", active_prefixes=("asn_booking.",), description="Book, allocate and schedule ASN deliveries", key='asn_booking.index'),
             _link("Stock Holding", "warehouse", "operations_stock_holdings", "operations_stock_holdings.list_holdings", active_prefixes=("operations_stock_holdings.",), description="Reserve Inventory with quantity-first FEFO stock selection", key='operations_stock_holdings.list_holdings'),
             _link("Auto Allocation", "booked", "operations_booked_qty", "auto_allocation.hub", active_prefixes=("auto_allocation.",), description="Propose FEFO stock and review bookings; drafts never reserve stock", key='auto_allocation.hub'),
@@ -344,6 +347,12 @@ def _candidate_endpoint(user, link: NavigationLink, *, workspace=None) -> str | 
         else:
             from apex_runtime.submodule_access import submodule_permissions, endpoint_access
             row_key = link.key or endpoint
+            if endpoint == 'delivery_requests.request_page':
+                orders = module_permissions(user, 'operations_order_tracking')
+                if (orders.view and (orders.edit or module_permissions(user,'operations_delivery_request').edit)
+                        and endpoint_access(user, workspace, endpoint, method='GET')):
+                    return endpoint
+                continue
             visible = (submodule_permissions(user, workspace, row_key)['view']
                        and endpoint_access(user, workspace, endpoint, method='GET'))
         if visible:

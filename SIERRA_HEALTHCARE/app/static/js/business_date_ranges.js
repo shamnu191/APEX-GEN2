@@ -4,7 +4,7 @@
   'use strict';
   const iso=d=>`${String(d.getFullYear()).padStart(4,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   const parse=v=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(v||''))return null;const [y,m,d]=v.split('-').map(Number),r=new Date(y,m-1,d,12);return iso(r)===v?r:null;};
-  const display=v=>parse(v)?v.split('-').reverse().join('-'):'';
+  const display=v=>window.ApexDates.format(v);
   const widgets=()=>[...document.querySelectorAll('.apex-date-range')];
   const bounds=w=>[w.querySelector('[data-range-bound="from"]'),w.querySelector('[data-range-bound="to"]')];
   function refresh(w){const [a,b]=bounds(w),t=w.querySelector('[data-range-display]');if(!a||!b||!t)return;t.textContent=a.value&&b.value&&a.value!==b.value?`${display(a.value)} – ${display(b.value)}`:display(a.value||b.value)||w.dataset.datePlaceholder||'Select Date';}
@@ -41,33 +41,60 @@
     }
   }
   const dialog=document.createElement('dialog');dialog.className='apex-range-dialog';dialog.id='apexRangeCalendar';dialog.setAttribute('aria-labelledby','apexRangeTitle');
-  dialog.innerHTML='<div class="apex-range-head"><strong id="apexRangeTitle">Select Date</strong><button type="button" class="btn btn-ghost btn-small" data-range-cancel aria-label="Close calendar">×</button></div><div class="apex-range-month"><button type="button" class="btn btn-ghost btn-small" data-prev aria-label="Previous month">‹</button><select data-month aria-label="Calendar month"></select><select data-year aria-label="Calendar year"></select><button type="button" class="btn btn-ghost btn-small" data-next aria-label="Next month">›</button></div><div class="apex-range-weekdays" aria-hidden="true"><span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span></div><div class="apex-range-days" role="group" aria-label="Choose one date or two date boundaries"></div><span class="apex-range-hint" role="status" aria-live="polite"></span><div class="apex-range-error" role="alert"></div><div class="apex-range-actions"><button type="button" class="btn btn-ghost btn-small" data-range-clear>Clear</button><button type="button" class="btn btn-secondary btn-small" data-range-cancel>Cancel</button><button type="button" class="btn btn-primary btn-small" data-range-use disabled>Apply</button></div>';
+  dialog.innerHTML='<div class="apex-range-head"><strong id="apexRangeTitle">Select Date</strong><button type="button" class="btn btn-ghost btn-small" data-range-cancel aria-label="Close calendar">×</button></div><div class="apex-range-entry" data-workspace-ignore><input aria-label="From date" data-range-first inputmode="numeric" placeholder="DD-MM-YYYY" autocomplete="off"><input aria-label="To date" data-range-last inputmode="numeric" placeholder="DD-MM-YYYY" autocomplete="off"></div><div class="apex-range-month"><button type="button" class="btn btn-ghost btn-small" data-prev aria-label="Previous month">‹</button><select data-month aria-label="Calendar month"></select><select data-year aria-label="Calendar year"></select><button type="button" class="btn btn-ghost btn-small" data-next aria-label="Next month">›</button></div><div class="apex-range-weekdays" aria-hidden="true"><span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span></div><div class="apex-range-days" role="group" aria-label="Choose one date or two date boundaries"></div><span class="apex-range-hint" role="status" aria-live="polite"></span><div class="apex-range-error" role="alert"></div><div class="apex-range-actions"><button type="button" class="btn btn-ghost btn-small" data-range-clear>Clear</button><button type="button" class="btn btn-secondary btn-small" data-range-cancel>Cancel</button><button type="button" class="btn btn-primary btn-small" data-range-use disabled>Apply</button></div>';
   document.body.append(dialog);
   const $=s=>dialog.querySelector(s),days=$('.apex-range-days'),month=$('[data-month]'),year=$('[data-year]'),use=$('[data-range-use]'),error=$('.apex-range-error');
+  let single=null;
   let active=null,start='',end='',view=new Date();
   for(let m=0;m<12;m++)month.add(new Option(new Date(2026,m,1).toLocaleString('en-GB',{month:'short'}),String(m)));
+  const firstField=$('[data-range-first]'),lastField=$('[data-range-last]');
+  function editBounds(){
+    const a=firstField.value.trim(),b=lastField.value.trim();
+    const from=window.ApexDates.parse(a),to=window.ApexDates.parse(b);
+    const min=active?.dataset.minDate,max=active?.dataset.maxDate;
+    const msg=!from||b&&!to?'Enter a valid date in DD-MM-YYYY format.':
+      to&&to<from?'The end date must be on or after the start date.':
+      min&&from<min||max&&(to||from)>max?'Choose dates inside the allowed range.':'';
+    error.textContent=msg;use.disabled=!!msg;
+    if(msg)return false;
+    start=from;end=to;view=parse(from);render();return true;
+  }
+  for(const field of [firstField,lastField]){
+    field.addEventListener('input',editBounds);
+    field.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(editBounds())use.click();}});
+  }
   function render(focus){
+    const range=!single;
+    dialog.querySelector('.apex-range-entry').hidden=!range;
+    if(range){firstField.value=display(start);lastField.value=display(end);}
     month.value=String(view.getMonth());year.replaceChildren();for(let y=Math.min(1900,view.getFullYear());y<=Math.max(new Date().getFullYear()+50,view.getFullYear());y++)year.add(new Option(String(y),String(y)));year.value=String(view.getFullYear());days.replaceChildren();
     const y=view.getFullYear(),m=view.getMonth(),first=new Date(y,m,1,12).getDay(),count=new Date(y,m+1,0,12).getDate();
     for(let n=0;n<first;n++)days.append(document.createElement('span'));
     for(let n=1;n<=count;n++){
       const d=new Date(y,m,n,12),value=iso(d),button=document.createElement('button');button.type='button';button.textContent=String(n);button.dataset.date=value;
-      button.disabled=!!active?.dataset.minDate&&value<active.dataset.minDate;
+      button.disabled=single?!!((single.input.min&&value<single.input.min.slice(0,10))||(single.input.max&&value>single.input.max.slice(0,10))):
+        !!((active?.dataset.minDate&&value<active.dataset.minDate)||(active?.dataset.maxDate&&value>active.dataset.maxDate));
       button.classList.toggle('weekend',d.getDay()===5||d.getDay()===6);button.setAttribute('aria-label',display(value));button.setAttribute('aria-pressed',String(value===start||value===end));button.dataset.inRange=String(!!start&&!!end&&value>=start&&value<=end);
-      button.onclick=()=>{error.textContent='';if(!start||end){start=value;end='';}else{[start,end]=[start,value].sort();}render(value);};
+      button.onclick=()=>{error.textContent='';if(single){single.set(value);dialog.close();return;}if(!start||end){start=value;end='';}else{[start,end]=[start,value].sort();}render(value);};
       button.onkeydown=e=>{const shifts={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};if(!(e.key in shifts))return;e.preventDefault();const next=parse(value);next.setDate(next.getDate()+shifts[e.key]);view=next;render(iso(next));};days.append(button);
     }
-    $('.apex-range-hint').textContent=!start?'Choose a date, or choose two dates for a range.':!end?`${display(start)} · Apply this day, or select another date for a range.`:`${display(start)} – ${display(end)}`;
-    use.disabled=!start;if(focus)days.querySelector(`[data-date="${focus}"]`)?.focus();
+    $('.apex-range-hint').textContent=single?(display(start)||'Choose a date.'):!start?'Choose a date, or choose two dates for a range.':!end?`${display(start)} · Apply this day, or select another date for a range.`:`${display(start)} – ${display(end)}`;
+    use.hidden=!!single;use.disabled=!start;if(focus)days.querySelector(`[data-date="${focus}"]`)?.focus();
   }
-  function open(w){active=w;if(w.dataset.dateRule==='planned')w.dataset.minDate=window.ApexBusinessDates.today();const [a,b]=bounds(w);start=a.value;end=b.value&&b.value!==a.value?b.value:'';if(start&&end&&end<start)[start,end]=[end,start];view=parse(start)||parse(end)||parse(window.ApexBusinessDates?.today())||new Date();error.textContent='';$('strong').textContent=w.dataset.dateLabel||'Select Date';render();w.querySelector('.apex-range-trigger').setAttribute('aria-expanded','true');dialog.showModal();}
+  function pick(input,set){
+    single={input,set};active=null;start=window.ApexDates.parse(input.value)||input.value.slice(0,10);end='';
+    view=parse(start)||parse(window.ApexBusinessDates?.today())||new Date();
+    error.textContent='';$('strong').textContent='Select Date';render();dialog.showModal();
+    days.querySelector('[aria-pressed="true"]')?.focus();
+  }
+  function open(w){single=null;active=w;if(w.dataset.dateRule==='planned')w.dataset.minDate=window.ApexBusinessDates.today();const [a,b]=bounds(w);start=a.value;end=b.value&&b.value!==a.value?b.value:'';if(start&&end&&end<start)[start,end]=[end,start];view=parse(start)||parse(end)||parse(window.ApexBusinessDates?.today())||new Date();error.textContent='';$('strong').textContent=w.dataset.dateLabel||'Select Date';render();w.querySelector('.apex-range-trigger').setAttribute('aria-expanded','true');dialog.showModal();}
   function mount(){discover();for(const w of widgets()){refresh(w);const trigger=w.querySelector('.apex-range-trigger');if(!trigger||trigger.dataset.rangeReady)continue;trigger.dataset.rangeReady='1';trigger.setAttribute('aria-label',w.dataset.dateLabel||'Select Date');trigger.onclick=()=>open(w);}}
   function validate(root=document){for(const w of root.querySelectorAll('.apex-date-range')){const [a,b]=bounds(w);if((a.value&&!parse(a.value))||(b.value&&!parse(b.value))||(a.value&&b.value&&a.value>b.value)){open(w);error.textContent='Choose valid date boundaries.';return false;}}return true;}
   $('[data-prev]').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()-1,1,12);render();};$('[data-next]').onclick=()=>{view=new Date(view.getFullYear(),view.getMonth()+1,1,12);render();};month.onchange=()=>{view=new Date(view.getFullYear(),+month.value,1,12);render();};year.onchange=()=>{view=new Date(+year.value,view.getMonth(),1,12);render();};
-  use.onclick=()=>{if(active&&parse(start)){commit(active,start,end||start);dialog.close();}};$('[data-range-clear]').onclick=()=>{if(active)commit(active,'','');dialog.close();};dialog.querySelectorAll('[data-range-cancel]').forEach(b=>b.onclick=()=>dialog.close());
-  dialog.addEventListener('close',()=>{active?.querySelector('.apex-range-trigger')?.setAttribute('aria-expanded','false');active?.querySelector('.apex-range-trigger')?.focus();});
+  use.onclick=()=>{if(active&&editBounds()){commit(active,start,end||start);dialog.close();}};$('[data-range-clear]').onclick=()=>{if(single)single.set('');else if(active)commit(active,'','');dialog.close();};dialog.querySelectorAll('[data-range-cancel]').forEach(b=>b.onclick=()=>dialog.close());
+  dialog.addEventListener('close',()=>{if(single){single.input.focus();single=null;}active?.querySelector('.apex-range-trigger')?.setAttribute('aria-expanded','false');active?.querySelector('.apex-range-trigger')?.focus();});
   document.addEventListener('submit',e=>{if(e.target instanceof HTMLFormElement&&!validate(e.target))e.preventDefault();},true);
-  window.apexDateRanges={mount,refresh,commit,validate};
+  window.apexDateRanges={mount,refresh,commit,validate,pick};
   let scheduled=false;new MutationObserver(records=>{if(records.every(r=>dialog.contains(r.target)||r.target.matches?.('[data-range-display]')))return;if(!scheduled){scheduled=true;requestAnimationFrame(()=>{scheduled=false;mount();});}}).observe(document.body,{childList:true,subtree:true});
   document.addEventListener('DOMContentLoaded',mount);mount();
 })();

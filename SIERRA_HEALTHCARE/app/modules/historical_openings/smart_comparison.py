@@ -231,7 +231,7 @@ def _record_hash(line, po_number, snap, opening, parent_id=None):
     values = {c.name: getattr(line, c.name) for c in OperationsOrderLine.__table__.columns}
     values['po_number'] = po_number
     values['po_status'] = line.order.po_status
-    values['marketplace_asn_po'] = bool(line.order.marketplace_asn_po)
+    # The preserved legacy flag has no effect on invoice routing.
     values['order_updated_at'] = line.order.updated_at
     values['commitments'] = [snap.invoiced_qty, snap.booked_qty, snap.on_hold_qty, snap.doe_qty, snap.opening_delivered_qty] if snap else None
     values['opening'] = [opening.opening.id, opening.opening.version,

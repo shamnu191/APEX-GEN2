@@ -85,6 +85,8 @@ def _part(node, new_table=False):
 UNIT_REVIEW = '20261222_0362_units'
 _UNIT_SOURCE = '125ff0c8615840e3ba9dee91492ed8ff7b634effcb23525e3c10290d9ddc7ca2'
 _UNIT_GUARD_BODY = '39e252980e5eee6e2f24e6a7bf9852fb6d269d27ac2dca33c1ae7dde3c18427e'
+GL_DELETE = '20261223_0367_gl_delete'
+_GL_DELETE_SOURCE = 'b7ad4df8851d4a1e8ed4d629b6212c04136a6e3851eca976e18f9c763aada667'
 GL_HISTORY = '20261219_0347_gl_archive'
 _GL_SOURCE = '35c92f627d7fff9b5c7349f98b31ec3e2dff4df84a77d49e3828a61071ae500a'
 
@@ -210,7 +212,7 @@ def lineage(workspace, directory):
             changes[revision] = (frozenset(TABLES.get(revision,())),frozenset(COLUMNS[revision]),frozenset())
         else:
             _require(re.fullmatch('[A-Za-z0-9_]{1,32}',revision))
-            reviewed_sql = {GL_HISTORY: _GL_SOURCE, UNIT_REVIEW: _UNIT_SOURCE}.get(revision)
+            reviewed_sql = {GL_DELETE: _GL_DELETE_SOURCE, GL_HISTORY: _GL_SOURCE, UNIT_REVIEW: _UNIT_SOURCE}.get(revision)
             if reviewed_sql:
                 _require(workspace == 'healthcare' and fingerprint == reviewed_sql)
             changes[revision] = _declarations(ast.parse(raw), reviewed_sql=bool(reviewed_sql))

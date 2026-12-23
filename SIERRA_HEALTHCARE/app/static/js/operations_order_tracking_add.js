@@ -25,11 +25,9 @@
   let loadedPo = null;
   const closedInput = document.getElementById('opsPoClosed');
   const poTypeInput = document.getElementById('opsMultiPOType');
-  const asnPoInput = document.getElementById('opsMarketplaceAsnPo');
   const multipleMode = () => poTypeInput.value === 'multiple';
   const headerTypeChanged = () => existingPo && !salesRestricted && !multipleMode() &&
     existingRows().some(row => isProductLine(row) && row._original?.item_id && poTypeInput.value !== String(row._original?.po_type_id || ''));
-  const asnPoChanged = () => existingPo && !salesRestricted && asnPoInput.checked !== Boolean(loadedPo?.marketplace_asn_po ?? loadedPo?.common?.marketplace_asn_po);
   const headerCurrencyChanged = () => existingPo && !salesRestricted && field('opsMultiCurrency').toUpperCase()!==String(loadedPo?.common?.currency||'');
   const closureChanged = () => existingPo && closedInput.checked !== Boolean(loadedPo?.po_closed);
   let rowSerial = 0;
@@ -89,7 +87,6 @@
   // One master snapshot for the complete editor. IDs remain strings, including BIGINTs.
   const poTypeOptions = [...poTypeInput.options].filter(option => option.value && option.value !== 'multiple');
   const activePoTypes = new Map(poTypeOptions.map(option => [option.value, option.textContent.trim()]));
-  const marketplacePoTypeIds = new Set((cfg.marketplacePoTypeIds || []).map(String));
   const poTypeChoices = '<option value="">Select PO Type</option>' + poTypeOptions.map(option => `<option value="${esc(option.value)}">${esc(option.textContent)}</option>`).join('');
   const classDefs = [
     {key:'area',label:'Area',header:'opsMultiArea',mode:'opsMultiAreaMode',max:180,list:'opsAreaChoices'},
@@ -147,14 +144,8 @@
   document.addEventListener('keydown',event=>{if(event.key==='Enter' && event.target.matches?.('input[list="opsAreaChoices"],input[list="opsFacilityNameChoices"]')){event.preventDefault();if(!event.repeat && !event.isComposing)loadClassificationOptions();}});
 
   const normalizedType = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
-  const isMarketplaceType = value => marketplacePoTypeIds.has(String(value)) ||
-    (String(value || '') !== '' && String(value) === String(loadedPo?.common?.po_type_id || '') && Boolean(loadedPo?.has_marketplace_lines)) ||
-    normalizedType(activePoTypes.get(String(value)) || poTypeInput.querySelector(`option[value="${CSS.escape(String(value || ''))}"]`)?.textContent?.replace(/\s*\(Historical\)$/, '')) === 'marketplace';
   const isProductLine = row => (row.querySelector('[data-line-type]')?.value || row._original?.line_type || 'NORMAL') !== 'PENALTY';
   const linePoType = row => row.querySelector('[data-line-po-type]')?.value || '';
-  const isMarketplaceRow = row => isProductLine(row) && (isMarketplaceType(linePoType(row)) ||
-    (linePoType(row) === String(row._original?.po_type_id || '') && row._original?.po_type_is_marketplace === true) ||
-    normalizedType(row.querySelector('[data-line-po-type]')?.selectedOptions[0]?.textContent?.replace(/\s*\(Inactive\)$/, '')) === 'marketplace');
   const effectiveLinePoType = row => multipleMode() ? linePoType(row) : poTypeInput.value;
   const poTypeCell = (identity, existing, data = {}) => {
     const value = String(data.po_type_id || ''), name = data.po_type || activePoTypes.get(value) || '';
@@ -228,13 +219,6 @@
     if(columnsChanged)document.dispatchEvent(new CustomEvent('apex:po-editor-columns-updated'));
     // Sales Accounts may stage new lines; existing PO Type edits are still Staff-only.
     poTypeInput.disabled = existingPo && (salesRestricted || !cfg.canEditExisting);
-    const marketplace = multipleMode() ? currentRows.some(isMarketplaceRow) : isMarketplaceType(poTypeInput.value);
-    document.getElementById('opsMarketplaceAsnWrap').hidden = !marketplace;
-    document.getElementById('opsMarketplaceAsnHint').hidden = !marketplace;
-    if (existingPo && salesRestricted) asnPoInput.checked=Boolean(loadedPo?.marketplace_asn_po ?? loadedPo?.common?.marketplace_asn_po);
-    else if (!marketplace) asnPoInput.checked = false;
-    asnPoInput.disabled = existingPo && (salesRestricted || !cfg.canEditExisting);
-    document.getElementById('opsMarketplaceAsnHint').textContent = asnPoInput.checked ? 'Marketplace lines follow the ASN workflow.' : 'Marketplace lines follow the Marketplace workflow.';
     document.getElementById('opsPoTypeHint').textContent = multipleMode() ? 'Select the actual PO Type on each product line.' : existingPo ? 'Common type; changes to existing lines require review.' : 'New product lines use the selected PO Type.';
   };
   const validateLinePoType = (row, {existing = false} = {}) => {
@@ -559,7 +543,7 @@
       </div>
       <div data-line-secondary hidden><div class="ops-po-detail-grid">
         ${openingCell(existing,data)}
-        ${existing ? `<label class="form-field"><span>Delivery Type</span><input type="text" data-line-hospital maxlength="300" readonly></label><label class="form-field"><span>Delivery Location</span><input type="text" data-line-delivery-location maxlength="300" readonly></label>` : ''}
+        ${existing ? `<label class="form-field"><span>Delivery Type</span><input type="text" data-line-hospital maxlength="300" readonly></label><label class="form-field"><span>Delivery Location</span><input type="text" data-line-delivery-location maxlength="300" readonly></label>` : salesRestricted ? '' : `<label class="form-field"><span>Delivery Location</span><input type="text" data-line-delivery-location maxlength="300"></label>`}
         ${existing ? ['remarks','tender','hospital_internal_po','moh_code','hospital_code'].map(key=>`<label class="form-field"><span>${esc(key.replaceAll('_',' '))}</span><input data-existing-extra="${key}" value="${esc(data[key]||'')}" readonly></label>`).join('') : ''}
         ${specialDetails(existing,data)}
         ${existing ? `<small class="ops-po-detail-note">Hold ${esc(data.on_hold||0)} · Booked ${esc(data.booked||0)} · Delivered ${esc(data.delivered||0)}</small>` : ''}
@@ -768,7 +752,6 @@
     fillCommon(data.common || {});
     applyHeaderClassValues(data.lines||[],data.common||{});
     seedTextChoices(data.lines||[]);
-    asnPoInput.checked = Boolean(data.marketplace_asn_po ?? data.common?.marketplace_asn_po);
     if (existingPo) {
       // Initial stored-row setup only writes values and binds listeners; it
       // reads no connected geometry. Let the removal notification finish before
@@ -838,6 +821,8 @@
     const lineNumber=(row.querySelector('[data-line-number]')?.value || lineNo || '').trim();
     if (!lineNumber || lineNumber.length > 80) throw new Error('Enter a PO Line Number of at most 80 characters.');
     const data = {line_number:lineNumber,item_id:itemId || null,schedule_date:schedule || null,quantity:quantityText};
+    const locationField=row.querySelector('[data-line-delivery-location]');
+    if(locationField)data.delivery_location=locationField.value.trim()||null;
     const selectedPoType = validateLinePoType(row);
     if (multipleMode()) data.po_type_id = selectedPoType || null;
     for(const def of classDefs.filter(def=>def.key!=='po_type_id')){
@@ -981,14 +966,12 @@
     loadedPo.common ||= {};
     loadedPo.po_type_mode = loadedPo.common.po_type_mode = mode;
     loadedPo.common.po_type_id = id || null; loadedPo.common.po_type = name;
-    if (Object.hasOwn(data, 'marketplace_asn_po')) loadedPo.marketplace_asn_po = loadedPo.common.marketplace_asn_po = Boolean(data.marketplace_asn_po);
     if (data.order_updated_at) loadedPo.order_updated_at = data.order_updated_at;
     if (!keepDraft) {
       if (id && ![...poTypeInput.options].some(option => option.value === id)) {
         const option = new Option(`${name || 'Historical PO Type'} (Historical)`, id); option.disabled = true; option.dataset.historical = '1'; poTypeInput.add(option);
       }
       applyHeaderClassValues(loadedPo.lines||[],loadedPo.common||{});
-      asnPoInput.checked = Boolean(loadedPo.marketplace_asn_po ?? loadedPo.common.marketplace_asn_po);
     }
     syncClassificationControls();
   };
@@ -1138,7 +1121,7 @@
     try{
       const payload={po_number:poInput.value.trim(),existing_lines:[change],new_lines:[],submission_token:submissionToken,editor_response:true};
       const classificationChanged=Object.hasOwn(change.changes, 'po_type_id');
-      if(classificationChanged){Object.assign(payload,{po_type_mode:'multiple',marketplace_asn_po:Boolean(loadedPo.marketplace_asn_po ?? loadedPo.common?.marketplace_asn_po),order_updated_at:loadedPo.order_updated_at,classification_reason:change.reason});if(!(await confirmClassificationPayload(payload)))return;}
+      if(classificationChanged){Object.assign(payload,{po_type_mode:'multiple',order_updated_at:loadedPo.order_updated_at,classification_reason:change.reason});if(!(await confirmClassificationPayload(payload)))return;}
       const data=await api(cfg.createUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(data.mode==='pending_approval')setExistingEditable(row,false);
       else if(!data.editor_lines?.some(line=>String(line.operations_entry_id)===row.dataset.operationsEntryId))throw new Error('Save response did not include the refreshed PO Line. Reload this line before retrying; the save may already have completed.');
@@ -1146,7 +1129,7 @@
       window.ApexWorkspaceSwitch?.markClean(row);
       session.pending=false;await closeLineModal(true);showSuccess(data.mode==='pending_approval'?data.message:(data.mode==='unchanged'?data.message:'PO Line Updated Successfully'));
       submissionToken=typeof crypto.randomUUID==='function'?crypto.randomUUID():`${Date.now()}-${Math.random()}`;
-      dirty=newRows().length>0 || existingRows().some(el=>el.dataset.editing==='1') || closureChanged() || headerTypeChanged() || asnPoChanged() || headerCurrencyChanged() || sharedClassChanges().length>0;
+      dirty=newRows().length>0 || existingRows().some(el=>el.dataset.editing==='1') || closureChanged() || headerTypeChanged() || headerCurrencyChanged() || sharedClassChanges().length>0;
     }catch(error){showModalError(error);}
     finally{session.pending=false;saving=false;modalFields.inert=false;document.getElementById('opsMultiProductSection').inert=false;lineDialog.querySelectorAll('[data-line-modal-cancel]').forEach(button=>button.disabled=false);modalSave.disabled=false;modalSave.textContent=salesRestricted?'Submit for Approval':'Save Changes';syncClassificationControls();syncSave();}
   });
@@ -1158,7 +1141,7 @@
   poInput?.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !poAccepted) { event.preventDefault(); validatePo(); } });
   changePoButton?.addEventListener('click', async () => {
     if (orderChanged() && !(await window.erpConfirm({title:'Change PO?',message:'Changing the PO will clear unsaved Line changes.',confirmText:'Change PO',cancelText:'Keep Current PO'}))) return;
-    poAccepted = false; existingPo = false; loadedPo = null; clearRows(); fillCommon({}); asnPoInput.checked = false; syncClassificationControls();
+    poAccepted = false; existingPo = false; loadedPo = null; clearRows(); fillCommon({}); syncClassificationControls();
     setStep(1); poInput.readOnly = false; addPoButton.hidden = false; changePoButton.hidden = true; poInput.focus();
     if (orderContext) orderContext.hidden = true;
     if (poState) { poState.textContent=''; poState.className='ops-entry-po-state'; }
@@ -1169,7 +1152,6 @@
     def.modeControl.addEventListener('change',()=>{syncClassificationControls();markDirty();});
     if(def.mode)def.control.addEventListener('change',()=>{syncClassificationControls();markDirty();});
   }
-  asnPoInput.addEventListener('change', () => { syncClassificationControls(); markDirty(); });
   document.querySelectorAll('#opsMultiOrderContext input,#opsMultiOrderContext select,#opsMultiAdditionalSection input,#opsMultiAdditionalSection textarea,#opsMultiAdditionalSection select').forEach((el) => el.addEventListener('input', markDirty));
 
   document.querySelector('[data-ops-section-next="2"]')?.addEventListener('click', async () => {
@@ -1197,15 +1179,15 @@
       existing_lines = mergeSharedClassChanges(existingRows().map(row=>collectExistingEdit(row)).filter(Boolean),sharedChanges);
       new_lines = newRows().map(collectNewLine);
     } catch (error) { return showError(error.message); }
-    if (existingPo && !existing_lines.length && !new_lines.length && !closureChanged() && !headerTypeChanged() && !asnPoChanged() && !headerCurrencyChanged()) return showSuccess('No changes to save.');
-    const classificationChanged = existingPo && (headerTypeChanged() || asnPoChanged() || existing_lines.some(line => Object.hasOwn(line.changes, 'po_type_id')));
-    if (classificationChanged && !field('opsPoUpdateRemarks')) return showError('Enter an update reason for the PO Type or ASN PO workflow change.');
+    if (existingPo && !existing_lines.length && !new_lines.length && !closureChanged() && !headerTypeChanged() && !headerCurrencyChanged()) return showSuccess('No changes to save.');
+    const classificationChanged = existingPo && (headerTypeChanged() || existing_lines.some(line => Object.hasOwn(line.changes, 'po_type_id')));
+    if (classificationChanged && !field('opsPoUpdateRemarks')) return showError('Enter an update reason for the PO Type change.');
     if(!salesRestricted && field('opsMultiCurrency') && !/^[A-Za-z]{3}$/.test(field('opsMultiCurrency')))return showError('PO Currency must be a three-letter currency code.');
     if(headerCurrencyChanged() && !field('opsPoUpdateRemarks'))return showError('Enter an update remark explaining the PO Currency change.');
     if (!existingPo && !new_lines.length) return showError('Add at least one Product line before saving.');
     const payload = {
-      po_number:poInput.value.trim(), po_date:loadedPo?.common?.po_date||null, ...headerClassPayload(), po_type_mode:multipleMode()?'multiple':'single', po_type_id:multipleMode()?null:poTypeInput.value||null, marketplace_asn_po:asnPoInput.checked,
-      hospital:loadedPo?.common?.hospital||null, delivery_location:loadedPo?.common?.delivery_location||null, hospital_internal_po:field('opsMultiHospitalInternalPo')||null,
+      po_number:poInput.value.trim(), po_date:loadedPo?.common?.po_date||null, ...headerClassPayload(), po_type_mode:multipleMode()?'multiple':'single', po_type_id:multipleMode()?null:poTypeInput.value||null,
+      hospital:loadedPo?.common?.hospital||null, delivery_location:null, hospital_internal_po:field('opsMultiHospitalInternalPo')||null,
       tender:field('opsMultiTender')||null, moh_code:field('opsMultiMohCode')||null, hospital_code:field('opsMultiHospitalCode')||null,
       supervisor_user_id:field('opsMultiSupervisorUser')||null, salesman_user_id:field('opsMultiSalesmanUser')||null,
       remarks:document.getElementById('opsMultiRemarks')?.value?.trim()||null,

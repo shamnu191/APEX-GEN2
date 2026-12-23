@@ -13,7 +13,7 @@
       <p>Your operations, clearly connected. Explore your data and focus on what needs you today.</p>
     </div>
     <div class="smart-home-welcome-actions">
-      <div class="smart-home-date" aria-label="Current business date"><span>{{ business_now.strftime('%A') }}</span><strong>{{ business_now.strftime('%d %B %Y') }}</strong><small>{{ identity.role_label }}</small></div>
+      <div class="smart-home-date" aria-label="Current business date"><span>{{ business_now.strftime('%A') }}</span><strong>{{ business_now.strftime('%d-%m-%Y') }}</strong><small>{{ identity.role_label }}</small></div>
       <div class="aurora-home-actions">
         <a class="btn btn-secondary" id="downloadAnalyticsReport" href="{{ url_for('home.analytics_excel') }}"><span aria-hidden="true">{{ nav_icon('reports') }}</span> Download Analytics Report</a>
         <button class="btn btn-secondary" id="customizeHomeButton" type="button"{% if not dashboard_storage_ready %} disabled title="Apply the latest database migration to enable dashboard customization"{% endif %}><span aria-hidden="true">{{ nav_icon('settings') }}</span> Customize Analytics</button>
