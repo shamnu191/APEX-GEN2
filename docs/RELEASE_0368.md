@@ -19,6 +19,19 @@ environment (no SECRET_KEY, database URL, Microsoft credentials or other
 runtime secrets); both source histories passed. This does not certify a live
 deployment or Microsoft connection.
 
+## HTTPS document settings hotfix
+
+Document Storage Settings previously returned Referrer-Policy: no-referrer.
+The HTTPS CSRF guard can reject its Test Connection, folder selection and Save
+POSTs before any Microsoft request, showing the generic account/record error.
+Use the same-origin policy already used by APEX authentication screens for
+this interactive page only. CSRF token and same-origin verification, workspace
+and administrator authorization, and no-referrer protection on file and API
+responses remain enforced. Reopen Document Storage Settings after deployment
+to obtain the new response header and a current session token. No Microsoft
+permission, certificate, database revision or environment change is part of
+this hotfix. Real tenant connectivity remains a separate test.
+
 ## Release decision
 
 The application and additive database upgrade can be installed with OneDrive disabled. **Keep APEX_ONEDRIVE_ENABLED=false until the real tenant checks and production certificate approval are complete.** This package contains no Microsoft credentials or live storage identifiers. It makes no changes to Entra, Graph permissions or the deployed App Platform configuration.

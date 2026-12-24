@@ -2,6 +2,7 @@
 from importlib import import_module
 from flask import Blueprint, g, request, jsonify, render_template, send_file
 from flask_login import login_required, current_user
+from flask_wtf.csrf import CSRFError
 from werkzeug.exceptions import HTTPException
 from ..application import PACKAGES
 from . import settings, service
@@ -34,7 +35,11 @@ def register(app, workspace):
         else:
             response.headers['Cache-Control']='private, no-store'
         response.headers['X-Content-Type-Options']='nosniff'
-        response.headers['Referrer-Policy']='no-referrer'
+        # Flask-WTF checks the same-origin Referer on HTTPS mutations.
+        # The interactive settings page needs it for Test Connection, folder
+        # selection and saving. Never send the Referer to a different origin.
+        response.headers['Referrer-Policy']=(
+            'same-origin' if request.endpoint=='documents.settings_page' else 'no-referrer')
         return response
 
     @bp.errorhandler(404)
@@ -46,6 +51,12 @@ def register(app, workspace):
             return jsonify(error=str(error)),error.status
         if isinstance(error, PermissionError):
             return jsonify(error="Document access denied."),403
+        if isinstance(error,CSRFError):
+            # Distinguish a rejected browser request from Microsoft, account
+            # permissions and record lookup; never log a token or a full URL.
+            app.logger.warning("Document CSRF rejected: endpoint=%s https=%s referer_present=%s",
+                               request.endpoint,request.is_secure,bool(request.referrer))
+            return jsonify(error="Security check failed. Reopen the page in APEX and retry."),400
         if isinstance(error,HTTPException):
             return jsonify(error="The document or record is unavailable for this account."),error.code
         if isinstance(error,(ValueError,TypeError,KeyError)):
