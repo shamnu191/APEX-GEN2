@@ -53,6 +53,7 @@
       if(['checkbox','radio'].includes(control.type)&&!control.checked)continue;
       for(const value of selected(control))params.append(key,value);
     }
+    window.ApexRegisterChoices?.appendChoices(params);
     params.set('_facets','1');params.set('_smart','1');params.set('_facet_fields',[...new Set(current.map(keyFor))].sort().join(','));
     ['page','per_page','po_page','item_page','invoice_page','invoice_item_page','po_id','selected_invoice','queue_selected','open_inventory','open_activity','open_shipment','open_transfer','open_incoming','format','queue_order','sort','dir','direction'].forEach(key=>params.delete(key));
     params.sort();return params;

@@ -21,6 +21,8 @@
 {% macro column_filter_control(column, value='') -%}
   {% if column.key == 'edit_line' or not column.filterable %}
     <span class="ops-column-filter-empty" aria-hidden="true"></span>
+  {% elif column.key in ('area','facility_name') %}
+    {{ register_choice(column.key, 'salesAreaFilter' if column.key=='area' else 'salesFacilityNameFilter', state[column.key], true) }}
   {% elif column.filter_control_type == 'po_type' %}
     <select class="ops-column-filter-control" data-ops-column-filter="po_type" aria-label="Filter PO Type"><option value="">All PO Types</option><option value="multiple" {% if value == 'multiple' %}selected{% endif %}>Multiple</option>{% for pt in po_type_filter_options %}<option value="{{ pt.id }}" {% if value == pt.id|string %}selected{% endif %}>{{ pt.name }}{{ ' (Inactive)' if not pt.is_active else '' }}</option>{% endfor %}</select>
   {% elif column.key == 'line_status' %}
@@ -45,11 +47,15 @@
   {% endif %}
 {%- endmacro %}
 
+{% from 'components/register_choices.html' import register_choice, choice_assets %}
 {% block content %}
+{{ choice_assets() }}
 {% if full_view %}
 <div class="operations-fullscreen-shell">
   <div class="ops-fullscreen-topbar">
-    <a class="btn btn-secondary ops-fullscreen-control" href="{{ url_for('operations.order_tracking', **request.args.to_dict()) }}">← Back</a>
+    <a id="salesViewLink" class="btn btn-secondary ops-fullscreen-control" href="{{ url_for('operations.order_tracking', **request.args.to_dict(flat=False)) }}">← Back</a>
+    <div id="salesHiddenChoices"></div>
+    <a data-enter-managed class="btn btn-ghost btn-small" href="{{ url_for('operations.full_view') }}">Clear Filters</a>
   <button type="button" class="btn btn-secondary btn-small" data-apply-ops-filters>Apply Column Filters</button>
     {{ columns_control('btn btn-secondary ops-fullscreen-control') }}
     <button class="btn btn-secondary ops-fullscreen-control" type="button" id="opsExportButton" aria-haspopup="dialog">Download CSV</button>
@@ -65,14 +71,14 @@
     {% if operations_permissions.edit and not sales_restricted %}<a class="btn btn-secondary ops-title-action" href="{{ url_for('historical_openings.workspace') }}">Upload Excel</a>{% endif %}
     {{ columns_control() }}
     <button class="btn btn-secondary ops-title-action" type="button" id="opsExportButton" aria-haspopup="dialog">Download CSV</button>
-    <a class="btn btn-secondary ops-title-action" href="{{ url_for('operations.full_view', **dict(request.args.to_dict(), page=1)) }}">Full View</a>
+    <a id="salesViewLink" class="btn btn-secondary ops-title-action" href="{{ url_for('operations.full_view', **dict(request.args.to_dict(flat=False), page=1)) }}">Full View</a>
   </div>
 </section>
 
 <div class="aurora-workspace">
 {% from 'components/workspace.html' import stat with context %}
 <section class="aw-stats" id="salesOrderSummary" aria-label="Sales Orders summary" data-apex-lazy-url="{{ url_for('operations.tracking_summary') }}">{% include 'operations/_summary.html' %}</section>
-<form class="aw-filterbar aw-sales-filterbar" id="salesFilterToolbar" method="get">
+<form data-register-form class="aw-filterbar aw-sales-filterbar" id="salesFilterToolbar" method="get">
 <input type="hidden" name="sort" value="{{ state.sort }}"><input type="hidden" name="dir" value="{{ state.dir }}">
 {% if state.home_filter %}<input type="hidden" name="home_filter" value="{{ state.home_filter }}">{% endif %}
 {% if request.args.get('po_id') %}<input type="hidden" name="po_id" value="{{ request.args.get('po_id') }}">{% endif %}
@@ -81,8 +87,8 @@
       <label class="form-field"><span>PO Type</span><select id="salesPoTypeFilter" name="po_type_id"><option value="">All PO Types</option><option value="none" {% if state.po_type_id=='none' %}selected{% endif %}>Not Assigned</option><option value="multiple" {% if state.po_type_id=='multiple' %}selected{% endif %}>Multiple</option>{% for pt in po_type_filter_options %}<option value="{{ pt.id }}" {% if state.po_type_id==pt.id|string %}selected{% endif %}>{{ pt.name }}{{ ' (Inactive)' if not pt.is_active else '' }}</option>{% endfor %}</select></label>
 {% if not sales_restricted %}<label class="form-field"><span>PO Status</span><select name="po_status" aria-label="PO Status"><option value="" {% if not state.po_status or state.po_status=='All' %}selected{% endif %}>All</option><option value="Active" {% if state.po_status=='Active' %}selected{% endif %}>Active</option><option value="Inactive" {% if state.po_status=='Inactive' %}selected{% endif %}>Inactive</option></select></label>{% endif %}
 <label class="form-field"><span>Line Status</span><select name="line_status" aria-label="Line Status"><option value="">All</option>{% for status in ["Active", "Cancelled"] %}<option value="{{ status }}" {% if state.line_status==status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select></label>
-<label class="form-field"><span>Area</span><select name="area" data-ops-filter-select="area" data-current="{{ state.area }}"><option value="">All Areas</option>{% if state.area %}<option selected>{{ state.area }}</option>{% endif %}</select></label>
-<label class="form-field"><span>Facility Name</span><select id="salesFacilityNameFilter" name="facility_name" data-ops-filter-select="facility_name" data-current="{{ state.facility_name }}"><option value="">All Facilities</option>{% if state.facility_name %}<option selected>{{ state.facility_name }}</option>{% endif %}</select></label>
+    {{ register_choice('area', 'salesAreaFilter', state.area) }}
+    {{ register_choice('facility_name', 'salesFacilityNameFilter', state.facility_name) }}
 <label class="form-field"><span>Stock Status</span><select name="cf_stock_availability_qty"><option value="">All Stock Statuses</option>{% for code,label in [('FULL','Available'),('PARTIAL','Partially Available'),('INSUFFICIENT','Insufficient Stock'),('NONE','Stock Unavailable'),('FULFILLED','Fulfilled / No Open Requirement'),('CLOSED','Closed'),('CANCELLED','Cancelled')] %}<option value="{{ code }}" {% if column_filters.stock_availability_qty==code %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
 <div class="ops-popover-wrap"><button type="button" class="btn btn-secondary" id="opsFiltersButton" aria-expanded="false" aria-controls="opsFilterPanel">All Filters</button>
 <div class="operations-filter-panel aw-filter-popover" id="opsFilterPanel" hidden>
@@ -113,7 +119,7 @@
       {% for column in columns %}
         {% set hidden_col = (not column.always_visible and column.key not in default_columns) %}
         <th data-layout-column="{{ column.key }}" data-ops-column="{{ column.key }}" data-ops-always-visible="{{ 'true' if column.always_visible else 'false' }}" style="--ops-col-width:{{ column.width_px }}px" class="{% if hidden_col %}ops-column-hidden {% endif %}{% if column.numeric %}numeric-cell{% endif %}{% if column.key=='id' %} ops-id-column{% endif %}{% if column.key=='edit_line' %} ops-edit-line-column{% endif %}">
-          {% if full_view and column.sortable %}{% set args=request.args.to_dict() %}{% set next_dir='desc' if state.sort==column.key and state.dir=='asc' else 'asc' %}{% set _=args.update({'sort':column.key,'dir':next_dir,'page':1}) %}<a class="ops-sort-link" href="{{ url_for(view_endpoint, **args) }}">{{ column.label }}{% if state.sort==column.key %}<span>{{ '↑' if state.dir=='asc' else '↓' }}</span>{% endif %}</a>{% else %}<span>{{ column.label }}</span>{% endif %}
+          {% if full_view and column.sortable %}{% set args=request.args.to_dict(flat=False) %}{% set next_dir='desc' if state.sort==column.key and state.dir=='asc' else 'asc' %}{% set _=args.update({'sort':column.key,'dir':next_dir,'page':1}) %}<a class="ops-sort-link" href="{{ url_for(view_endpoint, **args) }}">{{ column.label }}{% if state.sort==column.key %}<span>{{ '↑' if state.dir=='asc' else '↓' }}</span>{% endif %}</a>{% else %}<span>{{ column.label }}</span>{% endif %}
         </th>
       {% endfor %}
         </tr>

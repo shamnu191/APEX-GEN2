@@ -756,7 +756,8 @@ def operations_requests():
     if request.args.get("_facets") == "1":
         from SIERRA_HEALTHCARE.app.core.facets import delivery_facets
         return delivery_facets(current_user, warehouse=False)
-    _expire_due_offers()
+    if '_choice' not in request.args:
+        _expire_due_offers()
     page = request.args.get("page", 1, type=int)
     filters = _operations_request_filters()
     stmt = operations_delivery_request_statement(
@@ -777,10 +778,18 @@ def operations_requests():
     if request.args.get('attention') == 'sales':
         from .attention import actionable_predicate
         stmt = stmt.where(actionable_predicate(current_user, 'sales'))
+    from . import facilities
+    if '_choice' in request.args:
+        if request.args['_choice'] != 'facility_name':
+            abort(400)
+        return facilities.choices(stmt, current_user, request.args, requester=True)
+    filters['facility_name'] = facilities.selections(request.args, 'facility_name')
+    stmt = facilities.filter_requests(stmt, current_user, filters, requester=True)
     page_obj = paginate(stmt, page=page, per_page=10)
     rows = request_card_rows(current_user, page_obj.items)
     return render_template(
         "delivery_requests/operations_list.html",
+        retained_request=facilities.retained_request(stmt, page_obj),
         request_page=page_obj,
         rows=rows,
         filters={key: value for key, value in filters.items() if key != "requested_date_value"},
@@ -1014,15 +1023,24 @@ def list_requests():
         return pending_download(current_user)
     if request.args.get("_facets") == "1":
         return queue_facets(current_user)
-    _expire_due_offers()
+    if '_choice' not in request.args:
+        _expire_due_offers()
     page = request.args.get("page", 1, type=int)
     filters = queue_filters(request.args)
+    if '_choice' in request.args:
+        if request.args['_choice'] != 'facility_name':
+            abort(400)
+        from .facilities import choices
+        filters.pop('facility_name', None)
+        return choices(queue_statement(current_user, filters), current_user, request.args)
     stmt = queue_statement(current_user, filters)
     request_page_obj = paginate(stmt, page=page, per_page=10)
+    from .facilities import retained_request
     request_page_obj = Page(request_card_rows(current_user, request_page_obj.items, warehouse=True),
         request_page_obj.page, request_page_obj.per_page, request_page_obj.total)
     return render_template(
         "delivery_requests/list.html",
+        retained_request=retained_request(stmt, request_page_obj),
         request_page=request_page_obj,
         filters=filters,
         pending_celiac_url=download_url(filters) if request_page_obj.total else None,

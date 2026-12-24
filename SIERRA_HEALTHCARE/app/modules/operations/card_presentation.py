@@ -90,7 +90,7 @@ def summarize_po_lines(rows):
     return result
 
 
-def metadata_for_orders(order_ids, user, *, fields=None):
+def metadata_for_orders(order_ids, user, *, fields=None, filters=None):
     """Aggregate canonical metadata only for the current page/selected PO IDs."""
     from .register_cards import metadata_for_orders as project_metadata
-    return project_metadata(order_ids, user, fields=fields)
+    return project_metadata(order_ids, user, fields=fields, filters=filters)

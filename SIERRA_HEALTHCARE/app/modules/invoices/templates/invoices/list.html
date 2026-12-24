@@ -1,7 +1,9 @@
 {% extends 'layouts/base.html' %}
 {% block title %}{{ 'Invoice Full View' if invoice_detail_page else 'Operations · Invoicing' }} · {{ app_name }}{% endblock %}
 {% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}?v=0304">{% endblock %}
+{% from 'components/register_choices.html' import register_choice, choice_assets %}
 {% block content %}
+{{ choice_assets() }}
 <section id="invoiceWorkspace" class="iv-workspace{{ ' iv-detail-page' if invoice_detail_page }}" data-invoice-detail-page="{{ 'true' if invoice_detail_page else 'false' }}" data-unsaved-changes="false">
   <header class="iv-heading">
     <div>
@@ -20,11 +22,11 @@
     </div>
     <div class="iv-tool-panel" id="invoiceSummaryPanel" role="region" aria-labelledby="invoiceSummaryToggle" hidden><div id="invoiceSummary" class="iv-summary"></div></div>
     <div class="iv-tool-panel" id="invoiceFiltersPanel" role="region" aria-labelledby="invoiceFiltersToggle" hidden>
-      <form id="invoiceQueryForm" class="iv-filters" autocomplete="off">
+      <form data-register-form id="invoiceQueryForm" class="iv-filters" autocomplete="off">
         <label class="iv-search"><span>Search <small data-enter-hint>Press Enter to search</small></span><input type="search" name="q" id="invoiceSearch" placeholder="Invoice, PO, customer, city, reference, facility, item…" aria-label="Search invoices and references"></label>
         <label><span>Operation Type</span><select name="operation_type" id="invoiceOperationFilter"><option value="">All operations</option></select></label>
-        <label><span>Area</span><input type="search" name="area" id="invoiceAreaFilter" list="invoiceAreaOptions" data-invoice-option="areas" placeholder="All areas" aria-describedby="invoiceFilterOptionsStatus"><datalist id="invoiceAreaOptions"></datalist></label>
-        <label><span>Facility Name</span><input type="search" name="facility_name" id="invoiceFacilityFilter" list="invoiceFacilityOptions" data-invoice-option="facilities" placeholder="All facilities" aria-describedby="invoiceFilterOptionsStatus"><datalist id="invoiceFacilityOptions"></datalist></label>
+    {{ register_choice('area', 'invoiceAreaFilter', filters.area) }}
+    {{ register_choice('facility_name', 'invoiceFacilityFilter', filters.facility_name) }}
         <label><span>Invoice date from</span><input id="invoiceFilter_date_from" name="date_from" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date></label>
         <label><span>Invoice date to</span><input id="invoiceFilter_date_to" name="date_to" class="apex-business-date" type="text" placeholder="DD-MM-YYYY" inputmode="numeric" data-business-date></label>
         <label><span id="invoiceDocumentFilterLabel">GR Status</span><select id="invoiceDocumentFilter" name="gr_status"><option value="">All GR statuses</option><option value="NO">No GR / POD</option><option value="POD">POD</option><option value="GR">GR</option></select></label>
@@ -40,7 +42,7 @@
         <label><span>Sort</span><select id="invoiceFilter_sort" name="sort"><option value="newest">Newest First</option><option value="oldest">Oldest First</option><option value="pending">Oldest Pending First</option></select></label>
         <div class="iv-filter-actions"><button id="invoiceApplyFilters" type="submit" hidden data-enter-action class="btn btn-primary">Apply Filters</button><button type="button" class="btn btn-secondary" id="invoiceClearFilters">Clear Filters</button></div>
       </form>
-      <small data-enter-hint>Press Enter in Area or Facility to find choices. Press Enter in a list filter to apply all filters.</small><div id="invoiceFilterOptionsStatus" class="iv-secondary-status" role="status" aria-live="polite"></div>
+      <small data-enter-hint>Press Enter in the option search to find names. Press Enter in a list filter to apply all filters.</small>
     </div>
     <div class="iv-tool-panel" id="invoiceCardsPanel" role="region" aria-labelledby="invoiceCardsToggle" hidden>
       <form id="invoiceCardPreferences" class="iv-card-form" data-invoice-card-customization="invoices" autocomplete="off">

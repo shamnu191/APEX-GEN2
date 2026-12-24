@@ -90,6 +90,7 @@ def _paged_mappings(stmt):
 
 
 def approval_filtered_statement(user, filters):
+    from .facilities import filter_requests
     stmt = select(DeliveryRequest).join(DeliveryRequestApproval).where(
         DeliveryRequest.approval_required.is_(True), full_request_scope_predicate(user)).options(*approval_load_options())
     if filters.get('status', ''):
@@ -118,6 +119,7 @@ def approval_filtered_statement(user, filters):
             DeliveryRequest.created_at < (start + timedelta(days=(last-day).days+1)).astimezone(timezone.utc))
     stmt = stmt.order_by(case((DeliveryRequest.status == DELIVERY_REQUEST_PENDING_APPROVAL, 0), else_=1),
         DeliveryRequest.created_at.desc(), DeliveryRequest.id.desc())
+    stmt = filter_requests(stmt, user, filters)
     return action_destination((stmt), 'delivery_request', DeliveryRequest.id, user=user)
 
 
@@ -132,12 +134,20 @@ def register_approval_routes(bp):
         if request.args.get('_facets') == '1':
             from SIERRA_HEALTHCARE.app.core.facets import delivery_approval_facets
             return delivery_approval_facets(current_user)
+        from . import facilities
+        if '_choice' not in request.args:
+            filters['facility_name'] = facilities.selections(request.args, 'facility_name')
         stmt = approval_filtered_statement(current_user, filters)
         if request.args.get('attention') == 'approval':
             from .attention import actionable_predicate
             stmt = stmt.where(actionable_predicate(current_user, 'approval'))
+        if '_choice' in request.args:
+            if request.args['_choice'] != 'facility_name':
+                abort(400)
+            return facilities.choices(stmt, current_user, request.args)
         page = paginate(stmt, request.args.get('page', 1, type=int))
-        return render_template('delivery_requests/approval_list.html', request_page=page, rows=page.items, filters=filters)
+        return render_template('delivery_requests/approval_list.html', request_page=page,
+            rows=page.items, filters=filters, retained_request=facilities.retained_request(stmt, page))
 
     @bp.get('/approval/<int:request_id>')
     @login_required

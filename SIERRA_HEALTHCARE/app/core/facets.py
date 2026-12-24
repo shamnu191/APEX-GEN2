@@ -56,7 +56,13 @@ def _nest_facet_ctes(statement, shared_ctes=()):
 
 
 def render_facets(builder, definitions, args=None, *, shared_ctes=(), disable_jit=False, symmetric=False):
-    args = dict(request.args if args is None else args)
+    source = request.args if args is None else args
+    args = dict(source)
+    if request.endpoint in {'operations.order_tracking', 'operations.full_view', 'operations.filter_options_route',
+                            'delivery_requests.operations_requests', 'delivery_requests.approval_list',
+                            'delivery_requests.list_requests'}:
+        from .register_choices import multivalues
+        args.update(multivalues(source))
     smart = args.get('_smart') == '1'
     wanted = {k for k in str(args.pop('_facet_fields', '')).split(',') if k}
     args.pop('_facets', None)
@@ -321,9 +327,11 @@ def delivery_facets(user, *, warehouse=False):
         except ValueError:
             from flask import abort
             abort(400, description='Choose a valid requested date range.')
-        return (delivery_request_statement if warehouse else operations_delivery_request_statement)(user=user,
+        from SIERRA_HEALTHCARE.app.modules.delivery_requests.facilities import filter_requests
+        stmt = (delivery_request_statement if warehouse else operations_delivery_request_statement)(user=user,
             **{key:a.get(key,'') for key in ('q','request_ref','order_ref','requester','salesman','supervisor','status','request_type')},
             requested_date=day,requested_date_to=last,timezone_name=current_app.config['APP_TIMEZONE'])
+        return filter_requests(stmt, user, a, requester=not warehouse)
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import request_status_options
     return render_facets(builder, {'status':Facet(values=choices(request_status_options(warehouse=warehouse).items()), clear_value='ALL'),'request_type':Facet(D.request_type)}, disable_jit=True)
 

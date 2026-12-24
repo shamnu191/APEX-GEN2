@@ -3,15 +3,19 @@
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Delivery Request Approval · {{ app_name }}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_request_approval.css') }}?v=0132"><link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_previews_0202.css') }}?v=0202">{% endblock %}
+{% from 'components/register_choices.html' import register_choice, choice_assets %}
 {% block content %}
+{{ choice_assets() }}
 {% include 'delivery_requests/_workspace_identity.html' %}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_records.css') }}?v=0141"><script src="{{ url_for('static',filename='js/aurora_records.js') }}?v=0290" defer></script>
 
 <section class="hero-strip phase4-hero" data-aurora-source-heading="delivery_requests.approval_list" hidden id="aurora-source-heading-delivery_requests-approval_list"><div><span class="phase-tag">SIERRA HEALTHCARE</span><div><h2>Delivery Request Approval</h2><p>Review original Delivery Requests before they enter the Warehouse queue.</p></div></div></section>
 <section class="panel delivery-approval-page delivery-request-queue" data-aurora-source-panel="delivery_requests.approval_list" hidden id="aurora-source-panel-delivery_requests-approval_list">
   <div class="panel-head"><div><p class="eyebrow">Original Request Approval</p><h2>Delivery Requests</h2><p>Approval here releases the same DRQ to Warehouse. An exact original-item response is accepted automatically; any deviation requires the original requester’s decision.</p></div></div>
-  <form class="items-searchbar phase4-filter-toolbar apex-filterbar" method="get" action="{{ url_for('delivery_requests.approval_list') }}">
+  <form data-register-form data-retained-request="{{ retained_request }}" class="items-searchbar phase4-filter-toolbar apex-filterbar" method="get" action="{{ url_for('delivery_requests.approval_list') }}">
+    {% if request.args.get('attention') == 'approval' %}<input type="hidden" name="attention" value="approval">{% endif %}
     <div class="search-field"><span aria-hidden="true">⌕</span><input type="search" name="q" value="{{ filters.q|default('') }}" placeholder="Search DRQ, PO, requester or item" aria-label="Search Delivery Request approvals"></div>
+    {{ register_choice('facility_name', 'approvalFacilityFilter', filters.facility_name) }}
     <select class="filter-select" name="request_type" aria-label="Request type"><option value="">All Types</option>{% for code,label in [('PO_DELIVERY','PO Delivery'),('PRIVATE','Private / Cash'),('CELIAC','Celiac')] %}<option value="{{ code }}"{% if filters.request_type == code %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <select class="filter-select" name="status" data-facet-fixed-options aria-label="Approval status"><option value="">All Statuses</option>{% for code,label in [('PENDING','Pending Approval'),('RETURNED','Returned for Edit'),('APPROVED','Approved'),('REJECTED','Rejected')] %}<option value="{{ code }}"{% if filters.status == code %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     <input class="filter-input" type="date" name="requested_date" value="{{ filters.requested_date|default('') }}" aria-label="Request date">

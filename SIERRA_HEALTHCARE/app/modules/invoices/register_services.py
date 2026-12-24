@@ -191,33 +191,23 @@ def summary_data(user,filters):
     return {'ok':True,'summaries':summaries,'counts_by_operation':rules._operation_counts(categories)}
 
 
-def filter_options_data(user,filters):
-    rules.require_permission(user,'view')
-    sublist=rules.normalize_sublist(filters.get('sublist'));family=rules.view_family(sublist)
-    # Suggestions are optional, bounded, and searchable. Arbitrary text remains
-    # a valid server-side filter; the suggestion limit never restricts history.
-    kind=str(filters.get('option_kind') or '')
-    if kind not in ('','area','facility','areas','facilities'):
+def filter_options_data(user, filters):
+    """Apply the same sublist, workflow and access projection as the result page."""
+    from SIERRA_HEALTHCARE.app.core.register_choices import FIELDS, choice_data
+    rules.require_permission(user, 'view')
+    field = filters.get('_choice') or filters.get('option_kind')
+    field = {'areas': 'area', 'facilities': 'facility_name', 'facility': 'facility_name'}.get(field, field)
+    if field not in FIELDS:
         raise rules.InvoiceValidationError('Choose a valid invoice filter field.')
-    query=str(filters.get('option_q') or '').strip()[:200]
-    cheap={key:filters.get(key) for key in ('operation_type','date_from','date_to') if filters.get(key)}
-    candidates=queries.candidate_ids(user,{'sublist':sublist,**cheap}).cte('invoice_option_candidates')
-    options={};more={};selected_valid={}
-    for key in ('areas','facilities'):
-        singular='area' if key=='areas' else 'facility_name'
-        if kind and kind not in (key,singular) and not (kind=='facility' and key=='facilities'):continue
-        pairs=(queries.facility_sources(filters.get('area') if key=='facilities' else None)
-            .where(InvoiceLine.invoice_id.in_(select(candidates.c.id))).subquery('invoice_option_sources'))
-        source=pairs.c.area if key=='areas' else pairs.c.facility
-        values=select(source.label('value')).distinct().subquery('invoice_'+key+'_values')
-        stmt=select(values.c.value).where(values.c.value.is_not(None),values.c.value!='')
-        selected=str(filters.get(singular) or '').strip()[:200]
-        if selected:selected_valid[singular]=db.session.scalar(stmt.where(values.c.value==selected).limit(1)) is not None
-        if query:stmt=stmt.where(values.c.value.ilike('%'+query+'%'))
-        found=list(db.session.scalars(stmt.order_by(func.lower(values.c.value),values.c.value).limit(51)))
-        options[key]=found[:50];more[key]=len(found)>50
-    next_actions=rules.next_action_options(sublist)
-    options.update(workflow_statuses=next_actions,next_actions=next_actions,
-        main_stage_for_detail=rules.reference_rules.MAIN_STAGE_FOR_DETAIL,
-        operations=list(rules.OPERATION_BY_KEY.values()))
-    return {'ok':True,'filter_options':options,'more':more,'selected_valid':selected_valid}
+    # Defer both dimensions to the underlying source rows, never the display aggregate.
+    context = {k: v for k, v in filters.items() if k not in FIELDS}
+    eligible = matching_query(user, context).order_by(None).subquery()
+    pairs = queries.facility_sources({k: v for k, v in filters.items() if k != field})
+    pairs = pairs.where(InvoiceLine.invoice_id.in_(select(eligible.c.id))).subquery()
+    data = choice_data(select(pairs), pairs.c.area if field == 'area' else pairs.c.facility,
+                       field, filters)
+    if not filters.get('_choice'):  # Existing single-field search links.
+        plural = 'areas' if field == 'area' else 'facilities'
+        data['filter_options'] = {plural: [opt['value'] for opt in data['options'][field]]}
+        data['more'] = {plural: data['more']}
+    return data

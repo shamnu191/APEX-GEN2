@@ -365,7 +365,12 @@ def download(actor,code,pk,fid,action):
     db().rollback()
     output=tempfile.SpooledTemporaryFile(max_size=262144,mode='w+b')
     try:
-        # One explicit content request, no metadata HEAD, parent walk or existence probe.
+        # Explicit download only: ensure the registered folder is still within
+        # the active workspace, and the file has not moved before reading content.
+        # Never do these remote checks during register or attachment-list loading.
+        service.anchor(service.top)
+        service.path(row['folder'])
+        same_file(service,row,service.get(row['item']))
         verify(service,row,output)
         output.seek(0)
         record(db(),actor,row,action)

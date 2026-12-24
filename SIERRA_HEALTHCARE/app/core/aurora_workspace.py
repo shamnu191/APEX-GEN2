@@ -47,12 +47,13 @@ def sales_workspace(state, user, summary=None, *, preview_only=False):
     selected=projected.get(selected_id)
     if preview_only and selected is None:abort(404)
     fields=configuration(user,definition(user,'operations.order_tracking'))['fields'] if page.items else []
-    metadata=metadata_for_orders(page.items,user,fields=fields)
+    metadata_filters = state if state.get('area') or state.get('facility_name') else None
+    metadata=metadata_for_orders(page.items,user,fields=fields,filters=metadata_filters)
     empty=summarize_po_lines(())
     cards=Page([dict(projected[identity],**metadata.get(identity,empty)) for identity in page.items if identity in projected],page.page,page.per_page,page.total)
     if selected:
         from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import celiac_line_predicate
-        selected=dict(selected,**metadata_for_orders([selected_id],user,fields=('po_type','delivery_mode','area','facility_name','schedule_date'))[selected_id])
+        selected=dict(selected,**metadata_for_orders([selected_id],user,filters=metadata_filters,fields=('po_type','delivery_mode','area','facility_name','schedule_date'))[selected_id])
         selected['is_celiac']=db.session.scalar(select(L.id).where(L.operations_order_id==selected_id,L.is_active.is_(True),celiac_line_predicate()).limit(1)) is not None
     lines=selected_line_page(state,user,selected_id) if selected else Page([],1,10,0)
     quantities=prepare_display_quantities(lines.items)

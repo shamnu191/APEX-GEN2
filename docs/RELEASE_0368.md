@@ -2,35 +2,7 @@
 
 24 December 2026 · Based on 0367 DigitalOcean
 
-## DigitalOcean build hotfix
-
-A Docker image must validate release inputs without production credentials. The
-original 0368 gate imported the document registry during `--source-only`, which
-loaded workspace configuration and stopped when the runtime-only SECRET_KEY
-was absent. This corrected distribution separates source validation from
-application imports, checks permanent document source files without executing
-them, and preserves full document registration checks in the runtime PRE_DEPLOY
-and web startup gates. Keep SECRET_KEY and all database/OneDrive credentials in
-their existing runtime scope. No App Spec, migration revision or business
-behavior changes are required for this hotfix.
-
-The exact Docker source-only command was run with a clean production/cloud
-environment (no SECRET_KEY, database URL, Microsoft credentials or other
-runtime secrets); both source histories passed. This does not certify a live
-deployment or Microsoft connection.
-
-## HTTPS document settings hotfix
-
-Document Storage Settings previously returned Referrer-Policy: no-referrer.
-The HTTPS CSRF guard can reject its Test Connection, folder selection and Save
-POSTs before any Microsoft request, showing the generic account/record error.
-Use the same-origin policy already used by APEX authentication screens for
-this interactive page only. CSRF token and same-origin verification, workspace
-and administrator authorization, and no-referrer protection on file and API
-responses remain enforced. Reopen Document Storage Settings after deployment
-to obtain the new response header and a current session token. No Microsoft
-permission, certificate, database revision or environment change is part of
-this hotfix. Real tenant connectivity remains a separate test.
+**0369 update:** For the current connection test, production approval and download boundary validation, follow [the 0369 release notes](RELEASE_0369.md#onedrive-connection-and-deployment-corrections). The older parent-metadata denial and download request-count descriptions below are superseded.
 
 ## Release decision
 

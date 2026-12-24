@@ -54,17 +54,14 @@
   const applyColumnFilters=()=>{
     if(!window.apexDateRanges?.validate(document))return;
     const url=new URL(location.href);
-    document.querySelectorAll('[data-ops-column-filter]').forEach(control=>{
-      const key=control.dataset.opsColumnFilter;if(!key)return;
-      const parameter=control.dataset.queryParam||`cf_${key}`;
-      if(control.dataset.queryParam)url.searchParams.delete(`cf_${key}`);
-      const value=String(control.value||'').trim();
-      if(value)url.searchParams.set(parameter,value);else url.searchParams.delete(parameter);
-    });url.searchParams.set('page','1');window.ApexResults?.supports()?window.ApexResults.refresh(url):location.assign(url.toString());
+    window.ApexRegisterChoices.columnParams(url.searchParams);
+    url.searchParams.delete('open_line');
+    url.searchParams.set('page','1');window.ApexResults?.supports()?window.ApexResults.refresh(url):location.assign(url.toString());
   };
   document.querySelectorAll('[data-ops-column-filter]').forEach(control=>{
     control.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();applyColumnFilters();}});
   });
+  document.addEventListener('apex:apply-sales-columns',applyColumnFilters);
   document.querySelectorAll('[data-apply-ops-filters]').forEach(button=>button.addEventListener('click',applyColumnFilters));
   
 

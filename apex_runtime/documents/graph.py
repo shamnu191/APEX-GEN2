@@ -25,6 +25,7 @@ CHUNK = 320 * 1024 * 4
 GRAPH = 'https://graph.microsoft.com/v1.0'
 PREFIX = 'APEX_ONEDRIVE_'
 GRANT = 'Files.SelectedOperations.Selected'
+BOUNDARY_POLICY = '0369-apex-boundary-v2'
 LIMIT = 32 * 1024 * 1024
 
 
@@ -171,7 +172,7 @@ class Identity:
                 raise
             except Exception:
                 raise Problem('Cannot unlock the certificate. Check the bundle, password and private key.') from None
-        self.fingerprint=hashlib.sha256(encode([self.tenant,self.client,self.drive,self.root,stamp]).encode()).hexdigest()
+        self.fingerprint=hashlib.sha256(encode([self.tenant,self.client,self.drive,self.root,stamp,BOUNDARY_POLICY]).encode()).hexdigest()
 
     def check_time(self):
         if self.expiry:
@@ -296,17 +297,57 @@ class Graph:
             url=after[len(self.prefix):]
         raise Problem('Folder listing exceeded the supported size. Use smaller folders.')
 
-    def test(self):
+    def parent_boundary(self,parent):
+        """Negative probe only: IDs, never names, contents or folder controls.
+
+        A selected-grant OneDrive can security-trim the parent collection
+        instead of rejecting parent metadata. Verify the entire collection;
+        reject any other ID or incomplete response, even on a later page.
+        """
+        base=identifier(parent)+'/children'
+        query=base+'?$select=id&$top=200'
+        seen=set()
+        for n in range(250):
+            required(query not in seen,'Repeated boundary page. Cannot verify isolation.',502)
+            seen.add(query)
+            try:
+                page,_=self.call('GET',query)
+            except Problem as e:
+                if n==0 and e.remote==403:
+                    return 'denied'
+                raise Problem('Unable to verify the Apex folder boundary. Check the application grant.') from None
+            required(isinstance(page,dict) and isinstance(page.get('value'),list),
+                     'Unable to verify the Apex folder boundary.',502)
+            for obj in page['value']:
+                required(isinstance(obj,dict) and obj.get('id')==self.root,
+                         'An item outside Apex is visible. Restrict application access before proceeding.')
+            after=page.get('@odata.nextLink')
+            if not after:
+                return 'filtered'
+            required(isinstance(after,str) and after.startswith(self.prefix+base+'?'),
+                     'Unexpected boundary pagination. Cannot verify isolation.',502)
+            query=after[len(self.prefix):]
+        raise Problem('Unable to finish checking the Apex folder boundary.',502)
+
+    def outside_denial(self,key,known):
+        # An administrator independently identifies an existing folder outside
+        # Apex. The only request here is a read-only metadata-ID denial probe.
+        # A successful response is never shown or used as a selectable folder.
+        key=identifier(key)
+        required(key not in known,'Choose an existing test folder outside Apex, not Apex, its parent or either workspace.',400)
+        try:
+            self.call('GET',key+'?$select=id')
+        except Problem as e:
+            if e.remote==403:
+                return True
+            raise Problem('The outside-folder denial was inconclusive. Confirm the correct existing folder ID and application grant.') from None
+        raise Problem('Access to the outside test folder was allowed. Restrict application access before proceeding.')
+
+    def test(self, *, outside=None, require_outside=False):
         root=self.folder(self.root)
         required(root.get('name')=='Apex','Configured root must be the authorized Apex folder.')
         parent=identifier(root['parentReference'].get('id'))
-        try:
-            self.get(parent)
-        except Problem as e:
-            if e.remote!=403:
-                raise Problem('Unable to confirm explicit denial outside Apex. Check the application grant.') from None
-        else:
-            raise Problem('Access above Apex was allowed. Restrict application access before proceeding.')
+        boundary=self.parent_boundary(parent)
         nodes=list(self.children(self.root))
         result={}
         for ws,name in ROOTS.items():
@@ -316,6 +357,14 @@ class Graph:
             required(kid['parentReference'].get('id')==self.root and kid.get('name')==name,'Workspace folder mismatch.')
             next(self.children(kid['id']),None)
             result[ws]=kid['id']
+        required(len(set(result.values()))==len(ROOTS),'Workspace folder identities must differ.')
+        required(not require_outside or outside,
+                 'For production approval, enter the ID of a known existing folder outside Apex. Do not grant APEX access to it.',400)
+        known={self.root,parent,*result.values()}
+        # Also reject any already visible immediate Apex children as canaries.
+        known.update(v.get('id') for v in nodes if isinstance(v,dict))
+        denied=self.outside_denial(outside,known) if outside else False
+        self.boundary_result={'parent_listing':boundary,'outside_denied':denied}
         return result[self.workspace]
 
     def anchor(self,key):

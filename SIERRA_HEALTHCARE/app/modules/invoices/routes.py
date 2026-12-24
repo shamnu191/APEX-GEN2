@@ -375,12 +375,12 @@ def confirm_amendment(invoice_id):
     try:
         from .amendments import confirm
         from . import operations_services as service
-        from .operations_routes import FILTER_KEYS
+        from .operations_routes import FILTER_KEYS, valid_filter_context
         payload=request.get_json(silent=True)
         if not isinstance(payload,dict):
             raise InvoiceValidationError('Provide valid amendment information.')
         supplied=payload.get('view_filters',{})
-        if not isinstance(supplied,dict) or any(not isinstance(value,(str,int,float,type(None))) for value in supplied.values()):
+        if not valid_filter_context(supplied):
             raise InvoiceValidationError('The current invoice filters must be a valid form.')
         sublist=service.normalize_sublist(payload.get('sublist') or 'all')
         current_filters={key:supplied.get(key,'') for key in FILTER_KEYS}
@@ -762,7 +762,7 @@ def export_invoices():
         money = not permissions(current_user)["money_hidden"]
         selected = filters()
         from apex_runtime.report_filters import validate
-        validate(choices={'scope': ('filtered', 'full')},
+        validate(repeated=('facility_name','area'), choices={'scope': ('filtered', 'full')},
                  fields=(*selected, 'dataset', 'csv_job', 'paid', 'asn', 'origin_workspace',
                          'invoice_id', 'selected_invoice', 'invoice_page', 'invoice_item_page'))
         sublist = normalize_sublist(selected.get("sublist"))

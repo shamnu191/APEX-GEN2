@@ -320,9 +320,14 @@
       }
       const originals=[...rec.row.querySelectorAll('a.btn,button')];originals.forEach(original=>{if(original.disabled)return;const reject=config.kind==='requests'&&original.matches('[data-drq-reject-trigger]');const btn=document.createElement(original.tagName==='A'?'a':'button');btn.className=reject?'btn btn-danger drq-reject-outline':'btn btn-primary';if(btn.tagName==='A'){btn.href=original.href;btn.addEventListener('click',()=>remember(rec));}else{btn.type='button';btn.addEventListener('click',()=>{if(config.kind==='summary'||config.kind==='analysis'){panel.hidden=false;wrap.hidden=false;}original.click();if(config.kind==='summary'||config.kind==='analysis')wrap.scrollIntoView({block:'nearest'});});}btn.textContent=reject?'Reject Request':config.actionLabel||text(original)||'Open Full Details';if(config.kind==='holdings')btn.id='whhPreviewAction-'+String(rec.row.dataset.holdingId)+'-'+String(original.id||'view');footer.append(btn);});if(!originals.length)footer.innerHTML='<span class="ar-note">Read-only record</span>';return footer;}
     function remember(rec){try{window.ApexWorkspaceStorage.session.setItem('apex139RecordNavigation',JSON.stringify({visit:window.ApexListVisit?.id,actor:config.actor,workspace:document.querySelector('[data-page-navigation]')?.dataset.workspace||'',time:Date.now(),list:location.pathname+location.search,label:config.title,urls:records.filter(r=>r.action?.tagName==='A').map(r=>({url:new URL(r.action.href).pathname+new URL(r.action.href).search})),current:rec.action?.href}));}catch{}}
+    let outsideRequest=null;
+    const requestRegister=config.kind==='requests' && form?.hasAttribute('data-register-form');
+    const noRequestMatches='<p class="register-empty-preview" role="status">No delivery requests match these filters.</p>';
+    const openRequest=()=>requestRegister?(current>=0?records[current]:outsideRequest):null;
     async function select(index,{force=false,preserveScroll=false}={}){
       const selectedRecord=records[index];
       if(!selectedRecord||window.ApexListVisit?.current===false)return;
+      outsideRequest=null;
       if(!force&&index===current&&detail.getAttribute('aria-busy')==='true'&&controller&&!controller.signal.aborted)return;
       if(config.approvalPreview&&!force&&index===current&&(detail.getAttribute('aria-busy')==='true'||detail.dataset.approvalReady===String(selectedRecord.row.dataset.drqRequestId)))return;
       const previousOffset=preserveScroll?detail.scrollTop:0;
@@ -655,20 +660,28 @@
     const selectedId=transferId||['open','open_inventory','open_activity','open_shipment','selected_request','request_id'].map(k=>selectionParams.get(k)).find(v=>/^[1-9]\d*$/.test(v||''));
     const restoreIndex=records.findIndex(rec=>{if(!rec.url)return false;if(incomingId)return String(rec.row.dataset.intercompanyHandoverRow)===incomingId;if(transferId)return rec.action?.dataset.transferId===transferId;const u=new URL(rec.url,location.href);if(selectedPath)return u.pathname+u.search===selectedPath;if(!selectedId)return false;return [...u.pathname.matchAll(/(?:^|\/)([1-9]\d*)(?=\/|$)/g)].some(m=>m[1]===selectedId)||Object.values(rec.action?.dataset||{}).includes(selectedId);});
     if(restoreIndex>=0)select(restoreIndex);
+    if(requestRegister&&!records.length)detail.innerHTML=noRequestMatches;
     if(!records.length)list.innerHTML='<p class="ar-empty">No matching records.</p>';
     document.dispatchEvent(new Event('apex:queue-ready'));
     window.ApexEmptyPreviews?.scan();
     // Refresh read-only preview after the original modal saves/updates canonical data.
     const sourceSignature=()=>JSON.stringify(records.map(rec=>Object.keys(rec.fields).filter(k=>k!=='action').sort().map(k=>text(rec.fields[k].node))));let timer,lastSource=sourceSignature();const observer=new MutationObserver(()=>{clearTimeout(timer);timer=setTimeout(()=>{const now=sourceSignature();if(now===lastSource)return;lastSource=now;if(current>=0)select(current);},180);});observer.observe(source.tBodies[0],{childList:true,subtree:true,characterData:true});
     document.querySelectorAll('.erp-modal').forEach(modal=>{const header=modal.querySelector('.erp-modal-header'),close=header?.querySelector('.modal-close-button');if(!header||!close||header.querySelector('.ar-modal-back'))return;const b=document.createElement('button');b.type='button';b.className='btn btn-secondary ar-modal-back';if(config.kind==='holdings')b.id=modal.id+'BackToList';b.textContent='← Back to '+config.title;b.addEventListener('click',()=>close.click());header.prepend(b);});
-    const registerResults=()=>window.ApexResults?.register({active:()=>workspace.isConnected,host:queue,prepare(doc,options={}){
+    const registerResults=()=>window.ApexResults?.register({active:()=>workspace.isConnected,host:queue,
+      previewHeaders(){
+        const id=openRequest()?.row.dataset.drqRequestId;
+        return id?{'X-APEX-Selected-Request':id}:{};
+      },
+      prepare(doc,options={}){
       const next=doc.querySelector(config.table);
       const data=[...doc.querySelectorAll('[data-ar-config]')].map(node=>{try{return parseExactJSON(node.textContent);}catch(_){return null;}}).find(value=>value?.table===config.table);
       if(!next?.tBodies[0]||!data)throw Error('The returned queue does not match this module. Your results were not changed.');
       return()=>{
-        const oldSelection=current>=0?records[current]?.url:null;
+        const prior=openRequest();
+        const held=prior&&doc.querySelector('[data-retained-request]')?.dataset.retainedRequest===prior.row.dataset.drqRequestId;
+        const oldSelection=prior?.url||(current>=0?records[current]?.url:null);
         const oldScroll={top:list.scrollTop,left:list.scrollLeft};
-        if(!options.cardsOnly){invalidatePreview();current=-1;}
+        if(!options.cardsOnly&&!held){invalidatePreview();current=-1;}
         Object.assign(config,data);observer.disconnect();
         if(config.kind==='transfer'){
           const oldFilter=document.getElementById('transferOutSourceFilter'),nextFilter=doc.getElementById('transferOutSourceFilter');
@@ -681,7 +694,33 @@
         if(nextPager){if(oldPager)oldPager.replaceWith(nextPager);else queue.append(nextPager);}else oldPager?.remove();
         const newMetrics=config.metrics||[{label:'Matching records',value:config.total},...(config.kind==='open_orders'?[]:[{label:'Records on this page',value:records.length}]),...config.sums.map(sum=>({label:sum[0]+' · this page',value:records.reduce((n,row)=>{const value=row.val(sum[1]).replace(/,/g,'');return /^-?\d+$/.test(value)?n+BigInt(value):n;},0n).toString()}))];
         kpis.querySelectorAll('.ar-kpi').forEach((card,index)=>{const metric=newMetrics[index];if(metric){card.querySelector('small').textContent=metric.label;card.querySelector('strong').textContent=fmt(metric.value);}else card.querySelector('strong').textContent='—';});
-        if(options.cardsOnly){
+        if(requestRegister && held){
+          // Preserve a matching preview, including one on another results page.
+          // The response checked membership under this request's current grants.
+          current=records.findIndex(record=>record.row.dataset.drqRequestId===prior.row.dataset.drqRequestId);
+          outsideRequest=current<0?prior:null;
+          if(current>=0)list.children[current]?.setAttribute('aria-pressed','true');
+          const path=new URL((current>=0?records[current]:prior).url,location.href);
+          if(path.searchParams.has('return_to')&&options.url){
+            const back=new URL(options.url);
+            back.searchParams.delete('queue_selected');
+            path.searchParams.set('return_to',back.pathname+back.search);
+            for(const link of detail.querySelectorAll('a[href]')){
+              const target=new URL(link.href,location.href);
+              if(target.origin===path.origin && target.pathname===path.pathname && target.searchParams.has('return_to'))link.href=path.href;
+            }
+          }
+          options.url?.searchParams.set('queue_selected',path.pathname+path.search);
+          const nav=detail.querySelector('.drq-preview-navigation-0202');
+          if(nav){
+            nav.children[0].disabled=current<=0;
+            nav.children[1].disabled=current<0||current===records.length-1;
+            nav.children[0].onclick=()=>select(current-1);
+            nav.children[1].onclick=()=>select(current+1);
+          }
+          list.scrollTop=options.cardsOnly?oldScroll.top:0;
+        }else if(options.cardsOnly){
+          outsideRequest=null;
           current=oldSelection?records.findIndex(record=>record.url===oldSelection):-1;
           if(config.kind==='transfer'){
             const view=detail.querySelector('.ar-detail-footer .transfer-out-view-trigger');
@@ -689,12 +728,20 @@
             if(current<0)invalidatePreview();
           }
           if(config.kind==='requests'&&oldSelection&&current<0){
+            if(requestRegister)options.url?.searchParams.delete('queue_selected');
             invalidatePreview();
             detail.innerHTML='<div class="ar-empty">This request no longer matches the current filters.</div>';
           }
           if(current>=0)list.children[current]?.setAttribute('aria-pressed','true');
           list.scrollTop=oldScroll.top;list.scrollLeft=oldScroll.left;
+        }else if(requestRegister){
+          outsideRequest=null;
+          options.url?.searchParams.delete('queue_selected');
+          detail.innerHTML=records.length?'<div class="ar-empty">Select a record to view its details.</div>':noRequestMatches;
+          detail.removeAttribute('aria-busy');
+          list.scrollTop=0;
         }else{detail.innerHTML='<div class="ar-empty">Select a record to view its details.</div>';list.scrollTop=0;}
+        if(requestRegister&&!records.length)detail.innerHTML=noRequestMatches;
         bindSummary();
         lastSource=sourceSignature();observer.observe(source.tBodies[0],{childList:true,subtree:true,characterData:true});
         window.ApexSideCards.apply(split,list,cardConfig,records.some(row=>row.statusText));

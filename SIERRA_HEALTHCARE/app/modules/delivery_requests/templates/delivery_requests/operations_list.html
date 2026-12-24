@@ -2,14 +2,16 @@
 {% extends 'layouts/base.html' %}
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Delivery Requests · Operations · {{ app_name }}{% endblock %}
+{% from 'components/register_choices.html' import register_choice, choice_assets %}
 {% block content %}
+{{ choice_assets() }}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_previews_0202.css') }}?v=0202">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_views_0206.css') }}?v=0206">
 {% include 'delivery_requests/_workspace_identity.html' %}
 <section class="hero-strip phase4-hero" data-aurora-source-heading="delivery_requests.operations_list" hidden id="aurora-source-heading-delivery_requests-operations_list"><div><span class="phase-tag">OPERATIONS · REQUEST DETAILS</span><div><h2>My Delivery Requests</h2><p>Track original request approval, Warehouse proposals and Sales response approval using the same Delivery Request.</p></div></div></section>
 <section class="panel delivery-request-queue operations-delivery-request-page" data-aurora-source-panel="delivery_requests.operations_list" hidden id="aurora-source-panel-delivery_requests-operations_list">
   <div class="panel-head"><div><p class="eyebrow">Requester Status Tracking</p><h2>My Delivery Requests</h2><p>Only requests and Product Lines inside your current Operations access scope are shown.</p></div></div>
-  <form class="items-searchbar phase4-filter-toolbar delivery-request-filters apex-filterbar" method="get" action="{{ url_for('delivery_requests.operations_requests') }}">
+  <form data-register-form data-retained-request="{{ retained_request }}" class="items-searchbar phase4-filter-toolbar delivery-request-filters apex-filterbar" method="get" action="{{ url_for('delivery_requests.operations_requests') }}">
     {% if request.args.get('attention') == 'sales' %}<input type="hidden" name="attention" value="sales"><span class="status-badge">My Action Required</span>{% endif %}
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ filters.q }}" placeholder="Search DRQ, PO, Product or requester"></div>
     <input class="filter-input" name="request_ref" value="{{ filters.request_ref }}" placeholder="Request Ref">
@@ -17,6 +19,7 @@
     <input class="filter-input" name="requester" value="{{ filters.requester }}" placeholder="Requested By">
     <input class="filter-input" name="salesman" value="{{ filters.salesman }}" placeholder="Salesman">
     <input class="filter-input" name="supervisor" value="{{ filters.supervisor }}" placeholder="Supervisor">
+    {{ register_choice('facility_name', 'myRequestsFacilityFilter', filters.facility_name) }}
     <select class="filter-select" name="request_type"><option value="">All Types</option><option value="PO_DELIVERY" {% if filters.request_type == 'PO_DELIVERY' %}selected{% endif %}>PO Delivery</option><option value="PRIVATE" {% if filters.request_type == 'PRIVATE' %}selected{% endif %}>Private / Cash</option><option value="CELIAC" {% if filters.request_type == 'CELIAC' %}selected{% endif %}>Celiac</option></select><select class="filter-select" name="status" data-facet-fixed-options aria-label="Delivery request status"><option value="">All Statuses</option><option value="HOME_PENDING" {% if filters.status == "HOME_PENDING" %}selected{% endif %}>Pending</option>{% for code,label in status_options.items() %}{% if code not in ["ACTION_REQUIRED", "HOME_PENDING"] %}<option value="{{ code }}" {% if filters.status == code %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select>
     <label class="form-field"><span>Requested Date</span>
       <input class="filter-input" type="date" id="myRequestsRequestedDate" name="requested_date" value="{{ filters.requested_date }}" aria-label="Requested Date">

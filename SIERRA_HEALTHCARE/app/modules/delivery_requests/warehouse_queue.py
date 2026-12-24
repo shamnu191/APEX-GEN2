@@ -6,6 +6,7 @@ from flask import abort, current_app, request, url_for
 from .lifecycle import request_status_options, warehouse_status_group
 from .models import REQUEST_TYPE_LABELS
 from .queries import delivery_request_statement
+from .facilities import filter_requests, selections
 
 _TEXT = ('q', 'request_ref', 'order_ref', 'requester', 'salesman', 'supervisor')
 _REPORT = 'pending_celiac'
@@ -20,6 +21,7 @@ def queue_filters(args):
     except ValueError:
         abort(400, description='Choose a valid requested date range.')
     return {**{key: str(args.get(key) or '').strip() for key in _TEXT},
+            'facility_name': selections(args, 'facility_name'),
             'requested_date': start, 'requested_date_to': end,
             'status': warehouse_status_group(args.get('status')),
             'request_type': str(args.get('request_type') or '').strip().upper(),
@@ -35,7 +37,7 @@ def queue_statement(user, filters):
     if filters['attention'] == 'warehouse':
         from .attention import actionable_predicate
         stmt = stmt.where(actionable_predicate(user, 'warehouse'))
-    return stmt
+    return filter_requests(stmt, user, filters)
 
 
 def queue_facets(user):
@@ -60,7 +62,7 @@ def pending_download(user):
     # here. Require explicit unambiguous criteria, even for direct requests.
     args = request.args
     from apex_runtime.report_filters import validate
-    validate(fields=(*_TEXT, 'attention', 'requested_date', 'requested_date_to',
+    validate(repeated=('facility_name',), fields=(*_TEXT, 'facility_name', 'attention', 'requested_date', 'requested_date_to',
                      'action_required', 'download', 'request_type', 'status', 'origin_workspace', 'sort'))
     if (args.get('download') != _REPORT or args.get('request_type') != 'CELIAC'
             or args.get('status') != 'PENDING' or '_facets' in args):

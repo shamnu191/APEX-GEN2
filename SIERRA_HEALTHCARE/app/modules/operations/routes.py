@@ -158,7 +158,9 @@ def _query_state() -> dict:
         "home_filter", "q", "po_status", "line_status", "item_type", "area", "facility_name", "type", "po_type_id", "marketplace_asn_po", "hospital", "delivery_location", "schedule_from", "schedule_to", "delivery_from", "delivery_to",
         "supervisor", "med_rep", "update_from", "update_to", "sort", "dir",
     )
+    from SIERRA_HEALTHCARE.app.core.register_choices import multivalues
     state = {key: request.args.get(key, "").strip() for key in keys}
+    state.update(multivalues(request.args))
     for column in TABLE_COLUMNS:
         if column.filterable:
             state[f"cf_{column.key}"] = request.args.get(f"cf_{column.key}", "").strip()
@@ -201,6 +203,16 @@ def _render_tracking(*, full_view: bool):
     # SQL eligibility excludes elapsed temporary holds immediately; the existing
     # bounded scheduler performs their audited terminal transitions.
     state = _query_state()
+    if '_choice' in request.args:
+        from SIERRA_HEALTHCARE.app.core.register_choices import FIELDS, choice_response
+        from .queries import FILTER_COLUMNS
+        from .register_queries import line_statement
+        key = request.args['_choice']
+        if key not in FIELDS:
+            abort(400)
+        state.pop(key, None)
+        query, _ = line_statement(state, user=current_user, include_sort=False)
+        return choice_response(query, FILTER_COLUMNS[key], key, request.args)
     if not full_view and request.headers.get("X-APEX-Preview") == "record":
         from SIERRA_HEALTHCARE.app.core.aurora_workspace import sales_workspace, workspace_url
         workspace = sales_workspace(state, current_user, preview_only=True)
@@ -1042,7 +1054,7 @@ def export_excel():
         return control
     from apex_runtime.report_filters import validate
     state = _query_state()
-    validate(ids=('open_line',), choices={'scope': ('filtered', 'full')},
+    validate(ids=('open_line',), repeated=('area', 'facility_name'), choices={'scope': ('filtered', 'full')},
              fields=(*state, 'action_required', 'csv_job', 'view', 'mode', 'columns',
                      'origin_workspace', 'po_id', 'po_page', 'item_page', 'line_page', 'page_size'))
     scope = "full" if request.args.get("scope") == "full" else "filtered"

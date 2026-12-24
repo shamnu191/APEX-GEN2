@@ -115,7 +115,7 @@
     const task=window.ApexModuleLoading?.begin({host,key:'explicit-results',updating:true,immediate:true});
     let timedOut=false;const timeout=setTimeout(()=>{timedOut=true;ownController.abort();},45000);
     try{
-      const response=await fetch(url.href,{credentials:'same-origin',cache:'no-store',redirect:'error',signal:ownController.signal,erpSkipLoading:true,headers:{Accept:'text/html','X-Requested-With':'XMLHttpRequest','X-APEX-Results':'explicit','X-APEX-Cards-Only':cardsOnly?'1':'0'}});
+      const response=await fetch(url.href,{credentials:'same-origin',cache:'no-store',redirect:'error',signal:ownController.signal,erpSkipLoading:true,headers:{Accept:'text/html','X-Requested-With':'XMLHttpRequest','X-APEX-Results':'explicit',...active.previewHeaders?.(),'X-APEX-Cards-Only':cardsOnly?'1':'0'}});
       if(!response.ok)throw Error(response.status===401||response.status===403?'Your session or permissions changed. Sign in or contact Healthcare Admin.':`Results could not load (HTTP ${response.status}).`);
       if(!(response.headers.get('Content-Type')||'').includes('text/html'))throw Error('Unexpected results response. Your applied filters were not changed.');
       const doc=new DOMParser().parseFromString(await response.text(),'text/html');
@@ -123,7 +123,7 @@
       if(ownController.signal.aborted)throw new DOMException('Request cancelled','AbortError');
       if(!doc.getElementById('apexMainContent')||doc.body.dataset.workspace!==workspace||(doc.body.dataset.workspaceUserId||'')!==actor||document.body.dataset.workspace!==workspace||(document.body.dataset.workspaceUserId||'')!==actor)throw Error('The response did not match your authenticated workspace. No content was replaced.');
       const commitReports=prepareReports(doc,url);
-      const apply=active.prepare(doc,{cardsOnly}); // Validate required regions before changing history/content.
+      const apply=active.prepare(doc,{cardsOnly,url}); // Validate required regions before changing history/content.
       apply();
       const scheduleResult=document.getElementById('deliverySchedule');
       if(scheduleResult){url.searchParams.set('tab',scheduleResult.dataset.tab||'pending');if(url.searchParams.has('page'))url.searchParams.set('page',scheduleResult.dataset.page||'1');}
@@ -186,7 +186,7 @@
     if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
     const link=event.target.closest('a[href]');if(!link||!main()?.contains(link)||link.hasAttribute('download')||link.closest('.erp-modal,dialog'))return;
     const form=link.closest('form[method=get]');
-    if(form&&/^clear(?: filters)?$/i.test(link.textContent.trim())){event.preventDefault();event.stopImmediatePropagation();clear(form);return;}
+    if(form&&/^clear(?: filters)?$/i.test(link.textContent.trim())){event.preventDefault();event.stopImmediatePropagation();clear(form);if(form.hasAttribute('data-register-form'))form.requestSubmit();return;}
     if(!adapter()||document.getElementById('invoiceWorkspace'))return;
     if(link.closest('.pagination-row,.aw-index .aw-pager')){
       event.preventDefault();event.stopImmediatePropagation();const target=ownURL(link.href);

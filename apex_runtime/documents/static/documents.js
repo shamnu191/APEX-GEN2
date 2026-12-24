@@ -186,8 +186,11 @@
       test.disabled=true;
       report(result,'Checking app-only access to Apex, the workspace folders and the boundary…');
       try{
-        const c=await api('/settings/test',{approve:approve.checked});showConnection(c);
-        report(result,'Apex and both workspace folders verified. Access above Apex was denied.');
+        const c=await api('/settings/test',{approve:approve.checked,outside_folder:byId('outside').value.trim()});showConnection(c);
+        const boundary=c.boundary||{};
+        const parent=boundary.parent_listing==='denied'?'Parent listing denied.':'No items outside Apex visible in the parent listing.';
+        const extra=boundary.outside_denied?' Direct outside-folder access denied.':' Direct outside-folder denial must be verified before production approval.';
+        report(result,'Apex and both workspace folders verified. '+parent+extra);
       }catch(e){report(result,e);showConnection({root:data.connection.root,message:'Test unsuccessful'});}
       finally{test.disabled=false;}
     };

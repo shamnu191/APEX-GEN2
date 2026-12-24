@@ -14,8 +14,18 @@ FILTER_KEYS=('action_required','sublist','q','operation_type','po_number','area'
 MUTATION_CONTEXT_KEYS=frozenset(('sublist','view_filters','visible_ids'))
 
 
+def valid_filter_context(supplied):
+    from SIERRA_HEALTHCARE.app.core.register_choices import FIELDS
+    return isinstance(supplied, dict) and all(
+        isinstance(value, (str, int, float, type(None))) or
+        (key in FIELDS and isinstance(value, list) and all(isinstance(v, str) for v in value))
+        for key, value in supplied.items())
+
+
 def filters():
     result={key:request.args.get(key,'') for key in FILTER_KEYS}
+    from SIERRA_HEALTHCARE.app.core.register_choices import multivalues
+    result.update(multivalues(request.args))
     if not result['payment_status'] and request.args.get('paid') in ('yes','no'):
         result['payment_status']='PAID' if request.args['paid']=='yes' else 'UNPAID'
     if 'asn' in request.args and request.args.get('asn')=='' and not result['missing']:
@@ -127,7 +137,9 @@ def register_routes(bp):
     @bp.get('/api/filter-options')
     @login_required
     @view
-    def api_filter_options():return read_response('filter_options',lambda:service.filter_options_data(current_user,filters()))
+    def api_filter_options():
+        options = dict(filters(), _choice=request.args.get('_choice'), _choice_page=request.args.get('_choice_page'))
+        return read_response('filter_options', lambda: service.filter_options_data(current_user, options))
 
     @bp.get('/<int:invoice_id>/api')
     @login_required
@@ -190,7 +202,7 @@ def register_routes(bp):
             aggregate_ids=aggregate_before=None
             if inline:
                 supplied=payload.get('view_filters',{})
-                if not isinstance(supplied,dict) or any(not isinstance(value,(str,int,float,type(None))) for value in supplied.values()):
+                if not valid_filter_context(supplied):
                     raise InvoiceValidationError('The current invoice filters must be a valid form.')
                 current_filters={key:supplied.get(key,'') for key in FILTER_KEYS}
                 current_filters['sublist']=sublist

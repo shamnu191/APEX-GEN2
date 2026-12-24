@@ -274,7 +274,13 @@ def _apply_filters(stmt, args):
     if q:
         pattern = f"%{q}%"
         stmt = stmt.where(or_(*(column.ilike(pattern) for column in SEARCH_FIELDS)))
+    from SIERRA_HEALTHCARE.app.core.register_choices import FIELDS, selections
     for key, column in FILTER_COLUMNS.items():
+        if key in FIELDS:
+            values = selections(args, key)
+            if values:
+                stmt = stmt.where(func.btrim(column).in_(values))
+            continue
         value = str(args.get(key, "") or "").strip()
         if value:
             stmt = stmt.where(column == value)

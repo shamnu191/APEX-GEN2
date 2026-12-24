@@ -1,0 +1,34 @@
+/* ASN's menu is shared verbatim. Only triggers depend on the host toolbar. */
+body .register-choice { min-width:0; max-width:100%; align-content:end; }
+body .register-choice [data-register-selected] { display:none !important; }
+body .register-choice .asn-choice-trigger {
+  box-sizing:border-box; display:flex; align-items:center; justify-content:space-between;
+  height:38px; width:100%; min-width:0; gap:8px; padding:0 11px;
+  border:1px solid var(--border,#d6e0e6); border-radius:10px;
+  background:var(--surface,#fff); color:var(--text,#19354c);
+  font-size:13px; font-family:inherit; font-weight:400; text-align:start; cursor:pointer;
+}
+body .register-choice .asn-choice-trigger span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+body .register-choice .asn-choice-trigger svg { flex:none; opacity:.7; }
+body .register-choice .asn-choice-trigger[aria-expanded=true],
+body .register-choice .asn-choice-trigger:focus-visible { outline:2px solid #159381; outline-offset:1px; }
+body .register-choice .asn-choice-trigger.has-selection { border-color:#129380; }
+
+body .register-choice .asn-choice-trigger span { flex:1 1 0; min-width:0; font:inherit; color:inherit; margin:0; text-transform:none; }
+body .register-choice .asn-choice-trigger { height:36px; }
+body .register-choice.is-compact { margin:0; width:100%; display:block; }
+body .register-choice.is-compact button.asn-choice-trigger { height:32px; padding-inline:6px; font-size:12px; }
+#salesHiddenChoices { display:flex; align-items:center; gap:6px; }
+#salesHiddenChoices:empty { display:none; }
+#salesHiddenChoices .register-choice { width:152px; }
+body [data-register-form] .register-choice { flex:1 1 170px; width:100%; }
+body .iv-filters .register-choice { width:100%; }
+[data-theme=dark] body .register-choice .asn-choice-trigger, body [data-theme=dark] .register-choice .asn-choice-trigger,
+body[data-theme=dark] .register-choice .asn-choice-trigger { background:#172635; color:#e7f6ff; border-color:#607c8f; }
+#asnChoiceMenu .asn-choice-head { flex-wrap:wrap; }
+#asnChoiceMenu #asnChoiceTitle { font-size:13px; }
+#asnChoiceMenu #asnChoiceApply { color:white; background:#087e70; }
+#asnChoiceMenu button[hidden] { display:none; }
+
+body .iv-filters .register-choice > span:first-child { text-transform:none; font-weight:400; }
+.ar-detail > .register-empty-preview { padding:32px 16px; margin:auto; text-align:center; font-size:14px; color:inherit; }

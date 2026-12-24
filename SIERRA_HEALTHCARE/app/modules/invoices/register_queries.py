@@ -13,6 +13,7 @@ from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsOrder, OperationsOrderLine
 from SIERRA_HEALTHCARE.app.modules.po_types.models import POType
 from .models import Invoice, InvoiceLine, InvoiceWorkflow, InvoiceHistory, InvoiceMarketplaceLink, MarketplaceSubmission, InvoiceCancellation
+from SIERRA_HEALTHCARE.app.core.register_choices import selections
 from .access import invoice_line_scope_predicate
 from .line_workflows import canonical_operation_expr, canonical_type_expr, canonical_family_expr
 
@@ -26,22 +27,28 @@ def line_facility():
     return func.coalesce(func.nullif(snapshot, legacy_type), facility, snapshot, legacy_type)
 
 
-def facility_sources(area=None):
+def facility_sources(filters):
     """One current, same-line pair per source. Callers always restrict invoice IDs."""
     name = func.coalesce(func.nullif(func.btrim(Invoice.customer_name), ''), line_facility())
-    region = func.coalesce(func.nullif(func.btrim(OperationsOrderLine.area), ''), Invoice.city)
+    region = func.coalesce(func.nullif(func.btrim(OperationsOrderLine.area), ''), func.btrim(Invoice.city))
     pairs = (select(InvoiceLine.invoice_id, name.label('facility'), region.label('area'))
         .select_from(InvoiceLine).join(Invoice, Invoice.id == InvoiceLine.invoice_id)
-        .outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id)
-        .where(or_(Invoice.status == 'CANCELLED', InvoiceLine.effective_qty > 0)))
-    if str(area or '').strip():
-        pairs = pairs.where(region == str(area).strip())
+        .outerjoin(OperationsOrderLine, OperationsOrderLine.id == InvoiceLine.operations_order_line_id))
+    # The cancelled register also contains fully reversed documents with
+    # zero effective quantity. Its candidate query authorizes those parents.
+    if filters.get('sublist') != 'cancelled':
+        pairs = pairs.where(or_(Invoice.status == 'CANCELLED', InvoiceLine.effective_qty > 0))
+    for key, column in (('facility_name', name), ('area', region)):
+        values = selections(filters, key)
+        if values:
+            pairs = pairs.where(column.in_(values))
     return pairs
 
 
 def facility_matches(filters):
-    pairs = facility_sources(filters.get('area')).subquery('invoice_source_facilities')
-    return select(pairs.c.invoice_id).where(pairs.c.facility == str(filters['facility_name']).strip())
+    # A single semijoin, even for a document with multiple matches.
+    pairs = facility_sources(filters).subquery()
+    return select(pairs.c.invoice_id)
 
 
 def authorized_ids(user, *, bounded=False):
@@ -151,7 +158,7 @@ def _exact_text_query(candidates,filters, *, include_sort=False):
         .join(lines,literal(True)))
     facility=func.coalesce(func.nullif(func.btrim(Invoice.customer_name),''),lines.c.facility)
     area=func.coalesce(lines.c.area,Invoice.city)
-    for key,column in (('area',area),('facility',facility),('po_number',lines.c.po_number)):
+    for key,column in (('facility',facility),('po_number',lines.c.po_number)):
         value=str(filters.get(key) or '').strip()[:200]
         if value:stmt=stmt.where(column.ilike('%'+value+'%'))
     query=str(filters.get('q') or '').strip()[:160]
@@ -248,18 +255,16 @@ def candidate_ids(user,filters, *, include_queue=True, include_categories=True, 
     elif queue=='paid':stmt=stmt.where(active,paid.is_(True))
     elif queue=='unpaid':stmt=stmt.where(active,paid.is_(False))
     elif queue=='partially_paid':stmt=stmt.where(active,paid.is_(False),InvoiceWorkflow.payment_status=='PARTIAL')
-    if str(filters.get('facility_name') or '').strip():
+    if filters.get('facility_name') or filters.get('area'):
         stmt=stmt.where(Invoice.id.in_(facility_matches(filters)))
     source_facility=line_facility()
     customer=func.nullif(func.btrim(Invoice.customer_name),'')
-    for key in ('area','facility','po_number'):
+    for key in ('facility','po_number'):
         value=str(filters.get(key) or '').strip()[:200]
         if not value or _cross_source_pattern(value):continue
         pattern='%'+value+'%'
         if key=='po_number':condition=_line_exists(OperationsOrder.external_po_number.ilike(pattern))
-        elif key=='facility':condition=or_(customer.ilike(pattern),and_(customer.is_(None),_line_exists(source_facility.ilike(pattern))))
-        else:condition=or_(_line_exists(OperationsOrderLine.area.ilike(pattern)),
-            and_(not_(_line_exists(OperationsOrderLine.area.is_not(None))),Invoice.city.ilike(pattern)))
+        else:condition=or_(customer.ilike(pattern),and_(customer.is_(None),_line_exists(source_facility.ilike(pattern))))
         stmt=stmt.where(condition)
     query=str(filters.get('q') or '').strip()[:160]
     if query and not _cross_source_pattern(query):
@@ -292,7 +297,7 @@ def candidate_ids(user,filters, *, include_queue=True, include_categories=True, 
             InvoiceHistory.new_values['values']['marketplace_reference'].astext.ilike(pattern)).correlate(None)
         stmt=stmt.where(or_(*[field.ilike(pattern) for field in fields],source_match,Invoice.id.in_(marketplace),Invoice.id.in_(historical),
             invoice_transfer_reference_predicate(Invoice.id,pattern)))
-    if query or any(_cross_source_pattern(filters.get(key)) for key in ('area','facility','po_number')):
+    if query or any(_cross_source_pattern(filters.get(key)) for key in ('facility','po_number')):
         stmt=_exact_text_query(stmt,filters,include_sort=include_sort)
     operation=str(filters.get('operation_type') or '')
     if operation:

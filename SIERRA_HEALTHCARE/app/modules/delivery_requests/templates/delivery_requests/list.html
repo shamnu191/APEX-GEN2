@@ -2,7 +2,9 @@
 {% extends 'layouts/base.html' %}
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Delivery Requests · {{ app_name }}{% endblock %}
+{% from 'components/register_choices.html' import register_choice, choice_assets %}
 {% block content %}
+{{ choice_assets() }}
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_previews_0202.css') }}?v=0202">
 <link rel="stylesheet" href="{{ url_for('static',filename='css/delivery_views_0206.css') }}?v=0206">
 {% include 'delivery_requests/_workspace_identity.html' %}
@@ -10,7 +12,7 @@
 <section class="hero-strip phase4-hero" data-aurora-source-heading="delivery_requests.list" hidden id="aurora-source-heading-delivery_requests-list"><div><span class="phase-tag">WAREHOUSE</span><div><h2>Delivery Requests</h2><p>Pending requests submitted from Operations → Sales Orders. Creating a request does not move Inventory.</p></div></div></section>
 <section class="panel delivery-request-queue" data-aurora-source-panel="delivery_requests.list" hidden id="aurora-source-panel-delivery_requests-list">
   <div class="panel-head"><div><p class="eyebrow">Warehouse Queue</p><h2>Delivery Requests</h2><p>Review normalized DRQ requests and exact requested quantities from Operations Lines.</p></div></div>
-  <form id="warehouseDeliveryFilters" class="items-searchbar phase4-filter-toolbar delivery-request-filters apex-filterbar" method="get">
+  <form data-register-form data-retained-request="{{ retained_request }}" id="warehouseDeliveryFilters" class="items-searchbar phase4-filter-toolbar delivery-request-filters apex-filterbar" method="get">
     {% if request.args.get('attention') == 'warehouse' %}<input type="hidden" name="attention" value="warehouse"><span class="status-badge">My Action Required</span>{% endif %}
     <div class="search-field"><span>⌕</span><input type="search" name="q" value="{{ filters.q }}" placeholder="Search DRQ, PO, requester or Product"></div>
     <input class="filter-input" name="request_ref" value="{{ filters.request_ref }}" placeholder="Request Ref">
@@ -19,6 +21,7 @@
     <input class="filter-input" name="salesman" value="{{ filters.salesman }}" placeholder="Salesman">
     <input class="filter-input" name="supervisor" value="{{ filters.supervisor }}" placeholder="Supervisor">
     <button type="button" class="btn btn-secondary" id="warehouseCeliacFilter" aria-controls="warehouseDeliveryType" aria-pressed="{{ 'true' if filters.request_type == 'CELIAC' else 'false' }}">Celiac Delivery Request</button>
+    {{ register_choice('facility_name', 'warehouseRequestsFacilityFilter', filters.facility_name) }}
     <select id="warehouseDeliveryType" class="filter-select" name="request_type" data-facet-fixed-options aria-label="Delivery request type">
       <option value="">All Types</option>
       {% for code,label in [('PO_DELIVERY','PO Delivery'),('PRIVATE','Private / Cash'),('CELIAC','Celiac')] %}

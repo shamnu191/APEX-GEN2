@@ -56,14 +56,19 @@ def connection(actor,state):
                 tested=state['tested_at'].isoformat() if state and state['tested_at'] else None)
 
 
-def test(actor,approve):
+def test(actor,approve,outside_folder=None):
     required(actor.admin)
     db().rollback()
     error=None
+    boundary=None
     try:
+        required(outside_folder is None or isinstance(outside_folder,str),'Enter a valid test folder ID.',400)
+        outside=(outside_folder or '').strip() or None
         service=graph.Graph(actor.workspace)
-        top=service.test()
         required(not approve or service.auth.method!='Test secret','A test secret cannot enable uploads.')
+        top=service.test(outside=outside,require_outside=approve)
+        boundary=service.boundary_result
+        required(not approve or boundary['outside_denied'],'Verify denial outside Apex before production approval.',403)
         verified=service.fingerprint
     except Exception as exc:
         error=exc if isinstance(exc,Problem) else Problem('Microsoft could not verify this connection.',503)
@@ -73,11 +78,12 @@ def test(actor,approve):
     after=one(db(),"""UPDATE apex_doc_state SET verified=:verified,workspace_root=:top,approved=:ok,
            tested_at=now(),tested_by=:uid WHERE workspace=:w RETURNING *""",
            w=actor.workspace,verified=verified,top=top,uid=actor.id,ok=bool(not error and approve))
-    audit(db(),actor.id,'connection_failed' if error else 'connection_verified','connection',after['id'],before,after)
+    audit(db(),actor.id,'connection_failed' if error else 'connection_verified','connection',after['id'],before,
+          dict(after,boundary=boundary))
     db().commit()
     if error:
         raise error
-    return connection(actor,after)
+    return dict(connection(actor,after),boundary=boundary)
 
 
 def setup_view(actor):

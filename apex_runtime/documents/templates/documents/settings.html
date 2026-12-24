@@ -8,9 +8,12 @@
     <div id="ds-connection" aria-live="polite">Loading workspace settings…</div>
     <div class="ds-row">
       <button type="button" class="ds-btn ds-primary" data-enter-managed="true" id="ds-test" disabled>Test Connection</button>
-      <label class="ds-check"><input type="checkbox" id="ds-approve"> I confirm the installed certificate is approved for production</label>
+      <label class="ds-check"><input type="checkbox" id="ds-approve"> I confirm the certificate is approved for production and the test folder exists outside Apex</label>
     </div>
     <p>Leave unchecked for a test certificate. Testing without approval keeps transfers off in this workspace. The runtime switch must also be enabled for transfers.</p>
+    <label for="ds-outside">Outside-Apex test folder ID (required for production approval)</label>
+    <input id="ds-outside" type="text" maxlength="300" autocomplete="off" spellcheck="false" placeholder="Existing folder item ID from an administrator's OneDrive view">
+    <p>For approval, independently identify an existing folder outside Apex in the same drive, and confirm its ID. Do not grant APEX access to it. The test asks only for its ID and requires Microsoft to deny the request.</p>
     <div role="status" id="ds-result"></div>
   </div>
   <div id="ds-groups"></div>

@@ -8,7 +8,7 @@ from flask import abort, request
 import re
 
 
-def validate(*, ids=(), dates=(), choices=None, fields=None):
+def validate(*, ids=(), dates=(), choices=None, fields=None, repeated=()):
     """Reject unapplicable criteria before a parser can replace them by 'All'."""
     options = dict(choices or {})
     options['queue_order'] = ('newest', 'oldest')
@@ -25,7 +25,7 @@ def validate(*, ids=(), dates=(), choices=None, fields=None):
                 continue
             abort(400, description="This filter is unavailable for this report. Reapply Search.")
         value = values[0]
-        valid = len(set(entries)) == 1
+        valid = len(set(entries)) == 1 or key in repeated
         if key in ids:
             valid = valid and bool(re.fullmatch(r'[1-9][0-9]{0,18}', value)) and int(value) <= 9223372036854775807
         elif key in dates:

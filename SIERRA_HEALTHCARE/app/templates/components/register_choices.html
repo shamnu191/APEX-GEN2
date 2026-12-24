@@ -1,0 +1,22 @@
+{% macro register_choice(key, uid, selected, compact=false) -%}
+  {% set title = 'Area' if key == 'area' else 'Facility Name' %}
+  {% set plural = 'areas' if key == 'area' else 'facilities' %}
+  <label class="form-field register-choice{{ ' is-compact' if compact }}" for="{{ uid }}">
+    {% if not compact %}<span>{{ title }}</span>{% endif %}
+    <button type="button" class="asn-choice-trigger" data-enter-managed id="{{ uid }}"
+            data-register-choice="{{ title }}" data-field="{{ key }}" data-plural="{{ plural }}"
+            aria-expanded="false" aria-haspopup="dialog" aria-controls="asnChoiceMenu">
+      <span>{{ ('All ' ~ plural) if not selected else (selected|first if selected|length==1 else (selected|length ~ ' ' ~ plural ~ ' selected')) }}</span>
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <span hidden data-register-selected="{{ key }}">
+      {% for name in selected %}<input type="hidden" name="{{ key }}" value="{{ name }}" data-label="{{ name }}">{% endfor %}
+    </span>
+  </label>
+{%- endmacro %}
+
+{% macro choice_assets() -%}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/asn_choices.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/register_choices.css') }}">
+  <script defer src="{{ url_for('static', filename='js/register_choices.js') }}"></script>
+{%- endmacro %}

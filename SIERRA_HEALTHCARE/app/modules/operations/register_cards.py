@@ -33,7 +33,7 @@ def cards_for_orders(order_ids, args, user):
     return [records[identity] for identity in ids if identity in records]
 
 
-def metadata_for_orders(order_ids, user, *, fields=None):
+def metadata_for_orders(order_ids, user, *, fields=None, filters=None):
     """One aggregate row per authorized page PO, never child ORM histories.
 
     ``fields=None`` retains the complete existing selected-record presentation.
@@ -48,7 +48,7 @@ def metadata_for_orders(order_ids, user, *, fields=None):
     requested = None if fields is None else set(fields)
     wants = lambda key: requested is None or key in requested
     needs_quantities = any(wants(key) for key in ('schedule_date','invoiced_qty','remaining_qty','stock_availability'))
-    base,quantities = line_statement({},user=user,order_ids=ids,quantities=needs_quantities,
+    base,quantities = line_statement(filters or {},user=user,order_ids=ids,quantities=needs_quantities,
         include_sort=False,prefix='sales_metadata')
     base = base.outerjoin(FacilityType,FacilityType.id == Line.facility_type_id)
     from ..invoices.destination import destination_sql

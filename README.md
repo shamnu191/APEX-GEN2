@@ -1,3 +1,9 @@
+# APEX GEN2 0369 · Healthcare register filters
+
+See the [0369 release and verification notes](docs/RELEASE_0369.md). Deploy with the existing Stage 2 App Spec and normal PRE_DEPLOY job. This release adds no migration or environment setting. Keep the current OneDrive configuration.
+
+## Previous release · 0368
+
 # APEX GEN2 0368 · OneDrive document storage
 
 Read [the deployment, activation and verification guide](docs/RELEASE_0368.md) before enabling document transfers. Retain the current Stage 2 deployment and the existing encrypted runtime bindings. Run the normal PRE_DEPLOY job and keep OneDrive disabled through the connection checks.

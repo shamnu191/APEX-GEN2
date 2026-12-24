@@ -487,7 +487,7 @@ def _belongs_operation(row,operation):
 
 def _filters_query(register,filters,*,include_queue=True):
     stmt=select(register)
-    if str(filters.get('facility_name') or '').strip():
+    if filters.get('facility_name') or filters.get('area'):
         from .register_queries import facility_matches
         stmt=stmt.where(register.c.id.in_(facility_matches(filters)))
     sublist=normalize_sublist(filters.get('sublist'))
@@ -511,7 +511,7 @@ def _filters_query(register,filters,*,include_queue=True):
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_transfer_reference_predicate
         stmt=stmt.where(or_(item_match,invoice_transfer_reference_predicate(register.c.id,pattern),*[getattr(register.c,key).ilike(pattern) for key in ('invoice_number','e_inv_number','po_number','facility','area','asn_number',
             'proforma_number','rgr_number','marketplace_reference','gr_number','nupco_gr_number','nupco_invoice_number','sus_number','customer_name','city','customer_reference')]))
-    for key in ('area','facility','po_number'):
+    for key in ('facility','po_number'):
         value=str(filters.get(key) or '').strip()[:200]
         if value:stmt=stmt.where(getattr(register.c,key).ilike('%'+value+'%'))
     for key,op in (('date_from','gte'),('date_to','lte')):
