@@ -10,6 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'apex_runtime/source_validation.py',
     'SIERRA_HEALTHCARE/app/modules/asn_booking/permanent_uploads.py',
     'SIERRA_HEALTHCARE/app/modules/delivery_requests/permanent_uploads.py',
     'SIERRA_HEALTHCARE/app/modules/guarantee_letters/permanent_uploads.py',

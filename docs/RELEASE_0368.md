@@ -2,6 +2,23 @@
 
 24 December 2026 · Based on 0367 DigitalOcean
 
+## DigitalOcean build hotfix
+
+A Docker image must validate release inputs without production credentials. The
+original 0368 gate imported the document registry during `--source-only`, which
+loaded workspace configuration and stopped when the runtime-only SECRET_KEY
+was absent. This corrected distribution separates source validation from
+application imports, checks permanent document source files without executing
+them, and preserves full document registration checks in the runtime PRE_DEPLOY
+and web startup gates. Keep SECRET_KEY and all database/OneDrive credentials in
+their existing runtime scope. No App Spec, migration revision or business
+behavior changes are required for this hotfix.
+
+The exact Docker source-only command was run with a clean production/cloud
+environment (no SECRET_KEY, database URL, Microsoft credentials or other
+runtime secrets); both source histories passed. This does not certify a live
+deployment or Microsoft connection.
+
 ## Release decision
 
 The application and additive database upgrade can be installed with OneDrive disabled. **Keep APEX_ONEDRIVE_ENABLED=false until the real tenant checks and production certificate approval are complete.** This package contains no Microsoft credentials or live storage identifiers. It makes no changes to Entra, Graph permissions or the deployed App Platform configuration.

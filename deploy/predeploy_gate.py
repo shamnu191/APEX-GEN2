@@ -12,6 +12,7 @@ The existing Stage 2 command handles compatibility, expansion and code rollback.
 from __future__ import annotations
 
 import argparse
+import ast
 from contextlib import ExitStack
 import hashlib
 import json
@@ -98,6 +99,31 @@ def _validate_business_cache_assets():
         raise GateError(f"Missing required business cache registry: {relative}. Use the intact complete release.")
     if hashlib.sha256(path.read_bytes()).hexdigest() != "6c8e93a35964bb8eb179b27e6d8de5b66aa4164bf0811abbdcfdf3b6657e4838":
         raise GateError(f"Modified business cache registry: {relative}. Use the intact complete release.")
+
+
+def _validate_packaged_document_sources():
+    # Docker builds have no app configuration, database credentials or
+    # Microsoft credentials. Check the document source inventory and Python
+    # syntax without importing either workspace's application package.
+    from deploy.package import REQUIRED
+    paths = sorted(name for name in REQUIRED
+                   if name.startswith('apex_runtime/documents/')
+                   or name.endswith('/permanent_uploads.py'))
+    for relative in paths:
+        path = ROOT / relative
+        if not path.is_file():
+            raise GateError(f"Missing permanent document source: {relative}.")
+        if path.suffix == '.py':
+            try:
+                tree = ast.parse(path.read_bytes(), filename=relative)
+            except SyntaxError:
+                raise GateError(f"Invalid permanent document Python source: {relative}.") from None
+            if path.name == 'permanent_uploads.py' and not any(
+                    isinstance(node, ast.Assign) and any(
+                        isinstance(target, ast.Name) and target.id == 'DOCUMENTS'
+                        for target in node.targets)
+                    for node in tree.body):
+                raise GateError(f"Missing document declaration: {relative}.")
 
 
 def _cli(workspace, command, *arguments, json_result=True):
@@ -300,17 +326,20 @@ def main(argv=None):
         _validate_invoice_pdf_assets()
         _validate_excel_template_assets()
         _validate_business_cache_assets()
-        from apex_runtime.configuration import production, boolean_setting, validate_targets
-        from apex_runtime.database import digest, validate_source_integrity
-
+        _validate_packaged_document_sources()
+        from apex_runtime.source_validation import validate_source_integrity
         from apex_runtime.release import BUILD, COMPATIBILITY_ONLY
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
-        from apex_runtime.documents.registry import diagnostics, deploy as sync_documents
-        for workspace in WORKSPACES:
-            diagnostics(workspace)
         if args.source_only:
             print(json.dumps({"build": BUILD, "sources": sources}, indent=2))
             return 0
+        # Runtime-only imports may load application configuration. Never
+        # require production secrets or initialize ERP/Graph in the Docker build.
+        from apex_runtime.configuration import production, boolean_setting, validate_targets
+        from apex_runtime.database import digest
+        from apex_runtime.documents.registry import diagnostics, deploy as sync_documents
+        for workspace in WORKSPACES:
+            diagnostics(workspace)
         from apex_runtime.overlap import stage
         if stage() != 'release':
             raise GateError('Use the existing Stage 2 service and PRE_DEPLOY commands.')
