@@ -376,6 +376,13 @@ def _delete_set(user, payload, *, lock=False):
     letters = read(GuaranteeLetter, queries.visible_letters(user).where(GuaranteeLetter.id.in_(ids)))
     if len(letters) != len(ids):
         raise PermissionError('A selected GL is missing or outside your authorized scope. Review the register.')
+    # The live FK also covers a concurrent upload. Tombstones retain the
+    # permanent owner identity without blocking later approved GL deletion.
+    from sqlalchemy import text
+    if db.session.execute(text("""SELECT 1 FROM apex_doc_files
+        WHERE healthcare_guarantee_letters_id=ANY(:ids) AND live=1 LIMIT 1"""),
+        dict(ids=ids)).first():
+        raise ValueError('A selected GL has attachments. A workspace administrator must first remove or reconcile them in Attachments.')
     links = read(GuaranteeLetterASN, select(GuaranteeLetterASN).where(GuaranteeLetterASN.letter_id.in_(ids)))
     lines = read(GuaranteeLetterLine, select(GuaranteeLetterLine).where(GuaranteeLetterLine.letter_id.in_(ids)))
     link_ids = [r.id for r in links]

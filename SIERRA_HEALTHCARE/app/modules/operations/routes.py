@@ -816,6 +816,7 @@ def line_details(line_id: int):
     response = jsonify({
         "ok": True,
         "line": details,
+        "document_order_id": str(line.operations_order_id),
         **extra,
         "can_edit": can_edit,
         "can_transfer": can_transfer,

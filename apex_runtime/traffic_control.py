@@ -114,6 +114,9 @@ def install(combined):
             # authorization and durable retry logic, not the public HTTP gate.
             if not request.environ.get('apex.http') or request.environ.get('apex.internal_transport'):
                 return None
+            if request.environ.get('apex.document_executor') and request.blueprint=='documents':
+                # The ASGI adapter has already taken a dedicated document slot.
+                return None
             kind = workload(request.endpoint, request.method)
             release, ok = admission.acquire(kind)
             if ok:

@@ -3,6 +3,7 @@
 {% extends 'layouts/preview.html' if request.method == 'GET' and request.headers.get('X-APEX-Preview') == 'record' else 'layouts/base.html' %}
 {% block title %}{{ delivery_request.request_ref }} · Delivery Requests · {{ app_name }}{% endblock %}
 {% block content %}
+<button class="btn btn-secondary" type="button" data-enter-managed="true" data-doc-group="delivery" data-doc-id="{{ delivery_request.id }}" id="doc-delivery-{{ delivery_request.id }}">Attachments</button>
 {% set warehouse_view = true %}
 {% set request_summary = request_summary if request_summary is defined else delivery_request_presenter(delivery_request, comparison_groups|default(none), warehouse=warehouse_view) %}
 {% set comparison_groups = request_summary.comparisons %}

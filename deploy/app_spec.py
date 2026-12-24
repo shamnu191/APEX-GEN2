@@ -14,7 +14,7 @@ from jsonschema import Draft4Validator
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / 'app.yaml'
 SCHEMA = HERE / 'app_spec.schema.json'
-DIGEST = '2ac841bbefab187f7566e7f38ce27a05bd649cff2baced1d9c464867d7a0caa8'
+DIGEST = '9ae6151780a75ae35e447fd53b26a78068247eb267016496da0e4fd85e8f50a8'
 CONTRACT = '90f4fc5ebf011476bf8ff050cf2d42b87f481447d4cc20330524c8ac88bcba1f'
 
 
@@ -85,6 +85,37 @@ def env(component):
     return result
 
 
+def check_onedrive(common, web):
+    """Validate only private exported configuration. Never print or copy a value."""
+    prefix = 'APEX_ONEDRIVE_'
+    fields = {}
+    for source in (common, web):
+        for key, entry in source.items():
+            if not key.startswith(prefix):
+                continue
+            name = key[len(prefix):]
+            require(name not in fields, 'Remove a shadowed OneDrive binding before merging.')
+            require(entry.get('scope')=='RUN_TIME' and entry.get('value'),
+                    'Check the OneDrive RUN_TIME binding for '+name)
+            if name in ('CERT_PFX_B64','CERT_PFX_PASSWORD','PRIVATE_KEY','CLIENT_SECRET'):
+                require(entry.get('type')=='SECRET' and entry['value'].startswith(('EV[','$'+'{')),
+                        'Use an encrypted OneDrive runtime secret for '+name)
+            fields[name] = entry['value']
+    if not fields or fields=={'ENABLED':'false'}:
+        return
+    require(all(k in fields for k in ('ENABLED','TENANT_ID','CLIENT_ID','DRIVE_ID','ROOT_FOLDER_ID')),
+            'Check the OneDrive runtime identifiers.')
+    require(fields['ENABLED'].lower() in ('true','false'),'Check the OneDrive runtime switch.')
+    pfx = 'CERT_PFX_B64' in fields
+    temporary = 'CLIENT_SECRET' in fields
+    require(pfx==('CERT_PFX_PASSWORD' in fields)
+            and sum((pfx,'PRIVATE_KEY' in fields,temporary))==1
+            and ('CERT_THUMBPRINT' in fields)!=temporary,
+            'Configure exactly one complete OneDrive authentication method.')
+    require(not temporary or fields['ENABLED'].lower()=='false' and
+            fields.get('ALLOW_TEST_SECRET')=='true','Temporary secrets require explicit disabled testing.')
+
+
 def merge(spec, policy, service_name, job_name):
     validate(spec)
     original = deepcopy(spec)
@@ -98,6 +129,7 @@ def merge(spec, policy, service_name, job_name):
     require(source(service) and source(service)==source(job),'Service and job must share the same reviewed source.')
     require(service.get('protocol','HTTP')=='HTTP','Use HTTP ingress to Gunicorn.')
     common = env(spec)
+    check_onedrive(common, env(service))
     require(common.get('APEX_AUTO_MIGRATE',{}).get('value','false').lower() in ('false','0','no','off'),
             'Remove app-wide auto-migration. Only the release job may enable it.')
     for group, target in [('services', service),('jobs', job)]:

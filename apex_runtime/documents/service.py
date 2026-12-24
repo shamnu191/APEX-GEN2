@@ -1,0 +1,443 @@
+"""Record-scoped documents. No implicit remote reconciliation or per-file reads."""
+from datetime import datetime, timezone, timedelta
+import hashlib
+import re
+import tempfile
+from urllib.parse import unquote
+import uuid
+
+from flask import abort, current_app, request
+from flask_login import current_user
+from itsdangerous import URLSafeTimedSerializer, BadData
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from .graph import required, Problem, identifier, LIMIT, TransferStopped
+from .registry import (db, one, rows, audit, identity, discover, applicable, FORMATS)
+from .settings import provider, connection
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def target(actor,code,pk):
+    module=discover(actor.workspace).get(code)
+    if not module:
+        abort(404)
+    owner=module.resolve(current_user,identity(pk))
+    required(owner and owner.ref,'The record has no business reference.')
+    return module,owner
+
+
+def allow(action,actor,owner,policy):
+    role=policy['access'].get(action,'off')
+    if action=='upload' and not (owner.edit and owner.upload):
+        return False
+    return role=='view' or (role=='admin' and actor.admin) or (role=='edit' and owner.edit)
+
+
+def access(action,actor,owner,policy):
+    required(allow('view',actor,owner,policy) and allow(action,actor,owner,policy),
+             'Document permission required.')
+
+
+def token_for(actor,row):
+    return [actor.workspace,actor.id,row['id'],row['state'],str(row['modified']),row['item']]
+
+
+def signer():
+    return URLSafeTimedSerializer(current_app.secret_key,salt='apex-doc-admin-v1')
+
+
+def public_file(actor,row,owner,policy):
+    active=row['state']=='active'
+    return dict(id=str(row['id']),name=row['original'],stored=row['stored'],size=row['bytes'],
+                reference=row['reference'],type=row['label'],status=row['state'],message=row['detail'],
+                preview=active and allow('preview',actor,owner,policy),
+                download=active and allow('download',actor,owner,policy),
+                busy=bool(row['expires'] and row['expires']>now()),
+                admin=signer().dumps(token_for(actor,row)) if actor.admin else None)
+
+
+def listing(actor,code,pk,confirm=False):
+    module,owner=target(actor,code,pk)
+    state=one(db(),'SELECT * FROM apex_doc_state WHERE workspace=:w',w=actor.workspace)
+    status=connection(actor,state)
+    # Exactly one joined read for all slots on the requested record.
+    result=rows(db(),"""SELECT t.id tid,t.policy,t.code choice,t.title caption,t.enabled,t.required_since,
+        t.folder destination,t.custom,t.registered AND f.registered AND m.registered effective,
+        f.code field,f.title field_label,m.base_id,m.kind,a.*
+        FROM apex_doc_modules m JOIN apex_doc_fields f ON m.id=f.module_id
+        JOIN apex_doc_types t ON t.field_id=f.id
+        LEFT JOIN apex_doc_owners o ON o.module_id=m.id AND o.record_id=:pk
+        LEFT JOIN apex_doc_files a ON a.owner_id=o.id AND a.type_id=t.id AND a.live=1
+        WHERE m.code=:code AND ((m.registered AND f.registered AND t.registered AND t.enabled) OR a.id IS NOT NULL)
+        ORDER BY f.id,t.sort_key,t.id""",pk=pk,code=code)
+    missing=[]
+    out=[]
+    for r in result:
+        policy=r['policy']
+        mandatory=bool(r['effective'] and r['enabled'] and applicable(r,owner.created))
+        if mandatory and r['state']!='active':
+            missing.append(r['caption'])
+        if not allow('view',actor,owner,policy):
+            continue
+        configured=bool(r['destination'] and r['base_id'])
+        out.append(dict(id=str(r['tid']),field=r['field'],group=r['field_label'],label=r['caption'],
+            required=mandatory,configured=configured,formats=policy['formats'],limit=policy['limit'],
+            upload=bool(not r['id'] and r['enabled'] and r['effective'] and configured and
+                        status['active'] and allow('upload',actor,owner,policy)),
+            file=public_file(actor,r,owner,policy) if r['id'] else None))
+    if confirm:
+        required(owner.edit and module.action=='Confirm documents')
+        required(not missing,'Complete the required documents before confirmation.')
+        audit(db(),actor.id,'documents_confirmed',code,pk,after=dict(reference=owner.ref,
+              documents=[str(r['id']) for r in result if r['state']=='active']))
+        db().commit()
+    return dict(reference=owner.ref,slots=out,active=status['active'],action=module.action,
+                canConfirm=bool(owner.edit and module.action=='Confirm documents' and
+                                any(s['required'] for s in out)),complete=not missing)
+
+
+def load_proof(identity_,created,*,delivering):
+    """The existing proof is required. Additional explicitly required delivery
+    types only apply to loads created after that policy took effect."""
+    found=rows(db(),"""SELECT f.code,t.required_since,d.state
+        FROM apex_doc_modules m JOIN apex_doc_fields f ON f.module_id=m.id
+        JOIN apex_doc_types t ON t.field_id=f.id
+        LEFT JOIN apex_doc_owners o ON o.module_id=m.id AND o.record_id=:pk
+        LEFT JOIN apex_doc_files d ON d.owner_id=o.id AND d.type_id=t.id AND d.live=1
+        WHERE m.code='load' AND (d.state='active' OR
+          (f.registered AND t.enabled AND t.registered AND t.required_since IS NOT NULL))""",pk=identity_)
+    if delivering and any(applicable(r,created) and r['state']!='active' for r in found):
+        raise ValueError('Complete the required delivery documents first.')
+    return any(r['code']=='evidence' and r['state']=='active' for r in found)
+
+
+def clean(text_):
+    name=re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|#%~\u202a-\u202e\u2066-\u2069]','_',str(text_)).strip(' .')
+    if name.casefold().split('.')[0] in ('con','prn','aux','nul','desktop','forms') or re.match(r'^(?:com|lpt)\d\b',name,re.I):
+        name='_'+name
+    return name
+
+
+def filename(reference,caption,original,policy):
+    base,ext=original.rsplit('.',1)
+    parts={'reference_type':[reference,caption],'reference':[reference],
+           'reference_type_date':[reference,caption,now().astimezone(timezone(timedelta(hours=3))).strftime('%d-%m-%Y')],
+           'original':[base]}[policy['naming']]
+    stem='_'.join(clean(x) for x in parts).strip(' .')
+    required(stem and len(stem)<=234,'Choose a shorter document name or naming rule.',400)
+    return stem+'.'+ext.lower()
+
+
+def validate_name(name,media,size,policy):
+    required(isinstance(name,str) and 0<len(name)<=255 and not re.search(r'[\x00-\x1f\x7f/\\]',name)
+             and '.' in name and name.rsplit('.',1)[0].strip(' .'),'Invalid original filename.',400)
+    ext=name.rsplit('.',1)[1].lower()
+    required(ext in policy['formats'] and media==FORMATS.get(ext),'File type, extension and policy do not match.',415)
+    required(0<size<=min(LIMIT,policy['limit']*1024*1024),'Invalid size or file exceeds this type’s limit.',413)
+
+
+def validate_contents(stream,media):
+    try:
+        stream.seek(0)
+        if media=='application/pdf':
+            from pypdf import PdfReader
+            if stream.read(5)!=b'%PDF-':
+                raise ValueError()
+            stream.seek(0)
+            tail=b''
+            while data:=stream.read(65536):
+                chunk=tail+data
+                if re.search(br'/(?:JavaScript|JS|OpenAction|Launch|EmbeddedFile|RichMedia|AA|XFA)\b',chunk):
+                    raise ValueError()
+                tail=chunk[-1024:]
+            if b'%%EOF' not in tail:
+                raise ValueError()
+            stream.seek(0)
+            reader=PdfReader(stream,strict=True)
+            if reader.is_encrypted or '/Pages' not in reader.root_object:
+                raise ValueError()
+        else:
+            from PIL import Image
+            stream.seek(0)
+            with Image.open(stream) as image:
+                if (image.width*image.height>24000000 or Image.MIME.get(image.format)!=media
+                        or getattr(image,'is_animated',False)):
+                    raise ValueError()
+                image.verify()
+        stream.seek(0)
+    except Exception:
+        raise Problem('Choose a valid non-encrypted PDF, JPEG or PNG without active content.',415) from None
+
+
+def slot(actor,code,pk,tid,lock=False):
+    module,owner=target(actor,code,pk)
+    row=one(db(),"""SELECT m.id mid,m.kind,m.base_id,m.drive base_drive,t.*
+        FROM apex_doc_modules m JOIN apex_doc_fields f ON m.id=f.module_id
+        JOIN apex_doc_types t ON t.field_id=f.id
+        WHERE m.code=:code AND t.id=:tid AND f.registered AND t.registered
+            AND m.registered AND t.enabled""" + (' FOR SHARE OF m, f, t' if lock else ''),
+            code=code,tid=identity(tid))
+    required(row and module.table==row['kind'])
+    access('upload',actor,owner,row['policy'])
+    required(row['folder'] and row['base_id'],'Storage destination not configured')
+    return module,owner,row
+
+
+def file_for(actor,code,pk,file_id,*,lock=False):
+    module,owner=target(actor,code,pk)
+    row=one(db(),"""SELECT a.*,t.policy,m.kind FROM apex_doc_files a
+         JOIN apex_doc_owners o ON a.owner_id=o.id JOIN apex_doc_modules m ON m.id=o.module_id
+         JOIN apex_doc_types t ON a.type_id=t.id JOIN apex_doc_fields f ON f.id=t.field_id AND f.module_id=m.id
+         WHERE a.id=:id AND a.live=1 AND m.code=:code AND o.record_id=:pk"""+
+            (' FOR UPDATE OF a' if lock else ''),id=identity(file_id),code=code,pk=pk)
+    required(row and row['kind']==module.table and row[module.table+'_id']==pk,
+             'No matching attachment in this workspace.',404)
+    access('view',actor,owner,row['policy'])
+    return owner,row
+
+
+def record(c,actor,row,action,**extra):
+    metadata={k:row.get(k) for k in ('reference','label','original','stored','drive','item','owner_id',
+                  'type_id','state','actor_id','started','modified','detail','digest','folder')}
+    metadata.update(extra)
+    audit(c,actor.id,action,'file',row['id'],after=metadata)
+
+
+def transition(actor,row,state,*,detail=None,release=False,action=None):
+    pk=row['id']
+    required(row['kind'] in {m.table for m in discover(actor.workspace).values()})
+    unlink=', '+row['kind']+'_id=NULL' if release else ''
+    updated=one(db(),"""UPDATE apex_doc_files SET state=:status,modified=clock_timestamp(),detail=:detail,
+                live=:occupied,item=:item,etag=:tag,expires=NULL"""+unlink+"""
+                WHERE id=:pk AND live=1 AND lease=:lease AND state=:prior RETURNING *""",
+                pk=pk,lease=row['lease'],prior=row['state'],status=state,item=row.get('item'),
+                tag=row.get('etag'),occupied=None if release else 1,detail=detail)
+    required(updated,'Document operation changed. Refresh attachments.')
+    record(db(),actor,updated,action or state,prior=row['state'])
+    db().commit()
+
+
+def reservation(actor,code,pk,tid,name,media,size,digest,request_id):
+    module,owner,t=slot(actor,code,pk,tid,True)
+    validate_name(name,media,size,t['policy'])
+    service=provider(actor,anchor=False)
+    required(t['drive']==t['base_drive']==service.drive,'Reconfigure the destination for this drive.')
+    stored=filename(owner.ref,t['title'],name,t['policy'])
+    anchor=one(db(),"""INSERT INTO apex_doc_owners(module_id,record_id,reference) VALUES(:m,:pk,:ref)
+        ON CONFLICT(module_id,record_id) DO NOTHING RETURNING id""",m=t['mid'],pk=pk,ref=owner.ref)
+    if not anchor:
+        anchor=one(db(),'SELECT id FROM apex_doc_owners WHERE module_id=:m AND record_id=:pk',m=t['mid'],pk=pk)
+    # The immutable owner FK and the live business FK protect both history and
+    # the actual record. One non-null occupancy value spans all pending states.
+    row=one(db(),f"""INSERT INTO apex_doc_files(owner_id,type_id,live,state,request_id,actor_id,started,modified,
+            provider,drive,folder,original,stored,media,bytes,digest,reference,label,lease,expires,{module.table}_id)
+        VALUES(:o,:t,1,'uploading',:key,:actor,now(),now(),'OneDrive',:drive,:folder,:name,:stored,:mime,
+          :size,:digest,:ref,:label,:lease,now()+interval '10 minutes',:pk)
+        ON CONFLICT DO NOTHING RETURNING *""",o=anchor['id'],t=tid,key=request_id,actor=actor.id,
+        drive=service.drive,folder=t['folder'],name=name,stored=stored,mime=media,size=size,
+        digest=digest,ref=owner.ref,label=t['title'],lease=uuid.uuid4().hex,pk=pk)
+    if not row:
+        old=one(db(),"""SELECT id,state,stored FROM apex_doc_files WHERE request_id=:k AND actor_id=:a AND
+           owner_id=:o AND type_id=:t AND digest=:d AND original=:n""",k=request_id,a=actor.id,
+           o=anchor['id'],t=tid,d=digest,n=name)
+        db().rollback()
+        if old and old['state']=='active':
+            return None,None,old
+        raise Problem('This upload was already submitted or the slot is occupied. Refresh Attachments.')
+    row['kind']=module.table
+    record(db(),actor,row,'reserved')
+    db().commit()
+    return service,t,row
+
+
+def stage(row):
+    return 'APEX-'+row['lease']+'.'+row['stored'].rsplit('.',1)[1]
+
+
+def same_file(service,row,obj,*,allow_stage=False):
+    parent=obj.get('parentReference',{})
+    required(obj.get('id') and (not row.get('item') or obj['id']==row['item']) and 'file' in obj
+          and 'remoteItem' not in obj and 'deleted' not in obj and obj.get('eTag')
+          and parent.get('driveId')==service.drive==row['drive'] and parent.get('id')==row['folder']
+          and obj.get('size')==row['bytes'] and (obj.get('name')==row['stored'] or
+              allow_stage and obj.get('name')==stage(row)), 'Document ownership or location changed. Administrator review required.')
+    row['item']=identifier(obj['id'])
+    return obj['eTag']
+
+
+def verify(service,row,output=None):
+    h=hashlib.sha256()
+    count=0
+    def sink(chunk):
+        nonlocal count
+        count+=len(chunk)
+        required(count<=row['bytes'],'The document size changed. Administrator review required.')
+        h.update(chunk)
+        if output:
+            output.write(chunk)
+    service.content(row['item'],sink)
+    required(count==row['bytes'] and h.hexdigest()==row['digest'],
+             'The file no longer matches the registered document. Contact an administrator.')
+
+
+def finish_upload(service,row,obj):
+    tag=same_file(service,row,obj,allow_stage=True)
+    verify(service,row)
+    if obj['name']==stage(row):
+        required(not service.named(row['folder'],row['stored']),'A file already has this name. Administrator review required.')
+        service.rename(row['item'],tag,row['stored'])
+    final=service.get(row['item'])
+    row['etag']=same_file(service,row,final)
+    service.cache.clear()
+    service.anchor(service.top)
+    service.path(row['folder'])
+
+
+def upload(actor,code,pk,tid):
+    required(not request.args and not request.mimetype.startswith('multipart/'),
+             'Send one raw document without a destination.',400)
+    name=unquote(request.headers.get('X-Document-Name',''))
+    media=request.mimetype
+    size=request.content_length or 0
+    try:
+        key=str(uuid.UUID(request.headers.get('X-Document-Request','')))
+    except (TypeError, ValueError):
+        raise Problem('A unique document request is required.',400) from None
+    _,_,t=slot(actor,code,pk,tid)
+    validate_name(name,media,size,t['policy'])
+    db().rollback()
+    digest=hashlib.sha256()
+    with tempfile.SpooledTemporaryFile(max_size=262144,mode='w+b') as stream:
+        while data:=request.stream.read(65536):
+            required(stream.tell()+len(data)<=size,'Unexpected content length.',400)
+            digest.update(data)
+            stream.write(data)
+        required(stream.tell()==size,'Upload incomplete.',400)
+        validate_contents(stream,media)
+        service,t,row=reservation(actor,code,pk,tid,name,media,size,digest.hexdigest(),key)
+        if not service:
+            return str(row['id'])
+        url=None
+        sent=False
+        cancel=request.environ.get('apex.document_cancel')
+        try:
+            service.anchor(service.top)
+            service.path(row['folder'],t['base_id'])
+            required(not service.named(row['folder'],row['stored']),
+                     'A different file already uses this name. Choose a different naming rule.')
+            # A server-generated staging name distinguishes a lost response from an
+            # unrelated, pre-existing document. The capability is never persisted.
+            required(not cancel or not cancel.is_set(),'Upload cancelled.',409)
+            url=service.start(row['folder'],stage(row))
+            sent=True
+            reply=service.transfer(url,stream,size,cancel)
+            same_file(service,row,reply,allow_stage=True)
+            one(db(),"""UPDATE apex_doc_files SET item=:item WHERE id=:id AND state='uploading'
+                AND lease=:lease RETURNING id""",id=row['id'],lease=row['lease'],item=row['item'])
+            db().commit()
+            finish_upload(service,row,service.get(row['item']))
+            transition(actor,row,'active')
+            return str(row['id'])
+        except Exception as exc:
+            db().rollback()
+            if isinstance(exc,TransferStopped):
+                sent=False
+                url=None
+            if url and not row.get('item'):
+                service.discard(url)
+            msg='Upload outcome is pending. Ask an administrator to verify the document.' if sent else 'Upload stopped before transfer.'
+            transition(actor,row,'upload_pending' if sent else 'failed',detail=msg,release=not sent)
+            if isinstance(exc,Problem):
+                raise
+            raise Problem(msg,503) from None
+
+
+def download(actor,code,pk,fid,action):
+    owner,row=file_for(actor,code,pk,fid)
+    access(action,actor,owner,row['policy'])
+    required(row['state']=='active','Document operation in progress.')
+    service=provider(actor,anchor=False)
+    required(service.drive==row['drive'],'The original drive must be available.')
+    db().rollback()
+    output=tempfile.SpooledTemporaryFile(max_size=262144,mode='w+b')
+    try:
+        # One explicit content request, no metadata HEAD, parent walk or existence probe.
+        verify(service,row,output)
+        output.seek(0)
+        record(db(),actor,row,action)
+        db().commit()
+        return output,row
+    except Exception:
+        output.close()
+        raise
+
+
+def admin_operation(actor,code,pk,fid,op,confirmation):
+    required(actor.admin,'Only a workspace administrator may remove or recover documents.')
+    _,row=file_for(actor,code,pk,fid,lock=True)
+    try:
+        proof=signer().loads(confirmation or '',max_age=600)
+    except BadData:
+        raise Problem('Reopen the document and confirm this action again.') from None
+    required(proof==token_for(actor,row),'The document changed. Confirm again.')
+    required(not row['expires'] or row['expires']<=now(),'This document has a transfer in progress.')
+    pending=row['state'].startswith('upload')
+    required(op in ('remove','recover','missing') and
+             (op!='recover' or pending),'Select a valid recovery operation.',400)
+    service=provider(actor,anchor=False)
+    required(row['drive']==service.drive,'Restore access to the original drive before recovery.')
+    working='uploading' if pending else 'deleting'
+    prior=row['state']
+    # Serialize decisions without holding a database transaction across network I/O.
+    one(db(),"""UPDATE apex_doc_files SET state=:s,modified=clock_timestamp(),
+        expires=now()+interval '10 minutes' WHERE id=:id RETURNING id""",s=working,id=fid)
+    row['state']=working
+    record(db(),actor,row,op+'_requested',prior=prior)
+    db().commit()
+    try:
+        service.anchor(service.top)
+        service.path(row['folder'])
+        obj=None
+        if row['item']:
+            try:
+                obj=service.get(row['item'])
+            except Problem as e:
+                if e.remote!=404:
+                    raise
+        elif pending:
+            obj=service.named(row['folder'],stage(row))
+        if op=='missing':
+            # Never interpret a single failed read as permission to release.
+            required(not obj and not service.named(row['folder'],row['stored']) and
+                     not service.named(row['folder'],stage(row)) and not any(
+                        item.get('id')==row['item'] or item.get('name') in (row['stored'],stage(row))
+                        for item in service.children(row['folder'])),
+                     'The original file or a conflicting file is still present. Inspect it before recovery.')
+            transition(actor,row,'missing_verified',release=True,action='administrator_verified_missing')
+            return
+        required(obj,'OneDrive did not return the document. Use Verify missing only after investigating the original location.')
+        if op=='recover':
+            finish_upload(service,row,obj)
+            transition(actor,row,'active',action='upload_recovered')
+            return
+        tag=same_file(service,row,obj,allow_stage=pending)
+        required(not row.get('etag') or tag==row['etag'],'Document changed outside APEX. Restore the original before removal.')
+        verify(service,row)
+        # Recheck the parent chain immediately before irreversible removal.
+        service.cache.clear()
+        service.anchor(service.top)
+        service.path(row['folder'])
+        service.remove(row['item'],tag)
+        transition(actor,row,'removed',release=True)
+    except Exception as exc:
+        db().rollback()
+        state='upload_pending' if pending else ('active' if op=='missing' and prior=='active' else 'delete_pending')
+        transition(actor,row,state,detail='Operation unconfirmed. Review the original document and retry.',action=op+'_failed')
+        if isinstance(exc,Problem):
+            raise
+        raise Problem('Operation unconfirmed. The slot remains occupied.',503) from None
+

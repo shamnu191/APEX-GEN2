@@ -10,6 +10,29 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'SIERRA_HEALTHCARE/app/modules/asn_booking/permanent_uploads.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/permanent_uploads.py',
+    'SIERRA_HEALTHCARE/app/modules/guarantee_letters/permanent_uploads.py',
+    'SIERRA_HEALTHCARE/app/modules/invoices/permanent_uploads.py',
+    'SIERRA_HEALTHCARE/app/modules/operations/permanent_uploads.py',
+    'SIERRA_HEALTHCARE/app/modules/procurement/permanent_uploads.py',
+    'SIERRA_HEALTHCARE/app/modules/shipments/permanent_uploads.py',
+    'SIERRA_HEALTHCARE/app/modules/warehouse_receipts/permanent_uploads.py',
+    'SIERRA_LIFE/app/modules/flow/permanent_uploads.py',
+    'apex_runtime/documents/__init__.py',
+    'apex_runtime/documents/graph.py',
+    'apex_runtime/documents/registry.py',
+    'apex_runtime/documents/service.py',
+    'apex_runtime/documents/settings.py',
+    'apex_runtime/documents/static/documents.css',
+    'apex_runtime/documents/static/documents.js',
+    'apex_runtime/documents/templates/documents/settings.html',
+    'apex_runtime/documents/web.py',
+    'docs/RELEASE_0368.md',
+    'SIERRA_HEALTHCARE/migrations/versions/20261224_0368_documents.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261224_0368_documents.py',
+    'SIERRA_LIFE/migrations_life/versions/life_0053_documents.py',
+
     'docs/RELEASE_0367.md',
     'docs/RELEASE_0366.md',
     'SIERRA_HEALTHCARE/app/modules/invoices/destination.py',
@@ -273,9 +296,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0367_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0368_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0367_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0368_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

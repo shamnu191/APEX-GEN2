@@ -5,6 +5,7 @@
 {% block title %}{{ delivery_request.request_ref }} · Delivery Request · {{ app_name }}{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_request_approval.css') }}?v=0132"><link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}?v=0136">{% endblock %}
 {% block content %}
+<button class="btn btn-secondary" type="button" data-enter-managed="true" data-doc-group="delivery" data-doc-id="{{ delivery_request.id }}" id="doc-delivery-{{ delivery_request.id }}">Attachments</button>
 {% set warehouse_view = false %}
 {% set request_summary = request_summary if request_summary is defined else delivery_request_presenter(delivery_request, comparison_groups|default(none), warehouse=warehouse_view) %}
 {% set comparison_groups = request_summary.comparisons %}

@@ -13,10 +13,9 @@
 {% macro attachments(kind,pk) %}
 <details class="ff-files"><summary>{{tr('Documents & evidence','الوثائق والأدلة')}}</summary>
 {% for file in files(kind,pk) %}<p><a id="ff-doc-{{file.id}}" href="{{url_for('flow.download',doc_id=file.id)}}">{{file.filename}}</a> · {{file.created_at|business_date}}</p>{% endfor %}
-{% if kind != 'batch' and can({'work':('orders','confirmed','production','planner','shipping'),'batch':('production','quality','release'),'requirement':('materials','planner'),'raw_lot':('materials','quality','release'),'load':'shipping'}[kind],True) %}
-<form class="ff-toolbar" method="post" enctype="multipart/form-data" action="{{url_for('flow.upload_document',kind=kind,record_id=pk)}}">
-{{token()}}<label>{{tr('Private document · PDF, JPEG, PNG up to 8 MB','مستند خاص حتى ٨ ميغابايت')}}<input type="file" accept=".pdf,.jpg,.jpeg,.png" name="file" required></label>
-<button class="ff-btn">{{tr('Attach','إرفاق')}}</button></form>{% endif %}</details>
+{% if kind in ('work','requirement','load') %}
+<button type="button" class="ff-btn" id="ff-documents-{{ kind }}-{{ pk }}" data-enter-managed="true" data-doc-group="{{ kind }}" data-doc-id="{{ pk }}">{{ tr('Attachments','المرفقات') }}</button>
+{% endif %}</details>
 {% endmacro %}
 {% macro label(code) %}{{tr(code|replace('_',' ')|title,{'SETUP':'يلزم الإعداد','PENDING':'بانتظار التأكيد','PROPOSED':'بانتظار موافقة العميل','CONFIRMED':'مؤكد','CANCELLED':'ملغى','REJECTED':'مرفوض','APPROVED':'معتمد','REPLACED':'مستبدل','READY':'جاهز','PARTIAL':'جزئي','SHORTAGE':'عجز','INCOMING':'وارد','SUPPLIER_SETUP':'يلزم إعداد المورد','COMMITMENT_REVIEW':'راجع التزامات الإنتاج','ISSUED':'مصروف','FULFILLED':'مكتمل'}.get(code,code))}}{% endmacro %}
 

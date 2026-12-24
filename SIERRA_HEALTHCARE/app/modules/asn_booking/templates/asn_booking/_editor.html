@@ -3,6 +3,7 @@
 {% from 'delivery_requests/_status_badge_0208.html' import status_badge with context %}
 {% set compact = (quick|default(false)) and schedule_history is not defined %}
 {% set show_remarks = schedule_history is not defined %}
+<button class="btn btn-secondary" type="button" data-enter-managed="true" data-doc-group="asn" data-doc-id="{{ row.id }}" id="doc-asn-{{ row.id }}">Attachments</button>
 {% if row.pending_batches %}<p id="asnPendingSplits" class="wf-note">Unreserved until approval {% for split in row.pending_batches %} · {{ split.lot[1] }} × {{ split.qty }} ({{ split.lot[2] }} – {{ split.lot[3] }}){% endfor %}</p>{% endif %}
 <section class="wf-page asn-editor{% if compact %} asn-compact{% endif %}" data-asn-editor data-asn-data='{{ row|tojson }}' {% if quick|default(false) %}data-asn-quick{% endif %} data-actor="{{ current_user.id }}" data-base="{{ url_for('asn_booking.detail',asn_id=row.id) }}">
   {% if compact %}

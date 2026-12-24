@@ -125,6 +125,7 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         links=(
             NavigationLink("Workspace Access", "users", ((None, "independent.life_permissions"),), admin_only=True, active_endpoints=("independent.life_permissions",), key='independent.life_permissions'),
             NavigationLink("Intercompany Delivery", "workflow", ((None, "independent.integration_status"),), admin_only=True, active_endpoints=("independent.integration_status",), key='independent.integration_status'),
+            NavigationLink("Document Storage Settings", "settings", ((None, "documents.settings_page"),), active_prefixes=("documents.",), admin_only=True, key="documents.settings_page"),
             NavigationLink("Dashboard / Audit", "audit", (("admin_audit", "admin.dashboard"),), active_endpoints=("admin.dashboard",), fragment="activity", key='admin.dashboard'),
             NavigationLink("Users", "users", ((None, "admin.users"),), active_prefixes=("admin.user",), admin_only=True, key='admin.users'),
             NavigationLink("Stock Activity", "movement", (("admin_stock_activity", "admin.stock_activity"),), active_prefixes=("admin.stock_activity",), key='admin.stock_activity'),

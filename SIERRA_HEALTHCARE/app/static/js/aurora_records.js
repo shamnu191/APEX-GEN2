@@ -137,6 +137,12 @@
       const labels={inventory_ref:'Inventory',po:'PO',po_ref:'PO',item_code:'Item Code',nupco:'NUPCO',item_name:'Item',batch:'Batch',movement_type:'Movement Type',current_state:'Current State',date:'Event Date',from:'From',to:'To',move_qty:'Move Quantity',qty_in:'Quantity In',qty_out:'Quantity Out',reference:'Reference',done_by:'Done By',remark:'Remark / Reason',related_tro:'Related Transfer'};
       detail=previewTable('inventory.movement_preview',Object.entries(labels).filter(([k])=>d[k]!==undefined).map(([k,label])=>({label,value:d[k]})));
     }
+    const attachmentGroup = ['procurement','open_orders'].includes(kind) && data.po ? 'purchases' :
+      ['receipts','shipments'].includes(kind) && data.shipment?.document_id ? kind : '';
+    const documentId = attachmentGroup === 'purchases' ? (d.id_exact ?? d.id) : d.document_id;
+    if(attachmentGroup && documentId && document.querySelector('script[data-apex-storage]')){
+      detail = `<button type="button" class="btn btn-secondary" id="doc-${attachmentGroup}-${esc(documentId)}" data-enter-managed="true" data-doc-group="${attachmentGroup}" data-doc-id="${esc(documentId)}">Attachments</button>`+detail;
+    }
     if(['open_orders','order_requests','procurement'].includes(kind) && d.factory_html) {
       // Keep the original PO evidence, configurable columns and actions available
       // without mounting another lifecycle above the factory projection.

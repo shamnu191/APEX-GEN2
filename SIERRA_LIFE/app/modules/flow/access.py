@@ -200,46 +200,10 @@ def doc_target(kind,pk,edit=False):
     abort(404)
 
 
-def _validate_file(upload):
-    if not upload:
-        raise ValueError('Choose a PDF, PNG or JPEG file.')
-    raw=upload.stream.read(8388609)
-    ext=Path(upload.filename or '').suffix.lower()
-    if not raw or len(raw)>8388608 or ext not in ('.png','.jpg','.jpeg','.pdf'):
-        raise ValueError('Choose a PDF, PNG or JPEG up to 8 MB.')
-    try:
-        if ext=='.pdf':
-            from pypdf import PdfReader
-            if not raw.startswith(b'%PDF-') or b'%%EOF' not in raw[-1024:] or any(
-                    key in raw for key in (b'/JavaScript',b'/OpenAction',b'/Launch',b'/EmbeddedFile')):
-                raise ValueError()
-            reader=PdfReader(BytesIO(raw),strict=True)
-            if reader.is_encrypted or '/Pages' not in reader.root_object:
-                raise ValueError()
-            mime='application/pdf'
-        else:
-            from PIL import Image
-            with Image.open(BytesIO(raw)) as image:
-                if image.width*image.height>24000000 or image.format!=('PNG' if ext=='.png' else 'JPEG'):
-                    raise ValueError()
-                mime=Image.MIME[image.format]
-                image.verify()
-    except Exception:
-        raise ValueError('This document could not be validated. Use a standard PDF or photo.') from None
-    return (secure_filename(Path(upload.filename).stem)[:140] or 'evidence')+ext,mime,raw
-
-
 @bp.post('/evidence/<kind>/<int:record_id>')
 def upload_document(kind,record_id):
-    work_id=doc_target(kind,record_id,True)
-    name,mime,raw=_validate_file(request.files.get('file'))
-    doc=Document(kind=kind,record_id=record_id,actor_id=current_user.id,filename=name,media_type=mime,
-                 body=raw,digest=sha256(raw).hexdigest())
-    db.session.add(doc)
-    db.session.flush()
-    audit('Evidence attached',doc,after={'kind':kind,'record_id':str(record_id),'filename':name,'sha256':doc.digest},work_id=work_id)
-    db.session.commit()
-    return back()
+    # Never allow a stale form to write a new database binary.
+    abort(410, description='Reopen Attachments to upload through Document Storage.')
 
 
 @bp.get('/evidence/<int:doc_id>')

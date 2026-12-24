@@ -302,6 +302,8 @@
       populate(data.line);
       renderLineWorkflow(data);
       if(transferAction)transferAction.hidden=!Boolean(data.can_transfer);
+      const docButton=document.getElementById('opsPODocuments');
+      if(docButton){docButton.dataset.docId=data.document_order_id||'';docButton.hidden=!data.document_order_id;}
       if (popup.connect) popup.connect(currentUrl, data.line.id);
       else popup.documents(data.documents);
       detailForm.hidden=false;

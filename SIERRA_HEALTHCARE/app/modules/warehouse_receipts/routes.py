@@ -254,6 +254,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
     return {
         "id": shipment.id,
         "manifest_version": manifest_version(shipment, lines=ship_lines, receipts=all_receipts),
+        "document_id": str(shipment.id),
         "shipment_ref": shipment.shipment_ref,
         "dispatch_ref": shipment.dispatch.dispatch_ref,
         "po_ref": po_display,

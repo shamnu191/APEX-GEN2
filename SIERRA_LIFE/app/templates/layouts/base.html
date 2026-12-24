@@ -73,6 +73,10 @@
   {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static',filename='css/quick_jump.css') }}">{% endif %}
   <link rel="stylesheet" href="{{ url_for('static',filename='css/apex_dates_0367.css') }}">
   <script src="{{ url_for('static',filename='js/apex_dates_0367.js') }}" defer></script>
+{% if current_user.is_authenticated and request.blueprint in document_hosts|default(()) %}
+  <link rel="stylesheet" href="{{ url_for('documents.static',filename='documents.css') }}?v={{ document_release }}">
+  <script defer src="{{ url_for('documents.static',filename='documents.js') }}?v={{ document_release }}" data-apex-storage="{{ url_for('documents.settings_page') }}"></script>
+  {% endif %}
 </head>
 <body data-workspace="{{ workspace_key|default('healthcare') }}" data-workspace-user-id="{{ shared_login_id if current_user.is_authenticated else '' }}" data-sidebar-user="{{ current_user.id if current_user.is_authenticated else '' }}" data-sidebar-version="{{ current_user.sidebar_preference_version if current_user.is_authenticated else 0 }}" data-sidebar-save-url="{{ workspace_url_for('auth.sidebar_preference') }}" class="{% if current_user.is_authenticated %}apex-ref-ui aurora-ui {% endif %}module-{{ request.blueprint or 'core' }}{% if request.endpoint in ['invoices.list_invoices','invoices.full_view','invoices.invoice_full_detail'] %} invoice-workspace-mode{% endif %}{% if request.endpoint in ['operations.full_view','invoices.full_view'] %} operations-fullscreen-mode{% endif %}{% if request.endpoint == 'invoices.full_view' %} invoice-fullscreen-mode{% endif %}{% if current_user.is_authenticated %} navigation-mode-launcher{% endif %}">
 <script src="{{ url_for('static',filename='js/workspace_storage.js') }}"></script>

@@ -114,15 +114,11 @@ MODULE_REGISTRY: tuple[ModuleDefinition, ...] = (
         workspaces=("healthcare", "life"),
     ),
     ModuleDefinition(
-        key="admin", name="Admin Control", icon="users", description="Users, audit and stock activity", group="ADMINISTRATION",
-        launcher_order=120, sidebar_section="Admin", sidebar_section_icon="users", sidebar_order=10,
-        links=(
-            NavigationLink("Dashboard / Audit", "audit", (("admin_audit", "admin.dashboard"),), active_endpoints=("admin.dashboard",), fragment="activity", key='admin.dashboard'),
-            NavigationLink("Users", "users", ((None, "admin.users"),), active_prefixes=("admin.user",), admin_only=True, key='admin.users'),
-            NavigationLink("Stock Activity", "movement", (("admin_stock_activity", "admin.stock_activity"),), active_prefixes=("admin.stock_activity",), key='admin.stock_activity'),
-        ),
-        active_prefixes=("admin.",),
-        workspaces=("healthcare", "life"),
+        key="document_admin", name="Administration", icon="settings", description="Document Storage Settings", group="ADMINISTRATION",
+        launcher_order=120, sidebar_section="Administration", sidebar_section_icon="settings", sidebar_order=10,
+        links=(NavigationLink("Document Storage Settings", "settings", ((None, "documents.settings_page"),),
+               active_prefixes=("documents.",), admin_only=True, key="documents.settings_page"),),
+        active_prefixes=("documents.",), workspaces=("life",),
     ),
     ModuleDefinition(
         key="master_data", name="Master Data", icon="package", description="Items, suppliers, warehouses and locations", group="ADMINISTRATION",
@@ -276,6 +272,7 @@ def current_page_title(user, current_endpoint: str | None = None) -> str:
     overrides above rather than a second URL-to-title JavaScript map.
     """
     endpoint = str(current_endpoint or "")
+    if endpoint == "documents.settings_page":return "Document Storage Settings"
     if endpoint in {"home.dashboard", "auth.my_profile", "auth.modules_page", "auth.quick_modules_page", "admin.modify_modules"}:
         return PAGE_TITLE_OVERRIDES.get(endpoint, "Home")
     if getattr(user, "is_authenticated", False):

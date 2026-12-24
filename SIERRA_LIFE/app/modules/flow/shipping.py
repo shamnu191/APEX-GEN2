@@ -4,6 +4,7 @@ Only extra data (pick provenance, transport, exceptions and customer replies)
 is local to Flow. Canonical Ready, dispatch and receipt rows retain ownership.
 """
 from collections import defaultdict
+from apex_runtime.documents.service import load_proof
 import os
 from uuid import uuid4
 
@@ -432,7 +433,7 @@ def _dispatch(load, po, works, data, reason):
         raise ValueError('Dispatch date must be between the Ready date and ETA.')
     if day != load.planned and not reason:
         raise ValueError('Explain the change from the planned dispatch date.')
-    if _flag('APEX_FACTORY_DISPATCH_DOCUMENT', 'false') and not files('load', load.id):
+    if _flag('APEX_FACTORY_DISPATCH_DOCUMENT', 'false') and not files('load', load.id) and not load_proof(load.id, load.created_at, delivering=False):
         raise ValueError('Upload the agreed shipping document before dispatch.')
     totals = {l.work_id: l.current_qty for l in active_lines}
     works = {wid: works[wid] for wid in totals}
@@ -541,7 +542,7 @@ def _update(load, po, works, data):
             load.transit_at = utcnow()
             label = 'In transit'
         elif action == 'delivered' and not load.delivered_at:
-            if not files('load', load.id):
+            if not load_proof(load.id, load.created_at, delivering=True) and not files('load', load.id):
                 raise ValueError('Attach proof of delivery before recording it.')
             load.delivered_at = utcnow()
             label = 'Proof of delivery recorded'

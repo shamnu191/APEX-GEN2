@@ -1,5 +1,6 @@
 """Small signed-in view clocks. The display is always re-read by the owning route."""
 from hashlib import sha256
+from sqlalchemy.orm import defer
 from flask import abort, g, jsonify, request
 from flask_login import current_user
 from sqlalchemy import func, select
@@ -118,7 +119,7 @@ def ff_prepare_documents(kind, page):
     cache = g.setdefault('flow_prefetched_docs', {})
     for pk in ids:
         cache[kind, pk] = []
-    for doc in db.session.scalars(select(Document).where(
+    for doc in db.session.scalars(select(Document).options(defer(Document.body)).where(
             Document.kind == kind, Document.record_id.in_(ids)).order_by(Document.id.desc())):
         cache[kind, doc.record_id].append(doc)
     return ''

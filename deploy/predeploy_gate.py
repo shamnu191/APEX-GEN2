@@ -305,6 +305,9 @@ def main(argv=None):
 
         from apex_runtime.release import BUILD, COMPATIBILITY_ONLY
         sources = {workspace: validate_source_integrity(workspace) for workspace in WORKSPACES}
+        from apex_runtime.documents.registry import diagnostics, deploy as sync_documents
+        for workspace in WORKSPACES:
+            diagnostics(workspace)
         if args.source_only:
             print(json.dumps({"build": BUILD, "sources": sources}, indent=2))
             return 0
@@ -380,8 +383,13 @@ def main(argv=None):
         reconcile = (args.migrate and not COMPATIBILITY_ONLY
                      and not any(r.get('verified_ahead') for r in reports.values()))
         if reconcile:
+            result['document_registry_updates'] = {w: sync_documents(w) for w in WORKSPACES}
             from deploy.reference_indexes import prepare
             result['reference_indexes'] = {w: prepare(sessions[w], w) for w in WORKSPACES}
+        elif args.check:
+            for w in WORKSPACES:
+                sync_documents(w,verify_only=True)
+            result['document_registry_verified'] = True
         reconciliation = {workspace: _reconcile_notifications(workspace) for workspace in WORKSPACES} if reconcile else None
         if reconciliation is not None:
             result['notification_reconciliation'] = reconciliation

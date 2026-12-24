@@ -172,6 +172,7 @@
       {% if operations_permissions.edit and not sales_restricted %}
       <button class="opd-action" type="button" id="opsRemoveLineButton">{{ symbol('trash') }}Remove Line</button>
       {% endif %}
+      <button type="button" class="opd-action" data-enter-managed="true" id="opsPODocuments" data-doc-group="sales_po" hidden>Attachments</button>
       <div id="opsDetailState" role="status"></div>
       <a class="opd-action" id="opsFulfillmentHistory" hidden>{{ symbol('history') }}DOE &amp; Penalty History</a>
       <button class="opd-action" id="opd-close" type="button" data-ops-detail-close>Close</button>

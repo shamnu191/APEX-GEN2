@@ -1,6 +1,7 @@
 """Shared authorization, cache clocks and audit helpers for the Life session."""
 import json
 from uuid import uuid4
+from sqlalchemy.orm import defer
 from flask import abort, g, has_request_context, request, url_for
 from flask_login import current_user
 from sqlalchemy import and_, case, exists, false, or_, select, true, text
@@ -452,7 +453,7 @@ def files(kind,record_id):
     cache = getattr(g, 'flow_prefetched_docs', {})
     if (kind, record_id) in cache:
         return cache[kind, record_id]
-    return list(db.session.scalars(select(Document).where(Document.kind==kind,
+    return list(db.session.scalars(select(Document).options(defer(Document.body)).where(Document.kind==kind,
         Document.record_id==record_id).order_by(Document.id.desc())))
 
 

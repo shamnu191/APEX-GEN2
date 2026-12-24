@@ -1,3 +1,19 @@
+# 0368 optional web runtime bindings. Preserve the private values already installed.
+# These placeholders are comments so a merge cannot overwrite an existing setting.
+# Review locally with deploy.app_spec. Keep uploads disabled through verification.
+# - {key: APEX_ONEDRIVE_ENABLED, scope: RUN_TIME, value: "false"}
+# - {key: APEX_ONEDRIVE_TENANT_ID, scope: RUN_TIME, value: "<directory-id>"}
+# - {key: APEX_ONEDRIVE_CLIENT_ID, scope: RUN_TIME, value: "<application-id>"}
+# - {key: APEX_ONEDRIVE_DRIVE_ID, scope: RUN_TIME, value: "<drive-id>"}
+# - {key: APEX_ONEDRIVE_ROOT_FOLDER_ID, scope: RUN_TIME, value: "<authorized-root-id>"}
+# - {key: APEX_ONEDRIVE_CERT_THUMBPRINT, scope: RUN_TIME, value: "<certificate-thumbprint>"}
+# - {key: APEX_ONEDRIVE_CERT_PFX_B64, type: SECRET, scope: RUN_TIME, value: "<encrypted-at-runtime>"}
+# - {key: APEX_ONEDRIVE_CERT_PFX_PASSWORD, type: SECRET, scope: RUN_TIME, value: "<separate-encrypted-value>"}
+# Alternate only. Replace both PFX settings with one credential method per release notes.
+# - {key: APEX_ONEDRIVE_PRIVATE_KEY, type: SECRET, scope: RUN_TIME, value: "<combined-pem-secret>"}
+# Test only, without certificate settings and with the storage switch off.
+# - {key: APEX_ONEDRIVE_CLIENT_SECRET, type: SECRET, scope: RUN_TIME, value: "<temporary-test-secret>"}
+# - {key: APEX_ONEDRIVE_ALLOW_TEST_SECRET, scope: RUN_TIME, value: "true"}
 # 0337 service and PRE_DEPLOY policy. Apply through deploy.app_spec merge
 # to retain all private runtime bindings, routing and live capacity.
 name: apex-gen2-sierra

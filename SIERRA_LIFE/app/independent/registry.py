@@ -51,7 +51,7 @@ ADAPTERS = {
 }
 # Existing services are already available. Users is explicitly shared identity
 # administration, not an independently copied business module.
-BUILTINS = frozenset(('tasks.list_tasks', 'notifications.list_notifications', 'admin.users'))
+BUILTINS = frozenset(('documents.settings_page', 'tasks.list_tasks', 'notifications.list_notifications', 'admin.users'))
 NATIVE = frozenset(('factory.order_requests', 'factory.confirmed_orders'))
 ACTION_KEYS = {
     'po_types.list_types': ('po_types_create', 'po_types_edit', 'po_types_status'),
@@ -181,7 +181,7 @@ def route_allowed(endpoint):
     if endpoint.startswith(('flow.','factory.','factory_dispatch.','factory_departments.')) or endpoint in {
         'factory_documents.current_document','factory_documents.document_history','factory_documents.factory_reference_document',
         'factory_proposals.order_proposals','factory_proposals.proposal_details'}: return True
-    if endpoint.startswith(('tasks.','table_layouts.')): return True
+    if endpoint.startswith(('tasks.','table_layouts.','documents.')): return True
     if endpoint.startswith('notifications.'):
         return endpoint in {'notifications.list_notifications','notifications.recent_api','notifications.open_notification','notifications.mark_read','notifications.mark_all_read'}
     if endpoint.startswith('auth.'):

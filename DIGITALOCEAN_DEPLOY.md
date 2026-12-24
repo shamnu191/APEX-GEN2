@@ -1,3 +1,9 @@
+# APEX GEN2 0368 · OneDrive document storage
+
+Read [the deployment, activation and verification guide](docs/RELEASE_0368.md) before enabling document transfers. Retain the current Stage 2 deployment and the existing encrypted runtime bindings. Run the normal PRE_DEPLOY job and keep OneDrive disabled through the connection checks.
+
+## Earlier release instructions
+
 # APEX GEN2 0367 · Dates, delivery requests, GL deletion and invoice routing
 
 Read the [0367 release, deployment and verification notes](docs/RELEASE_0367.md) before deployment. Keep the existing DigitalOcean App Spec and PRE_DEPLOY job. This release adds one backward-compatible Healthcare revision for audited GL deletion. Sierra Life retains its existing schema.

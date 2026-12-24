@@ -231,6 +231,7 @@ def _payload(shipment: Shipment, *, can_edit: bool, line_limits: dict[int, dict]
     supplier_name = " · ".join(names)
     return {
         "id": shipment.id,
+        "document_id": str(shipment.id),
         "shipment_ref": shipment.shipment_ref,
         "purchase_order_id": shipment.purchase_order_id,
         "po_ref": po_display,

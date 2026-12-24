@@ -81,6 +81,8 @@ def create_application(overrides=None):
         for key, value in config.items():
             setattr(Settings, key, value)
         application = module.create_app(Settings)
+        from .documents.web import register as register_documents
+        register_documents(application, name)
         # Configure this workspace's ORM relationships once before serving
         # traffic. Otherwise the first login and first Life handoff each
         # compile hundreds of mappers while the browser waits. No database

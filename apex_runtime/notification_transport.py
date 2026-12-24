@@ -361,6 +361,8 @@ class ASGI:
         self.app = application
         workers = max(1,min(32,int(os.getenv('GUNICORN_THREADS') or os.getenv('WEB_THREADS') or '4')))
         self.web = ThreadPoolExecutor(workers,thread_name_prefix='apex-web')
+        self.documents = ThreadPoolExecutor(2,thread_name_prefix='apex-documents')
+        self.capacity = threading.BoundedSemaphore(2)
         self.probes = ThreadPoolExecutor(2,thread_name_prefix='apex-probe')
 
     async def __call__(self,scope,receive,send):
@@ -373,24 +375,41 @@ class ASGI:
                     shutdown()
                     self.web.shutdown(wait=False)
                     self.probes.shutdown(wait=False)
+                    self.documents.shutdown(wait=False)
                     await send({'type':'lifespan.shutdown.complete'})
                     return
         if scope['type']!='http':
             if scope['type']=='websocket':
                 await send({'type':'websocket.close','code':1000})
             return
+        document = scope['path'].startswith(('/documents/','/life/documents/')) and '/documents/static/' not in scope['path']
+        async def reject(status, message):
+            await send({'type':'http.response.start','status':status,'headers':[
+                (b'content-type',b'application/json'),(b'cache-control',b'no-store')]})
+            await send({'type':'http.response.body','body':message})
+        if document and not self.capacity.acquire(blocking=False):
+            return await reject(429,b'{"error":"Document transfers busy. Retry shortly."}')
         probe = scope['path'] in ('/readyz','/healthz')
         loop = asyncio.get_running_loop()
         aborted = threading.Event()
         subscriptions = []
         body = tempfile.SpooledTemporaryFile(max_size=2**20,mode='w+b')
         queued = False
+        monitor = None
         try:
             while True:
-                message = await receive()
+                if document:
+                    try:
+                        message = await asyncio.wait_for(receive(),timeout=30)
+                    except asyncio.TimeoutError:
+                        return await reject(408,b'{"error":"Request expired. Reopen Attachments."}')
+                else:
+                    message = await receive()
                 if message['type']=='http.disconnect':
                     return
                 chunk = message.get('body',b'')
+                if document and body.tell()+len(chunk) > (32*2**20 if '/upload/' in scope['path'] else 2**20):
+                    return await reject(413,b'{"error":"Document request too large."}')
                 if body.tell()+len(chunk)>2**20:
                     await loop.run_in_executor(None,body.write,chunk)
                 else:
@@ -400,6 +419,18 @@ class ASGI:
             body.seek(0)
             env = _environ(scope,body)
             env['apex.subscribe'] = subscriptions.append
+            if document:
+                env['apex.document_executor'] = True
+                if '/upload/' in scope['path']:
+                    disconnected = threading.Event()
+                    env['apex.document_cancel'] = disconnected
+                    async def watch_abort():
+                        while True:
+                            msg = await receive()
+                            if msg['type']=='http.disconnect':
+                                disconnected.set()
+                                return
+                    monitor = asyncio.create_task(watch_abort())
             def transmit(message):
                 from concurrent.futures import TimeoutError
                 if aborted.is_set():
@@ -453,7 +484,10 @@ class ASGI:
                     if aborted.is_set():
                         for sub in subscriptions:
                             sub.close()
-            future = loop.run_in_executor(self.probes if probe else self.web,serve)
+                    if document:
+                        self.capacity.release()
+            pool = self.documents if document else self.probes if probe else self.web
+            future = loop.run_in_executor(pool,serve)
             queued = True
             await asyncio.shield(future)
             if subscriptions:
@@ -462,7 +496,11 @@ class ASGI:
                 await send({'type':'http.response.body','body':final})
         finally:
             aborted.set()
+            if monitor:
+                monitor.cancel()
             if not queued:
+                if document:
+                    self.capacity.release()
                 body.close()
             for sub in subscriptions:
                 sub.close()

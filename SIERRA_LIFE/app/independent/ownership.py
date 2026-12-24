@@ -14,6 +14,20 @@ from .models import LifeCustomerOrder
 
 _factory_projection = ContextVar('life_factory_action_query', default=False)
 _factory_sales = ContextVar('life_factory_sales_read',default=False)
+_factory_document = ContextVar('life_factory_document_read',default=False)
+
+
+@contextmanager
+def document_record_read():
+    """Only the Life resolver may enter the positive customer-order read fence."""
+    if not has_request_context() or request.endpoint not in {
+            'documents.slots','documents.upload_file','documents.document_file','documents.confirm'}:
+        raise PermissionError('An attachment record action is required.')
+    token = _factory_document.set(True)
+    try:
+        yield
+    finally:
+        _factory_document.reset(token)
 
 
 def _factory_action_authorized():
@@ -160,7 +174,13 @@ def register_ownership():
         metric = statement.execution_options.get('apex_factory_home_metric')
         sales_read=(_factory_sales.get() and not _controlled_material_read.get()
                     and has_request_context() and request.endpoint=='operations.order_tracking')
-        if sales_read:
+        if _factory_document.get():
+            if not statement.is_select:
+                raise PermissionError('The Factory attachment scope is read only.')
+            # Apply the same positive customer-order criteria as Factory Sales.
+            # doc_target independently checks the user, line, customer and grant.
+            factory_action=True
+        elif sales_read:
             if not statement.is_select:
                 raise PermissionError('Factory Sales projection is read-only.')
             factory_action=True  # Positive local customer-order fence below; never a purchasing exemption.
