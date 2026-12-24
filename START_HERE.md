@@ -1,4 +1,8 @@
-# APEX GEN2 0369 · Healthcare register filters
+# APEX GEN2 0370 · OneDrive production verification
+
+See [production verification and local test results](docs/RELEASE_0370.md). Use the existing Stage 2 App Spec and PRE_DEPLOY job. This release keeps the current database schemas, application permissions and OneDrive configuration. Reopen Document Storage Settings to use the new folder confirmation.
+
+## Previous release · 0369 · Healthcare register filters
 
 See the [0369 release and verification notes](docs/RELEASE_0369.md). Deploy with the existing Stage 2 App Spec and normal PRE_DEPLOY job. This release adds no migration or environment setting. Keep the current OneDrive configuration.
 

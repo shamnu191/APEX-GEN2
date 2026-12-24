@@ -1,8 +1,11 @@
 """Workspace-local OneDrive settings. No Graph work on the ordinary read path."""
 from dataclasses import dataclass
+import hashlib
+import hmac
 import re
 import uuid
 from flask import current_app
+from itsdangerous import Signer
 from sqlalchemy import text
 from . import graph
 from .graph import Problem, ROOTS, required, identifier
@@ -36,13 +39,37 @@ def provider(actor, *, setup=False, anchor=True):
     return service
 
 
-def connection(actor,state):
+def _confirmation_context(actor,auth):
+    # Bind a settings page to the current approver and target without exposing
+    # the identity fingerprint, credentials or drive configuration to the client.
+    signer=Signer(current_app.secret_key,salt='apex.documents.outside.v1',digest_method=hashlib.sha256)
+    return signer.get_signature(f'{actor.workspace}:{actor.id}:{auth.fingerprint}').decode('ascii')
+
+
+def _outside_confirmed(actor,service,outside,approval):
+    if approval is None:
+        # Old settings pages can only use the original direct 403 check.
+        return False
+    required(isinstance(approval,dict) and approval.get('verified') is True and outside
+             and approval.get('folder_id')==outside,
+             'Independently verify the exact folder ID outside Apex in this drive and confirm it again.',400)
+    context=approval.get('context')
+    required(isinstance(context,str) and context.isascii() and
+             hmac.compare_digest(context,_confirmation_context(actor,service.auth)),
+             'The OneDrive settings or administrator changed. Reopen settings and verify the folder again.',409)
+    return True
+
+
+def connection(actor,state,*,settings_page=False):
     ready=approved=False
+    verification=None
     expiration=None
     message='Connection not verified'
     try:
         auth=graph.identity()
         auth.check_time()
+        if settings_page and actor.admin:
+            verification=dict(context=_confirmation_context(actor,auth),driveSuffix=auth.drive[-8:])
         expiration=auth.expiry.date().isoformat() if auth.expiry else None
         ready=bool(state and state['verified']==auth.fingerprint)
         approved=bool(ready and state['approved'])
@@ -51,13 +78,14 @@ def connection(actor,state):
     except Problem:
         message='Check OneDrive runtime settings'
     return dict(verified=ready,approved=approved,enabled=graph.enabled(),active=bool(approved and graph.enabled()),
-                message=message,expires=expiration,root='Apex/'+ROOTS[actor.workspace],
+                message=message,expires=expiration,root='Apex/'+ROOTS[actor.workspace],verification=verification,
                 rootId=state['workspace_root'] if ready and actor.admin else None,
                 tested=state['tested_at'].isoformat() if state and state['tested_at'] else None)
 
 
-def test(actor,approve,outside_folder=None):
+def test(actor,approve,outside_folder=None,*,outside_confirmation=None):
     required(actor.admin)
+    required(type(approve) is bool,'Choose whether to approve this connection.',400)
     db().rollback()
     error=None
     boundary=None
@@ -66,9 +94,12 @@ def test(actor,approve,outside_folder=None):
         outside=(outside_folder or '').strip() or None
         service=graph.Graph(actor.workspace)
         required(not approve or service.auth.method!='Test secret','A test secret cannot enable uploads.')
-        top=service.test(outside=outside,require_outside=approve)
+        confirmed=approve and _outside_confirmed(actor,service,outside,outside_confirmation)
+        top=service.test(outside=outside,require_outside=approve,outside_confirmed=confirmed)
         boundary=service.boundary_result
         required(not approve or boundary['outside_denied'],'Verify denial outside Apex before production approval.',403)
+        if boundary.get('outside_status')==404:
+            required(confirmed and boundary['outside_confirmed'],'Outside folder verification is missing.')
         verified=service.fingerprint
     except Exception as exc:
         error=exc if isinstance(exc,Problem) else Problem('Microsoft could not verify this connection.',503)
@@ -78,8 +109,11 @@ def test(actor,approve,outside_folder=None):
     after=one(db(),"""UPDATE apex_doc_state SET verified=:verified,workspace_root=:top,approved=:ok,
            tested_at=now(),tested_by=:uid WHERE workspace=:w RETURNING *""",
            w=actor.workspace,verified=verified,top=top,uid=actor.id,ok=bool(not error and approve))
-    audit(db(),actor.id,'connection_failed' if error else 'connection_verified','connection',after['id'],before,
-          dict(after,boundary=boundary))
+    evidence=dict(after,boundary=boundary)
+    if not error and approve and confirmed:
+        # Keep a comparison key for audit, never the outside location or response body.
+        evidence['outside_id_sha256']=hashlib.sha256(f'{service.drive}:{outside}'.encode()).hexdigest()
+    audit(db(),actor.id,'connection_failed' if error else 'connection_verified','connection',after['id'],before,evidence)
     db().commit()
     if error:
         raise error
@@ -114,7 +148,7 @@ def setup_view(actor):
             fields[r['fid']]['items'].append(dict(id=str(r['tid']),version=str(r['ver']),label=r['caption'],
                 order=r['sort_key'],enabled=r['enabled'],folder=r['folder'],path=r['path'],
                 policy=r['policy'],custom=r['custom']))
-    return dict(connection=connection(actor,state),groups=list(groups.values()),defaults=DEFAULT,formats=FORMATS)
+    return dict(connection=connection(actor,state,settings_page=True),groups=list(groups.values()),defaults=DEFAULT,formats=FORMATS)
 
 
 def group_row(actor,code,lock=False):

@@ -79,7 +79,8 @@ def register(app, workspace):
         if operation=="folders":
             return jsonify(settings.picker(actor,data))
         if operation=="test":
-            return jsonify(settings.test(actor,data.get("approve") is True,data.get("outside_folder")))
+            return jsonify(settings.test(actor,data.get("approve",False),data.get("outside_folder"),
+                                         outside_confirmation=data.get("outside_confirmation")))
         required(operation=="save","Unknown settings action.",404)
         settings.configure(actor,data)
         return jsonify(settings.setup_view(actor))

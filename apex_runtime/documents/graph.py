@@ -220,9 +220,18 @@ def identity():
     return Identity()
 
 
-def failure(status):
+class _GraphItemNotFound(Problem):
+    """Exact Graph error, still an ordinary failure outside the isolation test."""
+
+
+def failure(status, payload=None):
     if status in (404,410):
-        return Problem('OneDrive item unavailable. An administrator must review the original location.',409,remote=status)
+        error=payload.get('error') if isinstance(payload,dict) else None
+        # Don't retain provider messages or infer an error code from text.
+        exact=(status==404 and isinstance(error,dict) and error.get('code')=='itemNotFound'
+               and not any(field in payload for field in ('id','value','folder','file','remoteItem')))
+        kind=_GraphItemNotFound if exact else Problem
+        return kind('OneDrive item unavailable. An administrator must review the original location.',409,remote=status)
     if status in (409,412):
         return Problem('The name is already in use or the file has changed. Nothing was overwritten.',409,remote=status)
     if status in (401,403):
@@ -267,7 +276,7 @@ class Graph:
         if content and code in (302,303):
             code,_,_=wire('GET',meta.get('location',''),{},capability=True,sink=content)
         if code not in (200,201,204):
-            raise failure(code)
+            raise failure(code,data)
         return data,code
 
     def get(self,key):
@@ -282,12 +291,15 @@ class Graph:
             self.cache[key]=item
         return self.cache[key]
 
-    def children(self,key):
+    def children(self,key,*,observed=None):
         base=identifier(key)+'/children'
         url=base+'?$select=id,name,folder,parentReference,remoteItem&$top=200'
         for _ in range(250):
             page,_=self.call('GET',url)
             required(isinstance(page.get('value'),list),'Cannot enumerate this folder.',502)
+            if observed is not None:
+                # Include the entire page already received, without fetching another.
+                observed.update(o.get('id') for o in page['value'] if isinstance(o,dict))
             for obj in page['value']:
                 yield obj
             after=page.get('@odata.nextLink')
@@ -329,42 +341,57 @@ class Graph:
             query=after[len(self.prefix):]
         raise Problem('Unable to finish checking the Apex folder boundary.',502)
 
-    def outside_denial(self,key,known):
+    def outside_denial(self,key,known,*,confirmed=False):
         # An administrator independently identifies an existing folder outside
         # Apex. The only request here is a read-only metadata-ID denial probe.
         # A successful response is never shown or used as a selectable folder.
         key=identifier(key)
-        required(key not in known,'Choose an existing test folder outside Apex, not Apex, its parent or either workspace.',400)
+        required(key.casefold() not in {v.casefold() for v in known if isinstance(v,str)},
+                 'Choose an existing test folder outside Apex, separate from the drive, parent and workspace folders.',400)
         try:
             self.call('GET',key+'?$select=id')
         except Problem as e:
             if e.remote==403:
-                return True
+                return 403
+            if e.remote==404 and isinstance(e,_GraphItemNotFound):
+                if confirmed is True:
+                    return 404
+                raise Problem('OneDrive returned itemNotFound. Independently verify the exact folder ID outside Apex in this drive and confirm it for production. A 404 alone is inconclusive.') from None
             raise Problem('The outside-folder denial was inconclusive. Confirm the correct existing folder ID and application grant.') from None
         raise Problem('Access to the outside test folder was allowed. Restrict application access before proceeding.')
 
-    def test(self, *, outside=None, require_outside=False):
+    def test(self, *, outside=None, require_outside=False, outside_confirmed=False):
+        # All positive checks use this same application identity and drive.
+        # The outside probe must be the final step of this explicit test.
+        self.boundary_result=None
         root=self.folder(self.root)
-        required(root.get('name')=='Apex','Configured root must be the authorized Apex folder.')
+        required(root.get('name')=='Apex' and isinstance(root.get('folder'),dict)
+                 and 'deleted' not in root and 'error' not in root,
+                 'Configured root must be the authorized Apex folder.')
         parent=identifier(root['parentReference'].get('id'))
         boundary=self.parent_boundary(parent)
         nodes=list(self.children(self.root))
         result={}
+        known={self.drive,self.root,parent,'root'}
         for ws,name in ROOTS.items():
             found=[v for v in nodes if v.get('name')==name and 'folder' in v]
             required(len(found)==1,'The exact workspace folders must exist under Apex.')
             kid=self.folder(identifier(found[0]['id']))
-            required(kid['parentReference'].get('id')==self.root and kid.get('name')==name,'Workspace folder mismatch.')
-            next(self.children(kid['id']),None)
+            required(kid['parentReference'].get('id')==self.root and kid.get('name')==name
+                     and isinstance(kid.get('folder'),dict) and 'deleted' not in kid and 'error' not in kid,
+                     'Workspace folder mismatch.')
+            next(self.children(kid['id'],observed=known),None)
             result[ws]=kid['id']
         required(len(set(result.values()))==len(ROOTS),'Workspace folder identities must differ.')
         required(not require_outside or outside,
                  'For production approval, enter the ID of a known existing folder outside Apex. Do not grant APEX access to it.',400)
-        known={self.root,parent,*result.values()}
+        known.update(result.values())
         # Also reject any already visible immediate Apex children as canaries.
         known.update(v.get('id') for v in nodes if isinstance(v,dict))
-        denied=self.outside_denial(outside,known) if outside else False
-        self.boundary_result={'parent_listing':boundary,'outside_denied':denied}
+        confirmed=(require_outside is True and outside_confirmed is True and self.auth.method!='Test secret')
+        status=self.outside_denial(outside,known,confirmed=confirmed) if outside else None
+        self.boundary_result={'parent_listing':boundary,'outside_denied':status in (403,404),
+                              'outside_status':status,'outside_confirmed':bool(outside and confirmed)}
         return result[self.workspace]
 
     def anchor(self,key):

@@ -99,6 +99,23 @@
     let data;
     const byId=id=>document.getElementById('ds-'+id);
     const connection=byId('connection'),result=byId('result'),test=byId('test'),approve=byId('approve');
+    const outside=byId('outside'),confirmOutside=byId('confirm-outside');
+    let confirmation=null;
+    function resetConfirmation(){
+      confirmation=null;
+      confirmOutside.checked=false;
+      confirmOutside.disabled=test.disabled || !approve.checked || !outside.value.trim() || !data?.connection.verification;
+    }
+    function changedTest(){
+      resetConfirmation();
+      report(result,'');
+    }
+    outside.addEventListener('input',changedTest);
+    approve.addEventListener('change',changedTest);
+    confirmOutside.addEventListener('change',()=>{
+      confirmation=confirmOutside.checked && !confirmOutside.disabled
+        ? {verified:true,folder_id:outside.value.trim(),context:data.connection.verification.context} : null;
+    });
     function showConnection(c){
       connection.replaceChildren(row(el('strong','ds-grow',c.root),tag(c.message,!c.verified),
         tag(c.active?'Transfers enabled':'Transfers disabled',!c.active)));
@@ -183,20 +200,33 @@
       block.append(summary,message,body);refresh();return block;
     }
     test.onclick=async()=>{
-      test.disabled=true;
+      const folder=outside.value.trim();
+      if(approve.checked && (!folder || !confirmOutside.checked || confirmation?.folder_id!==folder)){
+        report(result,new Error('Enter the outside folder ID and confirm that you independently verified it in this drive.'));
+        (folder?confirmOutside:outside).focus();
+        return;
+      }
+      const payload={approve:approve.checked,outside_folder:folder,outside_confirmation:approve.checked?confirmation:null};
+      test.disabled=approve.disabled=outside.disabled=confirmOutside.disabled=true;
       report(result,'Checking app-only access to Apex, the workspace folders and the boundary…');
       try{
-        const c=await api('/settings/test',{approve:approve.checked,outside_folder:byId('outside').value.trim()});showConnection(c);
+        const c=await api('/settings/test',payload);showConnection(c);
         const boundary=c.boundary||{};
         const parent=boundary.parent_listing==='denied'?'Parent listing denied.':'No items outside Apex visible in the parent listing.';
-        const extra=boundary.outside_denied?' Direct outside-folder access denied.':' Direct outside-folder denial must be verified before production approval.';
+        const extra=c.approved && boundary.outside_status===404 && boundary.outside_confirmed
+          ? ' Microsoft returned 404 itemNotFound for the independently verified outside folder. Production approval saved.'
+          : boundary.outside_denied?' Direct outside-folder access denied.':' Verify the outside folder before production approval.';
         report(result,'Apex and both workspace folders verified. '+parent+extra);
       }catch(e){report(result,e);showConnection({root:data.connection.root,message:'Test unsuccessful'});}
-      finally{test.disabled=false;}
+      finally{test.disabled=outside.disabled=false;approve.disabled=!data.connection.verification;resetConfirmation();}
     };
     try{
       data=await api('/settings/data');showConnection(data.connection);
+      const verification=data.connection.verification;
+      byId('drive').textContent=verification?'Configured drive ending in '+verification.driveSuffix:'';
+      approve.disabled=!verification;
       byId('groups').replaceChildren(...data.groups.map(g=>render(g)));test.disabled=false;
+      resetConfirmation();
     }catch(e){report(result,e);}
   }
   function send(path,file,operation,progress,cancel){

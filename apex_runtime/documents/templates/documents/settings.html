@@ -6,14 +6,20 @@
     <small>{{ workspace_name }} / Administration</small>
     <h1 id="ds-heading">Document Storage Settings</h1>
     <div id="ds-connection" aria-live="polite">Loading workspace settings…</div>
+    <div class="ds-box">
+      <label class="ds-check"><input type="checkbox" id="ds-approve" autocomplete="off" disabled> I approve this certificate for production</label>
+      <div class="ds-row">
+        <label for="ds-outside">Outside-Apex folder ID for production</label>
+        <input class="ds-grow" id="ds-outside" type="text" maxlength="300" autocomplete="off" spellcheck="false" aria-describedby="ds-help" placeholder="Existing folder item ID">
+        <small id="ds-drive"></small>
+      </div>
+      <p id="ds-help">Open OneDrive with your own authorized account. Verify the exact folder ID and its location outside Apex in the same drive. Keep APEX access to this folder disabled. A 404 alone cannot verify restricted access.</p>
+      <label class="ds-check"><input type="checkbox" id="ds-confirm-outside" autocomplete="off" disabled> I independently verified that this exact folder exists outside Apex in the configured drive.</label>
+    </div>
     <div class="ds-row">
       <button type="button" class="ds-btn ds-primary" data-enter-managed="true" id="ds-test" disabled>Test Connection</button>
-      <label class="ds-check"><input type="checkbox" id="ds-approve"> I confirm the certificate is approved for production and the test folder exists outside Apex</label>
+      <small>For testing only, leave production approval unchecked. Transfers require both approval and the runtime switch.</small>
     </div>
-    <p>Leave unchecked for a test certificate. Testing without approval keeps transfers off in this workspace. The runtime switch must also be enabled for transfers.</p>
-    <label for="ds-outside">Outside-Apex test folder ID (required for production approval)</label>
-    <input id="ds-outside" type="text" maxlength="300" autocomplete="off" spellcheck="false" placeholder="Existing folder item ID from an administrator's OneDrive view">
-    <p>For approval, independently identify an existing folder outside Apex in the same drive, and confirm its ID. Do not grant APEX access to it. The test asks only for its ID and requires Microsoft to deny the request.</p>
     <div role="status" id="ds-result"></div>
   </div>
   <div id="ds-groups"></div>
