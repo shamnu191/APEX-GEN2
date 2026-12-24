@@ -641,6 +641,13 @@ def _card(row,*,money=True):
     card['document_status']=row['gr_status']
     card['operation_types']=sorted(set(row.get('operation_types') or []))
     if row['operation_type']=='direct_customers':
+        # A legacy invoice can retain its PO snapshots after a direct-customer
+        # classification. Project the receipt prompt without rewriting history.
+        if card['workflow_families']!=['direct']:
+            prompt=reference_rules.projection(dict(row,workflow_families=['direct']))
+            for key in ('next_action_key','next_action_label','next_action_tone'):
+                card[key]=prompt[key]
+            card['workflow_label']=card['next_action']=prompt['next_action_label']
         card['gr_status_label']={'NO':'No POD','POD':'POD Received'}.get(row['gr_status'],'Receipt Needs Review')
     card['total_quantity']=card.get('total_qty')
     for key in ('marketplace_status','hospital_portal_status','hospital_portal_reference','hospital_approval_status','hospital_approval_reference','payment_reference','proforma_number'):
@@ -849,8 +856,14 @@ def _review_reasons(row):
     if not row['currency']:reasons.append('The original invoice currency was not recorded; confirm it from the document through Review.')
     if row['financial_review']:reasons.append('One or more historical VAT snapshots are unknown or inconsistent. Review the actual issued document; no VAT rate has been assumed.')
     if row.get('historical_status_review'):reasons.append('Supplied legacy document status values are preserved in Historical Documents Imported history; no operational status has been invented.')
-    if row['gr_status']=='REVIEW':reasons.append('Legacy Receipt did not distinguish POD from GR. Confirm the actual received document using No, POD or GR.')
-    reasons.extend(message for condition,message in _workflow_conflict_rules(dict(row)) if condition)
+    direct=row['operation_type']=='direct_customers'
+    if row['gr_status']=='REVIEW':
+        reasons.append('Check the original POD and confirm the document status.' if direct else
+                       'Legacy Receipt did not distinguish POD from GR. Confirm the actual received document using No, POD or GR.')
+    facts=dict(row)
+    if direct:
+        facts['workflow_families']=['direct']
+    reasons.extend(message for condition,message in _workflow_conflict_rules(facts) if condition)
     return reasons
 
 
@@ -876,7 +889,7 @@ def _locks(row,values,*,allow_reference_review=False):
 
 def _lifecycle(invoice,row,workflow,payment_records,cancellations,final_link,*,money):
     """Invoice-level evidence only; no positional inference or business writes."""
-    family=routing_family(row)
+    family='direct' if row['operation_type']=='direct_customers' else routing_family(row)
     fully_cancelled=bool(invoice.status=='CANCELLED' or row['total_qty']<=0)
     stages=[]
 
@@ -890,7 +903,8 @@ def _lifecycle(invoice,row,workflow,payment_records,cancellations,final_link,*,m
 
     add('invoiced','Invoiced','completed',at=invoice.invoice_date,reference=invoice.invoice_number,
         detail='Invoice recorded in APEX.' if invoice.invoice_date else 'Invoice recorded; the original invoice date needs review.')
-    gr_state='completed' if row['gr_complete'] else 'review' if invoice.gr_status=='REVIEW' else 'pending'
+    received=invoice.gr_status=='POD' if family=='direct' else row['gr_complete']
+    gr_state='completed' if received else 'review' if invoice.gr_status=='REVIEW' else 'pending'
     add('pod_received' if family=='direct' else 'gr_received','POD Received' if family=='direct' else 'GR Received',gr_state,
         at=invoice.gr_received_at if invoice.gr_status in ('GR','POD') else None,
         reference=invoice.gr_number if family=='asn' and invoice.gr_status=='GR' else None,
@@ -1105,6 +1119,8 @@ def detail_data(user,invoice_id,sublist='all'):
             'edit_url':url_for('invoices.'+row['operation_type'],selected=str(invoice_id)) if row['operation_type'] in OPERATION_BY_KEY and row['operation_type'] not in ('mixed','other_po') else url_for('invoices.list_invoices',selected=str(invoice_id))},
         monetary_scale=3,rounding='ROUND_HALF_UP')
     stage_row=dict(row);stage_row['payment_evidence']=any(p.status in ('PARTIAL','PAID') for p in payment_records)
+    if row['operation_type']=='direct_customers':
+        stage_row['workflow_families']=['direct']
     stages=reference_rules.stage_metadata(stage_row,values,dates,editable=editable,workflow_allowed=perms['workflow'])
     outcome['workflow']['reference_stages']=stages
     outcome['reference_stages']=stages

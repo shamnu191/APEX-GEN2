@@ -21,11 +21,12 @@ def now():
     return datetime.now(timezone.utc)
 
 
-def target(actor,code,pk):
+def target(actor,code,pk,*,reserve=False):
     module=discover(actor.workspace).get(code)
     if not module:
         abort(404)
-    owner=module.resolve(current_user,identity(pk))
+    resolve=module.resolve_for_reservation if reserve and module.resolve_for_reservation else module.resolve
+    owner=resolve(current_user,identity(pk))
     required(owner and owner.ref,'The record has no business reference.')
     return module,owner
 
@@ -52,7 +53,8 @@ def signer():
 
 def public_file(actor,row,owner,policy):
     active=row['state']=='active'
-    return dict(id=str(row['id']),name=row['original'],stored=row['stored'],size=row['bytes'],
+    name=row['stored'] if owner.filename_rule(row['field'],row['choice']) else row['original']
+    return dict(id=str(row['id']),name=name,stored=row['stored'],size=row['bytes'],
                 reference=row['reference'],type=row['label'],status=row['state'],message=row['detail'],
                 preview=active and allow('preview',actor,owner,policy),
                 download=active and allow('download',actor,owner,policy),
@@ -77,6 +79,8 @@ def listing(actor,code,pk,confirm=False):
     missing=[]
     out=[]
     for r in result:
+        if not owner.permits_type(r['field'],r['choice']):
+            continue
         policy=r['policy']
         mandatory=bool(r['effective'] and r['enabled'] and applicable(r,owner.created))
         if mandatory and r['state']!='active':
@@ -84,10 +88,11 @@ def listing(actor,code,pk,confirm=False):
         if not allow('view',actor,owner,policy):
             continue
         configured=bool(r['destination'] and r['base_id'])
-        out.append(dict(id=str(r['tid']),field=r['field'],group=r['field_label'],label=r['caption'],
+        out.append(dict(id=str(r['tid']),field=r['field'],choice=r['choice'],group=r['field_label'],label=r['caption'],
             required=mandatory,configured=configured,formats=policy['formats'],limit=policy['limit'],
             upload=bool(not r['id'] and r['enabled'] and r['effective'] and configured and
-                        status['active'] and allow('upload',actor,owner,policy)),
+                        status['active'] and owner.permits_upload(r['field'],r['choice']) and
+                        allow('upload',actor,owner,policy)),
             file=public_file(actor,r,owner,policy) if r['id'] else None))
     if confirm:
         required(owner.edit and module.action=='Confirm documents')
@@ -174,28 +179,32 @@ def validate_contents(stream,media):
 
 
 def slot(actor,code,pk,tid,lock=False):
-    module,owner=target(actor,code,pk)
-    row=one(db(),"""SELECT m.id mid,m.kind,m.base_id,m.drive base_drive,t.*
+    module,owner=target(actor,code,pk,reserve=lock)
+    row=one(db(),"""SELECT m.id mid,m.kind,m.base_id,m.drive base_drive,f.code field,t.*
         FROM apex_doc_modules m JOIN apex_doc_fields f ON m.id=f.module_id
         JOIN apex_doc_types t ON t.field_id=f.id
         WHERE m.code=:code AND t.id=:tid AND f.registered AND t.registered
             AND m.registered AND t.enabled""" + (' FOR SHARE OF m, f, t' if lock else ''),
             code=code,tid=identity(tid))
     required(row and module.table==row['kind'])
+    required(owner.permits_type(row['field'],row['code']),'This document type is unavailable for this record.')
     access('upload',actor,owner,row['policy'])
+    required(owner.permits_upload(row['field'],row['code']),
+             'Upload requires a matching saved receipt status on an active invoice. Refresh the invoice first.',409)
     required(row['folder'] and row['base_id'],'Storage destination not configured')
     return module,owner,row
 
 
 def file_for(actor,code,pk,file_id,*,lock=False):
     module,owner=target(actor,code,pk)
-    row=one(db(),"""SELECT a.*,t.policy,m.kind FROM apex_doc_files a
+    row=one(db(),"""SELECT a.*,t.policy,m.kind,f.code field,t.code choice FROM apex_doc_files a
          JOIN apex_doc_owners o ON a.owner_id=o.id JOIN apex_doc_modules m ON m.id=o.module_id
          JOIN apex_doc_types t ON a.type_id=t.id JOIN apex_doc_fields f ON f.id=t.field_id AND f.module_id=m.id
          WHERE a.id=:id AND a.live=1 AND m.code=:code AND o.record_id=:pk"""+
             (' FOR UPDATE OF a' if lock else ''),id=identity(file_id),code=code,pk=pk)
     required(row and row['kind']==module.table and row[module.table+'_id']==pk,
              'No matching attachment in this workspace.',404)
+    required(owner.permits_type(row['field'],row['choice']),'This document type is unavailable for this record.')
     access('view',actor,owner,row['policy'])
     return owner,row
 
@@ -211,10 +220,12 @@ def transition(actor,row,state,*,detail=None,release=False,action=None):
     pk=row['id']
     required(row['kind'] in {m.table for m in discover(actor.workspace).values()})
     unlink=', '+row['kind']+'_id=NULL' if release else ''
+    # A timed-out administrator operation must not finish a later retry.
+    claim=' AND modified=:claim' if 'claim' in row else ''
     updated=one(db(),"""UPDATE apex_doc_files SET state=:status,modified=clock_timestamp(),detail=:detail,
                 live=:occupied,item=:item,etag=:tag,expires=NULL"""+unlink+"""
-                WHERE id=:pk AND live=1 AND lease=:lease AND state=:prior RETURNING *""",
-                pk=pk,lease=row['lease'],prior=row['state'],status=state,item=row.get('item'),
+                WHERE id=:pk AND live=1 AND lease=:lease AND state=:prior"""+claim+" RETURNING *",
+                pk=pk,claim=row.get('claim'),lease=row['lease'],prior=row['state'],status=state,item=row.get('item'),
                 tag=row.get('etag'),occupied=None if release else 1,detail=detail)
     required(updated,'Document operation changed. Refresh attachments.')
     record(db(),actor,updated,action or state,prior=row['state'])
@@ -226,7 +237,15 @@ def reservation(actor,code,pk,tid,name,media,size,digest,request_id):
     validate_name(name,media,size,t['policy'])
     service=provider(actor,anchor=False)
     required(t['drive']==t['base_drive']==service.drive,'Reconfigure the destination for this drive.')
-    stored=filename(owner.ref,t['title'],name,t['policy'])
+    rule=owner.filename_rule(t['field'],t['code'])
+    if rule:
+        parts=[clean(part).strip(' -') for part in rule(pk,owner.ref,t['code'])]
+        required(all(parts),'Check the saved references before naming this document.',400)
+        stem='-'.join(parts)
+        required(len(stem)<=234,'The combined document references exceed the filename limit.',400)
+        stored=stem+'.'+name.rsplit('.',1)[1]
+    else:
+        stored=filename(owner.ref,t['title'],name,t['policy'])
     anchor=one(db(),"""INSERT INTO apex_doc_owners(module_id,record_id,reference) VALUES(:m,:pk,:ref)
         ON CONFLICT(module_id,record_id) DO NOTHING RETURNING id""",m=t['mid'],pk=pk,ref=owner.ref)
     if not anchor:
@@ -375,6 +394,7 @@ def download(actor,code,pk,fid,action):
         output.seek(0)
         record(db(),actor,row,action)
         db().commit()
+        row['download_name']=row['stored'] if owner.filename_rule(row['field'],row['choice']) else row['original']
         return output,row
     except Exception:
         output.close()
@@ -383,7 +403,7 @@ def download(actor,code,pk,fid,action):
 
 def admin_operation(actor,code,pk,fid,op,confirmation):
     required(actor.admin,'Only a workspace administrator may remove or recover documents.')
-    _,row=file_for(actor,code,pk,fid,lock=True)
+    owner,row=file_for(actor,code,pk,fid,lock=True)
     try:
         proof=signer().loads(confirmation or '',max_age=600)
     except BadData:
@@ -398,31 +418,39 @@ def admin_operation(actor,code,pk,fid,op,confirmation):
     working='uploading' if pending else 'deleting'
     prior=row['state']
     # Serialize decisions without holding a database transaction across network I/O.
-    one(db(),"""UPDATE apex_doc_files SET state=:s,modified=clock_timestamp(),
-        expires=now()+interval '10 minutes' WHERE id=:id RETURNING id""",s=working,id=fid)
+    claim=one(db(),"""UPDATE apex_doc_files SET state=:s,modified=clock_timestamp(),
+        expires=now()+interval '10 minutes' WHERE id=:id RETURNING modified""",s=working,id=fid)
+    row['claim']=claim['modified']
+    retry=False
+    if op=='remove' and prior!='active' and row.get('item'):
+        retry=bool(one(db(),"""SELECT id FROM apex_doc_events
+            WHERE file_id=:id AND operation='removal_verified_identity'
+            AND result->>'drive'=:drive AND result->>'item'=:item AND result->>'folder'=:folder
+            AND result->>'digest'=:digest AND result->>'etag'=:etag LIMIT 1""",
+            id=fid,drive=row['drive'],item=row['item'],folder=row['folder'],digest=row['digest'],etag=row['etag']))
     row['state']=working
     record(db(),actor,row,op+'_requested',prior=prior)
     db().commit()
     try:
         service.anchor(service.top)
         service.path(row['folder'])
-        obj=None
-        if row['item']:
-            try:
-                obj=service.get(row['item'])
-            except Problem as e:
-                if e.remote!=404:
-                    raise
-        elif pending:
-            obj=service.named(row['folder'],stage(row))
+        names=[row['stored'],stage(row)] if pending else [row['stored']]
         if op=='missing':
-            # Never interpret a single failed read as permission to release.
-            required(not obj and not service.named(row['folder'],row['stored']) and
-                     not service.named(row['folder'],stage(row)) and not any(
-                        item.get('id')==row['item'] or item.get('name') in (row['stored'],stage(row))
-                        for item in service.children(row['folder'])),
-                     'The original file or a conflicting file is still present. Inspect it before recovery.')
+            # Exceptional, explicitly confirmed reconciliation. Never issue a DELETE here.
+            service.confirm_absence(row['folder'],row['item'],names)
             transition(actor,row,'missing_verified',release=True,action='administrator_verified_missing')
+            return
+        if row['item']:
+            obj=service.removal_item(row['item'])
+        elif op=='recover':
+            obj=service.named(row['folder'],stage(row))
+        else:
+            raise Problem('No verified file ID. Recover the upload or investigate the original location before verifying absence.')
+        if obj is None and retry:
+            # A prior attempt verified the exact ID and contents before issuing
+            # DELETE. Reconcile a lost response without deleting a second time.
+            service.confirm_absence(row['folder'],row['item'],names)
+            transition(actor,row,'removed',release=True,action='removal_reconciled')
             return
         required(obj,'OneDrive did not return the document. Use Verify missing only after investigating the original location.')
         if op=='recover':
@@ -430,18 +458,30 @@ def admin_operation(actor,code,pk,fid,op,confirmation):
             transition(actor,row,'active',action='upload_recovered')
             return
         tag=same_file(service,row,obj,allow_stage=pending)
-        required(not row.get('etag') or tag==row['etag'],'Document changed outside APEX. Restore the original before removal.')
+        required((pending and not row.get('etag')) or tag==row['etag'],'Document changed outside APEX. Restore the original before removal.')
         verify(service,row)
-        # Recheck the parent chain immediately before irreversible removal.
+        # Store the verified target before contacting Graph for deletion. An
+        # exception after DELETE must leave enough evidence for a read-only retry.
+        row['etag']=tag
+        intent=one(db(),"""UPDATE apex_doc_files SET etag=:tag WHERE id=:id AND live=1
+            AND item=:item AND state=:state AND modified=:claim AND expires>clock_timestamp()
+            RETURNING id""",id=fid,item=row['item'],tag=tag,state=working,claim=row['claim'])
+        required(intent,'The operation changed. Reopen the document before retrying.',409)
+        record(db(),actor,row,'removal_verified_identity',etag=tag)
+        db().commit()
+        # Recheck the original parent chain. Only the registered item ID is deleted.
         service.cache.clear()
         service.anchor(service.top)
         service.path(row['folder'])
         service.remove(row['item'],tag)
+        service.confirm_absence(row['folder'],row['item'],names)
         transition(actor,row,'removed',release=True)
     except Exception as exc:
         db().rollback()
         state='upload_pending' if pending else ('active' if op=='missing' and prior=='active' else 'delete_pending')
-        transition(actor,row,state,detail='Operation unconfirmed. Review the original document and retry.',action=op+'_failed')
+        message=('Operation unconfirmed. The slot remains reserved. Review the original folder and retry.'
+                 if op!='recover' else 'Upload unconfirmed. Review the original file and retry recovery.')
+        transition(actor,row,state,detail=message,action=op+'_failed')
         if isinstance(exc,Problem):
             raise
         raise Problem('Operation unconfirmed. The slot remains occupied.',503) from None

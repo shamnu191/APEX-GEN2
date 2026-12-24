@@ -50,18 +50,20 @@
     document.body.append(d);d.showModal();
     return {d,heading,area,message,close};
   }
-  function ask(title,text,action,danger=false){
+  function ask(title,text,action,danger=false,signal){
     return new Promise(resolve=>{
       const {d,area}=popup(title);
-      d.onclose=()=>resolve(false);
+      const dismiss=()=>d.close();
+      signal?.addEventListener('abort',dismiss,{once:true});
+      d.onclose=()=>{signal?.removeEventListener('abort',dismiss);resolve(false);};
       area.append(el('p','',text),row(btn('Go back',()=>d.close()),btn(action,()=>{
         resolve(true);d.close();
       },danger?'ds-danger':'ds-primary')));
     });
   }
-  async function api(path,body,binary=false){
+  async function api(path,body,binary=false,signal){
     const res=await fetch(root+path,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',
-      redirect:'error',headers:{'X-CSRFToken':csrf,'X-Requested-With':'XMLHttpRequest',...(body?{'Content-Type':'application/json'}:{})},
+      signal,redirect:'error',headers:{'X-CSRFToken':csrf,'X-Requested-With':'XMLHttpRequest',...(body?{'Content-Type':'application/json'}:{})},
       body:body?JSON.stringify(body):undefined});
     if(binary && res.ok && /^(image\/(jpeg|png)|application\/pdf)\b/.test(res.headers.get('Content-Type')||''))return res.blob();
     const data=await res.json().catch(()=>null);
@@ -246,52 +248,96 @@
       cancel.onclick=()=>xhr.abort();xhr.send(file);
     });
   }
-  async function viewFile(path,file,op){
-    const blob=await api(path+'/'+op,null,true),url=URL.createObjectURL(blob);
+  async function viewFile(path,file,op,signal){
+    const blob=await api(path+'/'+op,null,true,signal);
+    if(signal?.aborted)return;
+    const url=URL.createObjectURL(blob);
     if(op==='download'){
       const link=el('a');link.href=url;link.download=file.name;document.body.append(link);link.click();link.remove();
       setTimeout(()=>URL.revokeObjectURL(url),30000);return;
     }
-    const {area,d}=popup(file.name);d.classList.add('ds-large');
+    const {area,d,message}=popup(file.name);d.classList.add('ds-large');
+    if(signal && file.download){
+      area.append(btn('Download',async()=>{
+        try{await viewFile(path,file,'download',signal);}catch(e){if(!signal.aborted)report(message,e);}
+      }));
+    }
     const viewer=el(blob.type==='application/pdf'?'iframe':'img');
     viewer.title=file.name;viewer.referrerPolicy='no-referrer';
     viewer.src=url;area.append(viewer);
-    d.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});
+    const dismiss=()=>d.close();
+    signal?.addEventListener('abort',dismiss,{once:true});
+    d.addEventListener('close',()=>{URL.revokeObjectURL(url);signal?.removeEventListener('abort',dismiss);},{once:true});
   }
+  // The selected record and the existing dialog share the same endpoints.
+  // A panel may cancel metadata reads, never an upload awaiting confirmation.
+  window.ApexRecordDocuments=Object.freeze({
+    forRecord(code,id){
+      if(!/^[a-z][a-z0-9_.-]*$/.test(code)||!/^\d+$/.test(id))throw new Error('Invalid document record.');
+      const path='/records/'+code+'/'+id;
+      return {
+        list:signal=>api(path,null,false,signal),
+        send:(slot,file,operation,progress,cancel)=>send(path+'/upload/'+slot.id,file,operation,progress,cancel),
+        open:(file,signal)=>viewFile(path+'/files/'+file.id,file,file.preview?'preview':'download',signal),
+        download:(file,signal)=>viewFile(path+'/files/'+file.id,file,'download',signal),
+        manage:(scope,signal)=>attachments(code,id,scope,signal),
+        confirmRemoval:(file,reference,label,signal)=>ask('Delete '+label+'?',
+          'Invoice '+reference+' · '+label+' · '+file.name+
+          '\nRemove this file from its original OneDrive folder? The invoice status and other documents will stay unchanged.',
+          'Delete '+label,true,signal),
+        remove:file=>api(path+'/files/'+file.id+'/remove',{confirmation:file.admin})
+      };
+    }
+  });
   let current;
-  async function attachments(code,id){
+  async function attachments(code,id,scope='',signal){
     if(current?.open || !/^\d+$/.test(id))return;
     const path='/records/'+encodeURIComponent(code)+'/'+id;
     const {d,heading,message,area,close}=popup('Attachments');current=d;
+    const onlyReceipt=code==='invoices' && ['pod','gr'].includes(scope);
+    const otherFiles=code==='invoices' && scope==='other';
+    const dismiss=()=>d.close();
+    signal?.addEventListener('abort',dismiss,{once:true});
+    d.addEventListener('close',()=>signal?.removeEventListener('abort',dismiss),{once:true});
     const choices=new Map();
-    async function reload(note){
+    let revision=0;
+    async function reload(note,notify=false){
+      const own=++revision;
       report(message,'Loading attachments…');area.replaceChildren();
       try{
         const info=await api(path);
+        if(own!==revision || signal?.aborted)return;
+        if((notify||onlyReceipt) && code==='invoices')document.dispatchEvent(new CustomEvent('apex:document-change',{detail:{code,id,info}}));
         heading.textContent='Attachments · '+info.reference;
-        const refresh=btn('Refresh',()=>reload());
+        const refresh=btn('Refresh',()=>reload(null,true));
         area.append(row(tag(info.active?'OneDrive enabled':'Transfers disabled',!info.active),el('span','ds-grow'),refresh));
         report(message,note||'');
         const groups=new Map();
         for(const s of info.slots){
+          const receipt=s.field==='documents' && ['pod','gr'].includes(s.choice);
+          if((onlyReceipt && (!receipt || scope!==s.choice)) || (otherFiles && receipt))continue;
           if(!groups.has(s.field))groups.set(s.field,[]);
           groups.get(s.field).push(s);
         }
         if(!groups.size)area.append(el('p','','No attachment types are available to this account.'));
         for (const [fieldKey,slots] of groups){
-          const box=el('div','ds-box'),picker=el('select'),selected=el('div');
+          const box=el('div','ds-box'),picker=onlyReceipt?null:el('select'),selected=el('div');
           const name=slots[0].group;
-          picker.setAttribute('aria-label',name);picker.className='ds-grow';
-          for(const s of slots)picker.add(new Option(s.label+(s.file?' · Attached':s.required?' · Required':''),s.id));
-          if(slots.some(x=>x.id===choices.get(fieldKey)))picker.value=choices.get(fieldKey);
-          box.append(row(el('strong','ds-grow',name),picker),selected);area.append(box);
+          if(picker){
+            picker.setAttribute('aria-label',name);picker.className='ds-grow';
+            for(const s of slots)picker.add(new Option(s.label+(s.file?' · Attached':s.required?' · Required':''),s.id));
+            if(slots.some(x=>x.id===choices.get(fieldKey)))picker.value=choices.get(fieldKey);
+          }
+          const title=el('strong','ds-grow',onlyReceipt?scope.toUpperCase():name);
+          box.append(onlyReceipt?row(title):row(title,picker),selected);area.append(box);
           const draw=()=>{
-            choices.set(fieldKey,picker.value);
-            const s=slots.find(x=>x.id===picker.value),file=s.file;
+            const s=picker?slots.find(x=>x.id===picker.value):slots[0],file=s.file;
+            choices.set(fieldKey,s.id);
             selected.replaceChildren(row(tag(s.required?'Required':'Optional',s.required&&!file),el('small','','One file')));
             if(file){
               const src=path+'/files/'+file.id;
-              selected.append(el('strong','',file.name),el('p','',file.stored+' · '+Math.ceil(file.size/1024)+' KB'),
+              const showStored=code!=='invoices'||s.field!=='documents'||!['pod','gr'].includes(s.choice);
+              selected.append(el('strong','',file.name),el('p','',(showStored?file.stored+' · ':'')+Math.ceil(file.size/1024)+' KB'),
                 tag(file.status.replaceAll('_',' '),file.status!=='active'));
               if(file.message)selected.append(el('p','',file.message));
               const actions=row();selected.append(actions);
@@ -302,8 +348,8 @@
                   if(!await ask(title+'?',file.reference+' · '+file.type+' · '+file.name+'. '+explanation,title,op==='remove'))return;
                   area.inert=true;close.disabled=true;
                   report(message,'Checking the original OneDrive location…');
-                  try{await api(src+'/'+op,{confirmation:file.admin});await reload('Document status updated.');}
-                  catch(e){await reload(e);}
+                  try{await api(src+'/'+op,{confirmation:file.admin});await reload('Document status updated.',true);}
+                  catch(e){await reload(e,true);}
                   finally{close.disabled=false;area.inert=false;}
                 },op==='remove'?'ds-danger':''));
               };
@@ -334,22 +380,30 @@
               try{
                 report(message,'Sending document and verifying the stored file…');
                 await send(path+'/upload/'+s.id,file,operation,progress,cancel);
-                await reload('Document attached.');
+                await reload('Document attached.',true);
               }catch(e){
-                report(message,e);upload.textContent='Retry upload';
+                if(code==='invoices' && s.field==='documents' && ['pod','gr'].includes(s.choice)){
+                  await reload(e,true);
+                }else{report(message,e);upload.textContent='Retry upload';}
               }finally{transfer.remove();area.inert=false;close.disabled=false;}
             },'ds-primary');
             upload.disabled=true;
             input.onchange=()=>{operation=crypto.randomUUID();upload.disabled=input.files.length!==1;upload.textContent='Upload';};
             selected.append(el('p','',s.formats.join(', ').toUpperCase()+' · up to '+s.limit+' MB'),input,row(upload));
           };
-          picker.onchange=draw;draw();
+          if(picker)picker.onchange=draw;
+          draw();
         }
-        if(info.canConfirm){
+        if(info.canConfirm && !onlyReceipt){
           const confirm=btn(info.action,async()=>{await api(path+'/confirm',{});report(message,'Required documents confirmed.');},'ds-primary');
           confirm.disabled=!info.complete;area.append(confirm);
         }
-      }catch(e){report(message,e);area.append(btn('Refresh',()=>reload()));}
+      }catch(e){
+        if(own!==revision||signal?.aborted)return;
+        if(notify && code==='invoices')document.dispatchEvent(new CustomEvent('apex:document-change',{detail:{code,id}}));
+        report(message,note instanceof Error?note:e);
+        area.append(btn('Refresh',()=>reload(null,true)));
+      }
     }
     await reload();
   }
@@ -357,7 +411,7 @@
     const b=e.target.closest('[data-doc-group][data-doc-id]');
     if(!b)return;
     e.preventDefault();e.stopPropagation();
-    void attachments(b.dataset.docGroup,b.dataset.docId);
+    if(!b.disabled)void attachments(b.dataset.docGroup,b.dataset.docId,b.dataset.docScope);
   },true);
   if(page)void settings();
 })();

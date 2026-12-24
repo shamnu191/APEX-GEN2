@@ -3,6 +3,7 @@
 {% set payment_status = parent.get('payment_status') or values.get('payment_status') or ('PAID' if invoice.paid else 'PENDING') %}
 {% set payment_label = {'PAID':'Paid', 'PARTIAL':'Partially Paid', 'PENDING':'Unpaid'}.get(payment_status, payment_status) %}
 {% set receipt_status = parent.get('gr_status') or invoice.gr_status or 'NO' %}
+{% set direct = parent.get('operation_type') == 'direct_customers' %}
 {% set receipt_label = {'GR':'GR Received', 'POD':'POD Received', 'NO':'No GR / POD'}.get(receipt_status, receipt_status) %}
 <div class="invoice-quick-view" id="invoiceQuickView-{{ invoice.id }}" data-invoice-quick-view-content>
   <div class="invoice-quick-view-status">
@@ -22,15 +23,15 @@
       <div><span>Total Quantity</span><strong>{{ '{:,}'.format(total_qty) }}</strong></div>
       {% if not money_hidden %}<div><span>Total Value</span><strong>{{ '{:,.3f}'.format(total_value) }}</strong></div>{% endif %}
       <div id="invoiceQuickType-{{ invoice.id }}"><span>PO Type</span><strong>{{ parent.get('operation_label') or '—' }}</strong></div>
-      <div id="invoiceQuickReceipt-{{ invoice.id }}"><span>GR Status</span><strong>{{ receipt_label }}</strong></div>
+      <div id="invoiceQuickReceipt-{{ invoice.id }}"><span>{{ 'POD Status' if direct else 'GR Status' }}</span><strong>{{ ('POD Received' if receipt_status=='POD' else 'No POD' if receipt_status=='NO' else 'Check POD') if direct else receipt_label }}</strong></div>
       <div id="invoiceQuickPayment-{{ invoice.id }}"><span>Payment Status</span><strong>{{ payment_label }}</strong></div>
       {% set payment_date = parent.get('payment_date') or values.get('payment_date') or invoice.payment_date %}
       <div id="invoiceQuickPaymentDate-{{ invoice.id }}"><span>Payment Date</span><strong>{{ payment_date|upload_date if payment_date else '—' }}</strong></div>
-      <div id="invoiceQuickGRReference-{{ invoice.id }}"><span>NUPCO GR Number</span><strong class="mono">{{ values.get('nupco_gr_number') or parent.get('nupco_gr_number') or values.get('gr_number') or invoice.gr_number or '—' }}</strong></div>
+      {% if not direct %}<div id="invoiceQuickGRReference-{{ invoice.id }}"><span>NUPCO GR Number</span><strong class="mono">{{ values.get('nupco_gr_number') or parent.get('nupco_gr_number') or values.get('gr_number') or invoice.gr_number or '—' }}</strong></div>{% endif %}
       <div id="invoiceQuickInvoiceReference-{{ invoice.id }}"><span>NUPCO Invoice Number</span><strong class="mono">{{ values.get('nupco_invoice_number') or parent.get('nupco_invoice_number') or '—' }}</strong></div>
       {% for key, label in [('asn_number','ASN Number'),('proforma_number','Proforma Number'),('rgr_number','RGR Number'),('marketplace_reference','Marketplace Reference'),('hospital_portal_reference','Hospital Upload Reference'),('hospital_approval_reference','Hospital Approval Reference'),('payment_reference','Payment Reference')] %}
         {% set reference = values.get(key) or parent.get(key) %}
-        {% if reference %}<div id="invoiceQuickReference-{{ invoice.id }}-{{ key }}"><span>{{ label }}</span><strong class="mono" {% if key=='asn_number' %}data-current-invoice-asn="{{ invoice.id }}"{% endif %}>{{ reference }}</strong></div>{% endif %}
+        {% if reference and (not direct or key != 'rgr_number') %}<div id="invoiceQuickReference-{{ invoice.id }}-{{ key }}"><span>{{ label }}</span><strong class="mono" {% if key=='asn_number' %}data-current-invoice-asn="{{ invoice.id }}"{% endif %}>{{ reference }}</strong></div>{% endif %}
       {% endfor %}
       {% if invoice.sus_number %}<div><span>SUS</span><strong class="mono">{{ invoice.sus_number }}</strong></div>{% endif %}
       {% if active_invoice_remarks %}<div class="invoice-drawer-wide"><span>Remarks</span>{% for remark in active_invoice_remarks %}<article class="iv-remark" data-remark-id="{{ remark.id }}"><div class="iv-remark-head"><strong>{{ remark.actor_name }}</strong><time>{{ remark.created_display }}</time></div><p>{{ remark.text }}</p></article>{% endfor %}</div>{% endif %}

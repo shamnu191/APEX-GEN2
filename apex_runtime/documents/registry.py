@@ -42,6 +42,7 @@ class Module:
     fields: tuple
     action: str='Confirm documents'
     blueprints: tuple=()
+    resolve_for_reservation: object=None
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,16 @@ class Owner:
     edit: bool
     created: object=None
     upload: bool=True
+
+    def permits_type(self,field,choice):
+        return True
+
+    def permits_upload(self,field,choice):
+        return True
+
+    def filename_rule(self,field,choice):
+        """An optional record-specific rule, evaluated only when reserving a new file."""
+        return None
 
 
 def valid(key):

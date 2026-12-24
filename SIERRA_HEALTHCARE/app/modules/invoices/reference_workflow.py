@@ -149,7 +149,7 @@ def conflict_rules(values, sql=False):
         (both(either(f['asn'], f['rgr'], f['marketplace']), has('nupco_invoice_number'), negate(gr)), 'NUPCO Invoice requires its NUPCO GR reference.'),
         (both(f['marketplace'], has('nupco_invoice_number'), negate(v('final_submission_recorded', False))), 'NUPCO Invoice requires its canonical final-submission relationship.'),
         (both(f['hospital'], either(v('hospital_approval_status', 'PENDING') == 'APPROVED',v('hospital_approval_status', 'PENDING') == 'REJECTED'), negate(has('hospital_portal_reference'))), 'Hospital approval requires its Hospital Upload Reference.'),
-        (both(f['direct'], negate(non_direct), v('gr_status', 'NO') == 'GR'), 'Direct Customers requires POD rather than GR.'),
+        (both(f['direct'], negate(non_direct), v('gr_status', 'NO') == 'GR'), 'For Direct Customers, confirm the POD status using No or POD.'),
     ]
     received = either(v('paid', False), v('payment_status', 'PENDING') == 'PAID', v('payment_status', 'PENDING') == 'PARTIAL')
     rules.extend([

@@ -221,7 +221,7 @@ def identity():
 
 
 class _GraphItemNotFound(Problem):
-    """Exact Graph error, still an ordinary failure outside the isolation test."""
+    """Exact Graph error. Only explicit, corroborated absence checks may accept it."""
 
 
 def failure(status, payload=None):
@@ -291,16 +291,23 @@ class Graph:
             self.cache[key]=item
         return self.cache[key]
 
-    def children(self,key,*,observed=None):
+    def children(self,key,*,observed=None,strict=False):
         base=identifier(key)+'/children'
         url=base+'?$select=id,name,folder,parentReference,remoteItem&$top=200'
         for _ in range(250):
-            page,_=self.call('GET',url)
+            page,status=self.call('GET',url)
+            if strict:
+                required(status==200 and 'error' not in page and '@odata.deltaLink' not in page
+                         and ('@odata.nextLink' not in page or
+                              (isinstance(page['@odata.nextLink'],str) and page['@odata.nextLink'])),
+                         'Incomplete folder verification. Check access and retry.',409)
             required(isinstance(page.get('value'),list),'Cannot enumerate this folder.',502)
             if observed is not None:
                 # Include the entire page already received, without fetching another.
                 observed.update(o.get('id') for o in page['value'] if isinstance(o,dict))
             for obj in page['value']:
+                if strict:
+                    required(isinstance(obj,dict),'Invalid folder entry. Retry verification.',409)
                 yield obj
             after=page.get('@odata.nextLink')
             if not after:
@@ -482,7 +489,47 @@ class Graph:
     def content(self,item,sink):
         self.call('GET',identifier(item)+'/content',content=sink)
 
+    def removal_item(self,item):
+        """Only a precise missing-item response permits further absence checks."""
+        try:
+            obj,status=self.call('GET',identifier(item))
+        except _GraphItemNotFound:
+            return None
+        required(status==200 and obj.get('id')==item,
+                 'OneDrive did not confirm the original document identity. Retry later.',409)
+        return obj
+
+    def confirm_absence(self,folder,item,names):
+        """Read the original drive and folder again. Never infer success from DELETE alone."""
+        self.cache.clear()
+        self.anchor(self.top)
+        self.path(folder)
+        parent=self.folder(folder)
+        message='Removal unconfirmed. Check the original OneDrive folder and retry. The attachment slot is still reserved.'
+        if item:
+            required(self.removal_item(item) is None,message,409)
+        expected={name.casefold() for name in names}
+        for name in names:
+            try:
+                self.call('GET',identifier(folder)+':/'+quote(name,safe=''))
+            except _GraphItemNotFound:
+                continue
+            raise Problem('A file still occupies the original location. Review it before retrying. No replacement will be deleted.')
+        # An ID or path can be security trimmed. Also require a successful, complete
+        # enumeration of the original parent, including all continuation pages.
+        seen=set()
+        for child in self.children(folder,strict=True):
+            ref=child.get('parentReference') or {}
+            key=child.get('id')
+            required(key and key not in seen and ref.get('driveId')==self.drive and ref.get('id')==folder
+                     and isinstance(child.get('name'),str) and child['name']
+                     and key!=item and child['name'].casefold() not in expected,message,409)
+            seen.add(key)
+        count=parent['folder'].get('childCount')
+        required(count is None or count==len(seen),message,409)
+
     def remove(self,item,tag):
-        _,code=self.call('DELETE',identifier(item),headers={'If-Match':tag})
-        required(code==204,'OneDrive did not confirm removal. Review the document.')
+        required(tag,'Missing original document version. Review the document.',409)
+        data,code=self.call('DELETE',identifier(item),headers={'If-Match':tag})
+        required(code==204 and not data,'OneDrive did not confirm removal. Review the document.')
 

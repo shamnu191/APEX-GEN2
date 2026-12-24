@@ -1,6 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% block title %}{{ 'Invoice Full View' if invoice_detail_page else 'Operations · Invoicing' }} · {{ app_name }}{% endblock %}
-{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}?v=0304">{% endblock %}
+{% block extra_head %}{{ super() }}<link rel="stylesheet" href="{{ url_for('static',filename='css/aurora_workspaces.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/operations_invoicing.css') }}?v=0372">{% endblock %}
 {% from 'components/register_choices.html' import register_choice, choice_assets %}
 {% block content %}
 {{ choice_assets() }}
@@ -112,5 +112,6 @@
 <script id="invoiceOperationsConfig" type="application/json">{{ invoice_workspace_bootstrap|tojson }}</script>
 <script>window.INVOICE_LIST_CONFIG={{ {"userId":current_user.id|string,"excelPreviewUrl":url_for("invoices.excel_preview"),"excelSaveUrl":url_for("invoices.excel_save"),"excelErrorsUrl":url_for("invoices.excel_errors")} | tojson }};</script>
 <script src="{{ url_for('static',filename='js/invoices_list.js') }}" defer></script>
-<script src="{{ url_for('static',filename='js/operations_invoicing.js') }}?v=0304" defer></script>
+<script src="{{ url_for('static',filename='js/invoice_documents.js') }}?v=0372" defer></script>
+<script src="{{ url_for('static',filename='js/operations_invoicing.js') }}?v=0372" defer></script>
 {% endblock %}

@@ -29,6 +29,9 @@ REQUIRED = {
     'apex_runtime/documents/static/documents.js',
     'apex_runtime/documents/templates/documents/settings.html',
     'apex_runtime/documents/web.py',
+    'docs/RELEASE_0372.md',
+    'docs/RELEASE_0371.md',
+    'SIERRA_HEALTHCARE/app/static/js/invoice_documents.js',
     'docs/RELEASE_0370.md',
     'docs/RELEASE_0369.md',
     'SIERRA_HEALTHCARE/app/core/register_choices.py',
@@ -305,9 +308,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0370_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0372_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0370_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0372_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

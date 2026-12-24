@@ -107,7 +107,7 @@ def register(app, workspace):
             return jsonify(ok=True)
         required(op in ("preview","download") and request.method=="GET","Choose a file action.",405)
         stream,row=service.download(g.document_user,code,pk,fid,op)
-        response=send_file(stream,download_name=row["original"],mimetype=row["media"],
+        response=send_file(stream,download_name=row["download_name"],mimetype=row["media"],
                            as_attachment=op=="download",conditional=False,etag=False)
         response.headers["Content-Security-Policy"]="sandbox; default-src 'none'; frame-ancestors 'self'"
         response.content_length=row["bytes"]

@@ -1,4 +1,12 @@
-# APEX GEN2 0370 · OneDrive production verification
+# APEX GEN2 0372 · Invoice status and OneDrive documents
+
+See the [0372 release notes](docs/RELEASE_0372.md) for the revised invoice controls, administrator recovery steps and test coverage. Deploy with the existing Stage 2 App Spec and PRE_DEPLOY job. Keep the current OneDrive approval, environment bindings and folder mappings. No database migration or new setting is required.
+
+## Previous release · 0371 · Sierra Healthcare invoice documents
+
+See [invoice uploads and verification results](docs/RELEASE_0371.md). Deploy with the existing Stage 2 App Spec and PRE_DEPLOY job. Retain the current OneDrive settings, permissions, database bindings and destination mappings. No migration or new environment variable is needed.
+
+## Previous release · 0370 · OneDrive production verification
 
 See [production verification and local test results](docs/RELEASE_0370.md). Use the existing Stage 2 App Spec and PRE_DEPLOY job. This release keeps the current database schemas, application permissions and OneDrive configuration. Reopen Document Storage Settings to use the new folder confirmation.
 
