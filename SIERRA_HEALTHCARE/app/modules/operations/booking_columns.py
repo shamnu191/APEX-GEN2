@@ -20,7 +20,7 @@ BOOKING_TABLE_COLUMNS: tuple[BookingColumn, ...] = (
     BookingColumn("operations_id", "Operations ID", False, numeric=True, filter_type="number", width_px=120),
     BookingColumn("po_number", "PO Number", True, width_px=145),
     BookingColumn("line_number", "Line Number", True, width_px=110),
-    BookingColumn("nupco_code", "NUPCO Code", False, width_px=135),
+    BookingColumn("nupco_code", "NUPCO Trade Code", False, width_px=135),
     BookingColumn("item_code", "Item Code", False, width_px=130),
     BookingColumn("product_name", "Product Name", True, width_px=290),
     BookingColumn("area", "Area", True, width_px=140),

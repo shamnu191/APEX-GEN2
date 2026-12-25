@@ -69,7 +69,7 @@ LEGACY_REQUIRED_HEADERS = [
     "Rack",
     "Location Quantity",
 ]
-ITEM_SELECTOR_MODES = {"Item Code", "NUPCO Code", "Item Name"}
+ITEM_SELECTOR_MODES = {"Item Code", "NUPCO Code", "NUPCO Trade Code", "Item Name"}
 
 
 class InventoryValidationError(ValueError):
@@ -94,6 +94,8 @@ class ImportRow:
     nupco_code: str = ""
     item_name: str = ""
     location: str = ""
+    matched_item: str = ""
+    matched_location: str = ""
     errors: tuple[str, ...] = ()
 
     @property
@@ -119,6 +121,8 @@ class ImportRow:
             "location_qty": self.location_qty,
             "legacy_received_qty": self.legacy_received_qty,
             "errors": list(self.errors),
+            **({"matched_item": self.matched_item, "matched_location": self.matched_location}
+               if self.matched_item or self.matched_location else {}),
         }
 
 
@@ -395,6 +399,7 @@ def normalize_allocations(
     *,
     received_qty: int,
     existing_location_ids: set[int] | None = None,
+    _locked_locations: dict[int, Location] | None = None,
 ) -> list[NormalizedAllocation]:
     raw_rows = list(allocations or [])
     if not raw_rows:
@@ -419,7 +424,7 @@ def normalize_allocations(
         quantity = _parse_integer_quantity(row.get("quantity"), f"Storage allocation row {index} quantity")
         parsed.append((location_id, quantity))
 
-    locations = _load_locations({location_id for location_id, _ in parsed})
+    locations = _locked_locations if _locked_locations is not None else _load_locations({location_id for location_id, _ in parsed})
     normalized: list[NormalizedAllocation] = []
     for location_id, quantity in parsed:
         location = locations.get(location_id)
@@ -492,18 +497,24 @@ def create_receipt_in_transaction(
         require_active_item=require_active_item, sfda_status=sfda_status)
 
 
-def normalize_expired_return_values(*, batch, received_qty, mfg_date, exp_date):
-    """Explicit expired-customer-return boundary. Ordinary receiving stays unchanged."""
+def _expired_values(*, batch, received_qty, mfg_date, exp_date, _import=False):
+    """Value validation only. No return or posting is created here."""
     batch_value = str(batch or "").strip()
     if not batch_value or len(batch_value) > 128 or any(ord(c) < 32 for c in batch_value):
         raise InventoryValidationError("Batch is required and must be at most 128 characters.")
     qty = _parse_qty(received_qty)
     mfg, exp = _parse_date(mfg_date, "MFG Date"), _parse_date(exp_date, "EXP Date")
-    if exp >= business_today():
+    if _import:
+        _expired_import_dates(mfg, exp)
+    elif exp >= business_today():
         raise InventoryValidationError("Only expired stock can be received here. Use the normal return workflow for unexpired stock.")
     if exp <= mfg:
         raise InventoryValidationError("EXP Date must be after MFG Date.")
     return {"batch": batch_value, "received_qty": qty, "mfg_date": mfg, "exp_date": exp}
+
+
+def normalize_expired_return_values(*, batch, received_qty, mfg_date, exp_date):
+    return _expired_values(batch=batch, received_qty=received_qty, mfg_date=mfg_date, exp_date=exp_date)
 
 
 def create_expired_return_receipt_in_transaction(*, actor_id, item_id, allocations, batch, received_qty, mfg_date, exp_date):
@@ -2569,7 +2580,7 @@ def _item_candidates_for_import(raw: list[dict]) -> list[Item]:
         selected = row.get("select_item", "")
         if mode == "Item Code" and selected:
             codes.add(selected)
-        elif mode == "NUPCO Code" and selected:
+        elif mode in ("NUPCO Code","NUPCO Trade Code") and selected:
             nupcos.add(selected)
         elif mode == "Item Name" and selected:
             names.add(selected)
@@ -2577,7 +2588,7 @@ def _item_candidates_for_import(raw: list[dict]) -> list[Item]:
     if codes:
         conditions.append(Item.item_code.in_(codes))
     if nupcos:
-        conditions.append(Item.nupco_code.in_(nupcos))
+        conditions.append(Item.nupco_code.in_(nupcos) | Item.nupco_shared_code.in_(nupcos))
     if names:
         conditions.append(Item.item_name.in_(names))
     if not conditions:
@@ -2585,13 +2596,49 @@ def _item_candidates_for_import(raw: list[dict]) -> list[Item]:
     return list(db.session.execute(select(Item).where(or_(*conditions))).scalars())
 
 
-def validate_import_file(path: Path) -> ImportPreview:
+def _expired_import_dates(mfg, exp):
+    if mfg >= exp:
+        raise InventoryValidationError("MFG Date must be earlier than EXP Date.")
+    if exp >= business_today():
+        raise InventoryValidationError("EXP Date must be before today in Saudi Arabia. Today and future dates cannot be imported as expired.")
+
+
+def _repeat_errors(rows):
+    """Compare exact physical positions, including old cleared receipts, in one read."""
+    lot, pos = InventoryReceipt, InventoryReceiptLocation
+    keys = {r.excel_row: (int(r.matched_item), r.batch.strip().casefold(),
+                          r.mfg_date, r.exp_date, int(r.matched_location))
+            for r in rows if r.valid and r.matched_item and r.matched_location}
+    if not keys:
+        return {}
+    result = db.session.execute(select(lot.item_id, lot.batch, lot.mfg_date, lot.exp_date,
+        pos.location_id, lot.inventory_ref).join(pos, pos.receipt_id == lot.id).where(
+        lot.item_id.in_({k[0] for k in keys.values()}),
+        lot.exp_date.in_({date.fromisoformat(k[3]) for k in keys.values()}),
+        pos.location_id.in_({k[-1] for k in keys.values()})))
+    saved = {(i, b.strip().casefold(), m.isoformat(), e.isoformat(), loc): ref
+             for i, b, m, e, loc, ref in result if b and m and e}
+    seen, errors = {}, {}
+    for number, key in keys.items():
+        if key in saved:
+            errors[number] = f"Possible repeat of receipt {saved[key]}. This item, batch, dates and location are already recorded."
+        elif key in seen:
+            errors[number] = f"Duplicate stock position from Excel row {seen[key]}."
+        else:
+            seen[key] = number
+    return errors
+
+
+def validate_import_file(path: Path, *, expired=False) -> ImportPreview:
     wb = load_workbook(path, read_only=True, data_only=True)
     try:
         ws = wb.active
         rows_iter = ws.iter_rows(values_only=True)
         first = next(rows_iter, None)
         headers = [_text(v) for v in (first or [])]
+        two_codes = len(headers) >= 4 and headers[3] == 'NUPCO Trade Code'
+        if two_codes:
+            headers[3] = 'NUPCO Code'
         new_format = [quantity_header_key(h) for h in headers[:len(REQUIRED_HEADERS)]] == [quantity_header_key(h) for h in REQUIRED_HEADERS]
         previous_dynamic_format = [quantity_header_key(h) for h in headers[:len(PREVIOUS_DYNAMIC_HEADERS)]] == [quantity_header_key(h) for h in PREVIOUS_DYNAMIC_HEADERS]
         legacy_dynamic_format = [quantity_header_key(h) for h in headers[:len(LEGACY_DYNAMIC_HEADERS)]] == [quantity_header_key(h) for h in LEGACY_DYNAMIC_HEADERS]
@@ -2666,7 +2713,10 @@ def validate_import_file(path: Path) -> ImportPreview:
 
     item_rows = _item_candidates_for_import(raw)
     items_by_code = {item.item_code: item for item in item_rows}
-    items_by_nupco = {item.nupco_code: item for item in item_rows}
+    items_by_nupco = {}
+    for product in item_rows:
+        for code in {product.nupco_code,product.nupco_shared_code} - {None,''}:
+            items_by_nupco.setdefault(code,[]).append(product)
     items_by_name: dict[str, list[Item]] = defaultdict(list)
     for item in item_rows:
         items_by_name[item.item_name.casefold()].append(item)
@@ -2682,7 +2732,8 @@ def validate_import_file(path: Path) -> ImportPreview:
         location_conditions.append(Location.rack.in_(racks))
     if root_locations:
         location_conditions.append(Location.main_location.in_(root_locations))
-    location_rows = list(db.session.execute(select(Location).where(or_(*location_conditions))).scalars()) if location_conditions else []
+    location_rows = list(db.session.execute(select(Location).options(selectinload(Location.warehouse))
+        .where(or_(*location_conditions))).scalars()) if location_conditions else []
     locations_by_rack: dict[str, list[Location]] = defaultdict(list)
     locations_by_display: dict[str, list[Location]] = defaultdict(list)
     for location in location_rows:
@@ -2698,13 +2749,19 @@ def validate_import_file(path: Path) -> ImportPreview:
             mode = entry["select_item_by"]
             selected = entry["select_item"]
             if mode not in ITEM_SELECTOR_MODES:
-                errors.append("Select Item By must be Item Code, NUPCO Code, or Item Name.")
+                errors.append("Select Item By must be Item Code, NUPCO Code, NUPCO Trade Code or Item Name.")
             if not selected:
                 errors.append("Select Item is required.")
             elif mode == "Item Code":
                 item = items_by_code.get(selected)
-            elif mode == "NUPCO Code":
-                item = items_by_nupco.get(selected)
+            elif mode in ("NUPCO Code","NUPCO Trade Code"):
+                shared = two_codes and mode == "NUPCO Code"
+                matches=[p for p in items_by_nupco.get(selected,[])
+                         if selected == (p.nupco_shared_code if shared else p.nupco_code)]
+                if len(matches)>1:
+                    errors.append("NUPCO Code matches multiple items. Choose Item Code or use the unique Trade Code.")
+                elif matches:
+                    item=matches[0]
             elif mode == "Item Name":
                 matches = items_by_name.get(selected.casefold(), [])
                 if len(matches) == 1:
@@ -2767,7 +2824,10 @@ def validate_import_file(path: Path) -> ImportPreview:
             errors.append(str(exc)); exp_text = _text(entry["exp_date_raw"]); exp = None
         if mfg and exp:
             try:
-                _validate_business_dates(mfg, exp)
+                if expired:
+                    _expired_import_dates(mfg, exp)
+                else:
+                    _validate_business_dates(mfg, exp)
             except InventoryValidationError as exc:
                 errors.append(str(exc))
 
@@ -2805,6 +2865,14 @@ def validate_import_file(path: Path) -> ImportPreview:
             location_label = _location_display(location)
             if not location.is_active:
                 errors.append(f'Location "{location_label}" is no longer active.')
+            if expired and (not location.warehouse or not location.warehouse.is_active):
+                errors.append(f'Location "{location_label}" needs a current warehouse.')
+            if expired and location.location_kind == LOCATION_KIND_AISLE:
+                from SIERRA_HEALTHCARE.app.modules.warehouse_map.aisle_locations import require_eligible_aisle
+                try:
+                    require_eligible_aisle(location, InventoryValidationError)
+                except InventoryValidationError as exc:
+                    errors.append(str(exc))
             if str(location.rack or "").strip() and not str(location.level or "").strip():
                 errors.append(f'Location "{location_label}" has no Level assigned and cannot receive new stock.')
             main_location = location.main_location
@@ -2825,6 +2893,8 @@ def validate_import_file(path: Path) -> ImportPreview:
             nupco_code=nupco_code, item_name=item_name,
             batch=entry["batch"], received_qty="", mfg_date=mfg_text, exp_date=exp_text,
             main_location=main_location, rack=rack, location=location_label, location_qty=location_qty_text,
+            matched_item=str(item.id) if expired and item else "",
+            matched_location=str(location.id) if expired and location else "",
             legacy_received_qty=legacy_qty_text,
             errors=tuple(dict.fromkeys(errors)),
         ))
@@ -2892,10 +2962,20 @@ def validate_import_file(path: Path) -> ImportPreview:
                 errors=tuple(dict.fromkeys((*row.errors, *group_errors))),
             )
 
+    if expired:
+        repeats = _repeat_errors(normalized_rows)
+        for index, row in enumerate(normalized_rows):
+            errors = list(row.errors)
+            if row.excel_row in repeats:
+                errors.append(repeats[row.excel_row])
+            if row.received_qty and int(row.received_qty) > 9223372036854775807:
+                errors.append("Receipt total exceeds the maximum quantity.")
+            normalized_rows[index] = replace(row, errors=tuple(
+                f"Excel row {row.excel_row} — {message}" for message in errors))
     return ImportPreview(tuple(normalized_rows))
 
 
-def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[InventoryReceipt]:
+def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None, expired_token=None) -> list[InventoryReceipt]:
     rows = list(rows)
     if not rows:
         raise InventoryValidationError("There are no valid Inventory receipts to import.")
@@ -2908,9 +2988,20 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
         grouped[group].append(row)
 
     item_codes = {str(rows_for_group[0].get("item_code") or "").strip() for rows_for_group in grouped.values()}
-    items_by_code = {
-        item.item_code: item for item in db.session.execute(select(Item).where(Item.item_code.in_(item_codes))).scalars()
-    }
+    item_query = select(Item).where(Item.item_code.in_(item_codes))
+    if expired_token:
+        # A committed claim survives a lost response or subsequent stock correction.
+        # Lock the affected masters in a consistent order across different previews.
+        from hashlib import sha256
+        from sqlalchemy import text
+        claim = db.session.scalar(text("""
+            INSERT INTO hc_expired_imports (token_hash, actor_id, posted_at)
+            VALUES (:token, :actor, clock_timestamp()) ON CONFLICT (token_hash) DO NOTHING RETURNING id
+        """), {"token": sha256(expired_token.encode()).hexdigest(), "actor": actor_id})
+        if not claim:
+            raise InventoryValidationError("This expired upload has already been posted. No quantities were added.")
+        item_query = item_query.order_by(Item.id).with_for_update().execution_options(populate_existing=True)
+    items_by_code = {item.item_code: item for item in db.session.scalars(item_query)}
 
     location_labels = {str(row.get("location") or "").strip() for row in rows if str(row.get("location") or "").strip()}
     racks = {_rack_from_location_display(label) for label in location_labels}
@@ -2922,7 +3013,19 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
         location_conditions.append(Location.rack.in_(racks))
     if root_locations:
         location_conditions.append(Location.main_location.in_(root_locations))
-    location_rows = list(db.session.execute(select(Location).where(or_(*location_conditions))).scalars()) if location_conditions else []
+    location_query = select(Location).where(or_(*location_conditions)) if location_conditions else None
+    if expired_token:
+        if location_query is None:
+            raise InventoryValidationError("Missing upload locations.")
+        # Lock once per workbook, rather than upgrading shared locks per receipt.
+        location_query = (location_query.options(selectinload(Location.warehouse))
+                          .order_by(Location.id).with_for_update(of=Location).execution_options(populate_existing=True))
+        repeats = _repeat_errors(ImportRow(**row) for row in rows)
+        if repeats:
+            number = next(iter(repeats))
+            raise InventoryValidationError(f"Excel row {number} — {repeats[number]}")
+    location_rows = list(db.session.scalars(location_query)) if location_query is not None else []
+    locked_locations = {loc.id: loc for loc in location_rows} if expired_token else None
     locations_by_display: dict[str, list[Location]] = defaultdict(list)
     locations_by_rack: dict[str, list[Location]] = defaultdict(list)
     for location in location_rows:
@@ -2948,10 +3051,18 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
         if expected_name and expected_name.casefold() != item.item_name.casefold():
             raise InventoryValidationError(f"Inventory receipt {group}: Item identifiers no longer match the same Item Master record.")
 
-        values = normalize_receipt_values(
-            batch=first.get("batch"), received_qty=first.get("received_qty"),
-            mfg_date=first.get("mfg_date"), exp_date=first.get("exp_date"),
-        )
+        if expired_token:
+            try:
+                values = _expired_values(
+                    batch=first["batch"], received_qty=first["received_qty"],
+                    mfg_date=first["mfg_date"], exp_date=first["exp_date"], _import=True)
+            except InventoryValidationError as exc:
+                raise InventoryValidationError(f"Excel row {first['excel_row']} — {exc}") from None
+        else:
+            values = normalize_receipt_values(
+                batch=first.get("batch"), received_qty=first.get("received_qty"),
+                mfg_date=first.get("mfg_date"), exp_date=first.get("exp_date"),
+            )
         allocation_payload: list[dict] = []
         seen_location_ids: set[int] = set()
         for row in group_rows:
@@ -2973,12 +3084,22 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
                 raise InventoryValidationError(f'Location "{_location_display(location)}" is no longer active.')
             if str(location.rack or "").strip() and not str(location.level or "").strip():
                 raise InventoryValidationError(f'Location "{_location_display(location)}" is no longer valid for a new allocation.')
+            if expired_token and (str(item.id) != row.get("matched_item")
+                                  or str(location.id) != row.get("matched_location")
+                                  or not location.warehouse or not location.warehouse.is_active):
+                raise InventoryValidationError(f"Excel row {row['excel_row']} — item or location changed. Preview again.")
             if location.id in seen_location_ids:
                 raise InventoryValidationError(f"Inventory receipt {group} contains duplicate Location {_location_display(location)}.")
             seen_location_ids.add(location.id)
             allocation_payload.append({"location_id": location.id, "quantity": row.get("location_qty")})
 
-        normalized_allocations = normalize_allocations(allocation_payload, received_qty=values["received_qty"])
+        try:
+            normalized_allocations = normalize_allocations(allocation_payload, received_qty=values["received_qty"],
+                                                        _locked_locations=locked_locations)
+        except InventoryValidationError as exc:
+            if expired_token:
+                raise InventoryValidationError(f"Excel row {first['excel_row']} — {exc}") from None
+            raise
         normalized_groups.append((values, item, normalized_allocations, group))
 
     refs = reserve_serial_references("INT", len(normalized_groups), pad=6)
@@ -3001,6 +3122,13 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
                     quantity=allocation.quantity,
                 ))
             db.session.flush()
+            if expired_token:
+                record_stock_activity(receipt=receipt, activity_type="RECEIVED",
+                    reason="Expired stock imported from Excel", actor_id=actor_id,
+                    old_quantity=0, new_quantity=receipt.received_qty,
+                    quantity_in=receipt.received_qty,
+                    metadata={"expired_import_id": claim, "source_type": "DIRECT",
+                              "allocations": _allocation_metadata(allocations)})
             add_audit_event(
                 module="inventory",
                 action="inventory_receipt_imported",
@@ -3010,6 +3138,8 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None) -> list[Inv
                 reference=receipt.inventory_ref,
                 metadata={
                     "import_receipt_block": group,
+                    **({"expired_import_id": claim, "excel_rows": [r["excel_row"] for r in grouped[group]]}
+                       if expired_token else {}),
                     "item_id": item.id,
                     "item_code": item.item_code,
                     "batch": receipt.batch,

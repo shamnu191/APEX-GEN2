@@ -176,20 +176,20 @@ def delivery_request_statement(
                 OperationsOrderLine.med_rep.ilike(pattern),
                 OperationsOrderLine.supervisor.ilike(pattern),
                 OperationsOrderLine.item.has(or_(
-                    Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)
+                    Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))
                 )),
             ))
         )
         legacy_line_match = DeliveryRequest.lines.any(
             DeliveryRequestLine.source_order_line.has(
                 PurchaseOrderLine.item.has(or_(
-                    Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)
+                    Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))
                 ))
             )
         )
         private_item_match = DeliveryRequest.lines.any(
             DeliveryRequestLine.item.has(or_(
-                Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)
+                Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))
             ))
         )
         stmt = stmt.where(or_(
@@ -379,12 +379,12 @@ def operations_delivery_request_statement(
                 OperationsOrderLine.supervisor.ilike(pattern),
                 Item.item_code.ilike(pattern),
                 Item.item_name.ilike(pattern),
-                Item.nupco_code.ilike(pattern),
+                (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             ),
         )
         private_item_match = DeliveryRequest.lines.any(
             DeliveryRequestLine.item.has(or_(
-                Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)
+                Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))
             ))
         )
         stmt = stmt.where(or_(

@@ -140,7 +140,7 @@ def stock_details_statement(location_id: int, search_text: str | None = None, *,
             (func.upper(func.btrim(Item.item_name)) == exact, 0),
             (or_(
                 Item.item_code.ilike(pattern, escape="\\"),
-                Item.nupco_code.ilike(pattern, escape="\\"),
+                (Item.nupco_code.ilike(pattern, escape="\\") | Item.nupco_shared_code.ilike(pattern, escape="\\")),
                 Item.item_name.ilike(pattern, escape="\\"),
                 InventoryReceipt.batch.ilike(pattern, escape="\\"),
             ), 1),
@@ -169,7 +169,7 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int | 
     )
     stock_match = or_(
         Item.item_code.ilike(pattern, escape="\\"),
-        Item.nupco_code.ilike(pattern, escape="\\"),
+        (Item.nupco_code.ilike(pattern, escape="\\") | Item.nupco_shared_code.ilike(pattern, escape="\\")),
         Item.item_name.ilike(pattern, escape="\\"),
         InventoryReceipt.batch.ilike(pattern, escape="\\"),
     )

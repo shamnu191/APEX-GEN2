@@ -69,6 +69,7 @@ SEARCH_FIELDS = (
     OperationsOrderLine.product_description,
     Item.item_code,
     Item.nupco_code,
+    Item.nupco_shared_code,
     Item.item_name,
     OperationsOrderLine.hospital,
     OperationsOrderLine.delivery_location,

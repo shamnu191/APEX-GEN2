@@ -1,0 +1,8 @@
+{% for key,title,maxlen in [('pack_size','Pack Size',100),('product_net_weight','Product Net Weight',25),('stock_uom','UOM',0),('barcode','Barcode',128),('sfda','SFDA',160),('shelf_life_days','Shelf Life (days)',10)] %}
+{% if key=='stock_uom' %}{% include 'items/_stock.html' %}{% else %}
+<label class="{{ 'detail-field' if modal else 'field' }}"><span>{{title}}</span>
+<input type="text" name="{{key}}" id="itemMaster-{{key}}" data-item-detail maxlength="{{maxlen}}" autocomplete="off"
+{% if key=='product_net_weight' %}inputmode="decimal"{% elif key=='shelf_life_days' %}inputmode="numeric" pattern="[0-9]+"{% endif %}
+{% if modal %}readonly{% else %}value="{{request.form.get(key,'')}}"{% endif %}></label>
+{% endif %}
+{% endfor %}

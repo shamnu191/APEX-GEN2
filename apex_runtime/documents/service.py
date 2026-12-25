@@ -51,14 +51,72 @@ def signer():
     return URLSafeTimedSerializer(current_app.secret_key,salt='apex-doc-admin-v1')
 
 
-def public_file(actor,row,owner,policy):
+# A page hosting a picker does not own its files. Check the canonical owner
+# in addition to the record resolver, including any row and field restrictions.
+REMOVAL_OWNERS = {
+    'healthcare': {
+        'invoices': ('invoices.list_invoices',),
+        'products': ('items.list_items',),
+        'receipts': ('warehouse_receipts.list_receipts',),
+        'shipments': ('shipments.upcoming_shipments',),
+        'purchases': ('procurement.purchase_orders',),
+        'sales_po': ('operations.order_tracking',),
+        'letters': ('guarantee_letters.index',),
+        'asn': ('asn_booking.index',),
+        'delivery': ('delivery_requests.list_requests', 'delivery_requests.operations_requests'),
+        # The evidence resolver checks the receipt, damage report or direct issue separately.
+        'physical': ('warehouse_receipts.list_receipts', 'damage_reports.list_reports', 'damage_samples.index'),
+    },
+    'life': {
+        'work': ('factory.order_requests', 'factory.confirmed_orders'),
+        'requirement': ('flow.materials',),
+        'load': ('flow.shipping',),
+    },
+}
+
+
+def can_remove(actor, code, row, owner, policy):
+    if not allow('view',actor,owner,policy) or not owner.permits_type(row['field'],row['choice']):
+        return False
+    if actor.admin:
+        return True
+    # Unfinished uploads and exceptional missing-file recovery remain administrative.
+    if row['state'] not in ('active', 'delete_pending', 'deleting') or not row['item'] or not row['etag']:
+        return False
+    if not owner.permits_removal(row['field'],row['choice']):
+        return False
+    from ..submodule_access import submodule_permissions
+    for key in REMOVAL_OWNERS[actor.workspace].get(code, ()):
+        grant = submodule_permissions(current_user, actor.workspace, key)
+        if grant['view'] and grant['edit']:
+            return True
+    return False
+
+
+def removal_proof(actor,code,pk,row):
+    # Bind the confirmation to both permanent identities and the exact stored object.
+    from .registry import enc
+    bound = [actor.workspace, actor.id, code, pk, *[row[k] for k in (
+        'owner_id','field','choice','type_id','id','state','modified','drive','folder',
+        'item','etag','digest','original','stored','label','reference')]]
+    return hashlib.sha256(enc(bound).encode()).hexdigest()
+
+
+def removal_signer():
+    return URLSafeTimedSerializer(current_app.secret_key,salt='apex-doc-removal-v1')
+
+
+def public_file(actor,row,owner,policy,*,code,pk):
     active=row['state']=='active'
+    busy=bool(row['expires'] and row['expires']>now())
+    remove=not busy and can_remove(actor,code,row,owner,policy)
     name=row['stored'] if owner.filename_rule(row['field'],row['choice']) else row['original']
     return dict(id=str(row['id']),name=name,stored=row['stored'],size=row['bytes'],
                 reference=row['reference'],type=row['label'],status=row['state'],message=row['detail'],
                 preview=active and allow('preview',actor,owner,policy),
                 download=active and allow('download',actor,owner,policy),
-                busy=bool(row['expires'] and row['expires']>now()),
+                busy=busy,remove=remove,
+                removal_token=removal_signer().dumps(removal_proof(actor,code,pk,row)) if remove else None,
                 admin=signer().dumps(token_for(actor,row)) if actor.admin else None)
 
 
@@ -69,7 +127,10 @@ def listing(actor,code,pk,confirm=False):
     # Exactly one joined read for all slots on the requested record.
     result=rows(db(),"""SELECT t.id tid,t.policy,t.code choice,t.title caption,t.enabled,t.required_since,
         t.folder destination,t.custom,t.registered AND f.registered AND m.registered effective,
-        f.code field,f.title field_label,m.base_id,m.kind,a.*
+        f.code field,f.title field_label,m.base_id,m.kind,a.*,
+        CASE WHEN (m.code IN ('products','physical') OR t.required_since IS NOT NULL) AND a.id IS NULL THEN EXISTS(
+          SELECT 1 FROM apex_doc_files past WHERE past.owner_id=o.id AND past.type_id=t.id
+          AND past.live IS NULL AND past.state IN ('removed','deleted','missing_verified')) ELSE false END removed
         FROM apex_doc_modules m JOIN apex_doc_fields f ON m.id=f.module_id
         JOIN apex_doc_types t ON t.field_id=f.id
         LEFT JOIN apex_doc_owners o ON o.module_id=m.id AND o.record_id=:pk
@@ -93,14 +154,15 @@ def listing(actor,code,pk,confirm=False):
             upload=bool(not r['id'] and r['enabled'] and r['effective'] and configured and
                         status['active'] and owner.permits_upload(r['field'],r['choice']) and
                         allow('upload',actor,owner,policy)),
-            file=public_file(actor,r,owner,policy) if r['id'] else None))
+            removed=r['removed'],file=public_file(actor,r,owner,policy,code=code,pk=pk) if r['id'] else None))
     if confirm:
         required(owner.edit and module.action=='Confirm documents')
         required(not missing,'Complete the required documents before confirmation.')
         audit(db(),actor.id,'documents_confirmed',code,pk,after=dict(reference=owner.ref,
               documents=[str(r['id']) for r in result if r['state']=='active']))
         db().commit()
-    return dict(reference=owner.ref,slots=out,active=status['active'],action=module.action,
+    display_ref = getattr(owner, 'business_ref', None)
+    return dict(reference=(display_ref+' · '+owner.ref if display_ref else owner.ref),slots=out,active=status['active'],action=module.action,
                 canConfirm=bool(owner.edit and module.action=='Confirm documents' and
                                 any(s['required'] for s in out)),complete=not missing)
 
@@ -201,17 +263,22 @@ def file_for(actor,code,pk,file_id,*,lock=False):
          JOIN apex_doc_owners o ON a.owner_id=o.id JOIN apex_doc_modules m ON m.id=o.module_id
          JOIN apex_doc_types t ON a.type_id=t.id JOIN apex_doc_fields f ON f.id=t.field_id AND f.module_id=m.id
          WHERE a.id=:id AND a.live=1 AND m.code=:code AND o.record_id=:pk"""+
-            (' FOR UPDATE OF a' if lock else ''),id=identity(file_id),code=code,pk=pk)
+            (' FOR UPDATE OF a FOR SHARE OF m, f, t' if lock else ''),id=identity(file_id),code=code,pk=pk)
     required(row and row['kind']==module.table and row[module.table+'_id']==pk,
              'No matching attachment in this workspace.',404)
     required(owner.permits_type(row['field'],row['choice']),'This document type is unavailable for this record.')
     access('view',actor,owner,row['policy'])
+    row.update(document_group=code,record_id=pk)
     return owner,row
 
 
 def record(c,actor,row,action,**extra):
     metadata={k:row.get(k) for k in ('reference','label','original','stored','drive','item','owner_id',
                   'type_id','state','actor_id','started','modified','detail','digest','folder')}
+    if row.get('document_group'):
+        metadata.update(workspace=actor.workspace, performed_by=actor.id,
+            document_group=row['document_group'], record_id=row['record_id'],
+            field=row['field'], choice=row['choice'], outcome=action)
     metadata.update(extra)
     audit(c,actor.id,action,'file',row['id'],after=metadata)
 
@@ -220,7 +287,7 @@ def transition(actor,row,state,*,detail=None,release=False,action=None):
     pk=row['id']
     required(row['kind'] in {m.table for m in discover(actor.workspace).values()})
     unlink=', '+row['kind']+'_id=NULL' if release else ''
-    # A timed-out administrator operation must not finish a later retry.
+    # A timed-out document operation must not finish a later retry.
     claim=' AND modified=:claim' if 'claim' in row else ''
     updated=one(db(),"""UPDATE apex_doc_files SET state=:status,modified=clock_timestamp(),detail=:detail,
                 live=:occupied,item=:item,etag=:tag,expires=NULL"""+unlink+"""
@@ -228,6 +295,8 @@ def transition(actor,row,state,*,detail=None,release=False,action=None):
                 pk=pk,claim=row.get('claim'),lease=row['lease'],prior=row['state'],status=state,item=row.get('item'),
                 tag=row.get('etag'),occupied=None if release else 1,detail=detail)
     required(updated,'Document operation changed. Refresh attachments.')
+    if row.get('document_group'):
+        updated.update({k:row[k] for k in ('document_group','record_id','field','choice')})
     record(db(),actor,updated,action or state,prior=row['state'])
     db().commit()
 
@@ -328,6 +397,8 @@ def upload(actor,code,pk,tid):
         raise Problem('A unique document request is required.',400) from None
     _,_,t=slot(actor,code,pk,tid)
     validate_name(name,media,size,t['policy'])
+    if code=='products' and t['field']=='photo':
+        required(media in ('image/jpeg','image/png'),'Choose a JPG or PNG product photo.',400)
     db().rollback()
     digest=hashlib.sha256()
     with tempfile.SpooledTemporaryFile(max_size=262144,mode='w+b') as stream:
@@ -401,18 +472,26 @@ def download(actor,code,pk,fid,action):
         raise
 
 
-def admin_operation(actor,code,pk,fid,op,confirmation):
-    required(actor.admin,'Only a workspace administrator may remove or recover documents.')
+def file_operation(actor,code,pk,fid,op,confirmation):
+    required(op in ('remove','recover','missing'), 'Invalid document action.',400)
+    required(op=='remove' or actor.admin,'Only a workspace administrator may recover documents.')
+    required(isinstance(confirmation,str) and 0<len(confirmation)<=2048,
+             'Reopen the document and confirm this action again.',403)
     owner,row=file_for(actor,code,pk,fid,lock=True)
+    if op=='remove':
+        required(can_remove(actor,code,row,owner,row['policy']),
+                 'Removal requires Edit access to this record and document.')
+        verifier, expected=removal_signer(), removal_proof(actor,code,pk,row)
+    else:
+        verifier, expected=signer(), token_for(actor,row)
     try:
-        proof=signer().loads(confirmation or '',max_age=600)
+        proof=verifier.loads(confirmation,max_age=600)
     except BadData:
         raise Problem('Reopen the document and confirm this action again.') from None
-    required(proof==token_for(actor,row),'The document changed. Confirm again.')
+    required(proof==expected,'The document changed. Confirm again.',409)
     required(not row['expires'] or row['expires']<=now(),'This document has a transfer in progress.')
     pending=row['state'].startswith('upload')
-    required(op in ('remove','recover','missing') and
-             (op!='recover' or pending),'Select a valid recovery operation.',400)
+    required(op!='recover' or pending,'Select a valid recovery operation.',400)
     service=provider(actor,anchor=False)
     required(row['drive']==service.drive,'Restore access to the original drive before recovery.')
     working='uploading' if pending else 'deleting'

@@ -188,26 +188,34 @@ def stock(user, receipt_id, *, lock=False):
     """Return live, authorized positive positions on one exact receipt."""
     if lock:
         lock_receipt(receipt_id)
+    return stock_set(user, [receipt_id], lock=lock).get(receipt_id, (None, None, {}))
+
+
+def stock_set(user, receipt_ids, *, lock=False, picker=False):
+    """Exact same eligibility and snapshot math for a page or a locked request."""
+    if not receipt_ids:
+        return {}
     query = (select(Receipt, Item).join(Item, Item.id == Receipt.item_id)
-        .options(lazyload('*')).where(Receipt.id == receipt_id, active_item(user), receipt_scope())
+        .options(lazyload('*')).where(Receipt.id.in_(receipt_ids), active_item(user), receipt_scope())
         .execution_options(populate_existing=True))
     if lock:
         query = query.with_for_update(read=True, of=Item)
-    found = db.session.execute(query).first()
-    if found is None:
-        return None, None, {}
-    receipt, item = found
+    if LIFE:
+        query = query.options(selectinload(Item.uom))
+    found = {r.id: (r, i, {}) for r, i in db.session.execute(query)}
+    if not found:
+        return {}
     allowed = (select(Position, Location, Warehouse)
         .join(Location, Location.id == Position.location_id)
         .join(Warehouse, Warehouse.id == Location.warehouse_id)
         .join(Receipt, Receipt.id == Position.receipt_id)
-        .options(lazyload('*')).where(Position.receipt_id == receipt_id, Position.id.in_(candidate_positions()))
+        .options(lazyload('*')).where(Position.receipt_id.in_(found.keys()), Position.id.in_(candidate_positions()))
         .order_by(Warehouse.warehouse_code, Location.id, Position.id)
         .execution_options(populate_existing=True))
     places = db.session.execute(allowed).all()
     ids = [p.id for p, _, _ in places]
     if not ids:
-        return receipt, item, {}
+        return found
     ledger = _ledger_location_balance_subquery('adjustment_live', allocation_ids=ids)
     balances = {b.allocation_id: b for b in db.session.execute(select(ledger))}
     hard = {}
@@ -218,12 +226,13 @@ def stock(user, receipt_id, *, lock=False):
         raw = set(db.session.scalars(select(RawLot.allocation_id).where(RawLot.allocation_id.in_(ids))))
         if raw:
             hard, _ = _commitments(ids)
-    revision = db.session.scalar(select(func.max(StockActivity.id))
-        .where(StockActivity.inventory_receipt_id == receipt.id))
-    rows = {}
+    revisions = dict(db.session.execute(select(StockActivity.inventory_receipt_id, func.max(StockActivity.id))
+        .where(StockActivity.inventory_receipt_id.in_(found.keys())).group_by(StockActivity.inventory_receipt_id)).all())
     with localcontext() as ctx:
         ctx.prec = 64
         for pos, loc, wh in places:
+            receipt, item, rows = found[pos.receipt_id]
+            revision = revisions.get(receipt.id)
             b = balances.get(pos.id)
             if not b or b.raw_remaining_qty <= 0:
                 continue
@@ -239,7 +248,7 @@ def stock(user, receipt_id, *, lock=False):
                 number(before), number(available), precision)
             rows[pos.id] = dict(position_id=pos.id, warehouse=wh, location=loc,
                 before=before, available=available, snapshot=snapshot, precision=precision)
-    return receipt, item, rows
+    return found
 
 
 def end_balance(row, direction, amount):
@@ -328,8 +337,12 @@ def submit(user, receipt_id, token, changes, remarks=None):
     return proposal
 
 
-def review(user, proposal, *, lock=False):
-    receipt, item, rows = stock(user, proposal.receipt_id, lock=lock)
+def review_token(user, identity, digest, snapshots):
+    return fingerprint(WORKSPACE, user.id, identity, digest, snapshots)
+
+
+def review(user, proposal, *, lock=False, live=None):
+    receipt, item, rows = live if live is not None else stock(user, proposal.receipt_id, lock=lock)
     changes = {}
     changed = False
     problems = set()
@@ -347,18 +360,19 @@ def review(user, proposal, *, lock=False):
         if not row or (row['location'].id, row['warehouse'].id) != (line.location_id, line.warehouse_id):
             problems.add('An original position has no eligible on-hand stock.')
             continue
+        row = dict(row)  # one bulk page may review the same position more than once
         changes[line.position_id] = row
         changed |= line.snapshot != row['snapshot']
         try:
             row['after'] = end_balance(row, line.direction, Decimal(line.change_qty))
         except Invalid as exc:
             problems.add(str(exc))
-    token = fingerprint(WORKSPACE, user.id, proposal.id, proposal.digest,
+    token = review_token(user, proposal.id, proposal.digest,
         [row['snapshot'] for row in changes.values()]) if not problems else ''
     return dict(receipt=receipt, unit=unit, rows=changes, changed=changed, problems=sorted(problems), token=token)
 
 
-def decide(user, adjustment_id, decision, token):
+def decide(user, adjustment_id, decision, token, *, bulk=False):
     if not reviewer(user):
         abort(403)
     if decision not in ('APPROVED', 'REJECTED'):
@@ -370,12 +384,16 @@ def decide(user, adjustment_id, decision, token):
         .execution_options(populate_existing=True))
     if not proposal:
         abort(404)
+    if bulk and proposal.status != 'PENDING':
+        raise Invalid('Already processed · ' + LABELS.get(proposal.status, proposal.status))
     if proposal.status == decision:
         return proposal
     if proposal.status != 'PENDING':
         raise Invalid('Another reviewer already decided this request.')
     if decision == 'APPROVED':
         current = review(user, proposal, lock=True)
+        if bulk and (current['changed'] or current['problems']):
+            raise Invalid(' '.join(current['problems']) or 'Balance or protections changed. Open this request for fresh individual review.')
         if not current['token'] or not compare_digest(current['token'].encode(), str(token).encode()):
             raise Invalid('Stock or eligibility changed. Review the current figures before approving.')
         if not reviewer(user):

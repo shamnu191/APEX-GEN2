@@ -68,7 +68,7 @@ def _matching_transfer_ids(search: str = ""):
             or_(
                 Item.item_code.ilike(pattern),
                 Item.item_name.ilike(pattern),
-                Item.nupco_code.ilike(pattern),
+                (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
                 TransferOutLine.batch.ilike(pattern),
                 PurchaseOrder.po_ref.ilike(pattern),
             ),
@@ -85,7 +85,7 @@ def _matching_transfer_ids(search: str = ""):
                 PurchaseOrder.po_ref.ilike(pattern),
                 Item.item_code.ilike(pattern),
                 Item.item_name.ilike(pattern),
-                Item.nupco_code.ilike(pattern),
+                (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             ),
         )
     )
@@ -760,7 +760,7 @@ def replacement_original_po_lines_statement(
         stmt = stmt.where(or_(
             Item.item_ref.ilike(pattern),
             Item.item_code.ilike(pattern),
-            Item.nupco_code.ilike(pattern),
+            (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             Item.item_name.ilike(pattern),
             Item.manufacturer.ilike(pattern),
             Supplier.name.ilike(pattern),

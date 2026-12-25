@@ -102,6 +102,12 @@ def index():
             return entry(q)
     except service.Invalid:
         abort(400)
+    status, query = register_query(q, pending)
+    return show(mode='register', status=status, q=q, pending_scope=pending,
+                can_approve=service.reviewer(current_user), **page(query))
+
+
+def register_query(q, pending):
     status = 'PENDING' if pending else request.args.get('status', '')
     scope = service.review_scope(current_user) if pending else service.request_scope(current_user)
     query = (select(Adjustment, Item.item_name, Item.item_code, User.username)
@@ -110,8 +116,48 @@ def index():
     if status in service.LABELS:
         query = query.where(Adjustment.status == status)
     query = search(query, q, Adjustment.reference, Adjustment.batch, Item.item_name, Item.item_code, User.username)
-    return show(mode='register', status=status, q=q,
-        **page(query.order_by((Adjustment.status == 'PENDING').desc(), Adjustment.id.desc())))
+    return status, query.order_by((Adjustment.status == 'PENDING').desc(), Adjustment.id.desc())
+
+
+@bp.get('/export.xlsx')
+@bp.get('/<int:adjustment_id>/export.xlsx')
+@login_required
+def export_excel(adjustment_id=None):
+    from sqlalchemy.orm import contains_eager
+    from apex_runtime.adjustment_export import workbook
+
+    if not service.grants(current_user)['view']:
+        abort(403)
+    single = adjustment_id is not None
+    if single:
+        if not 0 < adjustment_id <= service.MAX_ID:
+            abort(404)
+        status = None
+        criteria = (Adjustment.id == adjustment_id, service.request_scope(current_user))
+    else:
+        pending = request.args.get('action_required') == 'stock_adjustment.approval'
+        if pending and not service.reviewer(current_user):
+            abort(403)
+        status, register = register_query(request.args.get('q', '').strip()[:150], pending)
+        criteria = (Adjustment.id.in_(register.with_only_columns(Adjustment.id).order_by(None)),)
+    line = AdjustmentLine
+    query = (select(Adjustment.status, Item.item_code, Item.item_name, Adjustment.batch,
+                    Receipt.mfg_date, Receipt.exp_date, line.before_qty, line.after_qty,
+                    StockActivity.old_quantity, StockActivity.new_quantity, Location)
+             .select_from(Adjustment)
+             .join(Item, Item.id == Adjustment.item_id)
+             .join(Receipt, Receipt.id == Adjustment.receipt_id)
+             .join(line, line.adjustment_id == Adjustment.id)
+             .join(Location, Location.id == line.location_id)
+             .join(Warehouse, Warehouse.id == line.warehouse_id)
+             .options(lazyload('*'), contains_eager(Location.warehouse))
+             .outerjoin(StockActivity, (StockActivity.id == line.stock_activity_id) &
+                        (StockActivity.inventory_receipt_id == Adjustment.receipt_id) &
+                        (StockActivity.activity_type == 'STOCK_ADJUSTMENT'))
+             .where(*criteria)
+             .order_by(Adjustment.id.desc(), line.position_id, line.id)
+             .execution_options(yield_per=500))
+    return workbook(db.session.execute(query), service.LABELS, single=single, status=status)
 
 
 @bp.get('/<int:adjustment_id>')
@@ -199,5 +245,17 @@ def decide(adjustment_id):
     if not service.reviewer(current_user):
         abort(403)
     data = request.get_json() if request.is_json else request.form
-    return save(lambda: service.decide(current_user, adjustment_id, data.get('decision'), data.get('review')),
+    if not isinstance(data, dict) and request.is_json:
+        abort(400)
+    bulk = request.is_json and data.get('bulk') is True
+    if bulk and data.get('decision') != 'APPROVED':
+        abort(400)
+    return save(lambda: service.decide(current_user, adjustment_id, data.get('decision'), data.get('review'), bulk=bulk),
                 selected=adjustment_id)
+
+
+@bp.get('/pending-review')
+@login_required
+def pending_review():
+    from apex_runtime.adjustment_bulk import review_page
+    return review_page(service, User, AdjustmentLine, format_business_datetime)

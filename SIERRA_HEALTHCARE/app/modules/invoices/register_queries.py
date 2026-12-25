@@ -179,7 +179,7 @@ def _exact_text_query(candidates,filters, *, include_sort=False):
             .outerjoin(evidence,literal(True)))
         pattern='%'+query+'%'
         item_match=_line_exists(or_(InvoiceLine.effective_qty>0,literal(str(filters.get('sublist') or '').strip().lower()=='cancelled')),
-            or_(Item.item_code.ilike(pattern),Item.nupco_code.ilike(pattern),Item.item_name.ilike(pattern),
+            or_(Item.item_code.ilike(pattern),(Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),Item.item_name.ilike(pattern),
                 InvoiceLine.line_ref.ilike(pattern),OperationsOrderLine.line_number.ilike(pattern),
                 InvoiceLine.sales_rep_name_snapshot.ilike(pattern),InvoiceLine.tender_snapshot.ilike(pattern),
                 InvoiceLine.hospital_store_snapshot.ilike(pattern)),current=False,bounded=True)
@@ -277,7 +277,7 @@ def candidate_ids(user,filters, *, include_queue=True, include_categories=True, 
         # Search master text once, then follow its indexed permanent IDs. An
         # Item or PO name must not be lowercased/retested for every invoice line
         # that references it across five years of historical documents.
-        item_ids=select(Item.id).where(or_(Item.item_code.ilike(pattern),Item.nupco_code.ilike(pattern),Item.item_name.ilike(pattern))).correlate(None)
+        item_ids=select(Item.id).where(or_(Item.item_code.ilike(pattern),(Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),Item.item_name.ilike(pattern))).correlate(None)
         order_ids=select(OperationsOrder.id).where(OperationsOrder.external_po_number.ilike(pattern)).correlate(None)
         line_ids=select(OperationsOrderLine.id).where(or_(OperationsOrderLine.line_number.ilike(pattern),
             OperationsOrderLine.area.ilike(pattern),OperationsOrderLine.facility_name.ilike(pattern),OperationsOrderLine.hospital.ilike(pattern))).correlate(None)

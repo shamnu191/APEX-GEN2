@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, String, UniqueConstraint
+from sqlalchemy import Integer, Numeric, BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Identity, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
@@ -21,7 +21,13 @@ class Item(db.Model):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     item_ref: Mapped[str] = mapped_column(String(32), nullable=False)
     item_code: Mapped[str] = mapped_column(String(100), nullable=False)
-    nupco_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    nupco_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    nupco_shared_code = db.Column(String(64))
+    pack_size = db.Column(String(100))
+    product_net_weight = db.Column(Numeric(24, 9))
+    barcode = db.Column(String(128))
+    sfda = db.Column(String(160))
+    shelf_life_days = db.Column(Integer)
     item_name: Mapped[str] = mapped_column(String(300), nullable=False)
     stock_uom: Mapped[str | None] = mapped_column(String, nullable=True)
     stock_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")

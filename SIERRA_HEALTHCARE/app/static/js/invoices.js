@@ -207,7 +207,8 @@
   function itemCell(source, key = 'item') {
     const td = el('td'); td.dataset.layoutColumn = key;
     td.append(el('strong', '', source.item_name));
-    const codes = [source.item_code, source.nupco_code].filter(Boolean);
+    const codes = [source.item_code, 'nupco_shared_code' in source ? 'NUPCO '+(source.nupco_shared_code||'—') : '',
+      source.nupco_code ? 'Trade '+source.nupco_code : ''].filter(Boolean);
     if (codes.length) td.append(document.createElement('br'), el('small', 'cell-subtle', codes.join(' · ')));
     return td;
   }

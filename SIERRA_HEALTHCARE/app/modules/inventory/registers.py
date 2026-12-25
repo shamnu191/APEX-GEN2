@@ -55,7 +55,7 @@ def analysis_id_statement(user,filters):
     q=str(filters.get('search') or '').strip()
     if q:
         pattern=f'%{q}%'
-        stmt=stmt.where(or_(Item.item_code.ilike(pattern),Item.nupco_code.ilike(pattern),Item.item_name.ilike(pattern),
+        stmt=stmt.where(or_(Item.item_code.ilike(pattern),(Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),Item.item_name.ilike(pattern),
             exists(select(InventoryReceipt.id).where(InventoryReceipt.item_id==Item.id,
                 inventory_search(InventoryReceipt.inventory_ref,pattern)).correlate(Item))))
     if filters.get('supplier_id'):stmt=stmt.where(Item.supplier_id==int(filters['supplier_id']))

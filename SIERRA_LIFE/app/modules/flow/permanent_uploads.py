@@ -19,7 +19,12 @@ def order(user, pk):
     from .models import Work
     edit=check('work',pk)
     obj=db.session.get(Work,pk)
-    return Owner(obj.item_line_reference, edit, obj.created_at)
+    # The detail page is shared with planning, production and dispatch. Use
+    # the same exact order stage and assigned line as its edit control.
+    from .common import can
+    editable = can('confirmed' if obj.confirmed else 'orders', True, obj.line_id)
+    return Owner(obj.item_line_reference, edit, obj.created_at,
+                 remove_fields=frozenset(('evidence','attachments')) if editable else frozenset())
 
 
 @document_record_read()

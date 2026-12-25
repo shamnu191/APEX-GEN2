@@ -52,6 +52,7 @@ def _header_key(value) -> str:
 
 _HEADER_ALIASES: dict[str, str] = {_header_key(column.label): column.key for column in OPERATIONS_COLUMNS}
 _HEADER_ALIASES.update({
+    "NUPCO Code": "nupco_code", "NUPCO Trade Code": "nupco_code",
     "po line number": "line_number", "po line": "line_number",
     "order quantity": "quantity", "quantity": "quantity", "unit price": "price_wo_vat",
     "sales representative": "med_rep", "sales rep": "med_rep",
@@ -366,27 +367,35 @@ def _resolve_items(rows: list[dict], row_errors: dict[int, list[ImportError]]) -
     codes = sorted({str(row.get("nupco_code") or "").strip() for row in rows if row.get("nupco_code")})
     by_nupco: dict[str, list[Item]] = defaultdict(list)
     for chunk in _chunks(codes):
-        for item in db.session.execute(select(Item).where(Item.nupco_code.in_(chunk))).scalars():
-            by_nupco[str(item.nupco_code)].append(item)
+        partition = set(chunk)
+        for item in db.session.execute(select(Item).where(Item.nupco_code.in_(chunk) | Item.nupco_shared_code.in_(chunk))).scalars():
+            for code in {item.nupco_code,item.nupco_shared_code}.intersection(partition):
+                by_nupco[code].append(item)
     for row in rows:
         excel_row = row["excel_row"]
         try:
-            nupco = nupco_identifier(row.get("nupco_code"))
+            value = row.get("nupco_code")
+            nupco = str(value).strip() if str(value).strip() in by_nupco else nupco_identifier(value)
             matches = by_nupco.get(nupco, [])
             if not matches:
                 raise ValueError(f"NUPCO {nupco} is not registered in Item Master.")
             active = [item for item in matches if item.is_active]
             if not active:
                 raise ValueError("The matching Item Master record is inactive.")
+            supplied=str(row.get("item_code") or "").strip()
+            if supplied:
+                active=[match for match in active if match.item_code==supplied]
+            if not active:
+                raise ValueError("Item Code and NUPCO identifier must belong to the same active item.")
             if len(active) != 1:
-                raise ValueError("NUPCO Code is ambiguous in Item Master. Resolve the canonical master conflict before importing; no Item is chosen arbitrarily.")
+                raise ValueError("Shared NUPCO Code matches several items. Supply the exact Item Code or unique NUPCO Trade Code.")
             item = active[0]
             supplied_type = ' '.join(str(row.get('item_type') or '').strip().casefold().split())
             canonical_type = ' '.join(str(item.item_type or '').strip().casefold().split())
             if supplied_type and supplied_type != canonical_type:
                 raise ValueError('Item Type does not match the canonical NUPCO Item Master record. Leave Item Type blank to derive it.')
             # An optional legacy name is never an identifier and cannot override the master.
-            row.update(item_id=int(item.id), nupco_code=str(item.nupco_code),
+            row.update(item_id=int(item.id), nupco_code=str(item.nupco_code or ""),
                        item_code=item.item_code, product_description=item.item_name, item_type=item.item_type)
         except ValueError as exc:
             row_errors.setdefault(excel_row, []).append(ImportError(excel_row, "NUPCO Code", str(row.get("nupco_code") or ""), str(exc)))

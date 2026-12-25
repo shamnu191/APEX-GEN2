@@ -106,7 +106,7 @@ def approval_filtered_statement(user, filters):
             DeliveryRequest.lines.any(DeliveryRequestLine.operations_entry.has(
                 OperationsOrderLine.order.has(OperationsOrder.external_po_number.ilike(pattern)))),
             DeliveryRequest.lines.any(DeliveryRequestLine.item.has(or_(Item.item_code.ilike(pattern),
-                Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern))))))
+                Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)))))))
     if filters.get('requested_date', ''):
         try:
             day = date.fromisoformat(filters.get('requested_date', ''))
@@ -325,7 +325,7 @@ def register_approval_routes(bp):
                 item_cost_visibility_predicate(row.requested_by))
             if q:
                 pattern = '%' + q + '%'
-                stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+                stmt = stmt.where(or_(Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern)))
             page = paginate(stmt.order_by(Item.item_name, Item.id), request.args.get('page', 1, type=int))
             items = [{'item_id': str(item.id), 'item_code': item.item_code, 'nupco_code': item.nupco_code or '',
                       'item_name': item.item_name} for item in page.items]

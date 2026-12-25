@@ -214,7 +214,7 @@ def _validate_released_batches(rows, sources):
             raise WarehouseReceiptValidationError("Check the original released batch, dates and remaining quantity for this dispatch.")
 
 
-def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, lines, request_key):
+def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, lines, request_key, evidence_id=None):
     from ..procurement.factory_progress import managed
     normalized = _normalize_rows(lines, production=managed(po_id))
     try:
@@ -247,6 +247,10 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
                 InboundReceiptLine.inbound_receipt_id == replay.inbound_receipt_id).order_by(InboundReceiptLine.id)).scalars())
             inbound = db.session.get(InboundReceipt, replay.inbound_receipt_id)
             db.session.commit(); return LocalReceiptResult(inbound, receipt_ids, True)
+        from . import evidence
+        proof = evidence.claim('local',po_id,actor_id,evidence_id,
+            dict(lines=lines,warehouse_id=warehouse_id,sfda_status=sfda_status,request_key=request_key),
+            any(r['damage_qty']>0 for r in normalized))
         if po.status == "CANCELLED": raise WarehouseReceiptValidationError("A cancelled PO cannot receive goods.")
         ids = tuple(sorted({row["purchase_order_line_id"] for row in normalized}))
         po_lines = list(db.session.execute(local_receiving_lines_statement(po_ids=(po.id,)).where(PurchaseOrderLine.id.in_(ids)).options(selectinload(PurchaseOrderLine.item))
@@ -395,6 +399,7 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
                     message=f"{remaining:,} pcs from local PO {po.po_ref} are pending placement at {warehouse.warehouse_code} - Unallocated.",
                     source_type="INVENTORY", source_id=pending_line.id, target_action="PENDING_ALLOCATION",
                     event_key=f"warehouse-pending-allocation:{pending_line.id}", reference=inbound.receipt_ref)
+        evidence.link(proof,inbound=inbound.id)
         result = LocalReceiptResult(inbound, tuple(int(row.id) for row in created))
         db.session.commit()
         return result

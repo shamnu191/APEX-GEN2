@@ -295,6 +295,12 @@ def prepare(user, data, *, confirm=False):
         return dict(item=item, params=params, receipt_id=rid, plan=plan, approver=approver, review=signature)
     if not compare_digest(str(data.get('review', '')).encode(), signature.encode()):
         raise Invalid('The stock split or entry changed. Review the current split before confirming.')
+    if immediate:
+        from ..warehouse_receipts import evidence
+        try:
+            proof = evidence.claim('issue',item.id,user.id,data.get('evidence_id'),data,True)
+        except evidence.Invalid as exc:
+            raise Invalid(str(exc)) from exc
     now = utcnow()
     record = Record(**params, digest=digest, uom=plan[0]['unit'], requested_by=user.id,
         status='POSTED' if immediate else 'PENDING', created_at=now, decided_by=user.id if immediate else None,
@@ -311,6 +317,7 @@ def prepare(user, data, *, confirm=False):
     db.session.flush()
     if immediate:
         post(user, record, {'rows': {row['position_id']: row for row in plan}})
+        evidence.link(proof,issue=record.id)
     audit(user, record)
     return record
 

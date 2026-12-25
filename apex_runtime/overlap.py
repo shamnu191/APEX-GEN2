@@ -21,6 +21,16 @@ def expansion_checks(workspace):
     for revision in fingerprints:
         tables, columns, indexes = changes[revision]
         required = []
+        if revision == '20261225_0374_warehouse':
+            required.append("""(SELECT count(*) FROM pg_constraint WHERE
+               (conrelid=to_regclass('public.hc_warehouse_reads') AND conname='uq_warehouse_read'
+                OR conrelid=to_regclass('public.hc_expired_imports') AND conname='uq_expired_import_token')
+               AND contype='u' AND convalidated)=2""")
+        if revision == '20261224_0373_evidence':
+            required.append('''EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass('public.items')
+              AND attname='nupco_code' AND NOT attnotnull AND NOT attisdropped)
+              AND (SELECT count(*) FROM pg_constraint WHERE conrelid=to_regclass('public.apex_doc_files')
+              AND conname IN ('fk_doc_product','fk_doc_physical') AND convalidated)=2''')
         if revision == UNIT_REVIEW:
             required.append(f"""EXISTS (SELECT FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
                 WHERE t.tgrelid=to_regclass('public.items') AND t.tgname='stock_default'

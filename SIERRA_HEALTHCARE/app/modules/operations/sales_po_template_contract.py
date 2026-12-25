@@ -122,7 +122,7 @@ def build_template_workbook():
         'doe_unit_price_difference': 'DOE Unit Price Difference in SAR, with up to 3 decimal places. Required for a first positive DOE quantity. Blank preserves the existing rate. Mixed historical rates require transaction-specific correction in Sales PO details.',
         'doe_value': 'Optional check: DOE Quantity multiplied by DOE Unit Price Difference. Leave blank for automatic calculation. Existing mixed-rate totals retain their actual historical aggregate.',
         'remaining': 'Optional absolute historical Remaining correction, validated against current invoices, physical delivery, DOE and active commitments. Leave blank for automatic recalculation.',
-        'nupco_code': 'Optional for existing PO/Line updates. If supplied, must match the linked Item. New normal lines require a valid canonical Item.',
+        'nupco_code': 'Enter a Trade Code or NUPCO Code. Include Item Code if the identifier is shared. For existing lines, the identifier must match the linked item.',
         'line_status': 'Active or Cancelled. New lines default to Active. Existing blank/omitted status means No Change. Release active Booking/Holding quantities before cancellation.',
         'po_status': 'Active or Inactive (case-insensitive). One header status for all PO lines; contradictory explicit values are rejected. Resolve Bookings/Holds/pending deliveries before inactivation. New POs default to Active; existing blank or absent means No Change. [CLEAR] is not allowed.',
         'supervisor': 'Use an authorized canonical Sales account; Supervisor and Med Rep must remain a valid pair.',

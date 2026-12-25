@@ -90,7 +90,7 @@ def upcoming_shipments_statement(search: str = "", *, status: str = "", transpor
             .join(PurchaseOrder, PurchaseOrder.id == ShipmentLine.purchase_order_id)
             .where(
                 ShipmentLine.shipment_id == Shipment.id,
-                or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern), PurchaseOrder.po_ref.ilike(pattern)),
+                or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), PurchaseOrder.po_ref.ilike(pattern)),
             )
         )
         stmt = stmt.where(or_(

@@ -46,7 +46,7 @@ def celiac_items_statement(*, actor_user=None, search=""):
         stmt = stmt.where(item_cost_visibility_predicate(actor_user))
     if str(search or "").strip():
         pattern = "%" + str(search).strip()[:180] + "%"
-        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern)))
     return stmt.order_by(Item.item_code, Item.id)
 
 

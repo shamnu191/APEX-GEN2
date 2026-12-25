@@ -302,9 +302,10 @@ _policy("raw.detail", view=("raw_material_request",), edit=("raw_material_reques
 for ep in ("damage_samples.index", "damage_samples.detail"):
     _policy(ep, view=("damage_samples",))
 _policy("damage_samples.approvers", get_edit=("damage_samples",))
-for ep in ("damage_samples.preview", "damage_samples.submit", "damage_samples.decide"):
+for ep in ("damage_samples.damage_evidence", "damage_samples.preview", "damage_samples.submit", "damage_samples.decide"):
     _policy(ep, edit=("damage_samples",))
-for ep in ("stock_adjustment.index", "stock_adjustment.detail"):
+_policy("stock_adjustment.pending_review", get_edit=("stock_adjustment",))
+for ep in ("stock_adjustment.index", "stock_adjustment.detail", "stock_adjustment.export_excel"):
     _policy(ep, view=("stock_adjustment",))
 for ep in ("stock_adjustment.submit", "stock_adjustment.decide"):
     _policy(ep, edit=("stock_adjustment",))
@@ -335,6 +336,7 @@ _policy("delivery_requests.select_celiac_po", get_edit=("warehouse_delivery_requ
 _policy("delivery_requests.lookup_operations_pos", get_edit=("operations_order_tracking", "operations_delivery_request"))
 _policy("delivery_requests.lookup_operations_po_lines", get_edit=("operations_order_tracking", "operations_delivery_request"))
 _ENDPOINT_POLICIES["delivery_requests.create_request"] = {"POST": (("operations_order_tracking", "edit"), ("operations_delivery_request", "edit"))}
+_ENDPOINT_POLICIES["delivery_requests.warehouse_opened"] = {"POST": (("warehouse_delivery_requests", "view"),)}
 for ep in ("delivery_requests.list_requests", "delivery_requests.request_details"):
     _policy(ep, view=("warehouse_delivery_requests",))
 for ep in ("delivery_requests.operations_requests", "delivery_requests.operations_request_details", "delivery_requests.operations_request_po_summary_pdf"):
@@ -368,9 +370,9 @@ for ep in ("index", "preview", "export"):
     _policy("inventory_entry_list." + ep, view=("inventory_entry_list",))
 
 # Warehouse receipt/reporting.
-for ep in ("warehouse_receipts.list_receipts", "warehouse_receipts.receipt_details", "warehouse_receipts.export_receipts", "warehouse_receipts.intercompany_details"):
+for ep in ("warehouse_receipts.receiving_history", "warehouse_receipts.list_receipts", "warehouse_receipts.receipt_details", "warehouse_receipts.export_receipts", "warehouse_receipts.intercompany_details"):
     _policy(ep, view=("warehouse_receipt",))
-for ep in ("warehouse_receipts.lookup_locations", "warehouse_receipts.confirm_arrival", "warehouse_receipts.confirm_receipt", "warehouse_receipts.confirm_allocation", "warehouse_receipts.add_warehouse_shipment_batches", "warehouse_receipts.correct_warehouse_shipment_batch", "warehouse_receipts.intercompany_arrival", "warehouse_receipts.intercompany_receive", "warehouse_receipts.intercompany_add_batches", "warehouse_receipts.intercompany_correct_batch"):
+for ep in ("warehouse_receipts.lookup_locations", "warehouse_receipts.confirm_arrival", "warehouse_receipts.receipt_evidence", "warehouse_receipts.confirm_receipt", "warehouse_receipts.confirm_allocation", "warehouse_receipts.add_warehouse_shipment_batches", "warehouse_receipts.correct_warehouse_shipment_batch", "warehouse_receipts.intercompany_arrival", "warehouse_receipts.intercompany_receive", "warehouse_receipts.intercompany_add_batches", "warehouse_receipts.intercompany_correct_batch"):
     _policy(ep, get_edit=("warehouse_receipt",), edit=("warehouse_receipt",))
 for ep in ("damage_reports.list_reports", "damage_reports.view_report", "damage_reports.report_details", "damage_reports.export_reports"):
     _policy(ep, view=("damage_reports",))
@@ -747,6 +749,9 @@ for ep in ('index','details','export'):_policy('expired_stock.'+ep,view=('invent
 for ep in ('index','preview','export'):_policy('item_commitments.'+ep,view=('inventory_booked_hold_report',))
 _policy('operations_stock_holdings.reconcile_preview',get_edit=('operations_holding_reconcile',),view=('operations_stock_holdings',))
 _policy('operations_stock_holdings.reconcile_apply',edit=('operations_holding_reconcile',),view=('operations_stock_holdings',))
+_policy("expired_stock.download_template", view=("inventory_expired_stock",))
+for ep in ("upload_inventory", "upload_preview", "upload_preview_locations", "confirm_upload"):
+    _policy("expired_stock."+ep, get_edit=("inventory",), edit=("inventory",))
 _policy('expired_stock.clear',edit=('inventory_expired_clearance',))
 for ep in ('index','detail','preview','export','save_preferences'):_policy('asn_booking.'+ep,view=('operations_asn',))
 for key,eps in {'asn_create':('new','lookup','create'),'asn_upload':('template','upload','upload_preview','upload_preview_page','upload_apply'),'asn_allocate':('sources','allocate'),'asn_date':('date',)}.items():

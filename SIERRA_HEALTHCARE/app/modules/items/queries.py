@@ -11,6 +11,9 @@ def item_list_statement(search: str = "", *, include_inactive: bool = True, stat
     stmt = select(Item).options(joinedload(Item.supplier), joinedload(Item.item_type_master))
     if user is not None:
         stmt = stmt.where(item_cost_visibility_predicate(user))
+    if status == "REVIEW":
+        from .attributes import predicate
+        stmt=stmt.where(predicate())
     if not include_inactive:
         stmt = stmt.where(Item.is_active.is_(True))
     elif status == "ACTIVE":
@@ -21,7 +24,7 @@ def item_list_statement(search: str = "", *, include_inactive: bool = True, stat
     if q:
         pattern=f"%{q}%"
         stmt=stmt.where(or_(
-            Item.item_ref.ilike(pattern), Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern),
+            Item.item_ref.ilike(pattern), Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern),
             Item.item_type_master.has(or_(ItemType.code.ilike(pattern), ItemType.name.ilike(pattern))),
             Item.supplier.has(or_(Supplier.name.ilike(pattern), Supplier.email.ilike(pattern))),
         ))

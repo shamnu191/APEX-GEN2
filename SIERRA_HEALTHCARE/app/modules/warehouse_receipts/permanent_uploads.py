@@ -16,3 +16,13 @@ def shipment(user, pk):
 
 DOCUMENTS = (Module('receipts', 'Warehouse Receipt', 'shipments', shipment, (
     Field('evidence', 'Receipt'), Field('attachments', 'Attachments', generic=True))),)
+
+def physical(user, pk):
+    from .evidence import owner
+    return owner(user, pk)
+
+
+DOCUMENTS += (Module('physical', 'Receipt and Damage Evidence', 'physical_evidence', physical,
+    (Field('receipt','Receipt attachment'), Field('damage','Damage Attachment')),
+    action='Verify during posting', blueprints=('damage_samples','damage_reports','local_factory_receiving')),)
+

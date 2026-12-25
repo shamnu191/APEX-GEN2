@@ -26,7 +26,7 @@ def _filtered_list_levels(args):
     stmt = select(Item).outerjoin(MinimumStockLevel, MinimumStockLevel.item_id == Item.id)
     if q:
         pattern = '%' + q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
-        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern)))
     if configured == 'set':
         stmt = stmt.where(MinimumStockLevel.quantity.is_not(None))
     elif configured == 'unset':

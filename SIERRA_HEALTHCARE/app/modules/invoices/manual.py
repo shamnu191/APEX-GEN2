@@ -100,13 +100,13 @@ def item_options(user, query='', *, page=1, per_page=10):
     pattern = _search_pattern(query)
     if pattern:
         statement = statement.where(or_(Item.item_name.ilike(pattern, escape='\\'),
-            Item.item_code.ilike(pattern, escape='\\'), Item.nupco_code.ilike(pattern, escape='\\')))
+            Item.item_code.ilike(pattern, escape='\\'), (Item.nupco_code.ilike(pattern, escape='\\') | Item.nupco_shared_code.ilike(pattern, escape='\\'))))
     page, per_page = _page(page, per_page)
     total = int(db.session.scalar(select(func.count()).select_from(statement.subquery())))
     pages = max(1, ceil(total / per_page)); page = min(page, pages)
     items = db.session.scalars(statement.order_by(Item.item_name, Item.id).limit(per_page).offset((page-1)*per_page))
     return {'results': [{'item_id': str(item.id), 'item_name': item.item_name, 'item_code': item.item_code,
-        'nupco_code': item.nupco_code, 'currency': 'SAR', 'net_unit_price': None, 'vat_rate': None,
+        'nupco_code': item.nupco_code, 'nupco_shared_code': item.nupco_shared_code, 'currency': 'SAR', 'net_unit_price': None, 'vat_rate': None,
         'source_fingerprint': _item_fingerprint(item)} for item in items],
         'total': total, 'page': page, 'pages': pages, 'per_page': per_page, 'source_errors': []}
 
@@ -244,7 +244,7 @@ def order_lines(user, order_id, *, include_money=True, booking_header_id=None,
     pattern = _search_pattern(query)
     if pattern:
         statement = statement.where(or_(Item.item_name.ilike(pattern, escape='\\'),
-            Item.item_code.ilike(pattern, escape='\\'), Item.nupco_code.ilike(pattern, escape='\\'),
+            Item.item_code.ilike(pattern, escape='\\'), (Item.nupco_code.ilike(pattern, escape='\\') | Item.nupco_shared_code.ilike(pattern, escape='\\')),
             OperationsOrderLine.line_number.ilike(pattern, escape='\\')))
     workflow = entry_filter(workflow)
     candidates = list(db.session.execute(statement.outerjoin(POType, POType.id == OperationsOrderLine.po_type_id)
@@ -292,7 +292,7 @@ def order_lines(user, order_id, *, include_money=True, booking_header_id=None,
             'operations_order_id': str(line.operations_order_id), 'operations_line_id': str(line.id),
             'po_number': line.order.external_po_number, 'line_number': line.line_number,
             'item_id': str(line.item_id), 'item_name': line.item.item_name,
-            'item_code': line.item.item_code, 'nupco_code': line.item.nupco_code,
+            'item_code': line.item.item_code, 'nupco_code': line.item.nupco_code, 'nupco_shared_code': line.item.nupco_shared_code,
             'remaining_qty': str(tracking[line.id].remaining_qty),
             'ordered_qty': str(tracking[line.id].quantity),
             'invoiced_qty': str(tracking[line.id].invoiced_qty),

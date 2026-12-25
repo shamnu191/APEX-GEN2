@@ -98,7 +98,7 @@ def item_statement(user,f,*,item_ids=None):
     booked=func.coalesce(b.c.booked,0);held=func.coalesce(h.c.held,0)
     stmt=select(Item.id.label('item_id'),Item.item_name,Item.item_code,Item.nupco_code,booked.label('booked'),held.label('held'),func.coalesce(h.c.current_held,0).label('current_held'),(held-func.coalesce(h.c.current_held,0)).label('expired_held')).outerjoin(b,b.c.item_id==Item.id).outerjoin(h,h.c.item_id==Item.id).where(or_(booked>0,held>0))
     if item_ids is not None:stmt=stmt.where(Item.id.in_(item_ids))
-    for key,columns in [('q',(Item.item_name,Item.item_code,Item.nupco_code)),('item_code',(Item.item_code,)),('nupco',(Item.nupco_code,))]:
+    for key,columns in [('q',(Item.item_name,Item.item_code,Item.nupco_code,Item.nupco_shared_code)),('item_code',(Item.item_code,)),('nupco',(Item.nupco_code,Item.nupco_shared_code))]:
         if f.get(key):
             p='%'+f[key].replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
             stmt=stmt.where(or_(*(c.ilike(p,escape='\\') for c in columns)))
@@ -117,7 +117,7 @@ def item_ids_statement(user,f):
     booked=Item.id.in_(select(positions.c.item_id))
     held=Item.id.in_(select(holds.c.item_id))
     stmt=select(Item.id).where(or_(booked,held))
-    for key,columns in [('q',(Item.item_name,Item.item_code,Item.nupco_code)),('item_code',(Item.item_code,)),('nupco',(Item.nupco_code,))]:
+    for key,columns in [('q',(Item.item_name,Item.item_code,Item.nupco_code,Item.nupco_shared_code)),('item_code',(Item.item_code,)),('nupco',(Item.nupco_code,Item.nupco_shared_code))]:
         if f.get(key):
             pattern='%'+f[key].replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
             stmt=stmt.where(or_(*(c.ilike(pattern,escape='\\') for c in columns)))

@@ -18,7 +18,7 @@ def lots(filters,*,status=True,receipt_ids=None,include_held=True):
     q=select(Lot.id,Lot.display_reference.label("inventory_ref"),Lot.batch,Lot.mfg_date,Lot.exp_date,Item.item_name,Item.item_code,Item.nupco_code,totals.c.physical_qty,totals.c.held_qty).join(Item,Item.id==Lot.item_id).join(totals,totals.c.receipt_id==Lot.id).where(Lot.exp_date<business_today(),or_(totals.c.physical_qty>0,cleared))
     if filters.get('q'):
         pat='%'+str(filters['q']).replace('%','\\%').replace('_','\\_')+'%'
-        q=q.where(or_(*[col.ilike(pat,escape='\\') for col in (Item.item_name,Item.item_code,Item.nupco_code,Lot.batch)], inventory_search(Lot.inventory_ref,pat,escape="\\")))
+        q=q.where(or_(*[col.ilike(pat,escape='\\') for col in (Item.item_name,Item.item_code,Item.nupco_code,Item.nupco_shared_code,Lot.batch)], inventory_search(Lot.inventory_ref,pat,escape="\\")))
     if filters.get('warehouse_id'):
         q=q.where(Lot.id.in_(select(b.c.receipt_id).join(Location,Location.id==b.c.location_id).where(Location.warehouse_id==int(filters['warehouse_id']))))
     from datetime import date

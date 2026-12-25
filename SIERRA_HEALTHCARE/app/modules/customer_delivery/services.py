@@ -635,7 +635,7 @@ def stock_data(user,payload):
     search=_text(payload.get('q'),'Search',180)
     if search:
         escaped=search.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
-        stmt=stmt.where(or_(*(c.ilike('%'+escaped+'%',escape='\\') for c in (Item.item_code,Item.item_name,Item.nupco_code,InventoryReceipt.batch))))
+        stmt=stmt.where(or_(*(c.ilike('%'+escaped+'%',escape='\\') for c in (Item.item_code,Item.item_name,Item.nupco_code,Item.nupco_shared_code,InventoryReceipt.batch))))
     scope=stmt.order_by(None).subquery('delivery_warehouses')
     warehouses=[{'id':str(i),'label':n} for i,n in db.session.execute(select(scope.c.warehouse_id,scope.c.warehouse_code).where(scope.c.warehouse_id.is_not(None)).distinct().order_by(scope.c.warehouse_code))]
     if payload.get('warehouse_id'):stmt=stmt.where(Location.warehouse_id==integer(payload['warehouse_id'],'Warehouse'))

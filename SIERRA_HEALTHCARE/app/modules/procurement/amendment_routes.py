@@ -69,7 +69,7 @@ def lookup_items(po_id):
     if q:
         escaped = q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")
         pattern = f"%{escaped}%"
-        stmt = stmt.where(or_(Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),Item.nupco_code.ilike(pattern)))
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),(Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))))
     page = paginate(stmt.order_by(Item.item_name,Item.id),page=request.args.get("page",1,type=int))
     previous = set(db.session.scalars(select(PurchaseOrderLine.item_id).where(
         PurchaseOrderLine.purchase_order_id==po.id, PurchaseOrderLine.item_id.in_([item.id for item in page.items]))))

@@ -1,6 +1,7 @@
 """Shared Healthcare Stock UOM review, audit evidence and operational labels."""
 from collections import defaultdict
 from hashlib import sha256
+from functools import lru_cache
 import json
 
 from sqlalchemy import select, text
@@ -8,7 +9,7 @@ from sqlalchemy import select, text
 from apex_runtime.stock_units import catalog, resolve
 from SIERRA_HEALTHCARE.app.extensions import db
 
-_COMMON = {'H87': 'PCS', 'KGM': 'kg (kilogram, KGM)', 'KGS': 'kg/s (kilogram per second, KGS)', 'GRM': 'grams', 'MGM': 'mg', 'LTR': 'L', 'MLT': 'mL'}
+_COMMON = {'H87': 'PCS', 'KGM': 'kg', 'KGS': 'kg/s', 'GRM': 'grams', 'MGM': 'mg', 'LTR': 'L', 'MLT': 'mL'}
 def display(code, custom=None):
     if not code:
         return 'Unassigned'
@@ -16,7 +17,20 @@ def display(code, custom=None):
         return _COMMON[code]
     if custom and code in custom:
         return custom[code]
-    return catalog()[0].get(code, (code,))[0]
+    return _readable(code)
+
+
+@lru_cache(maxsize=3000)
+def _readable(code):
+    # A few catalogue symbols are themselves another unit's identifier. Use
+    # the catalogue's qualified label only where the bare label cannot round-trip.
+    label = catalog()[0].get(code, (code,))[0]
+    try:
+        if resolve_stock(label,{}) == code:
+            return label
+    except ValueError:
+        pass
+    return f'{label} [{code}]' 
 
 
 def resolve_stock(value, custom):
@@ -29,6 +43,8 @@ def resolve_stock(value, custom):
         return value
     if value.startswith('CUSTOM:'):
         raise ValueError('Register the custom unit in Item Master first.')
+    if value in ('kg','kg/s','PCS','grams','mg','mL','L'):
+        return {v:k for k,v in _COMMON.items()}[value]
     if value in catalog()[0]:
         return value
     # The standard symbol mg also has a case-sensitive catalogue collision.

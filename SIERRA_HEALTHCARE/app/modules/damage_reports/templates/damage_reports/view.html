@@ -9,6 +9,7 @@
 <section class="panel form-panel shortage-report-detail damage-report-detail">
   <div class="panel-head"><div><p class="eyebrow">Warehouse · Read-only damage history</p><h2>{{ damage.damage_ref }}</h2><p>Physical receiving damage. Damaged quantity is historical only and never enters usable Inventory.</p></div><a class="btn btn-ghost" href="{{ url_for('damage_reports.list_reports') }}">Back</a></div>
   <div class="readonly-summary-grid">
+    {% if damage.evidence_id %}<section class="ev-panel" data-saved-proof="{{ damage.evidence_id }}" data-only="damage"></section>{% endif %}
     <div class="readonly-value"><span>Damage Reference</span><strong class="mono">{{ damage.damage_ref }}</strong></div>
     <div class="readonly-value"><span>Source</span><strong>{{ damage.source_type or '—' }}</strong></div>
     <div class="readonly-value"><span>PO Number</span><strong class="mono">{{ damage.po_ref or '—' }}</strong></div>

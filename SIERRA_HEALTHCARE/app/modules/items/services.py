@@ -14,11 +14,12 @@ from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
 from SIERRA_HEALTHCARE.app.core.timezone import utcnow
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
+from . import attributes
 from SIERRA_HEALTHCARE.app.modules.items.models import Item
 from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 
-REQUIRED_HEADERS = ["Item Code", "NUPCO Code", "Item Name", "Supplier", "Item Type"]
-LEGACY_REQUIRED_HEADERS = ["Item Code", "NUPCO Code", "Item Name", "Item Type", "Supplier Name"]
+REQUIRED_HEADERS = ["Item Code", "NUPCO Trade Code", "Item Name", "Supplier", "Item Type"]
+LEGACY_REQUIRED_HEADERS = ["Item Code", "NUPCO Trade Code", "Item Name", "Item Type", "Supplier Name"]
 _FACTORY_HEADER = "Factory Order UOM"
 _FACTORY_UOMS = {"PCS": "H87", "CARTON": "XCT", "PACK": "XPK", "BOX": "XBX"}
 _IMAGE_UNCHANGED = object()
@@ -97,6 +98,8 @@ class ImportRow:
     snapshot: str = ""
     stock_display: str = ""
     active_display: str = ""
+    extra: dict = field(default_factory=dict)
+    missing: list = field(default_factory=list)
 
     @property
     def valid(self) -> bool:
@@ -120,7 +123,7 @@ class ImportPreview:
 
     @property
     def invalid_count(self) -> int:
-        return self.total - self.valid_count
+        return self.count("error")
 
 
     def count(self, status):
@@ -136,23 +139,25 @@ class ImportPreview:
         return [r for r in self.rows if r.valid and r.review]
 
 
-def normalize_item_values(*, item_code, nupco_code, item_name) -> dict[str, str]:
+def normalize_item_values(*, item_code, nupco_code=None, item_name, current=None, allow_blank=False, **details):
     values = {
         "item_code": str(item_code or "").strip(),
         "nupco_code": str(nupco_code or "").strip(),
         "item_name": str(item_name or "").strip(),
     }
-    for key, label in (("item_code", "Item Code"), ("nupco_code", "NUPCO Code"), ("item_name", "Item Name")):
-        if not values[key]:
+    for key, label in (("item_code", "Item Code"), ("nupco_code", "NUPCO Trade Code"), ("item_name", "Item Name")):
+        if not values[key] and not (key=="nupco_code" and allow_blank) and (not current or getattr(current,key)):
             raise ItemValidationError(f"{label} is required.")
-    if not values["nupco_code"].isdigit():
-        raise ItemValidationError("NUPCO Code must contain digits only.")
+    if values["nupco_code"] and not (values["nupco_code"].isascii() and values["nupco_code"].isdigit()):
+        raise ItemValidationError("NUPCO Trade Code must contain digits only.")
     if len(values["item_code"]) > 100:
         raise ItemValidationError("Item Code is too long.")
     if len(values["nupco_code"]) > 64:
-        raise ItemValidationError("NUPCO Code is too long.")
+        raise ItemValidationError("NUPCO Trade Code is too long.")
     if len(values["item_name"]) > 300:
         raise ItemValidationError("Item Name is too long.")
+    values["nupco_code"]=values["nupco_code"] or None
+    values.update(attributes.normalize(details))
     return values
 
 
@@ -190,16 +195,16 @@ def _assert_unique(item_code: str, nupco_code: str, *, exclude_item_id: int | No
         nupco_stmt = nupco_stmt.where(Item.id != exclude_item_id)
     if db.session.execute(code_stmt.limit(1)).scalar_one_or_none() is not None:
         raise ItemDuplicateError("Item Code already exists.")
-    if db.session.execute(nupco_stmt.limit(1)).scalar_one_or_none() is not None:
-        raise ItemDuplicateError("NUPCO Code already exists.")
+    if nupco_code and db.session.execute(nupco_stmt.limit(1)).scalar_one_or_none() is not None:
+        raise ItemDuplicateError("NUPCO Trade Code already exists.")
 
 
 def _friendly_integrity_error(exc: IntegrityError) -> ItemDuplicateError:
     diag = getattr(getattr(exc, "orig", None), "diag", None)
     name = getattr(diag, "constraint_name", "") if diag else ""
     if name == "uq_items_item_code": return ItemDuplicateError("Item Code already exists.")
-    if name == "uq_items_nupco_code": return ItemDuplicateError("NUPCO Code already exists.")
-    if name == "ck_items_nupco_digits": return ItemDuplicateError("NUPCO Code must contain digits only.")
+    if name == "uq_items_nupco_code": return ItemDuplicateError("NUPCO Trade Code already exists.")
+    if name == "ck_items_nupco_digits": return ItemDuplicateError("NUPCO Trade Code must contain digits only.")
     return ItemDuplicateError("The Item could not be saved because one of its database values conflicts with an existing record.")
 
 
@@ -237,8 +242,8 @@ def _factory_unit(value, supplier, item_name):
     return code
 
 
-def create_item(*, actor_id: int | None, supplier_id, item_type_id, product_image_path: str | None = None, commit: bool = True, factory_order_uom=None, stock_uom=None, **raw_values) -> Item:
-    values = normalize_item_values(**raw_values)
+def create_item(*, actor_id: int | None, supplier_id, item_type_id=None, product_image_path: str | None = None, commit: bool = True, factory_order_uom=None, stock_uom=None, **raw_values) -> Item:
+    values = normalize_item_values(allow_blank=True,**raw_values)
     _require_cost_item_editor(actor_id, values["item_name"])
     try:
         _assert_unique(values["item_code"], values["nupco_code"])
@@ -247,8 +252,9 @@ def create_item(*, actor_id: int | None, supplier_id, item_type_id, product_imag
             _require_factory_editor(actor_id)
             supplier = db.session.get(Supplier, supplier.id, populate_existing=True, with_for_update={"read": True})
             values["factory_order_uom"] = _factory_unit(factory_order_uom, supplier, values["item_name"])
-        item_type = _item_type(item_type_id)
+        item_type = _item_type(item_type_id) if str(item_type_id or '').strip() not in ('','0') else attributes.neutral(actor_id)
         values.update(stock_fields(stock_uom,item_type,actor=actor_id))
+        attributes.validate(dict(values,supplier_id=supplier.id),item_type)
         item = Item(
             item_ref=next_serial_reference("ITM", pad=6),
             supplier_id=supplier.id,
@@ -265,7 +271,7 @@ def create_item(*, actor_id: int | None, supplier_id, item_type_id, product_imag
         add_audit_event(
             module="items", action="item_created", summary=f"Item {item.item_ref} ({item.item_code}) was created.",
             entity_type="item", entity_id=item.id, reference=item.item_ref,
-            metadata={"item_code": item.item_code, "nupco_code": item.nupco_code, "supplier_id": supplier.id, "item_type_id": item_type.id, "item_type": item_type.code, "has_product_image": bool(item.product_image_path), "factory_order_uom": item.factory_order_uom,"stock_uom":item.stock_uom},
+            metadata={**attributes.audit_json(attributes.read(values)),"item_code": item.item_code, "nupco_code": item.nupco_code, "supplier_id": supplier.id, "item_type_id": item_type.id, "item_type": item_type.code, "has_product_image": bool(item.product_image_path), "factory_order_uom": item.factory_order_uom,"stock_uom":item.stock_uom},
             actor_id=actor_id,
         )
         if commit:
@@ -295,7 +301,9 @@ def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, 
             raise ItemValidationError('The item no longer exists.')
         if item_version is not None or stock_action:
             unit_review.check_version(item, item_version)
-        values = normalize_item_values(**raw_values)
+        for name in ('item_code','nupco_code','item_name'):
+            raw_values.setdefault(name,getattr(item,name))
+        values = normalize_item_values(current=item,allow_blank=True,**raw_values)
         _require_cost_item_editor(actor_id, item.item_name, values["item_name"])
         desired_active = item.is_active if is_active is None else bool(is_active)
         usage, reviewed = None, None
@@ -314,8 +322,9 @@ def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, 
             if not _cell_text(unit):
                 raise ItemValidationError("Choose an Order UOM.")
             values["factory_order_uom"] = _factory_unit(unit, supplier, values["item_name"])
-        item_type = _item_type(item_type_id, current_id=item.item_type_id)
+        item_type = _item_type(item_type_id or item.item_type_id, current_id=item.item_type_id)
         values.update(stock_fields(stock,item_type,item,actor_id,reviewed=reviewed))
+        attributes.validate({'stock_uom':item.stock_uom,**values,'supplier_id':supplier.id},item_type,item)
         field_changes: dict[str, dict[str, object]] = {}
         for key, value in values.items():
             if getattr(item, key) != value:
@@ -363,7 +372,7 @@ def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, 
         add_audit_event(
             module="items", action="item_edited", summary=f"Item {item.item_ref} was updated.",
             entity_type="item", entity_id=item.id, reference=item.item_ref,
-            metadata=audit, actor_id=actor_id,
+            metadata=attributes.audit_json(audit), actor_id=actor_id,
         )
         if status_changed:
             add_audit_event(

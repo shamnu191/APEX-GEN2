@@ -28,8 +28,8 @@
     'client_secret','private_key','access_token','refresh_token','id_token','csrf_token','session_token','api_key',
     'authorization','cookie','credentials','smtp_password','encrypted_password','password_salt','reset_token']);
   const FIELDS = Object.freeze({
-    sales_items: ['id', 'item_code', 'item_name', 'nupco_code', 'item_type', 'is_active', 'selectable'],
-    inventory_items: ['id', 'item_code', 'item_name', 'is_active', 'selectable'],
+    sales_items: ['id', 'item_code', 'item_name', 'nupco_code', 'nupco_shared_code', 'item_type', 'is_active', 'selectable'],
+    inventory_items: ['id', 'item_code', 'item_name', 'nupco_code', 'nupco_shared_code', 'is_active', 'selectable'],
     receipt_warehouses: ['id', 'label'],
     receipt_locations: ['id', 'warehouse_id', 'warehouse_code', 'location_ref', 'main_location',
       'rack', 'level', 'location_kind', 'aisle_name', 'label', 'storage_eligible', 'position_code', 'eligibility_note'],
@@ -519,7 +519,7 @@
           return data;
         }catch(error){error.liveLookupAttempted=true;throw error;}
       }
-      const startEpoch = epoch,startDatasetEpoch=datasetEpochs.get(dataset)||0,key = `${partition(ctx)}\n${dataset}\n${JSON.stringify(params)}`;
+      const startEpoch = epoch,startDatasetEpoch=datasetEpochs.get(dataset)||0,key = `${partition(ctx)}\n${dataset}\n${['sales_items','inventory_items'].includes(dataset)?'0373/':''}${JSON.stringify(params)}`;
       let row = enabled && !storageFailed ? await validWindow(await readWindow(key),key,ctx,dataset) : null;
       checkAbort();
       if (startEpoch!==epoch || startDatasetEpoch!==(datasetEpochs.get(dataset)||0) || endingSession || partition(ctx)!==partition(context||{})) throw requestError('Lookup authorization or data changed. Search again.',409);

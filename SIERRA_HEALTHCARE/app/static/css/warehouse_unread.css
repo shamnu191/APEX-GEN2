@@ -1,0 +1,26 @@
+/* Unread uses a cool tint. Aurora retains its own selection and lifecycle badges. */
+body.aurora-ui .ar-list .ar-record[data-warehouse-unread],
+body .delivery-request-queue-table tr[data-warehouse-unread] > td {
+  background-color:#edf4ff!important;
+  background-image:none!important;
+}
+html[data-theme="dark"] body.aurora-ui .ar-list .ar-record[data-warehouse-unread],
+html[data-theme="dark"] body .delivery-request-queue-table tr[data-warehouse-unread] > td {
+  background-color:#213959!important;
+}
+body.aurora-ui .ar-list .ar-record[data-warehouse-unread][aria-pressed="true"] {
+  border-color:#0b9987!important;
+  box-shadow:inset 3px 0 #0b9987!important;
+}
+[data-warehouse-unread] :is([data-card-field="request_ref"],[data-card-field="request_ref"] *, .reference-chip) {font-weight:800!important}
+body.aurora-ui .ar-list button.ar-record[data-warehouse-unread]{position:relative}
+.ar-list button[data-warehouse-unread]::after,
+.delivery-request-queue-table tr[data-warehouse-unread] .reference-chip::before {
+  content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#437dec;
+  flex:none;vertical-align:middle;margin-inline-end:5px;
+}
+html[data-theme="dark"] [data-warehouse-unread]::after,
+html[data-theme="dark"] tr[data-warehouse-unread] .reference-chip::before {background:#85b8ff}
+.ar-list button[data-warehouse-unread]::after {position:absolute;inset-inline-start:5px;top:6px;margin:0}
+body.aurora-ui .ar-list .ar-record[data-warehouse-card]:not([data-warehouse-unread]) [data-card-field="request_ref"],
+body.aurora-ui .ar-list .ar-record[data-warehouse-card]:not([data-warehouse-unread]) [data-card-field="request_ref"] *{font-weight:500!important}

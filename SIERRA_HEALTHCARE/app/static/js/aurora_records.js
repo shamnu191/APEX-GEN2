@@ -324,10 +324,26 @@
     const requestRegister=config.kind==='requests' && form?.hasAttribute('data-register-form');
     const noRequestMatches='<p class="register-empty-preview" role="status">No delivery requests match these filters.</p>';
     const openRequest=()=>requestRegister?(current>=0?records[current]:outsideRequest):null;
-    async function select(index,{force=false,preserveScroll=false}={}){
+    // Background refresh, filtering and restoration always call select without intent.
+    const reading = config.kind==='requests' && config.module==='Warehouse' && window.ApexWarehouseReads;
+    let readTicket = null;
+    const visit = (index,event) => select(index,{intent:!!(reading && event?.isTrusted)});
+    async function select(index,{force=false,preserveScroll=false,intent=false}={}){
       const selectedRecord=records[index];
       if(!selectedRecord||window.ApexListVisit?.current===false)return;
       outsideRequest=null;
+      if(intent && index===current && !force) {
+        if(detail.getAttribute('aria-busy')==='true' && controller && !controller.signal.aborted) {
+          readTicket=revision; // Intent arrived while an automatic preview was loading.
+          return;
+        }
+        const shown=detail.querySelector('[data-drq-compact-preview]');
+        if(shown && shown.dataset.requestId===selectedRecord.row.dataset.drqRequestId &&
+            !detail.querySelector('[data-preview-retry]')) {
+          reading.opened(selectedRecord.row,shown);
+          return;
+        }
+      }
       if(!force&&index===current&&detail.getAttribute('aria-busy')==='true'&&controller&&!controller.signal.aborted)return;
       if(config.approvalPreview&&!force&&index===current&&(detail.getAttribute('aria-busy')==='true'||detail.dataset.approvalReady===String(selectedRecord.row.dataset.drqRequestId)))return;
       const previousOffset=preserveScroll?detail.scrollTop:0;
@@ -335,6 +351,7 @@
       if(selectedRecord?.url){const selectedURL=new URL(selectedRecord.url,location.href),pageURL=new URL(location.href);pageURL.searchParams.set('queue_selected',selectedURL.pathname+selectedURL.search);history.replaceState(history.state,'',pageURL.pathname+pageURL.search);
       }
       current=index;detail.classList.remove('drq-compact-host-0202');detail.setAttribute('aria-busy','true');delete detail.dataset.approvalReady;detail.scrollTop=previousOffset;controller?.abort();controller=new AbortController();const ticket=++revision,rec=records[index];Object.values(rec.fields).forEach(f=>f.value=text(f.node));rec.statusText=text(rec.fields[config.status]?.node.querySelector('.status-badge,.whh-status,.movement-state-badge')||rec.fields[config.status]?.node);
+      readTicket=intent ? ticket : null;
       list.querySelectorAll('.ar-record').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
       if(retainInformation){
         detail.classList.add('drq-compact-host-0202');
@@ -399,7 +416,7 @@
           if(expected&&article.dataset.requestId!==expected)throw Error('The preview did not match the selected request.');
           const navigation=document.createElement('nav');navigation.className='drq-preview-navigation-0202';navigation.setAttribute('aria-label','Request navigation');
           navigation.innerHTML=`<button type="button" id="drqPreviewPrevious" aria-label="Previous request" ${index===0?'disabled':''}>‹</button><button type="button" id="drqPreviewNext" aria-label="Next request" ${index===records.length-1?'disabled':''}>›</button>`;
-          navigation.children[0].onclick=()=>select(index-1);navigation.children[1].onclick=()=>select(index+1);
+          navigation.children[0].onclick=e=>visit(index-1,e);navigation.children[1].onclick=e=>visit(index+1,e);
           (article.querySelector('.drq-preview-header-0202')||article).append(navigation);
           article.querySelectorAll('a').forEach(link=>link.addEventListener('click',()=>remember(rec)));
           detail.classList.add('drq-compact-host-0202');detail.replaceChildren(fragment.content);window.ApexWorkflow?.mount(article,rendered.workflow);
@@ -423,6 +440,7 @@
             });
           }
           if(preserveScroll)detail.scrollTop=previousOffset;
+          if(reading && readTicket===ticket && ticket===revision)reading.opened(rec.row,article);
           return;
         }
         if(config.kind==='summary'||config.kind==='analysis'){
@@ -519,7 +537,7 @@
         let failureHost=host.isConnected?host:detail.querySelector('[data-preview-failure]');
         if(!failureHost){failureHost=document.createElement('div');failureHost.dataset.previewFailure='';detail.append(failureHost);}
         failureHost.innerHTML=`<div class="ar-error" role="alert">${esc(e.message)} <button type="button" class="btn btn-secondary" data-preview-retry>Retry</button></div>`;
-        const retry=failureHost.querySelector('[data-preview-retry]');retry.onclick=()=>{if(retry.disabled)return;retry.disabled=true;void select(index,{force:true,preserveScroll:true});};
+        const retry=failureHost.querySelector('[data-preview-retry]');retry.onclick=e=>{if(retry.disabled)return;retry.disabled=true;void select(index,{force:true,preserveScroll:true,intent:!!(reading && e.isTrusted)});};
       }finally{clearTimeout(timeout);if(ticket===revision)detail.setAttribute('aria-busy','false');}
     }
     document.addEventListener('apex:incoming-shipment-updated',event=>{
@@ -540,7 +558,7 @@
     // Back/forward cache restores the existing preview and unsaved controls intact.
     window.ApexSideCards.apply(split,list,cardConfig,records.some(r=>r.statusText));
     function drawRecords(){list.replaceChildren();
-    records.forEach((rec,i)=>{const button=window.ApexSideCards.render(rec,cardConfig);if(config.kind==='holdings')button.id='whhCard-'+String(rec.row.dataset.holdingId);button.classList.add('ar-record');button.setAttribute('aria-pressed','false');button.onclick=()=>select(i);button.onkeydown=e=>{if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const n=e.key==='Home'?0:e.key==='End'?records.length-1:Math.max(0,Math.min(records.length-1,i+(e.key==='ArrowDown'?1:-1)));list.children[n].focus();select(n);}};list.append(button);});
+    records.forEach((rec,i)=>{const button=window.ApexSideCards.render(rec,cardConfig);if(config.kind==='holdings')button.id='whhCard-'+String(rec.row.dataset.holdingId);button.classList.add('ar-record');button.setAttribute('aria-pressed','false');if(reading)reading.decorate(rec.row,button);button.onclick=e=>visit(i,e);button.onkeydown=e=>{if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){e.preventDefault();const n=e.key==='Home'?0:e.key==='End'?records.length-1:Math.max(0,Math.min(records.length-1,i+(e.key==='ArrowDown'?1:-1)));list.children[n].focus();visit(n,e);}};list.append(button);});
       if(!records.length)list.innerHTML='<p class="ar-empty">No matching records.</p>';
     }
     drawRecords();
@@ -715,8 +733,8 @@
           if(nav){
             nav.children[0].disabled=current<=0;
             nav.children[1].disabled=current<0||current===records.length-1;
-            nav.children[0].onclick=()=>select(current-1);
-            nav.children[1].onclick=()=>select(current+1);
+            nav.children[0].onclick=e=>visit(current-1,e);
+            nav.children[1].onclick=e=>visit(current+1,e);
           }
           list.scrollTop=options.cardsOnly?oldScroll.top:0;
         }else if(options.cardsOnly){

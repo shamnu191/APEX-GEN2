@@ -246,7 +246,7 @@ def item_analysis_facets(user):
             if filters.get('item_status') in ('ACTIVE','INACTIVE'):stmt=stmt.where(Item.is_active.is_(filters['item_status']=='ACTIVE'))
             if filters.get('search'):
                 pattern='%'+str(filters['search'])[:200]+'%'
-                stmt=stmt.where(or_(Item.item_name.ilike(pattern),Item.item_code.ilike(pattern),Item.nupco_code.ilike(pattern)))
+                stmt=stmt.where(or_(Item.item_name.ilike(pattern),Item.item_code.ilike(pattern),(Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))))
             return stmt
         if not (filters.get('stock_status') or filters.get('requirement_status')):
             from SIERRA_HEALTHCARE.app.modules.inventory.registers import analysis_id_statement
@@ -421,7 +421,7 @@ def delivery_approval_facets(user):
 def item_master_facets(user):
     from SIERRA_HEALTHCARE.app.modules.items.queries import item_list_statement
     return render_facets(lambda a:item_list_statement(a.get('q',''),status=a.get('status',''),user=user),
-        {'status':enum('ACTIVE','INACTIVE')})
+        {'status':enum('ACTIVE','INACTIVE','REVIEW')})
 
 
 def location_facets(user):

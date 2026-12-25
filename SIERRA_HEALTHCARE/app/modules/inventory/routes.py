@@ -95,9 +95,13 @@ def _selected_filter_records(model, identity, *, active_only=False):
     return [row] if row is not None and (not active_only or row.is_active) else []
 
 
+def _expired_upload():
+    return request.blueprint == "expired_stock"
+
+
 def _preview_dir() -> Path:
     from SIERRA_HEALTHCARE.app.independent.database import target
-    path = Path(current_app.instance_path) / target() / "inventory_import_previews"
+    path = Path(current_app.instance_path) / target() / ("expired_import_previews" if _expired_upload() else "inventory_import_previews")
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -122,7 +126,7 @@ def _save_preview(rows: tuple[ImportRow, ...], *, imported_count=None) -> str:
     _cleanup_old_previews()
     token = secrets.token_hex(24)
     from SIERRA_HEALTHCARE.app.modules.inventory_reset.cache_epoch import inventory_preview_epoch
-    preview = {"version": 2, "actor_id": int(current_user.id),
+    preview = {"version": 2, "expired": _expired_upload(), "actor_id": int(current_user.id),
                "reset_epoch": inventory_preview_epoch(), "rows": [row.as_dict() for row in rows],
                "imported_count": imported_count}
     _preview_path(token).write_text(json.dumps(preview, ensure_ascii=False), encoding="utf-8")
@@ -139,11 +143,12 @@ def _load_preview(token: str, *, metadata=False):
         raise InventoryValidationError("This import preview could not be read. Upload the Excel file again.") from None
     from SIERRA_HEALTHCARE.app.modules.inventory_reset.cache_epoch import inventory_preview_epoch
     epoch = inventory_preview_epoch()
-    if isinstance(value, list):
+    if isinstance(value, list) and not _expired_upload():
         if epoch:
             raise InventoryValidationError("This inventory preview predates an administrative reset. Upload and review a new file.")
         return (value,None) if metadata else value  # compatible pre-0197 preview, before any reset
     if (not isinstance(value, dict) or value.get("version") != 2
+            or value.get("expired", False) is not _expired_upload()
             or value.get("actor_id") != int(current_user.id)
             or value.get("reset_epoch") != epoch or not isinstance(value.get("rows"), list)):
         raise InventoryValidationError("This inventory preview is no longer valid for your current session or inventory state. Upload and review a new file.")
@@ -1381,7 +1386,7 @@ def lookup_picker_items():
     def _statement(page_number: int):
         stmt = (
             select(
-                Item.id, Item.item_code, Item.item_name, Item.nupco_code,
+                Item.id, Item.item_code, Item.item_name, Item.nupco_code, Item.nupco_shared_code,
                 Item.supplier_id, Supplier.name.label("supplier_name"),
                 Item.item_type_id, ItemType.code.label("item_type"),
                 func.count().over().label("total_count"),
@@ -1392,7 +1397,7 @@ def lookup_picker_items():
         )
         if q:
             pattern = f"%{q}%"
-            stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)))
+            stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))))
         if supplier_id is not None:
             stmt = stmt.where(Item.supplier_id == int(supplier_id))
         if item_type_id is not None:
@@ -1410,7 +1415,7 @@ def lookup_picker_items():
     total = int(rows[0].total_count) if rows else 0
     results = [{
         "id": int(row.id), "item_id": int(row.id), "item_code": row.item_code, "item_name": row.item_name,
-        "nupco_code": row.nupco_code, "supplier_id": int(row.supplier_id), "supplier_name": row.supplier_name,
+        "nupco_code": row.nupco_code or "", "nupco_shared_code":row.nupco_shared_code or "", "supplier_id": int(row.supplier_id), "supplier_name": row.supplier_name,
         "item_type_id": int(row.item_type_id), "item_type": row.item_type,
     } for row in rows]
     start_index = ((page - 1) * per_page + 1) if total else 0
@@ -1428,18 +1433,20 @@ def lookup_items():
     q = request.args.get("q", "").strip()
     if not q:
         return jsonify({"ok": True, "results": []})
+    from ...core.delivery_cost_access import item_cost_visibility_predicate
     normalized = q.casefold()
     prefix = normalized + "%"
     stmt = (
-        select(Item.id, Item.item_code, Item.item_name)
-        .where(Item.is_active.is_(True), func.lower(Item.item_code).like(prefix))
+        select(Item.id, Item.item_code, Item.item_name,Item.nupco_code,Item.nupco_shared_code)
+        .where(item_cost_visibility_predicate(current_user))
+        .where(Item.is_active.is_(True), or_(func.lower(Item.item_code).like(prefix),func.lower(Item.nupco_code).like(prefix),func.lower(Item.nupco_shared_code).like(prefix)))
         .order_by(case((func.lower(Item.item_code) == normalized, 0), else_=1), Item.item_code.asc(), Item.id.asc())
         .limit(LOOKUP_LIMIT)
     )
     return jsonify({
         "ok": True,
         "results": [
-            {"id": row.id, "item_code": row.item_code, "item_name": row.item_name}
+            {"id": str(row.id), "nupco_code":row.nupco_code or "", "nupco_shared_code":row.nupco_shared_code or "", "item_code": row.item_code, "item_name": row.item_name}
             for row in db.session.execute(stmt)
         ],
     })
@@ -1829,8 +1836,8 @@ def download_template():
     ).scalars())
     output = inventory_template_bytes(
         items=[{
-            "item_id": row.id, "item_code": row.item_code, "nupco_code": row.nupco_code,
-            "item_name": row.item_name,
+            "item_id": str(row.id), "item_code": row.item_code, "nupco_code": row.nupco_code or "",
+            "nupco_shared_code":row.nupco_shared_code, "item_name": row.item_name,
             "supplier": row.supplier.name if row.supplier else row.manufacturer,
             "item_type": row.item_type_master.code if row.item_type_master else row.item_type,
         } for row in items],
@@ -1859,14 +1866,14 @@ def upload_inventory():
         temp_path = _preview_dir() / f"upload-{token}-{safe_name}"
         upload.save(temp_path)
         try:
-            preview = validate_import_file(temp_path)
+            preview = validate_import_file(temp_path, expired=_expired_upload())
             preview_token = _save_preview(preview.rows)
         except InventoryValidationError as exc:
             flash(str(exc), "error")
             return render_template("inventory/upload.html", form=form)
         finally:
             temp_path.unlink(missing_ok=True)
-        return redirect(url_for('inventory.upload_preview',token=preview_token))
+        return redirect(url_for('.upload_preview',token=preview_token))
     return render_template("inventory/upload.html", form=form)
 
 
@@ -1878,11 +1885,13 @@ def upload_preview(token):
         raw,imported_count=_load_preview(token,metadata=True)
         rows=tuple(ImportRow(**row) for row in raw)
     except InventoryValidationError as exc:
-        flash(str(exc),'error');return redirect(url_for('inventory.upload_inventory'))
+        flash(str(exc),'error');return redirect(url_for('.upload_inventory'))
     # Group identities and receipt validation use the complete upload. Only the
     # requested summary page is materialized into display dictionaries/HTML.
     groups={}
-    for row in rows:groups.setdefault((row.item_code or row.item_name,row.batch),[]).append(row)
+    for row in rows:
+        key = row.inventory_group if _expired_upload() else (row.item_code or row.item_name, row.batch)
+        groups.setdefault(key, []).append(row)
     from SIERRA_HEALTHCARE.app.core.list_pagination import list_size
     per_page=list_size()
     total=len(groups);page=max(1,request.args.get('page',1,type=int) or 1)
@@ -1908,11 +1917,14 @@ def upload_preview_locations(token,group_id):
     first=next((row for row in rows if row['excel_row']==group_id),None)
     if first is None:return jsonify(ok=False,message='This upload group no longer exists.'),404
     key=(first.get('item_code') or first.get('item_name'),first.get('batch'))
-    matches=[row for row in rows if (row.get('item_code') or row.get('item_name'),row.get('batch'))==key]
+    if _expired_upload():
+        matches=[row for row in rows if row["inventory_group"] == first["inventory_group"]]
+    else:
+        matches=[row for row in rows if (row.get('item_code') or row.get('item_name'),row.get('batch'))==key]
     per_page=100;page=max(1,request.args.get('page',1,type=int) or 1)
     if (page-1)*per_page>=len(matches):page=1
     return jsonify(ok=True,rows=matches[(page-1)*per_page:page*per_page],total=len(matches),page=page,
-        next_url=url_for('inventory.upload_preview_locations',token=token,group_id=group_id,page=page+1) if page*per_page<len(matches) else None)
+        next_url=url_for('.upload_preview_locations',token=token,group_id=group_id,page=page+1) if page*per_page<len(matches) else None)
 
 
 @bp.post("/upload/confirm")
@@ -1925,7 +1937,15 @@ def confirm_upload():
         if any(row.get("errors") for row in rows):
             raise InventoryValidationError("Inventory import contains validation errors. No Inventory rows were imported. Correct the file and upload it again.")
         valid_rows = rows
-        created = import_valid_rows(valid_rows, actor_id=current_user.id)
+        created = import_valid_rows(valid_rows, actor_id=current_user.id,
+                                    expired_token=token if _expired_upload() else None)
+        if _expired_upload():
+            try:
+                _preview_path(token).unlink(missing_ok=True)
+            except OSError:
+                pass  # The durable database claim already prevents reuse.
+            flash(f"Imported {len(created)} expired receipts. Pending to Clear.", "success")
+            return redirect(url_for("expired_stock.index", status="pending"))
         preview_rows = tuple(
             ImportRow(
                 excel_row=int(row.get("excel_row") or 0),
@@ -1950,10 +1970,22 @@ def confirm_upload():
         )
         _preview_path(token).unlink(missing_ok=True)
         result_token=_save_preview(preview_rows,imported_count=len(created))
-        return redirect(url_for('inventory.upload_preview',token=result_token))
+        return redirect(url_for('.upload_preview',token=result_token))
     except InventoryValidationError as exc:
+        db.session.rollback()
+        if _expired_upload() and re.fullmatch(r"[0-9a-f]{48}", token):
+            # A committed import may have consumed its preview before the client
+            # received the redirect. Only acknowledge the same actor's claim.
+            from hashlib import sha256
+            from sqlalchemy import text
+            posted = db.session.scalar(text(
+                "SELECT id FROM hc_expired_imports WHERE token_hash=:digest AND actor_id=:actor"
+            ), {"digest": sha256(token.encode()).hexdigest(), "actor": current_user.id})
+            if posted:
+                flash("This upload was already posted. No quantities were added again.", "success")
+                return redirect(url_for("expired_stock.index", status="pending"))
         flash(str(exc), "error")
-        return redirect(url_for("inventory.upload_inventory"))
+        return redirect(url_for(".upload_inventory"))
 
 
 @bp.get("/export.xlsx")

@@ -505,7 +505,7 @@ def _filters_query(register,filters,*,include_queue=True):
         item_match=(select(InvoiceLine.id).join(Item,Item.id==InvoiceLine.item_id)
             .outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id).where(InvoiceLine.invoice_id==register.c.id,
             or_(InvoiceLine.effective_qty>0,literal(sublist=='cancelled')),
-            or_(Item.item_code.ilike(pattern),Item.nupco_code.ilike(pattern),Item.item_name.ilike(pattern),InvoiceLine.line_ref.ilike(pattern),
+            or_(Item.item_code.ilike(pattern),(Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),Item.item_name.ilike(pattern),InvoiceLine.line_ref.ilike(pattern),
                 OperationsOrderLine.line_number.ilike(pattern),InvoiceLine.sales_rep_name_snapshot.ilike(pattern),InvoiceLine.tender_snapshot.ilike(pattern),InvoiceLine.hospital_store_snapshot.ilike(pattern)))
             .limit(1).offset(0).exists())
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_transfer_reference_predicate

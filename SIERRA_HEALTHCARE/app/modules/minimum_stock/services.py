@@ -130,7 +130,7 @@ def compare_workbook(file, actor_id):
                 old_quantity=None, new_quantity=None, expected_version=0, result='Invalid', remarks='')
             try:
                 a, b, c, d = [cells[i] for i in indexes]
-                row.update(item_code=_code(a), nupco_code=nupco_identifier(b), item_name=str(c.value or '')[:300])
+                row.update(item_code=_code(a), nupco_code=nupco_identifier(b) if b.value not in (None,'') else '', item_name=str(c.value or '')[:300])
                 if d.data_type == 'f':
                     raise ValueError('Minimum Stock Level must be a value, not a formula.')
                 # Excel cannot preserve arbitrary BIGINT numbers beyond 15 digits.
@@ -146,7 +146,6 @@ def compare_workbook(file, actor_id):
     if not rows:
         raise ValueError('The workbook contains no item rows.')
     codes = Counter(row['item_code'] for row in rows if row['item_code'])
-    nupcos = Counter(row['nupco_code'] for row in rows if row['nupco_code'])
     canonical = {}
     code_list = list(codes)
     for offset in range(0, len(code_list), 1000):
@@ -156,7 +155,7 @@ def compare_workbook(file, actor_id):
     for row in rows:
         if row['result'] == 'Invalid':
             continue
-        if codes[row['item_code']] > 1 or nupcos[row['nupco_code']] > 1:
+        if codes[row['item_code']] > 1:
             row.update(result='Conflict', remarks='Duplicate item identity in workbook; remove duplicate rows.')
             continue
         match = canonical.get(row['item_code'])
@@ -164,7 +163,7 @@ def compare_workbook(file, actor_id):
             row.update(result='Invalid', remarks='Item Code was not found. This import does not create items.')
             continue
         item, target = match
-        if item.nupco_code != row['nupco_code']:
+        if row['nupco_code'] not in (item.nupco_code or '',item.nupco_shared_code):
             row.update(result='Conflict', remarks='Item Code and NUPCO Code do not identify the same Item Master record.')
             continue
         row.update(item_id=item.id, item_name=item.item_name, old_quantity=target.quantity if target else None,
@@ -219,7 +218,7 @@ def apply_import(import_id, actor_id):
             updates = []
             for row in batch:
                 item, target = items.get(row.item_id), targets.get(row.item_id)
-                if not item or item.item_code != row.item_code or item.nupco_code != row.nupco_code or (
+                if not item or item.item_code != row.item_code or row.nupco_code not in (item.nupco_code or '',item.nupco_shared_code) or (
                         target.version if target else 0) != row.expected_version:
                     raise StockConflict(f'{row.item_code} changed after preview. Upload again to compare current values; nothing was applied.')
                 updates.append(dict(item_id=item.id, quantity=row.new_quantity, version=row.expected_version + 1,

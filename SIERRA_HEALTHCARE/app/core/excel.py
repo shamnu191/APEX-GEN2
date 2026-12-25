@@ -1117,7 +1117,10 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
     wb = Workbook()
     ws = wb.active
     ws.title = "Items"
-    headers = ["Item Code", "NUPCO Code", "Item Name", "Supplier", "Item Type", "Stock UOM", "Item ID", "Factory Order UOM"]
+    wb.properties.identifier = 'APEX-ITEMS-0373'
+    headers = ["Item Code","NUPCO Code","NUPCO Trade Code","Item Name","Item Type","Supplier",
+               "Pack Size","Product Net Weight","Stock UOM","Barcode","SFDA","Shelf Life (days)",
+               "Item ID","Factory Order UOM","Status"]
     _template_header(ws, headers)
 
     supplier_rows = [
@@ -1142,33 +1145,38 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
 
     from apex_runtime.stock_units import catalog
     from SIERRA_HEALTHCARE.app.modules.items.excel_units import display
-    options = [[display(code) if code in {'H87','GRM','KGM','KGS','MGM','LTR','MLT'} else code, name, code]
+    options = [[display(code), name, code]
                for code,(name,_) in catalog()[0].items()]
     units=_helper_sheet(wb,"_STOCK_UNITS",["Entry","Unit","Code"],options)
     _named_range(wb,"STOCK_UNITS",units.title,"A",len(options)+1)
-    _list_validation(ws,f"F2:F{TEMPLATE_INPUT_ROWS+1}","=STOCK_UNITS",title="Stock UOM",message="Select or type a unit name or catalogue code. Leave blank to retain the current unit.",allow_blank=True)
+    _list_validation(ws,f"I2:I{TEMPLATE_INPUT_ROWS+1}","=STOCK_UNITS",title="Stock UOM",message="Select or type a unit name or catalogue code. Leave blank to retain the current unit.",allow_blank=True)
     ws.data_validations.dataValidation[-1].showErrorMessage = False
     from openpyxl.comments import Comment
     for col, note in {
-        "A": "Keep leading zeros. To change both codes, supply the exported Item ID.",
-        "B": "Enter digits as text. This code or Item Code may identify an existing item.",
-        "G": "Optional stable reference from Item Master export. Leave blank for new items.",
-        "H": "Optional. For Sierra Life order packaging only. A blank keeps the existing order unit."
+        "A":"Unique Item Code. Enter as text to retain leading zeros.",
+        "B":"Optional shared NUPCO Code. Never used to match an Item Master update.",
+        "C":"Unique NUPCO Trade Code. Digits only. Optional for raw materials.",
+        "E":"Leave blank for unassigned new items or to keep the current classification.",
+        "I":"Select a Stock UOM for new raw materials. A blank preserves existing stock units.",
+        "J":"Use text to preserve leading zeros.",
+        "L":"Shelf life in whole days.",
+        "M":"Permanent Item ID from export. Use it when changing both unique codes.",
+        "N":"Sierra Life order packaging only. Blank keeps the existing unit."
     }.items():
-        ws[col + "1"].comment = Comment(note, "APEX GEN2")
-    widths = {"A": 20, "B": 20, "C": 38, "D": 34, "E": 30,"F":20, "G":21, "H":26}
+        ws[col+"1"].comment=Comment(note,"APEX GEN2")
+    widths=dict(zip("ABCDEFGHIJKLMNO",(22,22,25,40,27,38,18,26,24,24,22,22,22,25,15)))
     for col, width in widths.items():
         ws.column_dimensions[col].width = width
     for row in range(2, TEMPLATE_INPUT_ROWS + 2):
         ws.cell(row=row, column=1).number_format = "@"
         ws.cell(row=row, column=2).number_format = "@"
-        for col in (6,7,8):
+        for col in (3,7,9,10,11,13,14):
             ws.cell(row=row, column=col).number_format = "@"
-        for col in range(1, 9):
+        for col in range(1, 16):
             ws.cell(row=row, column=col).fill = TEMPLATE_INPUT_FILL
 
     _list_validation(
-        ws, f"D2:D{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_SUPPLIERS",
+        ws, f"F2:F{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_SUPPLIERS",
         title="Supplier", allow_blank=True, message="Select an active Supplier from Supplier Master.",
     )
     _list_validation(
@@ -1190,7 +1198,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     ws = wb.active
     ws.title = "Inventory Upload"
     headers = [
-        "Select Item By", "Select Item", "Item Code", "NUPCO Code", "Item Name",
+        "Select Item By", "Select Item", "Item Code", "NUPCO Trade Code", "Item Name",
         "Batch", "MFG Date", "EXP Date", "Location", "Location Quantity",
     ]
     _template_header(ws, headers)
@@ -1198,7 +1206,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     item_rows = [
         [
             row.get("item_id", ""), row.get("item_code", ""), row.get("nupco_code", ""), row.get("item_name", ""),
-            row.get("supplier", ""), row.get("item_type", ""),
+            row.get("supplier", ""), row.get("item_type", ""), row.get("nupco_shared_code") or "",
         ]
         for row in items
         if str(row.get("item_code", "") or "").strip()
@@ -1211,7 +1219,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
         if str(row.get("display", "") or "").strip()
     ]
     item_ws = _helper_sheet(
-        wb, "_ITEM_MASTER", ["Item ID", "Item Code", "NUPCO Code", "Item Name", "Supplier", "Item Type"], item_rows
+        wb, "_ITEM_MASTER", ["Item ID", "Item Code", "NUPCO Trade Code", "Item Name", "Supplier", "Item Type", "NUPCO Code"], item_rows
     )
     location_ws = _helper_sheet(
         wb, "_LOCATIONS", ["Location ID", "Main Location", "Rack", "Level", "Display"], location_rows
@@ -1219,6 +1227,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     empty_ws = _helper_sheet(wb, "_EMPTY", ["Value"], [[""]])
 
     _named_range(wb, "ITEM_CODES", item_ws.title, "B", len(item_rows) + 1)
+    _named_range(wb, "ITEM_SHARED", item_ws.title, "G", len(item_rows) + 1)
     _named_range(wb, "ITEM_NUPCOS", item_ws.title, "C", len(item_rows) + 1)
     _named_range(wb, "ITEM_NAMES", item_ws.title, "D", len(item_rows) + 1)
     _named_range(wb, "ACTIVE_LOCATIONS", location_ws.title, "E", len(location_rows) + 1)
@@ -1231,10 +1240,10 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     for col, width in widths.items():
         ws.column_dimensions[col].width = width
 
-    select_formula = '=INDIRECT(IF($A2="Item Code","ITEM_CODES",IF($A2="NUPCO Code","ITEM_NUPCOS",IF($A2="Item Name","ITEM_NAMES","EMPTY_VALUES"))))'
+    select_formula = '=INDIRECT(IF($A2="Item Code","ITEM_CODES",IF($A2="NUPCO Trade Code","ITEM_NUPCOS",IF($A2="NUPCO Code","ITEM_SHARED",IF($A2="Item Name","ITEM_NAMES","EMPTY_VALUES")))))'
     _list_validation(
-        ws, f"A2:A{TEMPLATE_INPUT_ROWS + 1}", '"Item Code,NUPCO Code,Item Name"',
-        title="Select Item By", message="Choose Item Code, NUPCO Code, or Item Name.",
+        ws, f"A2:A{TEMPLATE_INPUT_ROWS + 1}", '"Item Code,NUPCO Code,NUPCO Trade Code,Item Name"',
+        title="Select Item By", message="Choose an identifier. For a shared number, use the exact Item Code or NUPCO Trade Code.",
     )
     _list_validation(
         ws, f"B2:B{TEMPLATE_INPUT_ROWS + 1}", select_formula,
@@ -1249,8 +1258,8 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
         title="MFG Date", message="MFG must be before today. Use DD-MM-YYYY or DD-MM-YY (20YY), or a real Excel date. Text dates are checked on upload.",
     )
     _date_validation(
-        ws, f"H2:H{TEMPLATE_INPUT_ROWS + 1}", operator="greaterThan", formula1="TODAY()",
-        title="EXP Date", message="EXP must be after today and MFG. Use DD-MM-YYYY or DD-MM-YY (20YY), or a real Excel date. Text dates are checked on upload.",
+        ws, f"H2:H{TEMPLATE_INPUT_ROWS + 1}", operator="greaterThan", formula1="IF(ISNUMBER(G2),G2,0)",
+        title="EXP Date", message="EXP must follow MFG. Inventory requires future EXP. Expired Stock requires past EXP. APEX checks Saudi dates on upload.",
     )
     _positive_integer_validation(
         ws, f"J2:J{TEMPLATE_INPUT_ROWS + 1}",
@@ -1274,21 +1283,17 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
         ws.cell(row=row, column=7).number_format = EXCEL_DATE_FORMAT
         ws.cell(row=row, column=8).number_format = EXCEL_DATE_FORMAT
 
-        code_formula = (
-            f'=IF($B{row}="","",IF($A{row}="Item Code",$B{row},'
-            f'IF($A{row}="NUPCO Code",IFERROR(INDEX(_ITEM_MASTER!$B$2:$B${last_item_row},MATCH($B{row},_ITEM_MASTER!$C$2:$C${last_item_row},0)),""),'
-            f'IF($A{row}="Item Name",IFERROR(INDEX(_ITEM_MASTER!$B$2:$B${last_item_row},MATCH($B{row},_ITEM_MASTER!$D$2:$D${last_item_row},0)),""),""))))'
-        )
-        nupco_formula = (
-            f'=IF($B{row}="","",IF($A{row}="NUPCO Code",$B{row},'
-            f'IF($A{row}="Item Code",IFERROR(INDEX(_ITEM_MASTER!$C$2:$C${last_item_row},MATCH($B{row},_ITEM_MASTER!$B$2:$B${last_item_row},0)),""),'
-            f'IF($A{row}="Item Name",IFERROR(INDEX(_ITEM_MASTER!$C$2:$C${last_item_row},MATCH($B{row},_ITEM_MASTER!$D$2:$D${last_item_row},0)),""),""))))'
-        )
-        name_formula = (
-            f'=IF($B{row}="","",IF($A{row}="Item Name",$B{row},'
-            f'IF($A{row}="Item Code",IFERROR(INDEX(_ITEM_MASTER!$D$2:$D${last_item_row},MATCH($B{row},_ITEM_MASTER!$B$2:$B${last_item_row},0)),""),'
-            f'IF($A{row}="NUPCO Code",IFERROR(INDEX(_ITEM_MASTER!$D$2:$D${last_item_row},MATCH($B{row},_ITEM_MASTER!$C$2:$C${last_item_row},0)),""),""))))'
-        )
+        # Only a unique, exact match may prefill an identifier. Validate again on upload.
+        def identifier_formula(result):
+            expr = '""'
+            for mode, col in (('Item Code','B'),('NUPCO Code','G'),('NUPCO Trade Code','C'),('Item Name','D')):
+                source = f'_ITEM_MASTER!${col}$2:${col}${last_item_row}'
+                values = f'_ITEM_MASTER!${result}$2:${result}${last_item_row}'
+                match = f'INDEX({values},MATCH(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE($B{row},"~","~~"),"*","~*"),"?","~?"),{source},0))'
+                pick = f'IF(SUMPRODUCT(--({source}=$B{row}))=1,IFERROR({match}&"",""),"")'
+                expr = f'IF($A{row}="{mode}",{pick},{expr})'
+            return f'=IF($B{row}="","",{expr})'
+        code_formula, nupco_formula, name_formula = map(identifier_formula, "BCD")
         ws.cell(row=row, column=3, value=code_formula)
         ws.cell(row=row, column=4, value=nupco_formula)
         ws.cell(row=row, column=5, value=name_formula)

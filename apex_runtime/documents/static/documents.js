@@ -282,10 +282,13 @@
         download:(file,signal)=>viewFile(path+'/files/'+file.id,file,'download',signal),
         manage:(scope,signal)=>attachments(code,id,scope,signal),
         confirmRemoval:(file,reference,label,signal)=>ask('Delete '+label+'?',
-          'Invoice '+reference+' · '+label+' · '+file.name+
-          '\nRemove this file from its original OneDrive folder? The invoice status and other documents will stay unchanged.',
+          (code==='invoices'?'Invoice ':'Record ')+reference+' · '+label+' · '+file.name+
+          (code==='invoices'?'\nRemove this file from its original OneDrive folder? The invoice status and other documents will stay unchanged.':'\nRemove this file from OneDrive? The business record and stock will stay unchanged.'),
           'Delete '+label,true,signal),
-        remove:file=>api(path+'/files/'+file.id+'/remove',{confirmation:file.admin})
+        remove:file=>{
+          if(!file.remove||!file.removal_token||file.busy)throw Error('Refresh the record to check removal access.');
+          return api(path+'/files/'+file.id+'/remove',{confirmation:file.removal_token});
+        }
       };
     }
   });
@@ -307,7 +310,7 @@
       try{
         const info=await api(path);
         if(own!==revision || signal?.aborted)return;
-        if((notify||onlyReceipt) && code==='invoices')document.dispatchEvent(new CustomEvent('apex:document-change',{detail:{code,id,info}}));
+        if((notify||onlyReceipt) && ['invoices','physical','products'].includes(code))document.dispatchEvent(new CustomEvent('apex:document-change',{detail:{code,id,info}}));
         heading.textContent='Attachments · '+info.reference;
         const refresh=btn('Refresh',()=>reload(null,true));
         area.append(row(tag(info.active?'OneDrive enabled':'Transfers disabled',!info.active),el('span','ds-grow'),refresh));
@@ -342,26 +345,30 @@
               if(file.message)selected.append(el('p','',file.message));
               const actions=row();selected.append(actions);
               for(const k of ['preview','download'])if(file[k])actions.append(btn(k==='preview'?'Preview':'Download',()=>viewFile(src,file,k)));
-              if(!file.admin || file.busy)return;
+              if(file.busy)return;
               const operation=(op,title,explanation)=>{
+                const confirmation=op==='remove'?file.removal_token:file.admin;
+                if(!confirmation)return;
                 actions.append(btn(title,async()=>{
-                  if(!await ask(title+'?',file.reference+' · '+file.type+' · '+file.name+'. '+explanation,title,op==='remove'))return;
+                  if(!await ask(title+'?',info.reference+' · '+file.type+' · '+file.name+'. '+explanation,title,op==='remove'))return;
                   area.inert=true;close.disabled=true;
                   report(message,'Checking the original OneDrive location…');
-                  try{await api(src+'/'+op,{confirmation:file.admin});await reload('Document status updated.',true);}
+                  try{await api(src+'/'+op,{confirmation});await reload('Document status updated.',true);}
                   catch(e){await reload(e,true);}
                   finally{close.disabled=false;area.inert=false;}
                 },op==='remove'?'ds-danger':''));
               };
-              if(file.status.startsWith('upload'))operation('recover','Recover upload','Verify the pending file and finish attaching it if it matches.');
-              operation('remove',file.status.startsWith('delet')?'Retry removal':'Remove',
+              if(file.admin && file.status.startsWith('upload'))operation('recover','Recover upload','Verify the pending file and finish attaching it if it matches.');
+              if(file.remove)operation('remove',file.status.startsWith('delet')?'Retry removal':'Remove',
                 'Delete this specific file from its original OneDrive folder and release the slot after confirmation. APEX retains the audit history.');
+              if(!file.admin)return;
               const extra=el('details'),exception=row();
               extra.append(el('summary','','Exception recovery'),exception);
               selected.append(extra);
               operation('missing','Verify missing','Only proceed after investigating a missing file or lost deletion response. If absence is verified, release this slot without deleting another file.');
               exception.append(actions.lastChild);return;
             }
+            if(code==='physical'||(s.required&&s.removed))selected.append(tag('Replacement required',true));
             if(!s.configured)selected.append(el('p','','Storage destination not configured'));
             else if(!s.upload)selected.append(el('p','',info.active?'Upload is unavailable for this record or account.':'Transfers are disabled in this workspace.'));
             if(!s.upload)return;
@@ -400,7 +407,7 @@
         }
       }catch(e){
         if(own!==revision||signal?.aborted)return;
-        if(notify && code==='invoices')document.dispatchEvent(new CustomEvent('apex:document-change',{detail:{code,id}}));
+        if(notify && ['invoices','physical','products'].includes(code))document.dispatchEvent(new CustomEvent('apex:document-change',{detail:{code,id}}));
         report(message,note instanceof Error?note:e);
         area.append(btn('Refresh',()=>reload(null,true)));
       }

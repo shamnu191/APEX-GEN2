@@ -103,7 +103,7 @@ def register(app, workspace):
     def document_file(code,pk,fid,op):
         if request.method=="POST":
             required(op in ("remove","recover","missing"),"Invalid document action.",400)
-            service.admin_operation(g.document_user,code,pk,fid,op,request.json.get("confirmation"))
+            service.file_operation(g.document_user,code,pk,fid,op,request.json.get("confirmation"))
             return jsonify(ok=True)
         required(op in ("preview","download") and request.method=="GET","Choose a file action.",405)
         stream,row=service.download(g.document_user,code,pk,fid,op)

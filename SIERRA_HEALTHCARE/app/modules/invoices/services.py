@@ -576,7 +576,7 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
                 continue  # Existing manual invoice workflows do not require spreadsheet input.
             line = line_map[row["operations_line_id"]]
             if (int(line.item_id) != row["expected_item_id"]
-                    or str(line.item.nupco_code or "") != row["expected_nupco_code"]):
+                    or row["expected_nupco_code"] not in (line.item.nupco_code,line.item.nupco_shared_code)):
                 raise InvoiceValidationError("Item / NUPCO identity changed after validation. Validate the workbook again.")
             if row.get("upload_identity") is not None:
                 identity = row["upload_identity"]
@@ -1053,7 +1053,7 @@ def resolve_bulk_rows(rows: list[dict], *, actor_user, include_money: bool = Tru
                 uploaded_nupco = nupco_identifier(entry["raw"].get("nupco_code"))
                 if require_nupco and not line.item.is_active:
                     raise ValueError("The matched Item Master record is inactive.")
-                if uploaded_nupco != str(line.item.nupco_code or ""):
+                if uploaded_nupco not in (line.item.nupco_code,line.item.nupco_shared_code):
                     raise ValueError("NUPCO Code does not match the canonical Item linked to this PO / Line.")
             except ValueError as exc:
                 row_errors.append(str(exc))

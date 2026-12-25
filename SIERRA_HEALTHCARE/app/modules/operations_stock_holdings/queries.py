@@ -32,14 +32,14 @@ def source_order(c):
 def item_statement(q="", warehouse_id=None, item_id=None):
     sources = eligible_sources(warehouse_id, (item_id,) if item_id else None).subquery("osh_item_sources")
     available = select(sources.c.item_id, func.sum(sources.c.available_qty).label("available_qty")).group_by(sources.c.item_id).subquery()
-    stmt = select(Item.id.label("item_id"), Item.item_name, Item.item_code, Item.nupco_code, Item.item_type, Item.stock_uom,
+    stmt = select(Item.id.label("item_id"), Item.item_name, Item.item_code, Item.nupco_code, Item.nupco_shared_code, Item.item_type, Item.stock_uom,
                   func.coalesce(available.c.available_qty, 0).label("available_qty")).outerjoin(
                   available, available.c.item_id == Item.id).where(Item.is_active.is_(True))
     if item_id:
         stmt = stmt.where(Item.id == item_id)
     if q:
         pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        stmt = stmt.where(or_(*(c.ilike(pattern, escape="\\") for c in (Item.item_name, Item.item_code, Item.nupco_code))))
+        stmt = stmt.where(or_(*(c.ilike(pattern, escape="\\") for c in (Item.item_name, Item.item_code, Item.nupco_code,Item.nupco_shared_code))))
     return stmt.order_by(Item.item_name, Item.item_code, Item.id)
 
 

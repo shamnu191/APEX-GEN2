@@ -75,7 +75,7 @@ def _text_pattern(value):
 
 
 def _item_matches(pattern):
-    return or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern))
+    return or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)))
 
 
 def entries(filters=None,*,include_totals=True,inbound_ids=None,receipt_ids=None):

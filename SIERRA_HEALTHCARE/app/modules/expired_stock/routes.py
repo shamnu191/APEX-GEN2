@@ -18,7 +18,7 @@ install_errors(bp)
 @login_required
 def access():
     authorize(current_user,'inventory_expired_stock')
-    if request.content_length and request.content_length>2*1024*1024:abort(413)
+    if request.endpoint != 'expired_stock.upload_inventory' and request.content_length and request.content_length>2*1024*1024:abort(413)
 @bp.after_request
 def private(r):r.headers['Cache-Control']='private, no-store';return r
 
@@ -43,7 +43,7 @@ def index():
     ids=list(db.session.scalars(stmt.with_only_columns(InventoryReceipt.id,maintain_column_froms=True).limit(per_page).offset((page-1)*per_page)))
     rows=[dict(r) for r in db.session.execute(queries.lots(filters,receipt_ids=ids)).mappings()] if ids else []
     selected_warehouse=request.args.get('warehouse_id',type=int)
-    return render_template('expired_stock/index.html',rows=rows,filters=filters,counts=counts,page=page,pages=pages,total=total,warehouses=db.session.scalars(select(Warehouse).where(Warehouse.id==selected_warehouse)) if selected_warehouse else [],can_clear=module_permissions(current_user,'inventory_expired_clearance').edit)
+    return render_template('expired_stock/index.html',can_import=module_permissions(current_user,'inventory').edit,rows=rows,filters=filters,counts=counts,page=page,pages=pages,total=total,warehouses=db.session.scalars(select(Warehouse).where(Warehouse.id==selected_warehouse)) if selected_warehouse else [],can_clear=module_permissions(current_user,'inventory_expired_clearance').edit)
 
 @bp.get('/<int:receipt_id>')
 def details(receipt_id):
@@ -89,3 +89,15 @@ def export():
     rows=stock_rows();history=history_rows()
     content=xlsx_multi_sheet_response_bytes([{'name':'Expired Stock','headers':['Inventory Lot','Item','Item Code','NUPCO Code','Batch','MFG','EXP','Warehouse','Location','Physical Quantity','Held Stock','Clearance Status','Inventory Record ID'],'rows':rows},{'name':'Clearance History','headers':['Inventory Lot','Batch','Movement Reference','Cleared At','Cleared By','Quantity','Remarks','Inventory Record ID'],'rows':history}],report_name='Expired Stock',filters=dict(request.args))
     return send_file(content,as_attachment=True,download_name='Expired_Stock.xlsx',mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+# The same Inventory endpoints retain their edit/view decorators and form
+# checks. This blueprint also authorizes Expired Stock on every request.
+from ..inventory import routes as _inventory
+for _path, _view, _methods in (
+    ("/template.xlsx", _inventory.download_template, ["GET"]),
+    ("/upload", _inventory.upload_inventory, ["GET", "POST"]),
+    ("/upload/preview/<token>", _inventory.upload_preview, ["GET"]),
+    ("/upload/preview/<token>/groups/<int:group_id>/locations", _inventory.upload_preview_locations, ["GET"]),
+    ("/upload/confirm", _inventory.confirm_upload, ["POST"]),
+):
+    bp.add_url_rule(_path, view_func=_view, methods=_methods)

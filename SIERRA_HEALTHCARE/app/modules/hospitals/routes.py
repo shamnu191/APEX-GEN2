@@ -139,7 +139,7 @@ def _coded_stmt(filters, status):
             raise HospitalError("Select a Hospital to filter items missing a code.")
     if filters["supplier_id"]: stmt = stmt.where(Item.supplier_id == filters["supplier_id"])
     if filters["item_type_id"]: stmt = stmt.where(Item.item_type_id == filters["item_type_id"])
-    if q: stmt = stmt.where(or_(Item.item_code.ilike(f"%{q}%"), Item.nupco_code.ilike(f"%{q}%"), Item.item_name.ilike(f"%{q}%"), HospitalItemCode.hospital_code.ilike(f"%{q}%")))
+    if q: stmt = stmt.where(or_(Item.item_code.ilike(f"%{q}%"), (Item.nupco_code.ilike(f"%{q}%") | Item.nupco_shared_code.ilike(f"%{q}%")), Item.item_name.ilike(f"%{q}%"), HospitalItemCode.hospital_code.ilike(f"%{q}%")))
     return stmt
 
 
@@ -211,7 +211,7 @@ def lookup_items():
     if not q: return jsonify(ok=True, items=[], page=1, pages=1)
     stmt = scoped_items(q=q[:100])
     page = paginate(stmt, page=request.args.get("page", 1, type=int))
-    return jsonify(ok=True, items=[{"id": row.id, "code": row.item_code, "nupco": row.nupco_code, "name": row.item_name} for row in page.items], page=page.page, pages=page.pages)
+    return jsonify(ok=True, items=[{"id": row.id, "code": row.item_code, "nupco": row.nupco_code or "", "nupco_shared_code": row.nupco_shared_code or "", "name": row.item_name} for row in page.items], page=page.page, pages=page.pages)
 
 
 @hospital_codes_bp.get("/lookup-hospitals")

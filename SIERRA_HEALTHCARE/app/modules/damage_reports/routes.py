@@ -21,6 +21,7 @@ damage_view_required = permission_required("damage_reports", "view")
 
 def _payload(row):
     """Serialize Purchase or Direct damage without inventing missing source roots."""
+    from ..warehouse_receipts.evidence import for_damage
     receipt = row.warehouse_receipt
     direct_line = row.inbound_receipt_line
     direct_receipt = direct_line.receipt if direct_line else None
@@ -50,6 +51,7 @@ def _payload(row):
     source_type = "Sierra Life Shipment" if incoming_shipment is not None else "Purchase Shipment" if shipment is not None else "Direct Stock" if direct_receipt is not None else "Legacy"
     return {
         "id": row.id,
+        "evidence_id": str(for_damage(row.id) or ""),
         "damage_ref": row.damage_ref,
         "source_type": source_type,
         "po_ref": po.po_ref if po else incoming_line.source_po_reference if incoming_line else None,

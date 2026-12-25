@@ -29,7 +29,7 @@
   function selectItem(item){
     if(draft.has(String(item.item_id))){showError('This item is already added to the request. Use Edit Quantity in Request Items.');return;}
     showError('');selected=item;selectedSection.hidden=false;qty.value='';
-    selectedHost.innerHTML=`<div><span>ITEM CODE</span><strong class="mono">${esc(item.item_code)}</strong></div><div><span>NUPCO</span><strong class="mono">${esc(item.nupco_code)}</strong></div><div class="private-selected-name"><span>ITEM NAME</span><strong>${esc(item.item_name)}</strong></div><div><span>SUPPLIER</span><strong>${esc(item.supplier_name)}</strong></div>`;
+    selectedHost.innerHTML=`<div><span>ITEM CODE</span><strong class="mono">${esc(item.item_code)}</strong></div><div><span>NUPCO · Trade</span><strong class="mono">${esc(item.nupco_shared_code||'—')} · ${esc(item.nupco_code||'—')}</strong></div><div class="private-selected-name"><span>ITEM NAME</span><strong>${esc(item.item_name)}</strong></div><div><span>SUPPLIER</span><strong>${esc(item.supplier_name)}</strong></div>`;
     selectedSection.scrollIntoView({behavior:'smooth',block:'start'});qty.focus();refreshCoverage();
   }
 
@@ -56,7 +56,7 @@
     [...draft.values()].forEach(entry=>{
       if(positiveWhole(entry.quantity))total+=BigInt(entry.quantity);const item=entry.item;const id=String(item.item_id);
       const tr=document.createElement('tr');tr.dataset.draftItemId=String(id);
-      tr.innerHTML=`<td><strong class="mono">${esc(item.item_code)}</strong></td><td class="mono">${esc(item.nupco_code)}</td><td><strong>${esc(item.item_name)}</strong></td><td>${esc(item.supplier_name)}</td><td class="quantity-cell" data-draft-qty-cell>${quantityMarkup(entry.quantity)}</td><td class="action-cell"><div class="private-draft-actions"><button class="btn btn-row-action" type="button" data-draft-edit>Edit Quantity</button><button class="btn btn-ghost btn-small" type="button" data-draft-remove>Remove</button></div></td>`;
+      tr.innerHTML=`<td><strong class="mono">${esc(item.item_code)}</strong></td><td class="mono">${esc(item.nupco_shared_code||'—')} · ${esc(item.nupco_code||'—')}</td><td><strong>${esc(item.item_name)}</strong></td><td>${esc(item.supplier_name)}</td><td class="quantity-cell" data-draft-qty-cell>${quantityMarkup(entry.quantity)}</td><td class="action-cell"><div class="private-draft-actions"><button class="btn btn-row-action" type="button" data-draft-edit>Edit Quantity</button><button class="btn btn-ghost btn-small" type="button" data-draft-remove>Remove</button></div></td>`;
       tr.querySelector('[data-draft-edit]').addEventListener('click',()=>editQty(id));
       tr.querySelector('[data-draft-remove]').addEventListener('click',()=>{draft.delete(id);renderDraft();showError('');});
       draftBody.append(tr);
@@ -78,7 +78,7 @@
     try{
       const url=new URL(cfg.itemLookupUrl,document.baseURI);if(c.q)url.searchParams.set('q',c.q);if(c.supplier_id)url.searchParams.set('supplier_id',c.supplier_id);if(c.item_type_id)url.searchParams.set('item_type_id',c.item_type_id);url.searchParams.set('page',String(pageNo));
       const data=await api(url);if(ticket!==generation)return;currentPage=Number(data.page||1);body.replaceChildren();
-      (data.results||[]).forEach(item=>{const tr=document.createElement('tr');const already=draft.has(String(item.item_id));tr.innerHTML=`<td><strong class="mono">${esc(item.item_code)}</strong></td><td class="mono">${esc(item.nupco_code)}</td><td><strong>${esc(item.item_name)}</strong></td><td>${esc(item.supplier_name)}</td><td>${esc(item.item_type)}</td><td class="action-cell"><button class="btn btn-row-action" type="button" ${already?'disabled':''}>${already?'Added':'Select'}</button></td>`;tr.querySelector('button').addEventListener('click',()=>selectItem(item));body.append(tr);});
+      (data.results||[]).forEach(item=>{const tr=document.createElement('tr');const already=draft.has(String(item.item_id));tr.innerHTML=`<td><strong class="mono">${esc(item.item_code)}</strong></td><td class="mono">${esc(item.nupco_shared_code||'—')} · ${esc(item.nupco_code||'—')}</td><td><strong>${esc(item.item_name)}</strong></td><td>${esc(item.supplier_name)}</td><td>${esc(item.item_type)}</td><td class="action-cell"><button class="btn btn-row-action" type="button" ${already?'disabled':''}>${already?'Added':'Select'}</button></td>`;tr.querySelector('button').addEventListener('click',()=>selectItem(item));body.append(tr);});
       wrap.hidden=false;status.textContent=data.total?`${Number(data.total).toLocaleString()} matching Item${Number(data.total)===1?'':'s'} · Page ${currentPage} of ${data.pages}`:'No matching Items.';renderPager(data);
     }catch(e){if(ticket!==generation)return;showError(e.message);status.textContent='Unable to load Items.';}finally{if(ticket===generation)searchButton.disabled=false;}
   }

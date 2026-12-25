@@ -166,6 +166,11 @@
     </div>`;
   }
 
+  function itemIdentifiers(item){
+    if(!item || !('nupco_code' in item || 'nupco_shared_code' in item))return '';
+    const shared='nupco_shared_code' in item ? `NUPCO ${esc(item.nupco_shared_code||'—')} · `:'';
+    return shared+`Trade ${esc(item.nupco_code||'—')}`;
+  }
   function itemResultHtml(item,{actionLabel='+'}={}){
     const code=esc(item?.item_code||'');
     const name=esc(item?.item_name||'');
@@ -173,14 +178,14 @@
     const supplier=esc(item?.supplier_name||'');
     const hasAvailability=item?.available_qty!==undefined&&item?.available_qty!==null;
     const secondary=hasAvailability?`Available ${fmt(item.available_qty)} pcs · ${type}`:[supplier,type].filter(Boolean).join(' · ');
-    return `<span class="transfer-threecol-item-copy apex-item-result-main"><strong>${name}${name&&code?' <span class="transfer-item-separator">·</span> ':''}<span class="mono">${code}</span></strong><em>${secondary||'Eligible Item'}</em></span><span class="transfer-plus-action">${esc(actionLabel)}</span>`;
+    return `<span class="transfer-threecol-item-copy apex-item-result-main"><strong>${name}${name&&code?' <span class="transfer-item-separator">·</span> ':''}<span class="mono">${code}</span></strong><em>${[itemIdentifiers(item),secondary].filter(Boolean).join(' · ')||'Eligible Item'}</em></span><span class="transfer-plus-action">${esc(actionLabel)}</span>`;
   }
 
   function compactItemSummaryHtml(item,{prefix=''}={}){
     if(!item)return '';
     const code=esc(item.item_code||'');
     const name=esc(item.item_name||'');
-    const meta=[item.nupco_code?`NUPCO ${esc(item.nupco_code)}`:'',esc(item.supplier_name||''),esc(item.item_type||'')].filter(Boolean).join(' · ');
+    const meta=[itemIdentifiers(item),esc(item.supplier_name||''),esc(item.item_type||'')].filter(Boolean).join(' · ');
     return `<div class="apex-item-compact-summary">${prefix?`<span>${esc(prefix)}</span>`:''}<strong><span class="mono">${code}</span>${code&&name?' — ':''}${name}</strong>${meta?`<small>${meta}</small>`:''}</div>`;
   }
 

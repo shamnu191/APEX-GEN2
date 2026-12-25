@@ -108,7 +108,7 @@ def warehouse_receipt_queue_statement(search: str = "", *, status: str = "", inc
         line_item_match = exists(
             select(1).select_from(ShipmentLine).join(Item, Item.id == ShipmentLine.item_id).where(
                 ShipmentLine.shipment_id == Shipment.id,
-                or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)),
+                or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))),
             )
         )
         line_po_match = exists(

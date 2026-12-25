@@ -367,7 +367,7 @@ def movement_statement(*, filters: dict | None = None,activity_ids=None,include_
     item = str(filters.get("item") or "").strip()
     if item:
         pattern = f"%{item}%"
-        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)))
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))))
     supplier_id = filters.get("supplier_id")
     if supplier_id:
         stmt = stmt.where(Item.supplier_id == int(supplier_id))

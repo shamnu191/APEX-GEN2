@@ -185,7 +185,7 @@ def item_analysis_statement(user, *, filters: dict, include_operations: bool = T
         pattern = f"%{q}%"
         stmt = stmt.where(or_(
             Item.item_code.ilike(pattern),
-            Item.nupco_code.ilike(pattern),
+            (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             Item.item_name.ilike(pattern),
             exists(select(InventoryReceipt.id).where(InventoryReceipt.item_id==Item.id,inventory_search(InventoryReceipt.inventory_ref,pattern)).correlate(Item)),
         ))

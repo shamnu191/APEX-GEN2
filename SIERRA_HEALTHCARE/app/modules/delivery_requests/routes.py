@@ -500,7 +500,7 @@ def _private_request_form(form_values=None):
                     continue
                 item, supplier = by_id[key]
                 initial_items.append({'item_id': str(key), 'id': str(key), 'item_code': item.item_code,
-                    'nupco_code': item.nupco_code or '', 'item_name': item.item_name,
+                    'nupco_code': item.nupco_code or '', 'nupco_shared_code': item.nupco_shared_code or '', 'item_name': item.item_name,
                     'supplier_name': supplier, 'requested_qty': quantity, 'quantity': quantity,
                     **({'eligible_available_qty': available.get(key, '0')} if show_stock else {})})
     return render_template(
@@ -524,7 +524,7 @@ def lookup_private_items():
         return jsonify({"ok": True, "search_required": True, "results": [], "page": 1, "pages": 1, "total": 0})
     stmt = (
         select(
-            Item.id, Item.item_code, Item.nupco_code, Item.item_name, Item.item_type, Item.item_type_id,
+            Item.id, Item.item_code, Item.nupco_code, Item.nupco_shared_code, Item.item_name, Item.item_type, Item.item_type_id,
             Supplier.id.label("supplier_id"), Supplier.name.label("supplier_name"),
             func.count().over().label("total_count"),
         )
@@ -538,7 +538,7 @@ def lookup_private_items():
         stmt = stmt.where(Item.item_type_id == int(item_type_id))
     if q:
         pattern = f"%{q}%"
-        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern)))
     rows = db.session.execute(
         stmt.order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc())
         .limit(per_page).offset((page - 1) * per_page)
@@ -557,7 +557,7 @@ def lookup_private_items():
     return jsonify({
         "ok": True, "page": page, "pages": pages, "per_page": per_page, "total": total,
         "results": [{
-            "item_id": str(row.id), "item_code": row.item_code, "nupco_code": row.nupco_code,
+            "item_id": str(row.id), "item_code": row.item_code, "nupco_code": row.nupco_code or "", "nupco_shared_code": row.nupco_shared_code or "",
             "item_name": row.item_name, "item_type": row.item_type, "item_type_id": str(row.item_type_id),
             "supplier_id": str(row.supplier_id), "supplier_name": row.supplier_name,
             **({'eligible_available_qty': available.get(int(row.id), '0')} if show_stock else {}),
@@ -1036,10 +1036,13 @@ def list_requests():
     stmt = queue_statement(current_user, filters)
     request_page_obj = paginate(stmt, page=page, per_page=10)
     from .facilities import retained_request
+    from .warehouse_reads import visible_unread
+    unread_ids = visible_unread(current_user, request_page_obj.items)
     request_page_obj = Page(request_card_rows(current_user, request_page_obj.items, warehouse=True),
         request_page_obj.page, request_page_obj.per_page, request_page_obj.total)
     return render_template(
         "delivery_requests/list.html",
+        warehouse_unread=unread_ids,
         retained_request=retained_request(stmt, request_page_obj),
         request_page=request_page_obj,
         filters=filters,
@@ -1127,6 +1130,18 @@ def request_details(request_id: int):
         can_warehouse_reject=can_warehouse_reject(row, current_user),
         revisions=__import__("SIERRA_HEALTHCARE.app.modules.delivery_requests.revisions",fromlist=["revision_history"]).revision_history(row.offer,request_id=row.id),
     )
+
+
+@bp.post("/<int:request_id>/warehouse-opened")
+@login_required
+def warehouse_opened(request_id):
+    # Personal reading requires only scoped view permission, never edit.
+    if not module_permissions(current_user, "warehouse_delivery_requests").view:
+        abort(403)
+    if not request.is_json or request.get_json(silent=True) != {"opened": str(request_id)}:
+        abort(400)
+    from .warehouse_reads import mark_open
+    return mark_open(current_user, request_id)
 
 
 @bp.post("/<int:request_id>/warehouse-reject")
@@ -1408,10 +1423,10 @@ def lookup_offer_items(request_id: int):
         if len(q) < 2:
             return jsonify({'ok':True,'results':[],'page':1,'pages':1,'total':0,'per_page':10,'has_next':False,'has_prev':False,'search_required':True})
         pattern = '%' + q[:160].replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
-        query = select(Item.id,Item.item_code,Item.nupco_code,Item.item_name).where(
+        query = select(Item.id,Item.item_code,Item.nupco_code,Item.nupco_shared_code,Item.item_name).where(
             Item.is_active.is_(True),Item.id != request_line.item_id,
             item_cost_visibility_predicate(current_user), item_cost_visibility_predicate(request_row.requested_by),
-            or_(Item.item_name.ilike(pattern,escape='\\'),Item.item_code.ilike(pattern,escape='\\'),Item.nupco_code.ilike(pattern,escape='\\')))
+            or_(Item.item_name.ilike(pattern,escape='\\'),Item.item_code.ilike(pattern,escape='\\'),(Item.nupco_code.ilike(pattern,escape='\\') | Item.nupco_shared_code.ilike(pattern,escape='\\'))))
         if request_row.is_celiac:
             from .celiac import celiac_tender_item_predicate
             query = query.where(celiac_tender_item_predicate())
@@ -1424,7 +1439,7 @@ def lookup_offer_items(request_id: int):
         available = {int(stock.item_id): int(stock.available_qty or 0)
                      for stock in db.session.execute(available_by_item_statement([r.id for r in visible]))} if visible else {}
         return jsonify({'ok':True,'results':[{'id':str(r.id),'item_id':str(r.id),'item_code':r.item_code,
-            'nupco_code':r.nupco_code,'item_name':r.item_name,'suggestion_only':True,
+            'nupco_code':r.nupco_code or '','nupco_shared_code':r.nupco_shared_code or '','item_name':r.item_name,'suggestion_only':True,
             'available_qty':str(available.get(r.id,0))} for r in visible],
             'page':page,'pages':pages,'total':total,'per_page':10,'has_next':page<pages,'has_prev':page>1})
 

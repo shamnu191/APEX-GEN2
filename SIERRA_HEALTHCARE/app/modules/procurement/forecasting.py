@@ -286,7 +286,7 @@ def forecast_statement(user, *, filters, can_see_stock: bool, can_see_operations
     q = str(filters.get("search") or "").strip()
     if q:
         pattern = f"%{q}%"
-        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern)))
     forecast_status = filters.get("forecast_status") or ""
     if can_see_stock and can_see_operations:
         if forecast_status == "CURRENT_SHORTAGE": stmt = stmt.where(current_shortage > 0)

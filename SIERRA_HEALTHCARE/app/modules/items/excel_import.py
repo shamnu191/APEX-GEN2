@@ -25,16 +25,17 @@ from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.item_types.models import ItemType
 from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 from SIERRA_HEALTHCARE.app.modules.suppliers.services import supplier_identity_key
-from . import excel_units as units
+from . import excel_units as units, attributes
+from sqlalchemy.orm import selectinload
 from .models import Item
 from .services import (ImportPreview, ImportRow, ItemValidationError, _cell_text, _factory_unit,
                        _friendly_integrity_error, _require_factory_editor, normalize_item_values)
 
-LABELS = {'item_ref': 'Item ID', 'item_code': 'Item Code', 'nupco_code': 'NUPCO Code',
+LABELS = {'item_ref': 'Item ID', 'item_code': 'Item Code', 'nupco_shared_code':'NUPCO Code','nupco_code': 'NUPCO Trade Code', **attributes.LABELS,
           'item_name': 'Item Name', 'supplier_id': 'Supplier', 'item_type_id': 'Item Type',
           'stock_uom': 'Stock UOM', 'factory_order_uom': 'Factory Order UOM', 'is_active': 'Status'}
 _KEYS = {label.casefold(): key for key, label in LABELS.items()}
-_KEYS.update({'supplier name': 'supplier_id', 'item_ref': 'item_ref'})
+_KEYS.update({'uom':'stock_uom','item reference':'item_ref','item ref':'item_ref','supplier name': 'supplier_id', 'item_ref': 'item_ref'})
 _READ_ONLY = {'supplier email (current)', 'created date (asia/riyadh)', 'updated date (asia/riyadh)'}
 _IDENTIFIERS = ('item_ref', 'item_code', 'nupco_code')
 _PACK = {'XCT': 'Carton', 'XPK': 'Pack', 'XBX': 'Box', 'H87': 'PCS'}
@@ -46,7 +47,7 @@ def _cell(cell, key):
     if cell.data_type in ('b', 'e', 'd'):
         raise ValueError('Enter a text value or code.')
     value = cell.value
-    if key in _IDENTIFIERS and isinstance(value, (float, int)):
+    if key in (*_IDENTIFIERS,"nupco_shared_code","barcode","sfda") and isinstance(value, (float, int)):
         if not 0 <= value < 10**15 or int(value) != value:
             raise ValueError('Enter the exact identifier as text to preserve all digits.')
         fmt = (cell.number_format or '').split(';')[0]
@@ -60,7 +61,13 @@ def _cell(cell, key):
     return value
 
 
-def read_workbook(path):
+class HeaderChoice(ItemValidationError):
+    def __init__(self, rows):
+        self.rows=rows
+        super().__init__('Choose the meaning of NUPCO Code for this workbook.')
+
+
+def read_workbook(path, *, meaning=None):
     """Read either upload layout, a partial update sheet or a full APEX export."""
     wb = None
     try:
@@ -84,15 +91,24 @@ def read_workbook(path):
                 raise ItemValidationError('Split the file into sheets of at most 50,000 rows.')
             if columns is None:
                 labels = [' '.join(_cell_text(c.value).casefold().split()) for c in cells]
-                if not any(_KEYS.get(s) in _IDENTIFIERS for s in labels):
+                if not any(_KEYS.get(s) in (*_IDENTIFIERS,'nupco_shared_code') for s in labels):
                     if number >= 15:
                         break
                     continue
+                lone = 'nupco code' in labels and 'nupco trade code' not in labels
+                legacy = (ws.title=='Items' and (
+                    (set(('_SUPPLIERS','_ITEM_TYPES')).issubset(wb.sheetnames) and
+                     labels[:5]==['item code','nupco code','item name','supplier','item type']) or
+                    (labels[:4]==['item id','item code','nupco code','item name'] and _READ_ONLY.issubset(labels))))
+                modern = str(wb.properties.identifier or '').startswith('APEX-ITEMS-0373')
+                ambiguous = lone and not legacy and not modern and meaning not in ('shared','trade')
                 columns = {}
                 for pos, label in enumerate(labels):
                     if not label or label in _READ_ONLY:
                         continue
                     key = _KEYS.get(label)
+                    if lone and label=='nupco code' and (legacy or meaning=='trade'):
+                        key='nupco_code' 
                     if key is None:
                         raise ItemValidationError(f'Row {number} — Unsupported column "{label[:80]}".')
                     if key in columns.values():
@@ -117,9 +133,11 @@ def read_workbook(path):
             if any(raw.values()) or problems:
                 rows.append(dict(raw, excel_row=number, problems=problems))
         if columns is None:
-            raise ItemValidationError('Include an Item ID, Item Code or NUPCO Code column.')
+            raise ItemValidationError('Include an Item ID, Item Code or NUPCO Trade Code column.')
         if not rows:
             raise ItemValidationError('The workbook has no item rows.')
+        if ambiguous:
+            raise HeaderChoice(rows)
         return rows
     except ItemValidationError:
         raise
@@ -133,14 +151,15 @@ def read_workbook(path):
 def _load_items(rows, lock):
     # Bound IN lists for PostgreSQL and lock permanent IDs in one order.
     identifiers = {k: sorted({r[k] for r in rows if r[k]}) for k in _IDENTIFIERS}
-    ids = set()
+    ids = {int(ref) for ref in identifiers['item_ref']
+           if ref.isascii() and ref.isdigit() and len(ref)<=19 and 0<int(ref)<2**63}
     for start in range(0, max(map(len, identifiers.values())), 6000):
         ids.update(db.session.scalars(select(Item.id).where(or_(*[
             getattr(Item, k).in_(v[start:start+6000]) for k, v in identifiers.items()]))))
     ordered = sorted(ids)
     items = {}
     for start in range(0, len(ordered), 6000):
-        stmt = select(Item).where(Item.id.in_(ordered[start:start+6000])).order_by(Item.id)
+        stmt = select(Item).options(selectinload(Item.item_type_master)).where(Item.id.in_(ordered[start:start+6000])).order_by(Item.id)
         if lock:
             stmt = stmt.with_for_update().execution_options(populate_existing=True)
         items.update({item.id: item for item in db.session.scalars(stmt)})
@@ -180,8 +199,15 @@ class Catalog:
 
     def identify(self, raw, problems):
         matches = {k: self.by_key[k].get(raw[k]) for k in _IDENTIFIERS if raw[k]}
+        ref = raw['item_ref']
+        if ref.isascii() and ref.isdigit() and len(ref)<=19:
+            by_id = self.items.get(int(ref))
+            if matches.get('item_ref') and by_id and matches['item_ref'].id!=by_id.id:
+                problems.append('Ambiguous Item ID. Use the permanent Item Master reference.')
+                return None
+            matches['item_ref'] = matches.get('item_ref') or by_id
         if not matches:
-            problems.append('Item ID / Item Code / NUPCO Code — Supply at least one identifier.')
+            problems.append('Supply an Item ID, Item Code or NUPCO Trade Code. A shared NUPCO Code cannot identify a record for updates.')
             return None
         if raw['item_ref'] and not matches['item_ref']:
             problems.append('Item ID — No existing item has this reference. Check the exported Item ID.')
@@ -196,7 +222,7 @@ class Catalog:
                     if item and item.id != matches['item_ref'].id:
                         problems.append(f'{LABELS[k]} — Already belongs to another item.')
             else:
-                problems.append('Item Code / NUPCO Code — The two codes belong to different items.')
+                problems.append('Item Code and NUPCO Trade Code belong to different items.')
             return None
         return self.items[next(iter(owners))] if owners else None
 
@@ -211,19 +237,15 @@ class Catalog:
             key = raw['item_type_id'].casefold()
             ids = self.type_by_name.get(key, set())
             kind = self.by_type_code.get(key) or (self.types[next(iter(ids))] if len(ids) == 1 else None)
-        if not kind or (not kind.is_active and kind != old_type):
+        if (not kind and raw["item_type_id"]) or (kind and not kind.is_active and kind != old_type):
             errors.append('Item Type — Choose an active Item Type code or its unique display name.')
         values = {k: raw[k] or (getattr(item, k) if item else '') for k in ('item_code', 'nupco_code', 'item_name')}
-        missing = [LABELS[k] for k, value in values.items() if not value]
-        if missing:
-            errors.extend(f'{field} is required.' for field in missing)
-        else:
-            try:
-                normalize_item_values(**values)
-            except ItemValidationError as exc:
-                errors.append(str(exc))
-        if values['nupco_code'] and not re.fullmatch('[0-9]+', values['nupco_code']):
-            errors.append('NUPCO Code must contain digits only.')
+        try:
+            values.update(normalize_item_values(**values,allow_blank=True,current=item))
+            values.update({k:getattr(item,k) if item else None for k in attributes.LABELS})
+            values.update(attributes.normalize({k:raw[k] for k in attributes.LABELS if raw.get(k)}))
+        except ItemValidationError as exc:
+            errors.append(str(exc))
         if is_delivery_cost_label(values['item_name']) and not self.cost_access:
             errors.append('Item Name — This item is unavailable to your account.')
         values['supplier_id'] = supplier.id if supplier else None
@@ -244,6 +266,10 @@ class Catalog:
             except ValueError as exc:
                 errors.append(f'Stock UOM — “{raw["stock_uom"][:75]}”. {exc}')
         values.update(stock_uom=stock, stock_confirmed=confirmed)
+        try:
+            attributes.validate(values,kind,item)
+        except ItemValidationError as exc:
+            errors.append(str(exc))
         factory = item.factory_order_uom if item else 'H87'
         if raw['factory_order_uom']:
             requested = raw['factory_order_uom'].upper()
@@ -270,7 +296,7 @@ class Catalog:
             return _PACK.get(value, value)
         if key == 'stock_uom':
             return units.display(value, self.custom)
-        return str(value)
+        return attributes.show(value)
 
 
 @dataclass
@@ -308,6 +334,9 @@ class Plan:
             item_type=shown['item_type_id'], supplier_name=shown['supplier_id'],
             stock_uom=values.get('stock_uom') or '', factory_order_uom=shown['factory_order_uom'],
             active_display=shown['is_active'], stock_display=shown['stock_uom'] or 'Unassigned',
+            extra={k:shown[k] for k in attributes.LABELS},
+            missing=attributes.missing(values,bool(context.types.get(values.get('item_type_id')) and
+                context.types[values['item_type_id']].raw_material)) if values and item else [],
             status=action, errors=tuple(dict.fromkeys(self.errors)), changes=changes, submitted=raw,
             review=self.review, notice=self.notice, snapshot=snapshot)
 
@@ -376,8 +405,13 @@ def _store(plans, context, reason):
     pending = _unit_evidence(plans, actor_id, reason)
     saved = []
     events = []
+    neutral=None
     for p in plans:
         item, values = p.item, p.values
+        if not values['item_type_id']:
+            neutral=neutral or attributes.neutral(actor_id)
+            values['item_type_id']=neutral.id
+            context.types[neutral.id]=neutral
         supplier, kind = context.suppliers[values['supplier_id']], context.types[values['item_type_id']]
         audit = dict(excel_row=p.raw['excel_row'], source='item_master_excel')
         if item is None:
@@ -410,7 +444,7 @@ def _store(plans, context, reason):
     for item, action, audit in events:
         verb = 'created' if action == 'item_imported' else 'updated'
         add_audit_event(module='items', action=action, entity_type='item', entity_id=item.id,
-            reference=item.item_ref, actor_id=actor_id, metadata=audit,
+            reference=item.item_ref, actor_id=actor_id, metadata=attributes.audit_json(audit),
             summary=f'Item {item.item_ref} was {verb} from Excel row {audit["excel_row"]}.')
         status = audit.get('changes', {}).get('is_active')
         if status:
@@ -431,6 +465,8 @@ def apply_review(rows, actor_id, reason, stock_action, token):
     try:
         selected = [r for r in rows if r.get('status') in ('new', 'updated') and not r.get('errors')]
         if not selected:
+            if rows and all(r.get('status')=='unchanged' for r in rows):
+                return []
             raise ItemValidationError('There are no new or updated rows to import.')
         if any(not r.get('snapshot') or not r.get('submitted') for r in selected):
             raise ItemValidationError('Upload the workbook again to create a current review.')

@@ -144,17 +144,17 @@ def lookup_window(dataset, params, *, user=None):
         if dataset == "sales_items":
             pattern, exact = f"%{q}%", q.casefold()
             if params["mode"] == "nupco":
-                predicate = Item.nupco_code.ilike(pattern)
-                ordering = (case((func.lower(Item.nupco_code) == exact, 0), else_=1), Item.nupco_code, Item.id)
+                predicate = (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))
+                ordering = (case((or_(func.lower(Item.nupco_code)==exact, func.lower(Item.nupco_shared_code)==exact), 0), else_=1), Item.nupco_code, Item.id)
             else:
-                predicate = or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern))
+                predicate = or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)))
                 ordering = (case((func.lower(Item.item_name) == exact, 0), else_=1), Item.item_name, Item.id)
-            columns = (Item.id, Item.item_code, Item.item_name, Item.nupco_code, Item.item_type)
+            columns = (Item.id, Item.item_code, Item.item_name, Item.nupco_code, Item.nupco_shared_code, Item.item_type)
         else:
             normalized = q.casefold()
-            predicate = func.lower(Item.item_code).like(normalized + "%")
+            predicate = or_(*(func.lower(col).like(normalized + "%") for col in (Item.item_code, Item.nupco_code, Item.nupco_shared_code)))
             ordering = (case((func.lower(Item.item_code) == normalized, 0), else_=1), Item.item_code, Item.id)
-            columns = (Item.id, Item.item_code, Item.item_name)
+            columns = (Item.id, Item.item_code, Item.item_name, Item.nupco_code, Item.nupco_shared_code)
         rows = db.session.execute(select(*columns).where(Item.is_active.is_(True), predicate,
             item_cost_visibility_predicate(user)).order_by(*ordering).limit(20)).mappings().all()
         return [dict(row, id=str(row["id"])) for row in rows], {}

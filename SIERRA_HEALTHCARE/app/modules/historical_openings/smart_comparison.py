@@ -128,7 +128,8 @@ def parse_smart_cells(cells, mapping, excel_row, *, id_column=None, patch_versio
                 if len(value) > 120:
                     raise OpeningValidationError('Facility Type must be 120 characters or fewer.')
             elif key == 'nupco_code':
-                value = legacy.nupco_identifier(cell)
+                value = (legacy._text_with_limit(cell, label, 64, identifier=True)
+                         if isinstance(raw,str) and not (raw.strip().isascii() and raw.strip().isdigit()) else legacy.nupco_identifier(cell))
             elif key in legacy.CODE_KEYS:
                 value = legacy._text_with_limit(cell, label, legacy.TEXT_LENGTHS.get(key), identifier=True)
             elif key in INTEGER_FIELDS and key != 'vat_rate':
@@ -491,6 +492,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
         # Item is always resolved by canonical NUPCO, not a free-text Item Code.
         if (not line and row.get('line_type') != 'PENALTY') or source.get('nupco_code'):
             row['nupco_code'] = source.get('nupco_code')
+            row['item_code'] = source.get('item_code') or (row.get('item_code') if line else None)
             row['item_type'] = source.get('item_type')
             item_rows.append(row)
         elif not line:
@@ -594,7 +596,7 @@ def evaluate_smart_chunk(rows_with_errors, batch, *, actor, expected=None, lock=
                 details = '; '.join(f"{b['kind']} {b['reference']} / Line {b['line']}: {b['quantity']}" for b in blocked[:10])
                 errors.append(_error(n, 'PO Status', 'Inactive',
                     f'Cannot Inactivate PO {source.get("po_number")}. Active commitments exist: {details}. Cancel or release these records first.'))
-        if partial and line and source.get('nupco_code') and line.item_id is not None and source['nupco_code'] != canonical_nupcos.get(line.item_id):
+        if partial and line and source.get('nupco_code') and line.item_id is not None and row.get('item_id') != line.item_id:
             errors.append(_error(n, 'NUPCO Code', source.get('nupco_code'),
                 'NUPCO CODE MISMATCH — REVIEW REQUIRED. The supplied NUPCO does not match the Item linked to this canonical PO/Line. Item identity cannot be changed by this import.'))
             conflict = True

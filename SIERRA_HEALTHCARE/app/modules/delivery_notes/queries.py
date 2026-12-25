@@ -290,7 +290,7 @@ def order_lines(user, order_id, booking_header_id=None, *, query='', page=1, per
     if matching is not None:stmt=stmt.where(OperationsOrderLine.item_id.in_(matching))
     pattern = _search(query, 'Item search')
     if pattern: stmt = stmt.where(or_(*(column.ilike(pattern, escape='\\') for column in
-        (Item.item_name, Item.item_code, Item.nupco_code, OperationsOrderLine.line_number))))
+        (Item.item_name, Item.item_code, Item.nupco_code, Item.nupco_shared_code, OperationsOrderLine.line_number))))
     total = int(db.session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     pages = max(1, ceil(total/per_page)); page = min(page, pages)
     rows = list(db.session.scalars(stmt.options(*_options()).order_by(OperationsOrderLine.id).limit(per_page).offset((page-1)*per_page)))
@@ -323,7 +323,7 @@ def order_lines(user, order_id, booking_header_id=None, *, query='', page=1, per
             'available_qty':str(max(0,caps[line.id] if caps is not None else tracking[line.id].remaining_qty-commitments.get(line.id,0)+link_credit.get(line.id,0),
                 po_revision_scope().target_credits.get(line.id,0))),
             'area':line.area or '', 'destination':line.delivery_location or line.facility_name or line.hospital or '',
-            'nupco_code':line.item.nupco_code,'source_fingerprint':_fingerprint(context)})
+            'nupco_code':line.item.nupco_code,'nupco_shared_code':line.item.nupco_shared_code,'source_fingerprint':_fingerprint(context)})
     return {'results':result,'order':metadata,'bookings':[{'id':str(b.id),'reference':b.booking_ref} for b in bookings],
         'page':page, 'pages':pages, 'per_page':per_page, 'total':total}
 
@@ -333,10 +333,10 @@ def items(user, query='', page=1, per_page=10):
     page, per_page = _page(page, per_page)
     stmt = select(Item).where(Item.is_active.is_(True), item_cost_visibility_predicate(user))
     pattern = _search(query, 'Item search')
-    if pattern: stmt = stmt.where(or_(*(column.ilike(pattern, escape='\\') for column in (Item.item_name,Item.item_code,Item.nupco_code))))
+    if pattern: stmt = stmt.where(or_(*(column.ilike(pattern, escape='\\') for column in (Item.item_name,Item.item_code,Item.nupco_code,Item.nupco_shared_code))))
     total = int(db.session.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
     pages=max(1,ceil(total/per_page)); page=min(page,pages)
-    return {'results':[{'item_id':str(item.id),'item_name':item.item_name,'item_code':item.item_code,'nupco_code':item.nupco_code}
+    return {'results':[{'item_id':str(item.id),'item_name':item.item_name,'item_code':item.item_code,'nupco_code':item.nupco_code,'nupco_shared_code':item.nupco_shared_code}
         for item in db.session.scalars(stmt.order_by(Item.item_name,Item.id).limit(per_page).offset((page-1)*per_page))],
         'page':page,'pages':pages,'per_page':per_page,'total':total}
 
@@ -389,7 +389,7 @@ def invoice_lines(user, invoice_id, *, note_id=None, connection_key=None, query=
         selected=set(db.session.scalars(select(InvoiceLine.id).join(Item,Item.id==InvoiceLine.item_id)
             .outerjoin(OperationsOrderLine,OperationsOrderLine.id==InvoiceLine.operations_order_line_id)
             .where(InvoiceLine.invoice_id==int(invoice_id),or_(*(column.ilike(pattern,escape='\\') for column in
-                (Item.item_name,Item.item_code,Item.nupco_code,OperationsOrderLine.line_number))))))
+                (Item.item_name,Item.item_code,Item.nupco_code,Item.nupco_shared_code,OperationsOrderLine.line_number))))))
         result=[row for row in result if int(row['invoice_line_id']) in selected]
     total=len(result);pages=max(1,ceil(total/per_page));page=min(page,pages)
     return {'results':result[(page-1)*per_page:page*per_page],'page':page,'pages':pages,'per_page':per_page,'total':total}

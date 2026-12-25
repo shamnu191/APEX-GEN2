@@ -11,6 +11,7 @@
     window.addEventListener('apex:stock-adjustment', async event => {
       const id = String(event.detail?.id || '');
       if (!/^[1-9][0-9]*$/.test(id) || (panel.dataset.request && panel.dataset.request !== id)) return;
+      if (document.getElementById('sa-bulk')?.dataset.posting === 'true') return;
       pending?.abort();
       const controller = pending = new AbortController();
       try {

@@ -1,5 +1,5 @@
 <div class="{{ 'detail-field' if modal else 'field' }}" id="stockUnitField" data-types='{{raw_type_ids|tojson}}' data-url="{{url_for('items.stock_lookup')}}">
-<span>Stock UOM</span>
+<span>Stock UOM <b hidden id="stock-required">*</b></span>
 <select id="stockUnit" aria-label="Stock UOM" {% if modal %}disabled{% endif %}>
 <option value="">Choose unit</option>
 {% for code,entry in stock_common %}<option value="{{code}}">{{entry}}</option>{% endfor %}
@@ -17,4 +17,4 @@
 <button type="button" class="btn btn-ghost" id="stockCancel">Cancel</button>
 </div>
 </div>
-<script defer src="{{url_for('static',filename='js/stock_units.js')}}"></script>
+<script defer src="{{url_for('static',filename='js/stock_units.js')}}?v=0373"></script>

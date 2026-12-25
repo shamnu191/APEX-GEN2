@@ -129,7 +129,7 @@ def eligible_celiac_lines_statement(request_row, *, po_id=None, search=""):
     if str(search or "").strip():
         pattern = f"%{str(search).strip()[:180]}%"
         stmt = stmt.where(or_(OperationsOrderLine.line_number.ilike(pattern), Item.item_code.ilike(pattern),
-                             Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+                             (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern)))
     return stmt.order_by(*po_line_ordering())
 
 

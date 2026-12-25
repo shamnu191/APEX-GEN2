@@ -1,7 +1,9 @@
 {% extends 'layouts/base.html' %}
+{% set expired_import = request.blueprint == 'expired_stock' %}
+{% set stock_name = 'Expired Stock' if expired_import else 'Inventory' %}
 {% from 'components/pagination.html' import render_pagination %}
-{% block title %}Inventory Import {{ 'Result' if import_complete else 'Preview' }} · {{ app_name }}{% endblock %}
-{% block page_heading %}Inventory Import {{ 'Result' if import_complete else 'Preview' }}{% endblock %}
+{% block title %}{{ stock_name }} Import {{ 'Result' if import_complete else 'Preview' }} · {{ app_name }}{% endblock %}
+{% block page_heading %}{{ stock_name }} Import {{ 'Result' if import_complete else 'Preview' }}{% endblock %}
 {% block content %}
 <div class="preview-metrics">
   <article><span>Item / Batch Groups</span><strong>{{ preview_page.total }}</strong></article>
@@ -13,16 +15,16 @@
     <div>
       <p class="eyebrow">{{ 'Import complete' if import_complete else 'Validation result' }}</p>
       <h2>{{ 'Inventory imported successfully' if import_complete else 'Review Item / Batch summary' }}</h2>
-      <p>Location Quantity is the only uploaded stock quantity. Exact physical Location rows remain separate in PostgreSQL and can be reviewed from each summary.</p>
+      <p>{% if expired_import %}<strong>Expired Stock · Pending to Clear</strong> — {% endif %}Location Quantity is the only uploaded stock quantity. Exact physical Location rows remain separate in PostgreSQL and can be reviewed from each summary.</p>
     </div>
     <div class="toolbar-actions">
       {% if import_complete %}
-        <a class="btn btn-ghost" href="{{ url_for('inventory.upload_inventory') }}">Upload Another File</a>
-        <a class="btn btn-primary" href="{{ url_for('inventory.list_inventory') }}">Open Inventory</a>
+        <a class="btn btn-ghost" href="{{ url_for('.upload_inventory') }}">Upload Another File</a>
+        <a class="btn btn-primary" href="{{ url_for('expired_stock.index' if expired_import else 'inventory.list_inventory') }}">Open Inventory</a>
       {% else %}
-        <a class="btn btn-ghost" href="{{ url_for('inventory.upload_inventory') }}">Choose Another File</a>
+        <a class="btn btn-ghost" href="{{ url_for('.upload_inventory') }}">Choose Another File</a>
         {% if preview.valid_count and preview.invalid_count == 0 %}
-          <form method="post" action="{{ url_for('inventory.confirm_upload') }}">
+          <form method="post" {% if expired_import %}id="expiredExcelConfirm"{% endif %} action="{{ url_for('.confirm_upload') }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="preview_token" value="{{ preview_token }}">
             <button class="btn btn-primary" type="submit">Confirm {{ preview.valid_count }} Valid Receipt{% if preview.valid_count != 1 %}s{% endif %}</button>
@@ -45,7 +47,7 @@
             <span><small>Total Quantity</small><strong>{{ '{:,}'.format(group.total_qty) }} pcs</strong></span>
             <span><small>Locations</small><strong>{{ group.location_count }}</strong></span>
           </div>
-          <button class="btn btn-ghost btn-small" type="button" id="inventoryUploadLocations_{{ group.id }}" data-preview-locations="{{ url_for('inventory.upload_preview_locations',token=preview_token,group_id=group.id) }}">View Locations</button>
+          <button class="btn btn-ghost btn-small" type="button" id="inventoryUploadLocations_{{ group.id }}" data-preview-locations="{{ url_for('.upload_preview_locations',token=preview_token,group_id=group.id) }}">View Locations</button>
         </div>
         {% if not group.valid %}
           <div class="validation-errors inventory-import-errors">{% for error in group.errors %}<span>{{ error }}</span>{% endfor %}</div>
@@ -56,13 +58,13 @@
       <div class="empty-state"><strong>No Inventory rows found.</strong></div>
     {% endfor %}
   </div>
-  {{ render_pagination(preview_page,"Groups","inventory.upload_preview",query_args={"token":preview_token,"per_page":preview_page.per_page}) }}
+  {{ render_pagination(preview_page,"Groups",request.blueprint ~ ".upload_preview",query_args={"token":preview_token,"per_page":preview_page.per_page}) }}
 </section>
 
 <div class="erp-modal" id="inventoryPreviewLocationsModal" aria-hidden="true" role="dialog" aria-modal="true">
   <div class="erp-modal-backdrop" data-preview-location-close></div>
   <div class="erp-modal-card inventory-preview-location-modal">
-    <header class="erp-modal-header"><div><p class="eyebrow">Inventory Upload</p><h2 id="previewLocationTitle">Physical Locations</h2></div><button class="modal-close-button" type="button" data-preview-location-close>×</button></header>
+    <header class="erp-modal-header"><div><p class="eyebrow">{{ stock_name }} Upload</p><h2 id="previewLocationTitle">Physical Locations</h2></div><button class="modal-close-button" type="button" data-preview-location-close>×</button></header>
     <div class="erp-modal-body">
       <div class="table-wrap"><table data-layout-key="inventory.preview.previewlocationtitle" class="erp-table" data-layout-module="Inventory" data-layout-label="Upload Location Preview" data-layout-permissions="inventory" data-layout-workspaces="healthcare" data-layout-access-rules="[[&quot;inventory&quot;,&quot;edit&quot;]]"><thead><tr><th data-layout-column="location" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Location</th><th data-layout-column="location_qty" class="quantity-cell" data-layout-min-width="72" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Location Quantity</th><th data-layout-column="validation" data-layout-min-width="56" data-layout-width="145" data-layout-required="false" data-layout-fixed="false" data-layout-visible="true" data-layout-wrap="false">Validation</th></tr></thead><tbody id="previewLocationRows"></tbody></table></div>
     </div>
@@ -74,6 +76,19 @@
 {{ super() }}
 <script>
 (() => {
+  {% if expired_import %}
+  const posting = document.getElementById('expiredExcelConfirm');
+  if (posting) {
+    const confirm = posting.querySelector('button[type=submit]');
+    posting.addEventListener('submit',event=>{
+      if (event.defaultPrevented) return;
+      if (confirm.disabled) { event.preventDefault(); return; }
+      confirm.disabled = true;
+      queueMicrotask(()=>{ if(event.defaultPrevented) confirm.disabled=false; });
+    });
+    window.addEventListener('pageshow',()=>{confirm.disabled=false;});
+  }
+  {% endif %}
   const modal = document.getElementById('inventoryPreviewLocationsModal');
   const body = document.getElementById('previewLocationRows');
   const title = document.getElementById('previewLocationTitle');
@@ -99,6 +114,11 @@
       const locationStrong = document.createElement('strong');
       locationStrong.textContent = row.location || row.main_location || '—';
       locationCell.appendChild(locationStrong);
+      {% if expired_import %}
+      const source = document.createElement('small');
+      source.textContent = ' · Excel row ' + row.excel_row;
+      locationCell.appendChild(source);
+      {% endif %}
       const qtyCell = document.createElement('td');
       qtyCell.className = 'quantity-cell';
       const qtyStrong = document.createElement('strong');

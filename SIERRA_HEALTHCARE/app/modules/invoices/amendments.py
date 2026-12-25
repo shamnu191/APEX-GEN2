@@ -336,7 +336,7 @@ def options(user, invoice_id, *, include_money=True, operations_order_id=None, o
         pattern = _search_pattern(query)
         if pattern:
             statement = statement.where(or_(Item.item_name.ilike(pattern, escape='\\'),
-                Item.item_code.ilike(pattern, escape='\\'), Item.nupco_code.ilike(pattern, escape='\\'),
+                Item.item_code.ilike(pattern, escape='\\'), (Item.nupco_code.ilike(pattern, escape='\\') | Item.nupco_shared_code.ilike(pattern, escape='\\')),
                 OperationsOrderLine.line_number.ilike(pattern, escape='\\')))
         ids = list(db.session.scalars(statement.with_only_columns(OperationsOrderLine.id).order_by(OperationsOrderLine.id)))
         limits, _ = _capacity(user, current, ids)

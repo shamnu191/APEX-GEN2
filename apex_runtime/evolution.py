@@ -212,7 +212,7 @@ def lineage(workspace, directory):
             changes[revision] = (frozenset(TABLES.get(revision,())),frozenset(COLUMNS[revision]),frozenset())
         else:
             _require(re.fullmatch('[A-Za-z0-9_]{1,32}',revision))
-            reviewed_sql = {GL_DELETE: _GL_DELETE_SOURCE, GL_HISTORY: _GL_SOURCE, UNIT_REVIEW: _UNIT_SOURCE}.get(revision)
+            reviewed_sql = {'20261225_0374_warehouse': 'a7f8aa9bb96f2c6f46accff183b0f7711657d71a5da8e8373a094b63405e8ca7', '20261224_0373_evidence': '8869bdc09ceb39aee3885dd21b0ebbc5caa271aa98162c29b6f5a6a07ac4343e', GL_DELETE: _GL_DELETE_SOURCE, GL_HISTORY: _GL_SOURCE, UNIT_REVIEW: _UNIT_SOURCE}.get(revision)
             if reviewed_sql:
                 _require(workspace == 'healthcare' and fingerprint == reviewed_sql)
             changes[revision] = _declarations(ast.parse(raw), reviewed_sql=bool(reviewed_sql))

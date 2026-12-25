@@ -6,7 +6,7 @@
  let saved='', seq=0;
  function show(code,label){
    if(code && !Array.from(select.options).some(o=>o.value===code)){
-     const caption=code.startsWith('CUSTOM:')?code.slice(7)+' — Custom':(['KGS','KGM'].includes(code)?label:(label||code)+' ['+code+']');
+     const caption=code.startsWith('CUSTOM:')?code.slice(7)+' — Custom':label||code;
      select.add(new Option(caption,code),select.lastElementChild);
    }
    select.value=code; panel.hidden=true;el('stockCustomPanel').hidden=true; ++seq;
@@ -18,7 +18,14 @@
    chosen.value=''; saved=item.stock_uom||'';
    show(item.stock_uom||'',item.stock_label);
  };
- type?.addEventListener('change',reset);
+ function requirements(){
+   const rawMaterial=raw.has(type?.value);
+   if(el('trade-required'))el('trade-required').hidden=rawMaterial;
+   if(el('stock-required'))el('stock-required').hidden=!rawMaterial;
+   if(el('nupco_code'))el('nupco_code').required=!rawMaterial;
+ }
+ requirements();
+ type?.addEventListener('change',()=>{requirements();reset()});
  async function search(){
    const n=++seq;
    results.replaceChildren();

@@ -29,6 +29,31 @@ REQUIRED = {
     'apex_runtime/documents/static/documents.js',
     'apex_runtime/documents/templates/documents/settings.html',
     'apex_runtime/documents/web.py',
+    'docs/RELEASE_0375.md',
+    'apex_runtime/adjustment_export.py',
+    'docs/RELEASE_0374.md',
+    'SIERRA_HEALTHCARE/migrations/versions/20261225_0374_warehouse.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261225_0374_warehouse.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/warehouse_reads.py',
+    'SIERRA_HEALTHCARE/app/static/js/warehouse_reads.js',
+    'SIERRA_HEALTHCARE/app/static/css/warehouse_unread.css',
+    'SIERRA_HEALTHCARE/app/static/css/adjustment_bulk.css',
+    'SIERRA_LIFE/app/static/css/adjustment_bulk.css',
+    'SIERRA_HEALTHCARE/app/static/js/adjustment_bulk.js',
+    'SIERRA_LIFE/app/static/js/adjustment_bulk.js',
+    'apex_runtime/adjustment_bulk.py',
+    'docs/RELEASE_0373.md',
+    'SIERRA_HEALTHCARE/migrations/versions/20261224_0373_evidence.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261224_0373_evidence.py',
+    'SIERRA_HEALTHCARE/app/modules/warehouse_receipts/evidence.py',
+    'SIERRA_HEALTHCARE/app/modules/warehouse_receipts/templates/warehouse_receipts/history.html',
+    'SIERRA_HEALTHCARE/app/modules/items/permanent_uploads.py',
+    'SIERRA_HEALTHCARE/app/modules/items/attributes.py',
+    'SIERRA_HEALTHCARE/app/modules/items/templates/items/mapping.html',
+    'SIERRA_HEALTHCARE/app/modules/items/templates/items/_attributes.html',
+    'SIERRA_HEALTHCARE/app/static/js/item_attachments.js',
+    'SIERRA_HEALTHCARE/app/static/js/evidence.js',
+    'SIERRA_HEALTHCARE/app/static/css/evidence.css',
     'docs/RELEASE_0372.md',
     'docs/RELEASE_0371.md',
     'SIERRA_HEALTHCARE/app/static/js/invoice_documents.js',
@@ -300,6 +325,9 @@ def verify(folder):
     for asset in ('js/apex_dates_0367.js', 'css/apex_dates_0367.css'):
         if (folder/'SIERRA_HEALTHCARE/app/static'/asset).read_bytes() != (folder/'SIERRA_LIFE/app/static'/asset).read_bytes():
             raise ValueError('Both workspaces must ship the same date controls.')
+    for asset in ('js/adjustment_bulk.js', 'css/adjustment_bulk.css'):
+        if (folder/'SIERRA_HEALTHCARE/app/static'/asset).read_bytes() != (folder/'SIERRA_LIFE/app/static'/asset).read_bytes():
+            raise ValueError('Both workspaces must ship the same bulk review controls.')
     env = {**os.environ,'PYTHONDONTWRITEBYTECODE':'1','PYTHONPATH':str(folder),'APEX_ENV':'development'}
     for profile in ('local','cloud'):
         subprocess.run([sys.executable,'-m','deploy.predeploy_gate','--source-only'],
@@ -308,9 +336,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0372_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0375_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0372_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0375_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

@@ -250,7 +250,7 @@ def search(user,query='',*,page=1,per_page=10):
     if pattern:
         matching=(booking_candidates.where(or_(OperationsBookingHeader.booking_ref.ilike(pattern,escape='\\'),source_ref.ilike(pattern,escape='\\'),
             OperationsOrder.external_po_number.ilike(pattern,escape='\\'),customer.ilike(pattern,escape='\\'),
-            Item.item_name.ilike(pattern,escape='\\'),Item.item_code.ilike(pattern,escape='\\'),Item.nupco_code.ilike(pattern,escape='\\'),
+            Item.item_name.ilike(pattern,escape='\\'),Item.item_code.ilike(pattern,escape='\\'),(Item.nupco_code.ilike(pattern,escape='\\') | Item.nupco_shared_code.ilike(pattern,escape='\\')),
             OperationsOrderLine.line_number.ilike(pattern,escape='\\'),cast(OperationsBooking.delivery_date,String).ilike(pattern,escape='\\'),
             func.to_char(OperationsBooking.delivery_date,'DD-MM-YYYY').ilike(pattern,escape='\\')))
             .with_only_columns(OperationsBooking.booking_header_id.label('header_id'),OperationsOrderLine.operations_order_id.label('order_id'))
@@ -273,7 +273,7 @@ def search(user,query='',*,page=1,per_page=10):
     if pattern:
         matching=(private_candidates.where(or_(DeliveryRequest.request_ref.ilike(pattern,escape='\\'),DeliveryRequest.hospital_name.ilike(pattern,escape='\\'),
             DeliveryRequest.delivery_location.ilike(pattern,escape='\\'),Item.item_name.ilike(pattern,escape='\\'),Item.item_code.ilike(pattern,escape='\\'),
-            Item.nupco_code.ilike(pattern,escape='\\'),cast(DeliveryRequestOffer.confirmed_delivery_from,String).ilike(pattern,escape='\\'),
+            (Item.nupco_code.ilike(pattern,escape='\\') | Item.nupco_shared_code.ilike(pattern,escape='\\')),cast(DeliveryRequestOffer.confirmed_delivery_from,String).ilike(pattern,escape='\\'),
             func.to_char(DeliveryRequestOffer.confirmed_delivery_from,'DD-MM-YYYY').ilike(pattern,escape='\\')))
             .with_only_columns(DeliveryRequest.id.label('request_id')).distinct().cte('invoice_matched_private_sources'))
         private_candidates=private_candidates.where(DeliveryRequest.id.in_(select(matching.c.request_id)))

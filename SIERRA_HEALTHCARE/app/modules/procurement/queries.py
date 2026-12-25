@@ -163,7 +163,7 @@ def purchase_orders_statement(search: str = "", *, status: str = "", email_statu
             .join(Item, Item.id == PurchaseOrderLine.item_id)
             .where(
                 PurchaseOrderLine.purchase_order_id == PurchaseOrder.id,
-                or_(PurchaseOrderLine.id.in_(life_line_search(q)), Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern), Item.manufacturer.ilike(pattern)),
+                or_(PurchaseOrderLine.id.in_(life_line_search(q)), Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.manufacturer.ilike(pattern)),
             )
         )
         cancellation_request_match = exists(
@@ -416,7 +416,7 @@ def _confirmation_queue_filters(stmt, search="", *, status="", supplier="", sort
         line_match = exists(
             select(1).select_from(PurchaseOrderLine).join(Item, Item.id == PurchaseOrderLine.item_id).where(
                 PurchaseOrderLine.purchase_order_id == PurchaseOrder.id,
-                or_(PurchaseOrderLine.id.in_(life_line_search(q)), Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern)),
+                or_(PurchaseOrderLine.id.in_(life_line_search(q)), Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))),
             )
         )
         stmt = stmt.where(or_(
@@ -685,7 +685,7 @@ def purchase_orders_export_statement(search: str = "", *, status: str = "", emai
             User.username.ilike(pattern),
             Item.item_code.ilike(pattern),
             Item.item_name.ilike(pattern),
-            Item.nupco_code.ilike(pattern),
+            (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             PurchaseOrder.status.ilike(pattern),
             SupplierResponse.response_ref.ilike(pattern),
             SupplierResponse.supplier_reference.ilike(pattern),

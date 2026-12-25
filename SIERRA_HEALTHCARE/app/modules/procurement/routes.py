@@ -1054,14 +1054,14 @@ def lookup_supplier_items():
     stmt = select(Item).where(Item.is_active.is_(True), Item.supplier_id == supplier_id)
     if q:
         pattern = f"%{q}%"
-        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern)))
     page = paginate(
         stmt.options(joinedload(Item.supplier)).order_by(Item.item_name.asc(), Item.item_code.asc(), Item.id.asc()),
         request.args.get("page", 1), per_page=10, max_per_page=10,
     )
     return jsonify(
         results=[{
-            "id": str(row.id), "item_code": row.item_code, "nupco_code": row.nupco_code,
+            "id": str(row.id), "item_code": row.item_code, "nupco_code": row.nupco_code or "", "nupco_shared_code": row.nupco_shared_code or "",
             "item_name": row.item_name, "manufacturer": row.supplier.name, "email": row.supplier.email,
         } for row in page.items],
         pagination={

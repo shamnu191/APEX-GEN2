@@ -37,9 +37,6 @@ from SIERRA_HEALTHCARE.app.modules.warehouse_receipts.services import (
     confirm_warehouse_arrival,
     correct_shipment_batch_for_warehouse,
     define_shipment_batches_for_warehouse,
-    receive_shipment,
-    receive_shipment_batches,
-    receive_shipment_lines,
     receive_shipment_batch_lines,
     receiving_progress_for_line,
     receiving_progress_for_shipment,
@@ -64,8 +61,11 @@ def _unallocated_qty_by_inventory_receipt(receipts) -> dict[int, int]:
           .group_by(balances.c.receipt_id))
     return {int(r.receipt_id):int(r.qty or 0) for r in db.session.execute(stmt)}
 
-def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=None) -> list[dict]:
+def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=None, proofs=None) -> list[dict]:
     rows = []
+    from .evidence import for_receipts
+    if proofs is None:
+        proofs = for_receipts(current_user,receipts)
     unallocated_by_inventory=live_unallocated if live_unallocated is not None else _unallocated_qty_by_inventory_receipt(receipts)
     for row in sorted(receipts or [], key=lambda r: (r.created_at, r.id)):
         damage = row.damage_report
@@ -84,7 +84,7 @@ def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=N
             history_po_ref = row.purchase_order.po_ref if row.purchase_order else None
         rows.append({
             "id": str(row.id) if row.incoming_batch_id else row.id,
-            "receipt_ref": row.receipt_ref,
+            "receipt_ref": row.receipt_ref, "evidence":proofs.get(row.id),
             "po_ref": history_po_ref,
             "item_code": history_item.item_code if history_item else None,
             "item_name": history_item.item_name if history_item else None,
@@ -138,7 +138,9 @@ def _warehouse_timeline(shipment) -> list[dict]:
 
 def _shipment_payload(shipment, *, can_receive: bool) -> dict:
     """One physical Shipment with all exact source lines on one receipt screen."""
+    from .evidence import for_receipts
     all_receipts = list(shipment.warehouse_receipts or [])
+    proofs = for_receipts(current_user,all_receipts)
     live_unallocated = _unallocated_qty_by_inventory_receipt(all_receipts)
     progress = receiving_progress_for_shipment(shipment, live_unallocated=live_unallocated)
     from ..shipments.queries import shipment_references
@@ -188,7 +190,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
                 for batch in (line.batches or []) if batch.is_active
             ],
             "batch_add_url": f"/warehouse-receipts/{shipment.id}/lines/{line.id}/batches",
-            "receipts": _receipt_history(receipts, can_allocate=False, live_unallocated=live_unallocated),
+            "receipts": _receipt_history(receipts, can_allocate=False, live_unallocated=live_unallocated, proofs=proofs),
         })
 
     # Compatibility for historical single-line Shipments created before
@@ -216,10 +218,10 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
             "receiving_status": progress.status,
             "receiving_status_label": progress.status_label,
             "can_receive": False,
-            "receipts": _receipt_history(all_receipts, can_allocate=False),
+            "receipts": _receipt_history(all_receipts, can_allocate=False, live_unallocated=live_unallocated, proofs=proofs),
         }]
 
-    unallocated_by_inventory=_unallocated_qty_by_inventory_receipt(all_receipts)
+    unallocated_by_inventory=live_unallocated
     pending_allocation=sum(int(unallocated_by_inventory.get(int(row.inventory_receipt_id or 0),0)) for row in all_receipts)
     receiving_label = (
         "Awaiting Warehouse Arrival" if shipment.status == SHIPMENT_CLEARED_PORT
@@ -293,7 +295,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         "lines": line_rows,
         "receive_url": f"/warehouse-receipts/{shipment.id}/receive",
         "details_url": f"/warehouse-receipts/{shipment.id}/details",
-        "receipts": _receipt_history(all_receipts, can_allocate=False),
+        "receipts": _receipt_history(all_receipts, can_allocate=False, live_unallocated=live_unallocated, proofs=proofs),
         "warehouses": [
             {"id": str(row.id), "code": row.warehouse_code, "name": row.warehouse_name}
             for row in db.session.execute(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code.asc(),Warehouse.id.asc())).scalars()
@@ -441,7 +443,7 @@ def intercompany_receive(handover_id: int):
     from .intercompany import receive, incoming_payload
     data = request.get_json(silent=True) or {}
     try:
-        result = receive(handover_id=handover_id, actor_id=current_user.id, lines=data.get("lines"),
+        result = receive(evidence_id=data.get("evidence_id"),handover_id=handover_id, actor_id=current_user.id, lines=data.get("lines"),
             warehouse_id=data.get("warehouse_id"), sfda_status=data.get("sfda_status"),
             expected_route_version=data.get("expected_route_version"), operation_id=data.get("operation_id"))
     except (ValueError, PermissionError) as exc:
@@ -557,6 +559,7 @@ def confirm_receipt(shipment_id: int):
         return jsonify({"ok": False, "message": "Shipment receipt lines are required."}), 400
     try:
         receipts, damage_reports, progress, inbound = receive_shipment_batch_lines(
+            evidence_id=data.get("evidence_id"),
             shipment_id=shipment_id,
             actor_id=current_user.id,
             lines=lines,
@@ -758,3 +761,49 @@ def export_receipts():
     )
     response.headers["Cache-Control"] = "private, no-store"
     return response
+
+@bp.post('/evidence/<kind>/<int:pk>')
+@login_required
+@warehouse_receive_required
+def receipt_evidence(kind,pk):
+    from .evidence import draft
+    if kind not in ('shipment','incoming','local'):
+        abort(404)
+    try:
+        return jsonify(ok=True,id=draft(current_user,kind,pk,request.get_json()))
+    except (ValueError,PermissionError) as exc:
+        db.session.rollback()
+        return jsonify(ok=False,message=str(exc)),400
+
+
+@bp.get('/history')
+@login_required
+@warehouse_view_required
+def receiving_history():
+    from .evidence import for_receipts
+    from ..shipments.models import WarehouseReceipt as R
+    from ..inventory.models import InboundReceiptLine, InboundReceipt
+    from ..items.models import Item
+    from sqlalchemy.orm import joinedload
+    from ...core.pagination import paginate
+    q = (request.args.get('q') or '').strip()[:140]
+    stmt = select(R).options(joinedload(R.damage_report))
+    if q:
+        pattern = f'%{q}%'
+        stmt = stmt.where(or_(R.receipt_ref.ilike(pattern),R.batch.ilike(pattern),
+            R.id.in_(select(InboundReceiptLine.warehouse_receipt_id).join(InboundReceipt,
+                InboundReceipt.id==InboundReceiptLine.inbound_receipt_id).join(Item,Item.id==InboundReceiptLine.item_id)
+                .where(or_(InboundReceipt.receipt_ref.ilike(pattern), Item.item_code.ilike(pattern),Item.item_name.ilike(pattern))))))
+    page = paginate(stmt.order_by(R.created_at.desc(),R.id.desc()),request.args.get('page',1,type=int))
+    details = {row[0]:row for row in db.session.execute(select(InboundReceiptLine.warehouse_receipt_id,
+        InboundReceipt.receipt_ref,Item.item_name,Item.item_code).join(InboundReceipt,
+        InboundReceipt.id==InboundReceiptLine.inbound_receipt_id).join(Item,Item.id==InboundReceiptLine.item_id)
+        .where(InboundReceiptLine.warehouse_receipt_id.in_([r.id for r in page.items])))}
+    return render_template('warehouse_receipts/history.html',history=page,q=q,
+        evidence=for_receipts(current_user,page.items),details=details,stamp=format_business_datetime)
+
+
+@bp.context_processor
+def evidence_settings():
+    from .evidence import policy
+    return dict(proof_policy=policy(current_user))

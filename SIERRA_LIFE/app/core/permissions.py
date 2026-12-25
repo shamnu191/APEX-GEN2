@@ -245,7 +245,8 @@ _policy("raw.delivery", view=("raw_delivery_request",), edit=("raw_delivery_requ
 _policy("raw.mapping", get_edit=("raw_delivery_request",), edit=("raw_delivery_request",))
 _policy("raw.receipt", view=("warehouse_receipt",), edit=("warehouse_receipt",))
 _policy("raw.locations", get_edit=("warehouse_receipt",))
-for ep in ("stock_adjustment.index", "stock_adjustment.detail"):
+_policy("stock_adjustment.pending_review", get_edit=("stock_adjustment",))
+for ep in ("stock_adjustment.index", "stock_adjustment.detail", "stock_adjustment.export_excel"):
     _policy(ep, view=("stock_adjustment",))
 for ep in ("stock_adjustment.submit", "stock_adjustment.decide"):
     _policy(ep, edit=("stock_adjustment",))

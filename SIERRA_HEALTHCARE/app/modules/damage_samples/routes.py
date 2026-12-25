@@ -139,7 +139,9 @@ def detail(record_id):
     current = None
     if record.status == 'PENDING' and record.approver_id == current_user.id and service.grants(current_user)['edit']:
         current = service.review(current_user, record)
-    return show('detail', record=record, item=item, users=users, details=details, current=current)
+    from sqlalchemy import text
+    proof_id = db.session.scalar(text('SELECT id FROM physical_evidence WHERE damage_sample_id=:pk'),dict(pk=record.id)) if record.kind=='DAMAGE' else None
+    return show('detail', evidence_id=proof_id, record=record, item=item, users=users, details=details, current=current)
 
 
 def inputs():
@@ -215,3 +217,18 @@ def decide(record_id):
     data = inputs()
     return save(lambda: service.decide(current_user, record_id, data.get('decision'), data.get('review')),
                 selected=record_id)
+
+@bp.post('/evidence/<int:pk>')
+def damage_evidence(pk):
+    from ..warehouse_receipts.evidence import draft
+    try:
+        return jsonify(ok=True,id=draft(current_user,'issue',pk,inputs()))
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify(ok=False,message=str(exc)),400
+
+
+@bp.context_processor
+def evidence_settings():
+    from ..warehouse_receipts.evidence import policy
+    return dict(proof_policy=policy(current_user))

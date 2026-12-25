@@ -145,11 +145,13 @@
       {% if params.kind=='DAMAGE' %}
       <input type="hidden" name="serial_number" value="{{ params.serial_number }}">
       <strong>Confirming deducts stock immediately.</strong>
+      <input type="hidden" name="evidence_id" id="ds-evidence-id">
+      <section class="ev-panel" id="dsEvidence" data-item="{{ item.id }}"></section>
       {% else %}
       <input type="hidden" name="approver_id" value="{{ approver.id }}">
       <span class="wf-note">Stock remains unchanged until approval.</span>
       {% endif %}
-      <button type="submit" id="ds-confirm" class="btn btn-primary">{{ 'Confirm Damage' if params.kind=='DAMAGE' else 'Submit for Approval' }}</button>
+      <button type="submit" id="ds-confirm" {% if params.kind=="DAMAGE" %}disabled{% endif %} class="btn btn-primary">{{ 'Confirm Damage' if params.kind=='DAMAGE' else 'Submit for Approval' }}</button>
       <button type="submit" name="edit" id="ds-edit" value="1" class="btn btn-secondary">Edit</button>
     </form>
   {% elif mode=='detail' %}
@@ -159,6 +161,7 @@
       {% if record.serial_number %} · Destruction Form Serial Number <strong>{{ record.serial_number }}</strong>{% endif %}
       {% if record.approver_id %} · Approval Username {{ users[record.approver_id] }}{% endif %}
       {% if record.decided_at %} · {{ labels[record.status] }} by {{ users[record.decided_by] }} · {{ stamp(record.decided_at) }}{% endif %}</p>
+    {% if evidence_id %}<section class="ev-panel" data-saved-proof="{{ evidence_id }}" data-only="damage"></section>{% endif %}
     {% if record.remarks %}<p class="wf-note" id="ds-record-remarks">Remarks · {{ record.remarks }}</p>{% endif %}
     {% if current and current.changed %}<p role="alert" class="wf-badge" data-status="Not Delivered">Stock changed after submission. Review current quantities before approving.</p>{% endif %}
     {% if current %}{% for message in current.problems %}<p role="alert" class="wf-note">{{ message }}</p>{% endfor %}{% endif %}

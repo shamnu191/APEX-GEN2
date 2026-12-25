@@ -336,7 +336,7 @@ def _entry_existing_line_payload(line: OperationsOrderLine, *, snapshot=None, co
         "delivery_mode": line.delivery_mode,
         "line_number": line.line_number,
         "item_id": str(line.item_id) if line.item_id else None,
-        "nupco_code": item.nupco_code if item else "",
+        "nupco_code": (item.nupco_code or "") if item else "", "nupco_shared_code": (item.nupco_shared_code or "") if item else "",
         "item_code": item.item_code if item else (line.item_code or ""),
         "product_name": item.item_name if item else (line.product_description or ""),
         "item_type": item.item_type if item else (line.item_type or ""),
@@ -772,16 +772,16 @@ def lookup_items():
     pattern = f"%{q}%"
     exact = q.casefold()
     if mode == "nupco":
-        predicate = Item.nupco_code.ilike(pattern)
-        ordering = (case((func.lower(Item.nupco_code) == exact, 0), else_=1), Item.nupco_code.asc(), Item.id.asc())
+        predicate = (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))
+        ordering = (case((or_(func.lower(Item.nupco_code) == exact,func.lower(Item.nupco_shared_code)==exact), 0), else_=1), Item.nupco_code.asc(), Item.id.asc())
     else:
-        predicate = or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern))
+        predicate = or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)))
         ordering = (case((func.lower(Item.item_name) == exact, 0), else_=1), Item.item_name.asc(), Item.id.asc())
     rows = db.session.execute(
         select(Item).where(Item.is_active.is_(True), predicate, item_cost_visibility_predicate(current_user)).order_by(*ordering).limit(20)
     ).scalars().all()
     return jsonify({"ok": True, "results": [{
-        "id": str(item.id), "nupco_code": item.nupco_code, "item_code": item.item_code,
+        "id": str(item.id), "nupco_code": item.nupco_code or "", "nupco_shared_code": item.nupco_shared_code or "", "item_code": item.item_code,
         "item_name": item.item_name, "item_type": item.item_type,
     } for item in rows]})
 
@@ -1322,7 +1322,7 @@ def _booking_payload(booking: OperationsBooking, *, include_line_tracking: bool 
         "delivery_location": str(line.delivery_location or '').strip() or 'Not Recorded',
         "line_number": line.line_number,
         "item_id": int(booking.item_id),
-        "nupco_code": item.nupco_code if item else "",
+        "nupco_code": (item.nupco_code or "") if item else "", "nupco_shared_code": (item.nupco_shared_code or "") if item else "",
         "item_code": item.item_code if item else (line.item_code or ""),
         "product_name": item.item_name if item else (line.product_description or ""),
         "fulfillment_mode": booking.fulfillment_mode,
@@ -1673,13 +1673,13 @@ def booking_draft_replacement_items(operations_entry_id: int):
             Item.is_active.is_(True),
             Item.id != int(line.item_id),
             item_cost_visibility_predicate(current_user),
-            or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)),
+            or_(Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern)),
         )
         .order_by(Item.item_name.asc(), Item.id.asc())
         .limit(20)
     ).scalars().all()
     return jsonify({"ok": True, "results": [{
-        "item_id": str(item.id), "item_code": item.item_code, "nupco_code": item.nupco_code,
+        "item_id": str(item.id), "item_code": item.item_code, "nupco_code": item.nupco_code or "", "nupco_shared_code": item.nupco_shared_code or "",
         "item_name": item.item_name,
     } for item in rows]})
 
@@ -2429,12 +2429,12 @@ def booking_stock_items(booking_id: int):
     booking, item_id = _delivery_booking_and_item(booking_id)
     item = booking.item
     q = request.args.get("q", "").strip().casefold()
-    if q and not any(q in str(value or "").casefold() for value in (item.item_code, item.nupco_code, item.item_name)):
+    if q and not any(q in str(value or "").casefold() for value in (item.item_code, item.nupco_code, item.nupco_shared_code, item.item_name)):
         return jsonify({"ok": True, "results": [], "page": 1, "per_page": 10, "total": 0, "start": 0, "end": 0, "has_prev": False, "has_next": False})
     batches = list(db.session.execute(active_batches_for_item_statement(item_id, today=business_today())))
     total_available = sum(int(row.available_qty or 0) for row in batches)
     results = [] if total_available <= 0 else [{
-        "item_id": item_id, "item_code": item.item_code, "nupco_code": item.nupco_code, "item_name": item.item_name,
+        "item_id": item_id, "item_code": item.item_code, "nupco_code": item.nupco_code or "", "nupco_shared_code": item.nupco_shared_code or "", "item_name": item.item_name,
         "item_type": item.item_type,
         "supplier_name": item.supplier.name if item.supplier else item.manufacturer,
         "supplier_email": item.supplier.email if item.supplier else (item.email or ""),

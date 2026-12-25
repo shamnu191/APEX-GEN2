@@ -80,11 +80,11 @@ def _preview_path(token: str) -> Path:
     return _preview_dir() / f"{token}.json"
 
 
-def _save_preview(rows: tuple[ImportRow, ...]) -> str:
+def _save_preview(rows, *, mapping=False) -> str:
     _cleanup_old_previews()
     token = secrets.token_hex(24)
     payload = {"schema": 3, "scope": list(excel_units.visible_scope(current_user)), "user_id": int(current_user.id), "created": time.time(),
-               "rows": [row.as_dict() for row in rows]}
+               "rows": [dict(pending_header=row) for row in rows] if mapping else [row.as_dict() for row in rows]}
     _preview_path(token).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return token
 
@@ -109,6 +109,8 @@ def _load_preview(token: str) -> list[dict]:
     return rows
 
 
+from . import attributes
+
 def _item_payload(item: Item, *, can_edit: bool) -> dict:
     from apex_runtime.product_supplier import matches_catalog
     return {
@@ -119,7 +121,9 @@ def _item_payload(item: Item, *, can_edit: bool) -> dict:
         "catalog_product": bool(item.supplier and matches_catalog(item.supplier.name)),
         "item_ref": item.item_ref,
         "item_code": item.item_code,
-        "nupco_code": item.nupco_code,
+        "nupco_code": item.nupco_code or "",
+        "review_missing":attributes.review(item),
+        **{k:attributes.show(getattr(item,k)) for k in attributes.LABELS},
         "item_name": item.item_name,
         "item_type": item.item_type_master.code if item.item_type_master else item.item_type,
         "item_type_id": str(item.item_type_id) if item.item_type_id else None,
@@ -160,7 +164,7 @@ def list_items():
         return item_master_facets(current_user)
     q = request.args.get("q", "").strip()
     status_filter = str(request.args.get("status", "") or "").strip().upper()
-    if status_filter not in {"ACTIVE", "INACTIVE"}:
+    if status_filter not in {"ACTIVE", "INACTIVE", "REVIEW"}:
         status_filter = ""
     page = request.args.get("page", 1, type=int)
     items_page = paginate(item_list_statement(q, status=status_filter, user=current_user), page=page)
@@ -173,7 +177,7 @@ def list_items():
         status_filter=status_filter,
         item_permissions=permissions,
         auto_open_item=request.args.get("open_item", type=int),
-        item_types=item_types,
+        item_types=item_types, review_fields=attributes.review,
     )
 
 
@@ -188,12 +192,10 @@ def stock_label(code):
             names[code]=db.session.scalar(unit_query("SELECT name FROM stock_custom_units WHERE code=:code"),dict(code=code)) or code
             g._stock_custom_names=names
         return names[code]
-    return excel_units.display(code) if code in ('KGS','KGM') else standard_label(code)
+    return excel_units.display(code)
 
 def unit_caption(code, label):
-    if code in ('KGM','KGS'):
-        return excel_units.display(code)
-    return f'{label} [{code}]'
+    return excel_units.display(code)
 
 
 @bp.context_processor
@@ -255,21 +257,24 @@ def lookup_suppliers():
 def add_item():
     form = ItemForm()
     active_types = list(db.session.execute(select(ItemType).where(ItemType.is_active.is_(True)).order_by(ItemType.code.asc())).scalars())
-    form.item_type_id.choices = [(0, "Select Item Type")] + [(row.id, f"{row.code} — {row.name}") for row in active_types]
+    form.item_type_id.choices = [(0, "Unassigned")] + [(row.id, f"{row.code} — {row.name}") for row in active_types if row.code != 'UNASSIGNED']
     if form.validate_on_submit():
         saved_image = None
         try:
-            saved_image = save_optimized_product_image(form.product_image.data)
+            if form.product_image.data:
+                raise ItemValidationError('Use the Product Photo upload in Item Details.')
             item = create_item(
                 actor_id=current_user.id,
                 item_code=form.item_code.data,
-                nupco_code=form.nupco_code.data,
+                nupco_code=form.nupco_code.data, **attributes.read(request.form),
                 item_name=form.item_name.data,
                 item_type_id=form.item_type_id.data,
                 supplier_id=form.supplier_id.data,
                 stock_uom=request.form.get("stock_uom"), factory_order_uom=request.form.get("factory_order_uom"),
                 product_image_path=saved_image,
             )
+            if request.headers.get('X-Item-Attachments')=='save':
+                return jsonify(ok=True,id=str(item.id),reference=item.item_ref,url=url_for('items.list_items',open_item=item.id))
             flash(f"Item {item.item_ref} created successfully.", "success")
             return redirect(url_for("items.list_items"))
         except (ItemValidationError, ItemDuplicateError) as exc:
@@ -280,6 +285,10 @@ def add_item():
             if saved_image:
                 delete_product_image(saved_image)
             raise
+    if request.method=='POST' and request.headers.get('X-Item-Attachments')=='save':
+        from flask import get_flashed_messages
+        errors=get_flashed_messages(category_filter=['error'])
+        return jsonify(ok=False,message=' '.join([*errors,*[x for messages in form.errors.values() for x in messages]]) or 'Check the item fields.'),400
     return render_template("items/form.html", form=form, item=None, supplier_lookup_url=url_for("items.lookup_suppliers"))
 
 
@@ -319,20 +328,14 @@ def update_item_popup(item_id: int):
             return response
         upload = request.files.get("product_image") if is_multipart else None
         remove_image = _parse_boolean(data.get("remove_product_image"))
-        if upload is not None and str(upload.filename or "").strip() and remove_image:
-            return jsonify({"ok": False, "message": "Choose either Replace Image or Remove Image, not both."}), 400
-        if upload is not None and str(upload.filename or "").strip():
-            new_image = save_optimized_product_image(upload)
-            image_changed = True
-        elif remove_image and old_image:
-            new_image = None
-            image_changed = True
+        if remove_image or (upload is not None and str(upload.filename or '').strip()):
+            raise ItemValidationError('Use Product Photo in the Documents section. Existing images are retained.')
 
         update_kwargs = dict(
             actor_id=current_user.id,
-            item_code=data.get("item_code"),
-            nupco_code=data.get("nupco_code"),
-            item_name=data.get("item_name"),
+            item_code=data.get("item_code",item.item_code),
+            nupco_code=data.get("nupco_code",item.nupco_code), **attributes.read(data),
+            item_name=data.get("item_name",item.item_name),
             item_type_id=data.get("item_type_id", item.item_type_id),
             supplier_id=data.get("supplier_id", item.supplier_id),
             stock_uom=data.get("stock_uom"), factory_order_uom=data.get("factory_order_uom"),
@@ -378,7 +381,7 @@ def edit_item(item_id: int):
             item,
             actor_id=current_user.id,
             item_code=request.form.get("item_code"),
-            nupco_code=request.form.get("nupco_code"),
+            nupco_code=request.form.get("nupco_code",item.nupco_code), **attributes.read(request.form),
             item_name=request.form.get("item_name"),
             item_type_id=request.form.get("item_type_id", item.item_type_id),
             supplier_id=request.form.get("supplier_id", item.supplier_id),
@@ -477,7 +480,26 @@ def download_template():
 @login_required
 @item_edit_required
 def upload_items():
+    from .excel_import import HeaderChoice,compare
     form = ItemUploadForm()
+    if request.method=='POST' and request.form.get('mapping_token'):
+        token=request.form['mapping_token']
+        try:
+            saved=_load_preview(token)
+            meaning=request.form.get('meaning')
+            if meaning not in ('shared','trade') or not all('pending_header' in r for r in saved):
+                raise ItemValidationError('Choose one meaning for the NUPCO Code column.')
+            raw=[r['pending_header'] for r in saved]
+            if meaning=='trade':
+                for row in raw:
+                    row['nupco_code'],row['nupco_shared_code']=row['nupco_shared_code'],''
+            comparison=compare(raw,actor_id=current_user.id)[0]
+            destination=_save_preview(comparison.rows)
+            _preview_path(token).unlink(missing_ok=True)
+            return redirect(url_for('items.import_preview',token=destination))
+        except ItemValidationError as exc:
+            flash(str(exc),'error')
+            return redirect(url_for('items.upload_items'))
     if form.validate_on_submit():
         upload = form.file.data
         safe_name = secure_filename(upload.filename or "items.xlsx")
@@ -487,6 +509,8 @@ def upload_items():
         try:
             preview = validate_import_file(temp_path, actor_id=current_user.id)
             preview_token = _save_preview(preview.rows)
+        except HeaderChoice as exc:
+            return render_template('items/mapping.html',mapping_token=_save_preview(exc.rows,mapping=True))
         except ItemValidationError as exc:
             flash(str(exc), "error")
             return render_template("items/upload.html", form=form)
@@ -506,9 +530,13 @@ def import_preview(token):
     except ItemValidationError as exc:
         flash(str(exc), "error")
         return redirect(url_for("items.upload_items"))
+    if any('pending_header' in row for row in rows):
+        return render_template('items/mapping.html',mapping_token=token)
     preview = ImportPreview(tuple(ImportRow(**{**row, "errors": tuple(row.get("errors") or ())}) for row in rows))
     state = request.args.get("validation", "")
-    if state in {"valid", "invalid"}:
+    if state=="review":
+        matching=[row for row in preview.rows if row.missing]
+    elif state in {"valid", "invalid"}:
         matching = [row for row in preview.rows if row.valid == (state == "valid")]
     elif state in {"new", "updated", "unchanged", "error"}:
         matching = [row for row in preview.rows if row.status == state]
@@ -555,22 +583,26 @@ def confirm_upload():
 @item_view_required
 def export_items():
     from apex_runtime.report_filters import validate
-    validate(choices={'status': ('ACTIVE', 'INACTIVE')}, fields=())
+    validate(choices={'status': ('ACTIVE', 'INACTIVE', 'REVIEW')}, fields=())
     q = request.args.get("q", "").strip()
     status_filter = str(request.args.get("status", "") or "").strip().upper()
-    if status_filter not in {"ACTIVE", "INACTIVE"}:
+    if status_filter not in {"ACTIVE", "INACTIVE", "REVIEW"}:
         status_filter = ""
     stmt = item_list_statement(q, status=status_filter, user=current_user)
+    custom_units=dict(db.session.execute(unit_query('SELECT code,name FROM stock_custom_units')).all())
     result = db.session.execute(stmt.execution_options(stream_results=True, max_row_buffer=1000)).scalars().yield_per(1000)
     rows = (
         (
             item.item_ref,
             item.item_code,
+            item.nupco_shared_code,
             item.nupco_code,
             item.item_name,
-            item.stock_uom, item.factory_order_uom,
             item.item_type_master.code if item.item_type_master else item.item_type,
             item.supplier.name if item.supplier else item.manufacturer,
+            item.pack_size, item.product_net_weight,
+            excel_units.display(item.stock_uom,custom_units) if item.stock_uom else None,
+            item.barcode,item.sfda,item.shelf_life_days,item.factory_order_uom,
             item.supplier.email if item.supplier else item.email,
             "Active" if item.is_active else "Inactive",
             format_business_datetime(item.created_at),
@@ -582,17 +614,15 @@ def export_items():
         [
             "Item ID",
             "Item Code",
-            "NUPCO Code",
-            "Item Name",
-            "Stock UOM", "Factory Order UOM",
-            "Item Type",
-            "Supplier",
+            "NUPCO Code", "NUPCO Trade Code", "Item Name", "Item Type","Supplier",
+            "Pack Size","Product Net Weight","Stock UOM","Barcode","SFDA","Shelf Life (days)","Factory Order UOM",
             "Supplier Email (Current)",
             "Status",
             "Created Date (Asia/Riyadh)",
             "Updated Date (Asia/Riyadh)",
         ],
         rows,
+        text_columns=("Item ID","Item Code","NUPCO Code","NUPCO Trade Code","Barcode","SFDA","Pack Size"),
         report_name="Items Report",
         sheet_name="Items",
         filters={"Search": q or None, "Status": status_filter.title() if status_filter else None},

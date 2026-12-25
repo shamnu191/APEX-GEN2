@@ -138,7 +138,7 @@
       itemQuery=term;
       $('oshItems').replaceChildren();
       for(const row of data.rows) {
-        const tr=node('tr');tr.classList.toggle('is-selected',state.items.has(row.item_id)); const name=node('span',title(row),'osh-item-title');name.title=title(row);cell(tr,name,'osh-item-name'); cell(tr,row.nupco_code,'osh-nupco');cell(tr,fmt(row.available_qty),'osh-number');
+        const tr=node('tr');tr.classList.toggle('is-selected',state.items.has(row.item_id)); const name=node('span',title(row),'osh-item-title');name.title=title(row);cell(tr,name,'osh-item-name'); cell(tr,`${row.nupco_shared_code||'—'} · ${row.nupco_code||'—'}`,'osh-nupco');cell(tr,fmt(row.available_qty),'osh-number');
         cell(tr,button('Select Item',()=>run(async()=>{
           if(!state.items.has(row.item_id)) { if(state.items.size>=100) throw new Error('A Holding supports at most 100 Items.');state.items.set(row.item_id,{...row,required:'',sources:new Map(),source_available:null}); }
           const item=state.items.get(row.item_id);
@@ -245,7 +245,7 @@
       pager('oshSourcesPager',data,p=>run(()=>loadSources(p)));counters();
     }
     async function showStock(review=true) {
-      const item=current();$('oshStockItem').textContent=title(item);$('oshStockNupco').textContent=`NUPCO ${item.nupco_code} · ${item.uom}`;
+      const item=current();$('oshStockItem').textContent=title(item);$('oshStockNupco').textContent=`NUPCO ${item.nupco_shared_code||'—'} · Trade ${item.nupco_code||'—'} · ${item.uom}`;
       $('oshEditRequired').value=item.required;$('oshWarehouse').value=state.warehouse;step(3);showSelected();counters();
       $('oshSources').replaceChildren();$('oshSourcesPager').replaceChildren();
       if(state.warehouse&&review)await loadSources(1);else{const tr=node('tr');cell(tr,'Select a source Warehouse and press Enter to see eligible stock.').colSpan=8;$('oshSources').append(tr);}

@@ -1,4 +1,22 @@
-# APEX GEN2 0372 · Invoice status and OneDrive documents
+# APEX GEN2 0375 · Attachments and Stock Adjustment
+
+Deploy with the existing Stage 2 App Spec, paired PRE_DEPLOY job and existing OneDrive settings. Both databases keep their 0374 schema revisions. No new credentials or environment settings are required.
+
+See the [0375 release and verification notes](docs/RELEASE_0375.md) for permissions, export behavior and release checks.
+
+## Previous release · 0374 · Inventory and Warehouse
+
+Use the existing Stage 2 App Spec and paired PRE_DEPLOY job. The Healthcare migration adds import replay protection and personal Warehouse read history. Life keeps its current schema. Preserve both database bindings, signed integration keys, session settings and OneDrive configuration.
+
+See the [0374 release and verification notes](docs/RELEASE_0374.md) for deployment, rollback and operational checks.
+
+## Previous release · 0373 · Healthcare receipts, damage evidence and Item Master
+
+Deploy through the existing Stage 2 PRE_DEPLOY job. Retain both database bindings and OneDrive approval. Before the first new physical receipt or damage posting, assign both OneDrive destinations under **Document Storage Settings → Receipt and Damage Evidence**. Existing shipment attachments retain their original links. Item Master documents have separate optional destinations.
+
+Read the [0373 setup, workflow and verification notes](docs/RELEASE_0373.md) for the evidence requirements.
+
+## Previous release · 0372 · Invoice status and OneDrive documents
 
 See the [0372 release notes](docs/RELEASE_0372.md) for the revised invoice controls, administrator recovery steps and test coverage. Deploy with the existing Stage 2 App Spec and PRE_DEPLOY job. Keep the current OneDrive approval, environment bindings and folder mappings. No database migration or new setting is required.
 

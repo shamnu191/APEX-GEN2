@@ -53,7 +53,7 @@ def filtered_local_orders(args):
     if q:
         needle="%"+q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
         matching=local_receiving_lines_statement().with_only_columns(PurchaseOrderLine.purchase_order_id).where(or_(
-            PurchaseOrderLine.id.in_(life_line_search(q)), Item.item_code.ilike(needle,escape="\\"),Item.item_name.ilike(needle,escape="\\"),Item.nupco_code.ilike(needle,escape="\\")))
+            PurchaseOrderLine.id.in_(life_line_search(q)), Item.item_code.ilike(needle,escape="\\"),Item.item_name.ilike(needle,escape="\\"),(Item.nupco_code.ilike(needle,escape="\\") | Item.nupco_shared_code.ilike(needle,escape="\\"))))
         supplier_match = select(SupplierResponse.purchase_order_id).where(
             SupplierResponse.supplier_reference.ilike(needle, escape="\\"))
         receipt_match = select(WarehouseReceipt.purchase_order_id).where(
@@ -257,7 +257,7 @@ def local_order_details(po_id):
             stmt=stmt.where(PurchaseOrderLine.id==selected.line_id)
     if q:
         needle="%"+q.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%"
-        stmt=stmt.where(or_(PurchaseOrderLine.id.in_(life_line_search(q)), Item.item_code.ilike(needle,escape="\\"),Item.item_name.ilike(needle,escape="\\"),Item.nupco_code.ilike(needle,escape="\\")))
+        stmt=stmt.where(or_(PurchaseOrderLine.id.in_(life_line_search(q)), Item.item_code.ilike(needle,escape="\\"),Item.item_name.ilike(needle,escape="\\"),(Item.nupco_code.ilike(needle,escape="\\") | Item.nupco_shared_code.ilike(needle,escape="\\"))))
     page=paginate(stmt.order_by(PurchaseOrderLine.id),request.args.get("page",1),per_page=10)
     ids=[line.id for line in page.items]
     values=local_receiving_capacity_statement(line_ids=ids,po_ids=(po.id,)).subquery("page_receiving_values")
@@ -330,10 +330,12 @@ def local_order_details(po_id):
     supplier_ref = supplier_references((po.id,)).get(po.id, "—")
     for row in rows:
         row["life_line_reference"] = refs.get(int(row["id"]))
+    from .evidence import for_receipts
+    proofs = for_receipts(current_user,history.items)
     receipts = []
     for r in history.items:
         info = receipt_lines[r.id]
-        receipts.append(dict(id=str(r.id), receipt_ref=r.receipt_ref, po_ref=po.po_ref,
+        receipts.append(dict(evidence=proofs.get(r.id),id=str(r.id), receipt_ref=r.receipt_ref, po_ref=po.po_ref,
             purchase_order_line_id=str(info.line_id), life_line_reference=refs.get(info.line_id),
             item_name=info.item_name, item_code=info.item_code,
             dispatch_id=str(r.dispatch_id) if r.dispatch_id else None,
@@ -437,7 +439,7 @@ def receive_local_order(po_id):
     if not isinstance(value, dict):
         return jsonify(ok=False, message="Invalid receipt submission."), 400
     try:
-        result=receive_local_factory_lines(po_id=po_id,actor_id=current_user.id,warehouse_id=value.get("warehouse_id"),
+        result=receive_local_factory_lines(evidence_id=value.get("evidence_id"),po_id=po_id,actor_id=current_user.id,warehouse_id=value.get("warehouse_id"),
             sfda_status=value.get("sfda_status"),lines=value.get("lines"),request_key=value.get("request_key"))
     except PermissionError as exc:return jsonify(ok=False,message=str(exc)),403
     except WarehouseReceiptValidationError as exc:return jsonify(ok=False,message=str(exc)),400
@@ -452,3 +454,8 @@ def receive_local_order(po_id):
         from .routes import _committed_without_detail
         return _committed_without_detail("Warehouse Receipt", po_id, replayed=result.replayed,
                                          receipt_ids=[str(i) for i in result.receipt_ids])
+
+@bp.context_processor
+def evidence_settings():
+    from .evidence import policy
+    return dict(proof_policy=policy(current_user))

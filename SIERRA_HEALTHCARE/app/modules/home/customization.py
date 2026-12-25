@@ -1587,7 +1587,7 @@ def item_lookup(user, q: str, page: int = 1, widget_key: str | None = None) -> d
         raise PermissionError("Item search is not authorized for this widget.")
     q=str(q or "").strip(); page=max(1,int(page or 1)); stmt=select(Item).where(Item.is_active.is_(True))
     if q:
-        pattern=f"%{q}%"; stmt=stmt.where(or_(Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),Item.nupco_code.ilike(pattern)))
+        pattern=f"%{q}%"; stmt=stmt.where(or_(Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),(Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))))
     rows=list(db.session.execute(stmt.order_by(Item.item_code).offset((page-1)*10).limit(11)).scalars()); more=len(rows)>10; rows=rows[:10]
     return {"results":[{"id":str(r.id),"label":_label_item(r),"item_code":r.item_code,"item_name":r.item_name} for r in rows],"page":page,"has_more":more}
 

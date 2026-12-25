@@ -307,7 +307,7 @@ def draft_list():
             .where(item_cost_visibility_predicate(current_user), or_(
                 OperationsOrder.external_po_number.ilike(needle, escape="\\"),
                 Item.item_name.ilike(needle, escape="\\"), Item.item_code.ilike(needle, escape="\\"),
-                Item.nupco_code.ilike(needle, escape="\\"))), current_user)
+                (Item.nupco_code.ilike(needle, escape="\\") | Item.nupco_shared_code.ilike(needle, escape="\\")))), current_user)
         matching_draft_line = exists(select(AutoAllocationDraftLine.id).where(
             AutoAllocationDraftLine.draft_id == AutoAllocationDraft.id,
             AutoAllocationDraftLine.operations_entry_id.in_(matching_lines)))

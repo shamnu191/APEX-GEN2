@@ -380,7 +380,7 @@ def _inventory_summary_conditions(
         conditions.append(or_(
             inventory_search(InventoryReceipt.inventory_ref,pattern),
             Item.item_code.ilike(pattern),
-            Item.nupco_code.ilike(pattern),
+            (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             Item.item_name.ilike(pattern),
             Supplier.name.ilike(pattern),
         ))
@@ -946,7 +946,7 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             Shipment.dispatch_id.in_(dispatch_ids), InboundReceipt.dispatch_id.in_(dispatch_ids),
             InboundReceiptLine.warehouse_receipt_id.in_(wr_ids), InboundReceiptLine.id.in_(receipt_lines),
             InboundReceipt.receipt_ref.ilike(pattern),
-            Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern),
+            Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             PurchaseOrder.po_ref.ilike(pattern), Shipment.shipment_ref.ilike(pattern),
             incoming_source_match(InboundReceiptLine.warehouse_receipt_id, pattern),
             batch_search(pattern),
@@ -997,7 +997,7 @@ def pending_allocation_batches_statement(search: str = "", *, source_type: str =
         pattern=f"%{q}%"
         stmt=stmt.where(or_(
             InboundReceipt.receipt_ref.ilike(pattern), InboundReceiptBatch.batch.ilike(pattern),
-            Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), Item.nupco_code.ilike(pattern),
+            Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             PurchaseOrder.po_ref.ilike(pattern), Shipment.shipment_ref.ilike(pattern),
         ))
     return stmt.order_by(InboundReceiptBatch.created_at.desc(), InboundReceiptBatch.id.desc())

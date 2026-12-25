@@ -101,7 +101,7 @@ def context(user, identity):
         targets.append({'id': str(row.id), 'line_ref': row.line_ref, 'operations_line_id': str(line.id),
             'operations_order_id': str(line.operations_order_id), 'line_number': line.line_number,
             'item_id': str(line.item_id), 'item_name': line.item.item_name, 'item_code': line.item.item_code,
-            'nupco_code': line.item.nupco_code, 'covered_qty': str(row.covered_qty),
+            'nupco_code': line.item.nupco_code, 'nupco_shared_code':line.item.nupco_shared_code, 'covered_qty': str(row.covered_qty),
             'available_qty': str(max(0, capacity,int(row.covered_qty))), 'remaining_qty': str(tracking[line.id].remaining_qty)})
     origin = link.created_at.isoformat()
     if link.created_correction_id:

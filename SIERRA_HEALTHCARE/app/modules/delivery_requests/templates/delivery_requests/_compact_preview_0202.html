@@ -16,7 +16,7 @@
     {% include 'delivery_requests/_booking_reviews.html' %}
     {% if can_respond|default(false) %}<p class="drq-summary-note drq-decision-required">Your decision is required.</p>{% endif %}
     {% if (canonical_request.workflow_cycle|default(1)) > 1 %}<small class="drq-reopened-cycle">Reopened · Cycle {{ canonical_request.workflow_cycle }}{% if canonical_request.status == 'PENDING_DELIVERY_APPROVAL' %} · fresh review required{% endif %}</small>{% endif %}
-    <footer class="drq-preview-actions-0202"><a class="btn btn-primary btn-small" href="{{ full_request_url }}">View Request</a>
+    <footer class="drq-preview-actions-0202"><a class="btn btn-primary btn-small" href="{{ full_request_url }}"{% if warehouse_view %} data-warehouse-view{% endif %}>View Request</a>
       {% if warehouse_view %}
         {% if delivery_request_permissions.edit and delivery_request.status in ['PENDING','PENDING_WAREHOUSE_REVIEW','AWAITING_WAREHOUSE_REVISION'] %}<a class="btn btn-secondary btn-small" href="{{ url_for('delivery_requests.edit_stock_response',request_id=canonical_request.id,return_to=return_to|default('')) }}">{{ 'Edit Stock Response' if current_cycle_offer(delivery_request) else 'Prepare Stock Response' }}</a>{% endif %}
         {% include 'delivery_requests/_delivery_actions_0202.html' %}

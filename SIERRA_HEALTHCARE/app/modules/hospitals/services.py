@@ -159,7 +159,7 @@ def scoped_items(*, supplier_id=None, item_type_id=None, q=""):
     if q:
         pattern = f"%{str(q).strip()}%"
         from sqlalchemy import or_
-        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern)))
     return stmt
 
 
@@ -519,7 +519,7 @@ def iter_assigned_rows(*, hospital_id=None, supplier_id=None, item_type_id=None,
         stmt = stmt.where(Item.item_type_id == int(item_type_id))
     if q:
         pattern = f"%{str(q).strip()}%"
-        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern), HospitalItemCode.hospital_code.ilike(pattern)))
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern), HospitalItemCode.hospital_code.ilike(pattern)))
     count = db.session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     if count > EXPORT_LIMIT:
         raise HospitalError(f"Export has {count:,} mappings. Filter to {EXPORT_LIMIT:,} rows or fewer.")

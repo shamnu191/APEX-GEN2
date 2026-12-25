@@ -70,7 +70,7 @@ def lookup():
     if kind == 'items':
         q = str(request.args.get('q') or '').strip()[:120]
         stmt = select(Item).where(Item.is_active.is_(True))
-        if q: stmt = stmt.where(or_(Item.item_name.ilike(f'%{q}%'), Item.item_code.ilike(f'%{q}%'), Item.nupco_code.ilike(f'%{q}%')))
+        if q: stmt = stmt.where(or_(Item.item_name.ilike(f'%{q}%'), Item.item_code.ilike(f'%{q}%'), (Item.nupco_code.ilike(f'%{q}%') | Item.nupco_shared_code.ilike(f'%{q}%'))))
         return jsonify(ok=True, rows=[{'id':str(i.id), 'label':f'{i.item_name} - {i.item_code}'} for i in db.session.scalars(stmt.order_by(Item.item_name, Item.id).limit(40))])
     if kind == 'warehouses':
         return jsonify(ok=True, rows=[{'id':str(w.id),'label':w.warehouse_code} for w in db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code))])

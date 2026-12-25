@@ -239,7 +239,7 @@ def _apply_booking_state(stmt, state: dict | None, user=None):
             OperationsBooking.id.in_(select(invoice_matches.c.booking_id)),
             OperationsOrder.external_po_number.ilike(pattern),
             OperationsOrderLine.line_number.ilike(pattern),
-            Item.nupco_code.ilike(pattern),
+            (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             Item.item_code.ilike(pattern),
             Item.item_name.ilike(pattern),
             OperationsOrderLine.area.ilike(pattern),
@@ -271,7 +271,7 @@ def _apply_booking_state(stmt, state: dict | None, user=None):
     item_value = str(state.get("filter_item", "") or "").strip()
     if item_value:
         pattern = f"%{item_value}%"
-        stmt = stmt.where(or_(Item.nupco_code.ilike(pattern), Item.item_code.ilike(pattern), Item.item_name.ilike(pattern)))
+        stmt = stmt.where(or_((Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_code.ilike(pattern), Item.item_name.ilike(pattern)))
 
     normalized_status = str(state.get("status", "") or "").strip().upper()
     if normalized_status:
@@ -340,7 +340,7 @@ def _apply_booking_state(stmt, state: dict | None, user=None):
     item_filter = str(state.get("cf_item", "") or "").strip()
     if item_filter:
         pattern = f"%{item_filter}%"
-        stmt = stmt.where(or_(Item.nupco_code.ilike(pattern), Item.item_code.ilike(pattern), Item.item_name.ilike(pattern)))
+        stmt = stmt.where(or_((Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_code.ilike(pattern), Item.item_name.ilike(pattern)))
 
     booked_qty = str(state.get("cf_booked_qty", "") or "").replace(",", "").strip()
     if booked_qty:
@@ -518,7 +518,7 @@ def bookable_operations_lines_statement(search: str, *, po_number: str | None = 
         numeric_id = int(q) if q.isdigit() else None
         predicates = [
             OperationsOrderLine.line_number.ilike(pattern),
-            Item.nupco_code.ilike(pattern),
+            (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             Item.item_code.ilike(pattern),
             Item.item_name.ilike(pattern),
         ]

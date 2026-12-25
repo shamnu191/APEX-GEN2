@@ -126,6 +126,7 @@ def _read_workbook(file_bytes: bytes):
         "po number": "po_number",
         "line number": "line_number",
         "nupco code": "nupco_code",
+        "nupco trade code": "nupco_code",
         "item": "nupco_code",
         "item code": "item_code",
         "area": "area",
@@ -240,7 +241,9 @@ def validate_booking_workbook(file_bytes: bytes) -> BookingImportValidation:
         if op.item_id is None or op.item is None:
             errors.append(RowError(row["excel_row"], "Item", row["item_value"], "Operations line is not linked to Item Master.")); continue
         expected_item = op.item.nupco_code if row["item_key"] == "nupco_code" else op.item.item_code
-        if str(expected_item or "").casefold() != str(row["item_value"] or "").casefold():
+        if (str(expected_item or "").casefold() != str(row["item_value"] or "").casefold()
+                and not (row["item_key"] == "nupco_code" and op.item.nupco_shared_code and
+                         op.item.nupco_shared_code == row["item_value"])):
             errors.append(RowError(row["excel_row"], "Item", row["item_value"], "Item does not match the resolved Operations line.")); continue
         if str(op.area or "").strip().casefold() != row["area"].strip().casefold():
             errors.append(RowError(row["excel_row"], "Area", row["area"], "Area does not match the Operations line.")); continue

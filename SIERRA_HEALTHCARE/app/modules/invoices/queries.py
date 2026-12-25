@@ -92,7 +92,7 @@ def _apply_line_filters(stmt, user, filters: dict):
     item = str(filters.get("item") or "").strip()
     if item:
         pattern = f"%{item}%"
-        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern), Item.item_name.ilike(pattern)))
+        stmt = stmt.where(or_(Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)), Item.item_name.ilike(pattern)))
 
     type_id = str(filters.get("po_type_id") or "").strip()
     if type_id == "none":

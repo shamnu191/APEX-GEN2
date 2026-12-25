@@ -71,7 +71,7 @@ def items(po_id):
     if term:
         escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         pattern = f"%{escaped}%"
-        stmt = stmt.where(or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern)))
+        stmt = stmt.where(or_(Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))))
     page = paginate(stmt.order_by(Item.item_name, Item.item_code, Item.id),
         request.args.get("page", 1), per_page=10, max_per_page=10)
     response = jsonify(results=[{"id": str(item.id), "item_code": item.item_code,

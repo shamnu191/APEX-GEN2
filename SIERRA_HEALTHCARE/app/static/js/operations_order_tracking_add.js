@@ -322,7 +322,7 @@
     if (message || !results.length) {
       const status = document.createElement('div'); status.className = 'lookup-empty';
       status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
-      status.textContent = message || 'No active items match. Try an Item Code, NUPCO Code or Product Name.';
+      status.textContent = message || 'No active items match. Try an Item Code, NUPCO or Trade Code, or Product Name.';
       overlay.append(loading && window.ApexModuleLoading ? window.ApexModuleLoading.localCard('Item Master',true) : status);
     } else results.slice(0, 20).forEach((item, index) => {
       const button = document.createElement('button');
@@ -333,7 +333,7 @@
       button.dataset.itemId = String(item.id);
       button.setAttribute('role', 'option'); button.setAttribute('aria-selected', 'false');
       button.className = 'lookup-option ops-item-option ops-entry-overlay-option';
-      button.innerHTML = `<div><strong>${esc(item.nupco_code || '—')}</strong><b>${esc(item.item_name || '—')}</b></div><span>${esc(item.item_code || '')}${item.item_type ? ` · ${esc(item.item_type)}` : ''}</span>`;
+      button.innerHTML = `<div><strong>NUPCO ${esc(item.nupco_shared_code||'—')} · Trade ${esc(item.nupco_code||'—')}</strong><b>${esc(item.item_name || '—')}</b></div><span>${esc(item.item_code || '')}${item.item_type ? ` · ${esc(item.item_type)}` : ''}</span>`;
       button.addEventListener('pointermove', () => { if (activeItemIndex !== index) setActiveItem(index); });
       button.addEventListener('click', () => selectItem(row, item));
       overlay.append(button);
@@ -348,7 +348,7 @@
     if (!selected) return;
     const nupco = row.querySelector('[data-line-nupco]');
     const product = row.querySelector('[data-line-product]');
-    const expected = source === 'nupco' ? selected.nupco_code : selected.item_name;
+    const expected = source === 'nupco' ? (selected.nupco_code||selected.nupco_shared_code||'') : selected.item_name;
     const input = source === 'nupco' ? nupco : product;
     if ((input?.value || '') === String(expected || '')) return;
     row._selectedItem = null;
@@ -363,8 +363,8 @@
     row._selectedItem = item;
     row.dataset.itemId = String(item.id);
     row.querySelector('[data-product-display]').textContent=item.item_name || '';
-    row.querySelector('[data-product-codes]').textContent=[item.item_code,item.nupco_code].filter(Boolean).join(' · ');
-    row.querySelector('[data-line-nupco]').value = item.nupco_code || '';
+    row.querySelector('[data-product-codes]').textContent=[item.item_code,'NUPCO '+(item.nupco_shared_code||'—'),'Trade '+(item.nupco_code||'—')].filter(Boolean).join(' · ');
+    row.querySelector('[data-line-nupco]').value = item.nupco_code || item.nupco_shared_code || '';
     row.querySelector('[data-line-product]').value = item.item_name || '';
     row.querySelector('[data-line-item-meta]').textContent = [item.item_code, item.item_type].filter(Boolean).join(' · ') || 'Item Master linked';
     closeItemOverlay();
@@ -378,7 +378,7 @@
     if (!input || input.readOnly || !row.isConnected) return;
     const q = (input?.value || '').trim();
     closeItemOverlay();
-    if (!q) return renderItemOverlay(row, input, [], {message:'Type an Item Code, NUPCO Code or Product Name.'});
+    if (!q) return renderItemOverlay(row, input, [], {message:'Type an Item Code, NUPCO or Trade Code, or Product Name.'});
     const run = itemSearchSerial;
     itemSearchController = new AbortController();
     renderItemOverlay(row, input, [], {message:'Searching active items…', loading:true});
@@ -437,8 +437,8 @@
       const searchButton = row.querySelector(`[data-item-search-button="${mode}"]`);
       input.id = `opsEntryItem-${row.dataset.opsMultiLine}-${mode}`;
       input.placeholder = 'Code / NUPCO / Name';
-      input.title = 'Search active items by Item Code, NUPCO Code or Product Name';
-      input.setAttribute('aria-label', `${mode === 'nupco' ? 'NUPCO Code' : 'Product Name'} — search Item Code, NUPCO Code or Name`);
+      input.title = 'Search active items by Item Code, NUPCO or Trade Code, or Product Name';
+      input.setAttribute('aria-label', `${mode === 'nupco' ? 'NUPCO Code' : 'Product Name'} — search Item Code, NUPCO or Trade Code, or Name`);
       input.setAttribute('role', 'combobox'); input.setAttribute('aria-autocomplete', 'list');
       input.setAttribute('aria-controls', 'opsEntryItemResults'); input.setAttribute('aria-expanded', 'false');
       ApexEnter.describe(input);
@@ -535,7 +535,7 @@
   const classificationCells=(existing,data,identity)=>classDefs.map(def=>classCell(def,existing,data,identity)).join('');
   const productCell = (existing, data={}) => `<td class="remote-field ops-po-product" data-layout-column="product_nupco">
       <strong class="ops-po-product-name" data-product-display>${esc(data.product_name || 'Select a product')}</strong>
-      <small class="ops-po-product-codes" data-product-codes>${esc([data.item_code,data.nupco_code].filter(Boolean).join(' · '))}</small>
+      <small class="ops-po-product-codes" data-product-codes>${esc([data.item_code,'NUPCO '+(data.nupco_shared_code||'—'),'Trade '+(data.nupco_code||'—')].filter(Boolean).join(' · '))}</small>
       <div class="ops-po-lookup-fields" ${existing ? 'hidden' : ''}>
         <div class="ops-entry-item-search"><input type="search" data-line-product autocomplete="off" ${existing ? 'readonly' : ''}><button class="btn btn-ghost btn-small" type="button" data-item-search-button="name" ${existing ? 'disabled' : ''}>Search</button></div>
         <div class="ops-entry-item-search"><input type="search" data-line-nupco autocomplete="off" ${existing ? 'readonly' : ''}><button class="btn btn-ghost btn-small" type="button" data-item-search-button="nupco" ${existing ? 'disabled' : ''}>Find code</button></div>
@@ -651,7 +651,7 @@
     setLinePoType(row, data.po_type_id, data.po_type);
     row.dataset.itemId = String(data.item_id || '');
     row.querySelector('[data-product-display]').textContent=data.product_name||'PO-level penalty';
-    row.querySelector('[data-product-codes]').textContent=[data.item_code,data.nupco_code].filter(Boolean).join(' · ');
+    row.querySelector('[data-product-codes]').textContent=[data.item_code,'NUPCO '+(data.nupco_shared_code||'—'),'Trade '+(data.nupco_code||'—')].filter(Boolean).join(' · ');
     const cancelled=row.querySelector('[data-line-cancelled]'); if(cancelled)cancelled.checked=Boolean(data.line_cancelled);
     showLineState(row);
     row.querySelectorAll('[data-existing-extra]').forEach(el=>el.value=data[el.dataset.existingExtra] ?? '');
@@ -663,8 +663,8 @@
       const pd=row.querySelector('[data-line-penalty-description]'); if(pd)pd.value=data.adjustment_description ?? '';
       const reason=row.querySelector('[data-line-opening-reason]'); if(reason)reason.value='';
     }
-    row._selectedItem = {id:data.item_id,nupco_code:data.nupco_code,item_code:data.item_code,item_name:data.product_name,item_type:data.item_type};
-    const nupco=row.querySelector('[data-line-nupco]'); if(nupco)nupco.value=data.nupco_code||'';
+    row._selectedItem = {id:data.item_id,nupco_shared_code:data.nupco_shared_code,nupco_code:data.nupco_code,item_code:data.item_code,item_name:data.product_name,item_type:data.item_type};
+    const nupco=row.querySelector('[data-line-nupco]'); if(nupco)nupco.value=data.nupco_code||data.nupco_shared_code||'';
     const product=row.querySelector('[data-line-product]'); if(product)product.value=data.product_name||'';
     const meta=row.querySelector('[data-line-item-meta]'); if(meta)meta.textContent=[data.item_code,data.item_type].filter(Boolean).join(' · ')||'Item Master linked';
     const schedule=row.querySelector('[data-line-schedule]'); if(schedule)schedule.value=data.schedule_date||'';
@@ -1069,7 +1069,7 @@
       if(source){const label=document.createElement('label');label.className='form-field is-wide';const title=document.createElement('span');title.textContent=salesRestricted?'Change Reason (required)':'Change Reason (required for PO Type changes)';const input=document.createElement('textarea');input.rows=2;input.maxLength=1000;input.dataset.poModalField='reason';label.append(title,input);modalFields.append(label);bindModalInput(source,input,session);input.dataset.poModalField='reason';}
     }
     const data=row._original||{};
-    document.getElementById('opsLineEditorContext').textContent=`PO ${poInput.value} · Line ${row.dataset.lineNumber} · ${row.querySelector('[data-product-display]')?.textContent||''} · NUPCO ${row._selectedItem?.nupco_code||row.querySelector('[data-line-nupco]')?.value||'—'}`;
+    document.getElementById('opsLineEditorContext').textContent=`PO ${poInput.value} · Line ${row.dataset.lineNumber} · ${row.querySelector('[data-product-display]')?.textContent||''} · Trade ${row._selectedItem?.nupco_code||row.querySelector('[data-line-nupco]')?.value||'—'}`;
     document.getElementById('opsLineEditorType').textContent=`PO Type: ${multipleMode() ? row.querySelector('[data-line-po-type]')?.selectedOptions[0]?.textContent || 'Not assigned' : poTypeInput.selectedOptions[0]?.textContent || data.po_type || 'Not assigned'}`;
     document.getElementById('opsLineEditorCommitments').textContent=existing?`Invoiced: ${data.invoiced_qty??'—'} · Booked: ${data.booked??'—'} · On Hold: ${data.on_hold??'—'} · Remaining: ${data.remaining??'—'}${data.po_closed?' · PO closed':''}${data.line_cancelled?' · Line cancelled':''}`:'';
     document.getElementById('opsLineEditorNote').textContent=existing?(salesRestricted?'Changes are submitted for Staff approval; effective quantities remain unchanged until approved.':'Save Changes saves this line only. Other unsaved line edits and PO-level settings are kept.'):'These values are staged on the new line. Use the page Save Changes to create the PO/line.';

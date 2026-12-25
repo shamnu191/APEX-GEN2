@@ -2,6 +2,7 @@
 {% block title %}Stock Adjustment · {{ app_name }}{% endblock %}
 {% block page_heading %}Stock Adjustment{% endblock %}
 {% block extra_head %}
+{% if can_approve %}<link rel="stylesheet" href="{{ url_for('static',filename='css/adjustment_bulk.css') }}?v=0374">{% endif %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/workflow0216.css') }}">
 {% endblock %}
 {% block content %}
@@ -9,11 +10,18 @@
 <section class="wf-page" id="inventory-stock-adjustment" data-view="{{ mode }}" data-request="{{ proposal.id if proposal else '' }}">
   <header class="wf-top">
     <div><p class="eyebrow">Inventory</p><h1>Stock Adjustment</h1></div>
+    <div class="toolbar-actions">
+    {% if mode=='register' %}
+    <a id="sa-export-register" class="btn btn-secondary" data-excel-download download href="{{ url_for('stock_adjustment.export_excel', q=q or none, status=status or none, action_required='stock_adjustment.approval' if pending_scope else none) }}">Export Excel</a>
+    {% elif mode=='detail' %}
+    <a id="sa-export-detail" class="btn btn-secondary" data-excel-download download href="{{ url_for('stock_adjustment.export_excel', adjustment_id=proposal.id) }}">Export Excel</a>
+    {% endif %}
     {% if mode != 'register' %}
     <a class="btn btn-ghost" id="sa-register" href="{{ url_for(home) }}">All requests</a>
     {% elif can_edit %}
     <a class="btn btn-primary" id="sa-new" href="{{ url_for(home, new=1) }}">New adjustment</a>
     {% endif %}
+    </div>
   </header>
   {% if mode in ('items','batches','locations') %}
   <nav class="wf-toolbar" aria-label="Adjustment entry">
@@ -29,6 +37,7 @@
   {% if mode in ('register','items','batches') %}
   <form method="get" class="wf-fields" id="sa-search">
     {% if mode=='register' %}
+    {% if pending_scope %}<input type="hidden" name="action_required" value="stock_adjustment.approval">{% endif %}
     <label>Status<select name="status" id="sa-status">
       <option value="">All requests</option>
       {% for key, label in labels.items() %}<option value="{{ key }}"{% if key==status %} selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -41,6 +50,26 @@
       placeholder="{{ 'Item or code' if mode=='items' else 'Batch or receipt' if mode=='batches' else 'Reference, item, batch or requester' }}"></label>
     <div class="wf-toolbar"><button class="btn btn-secondary" type="submit">Search</button></div>
   </form>
+  {% if mode=='register' and can_approve %}
+  <div class="sa-bulk-bar"><button id="sa-bulk-open" type="button" class="btn btn-primary" aria-haspopup="dialog">Approve</button></div>
+  <dialog id="sa-bulk" aria-labelledby="sa-bulk-title" data-endpoint="{{ url_for('stock_adjustment.pending_review') }}" data-csrf="{{ csrf_token() }}">
+    <header><h2 id="sa-bulk-title">Pending approvals</h2>
+      <button type="button" id="sa-bulk-all" class="btn btn-secondary">Select All</button>
+      <button type="button" id="sa-bulk-clear" class="btn btn-ghost">Clear selection</button>
+      <strong id="sa-bulk-count" aria-live="polite">0 selected</strong>
+    </header>
+    <p id="sa-bulk-note" class="wf-note" role="status"></p>
+    <div id="sa-bulk-body" tabindex="0"></div>
+    <footer>
+      <button type="button" class="btn btn-ghost" id="sa-bulk-prev">Previous</button>
+      <span class="wf-note" id="sa-bulk-page"></span>
+      <button type="button" class="btn btn-ghost" id="sa-bulk-next">Next</button>
+      <span class="sa-spacer"></span>
+      <button type="button" class="btn btn-secondary" id="sa-bulk-cancel">Cancel</button>
+      <button type="button" class="btn btn-primary" id="sa-bulk-post" disabled>Approve Selected</button>
+    </footer>
+  </dialog>
+  {% endif %}
   <div class="wf-scroll">
     <table id="sa-{{ mode }}" class="wf-table">
     <thead><tr>
@@ -151,5 +180,6 @@
 </section>
 {% endblock %}
 {% block extra_scripts %}
-{% if mode in ('locations','detail','register') %}<script src="{{ url_for('static', filename='js/stock_adjustment.js') }}?v=0344" defer></script>{% endif %}
+{% if can_approve %}<script src="{{ url_for('static',filename='js/adjustment_bulk.js') }}?v=0374" defer></script>{% endif %}
+{% if mode in ('locations','detail','register') %}<script src="{{ url_for('static', filename='js/stock_adjustment.js') }}?v=0374" defer></script>{% endif %}
 {% endblock %}

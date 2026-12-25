@@ -47,7 +47,7 @@ def dispatch_form(po_id):
     if q:
         needle = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         stmt = stmt.where(or_(Item.item_name.ilike(needle, escape="\\"), Item.item_code.ilike(needle, escape="\\"),
-            Item.nupco_code.ilike(needle, escape="\\"), PurchaseOrderLine.line_number.ilike(needle, escape="\\")))
+            (Item.nupco_code.ilike(needle, escape="\\") | Item.nupco_shared_code.ilike(needle, escape="\\")), PurchaseOrderLine.line_number.ilike(needle, escape="\\")))
     page = paginate(stmt.order_by(PurchaseOrderLine.id), request.args.get("page", 1), per_page=10)
     ids = [int(line.id) for line in page.items]
     values = dispatch_line_payloads(po.id, ids)

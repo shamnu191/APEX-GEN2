@@ -391,18 +391,25 @@ def map_item(payload, source_instance, *, create=False):
         if not isinstance(values, dict):
             raise IntercompanyReceivingError('Complete the required Healthcare Item Master fields.')
         from SIERRA_HEALTHCARE.app.modules.items.services import create_item, normalize_item_values, _supplier, _item_type
-        normalized = normalize_item_values(item_code=values.get('item_code'), nupco_code=values.get('nupco_code'), item_name=values.get('item_name'))
+        normalized = normalize_item_values(item_code=values.get('item_code'), nupco_code=values.get('nupco_code'),
+            item_name=values.get('item_name'), allow_blank=True,
+            **({'nupco_shared_code':values['nupco_shared_code']} if 'nupco_shared_code' in values else {}))
         destination_supplier = _supplier(values.get('supplier_id')); destination_type = _item_type(values.get('item_type_id'))
         _confirm_supplier(source, destination_supplier, source_instance, actor, payload)
-        for key in sorted((f'item-code:{normalized["item_code"]}', f'item-nupco:{normalized["nupco_code"]}')):
+        keys = [f'item-code:{normalized["item_code"]}']
+        selectors = [Item.item_code == normalized['item_code']]
+        if normalized['nupco_code']:
+            keys.append(f'item-nupco:{normalized["nupco_code"]}')
+            selectors.append(Item.nupco_code == normalized['nupco_code'])
+        for key in sorted(keys):
             db.session.execute(text('select pg_advisory_xact_lock(hashtext(:key))'), {'key': key})
-        possible = list(db.session.scalars(select(Item).where(or_(Item.item_code == normalized['item_code'], Item.nupco_code == normalized['nupco_code'])).with_for_update()))
+        possible = list(db.session.scalars(select(Item).where(or_(*selectors)).with_for_update()))
         if possible:
             if len(possible) != 1 or any(getattr(possible[0], key) != value for key, value in normalized.items()) or possible[0].supplier_id != destination_supplier.id or possible[0].item_type_id != destination_type.id:
                 raise IntercompanyReceivingError('An Item with this code or NUPCO identity already exists. Review and map the existing Item instead of creating a duplicate.')
             item = possible[0]
         else:
-            item = create_item(actor_id=actor.id, supplier_id=destination_supplier.id, item_type_id=destination_type.id, commit=False, **normalized)
+            item = create_item(actor_id=actor.id, supplier_id=destination_supplier.id, item_type_id=destination_type.id, stock_uom=values.get('stock_uom'), commit=False, **normalized)
     else:
         item = db.session.scalar(select(Item).where(Item.id == _id(payload.get('destination_item_id'), 'Healthcare Item ID')).with_for_update())
         if item is None:
@@ -477,10 +484,10 @@ def handle_read(operation, payload, *, source_instance):
         if not q:
             return {'items': [], 'more': False}
         rows = list(db.session.scalars(select(Item).options(joinedload(Item.supplier), joinedload(Item.item_type_master))
-            .where(or_(Item.item_code.ilike(pattern, escape='\\'), Item.item_name.ilike(pattern, escape='\\'), Item.nupco_code.ilike(pattern, escape='\\')))
+            .where(or_(Item.item_code.ilike(pattern, escape='\\'), Item.item_name.ilike(pattern, escape='\\'), (Item.nupco_code.ilike(pattern, escape='\\') | Item.nupco_shared_code.ilike(pattern, escape='\\'))))
             .order_by(Item.item_code, Item.id).limit(31)))
         profiles = {r.item_id: r for r in db.session.scalars(select(ItemReceivingUnit).options(joinedload(ItemReceivingUnit.unit)).where(ItemReceivingUnit.item_id.in_([x.id for x in rows])))} if rows else {}
-        return {'items': [{'id': str(r.id), 'code': r.item_code, 'name': r.item_name, 'nupco_code': r.nupco_code,
+        return {'items': [{'id': str(r.id), 'code': r.item_code, 'name': r.item_name, 'nupco_code': r.nupco_code or '', 'nupco_shared_code':r.nupco_shared_code or '',
             'active': bool(r.is_active), 'supplier_id': str(r.supplier_id), 'supplier_name': r.supplier.name if r.supplier else '',
             'item_type_id': str(r.item_type_id), 'item_type': r.item_type,
             'unit': {'id': str(profiles[r.id].unit_id), 'name': profiles[r.id].unit.name, 'key': profiles[r.id].unit.identity_key} if r.id in profiles else None} for r in rows[:30]], 'more': len(rows) > 30}
@@ -876,7 +883,7 @@ def _receipt_sync(row, receipt, batch, line):
         'occurred_at': receipt.created_at.isoformat()}
 
 
-def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected_route_version, operation_id):
+def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected_route_version, operation_id, evidence_id=None):
     from apex_runtime.shipment_exchange import enqueue, deliver_event
     from SIERRA_HEALTHCARE.app.modules.shipments.models import WarehouseReceipt
     from SIERRA_HEALTHCARE.app.modules.inventory.models import InboundReceipt, InboundReceiptLine, InboundReceiptBatch
@@ -940,6 +947,11 @@ def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected
             result = {'receipt_ids': replay.receipt_ids, 'inbound_receipt_id': str(replay.inbound_receipt_id), 'replayed': True}
             db.session.commit()
         else:
+            from . import evidence
+            proof = evidence.claim('incoming',handover_id,actor_id,evidence_id,
+                dict(lines=lines,warehouse_id=warehouse_id,sfda_status=sfda_status,
+                     expected_route_version=expected_route_version,operation_id=operation_id),
+                any(r['damage']>0 for r in normalized))
             if row.warehouse_id != _id(warehouse_id, 'receiving Warehouse ID'):
                 raise IntercompanyReceivingError('Receiving must remain in the Warehouse locked at Arrival Confirmation.')
             warehouse = db.session.scalar(select(Warehouse).where(Warehouse.id == row.warehouse_id, Warehouse.is_active.is_(True)).with_for_update())
@@ -1053,6 +1065,7 @@ def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected
                     'receiving_version': row.receiving_version, 'warehouse_id': warehouse.id,
                     'receipt_ids': receipt_ids, 'outcomes': sync, 'synchronization_event': event_id})
             result = {'receipt_ids': receipt_ids, 'inbound_receipt_id': str(inbound.id), 'replayed': False}
+            evidence.link(proof,inbound=inbound.id)
             db.session.commit()
     except Exception:
         db.session.rollback(); raise

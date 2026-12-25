@@ -98,7 +98,7 @@
   const productImageInput = document.getElementById('modalProductImageInput');
   const removeProductImage = document.getElementById('modalRemoveProductImage');
   const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
-  const editableInputs = form ? Array.from(form.querySelectorAll('input[name="item_code"], input[name="nupco_code"], input[name="item_name"]')) : [];
+  const editableInputs = form ? Array.from(form.querySelectorAll('input[name="item_code"], input[name="nupco_code"], input[name="item_name"],input[data-item-detail]')) : [];
 
   let currentItemId = null, currentDetailsUrl = null, currentUpdateUrl = null, currentRemoveUrl = null;
   let originalItem = null, detailsController = null, saveController = null, removeController = null, supplierController = null;
@@ -138,6 +138,12 @@
   }
   function fillItem(item){
     byId('modalItemRef').textContent=item.item_ref||'—'; byId('modalItemCode').value=item.item_code||''; byId('modalNupcoCode').value=item.nupco_code||''; byId('modalItemName').value=item.item_name||'';
+    form.querySelectorAll('[data-item-detail]').forEach(node=>node.value=item[node.name]??'');
+    const docs=byId('itemProductDocuments');
+    if(docs&&window.ApexEvidence){
+      docs.replaceChildren();
+      window.ApexEvidence.saved(docs,'products',String(item.id));
+    }
     byId('stockUnit')?.restore?.(item); ensureItemTypeOption(item); if(itemTypeSelect)itemTypeSelect.value=String(item.item_type_id||''); fillSupplier(item);
     setText('modalCreated',item.created_at); setText('modalUpdated',item.updated_at); setStatus(Boolean(item.is_active));
     if(dangerZone)dangerZone.hidden=!(item.can_remove&&item.is_active); const removeChoice=removeProductImage?.closest('label'); if(removeChoice)removeChoice.hidden=!item.has_product_image; resetProductImageEditor(item); dirty=false;
@@ -199,7 +205,7 @@
   itemTypeSearch?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();searchItemTypes();}});
 
   async function openItem({itemId,detailsUrl,updateUrl,removeUrl}){currentItemId=itemId;currentDetailsUrl=detailsUrl;currentUpdateUrl=updateUrl;currentRemoveUrl=removeUrl||`/items/${itemId}/remove`;openShell();detailsController?.abort();detailsController=new AbortController();const controller=detailsController;const timeoutId=window.setTimeout(()=>controller.abort(),12000);try{const response=await fetch(detailsUrl,{headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store',signal:controller.signal});const contentType=response.headers.get('content-type')||'';if(!response.ok){if(response.status===403)throw new Error('You do not have permission to view this Item.');if(response.status===404)throw new Error('This Item no longer exists.');throw new Error(`Unable to load Item details (HTTP ${response.status}).`);}if(!contentType.includes('application/json'))throw new Error('Item details returned an invalid response.');const payload=await response.json();if(!payload?.ok||!payload?.item)throw new Error(payload?.message||'Unable to load Item details.');originalItem=cloneItem(payload.item);fillItem(originalItem);if(editControls)editControls.hidden=!originalItem.can_edit;if(form)form.hidden=false;setEditMode(false);}catch(error){if(error?.name==='AbortError'){if(modal.classList.contains('open'))showError('Item details took too long to load. Close this popup and try again.');}else showError(error?.message||'Unable to load Item details.');if(form)form.hidden=true;}finally{window.clearTimeout(timeoutId);if(detailsController===controller)detailsController=null;if(loading)loading.hidden=true;}}
-  function updateVisibleRow(item){const row=document.querySelector(`[data-item-row="${CSS.escape(String(item.id))}"]`);if(!row)return;const values={item_ref:item.item_ref,item_code:item.item_code,nupco_code:item.nupco_code,item_name:item.item_name,item_type:item.item_type,stock_label:item.stock_label,supplier_name:item.supplier_name};Object.entries(values).forEach(([key,value])=>{const cell=row.querySelector(`[data-row-field="${key}"]`);if(cell){cell.textContent=value||'';cell.title=value||'';}});row.classList.toggle('row-inactive',!item.is_active);const badge=row.querySelector('[data-row-status]');if(badge){badge.textContent=item.is_active?'Active':'Inactive';badge.classList.toggle('active',!!item.is_active);badge.classList.toggle('inactive',!item.is_active);}}
+  function updateVisibleRow(item){const row=document.querySelector(`[data-item-row="${CSS.escape(String(item.id))}"]`);if(!row)return;const values={item_ref:item.item_ref,item_code:item.item_code,nupco_shared_code:item.nupco_shared_code,nupco_code:item.nupco_code,item_name:item.item_name,item_type:item.item_type,stock_label:item.stock_label,supplier_name:item.supplier_name};Object.entries(values).forEach(([key,value])=>{const cell=row.querySelector(`[data-row-field="${key}"]`);if(cell){cell.textContent=value||'';cell.title=value||'';}});row.classList.toggle('row-inactive',!item.is_active);const missing=row.querySelector('[data-review-required]');if(missing){missing.hidden=!item.review_missing?.length;missing.textContent=missing.hidden?'':'Review Required · '+item.review_missing.join(', ');}const badge=row.querySelector('[data-row-status]');if(badge){badge.textContent=item.is_active?'Active':'Inactive';badge.classList.toggle('active',!!item.is_active);badge.classList.toggle('inactive',!item.is_active);}}
   const proposedUnit = () => byId('stockSelected')?.value || '';
   const correctingUnit = () => Boolean(proposedUnit() && proposedUnit() !== originalItem?.stock_uom);
   function otherChanges() {
@@ -223,7 +229,7 @@
     if(!originalItem?.can_edit||!enableEdit?.checked)return showError('Enable Edit before saving changes.');
     if(!form?.reportValidity())return;
     if(!supplierIdInput?.value)return showError('Select a Supplier from the Supplier Master search results.');
-    if(!itemTypeSelect?.value)return showError('Select an Item Type.');
+
     const correcting=correctingUnit();
     if((!correcting || otherChanges()) && !editReason?.value.trim()) {
       reasonVisibility();
@@ -403,7 +409,7 @@
       if (!entries.length) {const info=document.createElement('div');info.className='lookup-empty';info.textContent='No active matches';results.append(info);}
       for (const entry of entries) {
         const button=document.createElement('button');button.type='button';button.className='lookup-option';button.disabled=refreshing;
-        if(type==='item') button.innerHTML=`<strong>${escapeHtml(entry.item_code)}</strong><span>${escapeHtml(entry.item_name||'')}</span>`;
+        if(type==='item') button.innerHTML=`<strong>${escapeHtml(entry.item_code)}</strong><span>${escapeHtml(entry.item_name||'')}${'nupco_shared_code' in entry?` · NUPCO ${escapeHtml(entry.nupco_shared_code||'—')} · Trade ${escapeHtml(entry.nupco_code||'—')}`:''}</span>`;
         else button.innerHTML=`<strong>${escapeHtml(entry.label||'')}</strong>`;
         button.addEventListener('mousedown',ev=>{ev.preventDefault();if(!button.disabled)selectResult(entry);});results.append(button);
       }

@@ -17,7 +17,7 @@
       {{ form.csrf_token }}
       <fieldset class="permission-fieldset"{% if not direct_stock_permissions.edit %} disabled{% endif %}>
       {{ form.item_id(id='directItemId') }}
-      <div id="directItemPicker" class="direct-stock-item-picker" data-selected-item='{{ ({"id": selected_item.id, "item_code": selected_item.item_code, "item_name": selected_item.item_name, "nupco_code": selected_item.nupco_code, "supplier_name": selected_item.supplier.name if selected_item.supplier else "", "item_type": selected_item.item_type} if selected_item else {})|tojson }}'></div>
+      <div id="directItemPicker" class="direct-stock-item-picker" data-selected-item='{{ ({"id": selected_item.id, "item_code": selected_item.item_code, "item_name": selected_item.item_name, "nupco_shared_code": selected_item.nupco_shared_code, "nupco_code": selected_item.nupco_code, "supplier_name": selected_item.supplier.name if selected_item.supplier else "", "item_type": selected_item.item_type} if selected_item else {})|tojson }}'></div>
       {% for e in form.item_id.errors %}<small class="field-error">{{ e }}</small>{% endfor %}
       <div class="field-grid two-col direct-physical-fields">
         <label class="field"><span>Expected / Received Quantity <b>*</b></span>{{ form.received_qty(id='directReceivedQty', inputmode='numeric', pattern='[0-9]+', maxlength='19', placeholder='10000', data_no_wheel='1') }}{% for e in form.received_qty.errors %}<small class="field-error">{{ e }}</small>{% endfor %}</label>

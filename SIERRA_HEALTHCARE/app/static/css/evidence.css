@@ -1,0 +1,6 @@
+.ev-panel,.ev-files{display:grid;gap:6px;min-width:0;flex:1 0 100%;grid-column:1/-1;white-space:normal}
+.ev-panel[hidden]{display:none!important}.ev-panel{border:1px solid var(--border,#8a9aab4d);padding:10px 12px;border-radius:12px;background:color-mix(in srgb,#149980 4%,transparent);margin:8px 0}
+.ev-row,.ev-error{display:flex;flex-wrap:wrap;align-items:center;gap:7px;font-size:12px;min-width:0}.ev-row strong{min-width:126px}.ev-action.btn{font-size:12px;min-height:29px;padding:4px 9px}.ev-icon.btn{padding:4px;min-width:29px;display:inline-grid;place-items:center}.ev-danger.btn,.ev-error{color:var(--danger,#d34559)!important}.ev-name{max-width:24rem;overflow-wrap:anywhere;font-weight:500}.ev-required,.ev-ok{font-weight:650;padding:3px 7px;border-radius:6px}.ev-required{color:#b07415;background:#eda9161c}.ev-ok{color:#00947e;background:#12aa901c}.ev-panel progress,.ev-row progress{max-width:150px;accent-color:#008678}.ev-row input[hidden]{display:none!important}#ds-confirmation:has(#dsEvidence){flex-wrap:wrap}#wrHistory .table-wrap{overflow:auto}.warehouse-history-card>.ev-files{grid-column:1/-1;flex-basis:100%}
+
+[data-review-required][hidden],#stock-required[hidden],#trade-required[hidden]{display:none!important}
+#wrHistoryLink{font-size:12px;min-height:30px;margin-inline-start:auto}

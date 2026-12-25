@@ -55,6 +55,7 @@
         ('SFDA at Receipt',row.sfda_status_label)] %}
       <div><span>{{ label }}</span><strong>{{ value or '—' }}</strong></div>
     {% endfor %}
+    {% if row.evidence %}<div data-proof-info='{{ row.evidence|tojson }}'></div>{% endif %}
     </article>
   {% else %}<div class="stock-empty-note">No receipt has been confirmed yet.</div>{% endfor %}
   </div>

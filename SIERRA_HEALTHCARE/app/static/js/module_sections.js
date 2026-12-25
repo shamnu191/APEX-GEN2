@@ -49,6 +49,8 @@
    if(control.parentElement!==strip.firstElementChild)strip.firstElementChild.append(control);
    if(box.parentElement!==strip.lastElementChild)strip.lastElementChild.append(box);
   }
+  const historyLink=main.querySelector('#wrHistoryLink');
+  if(historyLink && historyLink.parentElement!==strip.firstElementChild)strip.firstElementChild.append(historyLink);
   for(const [box,control] of controls)if(!box.isConnected){control.remove();controls.delete(box);}
  }
  const excluded=el=>el.closest('.apex-collapsible,.ar-detail,.aw-detail,#asnPreview,#commitmentPreview,#icPreview,.erp-modal,dialog,[hidden]');

@@ -73,7 +73,7 @@ def orders_statement(actor, *, search="", status="", sort="newest", queue="reque
         needle = "%" + str(search).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         matching = factory_lines_statement(actor)
         matching = matching.with_only_columns(PurchaseOrderLine.purchase_order_id).where(or_(
-            Item.item_code.ilike(needle, escape="\\"), Item.nupco_code.ilike(needle, escape="\\"),
+            Item.item_code.ilike(needle, escape="\\"), (Item.nupco_code.ilike(needle, escape="\\") | Item.nupco_shared_code.ilike(needle, escape="\\")),
             Item.item_name.ilike(needle, escape="\\"), PurchaseOrderLine.line_number.ilike(needle, escape="\\")))
         stmt = stmt.where(or_(PurchaseOrder.po_ref.ilike(needle, escape="\\"),
             PurchaseOrder.supplier.has(Supplier.name.ilike(needle, escape="\\")), PurchaseOrder.id.in_(matching)))
@@ -134,7 +134,7 @@ def line_statement(actor, po_id, *, search="", waiting_only=False):
     if search:
         needle = "%" + str(search).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         stmt = stmt.where(or_(Item.item_code.ilike(needle, escape="\\"), Item.item_name.ilike(needle, escape="\\"),
-                              Item.nupco_code.ilike(needle, escape="\\"), PurchaseOrderLine.line_number.ilike(needle, escape="\\")))
+                              (Item.nupco_code.ilike(needle, escape="\\") | Item.nupco_shared_code.ilike(needle, escape="\\")), PurchaseOrderLine.line_number.ilike(needle, escape="\\")))
     if waiting_only:
         answered = exists(select(SupplierResponseLine.id).join(SupplierResponse,
             SupplierResponse.id == SupplierResponseLine.supplier_response_id).where(

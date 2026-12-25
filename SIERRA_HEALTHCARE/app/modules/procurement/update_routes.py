@@ -46,7 +46,7 @@ def items(po_id):
     term=request.args.get('q','').strip()[:160]
     if term:
         pattern='%'+term.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')+'%'
-        stmt=stmt.where(or_(Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),Item.nupco_code.ilike(pattern)))
+        stmt=stmt.where(or_(Item.item_code.ilike(pattern),Item.item_name.ilike(pattern),(Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))))
     page=paginate(stmt.order_by(Item.item_name,Item.id),request.args.get('page',1))
     return jsonify(results=[{'id':str(item.id),'item_code':item.item_code,'item_name':item.item_name,'nupco_code':item.nupco_code} for item in page.items],
         pagination={key:getattr(page,key) for key in ('page','pages','total','has_prev','has_next','page_numbers')})

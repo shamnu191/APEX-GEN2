@@ -158,7 +158,7 @@ def _private_schedule_statement(*, state, user, effective_status=None):
         if value:
             pattern = "%" + value + "%"
             stmt = stmt.where(DeliveryRequest.lines.any(DeliveryRequestLine.item.has(or_(
-                Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), Item.nupco_code.ilike(pattern)))))
+                Item.item_name.ilike(pattern), Item.item_code.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))))))
     if state.get("cf_asn_ref"):
         stmt = stmt.where(DeliveryRequest.request_ref.ilike("%" + state["cf_asn_ref"] + "%"))
     if state.get("cf_remarks"):

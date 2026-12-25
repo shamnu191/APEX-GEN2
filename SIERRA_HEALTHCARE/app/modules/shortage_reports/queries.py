@@ -62,7 +62,7 @@ def shortage_report_statement(search: str = "", *, source_type: str = ""):
                 InboundReceipt.receipt_ref.ilike(pattern),
                 Item.item_code.ilike(pattern),
                 Item.item_name.ilike(pattern),
-                Item.nupco_code.ilike(pattern),
+                (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             ))
         )
     return _with_relations(stmt).order_by(WarehouseShortageReport.created_at.desc(), WarehouseShortageReport.id.desc())

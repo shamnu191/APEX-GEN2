@@ -1,5 +1,5 @@
 """The upload component and the settings register use the same declarations."""
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field as data_field
 from functools import lru_cache
 from hashlib import sha256
 from importlib import import_module
@@ -51,6 +51,12 @@ class Owner:
     edit: bool
     created: object=None
     upload: bool=True
+    # Shared records can narrow ordinary removal independently of upload status.
+    remove_fields: frozenset[str] | None = data_field(default=None, kw_only=True)
+
+    def permits_removal(self, field, choice):
+        return self.permits_type(field, choice) and (
+            self.edit if self.remove_fields is None else field in self.remove_fields)
 
     def permits_type(self,field,choice):
         return True

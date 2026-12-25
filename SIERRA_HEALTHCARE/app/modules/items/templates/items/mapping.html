@@ -1,0 +1,12 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Item Import Preview · {{ app_name }}{% endblock %}
+{% block content %}
+<section class="panel form-panel"><h2>Which identifier does “NUPCO Code” contain?</h2>
+<p>This workbook has a single NUPCO column. Choose its meaning for every row before previewing changes.</p>
+<form method="post" action="{{ url_for('items.upload_items') }}" class="erp-form">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="mapping_token" value="{{ mapping_token }}">
+<label><input type="radio" required name="meaning" value="trade"> NUPCO Trade Code · Unique legacy identifier</label>
+<label><input type="radio" required name="meaning" value="shared"> NUPCO Code · Shared across products</label>
+<div class="form-actions"><a href="{{ url_for('items.upload_items') }}" class="btn btn-ghost">Cancel</a>
+<button class="btn btn-primary" type="submit">Preview changes</button></div></form></section>
+{% endblock %}

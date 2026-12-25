@@ -79,7 +79,7 @@ OPERATIONS_COLUMNS: tuple[OperationsColumn, ...] = (
     OperationsColumn("delivery_mode", "Delivery Mode", width_px=130, importable=True, sortable=False, details_section="order"),
     OperationsColumn("facility_name", "Facility Name", width_px=195, details_section="order", searchable=True, filterable=True, filter_control_type="text"),
     OperationsColumn("facility_type", "Facility Type", width_px=150, importable=True, editable=False, sortable=False, details_section="order"),
-    OperationsColumn("nupco_code", "NUPCO Code", width_px=125, default_visible=True, searchable=True, filterable=True, filter_control_type="text", editable=False, details_section="product"),
+    OperationsColumn("nupco_code", "NUPCO Trade Code", width_px=125, default_visible=True, searchable=True, filterable=True, filter_control_type="text", editable=False, details_section="product"),
     OperationsColumn("item_code", "Item Code", width_px=125, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="product"),
     OperationsColumn("product_description", "Product Name", long_text=True, width_px=300, default_visible=True, searchable=True, filterable=True, filter_control_type="text", details_section="product"),
     OperationsColumn("item_type", "Item Type", width_px=92, default_visible=True, filterable=True, filter_control_type="select", details_section="product"),

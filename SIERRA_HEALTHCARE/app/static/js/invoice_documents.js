@@ -73,7 +73,7 @@
     return b;
   }
   async function remove(p,file,label){
-    if(removing.has(file.id)||!file.admin||file.busy)return;
+    if(removing.has(file.id)||!file.remove||!file.removal_token||file.busy)return;
     if(!await p.api.confirmRemoval(file,p.invoice.invoice_number,label,p.life.signal)||!live(p))return;
     removing.add(file.id);
     notice(p,'Checking '+label+' in the original OneDrive folder…');
@@ -100,7 +100,7 @@
     const actions=el('div','iv-file-actions');
     if(file.preview)actions.append(icon(p,'Preview',label,preview));
     if(file.download)actions.append(icon(p,'Download',label,download));
-    if(file.admin&&!file.busy)actions.append(icon(p,'Delete',label,()=>remove(p,file,label)));
+    if(file.remove&&file.removal_token&&!file.busy)actions.append(icon(p,'Delete',label,()=>remove(p,file,label)));
     if(actions.childElementCount)col.append(actions);
     col.inert=removing.has(file.id);
     return col;
@@ -117,11 +117,15 @@
     pending.replaceChildren();
     for(const slot of p.slots){
       const file=slot.file;
-      if(!file)continue;
+      if(!file){
+        if(slot.required&&slot.removed)pending.append(el('div','iv-doc-pending',slot.choice.toUpperCase()+' · Replacement required'));
+        continue;
+      }
       if(file.status==='active'){p.node.append(saved(p,slot));continue;}
       const label=slot.choice.toUpperCase(),row=el('div','iv-doc-pending');
       const what=file.status.startsWith('delet')?'removal':'upload';
       row.append(el('span','',label+' '+what+' awaiting confirmation · '+file.name));
+      if(file.remove&&file.removal_token&&!file.busy)row.append(button(p,'Retry'+label,'Retry removal',()=>remove(p,file,label)));
       if(file.admin&&!file.busy)row.append(button(p,'Review'+label,'Review '+label,()=>p.api.manage(slot.choice,p.life.signal)));
       pending.append(row);
     }
