@@ -628,6 +628,9 @@ def _create(user, payload):
     if current_source_context().booking_header_id:
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import apply_booking_invoice_allocations
         apply_booking_invoice_allocations(user, current_source_context().booking_header_id, invoice)
+    if selections or current_source_context().booking_header_id:
+        from .asn_links import apply_pending
+        apply_pending(user)
     result = {'invoice_id': str(invoice.id), 'invoice_number': invoice.invoice_number,
         'e_inv_number': invoice.e_inv_number}
     if action is not None: action.result = result

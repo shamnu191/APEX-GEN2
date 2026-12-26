@@ -1,4 +1,16 @@
-# APEX GEN2 0375 · Attachments and Stock Adjustment
+# APEX GEN2 0377 · Modules and Expired Stock actions
+
+Both workspaces use the new top bar and module launcher. Healthcare groups the Expired Stock import and export actions together.
+
+Keep the deployed Stage 2 App Spec, paired PRE_DEPLOY job and current environment. Both database revisions are unchanged from 0376. See the [0377 release and local verification notes](docs/RELEASE_0377.md).
+
+## Previous release · 0376 · Invoice ASN details and Warehouse replies
+
+Use the existing Stage 2 DigitalOcean App Spec and paired PRE_DEPLOY job. This release adds a compatible Healthcare revision. Sierra Life retains its own unchanged schema. Keep the current environment settings and signing keys.
+
+See the [0376 release and verification notes](docs/RELEASE_0376.md) for the rollout, automatic invoice updates and the two Warehouse reply options.
+
+## Previous release · 0375 · Attachments and Stock Adjustment
 
 Deploy with the existing Stage 2 App Spec, paired PRE_DEPLOY job and existing OneDrive settings. Both databases keep their 0374 schema revisions. No new credentials or environment settings are required.
 

@@ -71,6 +71,11 @@ body.aurora-ui .sr260 table.sr-table :is(th,td)[data-layout-column="action"]{pos
 
 /* Warehouse PO response, optional ASN step */
 .sr260 #srAsnFields{border:0;padding:0;margin:0;min-width:0}
+.sr260 #srBookingChoice{margin-top:0}
+.sr260 #srAsnFields[data-mode=existing] #asnCreateReferences{grid-template-columns:minmax(0,28rem) auto;justify-content:start;gap:10px}
+.sr260 #srLookupAsn{min-width:6rem;height:38px}
+.sr260 #srAsnMatch .sr-info{overflow-wrap:anywhere;margin-block:10px}
+.sr260 #srAsnMatch .sr-table-wrap{max-height:min(30vh,20rem);overflow:auto}
 .sr260 #asnCreateReferences,.sr260 .sr-asn-line{display:grid;gap:14px;align-items:end;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));padding:12px 0;border-bottom:1px solid var(--sr-border)}
 .sr260 #asnCreateReferences label,.sr260 .sr-asn-line label:not(.sr-radio-choice){display:grid;gap:6px;font-weight:600}
 .sr260 #asnCreateReferences :is(input,select){color:inherit;background:var(--apex-surface,#fff);border:1px solid var(--sr-border);border-radius:8px;padding:9px;min-width:0;width:100%}

@@ -183,7 +183,7 @@ def _exact_text_query(candidates,filters, *, include_sort=False):
                 InvoiceLine.line_ref.ilike(pattern),OperationsOrderLine.line_number.ilike(pattern),
                 InvoiceLine.sales_rep_name_snapshot.ilike(pattern),InvoiceLine.tender_snapshot.ilike(pattern),
                 InvoiceLine.hospital_store_snapshot.ilike(pattern)),current=False,bounded=True)
-        fields=(Invoice.invoice_number,Invoice.e_inv_number,lines.c.po_number,facility,area,Invoice.asn_number,
+        fields=(Invoice.invoice_number,Invoice.e_inv_number,InvoiceWorkflow.asn_sources['verified_numbers'].astext,lines.c.po_number,facility,area,Invoice.asn_number,
             InvoiceWorkflow.proforma_number,InvoiceWorkflow.rgr_number,marketplace,Invoice.gr_number,
             InvoiceWorkflow.nupco_gr_number,InvoiceWorkflow.nupco_invoice_number,Invoice.sus_number,
             Invoice.city,Invoice.customer_reference)
@@ -270,7 +270,7 @@ def candidate_ids(user,filters, *, include_queue=True, include_categories=True, 
     if query and not _cross_source_pattern(query):
         pattern='%'+query+'%'
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_transfer_reference_predicate
-        fields=(Invoice.invoice_number,Invoice.e_inv_number,Invoice.asn_number,Invoice.gr_number,Invoice.sus_number,
+        fields=(Invoice.invoice_number,Invoice.e_inv_number,InvoiceWorkflow.asn_sources['verified_numbers'].astext,Invoice.asn_number,Invoice.gr_number,Invoice.sus_number,
             Invoice.customer_name,Invoice.city,Invoice.customer_reference,
             InvoiceWorkflow.proforma_number,InvoiceWorkflow.rgr_number,InvoiceWorkflow.marketplace_reference,
             InvoiceWorkflow.nupco_gr_number,InvoiceWorkflow.nupco_invoice_number)

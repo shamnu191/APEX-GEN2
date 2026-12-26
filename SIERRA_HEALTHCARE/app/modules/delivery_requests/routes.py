@@ -1321,7 +1321,12 @@ def validate_replacement_stock(request_id):
     _warehouse_edit_required()
     from .preparation import validate_replacement_preparation
     try:
-        return jsonify(validate_replacement_preparation(request_id, request.get_json(silent=True), current_user))
+        data = request.get_json(silent=True)
+        if isinstance(data, dict) and data.get('method') == 'asn-existing':
+            from .preparation import _authorized_request
+            from .shared_asn import lookup
+            return jsonify(lookup(_authorized_request(request_id, current_user), current_user, data))
+        return jsonify(validate_replacement_preparation(request_id, data, current_user))
     except (DeliveryRequestOfferError, DeliveryRequestValidationError, ValueError) as exc:
         return _preparation_error(exc)
 
@@ -1610,7 +1615,11 @@ def send_offer(request_id: int):
             "approver_user_id": str(request_row.requested_by_user_id) if approval_required else None,
             "warnings": communication_warnings(),
         }
-        if payload.get("response_method") == "ASN":
+        if offer.shared_asn:
+            snapshot = offer.shared_asn
+            response.update(asn_number=snapshot['asn_number'], asn_id=snapshot['id'], response_method='ASN',
+                booking_mode='existing', message='Existing ASN shared · ' + snapshot['asn_number'])
+        elif payload.get("response_method") == "ASN":
             from ..asn_booking.models import ASNBooking
             linked = db.session.get(ASNBooking, request_row.booking_header.id)
             response.update(asn_number=linked.asn_number, asn_id=str(linked.id), response_method="ASN",

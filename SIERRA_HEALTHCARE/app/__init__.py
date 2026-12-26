@@ -101,6 +101,8 @@ def create_app(config_class=Config):
     install_asset_cache(app)
 
     db.init_app(app)
+    from SIERRA_HEALTHCARE.app.modules.invoices.asn_links import install as install_invoice_asn_updates
+    install_invoice_asn_updates()
     from apex_runtime.request_observability import install_request_observability
     install_request_observability(app, db)
     from SIERRA_HEALTHCARE.app.modules.notifications.email_service import install_immediate_email

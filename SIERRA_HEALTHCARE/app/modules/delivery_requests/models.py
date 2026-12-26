@@ -553,6 +553,7 @@ class DeliveryRequestOffer(db.Model):
     )
 
     # Only the new pool-backed workflow opts in; legacy responses keep their rules.
+    shared_asn: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     celiac_holding_response: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     inventory_removal_run_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("admin_inventory_removal_runs.id", ondelete="RESTRICT"), nullable=True, index=True)
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
@@ -692,6 +693,7 @@ class DeliveryRequestOffer(db.Model):
         return (
             self.status in {OFFER_STATUS_ACCEPTED, OFFER_STATUS_CONVERTED}
             and self.expires_at is None
+            and not self.shared_asn
             and self.is_exact_match_response
         )
 

@@ -1179,6 +1179,9 @@ def confirm_delivery(user,payload,commit=False,_holding_sources=None,_physical_l
     action.result=result;db.session.flush()
     if prepared['celiac_event']:
         db.session.execute(select(func.set_config('apex.celiac_action', '', True)))
+    if context['bookings']:
+        from ..invoices.asn_links import apply_pending
+        apply_pending(user)
     # Only derived recipient action flags can be rebuilt asynchronously.
     db.session.info['refresh_delivery_actions'] = True
     if commit:db.session.commit()

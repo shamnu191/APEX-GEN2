@@ -1,34 +1,19 @@
-{% from 'components/aurora_icons.html' import aurora_icon %}
-{% set aurora_nav = namespace(active=none) %}
-{% for nav_module in navigation_modules %}{% if nav_module.active and aurora_nav.active is none %}{% set aurora_nav.active = nav_module %}{% endif %}{% endfor %}
-<header class="topbar aurora-topbar apex-launcher-pos-{{ launcher_preference.position|lower }} apex-launcher-style-{{ launcher_preference.design|lower }}">
+<header id="apexAuroraBar" class="topbar aurora-topbar">
   <div class="aurora-header-leading">
     <a class="aurora-brand workspace-brand" href="{{ workspace_home_url }}" aria-label="{{ workspace_name }} Home">
       <img src="{{ url_for('static', filename='brand/apex-mark.svg') }}" alt="" aria-hidden="true">
       <span><strong>{{ workspace_name|upper }}</strong><em>APEX GEN2</em></span>
     </a>
-    {% if current_user.is_authenticated %}<div class="apex-tab-dock">
-    <button hidden type="button" id="apexTabsToggle" aria-label="Show tabs" title="Show tabs" aria-controls="apexWorkspaceTabs" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><rect x="3" y="7" width="14" height="14" rx="3"/><path d="M3 11h14"/></svg>Tabs<span id="apexTabsCount">0</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    {% if current_user.is_authenticated %}
+    <button type="button" id="auroraLauncherTrigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="auroraLauncherDialog"
+            aria-keyshortcuts="M Control+k Meta+k" title="Modules (M) · Search (Ctrl/⌘+K)"><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg><span>Modules</span><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="apex-tab-dock">
+    <button hidden type="button" id="apexTabsToggle" aria-label="Show tabs" title="Show tabs" aria-controls="apexWorkspaceTabs" aria-expanded="false"><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>Tabs<span id="apexTabsCount">0</span><svg aria-hidden="true" class="chev svg" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
     </div>{% endif %}
-    {% set module = aurora_nav.active %}
-    {% set sub = namespace(name=current_page_title|default('')|trim) %}
-    {% if module and request.endpoint != 'auth.module_hub' %}
-      {% for link in module.shortcut_links if link.active and not link.alias_for %}{% if link.label %}{% set sub.name=link.label %}{% endif %}{% endfor %}
-    {% endif %}
-    {% if request.endpoint not in ('home.dashboard','workspaces.life_home') and (module or (sub.name and sub.name!='Home')) %}
-    <nav class="aurora-breadcrumb" aria-label="Breadcrumb">
-      {% if module and not module.single and request.endpoint!='auth.module_hub' and sub.name and sub.name not in ('Home',module.name) %}
-        <a href="{{ module.landing_url }}" title="{{ module.name }}">{{ module.name }}</a><strong aria-current="page" title="{{ sub.name }}">{{ sub.name }}</strong>
-      {% else %}<strong aria-current="page">{{ module.name if module else sub.name }}</strong>{% endif %}
-    </nav>
-    {% endif %}
   </div>
   {% if current_user.is_authenticated %}
   <div class="topbar-actions">
-    <button type="button" id="apexTasksInbox" title="Tasks inbox" aria-label="Tasks inbox" aria-haspopup="dialog" aria-expanded="false" aria-controls="apexTaskPanel"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M2.5 13 6 5.6A1.8 1.8 0 0 1 7.6 4.5h8.8A1.8 1.8 0 0 1 18 5.6l3.5 7.4v5a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z"/>
-            <path d="M2.5 13h5l2.3 3h4.4l2.3-3h5"/>
-          </svg><span hidden id="apexTasksCount"></span></button>
+    <button type="button" id="apexTasksInbox" title="Tasks inbox" aria-label="Tasks inbox" aria-haspopup="dialog" aria-expanded="false" aria-controls="apexTaskPanel"><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg><span hidden id="apexTasksCount"></span></button>
     <button id="apexQuickJump" type="button" aria-label="Quick Jump" aria-haspopup="dialog" aria-controls="apexJumpPopover" aria-expanded="false" title="Quick Jump · Search this workspace" data-glyph="search" data-user="{{ current_user.id }}" data-workspace="{{ workspace_key }}" data-source="{{ workspace_url_for('quick_jump') }}"></button>
     <div id="apexJumpPopover" hidden>
       <section id="quickPanel" role="dialog" aria-labelledby="quickHead">
@@ -53,46 +38,51 @@
     </section>
     <div class="workspace-profile-dropdown" id="workspaceProfileDropdown">
       <button class="btn btn-secondary workspace-switch-button workspace-profile-button" id="workspaceProfileButton" type="button" aria-label="Current workspace: {{ workspace_name|title }}"{% if workspace_switch %} aria-haspopup="menu" aria-expanded="false" aria-controls="workspaceProfileMenu"{% else %} disabled{% endif %}>
-        {{ nav_icon('building' if workspace_key == 'life' else 'delivery') }}<span>{{ workspace_name|title }}</span><svg class="workspace-profile-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"{% if not workspace_switch %} hidden{% endif %}><path d="m4 6 4 4 4-4"/></svg>
+        <svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg><span>{{ workspace_name|title }}</span><svg class="workspace-profile-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"{% if not workspace_switch %} hidden{% endif %}><path d="m4 6 4 4 4-4"/></svg>
       </button>
       <div class="workspace-profile-menu" id="workspaceProfileMenu" role="menu" aria-label="Switch workspace" hidden>
         {% if workspace_switch %}<button class="workspace-profile-option" type="button" role="menuitem" tabindex="-1" data-workspace-switch="{{ workspace_switch.key }}">{{ nav_icon('building' if workspace_switch.key == 'life' else 'delivery') }}<span>{{ workspace_switch.label|title }}</span></button>{% endif %}
       </div>
     </div>
     <div class="notification-bell-wrap">
-      <button class="btn btn-ghost notification-bell-button" id="notificationBell" type="button" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" aria-controls="notificationPanel">{{ nav_icon('bell') }}<span class="notification-bell-count" id="notificationBellCount" hidden>0</span></button>
+      <button class="btn btn-ghost notification-bell-button" id="notificationBell" type="button" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" aria-controls="notificationPanel"><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg><span class="notification-bell-count" id="notificationBellCount" hidden>0</span></button>
     </div>
     <a class="profile-chip profile-chip-link" href="{{ workspace_url_for('auth.my_profile') }}" aria-label="Open My Profile">
       <div class="avatar">{{ shared_login_display_name[:1]|upper }}</div>
-      <div class="profile-copy"><strong>{{ shared_login_display_name }}</strong><span>{{ 'Administrator' if current_user.is_admin else 'My Profile' }}</span></div><span class="profile-chip-chevron" aria-hidden="true">⌄</span>
+      <div class="profile-copy"><strong>{{ shared_login_display_name }}</strong><span>{{ 'Administrator' if current_user.is_admin else 'My Profile' }}</span></div><svg aria-hidden="true" class="profile-chip-chevron svg" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
     </a>
   </div>
-  <div class="aurora-launcher-control" data-position="{{ launcher_preference.position|lower }}" data-design="{{ launcher_preference.design|lower }}">
-    <button class="aurora-launcher-trigger" id="auroraLauncherTrigger" type="button" aria-label="Open Modules" aria-describedby="auroraLauncherTooltip" aria-haspopup="dialog" aria-expanded="false" aria-controls="auroraLauncherDialog">
-      
-      <svg class="aurora-launcher-modern-shape" viewBox="0 0 360 70" fill="none" preserveAspectRatio="none" aria-hidden="true" focusable="false"><defs><linearGradient id="apex183HeaderShoulder" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#effbff"/><stop offset="1" stop-color="#f5faff"/></linearGradient><linearGradient id="apex183HeaderTab" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#d4f6ff"/><stop offset="1" stop-color="#b7ebfa"/></linearGradient><linearGradient id="apex183HeaderLine" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#a8dce9" stop-opacity="0"/><stop offset=".22" stop-color="#a8dce9" stop-opacity=".75"/><stop offset=".78" stop-color="#a8dce9" stop-opacity=".75"/><stop offset="1" stop-color="#a8dce9" stop-opacity="0"/></linearGradient></defs><path d="M0 69H22C54 69 70 53 70 29V25C70 9 78 1 94 1H266C282 1 290 9 290 25V29C290 53 306 69 338 69H360V70H0Z" fill="url(#apex183HeaderShoulder)"/><rect x="70" y="1" width="220" height="54" rx="21" fill="url(#apex183HeaderTab)"/><path d="M0 69H22C54 69 70 53 70 29V25C70 9 78 1 94 1H266C282 1 290 9 290 25V29C290 53 306 69 338 69H360" stroke="url(#apex183HeaderLine)" stroke-width=".75" vector-effect="non-scaling-stroke"/></svg>
-      <svg class="aurora-launcher-grid-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor"><circle cx="4.5" cy="4.5" r="1.75"/><circle cx="12" cy="4.5" r="1.75"/><circle cx="19.5" cy="4.5" r="1.75"/><circle cx="4.5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19.5" cy="12" r="1.75"/><circle cx="4.5" cy="19.5" r="1.75"/><circle cx="12" cy="19.5" r="1.75"/><circle cx="19.5" cy="19.5" r="1.75"/></svg>
-      <span class="aurora-launcher-trigger-label">Modules</span>
-      <svg class="aurora-launcher-chevron" viewBox="0 0 20 20" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 5 5 5-5"/></svg>
-    </button>
-    <span id="auroraLauncherTooltip" class="aurora-launcher-tooltip" role="tooltip">Click to open Modules</span>
-  </div>
-  <dialog class="aurora-launcher" id="auroraLauncherDialog" aria-modal="true" aria-labelledby="auroraLauncherHeading" aria-describedby="auroraLauncherDescription" hidden>
-    <div class="aurora-launcher-toolbar">
-      <div class="aurora-launcher-head"><div><h2 id="auroraLauncherHeading">Choose a module</h2><p class="aurora-launcher-workspace">{{ workspace_name|title }}</p><span class="aurora-launcher-description" id="auroraLauncherDescription">Open an authorized module to see its pages.</span></div></div>
-      <label class="aurora-launcher-search" for="auroraLauncherSearch">{{ nav_icon('search') }}<input id="auroraLauncherSearch" type="search" aria-label="Find a module or page" placeholder="Find a module or page" autocomplete="off" spellcheck="false"></label>
-      <button id="auroraLauncherClose" type="button" class="aurora-icon-button" aria-label="Close module launcher"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-    </div>
-    <nav class="aurora-launcher-grid" aria-label="Main modules">
-      {% for nav_module in navigation_modules %}
-      <a class="aurora-launcher-item{% if nav_module.active %} current{% endif %}" href="{{ nav_module.landing_url }}" data-aurora-module data-search="{{ (nav_module.name ~ ' ' ~ nav_module.description ~ ' ' ~ (nav_module.links|map(attribute='label')|join(' ')))|lower }}"{% if nav_module.active %} aria-current="true"{% endif %}>
-        {{ aurora_icon(nav_module.key) }}<span>{{ nav_module.name }}</span>
-      </a>
-      {% endfor %}
-    </nav>
-    <p id="auroraLauncherEmpty" class="aurora-search-empty"{% if navigation_modules %} hidden{% endif %}>No matching modules are available.</p>
-    <div class="aurora-launcher-foot"><a href="{{ workspace_url_for('auth.modules_page') }}">All modules <span aria-hidden="true">↗</span></a><span id="auroraLauncherCount" role="status" aria-live="polite">{{ navigation_modules|length }} modules</span><span><kbd>Esc</kbd> to close</span></div>
-  </dialog>
   <noscript><a class="aurora-noscript-modules" href="{{ workspace_url_for('auth.modules_page') }}">All modules</a></noscript>
   {% endif %}
 </header>
+{% if current_user.is_authenticated %}
+{# Only main routes and presentation flags are missing from the authorized page catalog.
+   Current selection is local to this document and never part of the cached revision. #}
+{% set current = namespace(key='') %}
+<script type="application/json" id="auroraLauncherMains">[
+{%- for m in navigation_modules %}
+  {%- if m.active and not current.key and request.endpoint not in ('home.dashboard','workspaces.life_home') %}{% set current.key = m.key %}{% endif -%}
+  {{ [m.key, m.name, m.landing_url, m.launcher_custom_order|default(false)]|tojson }}{{ ',' if not loop.last }}
+{%- endfor -%}
+]</script>
+<dialog id="auroraLauncherDialog" class="aurora-launcher" data-current="{{ current.key }}"
+        aria-labelledby="auroraMenuTitle" data-keyboard-navigation="native"
+        data-fallback="{{ workspace_url_for('auth.modules_page') }}"
+        data-hub="{{ workspace_url_for('auth.module_hub', module_key='__main__', workspace=workspace_key) }}" data-enter-managed>
+  <div class="paper">
+    <section class="pane spine-left" aria-labelledby="auroraMenuTitle">
+      <h2 id="auroraMenuTitle"><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg><span>Modules</span>
+        <input hidden id="auroraLauncherSearch" type="search" placeholder="Search modules" aria-label="Search modules and pages" maxlength="100" autocomplete="off" data-enter-managed>
+      </h2>
+      <div class="pane-scroll" id="auroraModuleList" role="tablist" aria-label="Main modules" aria-orientation="vertical"></div>
+    </section>
+    <section class="pane spine-right" id="auroraModulePages" role="tabpanel">
+      <div class="pane-top">
+        <a class="aurora-launcher-item" id="auroraOpenModule"></a>
+        <button type="button" id="auroraLauncherClose" aria-label="Close launcher" title="Close (Esc)"><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <div class="pane-scroll" id="auroraPageList"></div>
+    </section>
+  </div>
+</dialog>
+{% endif %}

@@ -144,6 +144,11 @@ def delivery_response_coverage(delivery_request, comparison_groups=None, *, ware
         if not physical and offer.status == "ACCEPTED" and getattr(delivery_request, "is_po_delivery", False):
             # A submitted ASN commits original PO units. Its physical stock may
             # be chosen later and is recorded only on the canonical booking.
+            if getattr(offer, 'shared_asn', None):
+                proposed_items.add(int(original.item_id))
+                row['note'] = 'Existing ASN shared. No additional quantity was booked.'
+                rows.append(row)
+                continue
             if asn_coverage is None:
                 from sqlalchemy import select
                 from SIERRA_HEALTHCARE.app.extensions import db

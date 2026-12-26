@@ -405,7 +405,8 @@ def _base_register(user, *, invoice_ids=None, include_delivery=True, include_tra
             transfer_refs.c.first_reference.label('transfer_first_reference'),
             transfer_refs.c.references.label('transfer_references'),transfer_refs.c.transfer_ids] if transfer_refs is not None else []),
         effective_operation.label('operation_type'),
-        InvoiceWorkflow.id.label('workflow_id'),InvoiceWorkflow.asn_delivery_date,InvoiceWorkflow.asn_added_at,InvoiceWorkflow.gr_added_at,
+        InvoiceWorkflow.id.label('workflow_id'),InvoiceWorkflow.asn_sources,
+        InvoiceWorkflow.asn_sources['review'].as_boolean().label('asn_link_review'),InvoiceWorkflow.asn_delivery_date,InvoiceWorkflow.asn_added_at,InvoiceWorkflow.gr_added_at,
         InvoiceWorkflow.proforma_number,InvoiceWorkflow.proforma_added_at,InvoiceWorkflow.rgr_number,InvoiceWorkflow.rgr_added_at,
         InvoiceWorkflow.nupco_gr_number,InvoiceWorkflow.nupco_gr_added_at,InvoiceWorkflow.nupco_invoice_number,InvoiceWorkflow.nupco_invoice_added_at,
         InvoiceWorkflow.hospital_portal_status,InvoiceWorkflow.hospital_portal_reference,InvoiceWorkflow.hospital_portal_added_at,
@@ -509,7 +510,8 @@ def _filters_query(register,filters,*,include_queue=True):
                 OperationsOrderLine.line_number.ilike(pattern),InvoiceLine.sales_rep_name_snapshot.ilike(pattern),InvoiceLine.tender_snapshot.ilike(pattern),InvoiceLine.hospital_store_snapshot.ilike(pattern)))
             .limit(1).offset(0).exists())
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import invoice_transfer_reference_predicate
-        stmt=stmt.where(or_(item_match,invoice_transfer_reference_predicate(register.c.id,pattern),*[getattr(register.c,key).ilike(pattern) for key in ('invoice_number','e_inv_number','po_number','facility','area','asn_number',
+        stmt=stmt.where(or_(item_match,invoice_transfer_reference_predicate(register.c.id,pattern),
+            register.c.asn_sources['verified_numbers'].astext.ilike(pattern),*[getattr(register.c,key).ilike(pattern) for key in ('invoice_number','e_inv_number','po_number','facility','area','asn_number',
             'proforma_number','rgr_number','marketplace_reference','gr_number','nupco_gr_number','nupco_invoice_number','sus_number','customer_name','city','customer_reference')]))
     for key in ('facility','po_number'):
         value=str(filters.get(key) or '').strip()[:200]
@@ -608,7 +610,11 @@ def _card(row,*,money=True):
     status=row['workflow_status']
     card={key:row.get(key) for key in ('invoice_number','e_inv_number','po_number','facility','area','customer_name','city','customer_reference','item_count','total_qty','gr_status',
         'payment_status','asn_number','rgr_number','marketplace_reference','gr_number','nupco_gr_number','nupco_invoice_number','review_required')}
-    card.update(id=str(row['id']),version=int(row['workflow_version']),total_qty=int(row['total_qty']),total_qty_exact=str(row['total_qty']),original_qty_exact=str(row['original_qty']),invoice_date=_iso(row['invoice_date']),invoice_date_display=_date_display(row['invoice_date']),
+    linked=(row.get('asn_sources') or {}).get('entries',[])
+    schedule=' · '.join(v['number']+' / '+('-'.join(v['date'].split('-')[::-1]) if v['date'] else 'Not scheduled') for v in linked)
+    card.update(asn_bookings=linked,asn_link_review=bool(row.get('asn_link_review')),
+        asn_schedule=schedule if len(linked)>1 or row.get('asn_link_review') else None,
+        id=str(row['id']),version=int(row['workflow_version']),total_qty=int(row['total_qty']),total_qty_exact=str(row['total_qty']),original_qty_exact=str(row['original_qty']),invoice_date=_iso(row['invoice_date']),invoice_date_display=_date_display(row['invoice_date']),
         pre_cancellation_qty_exact=str(row['pre_cancellation_qty']),pre_cancellation_qty=int(row['pre_cancellation_qty']),
         pre_cancellation_value=_money(row['pre_cancellation_value']) if money else None,
         cancelled_at=_iso(row.get('cancelled_at')),cancelled_at_display=_time_display(row.get('cancelled_at')),
@@ -630,7 +636,7 @@ def _card(row,*,money=True):
         hospital_status=row.get('hospital_effective_status'),
         cancellation_status='FULL' if row['status']=='CANCELLED' or row['total_qty']==0 else 'PARTIAL' if row['cancelled_qty'] else 'NONE',
         payment_status='PAID' if row['paid'] else row.get('payment_status') or 'PENDING',payment_date=_iso(row['payment_date']),
-        asn_proforma_number=row.get('asn_number') if family=='asn' else row.get('proforma_number'),
+        asn_proforma_number=row.get('asn_number') if family=='asn' else row.get('proforma_number') or (row.get('asn_number') if linked else None),
         asn_delivery_date=_iso(row['asn_delivery_date']),url=url_for('invoices.list_invoices',selected=str(row['id'])))
     if card['marketplace_asn_po'] and card['operation_type']=='marketplace':
         card['operation_label']+=' (Mixed workflows)' if len(row.get('workflow_families') or [])>1 else ' (ASN invoicing)'
@@ -785,7 +791,11 @@ def _load_invoice(user,invoice_id,*,lock=False,expected_version=None,active=Fals
 
 
 def _advance(invoice,workflow,user,before_status):
-    invoice.workflow_version+=1;invoice.updated_by_user_id=user.id
+    from .asn_links import apply_pending
+    projected=apply_pending(user)
+    if str(invoice.id) not in projected:
+        invoice.workflow_version+=1
+    invoice.updated_by_user_id=user.id
     workflow.updated_by_user_id=user.id
     db.session.flush()
     row=register_row(user,invoice.id,include_delivery=False)
@@ -851,6 +861,7 @@ def _workflow_fields(family,values,dates,locks,editable,payment_allowed,workflow
 
 def _review_reasons(row):
     reasons=[]
+    if row.get('asn_link_review'):reasons.append('Check the saved ASN reference and date against the verified booking details.')
     if row['operation_type']=='review':reasons.append('Canonical PO lines have missing, unrecognized or conflicting operation types. An authorized administrator must review the classification.')
     if row['invoice_date'] is None:reasons.append('The original invoice date was not recorded; enter the actual document date through Review.')
     if not row['currency']:reasons.append('The original invoice currency was not recorded; confirm it from the document through Review.')
@@ -1069,15 +1080,17 @@ def detail_data(user,invoice_id,sublist='all'):
                 for s in db.session.scalars(select(InvoiceFinalSubmission).where(InvoiceFinalSubmission.operations_order_id==row['po_id'],
                     ~select(InvoiceFinalSubmissionLink.id).where(InvoiceFinalSubmissionLink.final_submission_id==InvoiceFinalSubmission.id,InvoiceFinalSubmissionLink.invoice_id.not_in(visible_ids)).exists()).order_by(InvoiceFinalSubmission.id))]
             final_link=db.session.scalar(select(InvoiceFinalSubmissionLink).where(InvoiceFinalSubmissionLink.invoice_id==invoice_id))
-        if family=='asn':
-            from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
-            from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBookingHeader
-            results=db.session.execute(select(ASNBooking.id,ASNBooking.asn_number,func.min(OperationsBooking.delivery_date).label('delivery_date'))
-                .join(OperationsBookingHeader,OperationsBookingHeader.id==ASNBooking.id)
-                .join(OperationsBooking,OperationsBooking.booking_header_id==ASNBooking.id)
-                .where(OperationsBookingHeader.operations_order_id==row['po_id'])
-                .group_by(ASNBooking.id,ASNBooking.asn_number).order_by(ASNBooking.id.desc()).limit(100))
-            asn_options=[{'id':str(r.id),'reference':r.asn_number,'delivery_date':_iso(r.delivery_date)} for r in results]
+    if 'asn' in reference_rules.families_for(row):
+        from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
+        results=db.session.execute(select(ASNBooking.id,ASNBooking.asn_number,func.min(OperationsBooking.delivery_date).label('delivery_date'))
+            .join(OperationsBooking,OperationsBooking.booking_header_id==ASNBooking.id)
+            .join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id)
+            .join(InvoiceLine,and_(InvoiceLine.operations_order_line_id==OperationsBooking.operations_entry_id,
+                InvoiceLine.operations_order_id==OperationsOrderLine.operations_order_id,
+                InvoiceLine.item_id==OperationsBooking.item_id))
+            .where(InvoiceLine.invoice_id==invoice_id,InvoiceLine.effective_qty>0)
+            .group_by(ASNBooking.id,ASNBooking.asn_number).order_by(ASNBooking.id.desc()).limit(100))
+        asn_options=[{'id':str(r.id),'reference':r.asn_number,'delivery_date':_iso(r.delivery_date)} for r in results]
     outcome=dict(card)
     from SIERRA_HEALTHCARE.app.modules.transfer_out.navigation import source_transfer_navigation
     outcome['transfer_navigation']=source_transfer_navigation(user,'INVOICE',invoice_id,
@@ -1259,7 +1272,6 @@ def import_preview_context(user, invoices=(), po_ids=(), *, prospective_invoices
     """
     from SIERRA_HEALTHCARE.app.core.upload_contracts import chunks
     from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
-    from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBookingHeader
     entries=invoices.values() if isinstance(invoices,dict) else invoices
     ids={int(item.id) for item in entries if item is not None}
     pos={int(value) for value in po_ids if value is not None}
@@ -1296,8 +1308,10 @@ def import_preview_context(user, invoices=(), po_ids=(), *, prospective_invoices
                     .where(MarketplaceSubmission.operations_order_id.in_(batch),InvoiceWorkflow.nupco_gr_number.is_not(None))):
                     context['mp_approval_refs'][int(po_id)].add(reference)
             if 'asn' in families:
-                for booking,po_id in db.session.execute(select(ASNBooking,OperationsBookingHeader.operations_order_id)
-                    .join(OperationsBookingHeader,OperationsBookingHeader.id==ASNBooking.id).where(OperationsBookingHeader.operations_order_id.in_(batch))):
+                for booking,po_id in db.session.execute(select(ASNBooking,OperationsOrderLine.operations_order_id)
+                    .join(OperationsBooking,OperationsBooking.booking_header_id==ASNBooking.id)
+                    .join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id)
+                    .where(OperationsOrderLine.operations_order_id.in_(batch)).distinct()):
                     context['asn_bookings'][int(po_id)].append(booking)
         submission_ids=[int(s.id) for entries in context['mp_submissions'].values() for s in entries]
         for batch in chunks(submission_ids):
@@ -1326,27 +1340,25 @@ def import_preview_context(user, invoices=(), po_ids=(), *, prospective_invoices
 def _resolve_asn_values(values, before, po_ids, preview_context=None):
     """Resolve only a proven ASN Booking on the invoice's canonical Sales PO."""
     from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
-    from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBookingHeader
     selected=values.get('asn_booking_id')
     reference=values.get('asn_number')
-    if not selected and not reference:return
-    statement=select(ASNBooking).join(OperationsBookingHeader,OperationsBookingHeader.id==ASNBooking.id).where(OperationsBookingHeader.operations_order_id.in_(po_ids))
-    if selected:statement=statement.where(ASNBooking.id==integer(selected,'ASN Booking ID'))
-    else:statement=statement.where(ASNBooking.asn_number==reference)
-    if preview_context is None:bookings=list(db.session.scalars(statement))
+    if not selected:return  # A typed reference alone is not a booking relationship.
+    identity=integer(selected,'ASN Booking ID')
+    if preview_context is None:
+        booking=db.session.scalar(select(ASNBooking)
+            .join(OperationsBooking,OperationsBooking.booking_header_id==ASNBooking.id)
+            .join(OperationsOrderLine,OperationsOrderLine.id==OperationsBooking.operations_entry_id)
+            .where(OperationsOrderLine.operations_order_id.in_(po_ids),ASNBooking.id==identity))
     else:
-        bookings=[booking for po_id in po_ids for booking in preview_context['asn_bookings'].get(po_id,())
-            if (int(booking.id)==int(selected) if selected else booking.asn_number==reference)]
-    if len(bookings)>1:raise InvoiceValidationError('ASN reference matches more than one canonical booking. Select the correct ASN Booking explicitly.')
-    if not bookings:
-        if selected:raise InvoiceValidationError('ASN Booking does not belong to the invoice’s canonical PO.')
-        return  # A documented historical ASN reference need not invent a booking.
-    booking=bookings[0]
+        booking=next((b for po_id in po_ids for b in preview_context['asn_bookings'].get(po_id,())
+                      if int(b.id)==identity),None)
+    if booking is None:
+        raise InvoiceValidationError('ASN Booking does not belong to the invoice’s canonical PO.')
     if reference and reference!=booking.asn_number:raise InvoiceValidationError('ASN Number conflicts with the linked canonical ASN Booking.')
     dates=(list(db.session.scalars(select(OperationsBooking.delivery_date).where(OperationsBooking.booking_header_id==booking.id).distinct()))
         if preview_context is None else preview_context['asn_dates'].get(int(booking.id),[]))
-    if len(dates)!=1 or dates[0] is None:raise InvoiceValidationError('The linked ASN Booking has no single authoritative Delivery Date; review that booking.')
-    authoritative=dates[0].isoformat()
+    if len(dates)!=1:raise InvoiceValidationError('The linked ASN Booking has inconsistent delivery dates. Review the booking.')
+    authoritative=dates[0].isoformat() if dates[0] else None
     if values.get('asn_delivery_date') and values['asn_delivery_date']!=authoritative:
         raise InvoiceValidationError('ASN Delivery Date conflicts with the authoritative linked ASN Booking.')
     if before.get('asn_booking_id') and str(before['asn_booking_id'])!=str(booking.id):

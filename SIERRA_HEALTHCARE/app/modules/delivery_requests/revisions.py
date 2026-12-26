@@ -35,11 +35,13 @@ def record_revision(offer, event, actor_id, remarks=None, *, original_sources=No
         remarks=remarks,warehouse_remarks=offer.warehouse_reply_remarks)
     from .delivery_timing import offer_timing_snapshot
     rev.delivery_timing_snapshot = offer_timing_snapshot(offer)
+    if event == 'ASN_SHARED':
+        rev.delivery_timing_snapshot = {**(rev.delivery_timing_snapshot or {}), 'shared_asn':offer.shared_asn}
     db.session.add(rev);db.session.flush()
     for row in live_lines:
         owner = by_id.get(int(row.fulfillment_owner_line_id)) if row.fulfillment_owner_line_id else None
         previous = previous_by_request.get(int(row.delivery_request_line_id))
-        reuse = bool(asn_header_id is None and previous and previous.disposition == row.disposition and int(previous.original_qty) == int(row.original_qty_consumed)
+        reuse = bool(event != "ASN_SHARED" and asn_header_id is None and previous and previous.disposition == row.disposition and int(previous.original_qty) == int(row.original_qty_consumed)
             and previous.replacement_group_id == row.replacement_group_id)
         sources = list(previous.allocations) if reuse else None
         physical = int(previous.physical_qty) if reuse else sum(amount for _source, amount in attributed[int(row.delivery_request_line_id)])

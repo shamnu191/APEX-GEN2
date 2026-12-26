@@ -191,12 +191,26 @@ def apply_manual_update(user, invoice, lines, row, values, *, reason=None):
         merged['asn_booking_id'] = None; incoming['asn_booking_id'] = None
     if 'asn_booking_id' in incoming and merged.get('asn_booking_id'):
         from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
-        from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBookingHeader
-        po_ids = {line.operations_order_id for line in lines if line.operations_order_id is not None}
-        booking = db.session.scalar(select(ASNBooking).join(OperationsBookingHeader, OperationsBookingHeader.id == ASNBooking.id)
-            .where(ASNBooking.id == int(merged['asn_booking_id']), OperationsBookingHeader.operations_order_id.in_(po_ids)))
-        if booking is None or merged.get('asn_number') != booking.asn_number:
-            raise InvoiceValidationError('The selected ASN Booking must match this invoice’s canonical PO and ASN Number.')
+        from ..operations.models import OperationsBooking, OperationsOrderLine
+        from .models import InvoiceLine
+        selected_id = int(merged['asn_booking_id'])
+        rows = db.session.execute(select(ASNBooking.asn_number,OperationsBooking.delivery_date)
+            .join(OperationsBooking,OperationsBooking.booking_header_id == ASNBooking.id)
+            .join(OperationsOrderLine,OperationsOrderLine.id == OperationsBooking.operations_entry_id)
+            .join(InvoiceLine, (InvoiceLine.operations_order_line_id == OperationsBooking.operations_entry_id)
+                  & (InvoiceLine.item_id == OperationsBooking.item_id)
+                  & (InvoiceLine.operations_order_id == OperationsOrderLine.operations_order_id))
+            .where(ASNBooking.id == selected_id,InvoiceLine.invoice_id == invoice.id,InvoiceLine.effective_qty>0)
+            .with_for_update(read=True,of=(ASNBooking,OperationsBooking))).all()
+        if not rows or len(set(rows)) != 1:
+            raise InvoiceValidationError('Choose the ASN Booking for the exact invoice line and item.')
+        number, scheduled = rows[0]
+        if ('asn_number' in incoming and merged.get('asn_number') and merged['asn_number'] != number
+                or 'asn_delivery_date' in incoming and merged.get('asn_delivery_date')
+                and merged['asn_delivery_date'] != ops._iso(scheduled)):
+            raise InvoiceValidationError('The linked ASN number or delivery date changed. Review it again.')
+        incoming.update(asn_number=number,asn_delivery_date=ops._iso(scheduled))
+        merged.update(asn_number=number,asn_delivery_date=ops._iso(scheduled))
     # A blank control on an existing reference is not an independent decision.
     # Ignore it; new references still acquire Submitted below. This also avoids
     # converting a displayed downstream approval into a permanent manual one.
@@ -270,7 +284,19 @@ def apply_manual_update(user, invoice, lines, row, values, *, reason=None):
         # Added Date refers to the current active reference, not the removed one.
         setattr(workflow, date_key, utcnow() if new else None)
     if 'asn_delivery_date' in incoming:workflow.asn_delivery_date = ops._parse_date(merged.get('asn_delivery_date'),'ASN Delivery Date')
-    if 'asn_booking_id' in incoming:workflow.asn_booking_id = int(merged['asn_booking_id']) if merged.get('asn_booking_id') else None
+    if 'asn_booking_id' in incoming:
+        workflow.asn_booking_id = int(merged['asn_booking_id']) if merged.get('asn_booking_id') else None
+        if workflow.asn_sources and {'asn_booking_id','asn_delivery_date','asn_number'}.intersection(changed):
+            # Keep an intentional manual correction, including a cleared
+            # field, even when a physical link supplies a different value.
+            if workflow.asn_booking_id:
+                workflow.asn_sources = dict(workflow.asn_sources, origin='explicit', manual=False, manual_date=False)
+            elif workflow.asn_sources.get('origin')=='explicit' and len(workflow.asn_sources.get('entries',[]))==1:
+                workflow.asn_sources = None
+            else:
+                workflow.asn_sources = dict(workflow.asn_sources,
+                    manual='asn_number' in changed or bool(workflow.asn_sources.get('manual')),
+                    manual_date='asn_delivery_date' in changed or bool(workflow.asn_sources.get('manual_date')))
     for stage in definitions:
         key = stage['status_key']; stage_key = stage['key']; ref = stage['reference_key']
         if stage_key == 'marketplace':continue

@@ -445,6 +445,10 @@ def _build_effective_module_catalog(user, current_endpoint: str | None = None, *
                 effective_parent = "analytics"
                 if str(display_override or "").strip().casefold() == "procurement analytics":
                     display_override = None
+            # The launcher groups by section unless the administrator explicitly
+            # sequenced the links. Reuse this request's resolved overrides.
+            if order_override is not None:
+                modules[effective_parent]["launcher_custom_order"] = True
             modules[effective_parent]["links"].append({
                 "key": key, "label": display_override or link.label, "icon": link.icon,
                 "description": link.description or f"Open {display_override or link.label}",

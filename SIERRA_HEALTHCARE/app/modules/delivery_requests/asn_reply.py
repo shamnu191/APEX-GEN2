@@ -33,6 +33,7 @@ from .offer_services import DeliveryRequestOfferError, _release_offer_holds, _re
 from .revisions import record_revision
 from .stock_response_contract import response_version
 from .workflow_notifications import emit_event
+from . import shared_asn
 
 
 def _permitted(actor, action):
@@ -46,7 +47,7 @@ def _permitted(actor, action):
 def options(actor):
     create = _permitted(actor, 'create')
     approve = create and _permitted(actor, 'status')
-    return {'create': create, 'approve': approve, 'allocate': approve and _permitted(actor, 'allocate')}
+    return {'create': create, 'existing': shared_asn.can_share(actor), 'approve': approve, 'allocate': approve and _permitted(actor, 'allocate')}
 
 
 def _require(actor, *actions):
@@ -79,8 +80,15 @@ def stock_source_page(row, actor, key, warehouse, page):
 
 def lock_number(actor, payload):
     """Match native ASN create's lock order before taking PO or request locks."""
-    _require(actor, 'create')
     data = payload.get('asn')
+    if not isinstance(data, dict) or data.get('mode') not in ('new', 'existing') or payload.get('plans'):
+        raise DeliveryRequestOfferError('Select New Booking or Existing Booking for this response.')
+    if data['mode'] == 'existing':
+        shared_asn.require_view(actor)
+        return
+    if set(data) - {'mode','asn_number','proforma_number','delivery_date','status','lines'}:
+        raise DeliveryRequestOfferError('Select New Booking and enter the new booking details only.')
+    _require(actor, 'create')
     if not isinstance(data, dict) or not isinstance(data.get('asn_number'), str):
         raise DeliveryRequestOfferError('Enter the ASN Number.')
     try:
@@ -140,7 +148,7 @@ def _prepare_revision(row, payload, actor):
     return offer
 
 
-def _reply(row, actor, offer, selected, lines, booking):
+def _reply(row, actor, offer, selected, lines, booking, *, shared=None):
     now = utcnow()
     if offer:
         offer.version += 1
@@ -151,7 +159,9 @@ def _reply(row, actor, offer, selected, lines, booking):
     offer.status = OFFER_STATUS_ACCEPTED
     offer.expires_at = offer.rejection_reason = offer.responded_by_user_id = None
     offer.response_at = offer.responded_at = offer.updated_at = now
-    offer.warehouse_reply_remarks = f'ASN {booking.asn_number}'
+    offer.shared_asn = shared
+    offer.warehouse_reply_remarks = (f'Existing ASN shared · {booking.asn_number}' if shared
+                                     else f'ASN {booking.asn_number}')
     # The requested timing is historical. Current delivery dates come from the
     # ASN lines, including an optional, as yet unscheduled New booking.
     for part in ('mode', 'from', 'to'):
@@ -185,11 +195,17 @@ def _reply(row, actor, offer, selected, lines, booking):
             child.original_qty_consumed = child.proposed_qty = child.actual_fulfillment_qty = qty
     db.session.flush()
     db.session.expire(row, ['offer', 'booking_header'])
-    record_revision(offer, 'ASN_BOOKED', actor.id, f'ASN {booking.asn_number} booked from PO Delivery Request.',
-                    asn_header_id=booking.id)
+    if shared:
+        revision = record_revision(offer, 'ASN_SHARED', actor.id, offer.warehouse_reply_remarks)
+        shared_asn.remember(revision, shared)
+        message = f"Existing ASN shared · {booking.asn_number} ({shared['status']}) for {row.request_ref}."
+    else:
+        record_revision(offer, 'ASN_BOOKED', actor.id, f'ASN {booking.asn_number} booked from PO Delivery Request.',
+                        asn_header_id=booking.id)
+        message = f'Warehouse booked ASN {booking.asn_number} ({booking.status}) for {row.request_ref}.'
     emit_event(event_code='DELIVERY_REQUEST_RESPONSE', user_ids=(row.requested_by_user_id,),
         permission_key='operations_delivery_request', source_type='DELIVERY_REQUEST', source_id=row.id,
-        message=f'Warehouse booked ASN {booking.asn_number} ({booking.status}) for {row.request_ref}.',
+        message=message,
         target_action='DELIVERY_REQUESTER_REVIEW', event_key=f'delivery-request-asn:{offer.id}:{offer.version}',
         reference=row.request_ref)
     return offer
@@ -199,13 +215,31 @@ def save(row, actor, payload, lines):
     if not row.is_po_delivery:
         raise DeliveryRequestOfferError('ASN is available only for PO Delivery Requests.', status_code=403)
     _require_full_request_scope(db.session.get(User, row.requested_by_user_id), row)
-    selected, rows = _selected(actor, payload, lines)
+    data = payload['asn']
+    if data['mode'] == 'existing':
+        prior = current_cycle_offer(row)
+        if prior and prior.inventory_removal_run_id is not None:
+            raise ValueError('Resolve the existing stock holds before sharing this ASN.')
+    else:
+        if db.session.scalar(select(ASNBooking.id).where(
+                ASNBooking.asn_number == asn.normalize_number(data['asn_number']))):
+            raise ValueError('This ASN Number already exists. Choose Existing Booking to share it.')
+        selected, rows = _selected(actor, payload, lines)
     existing = _prepare_revision(row, payload, actor)
     from .schedule_lifecycle import current_bookings
     previous = row.booking_header
     if current_bookings(row) or (previous and (row.workflow_cycle <= 1 or
             any(b.status == 'AWAITING_DELIVERY' for b in previous.lines))):
         raise ValueError('This request already has a booking. Reload the saved request.')
+
+    if data['mode'] == 'existing':
+        parent, snapshot, selected = shared_asn.reviewed(row, actor, data, lines)
+        offer = _reply(row, actor, existing, selected, lines, parent, shared=snapshot)
+        add_audit_event(module='delivery_requests', action='warehouse_asn_shared', actor_id=actor.id,
+            summary=f'{row.request_ref} · Existing ASN shared · {parent.asn_number}', entity_type='delivery_request',
+            entity_id=row.id, reference=row.request_ref, metadata={'offer_id':str(offer.id),
+                'workflow_cycle':row.workflow_cycle, 'shared_asn':snapshot})
+        return offer
 
     # Only the outer, locked submission may replay. Internal native action
     # tokens are private to this transaction and cannot attach another ASN.
@@ -253,6 +287,8 @@ def details(row, visible_lines):
     if not row.is_po_delivery or not row.offer or row.offer.status != OFFER_STATUS_ACCEPTED:
         return None
     visible = {line.id: line for line in visible_lines}
+    if row.offer.shared_asn:
+        return shared_asn.present(row.offer.shared_asn, visible)
     matches = db.session.execute(select(ASNBooking, Booking)
         .join(Booking, Booking.booking_header_id == ASNBooking.id)
         .where(Booking.source_delivery_request_line_id.in_(visible),

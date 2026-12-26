@@ -1,7 +1,7 @@
 {% extends 'layouts/base.html' %}
 {% block title %}Prepare Stock Response · {{ app_name }}{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/stock_response_0260.css') }}?v=0334">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/stock_response_0260.css') }}?v=0376">
 {% endblock %}
 {% block content %}
 <div class="sr260" id="stockResponsePage" aria-busy="true">
@@ -17,5 +17,5 @@
 <script type="application/json" id="stockResponseConfig">{{ response_config|tojson }}</script>
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/stock_response_0260.js') }}?v=0334" defer></script>
+<script src="{{ url_for('static', filename='js/stock_response_0260.js') }}?v=0376" defer></script>
 {% endblock %}

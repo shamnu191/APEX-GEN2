@@ -5,6 +5,8 @@ def start_services(combined):
     readiness.start(combined)
     start_delivery_refresh(combined)
     stock_projection.install(combined)
+    from SIERRA_HEALTHCARE.app.modules.invoices.asn_recovery import start as recover_asn_links
+    recover_asn_links(combined.applications['healthcare'])
     # The signed transport and both destinations are in place. Start from
     # both local and WSGI server entry points, independently of page traffic.
     for application in combined.applications.values():
@@ -21,7 +23,7 @@ def quiesce(combined, finish=False):
     shutdown()
     deadline = monotonic() + 8
     for application in combined.applications.values():
-        for key in ('apex_intercompany_worker', 'response_maintenance_0216'):
+        for key in ('apex_intercompany_worker', 'response_maintenance_0216', 'invoice_asn_recovery'):
             state = application.extensions.get(key)
             if not state:
                 continue

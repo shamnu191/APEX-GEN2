@@ -40,13 +40,13 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/table_alignment.css') }}?v=0189">
   {% if current_user.is_authenticated %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora.css') }}?v=0123">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_navigation.css') }}?v=0165-launcher">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_navigation.css') }}?v=0377-fold">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/aurora_dashboard.css') }}?v=0123">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_navigation.css') }}?v=0129">
   {% endif %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_switch.css') }}?v=0128">
   {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_profile_dropdown.css') }}?v=0130">
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/launcher_customization.css') }}?v=0185-thin-header">{% endif %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/launcher_customization.css') }}?v=0377-fold">{% endif %}
   {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static', filename='css/personal_table_designer.css') }}?v=0253">{% endif %}
   {% if current_user.is_authenticated %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/side_cards.css') }}?v=0253">
@@ -128,7 +128,7 @@
   <script src="{{ url_for('static', filename='js/app.js') }}?v=0319" defer></script>
   <script src="{{ url_for('static', filename='js/table_actions.js') }}?v=0253" defer></script>
   <script src="{{ url_for('static', filename='js/navigation.js') }}?v=20261015-nav-hub-v2" defer></script>
-  {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/aurora_navigation.js') }}?v=0183-reference-tab" defer></script>{% endif %}
+  {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/aurora_navigation.js') }}?v=0377-fold" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/workspace_switch.js') }}?v=0325" defer></script>
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/workspace_profile_dropdown.js') }}?v=0130" defer></script>{% endif %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/task_inbox.css') }}">

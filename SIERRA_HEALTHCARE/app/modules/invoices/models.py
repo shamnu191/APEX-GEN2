@@ -320,6 +320,7 @@ class InvoiceWorkflow(db.Model):
     classified_by_user_id = db.Column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     classified_at = db.Column(DateTime(timezone=True))
     asn_booking_id = db.Column(BigInteger, ForeignKey("asn_booking_headers.id", ondelete="RESTRICT"))
+    asn_sources = db.Column(JSONB)
     asn_delivery_date = db.Column(Date)
     asn_added_at = db.Column(DateTime(timezone=True))
     gr_added_at = db.Column(DateTime(timezone=True))

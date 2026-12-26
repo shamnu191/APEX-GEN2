@@ -1,6 +1,6 @@
 {% set booking = asn_reply.asn %}
 <section class="panel drq-summary-0282" id="drqAsnResponse-{{ booking.id }}" aria-label="Warehouse ASN response">
-  <h3>Warehouse response · ASN {{ booking.asn_number }}</h3>
+  <h3>{{ 'Existing ASN shared · ' if asn_reply.shared else 'Warehouse response · ASN ' }}{{ booking.asn_number }}</h3>
   <dl class="drq-information-core-0282">
     <div class="drq-information-field-0282"><dt>Proforma Number</dt><dd>{{ booking.proforma_number or '—' }}</dd></div>
     <div class="drq-information-field-0282"><dt>ASN Status</dt><dd>{{ asn_reply.status }}</dd></div>
@@ -8,7 +8,7 @@
   </dl>
   <div class="table-responsive">
     <table class="erp-table" id="drqAsnLines-{{ booking.id }}" aria-label="Linked PO lines and allocations">
-      <thead><tr><th>PO Number</th><th>Line</th><th>Item</th><th>Requested</th><th>Booked</th><th>Allocation details</th></tr></thead>
+      <thead><tr><th>PO Number</th><th>Line</th><th>Item</th><th>Requested</th><th>Booked</th>{% if asn_reply.shared %}<th>Delivery Date</th>{% else %}<th>Allocation details</th>{% endif %}</tr></thead>
       <tbody>
       {% for entry in asn_reply.lines %}
         {% set source = entry.line.operations_entry %}
@@ -17,9 +17,10 @@
           <td>{{ entry.line.item.item_name }} · {{ entry.line.item.item_code }}</td>
           <td>{{ '{:,}'.format(entry.line.requested_qty) }}</td><td>{{ '{:,}'.format(entry.booking.booked_qty) }}</td>
           <td>
-            {% for stock in entry.stock %}
+            {% if asn_reply.shared %}{{ entry.booking.delivery_date|upload_date if entry.booking.delivery_date else 'Not scheduled' }}
+            {% else %}{% for stock in entry.stock %}
             <div>Batch {{ stock.batch }} · Expiry {{ stock.exp_date|upload_date }} · {% if stock.status == 'CONSUMED' %}{{ '{:,}'.format(stock.issued_qty or stock.allocated_qty) }} issued{% else %}{{ '{:,}'.format(stock.allocated_qty - stock.issued_qty) }} allocated{% if stock.issued_qty %} · {{ '{:,}'.format(stock.issued_qty) }} issued{% endif %}{% endif %}</div>
-            {% else %}No stock allocated{% endfor %}
+            {% else %}No stock allocated{% endfor %}{% endif %}
           </td>
         </tr>
       {% endfor %}

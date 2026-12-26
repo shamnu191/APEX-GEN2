@@ -236,6 +236,7 @@
   "SIERRA_HEALTHCARE/migrations/versions/20261224_0368_documents.py": "5a7417ec9dffdc84797ae44820c30a96d60c6a722e68e41a0b698e16ec464dc9",
   "SIERRA_HEALTHCARE/migrations/versions/20261224_0373_evidence.py": "8869bdc09ceb39aee3885dd21b0ebbc5caa271aa98162c29b6f5a6a07ac4343e",
   "SIERRA_HEALTHCARE/migrations/versions/20261225_0374_warehouse.py": "a7f8aa9bb96f2c6f46accff183b0f7711657d71a5da8e8373a094b63405e8ca7",
+  "SIERRA_HEALTHCARE/migrations/versions/20261226_0376_asn.py": "42e09d51f9134f7bddb9589c0a967f35a72a1c2e302fae0d216aa1cfd3d8d60f",
   "SIERRA_HEALTHCARE/migrations_life/env.py": "6b159ec8edd093b50b84a7680892d49945a1e2252e4ab1293c41412a832cb6c4",
   "SIERRA_HEALTHCARE/migrations_life/schema/life_0001_business.sql": "0a208dc384dee39cfe95aa5f0102ec606e79de1ce01ccd3d95a85562a074078a",
   "SIERRA_HEALTHCARE/migrations_life/schema/life_0001_extensions.sql": "654219d213b9ca2863cacc4e7cf951c4a7fae093734b8bc773c7e9c9e1c37ac8",

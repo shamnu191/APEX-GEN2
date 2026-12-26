@@ -437,6 +437,9 @@ def create(user,payload):
             'booking_line_id':str(row.booking_id) if row.booking_id else None,
             'delivery_request_offer_line_id':str(row.delivery_request_offer_line_id) if row.delivery_request_offer_line_id else None,
             'invoice_line_id':str(row.invoice_line_id),'quantity':str(row.quantity)} for row in associations]})
+    if not no_po:
+        from .asn_links import apply_pending
+        apply_pending(user)
     result={'invoice_id':str(invoice.id),'invoice_number':invoice.invoice_number,
         'e_inv_number':invoice.e_inv_number,
         'booking_source':_public_source(source),'booking_ref':booking['booking_ref']}

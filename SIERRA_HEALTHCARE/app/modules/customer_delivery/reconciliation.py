@@ -1159,6 +1159,8 @@ def confirm(user, payload, *, capture_before=None):
     if capture_before is not None:
         capture_before(plan)
     result = _apply(user, plan, {}, reason)
+    from ..invoices.asn_links import apply_pending
+    apply_pending(user)
     action.result = result
     db.session.flush()
     return result

@@ -29,6 +29,14 @@ REQUIRED = {
     'apex_runtime/documents/static/documents.js',
     'apex_runtime/documents/templates/documents/settings.html',
     'apex_runtime/documents/web.py',
+    'docs/RELEASE_0377.md','docs/LAUNCHER_LICENSES.txt',
+    'SIERRA_HEALTHCARE/app/modules/expired_stock/templates/expired_stock/index.html',
+    'docs/RELEASE_0376.md',
+    'SIERRA_HEALTHCARE/migrations/versions/20261226_0376_asn.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261226_0376_asn.py',
+    'SIERRA_HEALTHCARE/app/modules/invoices/asn_links.py',
+    'SIERRA_HEALTHCARE/app/modules/invoices/asn_recovery.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/shared_asn.py',
     'docs/RELEASE_0375.md',
     'apex_runtime/adjustment_export.py',
     'docs/RELEASE_0374.md',
@@ -284,6 +292,8 @@ REQUIRED = {
     'SIERRA_LIFE/app/modules/flow/live.py','apex_runtime/overlap.py','apex_runtime/gunicorn_worker.py','apex_runtime/notification_transport.py',
 }
 REQUIRED.update(f'{workspace}/app/{asset}' for workspace in ('SIERRA_HEALTHCARE','SIERRA_LIFE') for asset in (
+    'templates/components/topbar.html','static/js/aurora_navigation.js','static/css/aurora_navigation.css',
+    'static/css/launcher_customization.css','core/navigation.py',
     'static/css/page_info.css','static/js/page_info.js','templates/components/page_info_bootstrap.html',
     'static/css/appearance_0347.css','static/js/appearance_0347.js',
     'static/brand/favicon.svg', 'static/brand/apex-app-icon-192.png',
@@ -336,9 +346,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0375_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0377_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0375_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0377_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

@@ -139,6 +139,7 @@ def conflict_rules(values, sql=False):
     gr = either(has('gr_number'), has('nupco_gr_number'))
     non_direct = either(f['asn'], f['rgr'], f['marketplace'], f['hospital'])
     rules = [
+        (v('asn_link_review',False), 'The saved ASN reference or delivery date conflicts with a verified booking.'),
         (both(f['asn'], gr, either(negate(has('asn_number')), negate(has('asn_delivery_date')), v('gr_status', 'NO') != 'GR')), 'NUPCO GR requires ASN Number, Delivery Date and the separately recorded GR receipt.'),
         (both(f['rgr'], has('rgr_number'), negate(has('proforma_number'))), 'RGR requires its Proforma ASN reference.'),
         (both(f['rgr'], gr, either(negate(has('proforma_number')), negate(has('rgr_number')))), 'NUPCO GR requires the Proforma ASN and RGR references.'),

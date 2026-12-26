@@ -168,7 +168,7 @@ def _register_rows(stmt, money):
             yield [
                 card['po_number'], row['csv_lines'], card['invoice_number'], card['e_inv_number'],
                 card['invoice_date_display'], card['operation_label'], card['facility'], card['area'],
-                card['asn_proforma_number'], _date_display(row['asn_delivery_date']), card['gr_status_label'],
+                card['asn_proforma_number'], card.get('asn_schedule') or _date_display(row['asn_delivery_date']), card['gr_status_label'],
                 row['rgr_number'], _date_display(row['rgr_added_at']), row['marketplace_reference'],
                 row['gr_number'], row['nupco_gr_number'], _date_display(row['nupco_gr_added_at']),
                 row['nupco_invoice_number'], _date_display(row['nupco_invoice_added_at']),
