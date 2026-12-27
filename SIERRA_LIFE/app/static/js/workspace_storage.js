@@ -20,6 +20,7 @@
       try {
         const storage = window[kind];
         for (const key of Object.keys(storage)) {
+          if (kind==="localStorage" && /^apex153:(healthcare|life):[a-f0-9]{32}:display-mode$/.test(key)) continue;
           if (/^apex(?:153:|[-_:])/i.test(key)) storage.removeItem(key);
         }
       } catch (_) { /* Server logout still invalidates credentials. */ }
@@ -29,7 +30,7 @@
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
     try {
-      if (['/logout', '/life/logout'].includes(new URL(form.action, location.href).pathname)) { form.target='_top'; purgePrivateState(); }
+      if (['/logout', '/life/logout'].includes(new URL(form.action, location.href).pathname)) { form.target='_top'; top.ApexWeb?.preserve(); purgePrivateState(); }
     } catch (_) {}
   }, true);
   window.ApexWorkspaceStorage=Object.freeze({local:scope('localStorage'),session:scope('sessionStorage'),purge:purgePrivateState});

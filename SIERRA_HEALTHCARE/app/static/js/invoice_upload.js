@@ -123,7 +123,7 @@
       const total=data.money_hidden?'Restricted':[amount(row.total_value),row.net_value!=null?'Net '+amount(row.net_value):'',row.vat_value!=null?'VAT '+amount(row.vat_value):''].filter(Boolean).join('\n');
       const values=[row.invoice_number,row.operation_label || row.po_type,amount(row.invoice_qty ?? row.effective_qty),total,parentGR(row),
         row.nupco_gr_number || refs.nupco_gr_number || refs.gr_number,row.nupco_invoice_number || refs.nupco_invoice_number,
-        references(otherRefs,[],row.invoice_classification==='HISTORICAL'),parentPayment(row),date(row.payment_date || refs.payment_date),date(row.invoice_date),row.currency,row.remarks,
+        references(otherRefs,[],row.invoice_classification==='HISTORICAL'),parentPayment(row),date(row.payment_date || refs.payment_date),date(row.invoice_date),row.currency,[row.remarks, row.remarks ? (row.new_remarks || 0)+' new · '+(row.ignored_remarks || 0)+' ignored' : ''].filter(Boolean).join('\n'),
         row.action,(row.errors?.length?row.errors:row.warnings?.length?['Valid',...row.warnings]:['Valid']).join('\n')];
       values.forEach((value,index)=>{const key=previewKeys[index],cell=makeCell(value,['invoice_qty','value'].includes(key)?'invoice-excel-number':'invoice-excel-wrap');cell.id=id+'-'+key;cell.dataset.layoutColumn=key;tr.append(cell);});
       const itemCell=document.createElement('td');itemCell.id=id+'-items';itemCell.dataset.layoutColumn='items';itemCell.className='invoice-excel-wrap';
@@ -194,7 +194,7 @@
     $('invoiceExcelIssuesHelp').textContent = `${amount(data.error_count || 0)} issue(s) across the workbook. ${data.errors_truncated ? 'The first 200 issues on this page are shown. ' : ''}Filter by Validation issues to inspect all affected rows.${Number(data.error_count) > 10000 ? ' The Excel error download contains the first 10,000 issues and reports the complete error count.' : ''}`;
     $('invoiceExcelErrorDownload').hidden = !Number(data.error_count || 0);
     const stats = data.summary || {}, metrics = $('invoiceExcelMetrics'); metrics.replaceChildren();
-    [['Total rows',data.line_count],['Valid rows',data.valid_rows],['Invalid rows',data.invalid_rows],['New invoices',stats.new_invoices],['Existing updates',stats.proposed_updates],['New remarks',stats.new_remarks],['Repeated-line warnings',stats.repeated_rows ?? stats.duplicate_rows],['Validation issues',data.error_count]]
+    [['Total rows',data.line_count],['Valid rows',data.valid_rows],['Invalid rows',data.invalid_rows],['New invoices',stats.new_invoices],['Existing updates',stats.proposed_updates],['New remarks',stats.new_remarks],['Ignored remarks',stats.duplicate_remarks],['Repeated-line warnings',stats.repeated_rows ?? stats.duplicate_rows],['Validation issues',data.error_count]]
       .forEach(([label,value],index) => metric(metrics,`invoiceExcelMetric-${index}`,label,value,[2,6].includes(index)));
     $('invoiceExcelSummary').textContent = [data.invoice_classification_label ? 'Invoice Classification: '+data.invoice_classification_label : '',
       `${amount(stats.existing_invoices || 0)} existing invoice(s) · ${amount(stats.new_lines || 0)} new line(s) · ${amount(stats.unchanged_rows || 0)} unchanged line(s)`,data.message || data.error || ''].filter(Boolean).join(' · ');
@@ -278,7 +278,7 @@
   function complete(data) {
     committed = true; token = ''; validatedFile = null; dirty = false; rememberConfirmation('');
     const result = $('invoiceExcelResult'); result.hidden = false;
-    result.textContent = `${data.upload_reference || 'Invoice import'} · ${data.message || 'Import completed.'} ${amount(data.invoice_count || 0)} invoice(s), ${amount(data.line_count || 0)} workbook rows.`;
+    result.textContent = `${data.upload_reference || 'Invoice import'} · ${data.message || 'Import completed.'} ${amount(data.invoice_count || 0)} invoice(s), ${amount(data.line_count || 0)} workbook rows. Remarks · ${amount(data.summary?.new_remarks || 0)} added · ${amount(data.summary?.duplicate_remarks || 0)} ignored.`;
     $('invoiceExcelCommitHelp').textContent = 'The reviewed import is committed. Its invoice and audit records retain their permanent identities.';
     progress('Import committed','The complete invoice import was saved successfully.',false);
     document.dispatchEvent(new CustomEvent('apex:invoice-imported',{detail:data})); sync();
@@ -310,7 +310,7 @@
     $('invoiceExcelConfirmFile').textContent = preview?.file_name || validatedFile.name;
     $('invoiceExcelConfirmClassification').textContent = 'Invoice Classification: '+preview.invoice_classification_label;
     const stats = preview.summary || {}, host = $('invoiceExcelConfirmSummary'); host.replaceChildren();
-    [['Workbook rows',preview.line_count],['New invoices',stats.new_invoices],['Existing updates',stats.proposed_updates],['New remarks',stats.new_remarks],['New lines',stats.new_lines],['Repeated-line warnings',stats.repeated_rows ?? stats.duplicate_rows],['New line quantity',stats.new_quantity]]
+    [['Workbook rows',preview.line_count],['New invoices',stats.new_invoices],['Existing updates',stats.proposed_updates],['New remarks',stats.new_remarks],['Ignored remarks',stats.duplicate_remarks],['New lines',stats.new_lines],['Repeated-line warnings',stats.repeated_rows ?? stats.duplicate_rows],['New line quantity',stats.new_quantity]]
       .forEach(([label,value],index) => metric(host,`invoiceExcelConfirmMetric-${index}`,label,value));
     $('invoiceExcelConfirmFinancial').textContent = Number(stats.remarks_only_rows)===Number(preview.line_count)
       ? 'Only independent invoice remarks will change. Quantities, workflow, payment and stock remain unchanged.'

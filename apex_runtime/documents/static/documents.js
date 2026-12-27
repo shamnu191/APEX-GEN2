@@ -140,7 +140,7 @@
           group.base=x.id;group.path=x.path;refresh();
         }),'ds-choose ds-grow');
         body.append(row(el('strong','','Base folder'),base),
-          el('p','','Each option accepts one file per record. Required options apply to “'+group.action+'” for new records only.'));
+          el('p','','Each option accepts one file per record. Requirements apply to new records from the time you enable them.'));
         for(const f of group.fields){
           const head=row(el('h3','ds-grow',f.label));
           body.append(head);
@@ -155,7 +155,10 @@
             name.classList.add('ds-grow');
             if(!t.id)name.querySelector('input').dataset.newType='1';
             const heading=row(name,tag(t.folder?'Configured':'Not configured',!t.folder),
-              check('Enabled',t.enabled,v=>t.enabled=v),check('Required',p.required,v=>p.required=v));
+              check('Enabled',t.enabled,v=>{t.enabled=v;if(!v)p.required=false;refresh()}),
+              check('Required',t.enabled&&p.required,v=>p.required=t.enabled&&v));
+            heading.querySelectorAll('input[type=checkbox]')[1].disabled=!t.enabled;
+            panel.append(el('small','','Applies to '+(t.governs||group.action)));
             if(!t.id)heading.append(btn('Discard',()=>{f.items.splice(f.items.indexOf(t),1);refresh();}));
             const destination=btn(t.path||'Choose destination',()=>choose(group,t,x=>{
               t.folder=x.id;t.path=x.path;refresh();
@@ -277,6 +280,10 @@
       const path='/records/'+code+'/'+id;
       return {
         list:signal=>api(path,null,false,signal),
+        confirm:()=>api(path+'/confirm',{}),
+        confirmSigned:(file,reference,signal)=>ask('Upload signed copy?',
+          'Confirm that '+file.name+' is signed and matches '+reference+', including the items, quantities and source locations.',
+          'Upload Signed Copy',false,signal),
         send:(slot,file,operation,progress,cancel)=>send(path+'/upload/'+slot.id,file,operation,progress,cancel),
         open:(file,signal)=>viewFile(path+'/files/'+file.id,file,file.preview?'preview':'download',signal),
         download:(file,signal)=>viewFile(path+'/files/'+file.id,file,'download',signal),
@@ -368,7 +375,7 @@
               operation('missing','Verify missing','Only proceed after investigating a missing file or lost deletion response. If absence is verified, release this slot without deleting another file.');
               exception.append(actions.lastChild);return;
             }
-            if(code==='physical'||(s.required&&s.removed))selected.append(tag('Replacement required',true));
+            if(s.required&&s.removed)selected.append(tag('Replacement required',true));
             if(!s.configured)selected.append(el('p','','Storage destination not configured'));
             else if(!s.upload)selected.append(el('p','',info.active?'Upload is unavailable for this record or account.':'Transfers are disabled in this workspace.'));
             if(!s.upload)return;

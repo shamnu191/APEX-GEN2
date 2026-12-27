@@ -1,0 +1,292 @@
+/* Adapt the actual register and selected-record controls. Never own a second
+ * copy of a business field. The mobile back action changes only pane visibility. */
+(()=>{
+  'use strict';
+  if(window.ApexPocket)return;
+  const start=()=>{
+    const main=document.getElementById('apexMainContent');
+    if(!main)return;
+    const phone=()=>document.documentElement.dataset.apexLayout==='phone';
+    const active=()=>window.ApexTabActivity?.active!==false && document.documentElement.dataset.apexLayout!=='desktop';
+    const ar=(document.documentElement.lang==='ar'||document.documentElement.dir==='rtl');
+    const splitSel='.aw-split,.ar-split,.iv-split,.wf-grid,.osh-list-layout';
+    const masterSel='.aw-index,.ar-queue,.iv-index,.wf-queue-frame,.osh-queue,#dispatched-index,#ship-po-index';
+    const cardSel='.ar-record,.aw-record,.iv-record,.wf-card,.sc-native-card,[aria-controls$="Preview"],[data-entry-key],[data-osh-preview],[data-delivery-note-id]';
+    const states=new WeakMap(), tables=new Set(), sections=new Set();
+    let focused,raised,scheduled=false,pending=false;
+    const button=label=>{
+      const n=document.createElement('button');n.type='button';n.textContent=label;
+      n.dataset.enterManaged='true';return n
+    };
+    function closePane(split,pop=false) {
+      const s=states.get(split);
+      if(!s)return;
+      split.classList.remove('am-record');
+      focused=null;
+      if(!pop&&history.state?.amPane===s.visit)history.back();
+      const scroll=s.scroll??0;
+      if(s.trigger?.isConnected)s.trigger.focus({preventScroll:true});
+      main.scrollTop=scroll;
+      requestAnimationFrame(()=>{if(!focused)main.scrollTop=scroll});
+    }
+    function show(split,el,recordHistory=true) {
+      const s=states.get(split);
+      if(!s||!phone())return;
+      if(!split.classList.contains('am-record'))s.scroll=main.scrollTop;
+      if(el)s.trigger=el;
+      if(recordHistory && !history.state?.amPane && !split.closest('[data-invoice-detail-page=true]')){
+        try{history.pushState({...history.state,amPane:s.visit},'',location.href)}catch{}
+      }
+      split.classList.add('am-record');
+      focused=split;
+      requestAnimationFrame(()=>{
+        if(focused!==split||!split.isConnected||!phone())return;
+        main.scrollTop+=split.getBoundingClientRect().top-main.getBoundingClientRect().top-6;
+        if(el)s.back.focus({preventScroll:true});
+      });
+    }
+    function register(split){
+      const master=[...split.children].find(c=>c.matches(masterSel));
+      if(!master)return;
+      const detail=[...split.children].find(c=>c.matches('.aw-detail,.ar-detail,.iv-detail,.osh-preview,#icPreview,#asnPreview,#glPreview,#commitmentPreview,#dispatched-preview,#ship-po-preview,#entryListPreview,.entry-list-preview'));
+      if(!detail)return;
+      const previous=states.get(split);
+      if(previous?.master===master && previous?.detail===detail&&previous.back.isConnected)return;
+      master.classList.add('am-master');detail.classList.add('am-detail');split.classList.add('am-split');
+      const back=previous?.back||button(ar?'العودة إلى القائمة':'Back to list');
+      back.className='am-back';
+      if(!previous)back.addEventListener('click',()=>closePane(split));
+      if(!back.isConnected)split.insertBefore(back,master);
+      const state={visit:previous?.visit||Math.random().toString(36).slice(2),back,master,detail,scroll:previous?.scroll||0,trigger:previous?.trigger};
+      states.set(split,state);
+      const q=new URLSearchParams(location.search);
+      const direct=split.dataset.recordPreview && q.has(split.dataset.recordPreview)||
+        ['po_id','selected_invoice','selected_delivery_note','selected','order_id','load_id','request_id','selected_id','selected_request','selected_item'].some(k=>q.has(k));
+      if((!previous&&(direct||pending||split.closest('[data-invoice-detail-page=true]')))||focused===split){
+        pending=false;show(split,null,false)
+      }
+    }
+    function foldFilters(form){
+      if(form.closest('details')||window.ApexModuleSections){
+        if(form.dataset.amFilter){
+          if(form.previousElementSibling?.matches('.am-launch-filters'))form.previousElementSibling.remove();
+          form.classList.remove('am-folded');
+          delete form.dataset.amFilter;
+        }
+        return;
+      }
+      if(form.dataset.amFilter || form.closest('dialog,.erp-modal,[hidden],.aw-disclosure,.iv-tool-panel,details')||
+         form.method!=='get'||!form.querySelector('button[type=submit],input[type=submit]')||form.querySelectorAll('input:not([type=hidden]),select').length<2)return;
+      const b=button(ar?'تصفية':'Filters');
+      b.className='am-launch-filters';
+      const flip=open=>{form.classList.toggle('am-folded',!open);b.setAttribute('aria-expanded',String(open));b.textContent=(ar?'تصفية':'Filters')+(open?'  −':'  +')};
+      b.onclick=()=>flip(form.classList.contains('am-folded'));
+      form.dataset.amFilter='1';
+      form.before(b);flip(!!form.querySelector('[aria-invalid=true],.is-invalid'));
+      form.addEventListener('invalid',()=>flip(true),true);
+    }
+    function fitTable(t){
+      const parent=t.parentElement;
+      if(!parent||t.closest('#apexMobileHome,[data-am-exempt],.sc-card')||parent.closest('table'))return;
+      if(t.closest('#inventory-stock-adjustment') && t.matches('.wf-table') && t.tHead?.rows.length===1){
+        const labels=[...t.tHead.rows[0].cells].map(c=>c.innerText.trim()||c.textContent.trim());
+        for(const body of t.tBodies)for(const row of body.rows){
+          for(const cell of row.cells)if(cell.colSpan===1)cell.dataset.amField=labels[cell.cellIndex]||'';
+        }
+        t.classList.add('am-adjustments');
+      }
+      // Keep the DOM hierarchy for modules delegating events or replacing rows.
+      if(!parent.matches('form,fieldset,.wf-page,.panel,.aw-workspace,.ar-workspace,.iv-workspace,#apexMainContent,.ff-page')&&
+         (parent.childElementCount===1||parent.matches('[class*=scroll],[class*=table],.aw-items,.iv-full'))){
+        parent.classList.add('am-table-zone');
+        if(!parent.hasAttribute('tabindex')){parent.tabIndex=0;parent.dataset.amTab='1'}
+        if(t.tHead?.rows[0]?.cells.length>=5 && !t.querySelector('thead [colspan],tr>:first-child input:not([type=checkbox])') && !t.matches('[class*=layout],.data-table-customized')){
+          t.classList.add('am-frozen');
+        }
+      }else t.classList.add('am-standalone-table');
+    }
+    // One filter form. The mobile rail calls the same GET submitter and
+    // Clear command as the original register. Nested pickers keep their portals.
+    function filterActions(panel,toggle){
+      if(!panel||!phone())return;
+      const form=panel.querySelector('form')||panel.closest('form');
+      if(!form||form.method!=='get')return;
+      const submit=form.querySelector('button[type=submit][data-enter-action],input[type=submit][data-enter-action]');
+      const clear=document.getElementById(panel.id==='invoiceFiltersPanel'?'invoiceClearFilters':'apex-section-filters-clear');
+      let actions=panel.querySelector('.am-filter-actions');
+      if(!actions){actions=document.createElement('div');actions.className='am-filter-actions';panel.append(actions)}
+      const close=button(ar?'إغلاق':'Close');
+      close.onclick=()=>{
+        if(panel.matches('details'))panel.open=false;
+        else if(!panel.hidden)toggle.click();
+        toggle.focus({preventScroll:true});
+      };
+      actions.replaceChildren(close);
+      if(clear&&!clear.disabled&&!clear.hidden){
+        const reset=button(ar?'مسح':'Clear');
+        reset.onclick=()=>clear.click();
+        actions.append(reset);
+      }
+      if(submit&&!submit.disabled){
+        const apply=button(ar?'تطبيق':'Apply');
+        apply.className='am-apply';
+        apply.onclick=()=>{if(submit.isConnected&&!submit.disabled)form.requestSubmit(submit)};
+        actions.append(apply);
+      }
+    }
+    main.addEventListener('click',event=>{
+      if(!phone())return;
+      const toggle=event.target.closest('#apex-section-filters-toggle,#invoiceFiltersToggle');
+      if(!toggle)return;
+      requestAnimationFrame(()=>{
+        const panel=document.getElementById(toggle.getAttribute('aria-controls'));
+        if(!panel||!panel.getClientRects().length||panel.matches('details:not([open])'))return;
+        filterActions(panel,toggle);
+        panel.scrollTop=0;
+      });
+    });
+    document.addEventListener('apex:results-updated',()=>{
+      const open=main.querySelector('#apex-section-filters[open]:has(.am-filter-actions)');
+      if(open)open.open=false;
+    });
+    const filterSel='form.gl-filters,form.osh-filters,form.wf-filters,form.filter-form,form.ff-filters,form.aw-filters,form.filters-form,form[data-register-form]';
+    const all=splitSel+',table,'+filterSel;
+    function labelCards(root){
+      if(!root.querySelector)return;
+      for(const field of root.querySelectorAll('.sc-asn-field[title]:not([data-am-label])')){
+        const i=field.title.indexOf(': ');
+        if(i>0)field.dataset.amLabel=field.title.slice(0,i);
+      }
+    }
+    function collect(root){
+      if(root.nodeType!==1)return;
+      if(root.matches('svg,path,option,td,th,button,input,span,small,label')){
+        if(root.matches('.sc-fields-viewport,.sc-record,.sc-asn-info'))labelCards(root);
+        return;
+      }
+      labelCards(root);
+      if(root.matches('table'))tables.add(root);
+      else if(root.matches(splitSel+','+filterSel))sections.add(root);
+      for(const el of root.querySelectorAll(all)) (el.tagName==='TABLE'?tables:sections).add(el);
+      if(root.parentElement?.matches(splitSel))sections.add(root.parentElement);
+    }
+    function flush(){
+      scheduled=false;
+      if(!active()){sections.clear();tables.clear();return}
+      for(const el of sections)if(el.isConnected)el.tagName==='FORM'?foldFilters(el):register(el);
+      for(const el of tables)if(el.isConnected)fitTable(el);
+      sections.clear();tables.clear();
+    }
+    const observer=new MutationObserver(records=>{
+      for(const change of records) for(const root of change.addedNodes)collect(root);
+      if(!scheduled&&(sections.size||tables.size)){scheduled=true;queueMicrotask(flush)}
+    });
+    function refresh(){
+      observer.disconnect();
+      if(!active()){
+        main.querySelectorAll('[data-am-tab]').forEach(n=>{n.removeAttribute('tabindex');delete n.dataset.amTab});return
+      }
+      collect(main);flush();
+      if(phone())for(const t of main.querySelectorAll('#apex-section-filters-toggle,#invoiceFiltersToggle')){
+        const panel=document.getElementById(t.getAttribute('aria-controls'));
+        if(panel&&!panel.hidden&&!panel.matches('details:not([open])'))filterActions(panel,t);
+      }
+      observer.observe(main,{childList:true,subtree:true});
+      main.querySelectorAll('.am-split').forEach(split=>{
+        if(!phone())return;
+        const selected=split.querySelector('.am-master :is([aria-pressed=true],.is-selected,.iv-record.active)');
+        if(selected&&selected===document.activeElement)show(split,selected,false);
+      });
+    }
+    main.addEventListener('click',event=>{
+      if(!phone()||!active()||event.button||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+      const target=event.target;
+      if(target.closest('input,select,textarea,label,[data-quick-action],.sc-quick-actions,.sc-actions,.am-back'))return;
+      const card=target.closest(cardSel);
+      if(!card||card.disabled||!card.closest(masterSel))return;
+      if(target.closest('button,a')&&target.closest('button,a')!==card&&!target.closest('button,a').contains(card))return;
+      const split=card.closest(splitSel);
+      if(!split)return;
+      if(!states.has(split))register(split);
+      if(!states.has(split))return;
+      // Open even for a second tap on the auto-selected row. Keep all native
+      // click handlers (including the permission-aware record loaders) intact.
+      queueMicrotask(()=>{
+        if(split.isConnected)show(split,card,!card.matches('a[href]')||event.defaultPrevented);
+        else {pending=true;collect(main);flush()}
+      })
+    },true);
+    addEventListener('popstate',e=>{
+      if(!active()||!phone())return;
+      if(focused&&!e.state?.amPane)closePane(focused,true);
+      else if(e.state?.amPane)for(const split of main.querySelectorAll('.am-split'))
+        if(states.get(split)?.visit===e.state.amPane)show(split,null,false)
+    });
+    addEventListener('apex:layout',refresh);
+    addEventListener('apex:tab-activity',e=>{if(e.detail.active)refresh();else observer.disconnect()});
+    function field(){
+      const node=document.activeElement;
+      if(!active()||!node?.matches('input,textarea,select,[contenteditable=true]'))return;
+      requestAnimationFrame(()=>{
+        const rect=node.getBoundingClientRect();
+        if(rect.bottom>innerHeight-90||rect.top<68)node.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+      });
+    }
+    document.addEventListener('focusin',field);
+    window.visualViewport?.addEventListener('resize',field);
+    // Keep the original file input, limits, upload handler, record identity and
+    // verification. Only a direct choice can ask the OS for the rear camera.
+    const choosing=new WeakSet();
+    function pickPhoto(event){
+      const input=event.target;
+      if(!active()||!input.matches?.('input[type=file]:is(.ds-file,[data-ev-file])')||
+        input.disabled||choosing.has(input)||event.defaultPrevented||!navigator.maxTouchPoints)return;
+      const allowed=input.accept.split(',').map(x=>x.trim().toLowerCase());
+      const jpeg=allowed.includes('.jpeg')||allowed.includes('.jpg'),png=allowed.includes('.png');
+      if((!jpeg&&!png)||typeof HTMLDialogElement==='undefined')return;
+      event.preventDefault();
+      const dialog=document.createElement('dialog');
+      dialog.className='am-source';dialog.setAttribute('aria-label',ar?'المرفق':'Add attachment');
+      const original=input.accept;
+      function pick(label,kind){
+        const opt=button(label);
+        opt.onclick=()=>{
+          dialog.close();
+          if(!input.isConnected||input.disabled||kind==='cancel')return;
+          if(kind==='camera'){input.accept='image/jpeg';input.setAttribute('capture','environment')}
+          else if(kind==='gallery')input.accept=[jpeg&&'image/jpeg',png&&'image/png'].filter(Boolean).join(',');
+          choosing.add(input);
+          try{input.click()}finally{
+            choosing.delete(input);
+            input.accept=original;input.removeAttribute('capture');
+          }
+        };
+        dialog.append(opt);
+      }
+      if(jpeg&&'capture' in input)pick(ar?'الكاميرا':'Camera','camera');
+      pick(ar?'الصور':'Gallery','gallery');
+      pick(ar?'اختيار ملف':'Choose File','file');
+      pick(ar?'إلغاء':'Cancel','cancel');
+      dialog.onclose=()=>dialog.remove();
+      document.body.append(dialog);dialog.showModal();
+    }
+    document.addEventListener('click',pickPhoto,true);
+    function connection(){
+      if(!active()||navigator.onLine){raised?.remove();raised=null;return}
+      if(raised)return;
+      raised=button(ar?'غير متصل. تحقق من آخر عملية قبل إعادة المحاولة.':'Offline. Keep this page open and check the last save before retrying. ×');
+      raised.className='am-disconnected';raised.setAttribute('role','status');raised.onclick=()=>raised.remove();document.body.append(raised);
+    }
+    // Avoid replacing an unsubmitted server form with the browser's network
+    // error page. Do not attempt an automatic retry of any transaction.
+    document.addEventListener('submit',e=>{
+      if(!active()||navigator.onLine||e.defaultPrevented||e.target.method!=='post'||e.target.action.endsWith('/logout'))return;
+      e.preventDefault();e.stopImmediatePropagation();if(!raised?.isConnected)raised=null;connection();
+    },true);
+    addEventListener('apex:tab-activity',e=>{if(e.detail.active)connection()});
+    addEventListener('offline',connection);addEventListener('online',connection);addEventListener('apex:layout',connection);
+    window.ApexPocket={open:node=>{const sp=node?.closest(splitSel);if(sp)show(sp,node)},refresh};
+    refresh();connection();
+  };
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();

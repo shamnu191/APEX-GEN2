@@ -1,0 +1,1 @@
+<script data-ws="{{ workspace_key|default('healthcare') }}" data-user="{{ display_subject if current_user.is_authenticated else '' }}" data-area="{{ request.blueprint or '' }}" data-base="{{ url_for('static',filename='mobile/pocket.css') }}">window.ApexInitDisplay?.(document.currentScript.dataset)</script>

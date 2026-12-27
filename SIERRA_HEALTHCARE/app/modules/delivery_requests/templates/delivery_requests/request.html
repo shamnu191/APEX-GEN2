@@ -128,5 +128,5 @@
 {% if show_request_stock %}<script src="{{ url_for('static',filename='js/delivery_coverage.js') }}?v=0202" defer></script>{% endif %}
 <script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0195" defer></script>
 <script>window.DELIVERY_REQUEST_PO_FIRST_CONFIG={{ {'stockVisible':show_request_stock,'poLookupUrl':url_for('delivery_requests.lookup_operations_pos'),'lineLookupUrl':url_for('delivery_requests.lookup_operations_po_lines'),'initial':direct_po|default(none),'restore':form_values|default({})}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0292" defer></script>
+<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0379" defer></script>
 {% endblock %}

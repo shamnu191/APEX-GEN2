@@ -6,7 +6,8 @@ import json
 from flask import abort
 from sqlalchemy import select, text
 from apex_runtime.documents.registry import Owner, one, rows, audit
-from apex_runtime.documents.service import allow
+from apex_runtime.documents.service import allow, lock_requirements, verified, now
+from apex_runtime.documents.registry import applicable
 from apex_runtime.documents.settings import Actor, connection
 from ...core.security import module_permissions
 from ...extensions import db
@@ -21,9 +22,10 @@ class EvidenceOwner(Owner):
     receipt: bool = False
     damage: bool = False
     business_ref: str | None = None
+    damage_field: str = 'damage'
 
     def permits_type(self, field, choice):
-        return choice == 'file' and ((self.receipt and field == 'receipt') or (self.damage and field == 'damage'))
+        return choice == 'file' and ((self.receipt and field == 'receipt') or (self.damage and field == self.damage_field))
 
 
 def _receipt_removals(warehouse, reports, damage):
@@ -43,7 +45,14 @@ def owner(user, pk, row=None):
     creator = r['created_by'] == user.id
     if not posted and not (creator or user.is_admin):
         abort(403)
+    damage_field = 'damage'
     if r['issue_id']:
+        # Keep a pre-upgrade issue's original file and replacement slot intact.
+        legacy = db.session.scalar(text('''SELECT 1 FROM apex_doc_files a
+            JOIN apex_doc_types t ON a.type_id=t.id JOIN apex_doc_fields f ON t.field_id=f.id
+            WHERE a.physical_evidence_id=:pk AND f.code='damage' LIMIT 1'''),dict(pk=pk))
+        if not legacy:
+            damage_field = 'issue_damage'
         rights = issues.grants(user)
         if not rights['view']:
             abort(403)
@@ -55,7 +64,7 @@ def owner(user, pk, row=None):
                 abort(403)
         edit = rights['edit']
         receipt = False
-        removable = {'damage'} if edit else set()
+        removable = {damage_field} if edit else set()
     else:
         wh = module_permissions(user,'warehouse_receipt')
         reports = module_permissions(user,'damage_reports') if posted and r['damage'] else None
@@ -65,7 +74,7 @@ def owner(user, pk, row=None):
         edit = wh.edit if receipt else reports.edit
         removable = _receipt_removals(wh, reports, r['damage'])
     return EvidenceOwner(r['reference'],bool(edit),r['created_at'],posted or creator,receipt,r['damage'],r.get('business_ref'),
-                         remove_fields=frozenset(removable))
+                         damage_field=damage_field,remove_fields=frozenset(removable))
 
 
 def body(kind, data):
@@ -143,31 +152,46 @@ def draft(user, kind, pk, data):
 
 def claim(kind, pk, actor_id, evidence_id, data, damage):
     from ...core.models import User
-    if not str(evidence_id or '').isdigit() or len(str(evidence_id))>19 or int(evidence_id)>=2**63:
-        raise Invalid('A verified attachment is required before confirmation.')
+    digest = fingerprint(kind,pk,actor_id,data)
+    if not evidence_id:
+        # Optional confirmations still need a permanent owner for history and
+        # later uploads. Create it inside the stock transaction, never commit here.
+        r = one(db.session,f"""INSERT INTO physical_evidence
+            (created_by,created_at,operation_key,fingerprint,reference,damage,{kind}_id)
+            VALUES(:actor,now(),:key,:sig,'Evidence',:damage,:pk)
+            ON CONFLICT DO NOTHING RETURNING id""",
+            actor=actor_id,key='post:'+digest,sig=digest,damage=damage,pk=pk)
+        if not r:
+            raise Invalid('This confirmation was already saved. Check its history.')
+        evidence_id = r['id']
+        db.session.execute(text("UPDATE physical_evidence SET reference='EV-'||id WHERE id=:pk"),dict(pk=evidence_id))
+    if not str(evidence_id).isdigit() or len(str(evidence_id))>19 or int(evidence_id)>=2**63:
+        raise Invalid('Invalid attachment reference. Review the confirmation again.')
     r = one(db.session,'SELECT * FROM physical_evidence WHERE id=:pk FOR UPDATE',pk=int(evidence_id))
     if (not r or r['posted_at'] or r[kind+'_id']!=int(pk) or actor_id!=r['created_by'] or r['damage']!=damage
-            or r['fingerprint']!=fingerprint(kind,pk,actor_id,data)):
+            or r['fingerprint']!=digest):
         raise Invalid('The evidence does not match this confirmation. Check history or review the current entry again.')
     user = db.session.get(User,actor_id,populate_existing=True)
     target = owner(user,r['id'],r)
     actor = Actor('healthcare',actor_id,bool(user.is_admin))
-    state = one(db.session,"SELECT * FROM apex_doc_state WHERE workspace='healthcare' FOR SHARE")
-    if not connection(actor,state)['active']:
-        raise Invalid('Document storage is unavailable. Check Document Storage Settings and retry.')
-    expected = (set() if kind=='issue' else {'receipt'}) | ({'damage'} if damage else set())
-    files = rows(db.session,"""SELECT a.id,a.state,a.item,a.etag,a.actor_id,t.policy,f.code
-        FROM apex_doc_owners o JOIN apex_doc_modules m ON m.id=o.module_id
-        JOIN apex_doc_files a ON a.owner_id=o.id AND a.live=1 AND a.physical_evidence_id=o.record_id
-        JOIN apex_doc_types t ON t.id=a.type_id JOIN apex_doc_fields f ON f.id=t.field_id AND f.module_id=m.id
-        WHERE m.code='physical' AND o.record_id=:pk AND m.registered AND f.registered AND t.registered
-        AND t.enabled AND t.code='file' AND t.folder=a.folder AND t.drive=a.drive AND m.drive=a.drive
-        ORDER BY a.id FOR UPDATE OF a FOR SHARE OF m,f,t""",pk=r['id'])
-    if len(files)!=len(expected) or {f['code'] for f in files}!=expected or any(
-            f['state']!='active' or not f['item'] or not f['etag'] or f['actor_id']!=actor_id or
-            not all(allow(action,actor,target,f['policy']) for action in ('view','upload')) for f in files):
-        raise Invalid('Upload and verify every required attachment for this confirmation before posting.')
-    return r['id'],actor_id,[f['id'] for f in files]
+    expected = (set() if kind=='issue' else {'receipt'}) | ({target.damage_field} if damage else set())
+    rules, files = lock_requirements('physical',r['id'])
+    rules = {s['field']:s for s in rules if s['choice']=='file'}
+    accepted = []
+    for field in sorted(expected):
+        rule = rules.get(field)
+        if not rule:
+            raise Invalid('Receipt and damage document registration is incomplete. Check Document Storage Settings.')
+        file = files.get(rule['tid'])
+        if not verified(file):
+            if applicable(rule,r['created_at']):
+                raise Invalid('Upload and verify the '+rule['caption']+' before confirmation. Refresh the attachment settings and retry.')
+            continue
+        if (file['actor_id']!=actor_id or
+            not target.permits_type(field,'file') or not allow('view',actor,target,rule['policy'])):
+            raise Invalid('Check the '+rule['caption']+' upload before confirming. The attachment is not verified for this operation.')
+        accepted.append(file['id'])
+    return r['id'],actor_id,accepted
 
 
 def link(proof, *, inbound=None, issue=None):
@@ -200,7 +224,8 @@ def for_receipts(user, receipts):
         return {}
     actor = Actor('healthcare',user.id,bool(user.is_admin))
     links = rows(db.session,"""SELECT l.warehouse_receipt_id rid,e.id eid,concat(r.receipt_ref,' · ',e.reference) ref,e.damage,
-         f.code field,t.code choice,t.policy,a.*
+         f.code field,t.code choice,t.policy,t.enabled,t.required_since,e.created_at evidence_date,
+         (m.registered AND f.registered AND t.registered) effective,a.*
          FROM inbound_receipt_lines l JOIN physical_evidence e ON e.inbound_id=l.inbound_receipt_id
          JOIN inbound_receipts r ON r.id=l.inbound_receipt_id
          JOIN apex_doc_modules m ON m.code='physical' JOIN apex_doc_fields f ON f.module_id=m.id
@@ -214,12 +239,14 @@ def for_receipts(user, receipts):
     # field permissions here as when opening the corresponding record.
     reports = module_permissions(user,'damage_reports') if not p.edit and any(r['damage'] for r in links) else None
     for r in links:
+        if not r['id'] and not (r['enabled'] and r['effective']):
+            continue
         target = EvidenceOwner(r['ref'],p.edit,receipt=True,damage=r['damage'],
                                remove_fields=_receipt_removals(p, reports, r['damage']))
         if not allow('view',actor,target,r['policy']):
             continue
         info = result.setdefault(r['rid'],dict(id=str(r['eid']),reference=r['ref'],files=[]))
-        info['files'].append(dict(field=r['field'], file=public_file(actor,r,target,r['policy'],code='physical',pk=r['eid']) if r['id'] else None))
+        info['files'].append(dict(field=r['field'], required=applicable(r,r['evidence_date']), removed=not r['id'] and applicable(r,r['evidence_date']), file=public_file(actor,r,target,r['policy'],code='physical',pk=r['eid']) if r['id'] else None))
     return result
 
 
@@ -231,11 +258,11 @@ def policy(user):
     state = one(db.session,"SELECT * FROM apex_doc_state WHERE workspace='healthcare'")
     active = connection(actor,state)['active']
     result = {}
-    for r in rows(db.session,"""SELECT f.code,t.policy,m.base_id,t.folder FROM apex_doc_modules m
+    for r in rows(db.session,"""SELECT f.code,t.policy,m.base_id,t.folder,t.required_since,t.enabled FROM apex_doc_modules m
       JOIN apex_doc_fields f ON f.module_id=m.id JOIN apex_doc_types t ON t.field_id=f.id
       WHERE m.code='physical' AND t.code='file' AND m.registered AND f.registered AND t.enabled AND t.registered"""):
         permitted = all(allow(a,actor,Owner('draft',True),r['policy']) for a in ('view','upload'))
-        result[r['code']] = dict(formats=r['policy']['formats'],limit=r['policy']['limit'],
+        result[r['code']] = dict(formats=r['policy']['formats'],limit=r['policy']['limit'],required=applicable(r,now()),
             ready=bool(active and r['base_id'] and r['folder'] and permitted))
     return result
 

@@ -135,8 +135,8 @@ def parse_invoice_workbook(data):
                             raise ValueError('Invoice Qty exceeds the supported whole-number range.')
                         row[field] = qty
                     elif kind == 'remark':
-                        from .remarks import clean_text
-                        row[field] = clean_text(str(raw))
+                        # Parse once in the invoice-wide plan, before the preview is paged.
+                        row[field] = str(raw).strip()
                     elif kind == 'date':
                         row[field] = excel_date(cell, LABELS[field]).isoformat()
                     elif kind in CHOICES:

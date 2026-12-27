@@ -6,7 +6,7 @@ import tempfile
 from urllib.parse import unquote
 import uuid
 
-from flask import abort, current_app, request
+from flask import abort, current_app, request, has_request_context
 from flask_login import current_user
 from itsdangerous import URLSafeTimedSerializer, BadData
 from sqlalchemy import text
@@ -65,6 +65,7 @@ REMOVAL_OWNERS = {
         'asn': ('asn_booking.index',),
         'delivery': ('delivery_requests.list_requests', 'delivery_requests.operations_requests'),
         # The evidence resolver checks the receipt, damage report or direct issue separately.
+        'transfer_verification': ('transfer_out.list_transfers',),
         'physical': ('warehouse_receipts.list_receipts', 'damage_reports.list_reports', 'damage_samples.index'),
     },
     'life': {
@@ -122,10 +123,29 @@ def public_file(actor,row,owner,policy,*,code,pk):
 
 def listing(actor,code,pk,confirm=False):
     module,owner=target(actor,code,pk)
+    if confirm:
+        required(owner.edit and module.action=='Confirm documents')
+        lock_requirements(code, pk)
     state=one(db(),'SELECT * FROM apex_doc_state WHERE workspace=:w',w=actor.workspace)
     status=connection(actor,state)
-    # Exactly one joined read for all slots on the requested record.
-    result=rows(db(),"""SELECT t.id tid,t.policy,t.code choice,t.title caption,t.enabled,t.required_since,
+    return _listing(actor, code, pk, module, owner, status, _slot_rows(code,[pk]), confirm)
+
+
+def verification_reviews(actor, owners):
+    """Drafts already authorized by Transfer Out. One local metadata read for the set."""
+    code='transfer_verification'
+    module=discover(actor.workspace)[code]
+    state=one(db(),'SELECT * FROM apex_doc_state WHERE workspace=:w',w=actor.workspace)
+    status=connection(actor,state)
+    grouped={pk:[] for pk in owners}
+    for row in _slot_rows(code,list(owners)):
+        grouped[row['target_pk']].append(row)
+    return {pk:_listing(actor,code,pk,module,owner,status,grouped[pk],False)
+            for pk,owner in owners.items()}
+
+
+def _slot_rows(code, ids):
+    return rows(db(),"""SELECT r.target_pk,t.id tid,t.policy,t.code choice,t.title caption,t.enabled,t.required_since,
         t.folder destination,t.custom,t.registered AND f.registered AND m.registered effective,
         f.code field,f.title field_label,m.base_id,m.kind,a.*,
         CASE WHEN (m.code IN ('products','physical') OR t.required_since IS NOT NULL) AND a.id IS NULL THEN EXISTS(
@@ -133,31 +153,35 @@ def listing(actor,code,pk,confirm=False):
           AND past.live IS NULL AND past.state IN ('removed','deleted','missing_verified')) ELSE false END removed
         FROM apex_doc_modules m JOIN apex_doc_fields f ON m.id=f.module_id
         JOIN apex_doc_types t ON t.field_id=f.id
-        LEFT JOIN apex_doc_owners o ON o.module_id=m.id AND o.record_id=:pk
+        CROSS JOIN unnest(CAST(:pks AS bigint[])) AS r(target_pk)
+        LEFT JOIN apex_doc_owners o ON o.module_id=m.id AND o.record_id=r.target_pk
         LEFT JOIN apex_doc_files a ON a.owner_id=o.id AND a.type_id=t.id AND a.live=1
         WHERE m.code=:code AND ((m.registered AND f.registered AND t.registered AND t.enabled) OR a.id IS NOT NULL)
-        ORDER BY f.id,t.sort_key,t.id""",pk=pk,code=code)
+        ORDER BY f.id,t.sort_key,t.id""",pks=ids,code=code)
+
+
+def _listing(actor,code,pk,module,owner,status,result,confirm):
     missing=[]
     out=[]
     for r in result:
         if not owner.permits_type(r['field'],r['choice']):
             continue
         policy=r['policy']
-        mandatory=bool(r['effective'] and r['enabled'] and applicable(r,owner.created))
-        if mandatory and r['state']!='active':
+        mandatory=applicable(r,owner.created) and owner.applies_at_confirmation(r['field'],r['choice'])
+        if mandatory and not verified(r):
             missing.append(r['caption'])
         if not allow('view',actor,owner,policy):
             continue
         configured=bool(r['destination'] and r['base_id'])
         out.append(dict(id=str(r['tid']),field=r['field'],choice=r['choice'],group=r['field_label'],label=r['caption'],
-            required=mandatory,configured=configured,formats=policy['formats'],limit=policy['limit'],
+            required=mandatory,enabled=bool(r['effective'] and r['enabled']),configured=configured,formats=policy['formats'],limit=policy['limit'],
             upload=bool(not r['id'] and r['enabled'] and r['effective'] and configured and
                         status['active'] and owner.permits_upload(r['field'],r['choice']) and
                         allow('upload',actor,owner,policy)),
             removed=r['removed'],file=public_file(actor,r,owner,policy,code=code,pk=pk) if r['id'] else None))
     if confirm:
         required(owner.edit and module.action=='Confirm documents')
-        required(not missing,'Complete the required documents before confirmation.')
+        required(not missing,'Upload and verify before confirming documents — '+', '.join(missing))
         audit(db(),actor.id,'documents_confirmed',code,pk,after=dict(reference=owner.ref,
               documents=[str(r['id']) for r in result if r['state']=='active']))
         db().commit()
@@ -167,19 +191,46 @@ def listing(actor,code,pk,confirm=False):
                                 any(s['required'] for s in out)),complete=not missing)
 
 
-def load_proof(identity_,created,*,delivering):
-    """The existing proof is required. Additional explicitly required delivery
-    types only apply to loads created after that policy took effect."""
-    found=rows(db(),"""SELECT f.code,t.required_since,d.state
-        FROM apex_doc_modules m JOIN apex_doc_fields f ON f.module_id=m.id
+def verified(row):
+    return bool(row and row['state']=='active' and row['item'] and row['etag'] and row['digest'])
+
+
+def lock_requirements(code, pk=None, *, lock=True):
+    """Read the local policy and exact evidence under transaction locks."""
+    rules=rows(db(),"""SELECT m.kind,m.drive base_drive,f.code field,t.id tid,t.code choice,
+           t.title caption,t.enabled,t.policy,t.required_since,t.folder,t.drive
+        FROM apex_doc_modules m JOIN apex_doc_fields f ON m.id=f.module_id
         JOIN apex_doc_types t ON t.field_id=f.id
-        LEFT JOIN apex_doc_owners o ON o.module_id=m.id AND o.record_id=:pk
-        LEFT JOIN apex_doc_files d ON d.owner_id=o.id AND d.type_id=t.id AND d.live=1
-        WHERE m.code='load' AND (d.state='active' OR
-          (f.registered AND t.enabled AND t.registered AND t.required_since IS NOT NULL))""",pk=identity_)
-    if delivering and any(applicable(r,created) and r['state']!='active' for r in found):
-        raise ValueError('Complete the required delivery documents first.')
-    return any(r['code']=='evidence' and r['state']=='active' for r in found)
+        WHERE m.code=:code AND m.registered AND f.registered AND t.registered
+        ORDER BY t.id""" + (" FOR SHARE OF m,f,t" if lock else ""),code=code)
+    if pk is None or not rules:
+        return rules,{}
+    table=discover(current_app.config['APPLICATION_WORKSPACE'])[code].table
+    linked=rows(db(),f"""SELECT d.* FROM apex_doc_modules m JOIN apex_doc_owners o ON o.module_id=m.id
+        JOIN apex_doc_files d ON d.owner_id=o.id AND d.live=1
+        WHERE m.code=:code AND o.record_id=:pk AND d.{table}_id=:pk
+        ORDER BY d.id FOR SHARE OF d""",code=code,pk=pk)
+    return rules,{f['type_id']:f for f in linked}
+
+
+def load_proof(identity_,created,*,delivering):
+    rules,files=lock_requirements('load',identity_)
+    if not {'dispatch','evidence'}.issubset({r['field'] for r in rules}):
+        raise ValueError('Dispatch document settings are unavailable. Refresh and retry.')
+    missing=[r['caption'] for r in rules if (r['field']!='dispatch')==delivering
+             and applicable(r,created) and not verified(files.get(r['tid']))]
+    if missing:
+        raise ValueError('Upload and verify before '+('recording delivery' if delivering else 'dispatch')+' — '+', '.join(missing))
+
+
+def delivery_requirements(created):
+    rules,_=lock_requirements('load', lock=False)
+    return [r['caption'] for r in rules if r['field']!='dispatch' and applicable(r,created)]
+
+
+def dispatch_document_required(created):
+    rules,_=lock_requirements('load', lock=not has_request_context() or request.method!='GET')
+    return any(r['field']=='dispatch' and applicable(r,created) for r in rules)
 
 
 def clean(text_):
@@ -408,6 +459,10 @@ def upload(actor,code,pk,tid):
             stream.write(data)
         required(stream.tell()==size,'Upload incomplete.',400)
         validate_contents(stream,media)
+        if code=='transfer_verification' and media=='application/pdf':
+            from SIERRA_HEALTHCARE.app.modules.transfer_out.verification_pdf import is_blank, matches_review
+            required(not is_blank(stream),'This is the blank verification PDF. Sign the sheet and upload a signed copy or scan.',400)
+            required(matches_review(stream,pk),'This PDF identifies a different transfer. Select the signed copy for this review.',400)
         service,t,row=reservation(actor,code,pk,tid,name,media,size,digest.hexdigest(),key)
         if not service:
             return str(row['id'])

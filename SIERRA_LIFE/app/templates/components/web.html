@@ -1,0 +1,39 @@
+<link rel="manifest" href="/static/apex.webmanifest">
+<meta name="theme-color" content="#e2f4f5" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#122438" media="(prefers-color-scheme:dark)">
+<meta name="apple-mobile-web-app-title" content="APEX">
+<meta name="mobile-web-app-capable" content="yes">
+{% if not first_page is defined and request.blueprint in ('auth','federation') %}<script>
+/* Browser install permission belongs to the top-level origin, never the tab's iframe. */
+if (self===top && !window.ApexWeb) {
+  const pwa=window.ApexWeb={
+    running:()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true,
+    paint(){document.querySelectorAll('iframe[id^=apexView-]:not([inert])').forEach(f=>f.contentWindow?.ApexDisplay?.paint());window.ApexDisplay?.paint()}
+  };
+  addEventListener('beforeinstallprompt',event=>{event.preventDefault();pwa.prompt=event;pwa.paint()});
+  addEventListener('appinstalled',()=>{pwa.installed=true;pwa.prompt=null;pwa.paint()});
+}
+
+
+/* A successful login/signout clears origin storage, including harmless device
+   settings. Bridge just opaque presentation keys through that same-tab
+   navigation. Do not change Clear-Site-Data or retain identity/session data. */
+if(self===top){
+  const prefix='APXdisplay.',ok=([k,v])=>/^apex153:(healthcare|life):[a-f0-9]{32}:display-mode$/.test(k)&&['mobile','desktop'].includes(v);
+  if(window.name.startsWith(prefix)){
+    const data=window.name.slice(prefix.length);window.name='';
+    try{
+      const pairs=JSON.parse(data);
+      if(Array.isArray(pairs))for(const pair of pairs)if(Array.isArray(pair)&&ok(pair))localStorage.setItem(pair[0],pair[1]);
+    }catch{}
+  }
+  window.ApexWeb.preserve=()=>{
+    try{
+      if(window.name&&!window.name.startsWith(prefix))return;
+      const pairs=Object.keys(localStorage).filter(k=>k.endsWith(':display-mode')).map(k=>[k,localStorage.getItem(k)]).filter(ok);
+      window.name=pairs.length?prefix+JSON.stringify(pairs):'';
+    }catch{}
+  };
+  document.addEventListener('submit',e=>{if(e.target.id==='apexLoginForm')ApexWeb.preserve()},true);
+}
+</script>{% endif %}

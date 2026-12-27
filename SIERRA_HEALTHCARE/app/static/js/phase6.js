@@ -1267,6 +1267,8 @@
 
     function renderFinalSummary() {
       updateSummary();
+      serializeCart();
+      if (!bookingDeliveryMode) window.ApexTransferVerification?.review(document.getElementById('transferVerificationReview'),prepare,new FormData(form));
       if (finalReview) finalReview.innerHTML = Array.from(groupsByItem().values()).map(finalItemHtml).join('');
       renderReplacementReferenceSections();
     }
@@ -1504,7 +1506,7 @@
 
     const confirmTransfer = async () => {
       if (submitting) return;
-      if (currentWorkflowStep !== logicalConfirmStep()) return;
+      if (currentWorkflowStep !== logicalConfirmStep() || prepare.disabled) return;
       pageMessage('');
       serializeCart();
       if (!detailsAreValid()) { goToWorkflowStep(1); validateDetails(); return; }
@@ -1517,6 +1519,8 @@
       if (bookingDeliveryQty > 0 && t.total !== bookingDeliveryQty) {
         return pageMessage(`Transfer quantity must equal the required Delivery Quantity exactly (${formatQty(bookingDeliveryQty)} pcs).`, true);
       }
+      const submission = new FormData(form);
+      if(prepare.dataset.verificationKey) submission.set('verification_key', prepare.dataset.verificationKey);
       submitting = true;
       let committed = false;
       prepare.disabled = true;
@@ -1525,7 +1529,7 @@
         const response = await fetch(form.action || window.location.href, {
           method: 'POST', credentials: 'same-origin', cache: 'no-store',
           headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRFToken': csrfToken },
-          body: new FormData(form),
+          body: submission,
         });
         const contentType = response.headers.get('content-type') || '';
         const data = await responsePayload(response);
@@ -1546,7 +1550,7 @@
         submitting = committed;
         prepare.textContent = committed ? 'Transfer Out Confirmed' : bookingDeliveryQty > 0 ? 'Confirm Delivery / Transfer Out' : (isReplacementMode() ? 'Confirm Replacement Transfer Out' : 'Confirm Transfer Out');
         if (committed) prepare.disabled = true;
-        else if (bookingDeliveryMode) syncBookingDeliveryCounter(); else prepare.disabled = false;
+        else if (bookingDeliveryMode) syncBookingDeliveryCounter(); else if(!prepare.dataset.verificationKey) prepare.disabled = false;
       }
     };
     prepare?.addEventListener('click', confirmTransfer);
@@ -2322,6 +2326,9 @@
         window.ApexInvoiceConnections?.mountTransfer(content,{...t,id});
         content.querySelectorAll('.apex-workflow').forEach(el=>el.remove());window.ApexWorkflow?.mount(content,data.workflow);
         setText('troViewRef', t.transfer_ref);
+        const verification = document.getElementById('transferVerificationHistory');
+        if (verification && t.verification_access) window.ApexTransferVerification?.saved(verification,id);
+        else if (verification) verification.hidden=true;
         setText('troViewStatus', t.status);
         const statusBadge = document.getElementById('troViewStatus');
         if (statusBadge) {

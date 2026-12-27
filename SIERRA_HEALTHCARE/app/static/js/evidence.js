@@ -1,7 +1,7 @@
 (() => {
  'use strict';
  const by=id=>document.getElementById(id);
- const labels={photo:'Product Photo',label:'Product Label',sfda:'Product SFDA',receipt:'Receipt attachment',damage:'Damage Attachment'};
+ const labels={issue_damage:'Damage Attachment',photo:'Product Photo',label:'Product Label',sfda:'Product SFDA',receipt:'Receipt attachment',damage:'Damage Attachment'};
  const policies=JSON.parse(by('proof-policy')?.textContent||'{}');
  const csrf=document.querySelector('meta[name="csrf-token"]')?.content;
  const active=new WeakMap();
@@ -30,7 +30,7 @@
     const input=el('input');input.type='file';input.hidden=true;input.dataset.evFile=field;
     const formats=config.formats.filter(x=>field!=='photo'||x!=='pdf');
     input.accept=formats.map(x=>'.'+x).join(',');
-    const choose=button('Add Attachment',()=>input.click());choose.dataset.evAdd=field;
+    const choose=button(field==='signed'?'Upload Signed Copy':'Add Attachment',()=>input.click());choose.dataset.evAdd=field;
     box.append(input,choose,el('small',formats.join(', ').toUpperCase()+' · '+config.limit+' MB max'));
     input.onchange=()=>{
       const file=input.files[0];input.value='';if(!file)return;
@@ -87,14 +87,14 @@
             (photo.preview?'Use Preview to view the product photo.':'Product photo saved'):'No product photo';
         }
         for(const slot of model.slots||model.files){
-          if(only&&only!==slot.field)continue;
+          if(only&&only!==slot.field&&!(only==='damage'&&slot.field==='issue_damage'))continue;
           const box=el('div',null,'ev-row');host.append(box);
           const field=slot.field,label=labels[field];
-          box.append(el('strong',label));
+          box.append(el('strong',label+(slot.required?' *':'')));
           if(slot.file){
             pending.delete(field);actions(box,api,slot.file,label,model.reference,refresh);
           }else{
-            if(code==='physical'||(slot.required&&slot.removed))box.append(el('span','Replacement required','ev-required'));
+            if(slot.required&&slot.removed)box.append(el('span','Replacement required','ev-required'));
             if(model.files)box.append(button('Review',()=>load()));
             else if(slot.upload){
               const save=async file=>{
@@ -106,6 +106,14 @@
               uploadControl(box,slot,field,save);
             }else box.append(el('small',!slot.configured||!model.active?'Check Document Storage Settings.':'Upload permission required.'));
           }
+        }
+        if(model.canConfirm && code==='products'){
+          const confirm=button('Confirm documents',async()=>{
+            await api.confirm();
+            if(valid()&&n===seq)confirm.replaceWith(el('span','Documents confirmed','ev-ok'));
+          });
+          confirm.disabled=!model.complete;
+          host.append(confirm);
         }
       }catch(e){if(valid()&&n===seq)fail(host,e.message,()=>load())}
     }
@@ -133,6 +141,11 @@
     const own=()=>active.get(host)===state;
     function gate(){
       if(!own())return;
+      verified=fields.every(field=>{
+        const slot=info?.slots.find(s=>s.field===field);
+        return !(info?slot?.required:policies[field]?.required) || slot?.file?.status==='active';
+      });
+      if(info && !info.complete)verified=false;
       confirm.disabled=busy||!verified||!valid();
       if(kind==='issue')by('ds-evidence-id').value=verified?draftId:'';
     }
@@ -140,24 +153,38 @@
       host.replaceChildren();
       for(const field of fields){
         const label=labels[field],slot=info?.slots.find(s=>s.field===field),file=slot?.file;
+        if(info?!slot:!policies[field])continue;
         const box=el('div',null,'ev-row');host.append(box);
-        box.append(el('strong',label+' *'));
+        box.append(el('strong',label+((slot?.required??policies[field]?.required)?' *':' · Optional')));
         if(file){
           if(file.status==='active')box.append(el('span','✓ Verified','ev-ok'));
           const api=ApexRecordDocuments.forRecord('physical',draftId);
           actions(box,api,file,label,info.reference,()=>execute(),()=>{verified=false;gate()});
-        }else if(!policies[field]?.ready||info&&!slot?.upload){
-          fail(box,'Upload unavailable. Check Document Storage Settings, destination and upload access.');
+        }else if(info?!slot?.upload:!policies[field]?.ready){
+          if(slot?.required??policies[field]?.required)fail(box,'Upload unavailable. Check Document Storage Settings, destination and upload access.');
+          else box.append(el('small','Upload unavailable. You can continue without this file.'));
         }else{
-          if(slot?.removed)box.append(el('span','Replacement required','ev-required'));
+          if(slot?.required&&slot.removed)box.append(el('span','Replacement required','ev-required'));
           uploadControl(box,slot||policies[field],field,file=>execute(field,file,crypto.randomUUID()));
         }
       }
+      if(!busy)host.append(button('Refresh attachment settings',async()=>{
+        try{
+          if(draftId)return execute();
+          const response=await fetch('/documents/receipt-policy',{cache:'no-store',credentials:'same-origin'});
+          if(!response.ok)throw Error('Unable to refresh attachment settings.');
+          const latest=await response.json();
+          if(!own())return;
+          for(const k of Object.keys(policies))delete policies[k];
+          Object.assign(policies,latest);
+          render();
+        }catch(e){fail(host,e.message)}
+      }));
       gate();
     }
     function sync(){
       if(!own())return;
-      const need=kind==='issue'?['damage']:hasDamage()?['receipt','damage']:['receipt'];
+      const need=kind==='issue'?['issue_damage']:hasDamage()?['receipt','damage']:['receipt'];
       let changed=false;
       if(snapshot){try{changed=JSON.stringify(collect())!==snapshot}catch{changed=true}}
       if(changed||need.join()!==fields.join()){
@@ -189,11 +216,11 @@
           await upload(host,api,slot,file,uuid);if(!current())return;
           next=await api.list();if(!current())return;
         }
-        info=next;verified=info.active&&fields.every(f=>info.slots.some(s=>s.field===f&&s.file?.status==='active'));
+        info=next;
         busy=false;sync();if(current())render();
       }catch(e){
         if(!current())return;
-        busy=false;verified=false;render();fail(host,e.message,()=>execute(field,file,uuid));
+        busy=false;verified=false;render();gate();fail(host,e.message,()=>execute(field,file,uuid));
         report?.(e.message);
       }
     }
@@ -203,7 +230,7 @@
     sync();
     return {sync,submit(){sync();if(!own()||confirm.disabled)throw Error('Verify the required attachments first.');return {...collect(),evidence_id:draftId}}};
  }
- window.ApexEvidence={workflow,history,saved,upload};
+ window.ApexEvidence={workflow,history,saved,upload,actions,uploadControl};
  history(document);
  const issue=by('dsEvidence');
  if(issue){

@@ -120,6 +120,16 @@ def test(actor,approve,outside_folder=None,*,outside_confirmation=None):
     return dict(connection(actor,after),boundary=boundary)
 
 
+def governed_action(code, field, choice, fallback):
+    if code == 'invoices' and field == 'documents' and choice in ('pod','gr'):
+        return 'Confirm documents at the saved '+choice.upper()+' stage'
+    return {('physical','receipt'):'Confirm Receipt',
+            ('physical','damage'):'Confirm Receipt with damage',
+            ('physical','issue_damage'):'Confirm inventory damage',
+            ('load','dispatch'):'Confirm dispatch',
+            ('load','evidence'):'Record proof of delivery'}.get((code,field),fallback)
+
+
 def setup_view(actor):
     required(actor.admin)
     try:
@@ -132,7 +142,7 @@ def setup_view(actor):
     fields={}
     items=rows(db(),"""SELECT m.id mid,m.title,m.code,m.version,m.base_id,m.base_path,
         f.id fid,f.code fcode,f.title label,f.generic,
-        t.id tid,t.title caption,t.enabled,t.policy,t.sort_key,t.folder,t.path,t.custom,t.version ver
+        t.id tid,t.code choice,t.title caption,t.enabled,t.policy,t.sort_key,t.folder,t.path,t.custom,t.version ver
         FROM apex_doc_modules m JOIN apex_doc_fields f ON f.module_id=m.id AND f.registered
         LEFT JOIN apex_doc_types t ON t.field_id=f.id AND t.registered
         WHERE m.registered ORDER BY m.title,f.id,t.sort_key,t.id""")
@@ -147,7 +157,8 @@ def setup_view(actor):
         if r['tid'] is not None:
             fields[r['fid']]['items'].append(dict(id=str(r['tid']),version=str(r['ver']),label=r['caption'],
                 order=r['sort_key'],enabled=r['enabled'],folder=r['folder'],path=r['path'],
-                policy=r['policy'],custom=r['custom']))
+                policy=r['policy'],custom=r['custom'],
+                governs=governed_action(r['code'],r['fcode'],r['choice'],group['action'])))
     return dict(connection=connection(actor,state,settings_page=True),groups=list(groups.values()),defaults=DEFAULT,formats=FORMATS)
 
 
@@ -227,6 +238,8 @@ def configure(actor,params):
         val=v.get('order')
         required(type(val) is int and 0<=val<=1000000000 and type(v.get('enabled')) is bool,
                  'Check the display order and enabled state.',400)
+        if not v['enabled']:
+            v['policy']['required']=False
         v['folder']=v.get('folder') or None
         if v['folder']:
             required(base,'Choose a base folder first.',400)

@@ -380,6 +380,10 @@ for ep in ("shortage_reports.list_reports", "shortage_reports.view_report", "sho
     _policy(ep, view=("shortage_reports",))
 
 # Transfer Out / Return.
+_policy("transfer_out.review_verification", edit=("transfer_out",))
+_policy("transfer_out.verification_pdf", view=("transfer_out",))
+_policy("transfer_out.history_verification_pdf", view=("transfer_out",))
+_ENDPOINT_POLICIES["transfer_out.saved_verification"] = {"POST": (("transfer_out", "view"),)}
 for ep in ("transfer_out.list_transfers", "transfer_out.download_transfer_pdf", "transfer_out.export_transfers"):
     _policy(ep, view=("transfer_out", "transfer_return"))
 for ep in (

@@ -57,6 +57,7 @@
 {% if can_edit and load.approval!='CANCELLED' %}
 <section class="ff-card" id="ship-actions">
 {% if not load.dispatch_id %}
+{% if dispatch_required %}<p class="ff-note">{{ tr('Dispatch document required. Attach it before confirming dispatch.', 'مستند الإرسال مطلوب قبل التأكيد.') }}</p>{% endif %}
 {% if load.approval=='APPROVED' %}
 {% call action('dispatch','Confirm dispatch','تأكيد الإرسال') %}
 <label>{{ tr('Actual dispatch date','تاريخ الإرسال الفعلي') }}<input id="ship-actual" type="date" name="dispatch_date" max="{{ today }}" value="{{ today }}" required></label>
@@ -74,6 +75,7 @@
 {% endif %}
 <details id="ship-proof" {{'open' if load.transit_at or received}}>
 <summary title="{{tr('Only warehouse receipts update delivered quantities.','فقط استلام المستودع يحدّث الكميات المستلمة.')}}">{{tr('Proof of delivery','إثبات التسليم')}}</summary>
+{% if delivery_required %}<p class="ff-note">{{ tr('Required for proof of delivery','مطلوب لإثبات التسليم') }} · {{ delivery_required|join(' · ') }} *</p>{% endif %}
 {{ action('delivered','Record proof of delivery','تسجيل إثبات التسليم',true) }}
 </details>
 {% endif %}

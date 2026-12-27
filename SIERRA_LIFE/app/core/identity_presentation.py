@@ -1,5 +1,6 @@
 """Request-bound display labels; never change business identities or access."""
-from flask import g, has_request_context
+from flask import g, has_request_context, current_app
+from hmac import digest
 
 from SIERRA_LIFE.app.federation import WORKSPACE
 
@@ -56,8 +57,17 @@ def login_presentation(actor):
     username = str(getattr(identity, "username", "") or "").strip()
     if principal is None and WORKSPACE == "life":
         username = _readable(username)
+    # Local presentation key only. Never authorize with this digest.
+    subject = str(getattr(identity, "id", "") or "")
+    namespace = ""
+    if has_request_context() and subject:
+        key = current_app.secret_key
+        if key:
+            namespace = digest(key.encode() if isinstance(key, str) else key,
+                f"apex153:{WORKSPACE}:{subject}:display-mode".encode(), "sha256").hex()[:32]
     return {
-        "shared_login_id": str(getattr(identity, "id", "") or ""),
+        "display_subject": namespace,
+        "shared_login_id": subject,
         "shared_login_name": username or "ERP User",
         "shared_login_display_name": display_name(actor),
     }

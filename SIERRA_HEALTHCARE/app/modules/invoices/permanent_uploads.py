@@ -47,6 +47,11 @@ class InvoiceOwner(Owner):
     receipt: str = 'NO'
     cancelled: bool = False
 
+    def applies_at_confirmation(self, field, choice):
+        # Confirm documents follows the saved receipt stage. Existing files
+        # remain accessible even when the workflow moves to another stage.
+        return self.permits_upload(field, choice)
+
     def permits_upload(self, field, choice):
         if field == 'documents' and choice in ('pod', 'gr'):
             return not self.cancelled and self.permits_type(field, choice) and choice.upper() == self.receipt

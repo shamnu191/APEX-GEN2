@@ -391,6 +391,7 @@ def new_transfer():
                 original_lines=original_lines,
                 replacement_pairs=replacement_pairs,
                 _internal_destination_id=destination_id,
+                verification_key=request.form.get("verification_key"),
             )
             success_message = f"{transfer.transfer_ref} confirmed successfully. {transfer.total_quantity:,} units transferred out."
             redirect_url = url_for("transfer_out.list_transfers", open_transfer=transfer.id)
@@ -841,7 +842,7 @@ def transfer_details(transfer_id: int):
             if linked_booking is not None and not can_access_operations_line(current_user, linked_booking.operations_entry):
                 return jsonify({"ok": False, "message": "Transfer Out was not found."}), 404
         return_permissions = module_permissions(current_user, "transfer_return")
-        return jsonify({"ok": True, "transfer": _detail_payload(transfer, can_return=return_permissions.edit)})
+        return jsonify({"ok": True, "transfer": {**_detail_payload(transfer, can_return=return_permissions.edit), "verification_access": bool(module_permissions(current_user,"transfer_out").view)}})
     except Exception:
         current_app.logger.exception("Transfer Out details failed for transfer_id=%s", transfer_id)
         return jsonify({"ok": False, "message": "Transfer Out details could not be loaded."}), 500
@@ -1178,3 +1179,65 @@ def export_transfers():
         download_name=excel_report_filename("Transfer_Out_Report"),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+
+
+@bp.post('/verification/review')
+@login_required
+@transfer_out_edit_required
+def review_verification():
+    from . import verification
+    from ...core.workflow_actions import authorize
+    from ..customer_delivery.services import _prepare_delivery
+    try:
+        authorize(current_user, 'transfer_out', edit=True)
+        if request.is_json:
+            authorize(current_user, 'customer_delivery', edit=True)
+            data = request.get_json()
+            if not isinstance(data, dict):
+                raise ValueError('Review the selected delivery records.')
+            sheets = verification.customer(_prepare_delivery(current_user, data))
+        else:
+            data = request.form
+            sheets = verification.manual(data, _submitted_lines())
+        rows = verification.review(current_user, data.get('verification_key'), sheets)
+        db.session.commit()
+        return jsonify(ok=True, sheets=rows)
+    except (ValueError, PermissionError) as exc:
+        db.session.rollback()
+        return jsonify(ok=False, error=str(exc)), 403 if isinstance(exc, PermissionError) else 400
+
+
+@bp.post('/verification/saved/<int:transfer_id>')
+@login_required
+@transfer_out_view_required
+def saved_verification(transfer_id):
+    from . import verification
+    sheet = verification.saved(current_user, transfer_id)
+    db.session.commit()
+    return jsonify(ok=True, sheets=[sheet])
+
+
+@bp.get('/verification/<int:pk>/pdf')
+@login_required
+@transfer_out_view_required
+def verification_pdf(pk):
+    from . import verification
+    return _verification_response(*verification.document(current_user, pk))
+
+
+@bp.get('/verification/saved/<int:transfer_id>/pdf')
+@login_required
+@transfer_out_view_required
+def history_verification_pdf(transfer_id):
+    from . import verification
+    return _verification_response(*verification.historical_document(current_user, transfer_id))
+
+
+def _verification_response(ref, data):
+    from io import BytesIO
+    from .verification_pdf import build
+    db.session.rollback()
+    response = send_file(BytesIO(build(ref, data)), mimetype='application/pdf',
+                         as_attachment=True, download_name=f'{ref}-Verification.pdf')
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response

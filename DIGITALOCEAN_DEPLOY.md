@@ -1,4 +1,12 @@
-# APEX GEN2 0377 · Modules and Expired Stock actions
+# APEX GEN2 0379 · Mobile, tablet and installation
+
+Keep the existing Stage 2 App Spec, credentials and paired PRE_DEPLOY job. This release adds no migration beyond 0378. Review [0379 installation, verification limits and rollout](docs/RELEASE_0379.md) before promoting. The following historical deployment notes apply to their respective releases.
+
+## Previous release · APEX GEN2 0378 · Invoice remarks, document requirements and signed Transfer Out verification
+
+Keep the current Stage 2 App Spec and use the paired PRE_DEPLOY job. Healthcare has one additive migration. The Life schema is unchanged. Review the document settings and the new optional signed copy destination before use. See the [0378 release notes, rollout and local verification](docs/RELEASE_0378.md).
+
+## Previous release · APEX GEN2 0377 · Modules and Expired Stock actions
 
 Both workspaces use the new top bar and module launcher. Healthcare groups the Expired Stock import and export actions together.
 

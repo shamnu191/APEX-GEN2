@@ -23,6 +23,7 @@ def physical(user, pk):
 
 
 DOCUMENTS += (Module('physical', 'Receipt and Damage Evidence', 'physical_evidence', physical,
-    (Field('receipt','Receipt attachment'), Field('damage','Damage Attachment')),
+    (Field('receipt','Receipt attachment'), Field('damage','Receipt damage attachment'),
+     Field('issue_damage','Inventory damage attachment')),
     action='Verify during posting', blueprints=('damage_samples','damage_reports','local_factory_receiving')),)
 

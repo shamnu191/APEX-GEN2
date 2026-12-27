@@ -1,3 +1,31 @@
+
+/* Change the actual frame viewport. The original media queries and overlays
+   then see the same width as the user, without losing live file inputs. */
+(()=>{
+  const reset=document.getElementById('apexRestore'), root=document.documentElement;
+  const visible=()=>document.querySelector('body>iframe[id^=apexView-]:not([inert])');
+  const update=()=>{
+    const api=visible()?.contentWindow?.ApexDisplay;
+    if(api)api.sync();
+    reset.hidden=root.dataset.sized!=='desktop'||matchMedia('(min-width:1024px)').matches;
+  };
+  let lastKey, choice;
+  window.ApexSizing={
+    apply(key,preferred,explicit){
+      if(key!==lastKey||explicit) {lastKey=key;choice=preferred}
+      if(root.dataset.sized!==choice){
+        root.dataset.sized=choice;
+        window.scrollTo(0,0);
+      }
+      reset.hidden=choice!=='desktop'||matchMedia('(min-width:1024px)').matches;
+      return choice;
+    }
+  };
+  reset.onclick=()=>visible()?.contentWindow?.ApexDisplay?.set('automatic');
+  addEventListener('resize',update,{passive:true});
+  addEventListener('storage',e=>{if(e.key===lastKey && e.newValue)visible()?.contentWindow?.ApexDisplay?.set(e.newValue,false)});
+})();
+
 /* A tab owns one browsing context independent of the current catalog destination.
  * Only allowlisted registry keys, random IDs and display choices are persisted. */
 (() => {

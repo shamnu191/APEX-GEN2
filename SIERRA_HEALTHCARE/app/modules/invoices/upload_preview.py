@@ -66,7 +66,9 @@ def invoice_summaries(result):
     from .operations_services import OPERATION_BY_KEY, GR_LABELS
     from .universal_upload import _existing_financial, _json
     display_by_row = {row['excel_row']: row for row in result['rows']}
+    notes = (result.get('_plan') or {}).get('remark_groups', {})
     for group in (result.get('_plan') or {}).get('groups', {}).values():
+        plan = notes.get(group['norm'], {})
         invoice = group.get('invoice')
         summary_rows = list(dict.fromkeys([*group['rows'], *group.get('remark_rows', [])]))
         displays = [display_by_row[number] for number in summary_rows]
@@ -114,7 +116,7 @@ def invoice_summaries(result):
             payment_date=values.get('payment_date'), asn_delivery_date=values.get('asn_delivery_date'),
             nupco_gr_number=values.get('nupco_gr_number') or values.get('gr_number'),
             nupco_invoice_number=values.get('nupco_invoice_number'), references=_json(values),
-            remarks='\n'.join(dict.fromkeys(str(row.get('remarks') or '') for row in displays if row.get('remarks')))[:12000],
+            remarks='\n'.join(plan.get('distinct', ())), ignored_remarks=plan.get('duplicate_count', 0),
             new_remarks=group.get('remarks_count', 0), action_key=action_key,
             action={'conflict':'Conflict — review', 'new_invoice':'New invoice', 'update':'Update invoice follow-up', 'unchanged':'Unchanged'}[action_key],
             errors=errors, warnings=warnings, repeated_line=any(row.get('repeated_line') for row in displays),
@@ -125,7 +127,6 @@ def invoice_summaries(result):
             summary.update(_json(totals))
         yield summary
     ordinary = (result.get('_plan') or {}).get('groups', {})
-    notes = (result.get('_plan') or {}).get('remark_groups', {})
     extras = defaultdict(list)
     for row in result['rows']:
         key = _invoice_key(row)
@@ -142,7 +143,7 @@ def invoice_summaries(result):
             operation_types=[], invoice_qty=None, effective_qty=None, uploaded_qty=0, item_count=0,
             uploaded_row_count=len(displays), gr_status_label='Unchanged', payment_status_label='Unchanged',
             references={}, remarks_only=True,
-            remarks='\n'.join(dict.fromkeys(str(row.get('remarks') or '') for row in displays if row.get('remarks')))[:12000],
+            remarks='\n'.join(plan.get('distinct', ())), ignored_remarks=plan.get('duplicate_count', 0),
             new_remarks=plan.get('new_count',0), action_key=action,
             action='Conflict — review' if errors else 'Add invoice remarks' if action=='update' else 'Remarks unchanged',
             errors=errors, warnings=list(dict.fromkeys(message for row in displays for message in row.get('warnings', []))),

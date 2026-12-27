@@ -180,6 +180,7 @@
   }
 
   const fillSelectedSummary=(summary)=>{
+    selectedPoCard.toggleAttribute("data-mwf-summary-missing",!summary);
     activePoSummary=summary||{po_number:activePo,area:'—',hospital:'—',type:'—',total_qty:0,remaining_qty:0};
     const values={selectedPoNumber:activePoSummary.po_number,selectedPoArea:activePoSummary.area,selectedPoHospital:activePoSummary.hospital,selectedPoType:activePoSummary.type,selectedPoTotal:fmt(activePoSummary.total_qty),selectedPoRemaining:fmt(activePoSummary.remaining_qty)};
     Object.entries(values).forEach(([id,value])=>{const node=document.getElementById(id);if(node)node.textContent=value??'—';});

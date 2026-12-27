@@ -286,6 +286,7 @@
         <div><span>Locations</span><strong id="transferSummaryLocations">0</strong></div>
         <div><span>Total Transfer Quantity</span><strong id="transferSummaryUnits">0</strong></div>
       </div>
+      <section id="transferVerificationReview" class="ev-panel" aria-live="polite" hidden></section>
       <div class="transfer-summary-actions"><button class="btn btn-ghost" type="button" id="transferConfirmBack">Back</button><button class="btn btn-primary" id="prepareTransferConfirmation" type="button">{{ "Confirm Delivery / Transfer Out" if booking_delivery_mode|default(false) else "Confirm Transfer Out" }}</button></div>
       <div class="allocation-message" id="transferFormMessage" hidden></div>
     </div>

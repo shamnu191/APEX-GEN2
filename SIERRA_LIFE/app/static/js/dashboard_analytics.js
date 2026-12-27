@@ -88,7 +88,10 @@
       this.stage.tabIndex = 0;
       this.stage.setAttribute('aria-label', `${this.data.title}. Use arrow keys to inspect values. Escape closes the tooltip.`);
       this.stage.addEventListener('pointermove', e => this.pointer(e), {signal: this.abort.signal});
-      this.stage.addEventListener('pointerleave', () => this.hideTooltip(), {signal: this.abort.signal});
+      // A touch pointer leaves on finger lift. Keep that value available
+      // until the user inspects another mark, changes focus or taps away.
+      this.stage.addEventListener('pointerup', e => { if(e.pointerType==='touch') this.pointer(e); }, {signal: this.abort.signal});
+      this.stage.addEventListener('pointerleave', e => { if(e.pointerType!=='touch') this.hideTooltip(); }, {signal: this.abort.signal});
       this.stage.addEventListener('focusout', () => this.hideTooltip(), {signal: this.abort.signal});
       this.stage.addEventListener('keydown', e => this.keyboard(e), {signal: this.abort.signal});
       this.buildControls();

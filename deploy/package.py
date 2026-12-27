@@ -29,6 +29,14 @@ REQUIRED = {
     'apex_runtime/documents/static/documents.js',
     'apex_runtime/documents/templates/documents/settings.html',
     'apex_runtime/documents/web.py',
+    'docs/RELEASE_0378.md', 'docs/RELEASE_0379.md','docs/QA_0379.md',
+    'SIERRA_HEALTHCARE/app/static/apex.webmanifest',
+    'SIERRA_HEALTHCARE/app/modules/transfer_out/verification.py',
+    'SIERRA_HEALTHCARE/app/modules/transfer_out/verification_pdf.py',
+    'SIERRA_HEALTHCARE/app/modules/transfer_out/permanent_uploads.py',
+    'SIERRA_HEALTHCARE/app/static/js/transfer_verification.js',
+    'SIERRA_HEALTHCARE/migrations/versions/20261226_0378_checks.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261226_0378_checks.py',
     'docs/RELEASE_0377.md','docs/LAUNCHER_LICENSES.txt',
     'SIERRA_HEALTHCARE/app/modules/expired_stock/templates/expired_stock/index.html',
     'docs/RELEASE_0376.md',
@@ -292,6 +300,11 @@ REQUIRED = {
     'SIERRA_LIFE/app/modules/flow/live.py','apex_runtime/overlap.py','apex_runtime/gunicorn_worker.py','apex_runtime/notification_transport.py',
 }
 REQUIRED.update(f'{workspace}/app/{asset}' for workspace in ('SIERRA_HEALTHCARE','SIERRA_LIFE') for asset in (
+    'static/mobile/shell.css','static/mobile/shell.js','static/mobile/pocket.css',
+    'static/mobile/pocket.js','static/mobile/workflows.css','static/mobile/workflows.js',
+    'static/mobile/preferences.js','static/brand/apex-app-icon-512.png',
+    'templates/components/display.html','templates/components/web.html',
+    'templates/components/outer.html','templates/components/auth.html',
     'templates/components/topbar.html','static/js/aurora_navigation.js','static/css/aurora_navigation.css',
     'static/css/launcher_customization.css','core/navigation.py',
     'static/css/page_info.css','static/js/page_info.js','templates/components/page_info_bootstrap.html',
@@ -332,6 +345,28 @@ def files():
 
 
 def verify(folder):
+    import json
+    import struct
+    base = folder / 'SIERRA_HEALTHCARE/app/static'
+    secondary = folder / 'SIERRA_LIFE/app/static'
+    for asset in ('pocket.js', 'pocket.css', 'shell.js', 'shell.css', 'preferences.js',
+                  'workflows.js', 'workflows.css'):
+        data = (base / 'mobile' / asset).read_bytes()
+        if not data.strip() or data != (secondary / 'mobile' / asset).read_bytes():
+            raise ValueError('Mobile component missing or inconsistent in packaged workspaces.')
+    manifest = json.loads((base / 'apex.webmanifest').read_text(encoding='utf-8'))
+    for key, expected in {'name':'APEX GEN2', 'short_name':'APEX', 'id':'/',
+                          'scope':'/', 'start_url':'/', 'display':'standalone'}.items():
+        if manifest.get(key) != expected:
+            raise ValueError('Review the installed app identity and launch path.')
+    for size in (192, 512):
+        file = f'brand/apex-app-icon-{size}.png'
+        raw = (base / file).read_bytes()
+        if raw[:8].hex() != '89504e470d0a1a0a' or struct.unpack('>II', raw[16:24]) != (size,size):
+            raise ValueError('Invalid application icon.')
+        if not any(x.get('src') == '/static/'+file and x.get('sizes') == f'{size}x{size}'
+                   and x.get('type') == 'image/png' for x in manifest['icons']):
+            raise ValueError('Missing web manifest icon.')
     for asset in ('js/apex_dates_0367.js', 'css/apex_dates_0367.css'):
         if (folder/'SIERRA_HEALTHCARE/app/static'/asset).read_bytes() != (folder/'SIERRA_LIFE/app/static'/asset).read_bytes():
             raise ValueError('Both workspaces must ship the same date controls.')
@@ -346,9 +381,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0377_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0379_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0377_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0379_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

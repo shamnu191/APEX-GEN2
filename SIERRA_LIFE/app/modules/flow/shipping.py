@@ -4,7 +4,7 @@ Only extra data (pick provenance, transport, exceptions and customer replies)
 is local to Flow. Canonical Ready, dispatch and receipt rows retain ownership.
 """
 from collections import defaultdict
-from apex_runtime.documents.service import load_proof
+from apex_runtime.documents.service import load_proof, dispatch_document_required, delivery_requirements
 import os
 from uuid import uuid4
 
@@ -433,8 +433,7 @@ def _dispatch(load, po, works, data, reason):
         raise ValueError('Dispatch date must be between the Ready date and ETA.')
     if day != load.planned and not reason:
         raise ValueError('Explain the change from the planned dispatch date.')
-    if _flag('APEX_FACTORY_DISPATCH_DOCUMENT', 'false') and not files('load', load.id) and not load_proof(load.id, load.created_at, delivering=False):
-        raise ValueError('Upload the agreed shipping document before dispatch.')
+    load_proof(load.id, load.created_at, delivering=False)
     totals = {l.work_id: l.current_qty for l in active_lines}
     works = {wid: works[wid] for wid in totals}
     _validate(po, works, totals, staged=True)
@@ -542,8 +541,7 @@ def _update(load, po, works, data):
             load.transit_at = utcnow()
             label = 'In transit'
         elif action == 'delivered' and not load.delivered_at:
-            if not load_proof(load.id, load.created_at, delivering=True) and not files('load', load.id):
-                raise ValueError('Attach proof of delivery before recording it.')
+            load_proof(load.id, load.created_at, delivering=True)
             load.delivered_at = utcnow()
             label = 'Proof of delivery recorded'
         elif action == 'eta' and not (load.delivered_at or complete or load.settlement in ('PENDING','ACCEPTED')):
@@ -855,6 +853,11 @@ def shipping_prepare(po_id):
     po = _lock_po(po_id)
     load = _stage(po,request.form)
     immediate = request.form.get('action') == 'dispatch'
+    if immediate and not load.dispatch_id and dispatch_document_required(load.created_at):
+        # This path creates the load and issues it in one submit. Expose
+        # the real staged load for evidence first when its policy requires it.
+        immediate = False
+        flash('Prepared for upload. Attach the required dispatch document and confirm dispatch.', 'info')
     if immediate and not load.dispatch_id:
         if load.approval != 'APPROVED':
             raise ValueError('This customer shipment requires its existing approval before dispatch.')
@@ -909,7 +912,8 @@ def shipping_detail(load_id):
     if request.args.get('format') == 'json':
         return jsonify(ok=True, lines=list(views.values()))
     return render_template('flow/load.html', title=tr('Shipment details','تفاصيل الشحنة'),
-        load=load, po=po, works=works, views=views, today=business_today(), can_edit=can('shipping',edit=True),
+        load=load, po=po, works=works, views=views, dispatch_required=not load.dispatch_id and dispatch_document_required(load.created_at),
+        delivery_required=delivery_requirements(load.created_at) if load.dispatch_id and not load.delivered_at else [], today=business_today(), can_edit=can('shipping',edit=True),
         status=_status(load,receipts), label=_label,
         stale=load.receipt_digest and load.receipt_digest != _stamp(load,receipts),
         received=all(int(v['received'])==int(v['qty']) for v in views.values()))

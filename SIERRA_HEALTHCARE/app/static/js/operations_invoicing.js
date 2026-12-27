@@ -973,6 +973,26 @@
   function fullDetailControl(invoice) {
     return '<a id="invoiceReturnToRegister" class="btn btn-secondary iv-detail-full-view" data-invoice-return-register href="'+esc(registerURL())+'"'+(!state.detailPage?' hidden':'')+'>← Back to Invoices</a><a id="invoiceOpenFullDetail" class="btn btn-secondary iv-detail-full-view" data-invoice-full-detail="'+esc(invoice.id)+'" href="'+esc(fullDetailURL(invoice.id))+'" aria-label="Open full view of invoice '+esc(invoice.invoice_number)+'"'+(state.detailPage?' hidden':'')+'><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"/></svg><span>Full View</span></a>';
   }
+  // Read-only, permission-filtered view for touch devices, also used on layout
+  // changes with an already open record. No requests or second invoice store.
+  const detailHost=$('invoiceDetail');
+  detailHost.apexInvoiceSummary=()=>{
+    const r=state.invoice;
+    if(!r||String(r.id)!==detailHost.querySelector('#invoiceDocuments')?.dataset.invoice)return null;
+    const orders=new Map();
+    if(r.sales_register)for(const line of r.lines){
+      if(!line.operations_order_id||!line.po_number||!BigInt(r.fully_cancelled?line.pre_cancellation_qty:quantity(line,'effective_qty')))continue;
+      const url=new URL(r.sales_register,location.origin);
+      url.searchParams.set('po_id',line.operations_order_id);
+      url.searchParams.set('via_invoice',r.id);
+      url.searchParams.set('via_po',line.operations_order_id);
+      orders.set(line.operations_order_id,{href:url.href,number:line.po_number});
+    }
+    const visible=!permissions().money_hidden;
+    return {payment:paymentLabel(r),paymentKey:r.payment_status,
+      net:visible&&r.net_subtotal!=null?money(r.net_subtotal):null,
+      vat:visible&&r.vat_total!=null?money(r.vat_total):null,orders:[...orders.values()]};
+  };
   function renderDetail({watch=true}={}) {
     const r=state.invoice;if(!r)return;const p=permissions(),info=r.info||{},isDirect=directInvoice(r);
     const originalRows=r.lines.filter(line=>!line.created_amendment_id),revisedRows=r.lines.filter(line=>BigInt(quantity(line,'pre_cancellation_qty'))>0n),currentRows=r.lines.filter(line=>BigInt(quantity(line,'effective_qty'))>0n);
@@ -1071,6 +1091,7 @@
     setWorkflowEditing(state.workflowEditing);updateAmendmentAction(state.invoice);window.ApexBusinessDates?.mount($('invoiceStatusSection'));
     replaceStatusPart('invoiceReceipt',receiptHTML(state.invoice));replaceStatusPart('invoiceNextAction',nextActionHTML(state.invoice));replaceStatusPart('invoiceActivityHistory',historyHTML(state.invoice));if($('invoiceActivityHistory'))$('invoiceActivityHistory').open=historyOpen;
     window.ApexInvoiceDocuments?.confirmed(state.invoice);
+    detailHost.dispatchEvent(new Event('apex:invoice-summary'));
     mountLifecycle(state.invoice);if(draft.stage){const stage=$('invoiceLifecycle')?.querySelector('[data-stage="'+draft.stage+'"]');if(stage?.getAttribute('aria-expanded')!=='true')stage?.click();}
     applyListingResults(result);state.outsideView=result.listing?.matches===false;
     if(state.outsideView)showOutsideViewNote();else $('invoiceOutsideViewNote')?.remove();

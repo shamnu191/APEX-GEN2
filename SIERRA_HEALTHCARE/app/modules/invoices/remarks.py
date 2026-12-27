@@ -41,6 +41,12 @@ def clean_text(value):
     return text
 
 
+def excel_parts(value):
+    # Only the workbook treats an ASCII comma as a delimiter. Validate each
+    # resulting remark independently and retain its internal whitespace.
+    return [clean_text(part) for part in str(value or '').split(',') if part.strip()]
+
+
 def authorized_invoice(user, invoice_id, *, lock=False):
     from .operations_services import integer, require_permission
     from .register_queries import authorized_ids

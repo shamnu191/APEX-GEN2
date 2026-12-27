@@ -56,6 +56,7 @@ def build_preview(raw_rows, user, *, options, include_money, lock, business_prev
         return result
     groups = result['_plan']['groups']
     display = {row['excel_row']: row for row in result['rows']}
+    occurrences = defaultdict(list)
     notes_by_norm, rows_by_norm = defaultdict(dict), defaultdict(list)
     for raw in raw_rows:
         number = raw['excel_row']
@@ -75,8 +76,10 @@ def build_preview(raw_rows, user, *, options, include_money, lock, business_prev
         value = raw.get('remarks')
         if value not in (None, ''):
             try:
-                value = remarks.clean_text(value)
-                notes_by_norm[norm].setdefault(remarks.text_hash(value), value)
+                for part in remarks.excel_parts(value):
+                    digest = remarks.text_hash(part)
+                    notes_by_norm[norm].setdefault(digest, part)
+                    occurrences[number].append(digest)
             except InvoiceValidationError as exc:
                 _issue(result, display[number], raw, str(exc))
     targets = {norm: group.get('invoice') for norm, group in groups.items()}
@@ -109,30 +112,32 @@ def build_preview(raw_rows, user, *, options, include_money, lock, business_prev
                 if raw_by_row[number].get('_remarks_only') or raw_by_row[number].get('remarks'):
                     _issue(result, display[number], raw_by_row[number], 'Invoice was not found in your complete authorized scope. Remarks-only rows require an existing Invoice Number.')
             continue
-        if notes_by_norm.get(norm) and not perms.get('remarks'):
-            for number in row_numbers:
-                if raw_by_row[number].get('remarks'):
-                    _issue(result, display[number], raw_by_row[number], 'Invoice Remarks edit permission is required to import remarks.')
-            continue
         distinct = notes_by_norm.get(norm, {})
         pending = {digest: value for digest, value in distinct.items()
                    if invoice is None or (int(invoice.id), digest) not in existing}
+        ignored = sum(len(occurrences[n]) for n in row_numbers) - len(pending)
         plans[norm] = {'invoice': invoice, 'texts': list(pending.values()), 'rows': row_numbers,
             'number': (invoice.invoice_number if invoice else groups[norm]['number']),
-            'new_count': len(pending), 'duplicate_count': len(distinct) - len(pending)}
-        new_count += len(pending); duplicate_count += len(distinct) - len(pending)
+            'distinct': list(distinct.values()), 'new_count': len(pending), 'duplicate_count': ignored}
+        new_count += len(pending)
+        duplicate_count += ignored
+        seen = set()
         for number in row_numbers:
-            row = display[number]; raw = raw_by_row[number]
+            row = display[number]
             row['invoice_id'] = str(invoice.id) if invoice else None
-            if raw.get('remarks'):
-                digest = remarks.text_hash(raw['remarks'])
-                is_new = digest in pending
-                row['remark_action'] = 'Add new invoice remark' if is_new else 'Already recorded — preserved, including edits or deletion'
-                if is_new and row.get('action_key') == 'unchanged':
-                    row.update(action='Add invoice remark', action_key='update')
-                row['warnings'].append(row['remark_action'])
+            values = occurrences[number]
+            if not values:
+                continue
+            fresh = len((set(values) - seen).intersection(pending))
+            seen.update(values)
+            if fresh and not perms.get('remarks'):
+                _issue(result, row, raw_by_row[number], 'Invoice Remarks edit permission is required to import remarks.')
+            row['remark_action'] = f'Remarks · {fresh} new · {len(values)-fresh} ignored'
+            if fresh and row.get('action_key') == 'unchanged':
+                row.update(action='Add invoice remarks', action_key='update')
+            row['warnings'].append(row['remark_action'])
         states.append({'invoice': norm, 'id': str(invoice.id) if invoice else None,
-            'texts': sorted(distinct), 'new': sorted(pending)})
+                       'texts': list(distinct.values()), 'new': list(pending), 'ignored': ignored})
         if norm in groups:
             groups[norm]['remarks_changed'] = bool(pending)
             groups[norm]['remarks_count'] = len(pending)
@@ -179,6 +184,8 @@ def apply_preview(result, user, *, upload_reference, business_apply):
             entries.append((invoice, plan['texts']))
     added = remarks.append_upload(user, entries, upload_reference=upload_reference,
         import_batch_id=int(answer['upload_id'])) if entries else 0
+    if added != result['summary']['new_remarks']:
+        raise InvoiceValidationError('Invoice remarks changed. Upload & Compare again before confirming.')
     answer.update(invoice_count=result['invoice_count'], invoice_ids=sorted(ids, key=int), remarks_added=added)
     audit = db.session.get(AuditEvent, int(answer['upload_id']))
     audit.event_metadata = {**(audit.event_metadata or {}), 'invoice_ids': answer['invoice_ids'], 'remarks_added': added}

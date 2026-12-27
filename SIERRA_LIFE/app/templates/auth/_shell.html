@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   {% include 'components/loading_theme.html' %}
-  {% include 'components/app_icons.html' %}<meta name="viewport" content="width=device-width, initial-scale=1">
+  {% include 'components/app_icons.html' %}<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   {% include 'components/quick_modules_bootstrap.html' %}
   {% include 'workspaces/_switch_bootstrap.html' %}
@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/workspace_switch.css') }}?v=0128">
 <link rel="stylesheet" href="{{url_for('static',filename='css/appearance_0347.css')}}">
 {% if not current_user.is_authenticated %}<script>if(matchMedia('(prefers-color-scheme: dark)').matches)document.documentElement.dataset.theme='dark'</script>{% endif %}
+{% include 'components/auth.html' %}
 </head>
 <body class="login-page aurora-auth" id="apexAuthScreen" data-auth-screen="{% block auth_screen %}login{% endblock %}" data-workspace-user-id="" data-workspace="">
   <div class="login-backdrop"></div>

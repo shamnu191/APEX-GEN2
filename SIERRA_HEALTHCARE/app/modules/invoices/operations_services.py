@@ -1015,6 +1015,10 @@ def detail_data(user,invoice_id,sublist='all'):
     revised_order_ids=sorted({line.operations_order_id for line in lines
         if int(line.invoice_qty)+int(line.amendment_qty_delta)>0 and line.operations_order_id is not None})
     revised_po_numbers=[order_numbers[identity] for identity in revised_order_ids if order_numbers.get(identity)]
+    # Match the header basis, including amendments and the original pre-cancellation
+    # amounts for fully cancelled records. Never infer VAT on an unknown tax snapshot.
+    net_total=Decimal(0) if money else None
+    cancelled=card['cancellation_status']=='FULL'
     line_rows=[]
     for line in lines:
         before_qty=max(0,int(line.invoice_qty)+int(line.amendment_qty_delta))
@@ -1023,6 +1027,13 @@ def detail_data(user,invoice_id,sublist='all'):
         else:
             before_net=(Decimal(before_qty)*Decimal(line.net_unit_price)).quantize(MONEY,rounding=ROUND_HALF_UP)
             before_value=before_net+(before_net*Decimal(line.vat_rate)/100).quantize(MONEY,rounding=ROUND_HALF_UP)
+        if net_total is not None and (before_qty if cancelled else line.effective_qty):
+            if line.financial_review_required:
+                net_total=None
+            elif cancelled or before_qty == line.effective_qty:
+                net_total+=before_net
+            else:
+                net_total+=(Decimal(line.effective_qty)*Decimal(line.net_unit_price)).quantize(MONEY,rounding=ROUND_HALF_UP)
         line_rows.append({'id':str(line.id),'line_ref':line.line_ref,
             'created_amendment_id':str(line.created_amendment_id) if line.created_amendment_id else None,
             'replaces_invoice_line_id':str(line.replaces_invoice_line_id) if line.replaces_invoice_line_id else None,
@@ -1101,6 +1112,9 @@ def detail_data(user,invoice_id,sublist='all'):
     transfer_allowed = bool(invoice.status == 'ACTIVE' and row['total_qty'] > 0 and
         delivery_permissions.view and delivery_permissions.edit and module_permissions(user, 'transfer_out').edit)
     outcome.update(version=int(invoice.workflow_version),issued_value=card['issued_value'],effective_value=card['invoice_value'],total_value=card['invoice_value'],
+        net_subtotal=_money(net_total) if net_total is not None else None,
+        vat_total=_money(Decimal(card['pre_cancellation_value' if cancelled else 'invoice_value'])-net_total) if net_total is not None else None,
+        sales_register=url_for('operations.order_tracking') if order_ids and module_permissions(user,'operations_order_tracking').view else None,
         amendment_allowed=bool(perms['amend'] and not amendment_reason),amendment_blocked_reason=amendment_reason,
         transfer_out_allowed=transfer_allowed,
         transfer_out_url=url_for('customer_delivery.prepare', invoice_id=invoice_id) if transfer_allowed else None,

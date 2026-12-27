@@ -166,6 +166,15 @@ def selected_line_page(args, user, order_id, *, page_key='item_page'):
     from SIERRA_HEALTHCARE.app.core.pagination import Page
     from .line_ordering import po_line_ordering
     membership,_ = line_statement(args,user=user,order_ids=[order_id],include_sort=False)
+    # Narrow this one order's authorized line set before counting and paging.
+    # A search must never leak into a different card, register, export or total.
+    if request.args.get('line_for') == str(order_id):
+        term=request.args.get('line_find','').strip()[:120]
+        if term:
+            from sqlalchemy import or_
+            membership=membership.where(or_(*(column.icontains(term,autoescape=True) for column in (
+                Line.line_number,Line.item_code,Line.product_description,
+                Item.item_code,Item.item_name,Item.nupco_code))))
     ids = membership.with_only_columns(Line.id).order_by(None)
     total = int(db.session.scalar(select(func.count()).select_from(ids.subquery())) or 0)
     size = 10

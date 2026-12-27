@@ -1160,6 +1160,13 @@
     const stats = [['Selected Requested Items',String(selectedLines().length),''],['Original Requested Qty',fmt(originalTotal),''],['Actual Delivery Qty',fmt(physical),''],['Covered Qty',fmt(covered),'is-covered'],['Uncovered Qty',fmt(max(0n,originalTotal-covered)),'is-uncovered']];
     const validation=preparationProblems(), allPrepared = validation.length===0;
     stage.innerHTML = `<div class="sr-panel-body">${header(directMode?'Review & Confirm Transfer Out':'Review & Send',directMode?'Review the connected documents, coverage and actual stock before confirming delivery.':'Review each proposed product and its batches before sending the Warehouse response.')}${validation.length?`<div class="sr-info" role="alert"><strong>Review these selections before sending</strong>${validation.map(error=>`<p>${esc(error)}</p>`).join('')}</div>`:''}${changedSelectionsMarkup(false)}<div class="sr-stats sr-review-stats">${stats.map(([label,value,cls])=>`<div class="sr-stat ${cls}"><small>${label}</small><strong>${value}</strong></div>`).join('')}</div>${reviewTimingMarkup()}${table('review',reviewRows(plans,'review',true),'sr-review-table','Final Warehouse response review')}<label class="sr-field sr-remarks"><span>${directMode?'Delivery Remarks':'Warehouse Reply Remarks'}</span><textarea id="srWarehouseRemarks" maxlength="2000" rows="3" placeholder="Add any applicable Warehouse remarks">${esc(state.warehouseRemarks)}</textarea></label></div>${foot(`<span class="sr-footer-note">Review the items, quantities and confirmed delivery timing.</span>${button('summary-pdf',state.pdfBusy?'Generating PDF…':'Summary PDF','secondary',`id="srSummaryPdf"${state.busy||state.pdfBusy||!allPrepared||!plans.length?' disabled':''}`)}${button('send-response',state.busy ? (directMode?'Confirming…':'Sending…') : (directMode?'Confirm Transfer Out':'Send Warehouse Response'),'primary',`id="srSendResponse"${state.busy || state.pdfBusy || !allPrepared || !plans.length ? ' disabled' : ''}`)}`)}`;
+    if(directMode && !uncertainDelivery && !state.busy && !state.pdfBusy && allPrepared && plans.length){
+      const panel=document.createElement('section');
+      panel.id='srTransferVerification';
+      panel.setAttribute('aria-live','polite');
+      stage.querySelector('.sr-panel-body').append(panel);
+      window.ApexTransferVerification?.review(panel,stage.querySelector('#srSendResponse'),directPayload());
+    }
     if(uncertainDelivery){
       const check=stage.querySelector('[data-action="send-response"]');
       if(check)check.textContent='Check confirmation status';
@@ -1388,7 +1395,13 @@
   async function sendResponse() {
     if (state.busy || state.pdfBusy || state.step !== 4 || !state.prepared.size) return;
     const errors=preparationProblems();if(errors.length){message(errors.join('\n'),true);return;}
-    const content = payload(), serialized = JSON.stringify(content);
+    const content = payload();
+    if(directMode && !uncertainDelivery){
+      const send=stage.querySelector('#srSendResponse');
+      if(!send||send.disabled)return;
+      if(send.dataset.verificationKey)content.verification_key=send.dataset.verificationKey;
+    }
+    const serialized = JSON.stringify(content);
     if (serialized !== state.lastPayload) {state.lastPayload = serialized;state.submissionKey = uuid();}
     content.submission_key = state.submissionKey;
     if(directMode)content.request_key=state.submissionKey;

@@ -58,6 +58,7 @@
       <div class="modal-error" id="troViewError" hidden></div>
       <div class="modal-loading" id="troViewLoading" hidden><span class="loading-ring"></span><span>Loading Transfer Out…</span></div>
       <div id="troViewContent" hidden>
+        {% if current_user.is_authenticated %}<section id="transferVerificationHistory" class="ev-panel" hidden></section>{% endif %}
         <section class="detail-section"><div class="detail-section-heading"><span>01</span><div><strong>Transfer Summary</strong><small>Confirmed physical warehouse stock-out</small></div></div><div class="system-detail-grid">
           <div class="system-detail"><span>Status</span><strong><span class="status-badge active" id="troViewStatus">Confirmed</span></strong></div>
           <div class="system-detail" id="troViewTypeField"><span>Type</span><strong><span class="status-badge active" id="troViewType">Normal</span></strong></div>

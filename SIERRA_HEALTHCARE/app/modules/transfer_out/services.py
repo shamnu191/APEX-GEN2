@@ -447,6 +447,7 @@ def confirm_transfer_out(
     _holding_sources: dict[int, int] | None = None,
     _customer_delivery=None,
     _internal_destination_id=None,
+    verification_key=None,
 ) -> TransferOut:
     destination_type_clean = _clean_text(destination_type, "Destination Type", required=True, max_length=32)
     if destination_type_clean not in DESTINATION_TYPES:
@@ -481,6 +482,12 @@ def confirm_transfer_out(
         destination_name_clean = warehouse.warehouse_code
 
     try:
+        from ...core.models import User
+        from . import verification
+        claim = verification.claim_manual(actor_id, verification_key, destination_type_clean,
+                _internal_destination_id, destination_name_clean, external_reference_clean, transfer_date_value, parsed) if verification_key else None
+        if claim and claim.transfer_id:
+            return verification._transfer(db.session.get(User, actor_id), claim.transfer_id)
         source_type_clean = str(source_type or "Manual").strip()
         if source_type_clean not in {"Manual", "Invoice", "Internal Transfer", "Return", "Other", "Customer Delivery", "Delivery Note"}:
             raise TransferOutValidationError("Transfer Out Source Type is invalid.")
@@ -493,6 +500,7 @@ def confirm_transfer_out(
             _load_and_lock_sources(parsed, transfer_date=transfer_date_value, allow_expired=special_destination, _holding_sources=_holding_sources,
                 _booked_sources=dict(parsed) if _customer_delivery is not None and (_customer_delivery.context.get("bookings") or _customer_delivery.context.get("request")) else None)
         )
+        claim = verification.check(claim, _customer_delivery, normalized, destination_name_clean or destination_type_clean, transfer_date_value)
         confirmed_total = sum(int(row.quantity) for row in normalized)
         if invoice_source:
             requested = {}
@@ -683,10 +691,12 @@ def confirm_transfer_out(
                 "total_quantity": confirmed_total,
                 "line_count": len(normalized),
                 "lines": audit_lines,
+                "verification_id": str(claim.id) if claim else None,
             },
             actor_id=actor_id,
         )
         db.session.flush()
+        verification.bind(claim, transfer)
         item_codes = [str(row.get("item_code") or "").strip() for row in audit_lines if str(row.get("item_code") or "").strip()]
         item_summary = ", ".join(dict.fromkeys(item_codes))
         transfer_message = f"{transfer.transfer_ref} has been confirmed" + (f" for Item {item_summary}" if item_summary else "") + f". Quantity: {confirmed_total:,} pcs."

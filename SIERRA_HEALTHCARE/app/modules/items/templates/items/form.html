@@ -31,10 +31,12 @@
         {% from 'items/_factory_order_uom.html' import unit_field %}
         {{ unit_field('factoryOrderUom', 'field') }}
         <section class="field field-wide ev-panel" id="newProductDocuments">
-          <strong>Product attachments · Optional</strong>
-          <small>Files upload after the item is saved. You can also attach them in Item Details.</small>
+          <strong>Product attachments</strong>
+          <small>Files upload after saving the item. Required files must be verified for Confirm documents in Item Details.</small>
           {% for key,title in [('photo','Product Photo'),('label','Product Label'),('sfda','Product SFDA')] %}
-          <label class="ev-row"><span>{{ title }}</span><input type="file" id="newProduct-{{key}}" data-product-file="{{key}}" accept="{{ '.jpg,.jpeg,.png' if key=='photo' else '.jpg,.jpeg,.png,.pdf' }}"></label>
+          {% if key in product_files %}
+          <label class="ev-row"><span>{{ title }}{{ ' *' if product_files[key].required }}</span><input type="file" id="newProduct-{{key}}" data-product-file="{{key}}" accept="{% for fmt in product_files[key].formats if key!='photo' or fmt!='pdf' %}{{ ',' if not loop.first }}.{{fmt}}{% endfor %}"></label>
+          {% endif %}
           {% endfor %}
         </section>
       </div>

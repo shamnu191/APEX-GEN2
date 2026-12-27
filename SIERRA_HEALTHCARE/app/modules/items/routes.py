@@ -289,7 +289,16 @@ def add_item():
         from flask import get_flashed_messages
         errors=get_flashed_messages(category_filter=['error'])
         return jsonify(ok=False,message=' '.join([*errors,*[x for messages in form.errors.values() for x in messages]]) or 'Check the item fields.'),400
-    return render_template("items/form.html", form=form, item=None, supplier_lookup_url=url_for("items.lookup_suppliers"))
+    from apex_runtime.documents.service import lock_requirements, allow, now
+    from apex_runtime.documents.registry import applicable, Owner
+    from apex_runtime.documents.settings import Actor
+    actor = Actor('healthcare',current_user.id,bool(current_user.is_admin))
+    rules,_ = lock_requirements('products', lock=False)
+    product_files = {r['field']:dict(required=applicable(r, now()),formats=r['policy']['formats'])
+                     for r in rules if r['enabled'] and all(
+                         allow(action,actor,Owner('new',True),r['policy']) for action in ('view','upload'))}
+    return render_template("items/form.html", form=form, item=None, product_files=product_files,
+                           supplier_lookup_url=url_for("items.lookup_suppliers"))
 
 
 @bp.get("/<int:item_id>/details")

@@ -5,6 +5,10 @@
 <div class="profile-page-intro">
   <div><p class="eyebrow">ACCOUNT</p><h2>My Profile</h2><p>Manage your account information, preferences and connected services.</p></div>
 </div>
+<section class="panel profile-section-card" aria-label="Device preferences" style="margin-bottom:12px">
+  <div id="apexDevicePreferences"></div>
+  <script>window.ApexDisplay?.mount(document.getElementById('apexDevicePreferences'))</script>
+</section>
 <div class="profile-page-grid">
   <section class="panel profile-section-card" aria-labelledby="profileAccountHeading">
     <div class="profile-section-head"><div><p class="eyebrow">ACCOUNT INFORMATION</p><h3 id="profileAccountHeading">Account</h3></div><span class="status-badge {{ 'active' if account_status == 'Active' else 'inactive' }}">{{ account_status }}</span></div>

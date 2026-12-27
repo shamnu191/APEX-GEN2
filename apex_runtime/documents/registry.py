@@ -61,6 +61,9 @@ class Owner:
     def permits_type(self,field,choice):
         return True
 
+    def applies_at_confirmation(self,field,choice):
+        return self.permits_type(field,choice)
+
     def permits_upload(self,field,choice):
         return True
 
@@ -211,7 +214,15 @@ def reconcile(c,workspace,*,revision=None,spec=None):
         for k,title,generic,choices in fields:
             fid=upsert('fields',mid,k,title=title,generic=generic)
             for choice,caption in choices:
-                upsert('types',fid,choice,title=caption)
+                new_issue = key=='physical' and k=='issue_damage' and ('types',fid,choice) not in previous
+                tid=upsert('types',fid,choice,title=caption)
+                if new_issue:
+                    c.execute(text("""UPDATE apex_doc_types n SET
+                        enabled=o.enabled,folder=o.folder,path=o.path,drive=o.drive,
+                        policy=o.policy,required_since=o.required_since
+                        FROM apex_doc_types o JOIN apex_doc_fields f ON o.field_id=f.id
+                        WHERE f.module_id=:mid AND f.code='damage' AND o.code='file' AND n.id=:tid"""),
+                        dict(mid=mid,tid=tid))
     for key,row in previous.items():
         kind=key[0]
         if key not in seen and row['registered'] and not row.get('custom'):
@@ -262,7 +273,8 @@ def diagnostics(workspace,c=None):
 
 def applicable(row,created):
     since=row.get('required_since')
-    if not since or not created:
+    if not (row.get('enabled') and row.get('policy', {}).get('required') and
+            row.get('effective', True) and since and created):
         return False
     if created.tzinfo is None:
         created=created.replace(tzinfo=timezone.utc)

@@ -28,6 +28,15 @@ def register(app, workspace):
                      "Use a valid settings or confirmation request.",400)
             required(isinstance(request.get_json(silent=True),dict),"Invalid request.",400)
 
+    if workspace=='healthcare':
+        @bp.get('/receipt-policy')
+        def receipt_policy():
+            from SIERRA_HEALTHCARE.app.modules.warehouse_receipts.evidence import policy
+            from SIERRA_HEALTHCARE.app.modules.damage_samples.services import grants
+            from SIERRA_HEALTHCARE.app.core.security import module_permissions
+            required(module_permissions(current_user,'warehouse_receipt').view or grants(current_user)['view'])
+            return jsonify(policy(current_user))
+
     @bp.after_request
     def secure(response):
         if request.endpoint=='documents.static' and response.status_code==200:

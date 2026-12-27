@@ -283,7 +283,8 @@ def review(data):
         groups.append(dict(work_id=str(wid),po_id=first['po_id'],reference=first['reference'],item_id=first['item_id'],
             item_name=first['item_name'],item_code=first['item_code'],uom=first['uom'],limit_qty=str(limit),
             requested_qty=str(left) if requested else None,choices=choices,picks=proposed))
-    return dict(ok=True,request_key=uuid4().hex,groups=groups,choices_truncated=truncated,
+    from apex_runtime.documents.service import dispatch_document_required, now
+    return dict(ok=True,requires_dispatch_file=dispatch_document_required(now()),request_key=uuid4().hex,groups=groups,choices_truncated=truncated,
         request=dict(id=str(requested.id),source_id=str(requested.source_id),reference=requested.source_reference or f'#{requested.source_id}',
                      requested=str(requested.qty),remaining=str(left)) if requested else None)
 
@@ -334,6 +335,13 @@ def _release_prepared(selected, records, operation, pos):
 
 
 def _result(operation, loads, *, replay=False):
+    if any(not load.dispatch_id for load in loads):
+        return dict(ok=True, committed=True, prepared=True, confirmation_id=str(operation.id), replayed=replay,
+            loads=[dict(id=str(load.id),reference=load.ready.ready_ref,
+                   url=url_for('flow.shipping_detail',load_id=load.id)) for load in loads],
+            url=url_for('flow.shipping_detail',load_id=loads[0].id),
+            message=tr('Prepared for upload. Open each shipment, attach the dispatch document and confirm dispatch.',
+                       'تم التجهيز. افتح كل شحنة وأرفق مستند الإرسال ثم أكد الإرسال.'))
     from .shipping import dispatch_summaries
     summaries=dispatch_summaries(loads) if replay else {}
     return dict(ok=True,committed=True,confirmation_id=str(operation.id),replayed=replay,
@@ -362,7 +370,7 @@ def confirm(data):
         if operation.actor_id!=current_user.id or operation.payload_sha256!=digest:
             raise ValueError('This confirmation identity belongs to a different dispatch. Reopen the current selection.')
         loads = list(db.session.scalars(shipping._loads().where(Load.confirmation_id==operation.id).order_by(Load.id)))
-        if not loads or any(not load.dispatch_id or not shipping.load_visible(load.id) for load in loads):
+        if not loads or any(not shipping.load_visible(load.id) for load in loads):
             raise ValueError('The saved dispatch is outside your current authorized scope. Review the Dispatched register.')
         return _result(operation,loads,replay=True)
     keys = {r['source_key'] for r in selected}
@@ -441,10 +449,19 @@ def confirm(data):
                 after=dict(source_pick=str(plan['pick'].id),target_pick=str(targets[row['allocation_id']].id),
                     qty=str(plan['qty']),confirmation=str(operation.id)),work_id=plan['line'].work_id)
         db.session.flush()
+        loads.append(load)
+    # A required pre-dispatch upload needs the permanent load owner. Keep
+    # the ordinary staged reservations until the existing detail action.
+    if shipping.dispatch_document_required(max(x.created_at for x in loads)):
+        audit('Prepared for dispatch documents',operation,after={'load_ids':[str(x.id) for x in loads]})
+        response = _result(operation,loads)
+        g.flow_dispatch_commit_started = True
+        db.session.commit()
+        return response
+    for po_id,load in zip(po_ids,loads):
         shipping._dispatch(load,pos[po_id],shipping._works(pos[po_id],[line.work_id for line in load.lines]),
                            {'dispatch_date':day},'')
         shipping._log(load,'Shipment dispatched from compact confirmation')
-        loads.append(load)
     response = _result(operation,loads)
     audit('Dispatch confirmation completed',operation,
         after={'load_ids':[str(load.id) for load in loads],'source_keys':sorted(keys),'qty':str(sum(totals.values()))})

@@ -151,7 +151,7 @@
       <input type="hidden" name="approver_id" value="{{ approver.id }}">
       <span class="wf-note">Stock remains unchanged until approval.</span>
       {% endif %}
-      <button type="submit" id="ds-confirm" {% if params.kind=="DAMAGE" %}disabled{% endif %} class="btn btn-primary">{{ 'Confirm Damage' if params.kind=='DAMAGE' else 'Submit for Approval' }}</button>
+      <button type="submit" id="ds-confirm" class="btn btn-primary">{{ 'Confirm Damage' if params.kind=='DAMAGE' else 'Submit for Approval' }}</button>
       <button type="submit" name="edit" id="ds-edit" value="1" class="btn btn-secondary">Edit</button>
     </form>
   {% elif mode=='detail' %}

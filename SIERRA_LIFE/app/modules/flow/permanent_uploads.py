@@ -51,4 +51,4 @@ def evidence():
 
 DOCUMENTS = (Module('work','Sales Orders','flow_work',order,evidence()),
              Module('requirement','Material Requirements','flow_requirement',requirement,evidence()),
-             Module('load','Dispatches','flow_load',shipment,evidence(),'Record delivery'))
+             Module('load','Dispatches','flow_load',shipment,(*evidence(),Field('dispatch','Dispatch document')),'Record delivery'))

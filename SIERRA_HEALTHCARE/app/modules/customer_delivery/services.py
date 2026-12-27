@@ -1105,6 +1105,8 @@ def confirm_delivery(user,payload,commit=False,_holding_sources=None,_physical_l
     prepared=_prepare_delivery(user,payload,lock=True,physical_override=_physical_lines)
     if _physical_lines is not None and prepared['stock']!={int(i):int(q) for i,q in _physical_lines.items()}:
         raise CustomerDeliveryError('Source authorization must match the exact selected Holding physical quantities.')
+    from ..transfer_out.verification import customer_claim
+    customer_claim(user, payload.get('verification_key'), prepared)
     context=prepared['context'];transfers=[];shipments=[]
     if prepared['celiac_event']:
         # All physical owners in one confirmed action share a dated event.

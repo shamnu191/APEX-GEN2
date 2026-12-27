@@ -1,0 +1,365 @@
+@media screen { @layer apexTouch {
+/* 0379 • preserve a single accessible set of record controls across layouts.
+   A mobile presentation never overrides the register's chosen column visibility. */
+html:not([data-apex-layout=phone],[data-apex-layout=tablet]) .mwf-controls{display:none!important}
+html:is([data-apex-layout=phone],[data-apex-layout=tablet]) {
+  --mwf-ink:#10264a;--mwf-muted:#526680;--mwf-teal:#007867;--mwf-mint:#dff7ef;--mwf-paper:#fff;
+  --mwf-soft:#f3f7fb;--mwf-line:#dee7f1;--mwf-purple:#7041d6;--mwf-lilac:#efeafd;--mwf-focus:#008873;
+  --mwf-lift:0 3px 9px #152c4a08;
+}
+html:is([data-apex-layout=phone],[data-apex-layout=tablet]):is([data-theme="dark"],.dark) {
+  --mwf-ink:#edf3fe;--mwf-muted:#bbcee7;--mwf-teal:#7be5c8;--mwf-mint:#12413d;--mwf-paper:#14263a;
+  --mwf-soft:#1b3349;--mwf-line:#344c63;--mwf-purple:#c3afff;--mwf-lilac:#372e53;--mwf-focus:#80ffe0;
+}
+html:is([data-apex-layout=phone],[data-apex-layout=tablet]) body {
+  & #apexMainContent .aw-index .apex-queue-order select {width:116px!important;max-width:100%!important}
+  & .mwf-controls {min-width:0;color:var(--mwf-ink);font-size:14px;line-height:1.4}
+  & .mwf-btn {display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:44px;padding:6px 12px;
+    background:var(--mwf-soft);color:var(--mwf-teal);font:inherit;font-weight:700;font-size:13px;text-decoration:none;cursor:pointer;
+    border:1px solid var(--mwf-line);border-radius:12px;white-space:normal;overflow-wrap:anywhere;touch-action:manipulation}
+  & .mwf-btn:focus-visible {outline:2px solid var(--mwf-focus);outline-offset:1px}
+  & .mwf-btn:active {background:var(--mwf-mint)}
+  & .mwf-btn:disabled {opacity:.5;cursor:auto}
+  & .mwf-totals,& .mwf-metrics,& .mwf-lines {display:flex;align-items:stretch;padding:10px 0;width:100%;gap:8px}
+  & .mwf-totals {border-block-start:1px solid var(--mwf-line)}
+  & .mwf-stat {flex:1 1 0;min-width:0;display:grid;gap:3px;align-content:start;overflow-wrap:anywhere}
+  & .mwf-stat+.mwf-stat {border-inline-start:1px solid var(--mwf-line);padding-inline-start:8px}
+  & .mwf-stat small {font-size:12px!important;color:var(--mwf-muted)!important;white-space:normal!important;line-height:1.4}
+  & .mwf-stat strong {font-size:16px;font-variant-numeric:tabular-nums;line-height:1.3;color:var(--mwf-ink)}
+  & .mwf-totals .mwf-stat:last-child strong,& .mwf-metrics .mwf-stat:last-child strong {color:var(--mwf-teal)}
+  & .mwf-date {color:var(--mwf-muted);margin-inline-end:12px}
+  & .mwf-classification {display:flex;width:100%;justify-content:space-between;gap:8px;color:var(--mwf-teal);font-size:12px;font-weight:750}
+  & .mwf-classification span:last-child {text-align:end;color:var(--mwf-muted);font-weight:550}
+  & .mwf-disclose {width:100%;justify-content:space-between;margin-block:8px;text-align:start;color:var(--mwf-ink)}
+  & .mwf-disclose::after {content:"";border-inline-end:2px solid currentColor;border-block-end:2px solid currentColor;transform:rotate(45deg);width:7px;height:7px;margin-inline:4px}
+  & .mwf-disclose:dir(rtl)::after {transform:rotate(-45deg)}
+  & .mwf-disclose[aria-expanded=true]::after {transform:rotate(225deg)}
+  & .mwf-disclose[aria-expanded=true]:dir(rtl)::after {transform:rotate(-225deg)}
+  & .mwf-disclose[aria-expanded=false]+.aw-facts {display:none!important}
+  & .mwf-find {display:flex;gap:8px;align-items:center;margin:7px 0 10px}
+  & .mwf-find input.mwf-query {font-size:16px;min-width:0;flex:1 1 0;min-height:44px;padding-inline:11px;border-radius:12px;
+    border:1px solid var(--mwf-line);background:var(--mwf-paper);color:var(--mwf-ink)}
+  & .mwf-find button {min-width:64px;background:var(--mwf-mint);border-color:transparent}
+  & .mwf-lines {align-items:center;justify-content:space-between;padding:8px 0 0;border:0;line-height:1.2}
+  & .mwf-lines span {font-size:13px;overflow-wrap:anywhere;font-weight:700}
+  & #opsDetailModal.opd-editing .mwf-lines {display:none}
+  & .mwf-lines[aria-busy=true] {opacity:.55}
+  & .mwf-jump,& .mwf-refs {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-block:6px}
+  & .mwf-jump .mwf-btn {flex:1 1 auto;font-size:13px;padding-inline:6px;border:0}
+  & .mwf-refs .mwf-btn {border:0;background:var(--mwf-mint)}
+  & .mwf-invoice {margin:0 0 10px}
+  & :is(#invoiceItems,#invoiceStatusSection,#invoiceRemarks,.iv-detail-title){scroll-margin-block:12px}
+  & #invoiceWorkspace .iv-navigation {display:flex;flex-flow:row nowrap!important;overflow-x:auto;max-width:100%;scroll-snap-type:x proximity;gap:7px}
+  & #invoiceWorkspace .iv-navigation > * {flex:0 0 auto;min-height:44px;scroll-snap-align:start}
+  & #invoiceWorkspace .iv-record {max-width:100%!important;min-width:0!important;width:100%!important;min-height:88px!important;height:auto!important;
+    padding:12px!important;display:grid;row-gap:7px;border-radius:15px!important;text-align:start;border:1px solid var(--mwf-line);
+    background:var(--mwf-paper);color:var(--mwf-ink);box-shadow:var(--mwf-lift)}
+  & #invoiceWorkspace .iv-record.active {box-shadow:inset 3px 0 var(--mwf-teal);border-color:var(--mwf-teal)}
+  & #invoiceWorkspace .iv-record .iv-record-row {min-width:0!important;display:flex!important;gap:6px!important;flex-wrap:wrap;justify-content:space-between}
+  & #invoiceWorkspace .iv-record .iv-record-reference {font-size:16px!important;color:var(--mwf-purple)}
+  & #invoiceWorkspace .iv-record .iv-record-value {font-variant-numeric:tabular-nums;color:var(--mwf-ink);font-size:14px!important}
+  & #invoiceWorkspace .iv-record :is(.iv-record-reference,.iv-record-value,.iv-card-value,.iv-badge) {
+    white-space:normal!important;overflow-wrap:anywhere;overflow:visible!important;max-width:100%!important;min-width:0!important;height:auto!important}
+  & #invoiceWorkspace .iv-record .iv-card-viewport {height:auto!important;overflow:visible!important;min-width:0}
+  & #invoiceWorkspace .iv-record .iv-card-track {display:flex!important;flex-wrap:wrap!important;gap:6px 12px!important;width:100%!important;min-width:0!important}
+  & #invoiceWorkspace .iv-record .iv-card-value {width:auto!important;flex:auto!important;font-size:13px!important;color:var(--mwf-muted)!important}
+  & #invoiceWorkspace .iv-record .iv-card-value[data-card-field=facility_name] {flex-basis:100%!important;color:var(--mwf-ink)!important;font-weight:650}
+  & #invoiceWorkspace :is(.iv-filters,.iv-summary,.iv-summary-values,.iv-information,.iv-card-columns,.iv-review-controls) {
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr))!important;gap:9px!important;min-width:0!important}
+  & #invoiceWorkspace :is(.iv-toolbar,.iv-tools-bar,.iv-heading,.iv-receipt,.iv-detail-title,.iv-detail-title-actions,.iv-section-head,
+    .iv-remark-head,.iv-remark-actions,.iv-workflow-actions,.iv-delivery-summary,.iv-financial-strip,.iv-actions) {
+    min-width:0!important;max-width:100%;flex-wrap:wrap!important;gap:8px!important;height:auto!important;white-space:normal!important;overflow-wrap:anywhere}
+  & #invoiceDetail .iv-fact :is(span,strong) {font-size:13px!important;white-space:normal!important;overflow-wrap:anywhere!important;max-width:100%;height:auto!important}
+  & #invoiceDetail :is(.iv-fact,.iv-transfer-cell,.iv-transfer-references,.iv-total,.iv-sub,.iv-detail-title h2) {height:auto!important;min-width:0!important;
+    max-width:100%!important;overflow-wrap:anywhere!important;white-space:normal!important}
+  & #invoiceDetail .iv-detail-title-actions {width:100%;justify-content:space-between;align-items:center}
+  & #invoiceDetail .iv-total strong {font-size:20px!important;color:var(--mwf-teal)}
+  & #invoiceDetail .iv-invoice-facts {display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;background:var(--mwf-soft);border-radius:12px;padding:10px}
+  & #invoiceDetail .iv-invoice-facts .iv-fact:first-child {grid-column:1/-1}
+  & #invoiceDetail .iv-invoice-facts .iv-fact:first-child strong {font-size:15px!important}
+  & #invoiceDetail .iv-physical-delivery {background:var(--mwf-soft);border:1px solid var(--mwf-line);padding:11px;border-radius:14px}
+  & #invoiceDetail .iv-documents {grid-template-columns:1fr!important;display:grid!important;gap:8px;overflow-wrap:anywhere}
+  & #invoiceDetail .iv-documents::before {content:"Documents";font-weight:750;font-size:15px;color:var(--mwf-ink)}
+  & #invoiceDetail :is(.iv-documents,.iv-document-files,.iv-document-file,.iv-doc-row,.iv-file,.iv-doc-actions,.iv-transfer-cell) > * {
+    white-space:normal!important;min-width:0!important;max-width:100%!important;flex-wrap:wrap!important;height:auto!important}
+  & #invoiceDetail :is(.iv-receipt,.iv-section-head) {display:flex!important;flex-wrap:wrap}
+  & #invoiceDetail .iv-receipt .iv-tick {min-height:44px!important;min-width:48px!important;flex:1 1 auto}
+  & #invoiceDetail #invoiceReceiptUpload:empty {display:none}
+  & #invoiceDetail .iv-section-head {justify-content:space-between;align-items:center;padding-block:10px}
+  & #invoiceDetail .iv-section-head > span {font-size:15px;font-weight:750}
+  & #invoiceDetail .iv-table-scroll {max-width:100%!important;overflow:auto;-webkit-overflow-scrolling:touch}
+  & .iv-dialog[open] {max-width:100%;max-height:100dvh;overflow:auto}
+  & .iv-dialog :is(.iv-dialog-head,.iv-dialog-foot) {flex-wrap:wrap;gap:7px}
+  & .iv-dialog form {min-width:0;max-width:100%;max-height:100%;display:flex;flex-direction:column}
+  & .iv-dialog .iv-dialog-body {overflow:auto;min-height:0}
+  & [data-record-preview=po_id] .aw-detail :is(.aw-tabs,.aw-actions,.aw-panel-head) {display:flex;gap:7px!important;flex-wrap:wrap!important;
+    white-space:normal!important;min-height:0!important;height:auto!important;line-height:1.4;overflow-wrap:anywhere}
+  & [data-record-preview=po_id] .aw-detail .aw-tabs {overflow:visible!important;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    background:var(--mwf-soft);border-radius:15px;padding:4px;border:1px solid var(--mwf-line)}
+  & [data-record-preview=po_id] .aw-detail .aw-tabs button {border-radius:11px;min-height:44px!important;height:auto;white-space:normal!important;
+    font-size:13px;min-width:0!important;padding:5px!important;overflow-wrap:anywhere;border:0;color:var(--mwf-muted)}
+  & [data-record-preview=po_id] .aw-detail .aw-tabs button[aria-selected=true] {color:var(--mwf-teal);background:var(--mwf-paper);box-shadow:var(--mwf-lift)}
+  & [data-record-preview=po_id] .aw-detail .aw-actions {width:100%;flex:1 0 100%}
+  & [data-record-preview=po_id] .aw-detail .aw-actions a {flex:1 1 auto;text-align:center;justify-content:center}
+  & [data-record-preview=po_id] .aw-detail .aw-actions .btn-primary {order:-1;flex-basis:100%;font-size:15px;min-height:46px;background:#007d6d;color:white}
+  & [data-record-preview=po_id] .aw-detail .aw-panel-head {padding-block:8px}
+  & [data-record-preview=po_id] .aw-detail .aw-panel-head :is(div:first-of-type,h2,small) {white-space:normal!important;min-width:0!important;max-width:100%;overflow-wrap:anywhere}
+  & [data-record-preview=po_id] .aw-detail .aw-panel-head h2 {font-size:19px!important;color:var(--mwf-ink)}
+  & [data-record-preview=po_id] .aw-detail .aw-section-title {flex-wrap:wrap;gap:6px}
+}
+/* The visible rows stay the original table rows. display:contents on the table
+   only removes its desktop absolute pixel width. Custom columns, links,
+   validators, IDs, checkboxes and the server pagination stay in place. */
+html[data-apex-layout=phone] body {
+  & #apexMainContent :is(.aw-sales-item-wrap,#invoiceItems,.iv-reference-scroll,.delivery-request-available-po-wrap,.delivery-request-po-lines-wrap,
+    .ar-table-wrap:has(> [data-layout-key^="inventory."])) {
+    height:auto!important;max-height:none!important;min-width:0!important;width:100%!important;overflow:visible!important;
+    padding:0!important;border:none!important;white-space:normal!important;background:transparent!important;
+  }
+  & :is(#salesPoItems,#invoiceItems>table,#invoiceStatusTable,.delivery-request-available-po-table,.delivery-request-po-lines,
+    .ar-table[data-layout-key^="inventory."]) {
+    &:is([data-layout-read-state=ready],[data-layout-read-state=failed],:not([data-layout-key]),[data-layout-eligible=false]) {display:contents!important}
+    & > colgroup {display:none!important}
+    & > thead {display:block!important;width:1px!important;height:1px!important;clip-path:inset(50%);overflow:hidden!important;position:absolute!important}
+    & > :is(tbody,tfoot) {display:block!important;max-width:100%!important;width:100%!important;white-space:normal!important}
+    & > :is(tbody,tfoot) > tr:not([hidden]) {
+      display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:start;
+      margin:0 0 10px!important;overflow:visible!important;min-width:0!important;max-width:100%!important;height:auto!important;
+      padding:12px!important;box-sizing:border-box!important;text-align:start!important;border-radius:15px!important;
+      background:var(--mwf-paper)!important;border:1px solid var(--mwf-line)!important;box-shadow:var(--mwf-lift)!important;
+    }
+    & > tbody > tr:has(input:checked) {background:var(--mwf-mint)!important;border-color:var(--mwf-teal)!important}
+    & > :is(tbody,tfoot) > tr > :is(td,th) {
+      position:static!important;inset:auto!important;z-index:auto!important;box-shadow:none!important;transform:none!important;
+      width:auto!important;min-width:0!important;max-width:100%!important;height:auto!important;max-height:none!important;
+      border:0!important;padding:2px 0!important;overflow:visible!important;white-space:normal!important;
+      overflow-wrap:anywhere!important;line-height:1.4!important;font-size:14px!important;text-align:start!important;
+      color:var(--mwf-ink)!important;background:transparent!important;font-variant-numeric:tabular-nums;
+    }
+    & > :is(tbody,tfoot) > tr > :is(td,th)::before {content:var(--mwf-cell,none);font-weight:500;display:block;color:var(--mwf-muted);
+      font-size:12px;line-height:1.4;margin-bottom:3px;white-space:normal;overflow-wrap:anywhere}
+    & td :is(.cell-secondary,.aw-item-name,.aw-item-identity,span,small,strong,input) {
+      min-width:0!important;max-width:100%!important;height:auto!important;max-height:none!important;line-height:1.4!important;
+      white-space:normal!important;overflow-wrap:anywhere!important;-webkit-line-clamp:unset!important}
+    & td .cell-secondary {display:block;margin-top:4px}
+    & td:is([colspan],[data-layout-column=item],[data-layout-column=item_name],[data-layout-column=location_label],
+       [data-layout-column=details],[data-layout-column=warehouse],[data-layout-column=location],[data-layout-column=label],
+       [data-layout-column=batch],[data-layout-column=action]) {grid-column:1/-1;font-weight:700;color:var(--mwf-ink)!important}
+    & td:is([data-layout-column=available_quantity],[data-layout-column=available_qty],[data-layout-column=remaining],
+      [data-layout-column=effective_value],[data-layout-column=remaining_qty]) {
+      border-radius:9px!important;background:var(--mwf-mint)!important;color:var(--mwf-teal)!important;padding:5px 7px!important;font-weight:750;align-self:stretch}
+    & [data-layout-column=line_number] {--mwf-cell:"Line"}
+    & [data-layout-column=schedule_date] {--mwf-cell:"Scheduled"}
+    & [data-layout-column=ordered] {--mwf-cell:"Ordered"}
+    & [data-layout-column=invoiced] {--mwf-cell:"Invoiced"}
+    & [data-layout-column=requested] {--mwf-cell:"Requested"}
+    & [data-layout-column=on_hold] {--mwf-cell:"On hold"}
+    & [data-layout-column=booked] {--mwf-cell:"Booked"}
+    & [data-layout-column=remaining] {--mwf-cell:"Remaining"}
+    & [data-layout-column=stock_availability] {--mwf-cell:"Stock"}
+    & [data-layout-column=line_status] {--mwf-cell:"Status"}
+    & [data-layout-column=item_code] {--mwf-cell:"Item code"}
+    & [data-layout-column=effective_qty] {--mwf-cell:"Quantity"}
+    & [data-layout-column=unit_price] {--mwf-cell:"Unit price"}
+    & [data-layout-column=vat_rate] {--mwf-cell:"VAT rate"}
+    & [data-layout-column=effective_value] {--mwf-cell:"Value incl. VAT"}
+    & [data-layout-column=issued_value] {--mwf-cell:"Issued value"}
+    & [data-layout-column=original_qty] {--mwf-cell:"Original qty"}
+    & [data-layout-column=cancelled_qty] {--mwf-cell:"Cancelled"}
+    & [data-layout-column=batch] {--mwf-cell:"Batch"}
+    & [data-layout-column=mfg] {--mwf-cell:"MFG"}
+    & [data-layout-column=exp] {--mwf-cell:"EXP"}
+    & [data-layout-column=warehouse] {--mwf-cell:"Warehouse"}
+    & :is([data-layout-column=location],[data-layout-column=location_label]) {--mwf-cell:"Location"}
+    & [data-layout-column=location_count] {--mwf-cell:"Locations"}
+    & :is([data-layout-column=on_hand_qty],[data-layout-column=quantity]) {--mwf-cell:"On hand"}
+    & :is([data-layout-column=held_stock],[data-layout-column=held_stock_quantity],[data-layout-column=on_hold_qty]) {--mwf-cell:"Held"}
+    & :is([data-layout-column=booked_qty],[data-layout-column=booking_allocated_quantity]) {--mwf-cell:"Booked"}
+    & :is([data-layout-column=available_qty],[data-layout-column=available_quantity]) {--mwf-cell:"Available"}
+    & [data-layout-column=flag_status] {--mwf-cell:"Flag"}
+    & [data-layout-column=sfda_status] {--mwf-cell:"SFDA"}
+  }
+  & #salesPoItems > tbody > tr[data-ops-row] {grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:6px!important}
+  & #salesPoItems td[data-layout-column=line_number] {order:-2;grid-column:span 1}
+  & #salesPoItems td[data-layout-column=schedule_date] {order:-1;grid-column:span 2;text-align:end!important}
+  & #salesPoItems td[data-layout-column=item] {grid-column:1/-1!important;order:0;padding-block:7px!important;border-block:1px solid var(--mwf-line)!important}
+  & #salesPoItems td[data-layout-column=stock_availability] {grid-column:span 2}
+  & #salesPoItems td .aw-item-name {display:block!important}
+  & #salesPoItems td .aw-item-name small {font-size:12px!important;color:var(--mwf-muted)!important}
+  & #salesPoItems td .aw-item-name strong {font-size:15px!important}
+  & #salesPoItems td .aw-line-no {font-size:14px!important;color:var(--mwf-purple)!important}
+  & #salesPoItems .aw-item-row:active {background:var(--mwf-soft)!important}
+  & #invoiceItems > table > tfoot td:empty {display:none!important}
+  & #invoiceStatusTable td {grid-column:1/-1}
+  & #invoiceStatusTable th[scope=row] {grid-column:1/-1;font-weight:700!important}
+  & #invoiceStatusTable .iv-reference-status {--mwf-cell:"Status"}
+  & #invoiceStatusTable .iv-reference-date {--mwf-cell:"Date"}
+  & #invoiceStatusTable .iv-asn-reference,& #invoicePaymentControls .iv-payment-grid {grid-template-columns:minmax(0,1fr)!important;gap:10px!important}
+  & #invoiceStatusTable td :is(input,select) {min-height:44px!important;height:auto!important;border-radius:10px!important;min-width:0!important;max-width:100%!important}
+  & .iv-tools .iv-tools-bar {display:flex!important}
+  & .iv-tools .iv-tools-bar > button {flex:1 1 auto;min-height:44px;white-space:normal!important;padding-inline:8px!important}
+  & #invoiceWorkspace .iv-heading .iv-toolbar {justify-content:start;display:flex}
+  & #invoiceWorkspace .iv-filters > * {min-width:0!important;max-width:100%!important;grid-column:auto!important}
+  & #invoiceWorkspace .iv-filters > :is(.iv-search,.iv-filter-actions) {grid-column:1/-1!important}
+  & #invoiceWorkspace #invoiceSplit.am-record #invoiceDetail:not([hidden]) {display:flex!important;flex-direction:column;gap:4px}
+  & #invoiceDetail > * {flex-shrink:0!important;min-width:0!important;max-width:100%!important}
+  /* Keep verified documents immediately below the saved summary without
+     remounting the uploader or disturbing the current status editor. */
+  & #invoiceWorkspace #invoiceDetail > :is(.iv-detail-title,.iv-invoice-facts,.iv-receipt,.iv-lifecycle,.mwf-invoice,#invoiceOutsideViewNote) {order:-2}
+  & #invoiceWorkspace #invoiceDetail > .iv-physical-delivery {order:-1}
+  & #invoiceWorkspace #invoiceDetail .iv-documents {padding:0!important;border:0}
+  & #invoiceWorkspace #invoiceDetail :is(.iv-delivery-summary,.iv-workflow-actions,.iv-review-controls) {flex-wrap:wrap!important}
+  & #invoiceWorkspace #invoiceDetail #invoicePhysicalDelivery summary {white-space:normal!important;overflow-wrap:anywhere!important;flex-wrap:wrap;gap:4px}
+  & #opsDetailModal.erp-modal > .erp-modal-card.opd-card {height:100dvh!important;max-height:100dvh!important;display:flex!important;flex-flow:column nowrap!important;
+    width:100%!important;max-width:100%!important;border-radius:0!important;overflow:hidden!important;--opd-x:8px;--opd-y:10px;--opd-gap:8px}
+  & #opsDetailModal .opd-header {gap:6px;flex-wrap:wrap;min-height:0!important;height:auto!important;
+    padding:max(9px,env(safe-area-inset-top)) 12px 9px!important;max-height:26dvh;overflow:auto}
+  & #opsDetailModal .opd-heading {flex:1 0 calc(100% - 54px);order:-2}
+  & #opsDetailModal #opd-dismiss {order:-1;min-width:44px;height:44px}
+  & #opsDetailModal .opd-enable {min-height:40px;margin-inline-start:auto}
+  & #opsDetailModal .opd-title {font-size:16px;gap:5px;flex-wrap:wrap}
+  & #opsDetailModal :is(.opd-title h2,.opd-subtitle,.opd-pairs,.opd-ids,.opd-pairs span,#opd-product,#opd-facility,#opd-line) {
+    white-space:normal!important;overflow-wrap:anywhere!important;min-width:0!important;max-width:100%;max-height:none!important;height:auto!important}
+  & #opsDetailModal .opd-subtitle {flex-wrap:wrap;font-size:13px}
+  & #opsDetailModal .opd-scroll {overflow:auto!important;scroll-padding-block:185px 48px;flex:1 1 0!important;min-height:0!important}
+  & #opsDetailModal .opd-details {padding-inline:9px!important}
+  & #opsDetailModal .opd-details-head {flex-wrap:wrap!important;height:auto!important;min-height:44px;gap:7px}
+  & #opsDetailModal .opd-ids {border:0;padding:0}
+  & #opsDetailModal .opd-quantities {grid-template-columns:repeat(3,minmax(0,1fr))!important}
+  & #opsDetailModal .opd-quantities label {font-size:12px;padding:7px 5px!important;gap:3px}
+  & #opsDetailModal .opd-quantities label:nth-child(4):before {display:none}
+  & #opsDetailModal .opd-quantities .opd-number {font-size:16px!important;flex-wrap:wrap}
+  & #opsDetailModal .opd-number input[readonly] {padding:0!important;min-width:0!important;height:20px!important;min-height:20px!important}
+  & #opsDetailModal .opd-tabs {max-width:100%;overflow-x:auto!important}
+  & #opsDetailModal .opd-tabs button {flex-shrink:0;min-height:44px;padding-inline:8px;font-size:13px}
+  & #opsDetailModal .opd-product-icon,& #opsDetailModal .opd-tabs .opd-icon {display:none}
+  & #opsDetailModal .opd-section summary {grid-template-columns:minmax(0,1fr) 18px;gap:5px;min-height:48px;padding-block:10px}
+  & #opsDetailModal .opd-section summary>.opd-icon {grid-column:2;grid-row:1}
+  & #opsDetailModal .opd-pairs {grid-row:2;grid-column:1/-1;display:flex;flex-wrap:wrap;gap:5px}
+  & #opsDetailModal .opd-grid-scroll {overflow:auto;height:auto!important;max-height:45dvh!important}
+  & #opsDetailModal .opd-grid {min-width:455px!important}
+  & #opsDetailModal .opd-grid :is(td,th,.opd-pill) {font-size:13px!important}
+  & #opsDetailModal .opd-grid :is(a,button) {min-height:44px;align-content:center}
+  & #opsDetailModal .opd-footer:not([hidden]) {display:flex!important;flex-wrap:wrap!important;gap:6px!important;min-height:0!important;
+    max-height:27dvh!important;height:auto!important;overflow:auto!important;padding:8px 12px max(8px,env(safe-area-inset-bottom))!important}
+  & #opsDetailModal .opd-action {font-size:13px!important;flex:1 1 auto;min-height:44px;padding:6px!important;white-space:normal!important}
+  & #opsDetailModal .opd-action.opd-primary {flex-basis:100%;order:-2}
+  & #opsDetailModal #opsDetailState:empty {display:none}
+  & #opsDetailModal #opsDetailState:not(:empty) {order:-3;flex-basis:100%}
+  & #opsDetailModal :is(.opd-fields,.opd-edit-fields,.ops-entry-grid,.opd-doe-action) {grid-template-columns:minmax(0,1fr)!important;gap:10px!important}
+}
+@media(max-height:700px) {
+  html[data-apex-layout=phone] #opsDetailModal .opd-pinned {position:static!important}
+  html[data-apex-layout=phone] #opsDetailModal .opd-scroll {scroll-padding-block-start:10px!important}
+}
+html:is([data-apex-layout=phone],[data-apex-layout=tablet]) body {
+  & #invoiceWorkspace #invoiceSplit .iv-index {grid-template-rows:auto minmax(84px,1fr) auto auto!important}
+  & #invoiceWorkspace #invoiceSplit #invoiceRecords {padding:8px!important;align-content:start!important;gap:9px!important}
+  & #invoiceWorkspace #invoiceSplit #invoiceRecords .iv-empty {display:block!important;padding:18px 10px!important;position:static!important;white-space:normal!important;text-align:center;height:auto!important}
+  & #invoiceWorkspace #invoiceSplit #invoiceCardScroll {display:none!important}
+  & #invoiceWorkspace #invoiceSplit .iv-pagination {position:static!important;height:auto!important;min-height:48px!important;padding:9px!important}
+  & #apexMainContent .delivery-type-grid {grid-template-columns:repeat(auto-fit,minmax(min(315px,100%),1fr))!important;gap:12px!important}
+  & .delivery-type-page .delivery-type-grid .delivery-type-card {display:grid!important;grid-template-columns:48px minmax(0,1fr)!important;
+    gap:7px 12px!important;align-items:center;min-height:0!important;min-width:0!important;width:100%!important;height:auto!important;
+    padding:16px!important;box-sizing:border-box!important;border:1px solid var(--mwf-line);border-radius:16px!important;text-align:start!important;
+    color:var(--mwf-ink);background:var(--mwf-paper)!important;box-shadow:var(--mwf-lift)!important}
+  & .delivery-type-page .delivery-type-card .delivery-type-icon {width:48px!important;height:48px!important;display:grid;place-items:center;
+    grid-row:1/3;align-self:start;background:var(--mwf-mint);border-radius:15px;color:var(--mwf-teal)}
+  & .delivery-type-page .delivery-type-card .delivery-type-icon svg {width:25px!important;height:25px!important}
+  & .delivery-type-page .delivery-type-card:nth-child(even) .delivery-type-icon {background:var(--mwf-lilac);color:var(--mwf-purple)}
+  & .delivery-type-page .delivery-type-card .delivery-type-copy {text-align:start;display:grid;gap:6px;margin:0!important}
+  & .delivery-type-page .delivery-type-card .delivery-type-copy strong {font-size:16px!important;color:var(--mwf-ink)}
+  & .delivery-type-page .delivery-type-card .delivery-type-copy small {font-size:13px!important;color:var(--mwf-muted)}
+  & .delivery-type-page .delivery-type-card .delivery-type-action {font-size:13px!important;grid-column:2;margin:0!important;justify-self:start;color:var(--mwf-teal);font-weight:750}
+  & :is(.delivery-request-page,.private-delivery-page,.warehouse-response-page,.drq-details-0206,.stock-response-v194) :is(input,textarea,button,select,label) {
+    min-width:0;max-width:100%;overflow-wrap:anywhere;scroll-margin-block:66px 96px}
+  & :is(.delivery-request-page,.private-delivery-page,.warehouse-response-page,.drq-details-0206,.stock-response-v194) :is(button,label,small,strong) {
+    white-space:normal!important;overflow-wrap:anywhere}
+  & :is(.delivery-request-po-toolbar,.delivery-request-po-table-search,.delivery-request-select-tools,.delivery-request-po-pagination,
+    .delivery-request-po-continue-row,.delivery-request-submit-actions,.drq-replacement-choice,.celiac-search-row,.private-item-toolbar,.private-item-search-actions,
+    .drq-decision-actions,.stock-section-heading,.stock-workflow-footer,.sr-footer,.sr-footer-right,.sr-pagination,.sr-toolbar,.stock-review-actions) {
+    min-width:0!important;max-width:100%!important;flex-wrap:wrap!important;gap:8px!important;height:auto!important}
+  & .delivery-request-page .delivery-request-po-table-search input {flex:1 0 min(100%,175px);min-width:0!important}
+  & .delivery-request-page .delivery-request-po-table-search {display:flex!important;width:100%!important;align-items:center!important}
+  & .delivery-request-page .delivery-request-po-table-search button {min-width:65px!important}
+  & :is(.delivery-request-page,.private-delivery-page) .detail-section-heading {align-items:flex-start;gap:10px}
+  & .delivery-request-page input:is([type=checkbox],[type=radio]) {width:22px!important;height:22px!important}
+  & #apexMainContent :is(.drq-editor-fields,.delivery-request-selected-po-grid,.celiac-entry-grid,.private-add-line-row,.private-draft-summary,
+    .drq-decision-meta,.drq-decision-quantities-0206,.stock-request-totals,.sr-facts,.sr-extra-facts,.sr-date-fields,.ar-facts) {
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr))!important;gap:9px!important}
+  & #apexMainContent .ar-facts .ar-fact :is(small,strong) {max-width:100%!important;white-space:normal!important;overflow-wrap:anywhere;text-overflow:clip}
+  & #apexMainContent .ar-facts .ar-fact strong {font-size:14px!important}
+  & .delivery-request-page .detail-section :is(.form-field,.detail-field) {min-width:0!important}
+  & .delivery-request-page .delivery-required-qty {min-width:0!important;max-width:100%!important;width:100%!important;min-height:44px!important;font-size:16px!important}
+  & :is(.stock-stepper,.sr-stepper) {display:flex!important;gap:6px;overflow-x:auto!important;white-space:normal;scroll-snap-type:x proximity}
+  & :is(.stock-stepper,.sr-stepper) > button {min-height:48px!important;min-width:120px!important;flex:1 0 auto;scroll-snap-align:start}
+  & :is(.stock-stepper,.sr-stepper) > button[aria-current=step] {background:var(--mwf-mint)!important;color:var(--mwf-teal)!important}
+  & #inventoryDetailsModal :is(.inventory-quantity-breakdowns,.inventory-current-summary,.compact-system-grid),
+  & #inventoryRelocationModal .inventory-relocation-summary {
+    display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,122px),1fr))!important;gap:8px!important}
+  & #inventoryDetailsModal :is(.inventory-quantity-breakdowns,.inventory-current-summary) > * {
+    min-width:0!important;max-width:100%;padding:10px!important;background:var(--mwf-soft);border-radius:12px!important;overflow-wrap:anywhere}
+  & #inventoryDetailsModal :is(.inventory-quantity-breakdowns,.inventory-current-summary) strong {font-size:16px!important;font-variant-numeric:tabular-nums}
+  & #inventoryDetailsModal :is(.allocation-grid,.allocation-row,.allocation-panel-head) {min-width:0!important;white-space:normal!important;overflow-wrap:anywhere}
+  & #inventoryDetailsModal .allocation-grid {grid-template-columns:minmax(0,1fr) minmax(70px,29%) minmax(60px,23%)!important;gap:6px!important}
+  & #inventoryDetailsModal .allocation-grid > * {min-width:0!important;max-width:100%!important;white-space:normal!important;overflow-wrap:anywhere}
+  & #inventoryDetailsModal .allocation-grid input {width:100%!important}
+  & #inventoryDetailsModal .allocation-grid input:focus {scroll-margin-bottom:90px}
+  & #inventoryRelocationModal :is(.inventory-relocation-results,.inventory-relocation-search-row) {max-width:100%;min-width:0!important;overflow-wrap:anywhere;flex-wrap:wrap}
+}
+html[data-apex-layout=phone] body {
+  & #apexMainContent #invoiceWorkspace #invoiceSplit:not(.am-record):not([hidden]) > .iv-index {display:block!important}
+  & #apexMainContent #invoiceWorkspace #invoiceSplit #invoiceRecords {display:grid!important;grid-auto-rows:auto!important;grid-template-columns:minmax(0,1fr)!important;
+    min-height:60px!important;max-height:none!important;height:auto!important;overflow:visible!important;flex:none!important}
+  & #apexMainContent :is(.delivery-request-page,.private-delivery-page,.warehouse-response-page,.stock-response-v194,.drq-details-0206) :is(
+    .drq-editor-fields,.celiac-entry-grid,.private-add-line-row,.drq-review-layout,.stock-group-builder,.sr-methods,.sr-date-fields,
+    .transfer-three-column-selector,.delivery-offer-three-card-selector,.sr-selected-stock,.sr-batch-line,.sr-selected-batches,.sr-method,.sr-group-card,.sr-asn-picker) {
+    grid-template-columns:minmax(0,1fr)!important;min-width:0!important;max-width:100%!important;height:auto!important;max-height:none!important}
+  & #apexMainContent :is(.drq-editor-fields,.celiac-entry-grid,.private-add-line-row,.drq-review-layout,.stock-group-builder,.sr-date-fields) > * {
+    grid-column:auto!important;min-width:0!important;max-width:100%!important}
+  & #apexMainContent .ar-timeline {display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:6px!important}
+  & #apexMainContent .ar-timeline .ar-step {display:grid!important;grid-template-columns:32px minmax(0,1fr)!important;align-items:center;
+    gap:3px 10px;padding:10px!important;min-height:54px!important;text-align:start!important;border:1px solid var(--mwf-line);border-radius:12px}
+  & #apexMainContent .ar-timeline .ar-step:before,& #apexMainContent .ar-timeline .ar-step:after {display:none!important}
+  & #apexMainContent .ar-timeline .ar-step b {grid-row:1/3;width:32px;height:32px;display:grid;place-items:center}
+  & #apexMainContent .ar-timeline .ar-step.current {color:var(--mwf-teal);background:var(--mwf-mint);border-color:var(--mwf-teal)}
+  & #apexMainContent :is(.delivery-request-available-po-table,.delivery-request-po-lines) tbody tr {
+    grid-template-columns:44px repeat(2,minmax(0,1fr))!important;align-items:center!important}
+  & :is(#deliveryRequestPoTableBody,#deliveryRequestLineBody) td:first-child {grid-column:1;align-self:start}
+  & :is(#deliveryRequestPoTableBody,#deliveryRequestLineBody) td:first-child input {margin:10px}
+  & :is(#deliveryRequestPoTableBody,#deliveryRequestLineBody) td:nth-child(2) {grid-column:2/-1;font-weight:750}
+  & #deliveryRequestPoTableBody td:nth-child(2) {--mwf-cell:"Sales PO"}
+  & #deliveryRequestPoTableBody td:nth-child(3) {grid-column:1/3;--mwf-cell:"Area"}
+  & #deliveryRequestPoTableBody td:nth-child(4) {--mwf-cell:"Hospital"}
+  & #deliveryRequestPoTableBody td:nth-child(5) {grid-column:1/-1;--mwf-cell:"Type"}
+  & #deliveryRequestPoTableBody td:nth-child(6) {grid-column:1/3;--mwf-cell:"Total qty"}
+  & #deliveryRequestPoTableBody td:nth-child(7) {--mwf-cell:"Remaining"}
+  & #deliveryRequestLineBody td:nth-child(2) {--mwf-cell:"PO line"}
+  & #deliveryRequestLineBody td:nth-child(3) {grid-column:1/-1;font-weight:650}
+  & #deliveryRequestLineBody td:nth-child(4) {grid-column:1/3;--mwf-cell:"Remaining"}
+  & #deliveryRequestLineBody td:nth-child(5) {--mwf-cell:"Requested"}
+  & #deliveryRequestLineBody td:nth-child(6) {grid-column:1/-1;--mwf-cell:"Required qty"}
+  & #apexMainContent :is(.stock-workflow-footer,.sr-footer,.drq-decision-actions,.delivery-request-submit-actions) {position:static!important;margin-block:10px;min-width:0!important}
+  & #apexMainContent :is(.stock-response-v194,.warehouse-response-page,.sr-root) :is(.transfer-stock-column,.transfer-column-scroll,.sr-batch-list) {max-height:50dvh!important;overflow:auto!important;min-width:0!important}
+}
+} }
+
+@media screen { @layer apexTouch {
+html[data-apex-layout=phone] body {
+  & #apexMainContent #salesPoItems td .aw-line-no {display:inline!important;width:auto!important;min-width:0!important;padding:4px 2px!important;letter-spacing:normal!important}
+  & #apexMainContent #salesPoItems td[data-layout-column=line_number] {grid-column:span 2}
+  & #apexMainContent #salesPoItems td[data-layout-column=schedule_date] {grid-column:span 1}
+  & #apexMainContent .apex-workflow-host .apex-workflow-track {scroll-snap-type:x proximity;scrollbar-width:thin;overflow-x:auto!important}
+  & #apexMainContent .apex-workflow-host .apex-workflow-stage {scroll-snap-align:start;flex:0 0 max(33.333%,102px)!important;min-width:0!important}
+  & #apexMainContent .aw-detail .aw-tab-panel {padding:8px 0!important;margin:0!important;max-width:100%!important}
+  & #apexMainContent .aw-detail > .aw-tabs {margin:9px 0!important}
+  & #apexMainContent .aw-detail .aw-tabs button {font-size:13px!important}
+  & #opsDetailModal .opd-footer .opd-action {min-height:44px!important}
+  & #apexMainContent #deliveryRequestPage .detail-section-heading {display:grid!important;grid-template-columns:30px minmax(0,1fr)!important;gap:8px!important}
+  & #apexMainContent #deliveryRequestPage .detail-section-heading > :is(fieldset,button,a) {grid-column:1/-1!important;width:100%!important}
+  & #apexMainContent #deliveryRequestPage [data-mwf-summary-missing] .delivery-request-selected-po-grid > :not(:first-child) {display:none!important}
+  & #apexMainContent #deliveryRequestPage .delivery-request-selected-po-grid > :first-child {grid-column:1/-1!important}
+  & #apexMainContent #deliveryRequestPage .drq-replacement-choice label {min-height:44px!important;display:inline-flex;align-items:center}
+  & #apexMainContent #deliveryRequestPage .delivery-request-po-lines td.required-qty-cell input {width:100%!important;min-height:44px!important}
+}
+} }

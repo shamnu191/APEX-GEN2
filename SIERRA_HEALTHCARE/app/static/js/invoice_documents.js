@@ -58,6 +58,7 @@
     host.replaceChildren();
     const choice=p.invoice.gr_status?.toLowerCase();
     const slot=p.slots?.find(s=>s.choice===choice);
+    if(slot?.required&&!slot.file)host.append(el('span','iv-doc-pending',choice.toUpperCase()+' required for Confirm documents'));
     if(!slot?.upload||slot.file||p.invoice.fully_cancelled||p.read)return;
     const b=button(p,'Add','Add Attachment',()=>{
       if(!p.saving && p.slots.includes(slot))return p.api.manage(choice,p.life.signal);

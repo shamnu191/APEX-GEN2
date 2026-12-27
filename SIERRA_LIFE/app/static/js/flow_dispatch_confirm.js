@@ -219,7 +219,7 @@
     dialog.querySelectorAll('[data-dispatch-qty],[data-dispatch-choice]').forEach(input => { input.disabled = locked; });
     byId('dispatch-confirm-submit').disabled = modal.saving || modal.loading || (!modal.uncertain && (!modal.reviewed || !totals.positive || !!totals.problem));
     byId('dispatch-confirm-submit').textContent = modal.saving ? tr('Confirming…', 'جار التأكيد…')
-      : modal.uncertain ? tr('Retry same confirmation', 'إعادة محاولة التأكيد نفسه') : tr('Confirm Dispatch', 'تأكيد الإرسال');
+      : modal.uncertain ? tr('Retry same confirmation', 'إعادة محاولة التأكيد نفسه') : modal.needsDocument ? tr('Prepare for document upload','تجهيز لرفع المستند') : tr('Confirm Dispatch', 'تأكيد الإرسال');
     byId('dispatch-confirm-back').disabled = modal.saving;
     byId('dispatch-confirm-close').disabled = modal.saving;
     byId('dispatch-confirm-fefo').disabled = locked;
@@ -305,6 +305,7 @@
         headers: {Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRFToken': csrf()}, body: JSON.stringify(args), signal: controller.signal});
       const data = await readResponse(response);
       if (modal !== state || serial !== readSerial || controller.signal.aborted) return;
+      state.needsDocument = data.requires_dispatch_file;
       const reviewed = normaliseGroups(data);
       state.groups = reviewed.groups; state.choices = reviewed.choices; state.proposal = reviewed.proposal;
       state.quantities = searching ? oldQuantities : new Map(reviewed.proposal);
@@ -439,6 +440,17 @@
       const text = saved.message || (saved.sync_pending ? tr('Dispatch saved. Healthcare synchronization is pending; delivery will retry safely.',
         'تم حفظ الإرسال. مزامنة هيلث كير معلقة؛ ستُعاد محاولة التسليم بأمان.')
         : tr('Dispatch confirmed. Healthcare receipt is pending arrival.', 'تم تأكيد الإرسال. استلام هيلث كير بانتظار الوصول.'));
+      if(saved.prepared){
+        resultNotice(text);
+        for(const load of saved.loads){
+          const link=document.createElement('a');
+          link.className='ff-secondary';link.href=localURL(load.url);link.textContent=load.reference;
+          byId('dispatch-result').append(' ',link);
+        }
+        delete byId('ff-content').dataset.saving;
+        try{await refreshWindow()}catch(_){/* Keep the saved links available. */}
+        repaintReady();return;
+      }
       resultNotice(text, {history: true});
       delete byId('ff-content').dataset.saving;
       try { await refreshWindow(); }

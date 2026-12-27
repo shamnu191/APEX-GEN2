@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   {% include 'components/loading_theme.html' %}
   {% include 'components/aurora_dialog.html' %}
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   {% include 'components/app_icons.html' %}
   <title>{{ page_title }}</title>
   <style>
@@ -20,6 +20,7 @@
   </style>
 </head>
 <body>
+  {% include 'components/outer.html' %}
   <div id="apexHostLoading" data-method="{{ method }}" data-home="{{ home_url }}">
     {% include 'components/module_loading.html' %}
   </div>

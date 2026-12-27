@@ -413,7 +413,7 @@ def receive_shipment_lines(
     lines: Iterable[dict],
     sfda_status=None,
 ) -> tuple[list[WarehouseReceipt], list[WarehouseDamageReport], ReceivingProgress, InboundReceipt]:
-    raise WarehouseReceiptValidationError("Use the reviewed shipment receipt with verified evidence.")
+    raise WarehouseReceiptValidationError("Use the reviewed shipment receipt and its current document settings.")
 
 
 
@@ -775,7 +775,7 @@ def receive_shipment_batches(
     batches: Iterable[dict] | None = None,
     sfda_status=None,
 ) -> tuple[list[WarehouseReceipt], WarehouseDamageReport | None, ReceivingProgress, InboundReceipt]:
-    raise WarehouseReceiptValidationError("Use the reviewed shipment receipt with verified evidence.")
+    raise WarehouseReceiptValidationError("Use the reviewed shipment receipt and its current document settings.")
 
 
 def allocate_receipt(
