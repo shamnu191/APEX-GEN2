@@ -2,7 +2,7 @@
 import os
 from sqlalchemy import text
 
-from .evolution import plan, GL_HISTORY, GL_DELETE, UNIT_REVIEW, _UNIT_GUARD_BODY
+from .evolution import ADJUST_ZERO, plan, GL_HISTORY, GL_DELETE, UNIT_REVIEW, _UNIT_GUARD_BODY
 from .proof import VERSION
 
 
@@ -21,6 +21,20 @@ def expansion_checks(workspace):
     for revision in fingerprints:
         tables, columns, indexes = changes[revision]
         required = []
+        if revision == ADJUST_ZERO[workspace][0]:
+            required.append('''EXISTS (SELECT FROM pg_constraint
+                WHERE conrelid=to_regclass('public.stock_adjustment_lines')
+                  AND contype='c' AND convalidated AND conname='ck_adjustment_start_quantity'
+                  AND pg_get_constraintdef(oid) LIKE '%before_qty >= %'
+                  AND pg_get_constraintdef(oid) LIKE '%INCREASE%')
+                AND (SELECT count(*) FROM pg_constraint
+                  WHERE conrelid=to_regclass('public.stock_adjustment_lines')
+                    AND contype='c' AND convalidated
+                    AND conname IN ('ck_adjustment_movement','stock_adjustment_lines_check',
+                        'stock_adjustment_lines_change_qty_check','stock_adjustment_lines_after_qty_check'))=4
+                AND NOT EXISTS (SELECT FROM pg_constraint
+                  WHERE conrelid=to_regclass('public.stock_adjustment_lines')
+                    AND conname='stock_adjustment_lines_before_qty_check')''')
         if revision == '20261225_0374_warehouse':
             required.append("""(SELECT count(*) FROM pg_constraint WHERE
                (conrelid=to_regclass('public.hc_warehouse_reads') AND conname='uq_warehouse_read'

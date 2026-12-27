@@ -7,8 +7,48 @@ from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import operations_line
 from .models import DeliveryRequest as Request, DeliveryRequestLine as Requested, REQUEST_TYPE_PO_DELIVERY
 
 
+# OperationsOrderLine.hospital is the legacy Delivery Type field. It cannot
+# identify a facility. Never borrow names from the PO header or sibling lines.
+def line_name_sql():
+    return func.btrim(Line.facility_name, " \t\r\n")
+
+
+def requester_line_access(user):
+    scope = operations_line_scope_predicate(user)
+    active = Line.is_active.is_(True)
+    return active if scope is None else active & scope
+
+
+def display(row, lines=None, *, page_names=None):
+    """Use only the authorized lines or their ordered page aggregation."""
+    parent = getattr(row, 'request', row)
+    if parent.request_type != REQUEST_TYPE_PO_DELIVERY:
+        # Celiac keeps the selected hospital even after a PO/note is assigned.
+        # Private stores its named destination in the same field, when supplied.
+        names = [parent.hospital_name]
+    elif page_names is not None:
+        names = page_names
+    else:
+        names = []
+        for requested in (row.lines if lines is None else lines):
+            entry = requested.operations_entry
+            if entry is None or entry.id != requested.operations_entry_id:
+                continue
+            if parent is not row:
+                if not entry.is_active:
+                    continue
+                if getattr(row, 'require_active_po', False) and (
+                        entry.order is None or entry.order.po_status != 'Active'):
+                    continue
+            names.append(entry.facility_name)
+    names = list(dict.fromkeys(name.strip() for name in names if name and name.strip()))
+    if not names:
+        names = ['Not recorded']
+    return {'text': ' · '.join(names), 'first': names[0], 'more': len(names) - 1}
+
+
 def _sources(user, *, requester=False):
-    po = (select(Request.id.label('request_id'), func.btrim(Line.facility_name).label('facility'))
+    po = (select(Request.id.label('request_id'), line_name_sql().label('facility'))
           .select_from(Request)
           .join(Requested, Requested.delivery_request_id == Request.id)
           .join(Line, Line.id == Requested.operations_entry_id)
@@ -16,13 +56,10 @@ def _sources(user, *, requester=False):
     # Approval and Warehouse each require visibility of the entire request.
     # My Delivery Requests can instead expose a subset of a mixed request.
     if requester:
-        po = po.where(Line.is_active.is_(True))
-        scope = operations_line_scope_predicate(user)
-        if scope is not None:
-            po = po.where(scope)
+        po = po.where(requester_line_access(user))
     # The only recorded non-PO name on this schema is the header hospital.
     # A Celiac preparation must never change it to the selected PO's name.
-    other = select(Request.id.label('request_id'), func.btrim(Request.hospital_name).label('facility')).where(
+    other = select(Request.id.label('request_id'), func.btrim(Request.hospital_name, " \t\r\n").label('facility')).where(
         Request.request_type != REQUEST_TYPE_PO_DELIVERY)
     return union_all(po, other).subquery()
 

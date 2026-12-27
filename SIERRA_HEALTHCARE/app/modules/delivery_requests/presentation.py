@@ -81,11 +81,8 @@ def destination_context(request_row, lines=None):
     lines = tuple(request_row.lines if lines is None else lines)
     entries = [line.operations_entry for line in lines if getattr(line, "operations_entry", None) is not None]
     request_type = getattr(parent, "request_type", "PO_DELIVERY")
-    hospital = _text(getattr(parent, "hospital_name", None))
-    if not hospital and request_type == "PO_DELIVERY":
-        hospital = " · ".join(_unique(
-            _text(getattr(entry, "facility_name", None)) or getattr(entry, "hospital", None)
-            for entry in entries))
+    from .facilities import display
+    hospital = display(request_row, lines)['text']
     location = _text(getattr(parent, "delivery_location", None))
     location_source = "request" if location else None
     if not location and request_type == "PO_DELIVERY":
@@ -96,7 +93,7 @@ def destination_context(request_row, lines=None):
         area = _text(getattr(getattr(parent, "celiac_area", None), "name", None))
     else:
         area = " · ".join(_unique(getattr(entry, "area", None) for entry in entries))
-    return {"hospital_destination": hospital or "Not Recorded",
+    return {"hospital_destination": hospital,
             "delivery_location": location or "Not Recorded", "area": area or "Not Recorded",
             "delivery_location_recorded": bool(location), "delivery_location_source": location_source}
 

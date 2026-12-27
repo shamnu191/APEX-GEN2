@@ -2,7 +2,7 @@
 {% block title %}Stock Adjustment · {{ app_name }}{% endblock %}
 {% block page_heading %}Stock Adjustment{% endblock %}
 {% block extra_head %}
-{% if can_approve %}<link rel="stylesheet" href="{{ url_for('static',filename='css/adjustment_bulk.css') }}?v=0374">{% endif %}
+{% if can_approve %}<link rel="stylesheet" href="{{ url_for('static',filename='css/adjustment_bulk.css') }}?v=0382">{% endif %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/workflow0216.css') }}">
 {% endblock %}
 {% block content %}
@@ -123,7 +123,9 @@
         <td>{{ row.warehouse.warehouse_name }}</td><td>{{ row.location.display_name }}<small>Position #{{ pid }}</small></td>
         <td class="num">{{ number(row.before) }}</td><td class="num">{{ number(row.available) }}</td>
         <td><select id="sa-direction-{{ pid }}" name="direction_{{ pid }}" aria-label="Direction for {{ row.location.display_name }}">
-          <option value="DECREASE">Decrease</option><option value="INCREASE"{% if request.form.get("direction_" ~ pid) == "INCREASE" %} selected{% endif %}>Increase</option></select></td>
+          {% set entered = request.form.get("direction_" ~ pid) %}
+          <option value="DECREASE"{% if not row.available and entered != "DECREASE" %} disabled{% endif %}>Decrease</option>
+          <option value="INCREASE"{% if entered == "INCREASE" or (not entered and not row.available) %} selected{% endif %}>Increase</option></select></td>
         <td><input type="hidden" name="snapshot_{{ pid }}" value="{{ row.snapshot }}">
           <input type="text" inputmode="decimal" autocomplete="off" maxlength="30" id="sa-change-{{ pid }}" name="change_{{ pid }}" value="{{ request.form.get('change_' ~ pid, '') }}"
                  aria-label="Change at {{ row.location.display_name }}" placeholder="—"></td>
@@ -137,7 +139,7 @@
     <footer class="wf-top"><p class="wf-note">Leave unchanged locations blank. Stock changes only after approval.</p>
       <button type="submit" class="btn btn-primary" id="sa-submit">Submit for Approval</button></footer>
   </form>
-  {% else %}<p class="wf-note">No eligible stock remains on this receipt.</p>{% endif %}
+  {% else %}<p class="wf-note">No eligible positions were found. Check receipt status and location access.</p>{% endif %}
   {% elif mode=='detail' %}
     <p class="wf-note">{{ proposal.reference }} · Batch <strong>{{ proposal.batch }}</strong> · {{ reference or '' }} · Receipt #{{ proposal.receipt_id }} · {{ current.unit if current and current.unit else proposal.uom }}
     <span class="wf-badge" data-status="{{ labels[proposal.status] }}">{{ labels[proposal.status] }}</span></p>
@@ -148,7 +150,7 @@
     {% if current %}{% for message in current.problems %}<p role="alert" class="wf-note">{{ message }}</p>{% endfor %}{% endif %}
     <div class="wf-scroll">
     <table class="wf-table" id="sa-lines">
-      <thead><tr><th>Warehouse</th><th>Location</th><th class="num">Before</th><th class="num">Change</th><th class="num">Proposed</th>
+      <thead><tr><th>Warehouse</th><th>Location</th><th class="num">Submitted balance</th><th class="num">Change</th><th class="num">Proposed</th>
       {% if current %}<th class="num">Current</th><th class="num">Available to reduce</th><th class="num">After approval</th>
       {% elif proposal.status=='APPROVED' %}<th>Movement</th><th class="num">Actual before</th><th class="num">Actual after</th>{% endif %}</tr></thead>
       <tbody>{% for line, loc, wh, movement in details %}
@@ -180,6 +182,6 @@
 </section>
 {% endblock %}
 {% block extra_scripts %}
-{% if can_approve %}<script src="{{ url_for('static',filename='js/adjustment_bulk.js') }}?v=0374" defer></script>{% endif %}
+{% if can_approve %}<script src="{{ url_for('static',filename='js/adjustment_bulk.js') }}?v=0382" defer></script>{% endif %}
 {% if mode in ('locations','detail','register') %}<script src="{{ url_for('static', filename='js/stock_adjustment.js') }}?v=0374" defer></script>{% endif %}
 {% endblock %}

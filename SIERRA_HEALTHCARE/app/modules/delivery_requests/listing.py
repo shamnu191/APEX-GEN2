@@ -1,7 +1,7 @@
 """Current-page request summaries without item, allocation or response graphs."""
 from dataclasses import dataclass
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -9,7 +9,8 @@ from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBooking, O
 from SIERRA_HEALTHCARE.app.modules.operations.sales_scope import scope_for_user
 from SIERRA_HEALTHCARE.app.modules.operations.sales_assignment_policy import assignment_ids_for_scope
 from SIERRA_HEALTHCARE.app.core.delivery_cost_access import operations_cost_visibility_predicate
-from .models import DeliveryRequest, DeliveryRequestLine
+from .models import DeliveryRequest, DeliveryRequestLine, REQUEST_TYPE_PO_DELIVERY
+from . import facilities
 
 
 @dataclass
@@ -29,10 +30,14 @@ def request_card_rows(user, parents, *, warehouse=False):
     ids = [int(row.id) for row in parents]
     if not ids:
         return []
+    include_name = DeliveryRequest.request_type == REQUEST_TYPE_PO_DELIVERY
+    if not warehouse:
+        include_name = and_(include_name, facilities.requester_line_access(user))
     stmt = (select(DeliveryRequestLine.delivery_request_id.label('request_id'),
         DeliveryRequestLine.id.label('line_id'), DeliveryRequestLine.requested_qty,
         OperationsOrder.external_po_number.label('po_number'),
-        OperationsOrderLine.med_rep, OperationsOrderLine.supervisor)
+        OperationsOrderLine.med_rep, OperationsOrderLine.supervisor,
+        case((include_name, facilities.line_name_sql())).label('facility'))
         .select_from(DeliveryRequestLine)
         .join(DeliveryRequest, DeliveryRequest.id == DeliveryRequestLine.delivery_request_id)
         .outerjoin(OperationsOrderLine, OperationsOrderLine.id == DeliveryRequestLine.operations_entry_id)
@@ -48,7 +53,7 @@ def request_card_rows(user, parents, *, warehouse=False):
                     OperationsOrderLine.supervisor_user_id == scope.user_id))
             visible = and_(visible, assignment, operations_cost_visibility_predicate(user))
         stmt = stmt.where(or_(DeliveryRequest.request_type == 'PRIVATE', visible))
-    # Materialize the authorized lines once for quantities and all three label sets.
+    # Materialize the authorized lines once for quantities and all label sets.
     lines = stmt.cte('request_page_visible_lines').prefix_with('MATERIALIZED')
     counts = (select(
         lines.c.request_id, func.count().label('product_count'),
@@ -59,8 +64,8 @@ def request_card_rows(user, parents, *, warehouse=False):
     # one compact row per parent rather than thousands of ORM child records.
     label_maps = {}
     for key, column in (('po_references', lines.c.po_number), ('salesmen', lines.c.med_rep),
-                        ('supervisors', lines.c.supervisor)):
-        clean = func.btrim(func.coalesce(column, 'None') if not warehouse and key != 'po_references' else column)
+                        ('supervisors', lines.c.supervisor), ('facility_names', lines.c.facility)):
+        clean = func.btrim(func.coalesce(column, 'None') if not warehouse and key in ('salesmen', 'supervisors') else column)
         labels = (select(lines.c.request_id, clean.label('value'),
             func.min(lines.c.line_id).label('first_id')).where(clean.is_not(None), clean != '')
             .group_by(lines.c.request_id, clean).subquery('request_page_'+key))
@@ -104,6 +109,7 @@ def request_card_rows(user, parents, *, warehouse=False):
         salesman = ', '.join(salesmen) or '—'
         if parent.is_private or (not warehouse and parent.is_celiac and not values['product_count']):
             salesman = parent.requested_by.username or '—'
+        values['facility'] = facilities.display(parent, page_names=label_maps['facility_names'].get(parent.id, ()))
         values.update(po_references=references, po_count=len(references),
             order_reference=references[0] if len(references) == 1 else f'{len(references)} POs' if references else '—',
             salesman_display=salesman,

@@ -202,7 +202,8 @@ def preparation_data(request_id, actor, *, po_id=None, _request_row=None):
         offer = current_cycle_offer(row)
         entries = [line.operations_entry for line in row.lines if line.operations_entry is not None]
         areas = list(dict.fromkeys(str(entry.area or "").strip() for entry in entries if entry.area))
-        hospitals = list(dict.fromkeys(str(entry.hospital or "").strip() for entry in entries if entry.hospital))
+        from .presentation import destination_context
+        destination = destination_context(row)
         pos = list(dict.fromkeys(value["po_number"] for value in lines if value.get("po_number")))
         from .response_policy import original_requester_identity
         result = {"ok": True, "request": {"id": str(row.id), "reference": row.request_ref,
@@ -210,7 +211,10 @@ def preparation_data(request_id, actor, *, po_id=None, _request_row=None):
             "status": row.status, "status_label": row.warehouse_status_label,
             "requester": original_requester_identity(row)["name"],
             "area": row.celiac_area_name if row.is_celiac else ", ".join(areas),
-            "hospital": row.hospital_name or ", ".join(hospitals), "destination": row.delivery_location or row.hospital_name or ", ".join(hospitals),
+            "facility_name": destination["hospital_destination"],
+            "hospital": destination["hospital_destination"],
+            "delivery_location": destination["delivery_location"] if destination["delivery_location_recorded"] else None,
+            "destination": destination["delivery_location"] if destination["delivery_location_recorded"] else destination["hospital_destination"],
             "remarks": row.remarks or "", "po_number": ", ".join(pos),
             "number_of_breads": str(row.number_of_breads) if row.number_of_breads is not None else None,
             "number_of_meals": str(row.number_of_meals) if row.number_of_meals is not None else None,

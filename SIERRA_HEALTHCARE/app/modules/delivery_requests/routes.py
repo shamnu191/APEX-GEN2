@@ -21,6 +21,7 @@ from SIERRA_HEALTHCARE.app.core.delivery_cost_access import item_cost_visibility
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.access import operations_delivery_request_view
 from .listing import request_card_rows
+from .facilities import display as request_facility
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.comparison import proposal_comparison, requester_comparison
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.suggestions import current_suggestions
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import (
@@ -128,6 +129,7 @@ def delivery_timing_template_context():
             "delivery_timing_payload": delivery_timing_payload,
             "finalized_delivery_window": finalized_delivery_window,
             "delivery_response_coverage": delivery_response_coverage,
+            "request_facility": request_facility,
             "delivery_request_presenter": delivery_request_presenter,
             "delivery_lifecycle": delivery_lifecycle, "delivery_status_presentation": delivery_status_presentation}
 

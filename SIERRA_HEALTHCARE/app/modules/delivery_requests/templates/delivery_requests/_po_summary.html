@@ -8,7 +8,8 @@
     {% if loop.first %}{% with summary_id='drqPoSummary-' ~ delivery_request.id %}{% include 'delivery_requests/_note_refs_0345.html' %}{% endwith %}{% endif %}
     <div><dt>PO Type</dt><dd>{{ context.po_type or '—' }}</dd></div>
     <div><dt>Delivery Type</dt><dd>{{ context.delivery_type or '—' }}</dd></div>
-    <div><dt>Delivery Location / Destination</dt><dd>{{ context.delivery_location or '—' }}{% if context.destination|default(none) %}<small class="cell-secondary">Hospital: {{ context.destination }}</small>{% endif %}</dd></div>
+    {% if loop.first %}<div><dt>Facility Name</dt><dd data-request-destination>{{ request_facility(delivery_request).text }}</dd></div>{% endif %}
+    <div><dt>Delivery Location</dt><dd>{{ context.delivery_location or '—' }}</dd></div>
     <div><dt>Area</dt><dd>{{ context.area or '—' }}</dd></div>
     <div><dt>Schedule Date</dt><dd>{{ context.schedule_date|business_date if context.schedule_date else '—' }}</dd></div>
   </dl>{% endfor %}

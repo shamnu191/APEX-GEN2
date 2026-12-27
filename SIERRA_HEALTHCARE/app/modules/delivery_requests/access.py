@@ -59,6 +59,7 @@ def visible_operations_request_lines(user, delivery_request, *, scope=None) -> t
 class OperationsDeliveryRequestView:
     request: object
     lines: tuple
+    require_active_po: bool = False
 
     @property
     def id(self) -> int:
@@ -255,7 +256,8 @@ class OperationsDeliveryRequestView:
 
 
 def operations_delivery_request_view(user, delivery_request, *, scope=None) -> OperationsDeliveryRequestView:
+    scope = scope or scope_for_user(user)
     return OperationsDeliveryRequestView(
-        request=delivery_request,
+        request=delivery_request, require_active_po=scope.restricted,
         lines=visible_operations_request_lines(user, delivery_request, scope=scope),
     )

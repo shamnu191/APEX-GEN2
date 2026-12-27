@@ -276,6 +276,29 @@
     // Keep the user's chosen fields, column widths and order. A saved allocation
     // layout may omit one or more pieces of the receipt's identifying details.
     const identity=[];
+    const facility=record.row?.querySelector('[data-drq-facility]');
+    element.classList.toggle('sc-request-facility',!!facility);
+    if(facility){
+      // Keep the caption out of the user's horizontally scrolling columns.
+      // On touch layouts it belongs directly after the wrapping reference field.
+      const caption=document.createElement('span');
+      caption.className='sc-facility-caption';
+      caption.title=facility.title;
+      const name=document.createElement('span');
+      name.textContent=facility.dataset.drqFacility;
+      caption.append(name);
+      if(Number(facility.dataset.more)>0){
+        const more=document.createElement('span');more.className='sc-facility-more';
+        more.textContent='+'+facility.dataset.more+' more';caption.append(more);
+      }
+      identity.push(facility.title);
+      const ref=info.querySelector('[data-card-field=request_ref],[data-card-field=drq_number]');
+      if(ref){
+        ref.classList.add('sc-request-number');
+        ref.after(caption.cloneNode(true));
+      }
+      element.append(caption);
+    }
     if(record.row?.dataset?.allocationLine){
       element.id='pendingAllocationCard-'+record.row.dataset.allocationLine;
       for(const key of ['item','receipt','good_qty']){

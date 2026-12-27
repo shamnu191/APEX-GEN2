@@ -200,7 +200,7 @@ def save(operation, *, selected=None):
             current_app.logger.exception('Unable to confirm Stock Adjustment')
             message = 'The result could not be confirmed. Reopen the request before retrying.'
         if request.is_json:
-            return jsonify(ok=False, message=message), 409
+            return jsonify(ok=False, message=message, refresh_review=bool(selected and isinstance(exc, service.Invalid))), 409
         flash(message, 'error')
         if selected:
             return redirect(url_for('stock_adjustment.detail', adjustment_id=selected), code=303)

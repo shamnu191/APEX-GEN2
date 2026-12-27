@@ -32,7 +32,8 @@
     <tbody>
     {% for row in rows %}
       <tr data-drq-request-id="{{ row.request.id }}">
-        <td class="reference-cell"><span class="reference-chip table-reference mono">{{ row.request_ref }}</span></td>
+        <td class="reference-cell"><span class="reference-chip table-reference mono">{{ row.request_ref }}</span>
+          {% with facility=row.facility, request_key=row.id %}{% include 'delivery_requests/_facility.html' %}{% endwith %}</td>
         <td><span class="status-badge">{{ row.request_type_label }}</span>{% if row.is_celiac %}<span class="cell-secondary">{{ row.box_size_label }} · {% if row.number_of_breads is not none %}{{ '{:,}'.format(row.number_of_breads) }} breads · {% endif %}{{ '{:,}'.format(row.number_of_meals or 0) }} meals</span>{% endif %}</td>
         <td><span class="cell-primary mono" title="{{ row.po_references|join(', ') }}">{{ row.order_reference }}</span>{% if row.po_count > 1 %}<span class="cell-secondary">{{ row.po_references|join(', ') }}</span>{% endif %}</td>
         <td class="product-count-cell"><span class="cell-primary">{{ row.product_count }} Product{{ '' if row.product_count == 1 else 's' }}</span></td>

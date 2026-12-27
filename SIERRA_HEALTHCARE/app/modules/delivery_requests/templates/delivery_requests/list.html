@@ -41,7 +41,8 @@
     <tbody>
     {% for row in request_page.items %}
       <tr data-drq-request-id="{{ row.id }}"{% if row.id in warehouse_unread %} data-warehouse-unread="1" data-read-url="{{ url_for('delivery_requests.warehouse_opened',request_id=row.id) }}"{% endif %}>
-        <td class="reference-cell"><span class="reference-chip table-reference mono">{{ row.request_ref }}</span></td>
+        <td class="reference-cell"><span class="reference-chip table-reference mono">{{ row.request_ref }}</span>
+          {% with facility=row.facility, request_key=row.id %}{% include 'delivery_requests/_facility.html' %}{% endwith %}</td>
         <td><span class="status-badge">{{ row.request_type_label }}</span>{% if row.is_celiac %}<span class="cell-secondary">{{ row.box_size_label }} · {% if row.number_of_breads is not none %}{{ row.number_of_breads }} breads · {% endif %}{{ '{:,}'.format(row.number_of_meals or 0) }} meals</span>{% endif %}</td>
         <td><span class="cell-primary mono" title="{{ row.po_references|join(', ') }}">{% if row.is_celiac and not row.operations_order_id %}Awaiting PO selection{% else %}{{ row.order_reference }}{% if row.celiac_internal_po %} - {{ row.celiac_internal_po }}{% endif %}{% endif %}</span>{% if row.po_count > 1 %}<span class="cell-secondary">{{ row.po_references|join(', ') }}</span>{% endif %}</td>
         <td><span class="cell-primary">{{ row.requested_by.username }}</span></td>

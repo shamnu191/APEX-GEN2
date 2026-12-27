@@ -12,8 +12,8 @@ import re
 from uuid import UUID
 
 from flask import abort
-from sqlalchemy import and_, exists, false, func, or_, select
-from sqlalchemy.orm import lazyload, selectinload
+from sqlalchemy import case, and_, exists, false, func, or_, select
+from sqlalchemy.orm import attributes, contains_eager, lazyload, selectinload
 
 from apex_runtime.submodule_access import submodule_permissions
 from ...extensions import db
@@ -184,8 +184,15 @@ def lock_receipt(receipt_id):
             .order_by(RawLot.id).with_for_update(read=True, of=RawLot)).all()
 
 
+class Positions(dict):
+    """Only usable ledger positions iterate in entry. Keep excluded reasons for review."""
+    def __init__(self):
+        super().__init__()
+        self.excluded = {}
+
+
 def stock(user, receipt_id, *, lock=False):
-    """Return live, authorized positive positions on one exact receipt."""
+    """Return live, authorized positions, including confirmed zero balances, on one exact receipt."""
     if lock:
         lock_receipt(receipt_id)
     return stock_set(user, [receipt_id], lock=lock).get(receipt_id, (None, None, {}))
@@ -202,14 +209,14 @@ def stock_set(user, receipt_ids, *, lock=False, picker=False):
         query = query.with_for_update(read=True, of=Item)
     if LIFE:
         query = query.options(selectinload(Item.uom))
-    found = {r.id: (r, i, {}) for r, i in db.session.execute(query)}
+    found = {r.id: (r, i, Positions()) for r, i in db.session.execute(query)}
     if not found:
         return {}
     allowed = (select(Position, Location, Warehouse)
         .join(Location, Location.id == Position.location_id)
         .join(Warehouse, Warehouse.id == Location.warehouse_id)
         .join(Receipt, Receipt.id == Position.receipt_id)
-        .options(lazyload('*')).where(Position.receipt_id.in_(found.keys()), Position.id.in_(candidate_positions()))
+        .options(lazyload('*'), contains_eager(Location.warehouse)).where(Position.receipt_id.in_(found.keys()), Position.id.in_(candidate_positions()))
         .order_by(Warehouse.warehouse_code, Location.id, Position.id)
         .execution_options(populate_existing=True))
     places = db.session.execute(allowed).all()
@@ -226,21 +233,38 @@ def stock_set(user, receipt_ids, *, lock=False, picker=False):
         raw = set(db.session.scalars(select(RawLot.allocation_id).where(RawLot.allocation_id.in_(ids))))
         if raw:
             hard, _ = _commitments(ids)
-    revisions = dict(db.session.execute(select(StockActivity.inventory_receipt_id, func.max(StockActivity.id))
-        .where(StockActivity.inventory_receipt_id.in_(found.keys())).group_by(StockActivity.inventory_receipt_id)).all())
+    # Another approved location on this same receipt must not invalidate an
+    # unrelated reviewed line. Other activities can span more than one position.
+    affected = case((StockActivity.activity_type == 'STOCK_ADJUSTMENT',
+                     StockActivity.activity_metadata['adjustment_position_id'].astext))
+    revisions = {(rid, pid): last for rid, pid, last in db.session.execute(
+        select(StockActivity.inventory_receipt_id, affected, func.max(StockActivity.id))
+        .where(StockActivity.inventory_receipt_id.in_(found.keys()))
+        .group_by(StockActivity.inventory_receipt_id, affected))}
+
     with localcontext() as ctx:
         ctx.prec = 64
         for pos, loc, wh in places:
             receipt, item, rows = found[pos.receipt_id]
-            revision = revisions.get(receipt.id)
+            revision = max(revisions.get((receipt.id, None), 0),
+                           revisions.get((receipt.id, str(pos.id)), 0)) or None
             b = balances.get(pos.id)
-            if not b or b.raw_remaining_qty <= 0:
+            if b is None or b.raw_remaining_qty is None or b.received_location_qty is None:
+                rows.excluded[pos.id] = 'No authoritative location balance was found.'
+                continue
+            if ((b.receipt_id, b.location_id, loc.warehouse_id) != (receipt.id, loc.id, wh.id)
+                    or b.received_location_qty != pos.quantity):
+                rows.excluded[pos.id] = 'The ledger no longer matches this receipt and location.'
                 continue
             before = Decimal(b.raw_remaining_qty)
+            if not before.is_finite() or before < 0:
+                rows.excluded[pos.id] = 'The ledger balance is negative or invalid. Reconcile this position.'
+                continue
+
             available = max(Decimal(0), before - Decimal(b.allocated_qty or 0)
                 - Decimal(b.warehouse_held_qty or 0) - hard.get(pos.id, 0))
             if pos.id not in raw:
-                available = min(available, Decimal(b.available_qty or 0))
+                available = max(Decimal(0), min(available, Decimal(b.available_qty or 0)))
             precision = 9 if pos.id in raw and live_unit(receipt, item) != 'H87' else 0
             snapshot = fingerprint(WORKSPACE, receipt.id, receipt.inventory_ref, item.id, item.supplier_id,
                 receipt.batch, receipt.exp_date, receipt.mfg_date, receipt.sfda_status,
@@ -259,7 +283,7 @@ def end_balance(row, direction, amount):
         if amount.quantize(Decimal(1).scaleb(-row['precision'])) != amount:
             raise Invalid('The quantity exceeds this unit’s precision.')
         if direction == 'DECREASE' and amount > row['available']:
-            raise Invalid('The decrease exceeds the available quantity at this location.')
+            raise Invalid(f'Cannot decrease by {number(amount)}. Available to reduce is {number(row["available"])}.')
         result = row['before'] + (amount if direction == 'INCREASE' else -amount)
         if not 0 <= result <= MAX_QTY:
             raise Invalid('The resulting stock quantity is outside the supported range.')
@@ -326,7 +350,10 @@ def submit(user, receipt_id, token, changes, remarks=None):
         row = rows.get(pid)
         if not row or snapshot != row['snapshot']:
             raise Invalid('Stock has changed. Review the current locations before submitting.')
-        after = end_balance(row, direction, amount)
+        try:
+            after = end_balance(row, direction, amount)
+        except Invalid as exc:
+            raise Invalid(f"{row['location'].display_name} · position #{pid} · {exc}") from None
         proposal.lines.append(AdjustmentLine(position_id=pid, warehouse_id=row['warehouse'].id,
             location_id=row['location'].id, before_qty=row['before'], available_qty=row['available'],
             direction=direction, change_qty=amount, after_qty=after, snapshot=snapshot))
@@ -341,8 +368,45 @@ def review_token(user, identity, digest, snapshots):
     return fingerprint(WORKSPACE, user.id, identity, digest, snapshots)
 
 
-def review(user, proposal, *, lock=False, live=None):
+def blocked_lines(user, requests, live):
+    """Explain unavailable links for an authorized review page without granting access."""
+    missing = [line.id for proposal in requests for line in proposal.lines
+               if line.position_id not in live.get(proposal.receipt_id, (None, None, {}))[2]]
+    if not missing:
+        return {}
+    removed = exists(select(InventoryStockRemoval.id).where(
+        InventoryStockRemoval.inventory_receipt_id == Receipt.id).correlate(Receipt))
+    reason = case(
+        (Receipt.item_id != Adjustment.item_id, 'The original receipt no longer belongs to this item.'),
+        (removed, 'The original receipt has been retired.'),
+        (~Item.is_active, 'The item is inactive.'),
+        (Receipt.exp_date < business_today(), 'The original batch is expired.'),
+        (Receipt.stock_issue_status == STOCK_ISSUE_ACTIVE, 'An active stock issue or manufacturing hold blocks this receipt.'),
+        (Receipt.sfda_status == 'PENDING', 'The receipt is awaiting clearance.'),
+        (Position.receipt_id != Receipt.id, 'The position belongs to a different receipt.'),
+        (Position.location_id != AdjustmentLine.location_id, 'The position has moved from its original location.'),
+        (Location.warehouse_id != AdjustmentLine.warehouse_id, 'The location no longer belongs to this warehouse.'),
+        (~Warehouse.is_active, 'The original warehouse is inactive.'),
+        (~Location.is_active, 'The original location is inactive.'),
+        (~position_scope(), 'This warehouse or location is protected from adjustment.'),
+        (~active_item(user), 'The stock unit or item is no longer eligible.'),
+        (~receipt_scope(), 'The original receipt is protected from adjustment.'),
+        else_='This position is outside the permitted stock or production scope.')
+    statement = (select(AdjustmentLine.id, reason).select_from(AdjustmentLine)
+        .join(Adjustment, Adjustment.id == AdjustmentLine.adjustment_id)
+        .join(Receipt, Receipt.id == Adjustment.receipt_id)
+        .join(Item, Item.id == Adjustment.item_id)
+        .join(Position, Position.id == AdjustmentLine.position_id)
+        .join(Location, Location.id == AdjustmentLine.location_id)
+        .join(Warehouse, Warehouse.id == AdjustmentLine.warehouse_id)
+        .where(AdjustmentLine.id.in_(missing), review_scope(user)))
+    return dict(db.session.execute(statement).all())
+
+
+def review(user, proposal, *, lock=False, live=None, blocked=None):
     receipt, item, rows = live if live is not None else stock(user, proposal.receipt_id, lock=lock)
+    if blocked is None:
+        blocked = blocked_lines(user, [proposal], {proposal.receipt_id: (receipt, item, rows)})
     changes = {}
     changed = False
     problems = set()
@@ -352,23 +416,41 @@ def review(user, proposal, *, lock=False, live=None):
         from ..items.excel_units import valid_labels
         pair = (item.id, proposal.uom, unit)
         label_ok = pair in valid_labels([pair])
-    if not (proposal.lines and receipt and proposal.batch == receipt.batch and proposal.item_id == item.id
-            and label_ok):
-        problems.add('The original batch or unit is no longer eligible.')
+    matching = (proposal.workspace == WORKSPACE and receipt and item
+        and receipt.id == proposal.receipt_id and receipt.item_id == proposal.item_id == item.id
+        and proposal.batch == receipt.batch and label_ok)
+    if not proposal.lines:
+        problems.add('This request has no adjustment lines.')
+    proof = []
     for line in proposal.lines:
         row = rows.get(line.position_id)
-        if not row or (row['location'].id, row['warehouse'].id) != (line.location_id, line.warehouse_id):
-            problems.add('An original position has no eligible on-hand stock.')
+        where = f'Line #{line.id} · warehouse #{line.warehouse_id}, location #{line.location_id} · position #{line.position_id}'
+        if not matching:
+            reason = ('The original receipt or item is retired, restricted or no longer eligible for adjustment.'
+                      if not receipt or not item else 'The receipt, batch, item or unit no longer matches the request.')
+            problems.add(f"{where} · {blocked.get(line.id, reason)}")
             continue
-        row = dict(row)  # one bulk page may review the same position more than once
+        if not row:
+            reason = getattr(rows, 'excluded', {}).get(line.position_id) or blocked.get(
+                line.id, 'The original position or its location link is missing.')
+            problems.add(f'{where} · {reason}')
+            continue
+        if (line.adjustment_id != proposal.id or line.stock_activity_id is not None
+                or line.position_id in changes
+                or (row['location'].id, row['warehouse'].id) != (line.location_id, line.warehouse_id)):
+            problems.add(f'{where} · The original location or movement link is no longer valid.')
+            continue
+        row = dict(row)
         changes[line.position_id] = row
         changed |= line.snapshot != row['snapshot']
         try:
             row['after'] = end_balance(row, line.direction, Decimal(line.change_qty))
         except Invalid as exc:
-            problems.add(str(exc))
-    token = review_token(user, proposal.id, proposal.digest,
-        [row['snapshot'] for row in changes.values()]) if not problems else ''
+            problems.add(f"Line #{line.id} · {row['location'].display_name} · position #{line.position_id} · {exc}")
+            continue
+        proof.append((line.id, line.position_id, line.direction, number(line.change_qty),
+                      row['snapshot'], number(row['after'])))
+    token = review_token(user, proposal.id, proposal.digest, proof) if not problems else ''
     return dict(receipt=receipt, unit=unit, rows=changes, changed=changed, problems=sorted(problems), token=token)
 
 
@@ -380,7 +462,7 @@ def decide(user, adjustment_id, decision, token, *, bulk=False):
     serialize()
     proposal = db.session.scalar(select(Adjustment).where(
         Adjustment.id == identifier(adjustment_id), review_scope(user))
-        .with_for_update(of=Adjustment).options(selectinload(Adjustment.lines))
+        .with_for_update(of=Adjustment)
         .execution_options(populate_existing=True))
     if not proposal:
         abort(404)
@@ -391,11 +473,16 @@ def decide(user, adjustment_id, decision, token, *, bulk=False):
     if proposal.status != 'PENDING':
         raise Invalid('Another reviewer already decided this request.')
     if decision == 'APPROVED':
+        locked_lines = list(db.session.scalars(select(AdjustmentLine)
+            .where(AdjustmentLine.adjustment_id == proposal.id)
+            .order_by(AdjustmentLine.position_id).with_for_update(of=AdjustmentLine)
+            .execution_options(populate_existing=True)))
+        attributes.set_committed_value(proposal, 'lines', locked_lines)
         current = review(user, proposal, lock=True)
-        if bulk and (current['changed'] or current['problems']):
-            raise Invalid(' '.join(current['problems']) or 'Balance or protections changed. Open this request for fresh individual review.')
+        if current['problems']:
+            raise Invalid(' '.join(current['problems']))
         if not current['token'] or not compare_digest(current['token'].encode(), str(token).encode()):
-            raise Invalid('Stock or eligibility changed. Review the current figures before approving.')
+            raise Invalid('Stock or eligibility changed since review. Confirm the updated figures before approving.')
         if not reviewer(user):
             abort(403)
         receipt = current['receipt']
@@ -424,7 +511,9 @@ def decide(user, adjustment_id, decision, token, *, bulk=False):
         ledger = _ledger_location_balance_subquery('adjustment_check', allocation_ids=list(current['rows']))
         actual = dict(db.session.execute(select(ledger.c.allocation_id, ledger.c.raw_remaining_qty)).all())
         if actual != {pid: row['after'] for pid, row in current['rows'].items()}:
-            raise Invalid('The ledger could not verify the changed quantities. No movements were posted.')
+            failed = [f"position #{pid} · {row['location'].display_name}" for pid, row in current['rows'].items()
+                      if actual.get(pid) != row['after']]
+            raise Invalid('Ledger verification failed. Nothing was posted. ' + ', '.join(failed))
         if LIFE:
             from ..inventory.stock_actions import _reconcile
             _reconcile(receipt)

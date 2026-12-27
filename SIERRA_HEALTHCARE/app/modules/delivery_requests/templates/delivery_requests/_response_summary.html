@@ -7,7 +7,7 @@
     <div><dt>PO / Delivery Type</dt><dd>{{ context.po_type or delivery_request.request_type_label }}{% if context.po_type and context.po_type != delivery_request.request_type_label %}<small>{{ delivery_request.request_type_label }}</small>{% endif %}</dd></div>
     <div><dt>Area</dt><dd>{{ context.area or '—' }}</dd></div>
     <div><dt>Delivery Location</dt><dd>{{ context.delivery_location or '—' }}</dd></div>
-    <div><dt>Destination / Hospital</dt><dd>{{ context.destination|default(none) or context.delivery_type or '—' }}</dd></div>
+    {% if loop.first %}<div><dt>Facility Name</dt><dd data-request-destination>{{ request_facility(delivery_request).text }}</dd></div>{% endif %}
     <div><dt>Replacement Allowed</dt><dd class="response-accent">{{ delivery_request.replacement_allowed_label }}</dd></div>
   </dl>
 {% endfor %}

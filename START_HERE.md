@@ -1,4 +1,8 @@
-# APEX GEN2 0381 · Mobile and tablet layouts, My Profile and 3D Warehouse
+# APEX GEN2 0382 · Stock Adjustment and Delivery Request facilities
+
+Keep the current Stage 2 configuration. The paired PRE_DEPLOY job expands the Stock Adjustment starting quantity check in each database. Read [the deployment, rollback and validation notes](docs/RELEASE_0382.md) before rolling out.
+
+## Previous release · APEX GEN2 0381 · Mobile and tablet layouts, My Profile and 3D Warehouse
 
 Deploy with the existing Stage 2 App Spec and paired PRE_DEPLOY job. Both schema heads are unchanged from 0380. Read [the rollout and rollback instructions](docs/RELEASE_0381.md) and [the coverage and measurements](docs/QA_0381.md) before deployment.
 

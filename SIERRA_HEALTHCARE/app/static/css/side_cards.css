@@ -90,3 +90,27 @@ body.apex-ref-ui .sc-split .sc-record .sc-asn-field>span{display:block;min-width
    Detail views, filter labels and exported canonical statuses remain unchanged. */
 body.apex-ref-ui :is(.sc-record,.ar-record,.aw-record,.wf-card,.osh-queue-card,.schedule-record) .apex-compact-status{display:-webkit-box;flex:0 0 auto;width:max-content;min-width:0;max-width:var(--sc-status-limit,120px)!important;box-sizing:border-box;padding:3px 6px!important;font-size:9.5px!important;line-height:11.5px!important;white-space:pre-line!important;overflow:hidden!important;text-overflow:ellipsis!important;overflow-wrap:normal!important;word-break:normal!important;-webkit-line-clamp:2;-webkit-box-orient:vertical;max-height:31px!important;text-align:center;vertical-align:middle}
 body.apex-ref-ui .sc-split .sc-record>.apex-compact-status{height:auto!important;min-height:22px!important;max-height:31px!important;max-width:var(--sc-status-limit,120px)!important}
+
+/* Delivery Requests only. Keep the status track and unread marker intact. */
+body.apex-ref-ui .reference-cell .drq-facility-register {
+  display:block; margin-block-start:3px; white-space:normal!important; overflow-wrap:anywhere;
+  color:var(--apex-text-secondary);font-size:12px;font-weight:500;line-height:1.35;
+}
+body.apex-ref-ui .sc-split .sc-list>.sc-record.sc-request-facility {
+  height:auto!important;min-height:54px!important;max-height:none!important;
+  grid-template-rows:auto auto!important;row-gap:3px!important;padding-block:8px!important;
+}
+.sc-request-facility .sc-facility-caption {
+  grid-column:1 / -1; grid-row:2; display:flex; flex:1 1 100%; align-items:baseline;
+  gap:6px; min-width:0; font-size:var(--sc-card-font,12px); line-height:1.35;
+  white-space:normal; overflow-wrap:anywhere; font-weight:500;color:var(--apex-text-secondary);
+}
+.sc-request-facility .sc-facility-more {
+  white-space:nowrap; font-size:.94em; font-weight:650; color:var(--apex-primary);
+}
+.sc-request-facility .sc-asn-info>.sc-facility-caption {display:none}
+html:is([data-apex-layout=phone],[data-apex-layout=tablet]) {
+  & #apexMainContent .sc-request-facility .sc-asn-info>.sc-request-number {flex-basis:100%!important}
+  & .sc-request-facility .sc-asn-info>.sc-facility-caption {display:flex;font-size:13px;margin-top:-5px}
+  & .sc-request-facility:has(.sc-request-number)>.sc-facility-caption {display:none}
+}
