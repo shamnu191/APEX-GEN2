@@ -5,7 +5,12 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_layout_designer.css') }}?v=20261002-theme-surface-v1">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_management_areas.css') }}?v=20261022-areas-v1">
 <script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.185.1/examples/jsm/"}}
+{
+  "imports": {
+    "three": {{ url_for('static', filename='vendor/three/0.185.1/build/three.module.js')|tojson }},
+    "three/addons/controls/OrbitControls.js": {{ url_for('static', filename='vendor/three/0.185.1/examples/jsm/controls/OrbitControls.js')|tojson }}
+  }
+}
 </script>
 {% endblock %}
 {% block content %}
@@ -28,6 +33,10 @@
   data-map-scope="{{ map_scope }}">
 
   <div class="designer-commandbar">
+    <button type="button" class="btn designer-mobile" id="designerTools" aria-expanded="false">Tools</button>
+    <button type="button" class="btn designer-mobile" id="designerMulti" aria-pressed="false" title="Select multiple racks">Multi</button>
+    <button type="button" class="btn designer-mobile" id="designerAisles">Edit aisles</button>
+    <button type="button" class="btn designer-mobile" id="designerObjects">Structures</button>
     <div class="designer-command-group">
       <button class="btn btn-ghost" type="button" data-add-object="WALL">+ Add Wall</button>
       <button class="btn btn-ghost" type="button" id="designerAddRack">+ Add Rack</button>
@@ -51,9 +60,14 @@
       <div class="designer-canvas" id="warehouseDesignerCanvas">
         <div class="designer-loading" id="designerLoading"><span class="warehouse-map-spinner"></span><strong>Loading layout…</strong></div>
         <div class="designer-canvas-badge"><span id="designerViewBadge">TOP EDIT</span><small>Click · Ctrl/Cmd-click · drag empty floor to select racks · drag body to move</small></div>
+        <div class="designer-mobile designer-camera" role="group" aria-label="Designer camera">
+          <button type="button" class="btn" id="designerZoomOut" aria-label="Zoom out">−</button>
+          <button type="button" class="btn" id="designerFit" aria-label="Fit warehouse in view">Fit</button>
+          <button type="button" class="btn" id="designerZoomIn" aria-label="Zoom in">+</button>
+        </div>
         <div class="designer-marquee" id="designerMarquee" hidden></div>
         <div class="designer-floating-toolbar" id="designerFloatingToolbar" hidden>
-          <div class="designer-floating-title"><strong id="designerSelectedTitle">Nothing selected</strong><span id="designerSelectedType"></span></div>
+          <div class="designer-floating-title"><strong id="designerSelectedTitle">Nothing selected</strong><span id="designerSelectedType"></span><button type="button" id="designerClear" class="btn designer-mobile" aria-label="Clear selection">Clear</button></div>
           <div class="designer-floating-row" id="designerLengthRow">
             <label><span>Length</span><input id="designerLength" type="number" min="0.5" max="500" step="0.25"></label>
             <button class="btn btn-ghost" type="button" id="designerApplyLength">Apply</button>
@@ -63,6 +77,13 @@
             <label><span>Width</span><input id="designerFloorWidthQuick" type="number" min="8" max="800" step="0.5"></label>
             <button class="btn btn-ghost" type="button" id="designerApplyFloorSize">Apply</button>
           </div>
+          <div class="designer-mobile" id="designerPosition" role="group" aria-label="Position the selection">
+            <button class="btn" type="button" id="designerFocus">Focus</button>
+            <button class="btn" type="button" data-nudge="left" aria-label="Move left one grid step">←</button>
+            <button class="btn" type="button" data-nudge="up" aria-label="Move up one grid step">↑</button>
+            <button class="btn" type="button" data-nudge="down" aria-label="Move down one grid step">↓</button>
+            <button class="btn" type="button" data-nudge="right" aria-label="Move right one grid step">→</button>
+          </div>
           <div class="designer-floating-actions">
             <button class="btn btn-ghost" type="button" id="designerRotate90">Rotate 90°</button>
             <button class="btn btn-ghost" type="button" id="designerResetPosition">Reset</button>
@@ -71,6 +92,7 @@
           <small id="designerSelectionHint">Drag the object body to move. Drag an end handle to resize.</small>
         </div>
       </div>
+      <p class="designer-mobile designer-touch-hint"><span>Tap first, then drag to move. Drag a blue handle to resize. Use Multi to select racks.</span><span>Drag to orbit.</span> Pinch to zoom or pan with two fingers.</p>
       <div class="designer-footerbar">
         <span id="designerObjectCount">—</span>
         <span id="designerDirtyState">No unsaved changes</span>
@@ -80,6 +102,7 @@
     <aside class="designer-mini-panel">
       {% include "warehouse_map/_aisle_editor.html" %}
       <div class="designer-panel-block">
+        <button class="btn designer-mobile" id="designerBackToPlan" type="button">Back to floor plan</button>
         <p class="eyebrow">Warehouse Footprint</p>
         <div class="designer-two-col">
           <label><span>Width</span><input id="designerFloorWidth" type="number" min="8" max="500" step="0.5"></label>
@@ -88,6 +111,7 @@
       </div>
       <div class="designer-panel-block">
         <p class="eyebrow">Quick Help</p>
+        <p class="designer-muted designer-mobile">Tap empty floor for its handles. Drag from empty floor to box-select racks. In Tools, switch Snap off for free movement. Use Clear to deselect.</p>
         <p class="designer-muted"><strong>Floor:</strong> click empty floor, then drag an edge/corner handle to crop/resize live. Objects outside the new boundary are highlighted and must be moved inside before Save.</p><p class="designer-muted"><strong>One rack/wall:</strong> click, drag body to move, drag square end handle to resize.</p>
         <p class="designer-muted"><strong>Many racks:</strong> drag a box on empty floor or Ctrl/Cmd-click. Drag any selected rack to move all. The group resize handle adds the same length delta to each rack.</p>
         <p class="designer-muted">Hold <strong>Shift</strong> while dragging to bypass snap. Press <strong>Esc</strong> to clear selection.</p>
@@ -109,10 +133,10 @@
           <button class="btn btn-ghost" type="button" data-add-object="ZONE">Zone</button>
         </div>
       </details>
-      <div class="designer-version-block"><strong id="designerVersionText">Published layout not yet saved</strong><span>Mouse changes stay local until Save Layout.</span></div>
+      <div class="designer-version-block"><span class="designer-mobile">Save Layout applies the plan to the live 3D map. It does not move inventory.</span><strong id="designerVersionText">Published layout not yet saved</strong><span>Mouse changes stay local until Save Layout.</span></div>
     </aside>
   </div>
-  <div class="designer-message" id="designerMessage" hidden></div>
+  <div class="designer-message" role="status" id="designerMessage" hidden></div>
 </section>
 
 <div class="erp-modal" id="designerUnsavedModal" aria-hidden="true">

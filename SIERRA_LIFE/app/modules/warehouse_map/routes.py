@@ -342,7 +342,9 @@ def stock_search_api():
     rows = list(db.session.execute(stock_search_statement(query, warehouse.id, limit=SEARCH_RESULT_LIMIT + 1)).mappings())
     truncated = len(rows) > SEARCH_RESULT_LIMIT; rows = rows[:SEARCH_RESULT_LIMIT]
     results = [{"location_id": str(row["location_id"]), "location_ref": row["location_ref"], "location_label": format_location_display(warehouse.warehouse_code, row["rack"], row["level"], location_kind=row["location_kind"], aisle_name=row["aisle_name"]), "rack": row["rack"], "level": row["level"], "position_code": (str(row["aisle_name"] or "") if row["location_kind"] == LOCATION_KIND_AISLE else f"{_norm(row['rack'])}-{_norm(row['level'])}"), "matching_qty": str(row["matching_qty"] or 0)} for row in rows]
-    return jsonify({"ok": True, "query": query, "results": results, "count": len(results), "truncated": truncated, "limit": SEARCH_RESULT_LIMIT})
+    response = jsonify({"ok": True, "query": query, "results": results, "count": len(results), "truncated": truncated, "limit": SEARCH_RESULT_LIMIT})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bp.get("/location/<int:location_id>/stock")
@@ -383,7 +385,11 @@ def location_stock_api(location_id: int):
         total = int(stats.item_count or 0)
         pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
         page = min(page, pages)
-        grouped = (select(detail_rows.c.item_id, detail_rows.c.item_name)
+        grouped = (select(detail_rows.c.item_id, detail_rows.c.item_name,
+                              func.max(detail_rows.c.item_code).label("item_code"),
+                              func.max(detail_rows.c.stock_uom).label("stock_uom"),
+                              func.count(func.distinct(detail_rows.c.unit_key)).label("unit_count"),
+                              func.sum(detail_rows.c.remaining_qty).label("total_qty"))
             .group_by(detail_rows.c.item_id, detail_rows.c.item_name)
             .order_by(detail_rows.c.item_name, detail_rows.c.item_id))
         rows = db.session.execute(grouped.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE))
@@ -391,7 +397,9 @@ def location_stock_api(location_id: int):
             status="STOCK_EXISTS" if stats.total_qty > 0 else "EMPTY",
             total_qty=total_qty, stock_uom=stock_unit, mixed_units=mixed, item_count=total, total_rows=total,
             page=page, pages=pages, page_size=PAGE_SIZE,
-            rows=[{"item_id": str(row.item_id), "item_name": row.item_name} for row in rows])
+            rows=[{"item_id": str(row.item_id), "item_name": row.item_name, "item_code": row.item_code,
+                   "stock_uom": row.stock_uom, "mixed_units": row.unit_count > 1,
+                   "remaining_qty": str(row.total_qty)} for row in rows])
     total = int(stats.row_count or 0)
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE); page = min(page, pages)
     rows = list(db.session.execute(stmt.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)).mappings())

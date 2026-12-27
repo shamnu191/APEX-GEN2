@@ -63,7 +63,7 @@
     const body=el('div','am-sheet-body');
     sheet.append(top,body);document.body.append(nav,sheet);
     const tabsCount=$('apexTabsCount'), tabsRoot=$('apexWorkspaceTabs')?.shadowRoot;
-    const preferences=el('div');preferences.dataset.mobilePreferences='';
+    const profilePage=$('apexDevicePreferences');
     const tick=()=>mobile()&&valid();
     let focusReturn;
     function open(label,contents){
@@ -95,19 +95,14 @@
       if(sub)t.append(el('small','',sub));
       return button(title,'am-row',e=>{e.stopPropagation();fn()},icon(glyph),t,icon('Right'));
     };
-    function profileSheet(){
-      const fragment=document.createDocumentFragment();
-      fragment.append(row(name || 'My Profile',role+' · Account settings and sign out','Profile',()=>jumpTo(profile.href)),preferences);
-      if(!preferences.childElementCount)window.ApexDisplay?.mount(preferences);
-      if($('apexQuickAppearance'))fragment.append(row('Appearance',root.dataset.theme==='dark'?'Use light theme':'Use dark theme','Dark',()=>run($('apexQuickAppearance'))));
-      if(shortcut)fragment.append(row('Quick Modules','Choose and arrange shortcuts','Edit',shortcuts));
-      if(workspace&&!workspace.disabled)fragment.append(row('Switch workspace',workspace.textContent.trim(),'Switch',()=>run(workspace)));
-      if(task)fragment.append(row('Tasks','Open task inbox','Tasks',()=>run(task)));
-      if(bell)fragment.append(row('Notifications','Action Required','History',()=>run(bell)));
-      fragment.append(row('Sign out','Review session and confirm sign out','Go',()=>{
-        const target=new URL(profile.href);target.hash='profileSessionHeading';jumpTo(target.href);
-      }));
-      open('Profile',fragment);
+    const accountActions=$('apexProfileActions');
+    if(accountActions){
+      if($('apexQuickAppearance'))accountActions.append(row('Appearance','Switch light or dark theme','Dark',()=>run($('apexQuickAppearance'))));
+      if(shortcut)accountActions.append(row('Quick Modules','Choose and arrange shortcuts','Edit',shortcuts));
+      if(workspace&&!workspace.disabled)accountActions.append(row('Switch workspace',workspace.textContent.trim(),'Switch',()=>run(workspace)));
+      if(task)accountActions.append(row('Tasks','Open task inbox','Tasks',()=>run(task)));
+      if(bell)accountActions.append(row('Notifications','Action Required','History',()=>run(bell)));
+      accountActions.append(row('Sign out','','Go',()=>$('profileSessionHeading')?.scrollIntoView({block:'center'})));
     }
     function syncCount(){nav.querySelector('.am-tab-count').textContent=tabsCount?.textContent||''}
     function tabs(){
@@ -150,24 +145,24 @@
     }
     for(const [label,fn] of [
       ['Home',()=>home?$('apexMainContent').scrollTo(0,0):jumpTo(brand.href)],
-      ['Search',openJump],['Modules',menu],['Tabs',tabs],['Profile',profileSheet]
+      ['Search',openJump],['Modules',menu],['Tabs',tabs],['Profile',()=>{if(valid())run(profile)}]
     ]){
       const tile=el('span','am-dock-icon');
       tile.append(icon(label));
       if(label==='Tabs')tile.append(el('span','am-tab-count'));
       const b=button(label,'am-key',fn,tile,el('span','',label));b.id='apexMobile'+label+'Button';
       if(label==='Tabs'&&!window.ApexTabs)b.disabled=true;
-      if(label!=='Home')b.setAttribute('aria-haspopup','dialog');
+      if(label!=='Home'&&label!=='Profile')b.setAttribute('aria-haspopup','dialog');
       nav.append(b);
     }
     syncCount();
     listen(tabsCount,syncCount,{childList:true});
     function setActive(){
-      const selected=sheet.open?title.textContent:launcher.open?'Modules':jump?.getAttribute('aria-expanded')==='true'?'Search':home?'Home':'';
+      const selected=sheet.open?title.textContent:launcher.open?'Modules':jump?.getAttribute('aria-expanded')==='true'?'Search':profilePage?'Profile':home?'Home':'';
       for(const b of nav.children){
         const label=b.getAttribute('aria-label');
-        if(label==='Home'){
-          if(home)b.setAttribute('aria-current','page');
+        if(label==='Home'||label==='Profile'){
+          if(label==='Profile'?profilePage:home)b.setAttribute('aria-current','page');
         }else b.setAttribute('aria-expanded',String(selected===label));
         b.classList.toggle('am-selected',selected===label);
       }
@@ -308,8 +303,9 @@
     if(home){
       area.id='apexMobileHome';area.setAttribute('aria-label','Home');
       const intro=el('div','am-intro'), who=el('div','am-flex');
-      who.append(el('span','','Welcome back'),el('h1','',name));intro.append(who);
-      if(role)intro.append(el('span','am-role',role));
+      const account=el('h1');account.append(button('Open My Profile','am-profile-name',()=>run(profile),name));
+      who.append(el('span','','Welcome back'),account);intro.append(who);
+      if(role)intro.append(button('Open My Profile','am-role',()=>run(profile),role));
       area.append(intro);
       if(jump)area.append(button('Open Quick Jump','am-search',openJump,icon('Search'),el('span','am-flex',$('jumpQuery')?.placeholder||'Quick Jump'),icon('Go')));
       if(bell&&count){

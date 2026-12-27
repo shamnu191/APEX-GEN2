@@ -112,13 +112,13 @@
         if(!preserveFormatting)restore(saved.cells, cell);
         if (hasWidths) {
           const width=widthFor(key);
-          for (const prop of ['width','min-width','max-width']) cell.style.setProperty(prop, width + 'px', 'important');
+          for (const prop of ['width','min-width','max-width']) cell.style.setProperty(prop, 'var(--apex-flow-'+prop+', '+width+'px)', 'important');
           cell.style.setProperty('--ops-col-width', width+'px');
           cell.style.setProperty('--booking-col-width', width+'px');
         }
         const filterRow = cell.parentElement?.matches('.ops-column-filter-row,.invoice-column-filter-row,[data-column-filter-row]');
         const alignment = cell.tagName === 'TH' ? spec.header_alignment : spec.body_alignment;
-        if (!filterRow && ['left','center','right'].includes(alignment)) cell.style.setProperty('text-align', alignment, 'important');
+        if (!filterRow && ['left','center','right'].includes(alignment)) cell.style.setProperty('text-align', 'var(--apex-flow-align, '+alignment+')', 'important');
       }
     }
     const cols = [...table.querySelectorAll(':scope > colgroup > col')];
@@ -291,7 +291,7 @@
       const field=isHeading?'header_alignment':'body_alignment';
       const alignment=personal[key]?.[field]??group.alignment??settings[key]?.[field];
       if(['left','center','right'].includes(alignment)){
-        cell.style.setProperty('text-align',alignment,'important');
+        cell.style.setProperty('text-align','var(--apex-flow-align, '+alignment+')','important');
         if(isHeading)cell.dataset.layoutHeadingAlignment=alignment;
         if(isBody){cell.dataset.layoutDataAlignment=alignment;cell.style.setProperty('--personal-cell-alignment',alignment);}
       }
@@ -547,7 +547,7 @@
         if(fittedLeft<left-.01||fittedRight<right-.01)paddingWrites.push([cell,`${css.paddingTop} ${fittedRight}px ${css.paddingBottom} ${fittedLeft}px`]);
       }
     }
-    for(const [cell,padding] of paddingWrites)cell.style.setProperty('padding',padding,'important');
+    for(const [cell,padding] of paddingWrites)cell.style.setProperty('padding','var(--apex-flow-padding, '+padding+')','important');
     return true;
   }
   const containers=new WeakMap();

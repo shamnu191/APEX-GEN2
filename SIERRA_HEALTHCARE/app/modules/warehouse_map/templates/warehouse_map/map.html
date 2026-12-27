@@ -2,8 +2,8 @@
 {% block title %}3D Warehouse Map · {{ app_name }}{% endblock %}
 {% block page_heading %}3D Warehouse Map{% endblock %}
 {% block extra_head %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=0287">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_management_areas.css') }}?v=20261022-areas-v1">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=0381">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_management_areas.css') }}?v=0381">
 <script type="importmap">
 {
   "imports": {
@@ -43,7 +43,7 @@
 </section>
 
 <section class="warehouse-map-panel"
-         id="warehouseMapApp"
+         id="warehouseMapApp" data-return-url="{{ url_for('warehouse_map.warehouse_map') }}"
          data-warehouse-id="{{ selected_warehouse.id }}"
          data-layout-url="{{ layout_url }}"
          data-areas-url="{{ areas_url }}"
@@ -56,6 +56,11 @@
          data-relocation-location-lookup-url="{{ relocation_location_lookup_url }}"
          data-can-relocate="{{ '1' if can_relocate else '0' }}"
          data-map-scope="{{ map_scope }}">
+  <dialog id="warehouseTouchMenu" aria-labelledby="warehouseTouchTitle">
+    <header><strong id="warehouseTouchTitle">Warehouse tools</strong><button type="button" id="warehouseTouchClose">Done</button></header>
+    <div id="warehouseTouchControls"></div>
+    <p>Tap a shelf for its stock. Drag to rotate, pinch to zoom or move two fingers together to pan. Search for a location, item or batch to focus the first match.</p>
+  </dialog>
   <header class="warehouse-map-toolbar">
     <div class="warehouse-map-toolbar-copy">
       <p class="eyebrow">Camera views</p>
@@ -72,6 +77,7 @@
         </select>
       </label>
     <button id="warehouseFullViewApply" type="submit" class="btn btn-secondary btn-small">Apply Warehouse</button></form>
+    <button class="wh-handheld" id="warehouseTouchTools" aria-haspopup="dialog" aria-controls="warehouseTouchMenu" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg> Tools</button>
     <div class="warehouse-map-view-buttons" role="group" aria-label="Warehouse camera views">
       <button class="warehouse-view-btn is-active" type="button" id="warehouseCameraOverview" data-camera-view="overview">Overview</button>
       <button class="warehouse-view-btn" type="button" id="warehouseCameraEntrance" data-camera-view="entrance">Entrance</button>
@@ -95,9 +101,9 @@
   <div class="warehouse-map-search" role="search">
     <div class="warehouse-map-search-input-wrap">
       <label for="warehouseStockSearch">Find current stock</label>
-      <input id="warehouseStockSearch" type="search" maxlength="120" autocomplete="off" placeholder="Search Item Code, NUPCO, Item Name, Batch or Location Reference…">
+      <input aria-label="Search item, batch or location" id="warehouseStockSearch" type="search" maxlength="120" autocomplete="off" placeholder="Search Item Code, NUPCO, Item Name, Batch or Location Reference…">
     </div>
-    <button class="btn btn-primary" type="button" id="warehouseSearchButton" hidden data-enter-action>Search</button><small data-enter-hint>Press Enter to search</small>
+    <button class="btn btn-primary" type="button" id="warehouseSearchButton" data-enter-managed>Search</button><small data-enter-hint>Press Enter to search</small>
     <button class="btn btn-ghost" type="button" id="warehouseSearchClear">Clear</button>
     <div class="warehouse-search-state" id="warehouseSearchState" hidden>
       <div>
@@ -143,6 +149,10 @@
         <button id="warehouseHelpToggle" type="button" aria-pressed="true" title="Show navigation help" aria-label="Navigation help">?</button>
         <button id="warehouseBrowserFullscreen" class="warehouse-full-view-btn" type="button" data-warehouse-full-view aria-pressed="false" title="Full View" aria-label="Full View" aria-controls="warehouseMapApp"><svg class="warehouse-full-view-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="warehouse-full-view-expand" d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5"/><path class="warehouse-full-view-minimize" d="M3 8h5V3m8 0v5h5M8 21v-5H3m18 0h-5v5"/></svg><span class="warehouse-full-view-label" data-full-view-label>Full View</span></button>
       </div>
+      <div class="wh-touch-dock wh-handheld" id="warehouseTouchDock">
+        <button type="button" data-zoom="-1" aria-label="Zoom out">−</button><button type="button" data-zoom="1" aria-label="Zoom in">+</button>
+        <button type="button" id="warehouseTouchReset">Reset</button>
+      </div>
       <div class="warehouse-map-loading" id="warehouseMapLoading">
         <span class="warehouse-map-spinner" aria-hidden="true"></span>
         <strong>Loading active warehouse locations…</strong>
@@ -152,13 +162,18 @@
         <strong>3D Warehouse Map could not be loaded.</strong>
         <span id="warehouseMapFallbackText">WebGL or the 3D library is unavailable. The rest of the ERP is unaffected.</span>
       </div>
+      <div id="warehouseTextView" hidden>
+        <div class="wh-text-buttons"><button type="button" id="warehouseRetry">Retry 3D</button><button type="button" id="warehouseReturn">Return</button></div>
+        <p>Use the search box to look up live locations without 3D.</p>
+        <div id="warehouseTextResults" aria-live="polite"></div>
+      </div>
       <div class="warehouse-hover-chip" id="warehouseHoverChip" hidden></div>
       {% if can_relocate %}
       <div class="warehouse-relocation-mode" id="warehouseRelocationMode" hidden>
         <div class="warehouse-relocation-mode-copy"><span>RELOCATION MODE</span><strong id="warehouseRelocationModeText">Select the destination shelf.</strong><small id="warehouseRelocationSelectedDestination" hidden></small></div>
         <div class="warehouse-relocation-location-search">
           <input id="warehouseRelocationLocationInput" type="search" maxlength="120" autocomplete="off" placeholder="Search Location Code">
-          <button class="warehouse-view-btn" type="button" id="warehouseRelocationLocationFind" hidden data-enter-action>Find</button><small data-enter-hint>Press Enter to search</small>
+          <button class="warehouse-view-btn" type="button" id="warehouseRelocationLocationFind" data-enter-managed>Find</button><small data-enter-hint>Press Enter to search</small>
           <button class="warehouse-view-btn warehouse-relocation-continue" type="button" id="warehouseRelocationContinue" hidden>Confirm Destination</button>
           <div class="warehouse-relocation-location-results" id="warehouseRelocationLocationResults" hidden></div>
         </div>
@@ -171,6 +186,9 @@
     </div>
 
     <aside class="warehouse-map-inspector" aria-live="polite">
+      <button class="wh-handheld" type="button" id="warehouseTouchDetails" aria-expanded="false" aria-controls="warehouseSelectedMapping warehouseStockPanel">
+        <span><strong id="warehouseTouchCode">Tap a shelf</strong><small id="warehouseTouchBalance">Drag to rotate · Pinch to zoom</small></span><b>Details</b>
+      </button>
       <div class="warehouse-inspector-head">
         <p class="eyebrow">Selected location</p>
         <span class="warehouse-phase-pill is-empty" id="warehouseSelectedStatus">No selection</span>
@@ -261,6 +279,6 @@
 {% endif %}
 {% endblock %}
 {% block extra_scripts %}
-<script src="{{ url_for('static', filename='js/warehouse_management_areas.js') }}?v=0283"></script>
-<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=0287"></script>
+<script src="{{ url_for('static', filename='js/warehouse_management_areas.js') }}?v=0381"></script>
+<script type="module" src="{{ url_for('static', filename='js/warehouse_3d.js') }}?v=0381"></script>
 {% endblock %}

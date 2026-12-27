@@ -144,12 +144,7 @@ def stock_details_statement(location_id: int, search_text: str | None = None, *,
 
 
 def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int = 101):
-    """Find unique ACTIVE MW Locations holding current positive stock matching q.
-
-    Search remains PostgreSQL-side and uses the same canonical current-location
-    balance used by Inventory.  Results are grouped by Location ID so multiple
-    matching batches/items at one physical location form one camera destination.
-    """
+    """Find current stock or active locations, including empty shelves, in this warehouse."""
     raw = str(search_text or "").strip()
     normalized = raw.upper()
     pattern = f"%{_escape_ilike(raw)}%"
@@ -175,48 +170,33 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int = 
         else_=4,
     )
 
-    return (
-        select(
-            Location.id.label("location_id"),
-            Location.location_ref,
-            Location.main_location,
-            Location.rack,
-            Location.level,
-            Location.location_kind, Location.aisle_name,
-            func.sum(balances.c.remaining_qty).label("matching_qty"),
-            func.min(match_rank).label("match_rank"),
-        )
+    location_match = or_(
+        Location.location_ref.ilike(pattern, escape="\\"),
+        func.concat(Location.rack, "-", Location.level).ilike(pattern, escape="\\"),
+        Location.aisle_name.ilike(pattern, escape="\\"),
+    )
+    matches = (select(balances.c.location_id, func.sum(balances.c.remaining_qty).label("matching_qty"),
+                      func.min(match_rank).label("match_rank"))
         .select_from(balances)
         .join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
         .join(Item, Item.id == InventoryReceipt.item_id)
         .join(Location, Location.id == balances.c.location_id)
-        .where(
-            ~removed,
-            balances.c.remaining_qty > 0,
-            Location.is_active.is_(True),
-            or_(
-                (Location.location_kind == LOCATION_KIND_PHYSICAL) & Location.level.is_not(None) & (func.btrim(Location.level) != "") & (func.btrim(Location.rack) != ""),
-                (Location.location_kind == LOCATION_KIND_AISLE) & Location.is_active.is_(True),
-            ),
-            Location.warehouse_id == int(warehouse_id),
-            match_filter,
-        )
-        .group_by(
-            Location.id,
-            Location.location_ref,
-            Location.main_location,
-            Location.rack,
-            Location.level,
-            Location.location_kind, Location.aisle_name,
-        )
-        .order_by(
-            func.min(match_rank).asc(),
-            Location.rack.asc(),
-            Location.level.asc(),
-            Location.id.asc(),
-        )
-        .limit(max(1, int(limit)))
-    )
+        .where(~removed, balances.c.remaining_qty > 0, or_(match_filter, location_match))
+        .group_by(balances.c.location_id).subquery("map_locations"))
+    return (select(Location.id.label("location_id"), Location.location_ref, Location.main_location,
+                   Location.rack, Location.level, Location.location_kind, Location.aisle_name,
+                   func.coalesce(matches.c.matching_qty, 0).label("matching_qty"))
+        .select_from(Location)
+        .outerjoin(matches, matches.c.location_id == Location.id)
+        .where(Location.warehouse_id == int(warehouse_id), Location.is_active.is_(True),
+               or_((Location.location_kind == LOCATION_KIND_PHYSICAL) & (func.btrim(Location.level) != "") & (func.btrim(Location.rack) != ""),
+                   Location.location_kind == LOCATION_KIND_AISLE),
+               or_(location_match, matches.c.location_id.is_not(None)))
+        .order_by(case((func.upper(func.btrim(Location.location_ref)) == normalized, -2),
+                       (location_match, -1), else_=matches.c.match_rank),
+                  Location.rack, Location.level, Location.id)
+        .limit(max(1, int(limit))))
+
 
 
 def warehouse_location_report_stock_statement(warehouse_id: int):

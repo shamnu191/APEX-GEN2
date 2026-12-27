@@ -3,9 +3,9 @@
 {% block page_heading %}3D Warehouse Map Setup{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_3d.css') }}?v=20261002-theme-surface-v1">{% endblock %}
 {% block content %}
-<section class="hero-strip warehouse-map-hero">
+<section class="hero-strip warehouse-map-hero warehouse-setup-hero">
   <div><span class="phase-tag">DIRECT LOCATION MASTER · {{ map_scope }}</span><div><h2>3D Warehouse Geometry</h2><p>Rack and Level already represent the real physical warehouse position. No separate ERP Location mapping is required.</p></div></div>
-  <div style="display:flex;gap:8px"><a class="btn btn-ghost" href="{{ url_for('warehouse_map.layout_designer') }}">Layout Designer</a><a class="btn btn-ghost" href="{{ url_for('warehouse_map.warehouse_map') }}">Back to 3D Map</a></div>
+  <div style="display:flex;gap:8px"><a class="btn btn-ghost" href="{{ url_for('warehouse_map.layout_designer', warehouse_id=request.args.get('warehouse_id')) }}">Layout Designer</a><a class="btn btn-ghost" href="{{ url_for('warehouse_map.warehouse_map', warehouse_id=request.args.get('warehouse_id')) }}">Back to 3D Map</a></div>
 </section>
 
 <section class="panel warehouse-setup-panel">

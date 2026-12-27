@@ -3,6 +3,11 @@
   'use strict';
   const root=document.getElementById('warehouseMapApp');if(!root)return;
   const byId=id=>document.getElementById(id), dialog=byId('warehouseAreaDialog');if(!dialog)return;
+  const handheld=()=>['tablet','phone'].includes(document.documentElement.dataset.apexLayout);
+  const areaToggle=byId('warehouseAreaToggle');
+  areaToggle?.addEventListener('click',()=>{
+    areaToggle.setAttribute('aria-expanded',String(areaToggle.parentElement.toggleAttribute('data-expanded')));
+  });
   const schemas=new Map([...root.querySelectorAll('template[data-management-area-schema]')].map(template=>[template.dataset.managementAreaSchema,template]));
   const number=v=>{try{return BigInt(String(v||0)).toLocaleString('en-US');}catch(_){return String(v??'—');}};
   let kind='',page=1,pages=1,query='',aisleLocationId=null,aisleLabel='',epoch=0,summaryEpoch=0,aisles=[],returnFocus=null,disposed=false,busy=false;
@@ -20,13 +25,18 @@
     // Clone the actual source schema for every render. A table layout remembers
     // its original columns by element, so one element must never change schemas.
     const table=schemas.get(kind).content.querySelector('table').cloneNode(true);
-    const body=table.tBodies[0],rowTemplate=body.rows[0];body.replaceChildren();
-    data.rows.forEach(row=>{const tr=rowTemplate.cloneNode(true);for(const td of tr.cells){const key=td.dataset.field;const value=td.hasAttribute('data-numeric')?number(row[key]):key==='status'?String(row[key]||'').replace(/_/g,' '):row[key];td.textContent=value==null||value===''?'—':String(value);}body.append(tr);});
+    const body=table.tBodies[0],rowTemplate=body.rows[0];
+    for(const cell of rowTemplate.cells)cell.dataset.areaLabel=table.tHead.rows[0].cells[cell.cellIndex].textContent;
+    body.replaceChildren();
+    data.rows.forEach(row=>{const tr=rowTemplate.cloneNode(true);for(const td of tr.cells){const key=td.dataset.field;const value=td.hasAttribute('data-numeric')?number(row[key]):key==='status'?String(row[key]||'').replace(/_/g,' '):row[key];td.textContent=value==null||value===''?'—':String(value);
+      if(kind==='aisle'&&key==='quantity'&&row.stock_uom&&handheld())td.append(' '+row.stock_uom);
+    }body.append(tr);});
     byId('warehouseAreaTable').replaceWith(table);
     page=data.page;pages=data.pages;byId('warehouseAreaPage').textContent=`${page} / ${pages}`;byId('warehouseAreaPrev').disabled=page<=1;byId('warehouseAreaNext').disabled=page>=pages;
     window.ApexPagination.enhance(byId('warehouseAreaPrev').parentElement,{page,pages,label:false,legacy:[byId('warehouseAreaPrev'),byId('warehouseAreaNext'),byId('warehouseAreaPage')],onPageChange:target=>{page=target;load();}});
+    const physical=kind!=='aisle' ? '' : handheld() ? (data.mixed_units?'Mixed stock units':number(data.quantity)+' '+(data.stock_uom||'')+' on hand') : number(data.quantity)+' physical pcs';
     byId('warehouseAreaTotals').textContent=kind==='aisle'
-      ? `${number(data.quantity)} physical pcs · ${number(data.total)} stock positions`
+      ? `${physical} · ${number(data.total)} stock positions`
       : `${number(data.quantity)} ${kind==='holding'?'held (already in On Hand)':'recorded damage'} · ${number(data.items)} items · ${number(data.total)} records`;
     byId('warehouseAreaScope').textContent=data.scope;state(data.rows.length?'':'No matching records within this warehouse scope.');
   }
@@ -38,9 +48,9 @@
       const stock=await get(url(base,{page,preview_q:query}));
       data={rows:(stock.rows||[]).map(row=>({item_code:row.item_code,nupco:row.nupco_code,
         item_name:row.item_name,batch:row.batch,mfg:row.mfg_date,exp:row.exp_date,
-        quantity:row.remaining_qty,booked:row.booking_allocated_qty,on_hold:row.on_hold_qty,
+        quantity:row.remaining_qty,stock_uom:row.stock_uom,booked:row.booking_allocated_qty,on_hold:row.on_hold_qty,
         warehouse_held:row.warehouse_held_qty,available:row.available_qty})),
-        page:stock.page,pages:stock.pages,total:stock.total_rows,quantity:stock.total_qty,
+        page:stock.page,pages:stock.pages,total:stock.total_rows,quantity:stock.total_qty,stock_uom:stock.stock_uom,mixed_units:stock.mixed_units,
         scope:`${aisleLabel} · ${root.dataset.mapScope} · Canonical Location ID ${aisleLocationId}. Quantities are actual physical stock and current reservations.`};
     }else data=await get(url(root.dataset.areasUrl,{kind,page,q:query}));
     if(token!==epoch||!dialog.open)return;renderRows(data);

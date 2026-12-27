@@ -1,4 +1,5 @@
-<div class="warehouse-management-bar" aria-label="Warehouse management areas">
+<div class="warehouse-management-bar" id="warehouseManagement" aria-label="Warehouse management areas">
+  <button type="button" id="warehouseAreaToggle" aria-expanded="false">Areas &amp; named aisles</button>
   <button type="button" id="warehouseDamageArea" class="warehouse-view-btn area-damage" data-management-area="damage" {% if not can_view_damage_area %}disabled title="Damage Reports permission required"{% endif %}>Damage Area <span data-area-summary="damage">Recorded history</span></button>
   <button type="button" id="warehouseHoldingArea" class="warehouse-view-btn area-holding" data-management-area="holding" {% if not can_view_holding_area %}disabled title="Move to Holding Area permission required"{% endif %}>Holding Area <span data-area-summary="holding">Held stock</span></button>
   <label class="warehouse-aisle-picker">Named aisle <select id="warehouseAisleSelect" aria-label="Select named aisle"><option value="">Select an aisle…</option></select></label>

@@ -248,7 +248,7 @@
   function setStyle(node,key,value){if(node.style.getPropertyValue(key)!==value)node.style.setProperty(key,value);}
 
   function render(record,config,element=document.createElement('button')){
-    records.set(element,record);element.classList.add('sc-record','sc-asn-card');if(element.tagName==='BUTTON')element.type='button';
+    delete element.dataset.amStock;records.set(element,record);element.classList.add('sc-record','sc-asn-card');if(element.tagName==='BUTTON')element.type='button';
     const viewport=document.createElement('span');viewport.className='sc-fields-viewport';
     const info=document.createElement('span');info.className='sc-asn-info';
     const widths=normalizedWidths(config);
@@ -363,7 +363,7 @@
 
   function init(){const config=readConfig(document);if(!config)return;const {split,list}=targets();if(!list)return;const fresh=nativeRecords(list);apply(split,list,config,fresh.some(r=>r.statusText)||list.dataset.hasStatus==='true');fresh.forEach(r=>render(r,config,r.element));document.dispatchEvent(new Event('apex:side-cards-ready'));}
   function refresh(settings){const config=readConfig(document);if(!config)return;Object.assign(config,settings);const {split,list}=targets();if(!list)return;const scroll=list.scrollTop;const children=[...list.children].filter(e=>records.has(e));apply(split,list,config,children.some(e=>records.get(e).statusText));children.forEach(e=>render(records.get(e),config,e));list.scrollTop=scroll;scheduleScroll();}
-  window.ApexSideCards={apply,render,tableRecords,nativeRecords,readConfig,validWidths,normalizedWidths,refresh,targets,value,reflow:scheduleScroll};
+  window.ApexSideCards={registerRecord:card=>records.get(card),apply,render,tableRecords,nativeRecords,readConfig,validWidths,normalizedWidths,refresh,targets,value,reflow:scheduleScroll};
   document.fonts?.ready.then(scheduleScroll);
   window.addEventListener('resize',()=>scheduleScroll(),{passive:true});
   for(const event of ['apex:results-updated','apex:queue-ready','apex:invoice-results-updated'])document.addEventListener(event,init);

@@ -14,7 +14,7 @@
   };
   const bind = ({input, physical, remaining}) => {
     if (!input) return null;
-    let maximum = 0n, signature = null, token = null;
+    let stockUnit = 'pcs', maximum = 0n, signature = null, token = null;
     const value = () => {
       const raw = String(input.value || '').trim();
       if (!/^[0-9]{1,19}$/.test(raw)) throw new Error('Enter a positive whole Relocation Quantity.');
@@ -24,19 +24,20 @@
       return result.toString();
     };
     const paint = () => {
-      try { const qty = BigInt(value()); if (remaining) remaining.textContent = `${(maximum - qty).toLocaleString()} pcs`; input.removeAttribute('aria-invalid'); }
+      try { const qty = BigInt(value()); if (remaining) remaining.textContent = `${(maximum - qty).toLocaleString()} ${stockUnit}`; input.removeAttribute('aria-invalid'); }
       catch (_) { if (remaining) remaining.textContent = '—'; input.setAttribute('aria-invalid', 'true'); }
     };
     input.addEventListener('input', paint); // Never rebuild or reset a live input.
     input.addEventListener('wheel', () => { if (input.type === 'number') input.blur(); }, {passive: true});
     return {
-      setSource(raw) {
+      setSource(raw, unit) {
+        stockUnit = unit || 'pcs';
         if (typeof raw === 'number' && !Number.isSafeInteger(raw)) throw new Error('Stock quantity needs an exact server refresh.');
         const text = String(raw ?? '0').trim();
         if (!/^[0-9]{1,19}$/.test(text)) throw new Error('Stock quantity is invalid. Refresh Inventory.');
         maximum = BigInt(text); signature = null; token = null;
         input.value = maximum.toString(); input.dataset.sourceQty = maximum.toString();
-        if (physical) physical.textContent = `${maximum.toLocaleString()} pcs`;
+        if (physical) physical.textContent = `${maximum.toLocaleString()} ${stockUnit}`;
         paint();
       },
       request(details) {

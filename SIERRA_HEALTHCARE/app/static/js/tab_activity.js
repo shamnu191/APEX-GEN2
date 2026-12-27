@@ -375,6 +375,15 @@ if(self===top){
   document.addEventListener('submit',e=>{if(e.target.id==='apexLoginForm')ApexWeb.preserve()},true);
 }
 
+// Use the top-level viewport, including while a forced presentation sizes
+// the work area. An optional touchscreen on a mouse-first laptop is insufficient.
+window.ApexAutomaticLayout=()=>{
+  const w=document.documentElement.clientWidth, h=document.documentElement.clientHeight;
+  if(w<768)return 'phone';
+  return w<1024 || (w<=1366 && Math.min(w,h)<=1024 && matchMedia('(pointer:coarse)').matches)
+    ? 'tablet' : 'desktop';
+};
+
 window.ApexInitDisplay=config=>{
 
 (()=>{
@@ -399,8 +408,8 @@ window.ApexInitDisplay=config=>{
  function sync(explicit=false) {
    if(root.hasAttribute('data-apex-suspended') && !explicit)return;
    if(host)chosen=host.apply(key,chosen,explicit===true);
-   const w=host?parent.document.documentElement.clientWidth:document.documentElement.clientWidth;
-   const next=chosen==='desktop'?'desktop':chosen==='mobile'||w<768?'phone':w<1024?'tablet':'desktop';
+   const next=chosen==='desktop'?'desktop':chosen==='mobile'?'phone':
+     (host?.automatic?.() || window.ApexAutomaticLayout());
    if(using===next && root.dataset.displayMode===chosen)return;
    const area=document.getElementById('apexMainContent');
    const anchor=area&&document.elementFromPoint(Math.min(innerWidth/2,area.clientWidth/2),area.getBoundingClientRect().top+12);
@@ -438,35 +447,33 @@ window.ApexInitDisplay=config=>{
     }
  };
  sync();
- if(!host)window.addEventListener('resize',()=>sync(),{passive:true});
+ if(!host){
+   window.addEventListener('resize',()=>sync(),{passive:true});
+   matchMedia('(pointer:coarse)').addEventListener?.('change',()=>sync());
+ }
  window.addEventListener('apex:tab-activity',e=>{if(e.detail.active){sync();api.paint()}});
  addEventListener('pageshow',e=>{if(e.persisted)sync()});
 })();
 
 
-/* The existing profile link keeps its URL and ordinary modified clicks.
-   Selecting a presentation mode from the menu never navigates away. */
+// A single route for avatar, account name and compact navigation. Leave
+// modified links and standalone documents to the browser.
+window.addEventListener('click',e=>{
+  if(e.defaultPrevented||e.button||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+  const chip=e.target.closest?.('.profile-chip-link');
+  if(!chip)return;
+  if(window.ApexTabs?.active===false){e.preventDefault();e.stopImmediatePropagation();return}
+  if(document.getElementById('apexDevicePreferences')){
+    e.preventDefault();e.stopImmediatePropagation();
+    document.getElementById('apexMainContent')?.scrollTo(0,0);
+  }else if(window.ApexTabs?.profile?.(chip.href)){
+    e.preventDefault();e.stopImmediatePropagation();
+  }
+},true);
 document.addEventListener('DOMContentLoaded',()=>{
-  const chip=document.querySelector('.profile-chip-link');
-  if(!chip||typeof HTMLDialogElement==='undefined')return;
-  chip.addEventListener('click',e=>{
-    if(e.button||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||ApexDisplay.layout!=='desktop')return;
-    e.preventDefault();e.stopPropagation();
-    const d=document.createElement('dialog'),settings=document.createElement('div'),link=document.createElement('a'),close=document.createElement('button');
-    d.id='apexDesktopProfile';d.setAttribute('aria-label','Profile');
-    d.style.cssText='background:var(--apex-surface,#fff);color:var(--apex-text,#183149);width:min(330px,90vw);max-height:80dvh;overflow:auto;border:1px solid #859bb64a;border-radius:18px;margin:0;position:fixed;inset:68px 16px auto auto;padding:18px;box-shadow:0 14px 50px #182e4a30';
-    link.href=chip.href;link.textContent='My Profile  ↗';link.style.cssText='display:inline-block;min-height:44px;color:inherit;font-weight:700;font-size:15px';
-    close.type='button';close.textContent='×';close.setAttribute('aria-label','Close');close.style.cssText='background:none;border:0;color:inherit;float:right;padding:0 6px;cursor:pointer;font-size:22px';
-    close.onclick=()=>d.close();
-    const exit=()=>d.close();
-    d.onclose=()=>{removeEventListener('apex:layout',exit);d.remove()};
-    d.onclick=event=>{if(event.target===d){const r=d.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)d.close()}};
-    d.append(close,link,settings);
-    document.body.append(d);ApexDisplay.mount(settings);
-    addEventListener('apex:layout',exit);
-    d.showModal();
-    if(document.documentElement.dataset.theme==='dark'){d.style.background='#1c3047';d.style.color='#e4f3ff'}
-  },true);
+  const back=document.getElementById('apexProfileBack');
+  if(!back||!window.ApexTabs?.hasProfileSource)return;
+  back.hidden=false;
+  back.addEventListener('click',()=>window.ApexTabs.backFromProfile());
 },{once:true});
-
 };

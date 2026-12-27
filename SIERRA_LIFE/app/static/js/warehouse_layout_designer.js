@@ -104,6 +104,7 @@
     if (!message) return;
     message.hidden = !text;
     message.textContent = text || '';
+    if (text && compact() && kind==='error') message.scrollIntoView({block:'nearest'});
     message.className = `designer-message${kind ? ` is-${kind}` : ''}`;
   };
 
@@ -169,25 +170,264 @@
   };
   const snapLength = (value, event = null) => Math.max(.5, snapNumber(value, event));
 
+
+  // Handheld Top Edit shares the desktop scene, undo stack and draft.
+  const compact = () => ['phone','tablet'].includes(document.documentElement.dataset.apexLayout);
+  const multi = document.getElementById('designerMulti');
+  const tools = document.getElementById('designerTools');
+  const fingers = new Map();
+  let touchStart, pinch, restoreAccess, canvasSuspended = false;
+  const touchCanvas = () => renderer?.domElement;
+  function syncMode(){
+    const mobile = compact();
+    const destination = mobile ? canvasHost.parentElement : canvasHost;
+    if (destination !== els.toolbar.parentElement) {
+      if(mobile) canvasHost.after(els.toolbar);
+      else destination.append(els.toolbar);
+    }
+    if (!mobile) {
+      multi.setAttribute('aria-pressed','false');
+      root.removeAttribute('data-show-tools');
+      tools.setAttribute('aria-expanded','false');
+    }
+    if (renderer) resize();
+  }
+  root.querySelector('.designer-commandbar').inert=true;
+  root.querySelector('.designer-mini-panel').inert=true;
+  syncMode();
+  window.addEventListener('apex:layout',syncMode);
+  multi.addEventListener('click',()=>{
+    multi.setAttribute('aria-pressed',String(multi.getAttribute('aria-pressed') !== 'true'));
+  });
+  tools.addEventListener('click',()=>{
+    tools.setAttribute('aria-expanded',String(root.toggleAttribute('data-show-tools')));
+  });
+  document.getElementById('designerFit').addEventListener('click',()=>{
+    if (!state) return;
+    if(editMode === 'top') fitTop(); else fitPreview();
+    requestRender();
+  });
+  document.getElementById('designerClear').addEventListener('click',()=>{
+    if(aisleEditor?.hasPending()){showMessage('Apply the current aisle changes first.', 'error');return;}
+    clearSelection(); requestRender();
+  });
+  const reveal = (target)=>target?.scrollIntoView({block:'start',behavior:'instant'});
+  document.getElementById('designerAisles').onclick=()=>reveal(document.getElementById('warehouseAisleEditor'));
+  document.getElementById('designerBackToPlan').onclick=()=>reveal(root);
+  document.getElementById('designerObjects').onclick=()=>{
+    const group=root.querySelector('.designer-more-structures');
+    group.open=true;
+    reveal(group);
+  };
+  document.getElementById('designerFocus').onclick=()=>{
+    if(!selectedKeys.size || editMode!=='top') return;
+    const box=selectionWorldBox();
+    if(box.isEmpty())return;
+    const center=box.getCenter(new THREE.Vector3()), size=box.getSize(new THREE.Vector3());
+    const half=Math.max(2.5,size.z,(size.x*canvasHost.clientHeight)/Math.max(1,canvasHost.clientWidth));
+    orthoCamera.position.set(center.x,orthoCamera.position.y,center.z+.01);
+    orthoCamera.zoom=Math.max(.3,Math.min(30,orthoCamera.top/half));
+    orthoCamera.updateProjectionMatrix();orthoCamera.updateMatrixWorld();
+    scaleHandles(); requestRender();reveal(canvasHost);
+  };
+  for(const button of root.querySelectorAll('[data-nudge]')){
+    button.onclick=()=>{
+      const objects=selectedObjects();
+      if(!objects.length || editMode!=='top')return;
+      if(aisleEditor?.hasPending()){showMessage('Apply the current aisle changes first.', 'error');return;}
+      const step=Number(els.grid.value)||.5;
+      const [dx,dz]={left:[-step,0],right:[step,0],up:[0,-step],down:[0,step]}[button.dataset.nudge];
+      pushUndo();
+      objects.forEach(obj=>{
+        obj.x=Number(obj.x||0)+dx;
+        obj.z=Number(obj.z||0)+dz;
+        markRackDesignerOverride(obj);
+      });
+      markDirty(objects.map(obj=>obj.key));
+      rebuildScene();
+      syncSelectionUi();
+    };
+  }
+  function zoom(factor) {
+    if(!state) return;
+    if(editMode==='top'){
+      orthoCamera.zoom = Math.max(.3,Math.min(30,orthoCamera.zoom*factor));
+      orthoCamera.updateProjectionMatrix();
+      scaleHandles();
+    }else{
+      const v = perspectiveCamera.position.clone().sub(orbit.target);
+      v.setLength(Math.max(2,Math.min(3000,v.length()/factor)));
+      perspectiveCamera.position.copy(orbit.target).add(v);
+      orbit.update();
+    }
+    requestRender();
+  }
+  document.getElementById('designerZoomIn').onclick = ()=>zoom(1.35);
+  document.getElementById('designerZoomOut').onclick = ()=>zoom(1/1.35);
+  function scaleHandles(){
+    if(!orthoCamera || !renderer) return;
+    const pixel = (orthoCamera.top-orthoCamera.bottom)/(orthoCamera.zoom*Math.max(1,canvasHost.clientHeight));
+    for(const handle of handlePickables){
+      handle.scale.setScalar(compact()? 15*pixel/.62:1);
+      handle.renderOrder=compact()?5:0;
+      handle.material.depthTest = !compact();
+      handle.material.depthWrite = !compact();
+    }
+  }
+  function nearHandle(e){
+    if(!compact()) return null;
+    const r=touchCanvas().getBoundingClientRect();
+    let best=21, match=null;
+    for(const handle of handlePickables){
+      const v=handle.position.clone().project(orthoCamera);
+      const distance=Math.hypot((v.x+1)*r.width/2+r.left-e.clientX,(1-v.y)*r.height/2+r.top-e.clientY);
+      if(distance<best){best=distance;match=handle;}
+    }
+    if(match?.userData.handleType==='resize-single'){
+      const obj=activeObject(match.userData.objectKey);
+      const center=new THREE.Vector3(obj.x,0,obj.z).project(orthoCamera);
+      const d=Math.hypot((center.x+1)*r.width/2+r.left-e.clientX,(1-center.y)*r.height/2+r.top-e.clientY);
+      if(d<best && d<12) return null;
+    }
+    return match;
+  }
+  function cancelTouch(){
+    if(interaction){
+      cancelInteraction();
+      if(touchStart?.history){
+        undoStack = touchStart.history.undo;
+        redoStack = touchStart.history.redo;
+        updateUndoButtons();
+      }
+      recomputeDirty(); syncAllUi();
+    }
+    touchStart = pinch = null;
+    requestRender();
+  }
+  function pinchState(){
+    const [a,b]=fingers.values();
+    return {clientX:(a.clientX+b.clientX)/2,clientY:(a.clientY+b.clientY)/2,
+      distance:Math.max(8, Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY))};
+  }
+  function touchDown(e){
+    if(e.pointerType!=='touch') return onPointerDown(e);
+    if(!state || editMode!=='top' || canvasSuspended || (interaction && !fingers.size)) return;
+    touchCanvas().setPointerCapture(e.pointerId);
+    fingers.set(e.pointerId,e);
+    if (fingers.size>1){
+      cancelTouch();pinch=pinchState();return;
+    }
+    if(aisleEditor?.hasPending()){
+      showMessage('Apply the current aisle changes before editing the floor.', 'error');return;
+    }
+    let hit=hitObject(e);
+    if(!hit && selectedKeys.size){
+      const id=tappedRack(e);
+      if(selectedKeys.has(id)) hit=meshByKey.get(id);
+    }
+    touchStart={event:e,handle:nearHandle(e),hit,moved:false};
+  }
+  function touchMove(e){
+    if(e.pointerType!=='touch') return onPointerMove(e);
+    if(!fingers.has(e.pointerId) || editMode!=='top') return;
+    fingers.set(e.pointerId,e);
+    if(fingers.size>1){
+      const next=pinchState();
+      if(pinch){
+        const anchor=groundHit(pinch);
+        zoom(next.distance/pinch.distance);
+        const aim=groundHit(next);
+        if(anchor && aim){
+          orthoCamera.position.add(anchor.sub(aim));
+          orthoCamera.updateMatrixWorld();
+        }
+      }
+      pinch=next;return;
+    }
+    if(!touchStart) return;
+    const {event,hit,handle}=touchStart;
+    if(!touchStart.moved){
+      if(Math.hypot(e.clientX-event.clientX,e.clientY-event.clientY)<7) return;
+      touchStart.moved=true;
+      touchStart.history={undo:undoStack.slice(),redo:redoStack.slice()};
+      if(handle) {
+        if (handle.userData.handleType==='resize-group') beginGroupResize(event);
+        else if(handle.userData.handleType==='resize-floor') beginFloorResize(event,handle);
+        else beginSingleResize(event,handle);
+      } else if(hit){
+        const key=hit.userData.objectKey;
+        // Tap to select first. A stray drag over other racks must not move them.
+        if(selectedKeys.has(key)) beginMove(event,key);
+      } else {
+        beginMarquee(event);
+        interaction.additive=multi.getAttribute('aria-pressed')==='true';
+      }
+    }
+    if (interaction) onPointerMove(e);
+  }
+  // Empty spaces between the rack beams are still part of that rack.
+  // Consult only projected physical footprints, and only on a completed tap.
+  function tappedRack(e){
+    const point=groundHit(e);
+    if(!point) return;
+    const pixel=(orthoCamera.top-orthoCamera.bottom)/(orthoCamera.zoom*Math.max(1,canvasHost.clientHeight));
+    let nearest=4*pixel,key=null;
+    for(const obj of state.objects){
+      if(obj.type!=='RACK'||obj.active===false)continue;
+      const b=objectFootprint(obj);
+      const d=Math.hypot(Math.max(0,b.minX-point.x,point.x-b.maxX),
+                         Math.max(0,b.minZ-point.z,point.z-b.maxZ));
+      if(d<nearest){nearest=d;key=obj.key;}
+    }
+    return key;
+  }
+  function touchEnd(e){
+    if(e.pointerType!=='touch') {
+      if(e.type==='pointercancel') return cancelTouch();
+      return onPointerUp(e);
+    }
+    if(!fingers.delete(e.pointerId)) return;
+    if(e.type!=='pointerup'||editMode!=='top') cancelTouch();
+    if(fingers.size>=2) pinch=pinchState();
+    if(fingers.size) return;
+    if(touchStart){
+      const {hit,moved,handle}=touchStart;
+      if(moved && interaction) onPointerUp(e);
+      else if(!moved){
+        const key=hit?.userData.objectKey || tappedRack(e);
+        if(multi.getAttribute('aria-pressed')==='true' && key && activeObject(key)?.type==='RACK') toggleRackSelection(key);
+        else if(key) setSelection([key],key);
+        else if(!handle && multi.getAttribute('aria-pressed')!=='true') selectFloor();
+      }
+    }
+    touchStart=pinch=null;
+    requestRender();
+  }
+
+
   Promise.all([import('three'), import('three/addons/controls/OrbitControls.js')]).then(async ([Three, controls]) => {
     if(initialLoading&&!initialLoading.active())return;
     THREE = Three;
     initThree(controls.OrbitControls);
     await loadState('working');
     if(initialLoading&&!initialLoading.active())return;
-    animate();
+    requestRender();
     initialLoading?.done();
   }).catch(error => {
     initialLoading?.fail(error);
     console.error(error);
-    if (loading) loading.innerHTML = '<strong>Layout Designer could not load the 3D library.</strong>';
+    if(loading){
+      loading.innerHTML='<strong>Designer is unavailable.</strong><button type="button" class="btn btn-ghost">Retry</button><a class="btn btn-primary">Return to map</a>';
+      loading.querySelector('button').onclick=()=>location.reload();
+      loading.querySelector('a').href=root.dataset.viewerUrl;
+    }
   });
 
   function initThree(OrbitControls) {
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0xe8eef5);
     renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
-    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, compact() && navigator.deviceMemory<=4 ? 1 : 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
@@ -206,6 +446,11 @@
 
     orbit = new OrbitControls(perspectiveCamera, renderer.domElement);
     orbit.enableDamping = true;
+    orbit.addEventListener('change', requestRender);
+    // Browsers may return null from getExtension after the context has already been lost.
+    restoreAccess=renderer.getContext().getExtension('WEBGL_lose_context');
+    renderer.domElement.addEventListener('webglcontextlost',graphicsLost);
+    renderer.domElement.addEventListener('webglcontextrestored',graphicsRestored);
     orbit.enabled = false;
     orbit.maxPolarAngle = Math.PI / 2 - .03;
 
@@ -217,16 +462,18 @@
 
     new ResizeObserver(resize).observe(canvasHost);
     resize();
-    renderer.domElement.addEventListener('pointerdown', onPointerDown);
-    renderer.domElement.addEventListener('pointermove', onPointerMove);
-    renderer.domElement.addEventListener('pointerup', onPointerUp);
-    renderer.domElement.addEventListener('pointercancel', onPointerUp);
+    renderer.domElement.addEventListener('pointerdown', e=>{touchDown(e);requestRender();});
+    renderer.domElement.addEventListener('pointermove', e=>{touchMove(e);requestRender();});
+    renderer.domElement.addEventListener('pointerup', e=>{touchEnd(e);requestRender();});
+    renderer.domElement.addEventListener('pointercancel', e=>{touchEnd(e);requestRender();});
+    renderer.domElement.addEventListener('lostpointercapture',event=>{if(fingers.has(event.pointerId)) touchEnd(event);});
     renderer.domElement.addEventListener('wheel', event => {
       if (editMode !== 'top') return;
       event.preventDefault();
       const scale = event.deltaY > 0 ? 1.12 : .89;
       orthoCamera.zoom = Math.max(.35, Math.min(5, orthoCamera.zoom / scale));
       orthoCamera.updateProjectionMatrix();
+      scaleHandles();requestRender();
     }, {passive: false});
     document.addEventListener('keydown', onKeyDown);
   }
@@ -254,20 +501,24 @@
     syncAllUi();
     fitTop();
     if (loading) loading.style.display = 'none';
+    root.querySelector('.designer-commandbar').inert=false;
+    root.querySelector('.designer-mini-panel').inert=false;
   }
 
   function resize() {
     if (!renderer) return;
-    const w = Math.max(1, canvasHost.clientWidth), h = Math.max(1, canvasHost.clientHeight);
+    const w = canvasHost.clientWidth, h = canvasHost.clientHeight;
+    if(!w || !h) return;
     renderer.setSize(w, h, false);
     perspectiveCamera.aspect = w / h;
     perspectiveCamera.updateProjectionMatrix();
-    const half = 24;
+    const half = state ? Math.max((Number(state.floor_depth)||70)/2+4, ((Number(state.floor_width)||40)/2+4)/(w/h)) : 24;
     orthoCamera.left = -half * (w / h);
     orthoCamera.right = half * (w / h);
     orthoCamera.top = half;
     orthoCamera.bottom = -half;
     orthoCamera.updateProjectionMatrix();
+    scaleHandles(); requestRender();
   }
 
   const materials = () => ({
@@ -307,6 +558,7 @@
   }
 
   function clearSelectionVisuals() {
+    requestRender();
     selectionHelpers.forEach(helper => { scene.remove(helper); helper.geometry?.dispose?.(); helper.material?.dispose?.(); });
     selectionHelpers.clear();
     if (groupHelper) { scene.remove(groupHelper); groupHelper.geometry?.dispose?.(); groupHelper.material?.dispose?.(); groupHelper = null; }
@@ -316,6 +568,7 @@
   }
 
   function rebuildScene() {
+    requestRender();
     if (!state || !THREE) return;
     clearObjectMeshes();
     clearSelectionVisuals();
@@ -431,6 +684,7 @@
   function toggleRackSelection(key) {
     floorSelected = false;
     const obj = activeObject(key);
+    if (selectedObjects().some(row=>row.type!=='RACK')) selectedKeys.clear();
     if (!obj || obj.type !== 'RACK') { setSelection(key ? [key] : [], key); return; }
     if (selectedKeys.has(key)) selectedKeys.delete(key); else selectedKeys.add(key);
     primaryKey = selectedKeys.has(key) ? key : (selectedKeys.values().next().value || null);
@@ -477,6 +731,7 @@
   }
 
   function refreshSelectionVisuals() {
+    requestRender();
     if (!scene || !THREE) return;
     clearSelectionVisuals();
     if (floorSelected) { addFloorResizeHandles(); return; }
@@ -513,7 +768,7 @@
     handle.position.y = .24;
     handle.userData = {designerUi: true, ...data};
     scene.add(handle);
-    handlePickables.push(handle);
+    handlePickables.push(handle);scaleHandles();
     return handle;
   }
 
@@ -530,6 +785,7 @@
   }
 
   function updateSelectionGeometry() {
+    requestRender();
     selectionHelpers.forEach((helper, key) => { const mesh = meshByKey.get(key); if (mesh) helper.setFromObject(mesh); });
     if (groupHelper && groupBox) {
       const next = selectionWorldBox();
@@ -641,6 +897,7 @@
   }
 
   function onPointerDown(event) {
+    if (!state || fingers.size || canvasSuspended) return;
     if (editMode !== 'top' || event.button !== 0) return;
     renderer.domElement.setPointerCapture?.(event.pointerId);
     const handle = hitHandle(event);
@@ -653,7 +910,7 @@
     const hit = hitObject(event);
     if (!hit) { beginMarquee(event); return; }
     const key = hit.userData.objectKey, obj = activeObject(key); if (!obj) return;
-    if ((event.ctrlKey || event.metaKey) && obj.type === 'RACK') { toggleRackSelection(key); return; }
+    if ((event.ctrlKey || event.metaKey || multi.getAttribute('aria-pressed')==='true') && obj.type === 'RACK') { toggleRackSelection(key); return; }
     if (!selectedKeys.has(key)) setSelection([key], key); else { primaryKey = key; syncSelectionUi(); }
     beginMove(event, key);
   }
@@ -775,6 +1032,7 @@
 
   function onKeyDown(event) {
     if (event.key !== 'Escape') return;
+    requestRender();
     if (interaction) cancelInteraction();
     clearSelection();
   }
@@ -785,20 +1043,27 @@
     const aspect = Math.max(.3, canvasHost.clientWidth / Math.max(1, canvasHost.clientHeight));
     const half = Math.max(d / 2 + 4, (w / 2 + 4) / aspect);
     orthoCamera.left = -half * aspect; orthoCamera.right = half * aspect; orthoCamera.top = half; orthoCamera.bottom = -half; orthoCamera.zoom = 1;
-    orthoCamera.position.set(0, Math.max(80, half * 3), .01); orthoCamera.lookAt(0, 0, 0); orthoCamera.updateProjectionMatrix();
+    orthoCamera.far = Math.max(500,half*5);
+    orthoCamera.position.set(0, Math.max(80, half * 3), .01); orthoCamera.lookAt(0, 0, 0); orthoCamera.updateProjectionMatrix();scaleHandles(); requestRender();
   }
   function fitPreview() {
     const box = new THREE.Box3(); pickables.forEach(mesh => box.expandByObject(mesh)); if (box.isEmpty()) return;
     const center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
-    const dist = Math.max(size.x, size.z, size.y * 2) * 1.35 + 8;
+    const dist = (Math.max(size.x,size.z,size.y*2)*1.35 + 8) / (compact()? Math.min(1,Math.max(.32,perspectiveCamera.aspect)):1);
+    perspectiveCamera.far=Math.max(500,dist*4);
+    perspectiveCamera.updateProjectionMatrix();
     perspectiveCamera.position.copy(center).add(new THREE.Vector3(dist * .72, dist * .62, -dist * .8)); orbit.target.copy(center); orbit.update();
   }
   function setView(mode) {
+    if(!state) return;
+    if(fingers.size){cancelTouch();fingers.clear();}
+    root.dataset.view=mode;
+    multi.disabled=mode!=='top';
     editMode = mode;
     if (mode === 'top') { activeCamera = orthoCamera; orbit.enabled = false; fitTop(); els.badge.textContent = 'TOP EDIT'; }
     else { activeCamera = perspectiveCamera; orbit.enabled = true; fitPreview(); els.badge.textContent = '3D PREVIEW'; }
     els.top?.classList.toggle('is-active', mode === 'top'); els.previewView?.classList.toggle('is-active', mode === 'preview');
-    clearSelectionVisuals(); if (mode === 'top') refreshSelectionVisuals();
+    clearSelectionVisuals(); if (mode === 'top') refreshSelectionVisuals(); requestRender();
   }
 
   function syncAllUi() {
@@ -816,6 +1081,7 @@
     objectCount.textContent = `${racks} active Racks · ${structures} structural objects`;
   }
   function syncSelectionUi(writeLength = true) {
+    document.getElementById('designerPosition').hidden=floorSelected;
     aisleEditor?.sync(floorSelected ? null : selectedObject());
     const selected = selectedObjects(), count = selected.length;
     if (floorSelected) {
@@ -1070,17 +1336,73 @@
   els.discardExit?.addEventListener('click', () => { const target = pendingExitUrl; closeUnsavedModal(); if (target) location.assign(target); });
   els.saveExit?.addEventListener('click', async () => { const target = pendingExitUrl; if (await saveDraft()) { closeUnsavedModal(); if (target) location.assign(target); } });
   document.addEventListener('click', event => {
-    if (!dirty) return;
+    if (!dirty && !aisleEditor?.hasPending()) return;
     const link = event.target.closest('a[href]'); if (!link || link.target === '_blank' || link.hasAttribute('download')) return;
     const href = link.href; if (!href || href.startsWith('javascript:') || href === location.href || link.closest('#designerUnsavedModal')) return;
     event.preventDefault(); event.stopPropagation(); openUnsavedModal(href);
   }, true);
 
-  function animate() {
-    requestAnimationFrame(animate);
-    if (!renderer || !activeCamera) return;
-    if (orbit?.enabled) orbit.update();
-    selectionHelpers.forEach((helper, key) => { const mesh = meshByKey.get(key); if (mesh) helper.setFromObject(mesh); });
-    renderer.render(scene, activeCamera);
+
+  // Static editing frames render on demand. Orbit damping reschedules only while changing.
+  let pendingFrame=0, pageAway=false, onScreen=true;
+  function pauseFrames(){
+    cancelAnimationFrame(pendingFrame);
+    pendingFrame=0;
+  }
+  function requestRender(){
+    if(pendingFrame || !renderer || !activeCamera || !onScreen || pageAway || document.hidden ||
+       window.ApexTabActivity?.active===false || canvasSuspended) return;
+    pendingFrame=requestAnimationFrame(()=>{
+      pendingFrame=0;
+      if(orbit?.enabled) orbit.update();
+      selectionHelpers.forEach((helper,key)=>{
+        const mesh=meshByKey.get(key);if(mesh) helper.setFromObject(mesh);
+      });
+      renderer.render(scene,activeCamera);
+    });
+  }
+  function activity(){
+    if(pageAway||document.hidden||window.ApexTabActivity?.active===false||!onScreen){
+      if(fingers.size){ cancelTouch(); fingers.clear(); }
+      pauseFrames();
+    } else if(renderer){ resize(); requestRender(); }
+  }
+  document.addEventListener('visibilitychange',activity);
+  window.addEventListener('apex:tab-activity',activity);
+  window.addEventListener('pagehide',()=>{pageAway=true;activity();});
+  window.addEventListener('pageshow',()=>{pageAway=false;activity();});
+  if(window.IntersectionObserver){
+    new IntersectionObserver(([entry])=>{
+      onScreen=entry.isIntersecting; activity();
+    }).observe(canvasHost);
+  }
+  root.addEventListener('click',requestRender,true);
+  root.addEventListener('change',requestRender,true);
+  function graphicsLost(e){
+    e.preventDefault();
+    canvasSuspended=true;
+    cancelTouch();fingers.clear();pauseFrames();
+    loading.replaceChildren();
+    const notice=document.createElement('strong');
+    notice.textContent='Graphics paused. Your edits are still here.';
+    const retry=document.createElement('button');
+    retry.type='button'; retry.className='btn btn-ghost';
+    retry.textContent='Retry';
+    retry.onclick=()=>{
+      const context=renderer.getContext();
+      if(context.isContextLost()) {
+        if(restoreAccess) restoreAccess.restoreContext();
+        notice.textContent='Waiting for graphics to recover. Keep this tab open to preserve your changes.';
+      }
+      else graphicsRestored();
+    };
+    loading.append(notice,retry);
+    loading.style.display='flex';
+  }
+  function graphicsRestored(){
+    restoreAccess=renderer.getContext().getExtension('WEBGL_lose_context');
+    canvasSuspended=false;loading.style.display='none';
+    resize();requestRender();
   }
 })();
+

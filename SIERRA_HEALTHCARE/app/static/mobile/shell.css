@@ -84,7 +84,8 @@ html.am-shell[data-theme=dark]{
 .am-shell #apexHomeLauncher #moduleGrid{grid-template-columns:repeat(auto-fit,minmax(min(149px,100%),1fr))!important}
 .am-shell #apexMobileHome .am-intro{display:flex;align-items:center;gap:10px;margin-bottom:18px;color:var(--am-muted)}
 .am-shell #apexMobileHome .am-intro h1{display:block!important;font:700 23px/1.35 "Apex Inter",system-ui;letter-spacing:-.045em;margin:2px 0 0;color:var(--am-ink)}
-.am-shell #apexMobileHome .am-role{font-size:11.5px;background:var(--am-mint);color:var(--am-accent);padding:3px 8px;border-radius:40px;max-width:45%;overflow-wrap:anywhere}
+.am-shell #apexMobileHome .am-intro button.am-profile-name{font:inherit;letter-spacing:inherit;color:inherit;justify-content:start}
+.am-shell #apexMobileHome .am-intro button.am-role{font-size:11.5px;background:var(--am-mint);color:var(--am-accent);padding:3px 8px;border-radius:40px;max-width:45%;overflow-wrap:anywhere}
 .am-shell body #apexMobileHome button.am-search,.am-shell body #apexMobileHome button.am-card{
  background:var(--am-paper);border:1px solid var(--am-line);border-radius:16px;min-height:54px;width:100%;padding:10px 12px;color:var(--am-muted)
 }
@@ -125,7 +126,6 @@ html.am-shell[data-theme=dark]{
 .am-shell #apexMobileSheet .am-sheet-top{display:flex;align-items:center;justify-content:space-between;padding:6px 8px 6px 16px;border-bottom:1px solid var(--am-line)}
 .am-shell #apexMobileSheet .am-sheet-top h2{margin:0;font:700 18px/1.3 "Apex Inter",system-ui;color:var(--am-ink)}
 .am-shell #apexMobileSheet .am-sheet-body{padding:0 10px calc(10px + var(--am-bottom));overflow-y:auto;overscroll-behavior:contain;min-height:0}
-.am-shell #apexMobileSheet [data-mobile-preferences]{margin:5px 0;padding:15px 12px;background:color-mix(in srgb,var(--am-mint) 40%,transparent);border-radius:15px}
 .am-shell body :is(#apexMobileSheet,#apexMobileHome) button.am-row{display:flex;align-items:center;gap:11px;min-height:68px;width:100%;padding:10px 12px}
 .am-shell :is(#apexMobileSheet,#apexMobileHome) button.am-row+.am-row{border-top:1px solid var(--am-line);border-radius:0}
 .am-shell :is(#apexMobileSheet,#apexMobileHome) .am-row :is(b,small){display:block}

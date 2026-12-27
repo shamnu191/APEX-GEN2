@@ -139,40 +139,148 @@
     }
     modal.querySelector('.opd-details-head')?.before(controls);
   }
+  // This projection only uses the selected invoice's authorized rows. It never
+  // copies prices from other cards or derives money from a physical quantity.
+  let sheet;
+  function openLine(row, host) {
+    const data=host.apexInvoiceSummary?.(),body=row.parentElement;
+    if(!mobile()||!data||!row.isConnected||sheet?.open)return;
+    const records=[...body.rows].filter(r=>!r.hidden&&r.dataset.recordId);
+    let position=records.indexOf(row);
+    if(position<0)return;
+    const modal=element('dialog','mwf-line');
+    sheet=modal;
+    modal.id='apexInvoiceLine';
+    modal.setAttribute('aria-labelledby','apexInvoiceLineTitle');
+    const header=element('header',''), title=element('h2',''), dismiss=button('×',()=>modal.close());
+    title.id='apexInvoiceLineTitle';
+    dismiss.setAttribute('aria-label','Close invoice line');
+    header.append(title,dismiss);
+    const tools=element('nav',''), count=element('strong',''),
+          prior=button('‹',()=>paint(position-1)),next=button('›',()=>paint(position+1));
+    prior.setAttribute('aria-label','Previous invoice line');
+    next.setAttribute('aria-label','Next invoice line');
+    next.dataset.mwfNext='';
+    count.setAttribute('aria-live','polite');
+    tools.append(prior,count,next);
+    const content=element('section',''),foot=element('footer','');
+    modal.append(header,tools,content,foot);
+    function paint(i) {
+      const record=records[i],info=record&&data.line(record.dataset.recordId);
+      if(!info||!record.isConnected)return modal.close();
+      position=i;
+      const cell=key=>{
+        const td=record.querySelector('[data-layout-column="'+key+'"]');
+        return td&&!td.hidden&&getComputedStyle(td).display!=='none'?td.textContent.trim():'';
+      };
+      prior.disabled=i===0;next.disabled=i===records.length-1;
+      count.textContent=(i+1)+' of '+records.length;
+      title.textContent=cell('line_number')&&cell('line_number')!=='—'?'Invoice line '+cell('line_number'):'Invoice item';
+      content.replaceChildren();foot.replaceChildren();
+      const identity=element('div','mwf-goods');
+      identity.append(element('strong','',cell('item_name')||info.ref),
+        element('span','',[cell('item_code'),info.ref].filter(Boolean).join(' · ')));
+      content.append(identity);
+      function facts(list){
+        const group=element('dl','');
+        for(const [key,value] of list)if(value){
+          const v=element('div','');v.append(element('dt','',key),element('dd','',value));group.append(v);
+        }
+        if(group.childNodes.length)content.append(group);
+      }
+      facts([['Quantity',cell('effective_qty')],['Original quantity',cell('original_qty')],['Cancelled quantity',cell('cancelled_qty')],
+             ...data.financial?[['Unit price',cell('unit_price')],['VAT rate',cell('vat_rate')],['Issued value',cell('issued_value')],
+             ['Value incl. VAT',cell('effective_value')&&[data.currency,cell('effective_value')].filter(Boolean).join(' ')]]:[]]);
+      facts([['Sales PO',info.po],['PO line',info.number],['PO type',info.poType],['NUPCO Trade Code',info.trade],
+             ['Delivery',info.delivery?.replaceAll('_',' ')],['Covered quantity',info.covered]]);
+      if(info.href){
+        const a=element('a','mwf-btn',info.number?'Open PO line '+info.number+' ↗':'Open Sales PO ↗');
+        a.href=info.href;
+        a.addEventListener('click',()=>modal.close());
+        foot.append(a);
+      }
+      foot.hidden=!foot.childNodes.length;
+      content.scrollTop=0;
+    }
+    modal.addEventListener('close',()=>{
+      modal.remove();if(sheet===modal)sheet=null;
+      if(row.isConnected&&mobile())row.focus({preventScroll:true});
+    },{once:true});
+    host.append(modal);paint(position);modal.showModal();
+  }
+  function items(host) {
+    const table=$('invoiceItems')?.querySelector('table');
+    if(!table)return;
+    if(!table.dataset.mwfBound){
+      table.dataset.mwfBound='1';
+      function onSelect(e) {
+        if(!mobile()||e.defaultPrevented||e.target.closest('a,input,button,select,textarea,[contenteditable]'))return;
+        const row=e.target.closest('tbody tr[data-mwf-open]');
+        if(!row||e.type==='keydown'&&!['Enter',' '].includes(e.key))return;
+        e.preventDefault();
+        openLine(row,host);
+      }
+      table.addEventListener('click',onSelect);
+      table.addEventListener('keydown',onSelect);
+    }
+    for(const row of table.tBodies[0]?.rows||[]){
+      if(!row.dataset.recordId)continue;
+      row.tabIndex=0;
+      row.dataset.mwfOpen='';
+      row.setAttribute('aria-haspopup','dialog');
+      if([...row.querySelectorAll('.quantity-cell')].some(c=>c.textContent.length>9))row.dataset.mwfWide='1';
+    }
+  }
   function invoice(refresh=false) {
     const host=$('invoiceDetail'),facts=host?.querySelector('.iv-invoice-facts');
     if(!facts||!mobile()||(!refresh&&host.querySelector('.mwf-invoice')))return;
     const data=host.apexInvoiceSummary?.();
     if(!data)return;
+    if(sheet&&!sheet.isConnected)sheet=null;
     host.querySelector('.mwf-invoice')?.remove();
     const summary=element('div','mwf-controls mwf-invoice');
-    const strip=element('div','mwf-metrics');
-    if(data.net!=null&&data.vat!=null)strip.append(stat('Subtotal',data.net),stat('VAT',data.vat));
-    strip.append(stat('Payment',data.payment));
-    summary.append(strip);
-    if(data.orders.length){
-      const refs=element('div','mwf-refs');
-      for(const po of data.orders){
-        const link=element('a','mwf-btn','PO '+po.number+' ↗');
-        link.href=po.href;
-        refs.append(link);
+    const mast=element('section','mwf-mast'),top=element('div','mwf-meta');
+    top.append(element('span','',data.date),element('span','mwf-receipt',data.status));
+    mast.append(top,element('strong','mwf-customer',facts.querySelector('strong')?.textContent||'—'));
+    const desc=host.querySelector('.iv-detail-title .iv-sub')?.textContent;
+    if(desc)mast.append(element('div','mwf-reference',desc));
+    const strip=element('div','mwf-sum'),total=host.querySelector('.iv-detail-title .iv-total');
+    if(data.financial&&total){
+      const value=element('div','');
+      value.append(element('span','',total.querySelector('small')?.textContent),
+                   element('strong','',total.querySelector('strong')?.textContent));
+      strip.append(value);
+      if(data.net!=null&&data.vat!=null){
+        const tax=element('div','mwf-tax');
+        tax.append(stat('Subtotal',data.net),stat('VAT',data.vat));strip.append(tax);
       }
-      summary.append(refs);
     }
+    if(strip.childElementCount)mast.append(strip);
     const jump=element('nav','mwf-jump');
     jump.setAttribute('aria-label','Invoice sections');
-    for(const [label,selector] of [['Summary','.iv-detail-title'],['Items','#invoiceItems'],['Status','#invoiceStatusSection'],['Remarks','#invoiceRemarks']]){
+    const n=$('invoiceItems')?.querySelector('tbody')?.rows.length;
+    for(const [label,selector] of [['Summary','.iv-invoice-facts'],['Items'+(n?' ('+n+')':''),'#invoiceItems'],['Status','#invoiceReceipt'],['Remarks','#invoiceRemarks']]){
       if(!host.querySelector(selector))continue;
-      jump.append(button(label,()=>{
+      const b=button(label,()=>{
         const target=host.querySelector(selector);
         if(!target)return;
         if(!target.hasAttribute('tabindex'))target.tabIndex=-1;
         target.focus({preventScroll:true});
         target.scrollIntoView({block:'start',behavior:'instant'});
-      }));
+      });
+      jump.append(b);
     }
-    summary.append(jump);
+    summary.append(mast,jump);
+    const refs=element('div','mwf-refs');
+    refs.append(stat('Payment',data.payment));
+    for(const po of data.orders){
+      const link=element('a','mwf-btn','PO '+po.number+' ↗');
+      link.href=po.href;
+      refs.append(link);
+    }
+    summary.append(refs);
     facts.after(summary);
+    items(host);
   }
   function enhance(){
     if(!mobile())return;
@@ -196,7 +304,16 @@
         }
         enhance();
       });
-      window.addEventListener('apex:layout',()=>{enhance();lineControls();if(mobile())invoice(true);});
+      window.addEventListener('apex:layout',()=>{
+        if(!mobile()){
+          sheet?.close();
+          for(const row of document.querySelectorAll('[data-mwf-open]')){
+            row.removeAttribute('tabindex');row.removeAttribute('aria-haspopup');delete row.dataset.mwfOpen;
+          }
+          return;
+        }
+        sale();lineControls();invoice(true);
+      });
       enhance();
       lineControls();
     }

@@ -242,6 +242,10 @@ export function decorateWarehouse(THREE, options) {
   // normalises wide bays and rotated bays without changing the editable layout.
   const rackList=rackGroup.children.filter(rack=>rack.userData.visualRack);
   rackGroup.updateMatrixWorld(true);
+  // Keep all uprights, beams, shelf planes, tickets and physical hit targets.
+  // Avoid subpixel bolt heads and folded flanges on constrained touch GPUs.
+  const lean = ['phone','tablet'].includes(document.documentElement.dataset.apexLayout) &&
+    (softwareRenderer || rackList.length >= 150 || (navigator.hardwareConcurrency||4)<5);
   const frames=new Map(), signs=[];
   const quarterTurn=new THREE.Matrix4().makeRotationY(Math.PI/2);
   const lookup=new Map();
@@ -292,6 +296,11 @@ export function decorateWarehouse(THREE, options) {
     for(const sx of [-1,1])for(const sz of [-1,1]) {
       const x=sx*width/2,z=sz*depth/2;
       // Folded perforated uprights, floor anchors and short impact guards.
+      if(lean){
+        steel(mat.blue,[x,height*.5,z],[post,height,post]);
+        steel(mat.safety,[x,.18*detail,z],[post*1.28,.36*detail,post*1.28]);
+        continue;
+      }
       const runs=Math.max(1,Math.ceil(height/3.4));
       for(let n=0;n<runs;n++)steel(postSteel,[x,height*(n+.5)/runs,z],[post*.66,height/runs,post]);
       for(const dz of [-1,1])steel(mat.blue,[x-sx*post*.4,height*.5,z+dz*post*.43],[post*.8,height,post*.15]);
@@ -301,7 +310,7 @@ export function decorateWarehouse(THREE, options) {
       for(const dz of [-1,1])steel(mat.dark,[x+sx*post*.78,.04*detail,z+dz*post*.72],[post*.22,.024*detail,post*.22]);
     }
     // Diagonal braces stay at the short ends, never across the picking face.
-    const sections=Math.max(2,Math.min(10,Math.ceil(height/(1.85*detail))));
+    const sections=lean?2:Math.max(2,Math.min(10,Math.ceil(height/(1.85*detail))));
     for(const sz of [-1,1])for(let i=0;i<sections;i++) {
       const bottom=.32*detail+(height-.55*detail)*i/sections;
       const top=.32*detail+(height-.55*detail)*(i+1)/sections;
@@ -322,11 +331,13 @@ export function decorateWarehouse(THREE, options) {
       for(const sx of [-1,1]) {
         const x=sx*width/2;
         steel(mat.orange,[x,y,0],[.103*detail,beamHeight,depth-.076*detail]);
-        steel(beamLip,[x+sx*.042*detail,y+.081*detail,0],[.032*detail,.024*detail,depth-.084*detail]);
-        steel(mat.orange,[x+sx*.044*detail,y-.081*detail,0],[.023*detail,.024*detail,depth-.084*detail],null,new THREE.Color(.62,.52,.45));
-        for(const sz of [-1,1]) {
-          steel(mat.orange,[x+sx*.048*detail,y,sz*(depth/2-.046*detail)],[.034*detail,.25*detail,.113*detail]);
-          steel(mat.steel,[x+sx*.069*detail,y+.038*detail,sz*(depth/2-.025*detail)],[.012*detail,.026*detail,.025*detail]);
+        if(!lean){
+          steel(beamLip,[x+sx*.042*detail,y+.081*detail,0],[.032*detail,.024*detail,depth-.084*detail]);
+          steel(mat.orange,[x+sx*.044*detail,y-.081*detail,0],[.023*detail,.024*detail,depth-.084*detail],null,new THREE.Color(.62,.52,.45));
+          for(const sz of [-1,1]) {
+            steel(mat.orange,[x+sx*.048*detail,y,sz*(depth/2-.046*detail)],[.034*detail,.25*detail,.113*detail]);
+            steel(mat.steel,[x+sx*.069*detail,y+.038*detail,sz*(depth/2-.025*detail)],[.012*detail,.026*detail,.025*detail]);
+          }
         }
         // Both picking faces show ONLY this bay's mapped level. On paired
         // runs the other rack has its own frame, signs and location IDs.
@@ -339,7 +350,7 @@ export function decorateWarehouse(THREE, options) {
       if(faces.length)signs.push({rack,level,frame,code,reference,width:ticketWidth,height:plateHeight,faces});
       // Recessed steel deck, under-shelf ties and folded end channels.
       steel(deck,[0,y+.061*detail,0],[width-.1*detail,.05*detail,depth-.075*detail]);
-      for(const z of [-.47,0,.47])steel(mat.steel,[0,y+.002*detail,z*depth],[width-.06*detail,.078*detail,.064*detail]);
+      if(!lean)for(const z of [-.47,0,.47])steel(mat.steel,[0,y+.002*detail,z*depth],[width-.06*detail,.078*detail,.064*detail]);
       for(const sz of [-1,1])steel(mat.orange,[0,y,sz*depth/2],[width-.10*detail,.09*detail,.048*detail]);
     }
     if(!levels.length)continue;
@@ -679,7 +690,19 @@ export function decorateWarehouse(THREE, options) {
     if(signature===lastVisibility)return;
     lastVisibility=signature;signage.sync();refreshShadows();
     for(const batch of [...rackInstances,...stockInstances]) {
-      batch.entries.forEach((entry,index)=>batch.mesh.setMatrixAt(index,
+      // Compact visible transforms on a shelf focus change. Do not submit
+      // offscreen hardware or zero-scale instances for every hidden bay.
+      if(lean){
+        let index=0;
+        for(const entry of batch.entries){
+          if(entry.owner?.visible===false)continue;
+          batch.mesh.setMatrixAt(index,entry.matrix);
+          if(batch.mesh.instanceColor)batch.mesh.setColorAt(index,entry.color||whiteColor);
+          index++;
+        }
+        batch.mesh.count=index;
+        if(batch.mesh.instanceColor)batch.mesh.instanceColor.needsUpdate=true;
+      } else batch.entries.forEach((entry,index)=>batch.mesh.setMatrixAt(index,
         entry.owner?.visible===false?hiddenMatrix:entry.matrix));
       batch.mesh.instanceMatrix.needsUpdate=true;
     }
@@ -803,7 +826,7 @@ function createRackSigns(THREE, renderer, parent, resource, signs) {
     }
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace=THREE.SRGBColorSpace;
-    texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+    texture.anisotropy=Math.min(renderer.getPixelRatio()<=1?2:8,renderer.capabilities.getMaxAnisotropy());
     const surface=new THREE.MeshBasicMaterial({map:texture,toneMapped:false,side:THREE.FrontSide});
     const geo=new THREE.BufferGeometry();
     geo.setAttribute('position',new THREE.Float32BufferAttribute(coords,3));

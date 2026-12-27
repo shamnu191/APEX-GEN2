@@ -134,7 +134,7 @@
   }
   function setFullView(enabled) {
     applyFullViewShell(Boolean(enabled));
-    if (enabled && !document.fullscreenElement && !fullViewRequestPending && !nativeExitPending && fullViewHost.requestFullscreen) {
+    if (enabled && !compact() && !document.fullscreenElement && !fullViewRequestPending && !nativeExitPending && fullViewHost.requestFullscreen) {
       fullViewRequestPending = true;
       try {
         Promise.resolve(fullViewHost.requestFullscreen()).catch(() => {
@@ -208,9 +208,181 @@
   };
   const stockLabel = data => data.mixed_units ? 'Mixed units' : qty(data.total_qty)+' '+(data.stock_uom||'pcs');
 
+  // Reuse the real command nodes so visibility, permissions, pressed states and
+  // workspace-specific camera controls stay in sync across viewport changes.
+  const compact = () => ['phone','tablet'].includes(document.documentElement.dataset.apexLayout);
+  const wh = id => document.getElementById('warehouse'+id);
+  const inspector = root.querySelector('.warehouse-map-inspector');
+  const sheet = wh('TouchDetails'), tools = wh('TouchMenu'), toolContents = wh('TouchControls');
+  const searchPrompt = searchInput.placeholder;
+  const mini = wh('MiniMapWrap'), miniToggle = wh('MiniMapToggle');
+  const mainContent = document.getElementById('apexMainContent');
+  const fullOrigin = document.createComment('Full view control');
+  fullViewButton.before(fullOrigin);
+  function sheetState(open) {
+    root.classList.toggle('wh-inspect',open);
+    sheet.setAttribute('aria-expanded',String(open));
+    sheet.querySelector('b').textContent = open ? 'Collapse' : 'Details';
+    inspector.scrollTop = 0;
+  }
+  function touchSummary() {
+    const location = selectedCode.textContent.trim();
+    wh('TouchCode').textContent = location && location !== '—' ? location : 'Tap a shelf';
+    wh('TouchBalance').textContent = location && location !== '—' ?
+      selectedQty.textContent+' · '+selectedStatus.textContent : 'Drag to rotate · Pinch to zoom';
+  }
+  const summaryObserver = new MutationObserver(touchSummary);
+  [selectedCode,selectedQty,selectedStatus].forEach(el=>summaryObserver.observe(el,{childList:true,characterData:true,subtree:true}));
+  sheet.addEventListener('click',()=>sheetState(!root.classList.contains('wh-inspect')));
+  root.addEventListener('apex:warehouse-changing',()=>{sheetState(false);setGraphicFallback(false);});
+  let compactActive;
+  function fitTouchPanel() {
+    if (!compact() || fullViewActive || !mainContent?.clientHeight) return;
+    const top = root.getBoundingClientRect().top-mainContent.getBoundingClientRect().top+mainContent.scrollTop;
+    // Use measured space beneath the APEX shell, allowing for an on-screen keyboard.
+    const usable = Math.max(420, Math.round(mainContent.clientHeight-top-8));
+    if (Number.isFinite(usable)) root.style.setProperty('--wh-available',usable+'px');
+  }
+  function switchLayout() {
+    const on = compact();
+    if (compactActive===on) return;
+    compactActive=on;
+    if (on) root.querySelector('.warehouse-map-toolbar').append(fullViewButton);
+    else {
+      if (tools.open) tools.close();
+      if (fullOrigin.nextSibling !== fullViewButton) fullOrigin.after(fullViewButton);
+    }
+    searchInput.placeholder = on ? 'Item, batch or location' : searchPrompt;
+    if(wh('SceneHelp')) {
+      wh('SceneHelp').hidden=on;
+      wh('HelpToggle').setAttribute('aria-pressed',String(!on));
+    }
+    if(mini) {mini.hidden=on;miniToggle.setAttribute('aria-pressed',String(!on));}
+    fitTouchPanel();
+  }
+  switchLayout();
+  new MutationObserver(switchLayout).observe(document.documentElement,{attributes:true,attributeFilter:['data-apex-layout']});
+  if (mainContent) new ResizeObserver(fitTouchPanel).observe(mainContent);
+  root.addEventListener('apex:warehouse-viewport-change',fitTouchPanel);
+  const origins = [];
+  function group(title, nodes) {
+    const available = Array.from(nodes).filter(el=>el&&!el.hidden);
+    if (!available.length) return;
+    const caption=document.createElement('strong');caption.textContent=title;toolContents.append(caption);
+    for(const el of available){
+      const origin=document.createComment('Warehouse tool');
+      origins.push([origin,el]);el.before(origin);toolContents.append(el);
+    }
+  }
+  wh('TouchTools').addEventListener('click',()=>{
+    if (tools.open) return;
+    group('Camera',root.querySelectorAll('[data-camera-view]'));
+    group('View',root.querySelectorAll('.warehouse-scene-toolbar button,[data-warehouse-lights-toggle],[data-warehouse-people-toggle]'));
+    group('Tools',[wh('MiniMapToggle'),wh('Snapshot'),wh('HelpToggle'),...root.querySelectorAll('[data-excel-download],[data-map-refresh]')]);
+    group('Manage',document.querySelectorAll('.warehouse-map-hero-actions a'));
+    tools.showModal(); tools.scrollTop=0;
+  });
+  tools.addEventListener('close',()=>{
+    for (const [origin,el] of origins.splice(0)) origin.replaceWith(el);
+    toolContents.replaceChildren();
+  });
+  tools.addEventListener('click',event=>{
+    if (event.target===tools || event.target.closest('#warehouseTouchClose,[data-camera-view],a,[data-map-refresh],#warehouseMiniMapToggle,#warehouseWalk,#warehouseTour,#warehouseDispatch,#warehouseHelpToggle')) tools.close();
+  });
+  wh('TouchReset').addEventListener('click',()=>root.querySelector('[data-camera-reset]')?.click());
+  const textView = wh('TextView'), textResults=wh('TextResults');
+  let textVersion=0;
+  function setGraphicFallback(enabled){
+    root.classList.toggle('wh-fallback',enabled);
+    textVersion++;textResults.replaceChildren();textView.hidden=!enabled;fallback.hidden=!enabled;
+    if (enabled) {searchButton.disabled=false;searchState.hidden=true;searchMessage.hidden=true;}
+  }
+  wh('Retry').addEventListener('click',()=>location.reload());
+  wh('Return').addEventListener('click',()=>{
+    if (fullViewActive) setFullView(false);
+    else if (history.length>1 && document.referrer && new URL(document.referrer).origin===location.origin) history.back();
+    else location.assign(new URL('../',new URL(root.dataset.returnUrl,location.href)));
+  });
+  // A WebGL failure is independent of inventory availability. This read-only
+  // list calls the same authorized warehouse search and location endpoints.
+  async function textSearch(){
+    const ticket=++textVersion;
+    const q=searchInput.value.trim();
+    if(!q){textResults.textContent='Enter an item, batch or location.';return;}
+    textResults.textContent='Looking up locations…';
+    try {
+      const data=await fetchJson(withQuery(searchUrl,'q='+encodeURIComponent(q)));
+      if(ticket!==textVersion)return;
+      const list=data.results||[];
+      textResults.textContent=list.length ? (data.truncated?'First ':'')+list.length+' matching location'+(list.length===1?'':'s') : 'No matching locations.';
+      let index=0;
+      const more=document.createElement('button');more.type='button';more.textContent='Show more locations';
+      function next(){
+        more.remove();
+        for (const row of list.slice(index,index+20)) {
+          const box=document.createElement('details'),summary=document.createElement('summary'),items=document.createElement('div');
+          summary.textContent=[row.location_label,row.location_ref].filter(Boolean).join(' · ');
+          box.append(summary,items);textResults.append(box);
+          let itemTicket=0;
+          async function show(view='items',item=null,page=1) {
+            const serial=++itemTicket;
+            items.textContent='Loading…';
+            const action=(label,run)=>{const el=document.createElement('button'); el.type='button';el.textContent=label;el.onclick=run;items.append(el);};
+            try {
+              const url=stockUrlTemplate.replace('__LOCATION_ID__',encodeURIComponent(row.location_id));
+              const params=new URLSearchParams({view,page});
+              if(item)params.set('item_id',item.item_id);
+              const detail=await fetchJson(withQuery(url,params.toString()));
+              if(ticket!==textVersion||serial!==itemTicket)return;
+              items.replaceChildren();
+              if(item)action('‹ All items · '+item.item_name,()=>show());
+              if(!detail.rows?.length)items.append(document.createTextNode('Empty location'));
+              for (const entry of detail.rows||[]) {
+                const balance=entry.mixed_units?'Mixed units':qty(entry.remaining_qty)+' '+(entry.stock_uom||detail.stock_uom||'');
+                if(!item)action(entry.item_name+' · '+balance,()=>show('batches',entry));
+                else {const p=document.createElement('p');p.textContent='Batch '+entry.batch+' · '+balance;items.append(p);}
+              }
+              if(page>1)action('Previous',()=>show(view,item,page-1));
+              if(page<detail.pages)action('Next',()=>show(view,item,page+1));
+            }catch(error){if(serial===itemTicket){items.textContent=error.message;action('Retry',()=>show(view,item,page));}}
+          }
+          box.ontoggle=()=>{if(box.open)show();else {itemTicket++;items.replaceChildren();}};
+        }
+        index+=20;if(index<list.length)textResults.append(more);
+      }
+      more.onclick=next;next();
+    } catch(error){if(ticket===textVersion)textResults.textContent=error.message;}
+  }
+  const dismissKeyboard = () => {if(compact())searchInput.blur();};
+  window.ApexEnter.bind(searchInput,()=>{dismissKeyboard();if(!textView.hidden)void textSearch();});
+  searchButton.addEventListener('click',()=>{dismissKeyboard();if(!textView.hidden)void textSearch();});
+  searchClear.addEventListener('click',()=>{if(!textView.hidden){textVersion++;textResults.replaceChildren();searchInput.value='';}});
+  window.addEventListener('keydown',event=>{if(tools.open&&event.key==='Escape'){event.stopImmediatePropagation();tools.close();}},true);
+
+  // A tap is a single stationary pointer from start to finish. Dragging back to
+  // the start point or lifting a second finger must not fall through as a tap.
+  function guardTap(canvas){
+    const down=new Set();
+    let start=null;
+    canvas.addEventListener('pointerdown',e=>{
+      down.add(e.pointerId);
+      start=down.size===1&&e.button===0&&e.isPrimary?{id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp}:null;
+    },true);
+    const check=e=>{if(start&&(start.id!==e.pointerId||Math.hypot(e.clientX-start.x,e.clientY-start.y)>5))start=null;};
+    canvas.addEventListener('pointermove',check,true);
+    canvas.addEventListener('pointerup',e=>{down.delete(e.pointerId);check(e);},true);
+    canvas.addEventListener('pointercancel',e=>{down.delete(e.pointerId);start=null;},true);
+    canvas.addEventListener('lostpointercapture',e=>{if(down.delete(e.pointerId))start=null;},true);
+    canvas.addEventListener('click',e=>{
+      if(!start||down.size||e.timeStamp-start.time>850||Math.hypot(e.clientX-start.x,e.clientY-start.y)>5||tools.open||!textView.hidden)e.stopImmediatePropagation();
+      start=null;
+    },true);
+  }
+
+
   const fail = (message, empty = false, error = null) => {
     clearTimeout(viewerDeadline);
-    if(empty)initialLoading?.done();else initialLoading?.fail(error || new Error(message));
+    initialLoading?.done(); setGraphicFallback(true);
     if (loading) loading.hidden = true;
     if (fallbackText && message) fallbackText.textContent = message;
     if (fallback) fallback.hidden = false;
@@ -248,7 +420,7 @@
   const hasWebGL = () => {
     try {
       const canvas = document.createElement('canvas');
-      return Boolean(window.WebGLRenderingContext && (canvas.getContext('webgl2') || canvas.getContext('webgl')));
+      const gl=canvas.getContext('webgl2');gl?.getExtension('WEBGL_lose_context')?.loseContext();return Boolean(gl);
     } catch (_) {
       return false;
     }
@@ -283,6 +455,10 @@
     });
 
   function initWarehouse(THREE, OrbitControls, initialLayout, rackCamera) {
+    const lifetime=new AbortController();
+    const listen=(node,type,fn)=>node?.addEventListener(type,fn,{signal:lifetime.signal});
+    const navigation=null,levelControls=wh('LevelControls');
+    let viewerVisible=true;
     const geometry = initialLayout.geometry;
     const visualLayout = initialLayout.visual_layout || {objects:[], floor_width:null, floor_depth:null};
     const config = Object.freeze({
@@ -309,21 +485,23 @@
 
     let renderer;
     try {
-      renderer = new THREE.WebGLRenderer({antialias:true, alpha:false, powerPreference:'high-performance'});
+      renderer = new THREE.WebGLRenderer({antialias:!compact() || initialLayout.positions.length<1500, alpha:false, powerPreference:compact()?'default':'high-performance'});
     } catch (error) {
       console.error(error);
       fail('WebGL could not initialize on this device. The rest of the ERP is unaffected.');
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, compact() ? (initialLayout.positions.length>600?1.15:1.45) : 1.65));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.04;
     // Soft shadows are intentionally limited to structural uprights/cartons so
     // the scene gains depth without turning every shelf into an expensive caster.
-    const allowSoftShadows = !window.matchMedia('(max-width: 820px)').matches && (navigator.hardwareConcurrency || 4) >= 4;
+    const allowSoftShadows = !compact() && !window.matchMedia('(max-width: 820px)').matches && (navigator.hardwareConcurrency || 4) >= 4;
     renderer.shadowMap.enabled = allowSoftShadows;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.domElement.id='warehouseWebGLCanvas';
+    renderer.domElement.setAttribute('aria-label','Interactive warehouse layout');
     stage.prepend(renderer.domElement);
     renderer.domElement.style.cursor = 'grab';
 
@@ -557,6 +735,48 @@
       return;
     }
     contentBounds.expandByVector(new THREE.Vector3(1.5, 1.2, 1.5));
+    // Batch only static steel and deck parts by material. Rack matrices and
+    // individually raycastable levels retain their original identities.
+    let syncRackInstances = () => {};
+    if(compact()){
+      const batches = new Map();
+      const shade = document.createElement('canvas');shade.width=shade.height=96;
+      const ctx=shade.getContext('2d');
+      const radial=ctx.createRadialGradient(48,48,0,48,48,48);
+      radial.addColorStop(0,'rgba(13,40,64,.35)');radial.addColorStop(.55,'rgba(17,36,52,.2)');radial.addColorStop(1,'rgba(15,38,63,0)');
+      ctx.fillStyle=radial;ctx.fillRect(0,0,96,96);
+      const shadow = new THREE.MeshBasicMaterial({transparent:true,map:new THREE.CanvasTexture(shade),depthWrite:false});
+      const shadowParts=[];
+      for(const rack of rackGroup.children){
+        if(!rack.userData.visualRack)continue;
+        const d=rack.userData.physicalDimensions;
+        const mat=rack.matrixWorld.clone().multiply(new THREE.Matrix4().makeRotationX(-Math.PI/2)).scale(new THREE.Vector3(d.width*2.3,d.depth*2.1,1));
+        shadowParts.push({rack,mat});
+        for(const part of [...rack.children]){
+          if(!part.isMesh||part.userData.type==='warehouse-level')continue;
+          const g=part.geometry.parameters;if(!g?.width||!g?.height||!g?.depth)continue;
+          if(!batches.has(part.material))batches.set(part.material,[]);
+          batches.get(part.material).push({rack,mat:part.matrixWorld.clone().scale(new THREE.Vector3(g.width,g.height,g.depth))});
+          rack.remove(part);
+        }
+      }
+      batches.set(shadow,shadowParts);
+      const unitBox=new THREE.BoxGeometry(1,1,1),panels=[];
+      for(const [material,parts] of batches){
+        if(!parts.length) continue;
+        const view=new THREE.InstancedMesh(material===shadow?new THREE.PlaneGeometry(1,1):unitBox,material,parts.length);
+        view.frustumCulled=false;scene.add(view);panels.push({view,parts});
+      }
+      syncRackInstances=()=>{
+        for(const {view,parts} of panels){
+          let i=0;
+          for(const {rack,mat} of parts)if(rack.visible)view.setMatrixAt(i++,mat);
+          view.count=i;view.instanceMatrix.needsUpdate=true;
+        }
+      };
+      syncRackInstances();
+    }
+
     const contentCenter = contentBounds.getCenter(new THREE.Vector3());
     const contentSize = contentBounds.getSize(new THREE.Vector3());
 
@@ -630,15 +850,23 @@
     let animationFrameId = 0;
     let lastFrameAt = performance.now();
 
+    let adjustedOverview=false;
     const resize = () => {
+      if (!stage.clientWidth || !stage.clientHeight) return;
       const width = Math.max(1, stage.clientWidth);
       const height = Math.max(1, stage.clientHeight);
+      if(compact()&&!selected&&root.querySelector('[data-camera-view=overview].is-active')&&Math.abs(camera.aspect-width/height)>.01)adjustedOverview=true;
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
     };
     const observer = new ResizeObserver(resize);
     observer.observe(stage);
+    const intersectionObserver = new IntersectionObserver(entries=>{
+      viewerVisible=entries.some(entry=>entry.isIntersecting);
+      if(viewerVisible)resumeDrawing();else abortDrawing();
+    });
+    intersectionObserver.observe(stage);
     resize();
 
     root.addEventListener('apex:warehouse-viewport-change', () => { if (!pageDisposed) resize(); });
@@ -651,6 +879,7 @@
       });
       clickableLevels.forEach(mesh => { mesh.userData.smartFocusHidden = false; });
       cartonGroup.children.forEach(carton => { carton.visible = true; });
+      syncRackInstances();
     };
     const applySmartFocus = mesh => {
       if (!mesh || relocationState) {
@@ -674,6 +903,7 @@
       cartonGroup.children.forEach(carton => {
         carton.visible = String(carton.userData.rowKey || '') === rowKey;
       });
+      syncRackInstances();
       if (hovered && hovered.userData.smartFocusHidden) {
         if (hovered !== selected) hovered.material = levelMaterial;
         hovered = null;
@@ -702,7 +932,36 @@
       ) * margin;
     };
 
+    // Center a portrait overview on real rack envelopes. Floor reserves,
+    // offices and distant doors remain reachable with the other presets.
+    const rackBox = new THREE.Box3();
+    for(const rack of rackGroup.children){
+      const d=rack.userData.physicalDimensions;
+      if(!rack.userData.visualRack||!d) continue;
+      const corner=new THREE.Vector3(d.width/2,d.height,d.depth/2);
+      rackBox.union(new THREE.Box3(new THREE.Vector3(-corner.x,0,-corner.z),corner).applyMatrix4(rack.matrixWorld));
+    }
+    function rackOverview(){
+      const size=rackBox.getSize(new THREE.Vector3());
+      const center=rackBox.getCenter(new THREE.Vector3());
+      const frontal=(size.z>size.x)===(camera.aspect<=1);
+      const direction=(frontal ? new THREE.Vector3(.13,1.2,1) : new THREE.Vector3(1,1.2,.13)).normalize();
+      const right=new THREE.Vector3().crossVectors(new THREE.Vector3(0,1,0),direction).normalize();
+      const up=new THREE.Vector3().crossVectors(direction,right).normalize();
+      const tanX=Math.tan(horizontalFov()/2),tanY=Math.tan(THREE.MathUtils.degToRad(camera.fov)/2);
+      let distance=6;
+      for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1]){
+        const point=new THREE.Vector3(size.x*x,size.y*y,size.z*z).multiplyScalar(.5);
+        distance=Math.max(distance,point.dot(direction)+Math.max(Math.abs(point.dot(right))*1.08/tanX,Math.abs(point.dot(up))*1.2/tanY));
+      }
+      controls.maxDistance=Math.max(controls.maxDistance,distance*1.25);
+      camera.far=Math.max(camera.far,distance+size.length()*2+20);
+      camera.updateProjectionMatrix();
+      return {position:center.clone().addScaledVector(direction,distance),target:center,wall:{top:false,hidden:frontal?'back':'right'}};
+    }
+
     const getPreset = name => {
+      if(compact()&&!rackBox.isEmpty()&&['overview','front-overview'].includes(name))return rackOverview();
       const center = contentCenter.clone();
       const size = contentSize.clone();
       if (name === 'front-overview') {
@@ -787,7 +1046,7 @@
     const startCameraTween = (toPosition, toTarget, options = {}) => {
       cameraTween = {
         started:performance.now(),
-        duration:options.duration || 620,
+        duration:matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : (compact()?Math.min(385, options.duration||385):options.duration || 620),
         fromPosition:camera.position.clone(),
         fromTarget:controls.target.clone(),
         toPosition:toPosition.clone(),
@@ -806,6 +1065,7 @@
     };
 
     const animateCameraTo = name => {
+      if (compact()&&name==='front-overview')sheetState(false);
       const view = getPreset(name);
       if (!view) return;
       // Preset navigation leaves close shelf-label focus mode. Selection data may remain,
@@ -820,11 +1080,105 @@
     const setCameraInstant = name => {
       const view = getPreset(name);
       camera.position.copy(view.position);
+      if(compact()&&scene.fog){
+        const distance=view.position.distanceTo(view.target);
+        scene.fog.near=Math.max(scene.fog.near,distance+contentSize.length()*.45);
+        scene.fog.far=Math.max(scene.fog.far,scene.fog.near+60);
+      }
       controls.target.copy(view.target);
       setWallPolicy(view.wall.hidden, view.wall.top, 'fixed');
       activateViewButton(name);
       controls.update();
     };
+
+    // Keep one renderer per warehouse while a tab is hidden, an inspector is
+    // expanded, or the browser restores graphics resources.
+    let software=false;
+    try {
+      const gl=renderer.getContext(),info=gl.getExtension('WEBGL_debug_renderer_info');
+      software=!!info&&/swiftshader|llvmpipe|software renderer/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL));
+    } catch(_){}
+    if(software&&compact()&&initialLayout.positions.length>600)renderer.setPixelRatio(.85);
+    const lowPower = compact() && (initialLayout.positions.length > 600 || (navigator.hardwareConcurrency || 4) <= 4);
+    let contextLost = false, tabSuspended = document.documentElement.hasAttribute('data-apex-suspended');
+    const abortDrawing = () => {if(animationFrameId)cancelAnimationFrame(animationFrameId);animationFrameId=0;};
+    const resumeDrawing = () => {
+      if(pageDisposed||document.hidden||!viewerVisible||tabSuspended||contextLost||animationFrameId)return;
+      lastFrameAt=performance.now();animationFrameId=requestAnimationFrame(animate);
+    };
+    listen(window,'apex:tab-activity',e=>{
+      tabSuspended=!e.detail.active;
+      if(tabSuspended){abortDrawing();navigation?.stopTour();}
+      else {resize();resumeDrawing();}
+    });
+    listen(renderer.domElement,'webglcontextlost',e=>{
+      e.preventDefault();contextLost=true;abortDrawing();navigation?.stop();
+      fallbackText.textContent='Graphics paused. Use location lookup while the device recovers.';
+      setGraphicFallback(true);
+    });
+    listen(renderer.domElement,'webglcontextrestored',()=>{
+      if(pageDisposed)return;
+      contextLost=false;setGraphicFallback(false);
+      if(searchResults.length)renderSearchState();
+      renderer.shadowMap.needsUpdate=true;resize();resumeDrawing();
+    });
+    guardTap(renderer.domElement);
+    controls.touches.ONE=THREE.TOUCH.ROTATE;
+    controls.touches.TWO=THREE.TOUCH.DOLLY_PAN;
+    renderer.domElement.style.touchAction='none';
+    // Touch zoom uses the very same target as OrbitControls.
+    listen(wh('TouchDock'),'click',e=>{
+      const zoom=e.target.closest('[data-zoom]');if(!zoom||contextLost)return;
+      navigation?.stop();cameraTween=null;setSearchNavBusy(false);
+      const delta=camera.position.clone().sub(controls.target);
+      const distance=THREE.MathUtils.clamp(delta.length()*(zoom.dataset.zoom==='1'?.8:1.25), controls.minDistance,controls.maxDistance);
+      camera.position.copy(controls.target).add(delta.setLength(distance));controls.update();activateViewButton(null);
+    });
+    // Suppress colliding labels, never the selected shelf label. Screen-space
+    // cells avoid a quadratic pairwise overlap test on large rack layouts.
+    const occupiedLabels=[],point=new THREE.Vector3();
+    const labelRows=new Set();
+    const rackLabels=adaptiveLabels.filter(label=>label.userData.labelKind!=='level').sort((a,b)=>Number(b.userData.labelKind==='face')-Number(a.userData.labelKind==='face'));
+    const manageLabels=()=>{
+      if(!compact()) { selectedFocusLabel.center.set(.5,.5);return; }
+      camera.updateMatrixWorld();
+      const height=stage.clientHeight,width=stage.clientWidth;
+      occupiedLabels.length=0;labelRows.clear();
+      if(selectedFocusLabel.visible){
+        // Keep the badge legible when resizing a focused view without moving
+        // the camera or changing the shelf anchor in warehouse coordinates.
+        selectedFocusLabel.getWorldPosition(point).applyMatrix4(camera.matrixWorldInverse);
+        const h=2*Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*Math.max(.01,-point.z)*28/Math.max(1,height);
+        selectedFocusLabel.scale.set(h*3.8,h,1);
+        point.applyMatrix4(camera.projectionMatrix);
+        const x=(point.x+1)*width/2,y=(1-point.y)*height/2;
+        const clamp=THREE.MathUtils.clamp;
+        selectedFocusLabel.center.set(
+          .5+clamp(x-clamp(x,60,width-60),-60,60)/(28*3.8),
+          .5+clamp(clamp(y,20,height-20)-y,-22,22)/28
+        );
+      }
+      for(const label of rackLabels){
+        if(!label.visible)continue;
+        label.getWorldPosition(point);
+        const distance=camera.position.distanceTo(point);
+        point.project(camera);
+        const u=label.userData, row=u.rowKey||u.rackCode||label.id;
+        const x=(point.x+1)*width/2,y=(1-point.y)*height/2;
+        const maxLabels=Math.max(3,Math.min(18,Math.round(width*height/24500)));
+        if(occupiedLabels.length>=maxLabels||labelRows.has(row)||Math.abs(point.z)>1||
+           x<30||x>width-30||y<13||y>height-63||
+           occupiedLabels.some(b=>Math.abs(b.x-x)<76&&Math.abs(b.y-y)<48)){
+          label.visible=false;continue;
+        }
+        occupiedLabels.push({x,y});labelRows.add(row);
+        const h=2*Math.tan(THREE.MathUtils.degToRad(camera.fov)/2)*distance*18/Math.max(1,height);
+        const picture=label.material.map?.image;
+        const aspect=THREE.MathUtils.clamp((picture?.width||1)/(picture?.height||1),1.8,3);
+        label.scale.set(h*aspect,h,1);
+      }
+    };
+
 
     setCameraInstant('overview');
 
@@ -879,6 +1233,12 @@
     const setSelectedStock = row => {
       if (!canRelocate || relocationState) return;
       selectedStock = row ? {...row} : null;
+      if(compact())requestAnimationFrame(()=>{
+        if(relocateAction&&!relocateAction.hidden&&inspector.contains(relocateAction)){
+          const dy=relocateAction.getBoundingClientRect().bottom-inspector.getBoundingClientRect().bottom;
+          if(dy>0)inspector.scrollTop+=dy+12;
+        }
+      });
       updateRelocateAction();
     };
 
@@ -894,7 +1254,9 @@
 
     const clearSelection = () => {
       if (relocationState) return;
+      sheetState(false);
       selected = null;
+      wh('Refocus').disabled=true;levelControls.replaceChildren();
       selectedStock = null;
       focusLabelMode = false;
       selectionOutline.visible = false;
@@ -959,6 +1321,10 @@
       selectedItem=row;selectedStock=null;updateRelocateAction();
       stockRows.querySelectorAll('[data-item-id]').forEach(tr=>{const active=tr.dataset.itemId===String(row.item_id);tr.classList.toggle('is-selected-item',active);tr.setAttribute('aria-selected',String(active));});
       void renderBatches(1);
+      if(compact()) requestAnimationFrame(()=>{
+        const box=batchWrap.closest('.warehouse-item-batches');
+        if(box?.isConnected && inspector.contains(box))inspector.scrollTop+=box.getBoundingClientRect().top-inspector.getBoundingClientRect().top-(sheet.offsetHeight+62);
+      });
     };
     const renderStock = async (page, options = {}) => {
       if (!selected?.userData.locationId) return;
@@ -979,7 +1345,7 @@
         (data.rows||[]).forEach(row=>{
           const tr=document.createElement('tr');tr.dataset.itemId=String(row.item_id);tr.className='is-item-selectable';tr.tabIndex=0;tr.setAttribute('role','button');
           const active=String(selectedItem?.item_id)===String(row.item_id);tr.classList.toggle('is-selected-item',active);tr.setAttribute('aria-selected',String(active));
-          tr.innerHTML=`<td>${escapeHtml(row.item_name)}</td>`;tr.onclick=()=>chooseItem(row);tr.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();chooseItem(row);}};stockRows.append(tr);
+          tr.innerHTML=compact()?`<td><span class="warehouse-item-name">${escapeHtml(row.item_name)}</span><span class="warehouse-item-quantity">${row.mixed_units?'Mixed units':qty(row.remaining_qty)+' '+escapeHtml(row.stock_uom)} · View batches</span></td>`:`<td>${escapeHtml(row.item_name)}</td>`;tr.onclick=()=>chooseItem(row);tr.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();chooseItem(row);}};stockRows.append(tr);
         });
         if (stockEmpty) {stockEmpty.hidden = Boolean(data.rows?.length);stockEmpty.textContent = 'No current stock at this exact Location.';}
         if (stockPagination) {
@@ -994,7 +1360,8 @@
       } catch (error) {
         if (requestVersion !== stockRequestVersion) return;
         stockRows.replaceChildren();resetBatchPanel();stockPanel.hidden = false;
-        if (stockEmpty) {stockEmpty.hidden = false;stockEmpty.textContent = 'Unable to load live Inventory details.';}
+        if(selectedQty)selectedQty.textContent='Unable to load stock';
+        if (stockEmpty) {stockEmpty.hidden = false;stockEmpty.textContent = 'Unable to load live inventory. Select the shelf to retry.';}
       }
     };
 
@@ -1019,10 +1386,23 @@
       selectMesh(mesh,{previewQuery:''});
       focusCameraOnMesh(mesh,{source:'click'});
     });
+    listen(wh('Refocus'),'click',()=>{if(selected)focusCameraOnMesh(selected,{source:'click',duration:1});});
+    listen(wh('ClearSelection'),'click',()=>{if(!relocationState){clearSelection();animateCameraTo('front-overview');}});
     const selectMesh = (mesh, options = {}) => {
       if (!mesh?.userData?.active || !mesh.userData.locationId) return;
       clearStockPanel();
       selected = mesh;
+      wh('Refocus').disabled=false;
+      levelControls.replaceChildren();
+      for(const level of byCode.values()){
+        if(!level.userData.active || !level.userData.locationId || !mesh.userData.rackCode || level.userData.rackCode!==mesh.userData.rackCode)continue;
+        const btn=document.createElement('button');btn.type='button';btn.id='warehouse-level-'+level.userData.locationId;
+        btn.textContent=level.userData.levelCode;btn.setAttribute('aria-pressed',String(level===mesh));
+        btn.setAttribute('aria-label','Select '+level.userData.positionCode);
+        btn.onclick=()=>{if(!relocationState){selectMesh(level);focusCameraOnMesh(level,{source:'click'});}};
+        levelControls.append(btn);
+      }
+      if(compact()) inspector.scrollTop=0;
       activePreviewQuery = String(options.previewQuery || '').trim();
       selectedStockPage = 1;
       if (!relocationState) applySmartFocus(mesh);
@@ -1198,6 +1578,7 @@
       if (relocationContinue) relocationContinue.hidden = true;
       if (relocationModeText) relocationModeText.textContent = `Relocating ${selectedStock.item_code || selectedStock.item_name} / Batch ${selectedStock.batch || '—'} · ${qty(selectedStock.remaining_qty)} ${selectedStock.stock_uom||'pcs'}`;
       if (relocationModeBar) relocationModeBar.hidden = false;
+      sheetState(false);
       if (relocateAction) relocateAction.hidden = true;
       setRelocationControlsDisabled(true);
       setStatusPill('Relocation Mode', 'relocating');
@@ -1233,6 +1614,7 @@
       const stock = relocationState.sourceStock;
       if (relocationItem) relocationItem.textContent = `${stock.item_code || ''}${stock.item_name ? ` — ${stock.item_name}` : ''}`;
       if (relocationBatch) relocationBatch.textContent = stock.batch || '—';
+      relocationQty.setAttribute('aria-label','Relocation quantity in '+(stock.stock_uom||'PCS'));
       if (!relocationQuantity) return showSearchMessage('Relocation controls need a page refresh.', 'warning');
       try { relocationQuantity.setSource(stock.remaining_qty,stock.raw_lot?stock.stock_uom:''); }
       catch (error) { return showSearchMessage(error.message, 'warning'); }
@@ -1289,6 +1671,9 @@
         label.textContent = entry.label || entry.position_code || 'Location';
         const meta = document.createElement('small');
         meta.textContent = relocationState?.sourceStock?.raw_lot ? entry.location_ref : `${qty(entry.current_qty || 0)} pcs currently`;
+        // Occupancy can span several units. Never label a mixed balance as pieces.
+        if (compact() && !relocationState?.sourceStock?.raw_lot)
+          meta.textContent = entry.location_ref || (Number(entry.current_qty)>0 ? 'Stock present' : 'Empty');
         button.append(label, meta);
         button.addEventListener('click', () => selectTypedRelocationDestination(entry));
         relocationLocationResults.appendChild(button);
@@ -1408,7 +1793,9 @@
     };
 
     relocateButton?.addEventListener('click', beginRelocation);
-    window.ApexEnter.bind(relocationLocationInput, () => runRelocationLocationSearch(1, relocationLocationInput.value.trim()));
+    const findDestination=()=>{if(compact())relocationLocationInput.blur();void runRelocationLocationSearch(1, relocationLocationInput.value.trim());};
+    window.ApexEnter.bind(relocationLocationInput,findDestination);
+    listen(relocationLocationFind,'click',findDestination);
     relocationLocationInput?.addEventListener('input', () => {
       relocationLookupEpoch++;
       clearRelocationLocationResults();
@@ -1477,6 +1864,7 @@
       pointerDown = {x:event.clientX, y:event.clientY};
     });
     renderer.domElement.addEventListener('pointermove', event => {
+      if (event.pointerType==='touch'||event.buttons) return;
       updatePointer(event);
       raycaster.setFromCamera(pointer, camera);
       const shelfHit = raycaster.intersectObjects(focusRaycastTargets(), false)[0];
@@ -1526,7 +1914,7 @@
       if (hoverChip) hoverChip.hidden = true;
     });
     renderer.domElement.addEventListener('click', event => {
-      if (pointerDown && Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 5) return;
+      if (event.button !== 0 || !pointerDown || Math.hypot(event.clientX - pointerDown.x, event.clientY - pointerDown.y) > 5) return;
       updatePointer(event);
       raycaster.setFromCamera(pointer, camera);
       const hit = raycaster.intersectObjects(focusRaycastTargets(), false)[0];
@@ -1570,8 +1958,8 @@
       ceilingLightGroup.removeFromParent();
       ceilingStripGeometry.dispose?.();
       ceilingStripMaterial.dispose?.();
-      observer.disconnect();
-      controls.dispose?.();
+      observer.disconnect();intersectionObserver.disconnect();lifetime.abort();
+      controls.dispose?.();scene.traverse(o=>{if(o.isInstancedMesh)o.dispose?.();});
       renderer.dispose?.();
     });
     window.addEventListener('pageshow',event=>{if(event.persisted&&pageDisposed){pageDisposed=false;lastFrameAt=performance.now();resize();animate(lastFrameAt);}});
@@ -1603,12 +1991,14 @@
       searchIndex = Math.max(0, Math.min(index, searchResults.length - 1));
       const result = searchResults[searchIndex];
       renderSearchState();
-      const mesh = byCode.get(result.position_code) || managementTargets.find(
+      // A duplicate position code may not substitute another location.
+      const shelf = byCode.get(result.position_code);
+      const mesh = String(shelf?.userData.locationId)===String(result.location_id) ? shelf : managementTargets.find(
         item => item.userData?.storageAisle === true && String(item.userData.locationId) === String(result.location_id)
       );
-      if (!mesh || !mesh.visible) {
+      if (!mesh || !mesh.visible || !mesh.userData.active) {
         console.warn('Active ERP location found but 3D object is unavailable.', result);
-        showSearchMessage('Active ERP location found but 3D object is unavailable.', 'warning');
+        clearSelection();showSearchMessage('Active ERP location found but its shelf is not mapped.', 'warning');
         setSearchNavBusy(false);
         return;
       }
@@ -1618,6 +2008,9 @@
     };
 
     const runSearch = async () => {
+      dismissKeyboard();
+      if(pageDisposed || relocationState)return;
+      if(!textView.hidden)return textSearch();
       const ticket = ++searchRequestVersion;
       const query = String(searchInput?.value || '').trim();
       if (!query) {
@@ -1626,7 +2019,7 @@
         return;
       }
       if (searchButton) searchButton.disabled = true;
-      showSearchMessage('Searching current active warehouse Inventory…', 'info');
+      showSearchMessage('Searching this warehouse…', 'info');
       try {
         const data = await fetchJson(withQuery(searchUrl, `q=${encodeURIComponent(query)}`));
         if (ticket !== searchRequestVersion) return;
@@ -1666,6 +2059,7 @@
     }
 
     window.ApexEnter.bind(searchInput, runSearch);
+    listen(searchButton,'click',()=>{if(textView.hidden)void runSearch();});
     searchClear?.addEventListener('click', () => {clearSearchState({clearInput:true, clearSelection:true});animateCameraTo('front-overview');});
     searchPrev?.addEventListener('click', () => {
       if (!searchBusy && searchIndex > 0) focusSearchResult(searchIndex - 1);
@@ -1681,9 +2075,9 @@
     });
 
     const clampNavigation = () => {
-      controls.target.x = THREE.MathUtils.clamp(controls.target.x, -warehouse.width / 2 - 7, warehouse.width / 2 + 7);
+      controls.target.x = THREE.MathUtils.clamp(controls.target.x, Math.min(-warehouse.width/2,contentBounds.min.x)-7,Math.max(warehouse.width/2,contentBounds.max.x)+7);
       controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0, Math.max(warehouse.rackHeight, contentBounds.max.y) + 4);
-      controls.target.z = THREE.MathUtils.clamp(controls.target.z, -warehouse.depth / 2 - 8, warehouse.depth / 2 + 8);
+      controls.target.z = THREE.MathUtils.clamp(controls.target.z, Math.min(-warehouse.depth/2,contentBounds.min.z)-8,Math.max(warehouse.depth/2,contentBounds.max.z)+8);
       camera.position.y = Math.max(1.15, camera.position.y);
     };
 
@@ -1717,12 +2111,14 @@
 
     const smoothstep = t => t * t * (3 - 2 * t);
     const animate = now => {
-      if (pageDisposed || document.hidden) {animationFrameId=0;return;}
+      if (pageDisposed || document.hidden || !viewerVisible || tabSuspended || contextLost) {animationFrameId=0;return;}
       animationFrameId = requestAnimationFrame(animate);
+      if(software&&now-lastFrameAt<(cameraTween?90:240)&&lastFrameAt!==now)return;
+      if(lowPower&&now!==lastFrameAt&&now-lastFrameAt<31&&!cameraTween)return;
       const frameDelta = Math.min(.05, Math.max(.001, (now - lastFrameAt) / 1000));
       lastFrameAt = now;
       if (cameraTween) {
-        const t = Math.min(1, (now - cameraTween.started) / cameraTween.duration);
+        const t = Math.max(0, Math.min(1, (now - cameraTween.started) / cameraTween.duration));
         const eased = smoothstep(t);
         controls.target.lerpVectors(cameraTween.fromTarget, cameraTween.toTarget, eased);
         if (cameraTween.arc) {
@@ -1750,6 +2146,11 @@
         contentCenter,
         contentSize,
       });
+      if(adjustedOverview){
+        adjustedOverview=false;
+        if(compact()&&!cameraTween&&!selected&&root.querySelector('[data-camera-view=overview].is-active'))setCameraInstant('overview');
+      }
+      manageLabels();
       updateWallOpacity(now);
       updateWarehouseLighting(now);
       workerSystem.update(now, frameDelta);
@@ -1763,6 +2164,7 @@
 
     clearSelection();
     if (loading) loading.hidden = true;
+    root.dataset.viewerReady='true';setGraphicFallback(false);
     animate(performance.now());
     clearTimeout(viewerDeadline);
     initialLoading?.done();

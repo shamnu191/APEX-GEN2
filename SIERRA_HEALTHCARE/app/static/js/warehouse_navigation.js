@@ -73,7 +73,9 @@ export function createWarehouseNavigation(THREE, options) {
     if (tourButton) tourButton.textContent = touring ? 'Stop Tour' : 'Tour';
     if (walkPad) walkPad.hidden = !walking;
     stage.classList.toggle('is-walking', walking);
-    if (status) status.textContent = walking ? 'Walk: W A S D / arrows · Drag to look · Escape to exit' : 'Left-drag to pan · Right-drag to rotate · Scroll to zoom';
+    if (status && ['phone','tablet'].includes(document.documentElement.dataset.apexLayout)) {
+      status.textContent = walking ? 'Drag to look · Use the arrows to walk · Tools to exit' : 'Tap a shelf · Drag to rotate · Pinch to zoom · Two fingers to pan';
+    } else if (status) status.textContent = walking ? 'Walk: W A S D / arrows · Drag to look · Escape to exit' : 'Left-drag to pan · Right-drag to rotate · Scroll to zoom';
   }
   function stopTour() {touring = false; tourPath = []; tourIndex = 0; syncButtons();}
   function stop({keepWalk = false} = {}) {

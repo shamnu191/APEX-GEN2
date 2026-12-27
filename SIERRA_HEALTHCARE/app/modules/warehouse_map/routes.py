@@ -444,12 +444,25 @@ def location_stock_api(location_id: int):
         from SIERRA_HEALTHCARE.app.modules.items.models import Item
         stmt = stmt.where(Item.id == int(raw_id))
     detail_rows = stmt.order_by(None).subquery("warehouse_map_location_detail_rows")
+    from SIERRA_HEALTHCARE.app.modules.items.excel_units import display as unit_display
     stats = db.session.execute(select(func.count().label("row_count"),
+        func.min(detail_rows.c.stock_unit).label("unit_first"),
+        func.max(detail_rows.c.stock_unit).label("unit_last"),
         func.count(func.distinct(detail_rows.c.item_id)).label("item_count"),
         func.coalesce(func.sum(detail_rows.c.remaining_qty), 0).label("total_qty"),
         *[func.coalesce(func.sum(detail_rows.c[key]), 0).label(key) for key in _STOCK_QUANTITIES]
         ).select_from(detail_rows)).mappings().one()
-    common = {"ok": True, "view": view, "warehouse_id": str(warehouse.id),
+    # Only load custom names when a custom unit occurs. One lookup for the whole page.
+    custom = {}
+    def unit(code):
+        if code and code.startswith("CUS-") and code not in custom:
+            from sqlalchemy import text
+            if not custom:
+                custom.update(dict(db.session.execute(text("SELECT code, name FROM stock_custom_units")).all()))
+                custom[None] = None
+        return unit_display(code, custom)
+    common = {"ok": True, "view": view,
+              "stock_uom": unit(stats["unit_last"]), "mixed_units": stats["unit_first"] != stats["unit_last"], "warehouse_id": str(warehouse.id),
               "position": {"position_code": position_code},
               "location": {"id": str(location.id), "location_ref": location.location_ref,
                            "label": _combined_location_label(location), "active": True},
@@ -466,6 +479,8 @@ def location_stock_api(location_id: int):
         page = min(page, pages)
         grouped = (select(detail_rows.c.item_id, detail_rows.c.item_name,
                           detail_rows.c.item_code, detail_rows.c.nupco_code,
+                          func.min(detail_rows.c.stock_unit).label("unit_first"),
+                          func.max(detail_rows.c.stock_unit).label("unit_last"),
                           *[func.coalesce(func.sum(detail_rows.c[key]), 0).label(key) for key in _STOCK_QUANTITIES])
             .group_by(detail_rows.c.item_id, detail_rows.c.item_name, detail_rows.c.item_code, detail_rows.c.nupco_code)
             .order_by(detail_rows.c.item_name, detail_rows.c.item_id))
@@ -474,6 +489,7 @@ def location_stock_api(location_id: int):
             page=page, pages=pages, page_size=PAGE_SIZE,
             rows=[{"item_id": str(row["item_id"]), "item_name": row["item_name"],
                    "item_code": row["item_code"], "nupco_code": row["nupco_code"],
+                   "stock_uom": unit(row["unit_last"]), "mixed_units": row["unit_first"] != row["unit_last"],
                    **_stock_quantity_values(row)} for row in rows])
         response.headers["Cache-Control"] = "no-store"
         return response
@@ -488,7 +504,7 @@ def location_stock_api(location_id: int):
             "item_id": str(row["item_id"]), "item_code": row["item_code"], "nupco_code": row["nupco_code"],
             "item_name": row["item_name"],
             "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"])) if image_key(row["product_image_path"]) else None),
-            "batch": row["batch"], **_stock_quantity_values(row),
+            "batch": row["batch"], "stock_uom": unit(row["stock_unit"]), **_stock_quantity_values(row),
             "sfda_status": row["sfda_status"], "stock_issue_status": row["stock_issue_status"],
             "mfg_date": format_business_date(row["mfg_date"]), "exp_date": format_business_date(row["exp_date"]),
             "mfg_iso": row["mfg_date"].isoformat() if row["mfg_date"] else None,

@@ -17,3 +17,113 @@
 html[data-theme="dark"] .designer-canvas-wrap{background:#0f1825}
 html[data-theme="dark"] .designer-canvas{background:linear-gradient(180deg,#101a28,#151f2d)}
 html[data-theme="dark"] .designer-loading{background:rgba(13,21,34,.96);color:var(--text-secondary)}
+
+/* The same editing controls reflow into a compact command bar and a
+   non-overlapping selection inspector. Camera gestures stay on the canvas. */
+#warehouseLayoutDesigner .designer-mobile{display:none}
+@layer apexTouch {
+@media screen {
+  html:is([data-apex-layout=phone],[data-apex-layout=tablet]) #apexMainContent {
+    & .layout-designer-hero{display:grid!important;gap:9px!important;padding:10px 12px!important;min-width:0!important;max-width:100%!important}
+    & .layout-designer-hero>div{display:flex!important;flex-wrap:wrap!important;gap:8px!important;min-width:0!important}
+    & .layout-designer-hero .designer-status-pill{font-size:12px!important;color:inherit!important}
+    & .layout-designer-hero .btn{min-height:44px!important;white-space:normal!important}
+    @media(min-width:630px) {
+      & .layout-designer-hero{grid-template-columns:1fr auto!important;align-items:center!important}
+      & .layout-designer-hero>nav{grid-row:1;grid-column:1}
+      & .layout-designer-hero>.designer-hero-actions{grid-row:1;grid-column:2}
+      & .layout-designer-hero>div:not(.designer-hero-actions){grid-column:1/-1}
+      & .layout-designer-hero .phase-tag{display:none!important}
+      & .layout-designer-hero h2{font-size:18px!important}
+    }
+    & #warehouseLayoutDesigner{
+      display:flex!important;flex-direction:column!important;min-width:0!important;width:100%!important;color:var(--am-fg)!important;
+      background:var(--am-card)!important;border-color:var(--am-line)!important;border-radius:16px!important;overflow:hidden!important;
+      & [hidden]{display:none!important}
+      & .designer-mobile:not([hidden]){display:flex!important}
+      & :is(button,.btn,summary,select,input:not([type=checkbox])){min-height:44px!important;height:auto!important;padding:7px!important;border-radius:10px!important;font-size:13px!important;line-height:1.25!important;white-space:normal!important;min-width:0!important;overflow-wrap:anywhere!important}
+      & :is(input:not([type=checkbox]),select){font-size:16px!important;width:100%!important}
+      & .btn{font-size:13px!important;justify-content:center!important;align-items:center!important}
+      & :is(.btn-ghost,.designer-mobile.btn){background:var(--am-card)!important;color:var(--am-fg)!important;border:1px solid var(--am-line)!important}
+      & :is(.is-active,#designerMulti[aria-pressed=true],#designerTools[aria-expanded=true]){background:var(--am-tint)!important;color:var(--am-accent)!important;border-color:var(--am-accent)!important}
+      & .designer-commandbar{
+        display:grid!important;grid-template-columns:repeat(12,minmax(0,1fr))!important;align-items:center!important;gap:5px!important;padding:8px!important;background:var(--am-sky)!important;
+        & .designer-command-group{display:contents!important}
+        & :is(.btn,select,label){width:100%!important;margin:0!important;grid-column:span 3}
+        & :is(#designerTopView,#designerPreviewView,#designerSave){grid-column:span 4}
+        & #designerTopView{order:-7}
+        & #designerPreviewView{order:-6}
+        & #designerSave{order:-5;padding-inline:3px!important;white-space:nowrap!important}
+        & #designerUndo{order:-4}
+        & #designerRedo{order:-3}
+        & #designerMulti{order:-2}
+        & #designerTools{order:-1}
+        & :is([data-add-object],#designerAddRack){grid-column:span 6}
+        & .designer-selection-count,& .designer-exit-link{display:none!important}
+        & #designerReconcileAisles{grid-column:1/-1}
+        & .designer-toggle{display:flex!important;grid-column:span 5;align-items:center!important;gap:6px!important;font-size:13px!important;color:var(--am-fg)!important}
+        & #designerGridSize{grid-column:span 7}
+      }
+      & #designerAisles,& #designerObjects{grid-column:span 6;order:4}
+      & #designerBackToPlan{width:100%!important;margin:0 0 12px!important}
+      &:not([data-show-tools]) .designer-commandbar :is([data-add-object],#designerAddRack,.designer-toggle,#designerGridSize,#designerAisles,#designerObjects){display:none!important}
+      & .designer-workspace{display:grid!important;grid-template-columns:minmax(0,1fr)!important;min-height:0!important;max-width:100%!important}
+      & .designer-canvas-wrap{display:block!important;min-height:0!important;background:var(--am-card)!important}
+      & #warehouseDesignerCanvas{height:clamp(260px,48dvh,600px)!important;min-height:0!important;width:100%!important;position:relative!important}
+      & #warehouseDesignerCanvas canvas{display:block!important;width:100%!important;height:100%!important;touch-action:none!important}
+      & .designer-version-block span.designer-mobile + span{display:none!important}
+      & .designer-canvas-badge{display:none!important}
+      & .designer-camera{position:absolute;right:7px;top:7px;gap:4px;z-index:5}
+      & .designer-camera button{width:44px!important;background:var(--am-card)!important;color:var(--am-fg)!important;box-shadow:0 2px 7px #18324428;border:1px solid var(--am-line)!important}
+      & .designer-camera :is(#designerZoomIn,#designerZoomOut){font-size:20px!important}
+      & p.designer-touch-hint:not([hidden]){display:block!important;font-size:13px!important;line-height:1.45!important;color:var(--am-dim)!important;margin:0!important;padding:10px 12px!important}
+      & .designer-touch-hint span+span{display:none!important}
+      &[data-view=preview] .designer-touch-hint span:first-child, &[data-view=preview] #designerFloatingToolbar{display:none!important}
+      &[data-view=preview] .designer-touch-hint span+span{display:inline!important}
+      & .designer-footerbar{background:var(--am-sky)!important;padding:10px 12px!important;color:var(--am-dim)!important;gap:6px!important;flex-wrap:wrap!important;font-size:12px!important}
+      & #designerDirtyState.is-dirty{color:var(--am-accent)!important;font-weight:700!important}
+      & #designerFloatingToolbar{
+        position:static!important;width:auto!important;padding:12px!important;color:var(--am-fg)!important;background:var(--am-card)!important;box-shadow:none!important;border:1px solid var(--am-line)!important;border-radius:0!important;
+        & .designer-floating-title{align-items:center!important;justify-content:flex-start!important}
+        & strong{font-size:15px!important;color:var(--am-fg)!important;overflow-wrap:anywhere!important}
+        & .designer-floating-title span{font-size:12px!important;color:var(--am-accent)!important}
+        & #designerClear{margin-left:auto!important;flex:none!important}
+        & #designerPosition{margin-top:8px!important;gap:5px!important}
+        & #designerPosition .btn{flex:1 1 0!important;min-width:0!important;color:var(--am-fg)!important;background:var(--am-sky)!important;border:1px solid var(--am-line)!important;padding:5px!important}
+        & #designerPosition #designerFocus{flex:1.38 1 0!important;white-space:nowrap!important;color:var(--am-accent)!important;background:var(--am-tint)!important}
+        & .designer-floating-row label span::after{content:" (m)";text-transform:none}
+        & #designerPosition [data-nudge]{font-size:18px!important}
+        & .designer-floating-row label{min-width:0!important}
+        & .designer-floating-actions:has(>button[hidden]:first-child+button[hidden]+button[hidden]){display:none!important}
+      }
+      & :is(label>span,.designer-version-block strong,.designer-version-block span,.designer-muted,.designer-more-structures summary,#designerSelectionHint,.eyebrow){font-size:13px!important;color:var(--am-dim)!important;line-height:1.45!important}
+      & :is(.designer-panel-block label,.designer-panel-block p){font-size:13px!important;line-height:1.45!important}
+      & :is(.designer-mini-panel,.designer-version-block){background:var(--am-card)!important;border-color:var(--am-line)!important;padding:12px!important}
+      & #warehouseAisleEditor, & .designer-more-structures, & #warehouseDesignerCanvas{scroll-margin-top:8px!important}
+      & .designer-mini-panel {min-width:0!important;overflow:visible!important}
+      & .designer-panel-block {min-width:0!important;padding-block:12px!important;border-color:var(--am-line)!important}
+      & .designer-panel-block:has(.designer-mobile) .designer-muted:not(.designer-mobile){display:none!important}
+      & .designer-panel-block [type=checkbox],& #designerSnap{width:21px!important;height:21px!important;min-height:0!important;accent-color:var(--am-accent)!important}
+      & .designer-two-col{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important}
+      & .designer-checkbox{display:flex!important;align-items:center!important;gap:8px!important;min-height:44px!important}
+      & .designer-checkbox input{flex:none!important}
+      & #warehouseAisleEditor :is(input,select,button){margin-block:4px!important}
+      & #warehouseAisleEditor button{width:100%!important}
+      & [data-aisle-message]:not(:empty),& #designerMessage:not([hidden]){background:var(--am-tint)!important;color:var(--am-accent)!important;font-size:14px!important;padding:10px!important;border-radius:10px!important;overflow-wrap:anywhere!important}
+      & #designerMessage{order:-1;margin:10px!important}
+      & #designerMessage.is-error:not([hidden]){background:var(--am-card)!important;color:var(--am-fg)!important;border:1px solid #d97663!important;border-inline-start-width:4px!important}
+      & .designer-loading{flex-wrap:wrap;align-content:center!important;padding:14px!important;font-size:14px!important}
+      & #designerAddRack:disabled{opacity:.55}
+      @media(min-width:860px){
+        & .designer-workspace{grid-template-columns:minmax(0,1fr) minmax(275px,31%)!important}
+        & .designer-mini-panel{max-height:76dvh!important;overflow:auto!important}
+        & #warehouseDesignerCanvas{height:clamp(325px,60dvh,760px)!important}
+        & .designer-commandbar :is(#designerTopView,#designerPreviewView,#designerSave){grid-column:span 2}
+        & .designer-commandbar :is(#designerUndo,#designerRedo){grid-column:span 1}
+        & .designer-commandbar :is(#designerMulti,#designerTools){grid-column:span 2}
+        & .designer-commandbar :is([data-add-object],#designerAddRack,.designer-toggle,#designerGridSize,#designerAisles,#designerObjects){grid-column:span 2}
+      }
+    }
+  }
+}
+}

@@ -16,7 +16,7 @@
     <tr id="incomingShipmentRow0293-{{ row.id }}" data-intercompany-handover-row="{{ row.id }}" data-record-id="intercompany-shipment:{{ row.id }}">
       <td><span class="reference-chip mono">{{ row.shipment_ref }}</span><small class="cell-secondary">Sierra Life Shipment</small></td>
       <td><span class="cell-primary mono">{{ row.bl_number or 'Not Recorded' }}</span></td>
-      <td><strong class="cell-primary mono">{{ row.source_po_refs|join(' · ') }}</strong><small class="cell-secondary mono">{{ row.dispatch_ref or '' }}</small></td>
+      <td><strong class="cell-primary mono">{{ row.source_po_refs or '—' }}</strong><small class="cell-secondary mono">{{ row.dispatch_ref or '' }}</small></td>
       <td><strong class="cell-primary">{{ row.item_name }}</strong>{% if row.line_count>1 %}<small class="cell-secondary">+{{ row.line_count-1 }} more line{{ '' if row.line_count==2 else 's' }}</small>{% endif %}</td>
       <td class="quantity-cell"><strong>{{ '{:,}'.format(row.shipped_qty|int) }}</strong>{% if row.accounted_qty %}<small class="cell-secondary">{{ '{:,}'.format(row.accounted_qty|int) }} accounted</small>{% endif %}</td>
       <td>{{ row.actual_warehouse_arrival_date|business_date if row.actual_warehouse_arrival_date else '—' }}</td>

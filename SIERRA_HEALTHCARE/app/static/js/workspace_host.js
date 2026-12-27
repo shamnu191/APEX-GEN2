@@ -11,6 +11,7 @@
   };
   let lastKey, choice;
   window.ApexSizing={
+    automatic:window.ApexAutomaticLayout,
     apply(key,preferred,explicit){
       if(key!==lastKey||explicit) {lastKey=key;choice=preferred}
       if(root.dataset.sized!==choice){
@@ -23,6 +24,7 @@
   };
   reset.onclick=()=>visible()?.contentWindow?.ApexDisplay?.set('automatic');
   addEventListener('resize',update,{passive:true});
+  matchMedia('(pointer:coarse)').addEventListener?.('change',update);
   addEventListener('storage',e=>{if(e.key===lastKey && e.newValue)visible()?.contentWindow?.ApexDisplay?.set(e.newValue,false)});
 })();
 
@@ -39,7 +41,15 @@
   const uid = () => crypto.randomUUID?.() || Math.random().toString(36).slice(2) + Date.now().toString(36);
   const home = address(document.getElementById('apexHostLoading').dataset.home);
   const catalog = new Map(), paths = new Map(), records = new Map();
-  const record = win => [...records.values()].find(r => r.frame?.contentWindow === win);
+  function* documents(){
+    for(const r of records.values()){
+      yield r;
+      if(r.source)yield r.source;
+    }
+  }
+  const record = win => {
+    for(const r of documents()) if(r.frame?.contentWindow===win)return r;
+  };
   let workspace, owner, storageKey, active, order = [], generation = 0;
   let collapsed = true, ending = false, documentExit, accountChannel;
   const local = u => u.origin === location.origin && (workspace === 'life') === u.pathname.startsWith('/life/');
@@ -96,6 +106,7 @@
       paths.set(path(target),options);
     }
     add('@home','Home',home.href);
+    add('@profile','My Profile',(workspace==='life'?'/life':'')+'/my-profile');
     add('@modules','Modules',(workspace==='life'?'/life':'')+'/modules');
     for (const hub of cfg.tab_hubs || []) add('@hub:'+hub.key,hub.name,hub.url);
     for (const m of cfg.catalog) {
@@ -155,13 +166,33 @@
     const label = catalog.get(r.key)?.label || 'Home';
     document.title = label + ' · ' + (workspace==='life'?'Sierra Life':'Sierra Healthcare');
     const href=clean(r);
-    if (history.state?.apexTab !== r.id || location.href!==href) {
-      history[push ? 'pushState':'replaceState']({apexTab:r.id},'',href);
+    if (history.state?.apexTab !== r.id || history.state?.apexProfile !== r.accountVisit || location.href!==href) {
+      history[push ? 'pushState':'replaceState']({apexTab:r.id,apexProfile:r.accountVisit},'',href);
     }
     save();
   }
+  // Keep the underlying draft during a failed Profile GET as well. A
+  // recovery must never retry a form or navigate the entire workspace.
+  const accountBack=document.getElementById('apexModuleLoadingReturn');
+  const accountRetry=document.getElementById('apexModuleLoadingRetry');
+  const recovering=()=>active?.source && !active.shell && !active.loaded && active.method==='GET';
+  for(const control of [accountBack,accountRetry]){
+    control?.addEventListener('click',e=>{
+      if(!recovering()||ending)return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if(control===accountBack)return void backFromProfile(active);
+      const old=active.frame;
+      active.error=null;
+      active.view=null;
+      mount(active);
+      old.remove();
+      paintCover();
+    },true);
+  }
   function paintCover() {
     if (ending || documentExit || !active) return;
+    if(accountBack)accountBack.textContent=recovering()?'Back to workspace':'Return to Home';
     if (active.shell || active.loaded) cover?.hide();
     else if (active.error) cover?.fail(active.error);
     else cover?.show('Preparing '+(catalog.get(active.key)?.label || 'APEX')+' Data…',active.method);
@@ -192,8 +223,84 @@
   function discard(r) {
     records.delete(r.id);
     order = order.filter(id=>id!==r.id);
+    r.source?.frame?.remove();
     r.frame?.remove();
     r.visit.clear();
+    generation++;
+  }
+  // Keep one suspended, in-memory return document in this logical tab.
+  // No business data is serialized. Reuse the original frame on Back, so
+  // files, selections, nested scroll positions and pending edits survive.
+  function profile(r,url){
+    if(!r.frame || r!==active || ending || destination(address(url))!=='@profile')return false;
+    if(r.key==='@profile'||r.source)return false;
+    if(r.frame.contentWindow.ApexTabActivity?.writing()||r.frame.contentWindow.APEX_PENDING_METHOD==='POST'){
+      window.erpAlert('Wait for your save to finish before opening My Profile.', 'Saving changes');
+      return true;
+    }
+    const child={id:r.id,key:'@profile',accountVisit:uid(),source:r,visit:new Map(),method:'GET'};
+    const main=r.frame.contentDocument.getElementById('apexMainContent');
+    if(main)child.savedScroll=[main,...main.querySelectorAll('.aw-card-list,.ar-list,.iv-records,.wf-queue,.table-wrap,.aw-detail,.ar-detail,.iv-detail')]
+      .filter(el=>el.scrollTop||el.scrollLeft).map(el=>[el,el.scrollTop,el.scrollLeft]);
+    r.frame.id='apexView-return-'+r.id;
+    setActivity(r,false);
+    records.set(r.id,child);
+    active=child;
+    generation++;
+    sync(child,true);
+    mount(child);
+    paintCover();
+    return true;
+  }
+  async function backFromProfile(r,traversed=false){
+    if(r!==active || !r.source || ending || r.reviewing)return;
+    r.reviewing=true;
+    const page=r.frame.contentDocument;
+    try{
+      if(!await canDiscard(r) || ending || r!==active || page!==r.frame.contentDocument){
+        if(traversed)sync(r,true);
+        return;
+      }
+    }finally{r.reviewing=false;}
+    const source=r.source;
+    if(!catalog.has(source.key))return end(home.href);
+    setActivity(r,false);
+    records.set(r.id,source);
+    active=source;
+    r.frame.remove();
+    source.frame.id='apexView-'+source.id;
+    generation++;
+    setActivity(source,true);
+    draw();
+    sync(source);
+    paintCover();
+    source.frame.contentWindow?.focus();
+    if(r.savedScroll?.length){
+      // A device-mode change can reflow even inert panes. Restore again
+      // after the original frame's own first layout pass, without timers.
+      const restore=()=>{
+        if(active===source)for(const [el,y,x] of r.savedScroll)if(el.isConnected){
+          el.scrollTop=y;el.scrollLeft=x;
+        }
+      };
+      restore();
+      source.frame.contentWindow.requestAnimationFrame(restore);
+    }
+  }
+  function leaveAccount(r){
+    // Opening another module explicitly from Profile ends its return visit.
+    // A modified source remains available as a normal inactive tab.
+    const source=r.source;
+    delete r.source;
+    delete r.accountVisit;
+    delete r.savedScroll;
+    if(!source)return;
+    if(catalog.has(source.key) && source.view?.dirty()){
+      source.id=uid();
+      source.frame.id='apexView-'+source.id;
+      records.set(source.id,source);
+      order.splice(order.indexOf(r.id),0,source.id);
+    }else source.frame.remove();
     generation++;
   }
   function mount(r,html) {
@@ -223,7 +330,7 @@
           const back=doc.createElement('button');
           back.textContent='← Back to workspace';
           back.type='button';
-          back.onclick=()=>{ if (active===r) win.location.replace(clean(r)); };
+          back.onclick=()=>{ if(active===r){if(r.source)backFromProfile(r);else win.location.replace(clean(r));} };
           doc.body.prepend(back);
           r.preview=null;
           r.method='GET';
@@ -256,7 +363,7 @@
     sync(r,push);
   }
   async function canDiscard(r) {
-    if (!r.frame) return true;
+    if (!r.frame || (r.error && !r.view && r.method==='GET')) return true;
     if (r.frame.contentWindow?.ApexTabActivity?.writing() ||
         r.frame.contentWindow?.APEX_PENDING_METHOD==='POST' || (!r.loaded && r.method==='POST')) {
       await window.erpAlert('Wait for the save to finish before closing or refreshing this tab.', 'Saving changes');
@@ -270,7 +377,7 @@
     r.reviewing=true;
     const page=r.frame?.contentDocument;
     try {
-      if (!await canDiscard(r) || ending || records.get(id)!==r || page!==r.frame?.contentDocument) return;
+      if (!await canDiscard(r) || (r.source && !await canDiscard(r.source)) || ending || records.get(id)!==r || page!==r.frame?.contentDocument) return;
     } finally {r.reviewing=false;}
     const i=order.indexOf(id);
     discard(r);
@@ -310,7 +417,8 @@
   window.addEventListener('popstate',e=>{
     if (ending || !active) return;
     const next=records.get(e.state?.apexTab);
-    if (next && next!==active) activate(next,false);
+    if (next===active && active.source && !e.state?.apexProfile)void backFromProfile(active,true);
+    else if (next && next!==active) activate(next,false);
     else sync(active);
   });
 
@@ -346,6 +454,7 @@
       if (ending || !records.has(r.id)) return;
       const actual=actualPage(cfg,address(win.location.href),r);
       if (!actual && !catalog.has(r.key)) return end(home.href);
+      if (r.source && actual && actual!=='@profile') leaveAccount(r);
       if (actual && actual!==r.key) {
         r.visit.clear();
         r.key=actual;
@@ -401,6 +510,9 @@
       return Object.freeze({
         get active(){return valid() && active===r;},
         open:go, drill:go,
+        profile:url=>valid() && profile(r,url),
+        get hasProfileSource(){return valid() && !!r.source;},
+        backFromProfile:()=>{if(valid())void backFromProfile(r);},
         preserveDraftForInbox(url) {
           if (!valid() || active!==r || !r.view?.dirty()) return false;
           const target=address(url,win.location.href);
@@ -419,11 +531,11 @@
           if (!valid() || ids.length!==order.length || new Set(ids).size!==order.length || !ids.every(id=>records.has(id))) return;
           order=[...ids];generation++;save();draw();
         },
-        otherDrafts:()=>[...records.values()].some(peer=>peer!==r && peer.view?.dirty()),
+        otherDrafts:()=>[...documents()].some(peer=>peer!==r && peer.view?.dirty()),
         revoke:()=>{if(valid())end(home.href);},
         logout:()=>{if(valid())accountChannel?.postMessage({logout:true});},
         leave:url=>{if(valid())end(url);},
-        notify:data=>{if(valid())for(const peer of records.values())if(peer!==r)peer.view?.notify(data);}
+        notify:data=>{if(valid())for(const peer of documents())if(peer!==r)peer.view?.notify(data);}
       });
     }
   });

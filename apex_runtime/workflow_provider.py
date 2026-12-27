@@ -25,7 +25,8 @@ class WorkflowProvider:
         if hasattr(item,'stock_uom'):
             from apex_runtime.stock_units import label
             return label(item.stock_uom or getattr(row,'stock_uom',None))
-        return getattr(row,'celiac_uom',None) or getattr(row,'uom',None) or getattr(item,'uom',None) or getattr(item,'unit',None) or 'PCS'
+        unit = getattr(row,'celiac_uom',None) or getattr(row,'uom',None) or getattr(item,'uom',None) or getattr(item,'unit',None) or 'PCS'
+        return getattr(unit, 'display_label', None) or unit
     def actor(self, identity):
         if not identity:return None
         if identity not in self._actors:

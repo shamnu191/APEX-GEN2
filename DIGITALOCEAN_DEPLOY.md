@@ -1,4 +1,8 @@
-# APEX GEN2 0380 · Warehouse Receipt batch corrections
+# APEX GEN2 0381 · Mobile and tablet layouts, My Profile and 3D Warehouse
+
+Deploy with the existing Stage 2 App Spec and paired PRE_DEPLOY job. Both schema heads are unchanged from 0380. Read [the rollout and rollback instructions](docs/RELEASE_0381.md) and [the coverage and measurements](docs/QA_0381.md) before deployment.
+
+## Previous release · APEX GEN2 0380 · Warehouse Receipt batch corrections
 
 Use the existing Stage 2 App Spec and paired PRE_DEPLOY job. This release adds one local batch history table in each database. Keep the job as the only migration writer. Finish draining 0379 before using split corrections. See [the 0380 release notes](docs/RELEASE_0380.md) for the operator checks and rollback guidance.
 

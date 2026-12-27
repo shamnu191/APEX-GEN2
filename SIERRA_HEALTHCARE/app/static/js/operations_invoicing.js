@@ -990,6 +990,21 @@
     }
     const visible=!permissions().money_hidden;
     return {payment:paymentLabel(r),paymentKey:r.payment_status,
+      financial:visible,currency:r.currency,date:r.info?.invoice_date_display||date(r.info?.invoice_date||r.invoice_date),
+      status:r.fully_cancelled?'Cancelled':r.gr_status==='GR'?'GR received':r.gr_status==='POD'?'POD received':directInvoice(r)?'No POD':'No GR / POD',
+      line(id){
+        if(state.invoice!==r)return null;
+        const l=r.lines.find(v=>String(v.id)===String(id));
+        if(!l)return null;
+        const order=orders.get(l.operations_order_id);
+        const url=order&&new URL(order.href);
+        if(url&&l.line_number){
+          url.searchParams.set('line_for',l.operations_order_id);
+          url.searchParams.set('line_find',l.line_number);
+        }
+        return {ref:l.line_ref,po:l.po_number,number:l.line_number,poType:l.po_type,trade:l.nupco_code,
+          delivery:l.delivery_classification,covered:l.delivery_covered_qty,href:url?.href};
+      },
       net:visible&&r.net_subtotal!=null?money(r.net_subtotal):null,
       vat:visible&&r.vat_total!=null?money(r.vat_total):null,orders:[...orders.values()]};
   };

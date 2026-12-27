@@ -85,7 +85,33 @@
       form.before(b);flip(!!form.querySelector('[aria-invalid=true],.is-invalid'));
       form.addEventListener('invalid',()=>flip(true),true);
     }
+    // Keep grid navigation, sort controls and complex financial matrices as
+    // tables. On short registers each cell receives its real column caption.
+    function labelRegister(t) {
+      if(!t?.tHead||t.tHead.rows.length!==1||!t.tBodies.length||t.closest('dialog,.erp-modal,.am-adjustments,[hidden],[data-record-source],#warehouse3dStage,.apex-layout-editor')||
+         !t.matches('.item-table,.master-table,.commercial-table,.ff-table,.supplier-table,.location-table,.warehouse-table,.users-table,.category-table,.hospital-table,.factory-table,.task-table,.issue-table,.entries-table,[data-layout-key^="operations.approval"],[data-layout-key^="factory.dispatch"],[data-layout-key^="warehouse.holdings"],[data-layout-key="inventory.pending_allocation"],[data-layout-key="inventory.summary"]')||
+         t.matches('#salesPoItems,#invoiceStatusTable,.ar-table,.delivery-request-po-lines,[data-layout-key*="preview"],[data-layout-key*="import"],[data-layout-key*="booking"]'))return;
+      const heads=[...t.tHead.rows[0].cells];
+      if(heads.length<2||heads.length>12||t.rows.length>150||t.tHead.querySelector('input,button,select,a,[tabindex],[aria-sort],[colspan],[rowspan]')||t.tFoot||
+         t.querySelector('tbody [rowspan],tbody [contenteditable],tbody td input:not([type=hidden],[type=checkbox],[type=radio])')){
+        t.classList.remove('am-register');return;
+      }
+      const names=heads.map(h=>h.textContent.trim());
+      if(names.some(n=>!n||n.length>66))return;
+      const keyed=new Map(heads.map((h,i)=>[h.dataset.layoutColumn,names[i]]));
+      for(const section of t.tBodies)for(const row of section.rows)for(const cell of row.cells){
+        if(cell.colSpan!==1)continue;
+        const key=cell.dataset.layoutColumn;
+        const name=key&&keyed.get(key)||names[cell.cellIndex];
+        if(!name)continue;
+        cell.dataset.amCaption=name;
+        if(/^(?:item|product|supplier|customer|raw material|hospital|facility)(?: name)?$|^(?:description|address|reason|subject|remarks|notes|actions?|options|details|permissions|assigned to)$/i.test(name) || cell.querySelector('button,a.btn'))cell.dataset.amSpan='full';
+        if(/^(?:actions?|options)$/i.test(name))cell.dataset.amAction='';
+      }
+      t.classList.add('am-register');
+    }
     function fitTable(t){
+      labelRegister(t);
       const parent=t.parentElement;
       if(!parent||t.closest('#apexMobileHome,[data-am-exempt],.sc-card')||parent.closest('table'))return;
       if(t.closest('#inventory-stock-adjustment') && t.matches('.wf-table') && t.tHead?.rows.length===1){
@@ -151,20 +177,83 @@
     });
     const filterSel='form.gl-filters,form.osh-filters,form.wf-filters,form.filter-form,form.ff-filters,form.aw-filters,form.filters-form,form[data-register-form]';
     const all=splitSel+',table,'+filterSel;
+    // The Life register reports physical stock. It has no Healthcare ATP column.
+    // Read only the visible register's own fields and preserve customized queues.
+    function lifePosition(card){
+      if(!card||card.dataset.amStock)return;
+      const rec=window.ApexSideCards?.registerRecord?.(card);
+      if(!rec?.row?.hasAttribute('data-inventory-row')||!rec.fields?.life_qty)return;
+      const panel=card.querySelector('.sc-asn-info');
+      if(!panel||Array.from(panel.children,f=>f.dataset.cardField).join()!=='inventory_id,item,available')return;
+      const stock=rec.row.dataset.stockUnit||'';
+      const label=rec.val('inventory_id')||rec.fields.inventory_id?.node?.querySelector('.cell-secondary')?.textContent;
+      const empty=panel.querySelector('[data-card-field=available]');
+      if(!empty||empty.textContent.trim()!=='—')return;
+      const make=(key,title,value,wide=false)=>{
+        if(!value||value==='—')return;
+        const field=document.createElement('span'),content=document.createElement('span');
+        field.className='am-lot-readout';
+        field.dataset.amLabel=title;
+        if(wide)field.dataset.amWide='';
+        field.dataset.cardKind=key;
+        field.title=title+': '+value;
+        content.textContent=value;
+        field.append(content);panel.append(field);
+      };
+      const orig=panel.querySelector('[data-card-field=inventory_id]');
+      if(!rec.val('inventory_id')&&label&&orig){
+        orig.classList.add('am-lot-empty');
+        make('reference',ar?'السجل':'Record',label.replace(/^Record\s+/,''));
+      }
+      empty.classList.add('am-lot-empty');
+      make('text',ar?'التشغيلة':'Batch',rec.val('batch'));
+      const qty=rec.val('life_qty');
+      if(qty)make('number',ar?'الكمية':'Quantity',[qty,stock].filter(Boolean).join(' '));
+      make('text',ar?'الموقع':'Location',rec.val('locations'),true);
+      card.dataset.amStock='1';
+    }
+
     function labelCards(root){
       if(!root.querySelector)return;
       for(const field of root.querySelectorAll('.sc-asn-field[title]:not([data-am-label])')){
+        if(field.dataset.cardField==='available')lifePosition(field.closest('.sc-record'));
         const i=field.title.indexOf(': ');
-        if(i>0)field.dataset.amLabel=field.title.slice(0,i);
+        if(i>0){
+          field.dataset.amLabel=field.title.slice(0,i);
+          if(field.title.slice(i+2).length>22||/^(products?|item( name)?|subject|hospital|facility|supplier( name)?|remarks|customer|request details)$/i.test(field.dataset.amLabel))field.dataset.amWide='';
+        }
       }
     }
+    function compactActions(rail) {
+      if(!rail||rail.querySelector('.am-more-tools')||!rail.querySelector(':scope > :is(#apex-section-filters-control,#invoiceFiltersToggle,#ff-filters-toggle)'))return;
+      if(rail.children.length<=2)return;
+      const more=button('•••');
+      more.className='am-more-tools';
+      more.id=rail.matches('.iv-tools-bar')?'apexInvoiceMoreActions':rail.closest('#ff')?'apexFactoryMoreActions':'apexRegisterMoreActions';
+      if(document.getElementById(more.id))more.removeAttribute('id');
+      more.setAttribute('aria-label',ar?'المزيد من الأدوات':'More page tools');
+      more.setAttribute('aria-expanded','false');
+      more.addEventListener('click',()=>{
+        const open=rail.classList.toggle('am-more-open');
+        more.setAttribute('aria-expanded',String(open));
+      });
+      rail.prepend(more);
+    }
+
+    const rails='.apex-section-controls,.iv-tools-bar';
     function collect(root){
+      if(root.nodeType===1){
+        if(root.matches(rails))compactActions(root);
+        if(root===main||root.matches('.apex-section-strip,.iv-tools,.ar-workspace,.iv-workspace,.aurora-workspace'))root.querySelectorAll(rails).forEach(compactActions);
+        if(root.parentElement?.matches(rails))compactActions(root.parentElement);
+      }
       if(root.nodeType!==1)return;
       if(root.matches('svg,path,option,td,th,button,input,span,small,label')){
         if(root.matches('.sc-fields-viewport,.sc-record,.sc-asn-info'))labelCards(root);
         return;
       }
       labelCards(root);
+      if(root.matches('tbody,tr')){const table=root.closest('table');if(table)tables.add(table)}
       if(root.matches('table'))tables.add(root);
       else if(root.matches(splitSel+','+filterSel))sections.add(root);
       for(const el of root.querySelectorAll(all)) (el.tagName==='TABLE'?tables:sections).add(el);
@@ -184,9 +273,19 @@
     function refresh(){
       observer.disconnect();
       if(!active()){
+        const desk=document.getElementById('apexTaskDesk');if(desk)delete desk.dataset.compact;
         main.querySelectorAll('[data-am-tab]').forEach(n=>{n.removeAttribute('tabindex');delete n.dataset.amTab});return
       }
       collect(main);flush();
+      const desk=document.getElementById('apexTaskDesk');
+      if(desk)desk.dataset.compact=document.documentElement.dataset.apexLayout;
+      for(const tab of main.querySelectorAll('.master-tabs .master-tab.active,.iv-navigation [aria-current=page]')){
+        const rail=tab.closest('.master-tabs,.iv-navigation');
+        if(rail&&!rail.dataset.amPositioned&&rail.clientWidth){
+          rail.dataset.amPositioned='true';
+          rail.scrollLeft+=tab.getBoundingClientRect().left-rail.getBoundingClientRect().left-9;
+        }
+      }
       if(phone())for(const t of main.querySelectorAll('#apex-section-filters-toggle,#invoiceFiltersToggle')){
         const panel=document.getElementById(t.getAttribute('aria-controls'));
         if(panel&&!panel.hidden&&!panel.matches('details:not([open])'))filterActions(panel,t);
