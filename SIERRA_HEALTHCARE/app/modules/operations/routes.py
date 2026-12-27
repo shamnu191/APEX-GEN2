@@ -203,6 +203,12 @@ def _render_tracking(*, full_view: bool):
     # SQL eligibility excludes elapsed temporary holds immediately; the existing
     # bounded scheduler performs their audited terminal transitions.
     state = _query_state()
+    if not full_view and request.args.get("_folio") in ("related", "bills"):
+        from apex_runtime.mobile_documents import linked_documents
+        return linked_documents("healthcare", request.args["_folio"])
+    if not full_view and request.args.get("_folio") == "order":
+        from apex_runtime.mobile_documents import order_view
+        return order_view("healthcare", state, _sales_order_view())
     if '_choice' in request.args:
         from SIERRA_HEALTHCARE.app.core.register_choices import FIELDS, choice_response
         from .queries import FILTER_COLUMNS
@@ -796,9 +802,13 @@ def line_details(line_id: int):
     if line is None:
         return _error("Operations record not found.", 404)
     kind = request.args.get('history')
-    if kind in ('invoices', 'bookings'):
+    if kind in ('invoices', 'bookings', 'all'):
         from .line_documents import documents_for_line
-        response = jsonify(ok=True, line_id=str(line.id), documents=documents_for_line(current_user, line, kind))
+        docs = documents_for_line(current_user, line, kind)
+        if kind == 'all':
+            for doc in docs.get('invoices') or ():
+                doc['api'] = url_for('invoices.api_detail', invoice_id=doc['id'])
+        response = jsonify(ok=True, line_id=str(line.id), documents=docs)
         response.headers['Cache-Control'] = 'private, no-store'
         return response
     from .line_change_services import can_propose, can_review, change_history, FIELDS

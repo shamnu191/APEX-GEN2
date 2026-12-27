@@ -41,6 +41,7 @@
     const selection=link.matches('.aw-card-list > a.aw-record') && link.closest('.aw-index');
     const paging=link.closest('.aw-detail .aw-pager');
     if(!selection && !paging)return;
+    if(selection && window.ApexFolio?.select?.(event))return;
     // Never fall through to browser navigation merely because a preview URL is
     // misconfigured. The actual transport validates same-origin/workspace/path.
     event.preventDefault();event.stopImmediatePropagation();

@@ -1,4 +1,8 @@
-# APEX GEN2 0382 · Stock Adjustment and Delivery Request facilities
+# APEX GEN2 0383 · Sales and inventory on mobile
+
+Keep the existing Stage 2 deployment and paired PRE_DEPLOY checks. Both database revisions are unchanged from 0382. See [mobile controls, validation and rollback](docs/RELEASE_0383.md).
+
+## Previous release · APEX GEN2 0382 · Stock Adjustment and Delivery Request facilities
 
 Keep the current Stage 2 configuration. The paired PRE_DEPLOY job expands the Stock Adjustment starting quantity check in each database. Read [the deployment, rollback and validation notes](docs/RELEASE_0382.md) before rolling out.
 

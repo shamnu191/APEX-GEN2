@@ -264,6 +264,15 @@
       }
     });
   });
+  document.addEventListener('apex:inspect-line',event=>{
+    const id=String(event.detail?.id||'');
+    if(!/^\d{1,19}$/.test(id))return;
+    const target=window.OPS_LINE_DETAILS_URL_TEMPLATE||document.querySelector('[data-ops-row]')?.dataset.url;
+    if(!target)return;
+    const u=new URL(target,location.href);
+    u.pathname=u.pathname.replace(/\/\d+\/?$/, '/'+id);
+    openDetails(u.href);
+  });
   const openDetails=async(source,{edit=false}={})=>{
     if(!detailModal || savingLine)return;
     if(currentLine && detailModal.classList.contains('open') && !await confirmDiscard())return;

@@ -1133,6 +1133,19 @@
     if (loading) loading.hidden = true; if (form) form.hidden = true; if (editControls) editControls.hidden = true;  if (sfdaClearSection) sfdaClearSection.hidden = true; if (issueSection) issueSection.hidden = true;
     setEditMode(false);  clearError(); original = null; updateUrl = null;  allocationContainer.innerHTML = ''; if (movementHistoryButton) { movementHistoryButton.hidden = true; movementHistoryButton.href = '#'; }
   }
+  // Reuse the same live modal even when this exact receipt is on another page.
+  document.addEventListener('apex:inspect-receipt',event=>{
+    const key=String(event.detail?.id||'');
+    const control=document.querySelector('.inventory-details-trigger[data-inventory-id]');
+    if(!control||!/^\d{1,19}$/.test(key))return;
+    const dataset={inventoryId:key};
+    for(const field of ['detailsUrl','updateUrl']){
+      const endpoint=new URL(control.dataset[field],location.href);
+      endpoint.pathname=endpoint.pathname.replace('/'+control.dataset.inventoryId+'/', '/'+key+'/');
+      dataset[field]=endpoint.href;
+    }
+    openInventory({dataset});
+  });
   async function openInventory(button) {
     updateUrl = button.dataset.updateUrl; 
     modal.classList.add('open'); modal.setAttribute('aria-hidden', 'false'); document.body.classList.add('modal-open');

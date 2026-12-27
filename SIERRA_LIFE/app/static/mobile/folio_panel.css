@@ -1,0 +1,380 @@
+:host{--surface:#edf2f8;--mint:#d9f2ee;--cool:#e8e8fc;--c0:#112743;--c1:#51647b;--c2:#63758a;--c3:#dee7ee;--c4:#fff;--c5:#f5f9fc;--c6:#eff5fa;--c7:#e0f6f3;--c8:#e8ecfe;--c9:#00755f;--c10:#135fc1;--c11:#6946bd;--c12:#955108;--c13:#b53948;--c14:#007c69;--c15:#163f622b;--c16:#1f426458;--c17:#8875ff;--c18:#574ce0;--c19:#3559db;--c20:#ded6fa;--c21:#5e449b;--c22:#fff;--c23:#008974;--c24:#6742bd;--c25:#1563bd;}
+:host([data-theme=dark]){--surface:#0c1523;--mint:#102d32;--cool:#1e2344;--c0:#e9f2fc;--c1:#b1c4da;--c2:#a7bad0;--c3:#31485e;--c4:#192c40;--c5:#13263a;--c6:#0f1d2e;--c7:#113438;--c8:#24274a;--c9:#6fdfc5;--c10:#8dc6ff;--c11:#c6afff;--c12:#ffc173;--c13:#ff9b9f;--c14:#006a58;--c15:#03070982;--c16:#030712aa;--c17:#c3bbff;--c18:#9998ff;--c19:#688eff;--c20:#40355b;--c21:#dfd2ff;--c22:#fff;--c23:#087861;--c24:#5939a5;--c25:#1759a5;}
+#folio{
+ --ink:var(--c0);--mid:var(--c1);--mut:var(--c2);
+ --stroke:var(--c3);--paper:var(--c4);--frost:var(--c5);
+ --sky:var(--c6);--wash:var(--c7);--lilac:var(--c8);
+ --green:var(--c9);--blue:var(--c10);--purple:var(--c11);
+ --orange:var(--c12);--red:var(--c13);--tealSolid:var(--c14);
+ --primary:var(--green);--gap:13px;--w:14px;--drop:0 3px 12px -7px var(--c15);
+ color:var(--ink);background:linear-gradient(155deg,var(--wash),var(--lilac) 76%) top center/100% 130px no-repeat,var(--sky);
+ width:100%;max-width:462px;box-sizing:border-box;border-radius:25px;overflow:hidden;isolation:isolate;
+ box-shadow:0 10px 35px -18px var(--c16),0 0 0 1px var(--stroke);position:relative;
+ font:400 14px/1.36 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Arial,sans-serif;letter-spacing:-.013em;
+ -webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;font-variant-numeric:tabular-nums;
+}
+#folio[data-mod=iv]{--primary:var(--purple)}
+#folio[data-mod=st]{--primary:var(--blue)}
+#folio *,#folio *:before,#folio *:after{box-sizing:border-box;min-width:0}
+#folio :where(button,input,textarea,select){font:inherit;letter-spacing:inherit;color:inherit;margin:0}
+#folio button{background:transparent;border:0;padding:0;display:flex;gap:7px;justify-content:center;align-items:center;text-align:left;touch-action:manipulation;transition:transform .13s,background-color .13s}
+#folio button:active:not(:disabled){transform:scale(.978)}
+#folio button:disabled{opacity:.43}
+#folio button:focus-visible,#folio :is(input,select,textarea):focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+#folio :is(h1,h2,h3,p){margin:0;color:inherit}
+#folio h1{font-size:22px;letter-spacing:-.04em;line-height:1.22;font-weight:730}
+#folio h2{font-size:16px;letter-spacing:-.028em;line-height:1.3;font-weight:700}
+#folio h3{font-size:14px;font-weight:690;line-height:1.3}
+#folio b{font-weight:670}
+#folio small{font-size:12px;line-height:1.36;color:var(--mid);letter-spacing:-.005em;display:block}
+#folio [data-lucide]{display:inline-block;vertical-align:middle;flex:none;width:17px;height:17px;stroke-width:1.9}
+#folio .readout{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(100%)}
+#folio .across,#folio .brandline{justify-content:space-between;gap:8px}
+#folio .bundle{gap:8px}
+#folio .grow{flex:1;overflow-wrap:anywhere}
+#folio .column{display:flex;flex-direction:column;gap:10px}
+#folio #viewport{padding:1px var(--gap) 14px;background:linear-gradient(180deg,transparent,var(--sky) 60px)}
+#folio .pageBar{display:flex;align-items:center;gap:11px;padding:1px var(--gap) 5px;border-top:1px solid color-mix(in srgb,var(--mid) 13%,transparent)}
+#folio .pageBar:empty{display:none}
+#folio .pageBar .goBack{min-height:44px;padding:0 7px 0 1px;color:var(--green);flex:none;gap:4px;font-size:14px;font-weight:660}
+#folio .pageBar .goBack [data-lucide]{stroke-width:2.3}
+#folio .pageName{flex:1;overflow-wrap:anywhere;border-left:1px solid color-mix(in srgb,var(--mid) 24%,transparent);padding-left:14px}
+#folio .pageName h2{font-size:17px;line-height:1.2;letter-spacing:-.026em}
+#folio .pageName small{font-size:11.6px;margin-top:2px}
+#folio .pageBar .miniCtl{background:var(--paper);color:var(--ink)}
+#folio .docDate{font-size:12px;flex-shrink:0}
+#folio .invoiceHero .amountArea{margin-bottom:12px}
+#folio .amountArea{margin-top:12px;background:color-mix(in srgb,var(--primary) 6%,var(--paper));border-radius:13px;padding:0 11px}
+#folio .totalHead{width:100%;gap:6px;justify-content:space-between;align-items:center;min-height:57px;padding:8px 0}
+#folio .sumLabel{display:block;font-weight:650;font-size:13px}
+#folio .sumLabel small{font-weight:400;font-size:11.7px;margin-top:1px}
+#folio .sumValue{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:1;font-size:20px;font-weight:760;color:var(--primary);letter-spacing:-.035em;text-align:right;overflow-wrap:anywhere}
+#folio .sumValue [data-lucide]{width:15px;height:15px;stroke-width:2}
+#folio .totalHead[aria-expanded=true] .sumValue [data-lucide]{transform:rotate(180deg)}
+#folio .amountArea .factRows{padding:0 1px}
+#folio .amountArea .fieldline{font-size:12.7px;padding:9px 0}
+#folio .priceMath{width:100%;border-spacing:0;margin-top:12px;line-height:1.3}
+#folio .priceMath :is(td,th){border:0;background:none;padding:0;text-align:right;white-space:nowrap}
+#folio .priceMath :is(td,th):first-child{text-align:left}
+#folio .priceMath th{color:var(--mid);font-size:11.8px;font-weight:540}
+#folio .priceMath td{font-size:13.8px;font-weight:630;padding-top:4px}
+#folio .itemCalc .bookName{margin:4px 0 -5px}
+#folio .lineSheet{overflow:hidden}
+#folio .lineTable{width:100%;margin:0;border:0;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:13.6px;color:var(--ink);--inset:12px}
+#folio .lineTable .productCol{width:37%}
+#folio .lineTable .qtyCol{width:12%}
+#folio .lineTable .unitCol{width:21%}
+#folio .lineTable .amountCol{width:30%}
+#folio .lineTable :is(th,td){background:transparent;border:none;text-align:right;vertical-align:top;white-space:nowrap;font-variant-numeric:tabular-nums;padding:0 0 0 4px;line-height:1.32}
+#folio .lineTable tr>:first-child{text-align:left;padding-left:var(--inset)}
+#folio .lineTable tr>:last-child{padding-right:var(--inset)}
+#folio .lineTable thead th{vertical-align:middle;color:var(--mid);font-weight:610;font-size:12px;background:var(--frost)}
+#folio .lineTable .taxMode{color:var(--primary);font-size:11.8px;gap:4px;min-height:42px;justify-content:flex-start;font-weight:660}
+#folio .lineTable .taxMode [data-lucide]{width:14px;height:14px}
+#folio .lineTable tbody{position:relative}
+#folio .lineTable .priceRow>*{border-top:1px solid var(--stroke);padding-top:10px;font-weight:570}
+#folio .lineTable .priceRow .itemButton{font-size:13.6px;font-weight:655;letter-spacing:-.023em;line-height:1.32;white-space:normal;overflow-wrap:break-word;justify-content:flex-start;transition:none}
+#folio .lineTable .itemButton::after{content:"";position:absolute;inset:0;z-index:1;border-radius:5px}
+#folio .lineTable .itemButton:focus-visible::after{box-shadow:inset 0 0 0 2px var(--primary)}
+#folio .lineTable .itemButton:active{transform:none}
+#folio .lineTable td.lineTotal{color:var(--primary);font-weight:700;letter-spacing:-.013em}
+#folio .lineTable .metaRow td{padding-top:5px;padding-bottom:9px;white-space:normal}
+#folio .lineBits{display:flex;gap:5px;align-items:center;color:var(--mid);font-size:11.7px;letter-spacing:-.006em}
+#folio .lineBits .lineNo{color:var(--mid);background:var(--frost);font-weight:640;font-size:11px;padding:3px 5px;border-radius:6px;flex-shrink:0}
+#folio .lineBits .pack{flex:1}
+#folio .lineBits .miniState{font-weight:590;text-align:right}
+#folio .lineBits .requested{color:var(--orange)}
+#folio .lineBits .done{color:var(--green)}
+#folio .lineSheet .pagination{margin-inline:var(--gap)}
+#folio .lineTotals{padding:10px 12px;background:color-mix(in srgb,var(--primary) 5%,var(--paper));border-top:1px solid var(--stroke);display:grid;gap:5px}
+#folio .lineTotals .across{font-size:12.2px;color:var(--mid)}
+#folio .lineTotals .across b{font-weight:595;color:var(--ink);white-space:nowrap}
+#folio .lineTotals .payable{font-size:13px;margin-top:2px;color:var(--ink);font-weight:650}
+#folio .lineTotals .payable b{font-size:15px;letter-spacing:-.017em;font-weight:735;color:var(--primary)}
+#folio .lineTotals .unitCount{font-weight:640}
+#folio .lineTotals .totalScope{color:var(--ink);font-weight:640;border-bottom:1px solid var(--stroke);padding-bottom:6px;margin-bottom:2px}
+#folio .compact .lineTable .priceRow>*{padding-top:6px}
+#folio .compact .lineTable .metaRow td{padding-top:3px;padding-bottom:5px}
+#folio .facts3 .invoiceLink{display:block;text-align:left;color:var(--ink);min-height:44px;width:100%}
+#folio .invoiceLink small{color:var(--primary);font-weight:600}
+#folio .invoiceLink small [data-lucide]{width:13px;height:13px}
+@media(hover:hover){#folio .lineTable tbody:hover{background:var(--frost)}}
+#folio .stockGroup{padding:0 var(--w);border-radius:16px;background:var(--paper);box-shadow:var(--drop)}
+#folio button.lotHead,#folio .lotHead{display:flex;align-items:center;justify-content:space-between;width:100%;gap:6px;padding:12px 0}
+#folio .lotHeading{display:block;font-size:15px;font-weight:700}
+#folio .lotHead small{margin-top:3px}
+#folio .lotHead .qtySide small{margin-top:0}
+#folio .lotHead .qtySide b{font-size:15px;color:var(--blue)}
+#folio .binRow{display:flex;align-items:center;gap:9px;width:100%;text-align:left;justify-content:flex-start;border-top:1px solid var(--stroke);padding:9px 0;min-height:52px}
+#folio .binRow .sym{width:31px;height:31px;border-radius:10px}
+#folio .binRow .grow>b{display:block;font-size:13px}
+#folio .binRow .grow small{margin-top:1px}
+#folio .binRow .qtySide{color:var(--ink);text-align:right}
+#folio .stockGroup .factRows{background:var(--frost);border-radius:10px;margin-bottom:9px}
+#folio .rackLabel{background:var(--frost);font-size:12px;font-weight:600;padding:4px 7px;color:var(--mid);border-radius:7px;white-space:nowrap}
+#folio .binRow[aria-expanded=true] .arrowEnd{transform:rotate(90deg)}
+#folio .smallUnits{font-size:11px;letter-spacing:0;color:var(--mid);font-weight:500}
+#folio .inventoryHero .facts3>div:last-child b{color:var(--ink)}
+#folio .inventoryHero .valueBig{padding-top:9px}
+#folio .inventoryHero .facts3{margin-top:10px}
+#folio .stockTools{margin:7px 0 10px}
+#folio .stockTools select{min-height:44px;font-weight:550;font-size:14px;width:100%;padding:7px 12px;color:var(--ink);border-radius:11px;border:1px solid var(--stroke);background:var(--paper)}
+#folio .stockTools .field{gap:4px}
+#folio .sheet,#folio .hero{border-radius:18px;background:var(--paper);box-shadow:var(--drop)}
+#folio .hero{padding:var(--w);background:radial-gradient(ellipse 68% 68% at 108% -9%,color-mix(in srgb,var(--primary) 9%,var(--paper)),transparent),var(--paper)}
+#folio .padded{padding:var(--w)}
+#folio .heading{display:flex;justify-content:space-between;align-items:center;gap:7px}
+#folio .ref{display:inline-flex;color:var(--ink);font-weight:750;font-size:22px;letter-spacing:-.04em;min-height:39px;margin:-5px 0 -3px;gap:6px;line-height:1.28;justify-content:flex-start;overflow-wrap:anywhere}
+#folio .ref [data-lucide]{width:17px;height:17px;color:var(--mid);stroke-width:2.3}
+#folio .hosp{font-size:15px;letter-spacing:-.018em;font-weight:590;margin:4px 0 2px}
+#folio .sub{font-size:12.5px;color:var(--mid);overflow-wrap:anywhere}
+#folio .pill,#folio .token,#folio .sym{flex-shrink:0;justify-content:center;background:color-mix(in srgb,var(--tone) 10%,var(--paper));color:var(--tone)}
+#folio .pill{display:inline-flex;gap:5px;border-radius:22px;padding:5px 9px;font-weight:620;font-size:11.5px;letter-spacing:-.004em;text-align:center;max-width:55%;line-height:1.23}
+#folio .pill:before{content:"";background:currentColor;width:6px;height:6px;border-radius:50%;flex:none}
+#folio .token{border-radius:8px;min-width:26px;padding:3px 6px;font-size:11.5px;font-weight:650}
+#folio .sym{border-radius:12px;width:37px;height:37px}
+#folio .sym [data-lucide]{width:19px;height:19px}
+#folio .facts3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 0;margin:14px 0}
+#folio .facts3>div{padding:0 4px 0 13px}
+#folio .facts3>div:nth-child(3n+1){padding-left:0}
+#folio .facts3>div:not(:nth-child(3n+1)){border-left:1px solid var(--stroke)}
+#folio .facts3 b{display:block;font-size:18.5px;letter-spacing:-.035em;line-height:1.22;margin:3px 0 0}
+#folio .facts3>div:last-child b{color:var(--primary)}
+#folio .buttons{display:flex;align-items:center;gap:9px}
+#folio .buttons>button{flex:1}
+#folio .buttons>.main{flex:1.52}
+#folio .main,#folio .secondary,#folio .miniCtl,#folio .textAction{display:inline-flex;font-weight:625;min-height:42px;line-height:1.2;font-size:13.25px;letter-spacing:-.013em;gap:6px;justify-content:center;text-align:center}
+#folio .main,#folio .secondary{border-radius:12px;min-height:43px;padding:9px 10px}
+#folio .main{color:var(--c22);background:linear-gradient(108deg,var(--c23),var(--tealSolid));box-shadow:0 2px 5px #00645612}
+#folio[data-mod=iv] .main{background:var(--c24)}
+#folio[data-mod=st] .main{background:var(--c25)}
+#folio .secondary,#folio .miniCtl{background:color-mix(in srgb,var(--primary) 7%,var(--paper));color:var(--primary)}
+#folio .miniCtl{border-radius:12px;width:44px;flex:none}
+#folio .toolset .miniCtl{background:var(--paper);color:var(--ink);box-shadow:var(--drop)}
+#folio .miniCtl.chosen{background:var(--primary);color:var(--paper)}
+#folio .textAction{color:var(--primary);font-size:12.6px;gap:4px}
+#folio .textAction [data-lucide]{width:15px;height:15px}
+#folio .headrow{margin:4px 1px 0;min-height:47px;display:flex;align-items:center;justify-content:space-between;gap:6px}
+#folio .headrow h2{display:flex;align-items:center;gap:7px}
+#folio .toolset{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+#folio .finder{display:flex;align-items:center;color:var(--mut);flex:1;min-width:0;padding:0 12px;gap:8px;border-radius:12px;box-shadow:var(--drop);background:var(--paper)}
+#folio .finder:focus-within{box-shadow:0 0 0 1.5px var(--primary)}
+#folio button.finder{width:100%;height:44px;font-size:13px;justify-content:flex-start}
+#folio .hero .valueBig>strong{color:var(--primary)}
+#folio[data-mod=st] .hero .facts3 b{color:var(--ink)}
+#folio .topVal{font-size:12px;letter-spacing:0;color:var(--mid)}
+#folio .rowTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#folio .bookName{font-size:13.5px;font-weight:650;color:var(--purple);min-height:40px}
+#folio .bookName [data-lucide]{width:15px;height:15px}
+#folio .sizePick{padding-top:10px;border-top:1px solid var(--stroke)}
+#folio .sizePick .tabsInner{margin-bottom:0}
+#folio .finder input{color:var(--ink);border:0;background:none;font-size:16px;padding:0;flex:1;height:43px;min-width:0;width:100%}
+#folio .finder input::placeholder,#folio .field input::placeholder{color:var(--mut);font-size:13px;opacity:1;letter-spacing:0}
+#folio .slist{padding:0 12px}
+#folio .entry{display:flex;align-items:center;justify-content:flex-start;gap:10px;padding:11px 0;min-height:57px;width:100%}
+#folio .entry+.entry,#folio .below,#folio .cell+.cell,#folio .lines+.lines,#folio .fieldline+.fieldline{border-top:1px solid var(--stroke)}
+#folio .entry .grow b{display:block;font-size:13.7px;line-height:1.3;font-weight:630;letter-spacing:-.018em}
+#folio .entry .grow small{margin-top:3px;line-height:1.36}
+#folio .qtySide{display:flex;flex-direction:column;align-items:flex-end;flex-shrink:0;gap:2px;color:var(--primary)}
+#folio .qtySide b{font-size:13.5px;letter-spacing:-.012em}
+#folio .qtySide small{font-size:11.5px}
+#folio .arrowEnd{display:inline-flex;flex-shrink:0;color:var(--mut)}
+#folio .arrowEnd [data-lucide]{width:15px;height:15px}
+#folio .pagination{display:flex;justify-content:space-between;align-items:center;min-height:48px;gap:5px}
+#folio .pagination button{min-width:42px;min-height:43px;display:flex;justify-content:center;font-weight:600;color:var(--primary)}
+#folio .pagination .range{font-size:12.4px;color:var(--mid);gap:4px}
+#folio .pagination .range [data-lucide]{width:14px}
+#folio .factRows{padding:2px 13px}
+#folio .fieldline{display:flex;align-items:baseline;justify-content:space-between;text-align:right;gap:12px;padding:11px 0;font-size:13.2px;overflow-wrap:anywhere}
+#folio .fieldline>span:first-child{text-align:left;color:var(--mid);flex-shrink:0;max-width:52%}
+#folio .fieldline b{font-weight:620}
+#folio .foldBox{padding:0 13px}
+#folio .foldHead{min-height:55px;justify-content:flex-start;width:100%;gap:10px}
+#folio .foldHead .sym{height:32px;width:32px;border-radius:10px}
+#folio .foldHead .sym [data-lucide]{height:17px;width:17px}
+#folio .foldHead[aria-expanded=true]>.arrowEnd{transform:rotate(90deg)}
+#folio .foldBox .factRows{padding:0}
+#folio .titlebar{display:flex;gap:8px;align-items:center;margin-bottom:10px;min-height:44px}
+#folio .titlebar>div{flex:1}
+#folio .titlebar h2{font-size:17px}
+#folio .titlebar .miniCtl{background:var(--paper);color:var(--ink);box-shadow:var(--drop)}
+#folio .tabsInner{display:flex;align-items:center;margin:8px 0 10px;gap:5px;background:color-mix(in srgb,var(--ink) 6%,var(--sky));padding:4px;border-radius:13px}
+#folio .tabsInner button{flex:1;padding:7px 2px;font-size:12.5px;font-weight:600;min-height:37px;border-radius:10px;text-align:center;color:var(--mid);line-height:1.25}
+#folio .tabsInner button[aria-pressed=true]{background:var(--paper);color:var(--primary);box-shadow:var(--drop)}
+#folio .emptyText{padding:23px 9px;text-align:center;color:var(--mid);font-size:13px}
+#folio .valueBig{padding-top:13px}
+#folio .valueBig strong{display:block;font-size:24px;letter-spacing:-.045em;line-height:1.28;margin:1px 0;font-weight:720}
+#folio .valueBig small:last-child{margin:4px 0 13px}
+#folio .field{display:flex;flex:1;flex-direction:column;gap:5px;font-size:13px;font-weight:610}
+#folio .field input,#folio .field select,#folio .field textarea,#folio .quantity{display:block;flex:1;width:100%;min-height:44px;padding:9px;border:1px solid var(--stroke);border-radius:10px;font-size:16px;font-weight:460;line-height:1.3;min-width:0;max-width:100%;background:var(--frost);color:var(--ink)}
+#folio .quantity{width:85px;flex:none;text-align:right}
+#folio .field textarea{resize:vertical}
+#folio .notice{padding:11px 12px;border-radius:12px;color:var(--tone);background:color-mix(in srgb,var(--tone) 9%,var(--paper));font-size:13px;display:flex;gap:9px;align-items:center;overflow-wrap:anywhere}
+#folio .fieldError{color:var(--red);font-size:13px}
+#folio .fieldError:empty{display:none}
+#folio .deckIn{animation:shLift .18s ease-out}
+#folio .compact .entry{min-height:49px;padding:7px 0}
+#folio .compact .entry .grow small{margin-top:1px}
+#folio .sideTools{display:flex;align-items:center;gap:4px}
+#folio .highlight{background:color-mix(in srgb,var(--primary) 7%,var(--paper))}
+@keyframes shLift{from{transform:translateY(5px);opacity:.6}to{transform:translateY(0);opacity:1}}
+@container(max-width:374px){
+ #folio{--gap:9px;--w:12px}
+ #folio .pageBar .goBack{padding-inline:0 5px;font-size:13px}
+ #folio .pageBar{gap:7px}
+ #folio .pageName{padding-left:10px}
+ #folio .pageName h2{font-size:15.5px}
+ #folio .amountArea{padding-inline:9px}
+ #folio .sumValue{font-size:17px;gap:3px}
+ #folio .sumLabel{font-size:12px}
+ #folio .sumLabel small{font-size:11px}
+ #folio .lineTable{--inset:9px;font-size:12.6px}
+ #folio .lineTable .priceRow .itemButton{font-size:12.7px}
+ #folio .lineTable .taxMode{font-size:11px;gap:2px}
+ #folio .lineTable thead th{font-size:11.5px}
+ #folio .lineBits{font-size:11.2px;gap:4px}
+ #folio .lineBits .wideCode{display:none}
+ #folio .lineTotals{padding-inline:10px}
+ #folio .lineTotals .payable b{font-size:14px}
+ #folio .priceMath th{font-size:11px}
+ #folio .priceMath td{font-size:12.5px}
+ #folio .stockGroup .binRow{gap:6px}
+ #folio .stockGroup .binRow .grow>b{font-size:12.5px}
+ #folio .slist{padding-inline:10px}
+ #folio .entry{gap:7px}
+ #folio .entry .grow b,#folio .qtySide b{font-size:13px}
+ #folio .facts3 b{font-size:17px}
+ #folio .facts3>div{padding-left:8px}
+ #folio .facts3 small{font-size:11.8px}
+ #folio .secondary,#folio .main{font-size:12.8px;padding-inline:7px}
+ #folio .ref{font-size:20px}
+ #folio .fieldline{font-size:12.7px}
+ #folio .entry .grow small{font-size:11.6px}
+}
+@media(prefers-reduced-motion:reduce){#folio *,#folio button{transition:none;animation:none}}
+#folio{
+  height:100%;min-height:0;display:flex;flex-direction:column;
+  font-family:ApexFolio,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+  background-size:100% calc(130px + env(safe-area-inset-top));
+}
+#folio #viewport{
+  flex:1 1 auto;min-height:0;overflow:auto;overflow-x:hidden;
+  -webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+  overflow-anchor:none;scroll-padding-block:10px 18px;
+  scrollbar-width:thin;scrollbar-color:transparent transparent
+}
+#folio #viewport:hover{scrollbar-color:var(--stroke) transparent}
+#folio #viewport::-webkit-scrollbar{width:4px}
+#folio #viewport::-webkit-scrollbar-thumb{background:transparent;border-radius:8px}
+#folio button:not([disabled]),#folio .lineTable tbody,select{cursor:pointer}
+#folio button:disabled{cursor:default}
+#folio .finder:focus-within{box-shadow:0 0 0 1.8px var(--primary)}
+#folio .finder input:focus-visible{outline:none}
+#folio input[type=date]{min-width:0;box-sizing:border-box}
+#folio .stockTools select{font-size:16px}
+#folio .pageBar .miniCtl{height:44px}
+#folio .pageBar .goBack{min-width:58px}
+#folio .lineTable .taxMode{min-height:44px}
+#folio .ref{min-height:43px}
+
+:host{background:var(--c6);color-scheme:light;container-type:inline-size}
+:host([data-theme=dark]){color-scheme:dark}
+#folio{border-radius:0;max-width:100%;box-shadow:none;margin:auto;overflow-wrap:anywhere;background-size:100% 86px}
+#folio :focus{scroll-margin-block:10px}
+#folio #viewport{outline:none;padding-bottom:max(20px,env(safe-area-inset-bottom))}
+#folio .pageName small{overflow-wrap:anywhere}
+#folio .priceMath{table-layout:fixed}
+#folio .priceMath :is(td,th),#folio .lineTable :is(td,th){white-space:normal;overflow-wrap:anywhere}
+#folio .priceMath :first-child:not(tr,td,th){width:100%}
+#folio .priceMath tr>:first-child{width:23%}
+#folio .priceMath tr>:last-child{width:42%}
+#folio .lineTable .priceRow td{padding-left:3px}
+#folio .lineTable.restricted .productCol{width:75%}
+#folio .lineTable.restricted .qtyCol{width:25%}
+#folio .lineBits .lineNo{max-width:24%}
+#folio .lineBits .miniState{max-width:36%}
+#folio .stockGroup .rackLabel{max-width:51%;white-space:normal}
+#folio .lineBits .pack,#folio .lineBits .miniState,#folio .fieldline b,#folio .ref{white-space:normal;overflow-wrap:anywhere}
+#folio .hero .ref{text-align:left;margin-block:-4px}
+#folio .hero .ref+.docDate{white-space:nowrap}
+#folio .qtySide,#folio .pill{max-width:46%}
+#folio .facts3 b{line-height:1.25}
+#folio .hero .facts3 .smallUnits{display:inline-block;margin-left:2px}
+#folio .sideTools{display:flex;gap:4px;align-items:center}
+#folio .fieldline b{max-width:65%}
+#folio .lineTotals b{text-align:right}
+#folio .panel,#folio .box{margin:7px 0 10px}
+#folio .box form,#folio .stockTools{display:flex;align-items:end;gap:8px}
+#folio .stockTools label,#folio .box label{flex:1}
+#folio .field input,#folio .field select{font-size:16px}
+#folio .endAction{width:100%;margin-top:12px}
+#folio .lotInfo .entry{padding-inline:12px}
+#folio .note{margin:8px 0 12px;font-size:12.5px;color:var(--mid)}
+#folio .loading{min-height:35vh;display:flex;gap:12px;align-items:center;justify-content:center}
+#folio .loading span{width:21px;height:21px;border:2px solid var(--stroke);border-top-color:var(--green);border-radius:50%;animation:spin .7s linear infinite}
+#folio[aria-busy=true] .pageBar:after{content:"";height:2px;position:absolute;top:0;left:0;width:100%;background:var(--primary);animation:pulse 1s infinite alternate}
+#folio .error{margin:8px auto}
+#folio .error [role=alert]{margin-bottom:12px;color:var(--red)}
+#folio .foldHead .grow{text-align:left}
+#folio .foldBox .factRows{border-top:1px solid var(--stroke)}
+#folio .below{border-top:1px solid var(--stroke)}
+#folio .tabsInner{margin-bottom:8px}
+#folio .entry .pill{font-size:11.4px}
+#folio .entry .sym{flex:none}
+#folio .lineSheet .priceRow>th>button{padding-inline-end:4px}
+#folio .lineTable tbody:hover{background:var(--frost)}
+@keyframes spin{to{transform:rotate(1turn)}}
+@keyframes pulse{to{opacity:.2}}
+@container (min-width:600px){
+ #folio{--gap:20px;--w:18px;max-width:900px}
+ #folio .lineTable{font-size:15px;--inset:18px}
+ #folio .lineTable .priceRow .itemButton{font-size:15px}
+ #folio .lineBits{font-size:13px}
+ #folio .priceMath td{font-size:15px}
+ #folio .hero .facts3 .smallUnits{margin-left:5px}
+}
+@container (max-width:359px){
+ #folio .priceMath td{font-size:11.7px}
+ #folio .facts3 b{font-size:15.5px}
+ #folio .lineTable .priceRow>td{font-size:11.6px}
+ #folio .lineTable .productCol{width:34%}
+ #folio .lineTable .qtyCol{width:13%}
+ #folio .lineTable .amountCol{width:32%}
+ #folio .lineTable .taxMode{font-size:10.2px}
+ #folio .lineTable thead th{font-size:10.6px}
+ #folio .sumValue{font-size:15.8px}
+ #folio .hero .main,#folio .hero .secondary{font-size:12px;padding-inline:6px}
+}
+@media(max-height:500px){#folio .pageBar{padding-block:0}}
+@media(prefers-reduced-motion:reduce){#folio *,#folio ::after{animation:none!important;transition:none!important}}
+
+#folio :is(.across,.bundle,.sym,.token,.pill){display:flex;align-items:center}
+#folio .hero .across>.ref{flex:1}
+#folio .facts3>div{padding-inline:9px 0}
+#folio .facts3 b{font-size:clamp(15px,4.63cqi,18.5px)}
+#folio .hero .facts3 .smallUnits{font-size:11px;margin-inline-start:1px}
+#folio .lineTotals .across b{white-space:normal}
+#folio .headrow .token{display:inline-flex}
+#folio .hero:has(.buttons>:only-child) .buttons{grid-template-columns:1fr}
+#folio .buttons:has(>:only-child){grid-template-columns:1fr}
+#folio .pageBar .pill{white-space:normal;line-height:1.2}
+#folio .pageBar>.pill{flex-shrink:0}
+#folio .hero>.buttons{margin-top:10px}
+#folio .loading{color:var(--mid)}
+#folio .lineTable tbody{cursor:pointer}
+#folio .lineTable .metaRow .lineBits{row-gap:3px}
+#folio .factRows .fieldline b{font-variant-numeric:tabular-nums}
+#folio .stockGroup .binRow .grow{padding-right:3px}
+#folio .hero .invoiceLink{height:auto}
+#folio .hero .facts3 b{font-variant-numeric:tabular-nums}
+@container(max-width:369px){
+ #folio .hero .facts3 .smallUnits{font-size:9.5px}
+ #folio .facts3>div{padding-inline-start:6px}
+ #folio .hero .facts3 b{font-size:clamp(14px,4.53cqi,16px)}
+ #folio .lineBits{font-size:10.75px;gap:3px}
+ #folio .lineBits .lineNo{padding-inline:3px}
+}
+@container(min-width:600px){
+ #folio #viewport>.deckIn{margin-inline:auto}
+ #folio .lineTotals{font-variant-numeric:tabular-nums}
+}

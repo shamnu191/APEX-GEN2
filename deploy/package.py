@@ -10,7 +10,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
-    'docs/RELEASE_0382.md',
+    'docs/RELEASE_0382.md', 'docs/RELEASE_0383.md',
+    'apex_runtime/mobile_documents.py','apex_runtime/mobile_stock.py',
     'SIERRA_HEALTHCARE/migrations/versions/20261227_0382_adjust_zero.py',
     'SIERRA_HEALTHCARE/migrations_cloud/versions/20261227_0382_adjust_zero.py',
     'SIERRA_LIFE/migrations_life/versions/life_0055_adjust_zero.py',
@@ -315,6 +316,7 @@ REQUIRED.update(f'{workspace}/app/{asset}' for workspace in ('SIERRA_HEALTHCARE'
     'modules/warehouse_receipts/routes.py','modules/warehouse_receipts/services.py',
     'static/mobile/shell.css','static/mobile/shell.js','static/mobile/pocket.css',
     'static/mobile/pocket.js','static/mobile/workflows.css','static/mobile/workflows.js',
+    'static/mobile/folio.js','static/mobile/folio.css','static/mobile/folio_panel.css',
     'static/mobile/preferences.js','static/brand/apex-app-icon-512.png',
     'templates/components/display.html','templates/components/web.html',
     'templates/components/outer.html','templates/components/auth.html',
@@ -366,7 +368,7 @@ def verify(folder):
         if not (base/asset).read_bytes() or (base/asset).read_bytes() != (secondary/asset).read_bytes():
             raise ValueError('Both receipt editors must use the same split controls.')
     for asset in ('pocket.js', 'pocket.css', 'shell.js', 'shell.css', 'preferences.js',
-                  'workflows.js', 'workflows.css'):
+                  'workflows.js', 'workflows.css', 'folio.js', 'folio.css', 'folio_panel.css'):
         data = (base / 'mobile' / asset).read_bytes()
         if not data.strip() or data != (secondary / 'mobile' / asset).read_bytes():
             raise ValueError('Mobile component missing or inconsistent in packaged workspaces.')
@@ -397,9 +399,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0382_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0383_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0382_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0383_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

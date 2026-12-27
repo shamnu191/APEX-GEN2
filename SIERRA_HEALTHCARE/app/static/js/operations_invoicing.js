@@ -246,6 +246,11 @@
   function syncLocation() {
     const q=query();if(state.selected)q.set('selected',state.selected);q.set('view',state.full?'full':'split');
     const canonical=new URL(state.detailPage&&state.selected?String(config.urls.full_detail_template).replace('{id}',encodeURIComponent(state.selected)):config.urls.all||location.pathname,location.origin);
+    if(window.ApexFolio?.visible&&mobileDocument()){
+      const loc=new URLSearchParams(location.search);
+      for(const k of ['_p','_line','_find','_which','_all'])if(loc.has(k))q.set(k,loc.get(k));
+      if(window.ApexFolio.selected)q.set('selected',window.ApexFolio.selected);
+    }
     history.replaceState(history.state,'',canonical.pathname+'?'+q.toString());
     updateDetailNavigation();
   }
@@ -445,6 +450,14 @@
     const maximum=Math.min(10,Number(p.max_fields)||10);
     $('invoiceFieldCount').textContent=p.fields.length+' / '+maximum+' fields';$('invoiceAddField').disabled=p.fields.length>=maximum;
   }
+  // Keep large invoice details lazy on compact screens. The full editor
+  // fetches on demand and still owns draft prompts and status validation.
+  const mobileDocument=()=>['phone','tablet'].includes(document.documentElement.dataset.apexLayout)
+    && !initial.has('_native')&&!config.full_view&&!state.full;
+  document.addEventListener('apex:invoice-standard',()=>{
+    if(state.selected&&!state.invoice&&!state.busy&&!state.viewLoading)
+      void selectInvoice(state.selected,{ask:false});
+  });
   async function loadList({initialLoad=false,keepDetail=true,reconcileSelected=false}={}) {
     if(state.detailPage){state.registerNeedsRefresh=true;return;}
     const serial=++state.listRequest;listController?.abort();listController=new AbortController();
@@ -479,7 +492,7 @@
         else emptyDetail();
         rememberView();return {moved:true,draft:hasDraft()};
       }
-      if(initialLoad&&state.selected)await selectInvoice(state.selected,{ask:false});
+      if(initialLoad&&state.selected&&!mobileDocument())await selectInvoice(state.selected,{ask:false});
       else if(!keepDetail)emptyDetail();
       rememberView();return {moved:false};
     } catch(error) {
@@ -612,6 +625,16 @@
   function emptyDetail() {
     ++state.detailRequest;detailController?.abort();clearDetailSections();state.invoice=null;state.selected=null;state.outsideView=false;state.workflowEditing=false;const host=$('invoiceDetail');host.dataset.previewRecord='';host.removeAttribute('aria-busy');host.innerHTML='<p class="aw-empty">Select an invoice to view its documents and workflow.</p>';window.ApexEmptyPreviews?.scan();syncLocation();renderRecords();
   }
+  // The full status pane remains the only editor, including draft protection.
+  document.addEventListener('apex:invoice-editor',async event=>{
+    const id=String(event.detail.id);
+    if(!/^\d{1,19}$/.test(id))return;
+    if(String(state.invoice?.id)!==id)await selectInvoice(id);
+    if(String(state.invoice?.id)===id){
+      window.ApexPocket?.open($('invoiceDetail'));
+      event.detail.opened?.();
+    }
+  });
   async function selectInvoice(id,{ask=true}={}) {
     id=String(id);if(state.busy||ask&&!(await clearForNavigation()))return;
     const serial=++state.detailRequest;detailController?.abort();clearDetailSections();detailController=new AbortController();state.selected=id;state.invoice=null;state.outsideView=false;state.workflowEditing=false;
@@ -1626,7 +1649,7 @@
       const effective={filters:{},page:Number(initial.get('page'))||1,per_page:Number(initial.get('per_page'))||10,
         queue:initial.get('queue')||'all',full:state.full,open_panels:[]};
       readInitial(effective.filters);
-      applyViewSettings(effective);renderNavigation();setView();await selectInvoice(state.selected,{ask:false});return;
+      applyViewSettings(effective);renderNavigation();setView();if(!mobileDocument())await selectInvoice(state.selected,{ask:false});return;
     }
     const settings=await readViewPreferences(key);if(serial!==state.viewRequest||key!==state.sublist)return;
     const effective={...settings,filters:{...(settings.filters||{})}};

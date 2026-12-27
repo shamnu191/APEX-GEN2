@@ -552,6 +552,7 @@ def inventory_summary_statement(
     sort: str = "ITEM_NAME",
     direction: str = "ASC",
     item_ids=None,
+    mobile=False, receipt_scope=None,
 ):
     """One Item per row, with independent Inventory, Booking and Hold totals.
 
@@ -567,9 +568,12 @@ def inventory_summary_statement(
     )
     if item_ids is not None:
         conditions.append(Item.id.in_(item_ids))
+    if receipt_scope is not None:
+        conditions.append(InventoryReceipt.id.in_(receipt_scope))
     stock = (
         select(
             Item.id.label("item_id"),
+            *([func.count(func.distinct(InventoryReceipt.id)).label("receipt_count")] if mobile else []),
             Item.item_code.label("item_code"),
             Item.nupco_code.label("nupco_code"),
             Item.item_name.label("item_name"),

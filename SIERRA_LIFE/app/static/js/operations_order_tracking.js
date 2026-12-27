@@ -144,6 +144,15 @@
       location.reload();
     }
   }
+  document.addEventListener('apex:inspect-line',event=>{
+    const id=String(event.detail?.id||'');
+    if(!/^\d{1,19}$/.test(id))return;
+    const target=window.OPS_LINE_DETAILS_URL_TEMPLATE||document.querySelector('[data-ops-row]')?.dataset.url;
+    if(!target)return;
+    const u=new URL(target,location.href);
+    u.pathname=u.pathname.replace(/\/\d+\/?$/, '/'+id);
+    openDetails(u.href);
+  });
   const openDetails=async(source,{edit=false}={})=>{currentUrl=typeof source==='string'?source:source.dataset.url;currentLine=null;resetTransferForm();if(transferAction)transferAction.hidden=true;setModal(detailModal,true);detailLoading.hidden=false;detailForm.hidden=true;detailError.hidden=true;setEditing(false);try{const r=await fetch(currentUrl,{headers:{'Accept':'application/json'},credentials:'same-origin'});const data=await r.json();if(!r.ok||!data.ok)throw new Error(data.error||'Unable to load Operations record.');lineCapabilities=data;editableKeys.clear();(data.can_propose?data.proposal_fields:[...staffEditableKeys]).forEach(k=>editableKeys.add(k));proposalToken=crypto.randomUUID().replaceAll('-','');populate(data.line);renderLineWorkflow(data);if(transferAction)transferAction.hidden=!Boolean(data.can_transfer);detailForm.hidden=false;document.getElementById("opsDetailState").textContent="";rebaseLine();if(edit&&(data.can_edit||data.can_propose))setEditing(true);}catch(e){showError(detailError,e.message);}finally{detailLoading.hidden=true;}};
   document.addEventListener('click',e=>{const row=e.target.closest('[data-ops-row]');if(!row||e.defaultPrevented||e.target.closest('a,button,input,select,textarea,label,[data-ops-no-row-open]'))return;openDetails(row);});
   document.addEventListener('keydown',e=>{const row=e.target.closest('[data-ops-row]');if(!row||e.target!==row||!(e.key==='Enter'||e.key===' '))return;e.preventDefault();openDetails(row);});

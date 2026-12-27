@@ -449,7 +449,9 @@
     const selectedPath=selectionParams.get('queue_selected');
     const selectedId=['open','open_inventory','open_activity','open_shipment','selected_request','request_id'].map(k=>selectionParams.get(k)).find(v=>/^[1-9]\d*$/.test(v||''));
     const restoreIndex=records.findIndex(rec=>{if(!rec.url)return false;const u=new URL(rec.url,location.href);if(selectedPath)return u.pathname+u.search===selectedPath;if(!selectedId)return false;return [...u.pathname.matchAll(/(?:^|\/)([1-9]\d*)(?=\/|$)/g)].some(m=>m[1]===selectedId)||Object.values(rec.action?.dataset||{}).includes(selectedId);});
-    if(restoreIndex>=0)select(restoreIndex);
+    const opensReceipt=config.kind==='inventory'&&selectionParams.get('_native')==='1'&&
+      selectionParams.has('open_inventory')&&['phone','tablet'].includes(document.documentElement.dataset.apexLayout);
+    if(restoreIndex>=0&&!opensReceipt)select(restoreIndex);
     if(!records.length)list.innerHTML='<p class="ar-empty">No matching records.</p>';
     document.dispatchEvent(new Event('apex:queue-ready'));
     window.ApexEmptyPreviews?.scan();

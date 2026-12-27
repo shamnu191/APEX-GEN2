@@ -111,6 +111,7 @@
       t.classList.add('am-register');
     }
     function fitTable(t){
+      if(window.ApexFolio?.visible && t.matches('#salesPoItems,#invoiceItems table,[data-layout-key^="inventory."]'))return;
       labelRegister(t);
       const parent=t.parentElement;
       if(!parent||t.closest('#apexMobileHome,[data-am-exempt],.sc-card')||parent.closest('table'))return;

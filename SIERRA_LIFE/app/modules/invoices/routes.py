@@ -102,6 +102,9 @@ def _invoice_summary(invoice: Invoice, lines: list, *, include_money: bool) -> d
 @login_required
 @invoices_view_required
 def list_invoices():
+    if request.args.get("_folio") == "invoice" and request.endpoint=='invoices.list_invoices':
+        from apex_runtime.mobile_documents import invoice_view, identity
+        return jsonify(invoice_view('life',identity('selected_invoice'))),200,{'Cache-Control':'private, no-store'}
     if request.args.get("_facets") == "1":
         from SIERRA_LIFE.app.core.facets import invoice_facets
         return invoice_facets(current_user)

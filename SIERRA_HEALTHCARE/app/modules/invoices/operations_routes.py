@@ -145,6 +145,9 @@ def register_routes(bp):
     @login_required
     @view
     def api_detail(invoice_id):
+        if request.args.get('_folio') == 'invoice':
+            from apex_runtime.mobile_documents import invoice_view
+            return read_response('items',lambda:invoice_view('healthcare', invoice_id))
         return read_response('detail',lambda:dict(ok=True,invoice=service.detail_data(current_user,invoice_id,request.args.get('sublist','all'))))
 
     @bp.get('/<int:invoice_id>/api/history')

@@ -287,7 +287,31 @@
     sale();
     invoice();
   }
+  const assetBase=new URL('.',document.currentScript.src);
   function start(){
+    // These registers now have a dedicated mobile view. Keep the original
+    // workspace available for its forms and as a no-network fallback.
+    const kind=document.querySelector('[data-record-preview="po_id"]')?'order':
+      document.querySelector('[data-record-preview="selected_invoice"]')?'invoice':
+      document.querySelector('[data-kind="summary"][data-module="Inventory"]')?'summary':
+      document.querySelector('[data-kind="inventory"][data-module="Inventory"]')?'stock':null;
+    let target=kind;
+    if(!target)for(const node of document.querySelectorAll('script[data-ar-config]')){
+      try{
+        const c=JSON.parse(node.textContent);
+        if(c.kind==='inventory')target='stock';
+        if(c.kind==='summary'&&c.title==='Inventory Summary')target='summary';
+      }catch{}
+    }
+    if(target && !document.querySelector('#invoiceWorkspace.iv-full-mode')){
+      const css=document.createElement('link');
+      css.rel='stylesheet';css.href=new URL('folio.css',assetBase);
+      const js=document.createElement('script');js.src=new URL('folio.js',assetBase);
+      js.dataset.register=target;
+      js.onerror=()=>{document.dispatchEvent(new Event('apex:invoice-standard'));enhance();lineControls()};
+      document.head.append(css,js);
+      return;
+    }
     const invoiceHost=$('invoiceDetail'),opid=$('opd-id');
     if(opid){
       const observer=new MutationObserver(lineControls);

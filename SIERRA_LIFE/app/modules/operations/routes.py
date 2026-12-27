@@ -175,6 +175,12 @@ def _render_tracking(*, full_view: bool):
         return sales_facets(current_user)
     # Elapsed temporary holds are excluded in SQL; audited expiry is scheduled.
     state = _query_state()
+    if not full_view and request.args.get("_folio") in ("related", "bills"):
+        from apex_runtime.mobile_documents import linked_documents
+        return linked_documents("life", request.args["_folio"])
+    if not full_view and request.args.get("_folio") == "order":
+        from apex_runtime.mobile_documents import order_view
+        return order_view("life", state, _sales_order_view())
     if not full_view and request.headers.get("X-APEX-Preview") == "record":
         from SIERRA_LIFE.app.core.aurora_workspace import sales_workspace, workspace_url
         workspace = sales_workspace(state, current_user, preview_only=True)
@@ -610,6 +616,9 @@ def line_details(line_id: int):
     ).scalar_one_or_none()
     if line is None:
         return _error("Operations record not found.", 404)
+    if request.args.get("history") == "all":
+        from apex_runtime.mobile_documents import life_line_history
+        return life_line_history(line)
     from .line_change_services import can_propose, can_review, change_history, FIELDS
     sales_scope = scope_for_user(current_user)
     proposal_allowed = can_propose(current_user) and line.line_type == 'NORMAL'

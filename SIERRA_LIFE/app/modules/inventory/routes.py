@@ -458,6 +458,10 @@ def list_inventory():
     if open_id:
         stmt = stmt.where(InventoryReceipt.id == open_id)
         page = 1
+    if request.args.get("_folio") == "stock":
+        from apex_runtime.mobile_stock import stock_view
+        return stock_view("life", dict(search="", warehouse_id=warehouse_id, sfda_status=sfda_status,
+                          flag_status=flag_status), receipt_scope=stmt.with_only_columns(InventoryReceipt.id).order_by(None))
     inventory_page = paginate(stmt, page=page)
     snapshots = load_current_inventory_snapshot([receipt.id for receipt in inventory_page.items], display=True)
     for receipt in inventory_page.items:
@@ -601,6 +605,9 @@ def inventory_summary():
         filters["flag_status"] = ""
 
     operations_metrics_visible = False
+    if args.get("_folio") == "summary":
+        from apex_runtime.mobile_stock import stock_view
+        return stock_view("life", filters, size=per_page)
     from .registers import summary_page as load_summary_page, summary_totals
     if args.get("_summary") == "1":
         totals=summary_totals(current_user,filters,include_booked=operations_metrics_visible)
