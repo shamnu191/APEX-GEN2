@@ -303,6 +303,11 @@ def invoice_view(space, invoice_id):
             payment='Paid' if inv.paid else 'Unpaid',status=inv.status,
             date=_day(_load(space,'core.timezone').to_business_tz(inv.created_at).date()),
             currency=None)
+        # Only already-authorized invoice header values. Never use an order
+        # line or an unrelated invoice to fill a missing receipt reference.
+        data['receipt_info'] = dict(gr_number=inv.gr_number, sus=inv.sus_number,
+            asn=inv.asn_number, paid_on=_day(inv.payment_date), remarks=inv.remarks,
+            created=_day(_load(space,'core.timezone').to_business_tz(inv.created_at).date()))
         stmt=select(F).where(F.id.in_(ids))
         from SIERRA_LIFE.app.modules.operations.models import OperationsOrderLine as LifeLine
         names=session.execute(select(func.array_agg(func.distinct(LifeLine.hospital)),
@@ -320,6 +325,20 @@ def invoice_view(space, invoice_id):
             status=card['record_status'],payment=card['payment_status'],currency=head['currency'],
             facility_name=card['facility'] or card['customer_name'],area=card['area'] or card['city'],
             po_type=card['operation_label'],direct=card['operation_type']=='direct_customers')
+        # Reuse the register's scoped projection. Load notes and activity
+        # only on disclosure, through the normal permission-checked routes.
+        data['receipt_info'] = dict(
+            gr_number=None if data['direct'] else card.get('gr_number'),
+            nupco_gr=None if data['direct'] else card.get('nupco_gr_number'),
+            sus=None if data['direct'] else (card.get('nupco_invoice_number') or head.get('sus_number')),
+            asn=card.get('asn_number'), asn_date=card.get('asn_delivery_date'),
+            asns=[dict(number=a.get('number'), date=a.get('date'))
+                  for a in (card.get('asn_bookings') or []) if a.get('number')],
+            proforma=card.get('proforma_number'), paid_on=card.get('payment_date'),
+            received_on=service._date_display(head.get('gr_received_at')),
+            created=service._date_display(head.get('created_at')),
+            remarks_url=url_for('invoices.api_remarks_read', invoice_id=invoice_id),
+            history_url=url_for('invoices.api_history', invoice_id=invoice_id))
         stmt=select(F).where(F.invoice_id==invoice_id)
     data['register']=url_for('invoices.list_invoices')
     data['record']=(url_for('invoices.list_invoices',selected_invoice=invoice_id) if life else

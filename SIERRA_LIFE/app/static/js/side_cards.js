@@ -269,7 +269,11 @@
       fieldLayouts.set(field,{content,key,format,config,label,title:field.title,full:content.textContent,shown:content.textContent,short,kind,preferred:widths[index],icon:key==='delivery_date'});
       field.append(content);info.append(field);
     });
-    viewport.append(info);element.replaceChildren(viewport);
+    viewport.append(info);
+    // Keep the server-filtered invoice summary across card preference changes.
+    const summary=element.hasAttribute('data-compact-invoice')&&element.querySelector('.lifeInvoiceCard');
+    element.replaceChildren(viewport);
+    if(summary)element.append(summary);
     if(record.statusText){const badge=document.createElement('span');badge.className='sc-status '+(record.statusClass||'wf-badge');badge.dataset.status=record.statusValue||record.statusText;badge.textContent=record.statusText;badge.title=record.statusText;element.append(badge);window.ApexCompactStatus.set(badge,record.statusText);}
     // Keep the user's chosen fields, column widths and order. A saved allocation
     // layout may omit one or more pieces of the receipt's identifying details.

@@ -1,3 +1,7 @@
+# APEX GEN2 0384 · Mobile invoices and Sales PO scrolling
+
+Start with the [0384 release notes](docs/RELEASE_0384.md). Keep the existing DigitalOcean App Spec, deployment checks and both database histories. This update has no schema changes.
+
 # APEX GEN2 0383 · Sales and inventory on mobile
 
 Keep the existing Stage 2 deployment and paired PRE_DEPLOY checks. Both database revisions are unchanged from 0382. See [mobile controls, validation and rollback](docs/RELEASE_0383.md).

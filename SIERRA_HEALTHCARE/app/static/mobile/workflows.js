@@ -292,7 +292,7 @@
     // These registers now have a dedicated mobile view. Keep the original
     // workspace available for its forms and as a no-network fallback.
     const kind=document.querySelector('[data-record-preview="po_id"]')?'order':
-      document.querySelector('[data-record-preview="selected_invoice"]')?'invoice':
+      document.querySelector('[data-record-preview="selected_invoice"],#invoiceWorkspace #invoiceDetail')?'invoice':
       document.querySelector('[data-kind="summary"][data-module="Inventory"]')?'summary':
       document.querySelector('[data-kind="inventory"][data-module="Inventory"]')?'stock':null;
     let target=kind;
@@ -303,12 +303,26 @@
         if(c.kind==='summary'&&c.title==='Inventory Summary')target='summary';
       }catch{}
     }
-    if(target && !document.querySelector('#invoiceWorkspace.iv-full-mode')){
+    if(target){
       const css=document.createElement('link');
       css.rel='stylesheet';css.href=new URL('folio.css',assetBase);
       const js=document.createElement('script');js.src=new URL('folio.js',assetBase);
       js.dataset.register=target;
-      js.onerror=()=>{document.dispatchEvent(new Event('apex:invoice-standard'));enhance();lineControls()};
+      let pending;
+      const deferSelection=e=>{
+        if(!mobile()||window.ApexFolio||e.defaultPrevented||e.button||e.metaKey||e.altKey||e.ctrlKey||e.shiftKey)return;
+        const node=e.target.closest?.('.iv-record[data-invoice-id],button[data-invoice-full-id],.aw-index a.aw-record,.ar-queue .ar-record');
+        if(!node||!node.closest('#apexMainContent')||e.target.closest('[data-quick-action],.sc-actions,.sc-quick-actions'))return;
+        e.preventDefault();e.stopImmediatePropagation();pending=node;
+      };
+      const finish=()=>{
+        window.removeEventListener('click',deferSelection,true);
+        if(pending?.isConnected&&mobile()&&window.ApexTabActivity?.active!==false)pending.click();
+        pending=null;
+      };
+      window.addEventListener('click',deferSelection,true);
+      js.onload=finish;
+      js.onerror=()=>{document.dispatchEvent(new Event('apex:invoice-standard'));enhance();lineControls();finish()};
       document.head.append(css,js);
       return;
     }

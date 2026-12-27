@@ -6,6 +6,12 @@
   if (!root || !bootstrap || root.dataset.operationsInvoicingBound) return;
   root.dataset.operationsInvoicingBound = '1';
   const config = JSON.parse(bootstrap.textContent), $ = id => document.getElementById(id);
+  // A saved desktop table preference must not override a compact session.
+  // A deliberate Full View selection still works in the current mobile tab.
+  const smallScreen=()=>['phone','tablet'].includes(document.documentElement.dataset.apexLayout);
+  let mobileWide=false,previouslySmall=smallScreen();
+  const wideRegister=()=>smallScreen()?mobileWide:state.full;
+  const setWide=value=>{if(smallScreen())mobileWide=value;else state.full=value};
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const exactFormat = (value, moneyValue=false) => {
     const match=/^(-?)(\d+)(?:\.(\d+))?$/.exec(String(value??''));
@@ -143,7 +149,7 @@
   function query() {
     const q=new URLSearchParams(committedFilters||new FormData(filters));
     for(const [k,v] of [...q]) if(!String(v).trim()) q.delete(k);
-    q.set('sublist',state.sublist);q.set('queue',state.queue);q.set('page',String(state.page));q.set('per_page',String(state.perPage));q.set('view',state.full?'full':'split');
+    q.set('sublist',state.sublist);q.set('queue',state.queue);q.set('page',String(state.page));q.set('per_page',String(state.perPage));q.set('view',wideRegister()?'full':'split');
     if(state.actionRequired)q.set('action_required',state.actionRequired);else q.delete('action_required');
     return q;
   }
@@ -244,11 +250,11 @@
     }finally{if(serial===state.viewRequest){state.viewLoading=false;root.inert=false;root.setAttribute('aria-busy','false');}}
   }
   function syncLocation() {
-    const q=query();if(state.selected)q.set('selected',state.selected);q.set('view',state.full?'full':'split');
+    const q=query();if(state.selected)q.set('selected',state.selected);q.set('view',wideRegister()?'full':'split');
     const canonical=new URL(state.detailPage&&state.selected?String(config.urls.full_detail_template).replace('{id}',encodeURIComponent(state.selected)):config.urls.all||location.pathname,location.origin);
     if(window.ApexFolio?.visible&&mobileDocument()){
       const loc=new URLSearchParams(location.search);
-      for(const k of ['_p','_line','_find','_which','_all'])if(loc.has(k))q.set(k,loc.get(k));
+      for(const k of ['_p','_line','_find','_which','_all','_panel'])if(loc.has(k))q.set(k,loc.get(k));
       if(window.ApexFolio.selected)q.set('selected',window.ApexFolio.selected);
     }
     history.replaceState(history.state,'',canonical.pathname+'?'+q.toString());
@@ -404,8 +410,70 @@
     const fields=(prefs?.fields_available||fallbackFields.map(([id,label])=>({id,label}))).filter(f=>f.id!=='invoice_value'||!allowed('money_hidden'));
     return {...prefs,fields_available:fields,fields:prefs?.fields||['operation_type','invoice_date','next_action'],column_widths:prefs?.column_widths||[140,100,100],show_reference:prefs?.show_reference!==false,version:prefs?.version||0};
   }
+  // Same authorized page and filter form in all layouts. Compact cards need
+  // no additional detail requests, even after a display-mode change.
+  function compactBill(row,p){
+    const direct=directInvoice(row);
+    const cancelled=row.record_status==='CANCELLED'||row.cancellation_status==='FULL';
+    const partial=row.cancellation_status==='PARTIAL';
+    const stateLabel=row.is_deleted?'Deleted':cancelled?'Cancelled':partial?'Partially cancelled':
+      direct?(row.gr_status==='POD'?'POD received':row.gr_status==='NO'?'No POD':'Review'):
+      ({NO:'No GR',GR:'GR received',POD:'POD only'})[row.gr_status]||row.gr_status_label||'Review';
+    const tone=row.is_deleted||cancelled||partial?'removed':row.gr_status==='GR'?'ok':row.gr_status==='POD'?'pod':'pending';
+    const amount=cancelledView()?row.pre_cancellation_value:row.invoice_value;
+    const showValue=!allowed('money_hidden')&&amount!=null;
+    const ref=esc(row.invoice_number),current=state.selected===String(row.id);
+    const lineCount=number(row.item_count)+(String(row.item_count)==='1'?' line':' lines');
+    const fields=new Set(['invoice_date','facility_name','invoice_value','total_quantity','gr_status']);
+    const details=p.fields.filter(k=>!fields.has(k)&&!(allowed('money_hidden')&&k.includes('value')));
+    const extra=p.version>0?details.map(k=>metadata(row,k)).filter(x=>x&&x!=='—').map(esc).join(' · '):'';
+    const facility=row.facility||row.customer_name||row.operation_label||'—';
+    return '<button type="button" class="iv-record compactBill'+(current?' active':'')+'" id="invoiceCard_'+esc(row.id)+
+      '" data-invoice-id="'+esc(row.id)+'"'+(current?' aria-current="true"':'')+'>'+
+      '<span class="billTop">'+(p.show_reference?'<b>'+ref+'</b>':'')+'<span>'+esc(metadata(row,'invoice_date'))+'</span>'+
+      '<span class="billBadge '+tone+'">'+esc(stateLabel)+'</span></span>'+
+      '<span class="billFacility">'+esc(facility)+'</span>'+
+      (extra?'<span class="billFields">'+extra+'</span>':'')+
+      '<span class="billAmount"><span>'+lineCount+' · Qty '+esc(metadata(row,'total_quantity'))+'</span>'+
+      (showValue?'<span class="billPrice"><b>'+esc(row.currency||'')+' '+money(amount)+'</b><span>Including VAT</span></span>':'')+
+      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></span></button>';
+  }
+  function compactRegister(){
+    if(!smallScreen()||$('compactInvoiceSearch'))return;
+    const header=$('invoiceListTitle').parentElement;
+    const title=document.createElement('button');
+    title.id='invoiceChooseView';title.type='button';title.setAttribute('aria-controls','invoiceNavigation');
+    title.setAttribute('aria-expanded','false');title.setAttribute('aria-label','Choose invoice register');
+    title.innerHTML='Invoices <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    $('invoiceFiltersToggle').before(title);
+    const toggle=open=>{
+      title.setAttribute('aria-expanded',String(open));root.classList.toggle('iv-types-open',open);scheduleFit();
+    };
+    title.addEventListener('click',()=>toggle(title.getAttribute('aria-expanded')!=='true'));
+    $('invoiceNavigation').addEventListener('click',event=>{if(event.target.closest('a'))toggle(false)});
+    const bar=document.createElement('label');
+    bar.className='ivMobileSearch';
+    bar.innerHTML='<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>'+
+      '<input id="compactInvoiceSearch" type="search" enterkeyhint="search" autocomplete="off" aria-label="Search invoices" placeholder="Invoice, PO, facility or GR">';
+    header.prepend(bar);
+    const field=$('invoiceSearch'),search=$('compactInvoiceSearch');
+    search.value=field.value;
+    search.addEventListener('input',()=>{field.value=search.value});
+    field.addEventListener('input',()=>{search.value=field.value});
+    window.ApexEnter.bind(search,()=>{field.value=search.value;filters.requestSubmit()});
+    root.classList.add('iv-compact-ready');
+  }
+  window.addEventListener('apex:layout',()=>{
+    if(previouslySmall===smallScreen())return;
+    previouslySmall=smallScreen();
+    compactRegister();
+    setView();
+    if(state.registerLoaded&&!state.listLoading){renderRecords();renderFull()}
+    scheduleFit();
+  });
   function cardHTML(row) {
     const p=state.preferences||normalizePrefs(),supplementAction=!p.fields.includes('next_action');
+    if(smallScreen())return compactBill(row,p);
     // Saved metadata choices stay untouched. The operational action remains
     // visible when an older or explicitly chosen layout shows GR independently.
     const action=supplementAction?'<span id="invoiceCardNextAction_'+esc(row.id)+'" class="iv-badge iv-next-action-badge iv-card-next-action '+esc(nextActionTone(row))+'" data-next-action-key="'+esc(row.next_action_key||row.workflow_status)+'" title="'+esc('Next Action: '+nextActionLabel(row))+'">'+esc(nextActionLabel(row))+'</span>':'';
@@ -416,13 +484,16 @@
     $('invoiceFullCount').textContent=$('invoiceCount').textContent;
   }
   function renderRecords() {
+    compactRegister();
+    const search=$('compactInvoiceSearch');
+    if(search&&document.activeElement!==search)search.value=$('invoiceSearch').value;
     const p=state.preferences||normalizePrefs();$('invoiceRecords').style.setProperty('--iv-card-columns',p.column_widths.map(n=>n+'px').join(' '));
     $('invoiceRecords').innerHTML=state.items.map(cardHTML).join('')||'<div class="iv-empty">No invoices match these filters.</div>';
     updateCounts();requestAnimationFrame(syncCardScroll);
   }
   function syncCardScroll() {
     const viewport=$('invoiceRecords').querySelector('.iv-card-viewport'),bar=$('invoiceCardScroll');
-    if(!viewport||state.full||!viewport.clientWidth){bar.hidden=true;return;}
+    if(!viewport||wideRegister()||!viewport.clientWidth){bar.hidden=true;return;}
     const maximum=Math.max(0,viewport.scrollWidth-viewport.clientWidth);bar.hidden=maximum<1;
     bar.firstElementChild.style.width=(bar.clientWidth+maximum)+'px';
     state.offset=Math.min(state.offset,maximum);bar.scrollLeft=state.offset;
@@ -453,7 +524,7 @@
   // Keep large invoice details lazy on compact screens. The full editor
   // fetches on demand and still owns draft prompts and status validation.
   const mobileDocument=()=>['phone','tablet'].includes(document.documentElement.dataset.apexLayout)
-    && !initial.has('_native')&&!config.full_view&&!state.full;
+    && !initial.has('_native');
   document.addEventListener('apex:invoice-standard',()=>{
     if(state.selected&&!state.invoice&&!state.busy&&!state.viewLoading)
       void selectInvoice(state.selected,{ask:false});
@@ -464,7 +535,7 @@
     state.listLoading=true;prepareSecondaryPanels();let loaded=false;
     $('invoiceRecords').setAttribute('aria-busy','true');errorAt('invoicePageError','');
     const indicator = initialLoad ? null : window.ApexModuleLoading?.begin({
-      key:'invoice-list', host:state.full ? $('invoiceFullTable') : $('invoiceRecords'), label:'Invoicing'
+      key:'invoice-list', host:wideRegister() ? $('invoiceFullTable') : $('invoiceRecords'), label:'Invoicing'
     });
     if(initialLoad)$('invoiceRecords').innerHTML=skeleton();
     try {
@@ -503,7 +574,7 @@
       }
       errorAt('invoicePageError',error.message);
       if(initialLoad)$('invoiceRecords').innerHTML='<div class="iv-empty">Invoice data could not be loaded. <button class="btn btn-secondary" type="button" data-iv-retry>Retry</button></div>';
-      if(state.full&&!$('invoiceFullTable').querySelector('table'))$('invoiceFullTable').innerHTML='<div class="iv-empty">Invoice data could not be loaded. <button id="invoiceFullRetry" class="btn btn-secondary" type="button" data-iv-retry>Retry</button></div>';
+      if(wideRegister()&&!$('invoiceFullTable').querySelector('table'))$('invoiceFullTable').innerHTML='<div class="iv-empty">Invoice data could not be loaded. <button id="invoiceFullRetry" class="btn btn-secondary" type="button" data-iv-retry>Retry</button></div>';
     } finally {indicator?.done();if(serial===state.listRequest){state.listLoading=false;$('invoiceRecords').setAttribute('aria-busy','false');if(loaded)void loadOpenPanels();}}
   }
   function tableFrom(template,rows,mapper) {
@@ -610,7 +681,7 @@
     return row[key]??row.workflow?.values?.[key]??row.workflow?.dates?.[key];
   }
   function renderFull() {
-    if(state.detailPage||!state.full){$('invoiceFullTable').replaceChildren();return;}
+    if(state.detailPage||!wideRegister()){$('invoiceFullTable').replaceChildren();return;}
     const table=tableFrom(cancelledView()?'invoiceCancelledRegisterTemplate':state.sublist==='direct_customers'?'invoiceDirectRegisterTemplate':'invoiceRegisterTemplate',state.items,registerCell);
     $('invoiceFullTable').replaceChildren(table);document.dispatchEvent(new Event('apex:results-updated'));
   }
@@ -630,10 +701,14 @@
     const id=String(event.detail.id);
     if(!/^\d{1,19}$/.test(id))return;
     if(String(state.invoice?.id)!==id)await selectInvoice(id);
-    if(String(state.invoice?.id)===id){
-      window.ApexPocket?.open($('invoiceDetail'));
-      event.detail.opened?.();
+    if(String(state.invoice?.id)!==id){
+      event.detail.failed?.($('invoiceDetail').querySelector('.iv-error')?.textContent);
+      return;
     }
+    if(event.detail.ready&&!event.detail.ready())return;
+    if(wideRegister()){setWide(false);setView()}
+    window.ApexPocket?.open($('invoiceDetail'));
+    event.detail.opened?.();
   });
   async function selectInvoice(id,{ask=true}={}) {
     id=String(id);if(state.busy||ask&&!(await clearForNavigation()))return;
@@ -1336,11 +1411,11 @@
   function setView() {
     const changed=root.dataset.invoiceDetailPage!==String(state.detailPage);
     root.classList.toggle('iv-detail-page',state.detailPage);root.dataset.invoiceDetailPage=String(state.detailPage);
-    $('invoiceSplit').hidden=!state.detailPage&&state.full;$('invoiceFullView').hidden=state.detailPage||!state.full;$('invoiceViewSwitch').textContent=state.full?'Split View':'Full View';$('invoiceViewSwitch').setAttribute('aria-pressed',String(state.full));syncCardScroll();updateDetailNavigation();
+    $('invoiceSplit').hidden=!state.detailPage&&wideRegister();$('invoiceFullView').hidden=state.detailPage||!wideRegister();$('invoiceViewSwitch').textContent=wideRegister()?'Split View':'Full View';$('invoiceViewSwitch').setAttribute('aria-pressed',String(wideRegister()));syncCardScroll();updateDetailNavigation();
     if(changed)document.dispatchEvent(new CustomEvent('apex:invoice-detail-mode',{detail:{full:state.detailPage}}));
   }
   function fitPanels() {
-    resizeQueued=false;const target=!state.detailPage&&state.full?$('invoiceFullView'):$('invoiceSplit'),top=target.getBoundingClientRect().top;
+    resizeQueued=false;const target=!state.detailPage&&wideRegister()?$('invoiceFullView'):$('invoiceSplit'),top=target.getBoundingClientRect().top;
     root.style.setProperty('--iv-split-height',Math.max(440,Math.floor(window.innerHeight-top-20))+'px');syncCardScroll();
   }
   function scheduleFit() {if(!resizeQueued){resizeQueued=true;requestAnimationFrame(fitPanels);}}
@@ -1391,6 +1466,7 @@
   renderNavigation();
   for(const field of filters.elements){if(field.name&&!field.hasAttribute("data-label")&&initial.has(field.name))field.value=initial.get(field.name);}
   filters.addEventListener('submit',async event=>{event.preventDefault();if(!(await clearForNavigation()))return;commitFilters();state.page=1;emptyDetail();loadList();});
+  compactRegister();
   window.ApexEnter.bind($('invoiceSearch'),()=>filters.requestSubmit());
   $('invoiceDetail').addEventListener('toggle',event=>{
     const section=event.target.dataset.invoiceSecondary;
@@ -1421,7 +1497,7 @@
     const secondaryRetry=event.target.closest('[data-iv-secondary-retry]');if(secondaryRetry){const kind=secondaryRetry.dataset.ivSecondaryRetry;if(kind==='summary')void loadSummary({force:true});else void loadDetailSection(kind.replace('_more',''),{more:kind.endsWith('_more')});return;}
     if(event.target.closest('[data-invoice-history-more]')){void loadDetailSection('history',{more:true});return;}
     const record=event.target.closest('[data-invoice-id]');if(record){selectInvoice(record.dataset.invoiceId);return;}
-    const fullRecord=event.target.closest('[data-invoice-full-id]');if(fullRecord){if(!(await clearForNavigation()))return;state.full=false;setView();selectInvoice(fullRecord.dataset.invoiceFullId,{ask:false});return;}
+    const fullRecord=event.target.closest('[data-invoice-full-id]');if(fullRecord){if(!(await clearForNavigation()))return;setWide(false);setView();selectInvoice(fullRecord.dataset.invoiceFullId,{ask:false});return;}
     const page=event.target.closest('[data-iv-page]');if(page&&!page.disabled){if(!(await clearForNavigation()))return;state.page=Number(page.dataset.ivPage);emptyDetail();loadList();return;}
     const queue=event.target.closest('[data-iv-queue]');if(queue){if(!(await clearForNavigation()))return;state.queue=queue.dataset.ivQueue;state.page=1;emptyDetail();loadList();return;}
     const receipt=event.target.closest('[data-iv-gr]');if(receipt){saveGR(receipt.dataset.ivGr);return;}
@@ -1478,7 +1554,7 @@
       event.preventDefault();const n=Number(event.target.value);if(!event.target.reportValidity()||!Number.isInteger(n)||n<1||n>500)return;if(!(await clearForNavigation()))return;state.perPage=n;state.page=1;emptyDetail();loadList();
     }
   });
-  $('invoiceViewSwitch').addEventListener('click',()=>{if(state.busy||state.viewLoading)return;state.full=!state.full;setView();syncLocation();scheduleFit();rememberView();if(state.full){$('invoiceFullTable').innerHTML=skeleton();void loadList();}else renderFull();});
+  $('invoiceViewSwitch').addEventListener('click',()=>{if(state.busy||state.viewLoading)return;setWide(!wideRegister());setView();syncLocation();scheduleFit();rememberView();if(wideRegister()){$('invoiceFullTable').innerHTML=skeleton();void loadList();}else renderFull();});
   $('invoiceClearFilters').addEventListener('click',async ()=>{
     if(!(await clearForNavigation()))return;
     filters.reset();state.actionRequired='';
@@ -1660,7 +1736,7 @@
     if(initial.has('page'))effective.page=Number(initial.get('page'));
     if(initial.has('per_page'))effective.per_page=Number(initial.get('per_page'));
     if(initial.has('queue'))effective.queue=initial.get('queue');
-    if(initial.has('view'))effective.full=initial.get('view')==='full';else if(config.full_view)effective.full=true;
+    if(!smallScreen()&&initial.has('view'))effective.full=initial.get('view')==='full';else if(!smallScreen()&&config.full_view)effective.full=true;
     applyViewSettings(effective);renderNavigation();setView();await loadList({initialLoad:true});
     }finally{if(serial===state.viewRequest){state.viewLoading=false;root.inert=false;root.setAttribute('aria-busy','false');}}
   }

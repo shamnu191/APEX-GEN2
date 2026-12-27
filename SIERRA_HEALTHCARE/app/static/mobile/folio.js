@@ -34,12 +34,46 @@ const id=v=>/^[1-9]\d{0,18}$/.test(v||'');
 const key='apexFolio';
 const visible=()=>!host.hidden;
 window.ApexFolio={select:selectCard,get visible(){return visible()},get selected(){return current?.kind===origin?current.docId:null}};
-function size(){
-  if(!visible())return;
-  const box=main.getBoundingClientRect(),nav=document.getElementById('apexMobileNav')?.getBoundingClientRect();
-  const bottom=Math.min(box.bottom, nav?.height?nav.top:innerHeight,window.visualViewport?.height||innerHeight);
-  Object.assign(host.style,{top:box.top+'px',left:box.left+'px',width:box.width+'px',height:Math.max(100,bottom-box.top)+'px'});
+// Use the visible intersection of the app, its outer APEX tab and the system
+// viewport. A standalone iOS tab can keep its previous layout height after
+// the keyboard is closed or the device is rotated.
+let resizeFrame=0;
+function outerWindow(){
+  try{return window.parent!==window&&window.frameElement?window.parent:null}catch{return null}
 }
+function size(){
+  if(!visible()||!live())return;
+  const box=main.getBoundingClientRect();
+  if(!box.width||!box.height)return;
+  const nav=document.getElementById('apexMobileNav')?.getBoundingClientRect();
+  const vv=window.visualViewport;
+  let top=Math.max(0,box.top,vv?.offsetTop||0);
+  let bottom=Math.min(box.bottom,nav?.height&&nav.top>top?nav.top:Infinity,
+    innerHeight,(vv?.offsetTop||0)+(vv?.height||innerHeight));
+  const parentView=outerWindow()?.visualViewport;
+  if(parentView?.height){
+    const frameTop=window.frameElement.getBoundingClientRect().top;
+    top=Math.max(top,parentView.offsetTop-frameTop);
+    bottom=Math.min(bottom,parentView.offsetTop+parentView.height-frameTop);
+  }
+  if(bottom<=top)return;
+  Object.assign(host.style,{top:top+'px',left:box.left+'px',width:box.width+'px',height:(bottom-top)+'px'});
+}
+function queueSize(){
+  if(resizeFrame||!live())return;
+  resizeFrame=requestAnimationFrame(()=>{resizeFrame=0;size()});
+}
+function watchSize(on){
+  const method=on?'addEventListener':'removeEventListener';
+  for(const target of [window.visualViewport,outerWindow()?.visualViewport]){
+    target?.[method]('resize',queueSize,{passive:true});
+    target?.[method]('scroll',queueSize,{passive:true});
+  }
+  window[method]('resize',queueSize,{passive:true});
+  if(on)queueSize();
+  else if(resizeFrame){cancelAnimationFrame(resizeFrame);resizeFrame=0}
+}
+
 function color(){host.dataset.theme=html.dataset.theme||'light'}
 new MutationObserver(color).observe(html,{attributes:true,attributeFilter:['data-theme']});color();
 const geometry=new ResizeObserver(size);
@@ -49,13 +83,13 @@ function present(){
   if(visible())return;
   host.hidden=false;
   html.dataset.folioActive='';geometry.observe(main);
-  window.visualViewport?.addEventListener('resize',size);size();
+  watchSize(true);size();
 }
 function hide(){
   if(!visible())return;
   host.hidden=true;
   delete html.dataset.folioActive;
-  geometry.disconnect();window.visualViewport?.removeEventListener('resize',size);
+  geometry.disconnect();watchSize(false);
 }
 style.addEventListener('load',()=>{ready=true;present();if(current)page.scrollTop=current.scroll||0});
 style.addEventListener('error',()=>{stage='closed';hide()});
@@ -103,7 +137,7 @@ const totals=(groups,k,small=false)=>groups.map(g=>g[k]==null?'—':fmt(g[k])+(g
 const when=(ok,s)=>ok?s:'';
 function endpoint(v){
   const u=same(v.source);
-  for(const key of ['_item','_line','_receipt','_pos','_which','_jump','_p','_find','_all'])u.searchParams.delete(key);
+  for(const key of ['_item','_line','_receipt','_pos','_which','_jump','_p','_find','_all','_panel'])u.searchParams.delete(key);
   u.searchParams.set('_folio',v.kind);
   const params={_item:v.item,_receipt:v.receipt,_line:v.focus,_jump:v.jump,_which:v.which,_find:v.q,
     _all:v.all?'1':'',_p:v.page};
@@ -135,7 +169,7 @@ function record(v){
   if(v.kind===origin && !views.some(pre=>pre.kind!==origin)){
     if(v.docId)u.searchParams.set(origin==='order'?'po_id':life?'selected_invoice':'selected',v.docId);
     for(const [k,x] of Object.entries({_item:v.item,_receipt:v.receipt,_pos:v.pos,_p:v.page,_find:v.q,
-        _which:v.which,_all:v.all?'1':'',_line:v.line})){
+        _which:v.which,_all:v.all?'1':'',_line:v.line,_panel:v.paymentPanel?'payment':''})){
       if(x)u.searchParams.set(k,x);else u.searchParams.delete(k);
     }
     if(v.kind==='stock'||v.kind==='summary'){
@@ -160,7 +194,7 @@ function onBack(){
   if(current?.item&&!current.data.links)return openStockList(current,false);
   const parent=sourceTrigger;
   const url=new URL(startURL);
-  for(const field of ['selected','invoice_id','selected_invoice','po_id','_item','_receipt','_pos','_p','_line','_find','_which','_all'])url.searchParams.delete(field);
+  for(const field of ['selected','invoice_id','selected_invoice','po_id','_item','_receipt','_pos','_p','_line','_find','_which','_all','_panel'])url.searchParams.delete(field);
   close();
   if(config.detail_page){
     const back=document.querySelector('#invoiceReturnToRegister,[data-invoice-return-register]');
@@ -172,7 +206,7 @@ function onBack(){
 }
 function withoutSelection(path){
   const u=same(path);
-  for(const k of ['po_id','selected_invoice','selected','item_page','_item','_p','_line','_receipt','_pos','_find','_all','_which'])u.searchParams.delete(k);
+  for(const k of ['po_id','selected_invoice','selected','invoice_id','_panel','item_page','_item','_p','_line','_receipt','_pos','_find','_all','_which'])u.searchParams.delete(k);
   return u;
 }
 function openRegister(){
@@ -215,6 +249,17 @@ async function visit(v, push=false, restore=false){
     if(v.pick){v.line=d.rows?.[v.pick==='end'?d.rows.length-1:0]?.id;delete v.pick}
     if(d.item)v.item=d.item.id;
     delete v.jump;delete v.focus;
+    if(v.paymentPanel&&v.kind==='invoice'){
+      if(views.at(-1)?.kind==='invoice'&&views.at(-1).docId===v.docId&&views.at(-1).paymentPanel!==true){
+        // An explicit form save may have updated the receipt or payment badge.
+        views.at(-1).data=d;
+      }
+      if(v.reopenPayment){
+        delete v.reopenPayment;
+        views.push({...v,paymentPanel:false,scroll:0});
+      }
+      v.notesOpen=false;delete v.notes;delete v.events;delete v.cursor;
+    }
     if(v.line&&v.kind==='order')await lineHistory(v,controller.signal);
     if(seq!==serial)return;
     if(!restore)v.scroll=0;
@@ -391,8 +436,8 @@ function status(x){
   return pill(esc(x),/not delivered|reject|fail/i.test(x)?'red':/cancel|inactive|closed/i.test(x)?'mut':
     /pending|no gr|no pod/i.test(x)?'orange':/approved|pod received/i.test(x)?'blue':'green');
 }
-const gr=(g,direct=false)=>status(g==='GR'?'GR Received':g==='POD'?'POD Received':
-  g==='REVIEW'?'Review':direct?'No POD':'No GR');
+const gr=(g,direct=false)=>status(g==='POD'?'POD Received':g==='NO'?(direct?'No POD':'No GR'):
+  !direct&&g==='GR'?'GR Received':'Review');
 const summary=(v,d,s,label,extra=[])=>d.money?
   '<div class="amountArea">'+button('amount','<span class="sumLabel">'+label+
     '<small>Including VAT</small></span><span class="sumValue">'+money(s.gross,d.currency)+ico('chevron-down')+'</span>',
@@ -405,7 +450,8 @@ function amounts(v,d,r){
     summary(v,d,r,'Line total');
 }
 const disclosure=(code,title,icon,body)=>'<div class="sheet foldBox">'+
-  button('fold:'+code,sym(icon,'primary')+'<span class="grow">'+title+'</span>'+ico('chevron-down'),
+  button('fold:'+code,sym(icon,'primary')+'<span class="grow">'+title+'</span>'+
+    (current.paymentPanel?'<span class="arrowEnd">'+ico('chevron-right')+'</span>':ico('chevron-down')),
     'foldHead','','aria-expanded="'+!!current[code]+'"')+(current[code]?body:'')+'</div>';
 function pager(d){
   if(d.pages<=1)return '';
@@ -455,13 +501,81 @@ function lines(v,d){
   return wrap(head+body+'</table>'+(d.total?'':empty('No matching lines.'))+pager(d)+footer,'lineSheet');
 }
 function joinCurrency(c,title){return (c?esc(c)+' ':'')+title}
+// GR & payment is a child of the invoice currently on screen. The desktop
+// editor is only requested by the separate, explicit editing action.
+function paymentPage(v,d){
+  const p=d.receipt_info||{},s=d.all,orders=d.orders||[],direct=d.direct;
+  const state=d.status==='ACTIVE'||d.status==='Active'?gr(d.gr,direct):status(words(d.status));
+  headline(direct?'POD & payment':'Receipt & payment',esc(d.ref));
+  const pod=d.gr==='POD'||(!direct&&d.gr==='GR')?'Received':d.gr==='NO'?'Pending':'Review';
+  const pay=['PENDING','UNPAID'].includes(d.payment)?'Unpaid':words(d.payment);
+  const detail=wrap(across('<h2>'+esc(d.facility_name||d.ref)+'</h2>',state)+
+    (d.money?'<div class="valueBig"><small>Total including VAT</small><strong>'+money(s.gross,d.currency)+'</strong></div>':''),'padded');
+  const values=wrap(fact([
+    !d.life&&['Proof of delivery',pod],
+    !direct&&['GR number',esc(p.gr_number||p.nupco_gr||(d.gr==='GR'?'—':'Pending'))],
+    !direct&&p.nupco_gr&&p.gr_number&&p.nupco_gr!==p.gr_number&&['NUPCO GR',esc(p.nupco_gr)],
+    !direct&&['NUPCO invoice',esc(p.sus||'Pending')],
+    ['Payment status',pay],
+    p.paid_on&&['Last paid',formatDate(p.paid_on)]
+  ]));
+  const schedules=p.asns?.length?p.asns:p.asn?[{number:p.asn,date:p.asn_date}]:[];
+  const details=disclosure('invoiceFacts','Invoice details','clipboard-list',fact([
+    ['Invoice date',formatDate(d.date)],
+    orders.length&&['PO number',orders.map(o=>esc(o.ref)).join(' · ')],
+    d.po_type&&['PO type',esc(d.po_type)],d.area&&['Area',esc(d.area)],
+    ['Invoice quantity',totals(s.units,'qty')],
+    ...schedules.map(x=>['ASN',join([esc(x.number),x.date&&formatDate(x.date)])]),
+    p.proforma&&['Proforma number',esc(p.proforma)]
+  ])+action('editor','file-check','Invoice details & actions','secondary endAction'));
+  let content=fact([p.created&&['Created',formatDate(p.created)],p.received_on&&['Receipt recorded',formatDate(p.received_on)]]);
+  if(v.notesLoading)content+='<div class="note" role="status">Loading remarks and activity…</div>';
+  else if(v.noteError)content+=info(esc(v.noteError),'red')+action('retryNotes','replace','Retry','secondary');
+  else if(v.notesOpen){
+    const notes=(v.notes||[]).map(n=>'<div class="receiptNote"><small>'+join([esc(n.actor_name),esc(n.created_display)])+
+      '</small><div>'+esc(n.text)+'</div></div>').join('');
+    const events=(v.events||[]).map(h=>'<div class="receiptNote"><b>'+words(h.action)+'</b><small>'+
+      join([esc(h.actor_name),esc(h.created_display)])+'</small></div>').join('');
+    content+=notes||(!events?empty('No remarks or activity recorded.'):'');
+    content+=events;
+    if(v.cursor)content+=action('olderEvents','history','Earlier activity','secondary');
+  }
+  const activity=disclosure('notesOpen','Remarks & activity','history',content);
+  const poLinks=orders.map((o,i)=>action('po:'+i,'clipboard-list','Open '+esc(o.ref),'secondary')).join('');
+  return group(detail+values+details+activity+poLinks);
+}
+async function loadNotes(v,older=false){
+  if(v!==current||!live()||v.notesLoading)return;
+  const p=v.data.receipt_info||{};
+  const cursor=older?v.cursor:null;
+  cancel();controller=new AbortController();
+  const seq=serial,signal=controller.signal;
+  v.notesLoading=true;v.noteError=null;render();
+  try{
+    const history=p.history_url?same(p.history_url):null;
+    if(history&&cursor)history.searchParams.set('cursor',cursor);
+    const [notes,events]=await Promise.all([
+      p.remarks_url&&!older?read(p.remarks_url,signal):null,history?read(history,signal):null]);
+    if(seq!==serial||current!==v)return;
+    if(notes&&String(notes.invoice_id)!==String(v.docId))throw Error('Invoice changed. Please reopen it.');
+    if(!older)v.notes=notes?.remarks||(p.remarks?[{text:p.remarks,created_display:p.created}]:[]);
+    v.events=[...(older?v.events:[]),...(events?.history||[])];
+    v.cursor=events?.next_cursor;
+  }catch(e){
+    if(seq===serial&&e.name!=='AbortError')v.noteError=e.message;
+  }finally{
+    v.notesLoading=false;
+    if(seq===serial&&current===v&&visible())render();
+  }
+}
+
 function documentPage(v,d){
   const po=d.kind==='order',s=d.all,orders=d.orders||[];
   const badge=po?status(d.status==='Active'?(s.units.some(g=>Number(g.remaining)>0)?'Open':'Complete'):d.status):
     (d.status==='ACTIVE'||d.status==='Active')?gr(d.gr,d.direct):status(words(d.status));
   headline(po?'Sales PO':'Invoices','',badge);
   const selectorBtn=button('choose',esc(d.ref)+ico('chevron-down'),'ref',po?'Choose Sales PO':'Choose invoice');
-  const payment=d.payment==='UNPAID'?'Unpaid':words(d.payment);
+  const payment=['PENDING','UNPAID'].includes(d.payment)?'Unpaid':words(d.payment);
   const subject=d.facility_name||(d.hospital!=='—'&&d.hospital);
   const hero='<div class="hero '+(po?'':'invoiceHero')+'">'+across(selectorBtn,
       '<small class="docDate">'+formatDate(d.date)+'</small>')+
@@ -473,7 +587,7 @@ function documentPage(v,d){
          d.delivery?action('request','truck','Request delivery','main',!d.celiac&&!s.units.some(g=>Number(g.remaining)>0)):
             link(d.full,'Full details','list')):(!d.money?fact([['Invoiced quantity',totals(s.units,'qty')]]):'')+
           duo(orders.length?action('orders','clipboard-list',orders.length>1?orders.length+' Sales POs':esc(orders[0].ref),'secondary'):'',
-            action('editor','file-check',d.direct?'POD & payment':'GR & payment')))+'</div>';
+            action('payment','file-check',d.direct?'POD & payment':'GR & payment')))+'</div>';
   const details=v.more?group(wrap(fact([['Order reference',esc(d.identifier)],['PO type',esc(d.po_type)],
     ['Area',esc(d.area)],['Facility',esc(subject)],['Delivery',esc(d.delivery_mode)],['PO date',formatDate(d.date)],
     ['Status',esc(d.status)],['Lines',fmt(s.count)]])+
@@ -498,7 +612,7 @@ function linePage(v,d,r,i){
   if(po){
     const hero=wrap(start+metric([['Ordered',fmt(r.qty)],['Invoiced',fmt(r.invoiced)],['Requested',fmt(r.requested)],
       ['On hold',fmt(r.hold)],['Booked',fmt(r.booked)],['Remaining',fmt(r.remaining)]])+
-      duo(r.stock?action('inventory','package','Inventory','secondary'):'',
+      duo(r.stock&&!r.delivery&&!r.requests?.length?action('inventory','package','Inventory','secondary'):'',
         r.delivery?action('request','truck','Request delivery'):action('inspect','list-tree','Line details')),'hero');
     const requests=(r.requests||[]).map(x=>entry('url:'+x.url,esc(x.reference),'Active delivery request','',sym('truck'))).join('');
     const invoices=h.invoices?.map((x,i)=>entry('iv:'+i,esc(x.reference),join([qty(x.qty,r.unit),
@@ -659,7 +773,7 @@ function rememberLocation(){
     if(!current||!phone()||stage!=='record'||current.kind!==origin){store.removeItem(name);return}
     const value=new URL(location.href);
     for(const k of [...value.searchParams.keys()]){
-      if(!/^(?:_p|_line|_pos|_item|_find|_all|_which|_receipt|selected|selected_invoice|po_id|q|warehouse_id|supplier_id|item_type_id|batch|sfda_status|flag_status|location|expiry_operator|expiry_from|expiry_to|sort|direction|per_page|page|legacy|line_status|po_status|sublist|queue|area|facility_name|type|po_type_id|med_rep|supervisor)$/.test(k))value.searchParams.delete(k);
+      if(!/^(?:_p|_panel|_line|_pos|_item|_find|_all|_which|_receipt|selected|selected_invoice|po_id|q|warehouse_id|supplier_id|item_type_id|batch|sfda_status|flag_status|location|expiry_operator|expiry_from|expiry_to|sort|direction|per_page|page|legacy|line_status|po_status|sublist|queue|area|facility_name|type|po_type_id|med_rep|supervisor)$/.test(k))value.searchParams.delete(k);
     }
     store.setItem(name,JSON.stringify({origin,path:value.pathname,search:value.search,
       y:page.scrollTop,gross:!!current.gross,at:Date.now()}));
@@ -696,7 +810,8 @@ function render(restore=false){
   const d=v.data,scroll=restore?v.scroll||0:page.scrollTop;
   root.dataset.mod=v.kind==='order'||v.kind==='related'?'po':v.kind==='invoice'||v.kind==='bills'?'iv':'st';
   let body;
-  if(d.links)body=linkedPage(v,d);
+  if(v.paymentPanel&&v.kind==='invoice')body=paymentPage(v,d);
+  else if(d.links)body=linkedPage(v,d);
   else if(v.line){
     const idx=d.rows.findIndex(r=>r.id===v.line);
     if(idx<0)throw Error('The requested line is no longer available.');
@@ -712,7 +827,11 @@ function render(restore=false){
     if(query)query.value=v.draft;
   }
   renderIcons(root);page.scrollTop=scroll;
-  if(restore)page.focus({preventScroll:true});
+  if(restore){
+    if(!matchMedia('(pointer:coarse)').matches)page.focus({preventScroll:true});
+    // WebKit can initially report zero height while a standalone tab resumes.
+    if(scroll&&page.scrollTop===0)requestAnimationFrame(()=>{if(v===current&&visible()&&!page.scrollTop)page.scrollTop=scroll});
+  }
 }
 function nativeActions(type){
   const v=current;
@@ -752,17 +871,37 @@ function originalRecord(){
     follow(u);
     return;
   }
-  nativeView('Back to '+v.data.ref);
+  const back='Back to '+v.data.ref;
+  if(v.kind!=='invoice'||life)nativeView(back);
   if(life&&v.kind==='invoice'){
     const node=main.querySelector('[data-preview-record="'+v.data.id+'"]');
     window.ApexPocket?.open(node);
     node?.querySelector('[data-aw-tab="awInvoicePayment"]')?.click();
     node?.scrollIntoView({block:'start'});
   }else if(v.kind==='invoice'){
-    document.dispatchEvent(new CustomEvent('apex:invoice-editor',{detail:{id:v.data.id,opened:()=>{
-      const section=document.getElementById('invoiceStatusSection')||document.getElementById('invoiceDetail');
-      section?.scrollIntoView({block:'start'});
-    }}}));
+    // Keep the selected invoice on screen while its authorized editor loads.
+    // A late response must not open an editor over a different selection.
+    cancel();
+    const token=serial;
+    busy(true);
+    document.dispatchEvent(new CustomEvent('apex:invoice-editor',{detail:{
+      id:v.data.id,
+      ready(){
+        if(token!==serial||current!==v)return false;
+        busy(false);
+        if(!live())return false;
+        nativeView(back);return true;
+      },
+      failed(message){
+        if(token!==serial||current!==v)return;
+        busy(false);
+        if(message)failure(Error(message),originalRecord);
+      },
+      opened(){
+        const section=document.getElementById('invoiceStatusSection')||document.getElementById('invoiceDetail');
+        section?.scrollIntoView({block:'start'});
+      }
+    }}));
   }else{
     const panel=main.querySelector('[data-preview-record="'+v.data.id+'"]');
     window.ApexPocket?.open(panel);
@@ -843,10 +982,20 @@ function activate(act){
   const d=v.data,[a,k]=act.split(':'),line=d.rows?.find(r=>r.id===v.line);
   switch(a){
     case 'url':return follow(act.slice(4));
+    case 'payment':
+      if(v.kind!=='invoice'||v.paymentPanel)return;
+      cancel();
+      setView({...v,paymentPanel:true,invoiceFacts:false,notesOpen:false,scroll:0,box:''},true);
+      render(true);record(current);return;
+    case 'olderEvents':return loadNotes(v,true);
+    case 'retryNotes':return loadNotes(v,!!v.cursor);
     case 'amount':v.value=!v.value;break;
     case 'vat':v.gross=!v.gross;break;
     case 'more':v.more=!v.more;break;
-    case 'fold':v[k]=!v[k];break;
+    case 'fold':
+      v[k]=!v[k];
+      if(k==='notesOpen'&&v.notesOpen&&!v.notes&&!v.notesLoading)return loadNotes(v);
+      break;
     case 'jump':case 'pages':case 'filters':
       v.box=v.box===a?'':a;render();
       page.querySelector('.box input')?.focus();return;
@@ -879,7 +1028,7 @@ function activate(act){
       const item=v.history.invoices[k];
       return item.api?pickRecord('invoice',item.api,item.id,true):follow(item.url);
     }
-    case 'inventory':return stockLink(line.stock);
+    case 'inventory':if(line?.stock&&!line.delivery&&!line.requests?.length)return stockLink(line.stock);return;
     case 'location':return stockLink(line.batches[k].url);
     case 'related':return visit({kind:'related',source:d.orders,page:1,item:d.item.id,title:d.item.name},true);
     case 'warehouse':return stockFilters();
@@ -925,12 +1074,12 @@ root.addEventListener('submit',event=>{
   }
 });
 function lookupTrigger(target){
-  const card=target.closest('.aw-index a.aw-record,.iv-index .iv-record[data-invoice-id],.ar-queue .ar-record');
+  const card=target.closest('.aw-index a.aw-record,.iv-record[data-invoice-id],button[data-invoice-full-id],.ar-queue .ar-record');
   if(!card||card.disabled||!main.contains(card))return;
   const inner=target.closest('button,a,input,select');
   if(inner&&inner!==card||target.closest('[data-quick-action],.sc-actions,.sc-quick-actions'))return;
   if(origin==='invoice'){
-    const docId=card.dataset.invoiceId||same(card.href).searchParams.get('selected_invoice');
+    const docId=card.dataset.invoiceId||card.dataset.invoiceFullId||(card.href&&same(card.href).searchParams.get('selected_invoice'));
     if(id(docId))return ()=>pickRecord('invoice',card.href||location.href,docId);
   }
   if(origin==='order'){
@@ -951,7 +1100,7 @@ function selectCard(event){
   const init=lookupTrigger(event.target);
   if(!init)return;
   event.preventDefault();event.stopImmediatePropagation();
-  sourceTrigger=event.target.closest('.aw-record,.iv-record,.ar-record');
+  sourceTrigger=event.target.closest('.aw-record,.iv-record,button[data-invoice-full-id],.ar-record');
   views.length=0;current=null;
   init();return true;
 }
@@ -963,7 +1112,7 @@ resume.addEventListener('click',()=>{
   if(current.kind==='invoice')visit({...current,focus:current.line},false,true);
 });
 function initialView(){
-  if(!live()||initial.has('_native')||initial.has('open_inventory')||initial.has('open_line')||config.full_view)return;
+  if(!live()||initial.has('_native')||initial.has('open_inventory')||initial.has('open_line'))return;
   const previous=restored();
   if(previous){
     startURL.search=previous.search;
@@ -972,9 +1121,10 @@ function initialView(){
   const v={kind:origin,source:startURL.href,page:Number(initial.get('_p')||1),scroll:previous?.y,gross:previous?.gross};
   if(!prices(v)&&!initial.has('_p'))v.page=Number(initial.get('page')||1);
   if(prices(v)){
-    const docId=origin==='invoice'?config.selected_id||initial.get('selected_invoice')||initial.get('selected'):initial.get('po_id');
+    const docId=origin==='invoice'?config.selected_id||initial.get('selected_invoice')||initial.get('selected')||initial.get('invoice_id'):initial.get('po_id');
     if(!id(docId))return;
     v.docId=String(docId);v.source=docSource(origin,v.source,docId);
+    if(origin==='invoice'&&initial.get('_panel')==='payment')v.paymentPanel=v.reopenPayment=true;
     Object.assign(v,{focus:initial.get('_line'),which:initial.get('_which'),q:initial.get('_find')||'',all:initial.get('_all')==='1'});
   }else{
     Object.assign(v,{item:initial.get('_item'),receipt:initial.get('_receipt'),pos:initial.get('_pos')});
@@ -1001,6 +1151,7 @@ window.addEventListener('apex:tab-activity',e=>{
   if(!suspended&&stage==='record'&&phone()){present();size()}
   else if(!suspended&&!started&&stage==='closed'&&phone())initialView();
 });
+window.addEventListener('pageshow',()=>{if(live()&&stage==='record'){present();size()}});
 window.addEventListener('popstate',()=>{if(visible())onBack()});
 window.addEventListener('keydown',e=>{
   if(visible()&&e.key==='Escape'){e.preventDefault();e.stopPropagation();onBack()}

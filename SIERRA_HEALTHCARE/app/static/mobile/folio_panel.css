@@ -378,3 +378,31 @@
  #folio #viewport>.deckIn{margin-inline:auto}
  #folio .lineTotals{font-variant-numeric:tabular-nums}
 }
+
+/* The record owns its scroll range. The register behind it never participates
+   in a swipe, including iOS standalone and APEX's nested tab frame. */
+:host{display:block;min-height:0;max-height:100%;overflow:hidden;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+#folio{display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0;height:100%;overflow:hidden}
+#folio .pageBar{grid-row:1}
+#folio #viewport{
+  grid-row:2;display:block;height:100%;min-height:0;max-height:100%;
+  overflow-x:hidden;overflow-y:auto;touch-action:pan-y pinch-zoom;
+  overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch;
+  padding-bottom:calc(20px + env(safe-area-inset-bottom,0px));
+  scroll-padding-block:10px calc(20px + env(safe-area-inset-bottom,0px))
+}
+#folio #viewport>div{height:auto;max-height:none}
+#folio .lineSheet,#folio .lineTable,#folio .lineTable :is(tbody,tr,th,td,.itemButton,.lineBits){
+  touch-action:pan-y pinch-zoom;
+}
+#folio .lineSheet{overflow:clip}
+#folio .lineTable{overflow:visible}
+#folio .lineTable .itemButton::after{content:none}
+#folio .lineTable .itemButton:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+#folio .lineTable .itemButton{-webkit-touch-callout:none}
+#folio .receiptNote{padding:11px 0;border-top:1px solid var(--stroke);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+#folio .receiptNote>small{margin-block:3px}
+#folio .foldHead .grow{font-weight:650}
+#folio .foldHead[aria-expanded=true]>[data-lucide]{transform:rotate(180deg)}
+#folio .buttons>:only-child{grid-column:1/-1;width:100%}
+#folio .valueBig strong{overflow-wrap:anywhere}

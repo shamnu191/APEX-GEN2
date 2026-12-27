@@ -465,3 +465,75 @@ html:is([data-apex-layout=phone],[data-apex-layout=tablet]) body {
  }
 }
 }}
+
+/* Mobile invoice register. Keep the canonical filter form, views and paging. */
+#invoiceChooseView,.ivMobileSearch {display:none}
+@media screen { @layer apexTouch {
+html:is([data-apex-layout=phone],[data-apex-layout=tablet]) #apexErpContainer #apexMainContent #invoiceWorkspace.iv-compact-ready {
+  & .iv-tools, & .iv-panel.iv-index, & .iv-tools-bar, & #invoiceSplit {border:0!important;background:transparent!important;box-shadow:none!important;padding:0!important}
+  &:not(.iv-types-open) #invoiceNavigation{display:none!important}
+  & .iv-tools-bar:not(.am-more-open){gap:6px!important;align-items:center!important}
+  & .iv-tools-bar #invoiceChooseView{
+    order:-2!important;display:inline-flex!important;align-items:center!important;justify-content:flex-start!important;
+    gap:5px!important;flex:1 1 auto!important;min-width:0!important;background:none!important;
+    border:0!important;box-shadow:none!important;font-size:17px!important;font-weight:700!important;
+    color:var(--mwf-ink)!important;padding:0 4px!important
+  }
+  & .iv-tools-bar #invoiceChooseView[aria-expanded=true] svg{transform:rotate(180deg)}
+  & .iv-tools-bar #apexPageNavigation{flex:0 0 auto!important;padding:0!important}
+  & .iv-tools-bar #apexPageBack{background:none!important;border:0!important;box-shadow:none!important;padding:0 6px 0 2px!important;color:var(--mwf-teal)!important}
+  & .iv-tools-bar #apexPageBack span:last-of-type{font-size:0!important}
+  & .iv-tools-bar #apexPageBack span:last-of-type::after{content:'Back';font-size:14px!important}
+  & .iv-tools-bar #invoiceFiltersToggle{flex:0 0 auto!important}
+  & #invoiceSplit .iv-index .iv-panel-header{height:auto!important;min-height:0!important;border:0!important;display:grid!important;grid-template-columns:1fr auto;gap:6px;align-items:center;padding:0 0 7px!important;background:none!important}
+  & #invoiceSplit .iv-index .iv-panel-header :is(strong,#invoiceCount){font-size:12px!important;font-weight:500!important;line-height:1.2;color:var(--mwf-muted)!important}
+  & #invoiceSplit .iv-index .iv-panel-header:has(#invoiceListTitle) #invoiceListTitle{font-weight:600!important;font-size:12px!important}
+  & .ivMobileSearch{display:flex!important;align-items:center;gap:8px;grid-column:1/-1;width:100%;background:var(--mwf-paper);padding:0 12px;border-radius:13px;color:var(--mwf-muted)}
+  & .ivMobileSearch:focus-within{outline:2px solid var(--mwf-teal)}
+  & .ivMobileSearch #compactInvoiceSearch{font:400 16px/1.35 system-ui!important;flex:1 1 auto!important;min-width:0!important;padding:0!important;border:0!important;height:44px!important;background:transparent!important;box-shadow:none!important;outline:none!important;color:var(--mwf-ink)!important}
+  & #compactInvoiceSearch::placeholder{font-size:14px;color:var(--mwf-muted)}
+}
+html:is([data-apex-layout=phone],[data-apex-layout=tablet]) #apexErpContainer #apexMainContent {
+  & .invoiceCardList .aw-record[data-compact-invoice] {
+    display:block!important;height:auto!important;max-height:none!important;
+    margin:0!important;padding:0!important;background:none!important;box-shadow:none!important;
+    border:0!important;border-radius:0!important;border-bottom:1px solid var(--mwf-line)!important;
+    &::before,&::after,& > :not(.lifeInvoiceCard){display:none!important}
+  }
+  & :is(#invoiceWorkspace.iv-compact-ready #invoiceSplit .iv-index #invoiceRecords, .aw-index .invoiceCardList) {
+    padding:0 12px!important;gap:0!important;border:0!important;border-radius:18px!important;background:var(--mwf-paper)!important;box-shadow:var(--mwf-lift)!important;
+    & :is(button.iv-record.compactBill, a.aw-record > .lifeInvoiceCard.compactBill) {
+      display:flex!important;flex-direction:column!important;align-items:stretch!important;justify-content:center!important;
+      text-align:start!important;gap:8px!important;background:none!important;border-radius:0!important;box-shadow:none!important;
+      border:none!important;border-bottom:1px solid var(--mwf-line)!important;padding:13px 0!important;
+      width:100%!important;min-height:110px!important;max-height:none!important;font:500 12px/1.32 system-ui!important;
+      font-variant-numeric:tabular-nums!important;color:var(--mwf-muted)!important;white-space:normal!important;
+      &:last-child, &.lifeInvoiceCard {border-bottom:0!important}
+      &:active{background:var(--mwf-soft)!important}
+      &:focus-visible{outline:2px solid var(--mwf-teal)!important;outline-offset:-2px}
+      & span,& b{overflow-wrap:anywhere;min-width:0;white-space:normal}
+      & .billTop,& .billAmount{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+      & .billTop b{color:var(--mwf-ink);font-weight:750;font-size:15px}
+      & .billBadge{display:inline-flex;gap:4px;align-items:center;margin-inline-start:auto;border-radius:20px;font-size:11px;line-height:1.1;padding:6px 9px;font-weight:700;background:color-mix(in srgb,currentColor 10%,transparent)}
+      & .billBadge::before{content:'';width:6px;height:6px;background:currentColor;border-radius:50%}
+      & .pending{color:var(--bill-warn,#975000)}
+      & .ok{color:var(--mwf-teal)}
+      & .pod{color:var(--bill-pod,#175fc3)}
+      & .removed{color:var(--bill-removed,#ae3144)}
+      & .billFacility{font-size:14px!important;color:var(--mwf-ink);font-weight:700}
+      & .billAmount>span:first-child{flex:1 1 95px}
+      & .billPrice{display:grid;text-align:end;line-height:1.4;font-size:11px;max-width:100%}
+      & .billPrice b{font-size:14px;font-weight:750;color:var(--mwf-purple)}
+      & svg{flex:none}
+    }
+  }
+}
+html:is([data-theme=dark],[data-apex-theme=dark],.dark){--bill-warn:#ffc786;--bill-pod:#91bcff;--bill-removed:#ffa7b2}
+}}
+@media screen and (max-width:379px) { @layer apexTouch {
+  html[data-apex-layout=phone] #apexErpContainer #apexMainContent #invoiceWorkspace.iv-compact-ready .iv-tools-bar {
+    & #invoiceFiltersToggle {width:44px!important;min-width:44px!important;justify-content:center!important;padding:0!important}
+    & #invoiceFiltersToggle::after {content:none}
+    & #invoiceFiltersToggle::before {margin:0}
+  }
+}}
