@@ -65,11 +65,31 @@
     if (!rows.length) return '<div class="stock-empty-note">No receipt has been confirmed yet.</div>';
     return rows.map(r => `<article class="warehouse-history-card"><div><span>Receipt</span><strong class="mono">${escapeHtml(r.receipt_ref)}</strong></div><div><span>PO</span><strong class="mono">${escapeHtml(r.po_ref||'—')}</strong></div><div><span>Item</span><strong>${escapeHtml(r.item_name||'—')}</strong>${r.item_code?`<small class="cell-secondary mono">${escapeHtml(r.item_code)}</small>`:''}</div><div><span>Shipment Quantity</span><strong>${money(r.shipment_qty)}</strong></div>${r.batch?`<div><span>Batch</span><strong class="mono">${escapeHtml(r.batch)}</strong></div><div><span>MFG</span><strong>${escapeHtml(dateOnly(r.mfg_date))}</strong></div><div><span>EXP</span><strong>${escapeHtml(dateOnly(r.exp_date))}</strong></div>`:''}<div><span>Good</span><strong>${money(r.good_qty)}</strong></div><div><span>Damage</span><strong>${money(r.damage_qty)}</strong></div><div><span>Missing</span><strong>${money(r.missing_qty)}</strong></div><div><span>Received</span><strong>${escapeHtml(dateOnly(r.received_at))}</strong></div>${r.damage_ref?`<div><span>Damage Ref</span><strong class="mono">${escapeHtml(r.damage_ref)}</strong></div>`:''}${r.shortage_ref?`<div><span>Shortage Ref</span><strong class="mono">${escapeHtml(r.shortage_ref)}</strong></div>`:''}<div><span>SFDA at Receipt</span><strong>${escapeHtml(r.sfda_status_label||'Not Specified')}</strong></div></article>`).join('');
   }
-  function batchCorrectionModal(line,batch){
-    if(isIncoming()&&!batch.correct_url){showError('Batch correction is not currently available for this handover. Refresh its details.');return;}
-    let batchModal=document.getElementById('warehouseBatchCorrectionModal');
-    if(!batchModal){batchModal=document.createElement('div');batchModal.id='warehouseBatchCorrectionModal';batchModal.className='erp-modal';batchModal.setAttribute('aria-hidden','true');batchModal.innerHTML=`<div class="erp-modal-backdrop" data-wbc-close></div><div class="erp-modal-card"><header class="erp-modal-header"><div><p class="eyebrow">Warehouse Receiving</p><h2>Correct Batch Details</h2></div><button class="modal-close-button" type="button" data-wbc-close>×</button></header><div class="erp-modal-body"><div class="modal-error" data-wbc-error hidden></div><div class="readonly-summary-grid"><div class="readonly-value"><span>Item</span><strong data-wbc-item></strong></div><div class="readonly-value"><span>Expected Quantity</span><strong data-wbc-qty></strong></div></div><div class="detail-grid"><label class="detail-field"><span>Batch Number *</span><input data-wbc-batch type="text" maxlength="128"></label><label class="detail-field"><span>MFG Date *</span><input data-wbc-mfg type="date"></label><label class="detail-field"><span>EXP Date *</span><input data-wbc-exp type="date"></label><label class="detail-field"><span>Batch Quantity</span><input data-wbc-expected readonly class="readonly-faded"></label></div><label class="form-field"><span>Reason for Correction *</span><textarea data-wbc-reason maxlength="1000"></textarea></label></div><footer class="erp-modal-footer"><div></div><div class="modal-footer-actions"><button class="btn btn-secondary" type="button" data-wbc-close>Cancel</button><button class="btn btn-primary" type="button" data-wbc-save>Save Correction</button></div></footer></div>`;document.body.append(batchModal);}
-    batchModal.querySelector('[data-wbc-item]').textContent=line.item_name||line.item_code||'Shipment Item';batchModal.querySelector('[data-wbc-qty]').textContent=`${money(batch.qty)} ${isIncoming()?incomingUnit(line):'pcs'}`;batchModal.querySelector('[data-wbc-expected]').value=money(batch.qty);batchModal.querySelector('[data-wbc-batch]').value=batch.batch_number||'';batchModal.querySelector('[data-wbc-mfg]').value=batch.mfg_date||'';batchModal.querySelector('[data-wbc-exp]').value=batch.exp_date||'';batchModal.querySelector('[data-wbc-reason]').value='';const err=batchModal.querySelector('[data-wbc-error]');err.hidden=true;err.textContent='';batchModal.querySelectorAll('[data-wbc-close]').forEach(btn=>btn.onclick=()=>setModal(batchModal,false));batchModal.querySelector('[data-wbc-save]').onclick=async()=>{err.hidden=true;const payload={manifest_version:current.manifest_version,...(isIncoming()?{expected_route_version:current.routing_version}:{}),batch_number:batchModal.querySelector('[data-wbc-batch]').value.trim(),mfg_date:batchModal.querySelector('[data-wbc-mfg]').value,exp_date:batchModal.querySelector('[data-wbc-exp]').value,reason:batchModal.querySelector('[data-wbc-reason]').value.trim()};if(!payload.batch_number||!payload.mfg_date||!payload.exp_date||!payload.reason){err.textContent='Batch Number, MFG, EXP and Reason are required.';err.hidden=false;return;}const btn=batchModal.querySelector('[data-wbc-save]');btn.disabled=true;try{const data=await fetchJson(batch.correct_url||`/warehouse-receipts/${current.id}/batches/${batch.id}/correct`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});setModal(batchModal,false);toast(data.message||'Batch correction saved.');fill(data.shipment);}catch(e){err.textContent=e.message||'Unable to save Batch correction.';err.hidden=false;}finally{btn.disabled=false;}};setModal(batchModal,true);
+  function batchCorrectionModal(line, batch) {
+    const shipment = current, incoming = isIncoming();
+    if (!batch.correct_url || !line.can_receive || batch.received) {
+      showError('This batch is locked. Reopen the receipt to check its current details.');
+      return;
+    }
+    window.ApexReceiptSplit.open({
+      line, batch, incoming, unit: line.receipt_uom || incomingUnit(line),
+      save: async values => {
+        if (current !== shipment) throw Error('Reopen this receipt to review the latest batches.');
+        const payload = {...values, batch_version:shipment.batch_version, manifest_version:shipment.manifest_version,
+          ...(incoming ? {expected_route_version:shipment.routing_version} : {})};
+        const data = await fetchJson(batch.correct_url, {method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify(payload)});
+        if (current !== shipment) return;
+        if (!data.shipment || String(data.shipment.id) !== String(shipment.id)) {
+          throw Error('Reopen the receipt to verify the saved correction.');
+        }
+        current = data.shipment;
+        if (incoming) incomingReceiptOperation = null;
+        window.ApexReceiptSplit.update({linesBox, placements:receiptPlacementDrafts, render:renderLines, refresh,
+          selected:batch.id, lines:current.lines});
+        toast(data.message || 'Batch correction saved.');
+      }
+    });
   }
   function addWarehouseBatches(line){
     openShipmentBatchEditor({title:'Add Batch Details',itemName:line.item_name,shipmentQty:Number(line.shipment_qty||0),unit:isIncoming()?incomingUnit(line):'pcs',batches:[],editable:true,onSave:async rows=>{try{const data=await fetchJson(line.batch_add_url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({batches:rows,manifest_version:current.manifest_version,...(isIncoming()?{expected_route_version:current.routing_version}:{})})});toast(data.message||'Batch Details saved.');fill(data.shipment);}catch(e){showError(e.message||'Unable to save Batch Details.');}}});
@@ -424,7 +444,7 @@
         return {warehouse_id:warehouseId,sfda_status:sfdaStatus,lines,request_key:current.request_key};
     }
     return {lines:rows,sfda_status:sfdaStatus,warehouse_id:warehouseId,manifest_version:current.manifest_version,
-      ...(isIncoming()?{expected_route_version:current.routing_version,operation_id:incomingReceiptOperation||(incomingReceiptOperation=operationID())}:{})};
+      ...(isIncoming()?{batch_version:current.batch_version,expected_route_version:current.routing_version,operation_id:incomingReceiptOperation||(incomingReceiptOperation=operationID())}:{})};
   }
   confirm.addEventListener('click',async()=>{
     if(!evidence||posting||confirm.disabled||(isFactory()&&window.ApexFactoryReceipt.busy()))return;

@@ -78,6 +78,7 @@
   <script defer src="{{ url_for('documents.static',filename='documents.js') }}?v={{ document_release }}" data-apex-storage="{{ url_for('documents.settings_page') }}"></script>
   {% endif %}
 {% include 'components/display.html' %}
+  {% if request.blueprint == 'warehouse_receipts' %}<link rel="stylesheet" href="{{ url_for('static', filename='css/warehouse_batch_split.css') }}">{% endif %}
 </head>
 <body data-workspace="{{ workspace_key|default('healthcare') }}" data-workspace-user-id="{{ shared_login_id if current_user.is_authenticated else '' }}" data-sidebar-user="{{ current_user.id if current_user.is_authenticated else '' }}" data-sidebar-version="{{ current_user.sidebar_preference_version if current_user.is_authenticated else 0 }}" data-sidebar-save-url="{{ workspace_url_for('auth.sidebar_preference') }}" class="{% if current_user.is_authenticated %}apex-ref-ui aurora-ui {% endif %}module-{{ request.blueprint or 'core' }}{% if request.endpoint in ['invoices.list_invoices','invoices.full_view','invoices.invoice_full_detail'] %} invoice-workspace-mode{% endif %}{% if request.endpoint in ['operations.full_view','invoices.full_view'] %} operations-fullscreen-mode{% endif %}{% if request.endpoint == 'invoices.full_view' %} invoice-fullscreen-mode{% endif %}{% if current_user.is_authenticated %} navigation-mode-launcher{% endif %}">
 <script src="{{ url_for('static',filename='js/workspace_storage.js') }}"></script>
@@ -137,7 +138,8 @@
   {% if current_user.is_authenticated %}<script src="{{ url_for('static', filename='js/quick_jump.js') }}" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/notifications.js') }}?v=0337" async data-module-optional></script>
   <script src="{{ url_for('static', filename='js/phase4.js') }}?v=0293" defer></script>
-  {% if request.blueprint == 'warehouse_receipts' %}<script src="{{ url_for('static', filename='js/phase5.js') }}?v=0293" defer></script>{% endif %}
+  {% if request.blueprint == 'warehouse_receipts' %}<script src="{{ url_for('static', filename='js/warehouse_batch_split.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='js/phase5.js') }}?v=0380" defer></script>{% endif %}
   <script src="{{ url_for('static', filename='js/replacement_selector_core.js') }}?v=0156" defer></script>
   {% if request.endpoint == 'inventory.add_receipt' %}<script src="{{ url_for('static', filename='js/direct_receipts.js') }}?v=0319" defer></script>{% endif %}
   {% if request.blueprint == 'inventory' %}<script src="{{ url_for('static', filename='js/pending_allocation.js') }}?v=0328-placement" defer></script>{% endif %}

@@ -58,7 +58,7 @@ def _with_receiving_relations(stmt):
         joinedload(Shipment.purchase_order),
         joinedload(Shipment.dispatch),
         joinedload(Shipment.item),
-        selectinload(Shipment.lines).joinedload(ShipmentLine.item),
+        selectinload(Shipment.lines).joinedload(ShipmentLine.item).joinedload(Item.uom),
         selectinload(Shipment.lines).joinedload(ShipmentLine.purchase_order),
         selectinload(Shipment.lines).selectinload(ShipmentLine.batches),
         selectinload(Shipment.warehouse_receipts).options(

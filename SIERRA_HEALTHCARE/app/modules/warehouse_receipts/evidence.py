@@ -83,6 +83,8 @@ def body(kind, data):
         return {'review':data.get('review'),'token':data.get('token')}
     common = ['lines','warehouse_id','sfda_status']
     extra = {'incoming':['expected_route_version','operation_id'],'shipment':['manifest_version'],'local':['request_key']}
+    if kind == 'incoming' and data.get('batch_version') is not None:
+        extra['incoming'].append('batch_version')
     return {k:data.get(k) for k in common + extra[kind]}
 
 

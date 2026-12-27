@@ -473,32 +473,11 @@ def define_shipment_batches_for_warehouse(*, shipment_id: int, shipment_line_id:
         db.session.rollback(); raise
 
 
-def correct_shipment_batch_for_warehouse(*, shipment_id: int, batch_id: int, actor_id: int,
-                                         batch_number, mfg_date, exp_date, reason, expected_version=None) -> ShipmentLineBatch:
-    """Use the same versioned manifest correction as Procurement before receipt."""
-    try:
-        shipment, lines, batches, receipts = lock_manifest(shipment_id)
-        require_manifest_version(expected_version, shipment, lines=lines, batches=batches, receipts=receipts)
-        original = next((row for row in batches if row.id == int(batch_id) and row.is_active), None)
-        if original is None:
-            raise WarehouseReceiptValidationError("Shipment Batch was not found in the current manifest.")
-        line = next(row for row in lines if row.id == original.shipment_line_id)
-        state = outstanding_manifest(line, lines=lines, batches=batches, receipts=receipts)
-        pending = next((row for row in state["batches"] if row["id"] == str(original.id)), None)
-        if pending is None or pending["received_qty"]:
-            raise WarehouseReceiptValidationError("Batch Details are protected after physical receipt.")
-        corrected = [{key: row[key] for key in ("id", "batch_number", "mfg_date", "exp_date", "qty")}
-                     for row in state["batches"]]
-        for row in corrected:
-            if row["id"] == str(original.id):
-                row.update(batch_number=batch_number, mfg_date=mfg_date, exp_date=exp_date)
-        correct_shipment_batches(shipment_id=shipment.id, shipment_line_id=line.id, actor_id=actor_id,
-            batches=corrected, reason=reason, expected_version=expected_version, permission_key="warehouse_receipt")
-        return db.session.scalar(select(ShipmentLineBatch).where(ShipmentLineBatch.source_batch_id == original.id,
-            ShipmentLineBatch.is_active.is_(True)).order_by(ShipmentLineBatch.id.desc()).limit(1))
-    except Exception:
-        db.session.rollback()
-        raise
+def correct_shipment_batch_for_warehouse(*, shipment_id, batch_id, actor_id, rows, reason, expected_version):
+    """The manifest service shares its lock, immutable lineage and audit with Procurement."""
+    return correct_shipment_batches(shipment_id=shipment_id, shipment_line_id=None,
+        warehouse_batch_id=batch_id, actor_id=actor_id, batches=rows, reason=reason,
+        expected_version=expected_version, permission_key="warehouse_receipt")
 
 
 def _saved_batch_receipt(shipment, actor_id, fingerprint):

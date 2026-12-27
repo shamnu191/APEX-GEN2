@@ -164,3 +164,15 @@ class IncomingReceiptOperation(db.Model):
     actor_id = db.Column(BigInteger, ForeignKey('users.id', ondelete='RESTRICT'), nullable=False)
     created_at = db.Column(DateTime(timezone=True), nullable=False, default=utcnow)
     __table_args__ = (UniqueConstraint('handover_id','operation_id',name='uq_incoming_receipt_operation'),)
+
+
+class ReceiptBatchRevision(db.Model):
+    """One immutable link per correction output. Full snapshots live in the audit."""
+    __tablename__ = 'incoming_batch_revisions'
+    __table_args__ = (Index('ix_incoming_batch_revisions_batch', 'batch_id', 'id'),)
+    id = db.Column(BigInteger, Identity(), primary_key=True)
+    batch_id = db.Column(BigInteger, ForeignKey('incoming_shipment_batches.id'), nullable=False)
+    parent_id = db.Column(BigInteger, ForeignKey('incoming_shipment_batches.id'), nullable=False)
+    root_id = db.Column(BigInteger, ForeignKey('incoming_shipment_batches.id'), nullable=False)
+    actor_id = db.Column(BigInteger, ForeignKey('users.id'), nullable=False)
+    corrected_at = db.Column(DateTime(timezone=True), nullable=False)

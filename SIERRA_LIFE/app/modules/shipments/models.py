@@ -363,3 +363,15 @@ class ShipmentComment(db.Model):
 
     shipment: Mapped[Shipment] = relationship("Shipment", foreign_keys=[shipment_id])
     creator: Mapped["User"] = relationship("User", foreign_keys=[created_by_user_id])
+
+
+class ReceiptBatchRevision(db.Model):
+    """One immutable link per correction output. Full snapshots live in the audit."""
+    __tablename__ = 'receipt_batch_revisions'
+    __table_args__ = (Index('ix_receipt_batch_revisions_batch', 'batch_id', 'id'),)
+    id = db.Column(BigInteger, Identity(), primary_key=True)
+    batch_id = db.Column(BigInteger, ForeignKey('shipment_line_batches.id'), nullable=False)
+    parent_id = db.Column(BigInteger, ForeignKey('shipment_line_batches.id'), nullable=False)
+    root_id = db.Column(BigInteger, ForeignKey('shipment_line_batches.id'), nullable=False)
+    actor_id = db.Column(BigInteger, ForeignKey('users.id'), nullable=False)
+    corrected_at = db.Column(DateTime(timezone=True), nullable=False)

@@ -1,4 +1,8 @@
-# APEX GEN2 0379 · Mobile, tablet and installation
+# APEX GEN2 0380 · Warehouse Receipt batch corrections
+
+Use the existing Stage 2 App Spec and paired PRE_DEPLOY job. This release adds one local batch history table in each database. Keep the job as the only migration writer. Finish draining 0379 before using split corrections. See [the 0380 release notes](docs/RELEASE_0380.md) for the operator checks and rollback guidance.
+
+## Previous release · APEX GEN2 0379 · Mobile, tablet and installation
 
 Keep the existing Stage 2 App Spec, credentials and paired PRE_DEPLOY job. This release adds no migration beyond 0378. Review [0379 installation, verification limits and rollout](docs/RELEASE_0379.md) before promoting. The following historical deployment notes apply to their respective releases.
 

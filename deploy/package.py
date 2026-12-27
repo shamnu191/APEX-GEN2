@@ -10,6 +10,10 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'apex_runtime/receipt_splits.py', 'docs/RELEASE_0380.md',
+    'SIERRA_HEALTHCARE/migrations/versions/20261227_0380_batches.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261227_0380_batches.py',
+    'SIERRA_LIFE/migrations_life/versions/life_0054_batches.py',
     'apex_runtime/source_validation.py',
     'SIERRA_HEALTHCARE/app/modules/asn_booking/permanent_uploads.py',
     'SIERRA_HEALTHCARE/app/modules/delivery_requests/permanent_uploads.py',
@@ -300,6 +304,8 @@ REQUIRED = {
     'SIERRA_LIFE/app/modules/flow/live.py','apex_runtime/overlap.py','apex_runtime/gunicorn_worker.py','apex_runtime/notification_transport.py',
 }
 REQUIRED.update(f'{workspace}/app/{asset}' for workspace in ('SIERRA_HEALTHCARE','SIERRA_LIFE') for asset in (
+    'static/js/warehouse_batch_split.js','static/css/warehouse_batch_split.css','static/js/phase5.js',
+    'modules/warehouse_receipts/routes.py','modules/warehouse_receipts/services.py',
     'static/mobile/shell.css','static/mobile/shell.js','static/mobile/pocket.css',
     'static/mobile/pocket.js','static/mobile/workflows.css','static/mobile/workflows.js',
     'static/mobile/preferences.js','static/brand/apex-app-icon-512.png',
@@ -349,6 +355,9 @@ def verify(folder):
     import struct
     base = folder / 'SIERRA_HEALTHCARE/app/static'
     secondary = folder / 'SIERRA_LIFE/app/static'
+    for asset in ('js/warehouse_batch_split.js', 'css/warehouse_batch_split.css'):
+        if not (base/asset).read_bytes() or (base/asset).read_bytes() != (secondary/asset).read_bytes():
+            raise ValueError('Both receipt editors must use the same split controls.')
     for asset in ('pocket.js', 'pocket.css', 'shell.js', 'shell.css', 'preferences.js',
                   'workflows.js', 'workflows.css'):
         data = (base / 'mobile' / asset).read_bytes()
@@ -381,9 +390,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0379_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0380_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0379_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0380_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

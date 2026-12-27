@@ -80,7 +80,7 @@ def manifest_version(shipment, *, lines=None, batches=None, receipts=None):
 
 def require_manifest_version(expected, shipment, *, lines=None, batches=None, receipts=None):
     actual = manifest_version(shipment, lines=lines, batches=batches, receipts=receipts)
-    if not isinstance(expected, str) or not hmac.compare_digest(expected, actual):
+    if not isinstance(expected, str) or not expected.isascii() or not hmac.compare_digest(expected, actual):
         raise ManifestConflictError("Shipment Batch Details or receipt history changed while this view was open. "
             "No changes were saved. Reload the latest Batch Details and review the outstanding quantities before saving again.")
     return actual
@@ -186,7 +186,7 @@ def _positive_id(value, label):
 
 
 def correct_shipment_batches(*, shipment_id, shipment_line_id, actor_id, batches, reason, expected_version,
-                            permission_key="procurement_upcoming_shipments"):
+                            permission_key="procurement_upcoming_shipments", warehouse_batch_id=None):
     """Commit one independent, reasoned correction; never touch inventory/Ready."""
     try:
         authorized_actor(actor_id, permission_key)
@@ -198,54 +198,76 @@ def correct_shipment_batches(*, shipment_id, shipment_line_id, actor_id, batches
             raise BatchCorrectionError("Cancelled Shipments cannot be corrected.")
         if permission_key == "warehouse_receipt" and shipment.status != SHIPMENT_ARRIVED_WAREHOUSE:
             raise BatchCorrectionError("Warehouse Batch correction is available only after Warehouse arrival and before receipt confirmation.")
+        selected = None
+        if permission_key == "warehouse_receipt":
+            require_manifest_version(expected_version, shipment, lines=lines, batches=previous, receipts=receipts)
+            key = _positive_id(warehouse_batch_id, "Shipment Batch")
+            selected = next((b for b in previous if b.id == key and b.is_active), None)
+            if selected is None:
+                raise BatchCorrectionError("Shipment Batch was not found in the current manifest.")
+            shipment_line_id = selected.shipment_line_id
         line_id = _positive_id(shipment_line_id, "Shipment Line")
         line = next((row for row in lines if row.id == line_id), None)
         if line is None:
             raise BatchCorrectionError("Shipment Line does not belong to this Shipment.")
-        require_manifest_version(expected_version, shipment, lines=lines, batches=previous, receipts=receipts)
+        if selected is None:
+            require_manifest_version(expected_version, shipment, lines=lines, batches=previous, receipts=receipts)
         state = outstanding_manifest(line, lines=lines, batches=previous, receipts=receipts)
         if shipment.status not in EDITABLE_STAGES or state["remaining_qty"] <= 0:
             raise BatchCorrectionError("Batch Details are read-only after Warehouse Receipt. Only outstanding unreceived quantities can be corrected.")
-        if not isinstance(reason, str):
+        if not isinstance(reason, str) or "\x00" in reason:
             raise BatchCorrectionError("Correction Reason is required and must be text.")
         reason_text = normalize_reason(reason, label="Correction Reason")
         if not isinstance(batches, list) or not 1 <= len(batches) <= MAX_BATCHES:
             raise BatchCorrectionError(f"Enter between 1 and {MAX_BATCHES} outstanding Batch rows.")
         eligible = {int(row["id"]): row for row in state["batches"]}
         originals = {row.id: row for row in previous if row.shipment_line_id == line.id}
-        seen = set()
-        normalized = []
-        for index, raw in enumerate(batches, 1):
-            if not isinstance(raw, dict) or set(raw) - {"id", "batch_number", "mfg_date", "exp_date", "qty", "client_id"}:
-                raise BatchCorrectionError(f"Batch {index}: only Batch Number, MFG, EXP and Quantity may be corrected.")
-            batch_id = _positive_id(raw["id"], "Batch") if raw.get("id") not in (None, "") else None
-            if batch_id is not None and (batch_id not in eligible or batch_id in seen):
-                raise BatchCorrectionError("A Batch is received, superseded, duplicated or does not belong to this Shipment Line.")
-            if batch_id is not None:
-                seen.add(batch_id)
-            number = str(raw.get("batch_number") or "").strip()
-            if not number or len(number) > 128 or any(ord(char) < 32 for char in number):
-                raise BatchCorrectionError(f"Batch {index}: enter a Batch Number of at most 128 characters on one line.")
-            quantity = _positive_id(raw.get("qty"), f"Batch {index} Quantity")
-            original = originals.get(batch_id)
-            try:
-                mfg, exp = batch_dates(raw.get("mfg_date"), raw.get("exp_date"),
-                    old_mfg=original.mfg_date if original else None, old_exp=original.exp_date if original else None)
-            except ValueError as error:
-                raise BatchCorrectionError(f"Batch {index}: {error}") from None
-            normalized.append({"id": batch_id, "batch_number": number, "mfg_date": mfg, "exp_date": exp, "qty": quantity})
-        total = sum(row["qty"] for row in normalized)
-        if total != state["remaining_qty"]:
-            raise BatchCorrectionError(f"Total Batch Qty is {total:,}; outstanding unreceived Quantity is {state['remaining_qty']:,}. "
-                "Assign the complete outstanding quantity exactly. Total Shipment Quantity is protected.")
-        untouched = set()
-        for row in normalized:
-            old = originals.get(row["id"])
-            if old and not eligible[old.id]["received_qty"] and all(getattr(old, key) == row[key]
-                    for key in ("batch_number", "mfg_date", "exp_date", "qty")):
-                untouched.add(old.id)
-        if set(eligible) == untouched and len(normalized) == len(untouched):
-            raise BatchCorrectionError("No Batch Details changed.")
+        if selected is not None:
+            # Warehouse corrects one exact batch. Never reconstruct siblings from client data.
+            from apex_runtime.receipt_splits import validate
+            if (selected.id not in eligible or any(r["shipment_line_batch_id"] in (None, str(selected.id))
+                                                  for r in state["protected_receipts"])):
+                raise BatchCorrectionError("Batch Details are protected after physical receipt.")
+            if sum(v['qty'] for v in eligible.values()) != state['remaining_qty']:
+                raise BatchCorrectionError("Review the existing shipment and receipt totals before correcting this batch.")
+            split = validate(batches, selected, limit=MAX_BATCHES)
+            normalized = [dict(r, id=selected.id) for r in split]
+            seen = set(eligible)
+            untouched = seen - {selected.id}
+        else:
+            seen = set()
+            normalized = []
+            for index, raw in enumerate(batches, 1):
+                if not isinstance(raw, dict) or set(raw) - {"id", "batch_number", "mfg_date", "exp_date", "qty", "client_id"}:
+                    raise BatchCorrectionError(f"Batch {index}: only Batch Number, MFG, EXP and Quantity may be corrected.")
+                batch_id = _positive_id(raw["id"], "Batch") if raw.get("id") not in (None, "") else None
+                if batch_id is not None and (batch_id not in eligible or batch_id in seen):
+                    raise BatchCorrectionError("A Batch is received, superseded, duplicated or does not belong to this Shipment Line.")
+                if batch_id is not None:
+                    seen.add(batch_id)
+                number = str(raw.get("batch_number") or "").strip()
+                if not number or len(number) > 128 or any(ord(char) < 32 for char in number):
+                    raise BatchCorrectionError(f"Batch {index}: enter a Batch Number of at most 128 characters on one line.")
+                quantity = _positive_id(raw.get("qty"), f"Batch {index} Quantity")
+                original = originals.get(batch_id)
+                try:
+                    mfg, exp = batch_dates(raw.get("mfg_date"), raw.get("exp_date"),
+                        old_mfg=original.mfg_date if original else None, old_exp=original.exp_date if original else None)
+                except ValueError as error:
+                    raise BatchCorrectionError(f"Batch {index}: {error}") from None
+                normalized.append({"id": batch_id, "batch_number": number, "mfg_date": mfg, "exp_date": exp, "qty": quantity})
+            total = sum(row["qty"] for row in normalized)
+            if total != state["remaining_qty"]:
+                raise BatchCorrectionError(f"Total Batch Qty is {total:,}; outstanding unreceived Quantity is {state['remaining_qty']:,}. "
+                    "Assign the complete outstanding quantity exactly. Total Shipment Quantity is protected.")
+            untouched = set()
+            for row in normalized:
+                old = originals.get(row["id"])
+                if old and not eligible[old.id]["received_qty"] and all(getattr(old, key) == row[key]
+                        for key in ("batch_number", "mfg_date", "exp_date", "qty")):
+                    untouched.add(old.id)
+            if set(eligible) == untouched and len(normalized) == len(untouched):
+                raise BatchCorrectionError("No Batch Details changed.")
         before = [batch_snapshot(row) for row in previous if row.shipment_line_id == line.id and row.is_active]
         superseded = [originals[key] for key in eligible if key not in untouched]
         for old in superseded:
@@ -288,6 +310,10 @@ def correct_shipment_batches(*, shipment_id, shipment_line_id, actor_id, batches
             "protected_receipts": state["protected_receipts"], "reason": reason_text,
             "actor_id": str(actor.id), "actor_name": actor.username,
             "before_version": expected_version, "corrected_at": utcnow().isoformat()}
+        if selected is not None:
+            metadata.update(selected_batch_id=str(selected.id), added_batch_ids=[str(row.id) for row in created],
+                            split_before=next(row for row in before if row["id"] == str(selected.id)),
+                            split_after=[batch_snapshot(row) for row in created])
         activity = ShipmentActivity(activity_ref=next_serial_reference("STA", pad=6), shipment_id=shipment.id,
             purchase_order_id=line.purchase_order_id, activity_type="BATCH_DETAILS_CORRECTED", reason=reason_text,
             performed_by=actor.id, activity_metadata=metadata, created_at=utcnow())

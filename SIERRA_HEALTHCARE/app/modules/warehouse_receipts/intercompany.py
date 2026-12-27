@@ -11,6 +11,7 @@ import json
 import re
 import unicodedata
 
+from apex_runtime import receipt_splits
 from sqlalchemy import and_, exists, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import joinedload, selectinload
@@ -29,7 +30,7 @@ from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 from .intercompany_models import (ReceivingUnit, ItemReceivingUnit, ShipmentItemMapping,
     ShipmentItemMappingRevision, IncomingShipment, IncomingShipmentLine,
-    IncomingShipmentBatch, IncomingReceiptOperation)
+    IncomingShipmentBatch, IncomingReceiptOperation, ReceiptBatchRevision)
 
 MAX_ITEMS = 5000
 MAX_LINES = 10000
@@ -835,30 +836,55 @@ def define_batches(*, handover_id, line_id, actor_id, batches, expected_route_ve
         db.session.rollback(); raise
 
 
+def _batch_state(row):
+    batches = {b.id: b for line in row.lines for b in line.batches}
+    revisions = receipt_splits.history(db.session, ReceiptBatchRevision, batches.values())
+    version = receipt_splits.version(row, row.lines, batches.values(), revisions, incoming=True)
+    sources = {}
+    for batch in batches.values():
+        root = batches.get(revisions[batch.id].root_id) if batch.id in revisions else batch
+        if root is None or root.line_id != batch.line_id:
+            raise IntercompanyReceivingError('The incoming batch history does not match its originating shipment line.')
+        sources[batch.id] = root.source_batch_id
+    return revisions, version, sources
+
+
 def correct_batch(*, handover_id, batch_id, actor_id, values, expected_route_version):
+    from ..shipments.batch_corrections import authorized_actor
     try:
-        row = _load(handover_id, lock=True); _active_receiving(row, actor_id, expected_route_version)
-        batch = next((batch for line in row.lines for batch in line.batches if batch.id == _id(batch_id, 'incoming Batch identity')), None)
+        row = _load(handover_id, lock=True)
+        _active_receiving(row, actor_id, expected_route_version)
+        if row.physical_status != 'ARRIVED_AT_WAREHOUSE':
+            raise IntercompanyReceivingError('Batch correction is available only before physical receipt.')
+        batch = db.session.scalar(select(IncomingShipmentBatch)
+            .join(IncomingShipmentLine).where(IncomingShipmentLine.handover_id == row.id,
+                    IncomingShipmentBatch.id == _id(batch_id, 'incoming Batch identity'))
+            .with_for_update(of=IncomingShipmentBatch).execution_options(populate_existing=True))
         if batch is None:
-            raise IntercompanyReceivingError('This Batch does not belong to the selected incoming shipment.')
-        totals = _batch_totals([batch.id])
-        if totals.get(batch.id, {}).get('accounted', 0):
-            raise IntercompanyReceivingError('Received Batch information is immutable. Use the existing authorized stock correction process.')
-        reason = _reason(values.get('reason', values.get('edit_reason')))
-        from SIERRA_HEALTHCARE.app.modules.inventory.services import normalize_receipt_values
-        normalized = normalize_receipt_values(batch=values.get('batch_number', values.get('batch')), received_qty=values.get('qty', values.get('quantity', batch.quantity)),
-            mfg_date=values.get('mfg_date'), exp_date=values.get('exp_date'))
-        if normalized['received_qty'] != batch.quantity:
-            raise IntercompanyReceivingError('This correction preserves the exact source Batch quantity. Receiving may account for damage or shortage separately.')
-        before = {'batch_number': batch.batch_number, 'mfg_date': batch.mfg_date.isoformat(), 'exp_date': batch.exp_date.isoformat(), 'quantity': batch.quantity}
-        batch.batch_number = normalized['batch']; batch.mfg_date = normalized['mfg_date']; batch.exp_date = normalized['exp_date']
-        add_audit_event(module='warehouse_receipt', action='incoming_batch_corrected', summary='Actual destination Batch details corrected before physical receipt; original source evidence retained.',
-            entity_type='incoming_shipment_batch', entity_id=batch.id, reference=row.source_reference, actor_id=actor_id,
-            metadata={'source_batch_id': batch.source_batch_id, 'before': before,
-                'after': {'batch_number': batch.batch_number, 'mfg_date': batch.mfg_date.isoformat(), 'exp_date': batch.exp_date.isoformat(), 'quantity': batch.quantity}, 'reason': reason})
+            raise IntercompanyReceivingError('This batch does not belong to the selected incoming shipment.')
+        authorized_actor(actor_id, 'warehouse_receipt')
+        revisions, version, sources = _batch_state(row)
+        receipt_splits.check(values.get('batch_version'), version)
+        if batch.id in _batch_totals([batch.id]):
+            raise IntercompanyReceivingError('Received or partially received batches are locked.')
+        line = next(line for line in row.lines if line.id == batch.line_id)
+        if sum(b.quantity for b in line.batches) != line.quantity:
+            raise IntercompanyReceivingError('Review the source shipment and batch totals before correcting this batch.')
+        split = receipt_splits.validate(values.get('batches'), batch, limit=500, preserve_dates=False)
+        metadata = receipt_splits.save_rows(db.session, ReceiptBatchRevision, batch, split, revisions,
+            actor_id=actor_id, at=utcnow(), reason=values.get('reason'), incoming=True)
+        metadata.update(source_batch_id=sources[batch.id], source_line_id=line.source_line_id,
+                        source_instance=str(row.source_instance), source_shipment_id=row.source_shipment_id,
+                        incoming_line_id=line.id, handover_id=row.id, before_version=version)
+        add_audit_event(module='warehouse_receipt', action='incoming_batch_corrected',
+            summary='Corrected incoming batch details before receipt. Original source evidence retained.',
+            entity_type='incoming_shipment_batch', entity_id=batch.id, reference=row.source_reference,
+            actor_id=actor_id, metadata=metadata)
         db.session.commit()
+        db.session.expire_all()
     except Exception:
-        db.session.rollback(); raise
+        db.session.rollback()
+        raise
 
 
 def _receipt_rows(handover_id):
@@ -873,9 +899,9 @@ def _receipt_rows(handover_id):
         .order_by(WarehouseReceipt.id)))
 
 
-def _receipt_sync(row, receipt, batch, line):
+def _receipt_sync(row, receipt, batch, line, source_id):
     return {'id': str(receipt.id), 'reference': receipt.receipt_ref, 'source_shipment_line_id': str(line.source_line_id),
-        'source_shipment_batch_id': str(batch.source_batch_id) if batch.source_batch_id else None,
+        'source_shipment_batch_id': str(source_id) if source_id else None,
         'destination_batch_id': str(batch.id), 'destination_inventory_receipt_id': str(receipt.inventory_receipt_id) if receipt.inventory_receipt_id else None,
         'item_id': str(line.destination_item_id), 'warehouse_id': str(row.warehouse_id),
         'good_qty': str(receipt.accepted_qty), 'damage_qty': str(receipt.damage_qty), 'missing_qty': str(receipt.missing_qty or 0),
@@ -883,7 +909,7 @@ def _receipt_sync(row, receipt, batch, line):
         'occurred_at': receipt.created_at.isoformat()}
 
 
-def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected_route_version, operation_id, evidence_id=None):
+def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected_route_version, operation_id, evidence_id=None, batch_version=None):
     from apex_runtime.shipment_exchange import enqueue, deliver_event
     from SIERRA_HEALTHCARE.app.modules.shipments.models import WarehouseReceipt
     from SIERRA_HEALTHCARE.app.modules.inventory.models import InboundReceipt, InboundReceiptLine, InboundReceiptBatch
@@ -947,10 +973,13 @@ def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected
             result = {'receipt_ids': replay.receipt_ids, 'inbound_receipt_id': str(replay.inbound_receipt_id), 'replayed': True}
             db.session.commit()
         else:
+            revisions, current_version, source_ids = _batch_state(row)
+            if revisions or batch_version is not None:
+                receipt_splits.check(batch_version, current_version)
             from . import evidence
             proof = evidence.claim('incoming',handover_id,actor_id,evidence_id,
                 dict(lines=lines,warehouse_id=warehouse_id,sfda_status=sfda_status,
-                     expected_route_version=expected_route_version,operation_id=operation_id),
+                     expected_route_version=expected_route_version,operation_id=operation_id,batch_version=batch_version),
                 any(r['damage']>0 for r in normalized))
             if row.warehouse_id != _id(warehouse_id, 'receiving Warehouse ID'):
                 raise IntercompanyReceivingError('Receiving must remain in the Warehouse locked at Arrival Confirmation.')
@@ -1018,7 +1047,7 @@ def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected
                         actor_id=actor_id, old_quantity=0, new_quantity=good, quantity_in=good, to_location_id=unallocated.id,
                         metadata={'source_workspace': 'life', 'source_instance': row.source_instance,
                             'source_shipment_id': row.source_shipment_id, 'source_shipment_line_id': line.source_line_id,
-                            'source_batch_id': batch.source_batch_id, 'incoming_handover_id': row.id, 'incoming_batch_id': batch.id,
+                            'source_batch_id': source_ids[batch.id], 'incoming_handover_id': row.id, 'incoming_batch_id': batch.id,
                             'route_version': row.route_version, 'warehouse_receipt_id': receipt.id,
                             'inbound_receipt_id': inbound.id, 'inbound_batch_id': inbound_batch.id, 'warehouse_id': warehouse.id})
                 if damage:
@@ -1039,7 +1068,7 @@ def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected
                         entity_type='warehouse_shortage_report', entity_id=report.id, reference=report.shortage_ref, actor_id=actor_id,
                         metadata={'incoming_batch_id': batch.id, 'warehouse_receipt_id': receipt.id, 'quantity': missing})
                 created.append(receipt)
-                sync.append(_receipt_sync(row, receipt, batch, line))
+                sync.append(_receipt_sync(row, receipt, batch, line, source_ids[batch.id]))
             db.session.flush()
             for inbound_line, inbound_batch, allocations in placement_rows:
                 _place_purchase_batches_from_unallocated(inbound=inbound, line=inbound_line, actor_id=actor_id,
@@ -1106,8 +1135,10 @@ def incoming_payload(handover_id, *, actor_id):
     from SIERRA_HEALTHCARE.app.modules.inventory.sfda import sfda_status_label
     from .services import current_unallocated_by_inventory
     from .routes import _receipt_history
+    from ..items.excel_units import display
     actor = _actor(actor_id, permission='warehouse_receipt')
     row = _load(handover_id); receipts = _receipt_rows(row.id)
+    _, batch_version, source_ids = _batch_state(row)
     by_batch = _batch_totals([batch.id for line in row.lines for batch in line.batches])
     by_line = {}; by_batch_receipts = {}
     for receipt in receipts:
@@ -1132,6 +1163,9 @@ def incoming_payload(handover_id, *, actor_id):
     for line in row.lines:
         local_receipts = by_line.get(line.id, []); line_accounted = sum(receipt.received_qty for receipt in local_receipts)
         snapshot = line.source_snapshot or {}
+        unit = _unit(snapshot.get('uom'))
+        receipt_unit = (display(unit['code']) if unit and unit['kind'] == 'STANDARD' else
+                        (unit['symbol'] or unit['name']) if unit else 'units')
         line_rows.append({'id': str(line.id), 'purchase_order_id': None, 'purchase_order_line_id': None,
             'source_purchase_order_id': str(line.source_purchase_order_id), 'source_purchase_order_line_id': str(line.source_purchase_order_line_id),
             'po_ref': line.source_po_reference, 'po_line': line.source_po_line,
@@ -1139,7 +1173,7 @@ def incoming_payload(handover_id, *, actor_id):
             'source_item_id': str(line.source_item_id), 'item_code': line.item.item_code if line.item else snapshot.get('code', ''),
             'item_name': line.item.item_name if line.item else snapshot.get('name', ''),
             'nupco_code': line.item.nupco_code if line.item else snapshot.get('nupco_code', ''),
-            'source_uom': snapshot.get('uom'),
+            'source_uom': snapshot.get('uom'), 'receipt_uom': receipt_unit,
             'shipment_qty': str(line.quantity), 'accounted_qty': str(line_accounted),
             'good_received_qty': str(sum(receipt.accepted_qty for receipt in local_receipts)),
             'damage_qty': str(sum(receipt.damage_qty for receipt in local_receipts)),
@@ -1151,7 +1185,7 @@ def incoming_payload(handover_id, *, actor_id):
                 'qty': str(max(0, batch.quantity - by_batch.get(batch.id, {}).get('accounted', 0))),
                 'original_qty': str(batch.quantity), 'received_qty': str(by_batch.get(batch.id, {}).get('accounted', 0)),
                 'received': by_batch.get(batch.id, {}).get('accounted', 0) >= batch.quantity,
-                'source_batch_id': str(batch.source_batch_id) if batch.source_batch_id else None,
+                'source_batch_id': str(source_ids[batch.id]) if source_ids[batch.id] else None,
                 'correct_url': f'/warehouse-receipts/intercompany/{row.id}/batches/{batch.id}/correct' if not by_batch.get(batch.id, {}).get('accounted', 0) else None}
                 for batch in line.batches],
             'batch_add_url': f'/warehouse-receipts/intercompany/{row.id}/lines/{line.id}/batches',
@@ -1178,7 +1212,7 @@ def incoming_payload(handover_id, *, actor_id):
         'arrival_operation_id': row.arrival_operation_id, 'arrival_request': row.arrival_request_payload,
         'arrival_pending': pending_arrival, 'arrival_block_reason': error or (ARRIVAL_MAPPING_ERROR if not verification.get('ready') else ''),
         'can_receive': any(line['can_receive'] for line in line_rows), 'next_action': 'CONFIRM_ARRIVAL' if pending_arrival else 'RECEIVE' if row.status == 'ACTIVE' and accounted < total and can_edit else 'VIEW',
-        'allow_partial': True, 'routing_version': str(row.route_version), 'manifest_version': str(row.receiving_version),
+        'allow_partial': True, 'batch_version': batch_version, 'routing_version': str(row.route_version), 'manifest_version': str(row.receiving_version),
         'verification': verification, 'receiving_status': status, 'receiving_status_label': label,
         'warehouse_id': str(row.warehouse_id) if row.warehouse_id else None,
         'synchronization_pending': bool(sync and not sync.acknowledged_at),

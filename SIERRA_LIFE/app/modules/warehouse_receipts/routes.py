@@ -89,7 +89,7 @@ def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=N
             "damage_ref": damage.damage_ref if damage else None,
             "shortage_ref": row.shortage_report.shortage_ref if row.shortage_report else None,
             "damage_remarks": damage.remarks if damage else None,
-            "shipment_line_batch_id": row.shipment_line_batch_id,
+            "shipment_line_batch_id": str(row.shipment_line_batch_id) if row.shipment_line_batch_id else None,
             "batch": row.batch,
             "mfg_date": row.mfg_date.isoformat() if row.mfg_date else None,
             "exp_date": row.exp_date.isoformat() if row.exp_date else None,
@@ -134,6 +134,9 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
     live_unallocated = _unallocated_qty_by_inventory_receipt(all_receipts)
     progress = receiving_progress_for_shipment(shipment, live_unallocated=live_unallocated)
     ship_lines = list(shipment.lines or [])
+    from .services import _batch_version
+    _, batch_version = _batch_version(shipment, ship_lines, [b for line in ship_lines for b in line.batches], all_receipts)
+    from apex_runtime.placement_details import unit_label
 
     po_refs: list[str] = []
     line_rows: list[dict] = []
@@ -150,6 +153,8 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
             "purchase_order_line_id": line.purchase_order_line_id,
             "item_id": line.item_id,
             "item_code": line.item.item_code,
+            "receipt_uom": (unit_label(line.item.uom.code) if line.item.uom and line.item.uom.code in
+                            {"KGM","GRM","MLT","H87","XCT","XPK","XBX"} else line.item.uom_display or "units"),
             "item_name": line.item.item_name,
             "nupco_code": line.item.nupco_code or "",
             "shipment_qty": int(line.shipped_qty),
@@ -163,11 +168,12 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
             "can_receive": bool(can_receive and shipment.status == SHIPMENT_ARRIVED_WAREHOUSE and lp.remaining_qty > 0),
             "batches": [
                 {
-                    "id": batch.id,
+                    "id": str(batch.id),
+                    "correct_url": f"/warehouse-receipts/{shipment.id}/batches/{batch.id}/correct",
                     "batch_number": batch.batch_number,
                     "mfg_date": batch.mfg_date.isoformat() if batch.mfg_date else "",
                     "exp_date": batch.exp_date.isoformat() if batch.exp_date else "",
-                    "qty": int(batch.qty or 0),
+                    "qty": str(batch.qty),
                     "received": any(int(r.shipment_line_batch_id or 0) == int(batch.id) for r in receipts),
                 }
                 for batch in (line.batches or [])
@@ -237,6 +243,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
         receipt_sfda_label = "Not Recorded"
     return {
         "id": shipment.id,
+        "batch_version": batch_version,
         "shipment_ref": shipment.shipment_ref,
         "dispatch_ref": shipment.dispatch.dispatch_ref,
         "po_ref": po_display,
@@ -400,16 +407,19 @@ def add_warehouse_shipment_batches(shipment_id: int, line_id: int):
 @login_required
 @warehouse_receive_required
 def correct_warehouse_shipment_batch(shipment_id: int, batch_id: int):
+    from apex_runtime.receipt_splits import StaleBatch
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(ok=False, message="Invalid batch correction."), 400
     try:
         correct_shipment_batch_for_warehouse(
             shipment_id=shipment_id, batch_id=batch_id, actor_id=current_user.id,
-            batch_number=data.get("batch_number"), mfg_date=data.get("mfg_date"), exp_date=data.get("exp_date"),
-            reason=data.get("reason"),
-        )
-    except WarehouseReceiptValidationError as exc:
-        return jsonify({"ok": False, "message": str(exc)}), 400
-    shipment = db.session.execute(warehouse_shipment_by_id_statement(shipment_id)).scalar_one()
+            rows=data.get("batches"), reason=data.get("reason"), expected_version=data.get("batch_version"))
+    except StaleBatch as exc:
+        return jsonify(ok=False, message=str(exc), manifest_conflict=True), 409
+    except (PermissionError, ValueError) as exc:
+        return jsonify(ok=False, message=str(exc)), 403 if isinstance(exc, PermissionError) else 400
+    shipment = db.session.execute(warehouse_shipment_by_id_statement(shipment_id).execution_options(populate_existing=True)).scalar_one()
     permissions = module_permissions(current_user, "warehouse_receipt")
     return jsonify({"ok": True, "message": "Batch correction saved.", "shipment": _shipment_payload(shipment, can_receive=permissions.edit)})
 
@@ -429,6 +439,7 @@ def confirm_receipt(shipment_id: int):
             lines=lines,
             sfda_status=data.get("sfda_status"),
             warehouse_id=data.get("warehouse_id"),
+            batch_version=data.get("batch_version"),
         )
     except WarehouseReceiptValidationError as exc:
         return jsonify({"ok": False, "message": str(exc)}), 400

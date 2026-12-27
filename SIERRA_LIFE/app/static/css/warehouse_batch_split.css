@@ -1,0 +1,76 @@
+/* Only the nested receipt correction dialog. One scroll surface for every batch. */
+#warehouseBatchCorrectionModal.open {
+  z-index: 10850 !important;
+  --wbc-teal: color-mix(in srgb, #009780 80%, var(--text));
+  --wbc-red: color-mix(in srgb, #ee4858 78%, var(--text));
+}
+#warehouseBatchCorrectionModal .erp-modal-card {
+  display:flex !important; flex-direction:column; width:min(770px, calc(100vw - 32px)) !important;
+  max-height:min(90dvh,880px) !important; overflow:hidden; padding:0; gap:0;
+  background:var(--surface); border:1px solid var(--line); border-radius:18px;
+}
+#warehouseBatchCorrectionModal .erp-modal-header,
+#warehouseBatchCorrectionModal .erp-modal-footer {
+  flex:0 0 auto; padding:14px 20px; gap:12px; margin:0; position:static;
+}
+#warehouseBatchCorrectionModal .erp-modal-header>div {min-width:0}
+#warehouseBatchCorrectionModal [data-wbc-item] {
+  font-size:12px; color:var(--text-secondary); margin-top:4px;
+  white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
+}
+#warehouseBatchCorrectionModal .wbc-summary {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
+  flex:none; border-bottom:1px solid var(--line); background:var(--surface-muted);
+}
+#warehouseBatchCorrectionModal .wbc-summary>div {padding:12px 20px; display:grid; gap:3px; min-width:0}
+#warehouseBatchCorrectionModal .wbc-summary>div+div {border-inline-start:1px solid var(--line)}
+#warehouseBatchCorrectionModal .wbc-summary span {font-size:12px; color:var(--text-secondary); font-weight:550; align-self:end}
+#warehouseBatchCorrectionModal .wbc-summary strong {font-size:17px; line-height:1.3; font-variant-numeric:tabular-nums; overflow-wrap:anywhere}
+#warehouseBatchCorrectionModal [data-state=matched] {background:color-mix(in srgb, var(--wbc-teal) 10%,var(--surface));color:var(--wbc-teal)}
+#warehouseBatchCorrectionModal [data-state=excess] {background:color-mix(in srgb, var(--wbc-red) 10%,var(--surface));color:var(--wbc-red)}
+#warehouseBatchCorrectionModal .erp-modal-body {
+  flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; padding:14px 20px; display:block;
+}
+#warehouseBatchCorrectionModal .wbc-batch {
+  display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) repeat(2,minmax(0,1.16fr));
+  gap:7px 12px; padding:10px 12px 13px; margin:0 0 10px;
+  background:var(--surface); border:1px solid var(--line); border-radius:12px;
+}
+#warehouseBatchCorrectionModal .wbc-rowhead {grid-column:1/-1; display:flex; align-items:center; justify-content:space-between; min-height:24px}
+#warehouseBatchCorrectionModal .wbc-rowhead strong {color:var(--wbc-teal);font-size:13px}
+#warehouseBatchCorrectionModal [data-wbc-remove] {background:none; border:0; font-size:12px; font-weight:600; color:var(--wbc-red); cursor:pointer; padding:4px 6px}
+#warehouseBatchCorrectionModal .detail-field, #warehouseBatchCorrectionModal .form-field {min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:5px; margin:0}
+#warehouseBatchCorrectionModal label>span {font-size:12px; font-weight:550; color:var(--text-secondary)}
+#warehouseBatchCorrectionModal :is(input:not([type=date]),textarea,apex-date-field) {box-sizing:border-box; min-width:0; width:100%; min-height:38px; font-variant-numeric:tabular-nums}
+#warehouseBatchCorrectionModal .wbc-reason {margin-top:16px}
+#warehouseBatchCorrectionModal textarea {min-height:62px; resize:vertical}
+#warehouseBatchCorrectionModal .erp-modal-footer {justify-content:flex-end; border-top:1px solid var(--line)}
+#warehouseBatchCorrectionModal .wbc-message:not([hidden]) {color:var(--wbc-red); padding:8px 20px; font-size:13px; font-weight:550; flex:none}
+#warehouseBatchCorrectionModal button:disabled {opacity:.52;cursor:not-allowed}
+#warehouseBatchCorrectionModal button:focus-visible {outline:2px solid var(--wbc-teal);outline-offset:2px}
+@media(max-width:700px) {
+  #warehouseBatchCorrectionModal .erp-modal-card {width:calc(100vw - 16px) !important;max-height:calc(100dvh - 20px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)) !important}
+  #warehouseBatchCorrectionModal .erp-modal-header,#warehouseBatchCorrectionModal .erp-modal-footer,#warehouseBatchCorrectionModal .erp-modal-body {padding:11px 12px !important}
+  #warehouseBatchCorrectionModal .wbc-summary>div {padding:9px 8px}
+  #warehouseBatchCorrectionModal .wbc-summary span {font-size:11px}
+  #warehouseBatchCorrectionModal .wbc-summary strong {font-size:14px}
+  #warehouseBatchCorrectionModal .wbc-batch {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; padding:6px 9px 12px}
+  #warehouseBatchCorrectionModal .modal-footer-actions {display:grid !important;grid-template-columns:1fr 1.6fr;gap:8px; width:100%}
+  #warehouseBatchCorrectionModal :is(.btn,input:not([type=date]),apex-date-field) {min-height:44px}
+  #warehouseBatchCorrectionModal [data-wbc-remove] {min-height:38px}
+  #warehouseBatchCorrectionModal #wbcAddBatch {width:100%}
+}
+@media(max-height:500px) {
+  #warehouseBatchCorrectionModal [data-wbc-item] {display:none}
+  #warehouseBatchCorrectionModal .erp-modal-header,#warehouseBatchCorrectionModal .erp-modal-footer,#warehouseBatchCorrectionModal .wbc-summary>div {padding-block:5px !important}
+}
+@media (max-width: 540px) {
+  #warehouseReceiptModal:has([data-wr-edit-batch]) .warehouse-receipt-modal > .erp-modal-header {
+    display:flex !important; flex-wrap:wrap !important; align-items:center !important; gap:6px !important;
+  }
+  #warehouseReceiptModal:has([data-wr-edit-batch]) .warehouse-receipt-modal > .erp-modal-header > div:has(#wrModalEyebrow) {
+    order:5 !important; flex:1 0 100% !important; width:100% !important; max-width:100% !important;
+  }
+  #warehouseReceiptModal:has([data-wr-edit-batch]) .modal-title-line {display:flex !important;flex-wrap:wrap !important;gap:4px 8px !important}
+  #warehouseReceiptModal:has([data-wr-edit-batch]) #warehouseReceiptModalTitle {font-size:17px !important}
+}
