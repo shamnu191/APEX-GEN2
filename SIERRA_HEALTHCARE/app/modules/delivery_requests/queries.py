@@ -29,71 +29,83 @@ from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, Purc
 
 
 
-def available_delivery_request_pos_statement(*, user, search: str = ""):
-    """Server-side one-row-per-PO selector for Request for Delivery.
+def ordinary_request_lines(user):
+    """Used for both qualification and totals so area/employee scope cannot leak."""
+    from .celiac import ordinary_po_predicate
+    line, order = OperationsOrderLine, OperationsOrder
+    stmt = select(line).join(order,order.id==line.operations_order_id).where(
+        line.is_active.is_(True),line.is_cancelled.is_(False),order.is_closed.is_(False),
+        order.po_status=='Active',ordinary_po_predicate())
+    scope = operations_line_scope_predicate(user)
+    return stmt.where(scope) if scope is not None else stmt
 
-    Quantities are derived directly from authorized Operations lines. ``remaining_qty``
-    and ``requestable_qty`` use the final Operations rule: Quantity - Opening Delivered - ACTIVE
-    Invoiced - ACTIVE Booked - ACTIVE On Hold - DOE. Pending Delivery Request quantity
-    is not subtracted separately; only an actual Warehouse hold consumes On Hold.
-    """
-    from SIERRA_HEALTHCARE.app.modules.delivery_requests.celiac import ordinary_po_predicate
-    invoice_totals = effective_invoiced_qty_subquery("drq_po_selector_invoice_totals")
-    booking_totals = active_booked_qty_subquery("drq_po_selector_booking_totals")
-    hold_totals = active_on_hold_qty_subquery("drq_po_selector_hold_totals")
-    doe_totals = effective_doe_qty_subquery("drq_po_selector_doe_totals")
-    remaining_expr = bookable_qty_expression(invoiced=invoice_totals.c.invoiced_qty, historical_invoiced=invoice_totals.c.historical_invoiced_qty,
-        booked=booking_totals.c.booked_qty, held=hold_totals.c.on_hold_qty, doe=doe_totals.c.doe_qty)
-    requestable_expr = case(
-        (OperationsOrderLine.item_id.is_not(None), func.greatest(0, remaining_expr)),
-        else_=0,
-    )
-    stmt = (
-        select(
-            OperationsOrder.id.label("operations_order_id"),
-            OperationsOrder.external_po_number.label("po_number"),
-            func.min(func.nullif(func.btrim(OperationsOrderLine.area), "")).label("area_value"),
-            func.count(distinct(func.nullif(func.btrim(OperationsOrderLine.area), ""))).label("area_count"),
-            func.min(func.nullif(func.btrim(OperationsOrderLine.hospital), "")).label("hospital_value"),
-            func.count(distinct(func.nullif(func.btrim(OperationsOrderLine.hospital), ""))).label("hospital_count"),
-            func.min(func.nullif(func.btrim(OperationsOrderLine.type), "")).label("type_value"),
-            func.count(distinct(func.nullif(func.btrim(OperationsOrderLine.type), ""))).label("type_count"),
-            func.coalesce(func.sum(OperationsOrderLine.quantity), 0).label("total_qty"),
-            func.coalesce(func.sum(remaining_expr), 0).label("remaining_qty"),
-            func.coalesce(func.sum(requestable_expr), 0).label("requestable_qty"),
-            func.max(OperationsOrderLine.updated_at).label("last_activity_at"),
-        )
-        .select_from(OperationsOrder)
-        .join(OperationsOrderLine, OperationsOrderLine.operations_order_id == OperationsOrder.id)
-        .outerjoin(invoice_totals, invoice_totals.c.operations_order_line_id == OperationsOrderLine.id)
-        .outerjoin(booking_totals, booking_totals.c.operations_order_line_id == OperationsOrderLine.id)
-        .outerjoin(hold_totals, hold_totals.c.operations_order_line_id == OperationsOrderLine.id)
-        .outerjoin(doe_totals, doe_totals.c.operations_order_line_id == OperationsOrderLine.id)
-        .where(OperationsOrderLine.is_active.is_(True), OperationsOrderLine.is_cancelled.is_(False), OperationsOrder.is_closed.is_(False), OperationsOrder.po_status == 'Active', ordinary_po_predicate())
-    )
-    scope_predicate = operations_line_scope_predicate(user)
-    if scope_predicate is not None:
-        stmt = stmt.where(scope_predicate)
-    clean_search = str(search or "").strip()
-    search_having = None
-    if clean_search:
-        pattern = f"%{clean_search}%"
-        # Search qualifies the summarized PO but does not trim its aggregation.
-        # Therefore Total/Remaining always represent the whole authorized PO, not
-        # just the individual Lines whose Area/Hospital/Type matched the search.
-        search_having = or_(
-            OperationsOrder.external_po_number.ilike(pattern),
-            func.bool_or(OperationsOrderLine.area.ilike(pattern)),
-            func.bool_or(OperationsOrderLine.hospital.ilike(pattern)),
-            func.bool_or(OperationsOrderLine.type.ilike(pattern)),
-        )
-    grouped = (
-        stmt.group_by(OperationsOrder.id, OperationsOrder.external_po_number)
-        .having(func.coalesce(func.sum(requestable_expr), 0) > 0)
-    )
-    if search_having is not None:
-        grouped = grouped.having(search_having)
-    return grouped.order_by(func.max(OperationsOrderLine.updated_at).desc(), OperationsOrder.id.desc())
+
+def available_delivery_request_pos_statement(*, user, search: str = ""):
+    """Filter on authorized PO identities first. A hit qualifies all their eligible lines."""
+    from apex_runtime.sql_cte import materialized_cte
+    from ..operations.tracking_quantities import value_issued_totals
+    line, order = OperationsOrderLine, OperationsOrder
+    eligible = ordinary_request_lines(user)
+    term = str(search or '').strip()
+    if term:
+        pattern = f"%{term}%"
+        hits = eligible.with_only_columns(line.operations_order_id).where(or_(
+            order.external_po_number.ilike(pattern),line.area.ilike(pattern),line.hospital.ilike(pattern),
+            line.facility_name.ilike(pattern),line.type.ilike(pattern))).distinct().correlate(None)
+        eligible = eligible.where(order.id.in_(hits))
+    from sqlalchemy import literal, union_all
+    candidates = materialized_cte(eligible.with_only_columns(line.id).cte("drq_candidates"))
+    ids = select(candidates.c.id)
+    inv = effective_invoiced_qty_subquery("drq_invoices",line_ids=ids)
+    booked = active_booked_qty_subquery("drq_bookings",line_ids=ids)
+    held = active_on_hold_qty_subquery("drq_holds",line_ids=ids)
+    doe = effective_doe_qty_subquery("drq_doe",line_ids=ids)
+    issued = value_issued_totals(ids).subquery("drq_issued")
+
+    # Stack the independently grouped measures. A base row includes zero-activity
+    # lines. Unlike successive outer joins, this cannot multiply records or
+    # rescan an entire aggregate for every line on a broad search.
+    keys = ('invoice','historical','booking','hold','doe','issued')
+    def measure(identity, **values):
+        return select(identity.label('id'),*(values.get(key,literal(0)).label(key) for key in keys))
+    amounts = union_all(measure(candidates.c.id),
+        measure(inv.c.operations_order_line_id,invoice=inv.c.invoiced_qty,historical=inv.c.historical_invoiced_qty),
+        measure(booked.c.operations_order_line_id,booking=booked.c.booked_qty),
+        measure(held.c.operations_order_line_id,hold=held.c.on_hold_qty),
+        measure(doe.c.operations_order_line_id,doe=doe.c.doe_qty),
+        measure(issued.c.line_id,issued=issued.c.qty)).subquery()
+    sums = select(amounts.c.id,*(func.sum(amounts.c[k]).label(k) for k in keys)).group_by(amounts.c.id).subquery()
+    remaining = bookable_qty_expression(invoiced=sums.c.invoice,
+        historical_invoiced=sums.c.historical,booked=sums.c.booking,held=sums.c.hold,
+        doe=sums.c.doe,value_issued=sums.c.issued)
+    data = materialized_cte(select(order.id.label('po_id'),order.external_po_number.label('po_number'),
+        line.area,line.hospital,line.type,line.updated_at,line.quantity,line.item_id,remaining.label('balance'))
+        .select_from(sums).join(line,line.id==sums.c.id).join(order,order.id==line.operations_order_id)
+        .cte("drq_balances"))
+    c = data.c
+    requestable = func.coalesce(func.sum(case((c.item_id.is_not(None),func.greatest(0,c.balance)),else_=0)),0)
+    summaries = []
+    for key in ('area','hospital','type'):
+        value = func.nullif(func.btrim(c[key]),'')
+        summaries.extend((func.min(value).label(key+'_value'),func.count(distinct(value)).label(key+'_count')))
+    return (select(c.po_id.label('operations_order_id'),c.po_number,*summaries,
+            func.coalesce(func.sum(c.quantity),0).label('total_qty'),
+            func.coalesce(func.sum(c.balance),0).label('remaining_qty'),
+            requestable.label('requestable_qty'),func.max(c.updated_at).label('last_activity_at'))
+        .group_by(c.po_id,c.po_number).having(requestable>0)
+        .order_by(func.max(c.updated_at).desc(),c.po_id.desc()))
+
+
+def selector_page(stmt, page, size):
+    """One PostgreSQL snapshot for results, exact count and out-of-range fallback."""
+    data = stmt.order_by(None).subquery()
+    order = (data.c.last_activity_at.desc(),data.c.operations_order_id.desc())
+    ranked = select(data,func.count().over().label('total'),
+        func.row_number().over(order_by=order).label('rn')).subquery()
+    start = min(page-1, (2**63-1)//size)*size
+    offset = case((ranked.c.total>start,start),else_=0)
+    return select(ranked).where(ranked.c.rn>offset,ranked.c.rn<=offset+size).order_by(ranked.c.rn)
+
 
 def _request_card_options():
     """Only scalar parent relationships used by a current-page request card."""

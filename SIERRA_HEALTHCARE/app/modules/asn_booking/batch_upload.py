@@ -1,4 +1,4 @@
-"""Batch intentions are not reservations. Resolve against the live FEFO source projection."""
+"""Resolve Excel lots against live FEFO positions. Only confirmation creates allocations."""
 from collections import defaultdict, Counter
 import json
 from apex_runtime.business_dates import parse
@@ -40,25 +40,9 @@ def label(raw):
     return str(raw.get('batch') if raw.get('batch') is not None else '').strip()
 
 
-def validate(user,groups,results,lines,errors,lock):
-    pending = []
-    for (raw,line),r in zip(lines,results):
-        if not r['ok']:
-            continue
-        batch = label(raw)
-        r.update(batch=batch,mfg=raw.get('mfg'),exp=raw.get('exp'))
-        if not batch:
-            if any(raw.get(k) is not None and str(raw[k]).strip() for k in ('mfg','exp')):
-                errors[r['asn_number']].append(f"Row {r['row']} needs a Batch Number for MFG or EXP.")
-            continue
-        if not getattr(line,'item_id',None):
-            errors[r['asn_number']].append('The PO item is unavailable.')
-            continue
-        if groups[r['asn_number']].get('_existing_id') is None:
-            pending.append((raw,r,r['_line_id']))
+def validate(user,groups,pending,by_id,errors,lock):
     if not pending:
         return
-    by_id = {line.id:line for _,line in lines if hasattr(line,'id')}
     stock = _sources(user,{by_id[i].item_id for _,_,i in pending}, lock)
     batches = defaultdict(list)
     for key in stock:
@@ -83,7 +67,7 @@ def validate(user,groups,results,lines,errors,lock):
             raw['_lot']=list(key)
             if key[3] and groups[asn]['delivery_date'] and key[3]<groups[asn]['delivery_date']:
                 raise ValueError('The batch expires before the delivery date.')
-            r.update(mfg=key[2],exp=key[3],message='Selected · unreserved until approval' if groups[asn]['status']=='New' else 'Reserve on import')
+            r.update(mfg=key[2],exp=key[3])
             demand[key].append(r)
         except ValueError as exc:
             errors[asn].append(f"Row {r['row']} · {asn} · {r['batch']} · {exc}")
@@ -100,41 +84,24 @@ def validate(user,groups,results,lines,errors,lock):
         totals=Counter()
         for r in entries:
             totals[r['asn_number'],r['_line_id']]+=r['quantity']
+        import hashlib
+        # Use a fixed size snapshot even when many ASNs draw on the same lot.
+        fingerprint=hashlib.sha256(json.dumps(list(stock[key].items())).encode()).hexdigest()
         for (name,i),q in totals.items():
             groups[name].setdefault('_plan',[]).append(dict(line=i,lot=list(key),qty=q))
+            groups[name].setdefault('_available',[]).append(fingerprint)
 
 
-def check_existing(existing,rows,bookings):
-    if not any(label(raw) for raw in rows):
-        return
-    plan=json.loads(existing.batch_instructions or '[]')
-    actual=Counter()
-    for part in plan:
-        actual[part['line'],*part['lot'][1:]]+=part['qty']
-    if not plan:
+def reserve(user,asn,bookings,*,plan=None):
+    # Legacy New imports carried intentions. Never count a live allocation twice.
+    if plan is None:
+        if asn.status!='Approved' or not asn.batch_instructions:
+            return
         from .editor import sources
-        for b in bookings:
-            for s in sources(b):
-                if s['status'] in ('ACTIVE','CONSUMED'):
-                    actual[b.operations_entry_id,s['batch'],s['mfg'] or '',s['exp'] or '']+=s['original_quantity']
-    wanted=Counter()
-    for raw in rows:
-        if label(raw):
-            m,e=[parse(raw.get(k),k.upper(),True) for k in ('mfg','exp')]
-            matches=[k for k in actual if k[:2]==(raw['_po_line'],label(raw)) and
-                     (not m or k[2]==str(m)) and (not e or k[3]==str(e))]
-            if len(matches)!=1:
-                raise ValueError('The existing batch split differs or needs MFG and EXP. Use the ASN editor.')
-            raw['mfg'],raw['exp']=matches[0][2:]
-            wanted[matches[0]]+=int(raw['_qty'])
-    if wanted!=actual:
-        raise ValueError('Batch quantities cannot be changed by re-upload.')
-
-
-def reserve(user,asn,bookings):
-    if asn.status!='Approved' or not asn.batch_instructions:
+        plan=outstanding(json.loads(asn.batch_instructions), bookings, sources)
+    instructions=plan
+    if not instructions:
         return
-    instructions=json.loads(asn.batch_instructions)
     stock=_sources(user,{p['lot'][0] for p in instructions},True)
     by_line={b.operations_entry_id:b for b in bookings}
     selected=defaultdict(Counter)
@@ -155,5 +122,44 @@ def reserve(user,asn,bookings):
             raise ValueError(f'{asn.asn_number} · batch {key[1]} · requested {p["qty"]}, available {p["qty"]-needed}, shortage {needed}.')
     for bid,splits in sorted(selected.items()):
         booking_services.allocate_booking_stock(booking_id=bid,actor_id=user.id,allow_partial=True,
+            _reservation_capability=booking_services._EXCEL_RESERVATION,
             lines=[dict(allocation_id=aid,quantity=q) for aid,q in sorted(splits.items())])
+
+
+def outstanding(plan, bookings, sources):
+    """Subtract physical reservations from old, non-binding instructions."""
+    left = Counter()
+    for part in plan:
+        left[(part['line'], tuple(part['lot']))] += int(part['qty'])
+    for booking in bookings:
+        for source in sources(booking):
+            if source['status'] not in ('ACTIVE', 'CONSUMED'):
+                continue
+            key = (booking.operations_entry_id, (int(source['item_id']), source['batch'],
+                   source['mfg'] or '', source['exp'] or ''))
+            left[key] -= source['original_quantity']
+            if left[key] < 0:
+                raise ValueError('Saved reservations differ from the imported batches. Review the ASN before approval.')
+    return [dict(line=line, lot=list(lot), qty=qty) for (line,lot),qty in left.items() if qty]
+
+
+def compare_split(rows, actual, *, allow_extra=False):
+    """A saved reservation is checked by identity, never against free stock."""
+    wanted = Counter()
+    for raw in rows:
+        if not label(raw):
+            continue
+        mfg, exp = (parse(raw.get(k), k.upper(), True) for k in ('mfg','exp'))
+        matches = [lot for lot in actual if lot[1] == label(raw) and
+                   (not mfg or str(mfg)==lot[2]) and (not exp or str(exp)==lot[3])]
+        if allow_extra and not matches and all(lot[1]!=label(raw) for lot in actual):
+            raw['_append_lot']=True
+            continue
+        if len(matches)!=1:
+            raise ValueError('The saved batch split differs or is ambiguous. Check Batch Number, MFG and EXP.')
+        lot = matches[0]
+        raw['mfg'], raw['exp'] = lot[2:]
+        wanted[lot] += raw['_qty']
+    if wanted!=actual:
+        raise ValueError('The supplied split does not match the saved batch quantities. Use the ASN editor.')
 

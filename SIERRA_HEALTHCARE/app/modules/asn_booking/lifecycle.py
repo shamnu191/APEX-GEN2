@@ -15,6 +15,7 @@ from .models import ASNBooking, UNSUCCESSFUL, RELEASED_STATES, CLOSED_MESSAGE
 from .access import require_action
 
 ALLOCATABLE=('Approved',)
+_EXCEL_CLOSURE=object()  # internal only, never taken from a request
 _RECONCILE_CAPABILITY=object()  # internal maintenance capability; never request data
 NO_REASON='No reason recorded. This ASN was closed before mandatory reason capture was introduced.'
 REASON_ERROR='Please enter a reason before confirming this status change.'
@@ -38,7 +39,9 @@ def locked_bookings(asn_id):
     return rows
 
 
-def reason_value(value):
+def reason_value(value, *, capability=None):
+    if capability is _EXCEL_CLOSURE and (value is None or isinstance(value,str) and not value.strip()):
+        return ''
     if not isinstance(value,str) or not value.strip():raise ValueError(REASON_ERROR)
     text=value.strip()
     if len(text)>2000:raise ValueError('The status change reason must contain at most 2,000 characters.')
@@ -121,9 +124,9 @@ def preview_closure(user,asn_id,data):
     return {'status':state,'impact':{**values,**{k:str(values[k]) for k in ('asn_qty','physical_qty','commitment_qty')}},'confirmation_token':token}
 
 
-def _confirmation(user,asn,bookings,state,data,values):
+def _confirmation(user,asn,bookings,state,data,values,*,capability=None):
     from .editor import snapshot
-    reason=reason_value(data.get('reason'))
+    reason=reason_value(data.get('reason'),capability=capability)
     if data.get('confirmed') is not True:raise ValueError('Explicit confirmation is required before permanently closing this ASN.')
     try:saved=_signer().loads(data.get('confirmation_token',''),max_age=1800)
     except BadSignature:raise ValueError('Open the closure confirmation and review the current quantities before confirming.') from None
@@ -133,7 +136,7 @@ def _confirmation(user,asn,bookings,state,data,values):
     return reason
 
 
-def transition(asn,bookings,state,*,actor,description,system_generated=False,repair=False,confirmation=None,_overdue=False):
+def transition(asn,bookings,state,*,actor,description,system_generated=False,repair=False,confirmation=None,_overdue=False,_excel=None):
     """All interactive status writes validate permission, reason and confirmation.
 
     Repair may only finish the existing terminal state. It cannot reopen a record
@@ -179,7 +182,13 @@ def transition(asn,bookings,state,*,actor,description,system_generated=False,rep
         list(db.session.scalars(select(L).where(L.id.in_({b.operations_entry_id for b in bookings})).order_by(L.id).with_for_update().execution_options(populate_existing=True)))
         list(db.session.scalars(select(A).where(A.operations_booking_id.in_([b.id for b in bookings]),A.status=='ACTIVE').order_by(A.id).with_for_update().execution_options(populate_existing=True)))
         values=impact(asn,bookings,state,repair=repair,overdue=_overdue)
-        reason=description if repair or _overdue else _confirmation(actor,asn,bookings,state,confirmation or {},values)
+        reason=description if repair or _overdue else _confirmation(actor,asn,bookings,state,confirmation or {},values,capability=_excel)
+        if _excel is _EXCEL_CLOSURE and confirmation.get('delivery_date') != previous_delivery_date:
+            require_action(actor,'date')
+            when=approval_date(previous,confirmation['delivery_date'])
+            for booking in bookings:
+                booking.delivery_date=when
+            db.session.flush()
         by_id={str(b.id):b for b in bookings}
         closed=[];consumed=[]
         for row in values['lines']:
@@ -189,11 +198,11 @@ def transition(asn,bookings,state,*,actor,description,system_generated=False,rep
                     if a.status=='ACTIVE':a.status='CONSUMED';consumed.append(str(a.id))
             elif b.id in values['partial_booking_ids'] and b.status=='AWAITING_DELIVERY':
                 from SIERRA_HEALTHCARE.app.modules.operations.delivery_progress import cancel_outstanding_booking
-                cancel_outstanding_booking(actor,b,reason,action_kind='asn_outstanding_booking_closed')
+                cancel_outstanding_booking(actor,b,reason,action_kind='asn_outstanding_booking_closed',_closure_capability=_excel)
                 closed.append(str(b.id))
             elif row['commitment_qty']:
                 canonical._cancel_single_booking(booking_id=b.id,reason=reason,actor_id=actor_id,
-                    _closure_capability=_RECONCILE_CAPABILITY if repair or _overdue else None)
+                    _closure_capability=_RECONCILE_CAPABILITY if repair or _overdue else _excel)
                 closed.append(str(b.id))
             elif row['physical_qty']:canonical.release_active_booking_allocation(booking=b,reason=reason,actor_id=actor_id)
         if previous==state and not (closed or consumed or values['physical_qty']):return False
@@ -204,7 +213,9 @@ def transition(asn,bookings,state,*,actor,description,system_generated=False,rep
             'closed_po_commitments':closed,'consumed_allocations':consumed,'repair':repair,
             ('system_description' if repair or _overdue else 'reason'):reason, 'system_generated':bool(_overdue),
             'delivery_date':bookings[0].delivery_date.isoformat() if bookings and bookings[0].delivery_date else None}
-    if previous=='New' and state=='Approved' and asn.batch_instructions:
+    if _excel is _EXCEL_CLOSURE:
+        after['excel_import']=True
+    if previous=='New' and state=='Approved' and asn.batch_instructions and _excel is not _EXCEL_CLOSURE:
         from .batch_upload import reserve
         db.session.flush()
         reserve(actor,asn,bookings)
@@ -261,7 +272,7 @@ def closure_information(asn,bookings):
     return {'previous_status':before.get('status') or '—','final_status':state,'closed_by':actor.username if actor else ('System' if after.get('system_generated') else '—'),
         'closed_date':when.strftime('%d %b %Y') if when else '—','closed_time':when.strftime('%I:%M %p %Z') if when else '—',
         'physical_qty':physical if known else None,'commitment_qty':commitment if known else None,
-        'reason':after.get('reason') or NO_REASON,'reason_title':{'Cancelled':'Cancellation Reason','Not Delivered':'Non-Delivery Reason','Rejected':'Rejection Reason'}[state],
+        'reason':after.get('reason') or ('—' if after.get('excel_import') else NO_REASON),'reason_title':{'Cancelled':'Cancellation Reason','Not Delivered':'Non-Delivery Reason','Rejected':'Rejection Reason'}[state],
         'release_complete':release_complete}
 
 

@@ -163,12 +163,12 @@ def active_request_links_by_entry(entry_ids, user):
     return result
 
 
-def delivery_line_availability(lines: list[OperationsOrderLine] | tuple[OperationsOrderLine, ...]) -> list[DeliveryLineAvailability]:
+def delivery_line_availability(lines: list[OperationsOrderLine] | tuple[OperationsOrderLine, ...], *, snapshots=None) -> list[DeliveryLineAvailability]:
     if not lines:
         return []
     line_ids = [int(line.id) for line in lines]
     active_map = active_requested_qty_by_entry(line_ids)
-    tracking_map = preparation_quantity_snapshots_by_line_ids(line_ids)
+    tracking_map = snapshots if snapshots is not None else preparation_quantity_snapshots_by_line_ids(line_ids)
     result: list[DeliveryLineAvailability] = []
     for line in lines:
         if line.item_id is None:

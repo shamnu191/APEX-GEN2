@@ -380,6 +380,8 @@ def invoice_view(space, invoice_id):
     stmt=stmt.join(I,I.id==F.item_id).outerjoin(L,and_(L.id==F.operations_order_line_id,
         L.operations_order_id==F.operations_order_id)).outerjoin(O,O.id==L.operations_order_id)
     stmt,items=_item_columns(space,stmt,I)
+    if not life:
+        items = [*items, I.nupco_code.label('trade')]
     cancelled = not life and card['cancellation_status']=='FULL'
     qty=F.invoice_qty if life else func.greatest(F.invoice_qty+F.amendment_qty_delta,0) if cancelled else F.effective_qty
     fields=[F.id,F.item_id,func.row_number().over(order_by=F.id).label('ordinal'),

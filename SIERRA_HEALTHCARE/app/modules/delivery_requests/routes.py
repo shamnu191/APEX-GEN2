@@ -612,14 +612,12 @@ def lookup_operations_pos():
     page = max(1, request.args.get("page", 1, type=int) or 1)
     per_page = 10
     stmt = available_delivery_request_pos_statement(user=current_user, search=q)
-    count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
-    total = int(db.session.execute(count_stmt).scalar_one() or 0)
-    pages = max(1, (total + per_page - 1) // per_page)
-    if page > pages:
-        page = 1
-    rows = db.session.execute(
-        stmt.limit(per_page).offset((page - 1) * per_page)
-    ).mappings().all()
+    from .queries import selector_page
+    rows = db.session.execute(selector_page(stmt,page,per_page)).mappings().all()
+    total = int(rows[0]['total']) if rows else 0
+    pages = max(1,(total+per_page-1)//per_page)
+    if page>pages:
+        page=1
 
     def summary_value(value, count, *, kind: str):
         distinct_count = int(count or 0)
@@ -664,13 +662,19 @@ def lookup_operations_po_lines():
     po_number = str(request.args.get("po_number", "") or "").strip()
     if not po_number:
         return {"ok": False, "error": "Select a PO Number first."}, 400
-    from .celiac import ordinary_po_predicate
-    lines = db.session.execute(
-        bookable_operations_lines_statement("", po_number=po_number, limit=None, user=current_user).where(ordinary_po_predicate())
-    ).scalars().unique().all()
+    from ..operations.models import OperationsOrder
+    from ..operations.line_ordering import po_line_ordering
+    from .queries import ordinary_request_lines
+    from .quantity_eligibility import preparation_quantity_snapshots_by_line_ids
     from .direct_po import request_line_projection
     from .po_context import context_for_entries
-    results = request_line_projection(lines,current_user)
+    lines = db.session.scalars(ordinary_request_lines(current_user).where(
+        OperationsOrder.external_po_number==po_number).options(
+        joinedload(OperationsOrderLine.order),joinedload(OperationsOrderLine.item))
+        .order_by(*po_line_ordering())).unique().all()
+    snapshots = preparation_quantity_snapshots_by_line_ids([line.id for line in lines]) if lines else {}
+    lines = [line for line in lines if line.id in snapshots and snapshots[line.id].canonical_bookable_qty>0]
+    results = request_line_projection(lines,current_user, snapshots=snapshots)
     if not results:
         return {"ok": False, "error": "This PO has no requestable Lines available to your account."}, 404
     return {"ok": True, "po_number": po_number, "results": results, "po_summary": context_for_entries(line.id for line in lines)}

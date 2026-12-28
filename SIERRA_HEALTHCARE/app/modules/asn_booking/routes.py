@@ -227,7 +227,7 @@ def sources(asn_id):
 @bp.get('/template.xlsx')
 def template():
     require_action(current_user,'upload')
-    return send_file(BytesIO(excel.template()),as_attachment=True,download_name='ASN_Booking_Template.xlsx')
+    return send_file(BytesIO(excel.template()),as_attachment=True,download_name='ASN_Booking_Template_0386.xlsx')
 @bp.get('/upload')
 def upload():
     require_action(current_user,'upload');return render_template('asn_booking/upload.html')
@@ -237,12 +237,15 @@ def upload_preview():
     file=request.files.get('file')
     if not file:raise ValueError('Choose the ASN Excel workbook.')
     rows=excel.parse(file.read(5*1024*1024+1));groups,results=services.validate_rows(current_user,rows,action='upload')
+    from .excel_import import summary
+    counts=summary(results)
+    closures=sum(1 for g in groups.values() if g.get('_impact'))
     valid=bool(results) and all(r['ok'] for r in results)
-    token=signer().dumps({'actor':current_user.id,'rows':rows}) if valid else None
+    token=signer().dumps({'actor':current_user.id,'rows':rows,'closures':closures}) if valid else None
     preview_token=URLSafeTimedSerializer(current_app.secret_key,salt='asn-preview-pages-0281').dumps(
-        {'actor':current_user.id,'results':results,'asn_count':len(groups),'valid':valid})
+        {'actor':current_user.id,'results':results,'asn_count':sum(counts.values()),'counts':counts,'valid':valid})
     return jsonify(ok=True,rows=results[:100],total=len(results),page=1,pages=max(1,ceil(len(results)/100)),
-        asn_count=len(groups),valid=valid,token=token,preview_token=preview_token)
+        asn_count=sum(counts.values()),counts=counts,closures=closures,valid=valid,token=token,preview_token=preview_token)
 @bp.post('/upload/preview-page')
 def upload_preview_page():
     require_action(current_user,'upload');data=body()
@@ -255,7 +258,7 @@ def upload_preview_page():
     try:page=min(pages,max(1,int(data.get('page',1))))
     except (ValueError,TypeError):raise ValueError('Choose a valid preview page.') from None
     return jsonify(ok=True,rows=results[(page-1)*100:page*100],total=len(results),page=page,pages=pages,
-        asn_count=saved['asn_count'],valid=saved['valid'])
+        asn_count=saved['asn_count'],counts=saved.get('counts'),valid=saved['valid'])
 @bp.post('/upload/apply')
 def upload_apply():
     require_action(current_user,'upload');data=body()
@@ -269,6 +272,8 @@ def upload_apply():
         # Existing results may be recovered after the preview window; create_asns
         # still verifies the exact original payload hash before replaying.
     if saved.get('actor')!=current_user.id:raise PermissionError('This import preview belongs to another user.')
+    if saved.get('closures') and data.get('confirm_closures') is not True:
+        raise ValueError('Review and confirm the permanent ASN closures before applying.')
     return commit_result(services.create_asns(current_user,{'rows':saved['rows'],'request_key':data.get('request_key')},imported=True))
 @bp.post('/preferences')
 def save_preferences():

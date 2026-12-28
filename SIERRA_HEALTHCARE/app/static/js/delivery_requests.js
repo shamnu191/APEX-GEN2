@@ -46,14 +46,14 @@
   let activePo=null;
   let activePoSummary=null;
   let submitting=false;
-  let poLoadSequence=0;
+  let poLoadSequence=0,poRead=null,lineRead=null;
 
   document.body.classList.add('operations-entry-page');
 
   const esc=(value)=>String(value??'').replace(/[&<>"']/g,(ch)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const fmt=value=>{const raw=String(value??'0');return /^-?\d+$/.test(raw)?BigInt(raw).toLocaleString('en-US'):'0';};
   const showError=(message='')=>{if(!errorBox)return;errorBox.textContent=message;errorBox.hidden=!message;if(message)errorBox.scrollIntoView({block:'nearest'});};
-  const api=async(url)=>{const response=await fetch(url,{headers:{Accept:'application/json'},credentials:'same-origin'});const data=await response.json().catch(()=>({}));if(!response.ok||data.ok===false)throw new Error(data.error||data.message||`Request failed (HTTP ${response.status}).`);return data;};
+  const api=async(url,signal)=>{const response=await fetch(url,{signal,headers:{Accept:'application/json'},credentials:'same-origin'});const data=await response.json().catch(()=>({}));if(!response.ok||data.ok===false)throw new Error(data.error||data.message||`Request failed (HTTP ${response.status}).`);return data;};
   const rows=()=>[...lineBody.querySelectorAll('[data-delivery-request-row]')];
   const boxes=()=>[...lineBody.querySelectorAll('.delivery-request-line-checkbox:not(:disabled)')];
   const selectedBoxes=()=>boxes().filter((box)=>box.checked);
@@ -128,6 +128,7 @@
     }else if(activePo&&next!==activePo){
       clearLineDraft({hide:true});activePo=null;activePoSummary=null;poHidden.value='';
     }
+    if(lineRead&&lineRead.number!==next){lineRead.controller.abort();lineRead=null;}
     candidatePo=next;
     updatePoSelectionUi();
   };
@@ -150,7 +151,11 @@
   };
 
   async function loadPos(page=1,q=String(poSearch?.value||'').trim()){
+    if(poRead?.page===page&&poRead.q===q)return;
+    poRead?.controller.abort();
     const sequence=++poLoadSequence;
+    const controller=new AbortController();
+    poRead={page,q,controller};
     let completedSuccessfully=false;
     showError('');
     setPoEmpty(false);
@@ -159,7 +164,7 @@
       const url=new URL(cfg.poLookupUrl,location.origin);
       if(q)url.searchParams.set('q',q);
       url.searchParams.set('page',String(page));
-      const data=await api(url);
+      const data=await api(url,controller.signal);
       if(sequence!==poLoadSequence)return;
       appliedPoQuery=q;renderPos(data);
       completedSuccessfully=true;
@@ -173,6 +178,7 @@
       if(poPagination)poPagination.hidden=true;
     }finally{
       if(sequence===poLoadSequence){
+        poRead=null;
         setPoLoading(false);
         setPoEmpty(completedSuccessfully&&visiblePoRows.length===0);
       }
@@ -231,17 +237,33 @@
     updatePoSelectionUi();
   };
   const loadPoLines=async(poNumber)=>{
+    if(lineRead?.number===poNumber)return lineRead.promise;
+    lineRead?.controller.abort();
     showError('');poContinue.disabled=true;
-    try{const url=new URL(cfg.lineLookupUrl,location.origin);url.searchParams.set('po_number',poNumber);showPoData(await api(url),findSummary(poNumber));}
-    catch(error){showError(error.message);}finally{poContinue.disabled=!candidatePo;}
+    const controller=new AbortController();
+    const url=new URL(cfg.lineLookupUrl,location.origin);
+    url.searchParams.set('po_number',poNumber);
+    const promise=api(url,controller.signal).then(data=>{
+      if(!controller.signal.aborted)showPoData(data,findSummary(poNumber));
+    }).catch(error=>{if(!controller.signal.aborted)showError(error.message);})
+      .finally(()=>{if(lineRead?.controller===controller){lineRead=null;poContinue.disabled=!candidatePo;}});
+    lineRead={number:poNumber,controller,promise};
+    return promise;
   };
 
   const returnToPos=()=>{selectedPoCard.hidden=true;linesSection.hidden=true;infoSection.hidden=true;submitActions.hidden=true;poSection.scrollIntoView({block:'start',behavior:'smooth'});updatePoSelectionUi();};
 
   poSearchButton?.addEventListener('click',()=>loadPos(1));
-  poSearch?.addEventListener('keydown',(event)=>{if(event.key==='Enter'){event.preventDefault();loadPos(1);}});
+  poSearch?.addEventListener('keydown',(event)=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();if(!event.repeat)loadPos(1);}});
   // Deliberately no input handler that calls the backend: search is commit-only.
-  poClearButton?.addEventListener('click',()=>{if(poSearch)poSearch.value='';loadPos(1);});
+  poClearButton?.addEventListener('click',()=>{
+    poLoadSequence++;poRead?.controller.abort();poRead=null;setPoLoading(false);
+    if(poSearch)poSearch.value='';
+    appliedPoQuery='';visiblePoRows=[];poBody.replaceChildren();setPoEmpty(false);
+    if(poPagination)poPagination.hidden=true;
+    if(poResultCount)poResultCount.textContent='Press Enter or Search to load POs.';
+    if(!activePo){candidatePo=null;updatePoSelectionUi();}
+  });
   poContinue?.addEventListener('click',()=>{if(!candidatePo)return showError('Select one Available Purchase Order first.');if(activePo===candidatePo&&lineBody.children.length){showLinesWorkspace();return;}loadPoLines(candidatePo);});
   backToPoButtons.forEach(button=>button.addEventListener('click',returnToPos));
 

@@ -159,10 +159,27 @@ if(mode==='asn-list'){
 }
 if(mode==='asn-upload'){
  let token=null,previewToken=null;
+ const ack=$('asnClosureAck'),apply=$('asnApply'),notice=$('asnClosureReview');
+ const labels={create:'Created',update:'Updated',unchanged:'Unchanged',error:'Error'};
+ const dateCell=v=>v?String(v).split('-').reverse().join('-'):'—';
+ const delta=(from,to)=>from===to?to??'—':(from??'—')+' → '+(to??'—');
+ const reset=()=>{
+  token=previewToken=null;
+  apply.hidden=notice.hidden=$('asnUploadPager').hidden=true;
+  ack.checked=false;apply.disabled=false;
+  $('asnUploadRows').replaceChildren();$('asnUploadSummary').textContent='';
+ };
+ $('asnUpload').addEventListener('change',reset);
+ ack.onchange=()=>{apply.disabled=!ack.checked;};
  function showUpload(data){
   $('asnUploadRows').replaceChildren();
-  for(const row of data.rows){const tr=el('tr');tr.id='asnUploadRow-'+row.row;tr.dataset.excelRow=String(row.row);[row.row,row.asn_number,row.proforma_number,[row.po_number,row.line_number].filter(Boolean).join(' / '),row.item,row.area,row.quantity,row.batch,row.mfg,row.exp,row.message].forEach(value=>cell(tr,value));if(!row.ok)tr.className='wf-error';$('asnUploadRows').append(tr);}
-  $('asnUploadSummary').textContent=`${data.total} rows · ${data.asn_count} ASNs · ${data.valid?'Ready to Apply':'Correct the reported rows and upload again.'}`;
+  for(const row of data.rows){const tr=el('tr');tr.id='asnUploadRow-'+row.row;tr.dataset.excelRow=String(row.row);[row.row,row.asn_number,labels[row.action],delta(row.previous_status,row.status),
+    delta(dateCell(row.previous_date),dateCell(row.delivery_date)),delta(row.previous_allocated,row.allocated),
+    row.release_stock||row.release_po?'Stock '+row.release_stock+' · PO '+row.release_po:'—',row.reason||'—',
+    delta(row.previous_proforma_number,row.proforma_number),[row.po_number,row.line_number].filter(Boolean).join(' / '),row.item,row.area,row.quantity,row.batch,dateCell(row.mfg),dateCell(row.exp),row.message].forEach(value=>cell(tr,value));if(!row.ok)tr.className='wf-error';$('asnUploadRows').append(tr);}
+  const counts=Object.keys(labels).map(k=>labels[k]+' '+(data.counts?.[k]??0)).join(' · ');
+  $('asnUploadSummary').textContent=data.total+' rows · '+data.asn_count+(data.asn_count===1?' ASN · ':' ASNs · ')+counts+' · '+
+    (data.valid?'Before → after. Allocation and release totals are per ASN.':'Correct the reported rows and upload again.');
   const pager=$('asnUploadPager');pager.hidden=data.pages<=1;pager.replaceChildren();
   const navigate=page=>run(async()=>showUpload(await api(root.dataset.previewPage,{preview_token:previewToken,page})));
   function pageButton(label,page,disabled=false){const control=el('button',label,'btn btn-secondary btn-small');control.type='button';control.id='asnUploadPage-'+label.replace(/\W/g,'');control.disabled=disabled;control.onclick=()=>navigate(page);pager.append(control);}
@@ -170,8 +187,10 @@ if(mode==='asn-upload'){
   for(let page=Math.max(1,data.page-2);page<=Math.min(data.pages,data.page+2);page++)pageButton(String(page),page,page===data.page);
   pageButton('Next',data.page+1,data.page>=data.pages);pageButton('Last',data.pages,data.page>=data.pages);
  }
- $('asnUpload').onsubmit=event=>{event.preventDefault();const upload=new FormData(event.target);run(async()=>{token=null;previewToken=null;$('asnApply').hidden=true;const data=await api(event.target.dataset.url,upload,true);token=data.token;previewToken=data.preview_token;showUpload(data);$('asnApply').hidden=!data.valid;});};
- $('asnApply').onclick=()=>run(async()=>{if(!token)throw Error('Validate the workbook first.');await post(root.dataset.action,{token});});
+ $('asnUpload').onsubmit=event=>{event.preventDefault();const upload=new FormData(event.target);run(async()=>{reset();const data=await api(event.target.dataset.url,upload,true);token=data.token;previewToken=data.preview_token;showUpload(data);apply.hidden=!data.valid;
+    notice.hidden=!data.valid||!data.closures;apply.disabled=!notice.hidden;
+    apply.textContent=data.closures?'Apply Import and Close '+data.closures+' ASN(s)':'Apply Validated Import';});};
+ $('asnApply').onclick=()=>run(async()=>{if(!token)throw Error('Validate the workbook first.');if(!notice.hidden&&!ack.checked)return;await post(root.dataset.action,{token,confirm_closures:ack.checked});});
 }
 
 })();

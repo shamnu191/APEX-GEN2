@@ -72,7 +72,10 @@ def _validate_invoice_pdf_assets():
 def _validate_excel_template_assets():
     # These approved workbook downloads must be present in the Git checkout
     # and Docker image. Do not pin hashes: future reviewed templates may change.
+    if not (ROOT / "SIERRA_HEALTHCARE/app/modules/asn_booking/excel_import.py").is_file():
+        raise GateError("Missing the ASN Excel import service.")
     templates = (
+        "SIERRA_HEALTHCARE/app/modules/asn_booking/assets/ASN_Booking_Template_0386.xlsx",
         "SIERRA_HEALTHCARE/app/modules/invoices/assets/APEX_GEN2_Invoice_Upload_Template_Updated.xlsx",
         "SIERRA_HEALTHCARE/app/modules/operations/assets/Sales_PO_38_Column_Template.xlsx",
     )

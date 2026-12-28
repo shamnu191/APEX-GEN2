@@ -765,6 +765,9 @@ ordinary cancellation/release does not enable this controlled replenishment.
         for proof in by_run.values())]
 
 
+_EXCEL_RESERVATION = object()
+
+
 def allocate_booking_stock(
     *,
     booking_id: int,
@@ -774,6 +777,7 @@ def allocate_booking_stock(
     replacement_item_id=None,
     replacement_allocation_id=None,
     allow_partial: bool = False,
+    _reservation_capability=None,
     _allocation_workspace=None,
 ) -> OperationsBatchAllocation:
     _lock_booking_po_context(booking_id)
@@ -803,7 +807,10 @@ def allocate_booking_stock(
         asn=db.session.get(ASNBooking,booking.booking_header_id) if booking.booking_header_id else None
         if asn is not None:
             require_action(db.session.get(User,actor_id),'allocate')
-            if asn.status!='Approved':raise BookingValidationError('Only an Approved ASN may reserve stock.')
+            if asn.status=='New' and _reservation_capability is _EXCEL_RESERVATION:
+                require_action(db.session.get(User,actor_id),'upload')
+            elif asn.status!='Approved':
+                raise BookingValidationError('Only an Approved ASN may reserve stock.')
     reallocate = replacement_allocation_id not in (None, "")
     if not reallocate and booking.replacement_group is not None and booking.replacement_group.mapping_mode == 'COLLECTIVE':
         raise BookingValidationError('This collective proposal already owns its exact stock allocation. Do not allocate its member lines again.')
@@ -886,7 +893,8 @@ def allocate_booking_stock(
     if allow_partial:
         from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
         asn = db.session.get(ASNBooking, booking.booking_header_id)
-        if asn is None or asn.status not in ('Approved','Not Delivered') or reallocate:
+        valid_states = ('Approved','New') if _reservation_capability is _EXCEL_RESERVATION else ('Approved','Not Delivered')
+        if asn is None or asn.status not in valid_states or reallocate:
             raise BookingValidationError('Incremental allocation requires an open ASN Booking.')
         active_source_ids = {int(line.inventory_allocation_id) for group in existing_rows if group.status == 'ACTIVE' for line in group.lines}
         if active_source_ids.intersection(source_id for source_id, _ in parsed):
@@ -1060,7 +1068,9 @@ def release_active_booking_allocation(*, booking: OperationsBooking, reason: str
     return allocations[0]
 
 def _cancel_single_booking(*, booking_id: int, reason, actor_id: int, _closure_capability=None) -> OperationsBooking:
-    reason_clean = _remarks(reason, label="Cancellation Reason")
+    from ..asn_booking.lifecycle import _EXCEL_CLOSURE, reason_value
+    reason_clean = (reason_value(reason, capability=_closure_capability) if _closure_capability is _EXCEL_CLOSURE
+                    else _remarks(reason, label="Cancellation Reason"))
     _lock_booking_po_context(booking_id)
     booking = db.session.execute(
         select(OperationsBooking).where(OperationsBooking.id == int(booking_id)).with_for_update().execution_options(populate_existing=True)
@@ -1075,7 +1085,7 @@ def _cancel_single_booking(*, booking_id: int, reason, actor_id: int, _closure_c
     if int(booking.delivered_coverage_qty or 0) or any(int(child.issued_qty or 0) for group in booking.batch_allocations for child in group.lines):
         from .delivery_progress import cancel_outstanding_booking
         return cancel_outstanding_booking(db.session.get(User, actor_id) if actor_id else None,
-            booking, reason_clean)
+            booking, reason_clean, _closure_capability=_closure_capability)
     from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
     is_asn = db.session.get(ASNBooking, booking.booking_header_id) is not None if booking.booking_header_id else False
     line = _load_locked_line(booking.operations_entry_id, require_open=False, require_descriptive_fields=not is_asn)

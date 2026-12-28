@@ -8,6 +8,7 @@ htmlcov/
 instance/
 *.xlsx
 # Approved application download assets are source files, not user exports.
+!/app/modules/asn_booking/assets/ASN_Booking_Template_0386.xlsx
 !/app/modules/invoices/assets/APEX_GEN2_Invoice_Upload_Template_Updated.xlsx
 !/app/modules/operations/assets/Sales_PO_38_Column_Template.xlsx
 !/app/modules/auto_allocation/assets/PO_Requirements.xlsx

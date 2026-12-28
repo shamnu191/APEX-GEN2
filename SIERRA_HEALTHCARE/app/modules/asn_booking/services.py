@@ -1,6 +1,5 @@
 from collections import defaultdict
 from datetime import date,datetime
-from hmac import compare_digest
 import re
 import unicodedata
 from sqlalchemy import select,func,tuple_
@@ -295,6 +294,9 @@ def resolve_lines(user, pairs, *, action='create'):
 def validate_rows(user,rows,*,lock=False,action='create'):
     require_action(user, action)
     if not isinstance(rows,list) or not 1<=len(rows)<=5000:raise ValueError('Provide between 1 and 5,000 ASN lines.')
+    if action=='upload':
+        from .excel_import import validate
+        return validate(user,rows,lock=lock)
     groups={};seen=set();results=[];resolved=[];references=set();group_errors=defaultdict(list)
     resolved_pairs=resolve_lines(user, [(row.get('po_number'),row.get('line_number'))
         for row in rows if isinstance(row,dict)], action=action)
@@ -319,19 +321,13 @@ def validate_rows(user,rows,*,lock=False,action='create'):
             except ValueError:raise ValueError('Initial ASN status must be New or Approved.') from None
             if state not in INITIAL_STATUSES:raise ValueError('Initial ASN status must be New or Approved.')
             if state=='Approved':require_action(user,'status')
-            if action=='upload' and asn in existing_by_number:
-                # An unchanged recorded date is not rescheduled by a metadata
-                # correction. Preserve same-day/historical date facts exactly.
-                from apex_runtime.business_dates import parse
-                when=parse(row.get('delivery_date'),'Delivery Date',True)
-            else:
-                from .lifecycle import approval_date
-                when=approval_date(state,row.get('delivery_date'))
+            from .lifecycle import approval_date
+            when=approval_date(state,row.get('delivery_date'))
             line=resolved_pairs[(str(row.get('po_number') or '').strip(),str(row.get('line_number') or '').strip())]
             if isinstance(line,str):raise ValueError(line)
             qty=whole(row.get('quantity'),'Booked Quantity')
             key=(asn,line.id)
-            if key in seen and (action!='upload' or not (row.get('batch') or by_key[key].get('_batch'))):raise ValueError('Duplicate ASN Number / PO Line entry detected.')
+            if key in seen:raise ValueError('Duplicate ASN Number / PO Line entry detected.')
             group=groups.setdefault(asn,{'asn_number':asn,'proforma_number':proforma,'status':state,'delivery_date':when.isoformat() if when else None,'lines':[],'_rows':[],'_action':'create'})
             if proforma and group['proforma_number'] and proforma!=group['proforma_number']:
                 message=f'Conflicting Proforma Numbers for ASN {asn}. Nonblank values for the same ASN must agree.'
@@ -345,65 +341,16 @@ def validate_rows(user,rows,*,lock=False,action='create'):
                 by_key[key]=dict(operations_entry_id=line.id,booked_qty=0,remarks=asn,delivery_date=group['delivery_date'])
                 group['lines'].append(by_key[key])
             by_key[key]['booked_qty']+=qty
-            if action=='upload':
-                if row.get('batch'):by_key[key]['_batch']=True
-                row.update(_po_line=line.id,_qty=qty)
             group['_rows'].append(row)
             resolved.append(line.id);results.append({'row':index,'_line_id':line.id,'ok':True,'message':'Ready','action':'create','asn_number':asn,'proforma_number':proforma,'po_number':line.order.external_po_number,'line_number':line.line_number,'item':line.item.item_name,'area':line.area,'quantity':qty})
         except (ValueError,PermissionError,canonical.BookingValidationError) as exc:
             results.append({'row':index,'asn_number':asn or (str(row.get('asn_number') or '') if isinstance(row,dict) else ''),
                 'proforma_number':str(row.get('proforma_number') or '') if isinstance(row,dict) else '', 'ok':False,'message':str(exc)})
 
-    for child in by_key.values():child.pop('_batch',None)
-    from . import batch_upload
-    # Existing uploads can replay their exact canonical child set, or explicitly
-    # correct only the Proforma reference. Quantities, dates and statuses never
-    # change through this path, and existing commitments are not booked again.
-    from .editor import snapshot
-    for asn,group in sorted(groups.items(),key=lambda pair:(existing_by_number[pair[0]].id if pair[0] in existing_by_number else 0,pair[0])):
-        existing=existing_by_number.get(asn)
-        if existing is None:
-            if action=='upload' and not lock:
-                for raw in group['_rows']:raw.update(_expected_asn_id=None,_expected_asn_snapshot=None)
-            continue
-        try:
-            if action!='upload':raise ValueError('ASN Number already exists. Use its authorized Update action or Excel preview; no duplicate booking was created.')
-            existing=get_header(user,existing.id,manage=True,lock=lock)
-            if lock:
-                from .lifecycle import locked_bookings
-                locked_bookings(existing.id)
-            bookings=visible_bookings(user,existing.id,fresh=lock)
-            batch_upload.check_existing(existing, group["_rows"], bookings)
-            actual=sorted((b.operations_entry_id,int(b.booked_qty),b.delivery_date.isoformat() if b.delivery_date else None) for b in bookings)
-            wanted=sorted((line['operations_entry_id'],line['booked_qty'],line['delivery_date']) for line in group['lines'])
-            if actual!=wanted or existing.status!=group['status']:
-                raise ValueError('This ASN already exists with different PO lines, booked quantities, status or Delivery Date. Preserve its saved records and use the authorized ASN Update workflow.')
-            # Empty cells and old workbooks preserve a recorded header reference.
-            group['proforma_number']=group['proforma_number'] or existing.proforma_number
-            changed=existing.proforma_number!=group['proforma_number']
-            if changed and not can_update_proforma(existing,bookings):
-                raise ValueError('This ASN is closed or has issued stock. Its Proforma Number cannot be overwritten by an upload.')
-            current=snapshot(existing,bookings)
-            if changed and lock:
-                if any(str(raw.get('_expected_asn_id'))!=str(existing.id)
-                       or not isinstance(raw.get('_expected_asn_snapshot'),str)
-                       or not compare_digest(raw['_expected_asn_snapshot'],current) for raw in group['_rows']):
-                    raise ValueError('This ASN changed after the upload preview. Upload and review its current Proforma Number and bookings again.')
-            if not lock:
-                for raw in group['_rows']:raw.update(_expected_asn_id=str(existing.id),_expected_asn_snapshot=current)
-            group.update(_existing_id=existing.id,_action='update_proforma' if changed else 'unchanged',_previous_proforma_number=existing.proforma_number)
-            for result in results:
-                if result.get('asn_number')==asn and result['ok']:
-                    result.update(action=group['_action'],asn_id=str(existing.id),previous_proforma_number=existing.proforma_number,
-                        message=(f"Update Proforma Number: {existing.proforma_number or 'Not recorded'} → {group['proforma_number']}. Existing booking quantities are unchanged." if changed else 'Already recorded — unchanged; no duplicate booking.'))
-        except (ValueError,PermissionError,canonical.BookingValidationError) as exc:
-            group_errors[asn].append(str(exc))
-
+    for asn in groups.keys() & existing_by_number.keys():
+        group_errors[asn].append('ASN Number already exists. Use the authorized Update action or Excel preview.')
     if lock and resolved:
         list(db.session.scalars(select(OperationsOrderLine).where(OperationsOrderLine.id.in_(sorted(set(resolved)))).order_by(OperationsOrderLine.id).with_for_update()))
-    if action=='upload':
-        batch_upload.validate(user,groups,results,[(r,resolved_pairs.get((str(r.get('po_number') or '').strip(),
-            str(r.get('line_number') or '').strip()))) if isinstance(r,dict) else ({},None) for r in rows],group_errors,lock)
     requested=defaultdict(int)
     for group in groups.values():
         if group.get('_existing_id') is None:
@@ -439,25 +386,21 @@ def create_asns(user,payload,*,imported=False):
     ids=[];created=updated=unchanged=0
     for group in groups.values():
         if group.get('_existing_id') is not None:
-            row=db.session.get(ASNBooking,group['_existing_id'])
-            if group['_action']=='update_proforma':
-                before={'proforma_number':row.proforma_number}
-                row.proforma_number=group['proforma_number']
-                audit(user,row,'proforma_updated',before,{'proforma_number':row.proforma_number,'imported':True,
-                    'preserved_po_line_ids':[str(line['operations_entry_id']) for line in group['lines']]})
+            from .excel_import import apply_update
+            if group['_action']=='update':
+                apply_update(user,group)
                 updated+=1
-            else:unchanged+=1
-            ids.append(str(row.id));continue
+            else:
+                unchanged+=1
+            ids.append(str(group['_existing_id']))
+            continue
         first=db.session.get(OperationsOrderLine,group['lines'][0]['operations_entry_id'])
         bookings=canonical.create_bookings_bulk(po_number=first.order.external_po_number,remarks='ASN '+group['asn_number'],lines=group['lines'],actor_id=user.id,allow_mixed_po=True,asn_action='upload' if imported else 'create')
         row=ASNBooking(id=bookings[0].booking_header_id,asn_number=group['asn_number'],proforma_number=group['proforma_number'],status=group['status'])
-        if group.get('_plan'):
-            import json
-            row.batch_instructions=json.dumps(group['_plan'])
         db.session.add(row);db.session.flush()
         if group.get('_plan'):
             from .batch_upload import reserve
-            reserve(user,row,bookings)
+            reserve(user,row,bookings,plan=group['_plan'])
         audit(user,row,'created',None,{'status':row.status,'proforma_number':row.proforma_number,'date':group['delivery_date'],'lines':group['lines'],'imported':imported,
             'batch_instructions':group.get('_plan',[]),'creation_method':'EXCEL_UPLOAD' if imported else 'MANUAL_ENTRY',
             'created_by_user_id':str(user.id),'created_by_name':user.username,

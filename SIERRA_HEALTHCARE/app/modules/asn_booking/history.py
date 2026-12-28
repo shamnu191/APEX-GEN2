@@ -29,7 +29,8 @@ def status_history(asn,*,user,after_id=None,limit=None):
         or_(AuditEvent.action.in_(('asn_status','asn_reopened')),
             and_(AuditEvent.action=='asn_created',
                  AuditEvent.event_metadata['after']['status'].astext.in_(UNSUCCESSFUL))),
-        reason.is_not(None)).order_by(AuditEvent.id))
+        or_(reason.is_not(None),AuditEvent.event_metadata['after']['excel_import'].astext=='true'))
+        .order_by(AuditEvent.id))
     # Carry the preceding event across the page boundary for de-duplication.
     if after_id is not None:statement=statement.where(AuditEvent.id>=after_id)
     if limit is not None:statement=statement.limit(limit + int(after_id is not None))
@@ -39,6 +40,8 @@ def status_history(asn,*,user,after_id=None,limit=None):
         has_reason = after.get('status') == 'Cancelled' and bool(recorded_reason(after.get('reason'), asn.asn_number))
         if e.id == after_id:continue
         reason=after.get('reason') or after.get('system_description')
+        if not reason and after.get('excel_import'):
+            reason='—'
         if not reason:continue
         # Reopening clears the live cancellation field. Older cancellations
         # may survive only in this immutable snapshot. Never expose a sibling

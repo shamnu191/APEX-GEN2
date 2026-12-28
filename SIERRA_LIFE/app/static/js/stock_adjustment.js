@@ -3,6 +3,79 @@
   // Only an authorized, committed event can trigger this refresh. It never
   // touches an in-progress proposal or silently resubmits a stale decision.
   const panel = document.getElementById('inventory-stock-adjustment');
+    // Only the query and viewport travel with this APEX tab visit. Server
+    // authorization and filters still run on each return to All requests.
+    function adjustmentNavigation(panel){
+      if(panel.querySelector('#sa-back-list')?.dataset.navigationBound)return;
+      const register=panel.dataset.view==='register';
+      const back=panel.querySelector('#sa-back-list');
+      const bulk=panel.querySelector('#sa-bulk-back');
+      const key='list-visit-stock-adjustment',store=window.ApexWorkspaceStorage?.session;
+      const query=source=>{
+        const data=new URLSearchParams(source),saved=new URLSearchParams();
+        for(const k of ['q','status','page','action_required'])if(data.has(k))saved.set(k,data.get(k));
+        return saved.toString();
+      };
+      const scroller=()=>panel.querySelector('#sa-register.wf-table')?.parentElement;
+      let remembered;
+      try{remembered=JSON.parse(store?.getItem(key)||'null')}catch{}
+      const valid=remembered&&Date.now()-remembered.at<86400000;
+      if(register){
+        const params=query(location.search);
+        if(valid&&remembered.restore&&remembered.params===params){
+          let restored=false;
+          const restore=()=>{
+            if(restored||!active()||!main.clientHeight)return;
+            // A phone table grows when its compact rows are laid out.
+            // Apply early, then settle once the target is physically reachable.
+            main.scrollTop=remembered.top;
+            panel.scrollTop=remembered.inner;
+            const t=scroller();
+            if(t){t.scrollTop=remembered.list;t.scrollLeft=remembered.left}
+            window.scrollTo(0,remembered.window);
+            if(main.scrollTop+1<remembered.top&&document.readyState!=='complete')return;
+            restored=true;
+            window.removeEventListener('apex:tab-activity',afterLayout);
+            window.removeEventListener('apex:layout',afterLayout);
+            try{store.removeItem(key)}catch{}
+          };
+          const afterLayout=()=>requestAnimationFrame(restore);
+          window.addEventListener('apex:tab-activity',afterLayout);
+          window.addEventListener('apex:layout',afterLayout);
+          window.addEventListener('load',afterLayout,{once:true});
+          afterLayout();
+        }
+        panel.addEventListener('click',e=>{
+          if(!active()||!e.target.closest('#sa-new,table#sa-register a[href]')||e.ctrlKey||e.metaKey)return;
+          const t=scroller();
+          try{store.setItem(key,JSON.stringify({at:Date.now(),params,top:main.scrollTop,inner:panel.scrollTop,
+            list:t?.scrollTop||0,left:t?.scrollLeft||0,window:window.scrollY}))}catch{}
+        },true);
+      }
+      if(back){
+        const url=new URL(back.href);
+        if(valid)url.search=query(remembered.params);
+        else if(location.search.includes('action_required='))url.searchParams.set('action_required','stock_adjustment.approval');
+        back.href=url.href;back.dataset.navigationBound='1';
+        back.addEventListener('click',e=>{
+          if(!active()||e.ctrlKey||e.metaKey||e.shiftKey)return;
+          if(valid)try{store.setItem(key,JSON.stringify({...remembered,restore:true}))}catch{}
+          // The shared navigation guard checks real edits, including reverted
+          // fields. Use the same guard on platforms without Navigation API.
+          if(window.ApexJumpNavigate){
+            e.preventDefault();e.stopPropagation();
+            window.ApexJumpNavigate(back.href,()=>active()&&back.isConnected);
+          }
+        });
+      }
+      if(bulk)bulk.addEventListener('click',()=>{
+        const cancel=panel.querySelector('#sa-bulk-cancel');
+        if(cancel&&!cancel.disabled)panel.querySelector('#sa-bulk').close();
+      });
+    }
+    const main=document.getElementById('apexMainContent')||document.documentElement;
+    const active=()=>window.ApexTabActivity?.active!==false;
+    if(panel)adjustmentNavigation(panel);
   if (panel && ['detail','register'].includes(panel.dataset.view)) {
     let pending;
     window.addEventListener('apex:tab-activity', e => {
@@ -25,6 +98,7 @@
         if (panel.dataset.request) {
           if (next.dataset.request !== panel.dataset.request) return;
           panel.replaceChildren(...next.childNodes);
+          adjustmentNavigation(panel);
         } else {
           for (const selector of ['#sa-register.wf-table', 'nav[aria-label="Results"]']) {
             const old = panel.querySelector(selector);

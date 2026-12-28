@@ -67,13 +67,15 @@ def request_delivery_progress(row, bookings=None):
             'complete': bool(rows) and all(r['outstanding_qty'] == 0 and r['physical_outstanding_qty'] == 0 for r in rows)}
 
 
-def cancel_outstanding_booking(user, booking, remarks, action_kind='operations_booking_cancelled'):
+def cancel_outstanding_booking(user, booking, remarks, action_kind='operations_booking_cancelled', *, _closure_capability=None):
     """Internal lifecycle mutation; caller owns authorization and outer transaction."""
     from .models import OperationsBooking, OperationsOrderLine
     from .booking_services import _lock_booking_po_context, release_active_booking_allocation, BookingValidationError
     from .booking_quantities import release_booking
-    reason = ' '.join(str(remarks or '').split())
-    if not reason:
+    from ..asn_booking.lifecycle import _EXCEL_CLOSURE, reason_value
+    reason = (reason_value(remarks, capability=_closure_capability) if _closure_capability is _EXCEL_CLOSURE
+              else ' '.join(str(remarks or '').split()))
+    if not reason and _closure_capability is not _EXCEL_CLOSURE:
         raise BookingValidationError('A reason is required to release outstanding delivery quantities.')
     _lock_booking_po_context(booking.id)
     booking = db.session.scalar(select(OperationsBooking).where(OperationsBooking.id == booking.id)

@@ -38,6 +38,8 @@ def line_remarks(original_remarks, status, closure_information, cancellation_rea
     if status not in LABELS:
         return note
     closure = closure_information or {}
+    if closure.get('final_status')==status and closure.get('reason')=='—':
+        return note or '—'
     reason = recorded_reason(closure.get('reason'), asn_number) if closure.get('final_status') == status else ''
     if not reason and status == 'Cancelled':
         reason = recorded_reason(cancellation_reason, asn_number)
@@ -73,7 +75,9 @@ def closure_rows(headers):
     transition = and_(event.action == 'asn_status',
                       func.coalesce(meta['before']['status'].astext, '') != headers.c.status)
     return (select(event.entity_id.label('asn_id'),
-                   meta['after']['reason'].astext.label('reason'))
+                   case((and_(meta['after']['excel_import'].astext=='true',
+                              meta['after']['reason'].astext==''),'—'),
+                        else_=meta['after']['reason'].astext).label('reason'))
             .select_from(event).join(headers, headers.c.id == event.entity_id)
             .where(headers.c.status.in_(UNSUCCESSFUL), event.entity_type == 'asn_booking',
                    event.action.in_(('asn_status', 'asn_created')),

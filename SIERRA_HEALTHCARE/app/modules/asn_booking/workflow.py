@@ -61,6 +61,7 @@ def _event(asn_id, *conditions, newest=True):
     return db.session.execute(select(A.id, A.created_at, User.username, reason.label('reason'),
         A.event_metadata['after']['system_generated'].astext.label('system_generated'),
         A.event_metadata['after']['reason'].astext.label('raw_reason'),
+        A.event_metadata['after']['excel_import'].astext.label('excel_import'),
         A.event_metadata['after']['system_description'].astext.label('description'))
         .outerjoin(User, User.id == A.actor_id)
         .where(A.entity_type == 'asn_booking', A.entity_id == asn_id, *conditions)
@@ -175,7 +176,7 @@ def project(provider, identity, *, detail_key=None, page=1):
             state='cancelled' if status == 'Cancelled' else 'rejected' if status == 'Rejected' else 'review',
             at=to_business_tz(closure.created_at).strftime('%d %b %Y') if closure else '—',
             actor=(closure.username or ('System' if closure.system_generated == 'true' else '—')) if closure else '—',
-            reason=(closure.raw_reason if closure else None) or NO_REASON))
+            reason=(closure.raw_reason if closure else None) or ('—' if closure and closure.excel_import=='true' else NO_REASON)))
     reopened = _event(identity, A.action.in_(('asn_status', 'asn_reopened')),
         A.event_metadata['before']['status'].astext.in_(('Cancelled', 'Rejected', 'Not Delivered')),
         A.event_metadata['after']['status'].astext.in_(('New', 'Approved')),

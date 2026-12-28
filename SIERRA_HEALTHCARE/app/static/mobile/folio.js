@@ -481,7 +481,8 @@ function lines(v,d){
     const line=po?esc(r.line):String(r.ordinal).padStart(3,'0');
     const state=!po?(r.line?'PO line '+esc(r.line):''):r.cancelled?'Cancelled':Number(r.requested)?
       fmt(r.requested)+' requested':Number(r.remaining)>0?fmt(r.remaining)+' left':'Complete';
-    const bits=join([r.pack&&esc(r.pack),po?esc(r.code):batches.length?'Batch '+esc(batches.join(', ')):esc(r.code),
+    const bits=join([r.pack&&esc(r.pack),po||!life||!batches.length?esc(r.code):'',
+      !po&&!life?'NUPCO Trade Code '+esc(r.trade||'—'):'',!po&&batches.length?'Batch '+esc(batches.join(', ')):'',
       po&&r.due?'Due '+formatDate(r.due):'',(d.all.units.length>1||!d.money)&&r.unit?esc(r.unit):'']);
     const stateClass=po?(Number(r.requested)?' requested':state==='Complete'?' done':''):'';
     const metadata='<span class="lineBits"><span class="lineNo">'+line+'</span><span class="pack">'+bits+
@@ -820,7 +821,7 @@ function linePage(v,d,r,i){
   const controls='<div class="sideTools">'+button('previousItem',ico('chevron-left'),'miniCtl','Previous '+(po?'line':'item'),idx?'':'disabled')+
     button('nextItem',ico('chevron-right'),'miniCtl','Next '+(po?'line':'item'),idx+1<d.total?'':'disabled')+'</div>';
   headline((po?'Line ':'Item ')+(idx+1)+' of '+fmt(d.total),esc(d.ref),controls);
-  const start='<h2>'+join([esc(r.name),esc(r.pack)])+'</h2><small>'+join([esc(r.code),po?'Line '+esc(r.line):'',
+  const start='<h2>'+join([esc(r.name),esc(r.pack)])+'</h2><small>'+join([esc(r.code),!po&&!life?'NUPCO Trade Code '+esc(r.trade||'—'):'',po?'Line '+esc(r.line):'',
     r.due?'Due '+formatDate(r.due):''])+'</small>'+amounts(v,d,r);
   const h=v.history||{};
   if(po){

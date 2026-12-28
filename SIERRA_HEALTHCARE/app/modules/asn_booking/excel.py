@@ -2,28 +2,12 @@ from io import BytesIO
 from zipfile import ZipFile
 from datetime import date,datetime
 import re
-from apex_runtime.date_formats import EXCEL_DATE_FORMAT, DATE_INPUT_HELP
-from openpyxl.comments import Comment
-from openpyxl import Workbook,load_workbook
-from openpyxl.worksheet.datavalidation import DataValidation
-HEADERS=('PO Number','Line Number','Booked Quantity','ASN Number','Proforma Number','Delivery Date','ASN Status','Batch Number','MFG','EXP')
+from pathlib import Path
+from openpyxl import load_workbook
+HEADERS=('PO Number','Line Number','Booked Quantity','ASN Number','Proforma Number','Delivery Date','ASN Status','Batch Number','MFG','EXP','Status Change Reason')
 
 def template():
-    wb=Workbook();ws=wb.active;ws.title='ASN Booking';ws.append(HEADERS);ws.freeze_panes='A2';ws.auto_filter.ref='A1:J5001'
-    for col,width in zip('ABCDEFGHIJ',[25,20,22,28,28,20,22,26,19,19]):ws.column_dimensions[col].width=width
-    for row in ws.iter_rows(min_row=2,max_row=5001):
-        for c in row:c.number_format='@'
-        row[2].number_format='0';row[5].number_format=row[8].number_format=row[9].number_format=EXCEL_DATE_FORMAT
-    ws['H1'].comment=Comment('Optional. Repeat the ASN and line for each split. Enter only that batch quantity, for example B01 60 and B02 40.','APEX')
-    for key in ('I','J'):
-        ws[key+'1'].comment=Comment('Optional for an unambiguous lot. Supply the batch first. '+DATE_INPUT_HELP,'APEX')
-    ws['E1'].comment=Comment('Optional text reference. Preserve leading zeros. Nonblank values for the same ASN must agree. Blank updates preserve the saved reference.', 'APEX')
-    ws['F1'].comment=Comment('Optional for New. Approved requires a date strictly after today (Saudi time). ' + DATE_INPUT_HELP, 'APEX')
-    ws.column_dimensions['F'].number_format=EXCEL_DATE_FORMAT
-    dv=DataValidation(type='list',formula1='"New,Approved"',allow_blank=False);ws.add_data_validation(dv);dv.add('G2:G5001')
-    from openpyxl.styles import Font,PatternFill
-    for c in ws[1]:c.font=Font(bold=True,color='FFFFFF');c.fill=PatternFill('solid',fgColor='245677')
-    out=BytesIO();wb.save(out);return out.getvalue()
+    return (Path(__file__).with_name('assets')/'ASN_Booking_Template_0386.xlsx').read_bytes()
 
 def parse(content):
     if len(content)>5*1024*1024:raise ValueError('Upload an XLSX workbook no larger than 5 MB.')
@@ -37,12 +21,12 @@ def parse(content):
         ws=wb['ASN Booking'];iterator=ws.iter_rows()
         supplied=tuple(str(c.value or '').strip() for c in next(iterator,()))
         legacy=tuple(h for h in HEADERS[:7] if h!='Proforma Number')
-        if supplied not in (HEADERS,HEADERS[:7],legacy):raise ValueError('Use the ASN Booking template columns in their original order; Proforma Number is optional.')
-        keys={'PO Number':'po_number','Line Number':'line_number','Booked Quantity':'quantity','ASN Number':'asn_number','Proforma Number':'proforma_number','Delivery Date':'delivery_date','ASN Status':'status','Batch Number':'batch','MFG':'mfg','EXP':'exp'}
+        if supplied not in (HEADERS,HEADERS[:10],HEADERS[:7],legacy):raise ValueError('Use the ASN Booking template columns in their original order; Proforma Number is optional.')
+        keys={'PO Number':'po_number','Line Number':'line_number','Booked Quantity':'quantity','ASN Number':'asn_number','Proforma Number':'proforma_number','Delivery Date':'delivery_date','ASN Status':'status','Batch Number':'batch','MFG':'mfg','EXP':'exp','Status Change Reason':'reason'}
         reference_columns={i for i,h in enumerate(supplied) if h in ('PO Number','Line Number','ASN Number','Proforma Number','Batch Number')}
         result=[]
         for number,row in enumerate(iterator,2):
-            if all(c.value is None for c in row):continue
+            if all(c.value is None or not str(c.value).strip() for c in row):continue
             if len(result)>=5000:raise ValueError('Maximum 5,000 data rows per import.')
             if any(c.data_type=='f' for c in row):raise ValueError(f'Row {number}: formulas are not supported. Paste values.')
             values=[]

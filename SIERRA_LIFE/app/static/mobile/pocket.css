@@ -490,7 +490,6 @@ html:is([data-apex-layout=phone],[data-apex-layout=tablet]) #apexMainContent .sc
   & a[data-aurora-submodule] .aurora-submodule-copy small{display:none!important}
   & a[data-aurora-submodule] .aurora-submodule-open{position:absolute;top:14px;inset-inline-end:12px;font-size:0!important;padding:0!important}
   & a[data-aurora-submodule] .aurora-submodule-open span{font-size:17px!important;color:var(--am-accent)}
-  & #inventory-stock-adjustment a#sa-register{display:none!important}
   & #inventory-stock-adjustment :is(#sa-back-list,#sa-bulk-back):not([hidden]){
     display:inline-flex!important;align-self:flex-start;justify-self:start;width:auto!important;min-height:44px;
     margin-bottom:5px;gap:8px;color:var(--am-accent)!important;background:var(--am-tint)!important

@@ -540,10 +540,13 @@ def reconcile_pending_batch(*, workspace=None, source_limit=100, user_limit=1, i
         if workspace=='life':
             predicate=or_(predicate,func.coalesce(User.notification_actions_cursor['life_0337'].astext,'')!='done')
         # Lock users before the projection lock. An in-flight permission change
-        # owns its User row first too; SKIP LOCKED avoids lock-order inversions.
+        # owns its User row first too. Only non-key checkpoint fields change.
+        # FOR NO KEY UPDATE still excludes a second writer, while allowing
+        # an in-flight ASN notification to verify its recipient FK (KEY SHARE)
+        # before releasing the projection lock this job is waiting for.
         users = session.scalars(select(User).options(lazyload('*')).where(predicate)
             .order_by(User.notification_actions_reconciled_at.is_not(None), User.id)
-            .limit(user_limit).with_for_update(skip_locked=True)).all()
+            .limit(user_limit).with_for_update(key_share=True,skip_locked=True)).all()
         if users:
             session.execute(text('SELECT pg_advisory_xact_lock(250055, 1)'))
         for user in users:

@@ -145,10 +145,20 @@ def remaining_qty_expression(*, invoiced=0, booked=0, held=0, doe=0, historical=
     return balance if historical else case((line.is_cancelled.is_(True), 0), else_=balance)
 
 
-def bookable_qty_expression(*, invoiced=0, historical_invoiced=0, **kwargs):
+def value_issued_totals(line_ids):
+    # Set-based equivalent of _value_issued for the PO selector.
+    b = OperationsBooking
+    return select(b.operations_entry_id.label('line_id'),
+        func.sum(case((b.status=='DELIVERED',b.booked_qty),else_=b.delivered_coverage_qty)).label('qty')
+    ).where(b.operations_entry_id.in_(line_ids),b.source_delivery_request_line_id.in_(_value_lines()),
+            b.status!='RETURNED').group_by(b.operations_entry_id)
+
+
+def bookable_qty_expression(*, invoiced=0, historical_invoiced=0, value_issued=None, **kwargs):
     """Protect committed physical issues pending invoicing at every fulfilment entry point."""
     line = OperationsOrderLine
-    uninvoiced = func.greatest(0, func.coalesce(line.delivered, 0) - _value_issued()
+    issues = _value_issued() if value_issued is None else func.coalesce(value_issued,0)
+    uninvoiced = func.greatest(0, func.coalesce(line.delivered, 0) - issues
         - func.coalesce(line.opening_delivered_qty, 0)
         - func.coalesce(invoiced, 0) + func.coalesce(historical_invoiced, 0))
     return remaining_qty_expression(invoiced=invoiced, **kwargs) - uninvoiced

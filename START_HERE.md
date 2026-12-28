@@ -1,3 +1,7 @@
+# APEX GEN2 0386 · ASN Excel, stock adjustments, invoice items and delivery search
+
+See the [0386 release notes](docs/RELEASE_0386.md). Use the existing paired databases and the current DigitalOcean PRE_DEPLOY and readiness sequence. There is no schema change. Reopen the ASN upload screen after deployment to use the new template and preview.
+
 # APEX GEN2 0385 · Mobile invoice tabs, stock adjustments and module grid
 
 Read the [0385 release notes](docs/RELEASE_0385.md). Keep the existing DigitalOcean App Spec, PRE_DEPLOY sequence and database pair. This release has no database revision.

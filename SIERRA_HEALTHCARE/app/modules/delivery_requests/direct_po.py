@@ -33,13 +33,16 @@ def resolve_sales_po(po_id, user):
     return lines[0].order, lines, is_celiac
 
 
-def request_line_projection(lines, user):
+def request_line_projection(lines, user, *, snapshots=None):
+    if not lines:
+        return []
     from SIERRA_HEALTHCARE.app.modules.inventory.availability import available_by_item_statement
-    stock = {int(row.item_id):int(row.available_qty or 0) for row in db.session.execute(
-        available_by_item_statement({line.item_id for line in lines if line.item_id}))}
-    states = {row.operations_entry_id:row for row in delivery_line_availability(lines)}
-    links = active_request_links_by_entry([line.id for line in lines], user)
     show_stock = can_view_request_stock(user)
+    items = {line.item_id for line in lines if line.item_id}
+    stock = {int(row.item_id):int(row.available_qty or 0) for row in db.session.execute(
+        available_by_item_statement(items))} if show_stock and items else {}
+    states = {row.operations_entry_id:row for row in delivery_line_availability(lines,snapshots=snapshots)}
+    links = active_request_links_by_entry([line.id for line in lines], user)
     results = []
     for line in lines:
         state = states.get(line.id)
