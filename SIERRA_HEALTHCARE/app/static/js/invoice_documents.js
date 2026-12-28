@@ -59,10 +59,15 @@
     const choice=p.invoice.gr_status?.toLowerCase();
     const slot=p.slots?.find(s=>s.choice===choice);
     if(slot?.required&&!slot.file)host.append(el('span','iv-doc-pending',choice.toUpperCase()+' required for Confirm documents'));
-    if(!slot?.upload||slot.file||p.invoice.fully_cancelled||p.read)return;
+    if(!slot?.upload||slot.file||p.invoice.fully_cancelled||p.read){
+      if(p.node.closest('.folioInvoice')&&slot?.enabled&&!slot.file&&!slot.configured&&!p.read)
+        host.append(el('span','iv-doc-pending',choice.toUpperCase()+' · Storage destination not configured'));
+      return;
+    }
     const b=button(p,'Add','Add Attachment',()=>{
       if(!p.saving && p.slots.includes(slot))return p.api.manage(choice,p.life.signal);
     },'btn btn-secondary btn-small iv-attach');
+    if(p.node.closest('.folioInvoice'))b.textContent='Upload '+choice.toUpperCase();
     b.id='invoiceAddAttachment';b.disabled=Boolean(p.saving);
     b.title='Attach '+choice.toUpperCase()+' to '+p.invoice.invoice_number;
     host.append(b);
@@ -167,7 +172,7 @@
     if(!current||current.id!==String(invoice.id))return;
     const changed=current.invoice.gr_status!==invoice.gr_status;
     current.invoice=invoice;
-    if(changed)void refresh(current);
+    if(changed||current.node.closest('.folioInvoice'))void refresh(current);
     else offer(current);
   }
   document.addEventListener('apex:document-change',event=>{

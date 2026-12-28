@@ -468,3 +468,33 @@ html:is([data-apex-layout=phone],[data-apex-layout=tablet]) #apexMainContent .sc
   & .am-lot-readout[data-card-kind=reference] {order:-1}
 }
 }}
+/* Compact Aurora hubs use the original authorized links and search state. */
+@media screen {
+ html:is([data-apex-layout=phone],[data-apex-layout=tablet]) #apexMainContent {
+  & .aurora-hub-page .aurora-submodule-grid:has([data-aurora-submodule]){
+    display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    gap:clamp(9px,2.6vw,16px)!important;align-items:stretch!important;min-width:0!important
+  }
+  & .aurora-hub-page a[data-aurora-submodule]:not([hidden]){
+    display:flex!important;flex-direction:column!important;align-items:flex-start!important;
+    grid-column:auto!important;justify-content:flex-start!important;min-width:0!important;
+    height:auto!important;min-height:112px!important;width:100%!important;box-sizing:border-box;
+    gap:14px!important;padding:clamp(11px,3.2vw,18px)!important;position:relative
+  }
+  & a[data-aurora-submodule] .aurora-submodule-icon{width:38px!important;height:38px!important;flex:0 0 38px!important}
+  & a[data-aurora-submodule] .aurora-submodule-copy{display:block!important;min-width:0!important;width:100%!important}
+  & a[data-aurora-submodule] .aurora-submodule-copy strong{
+    display:block!important;white-space:normal!important;overflow-wrap:anywhere;overflow:visible!important;
+    font-size:clamp(14px,3.85vw,17px)!important;line-height:1.32!important;letter-spacing:-.015em;text-wrap:balance
+  }
+  & a[data-aurora-submodule] .aurora-submodule-copy small{display:none!important}
+  & a[data-aurora-submodule] .aurora-submodule-open{position:absolute;top:14px;inset-inline-end:12px;font-size:0!important;padding:0!important}
+  & a[data-aurora-submodule] .aurora-submodule-open span{font-size:17px!important;color:var(--am-accent)}
+  & #inventory-stock-adjustment a#sa-register{display:none!important}
+  & #inventory-stock-adjustment :is(#sa-back-list,#sa-bulk-back):not([hidden]){
+    display:inline-flex!important;align-self:flex-start;justify-self:start;width:auto!important;min-height:44px;
+    margin-bottom:5px;gap:8px;color:var(--am-accent)!important;background:var(--am-tint)!important
+  }
+  & #sa-bulk:has(#sa-bulk-cancel:disabled) #sa-bulk-back{opacity:.45;pointer-events:none}
+ }
+}

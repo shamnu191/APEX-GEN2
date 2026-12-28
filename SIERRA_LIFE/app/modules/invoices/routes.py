@@ -102,6 +102,9 @@ def _invoice_summary(invoice: Invoice, lines: list, *, include_money: bool) -> d
 @login_required
 @invoices_view_required
 def list_invoices():
+    if request.args.get("_folio") == "invoice_activity" and request.endpoint == 'invoices.list_invoices':
+        from apex_runtime.mobile_documents import life_invoice_activity, identity
+        return life_invoice_activity(identity('selected_invoice'), identity('cursor'))
     if request.args.get("_folio") == "invoice" and request.endpoint=='invoices.list_invoices':
         from apex_runtime.mobile_documents import invoice_view, identity
         return jsonify(invoice_view('life',identity('selected_invoice'))),200,{'Cache-Control':'private, no-store'}

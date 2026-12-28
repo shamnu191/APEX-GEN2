@@ -292,7 +292,7 @@
     // These registers now have a dedicated mobile view. Keep the original
     // workspace available for its forms and as a no-network fallback.
     const kind=document.querySelector('[data-record-preview="po_id"]')?'order':
-      document.querySelector('[data-record-preview="selected_invoice"],#invoiceWorkspace #invoiceDetail')?'invoice':
+      document.querySelector('[data-record-preview="selected_invoice"],#invoiceWorkspace #invoiceDetail,#invoiceDetailPage[data-folio-invoice]')?'invoice':
       document.querySelector('[data-kind="summary"][data-module="Inventory"]')?'summary':
       document.querySelector('[data-kind="inventory"][data-module="Inventory"]')?'stock':null;
     let target=kind;

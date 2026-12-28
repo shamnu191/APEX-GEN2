@@ -531,9 +531,11 @@ def save_invoice_groups(*, groups: list[dict], actor_user, bulk: bool = False) -
 
 
 def update_invoice_header(*, invoice_id: int, actor_id: int, payload: dict) -> Invoice:
-    invoice = db.session.execute(select(Invoice).where(Invoice.id == invoice_id).with_for_update()).scalar_one_or_none()
+    invoice = db.session.execute(select(Invoice).where(Invoice.id == invoice_id).with_for_update(of=Invoice)).scalar_one_or_none()
     if invoice is None:
         raise InvoiceValidationError("Invoice was not found.")
+    if 'header_version' in payload and payload['header_version'] != invoice.updated_at.isoformat():
+        raise InvoiceValidationError("This invoice changed. Review the current record before saving again.")
     if invoice.status != INVOICE_STATUS_ACTIVE:
         raise InvoiceValidationError("Cancelled Invoice is read-only.")
     try:

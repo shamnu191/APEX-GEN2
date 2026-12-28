@@ -283,6 +283,33 @@ def _batch_sources(line_ids):
     return union_all(direct,reassigned,planned).subquery('folio_positions')
 
 
+def life_invoice_activity(invoice_id, cursor):
+    """Only display invoice milestones. Keep internal audit details private."""
+    from SIERRA_LIFE.app.core.models import AuditEvent as A
+    from SIERRA_LIFE.app.core.timezone import to_business_tz
+    from SIERRA_LIFE.app.extensions import db
+    from SIERRA_LIFE.app.modules.invoices.models import InvoiceLine
+    from SIERRA_LIFE.app.modules.invoices.queries import visible_lines_statement
+
+    if not invoice_id:
+        abort(400)
+    lines = visible_lines_statement(current_user, [invoice_id]).with_only_columns(InvoiceLine.id).order_by(None)
+    if not db.session.scalar(select(lines.exists())):
+        abort(404)
+    rows = select(A.id, A.action, A.created_at).where(
+        A.entity_type == 'Invoice', A.entity_id == invoice_id, A.module == 'INVOICES',
+        A.action.in_(('INVOICE_CREATED', 'INVOICE_EDITED', 'INVOICE_CANCELLED')))
+    if cursor:
+        rows = rows.where(A.id < cursor)
+    events = db.session.execute(rows.order_by(A.id.desc()).limit(21)).all()
+    return jsonify(
+        ok=True, invoice_id=str(invoice_id),
+        history=[dict(action=e.action, created_display=to_business_tz(e.created_at).strftime('%d-%m-%Y %H:%M'))
+                 for e in events[:20]],
+        next_cursor=str(events[19].id) if len(events) > 20 else None,
+    ), 200, {'Cache-Control': 'private, no-store'}
+
+
 def invoice_view(space, invoice_id):
     life=space=='life'
     if not invoice_id or not 0<invoice_id<2**63:
@@ -299,6 +326,10 @@ def invoice_view(space, invoice_id):
         if inv is None:
             abort(404)
         money=not _load(space,'modules.invoices.routes')._money_hidden()
+        from SIERRA_LIFE.app.core.security import module_permissions
+        if inv.status == model.INVOICE_STATUS_ACTIVE and module_permissions(current_user, 'invoices').edit:
+            data['header_update'] = url_for('invoices.update_invoice_header', invoice_id=invoice_id)
+        data['header_version'] = inv.updated_at.isoformat()
         data.update(ref=inv.invoice_number,gr='GR' if inv.receipt else 'NO',
             payment='Paid' if inv.paid else 'Unpaid',status=inv.status,
             date=_day(_load(space,'core.timezone').to_business_tz(inv.created_at).date()),
@@ -307,6 +338,8 @@ def invoice_view(space, invoice_id):
         # line or an unrelated invoice to fill a missing receipt reference.
         data['receipt_info'] = dict(gr_number=inv.gr_number, sus=inv.sus_number,
             asn=inv.asn_number, paid_on=_day(inv.payment_date), remarks=inv.remarks,
+            history_url=url_for('invoices.list_invoices', selected_invoice=invoice_id, _folio='invoice_activity'),
+            updated=_day(_load(space,'core.timezone').to_business_tz(inv.updated_at).date()),
             created=_day(_load(space,'core.timezone').to_business_tz(inv.created_at).date()))
         stmt=select(F).where(F.id.in_(ids))
         from SIERRA_LIFE.app.modules.operations.models import OperationsOrderLine as LifeLine

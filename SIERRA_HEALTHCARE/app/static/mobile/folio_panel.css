@@ -406,3 +406,35 @@
 #folio .foldHead[aria-expanded=true]>[data-lucide]{transform:rotate(180deg)}
 #folio .buttons>:only-child{grid-column:1/-1;width:100%}
 #folio .valueBig strong{overflow-wrap:anywhere}
+/* One stable header for item, document and receipt. The tabs do not scroll
+   away with the table or the action form. */
+#folio .pageBar:has(.invoiceTabs){
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:7px 11px;
+  padding-block:8px 10px;border:0;min-width:0
+}
+#folio .pageBar:has(.invoiceTabs) .pageName{min-width:0;padding-inline-start:11px}
+#folio .pageBar:has(.invoiceTabs) h2{overflow-wrap:anywhere;letter-spacing:-.022em}
+#folio .pageBar:has(.invoiceTabs) .pageName small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.3}
+#folio .pageBar:has(.invoiceTabs) .pill{max-width:25cqw;overflow-wrap:anywhere}
+#folio .invoiceTabs{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  border-radius:15px;box-shadow:inset 0 0 0 1px var(--stroke);background:color-mix(in srgb,var(--paper) 58%,transparent);padding:4px;gap:4px}
+#folio .invoiceTab{width:100%;min-width:0;min-height:44px;padding:5px 6px;
+  border-radius:12px;text-align:center;text-wrap:balance;line-height:1.2;letter-spacing:-.012em;
+  font-size:clamp(12.5px,3.48cqw,14px);font-weight:640;color:var(--mid)}
+#folio .invoiceTab[aria-selected=true]{background:var(--paper);color:var(--green);box-shadow:0 2px 6px -3px var(--c15),0 0 0 1px color-mix(in srgb,var(--green) 24%,transparent)}
+#folio .invoiceHero .linkedPO{margin-top:9px;width:100%;min-height:44px}
+#folio .itemPager{padding:0 3px 9px}
+#folio .receiptValue strong{color:var(--green);font-size:16px}
+#folio slot[name=invoice-actions]{display:block;min-width:0}
+@media(max-height:510px){
+ #folio .pageBar:has(.invoiceTabs){padding-block:1px 5px;row-gap:1px}
+ #folio .invoiceTab{min-height:38px}
+ #folio .pageBar:has(.invoiceTabs) .pageName small{-webkit-line-clamp:1}
+}
+
+
+/* Keep scrollIntoView on slotted fields inside the scrolling panel. */
+#folio:has(.invoiceTabs){overflow:clip;grid-template-columns:minmax(0,1fr)}
+#folio:has(.invoiceTabs) #viewport{position:relative;min-width:0;isolation:isolate;overflow-anchor:none}
+#folio .invoiceTabs .invoiceTab{font-variant-numeric:normal}
+#folio .invoiceTabs .invoiceTab:active{background:var(--wash)}

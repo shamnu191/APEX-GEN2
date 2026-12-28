@@ -1,3 +1,7 @@
+# APEX GEN2 0385 · Mobile invoice tabs, stock adjustments and module grid
+
+Read the [0385 release notes](docs/RELEASE_0385.md). Keep the existing DigitalOcean App Spec, PRE_DEPLOY sequence and database pair. This release has no database revision.
+
 # APEX GEN2 0384 · Mobile invoices and Sales PO scrolling
 
 Start with the [0384 release notes](docs/RELEASE_0384.md). Keep the existing DigitalOcean App Spec, deployment checks and both database histories. This update has no schema changes.

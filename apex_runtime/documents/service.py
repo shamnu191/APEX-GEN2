@@ -69,6 +69,7 @@ REMOVAL_OWNERS = {
         'physical': ('warehouse_receipts.list_receipts', 'damage_reports.list_reports', 'damage_samples.index'),
     },
     'life': {
+        'invoices': ('invoices.list_invoices',),
         'work': ('factory.order_requests', 'factory.confirmed_orders'),
         'requirement': ('flow.materials',),
         'load': ('flow.shipping',),
