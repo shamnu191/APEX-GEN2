@@ -32,6 +32,7 @@
     input.accept=formats.map(x=>'.'+x).join(',');
     const choose=button(field==='signed'?'Upload Signed Copy':'Add Attachment',()=>input.click());choose.dataset.evAdd=field;
     box.append(input,choose,el('small',formats.join(', ').toUpperCase()+' · '+config.limit+' MB max'));
+    window.ApexFileDrop?.(choose,input);
     input.onchange=()=>{
       const file=input.files[0];input.value='';if(!file)return;
       if(!formats.includes(file.name.split('.').pop().toLowerCase())||file.size<1||file.size>config.limit*1048576){

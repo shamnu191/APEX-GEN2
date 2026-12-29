@@ -1,0 +1,40 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Hospital Return | APEX GEN2{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/expired_return.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/receiving0387.css') }}">
+<section class="er-page hr-page internal-detail-page" id="hrApp" data-api="{{url_for('hospital_return.index').rstrip('/')}}" data-today="{{today}}">
+ <header class="er-heading"><div><h1>New Hospital Return</h1><small>APEX assigns the return reference on confirmation.</small></div>
+  <a href="{{url_for('hospital_return.index')}}" class="btn btn-secondary">Back to Hospital Return</a>
+ </header>
+ <div id="receivingEdit">
+  <section class="panel er-grid">
+   <label>Hospital / facility<input id="returnHospital" required maxlength="200" placeholder="Facility name"></label>
+   <label>Area<select id="returnArea" required><option value="">Select area</option>{% for a in areas %}<option value="{{a.id}}">{{a.name}}</option>{% endfor %}</select></label>
+   <label>Return date<input id="returnDate" type="date" value="{{today}}" max="{{today}}" required></label>
+   <label>PO or original delivery reference (optional)<input id="returnRef" maxlength="120"></label>
+   <label>Remarks (optional)<textarea id="returnNotes" rows="2" maxlength="2000"></textarea></label>
+   {% if can_link %}<div><div class="er-actions"><label class="hr-grow">Transfer Out (optional)<input id="linkRef" maxlength="32" placeholder="Exact transfer reference"></label>
+    <button class="btn btn-secondary" type="button" id="linkAction" data-enter-managed="true">Link Transfer Out</button></div>
+    <small id="linkInfo">Link a transfer before entering its batches. Only the remaining returnable stock can be received.</small>
+   </div>{% endif %}
+  </section>
+  <div class="er-heading"><h2>Returned batches</h2><button class="btn btn-secondary" type="button" id="addBatch">+ Add Batch</button></div>
+  <div id="returnBatches"></div>
+  <div class="er-actions hr-submit"><button type="button" class="btn btn-primary" id="doReview" disabled>Review Return</button></div>
+ </div>
+ <section class="panel" id="receivingReview" hidden>
+  <div class="er-heading"><h2 tabindex="-1" id="reviewTitle">Review</h2><button class="btn btn-secondary" type="button" id="revise">Back to edit</button></div>
+  <div id="reviewContent"></div>
+  <div class="er-actions hr-submit">
+    {% if can_confirm is defined and not can_confirm %}<span>Confirmation access is required to post a hospital return.</span>{% else %}
+    <label hidden id="passwordWrap">Confirm with your current password<input type="password" autocomplete="current-password" id="returnPassword"></label>
+    <button class="btn btn-primary" type="button" id="postReviewed">{{'Confirm Return' if can_confirm is defined else 'Confirm Add to Expired'}}</button>
+    {% endif %}
+  </div>
+</section>
+<div id="receivingAlert" class="er-message is-error" role="alert" tabindex="-1" hidden></div>
+<script defer src="{{url_for('static',filename='js/receiving0387.js')}}"></script>
+</section>
+{% endblock %}

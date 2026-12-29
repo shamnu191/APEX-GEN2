@@ -1,0 +1,57 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Add to Expired | APEX GEN2{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/expired_return.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/receiving0387.css') }}">
+<section class="er-page hr-page internal-detail-page" id="expireApp" data-page-info-last data-api="{{url_for('expired_stock.index').rstrip('/')}}">
+ <header class="er-heading" data-page-info-part="expiry-entry">
+  <div class="info-title-row">
+  <div class="info-title-text"><h1>Add to Expired</h1><small>Choose stock to set aside for clearance. Physical on-hand stays unchanged until clearance.</small></div>
+  <div class="info-title-actions"><a href="{{url_for('expired_stock.index')}}" class="btn btn-secondary">Back to Expired Stock</a></div>
+  </div>
+ </header>
+  <form class="er-filters wf-fields" id="expireFilters" data-enter-managed="true" autocomplete="off">
+   <label>Item<input name="item" placeholder="Item name or code" maxlength="200"></label>
+   <label>Batch<input name="batch" placeholder="Batch number" maxlength="200"></label>
+   <label>MFG Date<input name="mfg" type="date"></label>
+   <label>EXP Date<input name="exp" type="date"></label>
+   <div class="expiry-percentage">
+    <label for="expireShelfLife">Remaining Shelf Life (%)</label>
+    <div class="expiry-percent-input">
+     <input id="expireShelfLife" name="shelf_life" inputmode="decimal" enterkeyhint="search"
+            aria-describedby="expireShelfHint expireShelfError" spellcheck="false">
+     <span aria-hidden="true">%</span>
+    </div>
+    <small id="expireShelfHint">Enter 30 for 30% or less remaining.</small>
+    <small id="expireShelfError" role="alert" hidden></small>
+   </div>
+   <div class="er-actions expiry-filter-actions">
+   <button class="btn btn-primary" data-enter-managed="true" type="submit">Search</button>
+   <button class="btn btn-secondary" type="button" id="clearExpire">Clear</button>
+   </div>
+  </form>
+ <div id="receivingEdit">
+  <section class="panel">
+   <div class="er-heading"><strong id="stockState" role="status">Enter filters or press Search to see available stock.</strong><span id="stockCount"></span></div>
+   <div id="expireStockRows"></div>
+   <div class="er-heading">
+    <div class="er-actions" id="stockPages" hidden><button id="prevPage" class="btn btn-secondary" type="button">Previous</button><span id="pageLabel"></span><button id="nextPage" class="btn btn-secondary" type="button">Next</button></div>
+    <button type="button" class="btn btn-primary" id="doReview" disabled>Review Selection</button>
+   </div>
+  </section>
+ </div>
+ <section class="panel" id="receivingReview" hidden>
+  <div class="er-heading"><h2 tabindex="-1" id="reviewTitle">Review</h2><button class="btn btn-secondary" type="button" id="revise">Back to edit</button></div>
+  <div id="reviewContent"></div>
+  <div class="er-actions hr-submit">
+    {% if can_confirm is defined and not can_confirm %}<span>Confirmation access is required to post a hospital return.</span>{% else %}
+    <label hidden id="passwordWrap">Confirm with your current password<input type="password" autocomplete="current-password" id="returnPassword"></label>
+    <button class="btn btn-primary" type="button" id="postReviewed">{{'Confirm Return' if can_confirm is defined else 'Confirm Add to Expired'}}</button>
+    {% endif %}
+  </div>
+</section>
+<div id="receivingAlert" class="er-message is-error" role="alert" tabindex="-1" hidden></div>
+<script defer src="{{url_for('static',filename='js/receiving0387.js')}}"></script>
+</section>
+{% endblock %}

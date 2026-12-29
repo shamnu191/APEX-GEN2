@@ -27,7 +27,7 @@
   const configured=document.querySelector('[data-smart-filter-url]');
   if((!pages.has(endpoint)&&!configured)||document.getElementById('invoiceWorkspace'))return;
   const filterSelector='form[method="get"] select[name],form[method="get"] input[list],[data-ops-column-filter-choice],select[data-ops-column-filter],select[data-booking-column-filter],select[data-aw-invoice-filter]';
-  const excluded=new Set(['sort','dir','direction','per_page','page','order','queue_order','qty_op','expiry_operator','schedule_range','delivery_range','date_range']);
+  const excluded=new Set(['sort','dir','direction','per_page','page','order','queue_order','qty_op','qty_metric','qty_compare','expiry_operator','schedule_range','delivery_range','date_range']);
   const keyFor=el=>el.dataset.queryParam||(el.dataset.opsColumnFilter?'cf_'+el.dataset.opsColumnFilter:'')||(el.dataset.bookingColumnFilter?'cf_'+el.dataset.bookingColumnFilter:'')||el.dataset.awInvoiceFilter||el.name;
   const controls=()=>[...document.querySelectorAll(filterSelector)].filter(el=>keyFor(el)&&!excluded.has(keyFor(el))&&!el.closest('.modal,dialog'));
   const isVisible=control=>{const disclosure=control.closest('details');return !control.closest('[hidden]')&&(!disclosure||disclosure.open)&&control.getClientRects().length>0;};

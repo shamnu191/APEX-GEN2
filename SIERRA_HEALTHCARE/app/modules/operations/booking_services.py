@@ -1031,7 +1031,7 @@ def allocate_booking_stock(
     return allocation
 
 
-def release_active_booking_allocation(*, booking: OperationsBooking, reason: str, actor_id: int, item_ids=None) -> OperationsBatchAllocation | None:
+def release_active_booking_allocation(*, booking: OperationsBooking, reason: str, actor_id: int, item_ids=None, _locked_groups=None) -> OperationsBatchAllocation | None:
     """Release ACTIVE physical groups atomically, optionally for selected Items.
 
     Return the first row for backward compatibility with older callers that only
@@ -1040,7 +1040,15 @@ def release_active_booking_allocation(*, booking: OperationsBooking, reason: str
     business Booking quantity intact. Delivery already requires active physical
     groups to total its full actual fulfillment quantity before posting.
     """
-    allocations = _active_batch_allocations(booking.id, lock=True)
+    # The grouped ASN editor locks and validates the entire selection in one
+    # pass. Individual callers still acquire their own group and child locks.
+    if _locked_groups is None:
+        allocations = _active_batch_allocations(booking.id, lock=True)
+    else:
+        allocations = list(_locked_groups)
+        if any(a.operations_booking_id != booking.id or a.status != 'ACTIVE'
+               or a.consumed_transfer_out_id is not None for a in allocations):
+            raise BookingValidationError("The selected booking allocation has changed.")
     if item_ids is not None:
         selected = {int(value) for value in item_ids}
         allocations = [row for row in allocations if int(row.item_id) in selected]

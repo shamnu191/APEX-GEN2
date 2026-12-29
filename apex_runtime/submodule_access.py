@@ -49,6 +49,7 @@ CAPABILITIES = {
     'delivery_notes.list_notes': (('delivery_notes', 'delivery_notes_export'), ('delivery_notes', 'delivery_notes_reconcile')),
     'transfer_out.list_transfers': (('transfer_out', 'transfer_return', 'customer_delivery'), ('transfer_out', 'transfer_return', 'customer_delivery')),
     'invoices.list_invoices': (('invoices', 'invoices_export'), ('invoices', 'invoices_gr', 'invoices_workflow', 'invoices_payment', 'invoices_remarks', 'invoices_cancel_partial', 'invoices_cancel_full', 'invoices_reconcile')),
+    'hospital_return.index': (('inventory_hospital_return',), ('inventory_hospital_return','inventory_hospital_return_create')),
     'expired_return.index': (('inventory_expired_return',), ('inventory_expired_return', 'inventory_expired_return_create', 'inventory_expired_return_confirm')),
     'expired_stock.index': (('inventory_expired_stock',), ('inventory_expired_stock', 'inventory_expired_clearance')),
     'tasks.list_tasks': (('tasks_team',), ('tasks_team',)),
@@ -135,6 +136,16 @@ def rows(workspace):
                 'active_endpoints': tuple(link.active_endpoints),
             })
             seen.add(key)
+            if workspace == 'healthcare' and endpoint == 'hospital_return.index':
+                # This is a permission row only. The entry screen remains the sole
+                # navigation destination. Its Edit grant cannot post a receipt.
+                action = 'hospital_return.confirm'
+                keys = ('inventory_hospital_return_confirm',)
+                result.append(dict(result[-1], key=action, endpoint=action, navigation_key=action,
+                                   label='Hospital Return · Confirm receipt', order=index * 10 + 1,
+                                   view_keys=keys, edit_keys=keys, legacy_view_keys=keys,
+                                   legacy_edit_keys=keys, active_prefixes=(), active_endpoints=()))
+                seen.add(action)
     return tuple(result)
 
 
@@ -301,6 +312,7 @@ _FAMILY_OWNERS = {
     'hospitals': ('hospitals.list_hospitals',), 'item_types': ('item_types.list_item_types',),
     'warehouses': ('warehouses.list_warehouses',), 'locations': ('locations.list_locations',),
     'minimum_stock': ('minimum_stock.list_levels',), 'celiac_denominations': ('celiac_denominations.index',),
+    'hospital_return': ('hospital_return.index',),
     'inventory': ('inventory.list_inventory',), 'expired_return': ('expired_return.index',),
     'expired_stock': ('expired_stock.index',), 'item_commitments': ('item_commitments.index',),
     'inventory_entry_list': ('inventory_entry_list.index',),

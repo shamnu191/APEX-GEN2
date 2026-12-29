@@ -24,13 +24,24 @@ def invoice_booking_sources(invoice_ids):
         for header, request in rows if header is not None or request is not None}
 
 
-def lock_booking_sources(sources):
+def lock_booking_sources(sources, *, bulk=False):
     """Take after physical advisory locks, before any PO, invoice or source row.
 
     These locks coordinate financial creation, correction and cancellation;
     they never release, reserve or move physical inventory.
     """
     normalized = sorted({(str(kind), int(identity)) for kind, identity in sources})
+    if bulk:
+        from sqlalchemy import text
+        if any(k not in ('booking','request') or i <= 0 for k,i in normalized):
+            raise ValueError('Invalid booking source lock.')
+        keys = [f'booking-invoice:{kind}:{identity}' for kind,identity in normalized]
+        db.session.execute(text('''
+            SELECT pg_advisory_xact_lock(hashtextextended(k, 0))
+            FROM unnest(CAST(:keys AS text[])) WITH ORDINALITY AS selected(k, seq)
+            ORDER BY seq
+        '''), dict(keys=keys)).all()
+        return set(normalized)
     for kind, identity in normalized:
         if kind not in ('booking', 'request') or identity <= 0:
             raise ValueError('Invalid booking source lock.')

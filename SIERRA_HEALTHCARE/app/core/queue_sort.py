@@ -45,6 +45,8 @@ def current_order():
         return None
     if request.headers.get("X-APEX-Preview") == "record" or request.args.get("_facets") == "1":
         return None
+    if request.endpoint.startswith("delivery_requests."):
+        return "newest"
     explicit = request.args.get("queue_order")
     if explicit in {"newest", "oldest"}:
         return explicit
@@ -98,6 +100,9 @@ def install_queue_sort(app):
         if not current_user.is_authenticated or request.endpoint not in QUEUES or request.headers.get("X-APEX-Preview"):
             return {"queue_sort_config": None}
         from flask import url_for
+        if request.endpoint.startswith("delivery_requests."):
+            from ..modules.delivery_requests.stages import selected_stage
+            return {"queue_sort_config":{"endpoint":request.endpoint,"stage":selected_stage()}}
         value = preference()
         return {"queue_sort_config": {"endpoint": request.endpoint, "order": current_order() or "custom",
                 "version": int(value.get("version", 0)), "save_url": url_for("queue_sort_preference")}}

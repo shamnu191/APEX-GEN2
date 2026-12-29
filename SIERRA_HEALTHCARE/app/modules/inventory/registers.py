@@ -24,7 +24,10 @@ from .item_analysis import item_analysis_statement
 
 def summary_id_statement(filters):
     """Only physical membership is necessary to count/search stock-bearing Items."""
-    predicates={key:value for key,value in filters.items() if key not in ('sort','direction')}
+    if filters.get('qty_value') is not None:
+        matched = inventory_summary_statement(**filters,include_booked=False).order_by(None)
+        return matched.with_only_columns(matched.selected_columns.item_id,maintain_column_froms=True)
+    predicates={key:value for key,value in filters.items() if key not in ('sort','direction','qty_metric','qty_compare','qty_value')}
     source_ids=None
     if any(predicates.values()):
         # Text/date/master filters narrow source identities before movement

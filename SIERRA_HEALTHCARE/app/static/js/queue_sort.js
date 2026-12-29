@@ -5,6 +5,40 @@
  if(!configNode)return;
  const config=JSON.parse(configNode.textContent);
  if(!config)return;
+ if(config.stage){
+  const options={response:'Pending Response',delivery:'Pending Delivery',delivered:'Delivered',cancelled:'Cancelled'};
+  const mount=()=>{
+   const form=document.querySelector('form[data-register-form]');
+   if(!form)return;
+   let val=form.querySelector('[name=request_stage]');
+   if(!val){val=document.createElement('input');val.type='hidden';val.name='request_stage';form.append(val);}
+   val.value=config.stage;
+   const host=document.querySelector('#apexMainContent .ar-queue-head,#apexMainContent .aw-index-head')||form;
+   let pick=document.getElementById('deliveryQueueStage');
+   if(!pick){
+    pick=document.createElement('select');pick.id='deliveryQueueStage';pick.setAttribute('aria-label','Delivery request status');
+    pick.className='filter-select';pick.style.cssText='width:auto;max-width:100%;font-size:12px;min-width:0';
+    for(const [key,name] of Object.entries(options))pick.add(new Option(name,key));
+    pick.addEventListener('change',()=>{
+      const detail=form.elements.namedItem('status');
+      if(detail)detail.value='';
+      config.stage=val.value=pick.value;
+      form.dataset.retainedRequest='';
+      form.requestSubmit();
+    });
+    form.addEventListener('apex:filters-cleared',()=>{config.stage=pick.value=val.value='response';});
+   }
+   if(pick.parentNode!==host)host.append(pick);
+   pick.value=config.stage;
+  };
+  document.addEventListener('DOMContentLoaded',mount);
+  document.addEventListener('apex:queue-ready',mount);
+  document.addEventListener('apex:results-updated',event=>{
+   const stage=new URL(event.detail.url).searchParams.get('request_stage');
+   config.stage=Object.hasOwn(options,stage)?stage:'response';mount();
+  });
+  mount();window.ApexQueueSort=Object.freeze({mount});return;
+ }
  let changing=false;
  // Send each change with the version returned by the preceding save. These
  // writes run independently of the server-side results refresh.

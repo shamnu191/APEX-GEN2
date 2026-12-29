@@ -1,0 +1,64 @@
+
+<dialog id="asnClearDialog" class="asn-clear" data-enter-managed aria-labelledby="asnClearTitle"
+        data-list="{{ url_for('asn_booking.clear_list') }}" data-all="{{ url_for('asn_booking.clear_all') }}"
+        data-review="{{ url_for('asn_booking.clear_review') }}" data-confirm="{{ url_for('asn_booking.clear_confirm') }}"
+        data-cards="{{ url_for('asn_booking.clear_cards') }}">
+  <div class="ac-top">
+    <div class="ac-heading">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg>
+      <h2 id="asnClearTitle">Clear Allocation</h2>
+      <span class="ac-pill" id="asnClearCount"></span>
+    </div>
+    <button class="ac-x" id="asnClearClose" type="button" aria-label="Close Clear Allocation">×</button>
+  </div>
+  <div class="ac-search" role="search" aria-label="Search reservations">
+    <label>Item<input id="asnClearItem" maxlength="500" type="search" placeholder="Item name or code" autocomplete="off" enterkeyhint="search" autofocus></label>
+    <label>Batch<input id="asnClearBatch" maxlength="500" type="search" placeholder="Batch number" autocomplete="off" enterkeyhint="search"></label>
+    <div class="ac-actions">
+      <button type="button" class="btn btn-primary" id="asnClearFind" data-enter-managed>Search</button>
+      <button type="button" class="btn btn-ghost" id="asnClearReset" data-enter-managed>Clear Filters</button>
+    </div>
+  </div>
+  <div id="asnClearNote">
+    <p id="asnClearScope">Selecting an ASN clears all its active batch allocations.</p>
+    <p id="asnClearMessage" role="status" hidden></p>
+  </div>
+  <div id="asnClearScroll" tabindex="0" aria-label="Allocated ASNs">
+    <table id="asnClearTable" aria-describedby="asnClearScope">
+      <thead><tr>
+        <th scope="col"><label><input type="checkbox" id="asnClearAll" aria-label="Select All matching ASNs across all pages" title="Select All matching ASNs across all pages"><span>Select</span></label></th>
+        <th scope="col">ASN Number</th><th scope="col">Item Name</th>
+        <th scope="col" class="ac-number">Booked Qty</th><th scope="col" class="ac-number">Allocated Qty</th>
+        <th scope="col">Batch Number</th><th scope="col" class="ac-number">Batch Qty</th>
+        <th scope="col">MFG</th><th scope="col">EXP</th>
+      </tr></thead>
+    </table>
+    <p id="asnClearEmpty" role="status" hidden></p>
+  </div>
+  <div class="ac-footer">
+    <div class="ac-totals" role="status"><strong id="asnClearSelected">0 ASNs selected</strong><span id="asnClearQty"></span></div>
+    <div class="ac-pages">
+      <button type="button" class="ac-x" aria-label="Previous page" id="asnClearPrev">‹</button>
+      <span id="asnClearPage"></span>
+      <button type="button" class="ac-x" aria-label="Next page" id="asnClearNext">›</button>
+    </div>
+    <button type="button" class="btn btn-primary" id="asnClearReview" disabled>Clear Allocation</button>
+  </div>
+</dialog>
+<dialog id="asnClearWarning" class="asn-clear" data-enter-managed aria-labelledby="asnClearWarningTitle" aria-describedby="asnClearWarningText">
+  <div class="ac-top">
+    <div class="ac-heading">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M11 4q1-2 2 0l9 15q1 2-2 2H4q-3 0-2-2zM12 9v5m0 2v2"/></svg>
+      <h2 id="asnClearWarningTitle">Confirm Clear Allocation</h2>
+    </div>
+    <button class="ac-x" id="asnClearWarningClose" type="button" aria-label="Close confirmation">×</button>
+  </div>
+  <p id="asnClearWarningText"></p>
+  <ul id="asnClearReferences" tabindex="0" aria-label="Selected ASNs"></ul>
+  <p role="alert" id="asnClearError" hidden></p>
+  <div class="ac-footer">
+    <button type="button" class="btn btn-ghost" id="asnClearCancel" autofocus>Cancel</button>
+    <button type="button" class="btn btn-primary" id="asnClearConfirm">Confirm Clear Allocation</button>
+  </div>
+</dialog>
+<script defer src="{{ url_for('static', filename='js/asn_clear.js') }}"></script>

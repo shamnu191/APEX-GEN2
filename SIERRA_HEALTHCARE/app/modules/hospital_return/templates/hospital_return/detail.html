@@ -1,0 +1,23 @@
+{% extends 'layouts/base.html' %}
+{% from 'components/pagination.html' import render_pagination %}
+{% block title %}Hospital Return | APEX GEN2{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/expired_return.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='css/receiving0387.css') }}">
+{% set record,area,actor,exr,tro,trr=header %}
+<section id="hospitalReturnDetail" class="er-page hr-page internal-detail-page">
+<a class="btn btn-secondary" href="{{ url_for('expired_return.index' if expired_only else 'hospital_return.index') }}">← Back to List</a>
+<header class="er-heading"><div><small>{{ 'Expired Return' if expired_only else 'Hospital Return' }} · Confirmed</small><h1>{{exr if expired_only else record.return_ref}}</h1></div>
+{% if expired_only and can_parent %}<a class="btn btn-secondary" href="{{url_for('hospital_return.detail',return_id=record.id)}}">Hospital Return {{record.return_ref}}</a>
+{% elif not expired_only and exr and can_expired %}<a class="btn btn-secondary" href="{{url_for('expired_return.detail',return_id=record.expired_return_id)}}">Expired Return {{exr}}</a>{% endif %}</header>
+<div class="panel">
+<strong>{{record.hospital}} · {{area}}</strong><p>Return date {{record.return_date.strftime('%d-%m-%Y')}} · Received by {{actor}} · {{record.created_at|business_datetime}}</p>
+{% if record.reference %}PO / original delivery {{record.reference}}{% endif %}
+{% if tro %}<p>Transfer Out {{tro}} · Transfer Return {{trr}}</p>{% endif %}
+{% if exr and not expired_only and not can_expired %}<p>Expired Return {{exr}}</p>{% endif %}
+{% if record.remarks %}<p>{{record.remarks}}</p>{% endif %}</div>
+<div class="panel er-scroll"><table id="hospitalReturnHistory" class="er-table hr-positions"><thead><tr><th>Item</th><th>Batch / receipt</th><th>MFG</th><th>EXP</th><th>Received as</th><th>Warehouse / location</th><th>Returned here</th><th>Pending clearance</th></tr></thead><tbody>
+{% for line,ref,place,pending in lines %}
+<tr><td data-label="Item"><div>{{line.item_name}}<small>{{line.item_code}}</small></div></td><td data-label="Batch / receipt"><div>{{line.batch}}<small>{{ref}}</small></div></td><td data-label="MFG"><div>{{line.mfg_date.strftime('%d-%m-%Y')}}</div></td><td data-label="EXP"><div>{{line.exp_date.strftime('%d-%m-%Y')}}</div></td><td data-label="Received as"><div>{{{'NORMAL':'Non-Expired','AUTOMATIC':'Expired · automatic','MANUAL':'Expired · manual'}[line.classification]}}</div></td><td data-label="Warehouse / location"><div>{{place.warehouse}} · {{place.location}}</div></td><td data-label="Returned here"><div>{{place.quantity}} {{line.uom}}</div></td><td data-label="Pending clearance"><div>{% if pending is none %}—{% elif can_stock %}<a href="{{url_for('expired_stock.details',receipt_id=line.receipt_id)}}">{{pending}} {{line.uom}}</a>{% else %}{{pending}} {{line.uom}}{% endif %}</div></td></tr>
+{% endfor %}</tbody></table></div></section>
+{% endblock %}

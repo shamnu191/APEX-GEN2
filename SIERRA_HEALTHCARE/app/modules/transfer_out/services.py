@@ -774,6 +774,7 @@ def confirm_transfer_return(
     idempotency_key: str | None = None,
     coverage_adjustments=None,
     coverage_reason=None,
+    commit=True,
 ) -> TransferOutReturn:
     """Create one auditable stock return linked to the immutable original TRO.
 
@@ -814,7 +815,7 @@ def confirm_transfer_return(
         if previous:
             if previous.request_hash != digest or int(previous.transfer_out_id) != int(transfer_out_id):
                 raise TransferOutValidationError("This Return request was already confirmed with different details. Review its existing Return reference before creating another request.")
-            db.session.commit()
+            if commit: db.session.commit()
             return previous
         from SIERRA_HEALTHCARE.app.modules.customer_delivery.services import lock_transfer_sources
         customer_source_context = lock_transfer_sources(int(transfer_out_id), actor_id)
@@ -1155,7 +1156,7 @@ def confirm_transfer_return(
             source_type="TRANSFER", source_id=return_txn.id, target_action="TRANSFER_RETURN",
             event_key=f"transfer-return-confirmed:{return_txn.id}", reference=return_txn.return_ref,
         )
-        db.session.commit()
+        if commit: db.session.commit()
         return return_txn
     except TransferOutValidationError:
         db.session.rollback()

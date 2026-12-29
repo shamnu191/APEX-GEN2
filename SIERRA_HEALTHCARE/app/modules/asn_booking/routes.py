@@ -314,3 +314,43 @@ def removal_review(asn_id):
 def remove_booking(asn_id):
     from .corrections import remove
     return commit_result(remove(current_user,asn_id,body()))
+
+
+@bp.get('/clear-allocation')
+def clear_list():
+    from . import clear_allocation
+    return jsonify(ok=True, **clear_allocation.browse(current_user, request.args))
+
+
+@bp.get('/clear-allocation/selection')
+def clear_all():
+    from . import clear_allocation
+    return jsonify(ok=True, **clear_allocation.browse(current_user, request.args, everything=True))
+
+
+@bp.post('/clear-allocation/review')
+def clear_review():
+    from . import clear_allocation
+    return jsonify(ok=True, **clear_allocation.review(current_user, body()))
+
+
+@bp.post('/clear-allocation/confirm')
+def clear_confirm():
+    from . import clear_allocation
+    return commit_result(clear_allocation.confirm(current_user, body()))
+
+
+@bp.get('/clear-allocation/cards')
+def clear_cards():
+    """Only cards still on screen, using the register's applied PO/line filters."""
+    from .listing import card_payloads
+    require_action(current_user, 'allocate')
+    ids = request.args.getlist('affected')
+    if len(ids) > 500:
+        raise ValueError('Refresh the visible ASN page.')
+    keys = [services.whole(value, 'ASN') for value in ids]
+    filters = _po_filters(request.args)
+    headers = db.session.scalars(services.visible_header_statement(current_user, **filters)
+                                 .where(ASNBooking.id.in_(keys)))
+    rows = card_payloads(current_user, headers, line_filters=filters)
+    return jsonify(ok=True, cards=[render_template('asn_booking/_card.html', row=row) for row in rows])

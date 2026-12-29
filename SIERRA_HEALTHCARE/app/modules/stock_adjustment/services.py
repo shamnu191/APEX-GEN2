@@ -25,7 +25,7 @@ from ..factory.routing import _membership_scope
 from ..items.models import Item
 from ..inventory.models import InventoryReceipt as Receipt, InventoryReceiptLocation as Position
 from ..inventory.models import StockActivity, InventoryStockRemoval, STOCK_ISSUE_ACTIVE
-from ..inventory.balances import _ledger_location_balance_subquery
+from ..inventory.balances import live_position_balances
 from ..inventory.services import record_stock_activity
 from ..locations.models import Location
 from ..locations.selection import approved_aisle_clause
@@ -223,7 +223,7 @@ def stock_set(user, receipt_ids, *, lock=False, picker=False):
     ids = [p.id for p, _, _ in places]
     if not ids:
         return found
-    ledger = _ledger_location_balance_subquery('adjustment_live', allocation_ids=ids)
+    ledger = live_position_balances('adjustment_live', allocation_ids=ids)
     balances = {b.allocation_id: b for b in db.session.execute(select(ledger))}
     hard = {}
     raw = set()
@@ -508,7 +508,7 @@ def decide(user, adjustment_id, decision, token, *, bulk=False):
         db.session.flush()
         # Confirm the combined transaction through the same live ledger. A
         # mismatched position, trigger or amount cancels every movement.
-        ledger = _ledger_location_balance_subquery('adjustment_check', allocation_ids=list(current['rows']))
+        ledger = live_position_balances('adjustment_check', allocation_ids=list(current['rows']))
         actual = dict(db.session.execute(select(ledger.c.allocation_id, ledger.c.raw_remaining_qty)).all())
         if actual != {pid: row['after'] for pid, row in current['rows'].items()}:
             failed = [f"position #{pid} · {row['location'].display_name}" for pid, row in current['rows'].items()

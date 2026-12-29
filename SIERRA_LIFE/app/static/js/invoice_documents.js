@@ -71,6 +71,10 @@
     b.id='invoiceAddAttachment';b.disabled=Boolean(p.saving);
     b.title='Attach '+choice.toUpperCase()+' to '+p.invoice.invoice_number;
     host.append(b);
+    window.ApexFileDrop?.(b,null,file=>{
+      if(live(p)&&!p.saving&&p.slots.includes(slot)&&!p.life.signal.aborted)
+        return p.api.manage(choice,p.life.signal,{slot:String(slot.id),file});
+    });
   }
   function icon(p,action,label,fn){
     const text=action+' '+label,b=button(p,action+label,'',fn,'iv-file-icon iv-file-'+action.toLowerCase());

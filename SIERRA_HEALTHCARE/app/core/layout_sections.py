@@ -7,7 +7,7 @@ from SIERRA_HEALTHCARE.app.core.workspaces import workspace_url_for
 
 bp=Blueprint('module_sections',__name__,url_prefix='/ui/module-sections')
 EXTRA={'procurement.shortfall_orders','inventory.full_view','operations.full_view','operations.sales_approvals',
-       'invoices.full_view','auto_allocation.drafts','expired_stock.index','tasks.list_tasks',
+       'invoices.full_view','auto_allocation.drafts','expired_stock.index','expired_stock.add','tasks.list_tasks',
        'local_factory_receiving.local_orders','factory.dispatches','factory.dispatch','ready_to_ship.index','ready_to_ship.list_ready',
        'procurement_ready.index','procurement_ready.list_ready','operations.delivery_schedule'}
 
@@ -21,7 +21,7 @@ def page_key():
 
 def configuration(key):
     saved=preferences.read(current_user,'sections',key)
-    return {'key':key,'summary':saved.get('summary') is True,'filters':saved.get('filters') is True,
+    return {'key':key,'summary':saved.get('summary') is True,'filters':saved.get('filters', key == 'expired_stock.add') is True,
             'version':saved.get('version',0),'save_url':workspace_url_for('module_sections.update',key=key)}
 
 @bp.post('/<path:key>')

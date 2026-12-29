@@ -40,6 +40,15 @@ def index():
         func.sum(balance.c.remaining_qty).label('remaining'), func.count().label('batch_count'))
         .join(InventoryReceipt, InventoryReceipt.id == ExpiredReturnLine.inventory_receipt_id)
         .join(balance, balance.c.receipt_id == InventoryReceipt.id).group_by(ExpiredReturnLine.return_id).subquery())
+    # Hospital returns can share an original transfer receipt. Count their
+    # own placements and remaining portions, never that receipt's whole balance.
+    from ..hospital_return.models import HospitalReturn as H, ReturnBatch as B, ReturnPlace as P, ExpiryPortion as E
+    from ..hospital_return.services import scoped
+    hospital=(select(H.expired_return_id,func.sum(P.quantity),func.sum(E.pending_qty),func.count(func.distinct(B.id)))
+        .join(B,B.return_id==H.id).join(P,P.batch_id==B.id).join(E,E.place_id==P.id)
+        .where(H.expired_return_id.is_not(None),B.classification!='NORMAL',scoped(current_user,True))
+        .group_by(H.expired_return_id))
+    totals=select(totals).union_all(hospital).subquery()
     stmt = select(ExpiredReturn, totals.c.received, totals.c.remaining, totals.c.batch_count).join(totals, totals.c.return_id == ExpiredReturn.id)
     filters = request.args.to_dict(); q = str(filters.get('q') or '').strip()[:200]
     if q:
@@ -93,6 +102,11 @@ def confirm():
 def detail(return_id):
     parent = db.session.get(ExpiredReturn, return_id)
     if parent is None: abort(404)
+    from ..hospital_return.models import HospitalReturn
+    linked=db.session.scalar(select(HospitalReturn.id).where(HospitalReturn.expired_return_id==return_id))
+    if linked:
+        from ..hospital_return.routes import show
+        return show(linked,expired_only=True)
     ids = [line.inventory_receipt_id for line in parent.lines]
     snapshots = load_current_inventory_snapshot(ids)
     history = list(db.session.scalars(select(StockActivity).options(joinedload(StockActivity.actor)).where(StockActivity.inventory_receipt_id.in_(ids)).order_by(StockActivity.created_at, StockActivity.id)))

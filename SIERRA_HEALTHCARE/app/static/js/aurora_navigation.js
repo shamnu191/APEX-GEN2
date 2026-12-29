@@ -119,6 +119,7 @@
     "delivery_requests.request_page": ["Truck","blue"],
     "document_admin": ["Settings","ink"],
     "documents.settings_page": ["FolderCog","sky"],
+    "hospital_return.index": ["RotateCcw","jade"],
     "expired_return.index": ["PackageX","orange"],
     "expired_stock.index": ["CalendarX","orange"],
     "facility_types.list_types": ["Building","sky"],
@@ -198,7 +199,7 @@
   };
     const menuSections = {
     "healthcare:admin": [["Accounts & settings","admin.users","independent.life_permissions","documents.settings_page","admin.modify_modules","table_layouts.manager"],["Activity","independent.integration_status","admin.dashboard","admin.stock_activity"],["Data management","admin_inventory_removal.index","inventory_reset.index"]],
-    "healthcare:inventory": [["Stock","inventory.list_inventory","inventory.inventory_summary","stock_adjustment.index","damage_samples.index"],["Receipts & returns","inventory.add_receipt","inventory_entry_list.index","inventory.pending_allocation","expired_return.index","expired_stock.index"],["Reports","item_commitments.index","inventory.item_analysis","inventory.movement_history"]],
+    "healthcare:inventory": [["Stock","inventory.list_inventory","inventory.inventory_summary","stock_adjustment.index","damage_samples.index"],["Receipts & returns","inventory.add_receipt","inventory_entry_list.index","inventory.pending_allocation","hospital_return.index","expired_return.index","expired_stock.index"],["Reports","item_commitments.index","inventory.item_analysis","inventory.movement_history"]],
     "healthcare:master_data": [["Items & suppliers","items.list_items","item_types.list_item_types","suppliers.list_suppliers","minimum_stock.list_levels","po_types.list_types","celiac_denominations.index"],["Facilities","facility_types.list_types","hospitals.list_hospitals","hospital_codes.list_codes","celiac_hospitals.index"],["Storage","warehouses.list_warehouses","locations.list_locations"]],
     "healthcare:operations": [["Orders & stock","operations.order_tracking","operations_stock_holdings.list_holdings","auto_allocation.hub"],["Deliveries","delivery_requests.request_page","asn_booking.index","operations.booked_qty","delivery_requests.operations_requests","delivery_notes.list_notes","celiac_notes.index"],["Reports & billing","request_report.index","invoices.list_invoices"]],
     "healthcare:procurement": [["Purchasing","procurement.my_orders","procurement.new_order_request","procurement.purchase_orders"],["Order status","procurement.pending_orders","procurement.open_orders","procurement.shortfall_orders","ready_to_ship.list_ready"]],

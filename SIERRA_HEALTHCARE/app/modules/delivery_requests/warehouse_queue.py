@@ -37,7 +37,8 @@ def queue_statement(user, filters):
     if filters['attention'] == 'warehouse':
         from .attention import actionable_predicate
         stmt = stmt.where(actionable_predicate(user, 'warehouse'))
-    return filter_requests(stmt, user, filters)
+    from .stages import staged
+    return filter_requests(staged(stmt), user, filters)
 
 
 def queue_facets(user):

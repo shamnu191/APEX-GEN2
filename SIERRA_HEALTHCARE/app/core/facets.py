@@ -331,7 +331,8 @@ def delivery_facets(user, *, warehouse=False):
         stmt = (delivery_request_statement if warehouse else operations_delivery_request_statement)(user=user,
             **{key:a.get(key,'') for key in ('q','request_ref','order_ref','requester','salesman','supervisor','status','request_type')},
             requested_date=day,requested_date_to=last,timezone_name=current_app.config['APP_TIMEZONE'])
-        return filter_requests(stmt, user, a, requester=not warehouse)
+        from ..modules.delivery_requests.stages import staged
+        return filter_requests(staged(stmt), user, a, requester=not warehouse)
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import request_status_options
     return render_facets(builder, {'status':Facet(values=choices(request_status_options(warehouse=warehouse).items()), clear_value='ALL'),'request_type':Facet(D.request_type)}, disable_jit=True)
 
@@ -399,12 +400,16 @@ def inventory_summary_facets(user):
     from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
     def builder(a):
         filters = _inventory_summary_filter_values(a)
+        from ..modules.inventory.registers import summary_id_statement
+        qualified = Item.id.in_(summary_id_statement(filters)) if filters.get('qty_value') is not None else True
+        for key in ('qty_metric','qty_compare','qty_value'):
+            filters.pop(key,None)
         filters.pop('sort', None); filters.pop('direction', None)
         balances = operational_location_balance_subquery('facet_summary_positions',include_reservations=False)
         return select(R.id).select_from(R).join(Item, Item.id == R.item_id)\
             .join(Supplier, Supplier.id == Item.supplier_id).join(ItemType, ItemType.id == Item.item_type_id)\
             .join(balances, balances.c.receipt_id == R.id).join(Location, Location.id == balances.c.location_id)\
-            .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id).where(*_inventory_summary_conditions(balances, **filters))
+            .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id).where(qualified,*_inventory_summary_conditions(balances, **filters))
     return render_facets(builder, {'warehouse_id':Facet(Warehouse.id,Warehouse.warehouse_code),
         'supplier_id':Facet(Supplier.id,Supplier.name),'item_type_id':Facet(ItemType.id,ItemType.name),
         'sfda_status':Facet(R.sfda_status),'flag_status':Facet(R.stock_issue_status)})

@@ -552,7 +552,21 @@ def _inventory_summary_filter_values(args=None) -> dict:
         raise InventoryValidationError("Inventory Summary sort is invalid.")
     if direction not in {"ASC", "DESC"}:
         raise InventoryValidationError("Inventory Summary sort direction is invalid.")
+    from decimal import Decimal, InvalidOperation
+    import re
+    metric = args.get('qty_metric') or 'on_hand'
+    comparison = args.get('qty_compare') or 'eq'
+    raw = (args.get('qty_value') or '').strip()
+    if metric not in ('on_hand','available') or comparison not in ('lt','gt','eq'):
+        raise InventoryValidationError("Choose a quantity and comparison.")
+    try:
+        if raw and (len(raw)>36 or not re.fullmatch(r'[0-9]+(?:[.][0-9]+)?',raw)):
+            raise InvalidOperation
+        threshold = Decimal(raw) if raw else None
+    except InvalidOperation:
+        raise InventoryValidationError("Enter a non-negative quantity.") from None
     return {
+        'qty_metric':metric, 'qty_compare':comparison, 'qty_value':threshold,
         "sort": sort,
         "direction": direction,
         "search": str(args.get("q") or "").strip(),
@@ -637,7 +651,7 @@ def export_inventory_summary():
     validate(ids=('warehouse_id', 'supplier_id', 'item_type_id'), dates=('expiry_from','expiry_to'),
         choices={'action_required': (), 'sfda_status': (SFDA_CLEARED, SFDA_PENDING),
         'flag_status': (STOCK_ISSUE_CLEAR, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_RESOLVED)},
-        fields=('batch','location','sort','direction','expiry_operator'))
+        fields=('batch','location','sort','direction','expiry_operator','qty_metric','qty_compare','qty_value'))
     try:
         filters = _inventory_summary_filter_values()
     except InventoryValidationError as exc:
@@ -740,7 +754,7 @@ def inventory_summary_details(item_id: int):
         if selected is None:
             abort(404)
         identity = tuple(selected)
-    scoped = {k:v for k,v in filters.items() if k not in {'sort','direction'}}
+    scoped = {k:v for k,v in filters.items() if k not in {'sort','direction','qty_metric','qty_compare','qty_value'}}
     statement = inventory_summary_detail_statement(item_id, **scoped,
         booked_user=current_user if operations_visible else None, include_booked=operations_visible,
         batch_identity=identity, include_lot_references=bool(identity), exact_positions=bool(identity), group_batches=identity is None)

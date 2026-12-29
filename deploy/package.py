@@ -10,6 +10,31 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'docs/RELEASE_0387.md',
+    'docs/RELEASE_0389.md',
+    'docs/RELEASE_0388.md',
+    'SIERRA_HEALTHCARE/app/modules/asn_booking/clear_allocation.py',
+    'SIERRA_HEALTHCARE/app/modules/asn_booking/templates/asn_booking/_clear_allocation.html',
+    'SIERRA_HEALTHCARE/app/static/js/asn_clear.js',
+    'SIERRA_HEALTHCARE/app/static/css/asn_clear.css',
+    'SIERRA_HEALTHCARE/app/static/css/summary_qty.css',
+    'SIERRA_HEALTHCARE/app/static/css/expired_actions.css',
+    'SIERRA_HEALTHCARE/migrations/versions/20261229_0387_returns.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261229_0387_returns.py',
+    'SIERRA_HEALTHCARE/app/modules/hospital_return/__init__.py',
+    'SIERRA_HEALTHCARE/app/modules/hospital_return/models.py',
+    'SIERRA_HEALTHCARE/app/modules/hospital_return/services.py',
+    'SIERRA_HEALTHCARE/app/modules/hospital_return/routes.py',
+    'SIERRA_HEALTHCARE/app/modules/hospital_return/templates/hospital_return/index.html',
+    'SIERRA_HEALTHCARE/app/modules/hospital_return/templates/hospital_return/detail.html',
+    'SIERRA_HEALTHCARE/app/modules/hospital_return/templates/hospital_return/new.html',
+    'SIERRA_HEALTHCARE/app/modules/expired_stock/classify.py',
+    'SIERRA_HEALTHCARE/app/modules/expired_stock/templates/expired_stock/add.html',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/stages.py',
+    'SIERRA_HEALTHCARE/app/static/js/document_drop.js',
+    'SIERRA_HEALTHCARE/app/static/css/document_drop.css',
+    'SIERRA_HEALTHCARE/app/static/js/receiving0387.js',
+    'SIERRA_HEALTHCARE/app/static/css/receiving0387.css',
     'docs/RELEASE_0386.md',
     'SIERRA_HEALTHCARE/app/modules/asn_booking/excel_import.py',
     'SIERRA_HEALTHCARE/app/modules/asn_booking/assets/ASN_Booking_Template_0386.xlsx',
@@ -404,9 +429,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0386_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0389_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0386_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0389_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

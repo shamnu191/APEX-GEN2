@@ -30,3 +30,59 @@ html[data-page-info-enabled="true"][data-page-info-visible="true"] #apexMainCont
 .apex-page-info-strip{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 8px}
 .apex-page-info-control[hidden],.apex-page-info-control [hidden]{display:none!important}
 @media print{.apex-page-info-control{display:none!important}}
+
+/* Healthcare registers that place every page action inside the heading.
+   Use the title baseline row, independent of the eyebrow and description. */
+#apexMainContent [data-page-info-last] .info-title-row{
+ display:grid;grid-template-columns:minmax(0,1fr) auto;width:100%;min-width:0;
+ align-items:center;gap:4px 12px;margin:0 0 12px
+}
+#apexMainContent [data-page-info-last] .info-title-text{display:contents}
+#apexMainContent [data-page-info-last] .info-title-text>:is(h1,p,small){grid-column:1/-1;margin:0}
+#apexMainContent [data-page-info-last] .info-title-text>h1{grid-area:2/1}
+#apexMainContent [data-page-info-last] .info-title-text>:is(small,.wf-note){grid-row:3}
+#apexMainContent [data-page-info-last] .info-title-actions{
+ grid-area:2/2;justify-self:end;display:flex;align-items:center;justify-content:flex-end;
+ gap:8px;flex-wrap:wrap;margin:0;min-width:0;max-width:100%
+}
+#apexMainContent [data-page-info-last] #asnBookingEntryActions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:0}
+@media(max-width:850px) {
+ #apexMainContent [data-page-info-last] .info-title-row{grid-template-columns:minmax(0,1fr);row-gap:5px}
+ #apexMainContent [data-page-info-last] .info-title-actions{grid-area:4/1;margin-top:4px}
+}
+@media(max-width:560px){
+ #apexMainContent [data-page-info-last] :is(#expiredStockActions,#asnBookingEntryActions,.wf-toolbar.info-title-actions){
+  display:grid!important;width:100%!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px
+ }
+ #apexMainContent [data-page-info-last] #expiredStockActions{grid-template-columns:repeat(3,minmax(0,1fr))}
+ #apexMainContent [data-page-info-last] :is(#asnBookingEntryActions,.info-title-actions>.btn:only-child,#asnBookingEntryActions>.btn:only-child){grid-column:1/-1}
+ #apexMainContent [data-page-info-last] .info-title-actions .btn{min-width:0;width:100%;white-space:normal;text-align:center}
+}
+/* Keep these short control strips available on touch screens, including
+   installed apps. The shared overflow menu continues to serve other modules. */
+@layer apexTouch {
+ html[data-apex-layout=phone] #apexErpContainer #apexMainContent .wf-page[data-page-info-last] .info-title-row{
+  padding-inline:6px;box-sizing:border-box
+ }
+ html[data-apex-layout=phone] #apexErpContainer #apexMainContent #expiredStockActions .btn{
+  padding-inline:4px!important;font-size:clamp(11px,3.15vw,13px)!important
+ }
+ html[data-apex-layout=phone] #apexErpContainer #apexMainContent [data-page-info-last] .apex-section-controls:has(>#apexPageInfoControl){
+  display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px!important;overflow:visible!important;
+  &>.am-more-tools{display:none!important}
+  &>:is(#apexPageNavigation,#apex-section-filters-control,#apex-section-summary-control,#apex-section-cards-control,#apexPageInfoControl):not([hidden]){
+    display:flex!important;order:0!important;flex-wrap:wrap!important;max-width:100%!important;justify-content:center!important;
+  }
+  & :is(.apex-section-toggle,.apex-page-info-toggle,#apexPageBack){
+    width:100%!important;justify-content:center!important;font-size:12px!important;padding:6px 4px!important;gap:4px!important;
+  }
+  & #apex-section-filters-toggle::before,& #apex-section-filters-toggle::after{content:none!important}
+  & #apex-section-filters-toggle{flex-wrap:wrap!important}
+  & #apex-section-filters-toggle>span{font-size:12px!important}
+  & #apex-section-filters-toggle>[data-active-filter-count]:not(:empty){font-size:10px!important;flex-basis:100%;text-align:center}
+ }
+ html[data-apex-layout=phone] #apexErpContainer #apexMainContent #expireApp .apex-section-controls>#apexPageNavigation{grid-column:1/-1}
+ html[data-apex-layout=phone] #apexErpContainer #apexMainContent #expireApp:has(#receivingReview:not([hidden])) .apex-section-controls>#apex-section-filters-control:not([hidden]){display:none!important}
+ html[data-apex-layout=phone] #apexErpContainer #apexMainContent #expireApp:has(#receivingReview:not([hidden])) .apex-section-controls>#apexPageNavigation{grid-column:auto}
+}
+

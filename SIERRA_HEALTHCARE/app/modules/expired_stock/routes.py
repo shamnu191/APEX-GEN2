@@ -25,7 +25,7 @@ def private(r):r.headers['Cache-Control']='private, no-store';return r
 def location_rows(rid):
     result=[]
     for row in queries.locations(rid):
-        result.append({'id':str(row.allocation_id),'warehouse':row.warehouse_code or '—','location':format_location_display(row.warehouse_code,row.rack,row.level,location_kind=row.location_kind,aisle_name=row.aisle_name),'physical':int(row.remaining_qty),'held':int(row.held_stock_qty),'allocated':int(row.allocated_qty),'classification':'Held Stock' if row.held_stock_qty else 'Expired Stock'})
+        result.append({'id':str(row.allocation_id),'warehouse':row.warehouse_code or '—','location':format_location_display(row.warehouse_code,row.rack,row.level,location_kind=row.location_kind,aisle_name=row.aisle_name),'physical':int(row.remaining_qty),'held':int(row.held_stock_qty),'allocated':int(row.allocated_qty),'manual':row.manual,'classification':'Marked expired' if row.manual else ('Held Stock' if row.held_stock_qty else 'Expired Stock')})
     return result
 
 @bp.get('/')
@@ -101,3 +101,25 @@ for _path, _view, _methods in (
     ("/upload/confirm", _inventory.confirm_upload, ["POST"]),
 ):
     bp.add_url_rule(_path, view_func=_view, methods=_methods)
+
+from . import classify
+
+@bp.get('/add')
+def add():
+    classify.permission(current_user)
+    return render_template('expired_stock/add.html')
+
+@bp.get('/positions')
+def positions():
+    return jsonify(ok=True,**classify.search(current_user,request.args))
+
+@bp.post('/review')
+def review():
+    return jsonify(ok=True,**classify.preview(current_user,body()))
+
+@bp.post('/classify')
+def classify_selected():
+    from flask import url_for
+    result=classify.confirm(current_user,body())
+    return commit_result({**result,'url':url_for('expired_stock.index',status='pending')})
+

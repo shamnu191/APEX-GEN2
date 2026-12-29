@@ -568,7 +568,7 @@ def inventory_summary_statement(
     sort: str = "ITEM_NAME",
     direction: str = "ASC",
     item_ids=None,
-    mobile=False, receipt_scope=None,
+    mobile=False, receipt_scope=None, qty_metric="on_hand", qty_compare="eq", qty_value=None,
 ):
     """One Item per row, with independent Inventory, Booking and Hold totals.
 
@@ -636,6 +636,9 @@ def inventory_summary_statement(
             *stock.c, booked_qty.label("booked_qty"), on_hold_qty.label("on_hold_qty")
         ).select_from(stock)
 
+    if qty_value is not None:
+        value = stock.c.available_qty if qty_metric == 'available' else stock.c.total_qty
+        stmt = stmt.where({'lt': value < qty_value, 'gt':value > qty_value, 'eq':value == qty_value}[qty_compare])
     sort_map = {
         "ITEM_CODE": stock.c.item_code,
         "ITEM_NAME": stock.c.item_name,

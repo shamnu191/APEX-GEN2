@@ -120,7 +120,8 @@ def approval_filtered_statement(user, filters):
     stmt = stmt.order_by(case((DeliveryRequest.status == DELIVERY_REQUEST_PENDING_APPROVAL, 0), else_=1),
         DeliveryRequest.created_at.desc(), DeliveryRequest.id.desc())
     stmt = filter_requests(stmt, user, filters)
-    return action_destination((stmt), 'delivery_request', DeliveryRequest.id, user=user)
+    from .stages import staged
+    return action_destination(staged(stmt), 'delivery_request', DeliveryRequest.id, user=user)
 
 
 def register_approval_routes(bp):

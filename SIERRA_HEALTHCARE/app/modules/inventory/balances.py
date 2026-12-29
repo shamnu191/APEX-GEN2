@@ -141,8 +141,42 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
     scope = dict(receipt_ids=receipt_ids, item_ids=item_ids, allocation_ids=allocation_ids,
                  include_reservations=include_reservations, current_only=current_only)
     if read_enabled() and exclude_offer_id is None and as_of is None and not exclude_booking_ids:
-        return projected_balance(name, life=False, **scope)
-    return _ledger_location_balance_subquery(name, **scope, exclude_offer_id=exclude_offer_id, as_of=as_of, exclude_booking_ids=exclude_booking_ids)
+        rows = projected_balance(name + '_physical', life=False, **scope)
+    else:
+        rows = _ledger_location_balance_subquery(name + '_physical', **scope, exclude_offer_id=exclude_offer_id,
+                                                as_of=as_of, exclude_booking_ids=exclude_booking_ids)
+    return classified_positions(name, rows, current_only=current_only, allocation_ids=allocation_ids,
+                                receipt_ids=receipt_ids, include_reservations=include_reservations)
+
+
+def classified_positions(name, rows, *, current_only=False, allocation_ids=None, receipt_ids=None,
+                                include_reservations=True, item_ids=None):
+    # A projection stores only the underlying ledger. Apply this live overlay once
+    # to both warm and cold reads. It cannot be stale after a classification.
+    from ..hospital_return.models import ExpiryPortion as Portion
+    grouped = select(Portion.position_id, func.sum(Portion.pending_qty).label('pending')).where(
+        Portion.pending_qty > 0)
+    if isinstance(allocation_ids,(list,set,tuple)):
+        grouped = grouped.where(Portion.position_id.in_(allocation_ids))
+    elif isinstance(receipt_ids,(list,set,tuple)):
+        grouped = grouped.where(Portion.receipt_id.in_(receipt_ids))
+    blocked = grouped.group_by(Portion.position_id).subquery()
+    pending = func.coalesce(blocked.c.pending,0)
+    fields = dict(rows.c.items())
+    if include_reservations:
+        fields['available_qty'] = func.greatest(0,rows.c.available_qty-pending).label('available_qty')
+    if current_only:
+        # Operational inventory excludes expired units, just as it excludes
+        # dated-out receipts. Physical reports and ledger retain every unit.
+        fields['remaining_qty'] = func.greatest(0,rows.c.remaining_qty-pending).label('remaining_qty')
+    fields['classified_qty'] = pending.label('classified_qty')
+    return select(*fields.values()).select_from(rows.outerjoin(
+        blocked,blocked.c.position_id==rows.c.allocation_id)).subquery(name)
+
+
+def live_position_balances(name, **scope):
+    return classified_positions(name, _ledger_location_balance_subquery(name+'_physical',**scope),
+                                allocation_ids=scope.get('allocation_ids'),receipt_ids=scope.get('receipt_ids'))
 
 
 def _ledger_location_balance_subquery(name: str = "inventory_location_balance", *, exclude_offer_id=None, as_of=None, exclude_booking_ids=(), receipt_ids=None, item_ids=None, allocation_ids=None, include_reservations=True, current_only=False):

@@ -179,7 +179,17 @@ function record(v){
     }
     if(v.kind==='stock'||v.kind==='summary'){
       const query=same(v.source).searchParams;
-      for(const k of ['q','warehouse_id','page']){if(query.has(k))u.searchParams.set(k,query.get(k));else u.searchParams.delete(k)}
+      for(const k of [...stockKeys(v),'page']){if(query.has(k))u.searchParams.set(k,query.get(k));else u.searchParams.delete(k)}
+      if(!life&&v.kind==='summary'){
+        for(const link of main.querySelectorAll('a[data-apex-list-report="summary"][href]')){
+          const report=same(link.href);
+          for(const k of stockKeys(v)){
+            if(query.has(k))report.searchParams.set(k,query.get(k));else report.searchParams.delete(k);
+          }
+          link.href=report.href;
+        }
+        window.ApexAppliedReports?.commit(u);
+      }
     }
   }
   try{history.replaceState({...history.state,[key]:true},'',u)}catch{}
@@ -903,12 +913,26 @@ function stockGroup(v,d,x,detail=false){
 const stockName=x=>join([esc(x.name),x.pack&&esc(x.pack)]);
 const itemTag=x=>join([allowed('item_code')&&x.code?'Item '+esc(x.code):'',esc(current.data.warehouse||'All warehouses')]);
 const related=d=>d.orders?action('related','clipboard-list','Related POs'):'';
+function stockKeys(v){
+  return !life&&v.kind==='summary'?['q','warehouse_id','qty_metric','qty_compare','qty_value']:['warehouse_id','q'];
+}
+function stockQuantity(v){
+  if(life||v.kind!=='summary')return '';
+  const params=same(v.source).searchParams;
+  const option=(value,label,selected)=>'<option value="'+value+'"'+(selected===value?' selected':'')+'>'+label+'</option>';
+  const metric=params.get('qty_metric')||'on_hand',op=params.get('qty_compare')||'eq';
+  return '<div class="summaryQty">'+
+    '<label class="field">Quantity<select name="qty_metric">'+option('on_hand','On Hand Qty',metric)+option('available','Available Qty',metric)+'</select></label>'+
+    '<label class="field">Compare<select name="qty_compare">'+option('lt','Less Than (&lt;)',op)+option('gt','Greater Than (&gt;)',op)+option('eq','Equal To (=)',op)+'</select></label>'+
+    '<input aria-label="Quantity threshold" name="qty_value" type="number" min="0" step="any" inputmode="decimal" placeholder="Any quantity" value="'+esc(params.get('qty_value')||'')+'">'+
+    action('clearQuantity',null,'Clear quantity','textAction')+'</div>';
+}
 function stockTools(v,d){
   if(v.box!=='warehouse')return '';
   const selected=same(v.source).searchParams.get('warehouse_id');
   const options=(v.options||[]).map(w=>'<option value="'+esc(w.value)+'"'+(String(w.value)===selected?' selected':'')+'>'+esc(w.label)+'</option>').join('');
   return wrap('<form class="stockTools" data-search="warehouse"><label class="field">Warehouse<select data-wh>'+
-    '<option value="">All warehouses</option>'+options+'</select></label><button type="submit" class="main">Apply</button></form>'+
+    '<option value="">All warehouses</option>'+options+'</select></label>'+stockQuantity(v)+'<button type="submit" class="main">Apply</button></form>'+
     (origin===v.kind?duo(action('advanced','sliders-horizontal','All filters','secondary'),
         action('tools','list-tree',v.kind==='summary'?'Register tools':'Stock actions','secondary')):''),'padded panel');
 }
@@ -922,7 +946,7 @@ function stockList(v,d){
     join([allowed('item_code')?esc(x.code):'',plural(x.count)]),allowed(amountKey)?side(qty(x[amountKey],x.unit),life?'stock':'available'):'',
     sym('package','blue'))).join('');
   return search('Item name or code',params.get('q')||'',tool('warehouse','sliders-horizontal','Warehouse and filters',
-     !!params.get('warehouse_id')||v.box==='warehouse'))+stockTools(v,d)+hero+
+     !!params.get('warehouse_id')||(!life&&summary&&!!params.get('qty_value'))||v.box==='warehouse'))+stockTools(v,d)+hero+
     title('Stock by item '+token(fmt(d.total)),params.has('q')?action('clear',null,'Clear','textAction'):'')+
     group(pageBox(v,d)+cardList(rows||empty('No items match these filters.'),pager(d))+breakdown(d.totals,d)+
       (origin===v.kind?duo(action('tools','list-tree',summary?'Register tools':'Stock actions','secondary'),
@@ -987,7 +1011,7 @@ function rememberLocation(){
     if(!current||!phone()||stage!=='record'||current.kind!==origin){store.removeItem(name);return}
     const value=new URL(location.href);
     for(const k of [...value.searchParams.keys()]){
-      if(!/^(?:_p|_panel|_line|_pos|_item|_find|_all|_which|_receipt|selected|selected_invoice|po_id|q|warehouse_id|supplier_id|item_type_id|batch|sfda_status|flag_status|location|expiry_operator|expiry_from|expiry_to|sort|direction|per_page|page|legacy|line_status|po_status|sublist|queue|area|facility_name|type|po_type_id|med_rep|supervisor)$/.test(k))value.searchParams.delete(k);
+      if(!/^(?:_p|_panel|_line|_pos|_item|_find|_all|_which|_receipt|selected|selected_invoice|po_id|q|warehouse_id|supplier_id|item_type_id|batch|sfda_status|flag_status|location|qty_metric|qty_compare|qty_value|expiry_operator|expiry_from|expiry_to|sort|direction|per_page|page|legacy|line_status|po_status|sublist|queue|area|facility_name|type|po_type_id|med_rep|supervisor)$/.test(k))value.searchParams.delete(k);
     }
     store.setItem(name,JSON.stringify({origin,path:value.pathname,search:value.search,
       y:page.scrollTop,gross:!!current.gross,at:Date.now()}));
@@ -1066,6 +1090,12 @@ function nativeActions(type){
   for(const form of main.querySelectorAll('form.inventory-search-toolbar,form[data-inventory-summary-filter],form:has(select[name=warehouse_id])')){
     const q=form.querySelector('input[name=q]'),wh=form.querySelector('select[name=warehouse_id]');
     if(q)q.value=params.get('q')||'';
+    if(!life&&v.kind==='summary'){
+      for(const [k,def] of Object.entries({qty_metric:'on_hand',qty_compare:'eq',qty_value:''})){
+        const control=form.elements.namedItem(k);
+        if(control)control.value=params.get(k)||def;
+      }
+    }
     if(wh){
       const value=params.get('warehouse_id')||'';
       if(value&&![...wh.options].some(x=>x.value===value)){
@@ -1141,7 +1171,7 @@ function exportExcel(v){
   if(!target)return nativeActions('tools');
   const u=same(target.href);
   const args=same(v.source).searchParams;
-  for(const k of ['warehouse_id','q']){
+  for(const k of stockKeys(v)){
     if(args.has(k))u.searchParams.set(k,args.get(k));else u.searchParams.delete(k);
   }
   for(const k of ['_folio','_item','_receipt','_p','_pos','page'])u.searchParams.delete(k);
@@ -1195,6 +1225,7 @@ async function activate(act){
     case 'native':return originalRecord();
     case 'tools':case 'advanced':return nativeActions(a);
     case 'excel':return exportExcel(v);
+    case 'clearQuantity':return filters(v,{qty_metric:'',qty_compare:'',qty_value:''});
     case 'clear':return filters({...v,draft:null},{q:''});
     case 'choose':
       if(panel&&!await leaveInvoice())return;
@@ -1254,7 +1285,16 @@ root.addEventListener('submit',event=>{
   if(mode==='jump'&&!val)return;
   if(mode==='jump')return visit({...v,jump:val,box:'',q:'',draft:null,which:'',value:false},true);
   if(mode==='pages')return showPage(Number(val));
-  if(mode==='warehouse')return filters(v,{warehouse_id:val});
+  if(mode==='warehouse'){
+    const values={warehouse_id:val};
+    if(!life&&v.kind==='summary'&&form.elements.qty_value){
+      const qty=form.elements.qty_value.value.trim();
+      values.qty_value=qty;
+      values.qty_metric=qty?form.elements.qty_metric.value:'';
+      values.qty_compare=qty?form.elements.qty_compare.value:'';
+    }
+    return filters(v,values);
+  }
   if(mode==='find'){
     if(prices(v))return visit({...v,q:val,page:1,box:'',draft:null});
     return filters({...v,draft:null},{q:val});

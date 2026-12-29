@@ -127,11 +127,15 @@
     if (toggle.getAttribute('aria-expanded') !== value) toggle.setAttribute('aria-expanded',value);
   }
   toggle.addEventListener('click', () => {
+    // Read these offsets before the browser anchors a changing header to
+    // the first visible result. Keep the existing timing on other registers.
+    const prior = main.querySelector('[data-page-info-last]')
+      ? {top:main.scrollTop, left:main.scrollLeft} : null;
     visible = !visible;
     sync();
     // The general section-change event can trigger filter lookups and lazy
     // data loads. A heading change only needs the existing layout pass.
-    const top = main.scrollTop, left = main.scrollLeft;
+    const {top,left} = prior || {top:main.scrollTop, left:main.scrollLeft};
     window.ApexScrollLayout?.layout();
     main.scrollTo({top,left,behavior:'instant'});
   });
@@ -141,7 +145,12 @@
     const card = main.querySelector('[data-card-customization],[data-invoice-card-customization]');
     const anchor = native || (rail ? rail.querySelector('#apex-section-cards-control') ||
       [...rail.children].find(node => node.querySelector('[aria-controls="' + CSS.escape(card?.id || '__none__') + '"]')) : card);
-    if (anchor) {
+    if (rail?.closest('[data-page-info-last]')) {
+      // Back is inserted by the server. Filters and card settings can arrive
+      // later, with their own flex orders. Keep visual and keyboard order equal.
+      control.style.order = '100';
+      if (rail.lastElementChild !== control) rail.append(control);
+    } else if (anchor) {
       control.style.order = rail && !native ? String((Number(anchor.style.order) || 0) + 1) : '';
       if (control.previousElementSibling !== anchor) anchor.after(control);
     } else if (rail) {

@@ -781,6 +781,8 @@ def operations_requests():
         timezone_name=current_app.config["APP_TIMEZONE"],
         include_details=False,
     )
+    from .stages import staged
+    stmt = staged(stmt)
     if request.args.get('attention') == 'sales':
         from .attention import actionable_predicate
         stmt = stmt.where(actionable_predicate(current_user, 'sales'))

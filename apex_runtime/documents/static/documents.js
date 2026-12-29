@@ -287,7 +287,7 @@
         send:(slot,file,operation,progress,cancel)=>send(path+'/upload/'+slot.id,file,operation,progress,cancel),
         open:(file,signal)=>viewFile(path+'/files/'+file.id,file,file.preview?'preview':'download',signal),
         download:(file,signal)=>viewFile(path+'/files/'+file.id,file,'download',signal),
-        manage:(scope,signal)=>attachments(code,id,scope,signal),
+        manage:(scope,signal,drop)=>attachments(code,id,scope,signal,drop),
         confirmRemoval:(file,reference,label,signal)=>ask('Delete '+label+'?',
           (code==='invoices'?'Invoice ':'Record ')+reference+' · '+label+' · '+file.name+
           (code==='invoices'?'\nRemove this file from its original OneDrive folder? The invoice status and other documents will stay unchanged.':'\nRemove this file from OneDrive? The business record and stock will stay unchanged.'),
@@ -300,7 +300,7 @@
     }
   });
   let current;
-  async function attachments(code,id,scope='',signal){
+  async function attachments(code,id,scope='',signal,drop){
     if(current?.open || !/^\d+$/.test(id))return;
     const path='/records/'+encodeURIComponent(code)+'/'+id;
     const {d,heading,message,area,close}=popup('Attachments');current=d;
@@ -404,6 +404,11 @@
             upload.disabled=true;
             input.onchange=()=>{operation=crypto.randomUUID();upload.disabled=input.files.length!==1;upload.textContent='Upload';};
             selected.append(el('p','',s.formats.join(', ').toUpperCase()+' · up to '+s.limit+' MB'),input,row(upload));
+            window.ApexFileDrop?.(input,input);
+            if(drop && !signal?.aborted && onlyReceipt && s.choice===scope && String(s.id)===drop.slot){
+              const transfer=new DataTransfer();transfer.items.add(drop.file);drop=null;
+              input.files=transfer.files;input.dispatchEvent(new Event('change',{bubbles:true}));
+            }
           };
           if(picker)picker.onchange=draw;
           draw();

@@ -1,0 +1,99 @@
+.hr-page {width:100%;max-width:1480px;min-width:0;padding:clamp(10px,2vw,22px);box-sizing:border-box;font-size:14px}
+.hr-page [hidden] {display:none!important}
+.hr-page .panel {margin:12px 0;padding:clamp(12px,1.45vw,20px);border-color:var(--border,#dce6e9);box-shadow:0 2px 5px #16435507}
+.hr-page .er-heading {margin:10px 0;flex-wrap:wrap}
+.hr-page h1 {font-size:1.45rem}
+.hr-page h2 {font-size:1.1rem}
+.hr-page .hr-grow {flex:1 1 175px}
+.hr-page .hr-submit {margin:15px 0;justify-content:flex-end}
+.hr-page :is(input,select,textarea){min-width:0;max-width:100%;box-sizing:border-box;font:inherit;font-weight:400;min-height:38px}
+.hr-page input[type="checkbox"] {min-height:0;height:18px;width:18px;vertical-align:middle;accent-color:#008777;cursor:pointer}
+.hr-page .hr-check {align-self:end;padding:4px}
+.hr-page .hr-check small {min-height:1.1rem}
+.hr-page .hr-entry,.hr-page .hr-place {display:grid;gap:12px;align-items:end;grid-template-columns:minmax(220px,2.5fr) repeat(3,minmax(126px,1fr)) minmax(100px,.78fr) minmax(130px,1fr)}
+.hr-page .hr-entry>*,.hr-page .er-filters>*,.hr-page .hr-place>* {min-width:0}
+.hr-page .hr-entry .hr-product {grid-row:span 2;align-self:start}
+.hr-page .hr-product>:is(label,button) {margin-top:7px}
+.hr-page .hr-place {grid-template-columns:minmax(120px,1fr) minmax(170px,2fr) minmax(100px,.7fr) auto;padding:10px 0}
+.hr-page .places {margin:14px 0 5px;border-top:1px solid var(--border,#dce6e9)}
+.hr-page .hr-warn {color:#a15d07}
+.hr-page .hr-amount {max-width:9rem;min-width:6rem}
+.hr-page .hr-positions :is(td,th) {white-space:normal;overflow-wrap:anywhere}
+.hr-page .hr-positions {min-width:0;width:100%}
+.hr-page .hr-positions th {font-weight:600}
+.hr-page .hr-positions td {vertical-align:middle}
+.hr-page .unit {font-size:.8rem;color:var(--muted,#60768a)}
+.hr-page .unit:empty {display:none}
+.hr-page :is(.er-grid,.er-scroll,.er-actions,.hr-product,.hr-product label,.er-actions > *) {min-width:0}
+.hr-page .er-grid {align-items:start}
+.hr-page .er-actions .btn,.hr-page .er-heading .btn {white-space:normal}
+.hr-page .hr-batch .er-heading {margin-top:0}
+.hr-page .er-table {font-size:.875rem}
+.hr-page .btn:disabled {cursor:default;opacity:.55}
+:is([data-theme="dark"],.theme-dark,.dark) .hr-page :is(.panel,input,select,textarea,th) {background:var(--surface,#18273a);border-color:#3b4b60;color:inherit}
+:is([data-theme="dark"],.theme-dark,.dark) .hr-page :is(.unit,small) {color:#aec4d9}
+:is([data-theme="dark"],.theme-dark,.dark) .hr-page .hr-warn {color:#ffca75}
+:is([data-theme="dark"],.theme-dark,.dark) .hr-page .er-message.is-error {background:#3c2029;border-color:#854459;color:#ffcbcf}
+@media(max-width:1180px){
+ .hr-page .hr-entry {grid-template-columns:repeat(3,minmax(0,1fr))}
+ .hr-page .hr-entry .hr-product {grid-column:1/-1;grid-row:auto}
+}
+@media(max-width:850px){
+ .hr-page .hr-entry,.hr-page .hr-place,.hr-page .er-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .hr-page .hr-place {border-bottom:1px solid var(--border,#dce6e9)}
+ .hr-page .er-heading {flex-direction:row;align-items:center}
+ .hr-page .er-filters > label {flex:1 1 40%}
+ body .hr-page .er-scroll table.hr-positions, body .hr-page .er-scroll .hr-positions :is(tbody,tr) {display:block!important;min-width:0!important;max-width:100%!important;width:100%!important;box-sizing:border-box!important}
+ .hr-page .er-scroll .internal-table-scroll:has(.hr-positions) {width:100%;min-width:0;scrollbar-gutter:auto}
+ .hr-page .hr-positions thead {display:none}
+ .hr-page .hr-positions tr {border:1px solid var(--border,#cedee5);border-radius:12px;margin:8px 0;padding:8px 12px}
+ .hr-page .hr-positions td {width:auto!important;display:flex!important;align-items:center;gap:12px;justify-content:space-between;padding:7px 0;text-align:end}
+ .hr-page .hr-positions tr td {position:static!important;max-width:none!important;min-width:0!important;width:100%!important;box-sizing:border-box;box-shadow:none!important;border-inline:0!important;background:transparent!important}
+ .hr-page .hr-positions tr td>div {min-width:0}
+ .hr-page .hr-positions td::before {content:attr(data-label);text-align:start;flex-shrink:0;max-width:45%;font-weight:600}
+ .hr-page .hr-positions tr td:last-child {border:0}
+}
+@media(max-width:510px){
+ .hr-page .er-grid {grid-template-columns:1fr}
+ .hr-page :is(.btn,input,select) {min-height:42px}
+ .hr-page .hr-entry {column-gap:8px}
+ .hr-page .hr-submit button,.hr-page .hr-submit label {width:100%}
+}
+
+/* Add to Expired. The criteria are outside the review and posting controls. */
+#expireApp .apex-section-strip{margin:0}
+#expireApp:has(#receivingReview:not([hidden])) :is(.apex-section-panels,#apex-section-filters-control){display:none!important}
+#expireApp #expireFilters{display:grid;grid-template-columns:minmax(140px,1.25fr) repeat(3,minmax(126px,1fr)) minmax(190px,1.35fr) auto;gap:12px;align-items:start;margin:0}
+#expireFilters :is(label,.expiry-percentage){display:grid;gap:7px;min-width:0;font-size:13px;line-height:18px}
+#expireFilters :is(input,.btn){min-height:40px}
+#expireFilters .expiry-filter-actions{padding-top:25px;flex-wrap:nowrap}
+#expireFilters .expiry-percent-input{position:relative;min-width:0}
+#expireFilters .expiry-percent-input span{position:absolute;inset-inline-end:12px;top:50%;transform:translateY(-50%);font-weight:600;color:var(--apex-text-muted);pointer-events:none}
+#expireApp #expireShelfLife{padding-inline-end:36px}
+#expireFilters .expiry-percentage small{margin:0;line-height:1.35;font-size:12px}
+#expireFilters #expireShelfError{color:var(--apex-danger,#bd2447);font-weight:600}
+#expireFilters #expireShelfLife[aria-invalid=true]{border-color:var(--apex-danger,#bd2447)}
+#expireApp .expiry-days{font-weight:600;color:var(--apex-primary,#007568);white-space:nowrap}
+html[data-theme=dark] #expireApp .expiry-days{color:#8be4d1}
+html[data-theme=dark] #expireFilters #expireShelfError{color:#ffabb8}
+@media(max-width:1180px){
+ #expireApp #expireFilters{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:810px){
+ #expireApp #expireFilters{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #expireFilters .expiry-filter-actions{padding-top:0}
+ #expireFilters .expiry-percentage,#expireFilters .expiry-filter-actions{grid-column:1/-1}
+ #expireFilters .expiry-filter-actions .btn{flex:1}
+}
+
+/* Pair short inputs so the percent hint and actions stay in reach on phones. */
+@layer apexTouch {
+ @media(min-width:350px) and (max-width:810px) {
+  html[data-apex-layout=phone] #apexErpContainer #apexMainContent #expireApp #expireFilters{
+   display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important
+  }
+  html[data-apex-layout=phone] #apexErpContainer #apexMainContent #expireFilters :is(.expiry-percentage,.expiry-filter-actions){
+   grid-column:1/-1!important
+  }
+ }
+}

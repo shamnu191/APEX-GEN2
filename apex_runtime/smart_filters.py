@@ -57,7 +57,8 @@ def inventory_metadata_statement(workspace, values, user, *, summary=False):
     if not summary:args = {**args, 'q':args.get('q','')}
     routes = module('modules.inventory.routes')
     filters = routes._inventory_summary_filter_values(args)
-    filters.pop('sort',None);filters.pop('direction',None)
+    for key in ('sort','direction','qty_metric','qty_compare','qty_value'):
+        filters.pop(key,None)
     conditions = module('modules.inventory.queries')._inventory_summary_conditions(None,include_physical=False,**filters)
     visibility = module('core.delivery_cost_access').item_cost_visibility_predicate(user)
     return (select(R.id).select_from(R).join(Item,Item.id==R.item_id)

@@ -1,7 +1,7 @@
 """Bounded, read-only ASN lifecycle facts for the existing workflow bar."""
 from collections import defaultdict
 
-from sqlalchemy import func, select, union_all
+from sqlalchemy import case, func, select, union_all
 from sqlalchemy.orm import joinedload
 
 from apex_runtime.workflow import StageAccumulator, line, workflow
@@ -10,7 +10,7 @@ from SIERRA_HEALTHCARE.app.core.timezone import to_business_tz
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.inventory.booked_positions import booking_positions_statement
 from SIERRA_HEALTHCARE.app.modules.operations.models import (
-    OperationsBatchAllocation, OperationsBooking, OperationsOrderLine,
+    OperationsBatchAllocation, OperationsBatchAllocationLine, OperationsBooking, OperationsOrderLine,
 )
 from SIERRA_HEALTHCARE.app.modules.transfer_out.models import (
     TransferOut, TransferOutLine, TransferOutReplacementOriginalLine,
@@ -129,20 +129,28 @@ def project(provider, identity, *, detail_key=None, page=1):
         cursor = ids[-1]
     # Allocation history has its own permanent-ID cursor. One busy ASN cannot
     # materialize thousands of old allocation objects just to render its bar.
-    G = OperationsBatchAllocation
+    G, S = OperationsBatchAllocation, OperationsBatchAllocationLine
+    # Earlier issues on a partially fulfilled reservation are still delivered.
+    # Count only the unissued remainder in Released Allocations, as in the
+    # per-location history. Keep the bounded group cursor and one SQL statement.
+    issued_units = (select(func.sum(S.issued_qty)).where(S.allocation_id == G.id)
+                    .correlate(G).scalar_subquery())
+    amount = case((G.status == 'RELEASED',
+                   func.greatest(0, G.allocated_qty - func.coalesce(issued_units, 0))),
+                  else_=G.allocated_qty)
     cursor = 0
     while True:
-        groups = list(db.session.scalars(select(G).options(joinedload(G.item), joinedload(G.releaser))
+        groups = list(db.session.execute(select(G, amount).options(joinedload(G.item), joinedload(G.releaser))
             .where(G.operations_booking_id.in_(membership), G.status.in_(('RELEASED', 'CONSUMED')), G.id > cursor)
             .order_by(G.id).limit(250)))
         if not groups:
             break
-        for group in groups:
+        for group, quantity in groups:
             key = 'released_allocations' if group.status == 'RELEASED' else 'consumed_allocations'
-            accumulators[key].add(line(group.id, group.allocation_ref, group.allocated_qty, group.allocated_qty,
+            accumulators[key].add(line(group.id, group.allocation_ref, int(quantity), int(quantity),
                 unit=provider.unit(group), reference=group.allocation_ref, at=group.released_at,
                 actor=group.releaser.username if group.releaser else None, reason=group.release_reason))
-        cursor = groups[-1].id
+        cursor = groups[-1][0].id
     created = accumulators['created'].result()
     created['evidence'].update(at=str(asn.header.created_at), reference=asn.asn_number)
     if asn.header.creator:

@@ -754,7 +754,7 @@ def relocate_inventory_location(
         balances = inventory_location_balance_subquery("inventory_3d_relocation_balance")
         balance = db.session.execute(
             select(
-                balances.c.remaining_qty,
+                balances.c.remaining_qty, balances.c.classified_qty,
                 balances.c.direct_allocated_qty,
                 balances.c.booking_allocated_qty,
                 balances.c.on_hold_qty,
@@ -764,6 +764,8 @@ def relocate_inventory_location(
         if balance is None or int(balance.remaining_qty or 0) <= 0:
             raise InventoryValidationError("Stock availability changed. Refresh and try again.")
         source_on_hand = int(balance.remaining_qty or 0)
+        if balance.classified_qty and moved_qty > source_on_hand - int(balance.classified_qty):
+            raise InventoryValidationError("Stock pending expiry clearance must stay at its recorded location.")
         if moved_qty > source_on_hand:
             raise InventoryValidationError(
                 f"Relocation Quantity exceeds the current physical source quantity ({source_on_hand:,}). Refresh and try again."

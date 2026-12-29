@@ -90,9 +90,10 @@ def render(data,config):
         def page_marks(canvas,document):
             canvas.saveState();canvas.setFont(normal,7.5);canvas.setFillColor(muted)
             canvas.drawString(margin,105*mm,'Delivery Note '+data['reference']);canvas.restoreState()
-        def table(headers,rows,widths):
+        def table(headers,rows,widths,*,handwritten=False):
             contents=[[p(h,'head') for h in headers]]+rows
-            result=LongTable(contents,colWidths=widths,repeatRows=1,hAlign='LEFT',splitByRow=1,splitInRow=1)
+            result=LongTable(contents,colWidths=widths,repeatRows=1,hAlign='LEFT',splitByRow=1,splitInRow=int(not handwritten),
+                minRowHeights=[0]+[11*mm]*len(rows) if handwritten else None)
             result.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#EAF0EB')),
                 ('ROWBACKGROUNDS',(0,1),(-1,-1),[colors.white,colors.HexColor('#FAFCFA')]),('GRID',(0,0),(-1,-1),.35,border),
                 ('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),4),('RIGHTPADDING',(0,0),(-1,-1),4),
@@ -108,13 +109,15 @@ def render(data,config):
         story += [details,Spacer(1,3*mm),p('Delivery items','heading')]
         rows=[]
         for n,line in enumerate(data['lines'],1):
-            rows.append([p(n),p(line['item_code']),p(line['item_name']),p(qty(line['issued_qty']),'number'),p(qty(line['effective_qty']),'number'),p(qty(line['delivered_qty']),'number')])
-        story += [table(('S.No.','Item Code','Item Description','Issued Qty','Current Qty','Delivered Coverage'),rows,
-            [10*mm,27*mm,width-100*mm,19*mm,19*mm,25*mm]),Spacer(1,2*mm),
+            rows.append([p(n),p(line['item_code']),p(line['item_name']),p(qty(line['issued_qty']),'number'),p(qty(line['effective_qty']),'number'),p(qty(line['delivered_qty']),'number'),''])
+        story += [table(('S.No.','Item Code','Item Description','Issued Qty','Current Qty','Delivered Coverage','Delivered Qty'),rows,
+            [10*mm,23*mm,width-119*mm,18*mm,18*mm,24*mm,26*mm],handwritten=True),Spacer(1,2*mm),
             p('Total current quantity: '+qty(sum(int(line['effective_qty']) for line in data['lines'])),'heading')]
         if data['remarks']:story += [Spacer(1,2*mm),p('Remarks','heading'),p(data['remarks'],'value')]
         if data['physical_rows']:
-            story += [Spacer(1,4*mm),p('Recorded physical deliveries','heading')]
+            physical_heading = p('Recorded physical deliveries','heading')
+            physical_heading.keepWithNext = True
+            story += [Spacer(1,4*mm),physical_heading]
             physical_rows=[]
             for row in data['physical_rows']:
                 physical_rows.append([p(row['transfer_ref']+'\n'+day(row['transfer_date'])),p(row['item_code']+'\n'+row['item_name']),

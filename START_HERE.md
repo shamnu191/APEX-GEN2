@@ -1,3 +1,21 @@
+# APEX GEN2 0389 · Page Info and remaining shelf life
+
+Read the [0389 release and verification notes](docs/RELEASE_0389.md). Use the existing DigitalOcean App Spec and paired PRE_DEPLOY job. No new schema revision is needed.
+
+## Earlier releases
+
+# APEX GEN2 0388 · Clear Allocation in ASN Booking
+
+See the [0388 rollout and verification notes](docs/RELEASE_0388.md). Use the current DigitalOcean App Spec and paired PRE_DEPLOY job. This build uses the 0387 schemas in both workspaces.
+
+## Earlier releases
+
+# APEX GEN2 0387 · Hospital Return, stock expiry and delivery workflows
+
+Read the [0387 deployment and verification notes](docs/RELEASE_0387.md) before rollout. Use the existing App Spec and paired PRE_DEPLOY job. This release adds a Healthcare schema revision. Start posting new expiry classifications and hospital returns after the previous web instances and workers have drained. Retain this release's stock eligibility checks in any subsequent rollback.
+
+## Earlier releases
+
 # APEX GEN2 0386 · ASN Excel, stock adjustments, invoice items and delivery search
 
 See the [0386 release notes](docs/RELEASE_0386.md). Use the existing paired databases and the current DigitalOcean PRE_DEPLOY and readiness sequence. There is no schema change. Reopen the ASN upload screen after deployment to use the new template and preview.

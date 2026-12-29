@@ -5,7 +5,9 @@
 const current = window.APEX_PAGE_INFO_CONFIG;
 if (current && current.identity === config.identity && current.workspace === config.workspace &&
     current.user_id === config.user_id && window.ApexPageInfo?.root?.isConnected) return;
-config.visible=false;
+// Keep an explicitly saved preference on the Healthcare registers that use it.
+const ordered = ['expired_stock.index','expired_stock.add','asn_booking.index'].includes(config.identity);
+config.visible=ordered && config.version>0 && config.visible===true;
 window.APEX_PAGE_INFO_CONFIG=config;document.documentElement.dataset.pageInfoEnabled=String(config.initial_enabled!==false);document.documentElement.dataset.pageInfoVisible=String(config.visible);
 })();
 </script>

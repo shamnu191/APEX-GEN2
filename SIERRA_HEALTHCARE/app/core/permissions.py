@@ -17,6 +17,9 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition('warehouse_gl','GL — View / Create','WAREHOUSE'),
     PermissionDefinition('gl_print','GL — Print / Download','WAREHOUSE'),
     PermissionDefinition('gl_void','GL — Delete Record','WAREHOUSE'),
+    PermissionDefinition('inventory_hospital_return', 'Hospital Return — View', 'WAREHOUSE'),
+    PermissionDefinition('inventory_hospital_return_create', 'Hospital Return — Create / Review', 'WAREHOUSE'),
+    PermissionDefinition('inventory_hospital_return_confirm', 'Hospital Return — Confirm Physical Receipt', 'WAREHOUSE'),
     PermissionDefinition('inventory_expired_return', 'Expired Return — View', 'WAREHOUSE'),
     PermissionDefinition('inventory_expired_return_create', 'Expired Return — Create / Review', 'WAREHOUSE'),
     PermissionDefinition('inventory_expired_return_confirm', 'Expired Return — Confirm Physical Receipt', 'WAREHOUSE'),
@@ -618,6 +621,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("factory_confirmed_orders", "factory.confirmed_orders"),
         ("operations_asn", "asn_booking.index"),
         ("inventory_expired_stock", "expired_stock.index"),
+        ("inventory_hospital_return", "hospital_return.index"),
         ("inventory_expired_return", "expired_return.index"),
         ("inventory_booked_hold_report", "item_commitments.index"),
         ("operations_stock_holdings", "operations_stock_holdings.list_holdings"),
@@ -754,11 +758,11 @@ for ep in ('index','preview','export'):_policy('item_commitments.'+ep,view=('inv
 _policy('operations_stock_holdings.reconcile_preview',get_edit=('operations_holding_reconcile',),view=('operations_stock_holdings',))
 _policy('operations_stock_holdings.reconcile_apply',edit=('operations_holding_reconcile',),view=('operations_stock_holdings',))
 _policy("expired_stock.download_template", view=("inventory_expired_stock",))
-for ep in ("upload_inventory", "upload_preview", "upload_preview_locations", "confirm_upload"):
+for ep in ("upload_inventory", "upload_preview", "upload_preview_locations", "confirm_upload", "add", "positions", "review", "classify_selected"):
     _policy("expired_stock."+ep, get_edit=("inventory",), edit=("inventory",))
 _policy('expired_stock.clear',edit=('inventory_expired_clearance',))
 for ep in ('index','detail','preview','export','save_preferences'):_policy('asn_booking.'+ep,view=('operations_asn',))
-for key,eps in {'asn_create':('new','lookup','create'),'asn_upload':('template','upload','upload_preview','upload_preview_page','upload_apply'),'asn_allocate':('sources','allocate'),'asn_date':('date',)}.items():
+for key,eps in {'asn_create':('new','lookup','create'),'asn_upload':('template','upload','upload_preview','upload_preview_page','upload_apply'),'asn_allocate':('sources','allocate','clear_list','clear_all','clear_review','clear_confirm','clear_cards'),'asn_date':('date',)}.items():
     for ep in eps:_policy('asn_booking.'+ep,get_edit=(key,),edit=(key,))
 _policy('asn_booking.correct_number',post_edit=('asn_create',))
 _policy('asn_booking.removal_review',get_edit=('asn_cancel',))
@@ -772,6 +776,11 @@ for ep in ('index', 'detail'):
     _policy('expired_return.' + ep, view=('inventory_expired_return',))
 for ep in ('new', 'lookup', 'preview'):
     _policy('expired_return.' + ep, view=('inventory_expired_return',), get_edit=('inventory_expired_return_create',), edit=('inventory_expired_return_create',))
+for ep in ('index','detail'):
+    _policy('hospital_return.'+ep,view=('inventory_hospital_return',))
+for ep in ('new','lookup','preview'):
+    _policy('hospital_return.'+ep,view=('inventory_hospital_return',),get_edit=('inventory_hospital_return_create',),edit=('inventory_hospital_return_create',))
+_policy('hospital_return.confirm',view=('inventory_hospital_return',),edit=('inventory_hospital_return_create','inventory_hospital_return_confirm'))
 _policy('expired_return.confirm', view=('inventory_expired_return',), edit=('inventory_expired_return_create', 'inventory_expired_return_confirm'))
 
 # Upload is a step inside the existing Operations Booking permission boundary.

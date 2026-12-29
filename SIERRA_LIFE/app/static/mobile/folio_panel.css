@@ -438,3 +438,10 @@
 #folio:has(.invoiceTabs) #viewport{position:relative;min-width:0;isolation:isolate;overflow-anchor:none}
 #folio .invoiceTabs .invoiceTab{font-variant-numeric:normal}
 #folio .invoiceTabs .invoiceTab:active{background:var(--wash)}
+
+#folio .stockTools:has(.summaryQty){display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch}
+#folio .stockTools .summaryQty{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:end}
+#folio .stockTools .summaryQty :is(label,select,input,button){min-width:0;max-width:100%;box-sizing:border-box}
+#folio .stockTools .summaryQty select{font-size:14px;padding-inline:6px}
+#folio .stockTools .summaryQty input{font-size:16px;background:transparent;color:var(--ink);border:1px solid var(--line,#aab8c4);border-radius:11px;min-height:44px;padding:7px 10px}
+#folio .stockTools .summaryQty button{min-height:44px}

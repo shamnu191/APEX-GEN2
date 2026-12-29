@@ -17,7 +17,7 @@
   const prefs=data.preferences||{};
   forms.forEach((form,index)=>{
    const key=`filters.${endpoint}`;
-   const fields=[...form.querySelectorAll('input[name]:not([type=hidden]):not([type=checkbox]),select[name]')].filter(el=>!['q','sort','direction','page','per_page','expiry_from','expiry_to'].includes(el.name));
+   const fields=[...form.querySelectorAll('input[name]:not([type=hidden]):not([type=checkbox]),select[name]')].filter(el=>!el.closest('#summaryQuantityFilter')&&!['q','sort','direction','page','per_page','expiry_from','expiry_to'].includes(el.name));
    if(!fields.length)return;
    const entries=fields.map(el=>{let wrapper=el.closest('[data-expiry-filter]')||el.closest('label');if(!wrapper||!form.contains(wrapper)){wrapper=document.createElement('label');el.before(wrapper);wrapper.append(el);const span=document.createElement('span');span.textContent=el.getAttribute('aria-label')||el.options?.[0]?.textContent?.replace(/^All /,'')||el.name.replaceAll('_',' ');wrapper.prepend(span);}wrapper.classList.add('selectable-filter-field');return {el,wrapper,controls:[...wrapper.querySelectorAll('input[name],select[name]')].map(control=>({control,disabled:control.disabled})),label:wrapper.querySelector('span')?.textContent||el.name};});
    let selected=new Set(Array.isArray(prefs[key])?prefs[key]:entries.slice(0,2).map(e=>e.el.name));

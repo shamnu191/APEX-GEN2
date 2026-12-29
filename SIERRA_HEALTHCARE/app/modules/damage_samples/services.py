@@ -15,7 +15,7 @@ from ...core.references import next_serial_reference
 from ...core.timezone import utcnow
 from ...extensions import db
 from ..factory.routing import _membership_scope
-from ..inventory.balances import _ledger_location_balance_subquery
+from ..inventory.balances import live_position_balances
 from ..inventory.models import InventoryReceipt as Receipt, InventoryReceiptLocation as Position, StockActivity
 from ..inventory.services import record_stock_activity
 from ..items.models import Item
@@ -89,7 +89,7 @@ def positions(user, item_id, receipt_ids=None, *, lock=False):
             raise Invalid('Select a batch to review.')
         for rid in sorted(set(receipt_ids)):
             stock.lock_receipt(rid)
-    ledger = _ledger_location_balance_subquery('issue_live', receipt_ids=receipt_ids,
+    ledger = live_position_balances('issue_live', receipt_ids=receipt_ids,
                                                 item_ids=[item_id])
     revision = (select(func.max(StockActivity.id)).where(StockActivity.inventory_receipt_id == Receipt.id)
                 .correlate(Receipt).scalar_subquery())
@@ -242,7 +242,7 @@ def post(user, record, current):
         db.session.flush()
         line.stock_activity_id = activity.id
     db.session.flush()
-    ledger = _ledger_location_balance_subquery('issue_check', allocation_ids=list(current['rows']))
+    ledger = live_position_balances('issue_check', allocation_ids=list(current['rows']))
     actual = dict(db.session.execute(select(ledger.c.allocation_id, ledger.c.raw_remaining_qty)).all())
     if actual != {pid: row['after'] for pid, row in current['rows'].items()}:
         raise Invalid('The ledger could not verify every position. No stock was deducted.')

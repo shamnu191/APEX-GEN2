@@ -95,7 +95,7 @@ def stock_view(workspace, filters, *, size=10, receipt_scope=None):
     if not selected:
         return jsonify(**data, missing=True, rows=[])
     details = item_data(selected)
-    options = {k:v for k,v in filters.items() if k not in ('sort','direction')}
+    options = {k:v for k,v in filters.items() if k not in ('sort','direction','qty_metric','qty_compare','qty_value')}
     position_query = query.inventory_summary_detail_statement(which, **options,
         include_booked=show, booked_user=current_user if show else None,
         exact_positions=True, include_lot_references=False)

@@ -186,7 +186,7 @@
     if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
     const link=event.target.closest('a[href]');if(!link||!main()?.contains(link)||link.hasAttribute('download')||link.closest('.erp-modal,dialog'))return;
     const form=link.closest('form[method=get]');
-    if(form&&/^clear(?: filters)?$/i.test(link.textContent.trim())){event.preventDefault();event.stopImmediatePropagation();clear(form);if(form.hasAttribute('data-register-form'))form.requestSubmit();return;}
+    if(form&&/^clear(?: filters)?$/i.test(link.textContent.trim())){event.preventDefault();event.stopImmediatePropagation();clear(form);if(form.matches('[data-register-form], [data-inventory-summary-filter], #hospitalReturnFilters'))form.requestSubmit();return;}
     if(!adapter()||document.getElementById('invoiceWorkspace'))return;
     if(link.closest('.pagination-row,.aw-index .aw-pager')){
       event.preventDefault();event.stopImmediatePropagation();const target=ownURL(link.href);

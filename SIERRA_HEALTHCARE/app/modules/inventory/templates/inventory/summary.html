@@ -2,6 +2,7 @@
 {% from 'components/pagination.html' import render_pagination %}
 {% block title %}Inventory Summary · {{ app_name }}{% endblock %}
 {% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/summary_qty.css') }}">
 <section class="hero-strip inventory-hero" data-aurora-source-heading="inventory.summary" hidden id="aurora-source-heading-inventory-summary">
   <div><span class="phase-tag">INVENTORY · SUMMARY</span><div><h2>Inventory Summary</h2><p>One row per Item using current effective stock. Expand only the Item you need for Batch and Location detail.</p></div></div>
   <div class="hero-actions"><a data-apex-list-report="summary" class="btn btn-secondary" href="{{ export_url }}">Export Excel</a></div>
@@ -29,6 +30,14 @@
         </select>
         <input type="date" name="expiry_from" value="{{ filters.expiry_from.isoformat() if filters.expiry_from else '' }}" data-expiry-from>
         <input type="date" name="expiry_to" value="{{ filters.expiry_to.isoformat() if filters.expiry_to else '' }}" data-expiry-to>
+      </div>
+    </div>
+    <div id="summaryQuantityFilter" role="group" aria-label="Quantity">
+      <span>Quantity</span>
+      <div class="quantity-controls">
+        <select name="qty_metric" aria-label="Quantity basis"><option value="on_hand">On Hand Qty</option><option value="available" {{ 'selected' if filters.qty_metric=='available' }}>Available Qty</option></select>
+        <select name="qty_compare" aria-label="Quantity comparison" data-facet-fixed-options>{% for key,title in [('lt','Less Than (<)'),('gt','Greater Than (>)'),('eq','Equal To (=)')] %}<option value="{{ key }}" {{ 'selected' if filters.qty_compare==key }}>{{ title }}</option>{% endfor %}</select>
+        <input id="inventorySummaryQty" aria-label="Quantity threshold" name="qty_value" type="number" min="0" step="any" inputmode="decimal" placeholder="Any quantity" value="{{ filters.qty_value if filters.qty_value is not none else '' }}">
       </div>
     </div>
     <div class="inventory-summary-filter-actions apex-filter-actions"><button class="btn btn-primary" type="submit">Apply</button><a class="btn btn-ghost" href="{{ url_for('inventory.inventory_summary') }}">Clear</a></div>

@@ -34,7 +34,7 @@ TransferOutReturnLine = TransferOutReturnLine.__table__
 ASNBooking = ASNBooking.__table__
 
 
-def status_rows(asn_ids):
+def status_rows(asn_ids, *, release_blocks=False):
     """A bounded SQL projection, keyed by the permanent ASN/header ID.
 
     ``asn_ids`` may be a scoped SQL select or an already authorized ID list.
@@ -118,6 +118,21 @@ def status_rows(asn_ids):
         .join(TransferOutReturn, TransferOutReturn.c.id == TransferOutReturnLine.c.return_id)
         .where(TransferOutReturn.c.status == 'Confirmed', TransferOutReturnLine.c.return_qty > 0)
         .distinct().cte())
+    if release_blocks:
+        # Share physical evidence with the register. A partially issued source
+        # can release its remainder only if the posted issues reconcile exactly.
+        # A legacy transfer without matched child progress needs individual review.
+        return (select(children.c.asn_id).select_from(children)
+            .join(owners, owners.c.id == children.c.owner_id)
+            .outerjoin(actual, actual.c.owner_id == owners.c.id)
+            .outerjoin(issued, issued.c.owner_id == owners.c.id)
+            .where(or_(owners.c.id.in_(select(returns.c.owner_id)),
+                children.c.status == 'RETURNED',
+                and_(children.c.status == 'AWAITING_DELIVERY', or_(
+                    actual.c.sources.is_distinct_from(issued.c.sources),
+                    actual.c.quantity >= owners.c.physical_qty,
+                    and_(owners.c.transfer_out_id.is_not(None), actual.c.quantity.is_(None))))))
+            .distinct())
     verified = (materialized_cte(select(owners.c.id,
         func.coalesce(and_(actual.c.quantity > 0, actual.c.quantity == owners.c.physical_qty,
             case((expected.c.sources.is_not(None), expected.c.sources == actual.c.sources),

@@ -20,7 +20,7 @@ LISTS = {name: 'page' for name in (
     'warehouse_stock_holdings.list_holdings', 'operations_stock_holdings.list_holdings',
     'damage_reports.list_reports', 'shortage_reports.list_reports', 'tasks.list_tasks',
     'factory.order_requests', 'factory.confirmed_orders', 'operations.booked_qty',
-    'operations.sales_approvals', 'operations.full_view', 'asn_booking.index', 'expired_return.index',
+    'operations.sales_approvals', 'operations.full_view', 'asn_booking.index', 'expired_return.index', 'hospital_return.index',
     'expired_stock.index', 'item_commitments.index', 'auto_allocation.drafts', 'auto_allocation.create',
     'auto_allocation.direct_list', 'items.list_items', 'suppliers.list_suppliers',
     'warehouses.list_warehouses', 'locations.list_locations', 'item_types.list_item_types',

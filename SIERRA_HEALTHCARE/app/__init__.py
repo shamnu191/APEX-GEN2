@@ -180,7 +180,10 @@ def create_app(config_class=Config):
     from .core.list_pagination import install as install_list_pagination
     install_list_pagination(app)
     from apex_runtime.page_info import PageInfo
-    PageInfo('SIERRA_HEALTHCARE').install(app)
+    page_info = PageInfo('SIERRA_HEALTHCARE')
+    # The stock picker has its own heading and is not a paginated register.
+    page_info.EXTRA = page_info.EXTRA | {'expired_stock.add'}
+    page_info.install(app)
     app.register_blueprint(home_bp)
     app.register_blueprint(email_connections_bp)
     app.register_blueprint(admin_bp)
@@ -273,6 +276,8 @@ def create_app(config_class=Config):
     app.register_blueprint(expired_stock_bp)
     from SIERRA_HEALTHCARE.app.modules.expired_return.routes import bp as expired_return_bp
     app.register_blueprint(expired_return_bp)
+    from SIERRA_HEALTHCARE.app.modules.hospital_return.routes import bp as hospital_return_bp
+    app.register_blueprint(hospital_return_bp)
     app.register_blueprint(asn_booking_bp)
     from SIERRA_HEALTHCARE.app.modules.item_commitments.routes import bp as item_commitments_bp
     app.register_blueprint(item_commitments_bp)
