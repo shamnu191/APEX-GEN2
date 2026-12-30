@@ -21,6 +21,7 @@ from SIERRA_HEALTHCARE.app.core.delivery_cost_access import item_cost_visibility
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.access import operations_delivery_request_view
 from .listing import request_card_rows
+from . import po_submission
 from .facilities import display as request_facility
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.comparison import proposal_comparison, requester_comparison
 from SIERRA_HEALTHCARE.app.modules.delivery_requests.suggestions import current_suggestions
@@ -90,6 +91,10 @@ def private_request_preview_response(response):
     if request.endpoint in {
         'delivery_requests.request_from_sales_po', 'delivery_requests.po_request_page',
         'delivery_requests.create_request', 'delivery_requests.lookup_operations_po_lines',
+        'delivery_requests.lookup_operations_pos', 'delivery_requests.asn_request_page',
+        'delivery_requests.asn_direct', 'delivery_requests.asn_coordinator', 'delivery_requests.asn_forward',
+        'delivery_requests.asn_queue', 'delivery_requests.asn_detail', 'delivery_requests.asn_stock',
+        'delivery_requests.asn_lookup', 'delivery_requests.asn_gl', 'delivery_requests.asn_submit',
         'delivery_requests.private_request_page', 'delivery_requests.create_private_request',
         'delivery_requests.celiac_request_page', 'delivery_requests.lookup_intake_hospitals',
         'delivery_requests.lookup_intake_orders',
@@ -192,16 +197,20 @@ def delivery_po_context(row):
 def request_page():
     """Request-for-Delivery type landing page."""
     _require_order_tracking_edit()
+    # A form restored after an older server validation error lives here.
+    if po_submission.CHECK in request.headers:
+        return po_submission.receipt()
     return render_template("delivery_requests/request_type.html", return_url=url_for("operations.order_tracking"))
 
 
 @bp.get("/operations/po/new")
 @login_required
 def po_request_page():
-    """Existing PO-first Delivery Request entry flow; business behavior unchanged."""
     _require_order_tracking_edit()
+    if po_submission.CHECK in request.headers:
+        return po_submission.receipt()
     return render_template(
-        "delivery_requests/request.html",
+        "delivery_requests/request.html", submission_key=str(uuid4()),
         return_url=url_for("delivery_requests.request_page"),
     )
 
@@ -211,6 +220,8 @@ def po_request_page():
 def request_from_sales_po(po_id):
     """Infer the type from canonical PO lines; never trust a browser type/PO label."""
     _require_order_tracking_edit()
+    if request.method == 'GET' and po_submission.CHECK in request.headers:
+        return po_submission.receipt(po_id)
     from .direct_po import direct_po_context, resolve_sales_po
     from .services import _normalize_requested_lines
     order, lines, is_celiac = resolve_sales_po(po_id, current_user)
@@ -227,6 +238,8 @@ def request_from_sales_po(po_id):
             abort(409, description="Celiac POs must use the dedicated Celiac Delivery Request workflow.")
         return redirect(target)
     if request.method == 'POST':
+        if 'request_key' in request.form:
+            return po_submission.submit(order)
         try:
             mode = str(request.form.get('request_mode') or '')
             if mode not in (REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED):
@@ -247,13 +260,13 @@ def request_from_sales_po(po_id):
             form_values = dict(request.form)
             form_values['line_ids'] = request.form.getlist('line_ids')
             form_values['restored_po_number'] = order.external_po_number
-            return render_template('delivery_requests/request.html', direct_po=direct_po_context(po_id,current_user),
+            return render_template('delivery_requests/request.html', submission_key=str(uuid4()), direct_po=direct_po_context(po_id,current_user),
                 form_values=form_values, return_url=return_url, sales_return_url=return_url), 400
         except Exception:
             db.session.rollback()
             raise
     context = direct_po_context(po_id,current_user)
-    return render_template('delivery_requests/request.html',direct_po=context,
+    return render_template('delivery_requests/request.html', submission_key=str(uuid4()),direct_po=context,
         return_url=return_url, sales_return_url=return_url)
 
 
@@ -684,6 +697,8 @@ def lookup_operations_po_lines():
 @login_required
 def create_request():
     _require_order_tracking_edit()
+    if 'request_key' in request.form:
+        return po_submission.submit()
     selected_po = str(request.form.get("po_number", "") or "").strip()
     selected = request.form.getlist("line_ids")
     requested_lines = {
@@ -706,7 +721,7 @@ def create_request():
         form_values = dict(request.form)
         form_values['line_ids'] = request.form.getlist('line_ids')
         form_values['restored_po_number'] = selected_po
-        return render_template('delivery_requests/request.html', form_values=form_values,
+        return render_template('delivery_requests/request.html', submission_key=str(uuid4()), form_values=form_values,
             return_url=url_for('delivery_requests.request_page')), 400
     except Exception:
         db.session.rollback()
@@ -835,7 +850,7 @@ def operations_request_details(request_id: int):
     from .schedule_lifecycle import current_bookings
     has_current_bookings = bool(current_bookings(row)) if row.booking_header is not None else False
     can_cancel = bool(
-        row.status in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE, DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED}
+        row.status in {"PENDING_ASN_BOOKING", DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE, DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED}
         and not has_current_bookings
         and is_requester_or_admin
         and request_permissions.edit
@@ -852,6 +867,9 @@ def operations_request_details(request_id: int):
     return render_template(
         "delivery_requests/operations_details.html",
         quantity_reviews=pending_reviews(current_user,row),
+        coordinator_rows=coordinator.requester_rows(row,scoped.lines),
+        coordinator_requested=coordinator.requested_rows(row, scoped.lines),
+        coordinator_pending=row.status=='PENDING_ASN_BOOKING',
         asn_reply=asn_details(row, scoped.lines) if response_is_public(row) else None,
         return_to=_request_return_url(warehouse=False),
         requester_review_summary=requester_review_summary(comparisons, has_response=response_is_public(row)),
@@ -1874,7 +1892,8 @@ def reopen_request(request_id):
             'status': row.status, 'status_label': row.status_label, 'cycle': row.workflow_cycle,
             'reopen_reference': event.reopen_ref,
             'redirect': url_for('delivery_requests.operations_request_details', request_id=row.id),
-            'message': f'{row.request_ref} reopened for fresh Delivery Request Approval.'}
+            'message': (f'{row.request_ref} reopened and sent to ASN Booking Request.' if row.status == 'PENDING_ASN_BOOKING'
+                        else f'{row.request_ref} reopened for fresh Delivery Request Approval.')}
         db.session.commit()
         return jsonify(result)
     except (ApprovalConflict, ApprovalNotFound, ApprovalPermissionError, DeliveryRequestValidationError) as exc:
@@ -2079,3 +2098,6 @@ def celiac_preparation_submit(request_id):
         db.session.rollback()
         current_app.logger.exception('Celiac response submission integrity failure request_id=%s', request_id)
         return jsonify(ok=False, error='The response or stock changed concurrently. Reload its current saved state.'), 409
+
+# Keep the canonical Healthcare Delivery Request blueprint and its request guards.
+from . import coordinator, asn_intake

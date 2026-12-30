@@ -48,6 +48,10 @@ class DeliveryRequestApproval(db.Model):
 
     @property
     def status_label(self):
+        if self.status == 'APPROVED':
+            task = self.delivery_request.asn_task
+            if task and task.source == 'REQUEST':
+                return 'Approved for ASN Booking'
         return APPROVAL_LABELS.get(self.status, self.status)
 
 

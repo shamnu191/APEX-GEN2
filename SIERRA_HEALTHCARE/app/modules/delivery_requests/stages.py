@@ -1,16 +1,15 @@
 """One stage predicate for the three Healthcare request registers."""
 from flask import request
 from .models import DeliveryRequest as D
-from .lifecycle import lifecycle_status_expression
 
 GROUPS = {
-    'response': ('PENDING', 'PENDING_DELIVERY_APPROVAL', 'RETURNED_FOR_EDIT',
+    'response': ('PENDING_ASN_BOOKING', 'ASN_EDIT_REQUIRED', 'PENDING', 'PENDING_DELIVERY_APPROVAL', 'RETURNED_FOR_EDIT',
                  'PENDING_WAREHOUSE_REVIEW', 'AWAITING_REQUESTER_RESPONSE',
                  'AWAITING_WAREHOUSE_REVISION', 'REVIEW', 'FULFILLMENT_REVIEW'),
-    'delivery': ('ACCEPTED', 'AWAITING_DELIVERY', 'PARTIALLY_DELIVERED',
+    'delivery': ('ASN_DIRECT_SENT','ASN_RESPONDED','ACCEPTED', 'AWAITING_DELIVERY', 'PARTIALLY_DELIVERED',
                  'APPROVED', 'CONVERTED_TO_BOOKING', 'PENDING_DELIVERY'),
     'delivered': ('COMPLETED', 'DELIVERED', 'RETURNED', 'PARTIALLY_RETURNED'),
-    'cancelled': ('CANCELLED', 'REJECTED', 'REJECTED_BY_WAREHOUSE','EXPIRED',
+    'cancelled': ('ASN_DECLINED','CANCELLED', 'REJECTED', 'REJECTED_BY_WAREHOUSE','EXPIRED',
                   'RELEASED','CLOSED','NOT_DELIVERED','UNABLE_TO_SUPPLY'),
 }
 
@@ -27,9 +26,13 @@ def selected_stage():
     return 'cancelled' if raw == 'REJECTED' else 'response'
 
 def staged(stmt):
-    # Only current-cycle accepted/completed requests need the booking/physical
-    # delivery calculation. Previous offers cannot override the current state.
-    effective = lifecycle_status_expression(booking_cte_name='register_stage_bookings')
-    return stmt.where(effective.in_(GROUPS[selected_stage()])).order_by(None).order_by(
+    # Facets, lookups and report filters use the same set-wise status rules.
+    # Keep the original joins so callers may still project approval fields.
+    from .register_page import _filtered
+    from ...extensions import db
+    from sqlalchemy import select
+    db.session.connection().exec_driver_sql('SET LOCAL jit = off')
+    matches = _filtered(stmt, '', False, '').subquery()
+    return stmt.where(D.id.in_(select(matches.c.id))).order_by(None).order_by(
         D.created_at.desc(), D.id.desc())
 

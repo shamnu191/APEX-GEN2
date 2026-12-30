@@ -1,0 +1,17 @@
+<section class="panel drq-summary-0282" id="warehouse-response" aria-label="Requested ASN lines" style="min-width:0;max-width:100%">
+  <header class="panel-head"><strong>Requested ASN Lines</strong></header>
+  <div class="table-responsive" style="overflow:auto">
+    <table class="erp-table" id="asnRequestedLines-{{ delivery_request.id }}" style="width:100%;font-variant-numeric:tabular-nums">
+      <thead><tr><th>PO Number</th><th>Line</th><th>Item Name</th><th>Requested Qty</th></tr></thead>
+      <tbody>
+      {% for line in coordinator_requested %}
+        <tr id="asnRequested-{{ line.id }}">
+          <td>{{ line.po }}</td><td>{{ line.line }}</td>
+          <td style="min-width:9rem;white-space:normal">{{ line.item }}<small class="cell-secondary">{{ line.code }}</small></td>
+          <td>{{ line.requested }} {{ line.uom }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

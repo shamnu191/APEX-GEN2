@@ -105,8 +105,19 @@ def active_request_predicate():
     Accepted requests have already entered the existing fulfillment path. Their
     bookings/holds/invoices continue to govern Remaining independently.
     """
-    return DeliveryRequest.status.notin_(tuple(sorted(
-        DELIVERY_REQUEST_TERMINAL_STATUSES | {DELIVERY_REQUEST_ACCEPTED})))
+    from sqlalchemy import and_, exists, or_
+    from .coordinator_models import AsnTask, AsnResult
+    # A mixed response keeps only its unresolved Direct lines actionable.
+    # Include the current cycle so a historical edit cannot block rebooking.
+    pending_direct = exists(select(AsnResult.id).join(AsnTask, AsnTask.id == AsnResult.task_id)
+        .where(AsnTask.request_id == DeliveryRequest.id,
+               AsnTask.cycle == DeliveryRequest.workflow_cycle,
+               AsnResult.line_id == DeliveryRequestLine.id,
+               AsnResult.action == 'DIRECT', AsnResult.direct_request_id.is_(None))
+        .correlate(DeliveryRequest, DeliveryRequestLine))
+    return and_(DeliveryRequest.status.notin_(tuple(sorted(
+        DELIVERY_REQUEST_TERMINAL_STATUSES | {DELIVERY_REQUEST_ACCEPTED, 'ASN_RESPONDED', 'ASN_DIRECT_SENT', 'ASN_DECLINED'}))),
+        or_(DeliveryRequest.status != 'ASN_EDIT_REQUIRED', pending_direct))
 
 
 def active_requested_qty_by_entry(entry_ids, *, exclude_request_id=None) -> dict[int, int]:
@@ -201,6 +212,9 @@ def create_delivery_request(
     operations_order_id: int | None = None,
     requested_delivery=None,
     delivery_location=None,
+    asn_pos: dict[int, str] | None = None,
+    exclude_request_id=None,
+    commit=True,
 ) -> DeliveryRequest:
     """Create one global DRQ plus exact requested quantities atomically.
 
@@ -235,9 +249,14 @@ def create_delivery_request(
     if clean_remarks and len(clean_remarks) > 2000:
         raise DeliveryRequestValidationError("Request Remarks must be 2,000 characters or fewer.")
     selected_po = str(po_number or "").strip()
-    if not selected_po:
+    if asn_pos is None and not selected_po:
         raise DeliveryRequestValidationError("Select and validate a PO Number first.")
     mode = str(request_mode or "").strip().upper()
+    if asn_pos is not None:
+        if mode != REQUEST_MODE_ORIGINAL_ONLY or set(asn_pos) != set(requested):
+            raise DeliveryRequestValidationError("ASN requests require exact PO lines and original items only.")
+        from .asn_intake import require_future
+        require_future(timing)
     if mode not in {REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED}:
         raise DeliveryRequestValidationError("Choose Yes or No for Replacement Allowed.")
 
@@ -282,9 +301,10 @@ def create_delivery_request(
         if line.item_id is None or line.item is None or not line.item.is_active:
             raise DeliveryRequestValidationError(f"Line {line.line_number}: Item Master linkage is missing.")
         actual_po = str(line.order.external_po_number if line.order is not None else "").strip()
-        if actual_po != selected_po or (operations_order_id is not None and line.operations_order_id != operations_order_id):
+        expected_po = asn_pos[line.id] if asn_pos is not None else selected_po
+        if not actual_po or actual_po != expected_po or (operations_order_id is not None and line.operations_order_id != operations_order_id):
             raise DeliveryRequestValidationError(
-                f"Line {line.line_number}: this line does not belong to selected PO {selected_po}."
+                f"Line {line.line_number}: this line does not belong to selected PO {expected_po}."
             )
 
     # Lock exact Operations lines before final validation. Pending Delivery
@@ -292,7 +312,7 @@ def create_delivery_request(
     # starts when Warehouse creates the canonical ACTIVE On Hold.
     from SIERRA_HEALTHCARE.app.modules.operations.closure import require_open_lines
     require_open_lines(locked_lines, DeliveryRequestValidationError)
-    require_no_active_requests(locked_lines)
+    require_no_active_requests(locked_lines, exclude_request_id=exclude_request_id)
     tracking_map = preparation_quantity_snapshots_by_line_ids(entry_ids)
     failures: list[str] = []
     payloads: list[tuple[OperationsOrderLine, int]] = []
@@ -315,7 +335,9 @@ def create_delivery_request(
     if failures:
         raise DeliveryRequestValidationError(" ".join(failures))
 
-    if mode == REQUEST_MODE_ORIGINAL_ONLY:
+    # ASN availability is checked at the coordinator's New ASN submission.
+    # A previously booked line must not need the same stock free twice.
+    if asn_pos is None and mode == REQUEST_MODE_ORIGINAL_ONLY:
         from .stock_validation import require_original_stock
         require_original_stock(
             ((line.item, required, f"PO Line {line.line_number}") for line, required in payloads),
@@ -324,18 +346,23 @@ def create_delivery_request(
 
     # New global requests intentionally have no single header-level PO root.
     # Exact order lineage is derived from every line's operations_entry_id.
+    # Keep ASN intake neutral until its task and lines exist. The coordinator
+    # transition owns the pending status, audit and recipient selection.
+    initial_status = DELIVERY_REQUEST_PENDING if asn_pos is not None else DELIVERY_REQUEST_PENDING_WAREHOUSE
     request_row = DeliveryRequest(
         request_ref=next_reference("DRQ", date_format="%y%m%d"),
         source_order_id=None,
         operations_order_id=None,
         requested_by_user_id=actor_id,
-        status=DELIVERY_REQUEST_PENDING_WAREHOUSE,
+        status=initial_status,
         request_type=REQUEST_TYPE_PO_DELIVERY,
         request_mode=mode,
         replacement_allowed=mode == REQUEST_MODE_REPLACEMENT_ALLOWED,
         delivery_location=delivery_location,
         remarks=clean_remarks,
     )
+    if asn_pos is not None:
+        request_row.approval_required = False
     apply_requested_delivery(request_row, timing)
     db.session.add(request_row)
     db.session.flush()
@@ -347,7 +374,7 @@ def create_delivery_request(
             operations_entry_id=int(line.id),
             item_id=int(line.item_id),
             requested_qty=int(required),
-            status=DELIVERY_REQUEST_PENDING_WAREHOUSE,
+            status=initial_status,
         ))
     db.session.flush()
 
@@ -378,8 +405,16 @@ def create_delivery_request(
             "po_numbers": po_numbers,
         },
     )
-    from SIERRA_HEALTHCARE.app.modules.delivery_requests.approval_services import submit_new_request_for_approval
-    submit_new_request_for_approval(request_row, actor_user=requested_by_user)
+    if asn_pos is not None:
+        from .coordinator import start_task, submit_requester_asn
+        start_task(request_row, requested_by_user)
+        submit_requester_asn(request_row, requested_by_user)
+    else:
+        from .approval_services import submit_new_request_for_approval
+        submit_new_request_for_approval(request_row, actor_user=requested_by_user)
+    if not commit:
+        db.session.flush()
+        return request_row
 
     try:
         db.session.commit()

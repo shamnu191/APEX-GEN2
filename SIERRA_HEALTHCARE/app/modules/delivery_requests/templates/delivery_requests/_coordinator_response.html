@@ -1,0 +1,34 @@
+<section class="panel drq-summary-0282" id="warehouse-response" aria-label="ASN Booking Response" style="min-width:0;max-width:100%">
+  <header class="panel-head"><strong>ASN Booking Response</strong></header>
+  <div class="table-responsive" style="overflow:auto">
+    <table class="erp-table" id="asnResponseTable-{{ delivery_request.id }}" style="width:100%;font-variant-numeric:tabular-nums">
+      <thead><tr><th>PO Number</th><th>Line</th><th>Item Name</th><th>Requested Qty</th><th>ASN Number</th><th>Booked Qty</th><th>Outcome / Reason</th></tr></thead>
+      <tbody>
+      {% for line in coordinator_rows %}
+        <tr id="asnOutcome-{{ line.result_id }}">
+          <td>{{ line.po }}</td><td>{{ line.line }}</td>
+          <td style="min-width:9rem;white-space:normal">{{ line.item }}<small class="cell-secondary">{{ line.code }} · {{ line.uom }}</small></td>
+          <td>{{ line.requested }}</td>
+          <td>{% if line.number %}
+            {% if line.link %}<a class="text-link" data-drq-asn-link href="{{ line.link }}"><strong>{{ line.number }}</strong> ↗</a>
+            {% else %}{{ line.number }}<small class="cell-secondary">ASN Booking access required</small>{% endif %}
+            <small class="cell-secondary">{{ line.status }}{% if line.date %} · {{ line.date.strftime('%d-%m-%Y') }}{% endif %}</small>
+          {% else %}—{% endif %}</td>
+          <td>{% if line.number %}{{ line.booked }}
+            {% if line.delta %}<small class="cell-secondary">{{ '%+d'|format(line.delta) }} vs requested</small>{% endif %}
+            {% if line.agreed != line.booked %}<small class="cell-secondary">At response {{ line.agreed }}</small>{% endif %}
+          {% else %}—{% endif %}</td>
+          <td style="min-width:9rem;white-space:normal;overflow-wrap:anywhere">
+          {% if line.kind=='NEW' %}New ASN
+          {% elif line.kind=='EXISTING' %}ASN Already Taken
+          {% elif line.kind=='REJECT' %}<strong>Rejected</strong><div>{{ line.reason }}</div>
+          {% elif line.child %}Direct Delivery · <a href="{{ line.child_url }}">{{ line.child }}</a><small class="cell-secondary">{{ line.child_status }}</small>
+          {% else %}<strong>Edit Required — Direct Delivery</strong>
+            {% if line.edit %}<a class="btn btn-secondary btn-small" id="editDirect-{{ line.result_id }}" href="{{ line.edit }}">Edit</a>{% endif %}
+          {% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>

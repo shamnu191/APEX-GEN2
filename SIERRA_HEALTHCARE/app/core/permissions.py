@@ -27,6 +27,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition('operations_holding_reconcile','Operations Holding — Review / Reconcile Historical Physical Movement','OPERATIONS'),
     PermissionDefinition('inventory_expired_stock','Expired Stock — View','WAREHOUSE'),
     PermissionDefinition('inventory_expired_clearance','Expired Stock — Physical Clearance','WAREHOUSE'),
+    PermissionDefinition('operations_asn_requests','ASN Booking Request — View / Respond','OPERATIONS'),
     PermissionDefinition('operations_asn','ASN Booking — View','OPERATIONS'),
     PermissionDefinition('asn_create','ASN Booking — Create','OPERATIONS'),
     PermissionDefinition('asn_upload','ASN Booking — Excel Upload','OPERATIONS'),
@@ -620,6 +621,7 @@ def default_landing_candidates() -> tuple[tuple[str, str], ...]:
         ("factory_order_requests", "factory.order_requests"),
         ("factory_confirmed_orders", "factory.confirmed_orders"),
         ("operations_asn", "asn_booking.index"),
+        ("operations_asn_requests", "delivery_requests.asn_coordinator"),
         ("inventory_expired_stock", "expired_stock.index"),
         ("inventory_hospital_return", "hospital_return.index"),
         ("inventory_expired_return", "expired_return.index"),
@@ -851,3 +853,12 @@ for _ep in ('review','asn_review','saved_asn_review','create','add_asn'):
 _policy('guarantee_letters.download',view=('gl_print',))
 _policy('guarantee_letters.delete_review',edit=('gl_void',))
 _policy('guarantee_letters.delete_records',edit=('gl_void',))
+
+_policy('delivery_requests.asn_request_page', get_edit=('operations_order_tracking','operations_delivery_request'), edit=('operations_order_tracking','operations_delivery_request'))
+_policy('delivery_requests.asn_forward', edit=('warehouse_delivery_requests',))
+for ep in ('coordinator','queue','detail'):
+    _policy('delivery_requests.asn_'+ep, view=('operations_asn_requests',))
+_policy('delivery_requests.asn_stock', get_edit=('operations_asn_requests',))
+for ep in ('lookup','gl','submit'):
+    _policy('delivery_requests.asn_'+ep, edit=('operations_asn_requests',))
+_policy('delivery_requests.asn_direct', get_edit=('operations_order_tracking','operations_delivery_request'), edit=('operations_order_tracking','operations_delivery_request'))

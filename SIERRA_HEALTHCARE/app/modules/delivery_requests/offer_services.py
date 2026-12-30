@@ -1729,7 +1729,7 @@ def cancel_delivery_request(*, request_id: int, actor_user, cancellation_reason:
         raise DeliveryRequestOfferError("Only the actual requester may cancel this Delivery Request.")
     _require_full_request_scope(actor_user, request_row)
     require_request_cycle(request_row, expected_cycle)
-    if request_row.status not in {DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE,
+    if request_row.status not in {"PENDING_ASN_BOOKING", DELIVERY_REQUEST_PENDING, DELIVERY_REQUEST_PENDING_WAREHOUSE, DELIVERY_REQUEST_AWAITING_RESPONSE,
                                   "PENDING_DELIVERY_APPROVAL", "RETURNED_FOR_EDIT"}:
         raise DeliveryRequestOfferError("This Delivery Request can no longer be cancelled here. Use the current downstream workflow.")
     existing_header = db.session.execute(

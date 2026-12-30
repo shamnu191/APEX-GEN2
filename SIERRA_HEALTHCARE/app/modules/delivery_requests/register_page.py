@@ -1,8 +1,8 @@
-"""Live, scoped pagination for the Healthcare warehouse and requester queues only.
+"""Live, scoped pagination for the three Healthcare Delivery Request registers.
 
 Build a narrow candidate relation before examining physical history. Each booking
 contributes once, even for shared physical owners, split transfers and returns.
-The detail, approval, report and posting queries remain independent.
+The detail, report and posting queries remain independent.
 """
 from flask import request
 from sqlalchemy import BigInteger, and_, case, func, literal, or_, select, union_all
@@ -31,7 +31,7 @@ from .models import (
 from .approval_models import DeliveryRequestApproval as Approval
 from .stages import GROUPS, selected_stage
 
-_HISTORY = ('ACCEPTED', 'COMPLETED')
+_HISTORY = ('ACCEPTED', 'COMPLETED', 'ASN_RESPONDED', 'ASN_DIRECT_SENT')
 
 
 def _once(query, name):
@@ -44,7 +44,7 @@ def _bookings(candidates):
     fields = (c.id.label('request_id'), Booking.id, Booking.status,
               Booking.delivered_coverage_qty, Booking.fulfillment_owner_booking_id,
               Booking.actual_fulfillment_qty, Booking.transfer_out_id)
-    current = and_(c.request_type != 'PRIVATE', c.status.in_(_HISTORY),
+    current = and_(c.request_type != 'PRIVATE', c.status.in_(('ACCEPTED','COMPLETED')),
                    Booking.source_workflow_cycle == c.workflow_cycle)
     header = (select(*fields).select_from(candidates)
               .join(Header, Header.source_delivery_request_id == c.id)
@@ -54,7 +54,13 @@ def _bookings(candidates):
               .join(Booking, Booking.source_delivery_request_line_id == Line.id)
               .outerjoin(Header, Header.id == Booking.booking_header_id)
               .where(current, Header.source_delivery_request_id.is_(None)))
-    linked = union_all(header, legacy).subquery()
+    from .coordinator_models import AsnResult as R, AsnTask as T
+    responses = (select(*fields).select_from(candidates)
+                 .join(T, and_(T.request_id == c.id, T.cycle == c.workflow_cycle))
+                 .join(R, R.task_id == T.id).join(Booking, Booking.id == R.booking_id)
+                 .where(c.status == 'ASN_RESPONDED'))
+    from .lifecycle import direct_response_rows
+    linked = union_all(header, legacy, responses, direct_response_rows(candidates)).subquery()
     b = linked.c
     owner = aliased(Booking)
     return _once(select(b.request_id, b.id, b.status, b.delivered_coverage_qty,
@@ -88,7 +94,9 @@ def _physical(bookings):
               .outerjoin(Pair, Pair.id == Movement.replacement_pair_id)
               .where(delivered, Transfer.status == 'Confirmed', Movement.operations_booking_id.is_(None),
                      Pair.operations_booking_id.is_(None)))
-    moved = _once(union_all(direct, paired, legacy), 'physical_lines')
+    # The same existing booking can be displayed on its own request and a
+    # coordinator response. Count a physical movement once per booking.
+    moved = _once(direct.union(paired, legacy), 'physical_lines')
     m = moved.c
     # Several collective bookings can point to one line. A semi-join keeps
     # that line's return total independent of the number of such bookings.
@@ -114,6 +122,7 @@ def _booking_states(candidates):
     valid = and_(proof.c.qty > 0, proof.c.qty == b.expected)
     code = booking_result(b.status, b.delivered_coverage_qty, issued.c.owner_id.is_not(None),
                           valid, proof.c.returned)
+    code = case((b.id.is_(None), b.status), else_=code)
     codes = _once(select(b.request_id, code.label('code')).select_from(bookings)
                   .outerjoin(proof, proof.c.booking_id == b.id)
                   .outerjoin(issued, issued.c.owner_id == b.owner_id), 'booking_codes')
@@ -207,11 +216,28 @@ def _filtered(statement, status, warehouse, request_type):
     return apply_status(selected, status, effective=s.effective, stored=s.status)
 
 
+def status_choices(statement, *, warehouse=False):
+    """Project all requested labels in one pass over authorized stage rows."""
+    from sqlalchemy.dialects.postgresql import array
+    from .lifecycle import request_status_options
+    selected = _filtered(statement, '', warehouse, '').subquery()
+    apply = apply_warehouse_status_filter if warehouse else apply_request_status_filter
+    codes = request_status_options(warehouse=warehouse)
+    flags = []
+    for code in codes:
+        condition = apply(select(D.id), code, effective=selected.c.effective, stored=D.status).whereclause
+        flags.append(case((func.bool_or(condition if condition is not None else literal(True)), literal(code))))
+    values = (select(func.unnest(array(flags)).label('value')).select_from(selected)
+              .join(D, D.id == selected.c.id).subquery())
+    return select(values.c.value, case(codes, value=values.c.value).label('label')).where(values.c.value.is_not(None))
+
+
 def _display(warehouse):
     # These are all scalar relationships with unique keys. Load them only
     # after the slice. A requester's permissions, profile and shortcuts are
     # unrelated to their display name and must not be prefetched per page.
     yield joinedload(D.requested_by).lazyload('*')
+    yield joinedload(D.asn_task)
     yield joinedload(D.celiac_area)
     yield joinedload(D.booking_header).load_only(Header.id)
     if warehouse:
@@ -224,7 +250,7 @@ def _display(warehouse):
         yield joinedload(D.offer)
 
 
-def register_page(statement, filters, page, *, warehouse=False):
+def register_page(statement, filters, page, *, warehouse=False, approval=False):
     """Count, validate retained selection and slice the same status snapshot."""
     # Restricted line visibility alone can cross PostgreSQL's JIT threshold.
     # This read-only GET transaction ends with request teardown. Never change
@@ -240,7 +266,10 @@ def register_page(statement, filters, page, *, warehouse=False):
     retained = int(raw) if raw.isascii() and raw.isdigit() and len(raw) <= 19 else 0
     if not 0 < retained <= 2**63 - 1:
         retained = 0
-    filtered = _filtered(statement, filters['status'], warehouse, filters['request_type']).subquery('drq_filtered')
+    # Approval status is already applied to the approval row. Never apply that
+    # string as a second filter on the distinct request lifecycle.
+    status = '' if approval else filters['status']
+    filtered = _filtered(statement, status, warehouse, filters['request_type']).subquery('drq_filtered')
     f = filtered.c
     order = (f.created_at.desc().nulls_last(), f.id.desc())
     columns = [f.id, f.effective, func.count().over().label('total'),
@@ -252,8 +281,13 @@ def register_page(statement, filters, page, *, warehouse=False):
     offset = case((r.total > start, literal(start, type_=BigInteger)), else_=0)
     visible = _once(select(ranked).where(r.rn > offset, r.rn <= offset + size), 'visible')
     v = visible.c
+    if approval:
+        from .approval_services import approval_load_options
+        options = approval_load_options()
+    else:
+        options = tuple(_display(warehouse))
     query = (select(D, v.total).select_from(visible).join(D, D.id == v.id)
-             .options(*_display(warehouse), with_expression(D.lifecycle_status, v.effective))
+             .options(*options, with_expression(D.lifecycle_status, v.effective))
              .order_by(v.rn).execution_options(populate_existing=True))
     if retained:
         query = query.add_columns(v.retain)

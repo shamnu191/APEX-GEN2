@@ -43,7 +43,8 @@ def visible_unread(user, parents):
 def mark_open(user, request_id):
     if not 0 < request_id <= 9223372036854775807 or scope_for_user(user).restricted:
         abort(404)
-    scope = (DR.id == request_id, warehouse_approved_predicate(), full_request_scope_predicate(user))
+    scope = (DR.id == request_id, warehouse_approved_predicate(),
+             ~DR.asn_task.has(source='REQUEST'), full_request_scope_predicate(user))
     if not db.session.scalar(select(DR.id).where(*scope)):
         abort(404)
     source = (_unread(user, [request_id]).where(*scope)

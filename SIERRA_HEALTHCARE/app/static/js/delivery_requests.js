@@ -98,7 +98,7 @@
     const available=boxes(),selected=selectedBoxes();
     if(selectionSummary)selectionSummary.textContent=`${selected.length} selected`;
     if(selectAll){selectAll.checked=available.length>0&&selected.length===available.length;selectAll.indeterminate=selected.length>0&&selected.length<available.length;selectAll.disabled=available.length===0;}
-    if(submit)submit.disabled=selected.length===0&&cfg.initial?.request_type!=='CELIAC';
+    if(submit)submit.disabled=submitting||!!saved||selected.length===0&&cfg.initial?.request_type!=='CELIAC';
     refreshCoverage();
   };
 
@@ -140,7 +140,7 @@
     poBody.replaceChildren();
     visiblePoRows.forEach((row)=>{
       const tr=document.createElement('tr');tr.dataset.poRow='1';tr.dataset.poNumber=String(row.po_number||'');tr.tabIndex=0;
-      tr.innerHTML=`<td class="delivery-po-select-column"><input type="radio" name="available_po" value="${esc(row.po_number)}" aria-label="Select PO ${esc(row.po_number)}"></td><td><span class="cell-primary mono">${esc(row.po_number||'—')}</span></td><td><span class="table-clamp" title="${esc(row.area||'—')}">${esc(row.area||'—')}</span></td><td><span class="table-clamp" title="${esc(row.hospital||'—')}">${esc(row.hospital||'—')}</span></td><td><span class="table-clamp" title="${esc(row.type||'—')}">${esc(row.type||'—')}</span></td><td class="quantity-cell"><strong>${fmt(row.total_qty)}</strong></td><td class="quantity-cell"><strong>${fmt(row.remaining_qty)}</strong></td>`;
+      tr.innerHTML=`<td class="delivery-po-select-column"><input type="radio" data-workspace-ignore name="available_po" value="${esc(row.po_number)}" aria-label="Select PO ${esc(row.po_number)}"></td><td><span class="cell-primary mono">${esc(row.po_number||'—')}</span></td><td><span class="table-clamp" title="${esc(row.area||'—')}">${esc(row.area||'—')}</span></td><td><span class="table-clamp" title="${esc(row.hospital||'—')}">${esc(row.hospital||'—')}</span></td><td><span class="table-clamp" title="${esc(row.type||'—')}">${esc(row.type||'—')}</span></td><td class="quantity-cell"><strong>${fmt(row.total_qty)}</strong></td><td class="quantity-cell"><strong>${fmt(row.remaining_qty)}</strong></td>`;
       const radio=tr.querySelector('input[type="radio"]');radio.addEventListener('change',()=>chooseCandidate(row.po_number));
       tr.addEventListener('click',(event)=>{if(event.target.closest('input,button,a'))return;chooseCandidate(row.po_number);});
       tr.addEventListener('keydown',(event)=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();chooseCandidate(row.po_number);}});
@@ -224,7 +224,11 @@
   const showLinesWorkspace=()=>{selectedPoCard.hidden=false;linesSection.hidden=false;infoSection.hidden=false;submitActions.hidden=false;if(!cfg.initial)selectedPoCard.scrollIntoView({block:'start',behavior:'smooth'});};
   const clearLineDraft=({hide=false}={})=>{
     lineBody.replaceChildren();if(selectAll){selectAll.checked=false;selectAll.indeterminate=false;}if(remarks)remarks.value='';if(modeHidden)modeHidden.value='';modeButtons.forEach(button=>{button.checked=false;button.classList.remove('is-active');});refreshSelection();
-    if(hide&&deliveryLocation)deliveryLocation.value='';
+    if(hide){
+      if(deliveryLocation)deliveryLocation.value='';
+      window.ApexDeliveryTiming?.set(form,{});
+      window.ApexWorkspaceSwitch?.markClean(form);
+    }
     if(hide){selectedPoCard.hidden=true;linesSection.hidden=true;infoSection.hidden=true;submitActions.hidden=true;}
   };
 
@@ -271,8 +275,126 @@
   selectAll?.addEventListener('change',()=>{boxes().forEach((box)=>{box.checked=selectAll.checked;});refreshSelection();});
   form.addEventListener('change',(event)=>{if(event.target.classList?.contains('delivery-request-line-checkbox'))refreshSelection();});
   form.addEventListener('input',(event)=>{if(event.target.classList?.contains('delivery-required-qty')){const row=event.target.closest('[data-delivery-request-row]');if(row)validateRow(row);refreshCoverage();}});
+  // The picker is a view. Track the business inputs, including hidden date
+  // fields and a staged selection when the line section isn't visible.
+  const draft=()=>hasLineDraft() ? [
+    activePo,selectedBoxes().map(box=>[box.value,box.closest('tr').querySelector('.delivery-required-qty').value]),
+    window.ApexDeliveryTiming?.raw(form),modeHidden.value,deliveryLocation?.value,remarks?.value
+  ] : null;
+  const registerDraft=()=>window.ApexWorkspaceSwitch?.trackDraft(form,draft);
+  if(window.ApexWorkspaceSwitch)registerDraft();
+  else document.addEventListener('DOMContentLoaded',registerDraft,{once:true});
+
+  const submitLabel=submit.textContent;
+  let attempt=null, uncertain=null, saved=null;
+  function unlock(){
+    submitting=false;
+    form.inert=false;
+    form.removeAttribute('aria-busy');
+    if(poSection)poSection.inert=false;
+    submit.textContent=submitLabel;
+    refreshSelection();
+  }
+  function finish(result, snapshot){
+    if(!result.reference||!result.redirect_url)throw new Error('Missing receipt');
+    saved=result;
+    snapshot.acknowledge?.();
+    const notice=document.getElementById('deliveryRequestSuccess');
+    notice.textContent=result.message;
+    notice.hidden=false;
+    // A different draft or an edit during an interrupted save must survive.
+    if(window.ApexWorkspaceSwitch?.hasUnsavedChanges?.()){
+      notice.scrollIntoView({block:'nearest'});
+      showError('Your original request was saved. Later edits are still on this page. Check the saved request before starting another.');
+      return;
+    }
+    location.replace(result.redirect_url);
+  }
+  async function exchange(current, body){
+    const controller=new AbortController();
+    current.controller=controller;
+    const headers={Accept:'application/json'};
+    if(!body)headers['X-APEX-PO-Submission']=cfg.submissionKey;
+    const timer=setTimeout(()=>controller.abort(),body?45000:12000);
+    try{
+      const response=await fetch(body?form.action:location.href,{
+        signal:controller.signal,method:body?'POST':'GET',body,headers,
+        credentials:'same-origin',cache:'no-store',redirect:'error'
+      });
+      const result=await response.json();
+      if(!response.ok||!result.ok){
+        if(body&&response.status>=400&&response.status<500&&result.error&&response.status!==408)
+          return {status:'invalid',error:result.error};
+        throw new Error('Unconfirmed submission');
+      }
+      return result;
+    }finally{clearTimeout(timer);}
+  }
+  async function recover(current){
+    submit.textContent='Checking submission…';
+    const result=await exchange(current);
+    if(current!==attempt)return false;
+    if(result.status==='confirmed'){
+      finish(result,uncertain);
+      uncertain=null;
+    }else if(result.status==='unconfirmed'){
+      return true;
+    }else showError('Submission is still being checked. Try again shortly to verify it before sending.');
+    return false;
+  }
+  async function send(){
+    if(!cfg.submissionKey)return showError('Reopen Request for Delivery to get a submission reference.');
+    const guard=window.ApexWorkspaceSwitch;
+    if(guard?.changedExcept?.(form))return showError('Save or close your other changes on this page before submitting.');
+    const current={};
+    attempt=current;
+    submitting=true;
+    try{
+      submit.disabled=true;
+      form.inert=true;
+      form.setAttribute('aria-busy','true');
+      if(poSection)poSection.inert=true;
+      if(uncertain&&!(await recover(current)))return;
+      if(current!==attempt)return;
+      const body=new FormData(form);
+      body.set('request_key',cfg.submissionKey);
+      const snapshot={acknowledge:guard?.captureSave?.(form)};
+      uncertain=snapshot;
+      submit.textContent='Submitting…';
+      let result;
+      try{
+        result=await exchange(current,body);
+        if(!['invalid','confirmed'].includes(result.status))throw new Error('No confirmation');
+      }catch{
+        if(current!==attempt)return;
+        if(await recover(current))showError('No saved request was found. Your entries are here. Retry to check again and submit safely.');
+        return;
+      }
+      if(current!==attempt)return;
+      if(result.status==='invalid')showError(result.error);
+      else finish(result,snapshot);
+      uncertain=null;
+    }catch{
+      if(current===attempt)showError(saved?'Your request was saved. Open My Delivery Requests to check it.':
+        'Could not verify submission. Check your connection and try again. APEX will check the saved request first.');
+    }finally{
+      if(current===attempt){attempt=null;unlock();}
+    }
+  }
+  function interrupt(){
+    attempt?.controller?.abort();
+    attempt=null;
+    unlock();
+    if(uncertain&&!saved)showError('Submission was interrupted. Retry to check its status before sending.');
+  }
+  window.addEventListener('pagehide',interrupt);
+  window.addEventListener('pageshow',event=>{if(event.persisted)interrupt();});
+
   let reviewed=false;
   form.addEventListener('submit',(event)=>{
+    if(event.defaultPrevented)return;
+    event.preventDefault();
+    if(submitting||saved)return;
     showError('');
     if((deliveryLocation?.value||'').trim().length>255){event.preventDefault();showError('Delivery Location must be 255 characters or fewer.');deliveryLocation.focus();return;}
     let requestedDelivery;try{requestedDelivery=window.ApexDeliveryTiming.collect(form);}catch(exc){event.preventDefault();showError(exc.message);return;}
@@ -296,11 +418,11 @@
       document.getElementById('deliveryReviewDetails').textContent=`Delivery Location: ${deliveryLocation?.value.trim()||'Not Recorded'}\nRequested Delivery: ${requestedDelivery.from}${requestedDelivery.mode==='RANGE'?' – '+requestedDelivery.to:''}\n`+(cfg.initial.request_type==='CELIAC'?`Hospital: ${document.getElementById('directCeliacHospital').value} · Breads: ${document.getElementById('directCeliacBreads').value} · Meals: ${document.getElementById('directCeliacMeals').value}\n`:'')+(remarks.value||'');
       document.getElementById('deliveryRequestReview').showModal();return;
     }
-    submitting=true;submit.disabled=true;submit.textContent='Submitting…';
+    void send();
   });
   document.getElementById('deliveryReviewBack')?.addEventListener('click',()=>document.getElementById('deliveryRequestReview').close());
   document.getElementById('deliveryReviewConfirm')?.addEventListener('click',()=>{reviewed=true;document.getElementById('deliveryRequestReview').close();form.requestSubmit();reviewed=false;});
-  exitLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(submitting||!hasLineDraft())return;event.preventDefault();if(await window.erpConfirm({title:'Unsaved Delivery Request',message:'Leaving this page will discard the current Delivery Request draft.',confirmText:'Discard & Continue',cancelText:'Stay Here',danger:true})){window.ApexWorkspaceSwitch?.markClean(form);location.assign(link.href);}}));
+  exitLinks.forEach((link)=>link.addEventListener('click',async(event)=>{if(submitting){event.preventDefault();return;}if(saved||!hasLineDraft())return;event.preventDefault();if(await window.erpConfirm({title:'Unsaved Delivery Request',message:'Leaving this page will discard the current Delivery Request draft.',confirmText:'Discard & Continue',cancelText:'Stay Here',danger:true})){window.ApexWorkspaceSwitch?.markClean(form);location.assign(link.href);}}));
 
   // No native beforeunload warning is installed. Internal PO navigation stays on
   // this page and only the explicit Change-PO action prompts when it would clear a draft.

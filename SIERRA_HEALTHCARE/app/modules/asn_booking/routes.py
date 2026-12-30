@@ -46,6 +46,11 @@ def listing(args=None):
     if args is None:
         args = request.args
     stmt=services.visible_header_statement(current_user, **_po_filters(args))
+    if 'exact_asn' in request.args:
+        raw = request.args.get('exact_asn','')
+        if not raw.isascii() or not raw.isdigit() or len(raw)>19 or not 0 < int(raw) < 2**63:
+            abort(404)
+        stmt = stmt.where(ASNBooking.id == int(raw))
     if 'quick_jump' in request.args:
         from apex_runtime.quick_jump import asn_filter
         stmt=asn_filter(stmt,ASNBooking)
@@ -100,7 +105,11 @@ def index():
     selected = choices.selected_labels(current_user, filters)
     prefs=preferences.read(current_user,'cards','operations.asn_booking')
     display_statuses=tuple(value for state in STATUSES for value in (('Partially Delivered',state) if state=='Delivered' else (state,)))
-    return render_template('asn_booking/index.html',selected_choices=selected,rows=rows,page=page,pages=pages,total=total,statuses=display_statuses,rights=rights(),prefs=prefs)
+    back = None
+    if 'exact_asn' in request.args:
+        from ..delivery_requests.routes import _request_return_url
+        back = _request_return_url(warehouse=False)
+    return render_template('asn_booking/index.html',request_back=back,selected_choices=selected,rows=rows,page=page,pages=pages,total=total,statuses=display_statuses,rights=rights(),prefs=prefs)
 
 @bp.get('/summary')
 def summary():

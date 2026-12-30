@@ -1,0 +1,116 @@
+{% extends 'layouts/base.html' %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static',filename='css/asn_coordinator.css') }}">
+<script id="abrEndpoints" type="application/json">{{ endpoints|tojson }}</script>
+<section class="abr" id="abrWorkspace" data-am-exempt data-enter-managed data-tomorrow="{{ tomorrow|default('') }}">
+  <div data-page-info-part="abr-heading" class="abr-title">
+    <p class="eyebrow">Operations</p><h1>ASN Booking Request</h1>
+  </div>
+  <p id="abrNotice" class="abr-notice" role="status" hidden></p>
+  <div class="abr-columns">
+    <article id="abrDetail" class="abr-panel" aria-label="Request details" data-page-info-keep>
+      <button type="button" id="abrBack" class="btn btn-secondary">← Back to List</button>
+      <div class="abr-placeholder" id="abrIntro">
+        <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg>
+        <h2 id="abrPrompt">Select a request</h2>
+        <p>Choose a pending request to review its PO lines.</p>
+      </div>
+      <div id="abrSelected" hidden>
+        <header class="abr-row">
+          <div><h2 id="abrRef" tabindex="-1" data-date-raw></h2><div class="abr-sub" id="abrRequester"></div></div>
+          <span class="abr-tag" id="abrSource"></span>
+        </header>
+        <div class="abr-window"><div><span>Requested delivery</span><strong id="abrWindow"></strong></div>
+          <div id="abrRemarks"></div></div>
+        <div id="abrItems" class="abr-scroll">
+          <table id="abrLineTable">
+            <thead><tr><th scope="col">PO Number</th><th scope="col">Line</th><th scope="col">Item Name</th><th scope="col">Requested Qty</th><th scope="col">Allocate Batch</th><th scope="col">Action</th></tr></thead>
+            <tbody id="abrLines"></tbody>
+          </table>
+        </div>
+        <p role="alert" id="abrDetailError" class="abr-notice" hidden></p>
+        <footer>
+          <div><strong id="abrProgress"></strong><span class="abr-sub" id="abrHint"></span></div>
+          <button id="abrSubmit" type="button" class="btn btn-primary" aria-haspopup="dialog">Submit Response</button>
+        </footer>
+      </div>
+    </article>
+    <aside class="abr-panel" id="abrQueue" aria-label="Pending ASN Booking Requests">
+      <header class="abr-row"><h2>Pending requests <span class="abr-tag" id="abrCount"></span></h2>
+        <button class="abr-icon" type="button" title="Refresh list" aria-label="Refresh list" id="abrRefresh"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 8a9 9 0 1 0 0 8M20 3v6h-6"/></svg></button></header>
+      <div class="abr-search" role="search">
+        <input type="search" id="abrQuery" aria-label="Search requests" placeholder="Request, PO or requester" autocomplete="off" enterkeyhint="search" maxlength="200">
+        <button type="button" class="btn btn-secondary" id="abrSearch" data-enter-managed>Search</button>
+        <button type="button" class="btn btn-ghost" id="abrClear" data-enter-managed>Clear</button>
+      </div>
+      <div class="abr-scroll" id="abrCards" aria-live="polite"></div>
+      <div class="abr-pages">
+        <button type="button" id="abrPrev" class="abr-icon" aria-label="Previous page" disabled>‹</button>
+        <span id="abrPage"></span>
+        <button type="button" id="abrNext" class="abr-icon" aria-label="Next page" disabled>›</button>
+      </div>
+    </aside>
+  </div>
+
+  <dialog class="abr" id="abrAction" aria-labelledby="abrActionTitle" data-enter-managed data-am-exempt>
+    <header class="abr-row"><h2 id="abrActionTitle">Line action</h2><button type="button" data-close class="abr-icon" aria-label="Close">×</button></header>
+    <div class="abr-scroll abr-body">
+      <div id="abrContext"></div>
+      <div class="abr-options" role="radiogroup" aria-label="Action">
+        {% for key,label in [('NEW','New ASN'),('EXISTING','ASN Already Taken'),('DIRECT','Direct Delivery'),('REJECT','Reject')] %}
+          <label><input type="radio" id="abrChoose{{ key }}" name="abrOutcome" value="{{ key }}">{{ label }}</label>
+        {% endfor %}
+      </div>
+      <div id="abrNewFields" class="abr-fields" hidden>
+        <label>ASN Number<input type="text" autocomplete="off" id="abrNumber" placeholder="Required at submit"></label>
+        <label>Booked Qty<input type="text" inputmode="numeric" autocomplete="off" id="abrQuantity"></label>
+        <label>Status<select id="abrStatus"><option>New</option><option>Approved</option></select></label>
+        <label><span id="abrDateLabel">Delivery Date</span><input type="date" data-future-calendar id="abrDate" aria-label="Delivery Date"></label>
+        <p class="abr-sub">Apply this choice, then select batches on the line. You can download a GL before entering the ASN number.</p>
+      </div>
+      <div id="abrExistingFields" hidden>
+        <div class="abr-search"><label>ASN Number<input type="text" id="abrExistingNumber" autocomplete="off"></label>
+          <button type="button" id="abrLookup" data-enter-managed class="btn btn-secondary">Lookup</button></div>
+        <div id="abrMatch" role="status"></div>
+      </div>
+      <p id="abrDirect" class="abr-window" hidden>The requester will edit this line and resubmit it for direct delivery.</p>
+      <label id="abrReject" hidden>Reason for rejection *<textarea rows="3" maxlength="2000" id="abrReason"></textarea></label>
+    </div>
+    <p class="abr-notice" id="abrActionError" role="alert" hidden></p>
+    <footer><button type="button" data-close class="btn btn-secondary">Cancel</button><button type="button" class="btn btn-primary" id="abrApply">Apply</button></footer>
+  </dialog>
+
+  <dialog class="abr" id="abrBatch" aria-labelledby="abrBatchTitle" data-enter-managed data-am-exempt>
+    <header class="abr-row"><h2 id="abrBatchTitle">Allocate Batch</h2><button type="button" data-close class="abr-icon" aria-label="Close">×</button></header>
+    <div id="abrStockContext"></div>
+    <div id="abrSplits"></div>
+    <div id="abrStockScroll" class="abr-scroll" tabindex="0" aria-label="Available stock">
+      <table id="abrStockTable">
+        <thead><tr>{% for column in ('Select','Batch','MFG','EXP','Warehouse','Location','Available Qty','Allocate Qty','Shelf Life %') %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+        <tbody id="abrStock"></tbody>
+      </table>
+      <p id="abrStockEmpty" role="status"></p>
+    </div>
+    <p class="abr-notice" role="status" id="abrBatchError" hidden></p>
+    <footer>
+      <strong id="abrTotals" role="status"></strong>
+      <div class="abr-pages"><button type="button" id="abrStockPrev" class="abr-icon" aria-label="Previous stock page">‹</button><span id="abrStockPage"></span><button type="button" id="abrStockNext" class="abr-icon" aria-label="Next stock page">›</button></div>
+      <div class="abr-actions">
+        <button type="button" class="btn btn-primary" id="abrSave">Save Batch</button>
+        <button type="button" class="btn btn-secondary" id="abrGL" hidden>Download GL</button>
+      </div>
+    </footer>
+  </dialog>
+
+  <dialog class="abr" id="abrReview" aria-labelledby="abrReviewTitle" data-enter-managed data-am-exempt>
+    <header class="abr-row"><h2 id="abrReviewTitle">Review response</h2><button type="button" data-close class="abr-icon" aria-label="Close">×</button></header>
+    <div class="abr-scroll" tabindex="0">
+      <table id="abrSummary"><thead><tr><th>PO Number</th><th>Line</th><th>Item Name</th><th>Requested Qty</th><th>Booked Qty</th><th>Difference</th><th>Outcome</th></tr></thead>
+        <tbody id="abrReviewRows"></tbody></table>
+    </div>
+    <p class="abr-sub">Confirm to send all line decisions together. Only new ASNs reserve stock. Any unbooked difference stays unbooked.</p>
+    <footer><button type="button" data-close class="btn btn-secondary">Back</button><button type="button" class="btn btn-primary" id="abrConfirm">Confirm Response</button></footer>
+  </dialog>
+</section>
+<script src="{{ url_for('static',filename='js/asn_coordinator.js') }}" defer></script>
+{% endblock %}

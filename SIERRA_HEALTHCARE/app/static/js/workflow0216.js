@@ -143,6 +143,8 @@ if(mode==='asn-list'){
   }finally{if(epoch===ticket)preview.setAttribute('aria-busy','false');}
  }
  queue.addEventListener('click',event=>{const card=event.target.closest('[data-asn-id]');if(card)void selectASN(card.dataset.asnId);});
+ const requestedASN=new URLSearchParams(location.search).get('exact_asn');
+ if(requestedASN && [...queue.querySelectorAll('[data-asn-id]')].some(card=>card.dataset.asnId===requestedASN))void selectASN(requestedASN);
  const registerResults=()=>window.ApexResults?.register({active:()=>root.isConnected,host:queue,prepare(doc,options={}){
   const fresh=doc.querySelector('[data-workflow="asn-list"]'),next=fresh?.querySelector('.wf-queue');
   if(!next)throw Error('ASN results were not returned.');

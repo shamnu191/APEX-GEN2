@@ -10,6 +10,32 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'docs/RELEASE_0392.md',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/_coordinator_requested.html',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/_requested_delivery_timing.html',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/request.html',
+    'SIERRA_HEALTHCARE/app/static/js/delivery_requests.js',
+    'SIERRA_HEALTHCARE/app/static/js/delivery_request_timing.js',
+    'SIERRA_HEALTHCARE/app/static/js/business_date_ranges.js',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/po_submission.py',
+    'SIERRA_HEALTHCARE/migrations/versions/20261230_0392_reopen.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261230_0392_reopen.py',
+    'docs/RELEASE_0391.md',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/asn_intake.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/coordinator.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/coordinator_booking.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/coordinator_models.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/_coordinator_response.html',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/asn_direct.html',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/asn_intake.html',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/coordinator.html',
+    'SIERRA_HEALTHCARE/app/static/css/asn_coordinator.css',
+    'SIERRA_HEALTHCARE/app/static/css/asn_intake.css',
+    'SIERRA_HEALTHCARE/app/static/js/asn_coordinator.js',
+    'SIERRA_HEALTHCARE/app/static/js/asn_direct.js',
+    'SIERRA_HEALTHCARE/app/static/js/asn_intake.js',
+    'SIERRA_HEALTHCARE/migrations/versions/20261230_0391_asn.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261230_0391_asn.py',
     'docs/RELEASE_0387.md',
     'docs/RELEASE_0390.md',
     'SIERRA_HEALTHCARE/app/modules/delivery_requests/register_page.py',
@@ -431,9 +457,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0390_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0392_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0390_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0392_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

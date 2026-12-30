@@ -75,6 +75,7 @@ def rename(user,identity,data):
 def _protected(a,ids):
     # Use real foreign keys. Unrelated text references can be reused over time.
     checks=(
+        ('ASN request response','SELECT id FROM delivery_asn_results WHERE asn_id=:id OR booking_id=ANY(:ids)'),
         ('Invoice','SELECT i.invoice_number FROM invoice_workflows w JOIN invoices i ON i.id=w.invoice_id WHERE w.asn_booking_id=:id'),
         ('Invoice','SELECT i.invoice_number FROM invoice_line_workflows w JOIN invoice_lines l ON l.id=w.invoice_line_id JOIN invoices i ON i.id=l.invoice_id WHERE w.asn_booking_id=:id'),
         ('Invoice','SELECT i.invoice_number FROM customer_booking_invoice_allocations x JOIN invoice_lines l ON l.id=x.invoice_line_id JOIN invoices i ON i.id=l.invoice_id WHERE x.booking_id=ANY(:ids)'),

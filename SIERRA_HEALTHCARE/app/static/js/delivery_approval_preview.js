@@ -63,7 +63,7 @@
         if(busy||stale||!isCurrent())return;setBusy(true);
         if(action!=='APPROVE'){reasonDialog(action);return;}
         try{
-          const accepted=await window.erpConfirm({title:'Approve Original Request',message:`Approve ${detail.querySelector('h2')?.textContent||'this request'} for Warehouse preparation?`,confirmText:'Approve Request'});
+          const accepted=await window.erpConfirm({title:'Approve Original Request',message:`Approve ${detail.querySelector('h2')?.textContent||'this request'} for fulfillment?`,confirmText:'Approve Request'});
           if(accepted&&isCurrent())await save('APPROVE');else setBusy(false);
         }catch(exc){fail(exc.message);setBusy(false);}
       };

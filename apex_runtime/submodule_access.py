@@ -125,6 +125,8 @@ def rows(workspace):
             label = ('Tasks' if endpoint == 'tasks.list_tasks' else
                      'Invoices' if endpoint == 'invoices.list_invoices' else
                      group.name if parent.direct_endpoint == endpoint else link.label)
+            if workspace == 'healthcare' and endpoint == 'delivery_requests.asn_coordinator':
+                label = 'ASN Booking Request · Edit to Respond'
             result.append({
                 'key': key, 'navigation_key': nav_key, 'module_key': group_key,
                 'module_label': group.name, 'module_order': group.launcher_order,
@@ -292,6 +294,8 @@ _EXACT_OWNERS.update({
     'shipments.delete_dispatch_route': ('procurement.open_orders',),
     'procurement.update_order_etd': ('procurement.open_orders',),
     'delivery_requests.request_page': ('operations.order_tracking', 'delivery_requests.operations_requests'),
+    'delivery_requests.asn_request_page': ('operations.order_tracking', 'delivery_requests.operations_requests'),
+    'delivery_requests.asn_direct': ('operations.order_tracking', 'delivery_requests.operations_requests'),
     'delivery_requests.po_request_page': ('operations.order_tracking', 'delivery_requests.operations_requests'),
     'delivery_requests.request_from_sales_po': ('operations.order_tracking', 'delivery_requests.operations_requests'),
     'delivery_requests.private_request_page': ('operations.order_tracking', 'delivery_requests.operations_requests'),

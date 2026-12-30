@@ -23,7 +23,11 @@
   }
   function refresh(host) {
     const value=raw(host);host.querySelector('[name="requested_delivery_mode"]').value=value.mode;
-    const widget=host.querySelector('.apex-date-range');if(widget){widget.dataset.minDate=window.ApexBusinessDates?.today()||'';window.apexDateRanges?.refresh(widget);}
+    const widget=host.querySelector('.apex-date-range');
+    if(widget){
+      if(widget.dataset.dateRule!=='future')widget.dataset.minDate=window.ApexBusinessDates?.today()||'';
+      window.apexDateRanges?.refresh(widget);
+    }
     displayError(host,'');
   }
 
@@ -35,7 +39,11 @@
     else if (!validDate(value.from)) message = value.mode === 'SINGLE' ? 'Enter a valid Requested Delivery Date.' : 'Enter a valid Requested Delivery From date.';
     else if (value.mode === 'RANGE' && !validDate(value.to)) message = 'Enter a valid Requested Delivery To date.';
     else if (value.mode === 'RANGE' && value.from > value.to) message = 'Requested Delivery From must not be after Requested Delivery To.';
-    else if (value.from < (window.ApexBusinessDates?.today() || '')) message = 'Choose today or a future date (Saudi time).';
+    else if(host.querySelector('[data-date-rule="future"]')) {
+      const widget=host.querySelector('[data-date-rule="future"]');
+      const earliest=window.apexDateRanges?.minimum?.(widget)||widget.dataset.minDate;
+      if(!earliest || value.from<earliest || value.to<earliest)message='Select a date after today in Saudi Arabia.';
+    }else if (value.from < (window.ApexBusinessDates?.today() || '')) message = 'Choose today or a future date (Saudi time).';
     if (report) displayError(host, message);
     if (message) {
       if(focus)host.querySelector('.apex-range-trigger')?.focus();

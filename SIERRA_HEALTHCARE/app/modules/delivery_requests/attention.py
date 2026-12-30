@@ -59,6 +59,12 @@ def actionable_predicate(user, group):
     from SIERRA_HEALTHCARE.app.modules.operations.models import OperationsBookingHeader
     no_booking = ~exists(select(OperationsBookingHeader.id).where(
         OperationsBookingHeader.source_delivery_request_id == DeliveryRequest.id)).correlate(DeliveryRequest)
+    if group == 'asn':
+        permissions = module_permissions(user, 'operations_asn_requests')
+        if not permissions.view or not permissions.edit:
+            return false()
+        from .coordinator_models import pending_scope
+        return pending_scope(user)
     if group == 'sales':
         permissions = module_permissions(user, 'operations_delivery_request')
         tracking = module_permissions(user, 'operations_order_tracking')
@@ -84,6 +90,7 @@ def actionable_predicate(user, group):
             Booking.source_workflow_cycle==DeliveryRequest.workflow_cycle)).correlate(DeliveryRequest)
         return and_(permitted, DeliveryRequest.requested_by_user_id == user.id,
             or_(and_(DeliveryRequest.status == 'AWAITING_REQUESTER_RESPONSE', response), returned,
+                DeliveryRequest.status == 'ASN_EDIT_REQUIRED' if tracking.view and (permissions.edit or tracking.edit) else false(),
                 amendment if permissions.edit else false()))
     if group == 'approval':
         permissions = approval_permissions(user)

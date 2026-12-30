@@ -766,6 +766,9 @@ ordinary cancellation/release does not enable this controlled replenishment.
 
 
 _EXCEL_RESERVATION = object()
+# Only coordinator_booking.book may exercise this internal capability when
+# posting a new, original-item ASN in the final response transaction.
+_COORDINATOR_RESERVATION = object()
 
 
 def allocate_booking_stock(
@@ -809,6 +812,18 @@ def allocate_booking_stock(
             require_action(db.session.get(User,actor_id),'allocate')
             if asn.status=='New' and _reservation_capability is _EXCEL_RESERVATION:
                 require_action(db.session.get(User,actor_id),'upload')
+            elif _reservation_capability is _COORDINATOR_RESERVATION:
+                from ...core.workflow_actions import authorize
+                actor = db.session.get(User, actor_id)
+                authorize(actor, 'operations_asn_requests')
+                authorize(actor, 'operations_asn_requests', True)
+                require_action(actor, 'create')
+                if (asn.status not in ('New', 'Approved') or booking.created_by != actor.id
+                        or booking.source_delivery_request_line_id is not None
+                        or asn.header.source_delivery_request_id is not None
+                        or booking.fulfillment_mode != 'NORMAL' or fulfillment_mode is not None
+                        or replacement_item_id is not None):
+                    raise BookingValidationError('Select a new original-item ASN from the pending request.')
             elif asn.status!='Approved':
                 raise BookingValidationError('Only an Approved ASN may reserve stock.')
     reallocate = replacement_allocation_id not in (None, "")
@@ -893,9 +908,14 @@ def allocate_booking_stock(
     if allow_partial:
         from SIERRA_HEALTHCARE.app.modules.asn_booking.models import ASNBooking
         asn = db.session.get(ASNBooking, booking.booking_header_id)
-        valid_states = ('Approved','New') if _reservation_capability is _EXCEL_RESERVATION else ('Approved','Not Delivered')
+        initial = (_reservation_capability is _EXCEL_RESERVATION
+                   or _reservation_capability is _COORDINATOR_RESERVATION)
+        valid_states = ('Approved','New') if initial else ('Approved','Not Delivered')
         if asn is None or asn.status not in valid_states or reallocate:
             raise BookingValidationError('Incremental allocation requires an open ASN Booking.')
+        if _reservation_capability is _COORDINATOR_RESERVATION and (
+                existing_rows or sum(q for _, q in parsed) != physical_qty):
+            raise BookingValidationError('Reserve the entire original booking once on response confirmation.')
         active_source_ids = {int(line.inventory_allocation_id) for group in existing_rows if group.status == 'ACTIVE' for line in group.lines}
         if active_source_ids.intersection(source_id for source_id, _ in parsed):
             raise BookingValidationError('This stock source is already allocated to this ASN line. Edit its existing allocation instead of adding it again.')

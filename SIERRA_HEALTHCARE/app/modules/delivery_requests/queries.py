@@ -110,7 +110,7 @@ def selector_page(stmt, page, size):
 def _request_card_options():
     """Only scalar parent relationships used by a current-page request card."""
     return (
-        joinedload(DeliveryRequest.requested_by), joinedload(DeliveryRequest.celiac_area),
+        joinedload(DeliveryRequest.asn_task), joinedload(DeliveryRequest.requested_by), joinedload(DeliveryRequest.celiac_area),
         joinedload(DeliveryRequest.operations_order), joinedload(DeliveryRequest.source_order),
         selectinload(DeliveryRequest.approval), selectinload(DeliveryRequest.offer),
         selectinload(DeliveryRequest.booking_header),
@@ -119,6 +119,7 @@ def _request_card_options():
 
 def _request_detail_options():
     return (
+            joinedload(DeliveryRequest.asn_task),
             with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
             joinedload(DeliveryRequest.requested_by),
             selectinload(DeliveryRequest.approval),
@@ -167,7 +168,7 @@ def delivery_request_statement(
     requester_user = User.__table__.alias("delivery_request_requester")
     stmt = (
         select(DeliveryRequest).execution_options(populate_existing=True)
-        .where(warehouse_approved_predicate())
+        .where(warehouse_approved_predicate(), ~DeliveryRequest.asn_task.has())
         .outerjoin(OperationsOrder, OperationsOrder.id == DeliveryRequest.operations_order_id)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == DeliveryRequest.source_order_id)
         .join(requester_user, requester_user.c.id == DeliveryRequest.requested_by_user_id)
@@ -269,6 +270,7 @@ def delivery_request_by_id_statement(request_id: int, *, user=None):
     return (
         select(DeliveryRequest).execution_options(populate_existing=True)
         .where(DeliveryRequest.id == int(request_id), warehouse_approved_predicate(),
+               ~DeliveryRequest.asn_task.has(source="REQUEST"),
                full_request_scope_predicate(user) if user is not None else true())
         .options(
             with_expression(DeliveryRequest.lifecycle_status, lifecycle_status_expression()),
@@ -428,6 +430,11 @@ def operations_delivery_request_statement(
             user, OperationsOrderLine.supervisor.ilike(f"%{supervisor.strip()}%")
         ))
     stmt = apply_request_status_filter(stmt, status)
+    if request_type == 'ASN_REQUEST':
+        stmt = stmt.where(DeliveryRequest.asn_task.has(source='REQUEST'))
+        request_type = 'PO_DELIVERY'
+    elif request_type == 'PO_DELIVERY':
+        stmt = stmt.where(~DeliveryRequest.asn_task.has(source='REQUEST'))
     if request_type:
         stmt = stmt.where(DeliveryRequest.request_type == request_type)
     # "Requested Date" here is the requester's date/window displayed in the

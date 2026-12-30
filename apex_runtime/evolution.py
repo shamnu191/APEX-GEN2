@@ -93,13 +93,14 @@ _GL_SOURCE = '35c92f627d7fff9b5c7349f98b31ec3e2dff4df84a77d49e3828a61071ae500a'
 
 # Reviewed expansion of one named CHECK. The ordinary additive policy is
 # unchanged. Pin both the owning history and the exact SQL for this step.
+ASN_REOPEN = ('20261230_0392_reopen', 'ecaaf89cf328f4c6d66041e4c74e48c0c547045caffb5ea662772157b967c4b0')
 ADJUST_ZERO = {
     'healthcare': ('20261227_0382_adjust_zero', '811ceb1fc28cc81d703c37c5d8710364b08659b88f9ef0a27f2459586a630e8b'),
     'life': ('life_0055_adjust_zero', 'a5a84a7c7d833d4995b07c574acddef5dd400fbbb47e9f8bbbec9d16f7d77c8a'),
 }
 
 
-def _declarations(module, *, reviewed_sql=False, adjustment_check=False):
+def _declarations(module, *, reviewed_sql=False, widen_check=False):
     """Return precise new tables/columns or stop before touching either database.
 
     Restrict the executable upgrade to inspectable, additive operations. No
@@ -183,7 +184,7 @@ def _declarations(module, *, reviewed_sql=False, adjustment_check=False):
             _require(False)
         _require((table,name) not in columns)
         columns.add((table,name))
-    _require(tables or columns or (adjustment_check and reviewed_sql))
+    _require(tables or columns or (widen_check and reviewed_sql))
     return (frozenset(tables),frozenset(columns),frozenset(indexes))
 
 
@@ -221,13 +222,16 @@ def lineage(workspace, directory):
         else:
             _require(re.fullmatch('[A-Za-z0-9_]{1,32}',revision))
             reviewed_sql = {'20261226_0378_checks': 'f8c37c7236dc8e582199bda6a3fb6a2f99417ce55d0e48c7dde13738d4a8b81a', '20261225_0374_warehouse': 'a7f8aa9bb96f2c6f46accff183b0f7711657d71a5da8e8373a094b63405e8ca7', '20261224_0373_evidence': '8869bdc09ceb39aee3885dd21b0ebbc5caa271aa98162c29b6f5a6a07ac4343e', GL_DELETE: _GL_DELETE_SOURCE, GL_HISTORY: _GL_SOURCE, UNIT_REVIEW: _UNIT_SOURCE}.get(revision)
-            if revision == ADJUST_ZERO[workspace][0]:
+            if revision == ASN_REOPEN[0]:
+                _require(workspace == 'healthcare' and fingerprint == ASN_REOPEN[1])
+                reviewed_sql = ASN_REOPEN[1]
+            elif revision == ADJUST_ZERO[workspace][0]:
                 reviewed_sql = ADJUST_ZERO[workspace][1]
                 _require(fingerprint == reviewed_sql)
             elif reviewed_sql:
                 _require(workspace == 'healthcare' and fingerprint == reviewed_sql)
             changes[revision] = _declarations(ast.parse(raw), reviewed_sql=bool(reviewed_sql),
-                adjustment_check=(revision, fingerprint) == ADJUST_ZERO[workspace])
+                widen_check=(revision, fingerprint) in (ADJUST_ZERO[workspace], ASN_REOPEN))
             fingerprints[revision] = fingerprint
     return chain,changes,fingerprints
 

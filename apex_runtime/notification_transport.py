@@ -147,7 +147,7 @@ class Hub:
         uid = token = key = None
         if payload:
             parts = payload.split(':')
-            if parts[0] not in ('a','d','l','c','s','m','t') or len(parts) not in (2,4) or not all(p.isdecimal() for p in parts[1:]):
+            if parts[0] not in ('a','d','l','c','s','m','t','q') or len(parts) not in (2,4) or not all(p.isdecimal() for p in parts[1:]):
                 return
             uid = int(parts[1])
             if uid<=0:
@@ -234,6 +234,9 @@ def snapshot(user,workspace):
                 data = cipher.decrypt(hint.encode(),ttl=45).decode()
                 kind, uid, key, change = data.split(':')
                 if int(uid) != int(user.id):
+                    continue
+                if kind == 'q' and workspace == 'healthcare':
+                    payload['asn_queue_changed'] = True
                     continue
                 if kind=='t':
                     tasks.add(key)

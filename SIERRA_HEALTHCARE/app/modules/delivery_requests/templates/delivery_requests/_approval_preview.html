@@ -8,8 +8,8 @@
       <div id="drqApprovalInfo-{{ delivery_request.id }}-{{ key }}" class="drq-information-field-0282{% if key in ['hospital_destination','delivery_location'] %} drq-information-wide-0282{% endif %}"><dt>{{ label }}</dt><dd>{{ info[key] }}</dd></div>
       {% endfor %}
       {% with summary_id='drqApprovalInfo-' ~ delivery_request.id %}{% include 'delivery_requests/_note_refs_0345.html' %}{% endwith %}
-      <div id="drqApprovalInfo-{{ delivery_request.id }}-replacement" class="drq-information-field-0282 drq-information-small-0282"><dt>Replacement Allowed</dt><dd><span class="drq-recorded-choice-0282" data-replacement-allowed="{{ info.replacement_state }}">{{ info.replacement_label }}</span></dd></div>
-    </dl>
+{% if info.request_type_label != 'ASN Request' %}      <div id="drqApprovalInfo-{{ delivery_request.id }}-replacement" class="drq-information-field-0282 drq-information-small-0282"><dt>Replacement Allowed</dt><dd><span class="drq-recorded-choice-0282" data-replacement-allowed="{{ info.replacement_state }}">{{ info.replacement_label }}</span></dd></div>
+{% endif %}    </dl>
     <dl class="drq-information-dates-0282">
       <div id="drqApprovalInfo-{{ delivery_request.id }}-requested-delivery" class="drq-information-field-0282"><dt>Requested Delivery Date</dt><dd>{{ info.requested_delivery.label if info.requested_delivery else 'Not Recorded' }}</dd></div>
       <div id="drqApprovalInfo-{{ delivery_request.id }}-requester" class="drq-information-field-0282"><dt>Requested By</dt><dd>{{ delivery_request.requested_by.username if delivery_request.requested_by else 'Not Recorded' }}</dd></div>

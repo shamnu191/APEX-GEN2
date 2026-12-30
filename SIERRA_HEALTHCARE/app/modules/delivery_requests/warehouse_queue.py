@@ -44,8 +44,13 @@ def queue_statement(user, filters, *, candidates_only=False):
 
 def queue_facets(user):
     from SIERRA_HEALTHCARE.app.core.facets import Facet, choices, render_facets
+    from .register_page import status_choices
+    statuses = (Facet(values=choices(request_status_options(warehouse=True).items()))
+                if request.args.get('_smart') == '1' else
+                Facet(query=lambda args: status_choices(
+                    queue_statement(user, queue_filters(args), candidates_only=True), warehouse=True)))
     return render_facets(lambda args: queue_statement(user, queue_filters(args)), {
-        'status': Facet(values=choices(request_status_options(warehouse=True).items())),
+        'status': statuses,
         'request_type': Facet(values=choices(REQUEST_TYPE_LABELS.items())),
     }, disable_jit=True)
 

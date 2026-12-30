@@ -1,0 +1,78 @@
+{% extends 'layouts/base.html' %}
+{% block title %}ASN Request · Request for Delivery · {{ app_name }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_comparison_0195.css') }}?v=0195">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/asn_intake.css') }}?v=0392">
+{% endblock %}
+{% block content %}
+{% include 'delivery_requests/_workspace_identity.html' %}
+<section class="panel ai391" id="asnRequestEditor" data-workspace-dirty="false">
+  <div class="panel-head">
+    <div><p class="eyebrow">REQUEST FOR DELIVERY</p><h2>ASN Request{% if edited_row %} · {{ edited_row.request_ref }}{% endif %}</h2>
+      <p>{{ 'Review corrections to the original request.' if edited_row else 'Select lines from one or more Sales POs. Send the request directly to the ASN coordinator.' }}</p>
+    </div>
+    <a class="btn btn-ghost btn-small" id="aiBack" href="{{ config.backUrl }}">← Back</a>
+  </div>
+  {% if edited_row and edited_row.approval and edited_row.approval.remarks %}<p class="controlled-notice"><strong>Approver remarks</strong> {{ edited_row.approval.remarks }}</p>{% endif %}
+  <ol class="ai-steps" id="aiSteps"><li aria-current="step">1 · PO lines</li><li>2 · Delivery date</li><li>3 · Review</li></ol>
+  <div class="modal-error" role="alert" tabindex="-1" id="aiError" hidden></div>
+  <div id="aiSelect">
+    {% if not edited_row %}
+    <div class="ai-search">
+      <label class="form-field"><span>Sales PO</span><input id="aiTerm" type="search" data-enter-managed autocomplete="off" placeholder="PO number, area, hospital or type"></label>
+      <button type="button" id="aiSearch" class="btn btn-secondary" data-enter-managed>Search</button>
+      <button type="button" id="aiClear" class="btn btn-ghost" data-enter-managed>Clear</button>
+    </div>
+    <p id="aiStatus" class="muted-text" role="status">Press Enter or Search to find a PO.</p>
+    <div id="aiOrders" hidden>
+      <div class="table-wrap"><table class="erp-table compact-table" data-no-auto-pagination="true">
+        <thead><tr><th>PO Number</th><th>Area</th><th>Hospital</th><th>Type</th><th>Requestable Qty</th><th></th></tr></thead>
+        <tbody id="aiOrderRows"></tbody>
+      </table></div>
+      <div class="ai-actions">
+        <button id="aiPrev" type="button" class="btn btn-secondary btn-small">Previous</button><span id="aiPage"></span>
+        <button id="aiNext" type="button" class="btn btn-secondary btn-small">Next</button>
+      </div>
+    </div>
+    <div id="aiLines" hidden>
+      <div class="ai-subhead"><h3 id="aiPo"></h3><button type="button" class="btn btn-ghost btn-small" id="aiOther">← Select another PO</button></div>
+      <div class="table-wrap ai-scroll"><table class="erp-table compact-table" data-no-auto-pagination="true">
+        <thead><tr><th>Select</th><th>Line</th><th>Item</th><th>Requestable Qty</th><th>Requested Qty</th></tr></thead>
+        <tbody id="aiLineRows"></tbody>
+      </table></div>
+      <div class="ai-actions"><span id="aiChecked" class="muted-text"></span>
+        <button type="button" class="btn btn-secondary" id="aiAdd" disabled>+ Add to Response</button>
+      </div>
+    </div>
+    {% endif %}
+    <div class="ai-subhead"><h3>{{ 'Original lines' if edited_row else 'Selected lines' }}</h3><strong role="status" id="aiCount"></strong></div>
+    <div id="aiBasket"></div>
+    <div class="ai-actions"><button type="button" id="aiContinue" class="btn btn-primary" disabled>Next →</button></div>
+  </div>
+  <div id="aiDates" hidden>
+    {% with timing_id_prefix='aiTiming', timing_range_key='asn_requested_delivery', timing_future=true,
+            requested_timing=config.initial.requested_delivery if config.initial else {},
+            timing_help='Choose one future day or a range for all selected lines. The ASN coordinator confirms each booking date separately.' %}
+      {% include 'delivery_requests/_requested_delivery_timing.html' %}
+    {% endwith %}
+    <label class="form-field"><span>Request Remarks</span><textarea id="aiRemarks" rows="3" maxlength="2000" placeholder="Optional instructions for the coordinator"></textarea></label>
+    {% if config.mode == 'approver' %}
+    <label class="form-field"><span>Reason for editing *</span><textarea id="aiReason" rows="2" maxlength="2000" required></textarea></label>
+    {% endif %}
+    <div class="ai-actions"><button type="button" id="aiEditLines" class="btn btn-ghost">← PO lines</button><button type="button" id="aiReview" class="btn btn-primary">Review Request →</button></div>
+  </div>
+  <div id="aiFinal" hidden>
+    <div class="ai-subhead"><h3>Review ASN Request</h3><strong id="aiWhen"></strong></div>
+    <p class="aw-preserve" id="aiInstructions"></p><div id="aiSummary"></div>
+    <p class="muted-text">{% if config.mode != 'approver' %}All selected lines will go directly to ASN Booking Request. {% endif %}No stock will be reserved or issued at this step.</p>
+    <div class="ai-actions">
+      <button type="button" class="btn btn-ghost" id="aiEdit">← Back to edit</button>
+      <button type="button" class="btn btn-primary" id="aiConfirm">{{ 'Save Changes' if config.mode == 'approver' else 'Resubmit to ASN Booking Request' if config.resubmitUrl else 'Submit to ASN Booking Request' }}</button>
+    </div>
+  </div>
+</section>
+<script type="application/json" id="aiConfig">{{ config|tojson }}</script>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/asn_intake.js') }}?v=0392" defer></script>
+{% endblock %}

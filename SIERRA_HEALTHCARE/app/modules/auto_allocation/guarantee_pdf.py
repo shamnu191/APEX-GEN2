@@ -210,7 +210,7 @@ def _official_background(overlay_bytes: bytes) -> bytes:
         raise GuaranteeLetterError("The official Guarantee Letter could not be composed. Verify the installed PDF dependency and approved letterhead resource.") from exc
 
 
-def render(data: LetterData, config: dict) -> bytes:
+def render(data: LetterData, config: dict, *, recipient=None, attention=None) -> bytes:
     """Overlay customer content without a booking-status label or signature block.
 
     `provisional` remains internal evidence used by the data boundary, never a
@@ -220,7 +220,9 @@ def render(data: LetterData, config: dict) -> bytes:
     wording = text(config.get("GUARANTEE_WORDING", REFERENCE_WORDING), "Approved guarantee wording").replace("{company_name}", company)
     normal = _font(config, "GUARANTEE_FONT_PATH", "Helvetica")
     bold = _font(config, "GUARANTEE_BOLD_FONT_PATH", normal if normal != "Helvetica" else "Helvetica-Bold")
-    values = [company, wording, data.item_name, data.area, data.po_number, data.line_number,
+    recipient = text(recipient, "Recipient") if recipient else "National Unified Procurement Co (NUPCO)"
+    attention = text(attention, "Attention") if attention else "Warehouse Manager"
+    values = [company, wording, recipient, attention, data.item_name, data.area, data.po_number, data.line_number,
               data.booking_reference, *[batch.batch for batch in data.batches]]
     for font_name in {normal, bold}:
         font = pdfmetrics.getFont(font_name)
@@ -261,8 +263,8 @@ def render(data: LetterData, config: dict) -> bytes:
         canvas.restoreState()
     story = [para("GUARANTEE LETTER", "title"), Spacer(1, 3.2*mm)]
     details = [("Date", data.issue_date.strftime("%A, %B %d, %Y").replace(" 0", " ")),
-        ("Customer Name", "National Unified Procurement Co (NUPCO) - "+data.area),
-        ("Attention", "Warehouse Manager"), ("Subject", "Guarantee Letter"),
+        ("Customer Name", recipient+" - "+data.area),
+        ("Attention", attention), ("Subject", "Guarantee Letter"),
         ("PO / Line", data.po_number+" / "+data.line_number+("  |  "+data.booking_reference if not data.provisional else ""))]
     metadata = Table([[para(label+":", "label"), para(value, "value")] for label,value in details],
                      colWidths=[33*mm, width-33*mm], hAlign="LEFT")

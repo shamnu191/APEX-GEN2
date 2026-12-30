@@ -2,7 +2,7 @@
 import os
 from sqlalchemy import text
 
-from .evolution import ADJUST_ZERO, plan, GL_HISTORY, GL_DELETE, UNIT_REVIEW, _UNIT_GUARD_BODY
+from .evolution import ASN_REOPEN, ADJUST_ZERO, plan, GL_HISTORY, GL_DELETE, UNIT_REVIEW, _UNIT_GUARD_BODY
 from .proof import VERSION
 
 
@@ -21,6 +21,11 @@ def expansion_checks(workspace):
     for revision in fingerprints:
         tables, columns, indexes = changes[revision]
         required = []
+        if revision == ASN_REOPEN[0]:
+            required.append('''EXISTS (SELECT FROM pg_constraint
+              WHERE conrelid=to_regclass('public.delivery_request_reopenings')
+                AND contype='c' AND convalidated AND conname='ck_drq_reopening_new_status'
+                AND pg_get_constraintdef(oid) LIKE '%new_status%PENDING_DELIVERY_APPROVAL%PENDING_ASN_BOOKING%')''')
         if revision == ADJUST_ZERO[workspace][0]:
             required.append('''EXISTS (SELECT FROM pg_constraint
                 WHERE conrelid=to_regclass('public.stock_adjustment_lines')

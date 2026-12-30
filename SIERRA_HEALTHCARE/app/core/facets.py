@@ -316,8 +316,10 @@ def receiving_facets(user):
 def delivery_facets(user, *, warehouse=False):
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.queries import delivery_request_statement, operations_delivery_request_statement
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequest as D
-    def builder(a):
-        a = {**a, 'status':''} if request.args.get('_smart')=='1' else a
+    from ..modules.delivery_requests.coordinator_models import AsnTask
+    from ..modules.delivery_requests.register_page import status_choices
+    def builder(a, *, candidates=False):
+        a = {**a, 'status':''} if candidates or request.args.get('_smart')=='1' else a
         raw = a.get('requested_date') or a.get('requested_date_to')
         try:
             day = date.fromisoformat(raw) if raw else None
@@ -332,9 +334,13 @@ def delivery_facets(user, *, warehouse=False):
             **{key:a.get(key,'') for key in ('q','request_ref','order_ref','requester','salesman','supervisor','status','request_type')},
             requested_date=day,requested_date_to=last,timezone_name=current_app.config['APP_TIMEZONE'])
         from ..modules.delivery_requests.stages import staged
-        return filter_requests(staged(stmt), user, a, requester=not warehouse)
+        return filter_requests(stmt if candidates else staged(stmt), user, a, requester=not warehouse)
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.lifecycle import request_status_options
-    return render_facets(builder, {'status':Facet(values=choices(request_status_options(warehouse=warehouse).items()), clear_value='ALL'),'request_type':Facet(D.request_type)}, disable_jit=True)
+    kind = case((D.asn_task.has(AsnTask.source == 'REQUEST'), 'ASN_REQUEST'), else_=D.request_type)
+    statuses = (Facet(values=choices(request_status_options(warehouse=warehouse).items()), clear_value='ALL')
+                if request.args.get('_smart') == '1' else
+                Facet(query=lambda args: status_choices(builder(args, candidates=True), warehouse=warehouse), clear_value='ALL'))
+    return render_facets(builder, {'status':statuses, 'request_type':Facet(kind)}, disable_jit=True)
 
 
 def booking_facets(user):
@@ -419,8 +425,11 @@ def delivery_approval_facets(user):
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.approval_routes import approval_filtered_statement
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.approval_models import DeliveryRequestApproval
     from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequest
+    from SIERRA_HEALTHCARE.app.modules.delivery_requests.coordinator_models import AsnTask
+    kind = case((DeliveryRequest.asn_task.has(AsnTask.source == 'REQUEST'), 'ASN_REQUEST'),
+                else_=DeliveryRequest.request_type)
     return render_facets(lambda a:approval_filtered_statement(user,a),
-        {'status':Facet(DeliveryRequestApproval.status),'request_type':Facet(DeliveryRequest.request_type)})
+        {'status':Facet(DeliveryRequestApproval.status),'request_type':Facet(kind)})
 
 
 def item_master_facets(user):

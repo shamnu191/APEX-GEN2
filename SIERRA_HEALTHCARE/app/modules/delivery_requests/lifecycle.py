@@ -12,6 +12,11 @@ from sqlalchemy import and_, case, exists, func, literal, or_, select
 
 # Presentation codes do not add/rename any persisted database status.
 _STATUS = {
+    'PENDING_ASN_BOOKING': ('Pending ASN Booking', 'amber'),
+    'ASN_EDIT_REQUIRED': ('Edit Required — Direct Delivery', 'orange'),
+    'ASN_RESPONDED': ('ASN Response', 'teal'),
+    'ASN_DIRECT_SENT': ('Direct Delivery Requested', 'blue'),
+    'ASN_DECLINED': ('ASN Request Rejected', 'red'),
     "DRAFT": ("Draft", "neutral"),
     "PENDING_DELIVERY_APPROVAL": ("Pending Delivery Request Approval", "amber"),
     "PENDING_APPROVAL": ("Pending Approval", "amber"),
@@ -212,6 +217,10 @@ def delivery_lifecycle(row, *, warehouse=False, bookings=None):
     projected = getattr(parent, "lifecycle_status", None) if bookings is None else None
     if projected is not None:
         code = projected
+    elif raw in ('ASN_RESPONDED', 'ASN_DIRECT_SENT'):
+        from .models import DeliveryRequest as D
+        from ...extensions import db
+        code = db.session.scalar(select(lifecycle_status_expression()).select_from(D).where(D.id == parent.id)) or raw
     elif raw in {"ACCEPTED", "COMPLETED"}:
         if str(getattr(parent, "request_type", "")) == "PRIVATE":
             transfers = getattr(row, "transfers", None)
@@ -262,6 +271,37 @@ def booking_result(status, coverage, issued, valid, returned):
                 (returned > 0, 'RETURNED'), else_='DELIVERED')
 
 
+def direct_response_rows(scope=None):
+    """Follow only the linked Direct request and its current-cycle bookings.
+
+    A pending approval or Warehouse response keeps coverage outstanding.
+    Use the same relation for the register and for a single request.
+    """
+    from sqlalchemy.orm import aliased
+    from .models import DeliveryRequest as D
+    from .coordinator_models import AsnResult as R, AsnTask as T
+    from ..operations.models import OperationsBooking as B, OperationsBookingHeader as H
+    from .stages import GROUPS
+    parent = D if scope is None else scope.c
+    child = aliased(D)
+    fallback = case((child.status.in_(GROUPS['cancelled']), 'CANCELLED'),
+                    (child.status == 'COMPLETED', 'DELIVERED'), else_='AWAITING_DELIVERY')
+    if scope is None:
+        fields = (T.request_id.label('request_id'),
+                  case((B.id.is_(None), fallback), else_=booking_lifecycle_expression()).label('code'))
+        stmt = (select(*fields).select_from(T).where(T.request_id == D.id, T.cycle == D.workflow_cycle)
+                .correlate(D))
+    else:
+        fields = (parent.id.label('request_id'), B.id, func.coalesce(B.status, fallback).label('status'),
+                  B.delivered_coverage_qty, B.fulfillment_owner_booking_id, B.actual_fulfillment_qty, B.transfer_out_id)
+        stmt = (select(*fields).select_from(scope)
+                .join(T, and_(T.request_id == parent.id, T.cycle == parent.workflow_cycle)))
+    return (stmt.join(R, R.task_id == T.id).join(child, child.id == R.direct_request_id)
+            .outerjoin(H, and_(H.source_delivery_request_id == child.id, child.status.in_(('ACCEPTED', 'COMPLETED'))))
+            .outerjoin(B, and_(B.booking_header_id == H.id, B.source_workflow_cycle == child.workflow_cycle))
+            .where(parent.status.in_(('ASN_RESPONDED','ASN_DIRECT_SENT')), R.action == 'DIRECT'))
+
+
 def _booking_status_rows(*, cte_name=None):
     from sqlalchemy import union_all
     from .models import DeliveryRequest, DeliveryRequestLine
@@ -280,7 +320,13 @@ def _booking_status_rows(*, cte_name=None):
         .where(DeliveryRequestLine.delivery_request_id == DeliveryRequest.id,
             OperationsBookingHeader.source_delivery_request_id.is_(None),
             OperationsBooking.source_workflow_cycle == DeliveryRequest.workflow_cycle).correlate(DeliveryRequest))
-    return union_all(header, legacy).cte(cte_name, nesting=True).prefix_with('MATERIALIZED')
+    from .coordinator_models import AsnResult as R, AsnTask as T
+    linked = (select(T.request_id.label('request_id'), booking_lifecycle_expression().label('code'))
+              .select_from(T).join(R, R.task_id == T.id).join(OperationsBooking, OperationsBooking.id == R.booking_id)
+              .where(T.request_id == DeliveryRequest.id, T.cycle == DeliveryRequest.workflow_cycle,
+                     DeliveryRequest.status == 'ASN_RESPONDED').correlate(DeliveryRequest))
+    own = DeliveryRequest.status.in_(('ACCEPTED','COMPLETED'))
+    return union_all(header.where(own), legacy.where(own), linked, direct_response_rows()).cte(cte_name, nesting=True).prefix_with('MATERIALIZED')
 
 
 def _booking_status_expression(*, cte_name=None):
@@ -354,7 +400,7 @@ def private_result(raw, has_actual, pending, extra, missing, returned):
 def lifecycle_status_expression(*, booking_cte_name=None):
     """SQL equivalent of delivery_lifecycle; usable before pagination/facets."""
     from .models import DeliveryRequest
-    return case((~DeliveryRequest.status.in_(("ACCEPTED", "COMPLETED")), DeliveryRequest.status),
+    return case((~DeliveryRequest.status.in_(("ACCEPTED", "COMPLETED", "ASN_RESPONDED", "ASN_DIRECT_SENT")), DeliveryRequest.status),
                 (DeliveryRequest.request_type == "PRIVATE", _private_status_expression()),
                 else_=_booking_status_expression(cte_name=booking_cte_name))
 

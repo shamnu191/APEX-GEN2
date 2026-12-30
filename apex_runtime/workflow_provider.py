@@ -480,10 +480,30 @@ class WorkflowProvider:
         if not lines and not self.mod('modules.operations.sales_scope').scope_for_user(self.user).restricted:lines=list(r.lines)
         if not lines:return None
         offer=r.offer;approval=r.approval
-        stages=[stage('submitted','Submitted',[self.row(l,l.requested_qty,l.requested_qty) for l in lines],at=r.created_at,reference=r.request_ref),
-                self.event('first_approval','First Approval',bool(approval and approval.status=='APPROVED'),applicable=bool(r.approval_required),
+        stages=[stage('submitted','Submitted',[self.row(l,l.requested_qty,l.requested_qty) for l in lines],at=r.created_at,reference=r.request_ref)]
+        task = getattr(r, 'asn_task', None)
+        if not (task and task.source == 'REQUEST' and not r.approval_required):
+            stages.append(self.event('first_approval','First Approval',bool(approval and approval.status=='APPROVED'),applicable=bool(r.approval_required),
                     state={'REJECTED':'rejected','RETURNED':'returned'}.get(getattr(approval,'status',None)),
-                    at=getattr(approval,'reviewed_at',None),reason=getattr(approval,'remarks',None))]
+                    at=getattr(approval,'reviewed_at',None),reason=getattr(approval,'remarks',None)))
+        if task:
+            R = self.mod('modules.delivery_requests.coordinator_models').AsnResult
+            results = list(self.db.session.scalars(select(R).where(
+                R.task_id == task.id, R.line_id.in_([l.id for l in lines])))) if task.answered_at else []
+            if task.source == 'WAREHOUSE':
+                stages.append(self.event('forwarded', 'Warehouse Forwarded', True, at=task.created_at))
+            stages.append(self.event('asn_response', 'ASN Response', bool(task.answered_at),
+                state='rejected' if r.status == 'ASN_DECLINED' else None, at=task.answered_at))
+            direct = [x for x in results if x.action == 'DIRECT']
+            if direct:
+                stages.append(self.event('direct_resubmission', 'Direct Delivery', all(x.direct_request_id for x in direct)))
+            ids = {x.booking_id for x in results if x.booking_id}
+            if ids:
+                from types import SimpleNamespace
+                stages += self.booking_stages([SimpleNamespace(id=i) for i in sorted(ids)])
+            if r.cancelled_at:
+                stages.append(self.event('cancelled','Cancelled',False,state='cancelled',at=r.cancelled_at,reason=r.cancellation_reason))
+            return workflow('request', identity, r.request_ref, stages)
         public=self.mod('modules.delivery_requests.presentation').response_is_public(r)
         if public and offer:
             byline=defaultdict(int)

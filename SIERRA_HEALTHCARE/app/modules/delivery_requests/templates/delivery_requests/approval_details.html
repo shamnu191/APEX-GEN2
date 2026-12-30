@@ -9,14 +9,14 @@
 <div class="ar-detail-page"><nav class="ar-detail-nav" data-ar-detail-back data-ar-actor="{{ current_user.id }}" aria-label="Record navigation"><a class="btn btn-secondary ar-back" href="{{ url_for('delivery_requests.approval_list') }}">← Back to Delivery Request Approval</a></nav>
 
 {% with show_celiac_breads=true %}{% include 'delivery_requests/_po_summary.html' %}{% endwith %}
-<section class="hero-strip phase4-hero"><div><span class="phase-tag">DELIVERY REQUEST APPROVAL</span><div><h2>Review Original Request</h2><p>Validate the request details before the same DRQ reaches Warehouse.</p></div></div></section>
+<section class="hero-strip phase4-hero"><div><span class="phase-tag">DELIVERY REQUEST APPROVAL</span><div><h2>Review Original Request</h2><p>Validate the delivery request before approval.</p></div></div></section>
 <section class="panel delivery-request-details-page delivery-approval-page" id="deliveryApprovalReview" data-request-id="{{ delivery_request.id }}" data-action-url="{{ url_for('delivery_requests.approval_action', request_id=delivery_request.id) }}" data-version="{{ approval.version }}">
   <div class="panel-head delivery-request-page-head"><div><a class="btn btn-ghost" href="{{ url_for('delivery_requests.approval_list') }}">← Back</a></div><div><strong>Original request approval</strong></div>{% if approval_permissions.history %}<div><a class="btn btn-secondary btn-small" href="#original-request-history">View History</a></div>{% endif %}</div>
   {% include 'delivery_requests/_approval_status.html' %}
   {% include 'delivery_requests/_approval_requested_items.html' %}
   {% if (approval.status == 'PENDING' and (approval_permissions.approve or approval_permissions.reject or approval_permissions.return_for_edit or approval_permissions.edit)) or (approval.status == 'RETURNED' and approval_permissions.edit) %}
   <section class="detail-section drq-approval-decisions">
-    <div class="detail-section-heading"><span>02</span><div><strong>Original Request Decision</strong><small>Approval here does not approve a later Warehouse stock response.</small></div></div>
+    <div class="detail-section-heading"><span>02</span><div><strong>Original Request Decision</strong><small>{{ 'Approval sends this request to the ASN coordinator.' if delivery_request.request_type_label == 'ASN Request' else 'Approval here does not approve a later Warehouse stock response.' }}</small></div></div>
     {% if approval.status == 'PENDING' and (approval_permissions.approve or approval_permissions.reject or approval_permissions.return_for_edit) %}
     <label class="form-field"><span>Approval Remarks <small>Required for Reject or Send Back for Edit</small></span><textarea id="deliveryApprovalRemarks" rows="3" maxlength="2000" placeholder="Explain the decision or corrections required"></textarea></label>
     {% endif %}

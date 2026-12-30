@@ -56,6 +56,11 @@ DELIVERY_REQUEST_TERMINAL_STATUSES = frozenset({
     DELIVERY_REQUEST_REVIEW, DELIVERY_REQUEST_NOT_DELIVERED,
 })
 DELIVERY_REQUEST_STATUS_LABELS = {
+    'PENDING_ASN_BOOKING': 'Pending ASN Booking',
+    'ASN_EDIT_REQUIRED': 'Edit Required — Direct Delivery',
+    'ASN_RESPONDED': 'ASN Response',
+    'ASN_DIRECT_SENT': 'Direct Delivery Requested',
+    'ASN_DECLINED': 'ASN Request Rejected',
     "COMPLETED": "Delivered",
     DELIVERY_REQUEST_PENDING_APPROVAL: "Pending Delivery Request Approval",
     DELIVERY_REQUEST_RETURNED: "Returned for Edit",
@@ -254,7 +259,7 @@ class DeliveryRequest(db.Model):
     # A reopened request keeps its identity while starting a fresh approval and
     # stock-response cycle. Old responses remain historical, never active holds.
     workflow_cycle: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
-    # The migration exempts historical requests; all new requests need approval.
+    # Historical exemptions and original ASN intake are explicit exceptions.
     approval_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     request_type: Mapped[str] = mapped_column(
         String(24), nullable=False, default=REQUEST_TYPE_PO_DELIVERY, server_default=REQUEST_TYPE_PO_DELIVERY
@@ -347,6 +352,8 @@ class DeliveryRequest(db.Model):
 
     # Query-only lifecycle projection; no database column or migration.
     lifecycle_status = query_expression()
+    asn_task = relationship('AsnTask', viewonly=True, uselist=False,
+        primaryjoin="and_(DeliveryRequest.id == AsnTask.request_id, DeliveryRequest.workflow_cycle == AsnTask.cycle)")
 
     @property
     def status_label(self) -> str:
@@ -379,6 +386,8 @@ class DeliveryRequest(db.Model):
 
     @property
     def request_type_label(self) -> str:
+        if self.is_po_delivery and self.asn_task and self.asn_task.source == 'REQUEST':
+            return 'ASN Request'
         return REQUEST_TYPE_LABELS.get(self.request_type, str(self.request_type or "").replace("_", " ").title())
 
     @property
@@ -862,7 +871,7 @@ class DeliveryRequestReopening(db.Model):
         UniqueConstraint("audit_event_id", name="uq_drq_reopening_audit"),
         CheckConstraint("workflow_cycle > 1", name="ck_drq_reopening_cycle"),
         CheckConstraint("previous_status IN ('REJECTED','REJECTED_BY_WAREHOUSE','REVIEW','NOT_DELIVERED')", name="ck_drq_reopening_previous_status"),
-        CheckConstraint("new_status = 'PENDING_DELIVERY_APPROVAL'", name="ck_drq_reopening_new_status"),
+        CheckConstraint("new_status IN ('PENDING_DELIVERY_APPROVAL','PENDING_ASN_BOOKING')", name="ck_drq_reopening_new_status"),
         CheckConstraint("length(btrim(reason)) > 0", name="ck_drq_reopening_reason"),
         Index("ix_drq_reopening_request_created", "delivery_request_id", "created_at", "id"),
         Index("ix_drq_reopening_ref", "reopen_ref"),
@@ -951,3 +960,5 @@ class CeliacResponseAllocation(db.Model):
     preparation: Mapped[CeliacResponsePreparation] = relationship("CeliacResponsePreparation", back_populates="allocations", foreign_keys=[preparation_id])
     item = relationship("Item")
     request_line = relationship("DeliveryRequestLine")
+
+from .coordinator_models import AsnTask, AsnResult

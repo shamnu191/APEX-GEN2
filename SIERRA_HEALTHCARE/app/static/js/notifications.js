@@ -283,7 +283,7 @@
   function paint(data,force=false,cached=false){
     if(!valid() || !data?.ok || !count(data.pending_count))return;
     context(data);
-    const {alerts:items,adjustments,samples,changed_tasks,cancelled_requests,...minimal}=data;
+    const {alerts:items,adjustments,samples,changed_tasks,cancelled_requests,asn_queue_changed,...minimal}=data;
     // A delayed count must not put acknowledged rows back in another tab.
     // Delivery alerts and operational events still have their own lifecycles.
     if (!summary?.as_of || (data.as_of || 0) >= summary.as_of) {
@@ -309,6 +309,7 @@
         if(register)void refreshRegister();
       }
     }
+    if(asn_queue_changed && !cached)document.dispatchEvent(new CustomEvent('apex:asn-queue-changed'));
     for(const id of cancelled_requests||[]){
       if(!/^\d+$/.test(id))continue;
       const row=document.querySelector('[data-drq-request-id="'+id+'"]');

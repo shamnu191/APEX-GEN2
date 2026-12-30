@@ -1,0 +1,35 @@
+{% extends 'layouts/base.html' %}
+{% block title %}Edit Direct Delivery · {{ parent.request_ref }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static',filename='css/asn_intake.css') }}?v=0391">{% endblock %}
+{% block content %}
+{% include 'delivery_requests/_workspace_identity.html' %}
+<section class="panel ai391" id="asnDirectRequest" style="max-width:52rem;margin-inline:auto">
+  <header class="panel-head"><div><p class="eyebrow">{{ parent.request_ref }} · {{ info.po }} / {{ info.line }}</p>
+    <h2>Edit Required — Direct Delivery</h2></div>
+    <a class="btn btn-secondary" href="{{ url_for('delivery_requests.operations_request_details', request_id=parent.id) }}">Back to Request</a>
+  </header>
+  {% if error %}<p class="modal-error" role="alert">{{ error }}</p>{% endif %}
+  <p><strong>{{ info.item }}</strong> · {{ info.code }} · {{ info.requested }} {{ info.uom }} requested</p>
+  <form id="asnDirectForm" method="post" style="display:grid;gap:1rem">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="version" value="{{ version }}">
+    {% set mode=request.form.get('mode', parent.requested_delivery_mode or 'SINGLE') %}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:1rem">
+      <label class="form-field">Requested Qty · {{ info.uom }}<input type="number" name="quantity" min="1" step="1" required value="{{ request.form.get('quantity',info.outstanding) }}"></label>
+      <label class="form-field">Requested Delivery<select id="asnDirectMode" name="mode"><option value="SINGLE">Single Date</option><option value="RANGE" {{ 'selected' if mode=='RANGE' }}>Between Dates</option></select></label>
+      <label class="form-field">Delivery Date<input id="asnDirectStart" name="from" type="date" min="{{ tomorrow }}" required data-future-calendar data-business-date="future" value="{{ request.form.get('from',parent.requested_delivery_from or '') }}"></label>
+      <label class="form-field" id="asnDirectEndWrap" {% if mode!='RANGE' %}hidden{% endif %}>End Date<input id="asnDirectEnd" name="to" min="{{ tomorrow }}" type="date" data-future-calendar data-business-date="future" value="{{ request.form.get('to',parent.requested_delivery_to or '') }}"></label>
+    </div>
+    <fieldset style="border:0;padding:0"><legend>Replacement Allowed *</legend>
+      {% for option in ['YES','NO'] %}<label style="margin-inline-end:1rem"><input type="radio" name="replacement" value="{{ option }}" {{ 'checked' if request.form.get('replacement')==option }} required> {{ option.title() }}</label>{% endfor %}
+    </fieldset>
+    <label class="form-field">Delivery Location<input name="destination" maxlength="255" value="{{ request.form.get('destination',parent.delivery_location or '') }}"></label>
+    <label class="form-field">Remarks<textarea name="remarks" rows="2" maxlength="2000">{{ request.form.get('remarks',parent.remarks or '') }}</textarea></label>
+    <footer style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.75rem">
+      <small>Only this line will go to PO Delivery approval.</small>
+      <button class="btn btn-primary" type="submit" id="asnDirectResubmit" data-enter-managed="true">Resubmit Direct Delivery</button>
+    </footer>
+  </form>
+</section>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static',filename='js/asn_direct.js') }}?v=0391" defer></script>{% endblock %}

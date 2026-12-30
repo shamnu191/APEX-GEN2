@@ -67,10 +67,11 @@ def drq(ctx, group):
     # fall back to a broader unfiltered queue.
     allowed={'sales':ctx.permitted('operations_delivery_request','view'),
         'approval':ctx.module('modules.delivery_requests.approval_services').approval_permissions(ctx.user)['view'],
+        'asn':ctx.workspace=='healthcare' and ctx.permitted('operations_asn_requests'),
         'warehouse':ctx.permitted('warehouse_delivery_requests')}
     if not allowed[group]:return None
     return select(*columns(D.id,D.request_ref,D.status,D.updated_at,cycle=getattr(D,'workflow_cycle',literal(1)),
-        responsible=literal('You' if group=='sales' else 'Authorized approver' if group=='approval' else 'Warehouse'))).where(drq_predicate(ctx,group))
+        responsible=literal('You' if group=='sales' else 'Authorized approver' if group=='approval' else 'ASN coordinator' if group=='asn' else 'Warehouse'))).where(drq_predicate(ctx,group))
 
 
 def confirmation_stages(ctx):
@@ -268,6 +269,7 @@ def register_defaults(register):
             {'stock_adjustment':'id'},permission=('stock_adjustment',))
     add('tasks.assigned','tasks','Tasks','Complete assigned tasks',tasks,'tasks.list_tasks','tasks.task_details','task_id',{'task':'id'},params={'tab':'mine'})
     add('tasks.review','tasks','Tasks','Review resolved tasks',partial(tasks,review=True),'tasks.list_tasks','tasks.task_details','task_id',{'task':'id'},params={'tab':'created'})
+    add('delivery_requests.asn','delivery_requests','ASN Booking Request','Respond to ASN requests',partial(drq,group='asn'),'delivery_requests.asn_coordinator','delivery_requests.asn_coordinator','request_id',{'delivery_request':'id'},workspaces=HC,permission=('operations_asn_requests',))
     for group,label,endpoint,detail in (
         ('sales','Reply to Warehouse / revise returned requests','delivery_requests.operations_requests','delivery_requests.operations_request_details'),
         ('approval','Approve Delivery Requests','delivery_requests.approval_list','delivery_requests.approval_details'),

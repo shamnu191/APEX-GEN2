@@ -48,19 +48,23 @@ def delivery_alert(user,workspace,kind,key):
     D,O=m.DeliveryRequest,m.DeliveryRequestOffer
     N=ctx.module('modules.notifications.models').Notification
     permitted=[]
+    # Original intake has only one alert recipient group. An owner or prior
+    # responder sees a pending direct handoff only through the live ASN action.
+    ordinary=or_(D.status!='PENDING_ASN_BOOKING',D.approval_required.is_(True),
+                 ~D.asn_task.has(source='REQUEST'))
     if ctx.permitted('operations_delivery_request','view'):
-        permitted.append(D.requested_by_user_id==user.id)
+        permitted.append(ordinary & (D.requested_by_user_id==user.id))
     if ctx.permitted('warehouse_delivery_requests','view') and not ctx.module(
             'modules.operations.sales_scope').scope_for_user(user).restricted:
         latest=select(O.created_by_user_id).where(O.delivery_request_id==D.id,
             O.workflow_cycle==D.workflow_cycle).order_by(O.id.desc()).limit(1).correlate(D).scalar_subquery()
-        permitted.append(latest==user.id)
+        permitted.append(ordinary & (latest==user.id))
     # The projected responsibility narrows the candidate set. Recheck its
     # action predicate as a deferred queue or a grant may have changed meanwhile.
     from .notification_state import _catalog
     providers=ctx.db.session.scalars(select(N.action_provider).where(
         N.action_provider.in_(('delivery_requests.approval','delivery_requests.sales',
-            'delivery_requests.warehouse','delivery_requests.delivery')),
+            'delivery_requests.warehouse','delivery_requests.delivery','delivery_requests.asn')),
         N.recipient_user_id==user.id,N.action_pending.is_(True),N.action_parent_id==key))
     for provider_id in providers:
         query=ctx.query(_catalog(workspace)[provider_id])
@@ -72,7 +76,9 @@ def delivery_alert(user,workspace,kind,key):
         D.id==key,a.full_request_scope_predicate(user),or_(*permitted))).one_or_none()
     if row is None:
         return None
-    status={'PENDING_DELIVERY_APPROVAL':'Submitted for approval','PENDING_WAREHOUSE_REVIEW':'Awaiting warehouse review',
+    status={'PENDING_ASN_BOOKING':'Pending ASN Booking','ASN_EDIT_REQUIRED':'Edit Required — Direct Delivery',
+        'ASN_RESPONDED':'ASN response received','ASN_DIRECT_SENT':'Direct delivery requested','ASN_DECLINED':'ASN request rejected',
+        'PENDING_DELIVERY_APPROVAL':'Submitted for approval','PENDING_WAREHOUSE_REVIEW':'Awaiting warehouse review',
         'RETURNED_FOR_EDIT':'Returned for editing','AWAITING_REQUESTER_RESPONSE':'Warehouse responded',
         'AWAITING_WAREHOUSE_REVISION':'Changes requested','ACCEPTED':'Approved'}.get(
             row.status,row.status.replace('_',' ').capitalize())

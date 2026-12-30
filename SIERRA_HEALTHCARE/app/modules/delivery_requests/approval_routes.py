@@ -3,7 +3,7 @@ from apex_runtime.action_registry import destination as action_destination
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from flask import abort, current_app, jsonify, render_template, request, url_for
+from flask import abort, current_app, flash, jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import case, func, or_, select
 
@@ -89,14 +89,20 @@ def _paged_mappings(stmt):
     return rows, Page(items=rows, page=page, per_page=per_page, total=total)
 
 
-def approval_filtered_statement(user, filters):
+def approval_filtered_statement(user, filters, *, candidates_only=False):
     from .facilities import filter_requests
     stmt = select(DeliveryRequest).join(DeliveryRequestApproval).where(
         DeliveryRequest.approval_required.is_(True), full_request_scope_predicate(user)).options(*approval_load_options())
     if filters.get('status', ''):
         stmt = stmt.where(DeliveryRequestApproval.status == filters.get('status', ''))
     if filters.get('request_type', ''):
-        stmt = stmt.where(DeliveryRequest.request_type == filters.get('request_type', ''))
+        from .coordinator_models import AsnTask
+        kind = filters['request_type']
+        if kind in ('ASN_REQUEST', 'PO_DELIVERY'):
+            native = DeliveryRequest.asn_task.has(AsnTask.source == 'REQUEST')
+            stmt = stmt.where(DeliveryRequest.request_type == 'PO_DELIVERY', native if kind == 'ASN_REQUEST' else ~native)
+        else:
+            stmt = stmt.where(DeliveryRequest.request_type == kind)
     if filters.get('q', ''):
         pattern = '%' + filters.get('q', '') + '%'
         from SIERRA_HEALTHCARE.app.core.models import User
@@ -121,7 +127,7 @@ def approval_filtered_statement(user, filters):
         DeliveryRequest.created_at.desc(), DeliveryRequest.id.desc())
     stmt = filter_requests(stmt, user, filters)
     from .stages import staged
-    return action_destination(staged(stmt), 'delivery_request', DeliveryRequest.id, user=user)
+    return action_destination(stmt if candidates_only else staged(stmt), 'delivery_request', DeliveryRequest.id, user=user)
 
 
 def register_approval_routes(bp):
@@ -138,7 +144,7 @@ def register_approval_routes(bp):
         from . import facilities
         if '_choice' not in request.args:
             filters['facility_name'] = facilities.selections(request.args, 'facility_name')
-        stmt = approval_filtered_statement(current_user, filters)
+        stmt = approval_filtered_statement(current_user, filters, candidates_only='_choice' not in request.args)
         if request.args.get('attention') == 'approval':
             from .attention import actionable_predicate
             stmt = stmt.where(actionable_predicate(current_user, 'approval'))
@@ -146,9 +152,10 @@ def register_approval_routes(bp):
             if request.args['_choice'] != 'facility_name':
                 abort(400)
             return facilities.choices(stmt, current_user, request.args)
-        page = paginate(stmt, request.args.get('page', 1, type=int))
+        from .register_page import register_page
+        page, retained = register_page(stmt, filters, request.args.get('page', 1, type=int), approval=True)
         return render_template('delivery_requests/approval_list.html', request_page=page,
-            rows=page.items, filters=filters, retained_request=facilities.retained_request(stmt, page))
+            rows=page.items, filters=filters, retained_request=retained)
 
     @bp.get('/approval/<int:request_id>')
     @login_required
@@ -212,6 +219,10 @@ def register_approval_routes(bp):
                 return jsonify(ok=False, error='Changes were not saved. Reload the request before retrying.'), 500
         row = _load(request_id)
         _editable(row, requester=requester)
+        from .approval_services import _native_asn
+        if row.is_po_delivery and _native_asn(row):
+            from .asn_intake import render_intake
+            return render_intake(row, requester=requester)
         return render_template('delivery_requests/approval_edit.html', delivery_request=row, approval=row.approval,
             approval_permissions=approval_permissions(current_user), editor_config=editor_config(row, requester=requester))
 
@@ -254,13 +265,18 @@ def register_approval_routes(bp):
     def requester_resubmit(request_id):
         try:
             payload = _payload()
-            if set(payload) - {'version', 'remarks'}:
-                raise DeliveryRequestValidationError('Submit only the version and resubmission remarks.')
+            if set(payload) - {'version', 'remarks', 'corrections'}:
+                raise DeliveryRequestValidationError('Submit only the version, resubmission remarks and permitted ASN corrections.')
             row = resubmit_original_request(request_id=request_id, actor_user=current_user,
-                expected_version=payload.get('version'), remarks=payload.get('remarks'))
-            db.session.commit()
-            return jsonify(ok=True, version=str(row.approval.version), status=row.status,
+                expected_version=payload.get('version'), remarks=payload.get('remarks'), corrections=payload.get('corrections'))
+            result = dict(ok=True, version=str(row.approval.version), status=row.status,
                 redirect_url=url_for('delivery_requests.operations_request_details', request_id=row.id))
+            if row.status == 'PENDING_ASN_BOOKING':
+                result.update(reference=row.request_ref, message=f'{row.request_ref} resubmitted to ASN Booking Request.')
+            db.session.commit()
+            if result.get('message'):
+                flash(result['message'], 'success')
+            return jsonify(result)
         except DeliveryRequestValidationError as exc:
             return _error(exc)
         except Exception:

@@ -66,6 +66,16 @@ def reopening_timing(row):
     """Only ask for replacement dates when current canonical rules require it."""
     from .delivery_timing import requested_delivery_payload, parse_delivery_window
     saved = requested_delivery_payload(row)
+    if row.asn_task and row.asn_task.source == 'REQUEST':
+        from datetime import timedelta
+        from apex_runtime.business_dates import today
+        from .asn_intake import require_future
+        earliest = (today() + timedelta(days=1)).isoformat()
+        try:
+            require_future(parse_delivery_window(saved))
+        except ValueError as exc:
+            return {'required': True, 'error': str(exc), 'current': saved, 'earliest': earliest}
+        return {'required': False, 'error': None, 'current': saved, 'earliest': earliest}
     if row.status in EXPIRED_DELIVERIES:
         return {'required': True, 'error': 'Select a new future delivery date for the fresh allocation workflow.', 'current': saved}
     try:
@@ -220,33 +230,44 @@ def reopen_request(*, request_id, actor_user, reason, expected_cycle, requested_
         snapshot['expired_delivery_progress'] = request_delivery_progress(row)
     now = utcnow()
     apply_requested_delivery(row, timing)
+    native_asn = row.asn_task and row.asn_task.source == 'REQUEST'
     row.workflow_cycle += 1
+    if native_asn:
+        from .coordinator import start_task
+        start_task(row, actor)
     validate_original_request(row, actor)
-    row.status = DELIVERY_REQUEST_PENDING_APPROVAL
-    row.approval_required = True
     row.warehouse_rejection_reason = None
     row.warehouse_rejected_by_user_id = None
     row.warehouse_rejected_at = None
     row.updated_at = now
-    for line in row.lines:
-        line.status = row.status
-        line.updated_at = now
-    if approval is None:
-        approval = DeliveryRequestApproval(delivery_request=row, status='PENDING', version=1,
-            request_fingerprint=request_fingerprint(row), submitted_by_user_id=actor.id, submitted_at=now)
-        db.session.add(approval)
+    if native_asn:
+        # Preserve the old decision and its snapshots on their original cycle.
+        # This new cycle has its own task and no new first approval.
+        from .coordinator import submit_requester_asn
+        submit_requester_asn(row, actor, remarks=reason)
     else:
-        approval.version += 1
-        approval.status = 'PENDING'
-        approval.request_fingerprint = request_fingerprint(row)
-        approval.submitted_by_user_id, approval.submitted_at = actor.id, now
-        approval.reviewed_by_user_id, approval.reviewed_at, approval.remarks = None, None, None
-    db.session.flush()
-    _event(row, approval, action='REOPENED', actor=actor, remarks=reason,
-        previous_status=prior_approval['status'] if prior_approval else None, before=before)
+        row.status = DELIVERY_REQUEST_PENDING_APPROVAL
+        row.approval_required = True
+        for line in row.lines:
+            line.status = row.status
+            line.updated_at = now
+        if approval is None:
+            approval = DeliveryRequestApproval(delivery_request=row, status='PENDING', version=1,
+                request_fingerprint=request_fingerprint(row), submitted_by_user_id=actor.id, submitted_at=now)
+            db.session.add(approval)
+        else:
+            approval.version += 1
+            approval.status = 'PENDING'
+            approval.request_fingerprint = request_fingerprint(row)
+            approval.submitted_by_user_id, approval.submitted_at = actor.id, now
+            approval.reviewed_by_user_id, approval.reviewed_at, approval.remarks = None, None, None
+        db.session.flush()
+        _event(row, approval, action='REOPENED', actor=actor, remarks=reason,
+            previous_status=prior_approval['status'] if prior_approval else None, before=before)
     ref = next_reference('DRR')
     audit = add_audit_event(module='delivery_requests', action='delivery_request_reopened',
-        summary=f'{row.request_ref} reopened for fresh Delivery Request Approval ({ref}).',
+        summary=(f'{row.request_ref} reopened and sent to ASN Booking Request ({ref}).' if native_asn
+                 else f'{row.request_ref} reopened for fresh Delivery Request Approval ({ref}).'),
         entity_type='delivery_request', entity_id=row.id, reference=ref, actor_id=actor.id,
         metadata={'request_ref': row.request_ref, 'workflow_cycle': row.workflow_cycle,
             'from_status': previous, 'to_status': row.status, 'reason': reason,
@@ -258,7 +279,8 @@ def reopen_request(*, request_id, actor_user, reason, expected_cycle, requested_
         previous_offer_version=previous_offer_version, reason=reason, actor_id=actor.id,
         audit_event_id=audit.id, previous_snapshot=snapshot, created_at=now)
     db.session.add(event)
-    _notify_approvers(row, approval)
+    if not native_asn:
+        _notify_approvers(row, approval)
     db.session.flush()
     # The previous response graph is retained under its original IDs. The new
     # cycle has no response until Warehouse prepares and saves one explicitly.

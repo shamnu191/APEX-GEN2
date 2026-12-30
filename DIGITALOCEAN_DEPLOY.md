@@ -1,3 +1,18 @@
+# APEX GEN2 0392 · Healthcare Request for Delivery
+
+Normal PO Delivery goes to approval. ASN Request now goes directly to ASN Booking Request after the requester reviews it. See the [0392 workflow, deployment instructions and local checks](docs/RELEASE_0392.md).
+
+Keep the current DigitalOcean App Spec and paired PRE_DEPLOY job. One compatible Healthcare migration expands the audit history for reopened requests. No new settings or Sierra Life migration are needed.
+
+## Earlier releases
+
+# APEX GEN2 0391 · Healthcare ASN requests
+
+See [0391 workflow, coordinator access and deployment checks](docs/RELEASE_0391.md).
+Use the existing DigitalOcean App Spec. The paired PRE_DEPLOY job applies one additive Healthcare migration. Sierra Life retains its current schema. Assign coordinator access after cutover.
+
+## Earlier releases
+
 # APEX GEN2 0390 · Faster Healthcare Delivery Request lists
 
 See the [0390 measurements and deployment notes](docs/RELEASE_0390.md). Continue with the existing DigitalOcean App Spec and paired PRE_DEPLOY checks. No migration or backfill is needed.

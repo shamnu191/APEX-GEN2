@@ -15,6 +15,7 @@ _MODULE_DESTINATIONS = {
     'SALES_LINE_CHANGE': ('operations.order_tracking',),
     'SALES_ORDER_APPROVAL': ('operations.sales_approvals', 'operations.order_tracking'),
     'DELIVERY_WAREHOUSE_REVISION': ('delivery_requests.list_requests',),
+    'DELIVERY_ASN_REQUEST': ('delivery_requests.asn_coordinator',),
     'DELIVERY_WAREHOUSE_REVIEW': ('delivery_requests.list_requests',),
     'DELIVERY_FIRST_APPROVAL': ('delivery_requests.approval_list',),
     'DELIVERY_REQUESTER_EDIT': ('delivery_requests.operations_requests',),

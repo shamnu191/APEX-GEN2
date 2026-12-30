@@ -137,13 +137,16 @@ def _full_request_scope_for_identity(user, scope):
     return and_(request_cost_visibility_predicate(user), or_(ordinary, private, celiac))
 
 
-def _scoped_recipient_ids(candidate_ids, row):
+def _scoped_recipient_ids(candidate_ids, row, *, ready_only=False):
     """Batch recipient scope; no per-recipient request/profile/report lookup."""
     candidate_ids = sorted({int(value) for value in candidate_ids})
     if not candidate_ids:
         return []
-    users = list(db.session.scalars(select(User).where(User.id.in_(candidate_ids), User.is_active.is_(True),
-        User.access_status == 'ACTIVE').options(selectinload(User.sales_profile)).order_by(User.id)))
+    stmt = select(User).where(User.id.in_(candidate_ids), User.is_active.is_(True),
+        User.access_status == 'ACTIVE').options(selectinload(User.sales_profile)).order_by(User.id)
+    if ready_only:
+        stmt = stmt.where(User.must_change_password.is_(False))
+    users = list(db.session.scalars(stmt))
     recipients = [user.id for user in users if delivery_cost_allowed(user)]
     sales = [user for user in users if not delivery_cost_allowed(user) and user.sales_profile is not None
              and user.sales_profile.active and user.sales_profile.enabled]
@@ -177,11 +180,7 @@ def warehouse_approved_predicate():
 
 
 def assert_warehouse_approved(request_row):
-    """Fail closed for new requests, including a missing approval row.
-
-    The migration alone marks pre-existing DRQs exempt; old active workflows and
-    their recorded approval/stock histories are never rewritten.
-    """
+    """Require approval unless historically exempt or routed through original ASN intake."""
     if request_row.status in (DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED):
         raise DeliveryRequestValidationError('This Delivery Request must be approved before Warehouse processing.')
     if request_row.approval_required is False:
@@ -282,7 +281,7 @@ def _notify_approvers(row, approval):
     recipients = _scoped_recipient_ids(viewers & actors, row)
     emit_event(event_code='DELIVERY_REQUEST_FIRST_APPROVAL', user_ids=recipients,
         permission_key='delivery_request_approval', capability='view', actor_user_id=row.requested_by_user_id,
-        message=f'{row.request_ref} requires original Delivery Request approval before Warehouse.',
+        message=f'{row.request_ref} requires original Delivery Request approval.',
         source_type='DELIVERY_REQUEST', source_id=row.id, target_action='DELIVERY_FIRST_APPROVAL',
         event_key=f'drq-first-approval:{row.id}:{approval.version}', reference=row.request_ref)
 
@@ -306,7 +305,8 @@ def submit_new_request_for_approval(row, *, actor_user):
 
 
 def approval_load_options():
-    return (selectinload(DeliveryRequest.approval).joinedload(DeliveryRequestApproval.reviewed_by),
+    return (joinedload(DeliveryRequest.asn_task),
+            selectinload(DeliveryRequest.approval).joinedload(DeliveryRequestApproval.reviewed_by),
             selectinload(DeliveryRequest.approval).joinedload(DeliveryRequestApproval.submitted_by),
             selectinload(DeliveryRequest.requested_by), selectinload(DeliveryRequest.celiac_area),
             selectinload(DeliveryRequest.lines).joinedload(DeliveryRequestLine.item),
@@ -383,7 +383,15 @@ def requester_edit_allowed(user, row):
                 and current_cycle_offer(row) is None and not current_bookings(row) and has_full_request_scope(user, row))
 
 
+def _native_asn(row):
+    task = row.asn_task
+    return task is not None and task.cycle == row.workflow_cycle and task.source == 'REQUEST'
+
+
 def _validate_po_values(row, actor, *, selected_po, requested, mode):
+    asn = _native_asn(row)
+    if asn and mode != REQUEST_MODE_ORIGINAL_ONLY:
+        raise DeliveryRequestValidationError('ASN requests only allow original items.')
     if not selected_po or mode not in (REQUEST_MODE_ORIGINAL_ONLY, REQUEST_MODE_REPLACEMENT_ALLOWED):
         raise DeliveryRequestValidationError('Select a valid PO Number and Original Only or Replacement Allowed mode.')
     if len(requested) > 300:
@@ -408,10 +416,16 @@ def _validate_po_values(row, actor, *, selected_po, requested, mode):
     restored_invoice_credit = reopening_invoice_credit(row)
     credit_by_entry = {line.operations_entry_id: restored_invoice_credit.get(int(line.id), 0) for line in row.lines}
     owner_scope, actor_scope = scope_for_user(row.requested_by), scope_for_user(actor)
+    original_items = {line.operations_entry_id: line.item_id for line in row.lines} if asn else {}
     for line in lines:
         if not scope_allows_operations_line(owner_scope, line) or not scope_allows_operations_line(actor_scope, line):
             raise ApprovalPermissionError('A selected PO line is outside the requester or approver scope.')
-        if line.order is None or str(line.order.external_po_number or '').strip() != selected_po:
+        expected_po = selected_po.get(line.id) if asn else selected_po
+        if asn and line.item_id != original_items.get(line.id):
+            raise ApprovalConflict('An original item has changed. Submit a new ASN request for the corrected PO.')
+        if asn and line.line_type != 'NORMAL':
+            raise DeliveryRequestValidationError('Choose a regular Sales PO line.')
+        if line.order is None or not expected_po or str(line.order.external_po_number or '').strip() != expected_po:
             raise DeliveryRequestValidationError('Every requested line must belong to the selected PO Number.')
         if line.item is None or not line.item.is_active:
             raise DeliveryRequestValidationError('Every requested line requires an active canonical Item.')
@@ -500,6 +514,11 @@ def validate_original_request(row, actor):
         _validate_private_values(row, actor, [{'item_id': line.item_id, 'requested_qty': line.requested_qty} for line in row.lines])
     else:
         numbers = row.po_references
+        if _native_asn(row):
+            from .asn_intake import require_future
+            require_future(dict(from_date=row.requested_delivery_from, to_date=row.requested_delivery_to))
+            numbers = [{line.operations_entry_id: str(line.operations_entry.order.external_po_number or '').strip()
+                        for line in row.lines if line.operations_entry and line.operations_entry.order}]
         if len(numbers) != 1:
             raise DeliveryRequestValidationError('The original request must identify one actual Sales PO.')
         from .request_quantities import response_requested_quantity
@@ -540,11 +559,20 @@ def decide_request_approval(*, request_id, actor_user, expected_version, action,
     approval.reviewed_by_user_id = actor_user.id
     approval.reviewed_at = utcnow()
     approval.remarks = reason
-    row.status = {'APPROVE': DELIVERY_REQUEST_PENDING_WAREHOUSE, 'REJECT': DELIVERY_REQUEST_REJECTED,
-                  'RETURN': DELIVERY_REQUEST_RETURNED}[action]
+    routed = False
+    if action == 'APPROVE' and _native_asn(row):
+        from .coordinator import route_approved
+        routed = route_approved(row, actor_user)
+        if not routed:
+            raise ApprovalConflict('ASN routing failed. Review the current request before approving.')
+    else:
+        row.status = {'APPROVE': DELIVERY_REQUEST_PENDING_WAREHOUSE, 'REJECT': DELIVERY_REQUEST_REJECTED,
+                      'RETURN': DELIVERY_REQUEST_RETURNED}[action]
     for line in row.lines:
         line.status = row.status
     _event(row, approval, action=target, actor=actor_user, remarks=reason, previous_status='PENDING', before=before)
+    if routed:
+        return row
     if action == 'APPROVE':
         from SIERRA_HEALTHCARE.app.modules.notifications.services import eligible_user_ids_for_permission
         # Notifications can render canonical request details; apply the same
@@ -562,7 +590,7 @@ def decide_request_approval(*, request_id, actor_user, expected_version, action,
     return row
 
 
-def edit_original_request(*, request_id, actor_user, expected_version, payload, requester=False):
+def edit_original_request(*, request_id, actor_user, expected_version, payload, requester=False, asn_only=False):
     if not isinstance(payload, dict):
         raise DeliveryRequestValidationError('Submit valid request fields.')
     if not requester and not approval_permissions(actor_user)['edit']:
@@ -575,6 +603,8 @@ def edit_original_request(*, request_id, actor_user, expected_version, payload, 
     row = get_approval_request(request_id, user=actor_user, lock=True)
     if requester and not requester_edit_allowed(actor_user, row):
         raise ApprovalPermissionError('Only the original requester may edit this returned request.')
+    if asn_only and not (row.is_po_delivery and _native_asn(row)):
+        raise ApprovalConflict('Only an original ASN request can be corrected during resubmission.')
     _fresh(row, expected_version)
     _require_uncommitted(row)
     if row.approval.status not in ('PENDING', 'RETURNED') or row.status not in (DELIVERY_REQUEST_PENDING_APPROVAL, DELIVERY_REQUEST_RETURNED):
@@ -583,6 +613,8 @@ def edit_original_request(*, request_id, actor_user, expected_version, payload, 
         else {'items', 'replacement_allowed'} if row.is_private else {'area_id', 'hospital_name', 'number_of_breads', 'number_of_meals', 'replacement_allowed', 'box_size', 'celiac_calculation_confirmation'})
     if row.celiac_note_id:
         allowed={'version','edit_reason','remarks','requested_delivery','delivery_location','replacement_allowed','lines'}
+    if row.is_po_delivery and _native_asn(row):
+        allowed = {'version', 'edit_reason', 'remarks', 'requested_delivery', 'lines'}
     if set(payload) - allowed:
         raise DeliveryRequestValidationError('Only permitted original-request fields may be edited.')
     reason = _remarks(payload.get('edit_reason'), required=not requester, label='Edit remarks')
@@ -609,13 +641,22 @@ def edit_original_request(*, request_id, actor_user, expected_version, payload, 
         if has_response_history and set(wanted) != {line.operations_entry_id for line in row.lines}:
             raise DeliveryRequestValidationError('Earlier response history requires retaining the same request-line identities. Existing line quantities and permitted request fields can still be corrected.')
         mode = str(payload.get('request_mode') or '').upper()
+        selected_po = str(payload.get('po_number') or '').strip()
+        if _native_asn(row):
+            from .asn_intake import require_future
+            require_future(dict(from_date=row.requested_delivery_from, to_date=row.requested_delivery_to))
+            mode = REQUEST_MODE_ORIGINAL_ONLY
+            selected_po = {line.operations_entry_id: str(line.operations_entry.order.external_po_number or '').strip()
+                           for line in row.lines if line.operations_entry and line.operations_entry.order}
+            if not set(wanted).issubset(selected_po):
+                raise DeliveryRequestValidationError('Only the original ASN request lines can be corrected.')
         from .request_quantities import prior_delivered_quantities
         delivered = prior_delivered_quantities(row)
         delivered_by_entry = {line.operations_entry_id: delivered.get(int(line.id), 0) for line in row.lines}
         if any(quantity < delivered_by_entry.get(identity, 0) for identity, quantity in wanted.items()):
             raise DeliveryRequestValidationError('Requested Quantity cannot be reduced below its completed original delivery coverage.')
         eligible_wanted = {identity: quantity - delivered_by_entry.get(identity, 0) for identity, quantity in wanted.items()}
-        entries = _validate_po_values(row, actor_user, selected_po=str(payload.get('po_number') or '').strip(), requested=eligible_wanted, mode=mode)
+        entries = _validate_po_values(row, actor_user, selected_po=selected_po, requested=eligible_wanted, mode=mode)
         existing = {line.operations_entry_id: line for line in row.lines}
         selected = []
         for entry in entries:
@@ -716,10 +757,21 @@ def edit_original_request(*, request_id, actor_user, expected_version, payload, 
     return row
 
 
-def resubmit_original_request(*, request_id, actor_user, expected_version, remarks=None):
+def resubmit_original_request(*, request_id, actor_user, expected_version, remarks=None, corrections=None):
+    expected = _positive(expected_version, 'Approval Version')
+    if corrections is not None:
+        # New ASN clients submit the correction and handoff together. The
+        # original edit path locks and validates before recording any change.
+        if (not isinstance(corrections, dict) or 'requested_delivery' not in corrections
+                or _positive(corrections.get('version'), 'Approval Version') != expected):
+            raise DeliveryRequestValidationError('Use the current ASN request and requested delivery date.')
+        row = edit_original_request(request_id=request_id, actor_user=actor_user, expected_version=expected,
+            payload=corrections, requester=True, asn_only=True)
+        from .coordinator import submit_requester_asn
+        submit_requester_asn(row, actor_user, remarks=_remarks(remarks))
+        return row
     row = get_approval_request(request_id, user=actor_user, lock=True)
     approval = row.approval
-    expected = _positive(expected_version, 'Approval Version')
     if int(row.requested_by_user_id) != int(actor_user.id):
         raise ApprovalPermissionError('Only the original requester can resubmit this request.')
     if approval.version == expected + 1 and approval.status == 'PENDING' and row.status == DELIVERY_REQUEST_PENDING_APPROVAL:
@@ -731,6 +783,12 @@ def resubmit_original_request(*, request_id, actor_user, expected_version, remar
         raise ApprovalPermissionError('Only an authorized returned request may be resubmitted.')
     _fresh(row, expected)
     validate_original_request(row, actor_user)
+    if _native_asn(row):
+        # The 0391 return and its edit events remain historical. Dropping the
+        # live approval requirement also excludes stale approver links/actions.
+        from .coordinator import submit_requester_asn
+        submit_requester_asn(row, actor_user, remarks=_remarks(remarks))
+        return row
     before = request_snapshot(row)
     row.status = DELIVERY_REQUEST_PENDING_APPROVAL
     for line in row.lines:

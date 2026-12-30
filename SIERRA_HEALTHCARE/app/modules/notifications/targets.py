@@ -26,6 +26,8 @@ def notification_target_url(*, target_action: str, source_id: int | None, task_i
         return url_for('operations.approval_details', request_id=source_id, **kwargs)
     if action == "DELIVERY_WAREHOUSE_REVISION" and source_id:
         return url_for('delivery_requests.prepare_offer', request_id=source_id, **kwargs)
+    if action == "DELIVERY_ASN_REQUEST" and source_id:
+        return url_for("delivery_requests.asn_coordinator", request_id=source_id, **kwargs)
     if action == "DELIVERY_WAREHOUSE_REVIEW" and source_id:
         return url_for("delivery_requests.request_details", request_id=source_id, **kwargs)
     if action == "DELIVERY_FIRST_APPROVAL" and source_id:

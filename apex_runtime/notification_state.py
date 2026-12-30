@@ -341,6 +341,7 @@ def _source_metadata(provider):
     return {
         'task': ('TASK', 'TASK', 'TASK_ASSIGNMENT', 'TASK_DETAIL'),
         'drq': ('DELIVERY_REQUEST', 'DELIVERY_REQUEST', 'DELIVERY_REQUEST', {
+            'delivery_requests.asn':'DELIVERY_ASN_REQUEST',
             'delivery_requests.sales':'DELIVERY_REQUESTER_REVIEW', 'delivery_requests.approval':'DELIVERY_FIRST_APPROVAL',
             'delivery_requests.warehouse':'DELIVERY_WAREHOUSE_REVIEW'}.get(provider.id, 'BOOKING_DETAIL')),
         'po': ('PURCHASE_ORDER', 'PROCUREMENT', 'PROCUREMENT_ACTION', 'FACTORY_ORDER' if provider.domain == 'factory' else 'PROCUREMENT_ORDER'),
@@ -416,6 +417,10 @@ def _apply_rows(ctx, provider, source_ids, rows, existing=None):
                 index_where=N.action_identity.is_not(None), set_=values))
         changes += 1
     if changes:
+        if provider.id == 'delivery_requests.asn':
+            # A recipient-only invalidation. No request data travels on the channel.
+            ctx.db.session.execute(text("SELECT pg_notify('apex_actions_0337',:hint || txid_current())"),
+                dict(hint=f'q:{int(ctx.user.id)}:0:'))
         if root=='stock_adjustment' and not ctx.db.session.info.get('adjustment_backfill'):
             # PostgreSQL coalesces the same requester's own reviewer hint.
             for parent in source_ids:

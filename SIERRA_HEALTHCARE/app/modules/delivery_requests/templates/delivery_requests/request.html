@@ -10,7 +10,8 @@
   <div><span class="phase-tag">OPERATIONS · SALES ORDERS</span><div><h2>Request for Delivery</h2><p>{{ 'Select items and quantities from PO ' ~ direct.po_number ~ '. Choose whether replacements are allowed.' if direct else 'Choose an authorized PO, then select its items and requested quantities.' }}</p></div></div>
 </section>
 
-<div class="modal-error ops-entry-page-error" id="deliveryRequestError" hidden></div>
+<div id="deliveryRequestSuccess" class="alert alert-success" role="status" hidden></div>
+<div class="modal-error ops-entry-page-error" id="deliveryRequestError" role="alert" hidden></div>
 
 <section class="panel delivery-request-page delivery-request-po-selector-page" id="deliveryRequestPage">
   <div class="panel-head delivery-request-page-head">
@@ -18,7 +19,7 @@
     <div><p class="eyebrow">AUTHORIZED OPERATIONS · SINGLE PO REQUEST</p><h2>{{ 'Celiac Delivery Request' if direct and direct.request_type == 'CELIAC' else 'Request Delivery' }}</h2><p>{{ 'PO ' ~ direct.po_number ~ ' · ' ~ ('Celiac' if direct.request_type == 'CELIAC' else 'PO Delivery') if direct else 'Search for the purchase order you want to request.' }}</p></div>
   </div>
 
-  <section class="detail-section delivery-request-po-section" id="deliveryRequestPoSection"{% if direct %} hidden{% endif %}>
+  <section class="detail-section delivery-request-po-section" id="deliveryRequestPoSection" data-workspace-ignore{% if direct %} hidden{% endif %}>
     <div class="detail-section-heading delivery-request-po-heading">
       <span>01</span>
       <div><strong>Available Purchase Orders</strong><small>One summarized row per PO · 10 rows per page · only POs with requestable quantity are listed.</small></div>
@@ -126,7 +127,7 @@
 {% endblock %}
 {% block extra_scripts %}
 {% if show_request_stock %}<script src="{{ url_for('static',filename='js/delivery_coverage.js') }}?v=0202" defer></script>{% endif %}
-<script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0195" defer></script>
-<script>window.DELIVERY_REQUEST_PO_FIRST_CONFIG={{ {'stockVisible':show_request_stock,'poLookupUrl':url_for('delivery_requests.lookup_operations_pos'),'lineLookupUrl':url_for('delivery_requests.lookup_operations_po_lines'),'initial':direct_po|default(none),'restore':form_values|default({})}|tojson }};</script>
-<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0379" defer></script>
+<script src="{{ url_for('static',filename='js/delivery_request_timing.js') }}?v=0392" defer></script>
+<script>window.DELIVERY_REQUEST_PO_FIRST_CONFIG={{ {'submissionKey':submission_key,'stockVisible':show_request_stock,'poLookupUrl':url_for('delivery_requests.lookup_operations_pos'),'lineLookupUrl':url_for('delivery_requests.lookup_operations_po_lines'),'initial':direct_po|default(none),'restore':form_values|default({})}|tojson }};</script>
+<script src="{{ url_for('static', filename='js/delivery_requests.js') }}?v=0392" defer></script>
 {% endblock %}
