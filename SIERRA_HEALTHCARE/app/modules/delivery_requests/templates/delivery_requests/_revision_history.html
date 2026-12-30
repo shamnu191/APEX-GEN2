@@ -1,13 +1,22 @@
 {% from 'delivery_requests/_item_identity.html' import po_number, po_identity %}
 {% set history_offer = delivery_request.offer if warehouse_history|default(false) or request_summary is not defined or request_summary.response_visible else none %}
 <section class="delivery-communication" id="communication" aria-labelledby="communicationHeading">
- <div class="communication-heading"><span aria-hidden="true">{{ icon('message-square') if icon is defined else '↔' }}</span><div><strong id="communicationHeading">Requester ↔ Warehouse Communication</strong><small>Reply history and requested corrections</small></div><a class="btn btn-ghost btn-small" href="#warehouse-response">View Proposal</a></div>
+ <div class="communication-heading"><span aria-hidden="true">{{ icon('message-square') if icon is defined else '↔' }}</span><div><strong id="communicationHeading">Requester ↔ Warehouse Communication</strong><small>Reply history and requested corrections</small></div>{% if not warehouse_reply|default(none) %}<a class="btn btn-ghost btn-small" href="#warehouse-response">View Proposal</a>{% endif %}</div>
  <div class="communication-origin"><strong>Request Created</strong> · {{ delivery_request.requested_by.username if delivery_request.requested_by else 'System' }} · {{ delivery_request.created_at|business_datetime }}</div>
  {% if delivery_request.remarks %}<p class="communication-remark"><strong>Requester:</strong> {{ delivery_request.remarks }}</p>{% endif %}
  {% if history_offer and history_offer.warehouse_reply_remarks %}<p class="communication-remark"><strong>Warehouse:</strong> {{ history_offer.warehouse_reply_remarks }}</p>{% endif %}
  {% if history_offer and history_offer.change_request_remarks and delivery_request.status == 'AWAITING_WAREHOUSE_REVISION' %}<p class="communication-remark communication-action-required"><strong>Changes Requested:</strong> {{ history_offer.change_request_remarks }}</p>{% endif %}
  {% if history_offer and history_offer.rejection_reason %}<p class="communication-remark communication-action-required"><strong>Rejected:</strong> {{ history_offer.rejection_reason }}</p>{% endif %}
- <details class="revision-history"><summary>Communication History · {{ (revisions|length) + 1 }} events</summary>
+ <details class="revision-history"><summary>Communication History · {{ (revisions|length) + (2 if warehouse_reply|default(none) else 1) }} events</summary>
+ {% if warehouse_reply|default(none) %}
+ <article class="revision-entry" id="warehouseDeliveryEvent-{{ warehouse_reply.id }}">
+   <strong>✓ Delivered · Cycle {{ warehouse_reply.workflow_cycle }}</strong>
+   <small> · {{ warehouse_reply.actor.username }} · {{ warehouse_reply.confirmed_at|business_datetime }}</small>
+   {% if warehouse_reply.invoice_number %}<p>Invoice Number {{ warehouse_reply.invoice_number }}</p>{% endif %}
+   {% if warehouse_reply.delivery_date %}<p>Delivery Date {{ warehouse_reply.delivery_date.strftime('%d-%m-%Y') }}</p>{% endif %}
+   {% if warehouse_reply.remarks %}<p class="communication-remark" style="white-space:pre-wrap">{{ warehouse_reply.remarks }}</p>{% endif %}
+ </article>
+ {% endif %}
  {% for rev in revisions %}<article class="revision-entry" id="revision-{{ rev.id }}"><div><strong>{{ rev.offer.offer_ref if rev.offer else 'Response' }} · Cycle {{ rev.offer.workflow_cycle if rev.offer else 1 }} · Revision {{ rev.version }} · {{ rev.event|replace('_',' ')|title }}</strong><small> · {{ rev.actor.username if rev.actor else 'System' }} · {{ rev.created_at|business_datetime }} · {{ rev.status|replace('_',' ')|title }}</small></div>
  {% set timing = rev.delivery_timing_snapshot|default(none) %}{% if timing and (timing.requested or timing.proposed) %}<div class="drq-timing-summary-0195" data-revision-delivery-timing><div><span>Requested Delivery</span><strong>{{ timing.requested.label if timing.requested else 'Not recorded on the original request' }}</strong></div><div><span>{{ 'Final Delivery' if rev.status in ['ACCEPTED','CONVERTED_TO_BOOKING'] else 'Warehouse Proposed Delivery' }}</span><strong>{{ timing.proposed.label if timing.proposed else 'Not confirmed' }}</strong></div>{% if timing.reason %}<p class="drq-timing-change"><strong>Change reason:</strong> {{ timing.reason }}</p>{% endif %}</div>{% endif %}
  {% if rev.remarks %}<p class="communication-remark{% if rev.event in ['CHANGES_REQUESTED','REQUESTER_REJECTED'] %} communication-action-required{% endif %}">{{ rev.remarks }}</p>{% endif %}

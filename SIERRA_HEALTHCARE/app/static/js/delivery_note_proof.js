@@ -1,0 +1,114 @@
+/* One immutable record scope per pane. Only the selected note reads local metadata. */
+(() => {
+  'use strict';
+  let active;
+  const sending=new Map();
+  const element=(tag,text,cls)=>{
+    const node=document.createElement(tag);
+    if(text)node.textContent=text;
+    if(cls)node.className=cls;
+    return node;
+  };
+  function clear(){active?.abort();active=null;}
+  function mount(host, note){
+    clear();
+    const id=String(note.id);
+    if(!host || host.dataset.proofNote!==id)return;
+    active=new AbortController();
+    const {signal}=active, live=()=>!signal.aborted && host.isConnected;
+    const api=window.ApexRecordDocuments?.forRecord('delivery_notes',id);
+    let version=0;
+    let initial=note.proof_metadata;
+    delete note.proof_metadata;
+    const controls=element('div'),status=element('div'),bar=element('div');
+    controls.style.cssText='display:flex;align-items:center;flex-wrap:wrap;gap:6px';
+    status.id='dnProofStatus-'+id;status.role='status';status.style.cssText='overflow-wrap:anywhere;margin-top:5px';
+    host.append(element('h3','Delivery Note Proof'), controls,status,bar);
+    function tell(text,error=false){status.textContent=text;status.className=error?'dn-error':'dn-help';}
+    function button(action,label,handler,danger=false){
+      const b=element('button',label,'btn btn-small '+(danger?'btn-danger':'btn-secondary'));
+      b.id='dnProof'+action+'-'+id;b.type='button';b.dataset.enterManaged='true';
+      b.onclick=async()=>{
+        if(!live()||b.disabled)return;
+        b.disabled=true;
+        try{await handler();}
+        catch(e){if(live())tell(e.message,true);}
+        finally{if(live()&&b.isConnected)b.disabled=false;}
+      };
+      controls.append(b);
+      return b;
+    }
+    async function upload(slot,file){
+      if(!live()||!file||sending.has(id))return;
+      const ext=file.name.split('.').pop().toLowerCase();
+      if(!slot.formats.includes(ext)||!file.size||file.size>slot.limit*1024*1024){
+        tell('Choose '+slot.formats.join(', ')+' up to '+slot.limit+' MB.',true);
+        return;
+      }
+      const progress=element('progress'),cancel=element('button','Cancel upload','btn btn-secondary btn-small');
+      progress.max=1;progress.value=0;progress.setAttribute('aria-label','Uploading proof');
+      progress.id='dnProofProgress-'+id;cancel.id='dnProofCancel-'+id;cancel.type='button';
+      controls.inert=true;bar.replaceChildren(progress,cancel);tell(file.name+' · Uploading and verifying…');
+      const request=api.send(slot,file,crypto.randomUUID(),progress,cancel);
+      sending.set(id,request);
+      let error='';
+      try{await request;}catch(e){error=e.message;}
+      finally{
+        sending.delete(id);controls.inert=false;bar.replaceChildren();
+        if(live())await read(error,error?file:null);
+      }
+    }
+    async function read(error='',retry=null){
+      const seq=++version;
+      try{
+        if(!api)throw Error('Reopen Delivery Notes to load document controls.');
+        if(sending.has(id)){initial=null;await sending.get(id).catch(()=>{});}
+        if(!live())return;
+        const info=initial || await api.list(signal);
+        initial=null;
+        if(!live()||seq!==version)return;
+        const slot=info.slots.find(s=>s.field==='proof'),file=slot?.file;
+        host.hidden=!file && (note.delivery_status!=='DELIVERED'||!slot);
+        controls.replaceChildren();
+        if(host.hidden)return;
+        if(!file){
+          if(!slot.upload){
+            tell(!slot.configured?'Storage destination not configured.':!info.active?'OneDrive is unavailable.':'No proof attached.');
+            return;
+          }
+          const input=element('input');
+          input.type='file';input.hidden=true;input.id='dnProofPicker-'+id;
+          input.accept=slot.formats.map(x=>'.'+x).join(',');
+          input.onchange=()=>{const f=input.files[0];input.value='';if(f)void upload(slot,f);};
+          const b=button('Add','Upload Proof',()=>input.click());
+          b.title='Upload proof for '+note.note_ref;
+          controls.append(input);window.ApexFileDrop?.(b,input);
+          if(retry)button('Retry','Retry',()=>upload(slot,retry));
+          tell(error?(retry?.name||note.note_ref)+' · '+error:'',!!error);
+          return;
+        }
+        tell(file.name+' · '+(file.status==='active'?'Verified':file.message||file.status.replaceAll('_',' ')));
+        if(file.preview)button('Preview','Preview',()=>api.open(file,signal));
+        if(file.download)button('Download','Download',()=>api.download(file,signal));
+        if(file.remove)button('Delete',file.status.startsWith('delet')?'Retry removal':'Remove',async()=>{
+          if(!await api.confirmRemoval(file,note.note_ref,'Delivery Note Proof',signal)||!live())return;
+          try{await api.remove(file);}finally{if(live())await read();}
+        },true);
+        if(file.admin&&!file.busy){
+          for(const op of file.status.startsWith('upload')?['recover','missing']:['missing']){
+            button(op,op==='recover'?'Recover upload':'Verify missing',async()=>{
+              try{await api.recovery(file,note.note_ref,op,signal);}finally{if(live())await read();}
+            });
+          }
+        }
+        if(!file.preview&&!file.download)button('Reload','Refresh',()=>read());
+      }catch(e){
+        if(!live()||seq!==version)return;
+        host.hidden=false;controls.replaceChildren();tell(e.message,true);
+        button('Reload','Retry',()=>read());
+      }
+    }
+    void read();
+  }
+  window.ApexDeliveryNoteProof={clear,mount};
+})();

@@ -1,3 +1,9 @@
+# APEX GEN2 0395 · Delivery proofs, Tasks, Transfer Out and Warehouse replies
+
+See the [0395 changes, setup and verification results](docs/RELEASE_0395.md). Keep the existing DigitalOcean App Spec and paired PRE_DEPLOY job. In Sierra Healthcare, set the approved OneDrive destination in **Document Storage Settings → Delivery Notes → Delivery Note Proof** to enable optional uploads.
+
+## Earlier releases
+
 # APEX GEN2 0394 · Tasks and Modules
 
 See the [0394 changes, setup and verification results](docs/RELEASE_0394.md). Use the existing DigitalOcean App Spec and paired PRE_DEPLOY job. Both databases receive additive task attachment support. Configure **Document Storage Settings → Tasks** independently in each workspace to enable optional file uploads.

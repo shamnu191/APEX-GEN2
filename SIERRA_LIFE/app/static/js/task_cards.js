@@ -564,7 +564,7 @@ function hideModal(saved=false){
  modal.replaceChildren();pickState=null;pendingTransition=null;
  if(previousFocus?.isConnected)previousFocus.focus({preventScroll:true});previousFocus=null
 }
-modal.addEventListener('cancel',e=>{e.preventDefault();hideModal()});
+modal.addEventListener('cancel',e=>{if(e.target!==modal)return;e.preventDefault();hideModal()});
 function recap(t,include=false){
  return `<div class="taskRecap"><span class="ref">${esc(t.ref)}</span><b>${esc(t.title)}</b>${include?'<p class="muted">Currently assigned to <strong>'+esc(shortNames(t.owners))+'</strong></p>':''}</div>`
 }

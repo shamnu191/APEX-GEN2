@@ -194,7 +194,7 @@ def _filtered(statement, status, warehouse, request_type):
         raw = apply_status(base.where(D.status.in_(group)), status, effective=D.status)
         return raw.add_columns(D.status.label('effective'))
     if warehouse and status in ('APPROVED', 'DELIVERED'):
-        base = base.where(D.status.in_(_HISTORY))
+        base = base.where(D.status.in_(_HISTORY + ('DELIVERED',) if status=='DELIVERED' else _HISTORY))
     else:
         base = base.where(D.status.in_(tuple(dict.fromkeys(group + _HISTORY))))
     candidates = _once(base, 'candidates')

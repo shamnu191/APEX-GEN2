@@ -1184,6 +1184,20 @@ def reject_warehouse_request(request_id: int):
         WarehouseRejectionConflict, WarehouseRejectionNotFound,
     )
     try:
+        values = request.get_json()
+        if values.get('action') == 'delivered':
+            from .warehouse_rejection import confirm_delivered
+            if set(values) - {'action','workflow_cycle','invoice_number','remarks','delivery_date'}:
+                raise WarehouseRejectionError('Send only delivery confirmation fields.')
+            row, changed = confirm_delivered(request_id=request_id,actor_user=current_user,values=values)
+            result = dict(ok=True, request_id=str(row.id), request_ref=row.request_ref,
+                request_type=row.request_type, status=row.status, status_label='Delivered',
+                lifecycle=delivery_status_presentation('DELIVERED'), idempotent=not changed,
+                message=f'Delivery Request {row.request_ref} confirmed delivered.', warnings=communication_warnings())
+            db.session.commit()
+            return jsonify(result)
+        if values.get('action','reject') != 'reject' or any(k in values for k in ('invoice_number','delivery_date','remarks')):
+            raise WarehouseRejectionError('Check the selected Warehouse action.')
         row, changed = reject_warehouse_delivery_request(
             request_id=request_id, actor_user=current_user,
             reason=request.get_json().get("rejection_reason"),
@@ -1214,7 +1228,7 @@ def reject_warehouse_request(request_id: int):
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Warehouse Delivery Request rejection failed request_id=%s", request_id)
-        return jsonify(ok=False, error="Unable to reject the Delivery Request. Nothing was changed. Reload its current status."), 500
+        return jsonify(ok=False, error="Unable to save the Warehouse response. Check the current status and try again."), 500
 
 
 @bp.get("/<int:request_id>/warehouse-rejection.pdf")

@@ -7,7 +7,10 @@
 <article id="drqPreview-{{ canonical_request.id }}" class="drq-preview-0202 drq-preview-0206 drq-preview-0282" data-drq-compact-preview data-request-id="{{ canonical_request.id }}" data-request-status="{{ delivery_request.status }}">
   <section id="drqPreviewContext-{{ canonical_request.id }}" class="drq-preview-context-0206" aria-labelledby="drqPreviewReference-{{ canonical_request.id }}">
     <header id="drqPreviewHeader-{{ canonical_request.id }}" class="drq-preview-header-0202"><div class="drq-preview-identity-0282"><h2 id="drqPreviewReference-{{ canonical_request.id }}">{{ request_summary.request_ref }}</h2><span id="drqPreviewType-{{ canonical_request.id }}" class="drq-preview-type-0282">{{ request_summary.request_type_label }}</span></div>{{ lifecycle_badge(delivery_request, warehouse=warehouse_view) }}</header>
-    {% include 'delivery_requests/_key_info_0202.html' %}
+    {% set reply_record = delivery_request.request if delivery_request.request is defined else delivery_request %}
+{% set warehouse_reply = reply_record.warehouse_confirmation if reply_record.status == 'DELIVERED' else none %}
+{% include 'delivery_requests/_warehouse_delivery_confirmation.html' %}
+{% include 'delivery_requests/_key_info_0202.html' %}
     {% if warehouse_view %}{% include 'delivery_requests/_rejection_source.html' %}{% endif %}
   </section>
   {% if coordinator_rows %}{% include 'delivery_requests/_coordinator_response.html' %}{% elif coordinator_requested %}{% include 'delivery_requests/_coordinator_requested.html' %}{% elif asn_reply %}{% include 'delivery_requests/_asn_reply.html' %}{% else %}{% include 'delivery_requests/_preview_comparison_0206.html' %}{% endif %}

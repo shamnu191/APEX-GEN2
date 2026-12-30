@@ -99,7 +99,7 @@ def apply_warehouse_status_filter(stmt, status, *, effective=None, stored=None):
         # Only a response accepted for fulfillment enters the booking / direct
         # transfer lifecycle. The initial request approval sends it to review.
         lifecycle = lifecycle_status_expression() if effective is None else effective
-        stmt = stmt.where(raw.in_(('ACCEPTED', 'COMPLETED')))
+        stmt = stmt.where(raw.in_(('ACCEPTED', 'COMPLETED', 'DELIVERED')))
         if group == 'DELIVERED':
             return stmt.where(lifecycle == 'DELIVERED')
         return stmt.where(lifecycle.in_(('ACCEPTED', 'AWAITING_DELIVERY', 'PARTIALLY_DELIVERED')))

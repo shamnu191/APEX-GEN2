@@ -161,7 +161,7 @@ def api_history(note_id):return jsonify(ok=True,**queries.history_data(current_u
 @login_required
 @view_required
 @api
-def api_detail(note_id):return jsonify(ok=True,note=queries.detail(current_user,note_id,include_history=False))
+def api_detail(note_id):return jsonify(ok=True,note=queries.detail(current_user,note_id,include_history=False,include_proof=True))
 
 
 @bp.route('/api/preferences',methods=['GET','POST'])

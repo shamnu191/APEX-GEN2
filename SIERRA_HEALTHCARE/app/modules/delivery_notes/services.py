@@ -140,8 +140,8 @@ def load_note(user, note_id, lock=False):
     return note, lines
 
 
-def history(note, user, action, before, after, reason=None):
-    event = DeliveryNoteHistory(history_ref=next_serial_reference('DNH'), delivery_note_id=note.id,
+def history(note, user, action, before, after, reason=None, *, history_ref=None):
+    event = DeliveryNoteHistory(history_ref=history_ref or next_serial_reference('DNH'), delivery_note_id=note.id,
         action=action, previous_values=before, new_values=after, reason=reason,
         actor_id=user.id, actor_name=user.username)
     db.session.add(event)

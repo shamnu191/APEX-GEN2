@@ -70,8 +70,10 @@
     $('dnDetail').innerHTML=`<header class="dn-detail-head"><div><h2>${esc(note.note_ref)}</h2><p>${esc(note.customer_name)}</p>${statuses(note)}</div><div class="dn-detail-actions">${actions}</div></header><dl class="dn-facts">${facts([['Delivery Note Date',date(note.note_date)],['Facility Name',note.facility_name],['City',note.city],['Area',note.area],['Customer Reference',note.customer_reference],['Delivery Destination',note.destination],['Original PO',note.po_number||'Without PO'],['Linked Sales POs',(note.po_references||[]).map(row=>row.reference).join(', ')],['Net Physical Qty',amount(note.physical_qty)],['Uninvoiced Physical Qty',amount(note.uninvoiced_physical_qty)],['Uninvoiced Original PO Qty',amount(note.outstanding_commitment_qty)]])}<div><dt>Transfer Outs</dt><dd>${refList(note.transfer_refs)}</dd></div><div><dt>Invoices</dt><dd>${refList(note.invoice_refs,'invoice')}</dd></div></dl>
       <section class="dn-section"><h3>Document Items</h3><div class="table-wrap">${table('dnDetailItems','items',['code','item','issued','amended','cancelled','effective','delivered','pending'],itemRows)}</div></section>
       <section class="dn-section"><h3>Physical Deliveries</h3><div class="table-wrap">${table('dnDetailPhysical','physical',['transfer','item','batch','method','physical','returned','net','assigned','available'],physicalRows)}</div><p class="dn-help">Replacement deliveries retain their actual item quantities separately from the Delivery Note quantities they cover.</p></section>
+      <section class="dn-section" hidden id="dnProof" data-proof-note="${esc(note.id)}"></section>
       <section class="dn-section"><h3>PO &amp; Invoice Connections</h3>${connections||'<p class="dn-help">No later connections have been recorded.</p>'}</section><section class="dn-section"><h3>Remarks</h3><p>${esc(note.remarks||'—')}</p></section>
       <section class="dn-section"><details id="dnHistory"><summary id="dnHistoryToggle">History</summary><div id="dnHistoryBody"></div></details></section>`;
+    window.ApexDeliveryNoteProof?.mount($('dnProof'),note);
     $('dnHistory').addEventListener('toggle',()=>{if($('dnHistory')?.open)loadHistory();else historyAbort?.abort();});
   }
   function historyHTML(rows){return rows.map(row=>`<li id="dnHistory-${esc(row.id)}"><strong>${esc(row.action.replaceAll('_',' '))}</strong><small>${esc(row.reference)} · ${esc(row.actor)} · ${date(row.created_at)}</small>${row.reason?`<p>${esc(row.reason)}</p>`:''}<details id="dnHistoryChanges-${esc(row.id)}"><summary>Recorded changes</summary><pre>${esc(JSON.stringify({before:row.before,after:row.after},null,2))}</pre></details></li>`).join('');}
@@ -89,6 +91,7 @@
     finally{if(historyAbort===controller)historyAbort=null;}
   }
   async function selectNote(identity){
+    window.ApexDeliveryNoteProof?.clear();
     const current=++detailGeneration;detailAbort?.abort();historyAbort?.abort();const controller=new AbortController();detailAbort=controller;
     state.selected=identity;syncUrl();renderCards();$('dnDetail').setAttribute('aria-busy','true');
     if(window.ApexModuleLoading)$('dnDetail').replaceChildren(window.ApexModuleLoading.localCard());

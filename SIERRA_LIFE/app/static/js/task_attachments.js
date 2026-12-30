@@ -103,7 +103,11 @@
         const input=section.querySelector('input'),button=section.querySelector('[data-task-add]');
         button.id=section.id+'Add';input.id=section.id+'Picker';
         button.onclick=()=>{if(!button.disabled)input.click()};
-        input.onchange=()=>{this.choose([...input.files]);input.value=''};
+        input.addEventListener('cancel',event=>{
+          event.stopPropagation();
+          if(button.isConnected)button.focus({preventScroll:true});
+        });
+        input.onchange=()=>{if(input.files.length)this.choose([...input.files]);input.value=''};
         section.ondragenter=section.ondragover=e=>{
           if(!Array.from(e.dataTransfer?.types||[]).includes('Files'))return;
           e.preventDefault();e.stopPropagation();

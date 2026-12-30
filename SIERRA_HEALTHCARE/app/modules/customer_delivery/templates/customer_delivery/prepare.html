@@ -2,7 +2,7 @@
 {% block title %}Prepare Customer Delivery · {{ app_name }}{% endblock %}
 {% block extra_head %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/stock_response_0260.css') }}?v=0275">
-<link rel="stylesheet" href="{{ url_for('static', filename='css/customer_delivery_0264.css') }}?v=0289">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/customer_delivery_0264.css') }}?v=0395">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/transfer_locations_0350.css') }}">
 {% endblock %}
 {% block content %}
@@ -16,13 +16,19 @@
 </div>
 <dialog class="cd-source-dialog" id="cdSourceDialog" aria-labelledby="cdSourceTitle">
   <header><div><p class="sr-eyebrow">Delivery source</p><h2 id="cdSourceTitle">Connect Invoice</h2></div><button id="cdClosePicker" type="button" class="sr-button sr-button-quiet" data-cd-action="close-picker" aria-label="Close source selection">×</button></header>
-  <div class="cd-dialog-body"><div id="cdSourceSearch" class="cd-source-search"><label class="cd-number-field" for="cdSourceQuery"><span id="cdSourceQueryLabel">Invoice Number</span><input id="cdSourceQuery" type="search" autocomplete="off" maxlength="160" placeholder="Enter exact Invoice Number" aria-label="Invoice Number"></label><button id="cdSearchSources" class="sr-button sr-button-secondary" type="button" data-cd-action="search" disabled>Check Invoice</button></div><div id="cdCandidateResults" aria-live="polite"></div></div>
-  <footer><span id="cdSourceCount">No documents selected</span><button type="button" class="sr-button sr-button-primary" data-cd-action="connect" id="cdConnectSources" disabled>Connect Selected Documents</button></footer>
+  <div class="cd-dialog-body">
+    <div id="cdPickerTypes" role="radiogroup" aria-label="Source type">
+      <label><input type="radio" id="cdPickerInvoices" name="cdKind" value="INVOICE"> Invoice</label>
+      <label><input type="radio" id="cdPickerNotes" name="cdKind" value="DELIVERY_NOTE"> Delivery Note</label>
+    </div>
+    <div id="cdDraft" aria-live="polite"></div>
+    <div id="cdSourceSearch" class="cd-source-search"><label class="cd-number-field" for="cdSourceQuery"><span id="cdSourceQueryLabel">Invoice Number</span><input id="cdSourceQuery" data-enter-managed="true" type="search" autocomplete="off" maxlength="160" placeholder="Enter exact Invoice Number" aria-label="Invoice Number"></label><button id="cdSearchSources" data-enter-managed="true" class="sr-button sr-button-secondary" type="button" data-cd-action="search" disabled>Check Invoice</button></div><div id="cdCandidateResults" aria-live="polite"></div></div>
+  <footer><span id="cdSourceCount">No documents selected</span><button type="button" class="sr-button sr-button-primary" data-cd-action="connect" id="cdConnectSources" disabled>Load Selected Documents</button></footer>
 </dialog>
 <script type="application/json" id="stockResponseConfig">{{ response_config|tojson }}</script>
 {% endblock %}
 {% block extra_scripts %}
 <script src="{{ url_for('static', filename='js/delivery_document_lookup_0298.js') }}?v=0298" defer></script>
-<script src="{{ url_for('static', filename='js/customer_delivery_0264.js') }}?v=0298" defer></script>
-<script src="{{ url_for('static', filename='js/stock_response_0260.js') }}?v=0378" defer></script>
+<script src="{{ url_for('static', filename='js/customer_delivery_0264.js') }}?v=0395" defer></script>
+<script src="{{ url_for('static', filename='js/stock_response_0260.js') }}?v=0395" defer></script>
 {% endblock %}

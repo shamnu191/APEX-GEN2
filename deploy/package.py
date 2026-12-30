@@ -10,6 +10,16 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'SIERRA_HEALTHCARE/app/modules/customer_delivery/batch_sources.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/_warehouse_delivery_confirmation.html',
+    'SIERRA_HEALTHCARE/app/static/css/warehouse_request_reject.css',
+    'SIERRA_HEALTHCARE/migrations/versions/20261230_0395_delivery.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261230_0395_delivery.py',
+    'SIERRA_HEALTHCARE/app/modules/delivery_notes/permanent_uploads.py',
+    'SIERRA_HEALTHCARE/app/static/js/delivery_note_proof.js',
+    'SIERRA_HEALTHCARE/app/static/js/customer_delivery_0264.js',
+    'SIERRA_HEALTHCARE/app/static/js/warehouse_request_reject.js',
+    'docs/RELEASE_0395.md',
     'SIERRA_HEALTHCARE/migrations/versions/20261230_0394_task_files.py',
     'SIERRA_HEALTHCARE/migrations_cloud/versions/20261230_0394_task_files.py',
     'SIERRA_LIFE/migrations_life/versions/life_0056_task_files.py',
@@ -474,9 +484,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0394_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0395_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0394_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0395_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

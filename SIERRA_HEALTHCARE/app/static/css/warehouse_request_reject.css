@@ -16,3 +16,11 @@
 /* The destructive-outline variation is local to this request action. */
 .drq-reject-outline.btn-danger{background:var(--apex-surface-raised);border:1px solid var(--apex-danger);color:var(--apex-danger)}
 .drq-reject-outline.btn-danger:hover{background:var(--apex-danger-soft)}
+
+#warehouseRequestRejectDialog{max-height:90dvh;overflow:auto}
+#warehouseRequestRejectForm [hidden]{display:none!important}
+#warehouseRequestRejectForm .drq-confirm-delivery{display:flex;align-items:center;gap:8px;padding:8px 0;font-weight:650;cursor:pointer}
+#drqDelivered{width:18px;height:18px;accent-color:#078473}
+#drqDeliveredFields .form-field{display:grid;gap:4px;margin-top:9px}
+#drqRejectConfirm.btn-primary{background:#087767;color:white;border-color:#087767}
+#warehouseRequestRejectForm .drq-reject-actions{position:sticky;bottom:0;background:var(--apex-surface-raised);padding-block:6px}

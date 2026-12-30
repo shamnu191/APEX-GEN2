@@ -1,0 +1,8 @@
+{% if warehouse_reply %}
+  <section id="warehouseConfirmation-{{ warehouse_reply.id }}" class="controlled-notice" aria-label="Warehouse delivery confirmation" style="border-inline-start:3px solid #15977a;overflow-wrap:anywhere">
+    {% if warehouse_reply.remarks %}<p style="white-space:pre-wrap">{{ warehouse_reply.remarks }}</p>{% endif %}
+    {% if warehouse_reply.invoice_number %}<div>Invoice Number <strong>{{ warehouse_reply.invoice_number }}</strong></div>{% endif %}
+    {% if warehouse_reply.delivery_date %}<div>Delivery Date <strong>{{ warehouse_reply.delivery_date.strftime('%d-%m-%Y') }}</strong></div>{% endif %}
+    <small>Confirmed by {{ warehouse_reply.actor.username }} · {{ warehouse_reply.confirmed_at|business_datetime }}</small>
+  </section>
+{% endif %}

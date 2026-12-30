@@ -65,6 +65,7 @@ REMOVAL_OWNERS = {
         'sales_po': ('operations.order_tracking',),
         'letters': ('guarantee_letters.index',),
         'asn': ('asn_booking.index',),
+        'delivery_notes': ('delivery_notes.list_notes',),
         'delivery': ('delivery_requests.list_requests', 'delivery_requests.operations_requests'),
         # The evidence resolver checks the receipt, damage report or direct issue separately.
         'transfer_verification': ('transfer_out.list_transfers',),
@@ -313,6 +314,7 @@ def slot(actor,code,pk,tid,lock=False):
     required(owner.permits_type(row['field'],row['code']),'This document type is unavailable for this record.')
     access('upload',actor,owner,row['policy'])
     required(owner.permits_upload(row['field'],row['code']),
+             'Only fully delivered notes can receive proof.' if code=='delivery_notes' else
              'Upload requires a matching saved receipt status on an active invoice. Refresh the invoice first.',409)
     required(row['folder'] and row['base_id'],'Storage destination not configured')
     return module,owner,row
@@ -327,7 +329,10 @@ def file_for(actor,code,pk,file_id,*,lock=False):
          JOIN apex_doc_types t ON a.type_id=t.id JOIN apex_doc_fields f ON f.id=t.field_id AND f.module_id=m.id
          WHERE a.id=:id AND a.live=1 AND m.code=:code AND o.record_id=:pk"""+
             (' FOR UPDATE OF a FOR SHARE OF m, f, t' if lock else ''),id=identity(file_id),code=code,pk=pk)
-    required(row and row['kind']==module.table and row[module.table+'_id']==pk,
+    if row and code=='delivery_notes':
+        required(one(db(),'SELECT id FROM delivery_note_proofs WHERE note_id=:pk AND file_id=:fid',
+                     pk=pk, fid=row['id']), 'No matching proof for this Delivery Note.',404)
+    required(row and row['kind']==module.table and (code=='delivery_notes' or row[module.table+'_id']==pk),
              'No matching attachment in this workspace.',404)
     required(owner.permits_type(row['field'],row['choice']),'This document type is unavailable for this record.')
     access('view',actor,owner,row['policy'])
@@ -352,7 +357,17 @@ def transition(actor,row,state,*,detail=None,release=False,action=None):
     task = row['kind']=='task_attachments'
     if task:
         task_files.publish(actor,row,state,release)
-    unlink=', '+row['kind']+'_id=NULL' if release and not task else ''
+    proof = row['kind']=='delivery_notes'
+    if proof and state=='active' and row['state']=='uploading':
+        # Revalidate after OneDrive I/O, including recovery. Never hold a note
+        # or policy lock during an upload. An interrupted link remains pending.
+        link=one(db(),'SELECT note_id FROM delivery_note_proofs WHERE file_id=:id',id=pk)
+        required(link, 'Proof link unavailable.',409)
+        _,owner,policy=slot(actor,'delivery_notes',link['note_id'],row['type_id'],True)
+        required(owner.ref==row['reference'] and policy['drive']==row['drive'] and
+                 policy['folder']==row['folder'],'The note or destination changed. Review the proof.',409)
+        validate_name(row['original'], row['media'], row['bytes'], policy['policy'])
+    unlink=', '+row['kind']+'_id=NULL' if release and not task and not proof else ''
     # A timed-out document operation must not finish a later retry.
     claim=' AND modified=:claim' if 'claim' in row else ''
     updated=one(db(),"""UPDATE apex_doc_files SET state=:status,modified=clock_timestamp(),detail=:detail,
@@ -389,10 +404,13 @@ def reservation(actor,code,pk,tid,name,media,size,digest,request_id):
         anchor=one(db(),'SELECT id FROM apex_doc_owners WHERE module_id=:m AND record_id=:pk',m=t['mid'],pk=pk)
     # The immutable owner FK and the live business FK protect both history and
     # the actual record. One non-null occupancy value spans all pending states.
+    # A dedicated immutable FK pair keeps old workers compatible without
+    # altering the shared table. The owner/type/live uniqueness still applies.
+    ref_column,ref_value = ('','') if code=='delivery_notes' else (','+module.table+'_id',',:pk')
     row=one(db(),f"""INSERT INTO apex_doc_files(owner_id,type_id,live,state,request_id,actor_id,started,modified,
-            provider,drive,folder,original,stored,media,bytes,digest,reference,label,lease,expires,{module.table}_id)
+            provider,drive,folder,original,stored,media,bytes,digest,reference,label,lease,expires{ref_column})
         VALUES(:o,:t,1,'uploading',:key,:actor,now(),now(),'OneDrive',:drive,:folder,:name,:stored,:mime,
-          :size,:digest,:ref,:label,:lease,now()+interval '10 minutes',:pk)
+          :size,:digest,:ref,:label,:lease,now()+interval '10 minutes'{ref_value})
         ON CONFLICT DO NOTHING RETURNING *""",o=anchor['id'],t=tid,key=request_id,actor=actor.id,
         drive=service.drive,folder=t['folder'],name=name,stored=stored,mime=media,size=size,
         digest=digest,ref=owner.ref,label=t['title'],lease=uuid.uuid4().hex,pk=pk)
@@ -404,6 +422,10 @@ def reservation(actor,code,pk,tid,name,media,size,digest,request_id):
         if old and old['state']=='active':
             return None,None,old
         raise Problem('This upload was already submitted or the slot is occupied. Refresh Attachments.')
+    if code=='delivery_notes':
+        one(db(),'INSERT INTO delivery_note_proofs(note_id,file_id) VALUES(:pk,:fid) RETURNING id',
+            pk=pk,fid=row['id'])
+        row.update(document_group=code,record_id=pk,field=t['field'],choice=t['code'])
     row['kind']=module.table
     record(db(),actor,row,'reserved')
     db().commit()

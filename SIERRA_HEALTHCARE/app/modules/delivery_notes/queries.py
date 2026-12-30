@@ -163,13 +163,16 @@ def summary_data(user, filters):
     return {'summary':{key:str(value) if key.endswith('_qty') else value for key,value in summary.items()}}
 
 
-def detail(user, note_id, *, include_history=False):
+def detail(user, note_id, *, include_history=False, include_proof=False):
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.queries import note_line_coverage,note_progress,invoice_coverage_by_association
     from SIERRA_HEALTHCARE.app.modules.customer_delivery.models import DeliveryReconciliation,DeliveryReconciliationPhysical,DeliveryReconciliationCoverage,DeliveryPhysical,DeliveryArrangement,DeliveryShipment,DeliveryCoverage
     note,lines = load_note(user,note_id)
     row = db.session.execute(filtered_statement(user,{},note_ids=(note.id,)).where(DeliveryNote.id == note.id)).one()
     result = _card(row); coverage = note_line_coverage(line.id for line in lines); progress = note_progress([note.id])[note.id]
     result.update({key:str(value) if key.endswith('_qty') else value for key,value in progress.items()})
+    if include_proof:
+        from .permanent_uploads import detail_metadata
+        result['proof_metadata'] = detail_metadata(user, note, result['delivery_status'])
     result['source_booking_header_id'] = str(note.source_booking_header_id) if note.source_booking_header_id else None
     result['po_number'] = note.order.external_po_number if note.order else None
     result['po_references'] = po_references(note.id)

@@ -12,11 +12,12 @@ from hashlib import sha256
 import json
 
 from sqlalchemy import and_,func,or_,select
+from apex_runtime.stock_units import label as stock_label
 from sqlalchemy.orm import joinedload,selectinload
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
 from SIERRA_HEALTHCARE.app.core.delivery_cost_access import item_cost_visibility_predicate
 from SIERRA_HEALTHCARE.app.core.models import User
-from SIERRA_HEALTHCARE.app.core.references import next_serial_reference
+from SIERRA_HEALTHCARE.app.core.references import next_serial_reference, reserve_serial_references
 from SIERRA_HEALTHCARE.app.core.timezone import business_today,utcnow
 from SIERRA_HEALTHCARE.app.core.workflow_actions import authorize,begin_action
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -192,7 +193,6 @@ def apply_booking_invoice_allocations(actor,booking_header_id,createdinvoice):
 
 def _load_sources(user,selections,lock=False,extra_line_ids=(),validate_delivery=True,lookup=False):
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNoteLine
-    from SIERRA_HEALTHCARE.app.modules.delivery_notes.services import load_note
     normalized=[];seen=set()
     for raw in _rows(selections,'Source documents'):
         kind=str(raw.get('kind') or raw.get('source_kind') or '').upper()
@@ -206,48 +206,17 @@ def _load_sources(user,selections,lock=False,extra_line_ids=(),validate_delivery
         all_ops+=list(db.session.scalars(select(InvoiceLine.operations_order_line_id).where(InvoiceLine.invoice_id.in_(invoice_ids)))) if invoice_ids else []
         all_ops+=list(db.session.scalars(select(DeliveryNoteLine.operations_order_line_id).where(DeliveryNoteLine.delivery_note_id.in_(note_ids),DeliveryNoteLine.operations_order_line_id.is_not(None)))) if note_ids else []
         _lock_po_lines(all_ops)
-    documents={};rows={}
+    from .batch_sources import read, prior_transfers
     from ..celiac_notes.source import attached
-    note_destinations = attached((i for kind, i in normalized if kind == 'INVOICE'), details=True)
-    for kind,identity in sorted(normalized):
-        if kind=='INVOICE' and lookup and not lock:
-            from .document_lookup import connected_invoice
-            document,lines=connected_invoice(user,identity)
-        else:
-            document,lines=_load_invoice(user,identity,lock=lock,active=True) if kind=='INVOICE' else load_note(user,identity,lock=lock)
-        if kind=='INVOICE' and document.is_deleted:raise CustomerDeliveryError('Deleted invoices cannot create a new delivery.')
-        if document.status!='ACTIVE':raise CustomerDeliveryError('Cancelled source documents cannot create a new delivery.')
-        if lookup and not any(line.effective_qty>0 for line in lines):raise CustomerDeliveryError('Fully cancelled source documents cannot be connected.')
-        if lookup and kind=='DELIVERY_NOTE':
-            # Identity and whole-document access have already been validated.
-            # Hydrate only this document in one bounded query, avoiding an ORM
-            # request per item/PO line while displaying its connection details.
-            model=InvoiceLine if kind=='INVOICE' else DeliveryNoteLine
-            parent=model.invoice_id if kind=='INVOICE' else model.delivery_note_id
-            lines=list(db.session.scalars(select(model).where(parent==identity).order_by(model.id).options(
-                joinedload(model.item),
-                joinedload(model.operations_line).joinedload(OperationsOrderLine.order),
-                joinedload(model.operations_line).joinedload(OperationsOrderLine.facility_type),
-                joinedload(model.operations_line).joinedload(OperationsOrderLine.sales_area))))
-        documents[(kind,identity)]=document
-        coverage=invoice_coverage_by_line_ids(l.id for l in lines) if kind=='INVOICE' else note_line_coverage(l.id for l in lines)
-        legacy={}
-        if kind=='INVOICE':
-            from SIERRA_HEALTHCARE.app.modules.inventory.balances import confirmed_return_qty_by_transfer_line_subquery
-            returned=confirmed_return_qty_by_transfer_line_subquery('source_legacy_returned')
-            from SIERRA_HEALTHCARE.app.modules.transfer_out.models import TransferOutReturnLine
-            own_transfer_lines=select(TransferOutLine.id).join(TransferOut,TransferOut.id==TransferOutLine.transfer_out_id).where(
-                TransferOut.source_type=='Invoice',TransferOut.source_record_id==identity,
-                TransferOut.status=='Confirmed',TransferOut.replacement_mode.is_(False))
-            returned=returned.element.where(TransferOutReturnLine.transfer_out_line_id.in_(own_transfer_lines)).subquery('source_legacy_returned')
-            legacy=dict(db.session.execute(select(TransferOutLine.item_id,func.sum(TransferOutLine.quantity-func.coalesce(returned.c.returned_qty,0)))
-                .join(TransferOut,TransferOut.id==TransferOutLine.transfer_out_id).outerjoin(returned,returned.c.transfer_out_line_id==TransferOutLine.id)
-                .where(TransferOut.source_type=='Invoice',TransferOut.source_record_id==identity,TransferOut.status=='Confirmed',TransferOut.replacement_mode.is_(False))
-                .group_by(TransferOutLine.item_id)).all())
-            for item,qty in db.session.execute(select(TransferOutReplacementOriginalLine.item_id,func.sum(TransferOutReplacementOriginalLine.reference_qty))
-                    .join(TransferOut,TransferOut.id==TransferOutReplacementOriginalLine.transfer_out_id)
-                    .where(TransferOut.source_type=='Invoice',TransferOut.source_record_id==identity,TransferOut.status=='Confirmed',TransferOut.replacement_mode.is_(True)).group_by(TransferOutReplacementOriginalLine.item_id)):
-                legacy[item]=int(legacy.get(item,0))+int(qty)
+    invoice_ids=[i for kind,i in normalized if kind=='INVOICE']
+    documents,by_document,coverage_by_kind=read(user,normalized,lock,lookup)
+    note_destinations=attached(invoice_ids,details=True)
+    legacy_by_invoice=prior_transfers(invoice_ids)
+    rows={}
+    for (kind,identity),document in documents.items():
+        lines=by_document[kind,identity]
+        coverage=coverage_by_kind[kind]
+        legacy=legacy_by_invoice.get(identity,{}) if kind=='INVOICE' else {}
         item_count=defaultdict(int)
         for line in lines:item_count[line.item_id]+=1
         for line in lines:
@@ -378,6 +347,7 @@ def _public_line(row):
     document=row['document'];number=document.invoice_number if row['kind']=='INVOICE' else document.note_ref
     when=document.invoice_date if row['kind']=='INVOICE' else document.note_date
     return {'key':row['key'],'source_kind':row['kind'],'document_id':str(row['document_id']),'line_id':str(row['line_id']),
+        'line_ref':line.line_ref,'uom':stock_label(item.stock_uom or 'H87'),'uom_key':item.stock_uom or 'H87',
         'document_number':number,'source_reference':number,'document_date':when.isoformat() if when else None,
         'item_id':str(row['item_id']),'item_name':item.item_name,'item_code':item.item_code,'nupco_code':item.nupco_code or '',
         'requested_qty':str(row['requested_qty']),'covered_qty':str(row['covered_qty']),'outstanding_qty':str(row['outstanding_qty']),
@@ -392,7 +362,7 @@ def _public_line(row):
         'legacy_review':row['legacy_review']}
 
 
-def _stock_rows(user,context,allocation_ids=None):
+def _stock_rows(user,context,allocation_ids=None,item_ids=None):
     from SIERRA_HEALTHCARE.app.modules.transfer_out.queries import _active_source_statement
     from SIERRA_HEALTHCARE.app.modules.operations.delivery_progress import remaining_allocation
     booked_positions = {line.inventory_allocation_id for booking in context['bookings']
@@ -400,10 +370,10 @@ def _stock_rows(user,context,allocation_ids=None):
     if context['request'] and context['request'].is_private and context['request'].offer:
         booked_positions.update(line.inventory_allocation_id for owner in context['request'].offer.lines
             for line in owner.allocation_lines if remaining_allocation(line))
-    stmt=_active_source_statement(today=business_today(),exclude_booking_ids=[b.id for b in context['bookings']],
+    stmt=_active_source_statement(today=business_today(),allocation_ids=allocation_ids,item_ids=item_ids,exclude_booking_ids=[b.id for b in context['bookings']],
         booked_holding_ids=booked_positions,
         exclude_offer_id=context['request'].offer.id if context['request'] and context['request'].is_private and context['request'].offer else None)
-    stmt=stmt.add_columns(Location.warehouse_id.label('warehouse_id')).where(item_cost_visibility_predicate(user))
+    stmt=stmt.add_columns(Location.warehouse_id.label('warehouse_id'),InventoryReceipt.stock_uom.label('receipt_unit'),Item.stock_uom.label('item_unit')).where(item_cost_visibility_predicate(user))
     if allocation_ids is not None:stmt=stmt.where(InventoryReceiptLocation.id.in_([])) if not allocation_ids else stmt.where(stmt.selected_columns.allocation_id.in_(allocation_ids))
     return stmt
 
@@ -442,6 +412,8 @@ def source_data(user,payload):
     authorize(user,'customer_delivery')
     selections={(str(row.get('kind') or '').upper(),str(row.get('id'))):row
         for row in _rows(payload.get('sources'),'Source documents')}
+    if len(selections)!=len(payload['sources']):
+        raise CustomerDeliveryError('A source document was selected twice.')
     documents,rows=_load_sources(user,list(selections.values()))
     from .preparation_context import resolve_source_context,preparation_method_metadata
     context,related,resolved=resolve_source_context(user,payload,documents)
@@ -455,6 +427,14 @@ def source_data(user,payload):
     relevant=[r for r in rows.values() if r['requested_qty']>0 and (not context['bookings'] or r['operations_line_id'] in {b.operations_entry_id for b in context['bookings']})]
     if not relevant:raise CustomerDeliveryError('These documents contain no pending booked PO line.')
     _assert_context_sources(context,relevant)
+    if len(documents)>1:
+        from .batch_sources import compatible, label
+        eligible={(r['kind'],r['document_id']) for r in relevant}
+        for k,doc in documents.items():
+            if k not in eligible:
+                ref=doc.invoice_number if k[0]=='INVOICE' else doc.note_ref
+                raise CustomerDeliveryError(f'{ref} has no eligible line for this booking. Review the selected documents.')
+        compatible(relevant)
     customers={r['customer_key'] for r in relevant}
     if len(customers)!=1:raise CustomerDeliveryError('Select source documents for the same customer / facility.')
     destination=_shared_destination(relevant)
@@ -630,8 +610,10 @@ def stock_data(user,payload):
         if wid:values=[r for r in values if r['warehouse_id']==wid]
         total=len(values);pages=max(1,(total+14)//15);page=min(pages,max(1,integer(payload.get('page',1),'Page')));values=values[(page-1)*15:page*15]
         return {'ok':True,'rows':values,'items':values,'total':total,'pages':pages,'page':page,'warehouses':warehouses}
-    stmt=_stock_rows(user,context)
-    if method=='ORIGINAL':stmt=stmt.where(Item.id.in_([r['item_id'] for r in chosen]))
+    stmt=_stock_rows(user,context,item_ids=sorted({r['item_id'] for r in chosen}) if method=='ORIGINAL' else None)
+    if method=='ORIGINAL':
+        stmt=stmt.where(Item.id.in_([r['item_id'] for r in chosen]),
+            func.coalesce(InventoryReceipt.stock_uom,Item.stock_uom,'H87')==func.coalesce(Item.stock_uom,'H87'))
     search=_text(payload.get('q'),'Search',180)
     if search:
         escaped=search.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
@@ -707,9 +689,12 @@ def _booking_plans(user,context,source_rows,*,auto_only=False,arrangements=()):
 
 
 def source_candidates(user,payload):
-    """An explicit exact-number header lookup shared by all entry points."""
+    """Keep exact lookup for existing flows and page the customer picker separately."""
     from .document_lookup import document_candidates
     authorize(user,'customer_delivery')
+    if payload.get('picker')=='multi':
+        from .batch_sources import candidates
+        return candidates(user,str(payload.get('kind') or 'INVOICE').upper(),payload.get('q'),payload.get('page'))
     return document_candidates(user,str(payload.get('kind') or 'INVOICE').upper(),payload.get('q'))
 
 
@@ -745,7 +730,7 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
     # reads only permanent source links and never chooses a same-PO booking.
     inferred_context=not any(payload.get(key) for key in ('booking_header_id','request_id','holding_id'))
     if inferred_context:
-        initial_documents,_=_load_sources(user,list(selections.values()))
+        initial_documents,initial_rows=_load_sources(user,list(selections.values()))
         from .preparation_context import resolve_source_context
         _,_,payload=resolve_source_context(user,payload,initial_documents,require_selection=True)
     initial_connections=connected_booking_sources(user,payload) if payload.get('booking_header_id') or payload.get('request_id') else []
@@ -774,7 +759,10 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
     if payload.get('request_id'):
         from SIERRA_HEALTHCARE.app.modules.delivery_requests.models import DeliveryRequestLine
         ops+=list(db.session.scalars(select(DeliveryRequestLine.operations_entry_id).where(DeliveryRequestLine.delivery_request_id==integer(payload['request_id'],'Delivery Request ID'),DeliveryRequestLine.operations_entry_id.is_not(None))))
-    documents,rows=_load_sources(user,list(selections.values()),lock=lock,extra_line_ids=ops)
+    if inferred_context and not lock and not initial_connections:
+        documents,rows=initial_documents,initial_rows
+    else:
+        documents,rows=_load_sources(user,list(selections.values()),lock=lock,extra_line_ids=ops)
     context=_context(user,payload,lock=lock,holding_internal=physical_override is not None)
     if lock and inferred_context:
         # Source/document locks serialize cancellation and amendment. A newly
@@ -810,7 +798,9 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
     elif context.get('holding'):
         stock={int(r['allocation_id']):r for r in context['holding']['stock_rows'] if int(r['allocation_id']) in stock_ids}
     else:stock={int(r['allocation_id']):r for r in db.session.execute(_stock_rows(user,context,stock_ids)).mappings()}
-    if len(stock)!=len(stock_ids):raise CustomerDeliveryError('A selected stock position is unavailable or outside your authorized scope.')
+    if len(stock)!=len(stock_ids):
+        missing=next(i for i in stock_ids if i not in stock)
+        raise CustomerDeliveryError(f'Stock position {missing} is unavailable or outside your current access. Review the selected batches.')
     selected_coverage=defaultdict(int);selected_stock=defaultdict(int);groups=[];customers=set()
     chosen_method=str(payload.get('delivery_method') or '').upper()
     if chosen_method and chosen_method not in ('ORIGINAL','REPLACEMENT'):
@@ -826,16 +816,30 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
             key=f'{kind}:{did}:{lid}';source=rows.get(key)
             if source is None or key in seen:raise CustomerDeliveryError('Source lines must belong to the selected document and appear once per group.')
             if source['requested_qty']<=0:raise CustomerDeliveryError('A cancelled source line cannot authorize another physical delivery.')
+            if entry.get('uom_key') and entry['uom_key']!=(source['line'].item.stock_uom or 'H87'):
+                raise CustomerDeliveryError(f"{source['line'].line_ref} · Stock unit changed. Review the source again.")
+            if entry.get('reviewed_outstanding') is not None and str(entry['reviewed_outstanding'])!=str(source['outstanding_qty']):
+                from .batch_sources import label
+                raise CustomerDeliveryError(f"{label(source)} · {source['line'].line_ref} changed. Review its outstanding quantity.")
             seen.add(key);quantity=integer(entry.get('qty',entry.get('covered_qty')),'Covered quantity',allow_zero=True)
             selected_coverage[key]+=quantity;customers.add(source['customer_key']);coverage.append({'source':source,'qty':quantity})
-            if selected_coverage[key]>source['outstanding_qty']:raise CustomerDeliveryError('A source line no longer has enough outstanding quantity. Refresh this delivery.')
+            if selected_coverage[key]>source['outstanding_qty']:raise CustomerDeliveryError(f"{source['line'].line_ref} · This line no longer has enough outstanding quantity. Refresh this delivery.")
         _assert_context_sources(context,[c['source'] for c in coverage])
         physical=[];seen_stock=set()
         for entry in raw['stock']:
             identity=integer(entry['allocation_id'],'Stock position');qty=integer(entry.get('qty',entry.get('quantity')),'Physical quantity')
             if identity in seen_stock:raise CustomerDeliveryError('Combine repeated stock positions within the same group.')
-            seen_stock.add(identity);selected_stock[identity]+=qty;physical.append({'allocation_id':identity,'qty':qty,'stock':stock[identity]})
-            if selected_stock[identity]>int(stock[identity]['available_qty']):raise CustomerDeliveryError('Selected physical stock exceeds the current available quantity.')
+            current=stock[identity]
+            review=entry.get('reviewed_position')
+            if review is not None:
+                live=_public_stock(current)
+                if not isinstance(review,dict) or any(str(review.get(k,''))!=str(live.get(k) or '')
+                        for k in ('inventory_id','location_id','item_id','batch','mfg_date','exp_date','available_qty')):
+                    raise CustomerDeliveryError(f"{current['item_code']} · batch {current['batch']} changed. Review the location and available quantity.")
+            seen_stock.add(identity);selected_stock[identity]+=qty
+            physical.append({'allocation_id':identity,'qty':qty,'stock':current,'reviewed':review is not None})
+            if selected_stock[identity]>int(stock[identity]['available_qty']):
+                raise CustomerDeliveryError(f"{stock[identity]['item_code']} · batch {stock[identity]['batch']} exceeds current availability. Review stock.")
         reason=_text(raw.get('reason'),'Replacement reason',4000)
         arrangement=None
         if raw.get('arrangement_id'):
@@ -858,7 +862,11 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
         if method=='ORIGINAL':
             required=defaultdict(int);actual=defaultdict(int)
             for c in coverage:required[c['source']['item_id']]+=c['qty']
-            for p in physical:actual[int(p['stock']['item_id'])]+=p['qty']
+            for p in physical:
+                position=p['stock']
+                if position.get('receipt_unit') and position['receipt_unit']!=(position.get('item_unit') or 'H87'):
+                    raise CustomerDeliveryError(f"{position['item_code']} · Incompatible receipt stock unit. Review the batch.")
+                actual[int(position['item_id'])]+=p['qty']
             if dict(required)!=dict(actual):raise CustomerDeliveryError('Original delivery requires exact original item quantities equal to source coverage.')
         elif not reason:raise CustomerDeliveryError('Explain the authorized Replacement delivery.')
         note_documents={c['source']['document_id'] for c in coverage if c['source']['kind']=='DELIVERY_NOTE'}
@@ -867,6 +875,9 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
         groups.append({'method':method,'coverage':coverage,'physical':physical,'reason':reason,'arrangement':arrangement,
             'booking_id':integer(raw['booking_id'],'Booking') if raw.get('booking_id') else None,
             'offer_line_id':integer(raw['offer_line_id'],'Accepted response line') if raw.get('offer_line_id') else None})
+    if len(documents)>1:
+        from .batch_sources import compatible
+        compatible([c['source'] for group in groups for c in group['coverage']])
     if len(customers)!=1:raise CustomerDeliveryError('A customer transfer must contain documents for the same customer / facility.')
     raw_date=payload.get('transfer_date') or payload.get('delivery_date')
     timing=payload.get('delivery_timing') or {}
@@ -1022,10 +1033,12 @@ def _validate_booking_groups(user,context,groups):
 def _touch_notes(user,note_ids,action,before=None,after=None,reason=None):
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.models import DeliveryNote
     from SIERRA_HEALTHCARE.app.modules.delivery_notes.services import history
-    for identity in sorted(set(note_ids)):
+    keys=sorted(set(note_ids))
+    references=reserve_serial_references('DNH',len(keys))
+    for identity,reference in zip(keys,references):
         note=db.session.get(DeliveryNote,int(identity));old=int(note.version)
         note.version=old+1;note.updated_at=utcnow();note.updated_by=user.id
-        history(note,user,action,before or {'version':old},after or {'version':note.version},reason)
+        history(note,user,action,before or {'version':old},after or {'version':note.version},reason,history_ref=reference)
 
 
 def _record_delivery(user,transfer,groups,context):
@@ -1042,28 +1055,33 @@ def _record_delivery(user,transfer,groups,context):
             remarks=group['reason'],created_by=user.id)
         db.session.add(shipment);db.session.flush();created.append(shipment)
         allocations=defaultdict(list)
-        for entry in group['coverage']:
+        references=reserve_serial_references('DCV',len(group['coverage']))
+        for entry,reference in zip(group['coverage'],references):
             source=entry['source'];is_invoice=source['kind']=='INVOICE'
-            coverage=DeliveryCoverage(coverage_ref=next_serial_reference('DCV'),shipment_id=shipment.id,
+            coverage=DeliveryCoverage(coverage_ref=reference,shipment_id=shipment.id,
                 invoice_line_id=source['line_id'] if is_invoice else None,delivery_note_line_id=None if is_invoice else source['line_id'],covered_qty=entry['qty'])
-            db.session.add(coverage);db.session.flush()
+            db.session.add(coverage)
             allocations[source['item_id']].append([coverage,entry['qty'],None if is_invoice else source['document_id']])
             (touched_invoices if is_invoice else touched_notes).add(source['document_id'])
+        db.session.flush()  # obtain all coverage identities together
         note_ids={entry['source']['document_id'] for entry in group['coverage'] if entry['source']['kind']=='DELIVERY_NOTE'}
+        splits=[]
         for entry in group['physical']:
             line=physical_by_source[entry['allocation_id']]
             if group['method']=='REPLACEMENT':
-                db.session.add(DeliveryPhysical(physical_ref=next_serial_reference('DPH'),shipment_id=shipment.id,
-                    transfer_out_line_id=line.id,physical_qty=entry['qty'],delivery_note_id=next(iter(note_ids)) if note_ids else None))
+                splits.append((line.id,entry['qty'],None,next(iter(note_ids),None)))
             else:
                 remaining=entry['qty']
                 for pair in allocations[int(line.item_id)]:
                     quantity=min(remaining,pair[1])
                     if quantity:
-                        db.session.add(DeliveryPhysical(physical_ref=next_serial_reference('DPH'),shipment_id=shipment.id,
-                            transfer_out_line_id=line.id,physical_qty=quantity,original_coverage_id=pair[0].id,delivery_note_id=pair[2]))
+                        splits.append((line.id,quantity,pair[0].id,pair[2]))
                         pair[1]-=quantity;remaining-=quantity
                 if remaining:raise CustomerDeliveryError('The original physical pool could not be assigned to exact source lines.')
+        refs=reserve_serial_references('DPH',len(splits))
+        db.session.add_all(DeliveryPhysical(physical_ref=ref,shipment_id=shipment.id,
+            transfer_out_line_id=lid,physical_qty=amount,original_coverage_id=cid,delivery_note_id=nid)
+            for ref,(lid,amount,cid,nid) in zip(refs,splits))
     transfer.replacement_mode=any(g['method']=='REPLACEMENT' for g in groups)
     for identity in touched_invoices:
         invoice=db.session.get(Invoice,identity);invoice.workflow_version+=1;invoice.updated_by_user_id=user.id;invoice.updated_at=utcnow()
@@ -1098,9 +1116,8 @@ def confirm_delivery(user,payload,commit=False,_holding_sources=None,_physical_l
         return confirm_customer_holding(user,payload,commit=commit)
     action,replay=begin_action(user,'customer_delivery_confirm',payload)
     if replay:
-        for group in payload.get('groups',[]):
-            for source in group.get('coverage',[]):
-                _load_sources(user,[{'kind':source['kind'],'id':source['document_id']}])
+        sources={(s['kind'],s['document_id']) for group in payload.get('groups',[]) for s in group.get('coverage',[])}
+        _load_sources(user,[{'kind':k,'id':pk} for k,pk in sorted(sources)])
         return dict(action.result)
     prepared=_prepare_delivery(user,payload,lock=True,physical_override=_physical_lines)
     if _physical_lines is not None and prepared['stock']!={int(i):int(q) for i,q in _physical_lines.items()}:

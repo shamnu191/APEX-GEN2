@@ -59,6 +59,10 @@ def adjustment_changed(session, adjustment):
 
 
 def signal_cancelled_request(session, request_id):
+    signal_closed_request(session, request_id)
+
+
+def signal_closed_request(session, request_id):
     """The existing trigger alerts the requester and last responder. Include
     prior reviewers before the action projection removes them. PostgreSQL
     coalesces identical hints in the same transaction and drops them on abort.

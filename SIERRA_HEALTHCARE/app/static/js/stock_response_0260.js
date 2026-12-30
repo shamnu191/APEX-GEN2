@@ -276,11 +276,27 @@
     if (state.planning === 'group' && cfg.group_allowed && selectedLines().length >= 2) return '';
     return cfg.group_allowed && selectedLines().length >= 2 ? 'Choose Group by Group or Item by Item to continue.' : 'Choose Item by Item to continue.';
   }
+  // Pool only ordinary original-item picks. Keep the full source array
+  // on each plan so returns and coverage remain tied to the individual lines.
+  function originalPicks(){
+    if(!directMode||cfg.delivery_method!=='ORIGINAL'||cfg.preparation_groups?.length||
+        cfg.booking_header_id||cfg.request_id||cfg.holding_id)return null;
+    const groups=new Map();
+    for(const line of selectedLines()){
+      const id=line.item_id+'/'+line.uom_key;
+      if(!groups.has(id))groups.set(id,[]);
+      groups.get(id).push(line);
+    }
+    return [...groups.values()];
+  }
+  const pickKey=lines=>lines?.length>1?'pick:'+lines.map(l=>l.key).join('|'):lines?.[0]?.key||'';
   function targetLines() {
+    const groups=originalPicks();if(groups)return groups[state.index]||[];
     if(directMode && cfg.preparation_groups?.length){const keys=cfg.preparation_groups[state.index]?.originals.map(row=>String(row.key))||[];return selectedLines().filter(line=>keys.includes(line.key));}
     const lines = selectedLines(); return state.planning === 'group' ? lines : (lines[state.index] ? [lines[state.index]] : []); }
-  function activeKey() { if(directMode && cfg.preparation_groups?.length)return cfg.preparation_groups[state.index]?.key||'';const lines = targetLines(); return state.planning === 'group' ? `group:${lines.map(line => line.key).join('|')}` : (lines[0]?.key || ''); }
+  function activeKey() { const picks=originalPicks();if(picks)return pickKey(picks[state.index]); if(directMode && cfg.preparation_groups?.length)return cfg.preparation_groups[state.index]?.key||'';const lines = targetLines(); return state.planning === 'group' ? `group:${lines.map(line => line.key).join('|')}` : (lines[0]?.key || ''); }
   function expectedKeys() {
+    const picks=originalPicks();if(picks)return picks.map(pickKey);
     if(directMode && cfg.preparation_groups?.length)return cfg.preparation_groups.map(plan=>plan.key);
     const lines = selectedLines();
     return state.planning === 'group' ? (lines.length ? [`group:${lines.map(line=>line.key).join('|')}`] : []) : lines.map(line=>line.key);
@@ -725,6 +741,8 @@
       if(approved.physical_required_qty&&cov.actual>num(approved.physical_required_qty))errors.push(`The approved physical quantity is ${fmt(approved.physical_required_qty)}. Add only its missing allocation.`);
       else if(approved.physical_required_qty&&!approved.allow_partial&&complete&&cov.actual!==num(approved.physical_required_qty))errors.push(`Complete the approved physical quantity of ${fmt(approved.physical_required_qty)} before continuing.`);
     }
+    if(complete&&originalPicks()&&targetLines().length>1&&cov.actual!==cov.target)
+      errors.push('Pick the combined total or go back and change the included source quantities.');
     if (cov.overflow) errors.push(directMode?'Original stock quantity exceeds the applicable outstanding original quantity.':'Original stock quantity exceeds Requested Qty, Qty to Cover or eligible PO Remaining Qty.');
     if (state.method === 'original' && cov.alternative > 0n) errors.push('Original supply can contain only the selected original item IDs.');
     if (cov.needsDeclaration && !cov.declaredValid) errors.push('Covered Qty must be a positive whole number for each selected item, at least the supplied original quantity and no greater than Qty to Cover.');
@@ -734,6 +752,10 @@
   }
   function targetHeader() {
     const lines = targetLines();
+    if(originalPicks()&&lines.length){
+      const first=lines[0],total=sum(lines.map(l=>String(target(l))));
+      return `<div id="srTarget-${idFor(first.key)}" class="sr-target"><div class="sr-target-name"><small>Item ${state.index+1} of ${expectedKeys().length}</small><strong>${esc(first.item_code)} · ${esc(first.item_name)}</strong><small>${lines.map(l=>esc(l.document_number)+' · '+esc(l.line_ref)+' ('+fmt(target(l))+')').join(' / ')}</small></div><div class="sr-target-total"><small>Total Qty to Transfer</small><strong>${fmt(total)} ${esc(first.uom)}</strong></div></div>`;
+    }
     if (state.planning === 'group' || lines.length > 1) {
       const rows = lines.map(line => `<tr data-line-key="${keyAttr(line.key)}">${td('po_line',esc(line.po_line || '—'),'sr-mono')}${td('item',itemName(line),'sr-item')}${td('requested',fmt(line.requested_qty),'sr-number')}${td('remaining',remainingCell(line),'sr-number')}${td('cover',fmt(target(line)),'sr-number')}</tr>`).join('');
       return `<div id="srGroup-${idFor(activeKey())}" class="sr-group-card"><div class="sr-section-title"><h3>Selected Group</h3><span class="sr-count">${lines.length} requested items</span></div>${table('group_items',rows,'sr-group-table','Requested items in this group')}</div>`;
@@ -948,11 +970,12 @@
       originals.forEach(line => planned.add(line.key));
       const products = groupProducts(plan.stocks), group = originals.length > 1;
       const count = Math.max(originals.length,products.length,1);
-      if (group) markup += `<tr class="sr-group-label" data-plan-key="${keyAttr(plan.key)}"><td colspan="7">Shared Group · Proposed stock covers this group collectively. Requested and proposed items are independent lists.</td></tr>`;
+      if(group&&originalPicks())markup+=`<tr class="sr-group-label" data-plan-key="${keyAttr(plan.key)}"><td colspan="7">${esc(originals[0].item_code)} · Total Qty to Transfer ${fmt(sum(originals.map(o=>o.covered_qty)))} ${esc(originals[0].uom)}</td></tr>`;
+      else if (group) markup += `<tr class="sr-group-label" data-plan-key="${keyAttr(plan.key)}"><td colspan="7">Shared Group · Proposed stock covers this group collectively. Requested and proposed items are independent lists.</td></tr>`;
       for (let i=0;i<count;i+=1) {
         const line = group ? originals[i] : originals[0], product = products[i];
         const rowspan = !group && count > 1 ? ` rowspan="${count}"` : '';
-        const requested = line ? `${itemName(line)}${!privateRequest() && line.po_line ? `<small>PO Line ${esc(line.po_line)}</small>` : ''}${plan.method === 'unable' ? `<div class="sr-reason">Unable to Deliver · ${esc(plan.reason)}</div>` : ''}` : '';
+        const requested = line ? `${itemName(line)}${directMode&&line.document_number?`<small>${esc(line.document_number)} · ${esc(line.line_ref)}</small>`:''}${!privateRequest() && line.po_line ? `<small>PO Line ${esc(line.po_line)}</small>` : ''}${plan.method === 'unable' ? `<div class="sr-reason">Unable to Deliver · ${esc(plan.reason)}</div>` : ''}` : '';
         const edit = i === 0 ? td('action',plan.locked ? '<span class="sr-inline-note">Booked stock</span>' : button('edit-plan','Edit','quiet',`class="sr-button-small" data-plan-key="${keyAttr(plan.key)}" aria-label="Edit ${group ? 'shared group' : esc(line?.item_name)}"${state.editReturn ? ' disabled' : ''}`),'',count > 1 ? ` rowspan="${count}"` : '') : '';
         markup += `<tr class="${i===0 ? 'sr-plan-start' : ''}" data-plan-key="${keyAttr(plan.key)}"${line ? ` data-review-line="${keyAttr(line.key)}"` : ''}>${group || i===0 ? td('requested_item',requested,'sr-item',rowspan) + td('requested_qty',line ? fmt(line.requested_qty) : '','sr-number',rowspan) : ''}${td('proposed_items',product ? `<strong>${esc(product.item_name || product.item_code || 'Item')}</strong>` : (i===0 ? '—' : ''),'sr-item')}${td('actual_qty',product ? fmt(product.quantity) : (i===0 ? '0' : ''),'sr-number')}${group || i===0 ? td('covered_qty',line ? fmt(line.covered_qty) : '','sr-number',rowspan) : ''}${td('batch_details',product ? batchDetails(product,plan.key,context) : (i===0 ? '—' : ''))}${edit}</tr>`;
       }
@@ -1389,8 +1412,12 @@
         reason:plan.reason||cfg.additional_reason||'',booking_id:plan.booking_id||null,offer_line_id:plan.offer_line_id||null,booking_line_ids:plan.booking_line_ids||[],
         coverage:plan.originals.map(original=>{const line=cfg.lines.find(row=>row.key===original.key);return {
           kind:line.source_kind||line.kind,document_id:String(line.document_id||line.source_id),
-          line_id:String(line.line_id||line.id),qty:String(original.covered_qty)};}),
-        stock:plan.stocks.map(stock=>({allocation_id:String(stock.allocation_id),qty:String(stock.quantity)}))}))};
+          line_id:String(line.line_id||line.id),qty:String(original.covered_qty),
+          ...(originalPicks()?{reviewed_outstanding:String(line.outstanding_qty),uom_key:line.uom_key}:{})};}),
+        stock:plan.stocks.map(stock=>({allocation_id:String(stock.allocation_id),qty:String(stock.quantity),
+          ...(originalPicks()?{reviewed_position:{available_qty:String(stock.available_qty),
+            inventory_id:String(stock.inventory_id),location_id:String(stock.location_id),item_id:String(stock.item_id),
+            batch:stock.batch,mfg_date:stock.mfg_date,exp_date:stock.exp_date}}:{})}))}))};
   }
   function beginDirect(data, choices = {}) {
     if(!directMode)return;

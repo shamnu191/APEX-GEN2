@@ -38,7 +38,7 @@
   {% elif proposed and proposed.suggestion_only %}<small class="cell-secondary">No allocated batches</small>{% else %}<span class="cell-secondary">—</span>{% endif %}
 {%- endmacro %}
 {% macro empty_proposal(group) -%}
-<span class="cell-secondary">{{ 'Warehouse rejected this request.' if delivery_request.status == 'REJECTED_BY_WAREHOUSE' else 'Unable to Supply' if group.status == 'Unable to Supply' else 'Proposal outside your authorized scope' if group.partial_scope else 'No stock proposed' if response_visible else 'Awaiting Warehouse Response' }}</span>
+<span class="cell-secondary">{{ 'Delivered' if delivery_request.status == 'DELIVERED' else 'Warehouse rejected this request.' if delivery_request.status == 'REJECTED_BY_WAREHOUSE' else 'Unable to Supply' if group.status == 'Unable to Supply' else 'Proposal outside your authorized scope' if group.partial_scope else 'No stock proposed' if response_visible else 'Awaiting Warehouse Response' }}</span>
 {%- endmacro %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_comparison_0195.css') }}?v=0195">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/delivery_comparison_0196.css') }}?v=0196">

@@ -276,8 +276,10 @@ def snapshot(user,workspace):
                 allowed.append(approval.warehouse_approved_predicate())
             if allowed:
                 scope = approval.full_request_scope_predicate(user)
-                payload['cancelled_requests'] = [str(key) for key in ctx.db.session.scalars(
-                    select(D.id).where(D.id.in_(delivery_ids), D.status=='CANCELLED', scope, or_(*allowed)))]
+                for key, state in ctx.db.session.execute(select(D.id, D.status).where(
+                        D.id.in_(delivery_ids), D.status.in_(('CANCELLED','DELIVERED')), scope, or_(*allowed))):
+                    bucket = 'delivered_requests' if state=='DELIVERED' else 'cancelled_requests'
+                    payload.setdefault(bucket, []).append(str(key))
         if tasks:
             payload['changed_tasks'] = sorted(tasks)
         if samples and workspace=='healthcare' and os.getenv('APEX_ROLLOUT_STAGE','').lower()!='bridge':

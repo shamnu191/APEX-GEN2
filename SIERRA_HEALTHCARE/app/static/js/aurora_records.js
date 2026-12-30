@@ -794,3 +794,56 @@
   function init(){if(window.ApexListVisit?.replacing)return;requestItems();document.querySelectorAll('[data-ar-config]').forEach(node=>{try{setup(parseExactJSON(node.textContent));}catch(error){console.error('Record workspace:',error);}});detailNavigation();}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
 })();
+
+/* Manual completion uses the same committed change channel as other Warehouse actions.
+   A projecting list must refresh its membership, not just repaint a badge. */
+(() => {
+  const register=Array.from(document.querySelectorAll('[data-ar-config]')).some(node=>{
+    try{const c=JSON.parse(node.textContent);return c.kind==='requests'&&['Warehouse','Operations'].includes(c.module);}
+    catch{return false;}
+  });
+  if(!register&&!document.querySelector('[data-requester-view], [data-drq-request-id], .ar-detail-page[data-request-id]'))return;
+  const refreshed=new Set();
+  let queueRefresh;
+  function refreshQueue(){
+    if(queueRefresh)clearTimeout(queueRefresh);
+    queueRefresh=setTimeout(()=>{
+      queueRefresh=null;
+      // The normal results adapter keeps the current filters, selection, scroll
+      // and its own retry UI. A delivery may enter an empty Delivered register.
+      if(window.ApexResults?.supports())void window.ApexResults.refresh(location.href,{historyMode:'none',cardsOnly:true});
+    },40);
+  }
+  document.addEventListener('apex:manual-delivery',async ({detail})=>{
+    const id=String(detail.request_id);
+    if(!/^[0-9]+$/.test(id)||refreshed.has(id))return;
+    const row=document.querySelector('tr[data-drq-request-id="'+id+'"]');
+    const selector='[data-requester-view="'+id+'"], .ar-detail-page[data-request-id="'+id+'"]';
+    const view=document.querySelector(selector);
+    if(!row&&!view&&!register)return;
+    refreshed.add(id);
+    document.dispatchEvent(new CustomEvent('apex:delivery-request-changed',{detail:{id}}));
+    const target=view||row;
+    if(!target){refreshQueue();return;}
+    target.querySelectorAll('[data-delivery-start],[data-delivery-cancel],[data-drq-reject-trigger],a[href*="/prepare"],.request-cancel-section').forEach(n=>n.remove());
+    target.querySelectorAll('[data-delivery-status]').forEach(n=>window.ApexDeliveryStatus0208?.apply(n,{status:'DELIVERED'},'Delivered'));
+    try{
+      if(row||register){refreshQueue();return;}
+      const res=await fetch(location.href,{cache:'no-store',credentials:'same-origin',redirect:'error',erpSkipLoading:true});
+      if(!res.ok)throw Error();
+      const fresh=new DOMParser().parseFromString(await res.text(),'text/html').querySelector(selector);
+      if(!fresh?.querySelector('[id^="warehouseConfirmation-"]'))throw Error();
+      if(!view.isConnected)return;
+      for(const node of fresh.querySelectorAll('details[id]'))node.open=!!view.querySelector('#'+CSS.escape(node.id))?.open;
+      fresh.querySelectorAll('script').forEach(n=>n.remove());
+      const x=scrollX,y=scrollY;
+      view.replaceWith(fresh);window.scrollTo(x,y);
+    }catch{
+      refreshed.delete(id);
+      const b=document.createElement('button');
+      b.className='btn btn-secondary';b.textContent='Delivered · Retry refresh';b.type='button';
+      b.onclick=()=>{b.remove();document.dispatchEvent(new CustomEvent('apex:manual-delivery',{detail}));};
+      target.prepend(b);
+    }
+  });
+})();

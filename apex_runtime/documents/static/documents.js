@@ -140,7 +140,7 @@
           group.base=x.id;group.path=x.path;refresh();
         }),'ds-choose ds-grow');
         body.append(row(el('strong','','Base folder'),base),
-          el('p','',group.code==='tasks'?'Each task accepts multiple optional files. Stored names start with the task reference.':'Each option accepts one file per record. Requirements apply to new records from the time you enable them.'));
+          el('p','',group.code==='delivery_notes'?'One optional proof per fully delivered note.':group.code==='tasks'?'Each task accepts multiple optional files. Stored names start with the task reference.':'Each option accepts one file per record. Requirements apply to new records from the time you enable them.'));
         for(const f of group.fields){
           const head=row(el('h3','ds-grow',f.label));
           body.append(head);
@@ -157,7 +157,7 @@
             const heading=row(name,tag(t.folder?'Configured':'Not configured',!t.folder),
               check('Enabled',t.enabled,v=>{t.enabled=v;if(!v)p.required=false;refresh()}),
               check('Required',t.enabled&&p.required,v=>p.required=t.enabled&&v));
-            heading.querySelectorAll('input[type=checkbox]')[1].disabled=!t.enabled || group.code==='tasks';
+            heading.querySelectorAll('input[type=checkbox]')[1].disabled=!t.enabled || ['tasks','delivery_notes'].includes(group.code);
             panel.append(el('small','','Applies to '+(t.governs||group.action)));
             if(!t.id)heading.append(btn('Discard',()=>{f.items.splice(f.items.indexOf(t),1);refresh();}));
             const destination=btn(t.path||'Choose destination',()=>choose(group,t,x=>{
@@ -168,7 +168,7 @@
             if(t.folder)target.append(btn('Clear mapping',()=>{t.folder=null;t.path=null;refresh();}));
             const policy=el('details'),grid=el('div','ds-grid'),exts=row();
             grid.append(field('Display order',t.order,v=>t.order=v),field('Limit (MB)',p.limit,v=>p.limit=v),
-              group.code==='tasks'?el('small','','Stored filename · Task reference - original filename'):field('Stored filename',p.naming,v=>p.naming=v,{reference_type:'Reference + type',reference:'Reference',
+              group.code==='delivery_notes'?el('small','','Stored filename · Note reference-Proof'):group.code==='tasks'?el('small','','Stored filename · Task reference - original filename'):field('Stored filename',p.naming,v=>p.naming=v,{reference_type:'Reference + type',reference:'Reference',
                 reference_type_date:'Reference + type + date',original:'Original filename'}));
             for(const [ext,mime] of Object.entries(data.formats)){
               const c=check(ext.toUpperCase(),p.formats.includes(ext),v=>{

@@ -500,6 +500,22 @@ def confirm_transfer_out(
             _load_and_lock_sources(parsed, transfer_date=transfer_date_value, allow_expired=special_destination, _holding_sources=_holding_sources,
                 _booked_sources=dict(parsed) if _customer_delivery is not None and (_customer_delivery.context.get("bookings") or _customer_delivery.context.get("request")) else None)
         )
+        if _customer_delivery is not None:
+            # Recheck the reviewed positions after acquiring canonical inventory
+            # locks. A concurrent issue may leave enough stock but change the review.
+            reviewed = {p['allocation_id']:p['stock'] for group in _customer_delivery.groups
+                        for p in group['physical'] if p.get('reviewed')}
+            for line in normalized:
+                position = line.stock_source
+                prior = reviewed.get(position.id)
+                if prior is None:
+                    continue
+                receipt = position.receipt
+                if (line.available_before != int(prior['available_qty'])
+                        or receipt.id != int(prior['inventory_id']) or position.location_id != int(prior['location_id'])
+                        or receipt.item_id != int(prior['item_id']) or receipt.batch != prior['batch']
+                        or receipt.mfg_date != prior['mfg_date'] or receipt.exp_date != prior['exp_date']):
+                    raise TransferOutValidationError(f"{prior['item_code']} · batch {prior['batch']} changed. Review the selected stock.")
         claim = verification.check(claim, _customer_delivery, normalized, destination_name_clean or destination_type_clean, transfer_date_value)
         confirmed_total = sum(int(row.quantity) for row in normalized)
         if invoice_source:

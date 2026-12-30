@@ -234,6 +234,9 @@ def configure(actor,params):
             required(v.get('field') in generic,'New types require a generic Attachments field.',400)
             new.append(v)
         v['policy']=policy(v.get('policy'), actor.workspace=='life')
+        if code=='delivery_notes':
+            required(not v['policy']['required'], 'Delivery Note Proof is optional after delivery.',400)
+            v['policy']['naming']='reference_type'
         if code=='tasks':
             required(not v['policy']['required'], 'Task attachments must remain optional.',400)
             v['policy']['naming']='original'

@@ -51,7 +51,7 @@ REQUEST_TYPE_LABELS = {
 }
 
 DELIVERY_REQUEST_TERMINAL_STATUSES = frozenset({
-    "COMPLETED", DELIVERY_REQUEST_REJECTED, DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE,
+    "DELIVERED", "COMPLETED", DELIVERY_REQUEST_REJECTED, DELIVERY_REQUEST_REJECTED_BY_WAREHOUSE,
     "CANCELLED", "RELEASED", "CLOSED", DELIVERY_REQUEST_EXPIRED, DELIVERY_REQUEST_UNABLE_TO_SUPPLY,
     DELIVERY_REQUEST_REVIEW, DELIVERY_REQUEST_NOT_DELIVERED,
 })
@@ -61,6 +61,7 @@ DELIVERY_REQUEST_STATUS_LABELS = {
     'ASN_RESPONDED': 'ASN Response',
     'ASN_DIRECT_SENT': 'Direct Delivery Requested',
     'ASN_DECLINED': 'ASN Request Rejected',
+    "DELIVERED": "Delivered",
     "COMPLETED": "Delivered",
     DELIVERY_REQUEST_PENDING_APPROVAL: "Pending Delivery Request Approval",
     DELIVERY_REQUEST_RETURNED: "Returned for Edit",
@@ -188,6 +189,21 @@ class CeliacRequestPOLine(db.Model):
     item_id = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
 
 
+class WarehouseDeliveryConfirmation(db.Model):
+    """A Warehouse reply, independent of inventory and billing."""
+    __tablename__ = 'warehouse_delivery_confirmations'
+    __table_args__ = (UniqueConstraint('request_id', 'workflow_cycle'),)
+    id = mapped_column(BigInteger, Identity(), primary_key=True)
+    request_id = mapped_column(BigInteger, ForeignKey('delivery_requests.id'), nullable=False)
+    workflow_cycle = mapped_column(BigInteger, nullable=False)
+    actor_id = mapped_column(BigInteger, ForeignKey('users.id'), nullable=False)
+    actor = relationship("User", lazy="joined")
+    confirmed_at = mapped_column(DateTime(timezone=True), nullable=False)
+    invoice_number = mapped_column(Text)
+    delivery_date = mapped_column(Date)
+    remarks = mapped_column(Text)
+
+
 class DeliveryRequest(db.Model):
     """Normalized warehouse-delivery request.
 
@@ -198,6 +214,13 @@ class DeliveryRequest(db.Model):
     """
 
     __tablename__ = "delivery_requests"
+
+    @property
+    def warehouse_confirmation(self):
+        if self.status != 'DELIVERED':
+            return None
+        return db.session.scalar(db.select(WarehouseDeliveryConfirmation).filter_by(
+            request_id=self.id, workflow_cycle=self.workflow_cycle))
     __table_args__ = (
         UniqueConstraint("request_ref", name="uq_delivery_requests_ref"),
         CheckConstraint("workflow_cycle >= 1", name="ck_drq_workflow_cycle"),
