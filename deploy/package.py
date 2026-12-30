@@ -11,6 +11,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
     'docs/RELEASE_0387.md',
+    'docs/RELEASE_0390.md',
+    'SIERRA_HEALTHCARE/app/modules/delivery_requests/register_page.py',
     'docs/RELEASE_0389.md',
     'docs/RELEASE_0388.md',
     'SIERRA_HEALTHCARE/app/modules/asn_booking/clear_allocation.py',
@@ -429,9 +431,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0389_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0390_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0389_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0390_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

@@ -28,9 +28,10 @@ def queue_filters(args):
             'attention': args.get('attention') or ''}
 
 
-def queue_statement(user, filters):
+def queue_statement(user, filters, *, candidates_only=False):
     stmt = delivery_request_statement(user=user, include_details=False,
-        **{k: filters[k] for k in (*_TEXT, 'status', 'request_type')},
+        status='' if candidates_only else filters['status'],
+        **{k: filters[k] for k in (*_TEXT, 'request_type')},
         requested_date=date.fromisoformat(filters['requested_date']) if filters['requested_date'] else None,
         requested_date_to=date.fromisoformat(filters['requested_date_to']) if filters['requested_date_to'] else None,
         timezone_name=current_app.config['APP_TIMEZONE'])
@@ -38,7 +39,7 @@ def queue_statement(user, filters):
         from .attention import actionable_predicate
         stmt = stmt.where(actionable_predicate(user, 'warehouse'))
     from .stages import staged
-    return filter_requests(staged(stmt), user, filters)
+    return filter_requests(stmt if candidates_only else staged(stmt), user, filters)
 
 
 def queue_facets(user):

@@ -24,7 +24,7 @@ class RequestCard:
         return getattr(self.request, name)
 
 
-def request_card_rows(user, parents, *, warehouse=False):
+def request_card_rows(user, parents, *, warehouse=False, projected=False):
     """Same authorized line scope as the selected request view, batched by ID."""
     parents = list(parents)
     ids = [int(row.id) for row in parents]
@@ -81,17 +81,19 @@ def request_card_rows(user, parents, *, warehouse=False):
         for key, mapping in label_maps.items():
             mapping[pk] = row[key] or []
 
-    # All earlier stages have a direct status. Keep the full lifecycle expression
-    # in filters and detail reads. Resolve final delivery only for visible IDs.
-    from sqlalchemy.orm.attributes import set_committed_value
-    from .lifecycle import lifecycle_status_expression
-    final = [row.id for row in parents if row.status in ('ACCEPTED', 'COMPLETED')]
-    statuses = dict(db.session.execute(select(DeliveryRequest.id, lifecycle_status_expression())
-        .where(DeliveryRequest.id.in_(final))).all()) if final else {}
-    for row in parents:
-        set_committed_value(row, 'lifecycle_status', statuses.get(row.id, row.status))
+    # Only these two queues project their effective state with the page.
+    # The schedule is a separate caller and retains its own batched lookup.
+    if not projected:
+        from sqlalchemy.orm.attributes import set_committed_value
+        from .lifecycle import lifecycle_status_expression
+        final = [row.id for row in parents if row.status in ('ACCEPTED', 'COMPLETED')]
+        statuses = dict(db.session.execute(select(DeliveryRequest.id, lifecycle_status_expression())
+            .where(DeliveryRequest.id.in_(final))).all()) if final else {}
+        for row in parents:
+            set_committed_value(row, 'lifecycle_status', statuses.get(row.id, row.status))
 
-    legacy_ids = [row.id for row in parents if row.status == 'CANCELLED' and row.booking_header is None]
+    legacy_ids = [] if warehouse and projected else [
+        row.id for row in parents if row.status == 'CANCELLED' and row.booking_header is None]
     legacy = set(db.session.scalars(select(DeliveryRequestLine.delivery_request_id)
         .join(OperationsBooking, OperationsBooking.source_delivery_request_line_id == DeliveryRequestLine.id)
         .where(DeliveryRequestLine.delivery_request_id.in_(legacy_ids)).distinct())) if legacy_ids else set()

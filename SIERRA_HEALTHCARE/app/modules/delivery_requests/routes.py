@@ -774,15 +774,13 @@ def operations_requests():
         requester=filters["requester"],
         salesman=filters["salesman"],
         supervisor=filters["supervisor"],
-        status=filters["status"],
+        status=filters["status"] if "_choice" in request.args else "",
         request_type=filters["request_type"],
         requested_date=filters["requested_date_value"],
         requested_date_to=_requested_date_end(),
         timezone_name=current_app.config["APP_TIMEZONE"],
         include_details=False,
     )
-    from .stages import staged
-    stmt = staged(stmt)
     if request.args.get('attention') == 'sales':
         from .attention import actionable_predicate
         stmt = stmt.where(actionable_predicate(current_user, 'sales'))
@@ -790,14 +788,16 @@ def operations_requests():
     if '_choice' in request.args:
         if request.args['_choice'] != 'facility_name':
             abort(400)
-        return facilities.choices(stmt, current_user, request.args, requester=True)
+        from .stages import staged
+        return facilities.choices(staged(stmt), current_user, request.args, requester=True)
     filters['facility_name'] = facilities.selections(request.args, 'facility_name')
     stmt = facilities.filter_requests(stmt, current_user, filters, requester=True)
-    page_obj = paginate(stmt, page=page, per_page=10)
-    rows = request_card_rows(current_user, page_obj.items)
+    from .register_page import register_page
+    page_obj, retained = register_page(stmt, filters, page)
+    rows = request_card_rows(current_user, page_obj.items, projected=True)
     return render_template(
         "delivery_requests/operations_list.html",
-        retained_request=facilities.retained_request(stmt, page_obj),
+        retained_request=retained,
         request_page=page_obj,
         rows=rows,
         filters={key: value for key, value in filters.items() if key != "requested_date_value"},
@@ -1041,17 +1041,17 @@ def list_requests():
         from .facilities import choices
         filters.pop('facility_name', None)
         return choices(queue_statement(current_user, filters), current_user, request.args)
-    stmt = queue_statement(current_user, filters)
-    request_page_obj = paginate(stmt, page=page, per_page=10)
-    from .facilities import retained_request
+    from .register_page import register_page
+    stmt = queue_statement(current_user, filters, candidates_only=True)
+    request_page_obj, retained = register_page(stmt, filters, page, warehouse=True)
     from .warehouse_reads import visible_unread
     unread_ids = visible_unread(current_user, request_page_obj.items)
-    request_page_obj = Page(request_card_rows(current_user, request_page_obj.items, warehouse=True),
+    request_page_obj = Page(request_card_rows(current_user, request_page_obj.items, warehouse=True, projected=True),
         request_page_obj.page, request_page_obj.per_page, request_page_obj.total)
     return render_template(
         "delivery_requests/list.html",
         warehouse_unread=unread_ids,
-        retained_request=retained_request(stmt, request_page_obj),
+        retained_request=retained,
         request_page=request_page_obj,
         filters=filters,
         pending_celiac_url=download_url(filters) if request_page_obj.total else None,

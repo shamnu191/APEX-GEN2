@@ -1,3 +1,9 @@
+# APEX GEN2 0390 · Faster Healthcare Delivery Request lists
+
+See the [0390 measurements and deployment notes](docs/RELEASE_0390.md). Continue with the existing DigitalOcean App Spec and paired PRE_DEPLOY checks. No migration or backfill is needed.
+
+## Earlier releases
+
 # APEX GEN2 0389 · Page Info and remaining shelf life
 
 Read the [0389 release and verification notes](docs/RELEASE_0389.md). Use the existing DigitalOcean App Spec and paired PRE_DEPLOY job. No new schema revision is needed.

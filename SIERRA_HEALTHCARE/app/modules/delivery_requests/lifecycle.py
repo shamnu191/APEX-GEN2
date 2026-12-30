@@ -82,18 +82,19 @@ def warehouse_status_group(value):
     return value if value in WAREHOUSE_GROUPS else ''
 
 
-def apply_warehouse_status_filter(stmt, status):
+def apply_warehouse_status_filter(stmt, status, *, effective=None, stored=None):
     from .models import DeliveryRequest as D
+    raw = D.status if stored is None else stored
     group = warehouse_status_group(status)
     if group == 'PENDING':
-        return stmt.where(D.status.in_(WAREHOUSE_PENDING))
+        return stmt.where(raw.in_(WAREHOUSE_PENDING))
     if group == 'REJECTED':
-        return stmt.where(D.status.in_(('REJECTED', 'REJECTED_BY_WAREHOUSE')))
+        return stmt.where(raw.in_(('REJECTED', 'REJECTED_BY_WAREHOUSE')))
     if group in ('DELIVERED', 'APPROVED'):
         # Only a response accepted for fulfillment enters the booking / direct
         # transfer lifecycle. The initial request approval sends it to review.
-        lifecycle = lifecycle_status_expression()
-        stmt = stmt.where(D.status.in_(('ACCEPTED', 'COMPLETED')))
+        lifecycle = lifecycle_status_expression() if effective is None else effective
+        stmt = stmt.where(raw.in_(('ACCEPTED', 'COMPLETED')))
         if group == 'DELIVERED':
             return stmt.where(lifecycle == 'DELIVERED')
         return stmt.where(lifecycle.in_(('ACCEPTED', 'AWAITING_DELIVERY', 'PARTIALLY_DELIVERED')))
@@ -249,11 +250,16 @@ def booking_lifecycle_expression():
         .where(OperationsBatchAllocation.operations_booking_id == func.coalesce(
             OperationsBooking.fulfillment_owner_booking_id, OperationsBooking.id),
                OperationsBatchAllocationLine.issued_qty > 0)).correlate(OperationsBooking)
-    return case((and_(OperationsBooking.status == 'AWAITING_DELIVERY',
-                     or_(OperationsBooking.delivered_coverage_qty > 0, issued)), 'PARTIALLY_DELIVERED'),
-                (OperationsBooking.status != "DELIVERED", OperationsBooking.status),
-                (~func.coalesce(valid, False), "FULFILLMENT_REVIEW"),
-                (returned > 0, "RETURNED"), else_="DELIVERED")
+    return booking_result(OperationsBooking.status, OperationsBooking.delivered_coverage_qty,
+                          issued, valid, returned)
+
+
+def booking_result(status, coverage, issued, valid, returned):
+    """Use the same precedence for a single booking and the register's grouped facts."""
+    return case((and_(status == 'AWAITING_DELIVERY', or_(coverage > 0, issued)), 'PARTIALLY_DELIVERED'),
+                (status != 'DELIVERED', status),
+                (~func.coalesce(valid, False), 'FULFILLMENT_REVIEW'),
+                (returned > 0, 'RETURNED'), else_='DELIVERED')
 
 
 def _booking_status_rows(*, cte_name=None):
@@ -280,13 +286,19 @@ def _booking_status_rows(*, cte_name=None):
 def _booking_status_expression(*, cte_name=None):
     from .models import DeliveryRequest
     rows = _booking_status_rows(cte_name=cte_name)
+    code = aggregate_booking_result(rows, DeliveryRequest.status)
+    return select(code).select_from(rows).correlate(DeliveryRequest).scalar_subquery()
+
+
+def aggregate_booking_result(rows, fallback):
+    """Aggregate current-cycle child states, including historical review exceptions."""
     def count_code(*codes):
         return func.coalesce(func.sum(case((rows.c.code.in_(codes), 1), else_=0)), 0)
     total = func.count(rows.c.code)
     moved = count_code("DELIVERED", "RETURNED", "PARTIALLY_RETURNED", 'PARTIALLY_DELIVERED')
     pending, cancelled = count_code("AWAITING_DELIVERY"), count_code("CANCELLED")
     unknown = func.min(case((~rows.c.code.in_(("AWAITING_DELIVERY", "PARTIALLY_DELIVERED", "DELIVERED", "RETURNED", "PARTIALLY_RETURNED", "CANCELLED", "FULFILLMENT_REVIEW")), rows.c.code), else_=None))
-    code = case((total == 0, DeliveryRequest.status),
+    return case((total == 0, fallback),
                 (count_code("FULFILLMENT_REVIEW") > 0, "FULFILLMENT_REVIEW"),
                 (unknown.is_not(None), unknown),
                 (count_code("RETURNED", "PARTIALLY_RETURNED") > 0, "RETURNED"),
@@ -296,7 +308,7 @@ def _booking_status_expression(*, cte_name=None):
                 (and_(cancelled > 0, moved > 0), "PARTIALLY_DELIVERED"),
                 (cancelled > 0, "CANCELLED"),
                 else_="DELIVERED")
-    return select(code).select_from(rows).correlate(DeliveryRequest).scalar_subquery()
+
 
 
 def private_current_transfer_predicate():
@@ -330,9 +342,13 @@ def _private_status_expression():
         DeliveryRequestOffer.workflow_cycle == DeliveryRequest.workflow_cycle,
         DeliveryRequestOffer.status == 'ACCEPTED',
         DeliveryRequestOffer.requires_delivery_confirmation.is_(True))).correlate(DeliveryRequest)
-    return case((~has_actual, case((pending, 'AWAITING_DELIVERY'), else_=DeliveryRequest.status)), (extra, "FULFILLMENT_REVIEW"),
-                (missing, "PARTIALLY_DELIVERED"),
-                (returned > 0, "RETURNED"), else_="DELIVERED")
+    return private_result(DeliveryRequest.status, has_actual, pending, extra, missing, returned)
+
+
+def private_result(raw, has_actual, pending, extra, missing, returned):
+    return case((~has_actual, case((pending, 'AWAITING_DELIVERY'), else_=raw)),
+                (extra, 'FULFILLMENT_REVIEW'), (missing, 'PARTIALLY_DELIVERED'),
+                (returned > 0, 'RETURNED'), else_='DELIVERED')
 
 
 def lifecycle_status_expression(*, booking_cte_name=None):
@@ -343,7 +359,7 @@ def lifecycle_status_expression(*, booking_cte_name=None):
                 else_=_booking_status_expression(cte_name=booking_cte_name))
 
 
-def apply_request_status_filter(stmt, status, *, effective=None):
+def apply_request_status_filter(stmt, status, *, effective=None, stored=None):
     from .models import DeliveryRequest, DELIVERY_REQUEST_TERMINAL_STATUSES
     value = str(status or "").strip().upper()
     if not value or value == "ALL":
@@ -360,4 +376,5 @@ def apply_request_status_filter(stmt, status, *, effective=None):
         return stmt.where(effective == value)
     # Approval filters remain useful, while a finished delivery cannot leak into
     # the Accepted / pending workflow list under its historical approval status.
-    return stmt.where(DeliveryRequest.status == value, ~effective.in_(("DELIVERED", "RETURNED", "PARTIALLY_RETURNED", "CANCELLED")))
+    raw = DeliveryRequest.status if stored is None else stored
+    return stmt.where(raw == value, ~effective.in_(("DELIVERED", "RETURNED", "PARTIALLY_RETURNED", "CANCELLED")))
