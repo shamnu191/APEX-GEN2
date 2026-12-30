@@ -27,7 +27,7 @@ from ..operations.models import (OperationsBooking as Booking, OperationsBooking
     OperationsBatchAllocationLine as Source)
 from ..operations import booking_services
 from . import services
-from .access import line_visibility_predicate, require_action
+from .access import line_visibility_predicate, require_clear_allocation
 from .models import ASNBooking as ASN, INITIAL_STATUSES
 from .status import status_rows
 
@@ -211,7 +211,7 @@ def _groups(headers, batch=''):
 
 
 def browse(user, args, *, everything=False):
-    require_action(user, 'allocate')
+    require_clear_allocation(user)
     item, batch = _filters(args)
     eligible = materialized_cte(_eligible(user, item, batch).cte())
     query = select(eligible.c.id).order_by(eligible.c.id.desc())
@@ -275,7 +275,7 @@ def _totals(summary):
 
 
 def review(user, data):
-    require_action(user, 'allocate')
+    require_clear_allocation(user)
     selected = _selection(user, data.get('tokens'))
     _, summary = _checked(user, selected)
     key = str(uuid4())
@@ -296,7 +296,8 @@ def _live_access(user):
     list(db.session.scalars(select(Grant.id).where(Grant.user_id == actor.id)
         .order_by(Grant.id).with_for_update(read=True)))
     invalidate_user(actor.id)
-    require_action(actor, 'allocate')
+    # Re-evaluate the role on the locked, refreshed identity, including replays.
+    require_clear_allocation(actor)
 
 
 def _locked_objects(model, criterion):
@@ -373,7 +374,7 @@ def _verify_positions(selected, rows, holdings, parts):
 
 
 def confirm(user, data):
-    require_action(user, 'allocate')
+    require_clear_allocation(user)
     if data.get('confirmed') is not True:
         raise ValueError('Confirm Clear Allocation to release stock.')
     key, entries = _read(data.get('confirmation'), 'confirm', user)

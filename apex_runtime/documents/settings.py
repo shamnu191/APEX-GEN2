@@ -234,6 +234,9 @@ def configure(actor,params):
             required(v.get('field') in generic,'New types require a generic Attachments field.',400)
             new.append(v)
         v['policy']=policy(v.get('policy'), actor.workspace=='life')
+        if code=='tasks':
+            required(not v['policy']['required'], 'Task attachments must remain optional.',400)
+            v['policy']['naming']='original'
         v['label']=clean_label(v.get('label')) if not t or t['custom'] else t['title']
         val=v.get('order')
         required(type(val) is int and 0<=val<=1000000000 and type(v.get('enabled')) is bool,

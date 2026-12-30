@@ -8,9 +8,10 @@
 {% block content %}
 <div id="apexTaskDesk" data-enter-managed data-tab="{{ tab }}" data-quick="{{ quick|default('unresolved') }}" data-chosen="{{ chosen }}" data-new="{{ '1' if new else '' }}"
      data-viewer="{{ current_user.id }}" data-workspace="{{ workspace_key }}"
-     data-base="{{ workspace_url_for('tasks.list_tasks') }}">
+     data-storage="{{ url_for('documents.settings_page') }}" data-base="{{ workspace_url_for('tasks.list_tasks') }}">
   <template>
     <link rel="stylesheet" href="{{ url_for('static',filename='css/task_cards.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static',filename='css/task_attachments.css') }}">
     <div id="taskStage" hidden>
   <main>
     <div class="pageTop">
@@ -61,4 +62,6 @@
   </template>
 </div>
 {% endblock %}
-{% block extra_scripts %}<script defer src="{{ url_for('static', filename='js/task_cards.js') }}"></script>{% endblock %}
+{% block extra_scripts %}
+<script defer src="{{ url_for('static', filename='js/task_attachments.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/task_cards.js') }}"></script>{% endblock %}

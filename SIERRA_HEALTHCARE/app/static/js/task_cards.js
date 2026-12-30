@@ -17,6 +17,7 @@ style.onload=()=>{$('taskStage').hidden=false;fit();applyWidth();checkBody();siz
 style.onerror=()=>{$('taskStage').hidden=false};
 root.append(fragment);
 const endpoint=new URL(cfg.base,location.href);
+const attachments=window.ApexTaskFiles?.(cfg);
 const prefix='apex.tasks.v1.'+cfg.workspace+'.'+me+'.';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const circle='M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z';
@@ -151,11 +152,12 @@ function when(t,full=false){
  return full?`<div class="duePair"><span class="${cls}">${icon(cls==='late'?'clock':'date')}${label||dt}</span>${label?`<span class="dateInfo"><i class="dot"></i>${dt}</span>`:''}</div>`:`<span class="deadline ${cls}" title="Due ${showDate(t.due,true)}">${icon(cls==='late'?'clock':'date')}${label||dt}</span>`;
 }
 function card(t){
- const sender=fullName(assignedBy(t)), created=mdy.format(t.created);
+ const who=assignment(t),created=mdy.format(t.created);
+ const sender=who.team?who.names:who.label+' '+who.names;
  const deadline=t.due==null?'—':showDate(t.due,true), late=isLate(t);
  const state=t.former?'Resolved · Reassigned':statuses[t.s];
  const draft=!!drafts[t.id]?.trim();
- const text=[t.ref,'From '+sender,created,t.title,
+ const text=[t.ref,who.team?'From '+sender:sender,created,t.title,
    t.due==null?'No due date':(late?'Overdue ':'Due ')+deadline,state,priorityNames[t.p]+' priority',draft?'Draft':''].filter(Boolean).join(' · ');
  const sep='<span class="taskSep"></span>';
  return `<button type="button" class="taskCard${prefs.compact?' condensed':''}" data-do="select" data-id="${t.id}" id="card-${t.id}" aria-pressed="${chosen===t.id}" title="${esc(text)}" aria-label="${esc(text)}">
@@ -225,7 +227,7 @@ function paintCards(opts={}){
 }
 function syncView(){
  split.classList.toggle('focused',focused&&!mobile.matches);
- split.classList.toggle('showTask',mobile.matches&&showTask&&!!current());
+ split.classList.toggle('showTask',mobile.matches&&showTask&&(!!current()||$('taskFiles')?.dataset.justCreated===chosen));
 }
 
 async function render(opts={}){
@@ -276,6 +278,17 @@ async function loadTask(id,opts={}){
    data.task.replies=[...data.task.replies,...before.replies];
   }
   selection=data.task;
+  // A handoff can commit between the list and detail reads, or while the
+  // tab was suspended. Reuse the selected task's fresh data without polling.
+  const listed=results.find(item=>item.id===id);
+  if(listed&&(listed.by!==selection.by||listed.former!==selection.former||
+      listed.owners.join()!==selection.owners.join()||
+      listed.assigners?.join()!==selection.assigners?.join())){
+   for(const key of ['by','owners','assigners','former','s'])listed[key]=selection[key];
+   const focusedCard=root.activeElement?.closest('.taskCard')?.id;
+   paintCards();
+   if(focusedCard)$(focusedCard)?.focus({preventScroll:true})
+  }
   syncView();paintReader(opts);
  }catch(err){
   if(ticket!==detailVersion||id!==chosen)return;
@@ -297,13 +310,26 @@ function thread(t){
  }).join('')}</ol>`
 }
 function assignedBy(t){return people[t.by]?t.by:t.author}
-function facts(t,by){
- const shared=t.owners.length>1;
- const ids=t.owners.includes(me)?[me,...t.owners.filter(id=>id!==me)]:t.owners;
- const names=shared?ids.map(id=>`<span>${personName(id,true)}</span>`).join(', '):'';
+// The same task can appear in multiple tabs. Keep BIGINT IDs as strings.
+function assignment(t){
+ const creator=t.author===me;
+ const owners=[...new Set(t.owners)];
+ const ownIndex=owners.indexOf(me);
+ if(ownIndex>0){owners.splice(ownIndex,1);owners.unshift(me)}
+ const assigners=[...new Set(t.assigners||[])];
+ const team=!creator&&!assigners.length&&!t.former&&ownIndex===-1;
+ // Older responses during a rolling deployment use the single viewer-specific by.
+ const ids=creator?owners:assigners.length?assigners:[assignedBy(t)];
+ const names=ids.map(id=>id===me?'You':fullName(id)).join(', ');
+ return {creator,team,owners,ids,names,label:creator?'Assigned to':'Assigned by'}
+}
+function facts(t,who){
+ const shared=!who.creator&&who.owners.length>1;
+ const names=shared?who.owners.map(id=>`<span>${personName(id,true)}</span>`).join(', '):'';
+ const value=who.ids.length===1?`${avatar(who.ids[0],true)}<span class="crop">${esc(who.names)}</span>`:esc(who.names);
  const action=t.canAssign?`<button type="button" class="mini" data-do="reassign" id="reassign">${icon('reassign')}Reassign</button>`:'';
  return `<div id="facts"${shared?' class="shared"':''}>
- <div class="fact"><div class="factLabel">Assigned by</div><div class="factValue"><span id="assignedBy" class="person" title="${personName(by)}">${avatar(by,true)}<span class="crop">${personName(by,true)}</span></span>${action}</div></div>
+ <div class="fact"><div class="factLabel">${who.label}</div><div class="factValue assignmentValue"><span id="${who.creator?'assignedTo':'assignedBy'}" class="${who.ids.length===1?'person':'assignmentNames'}" title="${esc(who.names)}">${value}</span>${action}</div></div>
  <div class="fact"><div class="factLabel">Due date</div><div class="factValue">${when(t,true)}</div></div>
  <div class="fact"><div class="factLabel">Priority</div><div class="factValue">${priority(t.p)}</div></div>
  ${shared?`<div class="fact"><div class="factLabel">Assigned to</div><div id="assignedTo" class="factValue">${names}</div></div>`:''}</div>`;
@@ -313,10 +339,11 @@ function paintReader(opts={}){
  $('replyForm').hidden=!t?.reply||tab!=='chat';
  r.classList.toggle('emptyReader',!t);
  if(!t){
+  attachments?.close();
   $('detailTop').innerHTML='';
   body.innerHTML=empty('inbox','No task selected','Clear the filters to see your requests, or create a new task.','<button class="btn primary" data-do="new">'+icon('plus')+'New task</button>');return
  }
- const by=assignedBy(t);
+ const who=assignment(t);
  const idx=results.findIndex(x=>x.id===chosen)+(page-1)*prefs.size,total=totalRows;
  const step=!t.changes.length?null:t.s===0?['play','Start task',1]:t.s===1?['tick','Mark resolved',2]:['open','Reopen',0];
  $('detailTop').innerHTML=`<div class="barLine">
@@ -328,14 +355,16 @@ function paintReader(opts={}){
   </div>
  </div>
  <div class="subjectLine"><div><h2 id="subject">${esc(t.title)}</h2><button type="button" class="link" data-do="subject" hidden id="showSubject">Full subject</button>
-  <div class="requester">${t.author===by?'Created':`Requested by <b>${personName(t.author)}</b><span class="dot"></span>`}<time title="${fullStamp(t.created)}">${fullStamp(t.created)}</time></div>
+  <div class="requester">${who.creator||who.ids.includes(t.author)?'Created':`Requested by <b>${personName(t.author)}</b><span class="dot"></span>`}<time title="${fullStamp(t.created)}">${fullStamp(t.created)}</time></div>
  </div>${step?`<button id="advance" data-do="advance" data-value="${step[2]}" class="btn primary">${icon(step[0])}${step[1]}</button>`:''}</div>`;
- body.innerHTML=`${facts(t,by)}
+ body.innerHTML=`${facts(t,who)}
    <section class="request"><h3>Request details</h3><p class="prose folded" id="fullBody">${esc(t.body)}</p><button class="link" id="toggleText" data-do="more" aria-expanded="false" hidden>Read more</button></section>
+   <section id="taskFiles" aria-label="Attachments"></section>
    <div class="tabs" role="tablist" aria-label="Task updates">
    <button id="discussion" role="tab" aria-selected="${tab==='chat'}" aria-controls="thread" data-do="thread" data-value="chat">${icon('chat')}Conversation ${counter(t.replyCount)}</button>
    <button id="events" role="tab" aria-selected="${tab==='history'}" aria-controls="thread" data-do="thread" data-value="history">${icon('history')}Activity</button></div>
    ${t.more?'<button class="link more" data-do="older">Load earlier activity</button>':''}${thread(t)}`;
+ syncFilePanel();
  $('reply').value=drafts[t.id]||'';
  checkBody();sizeReply();
  body.scrollTop=opts.preserve?old:0;
@@ -345,6 +374,13 @@ function paintReader(opts={}){
  }
  $('announce').textContent=t.title+' · '+statuses[t.s];
 }
+function syncFilePanel(){
+ const panel=$('taskFiles'),t=current();
+ if(!panel||!t)return;
+ if(mobile.matches&&!showTask)attachments?.close();
+ else attachments?.open(panel,t)
+}
+mobile.addEventListener('change',syncFilePanel);
 function checkBody(){
  const body=$('fullBody');
  const subject=$('subject');
@@ -479,7 +515,7 @@ function renderMenu(){
  const t=current();let html='';
  if(menu==='sort')html='<div class="popLabel">Sort by</div>'+Object.keys(sorts).map(k=>opt('sort',k,sorts[k],k==='priority'?'flag':k==='deadline'?'date':'clock',prefs.sort===k)).join('');
  if(menu==='status'&&t)html=`<div class="popLabel">Change status</div>${t.changes.map(i=>opt('status',i,i===0&&t.s>=2?'Reopen':statuses[i],signs[i],t.s===i,'tone'+i+(i===t.s?' tinted':''))).join('')}`;
- if(menu==='settings')html=menuTitle('Card settings')+`<div class="popLabel">Show on request cards</div>${[['ref','Task reference'],['who','Sender'],['due','Due date'],['flag','High and urgent flags'],['compact','Tighter spacing']].map(([key,label])=>`<label class="toggleRow">${label}<input type="checkbox" role="switch" data-pref="${key}" ${prefs[key]?'checked':''}></label>`).join('')}
+ if(menu==='settings')html=menuTitle('Card settings')+`<div class="popLabel">Show on request cards</div>${[['ref','Task reference'],['who','Assignment'],['due','Due date'],['flag','High and urgent flags'],['compact','Tighter spacing']].map(([key,label])=>`<label class="toggleRow">${label}<input type="checkbox" role="switch" data-pref="${key}" ${prefs[key]?'checked':''}></label>`).join('')}
  <div class="popFoot"><button class="link" data-do="resetCards">Reset layout</button><button class="btn primary" data-do="closeMenu">Done</button></div>`;
  if(menu==='filters')html=filtersUI();
  popup.className=menu;
@@ -520,7 +556,10 @@ function showModal(kind,title,ic,html,submit,focus,danger=false){
  if(focus)$(focus)?.focus({preventScroll:true});
  $('editor').onsubmit=submitEditor
 }
-function hideModal(){++lookupVersion;
+function hideModal(saved=false){
+ if(!saved&&pending&&modal.className==='create')return;
+ ++lookupVersion;
+ if(modal.className==='create'&&!saved)attachments?.discard();
  if(modal.open)modal.close();
  modal.replaceChildren();pickState=null;pendingTransition=null;
  if(previousFocus?.isConnected)previousFocus.focus({preventScroll:true});previousFocus=null
@@ -550,11 +589,13 @@ function create(){
  showModal('create','New task','plus',`
   <label class="field"><span>Request subject</span><input required id="taskTitle" name="subject" placeholder="What needs to be done?" maxlength="255" autocomplete="off"></label>
   <label class="field"><span>Request details</span><textarea required id="description" name="body" placeholder="Include the reference and the result you need." maxlength="10000" rows="3"></textarea></label>
+  <section id="taskFilesNew" aria-label="Attachments"></section>
   ${picker()}
   <div class="twocols">
   <label class="field"><span>Priority</span><select name="priority" id="newPriority">${options(priorityNames,1)}</select></label>
   <label class="field"><span>Due date <small>(optional)</small></span><input id="newDue" type="date" name="due" min="1900-01-01" max="9999-12-31"></label>
   </div>`,'Create task','taskTitle');
+ attachments?.draft($('taskFilesNew'));
  updatePicker(true)
 }
 function pickedResult(){
@@ -636,16 +677,19 @@ async function mutate(path,form,message,success,opts={}){
  pending=true;
  const submit=$('submitEditor');
  if(submit)submit.disabled=true;
+ const creating=path==='new';
+ if(creating)modal.inert=true;
  $('send').disabled=true;
  try{
   const data=await api(path,{},form);
-  if(modal.open)hideModal();
+  if(modal.open)hideModal(creating);
   success?.(data);notice(message);
   if(!suspended())await render({preserve:true,reveal:true,...opts})
  }catch(err){
   if($('formError'))$('formError').textContent=err.message;else notice(err.message)
  }finally{
   pending=false;sizeReply();
+  if(creating)modal.inert=false;
   if(submit)submit.disabled=false
  }
 }
@@ -677,6 +721,17 @@ function submitEditor(e){
   f.set('token',pickState.token);
   mutate('new',f,'Task created',data=>{
    scope=owners.includes(me)?'mine':'created';chosen=data.id;tab='chat';showTask=true;
+   // Keep queued files visible while the register refreshes around the new task.
+   if(attachments?.hasDraftFiles()){
+    selection=null;focused=false;
+    $('detailTop').textContent='Task created';
+    $('replyForm').hidden=true;
+    $('details').innerHTML='<section class="request"><h3>Request details</h3><p class="prose folded"></p></section><section id="taskFiles" aria-label="Attachments"></section>';
+    $('details').querySelector('p').textContent=f.get('body');
+    $('details').scrollTop=0;
+    split.classList.toggle('showTask',mobile.matches);
+    attachments.created(data.id,$('taskFiles'))
+   }else attachments?.discard();
    actionScope='';filters=blank();proposed={...filters};$('search').value='';
   },{animate:true});
  }else if(kind==='reassign'){

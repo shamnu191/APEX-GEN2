@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from .graph import required, Problem, identifier, LIMIT, TransferStopped
 from .registry import (db, one, rows, audit, identity, discover, applicable, FORMATS)
 from .settings import provider, connection
+from . import task_files
 
 
 def now():
@@ -55,6 +56,7 @@ def signer():
 # in addition to the record resolver, including any row and field restrictions.
 REMOVAL_OWNERS = {
     'healthcare': {
+        'tasks': ('tasks.list_tasks',),
         'invoices': ('invoices.list_invoices',),
         'products': ('items.list_items',),
         'receipts': ('warehouse_receipts.list_receipts',),
@@ -69,6 +71,7 @@ REMOVAL_OWNERS = {
         'physical': ('warehouse_receipts.list_receipts', 'damage_reports.list_reports', 'damage_samples.index'),
     },
     'life': {
+        'tasks': ('tasks.list_tasks',),
         'invoices': ('invoices.list_invoices',),
         'work': ('factory.order_requests', 'factory.confirmed_orders'),
         'requirement': ('flow.materials',),
@@ -113,16 +116,22 @@ def public_file(actor,row,owner,policy,*,code,pk):
     busy=bool(row['expires'] and row['expires']>now())
     remove=not busy and can_remove(actor,code,row,owner,policy)
     name=row['stored'] if owner.filename_rule(row['field'],row['choice']) else row['original']
-    return dict(id=str(row['id']),name=name,stored=row['stored'],size=row['bytes'],
+    data = dict(id=str(row['id']),name=name,stored=row['stored'],size=row['bytes'],
                 reference=row['reference'],type=row['label'],status=row['state'],message=row['detail'],
                 preview=active and allow('preview',actor,owner,policy),
                 download=active and allow('download',actor,owner,policy),
                 busy=busy,remove=remove,
                 removal_token=removal_signer().dumps(removal_proof(actor,code,pk,row)) if remove else None,
                 admin=signer().dumps(token_for(actor,row)) if actor.admin else None)
+    if code=='tasks' and row['actor_id']==actor.id:
+        data['request_id']=row['request_id']
+    return data
 
 
 def listing(actor,code,pk,confirm=False):
+    if code=='tasks':
+        required(not confirm, 'Task attachments are optional.',400)
+        return task_files.listing(actor,pk)
     module,owner=target(actor,code,pk)
     if confirm:
         required(owner.edit and module.action=='Confirm documents')
@@ -310,6 +319,8 @@ def slot(actor,code,pk,tid,lock=False):
 
 
 def file_for(actor,code,pk,file_id,*,lock=False):
+    if code=='tasks':
+        return task_files.file_for(actor,pk,file_id,lock)
     module,owner=target(actor,code,pk)
     row=one(db(),"""SELECT a.*,t.policy,m.kind,f.code field,t.code choice FROM apex_doc_files a
          JOIN apex_doc_owners o ON a.owner_id=o.id JOIN apex_doc_modules m ON m.id=o.module_id
@@ -338,7 +349,10 @@ def record(c,actor,row,action,**extra):
 def transition(actor,row,state,*,detail=None,release=False,action=None):
     pk=row['id']
     required(row['kind'] in {m.table for m in discover(actor.workspace).values()})
-    unlink=', '+row['kind']+'_id=NULL' if release else ''
+    task = row['kind']=='task_attachments'
+    if task:
+        task_files.publish(actor,row,state,release)
+    unlink=', '+row['kind']+'_id=NULL' if release and not task else ''
     # A timed-out document operation must not finish a later retry.
     claim=' AND modified=:claim' if 'claim' in row else ''
     updated=one(db(),"""UPDATE apex_doc_files SET state=:status,modified=clock_timestamp(),detail=:detail,
@@ -358,6 +372,8 @@ def reservation(actor,code,pk,tid,name,media,size,digest,request_id):
     validate_name(name,media,size,t['policy'])
     service=provider(actor,anchor=False)
     required(t['drive']==t['base_drive']==service.drive,'Reconfigure the destination for this drive.')
+    if code=='tasks':
+        return task_files.reserve(actor,pk,owner,t,service,name,media,size,digest,request_id)
     rule=owner.filename_rule(t['field'],t['code'])
     if rule:
         parts=[clean(part).strip(' -') for part in rule(pk,owner.ref,t['code'])]
@@ -425,10 +441,24 @@ def verify(service,row,output=None):
 
 
 def finish_upload(service,row,obj):
+    discovered = not row.get('item')
     tag=same_file(service,row,obj,allow_stage=True)
     verify(service,row)
+    if discovered and row['kind']=='task_attachments':
+        # Recovery may find a staged file after the final chunk response
+        # was lost. Bind its verified ID before any remote rename, so even
+        # a second interruption resumes by ID rather than sending bytes again.
+        required(one(db(),"""UPDATE apex_doc_files SET item=:item
+            WHERE id=:fid AND live=1 AND item IS NULL AND state='uploading'
+            AND lease=:lease AND modified=:claim RETURNING id""",
+            fid=row['id'],lease=row['lease'],claim=row['claim'],item=row['item']),
+            'This upload changed. Reopen the task.',409)
+        db().commit()
     if obj['name']==stage(row):
-        required(not service.named(row['folder'],row['stored']),'A file already has this name. Administrator review required.')
+        if row['kind']=='task_attachments':
+            task_files.choose_available(service,row)
+        else:
+            required(not service.named(row['folder'],row['stored']),'A file already has this name. Administrator review required.')
         service.rename(row['item'],tag,row['stored'])
     final=service.get(row['item'])
     row['etag']=same_file(service,row,final)
@@ -468,13 +498,25 @@ def upload(actor,code,pk,tid):
         if not service:
             return str(row['id'])
         url=None
-        sent=False
+        sent=bool(row.get('resuming'))
         cancel=request.environ.get('apex.document_cancel')
         try:
             service.anchor(service.top)
             service.path(row['folder'],t['base_id'])
-            required(not service.named(row['folder'],row['stored']),
-                     'A different file already uses this name. Choose a different naming rule.')
+            if sent:
+                # A lost response may have left a verified item or a staged file.
+                # Reuse its immutable identity and check the exact bytes again.
+                existing = (service.get(row['item']) if row['item'] else
+                            service.named(row['folder'],stage(row)))
+                if existing:
+                    finish_upload(service,row,existing)
+                    transition(actor,row,'active',action='upload_recovered')
+                    return str(row['id'])
+                service.confirm_absence(row['folder'],None,[stage(row)])
+                sent=False
+            if code!='tasks':
+                required(not service.named(row['folder'],row['stored']),
+                         'A different file already uses this name. Choose a different naming rule.')
             # A server-generated staging name distinguishes a lost response from an
             # unrelated, pre-existing document. The capability is never persisted.
             required(not cancel or not cancel.is_set(),'Upload cancelled.',409)
@@ -482,8 +524,10 @@ def upload(actor,code,pk,tid):
             sent=True
             reply=service.transfer(url,stream,size,cancel)
             same_file(service,row,reply,allow_stage=True)
-            one(db(),"""UPDATE apex_doc_files SET item=:item WHERE id=:id AND state='uploading'
-                AND lease=:lease RETURNING id""",id=row['id'],lease=row['lease'],item=row['item'])
+            saved = one(db(),"""UPDATE apex_doc_files SET item=:item WHERE id=:id AND state='uploading'
+                AND lease=:lease""" + (' AND modified=:claim' if row.get('claim') else '') + ' RETURNING id',
+                id=row['id'],lease=row['lease'],item=row['item'],claim=row.get('claim'))
+            required(saved,'The upload changed. Reopen the record.',409)
             db().commit()
             finish_upload(service,row,service.get(row['item']))
             transition(actor,row,'active')

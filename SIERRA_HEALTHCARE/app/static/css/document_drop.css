@@ -1,7 +1,3 @@
-.apx-file-drop{display:inline-flex;justify-content:center;align-items:center;flex:0 1 auto;min-height:36px;max-width:100%;padding:6px 10px;gap:6px;white-space:normal;border-radius:9px;border:1px dashed currentColor;font:inherit;font-size:12px;font-weight:600;line-height:1.35;background:rgba(16,185,157,.06);color:var(--accent,#087e76);cursor:pointer}
-.apx-file-drop:is(:hover,:focus-visible,.is-over){background:rgba(16,185,157,.18);outline:2px solid currentColor;outline-offset:1px}
-.apx-file-drop:disabled,[disabled] + .apx-file-drop{opacity:.55;cursor:default}
+[data-drop-ready].apx-file-over{outline:2px solid var(--accent,#087e76);outline-offset:2px}
+:is([data-theme=dark],.dark,.theme-dark) [data-drop-ready].apx-file-over{outline-color:#65dec9}
 .apx-drop-error{color:var(--danger,#c74248)}
-:is([data-theme=dark],.dark,.theme-dark) .apx-file-drop{color:#65dec9}
-#invoiceReceiptUpload:has(.apx-file-drop){display:flex;gap:5px;flex-wrap:wrap}
-@media(max-width:680px){.apx-file-drop{min-height:44px}}

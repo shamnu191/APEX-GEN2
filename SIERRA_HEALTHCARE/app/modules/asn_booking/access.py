@@ -19,6 +19,20 @@ def require_action(user, action):
             raise PermissionError(f'You do not have ASN Booking {label} permission.')
 
 
+def is_healthcare_admin(user):
+    """Match core.security.admin_required on the signed-in Healthcare identity."""
+    from ...core.workspaces import access_state
+    from ...independent.database import target
+    return target() == 'healthcare' and access_state(user)['admin']
+
+
+def require_clear_allocation(user):
+    """Whole-ASN clearing is separate from the normal per-line tools."""
+    require_action(user, 'allocate')
+    if not is_healthcare_admin(user):
+        raise PermissionError('Only an active Healthcare administrator can clear ASN allocations in bulk.')
+
+
 def can_manage_asn(user):
     """Explicit ASN writers can see managed records, including a legacy non-Staff identity.
 

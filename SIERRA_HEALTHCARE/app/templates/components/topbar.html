@@ -6,7 +6,7 @@
     </a>
     {% if current_user.is_authenticated %}
     <button type="button" id="auroraLauncherTrigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="auroraLauncherDialog"
-            aria-keyshortcuts="M Control+k Meta+k" title="Modules (M) · Search (Ctrl/⌘+K)"><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg><span>Modules</span><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+            aria-keyshortcuts="Control+k Meta+k" title="Modules · Search (Ctrl/⌘+K)"><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg><span>Modules</span><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
     <div class="apex-tab-dock">
     <button hidden type="button" id="apexTabsToggle" aria-label="Show tabs" title="Show tabs" aria-controls="apexWorkspaceTabs" aria-expanded="false"><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>Tabs<span id="apexTabsCount">0</span><svg aria-hidden="true" class="chev svg" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
     </div>{% endif %}

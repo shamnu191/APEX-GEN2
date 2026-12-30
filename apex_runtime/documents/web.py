@@ -94,6 +94,10 @@ def register(app, workspace):
         settings.configure(actor,data)
         return jsonify(settings.setup_view(actor))
 
+    @bp.get('/tasks/policy')
+    def task_policy():
+        return jsonify(service.task_files.listing(g.document_user))
+
     record="/records/<code>/<int:pk>"
 
     @bp.get(record)
@@ -106,7 +110,16 @@ def register(app, workspace):
 
     @bp.post(record+"/upload/<int:tid>")
     def upload_file(code,pk,tid):
-        return jsonify(id=service.upload(g.document_user,code,pk,tid))
+        actor = g.document_user
+        if code != 'tasks':
+            return jsonify(id=service.upload(actor,code,pk,tid))
+        required(request.headers.get('X-Task-Workspace') == actor.workspace and
+                 request.headers.get('X-Task-Viewer') == str(actor.id),
+                 'The account or workspace changed. Reopen the task.')
+        fid = service.upload(actor,code,pk,tid)
+        owner,row = service.file_for(actor,code,pk,fid)
+        required(service.verified(row), 'Reopen the task to verify this upload.',409)
+        return jsonify(id=fid,file=service.public_file(actor,row,owner,row['policy'],code=code,pk=pk))
 
     @bp.route(record+"/files/<int:fid>/<op>",methods=["GET","POST"])
     def document_file(code,pk,fid,op):

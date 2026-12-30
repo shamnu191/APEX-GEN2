@@ -1,0 +1,3 @@
+[data-drop-ready].apx-file-over{outline:2px solid var(--accent,#087e76);outline-offset:2px}
+:is([data-theme=dark],.dark,.theme-dark) [data-drop-ready].apx-file-over{outline-color:#65dec9}
+.apx-drop-error{color:var(--danger,#c74248)}

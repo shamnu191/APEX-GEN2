@@ -63,9 +63,9 @@ def home(task_id=None, new=False):
     return render_template('tasks/list.html', tab=tab, quick=quick, chosen=str(task_id or ''), new=new)
 
 
-def _members(uid):
+def _members(task_ids):
     return db.session.execute(select(A.task_id, A.user_id, A.assigned_by_user_id)
-        .where(A.task_id.in_(uid), A.removed_at.is_(None))
+        .where(A.task_id.in_(task_ids), A.removed_at.is_(None))
         .order_by(A.task_id, A.assigned_at.desc(), A.id.desc()))
 
 
@@ -73,12 +73,23 @@ def _cards(records, uid):
     groups = {r.id: [] for r in records}
     if groups:
         for row in _members(list(groups)):
-            groups[row.task_id].append(str(row.user_id))
+            groups[row.task_id].append(row)
     tasks, names = [], {uid}
     for row in records:
-        names.update((row.author, row.by, *map(int, groups[row.id])))
+        members = groups[row.id]
+        owners = list(dict.fromkeys(m.user_id for m in members))
+        # Keep the original 'by' value for filters and third-party Team views.
+        # The only assigners of this viewer are on the viewer's own assignments.
+        assigners = []
+        if uid != row.author:
+            assigners = list(dict.fromkeys(m.assigned_by_user_id for m in members if m.user_id == uid))
+            if not assigners and row.viewer_by is not None:
+                # Previous assignees retain the assigner from their own handoff.
+                assigners = [row.viewer_by]
+        names.update((row.author, row.by, *owners, *assigners))
         tasks.append(dict(id=str(row.id), title=row.title, ref=row.task_ref,
-            author=str(row.author), by=str(row.by), owners=groups[row.id],
+            author=str(row.author), by=str(row.by), owners=list(map(str, owners)),
+            assigners=list(map(str, assigners)),
             s=TASK_STATUSES.index(row.state), p=TASK_PRIORITIES.index(row.priority),
             former=row.former, due=(row.due_date-EPOCH).days if row.due_date else None,
             created=int(row.created_at.timestamp()*1000)))
@@ -98,7 +109,8 @@ def _query(tab, uid):
     state = case((former, 'RESOLVED'), else_=Task.status)
     stmt = select(Task.id, Task.title, Task.task_ref, Task.created_at, Task.priority, Task.due_date,
         case((former, A.removed_at), else_=Task.updated_at).label('updated'),
-        Task.created_by_user_id.label('author'), by.label('by'), former.label('former'), state.label('state')
+        Task.created_by_user_id.label('author'), by.label('by'), A.assigned_by_user_id.label('viewer_by'),
+        former.label('former'), state.label('state')
         ).outerjoin(A, and_(A.task_id == Task.id, A.user_id == uid))
     if tab == 'mine':
         stmt = stmt.where(A.id.is_not(None))

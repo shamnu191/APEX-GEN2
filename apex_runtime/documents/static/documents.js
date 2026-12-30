@@ -140,7 +140,7 @@
           group.base=x.id;group.path=x.path;refresh();
         }),'ds-choose ds-grow');
         body.append(row(el('strong','','Base folder'),base),
-          el('p','','Each option accepts one file per record. Requirements apply to new records from the time you enable them.'));
+          el('p','',group.code==='tasks'?'Each task accepts multiple optional files. Stored names start with the task reference.':'Each option accepts one file per record. Requirements apply to new records from the time you enable them.'));
         for(const f of group.fields){
           const head=row(el('h3','ds-grow',f.label));
           body.append(head);
@@ -157,7 +157,7 @@
             const heading=row(name,tag(t.folder?'Configured':'Not configured',!t.folder),
               check('Enabled',t.enabled,v=>{t.enabled=v;if(!v)p.required=false;refresh()}),
               check('Required',t.enabled&&p.required,v=>p.required=t.enabled&&v));
-            heading.querySelectorAll('input[type=checkbox]')[1].disabled=!t.enabled;
+            heading.querySelectorAll('input[type=checkbox]')[1].disabled=!t.enabled || group.code==='tasks';
             panel.append(el('small','','Applies to '+(t.governs||group.action)));
             if(!t.id)heading.append(btn('Discard',()=>{f.items.splice(f.items.indexOf(t),1);refresh();}));
             const destination=btn(t.path||'Choose destination',()=>choose(group,t,x=>{
@@ -168,7 +168,7 @@
             if(t.folder)target.append(btn('Clear mapping',()=>{t.folder=null;t.path=null;refresh();}));
             const policy=el('details'),grid=el('div','ds-grid'),exts=row();
             grid.append(field('Display order',t.order,v=>t.order=v),field('Limit (MB)',p.limit,v=>p.limit=v),
-              field('Stored filename',p.naming,v=>p.naming=v,{reference_type:'Reference + type',reference:'Reference',
+              group.code==='tasks'?el('small','','Stored filename · Task reference - original filename'):field('Stored filename',p.naming,v=>p.naming=v,{reference_type:'Reference + type',reference:'Reference',
                 reference_type_date:'Reference + type + date',original:'Original filename'}));
             for(const [ext,mime] of Object.entries(data.formats)){
               const c=check(ext.toUpperCase(),p.formats.includes(ext),v=>{
@@ -289,9 +289,18 @@
         download:(file,signal)=>viewFile(path+'/files/'+file.id,file,'download',signal),
         manage:(scope,signal,drop)=>attachments(code,id,scope,signal,drop),
         confirmRemoval:(file,reference,label,signal)=>ask('Delete '+label+'?',
-          (code==='invoices'?'Invoice ':'Record ')+reference+' · '+label+' · '+file.name+
-          (code==='invoices'?'\nRemove this file from its original OneDrive folder? The invoice status and other documents will stay unchanged.':'\nRemove this file from OneDrive? The business record and stock will stay unchanged.'),
+          (code==='invoices'?'Invoice ':code==='tasks'?'Task ':'Record ')+reference+' · '+label+' · '+file.name+
+          (code==='tasks'?'\nRemove this file from OneDrive? The task and its other attachments will stay unchanged.':code==='invoices'?'\nRemove this file from its original OneDrive folder? The invoice status and other documents will stay unchanged.':'\nRemove this file from OneDrive? The business record and stock will stay unchanged.'),
           'Delete '+label,true,signal),
+        async recovery(file,reference,op,signal){
+          if(!file.admin||file.busy||!['recover','missing'].includes(op))throw Error('Refresh to check recovery access.');
+          const title=op==='recover'?'Recover upload':'Verify missing';
+          const reason=op==='recover'?'Verify the pending file and finish attaching it if it matches.':
+            'Only continue after investigating a missing file or lost deletion response. This verifies absence before releasing this file.';
+          if(await ask(title+'?',reference+' · '+file.name+'. '+reason,title,false,signal)&&!signal?.aborted){
+            return api(path+'/files/'+file.id+'/'+op,{confirmation:file.admin});
+          }
+        },
         remove:file=>{
           if(!file.remove||!file.removal_token||file.busy)throw Error('Refresh the record to check removal access.');
           return api(path+'/files/'+file.id+'/remove',{confirmation:file.removal_token});

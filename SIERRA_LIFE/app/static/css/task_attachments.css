@@ -1,0 +1,31 @@
+/* Inside the task desk's shadow root. */
+.taskFiles{min-width:0;border-radius:10px;outline:2px solid transparent;outline-offset:3px}
+.taskFiles.fileOver{outline-color:var(--accent);background:var(--paler)}
+#taskFiles{margin-top:14px}
+.taskFiles h3{font-size:14px;font-weight:650;letter-spacing:-.15px}
+.taskFiles h3 small{color:var(--sub);font-weight:490;font-size:12px}
+.taskFiles .sectionLine{flex-wrap:wrap}
+.taskFiles .mini{flex:none}
+.taskFileRows{display:grid;gap:5px;min-width:0;grid-template-columns:minmax(0,1fr);margin-top:6px}
+.taskFileRows:empty,.taskFileNote:empty{display:none}
+.taskFileRow{display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px;padding:6px 10px;border:1px solid var(--sep);border-radius:8px;background:var(--muted)}
+.taskFileDetail{display:flex;align-items:baseline;flex-wrap:wrap;min-width:min(100%,180px);flex:1;gap:2px 9px}
+.taskFileName{overflow-wrap:anywhere;word-break:break-word;font-size:13px;font-weight:600;color:var(--body);white-space:pre-wrap}
+.taskFileStatus,.taskFileNote,.taskFileError,.taskFileActions summary{font-size:12px;color:var(--sub);overflow-wrap:anywhere;line-height:1.45}
+.taskFileStatus{font-variant-numeric:tabular-nums}
+.taskFileNote{margin-top:4px}
+.taskFileError,.taskFileDetail progress{flex:1 0 100%}
+.taskFileDetail progress{min-width:0;max-width:100%;height:4px;border:0;accent-color:var(--accent)}
+.taskFileActions{display:flex;gap:1px 11px;align-items:center;flex-wrap:wrap}
+.taskFiles .link,.taskFiles summary{font-size:12.5px;min-height:28px;line-height:1.35;display:inline-flex;align-items:center}
+.taskFiles summary{display:list-item;cursor:pointer;line-height:28px}
+.taskFiles .fileRemove,.taskFileError,.taskFileRow[data-state="Failed"] .taskFileStatus{color:var(--danger)}
+.taskFileRow[data-state="Uploaded"] .taskFileStatus{color:var(--deep)}
+@media(max-width:860px),(pointer:coarse){
+ .taskFileRow{padding:8px 10px;align-items:stretch}
+ .taskFiles .mini{min-height:38px}
+ .taskFileActions{gap:0 14px}
+ .taskFiles .link,.taskFiles summary{min-height:36px;font-size:13px}
+ .taskFiles summary{line-height:36px}
+}
+

@@ -73,6 +73,10 @@
   {% if current_user.is_authenticated %}<link rel="stylesheet" href="{{ url_for('static',filename='css/quick_jump.css') }}">{% endif %}
   <link rel="stylesheet" href="{{ url_for('static',filename='css/apex_dates_0367.css') }}">
   <script src="{{ url_for('static',filename='js/apex_dates_0367.js') }}" defer></script>
+{% if current_user.is_authenticated and (request.blueprint in document_hosts|default(()) or request.endpoint in ('procurement.po_email','procurement.send_po')) %}
+  <link rel="stylesheet" href="{{ url_for('static',filename='css/document_drop.css') }}">
+  <script defer src="{{ url_for('static',filename='js/document_drop.js') }}"></script>
+{% endif %}
 {% if current_user.is_authenticated and request.blueprint in document_hosts|default(()) %}
   <link rel="stylesheet" href="{{ url_for('documents.static',filename='documents.css') }}?v={{ document_release }}">
   <script defer src="{{ url_for('documents.static',filename='documents.js') }}?v={{ document_release }}" data-apex-storage="{{ url_for('documents.settings_page') }}"></script>

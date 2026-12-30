@@ -10,6 +10,22 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = {
+    'SIERRA_HEALTHCARE/migrations/versions/20261230_0394_task_files.py',
+    'SIERRA_HEALTHCARE/migrations_cloud/versions/20261230_0394_task_files.py',
+    'SIERRA_LIFE/migrations_life/versions/life_0056_task_files.py',
+    'SIERRA_HEALTHCARE/app/modules/tasks/permanent_uploads.py',
+    'SIERRA_HEALTHCARE/app/static/js/task_attachments.js',
+    'SIERRA_HEALTHCARE/app/static/css/task_attachments.css',
+    'SIERRA_HEALTHCARE/app/static/js/aurora_navigation.js',
+    'SIERRA_LIFE/app/modules/tasks/permanent_uploads.py',
+    'SIERRA_LIFE/app/static/js/task_attachments.js',
+    'SIERRA_LIFE/app/static/css/task_attachments.css',
+    'SIERRA_LIFE/app/static/js/aurora_navigation.js',
+    'SIERRA_LIFE/app/static/css/document_drop.css',
+    'SIERRA_LIFE/app/static/js/document_drop.js',
+    'docs/RELEASE_0394.md',
+    'apex_runtime/documents/task_files.py',
+    'docs/RELEASE_0393.md',
     'docs/RELEASE_0392.md',
     'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/_coordinator_requested.html',
     'SIERRA_HEALTHCARE/app/modules/delivery_requests/templates/delivery_requests/_requested_delivery_timing.html',
@@ -41,6 +57,7 @@ REQUIRED = {
     'SIERRA_HEALTHCARE/app/modules/delivery_requests/register_page.py',
     'docs/RELEASE_0389.md',
     'docs/RELEASE_0388.md',
+    'SIERRA_HEALTHCARE/app/modules/asn_booking/access.py',
     'SIERRA_HEALTHCARE/app/modules/asn_booking/clear_allocation.py',
     'SIERRA_HEALTHCARE/app/modules/asn_booking/templates/asn_booking/_clear_allocation.html',
     'SIERRA_HEALTHCARE/app/static/js/asn_clear.js',
@@ -457,9 +474,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0392_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0394_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0392_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0394_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

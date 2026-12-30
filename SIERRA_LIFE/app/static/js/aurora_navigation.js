@@ -604,10 +604,10 @@
       const k = e.key, find = (e.ctrlKey || e.metaKey) && k.toLowerCase() === 'k';
       const plain = !e.ctrlKey && !e.metaKey;
       if (!dialog.open) {
-        if ((!find && !(plain && k.toLowerCase() === 'm')) || editable(e.target) ||
+        if (!find || editable(e.target) ||
             document.querySelector('.erp-modal.open,dialog[open],[role=dialog][aria-modal=true]:not([hidden]):not([aria-hidden=true])')) return;
         e.preventDefault(); e.stopImmediatePropagation();
-        show(find);
+        show(true);
         return;
       }
       if (!dialog.contains(e.target)) return;
@@ -626,12 +626,9 @@
         return;
       }
       if (!plain) return;
-      if (k === 'Escape' || e.target !== search && k.toLowerCase() === 'm') {
+      if (k === 'Escape') {
         e.preventDefault(); e.stopImmediatePropagation();
-        if (!e.repeat) {
-          if (closing && k !== 'Escape') show();
-          else close();
-        }
+        if (!e.repeat) close();
         return;
       }
       if (closing) { e.preventDefault(); return; }

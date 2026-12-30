@@ -189,8 +189,10 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
 .factValue .person .crop{font-size:13.5px;letter-spacing:-.1px;white-space:normal;overflow-wrap:anywhere}
 #facts.shared{grid-template-columns:minmax(258px,1.32fr) minmax(157px,.8fr) minmax(100px,.49fr) minmax(0,1.23fr)}
 #facts.shared .fact{padding-inline:clamp(12px,1.05vw,24px);justify-content:flex-start}
-#assignedTo{font-size:13.5px;line-height:1.5;color:var(--ink);font-weight:560;display:block;padding-block:5px;overflow-wrap:anywhere}
-#assignedTo span{display:inline-block;max-width:100%}
+.assignmentValue{flex-wrap:wrap;row-gap:5px}
+.assignmentValue>:first-child{flex:1 1 96px;min-width:0}
+.assignmentNames,#assignedTo.factValue{font-size:13.5px;line-height:1.5;color:var(--ink);font-weight:560;display:block;padding-block:5px;overflow-wrap:anywhere}
+#assignedTo.factValue span{display:inline-block;max-width:100%}
 .duePair span:first-child{white-space:normal;overflow-wrap:anywhere}
 #facts.shared .fact:nth-child(2){container-type:inline-size;container-name:deadline}
 @container deadline (max-width:190px){
@@ -426,7 +428,7 @@ button.tag:hover,button.tag[aria-expanded=true]{box-shadow:0 0 0 1px var(--edge)
 @container reader (max-width:653px){
  #facts.shared{grid-template-columns:minmax(0,1.16fr) minmax(0,.84fr)}
  #facts.shared .fact:last-child{grid-column:1/-1;border-left:0;border-top:1px solid var(--sep);padding:10px 13px;margin:0}
- #assignedTo{min-height:0;padding:0}
+ .assignmentNames,#assignedTo.factValue{min-height:0;padding:0}
  #facts{grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:0}
  #facts .fact:first-child{grid-column:1/-1;border-bottom:1px solid var(--sep);padding:10px 13px;display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:12px}
  #facts .fact:first-child .factValue{flex:1;min-width:0;align-items:center}
@@ -655,11 +657,11 @@ main{padding-inline:clamp(1px, .6vw, 12px);padding-bottom:6px}
 
 @media screen {
  :host([data-compact]) .taskCard {height:auto!important;min-height:84px!important;gap:9px!important;padding:12px 13px!important;border-radius:14px;flex-shrink:0}
- :host([data-compact]) :is(.cardHeader,.cardFoot) {flex-wrap:wrap;gap:6px 10px;font-size:12px;white-space:normal}
- :host([data-compact]) .cardFoot .cardTitle {font-size:15px;line-height:1.38;white-space:normal!important;overflow:visible!important;overflow-wrap:anywhere;display:block!important;flex:1 0 100%}
+ :host([data-compact]) :is(.cardHeader,.cardFoot) {gap:6px;font-size:12px}
+ :host([data-compact]) .cardFoot .cardTitle {font-size:15px;line-height:1.38}
  :host([data-compact]) .cardFoot .deadline {margin-inline:0 auto;white-space:normal;font-size:13px}
  :host([data-compact]) .cardHeader :is(.ref,.created) {font-size:12px}
- :host([data-compact]) .cardHeader .sender {min-width:92px;white-space:normal;overflow-wrap:anywhere}
+ :host([data-compact]) .cardHeader .sender {min-width:0}
  :host([data-compact]) .taskCard .taskSep {display:none}
  :host([data-compact]) .scroll.cardList {gap:10px;scroll-padding:8px 56px}
  :host([data-compact]) .subjectLine h2 {white-space:normal;overflow-wrap:anywhere;line-height:1.3}

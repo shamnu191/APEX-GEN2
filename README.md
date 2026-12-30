@@ -1,3 +1,17 @@
+# APEX GEN2 0394 · Tasks and Modules
+
+See the [0394 changes, setup and verification results](docs/RELEASE_0394.md). Use the existing DigitalOcean App Spec and paired PRE_DEPLOY job. Both databases receive additive task attachment support. Configure **Document Storage Settings → Tasks** independently in each workspace to enable optional file uploads.
+
+## Earlier releases
+
+# APEX GEN2 0393 · Healthcare ASN Booking
+
+Bulk **Clear Allocation** requires an active Healthcare Administrator with ASN Booking and allocation access. Individual allocation permissions remain unchanged. See the [0393 access rules and verification results](docs/RELEASE_0393.md).
+
+Keep the current App Spec and paired PRE_DEPLOY job. No schema change is needed from 0392.
+
+## Earlier releases
+
 # APEX GEN2 0392 · Healthcare Request for Delivery
 
 Normal PO Delivery goes to approval. ASN Request now goes directly to ASN Booking Request after the requester reviews it. See the [0392 workflow, deployment instructions and local checks](docs/RELEASE_0392.md).

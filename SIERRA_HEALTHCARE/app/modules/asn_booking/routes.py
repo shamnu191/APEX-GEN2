@@ -8,13 +8,13 @@ from itsdangerous import URLSafeTimedSerializer,BadSignature
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.core.workflow_actions import authorize
 from SIERRA_HEALTHCARE.app.core.workflow_http import body,commit_result,install_errors
-from SIERRA_HEALTHCARE.app.core.security import module_permissions
+from SIERRA_HEALTHCARE.app.core.security import admin_required, module_permissions
 from SIERRA_HEALTHCARE.app.core.excel import xlsx_multi_sheet_response_bytes
 from SIERRA_HEALTHCARE.app.core import presentation_preferences as preferences
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 from .models import ASNBooking,STATUSES,MANUAL_STATUSES,INITIAL_STATUSES
 from . import services,excel,editor,choices
-from .access import require_action
+from .access import is_healthcare_admin, require_action, require_clear_allocation
 bp=Blueprint('asn_booking',__name__,url_prefix='/operations/asn-booking',template_folder='templates');install_errors(bp)
 @bp.before_request
 @login_required
@@ -36,6 +36,7 @@ def rights():
     from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.services import exact_transfer_allowed
     result['deliver']=result['deliver'] and exact_transfer_allowed(current_user) and module_permissions(current_user,'operations_booked_qty').edit
     result['upload']=result['upload'] and result['create']
+    result['clear_allocation'] = result['allocate'] and is_healthcare_admin(current_user)
     return result
 def signer():return URLSafeTimedSerializer(current_app.secret_key,salt='asn-preview-0216')
 def _po_filters(args):
@@ -326,34 +327,39 @@ def remove_booking(asn_id):
 
 
 @bp.get('/clear-allocation')
+@admin_required
 def clear_list():
     from . import clear_allocation
     return jsonify(ok=True, **clear_allocation.browse(current_user, request.args))
 
 
 @bp.get('/clear-allocation/selection')
+@admin_required
 def clear_all():
     from . import clear_allocation
     return jsonify(ok=True, **clear_allocation.browse(current_user, request.args, everything=True))
 
 
 @bp.post('/clear-allocation/review')
+@admin_required
 def clear_review():
     from . import clear_allocation
     return jsonify(ok=True, **clear_allocation.review(current_user, body()))
 
 
 @bp.post('/clear-allocation/confirm')
+@admin_required
 def clear_confirm():
     from . import clear_allocation
     return commit_result(clear_allocation.confirm(current_user, body()))
 
 
 @bp.get('/clear-allocation/cards')
+@admin_required
 def clear_cards():
     """Only cards still on screen, using the register's applied PO/line filters."""
     from .listing import card_payloads
-    require_action(current_user, 'allocate')
+    require_clear_allocation(current_user)
     ids = request.args.getlist('affected')
     if len(ids) > 500:
         raise ValueError('Refresh the visible ASN page.')
