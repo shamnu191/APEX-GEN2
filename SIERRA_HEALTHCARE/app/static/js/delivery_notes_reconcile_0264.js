@@ -6,7 +6,7 @@
   $('dnReconcileForm').dataset.reconcileBound = 'true';
   for (const name of ['dnNoteSearch', 'dnTargetSearch', 'dnInvoiceLineSearch', 'dnTargetItemSearch']) {
     const field=$(name);
-    if(field)field.placeholder='Press Enter to search · '+field.placeholder;
+    
   }
   let appliedNote = '', appliedDocument = '', appliedLine = '', appliedLineDocument = '';
   const converting=config.mode==='CONVERT',invoiceTarget=config.mode==='INVOICE';

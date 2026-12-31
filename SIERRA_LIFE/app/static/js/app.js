@@ -138,7 +138,7 @@
     editableInputs.forEach(input=>{input.readOnly=!editing;input.classList.toggle('is-editable',editing);});
     if(itemTypeSelect){itemTypeSelect.disabled=!editing;itemTypeSelect.classList.toggle('is-editable',editing);}
     if(itemTypeSearchTools)itemTypeSearchTools.hidden=!editing;
-    if(editing && itemTypesLoadedFor !== currentItemId && itemTypeStatus)itemTypeStatus.textContent='Press Enter to search';
+    if(editing && itemTypesLoadedFor !== currentItemId && itemTypeStatus)itemTypeStatus.textContent='Search';
     if(!editing){itemTypeController?.abort();itemTypeController=null;if(itemTypeSearchButton)itemTypeSearchButton.disabled=false;}
     if(supplierSearch){supplierSearch.readOnly=!editing;supplierSearch.classList.toggle('is-editable',editing);} if(supplierSearchButton)supplierSearchButton.hidden=!editing;
     if(activeEditControl)activeEditControl.hidden=!editing;if(editBadge)editBadge.hidden=!editing;if(saveButton)saveButton.hidden=!editing;if(cancelButton)cancelButton.hidden=!editing;if(editReasonSection)editReasonSection.hidden=!editing;

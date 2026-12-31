@@ -154,10 +154,13 @@
         reset.onclick=()=>clear.click();
         actions.append(reset);
       }
-      if(submit&&!submit.disabled){
-        const apply=button(ar?'تطبيق':'Apply');
+      // Only Invoicing hides its in-form actions when this sticky footer is present.
+      if(panel.id==='invoiceFiltersPanel'&&submit&&!submit.hidden){
+        const apply=button(ar?'بحث':'Search');
+        apply.id='apexMobileInvoiceSearch';
         apply.className='am-apply';
-        apply.onclick=()=>{if(submit.isConnected&&!submit.disabled)form.requestSubmit(submit)};
+        apply.disabled=submit.matches(':disabled');
+        apply.onclick=()=>{if(submit.isConnected&&!submit.hidden&&!submit.matches(':disabled'))submit.click()};
         actions.append(apply);
       }
     }

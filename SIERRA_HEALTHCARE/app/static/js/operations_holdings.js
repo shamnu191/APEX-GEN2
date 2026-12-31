@@ -128,7 +128,7 @@
     function resetItems(){
       state.searchEpoch++;itemQuery='';$('oshItemSearch').value='';
       $('oshItems').replaceChildren();$('oshItemsPager').replaceChildren();
-      const tr=node('tr');cell(tr,'Press Enter to search items.').colSpan=4;$('oshItems').append(tr);
+      const tr=node('tr');cell(tr,'Search items.').colSpan=4;$('oshItems').append(tr);
     }
     async function loadItems(page=1,term=itemQuery) {
       const epoch=++state.searchEpoch, query=new URLSearchParams({q:term,page});

@@ -405,7 +405,7 @@ body.warehouse-3d-fullview #warehouseMapApp .warehouse-batch-table td{white-spac
 /* Handheld warehouse controls stay with the active scene. No second canvas,
    search control or location record is produced for a different display mode. */
 #warehouseMapApp .wh-handheld,#warehouseMapApp #warehouseSearchButton,
-#warehouseMapApp #warehouseRelocationLocationFind,#warehouseTextView[hidden]{display:none}
+#warehouseMapApp #warehouseRelocationLocationFind[hidden],#warehouseTextView[hidden]{display:none}
 #warehouseMapApp.wh-fallback #warehouseSearchButton{display:inline-flex!important}
 #warehouseMapApp.wh-fallback #warehouse3dStage{overflow:auto;display:block;background:var(--surface-raised);padding:14px}
 #warehouseMapApp.wh-fallback #warehouseMapFallback{position:static;display:grid;background:none;padding:8px;justify-items:start;text-align:start}

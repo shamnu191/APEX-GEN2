@@ -93,7 +93,7 @@
   if(btn && !btn.dataset.bound){btn.dataset.bound='1';
     btn.hidden=true;
     q.enterKeyHint='search';
-    q.placeholder={{tr('Warehouse or rack · Press Enter','المستودع أو الرف · اضغط إدخال')|tojson}};
+    q.placeholder={{tr('Warehouse or rack','المستودع أو الرف · اضغط إدخال')|tojson}};
     let turn=0;
     window.ApexEnter.bind(q,async e=>{
       if(!['Enter','Search','Go'].includes(e.key))return;

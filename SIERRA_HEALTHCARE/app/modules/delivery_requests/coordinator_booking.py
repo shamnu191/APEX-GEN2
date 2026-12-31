@@ -163,8 +163,10 @@ def lookup(row, line, actor, payload):
         match = shared_asn.lookup(row, actor, dict(asn_number=payload.get('asn_number'), keys=[f'request:{line.id}']))
         header = match['booking']
         part = header['lines'][0]
-        _original(db.session.get(Booking, int(part['booking_id'])), line)
+        booking = _original(db.session.get(Booking, int(part['booking_id'])), line)
+        from .coordinator_downloads import booking_proof
         return dict(ok=True, id=header['id'], asn_number=header['asn_number'], review=match['review'],
+                    booking_proof=booking_proof(actor, row, line, booking),
                     booked_qty=part['booked_qty'], item=part['item'], status=header['status'],
                     delivery_date=part['delivery_date'])
 
@@ -179,9 +181,10 @@ class _Plan:
     native: dict
 
 
-def _plan(row, line, actor, data, *, draft=False):
+def _plan(row, line, actor, data, *, draft=False, authorized=False):
     entry = _source_line(row, line)
-    _new_rights(actor)
+    if not authorized:
+        _new_rights(actor)
     if set(data) - _NEW_KEYS or data.get('action', 'NEW') != 'NEW':
         raise ValueError('Choose New ASN for batch selection.')
     status = data.get('status', 'New' if draft else None)
@@ -264,13 +267,17 @@ def guarantee(row, line, actor, payload):
         batches = [dict(inventory_id=stock[k]['inventory_id'], batch=stock[k]['batch'],
                         exp_date=stock[k]['exp_date'], qty=split['quantity'])
                    for k, split in plan.entries.items()]
+        from .coordinator_downloads import issue
+        from ...core.timezone import to_business_tz
+        letter, token = issue(row, plan, stock, actor)
         data = pdf.letter_data(dict(po_number=entry.order.external_po_number, line_number=entry.line_number,
                                     item_name=entry.item.item_name, area=entry.area,
                                     qty=plan.quantity, batches=batches),
-                               issue_date=business_today(), provisional=True)
+                               issue_date=to_business_tz(letter.created_at).date(), provisional=True,
+                               booking_reference=letter.reference)
         custom = evidence['source'] == 'approved_po_configuration'
         return pdf.render(data, current_app.config, recipient=name if custom else None,
-                          attention=attention), pdf.filename(data)
+                          attention=attention), pdf.filename(data), letter, token
 
 
 def lock_numbers(actor, actions):

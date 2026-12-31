@@ -97,7 +97,7 @@
       pickers.forEach(p => p.hide()); panel.hidden = false; toggle.setAttribute('aria-expanded','true');
       committed = ''; search.value = ''; page = 1; hasMore = false; pages = 1; total = 0;
       results.replaceChildren();pageText.textContent='';
-      status.textContent='Press Enter to search';syncButtons();search.focus();
+      status.textContent='Search';syncButtons();search.focus();
     });
     const commit = () => { committed = search.value.trim(); load(1); };
     find.addEventListener('click', commit);

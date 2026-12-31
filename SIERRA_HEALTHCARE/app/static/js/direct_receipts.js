@@ -138,13 +138,13 @@
       input:supplier,
       results:supplierResults,
       url:form.dataset.supplierLookupUrl,
-      onSelect:()=>{clearItem();resetResultsToInitial();if(status)status.textContent='Supplier selected. Press Enter to load matching Items.';},
+      onSelect:()=>{clearItem();resetResultsToInitial();if(status)status.textContent='Supplier selected. Search for matching items.';},
       onClear:()=>{clearItem();resetResultsToInitial();},
     });
-    search.addEventListener('input',()=>{status.textContent='Press Enter to apply Item search.';});
+    search.addEventListener('input',()=>{status.textContent='Use Search to apply item filters.';});
     search.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();runSearch(1,true);}else if(event.key==='Escape'){results.hidden=true;}});
     searchButton?.addEventListener('click',()=>runSearch(1,true));
-    ApexEnter.bind(itemType,()=>runSearch(1,true));itemType.addEventListener('change',()=>{clearItem();resetResultsToInitial();if(status)status.textContent=itemType.value?'Item Type selected. Press Enter to load matching Items.':'Use the filters or search above to find an item.';});
+    ApexEnter.bind(itemType,()=>runSearch(1,true));itemType.addEventListener('change',()=>{clearItem();resetResultsToInitial();if(status)status.textContent=itemType.value?'Item Type selected. Search for matching items.':'Use the filters or search above to find an item.';});
     clear.addEventListener('click',()=>{
       supplierSelector?.clear({notify:false});
       itemType.value='';

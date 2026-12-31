@@ -344,6 +344,7 @@ _FAMILY_OWNERS = {
 _LEGACY_VIEW_ACTIONS = frozenset(('operations.propose_line_change',))
 _EDIT_FORMS = frozenset(('operations.order_tracking_add_entry','flow.shipping_review'))
 _READ_POSTS = frozenset((
+    'delivery_requests.asn_excel',  # request workbook, no stock or response mutation
     'transfer_out.saved_verification',  # history metadata, viewer cannot reserve or upload
     'delivery_requests.warehouse_opened',  # personal view state, no business decision
     'customer_delivery.source_data', 'customer_delivery.document_data', 'customer_delivery.summary_pdf',

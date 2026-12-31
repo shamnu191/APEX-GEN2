@@ -365,9 +365,18 @@ def _source_metadata(provider):
     }[root]
 
 
+def _action_digest(provider_id, source_id, cycle):
+    raw = [provider_id, str(source_id), str(cycle or 1)]
+    return sha256(json.dumps(raw, separators=(',', ':')).encode()).hexdigest()
+
+
 def _action_identity(provider, row):
-    raw = [provider.id, str(row['id']), str(row['cycle'] or 1)]
-    return provider.id + ':' + sha256(json.dumps(raw, separators=(',', ':')).encode()).hexdigest()
+    return provider.id + ':' + _action_digest(provider.id, row['id'], row['cycle'])
+
+
+def asn_response_hint(source_id, cycle):
+    # Opaque invalidation key only. Access and responses are always rechecked.
+    return str(int(_action_digest('delivery_requests.asn', source_id, cycle), 16))
 
 
 def _apply_rows(ctx, provider, source_ids, rows, existing=None):
@@ -419,8 +428,13 @@ def _apply_rows(ctx, provider, source_ids, rows, existing=None):
     if changes:
         if provider.id == 'delivery_requests.asn':
             # A recipient-only invalidation. No request data travels on the channel.
+            token = '0'
+            if changes == 1 and len(removed) == 1:
+                digest = str(next(iter(removed))).rsplit(':', 1)[-1]
+                if len(digest) == 64 and all(c in '0123456789abcdef' for c in digest):
+                    token = str(int(digest, 16))
             ctx.db.session.execute(text("SELECT pg_notify('apex_actions_0337',:hint || txid_current())"),
-                dict(hint=f'q:{int(ctx.user.id)}:0:'))
+                dict(hint=f'q:{int(ctx.user.id)}:{token}:'))
         if root=='stock_adjustment' and not ctx.db.session.info.get('adjustment_backfill'):
             # PostgreSQL coalesces the same requester's own reviewer hint.
             for parent in source_ids:

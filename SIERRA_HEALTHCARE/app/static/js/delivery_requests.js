@@ -430,5 +430,5 @@
   const prefill=new URLSearchParams(location.search);
   if(cfg.initial){showPoData(cfg.initial);}
   else if(restorePending){loadPoLines(restored.restored_po_number||restored.po_number);}
-  else if(prefill.get('po_number')){loadPoLines(prefill.get('po_number')).then(()=>{const selected=boxes().find(box=>box.value===prefill.get('line_id'));if(selected){selected.checked=true;refreshSelection();selected.closest('tr')?.querySelector('.delivery-required-qty')?.focus();}});}else if(poResultCount)poResultCount.textContent='Press Enter to search';
+  else if(prefill.get('po_number')){loadPoLines(prefill.get('po_number')).then(()=>{const selected=boxes().find(box=>box.value===prefill.get('line_id'));if(selected){selected.checked=true;refreshSelection();selected.closest('tr')?.querySelector('.delivery-required-qty')?.focus();}});}else if(poResultCount)poResultCount.textContent='Search';
 })();

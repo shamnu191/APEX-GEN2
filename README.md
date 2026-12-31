@@ -1,3 +1,15 @@
+# APEX GEN2 0397 · Full ASN request downloads and panel resizing
+
+See the [0397 guide and verification results](docs/RELEASE_0397.md). Keep the existing DigitalOcean App Spec and paired PRE_DEPLOY job. Healthcare adds one compatible revision. Life retains its current schema.
+
+## Earlier releases
+
+# APEX GEN2 0396 · ASN Booking Request, panel resizing and Search
+
+See the [0396 guide and verification notes](docs/RELEASE_0396.md). Use the existing DigitalOcean App Spec and paired PRE_DEPLOY job.
+
+## Earlier releases
+
 # APEX GEN2 0395 · Delivery proofs, Tasks, Transfer Out and Warehouse replies
 
 See the [0395 changes, setup and verification results](docs/RELEASE_0395.md). Keep the existing DigitalOcean App Spec and paired PRE_DEPLOY job. In Sierra Healthcare, set the approved OneDrive destination in **Document Storage Settings → Delivery Notes → Delivery Note Proof** to enable optional uploads.

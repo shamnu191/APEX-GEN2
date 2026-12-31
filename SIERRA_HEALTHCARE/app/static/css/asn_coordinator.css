@@ -17,7 +17,7 @@ html[data-theme=dark] .abr {
 .abr :is(h1,h2,p) {color:inherit;padding:0;margin:0}
 .abr h1 {font-size:24px;letter-spacing:-.02em}
 .abr h2 {font-size:16px;line-height:1.3;letter-spacing:-.02em}
-.abr .abr-columns {display:grid;grid-template-columns:minmax(0,1fr) minmax(310px,30%);gap:15px;
+.abr .abr-columns {display:grid;grid-template-columns:minmax(326px,30%) minmax(0,1fr);gap:15px;
   height:var(--abr-height,clamp(490px,calc(100dvh - 150px),1050px));direction:ltr}
 .abr .abr-panel {display:flex;flex-direction:column;min-height:0;border-radius:17px;border:1px solid var(--ab-line);
   background:var(--ab-bg);overflow:hidden;box-shadow:0 6px 18px #17334b05}
@@ -88,7 +88,11 @@ html[dir=rtl] .abr-panel {direction:rtl}
 #abrLineTable .abr-tag {margin:5px 0 1px}
 #abrLineTable .btn {display:block;padding-inline:10px}
 #abrLineTable tr.abr-invalid {background:var(--ab-alert)}
-.abr table tr.abr-break td {border-top:2px solid var(--ab-line)}
+.abr table:not(#abrLineTable) tr.abr-break td {border-top:2px solid var(--ab-line)}
+@media (width > 690px) {
+  #abrLineTable > tbody > tr > td {border-bottom:1px solid var(--ab-line)}
+  #abrLineTable > tbody > tr.abr-break > td {border-top:0}
+}
 .abr footer {border-top:1px solid var(--ab-line);padding-block:12px;flex:none}
 .abr footer .btn {min-height:38px;flex-shrink:0}
 .abr footer .btn:last-child {margin-inline-start:auto}
@@ -128,7 +132,7 @@ dialog.abr footer .btn:last-child {margin-inline-start:0}
 #abrSummary {min-width:730px}
 #abrReview p {padding:12px 17px}
 @media(max-width:1060px) {
-  .abr .abr-columns {grid-template-columns:minmax(0,1fr) 310px;gap:10px}
+  .abr .abr-columns {grid-template-columns:326px minmax(0,1fr);gap:10px}
   .abr table :is(th,td) {padding:9px 7px}
 }
 @media(max-width:850px) {
@@ -180,4 +184,20 @@ html[data-apex-layout=phone] #abrBack {display:inline-flex!important;align-self:
   #abrBatch {height:calc(100dvh - 12px);max-height:calc(100dvh - 12px)}
   #abrBatch .abr-row,#abrBatch footer {padding-block:5px}
   #abrStockContext {max-height:40px;overflow:auto;flex:none;padding-block:4px}
+}
+
+#abrQueue > header.abr-row {padding:12px;gap:6px}
+#abrQueue h2 {font-size:14px}
+#abrQueue #abrFilter {width:110px;flex:none;min-height:33px;font-size:12px;padding:5px 6px}
+#abrQueue .abr-card .abr-row {gap:6px;flex-wrap:wrap}
+#abrQueue .abr-card .abr-sub {font-size:11.5px}
+#abrSelected footer {flex-wrap:wrap;gap:8px}
+#abrResponseActions {margin-inline-start:auto;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+#abrLineTable .abr-answer {white-space:pre-wrap;overflow-wrap:anywhere;margin-top:3px}
+#abrLineTable .abr-answer a {font-weight:650;color:var(--ab-accent)}
+@media (max-width:690px) {
+  #abrResponseActions {width:100%}
+  #abrResponseActions .btn {flex:1;min-height:39px;padding-inline:5px}
+  #abrLineTable.abr-history td:nth-child(5)::before,
+  #abrLineTable.abr-history td:nth-child(6)::before {display:block}
 }

@@ -449,7 +449,7 @@
       input.addEventListener('focus', () => {
         if (overlayAnchor && overlayAnchor !== input) closeItemOverlay();
         if (!input.readOnly && !row._selectedItem) {
-          renderItemOverlay(row, input, [], {message:'Press Enter to search'});
+          renderItemOverlay(row, input, [], {message:'Search'});
         }
       });
       input.addEventListener('keydown', event => {

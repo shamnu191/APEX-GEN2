@@ -68,7 +68,7 @@
   const applied=new Map();
   function resetInvoices(){
     generation++;controller?.abort();applied.delete(false);
-    el('cnResults').textContent='Press Enter to search';
+    el('cnResults').textContent='Search';
   }
   async function lookup(hosp,page=1,submit=true){
     const seq=++generation;

@@ -1557,7 +1557,7 @@
     const resetRelocationLocationSearch = ({clearInput = true} = {}) => {
       clearRelocationLocationResults();
       if (clearInput && relocationLocationInput) relocationLocationInput.value = '';
-      if (relocationLocationFind) { relocationLocationFind.disabled = false; relocationLocationFind.textContent = 'Find'; }
+      if (relocationLocationFind) { relocationLocationFind.disabled = false; relocationLocationFind.textContent = 'Search'; }
     };
 
     const relocationControlState = new Map();
@@ -1745,7 +1745,7 @@
         console.error('Relocation location search failed:', error);
         showSearchMessage(error.message || 'Unable to search active warehouse locations.', 'error');
       } finally {
-        if (relocationLocationFind) { relocationLocationFind.disabled = false; relocationLocationFind.textContent = 'Find'; }
+        if (relocationLocationFind) { relocationLocationFind.disabled = false; relocationLocationFind.textContent = 'Search'; }
       }
     };
 

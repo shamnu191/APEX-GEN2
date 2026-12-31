@@ -274,7 +274,7 @@
   function wireGroup(g){
     const card=g.closest('[data-offer-line]');
     const input=g.querySelector('[data-offer-item-search]');
-    input?.addEventListener('input',()=>{const status=g.querySelector('[data-offer-search-status]');if(status)status.textContent='Press Enter to apply Item search.';});
+    input?.addEventListener('input',()=>{const status=g.querySelector('[data-offer-search-status]');if(status)status.textContent='Use Search to apply item filters.';});
     input?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();g._pickerPage=1;searchItems(g,1,true);}else if(e.key==='Escape'){const host=g.querySelector('[data-offer-item-results]');if(host)host.hidden=true;}});
     g.querySelector('.apex-item-picker-search-submit')?.addEventListener('click',()=>{g._pickerPage=1;searchItems(g,1,true);});
     ApexEnter.bind(g.querySelector('[data-offer-item-type]'),()=>{g._pickerPage=1;searchItems(g,1,true);});

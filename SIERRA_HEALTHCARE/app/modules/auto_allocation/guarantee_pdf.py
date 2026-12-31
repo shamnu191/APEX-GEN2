@@ -265,7 +265,7 @@ def render(data: LetterData, config: dict, *, recipient=None, attention=None) ->
     details = [("Date", data.issue_date.strftime("%A, %B %d, %Y").replace(" 0", " ")),
         ("Customer Name", recipient+" - "+data.area),
         ("Attention", attention), ("Subject", "Guarantee Letter"),
-        ("PO / Line", data.po_number+" / "+data.line_number+("  |  "+data.booking_reference if not data.provisional else ""))]
+        ("PO / Line", data.po_number+" / "+data.line_number+("  |  "+data.booking_reference if not data.provisional or data.booking_reference.startswith("GL-") else ""))]
     metadata = Table([[para(label+":", "label"), para(value, "value")] for label,value in details],
                      colWidths=[33*mm, width-33*mm], hAlign="LEFT")
     metadata.setStyle(TableStyle([("VALIGN",(0,0),(-1,-1),"TOP"),

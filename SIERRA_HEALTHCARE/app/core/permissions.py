@@ -859,6 +859,7 @@ _policy('delivery_requests.asn_forward', edit=('warehouse_delivery_requests',))
 for ep in ('coordinator','queue','detail'):
     _policy('delivery_requests.asn_'+ep, view=('operations_asn_requests',))
 _policy('delivery_requests.asn_stock', get_edit=('operations_asn_requests',))
+_ENDPOINT_POLICIES['delivery_requests.asn_excel'] = {'POST': (('operations_asn_requests','view'),)}
 for ep in ('lookup','gl','submit'):
     _policy('delivery_requests.asn_'+ep, edit=('operations_asn_requests',))
 _policy('delivery_requests.asn_direct', get_edit=('operations_order_tracking','operations_delivery_request'), edit=('operations_order_tracking','operations_delivery_request'))

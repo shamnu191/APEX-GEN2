@@ -5,7 +5,7 @@
   $('dnEditor').dataset.editorBound = 'true';
   for (const name of ['dnPoQuery', 'dnItemQuery', 'dnPoItemQuery']) {
     const field=$(name);
-    if(field)field.placeholder='Press Enter to search · '+field.placeholder;
+    
   }
   let appliedPo = '', appliedItem = '', appliedPoLine = '';
   const amending=config.mode==='amend';
@@ -127,7 +127,7 @@
     $('dnItemsInstruction').textContent=withPo?'Choose a Sales PO, then add the required quantities.':'Enter the delivery details and add products from Item Master.';
     if(amending){$('dnPoQuery').disabled=true;$('dnSearchPo').disabled=true;}
     if(withPo&&selectedPo&&amending)void loadPo(sourcePage);
-    if(!withPo&&!sources.size)$('dnSourceItems').innerHTML='<p class="dn-empty">Press Enter to search</p>';
+    if(!withPo&&!sources.size)$('dnSourceItems').innerHTML='<p class="dn-empty">Search</p>';
     renderAdded();
   }
   async function chooseMode(value){
@@ -179,7 +179,7 @@
     bookingId=$('dnBooking').value||null;lines.clear();editing.clear();changed();renderAdded();
     ++lineSequence;sources.clear();appliedPoLine='';
     $('dnSourcePagination').replaceChildren();
-    $('dnSourceItems').innerHTML='<p class="dn-empty">Press Enter to search for items in this booking.</p>';
+    $('dnSourceItems').innerHTML='<p class="dn-empty">Search for items in this booking.</p>';
     $('dnPoItemQuery').focus();
   });
   $('dnSourceItems').addEventListener('click',event=>{

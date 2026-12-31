@@ -426,7 +426,7 @@ const entry=(a,t,sub,r='',start='',cls='')=>button(a,start+'<span class="grow"><
 const side=(t,s='')=>'<span class="qtySide"><b>'+t+'</b>'+(s?'<small>'+s+'</small>':'')+'</span>';
 const fact=pairs=>'<div class="factRows">'+pairs.filter(Boolean).map(([key,val])=>'<div class="fieldline"><span>'+key+'</span><b>'+val+'</b></div>').join('')+'</div>';
 const selector=(a,ops,selected)=>'<div class="tabsInner">'+ops.map(([k,label])=>button(a+':'+k,label,'','','aria-pressed="'+(k===selected)+'"')).join('')+'</div>';
-const finder=(ph,val='',filter='')=>'<div class="toolset"><label class="finder">'+ico('search')+'<input type="search" aria-label="'+ph+'" placeholder="'+ph+'" autocomplete="off" value="'+escapeText(val)+'" data-query enterkeyhint="search"></label>'+filter+'</div>';
+const finder=(ph,val='',filter='')=>'<div class="toolset"><label class="finder">'+ico('search')+'<input type="search" aria-label="'+ph+'" placeholder="'+ph+'" autocomplete="off" value="'+escapeText(val)+'" id="folioSearchText" data-query enterkeyhint="search"></label><button type="submit" id="folioSearchButton" class="main">Search</button>'+filter+'</div>';
 const input=(label,key,value='',attrs='')=>'<label class="field">'+label+'<input data-field="'+key+'" value="'+escapeText(value)+'" '+attrs+'></label>';
 const cardList=(content,more='')=>wrap(content+more,'slist');
 
@@ -1296,6 +1296,7 @@ root.addEventListener('submit',event=>{
     return filters(v,values);
   }
   if(mode==='find'){
+    if(root.getAttribute('aria-busy')==='true')return;
     if(prices(v))return visit({...v,q:val,page:1,box:'',draft:null});
     return filters({...v,draft:null},{q:val});
   }

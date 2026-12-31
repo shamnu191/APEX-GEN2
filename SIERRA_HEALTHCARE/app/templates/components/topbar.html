@@ -24,8 +24,8 @@
         <form id="jumpForm" method="get" data-module-loading="off" class="jForm" role="search" aria-label="Workspace search">
           <div class="jBox" data-glyph="search"><input type="text" id="jumpQuery" placeholder="Enter a reference number" aria-label="Search by exact reference in this workspace" autocomplete="off" spellcheck="false" maxlength="120">
           <button type="button" id="jumpClear" class="iconBtn" data-glyph="x" aria-label="Clear number" hidden></button></div>
-          <button type="submit" id="jumpSubmit" hidden data-enter-action tabindex="-1" aria-hidden="true">Search</button>
-          <small data-enter-hint>Press Enter to search</small>
+          <button type="submit" id="jumpSubmit" data-enter-action>Search</button>
+          
         </form></div>
         <div id="jumpResults" aria-live="polite"></div>
         <div class="jFooter" data-glyph="section">Opens in this tab<kbd>Esc</kbd></div>
@@ -72,7 +72,7 @@
   <div class="paper">
     <section class="pane spine-left" aria-labelledby="auroraMenuTitle">
       <h2 id="auroraMenuTitle"><svg aria-hidden="true" class="svg" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg><span>Modules</span>
-        <input hidden id="auroraLauncherSearch" type="search" placeholder="Search modules" aria-label="Search modules and pages" maxlength="100" autocomplete="off" data-enter-managed>
+        <input hidden id="auroraLauncherSearch" type="search" placeholder="Search modules" aria-label="Search modules and pages" maxlength="100" autocomplete="off" data-enter-managed><button type="button" data-enter-managed id="auroraLauncherRun" class="btn btn-secondary">Search</button>
       </h2>
       <div class="pane-scroll" id="auroraModuleList" role="tablist" aria-label="Main modules" aria-orientation="vertical"></div>
     </section>

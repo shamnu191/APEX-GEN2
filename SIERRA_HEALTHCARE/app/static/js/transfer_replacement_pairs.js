@@ -245,7 +245,7 @@
     const state=kind==='original'?group:child;
     const search=scope.querySelector(`[data-${kind}-search]`),results=scope.querySelector(`[data-${kind}-results]`),status=scope.querySelector(`[data-${kind}-search-status]`);
     const runFirst=()=>searchItems(group,kind,child,1,true);
-    const draft=()=>{ if(status)status.textContent='Press Enter to search'; };
+    const draft=()=>{ if(status)status.textContent='Search'; };
     const type=scope.querySelector('[data-' + kind + '-item-type]');
     ApexEnter.bind(search,runFirst);
     ApexEnter.bind(type,runFirst);

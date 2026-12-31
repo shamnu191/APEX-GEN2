@@ -327,7 +327,7 @@
         state.groups.clear(); state.choices.clear(); state.quantities.clear();
         byId('dispatch-confirm-items').replaceChildren(); selected.clear(); repaintReady();
       }
-      error(failure.name === 'AbortError' ? tr('Stock review took too long. Press Enter in batch search to retry.', 'استغرقت مراجعة المخزون وقتًا طويلاً. استخدم البحث لإعادة المحاولة.') : failure.message);
+      error(failure.name === 'AbortError' ? tr('Stock review took too long. Use Search to retry.', 'استغرقت مراجعة المخزون وقتًا طويلاً. استخدم البحث لإعادة المحاولة.') : failure.message);
       state.canSearch = true; byId('dispatch-confirm-search-tools').hidden = false;
       syncControls(); byId('dispatch-confirm-submit').disabled = true;
     } finally {
@@ -506,7 +506,7 @@
     modal.q = byId('dispatch-confirm-search').value.trim(); void loadReview(true);
   };
   byId('dispatch-confirm-search-button').hidden = true;
-  byId('dispatch-confirm-search').placeholder = tr('Batch · Press Enter to search', 'الدفعة · اضغط إدخال للبحث');
+  byId('dispatch-confirm-search').placeholder = tr('Batch', 'الدفعة · بحث');
   window.ApexEnter.bind(byId('dispatch-confirm-search'), search);
   function openRequestLink() {
     const id = new URL(location.href).searchParams.get('selected');

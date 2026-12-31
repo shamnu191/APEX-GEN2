@@ -458,7 +458,7 @@
     header.prepend(bar);
     const field=$('invoiceSearch'),search=$('compactInvoiceSearch');
     search.value=field.value;
-    search.addEventListener('input',()=>{field.value=search.value});
+
     field.addEventListener('input',()=>{search.value=field.value});
     window.ApexEnter.bind(search,()=>{field.value=search.value;filters.requestSubmit()});
     root.classList.add('iv-compact-ready');

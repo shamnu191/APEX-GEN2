@@ -6,21 +6,21 @@ from io import BytesIO
 from flask import jsonify, render_template, request, url_for, send_file, abort, redirect, flash
 from flask_login import login_required, current_user
 from itsdangerous import URLSafeTimedSerializer, BadSignature
-from sqlalchemy import select, or_, func
+from sqlalchemy import select, or_, func, and_, exists, true
 from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from ...core.audit import add_audit_event
 from ...core.models import User
 from ...core.security import module_permissions
-from ...core.timezone import business_today, utcnow
+from ...core.timezone import business_today, utcnow, to_business_tz
 from ...extensions import db
 from ...independent.tokens import business_signing_key
 from ..operations.models import OperationsOrder as PO, OperationsOrderLine as Entry, OperationsBooking as Booking
 from ..asn_booking.models import ASNBooking
 from . import coordinator_booking as work
-from .coordinator_models import AsnTask, AsnResult, current_task, pending_scope
-from .approval_services import has_full_request_scope, _scoped_recipient_ids
+from .coordinator_models import AsnTask, AsnResult, current_task, pending_scope, pending_state
+from .approval_services import has_full_request_scope, _scoped_recipient_ids, full_request_scope_predicate
 from .delivery_timing import format_delivery_window
 from .models import DeliveryRequest as D, DeliveryRequestLine as L
 from .locking import lock_request_po_scope
@@ -89,6 +89,9 @@ def route_approved(row, actor, *, direct=False, remarks=None):
 
 
 def _ensure(actor, respond=False):
+    from ...independent.database import target
+    if target() != 'healthcare':
+        raise PermissionError('ASN requests belong to Sierra Healthcare.')
     grant = module_permissions(actor, PERMISSION)
     if (not actor.is_active or actor.access_status != 'ACTIVE' or not grant.view or
             (respond and not grant.edit)):
@@ -170,41 +173,123 @@ def _card(row, pos):
 def asn_coordinator():
     if not module_permissions(current_user, PERMISSION).view:
         abort(403)
-    names = ('queue','detail','stock','lookup','gl','submit')
+    names = ('queue','detail','stock','lookup','gl','excel','submit')
     return render_template('delivery_requests/coordinator.html', tomorrow=(business_today()+timedelta(days=1)).isoformat(),
         endpoints={k:url_for('delivery_requests.asn_'+k) for k in names})
+
+
+def _answered_state():
+    return and_(AsnTask.answered_at.is_not(None),
+        exists(select(AsnResult.id).where(AsnResult.task_id == AsnTask.id)))
+
+
+def _queue_statement(status, search):
+    # Keep one sales scope for both arms. The joined task is already the
+    # authoritative cycle row, so the pending arm needs no second task lookup.
+    if status == 'completed':
+        state = _answered_state()
+    elif status == 'pending':
+        state = pending_state(joined=True)
+    else:
+        state = or_(pending_state(joined=True), _answered_state())
+    predicate = and_(state, full_request_scope_predicate(current_user))
+    stmt = (select(AsnTask.id.label('task'), AsnTask.created_at.label('arrival'))
+            .select_from(AsnTask).join(D,D.id == AsnTask.request_id).where(predicate))
+    if search:
+        po = (select(L.id).join(Entry, Entry.id == L.operations_entry_id)
+              .join(PO, PO.id == Entry.operations_order_id)
+              .where(L.delivery_request_id == D.id, PO.external_po_number.icontains(search,autoescape=True),
+                     or_(AsnTask.answered_at.is_(None), exists(select(AsnResult.id)
+                         .where(AsnResult.task_id == AsnTask.id, AsnResult.line_id == L.id)
+                         .correlate(L,AsnTask)))).correlate(D,AsnTask))
+        stmt = stmt.where(or_(D.request_ref.icontains(search,autoescape=True), exists(po),
+                              D.requested_by.has(User.username.icontains(search,autoescape=True))))
+    return stmt
 
 
 @bp.get('/operations/asn-coordinator/queue')
 @api
 def asn_queue():
     _ensure(current_user)
+    status = request.args.get('status','all').lower()
+    if status not in ('all','pending','completed'):
+        raise ValueError('Choose All, Pending or Completed.')
     search = request.args.get('q','').strip()[:200]
-    stmt = select(D).where(pending_scope(current_user))
-    if search:
-        match = '%' + search + '%'
-        po = select(L.delivery_request_id).join(Entry, Entry.id == L.operations_entry_id).join(
-            PO, PO.id == Entry.operations_order_id).where(PO.external_po_number.ilike(match))
-        stmt = stmt.where(or_(D.request_ref.ilike(match), D.id.in_(po),
-                              D.requested_by.has(User.username.ilike(match))))
-    count = int(db.session.scalar(select(func.count()).select_from(stmt.with_only_columns(D.id).subquery())))
-    size = 15
-    pages = max(1,(count + size - 1)//size)
-    page = min(max(request.args.get('page',1,type=int),1),pages)
-    rows = list(db.session.scalars(stmt.options(joinedload(D.requested_by).lazyload('*'),
-        joinedload(D.asn_task)).order_by(D.updated_at.desc(), D.id.desc()).limit(size).offset((page-1)*size)))
-    pos = defaultdict(list)
-    if rows:
-        for rid, number in db.session.execute(select(L.delivery_request_id, PO.external_po_number)
+    size = 10
+    page = max(request.args.get('page',1,type=int),1)
+    scoped = _queue_statement(status, search).cte('eligible_tasks')
+    counts = select(func.count().label('total')).select_from(scoped).cte('task_count')
+    # One statement provides count and bounded page, including an empty page.
+    end_offset = (select(((func.greatest(counts.c.total,1)-1)//size)*size).scalar_subquery())
+    keys = (select(scoped.c.task).order_by(scoped.c.arrival.desc(),scoped.c.task.desc())
+            .limit(size).offset(func.least(min(page-1,2**55)*size,end_offset)).subquery())
+    results = db.session.execute(select(counts.c.total, AsnTask, D.id, D.request_ref, User.username,
+        D.requested_delivery_mode, D.requested_delivery_from, D.requested_delivery_to)
+        .select_from(counts).outerjoin(keys,true()).outerjoin(AsnTask,AsnTask.id==keys.c.task)
+        .outerjoin(D,D.id==AsnTask.request_id).outerjoin(User, User.id==D.requested_by_user_id)
+        .order_by(AsnTask.created_at.desc(), AsnTask.id.desc())).all()
+    count = int(results[0][0])
+    pages = max(1,(count+size-1)//size)
+    rows, pos = [], defaultdict(list)
+    if count:
+        ids = [r[1].id for r in results]
+        for task_id, number in db.session.execute(select(AsnTask.id,PO.external_po_number)
+                .select_from(AsnTask).join(L,L.delivery_request_id==AsnTask.request_id)
                 .join(Entry, Entry.id == L.operations_entry_id).join(PO, PO.id == Entry.operations_order_id)
-                .where(L.delivery_request_id.in_([r.id for r in rows])).order_by(L.id)):
-            pos[rid].append(number)
+                .outerjoin(AsnResult,and_(AsnResult.task_id==AsnTask.id, AsnResult.line_id==L.id))
+                .where(AsnTask.id.in_(ids),or_(AsnTask.answered_at.is_(None),AsnResult.id.is_not(None)))
+                .order_by(AsnTask.id,L.id)):
+            pos[task_id].append(number)
+        for _,task,rid,ref,username,mode,start,end in results:
+            rows.append(dict(id=str(rid),task_id=str(task.id),cycle=str(task.cycle),ref=ref,
+                status='Completed' if task.answered_at else 'Pending',
+                requester=username,source='Warehouse' if task.source=='WAREHOUSE' else 'ASN Request',
+                pos=list(dict.fromkeys(pos[task.id])), window=format_delivery_window(mode,start,end)))
     watched = request.args.get('watch')
     active = None
     if watched:
-        active = bool(db.session.scalar(select(D.id).where(D.id == _key(watched), pending_scope(current_user))))
-    return dict(ok=True, total=count, pages=pages, page=page, active=active,
-                rows=[_card(r,pos[r.id]) for r in rows])
+        watch = select(D.id).where(D.id == _key(watched), pending_scope(current_user))
+        if request.args.get('watch_task'):
+            watch = watch.where(D.asn_task.has(AsnTask.id == _key(request.args['watch_task'])))
+        active = bool(db.session.scalar(watch))
+    return dict(ok=True, total=count, pages=pages, page=min(page,pages), active=active, rows=rows)
+
+
+def _history(rid, task_id):
+    record = db.session.execute(select(AsnTask,D,User.username)
+        .join_from(AsnTask,D, D.id == AsnTask.request_id)
+        .outerjoin(User,User.id==AsnTask.responder_id)
+        .where(D.id==rid,AsnTask.id==task_id,_answered_state(),full_request_scope_predicate(current_user))
+        .options(joinedload(D.requested_by).lazyload('*'))).first()
+    if record is None:
+        raise work.BookingError('This answered cycle is unavailable or outside your access.',status_code=409)
+    task,row,responder = record
+    results = db.session.execute(select(AsnResult,L,ASNBooking.asn_number)
+        .join_from(AsnResult,L,L.id==AsnResult.line_id)
+        .outerjoin(ASNBooking,ASNBooking.id==AsnResult.asn_id)
+        .where(AsnResult.task_id==task.id,L.delivery_request_id==rid)
+        .options(joinedload(L.item),joinedload(L.operations_entry).joinedload(Entry.order))
+        .order_by(L.id)).all()
+    from ..asn_booking.services import visible_header_statement
+    refs = {r.asn_id for r,_,_ in results if r.asn_id}
+    allowed = set()
+    if refs and module_permissions(current_user,'operations_asn').view:
+        allowed = set(db.session.scalars(visible_header_statement(current_user)
+            .where(ASNBooking.id.in_(refs)).with_only_columns(ASNBooking.id)))
+    lines = []
+    for result,line,number in results:
+        entry = line.operations_entry
+        link = url_for('asn_booking.index',exact_asn=result.asn_id,
+            return_to=url_for('delivery_requests.asn_coordinator',request_id=rid,task_id=task.id)) if result.asn_id in allowed else None
+        lines.append(dict(id=str(line.id),po_id=str(entry.operations_order_id),entry_id=str(entry.id),
+            po=entry.order.external_po_number,line=entry.line_number,
+            item=line.item.item_name,code=line.item.item_code,requested=str(result.requested_qty),
+            uom=_unit(line.item),booked=str(result.booked_qty) if result.booked_qty is not None else None,
+            action=result.action,reason=result.reason,asn_number=number,link=link))
+    return dict(ok=True,request=dict(id=str(row.id),task_id=str(task.id),cycle=str(task.cycle),
+        ref=row.request_ref,requester=row.requested_by.username,source='Warehouse' if task.source=='WAREHOUSE' else 'ASN Request',
+        status='Completed',can_respond=False,lines=lines,responder=responder or '—',
+        answered=to_business_tz(task.answered_at).strftime('%d-%m-%Y %H:%M')))
 
 
 def _load(rid, lock=False):
@@ -238,25 +323,36 @@ def _check(row, token):
     raise work.BookingError('Request changed. Reopen the request and review its lines.', status_code=409)
 
 
+def _unit(item):
+    return {'H87':'PCS','GRM':'g','KGM':'kg','LTR':'L','MLT':'mL'}.get(item.stock_uom,item.stock_uom or '')
+
+
 def _line_info(line):
     entry = line.operations_entry
-    return dict(id=str(line.id), po=entry.order.external_po_number, line=entry.line_number,
+    return dict(id=str(line.id), po_id=str(entry.operations_order_id),entry_id=str(entry.id),
+                po=entry.order.external_po_number, line=entry.line_number,
                 item=line.item.item_name, code=line.item.item_code, requested=str(line.requested_qty),
                 outstanding=str(response_requested_quantity(line)),
-                uom={'H87':'PCS','GRM':'g','KGM':'kg','LTR':'L','MLT':'mL'}.get(line.item.stock_uom,line.item.stock_uom or ''))
+                uom=_unit(line.item))
 
 
 @bp.get('/operations/asn-coordinator/detail')
 @api
 def asn_detail():
     rights = _ensure(current_user)
-    row = _load(_key(request.args.get('request_id')))
+    rid = _key(request.args.get('request_id'))
+    task = _key(request.args['task_id']) if request.args.get('task_id') else None
+    if task and request.args.get('status') != 'Pending':
+        return _history(rid,task)
+    row = _load(rid)
+    if task and row.asn_task.id != task:
+        raise work.BookingError('This cycle is no longer pending.',status_code=409)
     if not row.lines or any(not l.operations_entry_id for l in row.lines):
         raise ValueError('This record has no eligible Sales PO lines.')
     lines = [_line_info(l) for l in row.lines if response_requested_quantity(l)]
     flags = work.options(current_user)
     data = _card(row, [l['po'] for l in lines])
-    data.update(remarks=row.remarks or '', lines=lines, version=_signer().dumps(_identity(row)),
+    data.update(status='Pending',task_id=str(row.asn_task.id),cycle=str(row.workflow_cycle),remarks=row.remarks or '', lines=lines, version=_signer().dumps(_identity(row)),
                 can_respond=rights.edit, can_new=flags['create'], can_share=flags['existing'],
                 can_approve=flags['approve'], can_gl=flags['gl'])
     return dict(ok=True, request=data)
@@ -293,12 +389,88 @@ def asn_lookup():
 @api
 def asn_gl():
     data = _body()
-    row,line = _selected(data)
+    _ensure(current_user, True)
+    rid, lid = _key(data.get('request_id')), _key(data.get('line_id'))
+    # This proposal covers just one PO line and changes no commitments.
+    # Take shared locks in parent -> line order, then serialize with answers
+    # on the request. Other orders in this request remain available.
+    scope = db.session.execute(select(PO.id, Entry.id).select_from(D)
+        .join(L, L.delivery_request_id == D.id)
+        .join(Entry, Entry.id == L.operations_entry_id)
+        .join(PO, PO.id == Entry.operations_order_id)
+        .where(D.id == rid, L.id == lid, pending_scope(current_user))
+        .with_for_update(read=True, of=PO)).one_or_none()
+    if scope is None or db.session.scalar(select(Entry.id).where(
+            Entry.id == scope[1], Entry.operations_order_id == scope[0])
+            .with_for_update(read=True, of=Entry)) is None:
+        raise work.BookingError('Request or line is no longer available.', lid, 409)
+    row = _load(rid, lock=True)
+    _check(row, data.get('version'))
+    _ensure(current_user, True)
+    line = next((l for l in row.lines if l.id == lid), None)
+    if not line or line.operations_entry_id != scope[1] or not response_requested_quantity(line):
+        raise work.BookingError('Request line changed.',status_code=409)
     for key in ('request_id','version'):
         data.pop(key)
-    raw, name = work.guarantee(row,line,current_user,data)
-    return send_file(BytesIO(raw) if isinstance(raw, bytes) else raw, mimetype='application/pdf',
-                     as_attachment=True, download_name=name, max_age=0)
+    raw, name, letter, token = work.guarantee(row,line,current_user,data)
+    if not raw:
+        raise ValueError('Could not generate the GL. Retry the download.')
+    response = send_file(BytesIO(raw) if isinstance(raw, bytes) else raw, mimetype='application/pdf',
+                         as_attachment=True, download_name=name, max_age=0)
+    response.headers['X-APEX-GL-Reference'] = letter.reference
+    response.headers['X-APEX-GL-Token'] = token
+    _audit(row,current_user,'asn_draft_gl_download','Prepared provisional coordinator GL',
+           letter=str(letter.id),reference_number=letter.reference,task=str(letter.task_id),
+           request_line=str(letter.line_id),po_line=str(letter.entry_id))
+    db.session.commit()
+    return response
+
+
+@bp.post('/operations/asn-coordinator/excel')
+@api
+def asn_excel():
+    from . import coordinator_downloads as downloads
+    rights = _ensure(current_user)
+    data = _body()
+    if set(data) - {'request_id','task_id','cycle','version','status','selections'}:
+        raise ValueError('Choose an ASN request to download.')
+    rid = _key(data.get('request_id'))
+    task_id = _key(data['task_id']) if 'task_id' in data else None
+    cycle = _key(data['cycle']) if 'cycle' in data else None
+    choices = data.get('selections', [])
+    status = data.get('status','Pending')
+    if status == 'Completed':
+        if not task_id or choices != []:
+            raise ValueError('Completed requests use their submitted response only.')
+        selected = db.session.execute(select(AsnTask,D.request_ref)
+            .join_from(AsnTask,D,D.id == AsnTask.request_id)
+            .where(AsnTask.id == task_id, D.id == rid, _answered_state(),
+                   full_request_scope_predicate(current_user))).one_or_none()
+        if not selected or (cycle is not None and selected[0].cycle != cycle):
+            raise work.BookingError('The selected response is outside your access or has changed.',status_code=409)
+        task, ref = selected
+        rows = downloads.historical_rows(task,current_user)
+    elif status == 'Pending':
+        # The signed version also binds an older open tab to this user and cycle.
+        row = _load(rid)
+        _check(row, data.get('version'))
+        if ((task_id is not None and row.asn_task.id != task_id)
+                or (cycle is not None and row.workflow_cycle != cycle)):
+            raise work.BookingError('This request cycle changed. Reopen the request.',status_code=409)
+        ref = row.request_ref
+        if choices and not rights.edit:
+            raise PermissionError('Only a coordinator editing this response can supply draft selections.')
+        rows = downloads.export_rows(row,current_user,choices)
+    else:
+        raise ValueError('Choose a pending or completed ASN request.')
+    if not rows:
+        raise ValueError('No recorded PO lines were found for this request.')
+    name = f'ASN-{ref}-Batches.xlsx'
+    # Release the read transaction before formatting the workbook.
+    db.session.rollback()
+    stream = downloads.workbook(rows)
+    return send_file(stream, mimetype=downloads.MIME, as_attachment=True,
+                     download_name=name, max_age=0)
 
 
 def _response_state(outcomes):
@@ -320,6 +492,14 @@ def asn_submit():
     actions = data.get('actions')
     if set(data) != {'request_id','version','actions'} or not isinstance(actions,list):
         raise ValueError('Review the response for each line.')
+    # This optional signed receipt describes the download only. Do not
+    # supply it to the native booking validation or to the booking writer.
+    letters = {}
+    for action in actions:
+        if not isinstance(action, dict):
+            raise ValueError('Check the response lines.')
+        if action.get('action') == 'NEW' and 'gl_token' in action:
+            letters[_key(action.get('line_id'))] = action.pop('gl_token')
     _check(_load(rid),data['version'])
     work.lock_numbers(current_user,actions)
     from .schedule_lifecycle import lock_schedule_sources
@@ -367,6 +547,8 @@ def asn_submit():
     row.updated_at = task.answered_at = utcnow()
     task.responder_id = current_user.id
     db.session.flush()
+    from .coordinator_downloads import capture_response
+    capture_response(row,task,outcomes,letters,current_user)
     _audit(row,current_user,'asn_response_submitted','Coordinator submitted one combined response',
            task=str(task.id), decisions=[dict(line=str(o.line_id),action=o.action,
            result=str(o.id),requested=o.requested_qty,booked=o.booked_qty,booking=str(o.booking_id) if o.booking_id else None)
@@ -379,8 +561,10 @@ def asn_submit():
                message=message, source_type='DELIVERY_REQUEST',source_id=row.id,
                target_action='DELIVERY_REQUESTER_REVIEW', event_key=f'asn-response:{task.id}',
                reference=row.request_ref, actor_user_id=current_user.id)
+    from apex_runtime.notification_state import asn_response_hint
+    hint = asn_response_hint(row.id, task.cycle)
     db.session.commit()
-    return dict(ok=True,message='ASN response saved and sent to the requester.')
+    return dict(ok=True,message='ASN response saved and sent to the requester.',response_hint=hint)
 
 
 @bp.route('/operations/asn-direct/<int:result_id>',methods=['GET','POST'])

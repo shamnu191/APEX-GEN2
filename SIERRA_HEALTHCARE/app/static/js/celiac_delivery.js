@@ -115,7 +115,7 @@
       if (!input.closest('.celiac-lookup').contains(document.activeElement)) close();
     }, 0));
     if (initial && initial.id) choose(initial);
-    else status.textContent='Press Enter to search';
+    else status.textContent='Search';
     return {load, choose, reset};
   }
 

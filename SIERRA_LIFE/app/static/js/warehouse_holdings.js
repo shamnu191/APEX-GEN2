@@ -196,11 +196,11 @@
   });
   $('whhWarehouse').addEventListener('change',async ()=>{
     if(state.draft.size && !(await window.erpDiscard('Changing Warehouse clears this unsaved Holding draft. Continue?'))){$('whhWarehouse').value=state.filters.warehouse_id || '';return;}
-    state.draft.clear();renderDraft();state.epoch++;state.item=null;state.batch=null;placeholders();$('whhItems').replaceChildren(node('p','Press Enter to load Items.'));$('whhItemsPager').replaceChildren();
+    state.draft.clear();renderDraft();state.epoch++;state.item=null;state.batch=null;placeholders();$('whhItems').replaceChildren(node('p','Search for items.'));$('whhItemsPager').replaceChildren();
     state.filters={warehouse_id:$('whhWarehouse').value};
   });
   $('whhSearchButton').hidden=true;
-  $('whhSearch').placeholder='Item name or code · Press Enter';
+  $('whhSearch').placeholder='Item name or code';
   for (const id of ['whhWarehouse','whhSearch'])window.ApexEnter.bind($(id),commitSearch);
   for (const id of ['whhSupplier','whhType']){
     const field=$(id);
@@ -286,7 +286,7 @@
     const button=node('button','Search','btn btn-ghost');button.type='button';
     const status=node('small');status.setAttribute('role','status');
     let revision=0;
-    button.hidden=true;search.placeholder='Return location · Press Enter';
+    button.hidden=true;search.placeholder='Return location';
     search.addEventListener('input',()=>{revision++;status.textContent=''});
     window.ApexEnter.bind(search,async()=>{
       if(!search.value.trim())return;

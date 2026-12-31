@@ -31,7 +31,8 @@
         const top=queue.getBoundingClientRect().top+main.scrollTop;
         const height=desktop?Math.max(210,bottom-top-tail):Math.min(360,innerHeight*.55);
         split.classList.toggle('apex-desktop-split',desktop);
-        queue.classList.add('apex-bounded-queue');list.classList.add('apex-queue-scroll');
+        if(!queue.classList.contains('apex-bounded-queue'))queue.classList.add('apex-bounded-queue');
+        if(!list.classList.contains('apex-queue-scroll'))list.classList.add('apex-queue-scroll');
         if(!list.hasAttribute('tabindex'))list.tabIndex=0;
         const value=Math.floor(height)+'px';
         if(split.id==='dnSplit'){if(desktop){split.style.setProperty('--iv-split-height',value);split.style.minHeight='0';}else{split.style.removeProperty('--iv-split-height');split.style.removeProperty('min-height');}}

@@ -556,7 +556,7 @@ function resetPanel(key='queue'){panel=key;query=lookupDraft='';page=1;sortNew=f
 function renderBench(){
  const tabs=[['queue','queue','Order queue',state.queueCount],['batches','layers','Batches',state.batchCount],['materials','cubes','Materials'],['history','history','Run history']];
  $('sections').innerHTML=tabs.map(([k,ic,l,n])=>`<button id="view-${k}" aria-pressed="${k===panel}" data-panel="${k}">${icon(ic)}${l}${n!=null?`<span class="counter">${n}</span>`:''}</button>`).join('');
- $('benchActions').innerHTML=`<label class="find">${icon('search')}<input type="search" id="lookup" value="${esc(lookupDraft)}" placeholder="${panel==='queue'?'Search PO or product':panel==='batches'?'Search batches':panel==='materials'?'Search materials':'Search history'} · Press Enter" aria-label="Search current section"></label>
+ $('benchActions').innerHTML=`<label class="find">${icon('search')}<input type="search" id="lookup" value="${esc(lookupDraft)}" placeholder="${panel==='queue'?'Search PO or product':panel==='batches'?'Search batches':panel==='materials'?'Search materials':'Search history'}" aria-label="Search current section"></label>
   <button class="ico outline" id="reverse" title="Reverse display order" aria-label="Reverse display order" aria-pressed="${sortNew}">${icon('sort')}</button>`;
  $('lookup').oninput=e=>{lookupDraft=e.target.value};
  window.ApexEnter.bind($('lookup'),()=>{
@@ -607,7 +607,7 @@ function openPicker(mode,choose=null){pickRows.clear();pickPage=1;
  text('pickTitle',add?'Add to production':'Start production');
  text('pickHint',add?'Select one or more POs to add to this line. Adding POs leaves any running or paused order unchanged.':'Select a production order to start or resume. Each order retains its previous batches and remaining quantity.');
  pickVersion++;candidates=[];pickQuery=$('pickQuery').value='';
- $('choices').replaceChildren();$('pickSubmit').disabled=true;text('pickTotal','Press Enter to search');
+ $('choices').replaceChildren();$('pickSubmit').disabled=true;text('pickTotal','Search');
  $('picker').showModal();$('picker').scrollTop=0;$('pickQuery').focus()
 }
 function paintChoices(){

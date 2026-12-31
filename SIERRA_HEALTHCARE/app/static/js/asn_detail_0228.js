@@ -148,10 +148,10 @@ window.ApexASNEditorMount=function(root){
     sourceFilter=null;page=1;proposal=[];
     $('asnSources').replaceChildren();$('asnSourcePages').replaceChildren();
     $('asnRefresh').disabled=true;
-    $('asnStockMessage').textContent=$('asnWarehouse').value?'Press Enter to search for stock in this warehouse.':'';
+    $('asnStockMessage').textContent=$('asnWarehouse').value?'Search for stock in this warehouse.':'';
   }
   async function loadSources(next=1,criteria=sourceFilter){
-    if(!current||!criteria?.warehouse)throw Error('Choose a warehouse, then press Enter to search.');
+    if(!current||!criteria?.warehouse)throw Error('Choose a warehouse, then use Search.');
     const {warehouse,q}=criteria;
     const value=await api(base+'/edit-sources',{snapshot:data.snapshot,booking_id:current,warehouse_id:warehouse,page:next,q,
       release_booking_ids:[...states.values()].filter(s=>s.release).map(s=>s.id),

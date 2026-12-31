@@ -18,7 +18,7 @@
       <button id="asnChoiceClear" type="button">Clear selection</button>
       <button id="asnChoiceClose" type="button" aria-label="Close">×</button>
     </div>
-    <input id="asnChoiceFind" enterkeyhint="search" type="search" autocomplete="off" placeholder="Search · Press Enter">
+    <input id="asnChoiceFind" enterkeyhint="search" type="search" autocomplete="off" placeholder="Search">
     <div id="asnChoiceStatus" role="status"></div>
     <div id="asnChoiceRows" data-enter-managed></div>
     <button type="button" id="asnChoiceMore" hidden>Load More</button>

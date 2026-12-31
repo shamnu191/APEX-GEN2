@@ -7,7 +7,7 @@
   const form = el('line-form'), search = el('staff-query'), size = el('staff-size');
   const tr = (en, ar) => document.getElementById('ff').lang === 'ar' ? ar : en;
   const selected = new Map();
-  const hint = tr('Press Enter to search staff.', 'اضغط إدخال للبحث عن الموظفين.');
+  const hint = tr('Search staff.', 'بحث عن الموظفين.');
   el('staff-search').hidden = true;
   search.placeholder = hint;
   let rows = [], page = 1, pages = 1, query = '', perPage = 10;

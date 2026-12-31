@@ -237,6 +237,7 @@ def snapshot(user,workspace):
                     continue
                 if kind == 'q' and workspace == 'healthcare':
                     payload['asn_queue_changed'] = True
+                    payload.setdefault('asn_changes', []).append(key)
                     continue
                 if kind=='t':
                     tasks.add(key)

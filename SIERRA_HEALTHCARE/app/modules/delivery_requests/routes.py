@@ -94,7 +94,7 @@ def private_request_preview_response(response):
         'delivery_requests.lookup_operations_pos', 'delivery_requests.asn_request_page',
         'delivery_requests.asn_direct', 'delivery_requests.asn_coordinator', 'delivery_requests.asn_forward',
         'delivery_requests.asn_queue', 'delivery_requests.asn_detail', 'delivery_requests.asn_stock',
-        'delivery_requests.asn_lookup', 'delivery_requests.asn_gl', 'delivery_requests.asn_submit',
+        'delivery_requests.asn_lookup', 'delivery_requests.asn_gl', 'delivery_requests.asn_excel', 'delivery_requests.asn_submit',
         'delivery_requests.private_request_page', 'delivery_requests.create_private_request',
         'delivery_requests.celiac_request_page', 'delivery_requests.lookup_intake_hospitals',
         'delivery_requests.lookup_intake_orders',

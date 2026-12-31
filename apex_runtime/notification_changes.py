@@ -24,7 +24,7 @@ IGNORED = frozenset(('notifications', 'notification_email_deliveries', 'notifica
     'user_dashboard_layouts', 'user_dashboard_widgets', 'user_notification_preferences',
     'user_quick_modules', 'user_quick_module_preferences', 'user_quick_module_shortcuts',
     'federation_sessions', 'factory_purchase_order_documents',
-    'factory_response_draft_lines',
+    'factory_response_draft_lines', 'delivery_asn_draft_letters',
     # Validation choices and retained comparison evidence do not change a
     # business balance. Their FKs identify the proposed record, not a mutation
     # of it. Actual order/opening/match writes are captured independently.

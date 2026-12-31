@@ -301,7 +301,7 @@
       renderLines(result.rows,before);showPager(result.pagination,p=>loadLines(p));renderPlan();renderPools(result.pools,result.pool_count);persist();
       const invalid=plan.summary.invalid;
       if($('aaPlanStatus'))$('aaPlanStatus').textContent=highlight?'Allocation updated. Extra stock comes from unused balance, then latest-due unprotected lines. Newly unfunded selections remain below for review.':`${result.pagination.total} funded eligible lines · ${result.plan_summary?.funded_items??'—'} funded items · One shared plan across all result pages.`;
-      if($('aaDistributionNote'))$('aaDistributionNote').textContent='Applied plan uses one stock budget across the candidate scope and retained selections. Press Enter in Search to apply pending filter edits.';
+      if($('aaDistributionNote'))$('aaDistributionNote').textContent='Applied plan uses one stock budget across the candidate scope and retained selections. Use Search to apply pending filter edits.';
       if(invalid)notify(exactMode()?'Review Eligible Lines to continue. Skipped lines stay visible and will not be booked.':'Some selected lines need attention. Correct or remove them before booking.',!exactMode());
       else notify('Shared allocation plan updated. No stock has been reserved.');
       return true;
@@ -529,7 +529,7 @@
   }
   async function diagnose(){
     const form=$('aaFilters'),filters=state.filters;
-    if(!String(filters.q||'').trim()){notify('Enter a PO number, line, or item and press Enter to search before checking eligibility.',true);form.elements.q.focus();return;}
+    if(!String(filters.q||'').trim()){notify('Enter a PO number, line, or item and use Search before checking eligibility.',true);form.elements.q.focus();return;}
     diagnosticController?.abort();diagnosticController=new AbortController();const ticket=++diagnosticTicket;
     const panel=$('aaDiagnostics');panel.hidden=false;panel.innerHTML='<p role="status">Checking authorized PO lines and canonical stock sources…</p>';
     try{const result=await api('/api/diagnostics',{method:'POST',data:{...payload(),diagnostic_query:filters.q},signal:diagnosticController.signal});if(ticket!==diagnosticTicket)return;
@@ -610,7 +610,7 @@
       if(event.submitter?.id==='aaAutoAllocate'){
         if(exactMode())applyFilterContext({...state.filters,minimum_coverage:state.pendingFilters.minimum_coverage,distribution_percent:state.pendingFilters.distribution_percent});
       }else applyFilterContext(state.pendingFilters);}});
-  $('aaClearFilters')?.addEventListener('click',()=>{if(transactionBusy)return;state.pendingFilters=defaultFilters();$('aaMinimumCoverage')?.setCustomValidity('');if($('aaCoverageError'))$('aaCoverageError').hidden=true;$('aaGlobalDistribution')?.setCustomValidity('');if($('aaGlobalDistributionError'))$('aaGlobalDistributionError').hidden=true;filtersToForm();persist();notify('Filters cleared locally: Minimum PO Coverage and Distribution are blank. Press Enter in Search to update results. Selected lines are unchanged.');});
+  $('aaClearFilters')?.addEventListener('click',()=>{if(transactionBusy)return;state.pendingFilters=defaultFilters();$('aaMinimumCoverage')?.setCustomValidity('');if($('aaCoverageError'))$('aaCoverageError').hidden=true;$('aaGlobalDistribution')?.setCustomValidity('');if($('aaGlobalDistributionError'))$('aaGlobalDistributionError').hidden=true;filtersToForm();persist();notify('Filters cleared locally: Minimum PO Coverage and Distribution are blank. Use Search to update results. Selected lines are unchanged.');});
   $('aaRecalculate')?.addEventListener('click',()=>recalculate());
   $('aaResetAuto')?.addEventListener('click',()=>{
     if(transactionBusy||committed)return;
@@ -653,7 +653,7 @@
   $('aaExport')?.addEventListener('click',download);
   $('aaDiagnose')?.addEventListener('click',diagnose);
   $('aaDraftRefresh')?.addEventListener('click',()=>refreshDrafts().catch(e=>notify(e.message,true)));
-  $('aaDraftClear')?.addEventListener('click',()=>{$('aaDraftSearch').reset();$('aaDraftSearch').elements.validation.disabled=false;notify('Filters cleared locally. Press Enter to search.');});
+  $('aaDraftClear')?.addEventListener('click',()=>{$('aaDraftSearch').reset();$('aaDraftSearch').elements.validation.disabled=false;notify('Filters cleared locally. Search.');});
   $('aaDraftSearch')?.elements.scope?.addEventListener('change',()=>{const form=$('aaDraftSearch');form.elements.validation.disabled=form.elements.scope.value==='history';if(form.elements.validation.disabled)form.elements.validation.value='';});
   window.addEventListener('pageshow',event=>{if(event.persisted&&config.mode==='drafts')loadDrafts().catch(e=>notify(e.message,true));});
   $('aaDraftSearch')?.addEventListener('submit',event=>{event.preventDefault();const candidate=Object.fromEntries(new FormData(event.currentTarget));loadDrafts(1,candidate).catch(e=>{if(e.name!=='AbortError')notify(e.message+' Applied filters were not changed.',true);});});

@@ -35,7 +35,7 @@
   modal.querySelectorAll('[data-celiac-holding-close]').forEach(n=>n.addEventListener('click',close));
   modal.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();close();}if(e.key==='Tab'){const visible=[...modal.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])')].filter(n=>n.getClientRects().length&&!n.closest('[hidden]'));const first=visible[0],last=visible.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}});
   $('whhCeliacForm').onsubmit=e=>e.preventDefault();
-  $('whhCeliacWarehouse').onchange=()=>{if(state.draft.size){$('whhCeliacWarehouse').value=state.warehouse;error('Clear selected stock before changing Warehouse.');return;}state.warehouse=$('whhCeliacWarehouse').value;state.rows=[];state.epoch++;renderRows();$('whhCeliacPager').replaceChildren();error();$('whhCeliacProgress').textContent=state.warehouse?'Press Enter to search eligible stock.':'';};
+  $('whhCeliacWarehouse').onchange=()=>{if(state.draft.size){$('whhCeliacWarehouse').value=state.warehouse;error('Clear selected stock before changing Warehouse.');return;}state.warehouse=$('whhCeliacWarehouse').value;state.rows=[];state.epoch++;renderRows();$('whhCeliacPager').replaceChildren();error();$('whhCeliacProgress').textContent=state.warehouse?'Search eligible stock.':'';};
   $('whhCeliacSearchButton').hidden=true;
   function findStock(){error();state.query=$('whhCeliacSearch').value.trim();load()}
   for(const id of ['whhCeliacSearch','whhCeliacWarehouse'])window.ApexEnter.bind($(id),findStock);

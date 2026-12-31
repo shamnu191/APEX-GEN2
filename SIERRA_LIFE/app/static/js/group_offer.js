@@ -404,7 +404,7 @@
       if(!canSwitch())return;
     }
     appliedItem = ''; searchPage = 1; searchSerial++; $('groupItemResults').replaceChildren(); $('groupItemQuery').value = '';
-    $('groupPickerStatus').textContent = 'Press Enter to search';
+    $('groupPickerStatus').textContent = 'Search';
     $('groupItemPrev').disabled = true; $('groupItemNext').disabled = true; window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:1,pages:1,label:false,disabled:true}); if (!picker.open) picker.showModal(); $('groupItemQuery').focus();
   }
   $('chooseStockItem').onclick = openItemSearch;

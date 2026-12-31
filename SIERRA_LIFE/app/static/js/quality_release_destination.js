@@ -34,7 +34,7 @@
       prev.disabled = next.disabled = true;
       pager.append(prev, status, next); box.append(label, search, select, pager); host.append(box);
       control[kind] = {search, select, prev, next, status};
-      search.placeholder += ' · Press Enter';
+      search.placeholder += '';
       window.ApexEnter.bind(search, () => load(kind, 1, search.value.trim()));
       prev.addEventListener('click', () => load(kind, state[kind].page - 1));
       next.addEventListener('click', () => load(kind, state[kind].page + 1));

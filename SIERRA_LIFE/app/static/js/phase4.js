@@ -213,7 +213,7 @@
     indicators.forEach((el,i)=>{const n=i+1;el.classList.toggle('active',n===Math.min(step,3));el.classList.toggle('complete',n<Math.min(step,4));});
     const cancelEditor=document.getElementById('cancelReturnedEditor');if(cancelEditor)cancelEditor.hidden=step>=3;
     clearError();
-    if(step===2){renderSelected();if(!availableRows.length&&productPageStatus)productPageStatus.textContent='Press Enter to search';}
+    if(step===2){renderSelected();if(!availableRows.length&&productPageStatus)productPageStatus.textContent='Search';}
     if(step===3 && !updateEditor)renderReview();
     if(!updateEditor)stepEls[step-1]?.scrollIntoView({behavior:'smooth',block:'nearest'});
   }
@@ -310,7 +310,7 @@
   const commitProductSearch=()=>{committedTerm=productSearch.value.trim();productPage=1;loadProducts(1);};
   productSearch.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();commitProductSearch();}});
   productSearchButton?.addEventListener('click',commitProductSearch);
-  productSearch.addEventListener('input',()=>{if(productPageStatus)productPageStatus.textContent='Press Enter to apply this Supplier Item search.';});
+  productSearch.addEventListener('input',()=>{if(productPageStatus)productPageStatus.textContent='Use Search to find supplier items.';});
   document.getElementById('backPoSupplier')?.addEventListener('click',()=>setStep(1));
   continueReview.addEventListener('click',()=>{if(!selected.size){showError('Select at least one Product.');return;}if([...selected.values()].some(row=>!validQty(row))){showError('Enter positive quantities. Use up to 9 decimal places for raw materials and whole quantities for other products.');return;}setStep(3);});
 

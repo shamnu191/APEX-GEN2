@@ -358,7 +358,7 @@
   });
   $('whhCeliacForm').onsubmit=event=>event.preventDefault();
   $('whhCeliacItemSearchButton').hidden=true;
-  $('whhCeliacItemSearch').placeholder='Item name or code · Press Enter';
+  $('whhCeliacItemSearch').placeholder='Item name or code';
   window.ApexEnter.bind($('whhCeliacItemSearch'),()=>searchItems(1,$('whhCeliacItemSearch').value.trim()));
   $('whhCeliacItemClearSearch').onclick=()=>{if(frozen())return;stopRead('item');state.itemQuery='';state.itemRows=[];state.itemSearched=false;$('whhCeliacItemSearch').value='';$('whhCeliacItemPager').replaceChildren();renderItems();controls();};
   $('whhCeliacChangeItem').onclick=$('whhCeliacCancelEdit').onclick=()=>{if(frozen())return;clearCurrent();error();$('whhCeliacItemSearch').focus();};

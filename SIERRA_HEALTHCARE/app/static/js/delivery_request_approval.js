@@ -169,7 +169,7 @@
     ++searchSerial;searchController?.abort();searchPage=searchPages=1;
     $('drqCandidateRows')?.replaceChildren();$('drqCandidatePagination')?.replaceChildren();
     $('drqCandidateSearchButton').disabled=busy;
-    message($('drqCandidateStatus'),'Press Enter to search');
+    message($('drqCandidateStatus'),'Search');
   };
   const loadCandidates=async page=>{
     searchController?.abort();searchController=new AbortController();const serial=++searchSerial;

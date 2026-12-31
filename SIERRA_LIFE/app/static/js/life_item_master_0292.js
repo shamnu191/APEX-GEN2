@@ -58,11 +58,11 @@
       this.editable = !this.input.readOnly;
       window.ApexEnter.bind(this.input, event => this.keydown(event));
       this.input.enterKeyHint = 'search';
-      this.input.title = this.openButton.title = 'Press Enter to search';
+      this.input.title = this.openButton.title = 'Search';
       this.openButton.addEventListener('click', () => {
         if (!this.options.hidden) this.close();
         this.input.focus();
-        if (this.editable) this.help.textContent = 'Press Enter to search units.';
+        if (this.editable) this.help.textContent = 'Search units.';
       });
       this.input.addEventListener('input', () => {
         if (!this.editable) return;
@@ -71,7 +71,7 @@
           this.syncCustom();
         }
         this.close();
-        this.help.textContent = 'Press Enter to search units.';
+        this.help.textContent = 'Search units.';
       });
       this.input.addEventListener('keydown', event => this.keydown(event));
       this.customName.addEventListener('input', () => this.customName.setCustomValidity(''));
@@ -131,7 +131,7 @@
       this.input.value = item.uom_label || item.uom_display || item.uom_legacy_value || '';
       this.selectedText = this.input.value;
       this.customName.value = '';
-      this.help.textContent = item.uom_correction_required ? `Review the existing unit${this.input.value ? ': ' + this.input.value : ''}. Select the applicable unit without changing recorded quantities.` : 'Press Enter to search units or choose + Custom Unit.';
+      this.help.textContent = item.uom_correction_required ? `Review the existing unit${this.input.value ? ': ' + this.input.value : ''}. Select the applicable unit without changing recorded quantities.` : 'Search units or choose + Custom Unit.';
       this.input.setCustomValidity('');
       this.syncCustom();
     }
@@ -251,7 +251,7 @@
       if (event.key === 'Escape' && !this.options.hidden) { event.preventDefault(); event.stopPropagation(); this.close(); return; }
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
-        if (this.options.hidden) { this.help.textContent = 'Press Enter to search units.'; return; }
+        if (this.options.hidden) { this.help.textContent = 'Search units.'; return; }
         if (!options.length) return;
         this.active = event.key === 'ArrowDown' ? (this.active + 1) % options.length : (this.active <= 0 ? options.length - 1 : this.active - 1);
         options.forEach((option, index) => option.classList.toggle('is-active', index === this.active));
@@ -283,8 +283,8 @@
       this.editable = !this.input.readOnly;
       this.controller = null;
       this.sequence = 0;
-      this.button.hidden = true;
-      this.input.placeholder = 'Supplier · Press Enter to search';
+      this.button.hidden = this.input.readOnly;
+      this.input.placeholder = 'Supplier';
       window.ApexEnter.bind(this.input, () => this.search());
       this.input.addEventListener('input', () => {
         if (this.input.value !== this.selectedText) this.id.value = '';
@@ -294,7 +294,7 @@
       document.addEventListener('pointerdown', event => { if (!root.contains(event.target)) this.close(); });
     }
     close() { this.sequence += 1; this.controller?.abort(); this.controller = null; this.options.hidden = true; }
-    setEditable(enabled) { this.editable = Boolean(enabled); this.input.readOnly = !enabled; this.button.hidden = true; if (!enabled) this.close(); }
+    setEditable(enabled) { this.editable = Boolean(enabled); this.input.readOnly = !enabled; this.button.hidden = !enabled; if (!enabled) this.close(); }
     setItem(item) {
       this.close();
       this.id.value = item.supplier_id == null ? '' : String(item.supplier_id);

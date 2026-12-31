@@ -695,7 +695,7 @@
     syncDemandScopeVisibility();
     syncParameterSelection();
     openModal(configModal);
-    configFields.querySelectorAll('[data-option-status]').forEach(status => {status.textContent='Press Enter to search';});
+    configFields.querySelectorAll('[data-option-status]').forEach(status => {status.textContent='Search';});
   };
   const readConfig = () => {
     const spec = deepCopy(findSpec(configuringInstance)), def = definitionForSpec(spec);

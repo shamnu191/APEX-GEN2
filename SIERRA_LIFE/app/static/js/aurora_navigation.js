@@ -492,7 +492,7 @@
     function startSearch(value='') {
       search.hidden = false;
       search.focus({preventScroll:true});
-      if (value) { search.value = value; filter(); }
+      if (value) search.value = value;
       else search.select();
     }
     function filter() {
@@ -503,7 +503,8 @@
       filtered = !!terms.length;
       render(pool.modules,terms);
     }
-    search.addEventListener('input',filter);
+    const launchSearchButton = $('auroraLauncherRun');
+    launchSearchButton?.addEventListener('click',filter);
     function show(withSearch=false) {
       if (dialog.open && !closing) { if (withSearch) startSearch(); return; }
       if (closing) hide(true);
@@ -613,7 +614,7 @@
       if (!dialog.contains(e.target)) return;
       if (k === 'Tab') {
         e.preventDefault();
-        const list = [search,activeTab(),title,closer,...pages.querySelectorAll('a[href]')].filter(b => b && !b.hidden);
+        const list = [search,search.hidden?null:launchSearchButton,activeTab(),title,closer,...pages.querySelectorAll('a[href]')].filter(b => b && !b.hidden);
         const start = list.indexOf(document.activeElement);
         centerFocus(list[(start+(e.shiftKey ? -1 : 1)+list.length)%list.length]);
         return;
@@ -633,9 +634,11 @@
       }
       if (closing) { e.preventDefault(); return; }
       const first = () => pages.querySelector('a[href]') || (!title.hidden ? title : closer);
+      if(e.target===launchSearchButton)return;
       if (e.target === search) {
         if (['Enter','ArrowDown'].includes(k)) {
           e.preventDefault(); e.stopImmediatePropagation();
+          if(k==='Enter')filter();
           centerFocus(k === 'Enter' ? first() : activeTab() || closer);
         }
         return;

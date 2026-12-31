@@ -1,5 +1,5 @@
 /* Existing canonical Location IDs only. No Location/stock mutations.
- * Enter-only lookup, ten-row server pages. Receipt destination labels may use
+ * Explicit lookup, ten-row server pages. Receipt destination labels may use
  * the opt-in approved lookup cache; inventory/occupancy lookups remain live.
  */
 (() => {
@@ -62,13 +62,9 @@
       findButton.className = 'btn btn-secondary location-picker-find'; findButton.textContent = 'Find';
       findButton.setAttribute('aria-label', 'Find or browse Locations'); input.insertAdjacentElement('afterend', findButton);
     }
-    findButton.hidden = true;
+    findButton.hidden = false; findButton.dataset.enterProxy=''; findButton.textContent='Search';
     findButton.setAttribute('data-enter-action','');
-    const hint = document.createElement('small');
-    hint.setAttribute('data-enter-hint','');
-    hint.textContent = 'Press Enter to search';
-    findButton.after(hint);
-    input.placeholder = 'Location name or code · Enter';
+    input.placeholder = 'Location name or code';
     async function load(page = 1, background = false, query = input.value.trim()) {
       if (disposed || input.readOnly || !enabled()) return invalidate();
       invalidate(); const token = serial, warehouse = String(warehouseId() || '');
@@ -125,7 +121,7 @@
       input.value = entry?.label || ''; label = input.value;
     };
     const api = {hide:invalidate, invalidate, reset, load, setSelected,
-      destroy(){disposed = true; invalidate(); attached.delete(input); hint.remove();
+      destroy(){disposed = true; invalidate(); attached.delete(input);
                 input.removeEventListener('input', changed);input.removeEventListener('keydown',escape);
                 input.removeEventListener('blur', outside);
                 warehouseElement?.removeEventListener('change', reset);mounted.delete(registration);}};

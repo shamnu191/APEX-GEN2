@@ -520,7 +520,7 @@
   function openItemSearch() {
     if (!active || active.kind !== 'replacement' || !canSwitch()) return;
     appliedItem = ''; searchPage = 1; searchSerial++; $('groupItemResults').replaceChildren(); $('groupItemQuery').value = '';
-    $('groupPickerStatus').textContent = 'Press Enter to search';
+    $('groupPickerStatus').textContent = 'Search';
     $('groupItemPrev').disabled = true; $('groupItemNext').disabled = true; window.ApexPagination.enhance($('groupItemPrev').parentElement,{page:1,pages:1,label:false,disabled:true}); if (!picker.open) picker.showModal(); $('groupItemQuery').focus();
   }
   $('chooseStockItem').onclick = openItemSearch;
@@ -764,7 +764,7 @@
   let appliedSuggestion = '';
   async function searchSuggestions(page,query=appliedSuggestion) {
     if(!suggestionEdit)return;const owner=suggestionEdit;
-    if(query.length<2)return suggestionError('Enter at least two characters and press Enter to search.');
+    if(query.length<2)return suggestionError('Enter at least two characters and use Search.');
     const serial=++suggestionSerial;const url=new URL(cfg.itemUrl,location.origin);
     url.searchParams.set('suggestion','1');url.searchParams.set('request_line_id',owner.rid);url.searchParams.set('q',query);url.searchParams.set('page',page);
     try { const data=await api(url); if(serial!==suggestionSerial||owner!==suggestionEdit||!$('suggestionPicker').open)return;

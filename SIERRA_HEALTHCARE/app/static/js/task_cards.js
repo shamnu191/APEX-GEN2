@@ -132,15 +132,20 @@ function resetView(to=scope){
  scope=to;actionScope="";filters=blank();proposed={...filters};$('search').value='';chosen=null;page=1;tab='chat';showTask=false;focused=false;
  render({first:true,resetScroll:true});
 }
-function applyWidth(){
- if(!prefs)return;
- const max=Math.max(326,Math.min(645,Math.floor(split.clientWidth*.475)));
- if(prefs.width>0&&!mobile.matches)split.style.setProperty('--left',Math.max(326,Math.min(max,prefs.width))+'px');
- else split.style.removeProperty('--left');
- const dr=$('divider');
- dr.setAttribute('aria-valuemin',326);dr.setAttribute('aria-valuemax',max);
- dr.setAttribute('aria-valuenow',$('queue').offsetWidth||Math.min(360,max));
-}
+const taskWidth=window.ApexPanelResize.bind(split,$('divider'),{
+ read:()=>prefs.width,
+ save:n=>{prefs.width=n;cache()},
+ measure(){
+  split.style.removeProperty('--left');
+  if(mobile.matches||document.documentElement.dataset.apexLayout==='phone'||!split.clientWidth)return;
+  return {min:326,max:Math.max(326,Math.min(645,Math.floor(split.clientWidth*.475))),
+          initial:parseFloat(getComputedStyle(split).getPropertyValue('--left'))||360};
+ },
+ paint:n=>split.style.setProperty('--left',n+'px'),
+ dragging:on=>{if(on)closeMenu();host.classList.toggle('dragging',on)},
+ done:()=>{sizeReply();checkBody()}
+});
+function applyWidth(){taskWidth.refresh()}
 const personName=(id,short=false)=>short&&id===me?'You':esc(fullName(id));
 const avatar=(id,sm=false)=>`<span class="avatar av${id%7} ${sm?'sm':''}" aria-hidden="true">${esc(fullName(id).split(' ').map(x=>x[0]).join('').slice(0,2))}</span>`;
 const tag=(s,interactive=false)=>interactive&&current()?.changes.length?`<button class="tag large tone${s}" data-do="menu" data-menu="status" aria-label="Change status, currently ${statuses[s]}" title="Change status" aria-expanded="false">${icon(signs[s])}${statuses[s]}${icon('down')}</button>`:`<span class="tag tone${s} ${interactive?'large':''}">${icon(signs[s])}${statuses[s]}</span>`;
@@ -437,7 +442,7 @@ $('replyForm').addEventListener('submit',async e=>{
 });
 function searchHint(){
  const draft=Object.keys(proposed).some(k=>k==='q'?$('search').value!==filters.q:proposed[k]!==filters[k]);
- $('taskSearchHint').textContent=draft?'Press Enter to search · Changes pending':'Press Enter to search'
+ $('taskSearchHint').textContent=draft?'Changes pending':''
 }
 function submitSearch(){
  closeMenu();
@@ -486,7 +491,7 @@ function filtersUI(){
  </div><div class="fgroup">${field('p','Priority',priorityNames,'All priorities')}</div>
  <div class="fgroup">
  <form id="memberLookup" data-enter-managed role="search">
-  <label class="search">${icon('search')}<input type="search" id="filterPerson" enterkeyhint="search" data-enter-managed placeholder="Find people · Press Enter to search" autocomplete="off" maxlength="90" aria-label="Find people in this task list"></label>
+  <div class="task-find"><label class="search">${icon('search')}<input type="search" id="filterPerson" enterkeyhint="search" data-enter-managed placeholder="Find people" autocomplete="off" maxlength="90" aria-label="Find people in this task list"></label><button id="filterPersonRun" class="task-go" type="submit">Search</button></div>
   <span id="memberSummary" class="note" role="status"></span>
  </form>
  <div class="twocols" id="memberChoices">${field('owner','Assigned to',names,'Anyone')}${field('author','Assigned by',names,'Anyone')}</div></div>
@@ -570,7 +575,7 @@ function recap(t,include=false){
 }
 function picker(){
  return `<div class="field" id="picker"><div class="sectionLine"><label for="personSearch" id="assignLabel">Assign to</label><span id="pickedCount"></span></div>
- <div id="chosen"></div><label class="search">${icon('search')}<input id="personSearch" type="search" form="personLookup" data-enter-managed enterkeyhint="search" autocomplete="off" placeholder="Name, username or email · Press Enter to search" maxlength="90"></label>
+ <div id="chosen"></div><div class="task-find"><label class="search">${icon('search')}<input id="personSearch" type="search" form="personLookup" data-enter-managed enterkeyhint="search" autocomplete="off" placeholder="Name, username or email" maxlength="90"></label><button id="personSearchRun" class="task-go" type="submit" form="personLookup">Search</button></div>
  <div id="matches" class="scroll" role="group" aria-label="Select assignees"></div>
  <p class="note" id="after" aria-live="polite" hidden></p></div>`
 }
@@ -642,7 +647,7 @@ function updatePicker(top=false){
  const list=$('matches'),y=list.scrollTop;
  list.innerHTML=who.map(id=>`<button type="button" class="match" id="match-${id}" data-do="person" data-id="${id}" aria-pressed="${ids.has(id)}">
  ${avatar(id,true)}<span class="who crop">${personName(id)}${id===me?' (you)':''}</span><span class="role crop">${esc(people[id][1])}</span><span class="check">${icon('tick')}</span>
- </button>`).join('')||(pickState.applied===null?'<p class="note">Press Enter to search</p>':'<p class="note">No matching people found.</p>');
+ </button>`).join('')||(pickState.applied===null?'<p class="note">Find an assignee by name or email.</p>':'<p class="note">No matching people found.</p>');
 
  if(morePeople&&mode!=='remove')list.insertAdjacentHTML('beforeend','<button type="button" class="link" data-do="morePeople">More people</button>');
  list.scrollTop=top?0:y;
@@ -806,7 +811,7 @@ document.addEventListener('pointerdown',e=>{if(anchor&&!e.composedPath().include
 document.addEventListener('focusin',e=>{if(anchor&&!e.composedPath().includes(popup)&&!e.composedPath().includes(anchor))closeMenu()});
 root.addEventListener('keydown',e=>{
  if(e.isComposing)return;
- if((e.key==='Enter'||e.keyCode===13)&&e.target.matches('input[data-enter-managed]')){
+ if((['Enter','Search','Go'].includes(e.key)||e.keyCode===13)&&e.target.matches('input[data-enter-managed]')){
   e.preventDefault();e.stopPropagation();
   if(e.repeat)return;
   if(e.target.id==='search')submitSearch();
@@ -839,9 +844,6 @@ root.addEventListener('keydown',e=>{
   }
   return
  }
- if(e.target.id==='divider'&&['ArrowLeft','ArrowRight'].includes(e.key)){
-  e.preventDefault();changeWidth($('queue').offsetWidth+(e.key==='ArrowLeft'?-15:15));cache();return
- }
  if(e.target.getAttribute('role')==='tab'&&['ArrowRight','ArrowLeft'].includes(e.key)){
   e.preventDefault();$(tab==='chat'?'events':'discussion').click();return
  }
@@ -852,12 +854,6 @@ root.addEventListener('keydown',e=>{
   e.preventDefault();shift(e.key==='ArrowDown'?1:-1,!focused&&!(mobile.matches&&showTask))
  }
 });
-function changeWidth(n){prefs.width=Math.min(Number($('divider').getAttribute('aria-valuemax')),Math.max(326,Math.round(n)));applyWidth();checkBody()}
-const handle=$('divider');
-handle.onpointerdown=e=>{if(e.button!==0)return;closeMenu();handle.setPointerCapture(e.pointerId);host.classList.add('dragging')};
-handle.onpointermove=e=>{if(handle.hasPointerCapture(e.pointerId))changeWidth(e.clientX-split.getBoundingClientRect().left-handle.offsetWidth/2)};
-handle.onlostpointercapture=()=>{host.classList.remove('dragging');cache();sizeReply()};
-handle.ondblclick=()=>{prefs.width=0;applyWidth();cache();checkBody()};
 window.addEventListener('resize',()=>{fit();syncView();applyWidth();sizeReply();checkBody();placeMenu()});
 if('ResizeObserver' in window)new ResizeObserver(checkBody).observe($('details'));
 

@@ -241,7 +241,7 @@
       if(state.pendingCreate){renderReview(state.pendingCreate.review||{booking:{reference:'Previously submitted Holding'},rows:state.pendingCreate.body.lines||[],remarks:state.pendingCreate.body.remarks});step('review');error('whhCreateError','An earlier Holding request has no verified response. Retry uses its original saved quantities and request identity.');}
       else{
         step(state.booking?'stock':'booking');
-        if(!state.booking&&!$('whhBookingRows').childElementCount)emptyRow($('whhBookingRows'),'Press Enter to search active bookings.',7);
+        if(!state.booking&&!$('whhBookingRows').childElementCount)emptyRow($('whhBookingRows'),'Search active bookings.',7);
       }
       lockForm('whhCreate',!!state.pendingCreate,'whhCreateConfirm');open('whhCreate');
     }catch(e){notice(e.message);}
@@ -249,7 +249,7 @@
   for(const kind of ['Booking','Stock']){
     const input=$('whh'+kind+'Search');
     $('whh'+kind+'SearchButton').hidden=true;
-    input.placeholder+=' · Press Enter';
+    input.placeholder+='';
     const submit=()=>{
       if(!createUnlocked()||state.selectingAll)return;
       error('whhCreateError');
@@ -429,7 +429,7 @@
     const button=node('button','Search','btn btn-ghost');button.id='whhReturnSearchButton_'+technical(pos.id);button.type='button';
     const status=node('small');status.setAttribute('role','status');
     let revision=0;
-    button.hidden=true;search.placeholder='Return location · Press Enter';
+    button.hidden=true;search.placeholder='Return location';
     search.addEventListener('input',()=>{revision++;status.textContent=''});
     window.ApexEnter.bind(search,async()=>{
       if(!search.value.trim())return;

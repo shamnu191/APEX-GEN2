@@ -488,7 +488,7 @@
 
     // Page the last successful search, even if fields now contain an unsubmitted draft.
     let appliedOriginal = null;
-    const draftOriginal = () => { if (originalStatus) originalStatus.textContent = 'Press Enter to search'; };
+    const draftOriginal = () => { if (originalStatus) originalStatus.textContent = 'Search'; };
     const showInitialOriginalSearchState = () => {
       originalController?.abort();
       originalSupplierController?.abort();
@@ -497,7 +497,7 @@
       originalPage = 1;
       lastOriginalResults = [];
       if (originalResults) originalResults.innerHTML = '<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div>';
-      if (originalStatus) originalStatus.textContent = 'Press Enter to search';
+      if (originalStatus) originalStatus.textContent = 'Search';
       if (originalPager) originalPager.hidden = true;
       if (originalPrev) originalPrev.disabled = true;
       if (originalNext) originalNext.disabled = true;
@@ -717,7 +717,7 @@
 
     const itemPickerCore = window.ApexItemPickerCore || window.ApexReplacementSelectorCore;
     let appliedItems = null;
-    const draftItems = () => { if (itemStatus) itemStatus.textContent = 'Press Enter to search'; };
+    const draftItems = () => { if (itemStatus) itemStatus.textContent = 'Search'; };
     const showInitialItemSearchState = () => {
       itemController?.abort();
       supplierController?.abort();
@@ -729,7 +729,7 @@
         itemPickerCore.setInitialItemSearchState({ results: itemResults, status: itemStatus, pager: itemPager, prev: itemPrev, next: itemNext, pageLabel: itemPageLabel });
       } else {
         if (itemResults) itemResults.innerHTML = '<div class="transfer-selector-empty compact apex-item-picker-initial"><strong>Search transferable inventory</strong><span>Use Supplier, Item Type or Item Search to find eligible stock.</span></div>';
-        if (itemStatus) itemStatus.textContent = 'Press Enter to search';
+        if (itemStatus) itemStatus.textContent = 'Search';
         if (itemPager) itemPager.hidden = true;
         if (itemPrev) itemPrev.disabled = true;
         if (itemNext) itemNext.disabled = true;
@@ -1285,7 +1285,7 @@
     });
 
     itemSearch?.addEventListener('input', draftItems);
-    if (itemSearchButton) itemSearchButton.hidden = true;
+    if (itemSearchButton) {itemSearchButton.hidden=false;itemSearchButton.dataset.enterProxy='';}
     ApexEnter.bind(itemSearch, commitItems);
     ApexEnter.bind(supplierFilter, searchSuppliers);
     ApexEnter.bind(itemTypeFilter, commitItems);

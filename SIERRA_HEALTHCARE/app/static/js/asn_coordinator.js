@@ -11,6 +11,8 @@
   const drafts = new Map(), pending = new Map();
   let selected = null, line = null, match = null, splits = new Map(), stock = null;
   let currentPage = 1, query = '', submitting = false, downloading = false;
+  let queueRun=0, detailRun=0, allocationRevision=0, exporting=false;
+  by('Filter').value='all';
   const isPositive = n => /^\d{1,19}$/.test(String(n)) && BigInt(n)>0n && BigInt(n)<=9223372036854775807n;
   const amount = value => isPositive(value) ? BigInt(value) : 0n;
   const fmt = n => BigInt(n).toLocaleString('en-US');
@@ -60,7 +62,7 @@
   }
   async function api(key, data, post=false) {
     const url=new URL(urls[key],location.href);
-    const headers={Accept:key==='gl'?'application/pdf, application/json':'application/json','X-Requested-With':'XMLHttpRequest'};
+    const headers={Accept:key==='excel'?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/json':key==='gl'?'application/pdf, application/json':'application/json','X-Requested-With':'XMLHttpRequest'};
     const options={headers,credentials:'same-origin',cache:'no-store',erpSkipLoading:true};
     if(post) {
       headers['X-CSRFToken']=document.querySelector('meta[name="csrf-token"]').content;
@@ -75,10 +77,11 @@
       options.signal=ctl.signal;
     }
     const res=await fetch(url,options);
-    if(key==='gl' && res.ok && res.headers.get('Content-Type')?.includes('application/pdf')) {
+    const format=key==='gl'?'application/pdf':key==='excel'?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':null;
+    if(format && res.ok && res.headers.get('Content-Type')?.includes(format)) {
       const file=await res.blob();
-      if(!file.size)throw new Error('The GL is empty. Check the selection and retry.');
-      return {file,filename:res.headers.get('Content-Disposition')?.match(/filename="?([^";]+)/i)?.[1]};
+      if(!file.size)throw new Error('The download is empty. Check the selection and retry.');
+      return {file,gl:res.headers.get('X-APEX-GL-Reference'),token:res.headers.get('X-APEX-GL-Token'),filename:res.headers.get('Content-Disposition')?.match(/filename="?([^";]+)/i)?.[1]};
     }
     let result;
     try { result=await res.json(); }
@@ -87,7 +90,7 @@
       throw new Error(res.redirected ? 'Sign in again to continue.' :
         key==='submit' ? 'No confirmation received. Refresh the pending list before retrying.' : 'Unable to load the response. Please retry.');
     }
-    if(!res.ok || result.ok!==true || key==='gl') {
+    if(!res.ok || result.ok!==true || format) {
       const err=new Error(result.error || result.message || 'This action could not be completed.');
       err.line=identifier(result.line_id);
       throw err;
@@ -107,18 +110,21 @@
   // Only explicit searches, paging, a completed response or a cancellation refresh the queue.
   function highlight() {
     queue.querySelectorAll('[data-drq-request-id]').forEach(card=>
-      card.setAttribute('aria-pressed',String(card.dataset.drqRequestId===identifier(selected?.id))));
+      card.setAttribute('aria-pressed',String(card.dataset.drqRequestId===identifier(selected?.id) && card.dataset.taskId===selected?.task_id)));
   }
   async function load(page=1) {
+    const run=++queueRun,status=by('Filter').value;
     queue.setAttribute('aria-busy','true');
     queue.replaceChildren(node('p','Loading requests…','abr-placeholder'));
     setPage('',null);
     try {
-      const watch=selected?.id;
-      const data=await api('queue',{q:query,page,...(watch?{watch}:{})});
-      if(watch && selected?.id===watch && !submitting && data.active===false && !selected.stale){
+      const watching=selected?.status==='Pending'?selected:null;
+      const watch=watching?.id;
+      const data=await api('queue',{q:query,page,status,...(watch?{watch,watch_task:watching.task_id}:{})});
+      if(run!==queueRun)return;
+      if(watching && selected===watching && !submitting && data.active===false && !selected.stale){
         if(drafts.size || action.open || batch.open){
-          selected.stale=true;
+          selected.stale=true; updateExcel();
           by('Submit').disabled=true;
           if(review.open)review.close();
           report('Notice',selected.ref+' is no longer pending. No draft changes will be submitted.');
@@ -128,24 +134,26 @@
       by('Count').textContent=String(data.total);
       const cards=document.createDocumentFragment();
       for(const row of data.rows) {
-        const card=btn('Card'+row.id,null,'abr-card',()=>choose(row.id));
+        const card=btn('Card'+row.task_id,null,'abr-card',()=>choose(row.id,row.task_id,row.status));
+        card.dataset.taskId=row.task_id;
         card.dataset.drqRequestId=row.id;
         const head=node('span',null,'abr-row');
-        head.append(raw('strong',row.ref),node('span',row.source,'abr-tag'));
+        head.append(raw('strong',row.ref),node('span',row.status,'abr-tag'+(row.status==='Pending'?' abr-direct':'')));
+        const origin=row.source+(Number(row.cycle)>1?' · Cycle '+row.cycle:'');
         const pos=Array.isArray(row.pos)?row.pos.join(' · '):row.pos;
         const names=raw('span',pos,'abr-pos');
         names.title=pos;
-        card.append(head,node('span',row.requester),names,node('span',row.window,'abr-sub'));
+        card.append(head,node('span',origin+' · '+row.requester),names,node('span',row.window,'abr-sub'));
         cards.append(card);
       }
-      if(!data.rows.length)cards.append(node('p',query?'No matching requests.':'No pending ASN booking requests.','abr-placeholder'));
+      if(!data.rows.length)cards.append(node('p',query?'No matching requests.':status==='all'?'No ASN booking requests.':'No '+status+' ASN booking requests.','abr-placeholder'));
       queue.replaceChildren(cards);
       queue.scrollTop=0;
       highlight();
       setPage('',data);
       queue.removeAttribute('aria-busy');
     } catch(e) {
-      if(e.name==='AbortError')return;
+      if(e.name==='AbortError'||run!==queueRun)return;
       by('Count').textContent='';
       queue.removeAttribute('aria-busy');
       queue.replaceChildren(node('p',e.message,'abr-notice'),btn('Retry','Retry','btn btn-secondary',()=>load(page)));
@@ -153,20 +161,20 @@
   }
   by('Search').onclick=()=>{query=by('Query').value.trim();load();};
   by('Clear').onclick=()=>{by('Query').value=query='';load();};
-  by('Refresh').onclick=()=>load(currentPage);
+  by('Filter').onchange=()=>load(1);
   by('Prev').onclick=()=>load(currentPage-1);
   by('Next').onclick=()=>load(currentPage+1);
   enter('Query','Search');
   function back() {
-    stop('detail');
+    ++detailRun; stop('detail');
     root.classList.remove('abr-open');
     if(!selected) by('Prompt').textContent='Select a request';
-    by('Card'+selected?.id)?.focus({preventScroll:true});
+    by('Card'+selected?.task_id)?.focus({preventScroll:true});
   }
   by('Back').onclick=back;
   function clear() {
     stop('detail');
-    selected=null;
+    ++detailRun; cancelExport(); selected=null;
     drafts.clear();
     root.dataset.workspaceDirty='false';
     by('Selected').hidden=true;
@@ -177,9 +185,9 @@
     highlight();
     back();
   }
-  async function choose(id) {
+  async function choose(id,task_id,status) {
     if(submitting || downloading) return;
-    if(selected && !selected.stale && identifier(id)===identifier(selected.id)) {
+    if(selected && !selected.stale && identifier(id)===identifier(selected.id) && (!task_id || task_id===selected.task_id) && (!status||selected.status===status)) {
       root.classList.add('abr-open');
       by('Ref').focus({preventScroll:true});
       return;
@@ -190,34 +198,64 @@
     report('DetailError');
     root.classList.add('abr-open');
     by('Prompt').textContent='Loading request…';
+    const run=++detailRun;
     try {
-      const data=await api('detail',{request_id:id});
+      const data=await api('detail',{request_id:id,...(task_id?{task_id,status:status||'Completed'}:{})});
+      if(run!==detailRun)return;
       selected=data.request;
       by('Selected').dataset.drqRequestId=selected.id;
       by('Ref').textContent=selected.ref;
       by('Requester').textContent=selected.requester;
-      by('Source').textContent=selected.source;
-      by('Window').textContent=selected.window;
+      const history=selected.status==='Completed';
+      by('Source').textContent=selected.source+' · '+selected.status+' · Cycle '+selected.cycle;
+      by('TimeLabel').textContent=history?'Responded by':'Requested delivery';
+      by('Window').textContent=history?selected.responder+' · '+selected.answered:selected.window;
+      by('AllocationTitle').textContent=history?'Booked Qty':'Allocate Batch';
+      by('OutcomeTitle').textContent=history?'Outcome':'Action';
+      by('LineTable').classList.toggle('abr-history',history);
       by('Remarks').textContent=selected.remarks||'';
       by('Remarks').hidden=!selected.remarks;
       by('Intro').hidden=true;
       by('Selected').hidden=false;
       by('Submit').hidden=!selected.can_respond;
       by('Hint').textContent=selected.can_respond?'Nothing is booked until you confirm.':'';
-      drawLines();
+      if(history)drawHistory();else drawLines();
       highlight();
       by('Ref').focus({preventScroll:true});
     } catch(e) {
-      if(e.name==='AbortError')return;
+      if(e.name==='AbortError'||run!==detailRun)return;
       clear();
       report('Notice',e.message);
     }
   }
+  function drawHistory() {
+    const lines=document.createDocumentFragment();
+    for(const l of groups()){
+      const tr=node('tr');
+      tr.id='abrResult'+selected.task_id+'-'+l.id;
+      basicRow(l,tr);
+      cell(tr,l.booked==null?'—':units(l.booked,l),'Booked Qty');
+      const td=cell(tr,node('span',actions[l.action]||l.action,'abr-tag abr-'+l.action.toLowerCase()),'Outcome');
+      if(l.asn_number){
+        const ref=raw(l.link?'a':'span',l.asn_number);
+        if(l.link)ref.href=l.link;
+        const wrap=node('div',null,'abr-answer');
+        wrap.append(ref);td.append(wrap);
+      }
+      if(l.reason)td.append(node('div',l.reason,'abr-answer'));
+      lines.append(tr);
+    }
+    by('Lines').replaceChildren(lines);
+    by('Progress').textContent='Completed · Read only';
+    by('Submit').disabled=true;
+    updateExcel();
+  }
   function groups() {
     const groups=new Map();
     for(const l of selected.lines) {
-      if(!groups.has(l.po))groups.set(l.po,[]);
-      groups.get(l.po).push(l);
+      const key=l.po_id||l.id;
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(l);
     }
     return Array.from(groups.values()).flat();
   }
@@ -238,8 +276,8 @@
     for (const l of groups()) {
       const d=drafts.get(l.id),tr=node('tr');
       tr.id='abrLine'+l.id;
-      if(group!==undefined && l.po!==group)tr.className='abr-break';
-      group=l.po;
+      if(group!==undefined && (l.po_id||l.id)!==group)tr.className='abr-break';
+      group=l.po_id||l.id;
       basicRow(l,tr);
       const lot=cell(tr,'','Allocate Batch');
       if(selected.can_respond && selected.can_new && (!d || d.action==='NEW')) {
@@ -257,6 +295,7 @@
       } else decision.textContent='View only';
       if(d) {
         decision.append(node('span',actions[d.action],'abr-tag abr-'+d.action.toLowerCase()));
+        if(d.glToken)lot.append(raw('span',d.glReference,'abr-tag'));
         if(d.action!=='DIRECT')decision.append(raw('span',d.reason||booking(d,l),'abr-sub'));
       }
       list.append(tr);
@@ -269,8 +308,14 @@
     root.dataset.workspaceDirty=String(drafts.size>0);
     by('Progress').textContent=selected.can_respond?drafts.size+' of '+selected.lines.length+' lines prepared':'View only';
     by('Submit').disabled=!selected.lines.length || selected.stale || submitting;
+    updateExcel();
   }
   function stage(d) {
+    const previous=drafts.get(line.id);
+    if(previous?.glToken && selectionKey(previous)===selectionKey(d)) {
+      d.glToken=previous.glToken; d.glReference=previous.glReference;
+    } else {delete d.glToken;delete d.glReference;}
+    cancelExport();
     drafts.set(line.id,d);
     report('DetailError');
     drawLines(line.id);
@@ -411,6 +456,57 @@
         ({allocation_id,inventory_id,location_id,quantity}))});
     return item;
   }
+  function selectionKey(d) {
+    if(d?.action!=='NEW')return null;
+    return JSON.stringify([String(d.quantity),d.allocations.map(v=>
+      [v.allocation_id,v.inventory_id,v.location_id,String(v.quantity)]).sort()]);
+  }
+  // The request is the export source. Only overlay saved allocations and
+  // verified links. Never send unsaved picker inputs or use booking checks here.
+  function savedSelections() {
+    const overlays=[];
+    if(selected.status==='Completed')return overlays;
+    for(const [line_id,d] of drafts){
+      if(d.action==='NEW' && d.allocations?.length){
+        overlays.push({line_id,action:'NEW',quantity:total(d.allocations).toString(),gl_token:d.glToken||null,
+          allocations:pack({id:line_id},d).allocations});
+      }else if(d.action==='EXISTING' && d.match?.booking_proof){
+        overlays.push({line_id,action:'EXISTING',id:d.match.id,booking_proof:d.match.booking_proof});
+      }
+    }
+    return overlays;
+  }
+  function updateExcel() {
+    by('Excel').disabled=!selected||selected.stale||exporting||downloading||submitting;
+    by('Excel').textContent=exporting?'Preparing…':'Download Excel';
+  }
+  function cancelExport() {
+    ++allocationRevision;
+    stop('excel');exporting=false;
+  }
+  by('Excel').onclick=async()=>{
+    const owner=selected;
+    if(!owner||owner.stale||exporting||downloading||submitting)return;
+    const rev=++allocationRevision;
+    const payload={...requestKey(),task_id:owner.task_id,cycle:owner.cycle,
+      status:owner.status,selections:savedSelections()};
+    report('DetailError');
+    exporting=true;updateExcel();
+    const valid=()=>selected===owner&&!owner.stale&&rev===allocationRevision;
+    try {
+      const data=await api('excel',payload,true);
+      if(!valid())return;
+      const link=node('a');
+      link.href=URL.createObjectURL(data.file);
+      link.download=data.filename||'ASN-'+owner.ref+'-Batches.xlsx';
+      root.append(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    } catch(e) {
+      if(valid()&&e.name!=='AbortError')fail(e.message,e.line);
+    } finally {
+      if(rev===allocationRevision){exporting=false;updateExcel();}
+    }
+  };
   function checkSplits(d) {
     for(const v of d.allocations) {
       if(!isPositive(v.quantity))return 'Enter a positive whole quantity for '+v.batch+' at '+v.location+'.';
@@ -543,10 +639,13 @@
       return;
     }
     report('BatchError','Preparing GL…',true);
-    downloading=true;
+    downloading=true; updateExcel();
+    const owner=selected, target=line;
     lock(batch,true);
     try {
       const data=await api('gl',{...requestKey(),...pack(line,d)},true);
+      if(owner!==selected || owner.stale || drafts.get(target.id)!==d)return;
+      if(!data.gl||!data.token)throw new Error('Missing GL verification. Retry Download GL.');
       const link=node('a');
       link.href=URL.createObjectURL(data.file);
       link.download=data.filename||'GL-'+selected.ref+'-'+line.line+'.pdf';
@@ -554,11 +653,13 @@
       link.click();
       link.remove();
       setTimeout(()=>URL.revokeObjectURL(link.href),30000);
-      report('BatchError','Batch selection saved. GL download started.',true);
+      d.glToken=data.token;d.glReference=data.gl;
+      drawLines();
+      report('BatchError','Batch selection saved. '+data.gl+' download started.',true);
     } catch(e) {
       report('BatchError',e.message+' Your batch selection is saved in this response. Retry Download GL.');
     } finally {
-      downloading=false;
+      downloading=false; updateExcel();
       lock(batch,false);
     }
   }
@@ -611,15 +712,25 @@
     by('ReviewTitle').textContent='Review response · '+selected.ref;
     review.showModal();
   }
+  const refreshed=new Set();
   by('Submit').onclick=openReview;
   by('Confirm').onclick=async()=>{
     if(submitting || !review.open || !selected?.can_respond || selected.stale)return;
     const ref=selected.ref;
-    submitting=true;
+    cancelExport(); submitting=true;updateExcel();
     lock(review,true);
     by('Confirm').textContent='Submitting…';
     try {
-      await api('submit',{...requestKey(),actions:selected.lines.map(l=>pack(l,drafts.get(l.id)))},true);
+      const actions=selected.lines.map(l=>{
+        const d=drafts.get(l.id), data=pack(l,d);
+        if(d.action==='NEW' && d.glToken)data.gl_token=d.glToken;
+        return data;
+      });
+      const result=await api('submit',{...requestKey(),actions},true);
+      if(result.response_hint) {
+        refreshed.add(result.response_hint);
+        if(refreshed.size>32)refreshed.delete(refreshed.values().next().value);
+      }
       review.close();
       clear();
       report('Notice',ref+' · Response submitted.',true);
@@ -628,23 +739,27 @@
       review.close();
       fail(e.message,e.line);
     } finally {
-      submitting=false;
+      submitting=false;updateExcel();
       lock(review,false);
       by('Confirm').textContent='Confirm Response';
     }
   };
 
-  document.addEventListener('apex:asn-queue-changed',()=>{
+  document.addEventListener('apex:asn-queue-changed',event=>{
+    // The POST already refreshed this exact resolution. Mixed and legacy
+    // events must still refetch, even if another tab just submitted a draft.
+    const hints=event.detail;
+    if(Array.isArray(hints)&&hints.length&&hints.every(k=>refreshed.has(k)))return;
     if(window.ApexTabActivity?.active!==false && !submitting)load(currentPage);
   });
   document.addEventListener('apex:delivery-action-updated',e=>{
     const data=e.detail||{};
     if(data.status!=='CANCELLED'||!data.request_id||submitting)return;
-    const affected=identifier(selected?.id)===identifier(data.request_id);
-    if(!affected && !by('Card'+data.request_id))return;
+    const affected=selected?.status==='Pending' && identifier(selected?.id)===identifier(data.request_id);
+    if(!affected && ![...queue.children].some(c=>c.dataset.drqRequestId===identifier(data.request_id)))return;
     if(affected) {
       if(drafts.size || action.open || batch.open) {
-        selected.stale=true;
+        selected.stale=true; updateExcel();
         by('Submit').disabled=true;
         if(review.open)review.close();
         report('Notice',selected.ref+' was cancelled. This draft cannot be submitted.');
@@ -669,5 +784,6 @@
   requestAnimationFrame(fit);
   const initial=new URL(location.href).searchParams.get('request_id');
   load();
-  if(isPositive(initial))choose(initial);
+  const cycleTask=new URL(location.href).searchParams.get('task_id');
+  if(isPositive(initial))choose(initial,isPositive(cycleTask)?cycleTask:null);
 })();

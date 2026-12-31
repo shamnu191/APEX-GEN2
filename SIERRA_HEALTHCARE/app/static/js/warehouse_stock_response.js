@@ -1176,7 +1176,7 @@
       controller?.abort();
       results.hidden = true;
       host.querySelector("[data-search-paging]").hidden = true;
-      status.textContent = "Press Enter to load matching Items.";
+      status.textContent = "Search for matching items.";
       options.onQuery?.(query.value);
     };
     host.querySelector("[data-search-prev]").onclick = () => {

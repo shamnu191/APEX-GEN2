@@ -77,7 +77,7 @@
     field.addEventListener('input', () => {
       clearTimeout(timer);
       active?.abort();
-      if (!selected()) state.textContent = 'Press Enter to search';
+      if (!selected()) state.textContent = 'Search';
     });
     field.addEventListener('change', selected);
     window.addEventListener('apex:tab-activity', e => {

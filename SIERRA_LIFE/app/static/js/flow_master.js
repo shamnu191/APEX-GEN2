@@ -189,7 +189,7 @@
         } catch(error) { if(version === lookupVersion) results.textContent=describe(error); }
       };
       button.hidden=true;
-      search.placeholder=text('Press Enter to search','اضغط إدخال للبحث');
+      search.placeholder=text('Search','بحث');
       search.addEventListener('input',()=>{++lookupVersion;results.replaceChildren();});
       window.ApexEnter.bind(search,run);
     });

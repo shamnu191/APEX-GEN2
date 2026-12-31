@@ -1,0 +1,23 @@
+/* Keep two grid tracks. The separator occupies only the existing gutter. */
+html.apex-panel-drag, html.apex-panel-drag * {cursor:col-resize!important;user-select:none!important;-webkit-user-select:none!important}
+html body [data-panel-active] {position:relative;column-gap:var(--ap-gap)!important}
+/* The outer track owns the panel width. Wide data remains in its existing
+   scrollport, including the side-card horizontal field rail. */
+html body #apexMainContent [data-panel-active] > [data-panel-pane] {
+  box-sizing:border-box;min-width:0!important;max-width:100%!important;width:100%!important
+}
+html body [data-panel-active] > [data-panel-pane] :is(.sc-list,.sc-record,.sc-fields-viewport,.aw-card-list,.iv-records,.wf-queue,.ar-list) {
+  min-width:0;max-width:100%;box-sizing:border-box
+}
+html body #apexMainContent [data-panel-mounted][data-panel-active="ltr"],html body [data-panel-active="ltr"] {grid-template-columns:var(--ap-left) minmax(0,1fr)!important}
+html body #apexMainContent [data-panel-mounted][data-panel-active="rtl"],html body [data-panel-active="rtl"] {grid-template-columns:minmax(0,1fr) var(--ap-left)!important}
+.apex-pane-grip[hidden],:not([data-panel-active])>.apex-pane-grip {display:none!important}
+[data-panel-active]>.apex-pane-grip:not([hidden]) {display:grid!important;place-items:center;position:absolute;top:0;bottom:0;z-index:3;transform:translateX(-50%);touch-action:none;width:var(--ap-gap);cursor:col-resize;outline:0}
+.apex-pane-grip:after {content:"";width:4px;height:37px;border-radius:10px;background:#ccdce4}
+html[data-theme=dark] .apex-pane-grip:after {background:#577084}
+.apex-pane-grip:is(:hover,:focus-visible,.grabbing):after {background:#7bbbad;width:5px}
+.apex-pane-grip:focus-visible:after {outline:2px solid var(--apex-accent,#078577);outline-offset:3px}
+
+/* A width change can wrap a label above the scrollport. Keep its offset. */
+[data-panel-mounted] > :not([data-split-handle]),
+[data-panel-mounted] :is(.ar-list,.ar-preview,.aw-card-list,.wf-queue-frame,.abr-scroll,.iv-list,.q-layout) {overflow-anchor:none}

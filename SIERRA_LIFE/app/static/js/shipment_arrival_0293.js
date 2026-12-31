@@ -124,7 +124,7 @@
         const input=editorHost.querySelector(selector), results=editorHost.querySelector(resultsSelector), selected=editorHost.querySelector(selectedSelector), action=editorHost.querySelector(buttonSelector);
         action.hidden=true;
         input.lookupSerial=0;
-        input.placeholder='Press Enter to search';
+        input.placeholder='Search';
         window.ApexEnter.bind(input,()=>runLookup(kind,input,results,selected,++input.lookupSerial));
         input.addEventListener('input',()=>{++input.lookupSerial;if(kind==='items')active.selected=null;else if(kind==='suppliers')active.supplier=null;else active.itemType=null;selected.textContent='Select a result to confirm its permanent identity.';results.hidden=true;});
       }

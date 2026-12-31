@@ -131,7 +131,7 @@
     if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
     if (link.id === 'invoiceFiltersClear') {
       event.preventDefault(); if (busy) return;
-      window.ApexResults?.clear(form);showError('Filters cleared locally. Press Enter to update results.');
+      window.ApexResults?.clear(form);showError('Filters cleared locally. Use Search to update results.');
     } else if (link.matches('[data-invoice-sort],#invoiceListResults .pagination-row a[href]')) {
       event.preventDefault(); if (!busy) await refreshResults(new URL(link.href, location.origin));
     }

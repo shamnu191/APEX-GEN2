@@ -26,10 +26,10 @@
       <section class="panel queue" id="queue" aria-label="Task requests">
         <div class="listTop">
           <div class="searchrow">
-            <form id="taskSearch" data-enter-managed role="search"><label class="search"><i data-icon="search"></i><input type="search" id="search" data-enter-managed enterkeyhint="search" aria-describedby="taskSearchHint" placeholder="Search tasks" autocomplete="off" aria-label="Search tasks by subject, reference, description or name" maxlength="200"><kbd>/</kbd></label></form>
+            <form id="taskSearch" data-enter-managed role="search"><label class="search"><i data-icon="search"></i><input type="search" id="search" data-enter-managed enterkeyhint="search" aria-describedby="taskSearchHint" placeholder="Search tasks" autocomplete="off" aria-label="Search tasks by subject, reference, description or name" maxlength="200"><kbd>/</kbd></label><button class="task-go" type="submit" id="taskSearchRun">Search</button></form>
             <button class="btn" data-do="menu" data-menu="filters" id="filterButton" aria-expanded="false"><i data-icon="tune"></i>Filters<span id="filterNumber" hidden></span></button>
           </div>
-          <p id="taskSearchHint" class="searchHint">Press Enter to search</p>
+          <p id="taskSearchHint" class="searchHint"></p>
           <div class="quick">
             <nav id="quickNav" aria-label="Task views"></nav>
             <button id="sortButton" class="iconBtn" data-do="menu" data-menu="sort" aria-expanded="false" aria-label="Sort tasks"><i data-icon="sort"></i></button>

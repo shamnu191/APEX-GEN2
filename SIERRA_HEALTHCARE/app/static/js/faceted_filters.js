@@ -39,7 +39,7 @@
     if(!status.isConnected){const control=controls().find(isVisible);const anchor=control?.closest('.apex-collapsible-body,form,.ar-filter');if(anchor)anchor.append(status);}
     status.textContent=message;status.hidden=!message;
     if (message === 'Loading…' && window.ApexModuleLoading) status.replaceChildren(window.ApexModuleLoading.localCard());
-    if(retry)status.append(' Press Enter on Linked choices to retry.');
+    if(retry)status.append(' Use Refresh choices to retry.');
   };
   const parameters=current=>{
     const params=new URLSearchParams(location.search);
@@ -97,7 +97,7 @@
           // categorical selections (SELECT) can be removed automatically.
         }
       }
-      showStatus(removed?'Incompatible selections were cleared. Press Enter to apply your filters.':data.truncated?'Refine the filters to see additional options.':'');
+      showStatus(removed?'Incompatible selections were cleared. Use Search to apply your filters.':data.truncated?'Refine the filters to see additional options.':'');
       document.dispatchEvent(new CustomEvent('apex:facets-updated',{detail:{metadataOnly:true,hasMatches:data.has_matches,endpoint}}));
       if(pruned)last='';
     }catch(error){if(turn===serial&&error.name!=='AbortError'){last='';showStatus('Filter choices could not be refreshed. Your selections are retained.',true);}}
@@ -120,16 +120,10 @@
     if(!group.length)return;
     const host=group[0].closest('form,.ar-filter');
     if(!host||host.querySelector('[data-facet-enter]'))return;
-    const key=document.createElement('span');
-    key.id='apexFacetChoices';key.dataset.facetEnter='';key.tabIndex=0;
-    key.setAttribute('role','group');
-    key.textContent='Linked choices · Enter';
-    key.title='Focus here and press Enter to refresh available filter choices';
-    key.addEventListener('keydown',e=>{
-      if(e.key!=='Enter')return;
-      e.preventDefault();e.stopPropagation();
-      if(!e.isComposing&&!e.repeat)void refresh(true);
-    });
+    const key=document.createElement('button');
+    key.id='apexFacetChoices';key.dataset.facetEnter='';key.type='button';
+    key.textContent='Refresh choices';
+    key.addEventListener('click',()=>void refresh(true));
     host.append(key);
   }
   // Enter in a list control still performs just the list request.

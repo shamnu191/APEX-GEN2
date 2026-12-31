@@ -104,7 +104,7 @@
     input.addEventListener('input',()=>{
       if(selected&&String(input.value||'').trim()!==selected.name)clearSelection({commit:false});
       closeResults();
-      setStatus(selected?`Selected ${selected.name}`:'Press Enter to search');
+      setStatus(selected?`Selected ${selected.name}`:'Search');
     });
     input.addEventListener('keydown',event=>{
       if(event.key==='Escape'){event.preventDefault();closeResults();}
@@ -113,11 +113,11 @@
     ApexEnter.bind(input,search);
     const anchor=input.closest('.transfer-filter-combobox')||input.closest('.supplier-lookup-anchor')||input.parentElement;
     anchor?.addEventListener('focusout',()=>{window.setTimeout(()=>{if(anchor&&!anchor.contains(document.activeElement))closeResults();},0);});
-    setStatus('Press Enter to search');
+    setStatus('Search');
     return {
       search,
       getSelected:()=>selected,
-      clear:({notify=true}={})=>{clearSelection({notify,commit:true});input.value='';closeResults();setStatus('Press Enter to search');},
+      clear:({notify=true}={})=>{clearSelection({notify,commit:true});input.value='';closeResults();setStatus('Search');},
       select:selectSupplier,
     };
   }
@@ -142,7 +142,7 @@
 
   function setInitialItemSearchState({results,status,pager,prev,next,pageLabel,title='Search transferable inventory',body='Use Supplier, Item Type or Item Search to find eligible stock.'}={}){
     if(results){results.hidden=false;results.innerHTML=initialItemSearchHtml({title,body});}
-    if(status)status.textContent='Press Enter to search';
+    if(status)status.textContent='Search';
     if(pager)pager.hidden=true;
     if(prev)prev.disabled=true;
     if(next)next.disabled=true;
@@ -159,7 +159,7 @@
         <label class="apex-item-picker-field apex-item-picker-search"><span>Item Search</span><input type="search" autocomplete="off" placeholder="${esc(searchPlaceholder)}"${a('search')}></label>
         <div class="apex-item-picker-actions"><button type="button" class="btn btn-secondary apex-item-picker-search-submit" hidden${a('searchButton')}>Search</button><button type="button" class="btn btn-ghost apex-item-picker-clear"${a('clear')}>Clear Filters</button></div>
       </div>
-      <div class="transfer-search-status"${a('status')}>Press Enter to search</div>
+      <div class="transfer-search-status"${a('status')}>Search</div>
       <div class="transfer-column-scroll transfer-item-results apex-item-picker-results"${a('results')}>${initialItemSearchHtml()}</div>
       <div class="transfer-item-pager apex-item-picker-pager" hidden${a('pager')}><button class="btn btn-ghost" type="button" disabled${a('prev')}>Previous</button><span${a('pageLabel')}>Page 1</span><button class="btn btn-ghost" type="button" disabled${a('next')}>Next</button></div>
       ${attrs.selected?`<div class="apex-item-picker-selected" hidden${a('selected')}></div>`:''}
