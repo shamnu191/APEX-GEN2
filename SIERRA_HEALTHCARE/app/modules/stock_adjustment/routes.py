@@ -97,9 +97,15 @@ def index():
             return entry(q)
     except service.Invalid:
         abort(400)
+    from apex_runtime.adjustment_pages import register_page
     status, query = register_query(q, pending)
+    data = register_page(db.session,query)
+    if request.headers.get('X-Apex-Adjustment-Page')=='1':
+        # Return only the affected register. Filters, dialogs and drafts stay mounted.
+        return render_template('stock_adjustment/_grid.html',mode='register', labels=service.LABELS,
+            stamp=format_business_datetime, **data)
     return show(mode='register', status=status, q=q, pending_scope=pending,
-                can_approve=service.reviewer(current_user), **page(query))
+                can_approve=service.reviewer(current_user), **data)
 
 
 def register_query(q, pending):

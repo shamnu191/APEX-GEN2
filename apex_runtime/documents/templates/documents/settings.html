@@ -22,6 +22,17 @@
     </div>
     <div role="status" id="ds-result"></div>
   </div>
+  <section class="ds-panel" id="ds-recovery" aria-labelledby="ds-recovery-title">
+    <div class="ds-row">
+      <h2 class="ds-grow" id="ds-recovery-title">Attachment recovery · {{ workspace_name }}</h2>
+      <button type="button" class="ds-btn" id="ds-recovery-refresh" data-enter-managed="true">Refresh</button>
+    </div>
+    <div id="ds-recovery-summary" class="ds-row" aria-live="polite"></div>
+    <details><summary>Recent checks</summary>
+      <p>Counts show the last recovery result for each file. Open its record and choose Verify &amp; Restore to check a pending file again.</p>
+      <div id="ds-recovery-recent"></div>
+    </details>
+  </section>
   <div id="ds-groups"></div>
 </section>
 {% endblock %}

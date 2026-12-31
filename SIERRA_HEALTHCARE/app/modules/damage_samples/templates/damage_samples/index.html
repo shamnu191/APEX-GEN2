@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='css/workflow0216.css') }}">{% endif %}
 {% endblock %}
 {% block content %}
+{% set ds_origin=damage_origin() %}
 {% set home = 'damage_samples.index' %}
 {% if mode=='shelf' %}
 {% include 'damage_samples/shelf.html' %}
@@ -14,7 +15,7 @@
 <section class="wf-page"  id="inventory-damage-samples" data-view="{{ mode }}" data-request="{{ record.id if record else '' }}">
   <header class="wf-top">
     <div><p class="eyebrow">Inventory</p><h1>Damage and Samples</h1></div>
-    <a class="btn btn-ghost" id="ds-back" href="{{ url_for(home) }}">All records</a>
+    <a class="btn btn-ghost" id="ds-back" href="{{ url_for(home, **ds_origin) }}">← Back to List</a>
   </header>
   <p class="wf-note"><strong>Earlier record</strong> · Original issue and approval history</p>
 
@@ -47,7 +48,7 @@
       </tr>
       {% endfor %}</tbody></table></div>
     {% if current %}
-    <form method="post" id="ds-decision" class="wf-toolbar" action="{{ url_for('damage_samples.decide',record_id=record.id) }}">
+    <form method="post" id="ds-decision" class="wf-toolbar" action="{{ url_for('damage_samples.decide',record_id=record.id, **ds_origin) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="review" value="{{ current.token }}">
       {% if current.token %}

@@ -79,7 +79,13 @@ def register(app, workspace):
 
     @bp.get("/settings/data")
     def settings_data():
-        return jsonify(settings.setup_view(g.document_user))
+        from .recovery import summary
+        return jsonify(**settings.setup_view(g.document_user),recovery=summary(g.document_user))
+
+    @bp.get("/settings/recovery")
+    def settings_recovery():
+        from .recovery import summary
+        return jsonify(summary(g.document_user))
 
     @bp.post("/settings/<operation>")
     def settings_update(operation):
@@ -124,9 +130,9 @@ def register(app, workspace):
     @bp.route(record+"/files/<int:fid>/<op>",methods=["GET","POST"])
     def document_file(code,pk,fid,op):
         if request.method=="POST":
-            required(op in ("remove","recover","missing"),"Invalid document action.",400)
-            service.file_operation(g.document_user,code,pk,fid,op,request.json.get("confirmation"))
-            return jsonify(ok=True)
+            required(op in ("remove","recover","missing","restore"),"Invalid document action.",400)
+            result=service.file_operation(g.document_user,code,pk,fid,op,request.json.get("confirmation"))
+            return jsonify(ok=True,**(result or {}))
         required(op in ("preview","download") and request.method=="GET","Choose a file action.",405)
         stream,row=service.download(g.document_user,code,pk,fid,op)
         response=send_file(stream,download_name=row["download_name"],mimetype=row["media"],

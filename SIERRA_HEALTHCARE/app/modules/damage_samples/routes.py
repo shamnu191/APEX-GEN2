@@ -165,7 +165,7 @@ def failed(message, *, selected=None):
         return jsonify(ok=False, message=message), 409
     flash(message, 'error')
     if selected:
-        return redirect(url_for('damage_samples.detail', record_id=selected), code=303)
+        return redirect(url_for('damage_samples.detail', record_id=selected, **damage_origin()), code=303)
     return redirect(url_for('damage_samples.index'), code=303)
 
 
@@ -199,7 +199,7 @@ def save(operation, selected=None):
     if request.is_json:
         return jsonify(ok=True, id=str(identity), reference=ref, status=status)
     flash(ref + ' · ' + service.LABELS[status], 'success')
-    return redirect(url_for('damage_samples.detail', record_id=identity), code=303)
+    return redirect(url_for('damage_samples.detail', record_id=identity, **damage_origin()), code=303)
 
 
 @bp.post('/<int:record_id>/decision')
@@ -214,3 +214,10 @@ def damage_evidence(pk):
 
 
 from . import proofs  # register the staged OneDrive proof endpoint after bp exists
+
+def damage_origin():
+    return {k:request.args[k][:150] for k in ('page','q','kind','status','action_required','dsTop','dsScroll','dsX','dsY') if request.args.get(k)}
+
+@bp.context_processor
+def damage_navigation():
+    return dict(damage_origin=damage_origin)

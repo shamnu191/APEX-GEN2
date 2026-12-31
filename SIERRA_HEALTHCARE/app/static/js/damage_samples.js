@@ -127,6 +127,20 @@
       if(opts.signal && opts.signal===active.get(channel)?.signal)active.delete(channel);
     }
   }
+  const main=document.getElementById('apexMainContent')||document.documentElement;
+  const origin=new URLSearchParams(location.search);
+  let mainScroll=Number(origin.get('dsTop'))||0,tableY=Number(origin.get('dsY'))||0,tableX=Number(origin.get('dsX'))||0;
+  holdScroll=Number(origin.get('dsScroll'))||0;
+  const tableBox=()=>by('register')?.parentElement;
+  function remember(){
+    holdScroll=root.scrollTop;mainScroll=main.scrollTop;
+    tableY=tableBox()?.scrollTop||0;tableX=tableBox()?.scrollLeft||0;
+  }
+  function restoreScroll(){
+    if(list.hidden)return;
+    root.scrollTop=holdScroll;main.scrollTop=mainScroll;
+    const t=tableBox();if(t){t.scrollTop=tableY;t.scrollLeft=tableX}
+  }
   function switchPage(view){
     for(const c of active.values())c.abort();
     openedId='';sequence++;
@@ -135,16 +149,21 @@
       part.hidden=part!==view;
     }
     if(by('new'))by('new').hidden=view!==list;
+    if(by('back'))by('back').hidden=view!==list;
+    if(view===list)requestAnimationFrame(restoreScroll);
     root.scrollTop=view===list?holdScroll:0;
+    if(view!==list)main.scrollTop=0;
     tell();
   }
   function pages(info,key,go){
     const prev=button(key+'-previous','Previous',()=>go(info.page-1));prev.disabled=info.page<=1;
     const next=button(key+'-next','Next',()=>go(info.page+1));next.disabled=info.page>=info.pages;
-    return el('nav','sh-bar',el('span','sh-muted',format(info.total)+' results  ·  Page '+info.page+' of '+Math.max(1,info.pages)),el('div','sh-row',prev,next));
+    const nav=el('nav','sh-bar',el('span','sh-muted',format(info.total)+' results  ·  Page '+info.page+' of '+Math.max(1,info.pages)),el('div','sh-row',prev,next));
+    nav.id='ds-'+key+'-pages';nav.setAttribute('aria-label','Results');
+    return nav;
   }
   async function load(n=1){
-    refresh=false;
+    const returning=refresh||!by('results').childElementCount;refresh=false;
     const host=by('results');host.setAttribute('aria-busy','true');
     try{
       const info=await api('list',{...filters,page:n});
@@ -153,20 +172,29 @@
       const rows=info.rows.map(r=>{
         const id=(r.legacy?'earlier-':'record-')+r.id;
         const action=r.legacy?el('a','btn btn-secondary','Open'):button('view-'+id,'Open',()=>openRecord(r.id));
-        if(r.legacy){action.href=r.url;action.id='ds-view-'+id}
+        if(r.legacy){
+          action.href=r.url;action.id='ds-view-'+id;
+          const prepare=()=>{
+            remember();const url=new URL(r.url,location.href);
+            for(const [k,v] of Object.entries({...filters,page,dsTop:mainScroll,dsScroll:holdScroll,dsX:tableX,dsY:tableY}))url.searchParams.set(k,v);
+            action.href=url.href;
+          };
+          action.addEventListener('click',prepare,true);
+        }
         return [id,desc(r.reference,r.legacy?'Earlier record':r.requested_by),r.kind==='DAMAGE'?'Damage':'Samples',r.date,
           desc(r.item_name,r.item_code),r.batch,units(r.qty,r.uom),r.legacy?'—':units(r.remaining,r.uom),flag(r),action];
       });
       host.replaceChildren(rows.length?table('register',['Reference','Type','Date','Item','Batch','Original','Remaining','Status',''],rows,[3]):note('No records match these filters.'),pages(info,'list',n=>{tell();load(n)}));
+      if(returning)requestAnimationFrame(restoreScroll);
     }catch(e){
       if(e.name==='AbortError')return;
       host.replaceChildren(note(e.message,button('retry-list','Retry',()=>load(n))));
     }finally{if(!active.has('list'))host.removeAttribute('aria-busy')}
   }
-  function apply(){
+  function apply(n){
     filters={q:by('query').value.trim(),kind:by('kind')?.value||'',status:by('status')?.value||'PENDING'};
     if(pending)filters.action_required='damage_samples.approval';
-    tell();load(1);
+    tell();load(Number.isInteger(n)?n:1);
   }
   by('query').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();apply()}};
   by('search-go').onclick=apply;
@@ -177,11 +205,21 @@
     apply();
   };
   function back(){
+    if(writing)return;
+    if(!entry.hidden&&by('type')?.value){
+      if(!pop('Leave New Record?', 'Discard changes'))return;
+      body.append(note('Unsaved entries will be lost. Cancel to keep editing.'));
+      confirm.onclick=()=>{dismiss();returnToList()};
+      return;
+    }
+    returnToList();
+  }
+  function returnToList(){
     switchPage(list);
     if(refresh||!by('results').childElementCount){if(filters)load(page);else apply()}
   }
   function title(label){
-    return el('div','sh-bar',el('h2','',label),button('all','← All records',back,'btn-ghost'));
+    return el('div','sh-bar',el('h2','',label),button('all','← Back to List',back,'btn-ghost'));
   }
   function lot(item){
     return note(desc(item.item_name,item.item_code+'  ·  '+item.receipt_ref),
@@ -247,7 +285,7 @@
   }
   function create(){
     if(!editable)return;
-    holdScroll=root.scrollTop;switchPage(entry);
+    remember();switchPage(entry);
     const type=el('select');type.id='ds-type';
     for(const [k,title] of [['','Choose a type'],['DAMAGE','Damage'],['SAMPLES','Samples']]){
       const option=el('option','',title);option.value=k;type.append(option);
@@ -339,7 +377,7 @@
 
   async function openRecord(id,message=''){
     const saved=list.hidden&&openedId===id?root.scrollTop:0;
-    if(!list.hidden)holdScroll=root.scrollTop;
+    if(!list.hidden)remember();
     switchPage(opened);openedId=id;
     const rev=sequence;
     opened.append(title('Record details'),note('Loading record…'));
@@ -475,12 +513,23 @@
       gate();if(!confirm.disabled)post({...data,qty:String(qty(total.value)),customer:customer.value.trim()});
     };
   }
-  function historyFile(panel,p,r){
+  function historyFile(panel,p,r,previous){
     const api=window.ApexRecordDocuments.forRecord('shelf',p.id);
     const box=el('div','sh-attachment'),slot=p.info.slots[0];
     box.id='ds-proof-'+p.id;
-    const refresh=()=>box.isConnected&&openRecord(r.id);
-    panel.append(box);
+    let generation=0;
+    const refresh=async info=>{
+      const n=++generation;
+      try{
+        const latest=info||await api.list();
+        if(n!==generation||!box.isConnected)return;
+        if(!latest.slots.length){box.replaceChildren(note('This attachment is no longer accessible.'));return}
+        historyFile(panel,{...p,info:latest},r,box);
+      }catch(e){
+        if(n===generation&&box.isConnected)box.replaceChildren(note(e.message,button('refresh-'+p.id,'Refresh',()=>refresh())));
+      }
+    };
+    if(previous)previous.replaceWith(box);else panel.append(box);
     if(slot.file){
       if(slot.file.status==='active')box.append(el('span','sh-pill','Verified'));
       window.ApexEvidence.actions(box,api,slot.file,slot.label,p.info.reference,refresh);
@@ -489,7 +538,7 @@
       if(slot.upload)window.ApexEvidence.uploadControl(box,slot,p.field,async file=>{
         box.replaceChildren();
         try{await window.ApexEvidence.upload(box,api,slot,file,operation());await refresh()}
-        catch(e){box.replaceChildren(note(e.message,button('refresh-'+p.id,'Retry',refresh)))}
+        catch(e){box.replaceChildren(note(e.message,button('refresh-'+p.id,'Refresh',()=>refresh())))}
       });
       else box.append(el('small','','No saved file.'));
     }
@@ -588,10 +637,10 @@
       i.ok=saved.status==='active'&&info.complete;
       i.box.replaceChildren();
       if(i.ok)i.box.append(el('span','sh-pill','Verified'));
-      const reload=async()=>{
+      const reload=async info=>{
         session.busy=true;gate();
         try{
-          const now=await access.list();
+          const now=info||await access.list();
           if(!live())return;
           if(now.slots.length&&!now.slots[0].file)drop(i);
           else await showFile(i,now);
@@ -661,5 +710,5 @@
     if(!list.hidden && window.ApexTabActivity?.active!==false)load(page);
     else refresh=true;
   });
-  if(root.dataset.new==='1'&&editable)create();else apply();
+  if(root.dataset.new==='1'&&editable)create();else apply(Math.max(1,parseInt(origin.get('page'),10)||1));
 })();

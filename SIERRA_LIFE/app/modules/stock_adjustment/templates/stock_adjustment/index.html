@@ -39,7 +39,7 @@
   <form method="get" class="wf-fields" id="sa-search">
     {% if mode=='register' %}
     {% if pending_scope %}<input type="hidden" name="action_required" value="stock_adjustment.approval">{% endif %}
-    <label>Status<select name="status" id="sa-status">
+    <label>Status<select name="status" id="sa-status"{% if pending_scope %} disabled{% endif %}>
       <option value="">All requests</option>
       {% for key, label in labels.items() %}<option value="{{ key }}"{% if key==status %} selected{% endif %}>{{ label }}</option>{% endfor %}
     </select></label>
@@ -51,6 +51,7 @@
       placeholder="{{ 'Item or code' if mode=='items' else 'Batch or receipt' if mode=='batches' else 'Reference, item, batch or requester' }}"></label>
     <div class="wf-toolbar"><button class="btn btn-secondary" type="submit">Search</button></div>
   </form>
+  {% if mode=='register' %}<p id="sa-page-error" role="alert" hidden></p>{% endif %}
   {% if mode=='register' and can_approve %}
   <div class="sa-bulk-bar"><button id="sa-bulk-open" type="button" class="btn btn-primary" aria-haspopup="dialog">Approve</button></div>
   <dialog id="sa-bulk" aria-labelledby="sa-bulk-title" data-endpoint="{{ url_for('stock_adjustment.pending_review') }}" data-csrf="{{ csrf_token() }}">
@@ -71,42 +72,7 @@
     </footer>
   </dialog>
   {% endif %}
-  <div class="wf-scroll">
-    <table id="sa-{{ mode }}" class="wf-table">
-    <thead><tr>
-    {% if mode=='register' %}<th>Request</th><th>Submitted</th><th>Requested by</th><th>Item</th><th>Batch</th><th>Status</th>
-    {% elif mode=='items' %}<th>Item code</th><th>Item name</th>
-    {% else %}<th>Batch</th><th>Receipt</th><th>MFG</th><th>EXP</th>{% endif %}<th>Action</th>
-    </tr></thead>
-    <tbody>
-    {% for row in rows %}
-      {% set record = row[0] %}
-      <tr id="sa-{{ mode }}-{{ record.id }}">
-      {% if mode=='register' %}
-      <td><strong>{{ record.reference }}</strong></td><td>{{ stamp(record.created_at) }}</td>
-      <td>{{ row.username }}</td><td>{{ row.item_name }}<small>{{ row.item_code }}</small></td>
-      <td>{{ record.batch }}<small>Receipt #{{ record.receipt_id }}</small></td>
-      <td><span class="wf-badge" data-status="{{ labels[record.status] }}">{{ labels[record.status] }}</span></td>
-      <td><a class="btn btn-row-action" href="{{ url_for('stock_adjustment.detail', adjustment_id=record.id) }}">Open</a></td>
-      {% elif mode=='items' %}
-      <td>{{ record.item_code }}</td><td>{{ record.item_name }}</td>
-      <td><a class="btn btn-row-action" href="{{ url_for(home, new=1, item=record.id) }}">Select</a></td>
-      {% else %}
-      <td>{{ record.batch }}{% if record.stock_issue_is_control %}<small>Factory controlled · View only</small>{% endif %}</td><td>{{ record.inventory_ref }}<small>Receipt #{{ record.id }}</small></td>
-      <td>{{ record.mfg_date or '—' }}</td><td>{{ record.exp_date or '—' }}</td>
-      <td><a class="btn btn-row-action" href="{{ url_for(home, new=1, item=item.id, receipt=record.id) }}">Review locations</a></td>
-      {% endif %}
-      </tr>
-    {% else %}
-      <tr><td colspan="7">{{ 'No requests found.' if mode=='register' else 'No eligible records found.' }}</td></tr>
-    {% endfor %}
-    </tbody></table>
-  </div>
-  <nav class="wf-toolbar" aria-label="Results">
-    {% if previous %}<a class="btn btn-ghost" href="{{ previous }}">Previous</a>{% endif %}
-    <span class="wf-note">Page {{ page }}</span>
-    {% if more %}<a class="btn btn-ghost" href="{{ more }}">Next</a>{% endif %}
-  </nav>
+  {% include 'stock_adjustment/_grid.html' %}
   {% elif mode=='locations' %}
   <p class="wf-note">Batch <strong>{{ receipt.batch }}</strong> · {{ receipt.inventory_ref }} · Receipt #{{ receipt.id }} · {{ unit }}</p>
   {% if controlled %}
@@ -192,5 +158,5 @@
 {% endblock %}
 {% block extra_scripts %}
 {% if can_approve %}<script src="{{ url_for('static',filename='js/adjustment_bulk.js') }}?v=0382" defer></script>{% endif %}
-<script src="{{ url_for('static', filename='js/stock_adjustment.js') }}?v=0386" defer></script>
+<script src="{{ url_for('static', filename='js/stock_adjustment.js') }}?v=0399" defer></script>
 {% endblock %}

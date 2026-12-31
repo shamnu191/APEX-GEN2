@@ -51,12 +51,14 @@
     return {d,heading,area,message,close};
   }
   function ask(title,text,action,danger=false,signal){
+    if(signal?.aborted)return Promise.resolve(false);
     return new Promise(resolve=>{
       const {d,area}=popup(title);
       const dismiss=()=>d.close();
       signal?.addEventListener('abort',dismiss,{once:true});
       d.onclose=()=>{signal?.removeEventListener('abort',dismiss);resolve(false);};
       area.append(el('p','',text),row(btn('Go back',()=>d.close()),btn(action,()=>{
+        if(!d.open||signal?.aborted)return;
         resolve(true);d.close();
       },danger?'ds-danger':'ds-primary')));
     });
@@ -227,6 +229,26 @@
     };
     try{
       data=await api('/settings/data');showConnection(data.connection);
+      const summary=byId('recovery-summary'),recent=byId('recovery-recent');
+      function drawRecovery(data){
+        const r=data.counts;
+        summary.replaceChildren(...[['Restored',r.restored],['Already removed',r.already_removed],
+          ['Deferred',r.deferred],['Review required',r.review_required]].map(([name,n],i)=>tag(name+' · '+n,i>1&&n>0)));
+        recent.replaceChildren();
+        for(const item of data.recent){
+          const line=el('p','',item.reference+' · '+item.label+' · '+item.outcome.replaceAll('_',' '));
+          line.id='ds-recovery-event-'+item.id;
+          if(item.detail)line.append(el('small','', ' — '+item.detail));
+          recent.append(line);
+        }
+        if(!data.recent.length)recent.append(el('p','','No completed checks in this workspace.'));
+      }
+      drawRecovery(data.recovery);
+      byId('recovery-refresh').onclick=async e=>{
+        const b=e.currentTarget;b.disabled=true;
+        try{drawRecovery(await api('/settings/recovery'));}catch(err){report(recent,err);}
+        finally{b.disabled=false;}
+      };
       const verification=data.connection.verification;
       byId('drive').textContent=verification?'Configured drive ending in '+verification.driveSuffix:'';
       approve.disabled=!verification;
@@ -278,6 +300,7 @@
     forRecord(code,id){
       if(!/^[a-z][a-z0-9_.-]*$/.test(code)||!/^\d+$/.test(id))throw new Error('Invalid document record.');
       const path='/records/'+code+'/'+id;
+      let approved=null;
       return {
         list:signal=>api(path,null,false,signal),
         confirm:()=>api(path+'/confirm',{}),
@@ -287,29 +310,38 @@
         send:(slot,file,operation,progress,cancel)=>send(path+'/upload/'+slot.id,file,operation,progress,cancel),
         open:(file,signal)=>viewFile(path+'/files/'+file.id,file,file.preview?'preview':'download',signal),
         download:(file,signal)=>viewFile(path+'/files/'+file.id,file,'download',signal),
-        manage:(scope,signal,drop)=>attachments(code,id,scope,signal,drop),
-        confirmRemoval:(file,reference,label,signal)=>ask('Delete '+label+'?',
+        manage:(scope,signal,drop,changed)=>attachments(code,id,scope,signal,drop,changed),
+        async confirmRemoval(file,reference,label,signal){
+          approved=null;
+          if(!file.remove||!file.removal_token||file.busy)return false;
+          const yes=await ask('Delete '+label+'?',
           (code==='invoices'?'Invoice ':code==='tasks'?'Task ':'Record ')+reference+' · '+label+' · '+file.name+
           (code==='tasks'?'\nRemove this file from OneDrive? The task and its other attachments will stay unchanged.':code==='invoices'?'\nRemove this file from its original OneDrive folder? The invoice status and other documents will stay unchanged.':'\nRemove this file from OneDrive? The business record and stock will stay unchanged.'),
-          'Delete '+label,true,signal),
+          'Delete '+label,true,signal);
+          if(!yes||signal?.aborted)return false;
+          approved={id:file.id,token:file.removal_token,signal};
+          return true;
+        },
         async recovery(file,reference,op,signal){
-          if(!file.admin||file.busy||!['recover','missing'].includes(op))throw Error('Refresh to check recovery access.');
-          const title=op==='recover'?'Recover upload':'Verify missing';
-          const reason=op==='recover'?'Verify the pending file and finish attaching it if it matches.':
+          if(!file.admin||file.busy||!['restore','recover','missing'].includes(op))throw Error('Refresh to check recovery access.');
+          const title=op==='restore'?'Verify & Restore':op==='recover'?'Recover upload':'Verify missing';
+          const reason=op==='restore'?'Check the original file without deleting it.':op==='recover'?'Verify the pending file and finish attaching it if it matches.':
             'Only continue after investigating a missing file or lost deletion response. This verifies absence before releasing this file.';
           if(await ask(title+'?',reference+' · '+file.name+'. '+reason,title,false,signal)&&!signal?.aborted){
             return api(path+'/files/'+file.id+'/'+op,{confirmation:file.admin});
           }
         },
         remove:file=>{
-          if(!file.remove||!file.removal_token||file.busy)throw Error('Refresh the record to check removal access.');
+          const decision=approved;approved=null;
+          if(!decision||decision.signal?.aborted||decision.id!==file.id||decision.token!==file.removal_token||
+             !file.remove||!file.removal_token||file.busy)throw Error('Refresh the record to check removal access.');
           return api(path+'/files/'+file.id+'/remove',{confirmation:file.removal_token});
         }
       };
     }
   });
   let current;
-  async function attachments(code,id,scope='',signal,drop){
+  async function attachments(code,id,scope='',signal,drop,changed){
     if(current?.open || !/^\d+$/.test(id))return;
     const path='/records/'+encodeURIComponent(code)+'/'+id;
     const {d,heading,message,area,close}=popup('Attachments');current=d;
@@ -326,6 +358,7 @@
       try{
         const info=await api(path);
         if(own!==revision || signal?.aborted)return;
+        if(notify&&changed)await changed(info);
         if((notify||onlyReceipt) && ['invoices','physical','products'].includes(code))document.dispatchEvent(new CustomEvent('apex:document-change',{detail:{code,id,info}}));
         heading.textContent='Attachments · '+info.reference;
         const refresh=btn('Refresh',()=>reload(null,true));
@@ -365,19 +398,24 @@
               const operation=(op,title,explanation)=>{
                 const confirmation=op==='remove'?file.removal_token:file.admin;
                 if(!confirmation)return;
-                actions.append(btn(title,async()=>{
+                const control=btn(title,async()=>{
                   if(!await ask(title+'?',info.reference+' · '+file.type+' · '+file.name+'. '+explanation,title,op==='remove'))return;
+                  if(!d.open||signal?.aborted||!control.isConnected||own!==revision)return;
                   area.inert=true;close.disabled=true;
                   report(message,'Checking the original OneDrive location…');
-                  try{await api(src+'/'+op,{confirmation});await reload('Document status updated.',true);}
+                  try{const res=await api(src+'/'+op,{confirmation});await reload(res.detail?new Error(res.detail):res.outcome==='restored'?'File verified and restored.':
+                    res.outcome==='already_removed'?'Earlier removal confirmed.':'Document status updated.',true);}
                   catch(e){await reload(e,true);}
                   finally{close.disabled=false;area.inert=false;}
-                },op==='remove'?'ds-danger':''));
+                },op==='remove'?'ds-danger':'');
+                control.id='doc-'+code+'-'+id+'-'+file.id+'-'+op;
+                actions.append(control);
               };
               if(file.admin && file.status.startsWith('upload'))operation('recover','Recover upload','Verify the pending file and finish attaching it if it matches.');
+              if(file.admin&&file.status.startsWith('delet'))operation('restore','Verify & Restore','Check the original file without deleting it.');
               if(file.remove)operation('remove',file.status.startsWith('delet')?'Retry removal':'Remove',
                 'Delete this specific file from its original OneDrive folder and release the slot after confirmation. APEX retains the audit history.');
-              if(!file.admin)return;
+              if(!file.admin||file.status.startsWith('delet'))return;
               const extra=el('details'),exception=row();
               extra.append(el('summary','','Exception recovery'),exception);
               selected.append(extra);

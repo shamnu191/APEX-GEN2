@@ -2,3 +2,18 @@
 .wf-fields>.btn{align-self:end;justify-self:start;min-height:38px;width:auto}.wf-table .num input{text-align:right;max-width:220px;display:inline-block}.wf-page .wf-top h1{margin-top:10px}.wf-page #asnPreview{border:1px solid #d5e3ed;padding:18px;border-radius:12px;min-width:0}.wf-page #asnPreview:has(.wf-empty){padding:0;border:0}
 
 .wf-badge[data-status="Review"]{background:#fff1ce;color:#795316;border:1px solid #ebd59b}.asn-review-actions{padding:12px 0}.asn-review-information .stock-return-remarks p{white-space:pre-wrap}
+
+#sa-pagination,#sa-pagination>div{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+#sa-pagination{justify-content:space-between;margin-top:14px;padding-bottom:env(safe-area-inset-bottom);flex-shrink:0}
+#sa-pagination .btn{min-width:30px;width:auto;padding:6px 9px}
+#sa-pagination button:disabled{opacity:.45;cursor:default}
+
+#sa-pagination>div{margin-inline-start:auto}
+#sa-pagination .btn[aria-current]{cursor:default;pointer-events:none}
+#sa-register[aria-busy=true]{opacity:.65}
+#sa-page-error{color:#ab3047}
+@media(max-width:640px){
+ #sa-pagination{gap:8px;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+ #sa-pagination>div{margin-inline:auto;justify-content:center;gap:3px}
+ #sa-pagination .btn{min-height:36px;min-width:28px;padding:6px 7px;font-size:13px}
+}

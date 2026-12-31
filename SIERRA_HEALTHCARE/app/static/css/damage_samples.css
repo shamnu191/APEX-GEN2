@@ -104,3 +104,7 @@ html[data-theme="dark"] .shelf {
   .shelf #ds-choose-items tbody td.sh-full {grid-column:1}
   .shelf #ds-choose-items tbody tr {grid-template-columns:minmax(0,1fr) auto}
 }
+
+#ds-results>nav.sh-bar{margin-top:14px;gap:10px;flex-shrink:0;padding-bottom:env(safe-area-inset-bottom)}
+#ds-results>nav.sh-bar>.sh-row{margin-left:auto;justify-content:flex-end;margin-top:0}
+#inventory-damage-samples #ds-back[hidden]{display:none}

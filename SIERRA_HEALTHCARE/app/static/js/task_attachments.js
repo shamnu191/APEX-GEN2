@@ -244,8 +244,9 @@
         if(file.preview)add('preview','Preview');
         if(file.download)add('download','Download');
         if(file.busy)return;
+        if(file.admin&&file.status.startsWith('delet'))add('restore','Verify & Restore');
         if(file.remove)add('remove',file.status.startsWith('delet')?'Retry removal':'Remove','fileRemove');
-        if(!file.admin)return;
+        if(!file.admin||file.status.startsWith('delet'))return;
         if(file.status.startsWith('upload'))add('recover','Recover upload');
         const recovery=el('details','fileRecovery');
         recovery.append(el('summary','','Recovery'),this.button('missing','Verify missing',()=>this.act('missing',file)));

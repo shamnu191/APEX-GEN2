@@ -1,3 +1,9 @@
+# APEX GEN2 0399 · Attachment recovery and inventory navigation
+
+Read the [0399 operating guide and verification results](docs/RELEASE_0399.md). The existing PRE_DEPLOY job adds the Sierra Life invoice file link. Recovery starts after database readiness in each workspace and does not delete files from OneDrive.
+
+## Earlier releases
+
 # APEX GEN2 0398 · Damage, samples and item flavours
 
 Read the [0398 operating guide and verification notes](docs/RELEASE_0398.md). The existing paired PRE_DEPLOY job applies three Healthcare revisions. Keep the current DigitalOcean App Spec. Let older instances drain before using the new shelf and flavour actions. Check Damage Proof and Destruction Form in Document Storage Settings before marking or clearing damage.

@@ -22,7 +22,12 @@
       const valid=remembered&&Date.now()-remembered.at<86400000;
       if(register){
         const params=query(location.search);
-        if(valid&&remembered.restore&&remembered.params===params){
+        panel.querySelector('#sa-status')?.addEventListener('change',e=>{
+          const url=new URL(location.href);
+          url.searchParams.set('status',e.target.value);url.searchParams.delete('page');
+          loadRegister(url);
+        });
+        if(valid&&remembered.restore&&(remembered.params===params||sameScope(remembered.params,params))){
           let restored=false;
           const restore=()=>{
             if(restored||!active()||!main.clientHeight)return;
@@ -48,7 +53,7 @@
         panel.addEventListener('click',e=>{
           if(!active()||!e.target.closest('#sa-new,table#sa-register a[href]')||e.ctrlKey||e.metaKey)return;
           const t=scroller();
-          try{store.setItem(key,JSON.stringify({at:Date.now(),params,top:main.scrollTop,inner:panel.scrollTop,
+          try{store.setItem(key,JSON.stringify({at:Date.now(),params:query(location.search),top:main.scrollTop,inner:panel.scrollTop,
             list:t?.scrollTop||0,left:t?.scrollLeft||0,window:window.scrollY}))}catch{}
         },true);
       }
@@ -75,40 +80,108 @@
     }
     const main=document.getElementById('apexMainContent')||document.documentElement;
     const active=()=>window.ApexTabActivity?.active!==false;
-    if(panel)adjustmentNavigation(panel);
-  if (panel && ['detail','register'].includes(panel.dataset.view)) {
-    let pending;
-    window.addEventListener('apex:tab-activity', e => {
-      if (!e.detail.active) pending?.abort();
-    });
-    window.addEventListener('apex:stock-adjustment', async event => {
-      const id = String(event.detail?.id || '');
-      if (!/^[1-9][0-9]*$/.test(id) || (panel.dataset.request && panel.dataset.request !== id)) return;
-      if (document.getElementById('sa-bulk')?.dataset.posting === 'true') return;
+    function clampLocation(){
+      const n=panel?.querySelector('#sa-pagination')?.dataset.page;
+      const url=new URL(location.href);
+      if(n&&url.searchParams.has('page')&&url.searchParams.get('page')!==n){
+        url.searchParams.set('page',n);
+        history.replaceState(history.state,'',url);
+      }
+    }
+    function sameScope(a,b){
+      const withoutPage=value=>{const q=new URLSearchParams(value);q.delete('page');return q.toString()};
+      return withoutPage(a)===withoutPage(b);
+    }
+    let pending,requested;
+    async function loadRegister(url,refresh=false){
+      if(!active())return;
+      const form=panel.querySelector('#sa-search'),error=panel.querySelector('#sa-page-error');
+      const table=panel.querySelector('#sa-register'),box=table.parentElement;
+      const footer=panel.querySelector('#sa-pagination');
+      const top=box.scrollTop,left=box.scrollLeft;
+      const initialText=form.elements.q.value;
+      requested=url;
       pending?.abort();
-      const controller = pending = new AbortController();
-      try {
-        const response = await fetch(location.href, {
-          cache:'no-store', credentials:'same-origin', signal:controller.signal, erpSkipLoading:true
-        });
-        if (!response.ok || response.redirected) return;
-        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-        const next = doc.getElementById(panel.id);
-        if (!next || next.dataset.view !== panel.dataset.view || controller !== pending) return;
-        if (panel.dataset.request) {
-          if (next.dataset.request !== panel.dataset.request) return;
-          panel.replaceChildren(...next.childNodes);
-          adjustmentNavigation(panel);
-        } else {
-          for (const selector of ['#sa-register.wf-table', 'nav[aria-label="Results"]']) {
-            const old = panel.querySelector(selector);
-            const fresh = next.querySelector(selector);
-            if (old && fresh) old.replaceWith(fresh);
-          }
+      const controller=pending=new AbortController();
+      table.setAttribute('aria-busy','true');error.hidden=true;
+      try{
+        const res=await fetch(url,{cache:'no-store',credentials:'same-origin',redirect:'error',
+          headers:{'X-Apex-Adjustment-Page':'1','X-Requested-With':'XMLHttpRequest'},
+          signal:controller.signal,erpSkipLoading:true});
+        if(!res.ok)throw Error();
+        const doc=new DOMParser().parseFromString(await res.text(),'text/html');
+        if(controller!==pending||controller.signal.aborted||!active()||!table.isConnected)return;
+        const next=doc.querySelector('#sa-register'),nav=doc.querySelector('#sa-pagination');
+        if(!next||!nav)throw Error();
+        const page=nav.dataset.page;
+        if(url.searchParams.has('page'))url.searchParams.set('page',page);
+        history.replaceState(history.state,'',url);
+        table.replaceWith(next);footer.replaceWith(nav);
+        const status=panel.querySelector('#sa-status');
+        if(!status.disabled)status.value=url.searchParams.get('status')||'';
+        if(!refresh&&initialText===form.elements.q.value&&document.activeElement!==status)
+          form.elements.q.value=url.searchParams.get('q')||'';
+        const excel=panel.querySelector('#sa-export-register');
+        const dest=new URL(excel.href);dest.search=url.search;dest.searchParams.delete('page');excel.href=dest.href;
+        box.scrollLeft=left;box.scrollTop=refresh?top:0;
+        if(!refresh&&next.getBoundingClientRect().top<main.getBoundingClientRect().top)
+          box.scrollIntoView({block:'start',behavior:'instant'});
+      }catch(e){
+        if(controller===pending&&!controller.signal.aborted){
+          error.textContent='Could not refresh requests. Check access and try again.';error.hidden=false;
+          const status=panel.querySelector('#sa-status');
+          if(!status.disabled)status.value=new URL(location.href).searchParams.get('status')||'';
+          if(!refresh)location.assign(url.href);
         }
-      } catch (_) { /* A normal navigation always obtains live data. */ }
-    });
-  }
+      }finally{
+        if(controller===pending){table.removeAttribute('aria-busy');pending=requested=null}
+      }
+    }
+    if(panel){clampLocation();adjustmentNavigation(panel)}
+    if(panel?.dataset.view==='register'){
+      panel.addEventListener('click',e=>{
+        const link=e.target.closest('#sa-pagination a[href]');
+        if(!link||e.defaultPrevented||e.button!==0||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;
+        e.preventDefault();loadRegister(new URL(link.href));
+      });
+      panel.querySelector('#sa-search').addEventListener('submit',e=>{
+        e.preventDefault();
+        const url=new URL(location.href);
+        url.search=new URLSearchParams(new FormData(e.currentTarget));loadRegister(url);
+      });
+    }
+    if(panel&&['detail','register'].includes(panel.dataset.view)){
+      let deferred;
+      window.addEventListener('apex:tab-activity',e=>{
+        if(!e.detail.active){if(pending)deferred=requested||new URL(location.href);pending?.abort()}
+        else if(deferred){
+          const url=deferred;deferred=null;
+          if(panel.dataset.view==='register')loadRegister(url,true);
+          else refreshDetail();
+        }
+      });
+      async function refreshDetail(){
+        pending?.abort();
+        const controller=pending=new AbortController();
+        try{
+          const response=await fetch(location.href,{cache:'no-store',credentials:'same-origin',
+            signal:controller.signal,erpSkipLoading:true});
+          if(!response.ok||response.redirected)return;
+          const next=new DOMParser().parseFromString(await response.text(),'text/html').getElementById(panel.id);
+          if(controller!==pending||controller.signal.aborted||!next||next.dataset.request!==panel.dataset.request)return;
+          panel.replaceChildren(...next.childNodes);adjustmentNavigation(panel);
+        }catch(_){ /* Confirmation always reads the live request again. */ }
+        finally{if(pending===controller)pending=null}
+      }
+      window.addEventListener('apex:stock-adjustment',event=>{
+        const id=String(event.detail?.id||'');
+        if(!/^[1-9][0-9]*$/.test(id)||(panel.dataset.request&&panel.dataset.request!==id))return;
+        if(document.getElementById('sa-bulk')?.dataset.posting==='true')return;
+        if(!active()){deferred=requested||new URL(location.href);return}
+        if(panel.dataset.request)refreshDetail();
+        else loadRegister(requested||new URL(location.href),true);
+      });
+    }
   const form = document.getElementById('sa-entry');
   if (!form || form.dataset.bound) return;
   form.dataset.bound = 'true';

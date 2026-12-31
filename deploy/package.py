@@ -30,6 +30,9 @@ REQUIRED = {
     'SIERRA_LIFE/app/static/js/panel_resize.js',
     'SIERRA_HEALTHCARE/app/static/css/panel_resize.css',
     'SIERRA_LIFE/app/static/css/panel_resize.css',
+    'SIERRA_HEALTHCARE/app/modules/stock_adjustment/templates/stock_adjustment/_grid.html',
+    'SIERRA_LIFE/app/modules/stock_adjustment/templates/stock_adjustment/_grid.html',
+    'docs/RELEASE_0399.md', 'apex_runtime/documents/recovery.py', 'apex_runtime/adjustment_pages.py',
     'docs/RELEASE_0396.md','docs/RELEASE_0397.md','docs/RELEASE_0398.md',
     'SIERRA_HEALTHCARE/migrations/versions/20261231_0398_flavours.py',
     'SIERRA_HEALTHCARE/migrations/versions/20261231_0398_proofs.py',
@@ -51,6 +54,7 @@ REQUIRED = {
     'docs/RELEASE_0395.md',
     'SIERRA_HEALTHCARE/migrations/versions/20261230_0394_task_files.py',
     'SIERRA_HEALTHCARE/migrations_cloud/versions/20261230_0394_task_files.py',
+    'SIERRA_LIFE/migrations_life/versions/life_0057_invoice_files.py',
     'SIERRA_LIFE/migrations_life/versions/life_0056_task_files.py',
     'SIERRA_HEALTHCARE/app/modules/tasks/permanent_uploads.py',
     'SIERRA_HEALTHCARE/app/static/js/task_attachments.js',
@@ -521,9 +525,9 @@ def verify(folder):
 
 
 def create(output):
-    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0398_[A-Za-z_0-9]+[.]zip',output.name)
+    if (output.is_relative_to(ROOT) or not re.fullmatch(r'APEX_0399_[A-Za-z_0-9]+[.]zip',output.name)
             or output.exists()):
-        raise ValueError('Choose a new APEX_0398_*.zip path outside the application directory.')
+        raise ValueError('Choose a new APEX_0399_*.zip path outside the application directory.')
     manifest = list(files())
     if not REQUIRED.issubset({p.as_posix() for p in manifest}):
         raise ValueError('Missing a required MDOR file.')

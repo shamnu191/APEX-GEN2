@@ -1,0 +1,52 @@
+  <div class="wf-scroll">
+    <table id="sa-{{ mode }}" class="wf-table">
+    <thead><tr>
+    {% if mode=='register' %}{% for key,caption in [('ref','Request'),('date','Submitted'),('requester','Requested by'),('item','Item'),('batch','Batch'),('status','Status')] %}<th id="sa-column-{{ key }}" scope="col">{{ caption }}</th>{% endfor %}
+    {% elif mode=='items' %}<th>Item code</th><th>Item name</th>
+    {% else %}<th>Batch</th><th>Receipt</th><th>MFG</th><th>EXP</th>{% endif %}<th id="sa-column-action" scope="col">Action</th>
+    </tr></thead>
+    <tbody>
+    {% for row in rows %}
+      {% set record = row if mode=='register' else row[0] %}
+      <tr id="sa-{{ mode }}-{{ record.id }}">
+      {% if mode=='register' %}
+      <td><strong>{{ record.reference }}</strong></td><td>{{ stamp(record.created_at) }}</td>
+      <td>{{ row.username }}</td><td>{{ row.item_name }}<small>{{ row.item_code }}</small></td>
+      <td>{{ record.batch }}<small>Receipt #{{ record.receipt_id }}</small></td>
+      <td><span class="wf-badge" data-status="{{ labels[record.status] }}">{{ labels[record.status] }}</span></td>
+      <td><a class="btn btn-row-action" id="sa-open-{{ record.id }}" href="{{ url_for('stock_adjustment.detail', adjustment_id=record.id) }}">Open</a></td>
+      {% elif mode=='items' %}
+      <td>{{ record.item_code }}</td><td>{{ record.item_name }}</td>
+      <td><a class="btn btn-row-action" href="{{ url_for(home, new=1, item=record.id) }}">Select</a></td>
+      {% else %}
+      <td>{{ record.batch }}{% if record.flavour %}<small>{{ item.item_name }} — {{ record.flavour.name }} · {{ record.flavour.code }}</small>{% endif %}</td><td>{{ record.inventory_ref }}<small>Receipt #{{ record.id }}</small></td>
+      <td>{{ record.mfg_date or '—' }}</td><td>{{ record.exp_date or '—' }}</td>
+      <td><a class="btn btn-row-action" href="{{ url_for(home, new=1, item=item.id, receipt=record.id) }}">Review locations</a></td>
+      {% endif %}
+      </tr>
+    {% else %}
+      <tr><td colspan="7">{{ 'No requests found.' if mode=='register' else 'No eligible records found.' }}</td></tr>
+    {% endfor %}
+    </tbody></table>
+  </div>
+  {% if mode=='register' %}
+  <nav class="wf-toolbar" id="sa-pagination" aria-label="Results" aria-live="polite" data-page="{{ page }}">
+    {% if total %}
+    <span class="wf-note">Showing {{ start }}–{{ end }} of {{ total }} · Page {{ page }} of {{ pages }}</span>
+    <div>
+      {% if previous %}<a id="sa-previous" class="btn btn-ghost" href="{{ previous }}">Previous</a>{% else %}<button id="sa-previous" class="btn btn-ghost" disabled>Previous</button>{% endif %}
+      {% for n,link in links %}
+      {% if n==page %}<span id="sa-page-{{ n }}" class="btn btn-primary" aria-current="page">{{ n }}</span>
+      {% else %}<a id="sa-page-{{ n }}" class="btn btn-ghost" href="{{ link }}" aria-label="Page {{ n }}">{{ n }}</a>{% endif %}
+      {% endfor %}
+      {% if more %}<a id="sa-next" class="btn btn-ghost" href="{{ more }}">Next</a>{% else %}<button id="sa-next" class="btn btn-ghost" disabled>Next</button>{% endif %}
+    </div>
+    {% else %}<span class="wf-note">0 requests</span>{% endif %}
+  </nav>
+  {% else %}
+  <nav class="wf-toolbar" aria-label="Results">
+    {% if previous %}<a class="btn btn-ghost" href="{{ previous }}">Previous</a>{% endif %}
+    <span class="wf-note">Page {{ page }}</span>
+    {% if more %}<a class="btn btn-ghost" href="{{ more }}">Next</a>{% endif %}
+  </nav>
+  {% endif %}

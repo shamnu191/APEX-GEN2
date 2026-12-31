@@ -95,8 +95,8 @@
           try{await api.remove(file);}finally{if(live())await read();}
         },true);
         if(file.admin&&!file.busy){
-          for(const op of file.status.startsWith('upload')?['recover','missing']:['missing']){
-            button(op,op==='recover'?'Recover upload':'Verify missing',async()=>{
+          for(const op of file.status.startsWith('upload')?['recover','missing']:file.status.startsWith('delet')?['restore']:['missing']){
+            button(op,op==='restore'?'Verify & Restore':op==='recover'?'Recover upload':'Verify missing',async()=>{
               try{await api.recovery(file,note.note_ref,op,signal);}finally{if(live())await read();}
             });
           }
@@ -105,7 +105,7 @@
       }catch(e){
         if(!live()||seq!==version)return;
         host.hidden=false;controls.replaceChildren();tell(e.message,true);
-        button('Reload','Retry',()=>read());
+        button('Reload','Refresh',()=>read());
       }
     }
     void read();

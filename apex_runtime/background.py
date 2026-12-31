@@ -3,6 +3,8 @@ def start_services(combined):
     from . import readiness, stock_projection
     from .notification_changes import start_delivery_refresh
     readiness.start(combined)
+    from .documents import recovery
+    recovery.start(combined)
     start_delivery_refresh(combined)
     stock_projection.install(combined)
     from SIERRA_HEALTHCARE.app.modules.invoices.asn_recovery import start as recover_asn_links
@@ -23,7 +25,7 @@ def quiesce(combined, finish=False):
     shutdown()
     deadline = monotonic() + 8
     for application in combined.applications.values():
-        for key in ('apex_intercompany_worker', 'response_maintenance_0216', 'invoice_asn_recovery'):
+        for key in ('apex_intercompany_worker', 'response_maintenance_0216', 'invoice_asn_recovery', 'document_recovery'):
             state = application.extensions.get(key)
             if not state:
                 continue

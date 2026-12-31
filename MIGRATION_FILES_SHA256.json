@@ -454,6 +454,7 @@
   "SIERRA_LIFE/migrations_life/versions/life_0054_batches.py": "aed3c58aacf779517953d27a313084a6362e499bc8835efeef1fb9b940262f9b",
   "SIERRA_LIFE/migrations_life/versions/life_0055_adjust_zero.py": "a5a84a7c7d833d4995b07c574acddef5dd400fbbb47e9f8bbbec9d16f7d77c8a",
   "SIERRA_LIFE/migrations_life/versions/life_0056_task_files.py": "cbb3b582fbfe4e2ed793aa3f50c65553efff9860df28d5aef7ab5b0eb4308164",
+  "SIERRA_LIFE/migrations_life/versions/life_0057_invoice_files.py": "ec833fbe049c740285387d181aae32e501f907f590f7baed8b4c7ecd01b43f6f",
   "apex_runtime/access_migration_0295.py": "98e32614a2a301b2837094c65157b0730c29ce03876a5477a1034bc084b1c577",
   "apex_runtime/attention_0327.py": "545e3ff7686fc798ca8477fb3276410a8855e51bdcea52cdd74599a69ce20749",
   "apex_runtime/business_cache_migration_0304.py": "ca3966731e0e0cc3a5fc07630bb6cc0a441c780c454befbb6a9e9f8280819dec",

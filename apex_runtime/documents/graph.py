@@ -97,7 +97,7 @@ def wire(method, url, headers, body=None, *, capability=False, sink=None):
             response=conn.getresponse()
             code=response.status
             hdr={k.lower():v for k,v in response.getheaders()}
-            if code in (429,503) and (method in ('GET','PUT') or code==429) and short_wait(hdr,attempt):
+            if code in (429,503) and method!='DELETE' and (method in ('GET','PUT') or code==429) and short_wait(hdr,attempt):
                 continue
             if sink and code == 200:
                 while True:
@@ -270,7 +270,7 @@ class Graph:
         token=self.auth.token()
         for n in range(2):
             code,meta,data=wire(method,url,{**h,'Authorization':'Bearer '+token},encoded,sink=content)
-            if code!=401 or n:
+            if code!=401 or n or method=='DELETE':
                 break
             token=self.auth.token(rejected=token)
         if content and code in (302,303):
@@ -285,8 +285,9 @@ class Graph:
     def folder(self,key):
         if key not in self.cache:
             item=self.get(key)
-            required(item.get('id')==key and 'folder' in item and not item.get('deleted')
-                     and 'remoteItem' not in item and item.get('parentReference',{}).get('driveId')==self.drive,
+            required(item.get('id')==key and isinstance(item.get('folder'),dict)
+                     and not any(k in item for k in ('deleted','remoteItem','error','file'))
+                     and item.get('parentReference',{}).get('driveId')==self.drive,
                      'Choose a real folder in the configured drive.')
             self.cache[key]=item
         return self.cache[key]
@@ -495,8 +496,9 @@ class Graph:
             obj,status=self.call('GET',identifier(item))
         except _GraphItemNotFound:
             return None
-        required(status==200 and obj.get('id')==item,
-                 'OneDrive did not confirm the original document identity. Retry later.',409)
+        required(status==200 and 'error' not in obj and obj.get('id'),
+                 'OneDrive did not confirm the original document identity. Retry later.',503)
+        required(obj['id']==item,'The OneDrive item ID differs from the original. Administrator review required.',409)
         return obj
 
     def confirm_absence(self,folder,item,names):
@@ -529,7 +531,7 @@ class Graph:
         required(count is None or count==len(seen),message,409)
 
     def remove(self,item,tag):
-        required(tag,'Missing original document version. Review the document.',409)
+        required(isinstance(tag,str) and tag.strip() and not any(c in tag for c in '*\r\n'),'Missing original document version. Review the document.',409)
         data,code=self.call('DELETE',identifier(item),headers={'If-Match':tag})
         required(code==204 and not data,'OneDrive did not confirm removal. Review the document.')
 

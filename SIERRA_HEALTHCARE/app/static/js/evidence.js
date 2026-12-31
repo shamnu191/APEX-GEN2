@@ -12,13 +12,13 @@
  const icons={Preview:'M2 12Q12 -4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0',
    Download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',Delete:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'};
  function button(title,action,icon=false){
-    const b=el('button',title,'btn btn-secondary ev-action');b.type='button';
+    const b=el('button',title,'btn btn-secondary ev-action');b.type='button';b.dataset.enterManaged='true';
     if(icon){
       b.title=title;b.setAttribute('aria-label',title);b.classList.add('ev-icon');
       if(title==='Delete')b.classList.add('ev-danger');
       b.innerHTML='<svg width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" viewBox="0 0 24 24"><path d="'+icons[title]+'"/></svg>';
     }
-    b.onclick=async()=>{if(b.disabled)return;b.disabled=true;try{await action()}catch(e){if(b.isConnected)fail(b.parentNode,e.message,action)}finally{b.disabled=false}};
+    b.onclick=async e=>{e.preventDefault();e.stopPropagation();if(b.disabled||!b.isConnected)return;b.disabled=true;try{await action()}catch(e){if(b.isConnected)fail(b.parentNode,e.message,action)}finally{b.disabled=false}};
     return b;
  }
  function fail(box,note,retry){
@@ -49,6 +49,13 @@
  }
  function actions(box,api,file,label,ref,refresh,beforeRemove){
     box.append(el('span',file.name,'ev-name'));
+    const control=(name,action,icon=false)=>{
+      const b=button(name,action,icon);
+      b.dataset.fileId=file.id;
+      b.dataset.documentAction=name.toLowerCase().replace(/[^a-z]+/g,'-');
+      if(box.id)b.id=box.id+'-'+file.id+'-'+b.dataset.documentAction;
+      return b;
+    };
     const allowed=file.remove && file.removal_token && !file.busy;
     const remove=async()=>{
       if(!allowed||!await api.confirmRemoval(file,ref,label)||!box.isConnected)return;
@@ -59,21 +66,24 @@
       if(failure && box.isConnected)fail(box,failure.message,refresh);
     };
     if(file.status!=='active'){
-      box.append(el('span',file.message||'Awaiting verification','ev-error'),button('Retry',refresh));
-      if(allowed)box.append(button('Retry removal',remove));
-      if(file.admin&&!file.busy)box.append(button('Recovery',()=>api.manage()));
+      box.append(el('span',file.message||'Awaiting verification','ev-error'),control('Refresh',refresh));
+      if(file.admin&&!file.busy&&file.status.startsWith('delet'))box.append(control('Verify & Restore',async()=>{
+        try{await api.recovery(file,ref,'restore');await refresh();}catch(e){fail(box,e.message,refresh);}
+      }));
+      if(allowed)box.append(control('Retry removal',remove));
+      if(file.admin&&!file.busy)box.append(control('Recovery',()=>api.manage('',undefined,undefined,refresh)));
       return;
     }
-    if(file.preview)box.append(button('Preview',()=>api.open(file),true));
-    if(file.download)box.append(button('Download',()=>api.download(file),true));
-    if(allowed)box.append(button('Delete',remove,true));
+    if(file.preview)box.append(control('Preview',()=>api.open(file),true));
+    if(file.download)box.append(control('Download',()=>api.download(file),true));
+    if(allowed)box.append(control('Delete',remove,true));
  }
  function saved(host,code,id,only='',summary){
     if(!id)return;
     const api=ApexRecordDocuments.forRecord(code,String(id)),key=code+':'+id;
     const state={};active.set(host,state);let seq=0;
     const valid=()=>active.get(host)===state;
-    const refresh=()=>update(key);
+    const refresh=info=>update(key,info);
     const pending=new Map();
     async function load(info){
       if(!valid())return;

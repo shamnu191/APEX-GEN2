@@ -135,6 +135,11 @@
       const label=slot.choice.toUpperCase(),row=el('div','iv-doc-pending');
       const what=file.status.startsWith('delet')?'removal':'upload';
       row.append(el('span','',label+' '+what+' awaiting confirmation · '+file.name));
+      if(file.message)row.append(el('small','',file.message));
+      if(file.admin&&!file.busy&&what==='removal')row.append(button(p,'Restore'+label,'Verify & Restore',async()=>{
+        try{await p.api.recovery(file,p.invoice.invoice_number,'restore',p.life.signal);}
+        finally{if(live(p))await refresh(p);}
+      }));
       if(file.remove&&file.removal_token&&!file.busy)row.append(button(p,'Retry'+label,'Retry removal',()=>remove(p,file,label)));
       if(file.admin&&!file.busy)row.append(button(p,'Review'+label,'Review '+label,()=>p.api.manage(slot.choice,p.life.signal)));
       pending.append(row);
