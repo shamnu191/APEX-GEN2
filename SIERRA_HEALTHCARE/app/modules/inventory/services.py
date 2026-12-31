@@ -8,7 +8,7 @@ from typing import Iterable
 
 from openpyxl import load_workbook
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from SIERRA_HEALTHCARE.app.core.audit import add_audit_event
@@ -30,7 +30,8 @@ from SIERRA_HEALTHCARE.app.modules.inventory.models import (
     InboundReceipt, InboundReceiptBatch, InboundReceiptLine, InventoryReceipt, InventoryReceiptLocation,
     InventoryStockRemoval, StockActivity, STOCK_ISSUE_ACTIVE, STOCK_ISSUE_CLEAR, STOCK_ISSUE_RESOLVED,
 )
-from SIERRA_HEALTHCARE.app.modules.items.models import Item
+from SIERRA_HEALTHCARE.app.modules.items.models import Item, ItemFlavour
+from ..items import flavours
 from SIERRA_HEALTHCARE.app.modules.locations.models import Location, LOCATION_KIND_PHYSICAL, LOCATION_KIND_UNALLOCATED, LOCATION_KIND_AISLE
 from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display, location_display_name
 from SIERRA_HEALTHCARE.app.modules.notifications.services import emit_event, emit_permission_event
@@ -95,6 +96,7 @@ class ImportRow:
     item_name: str = ""
     location: str = ""
     matched_item: str = ""
+    matched_flavour: str = ""
     matched_location: str = ""
     errors: tuple[str, ...] = ()
 
@@ -121,7 +123,7 @@ class ImportRow:
             "location_qty": self.location_qty,
             "legacy_received_qty": self.legacy_received_qty,
             "errors": list(self.errors),
-            **({"matched_item": self.matched_item, "matched_location": self.matched_location}
+            **({"matched_item": self.matched_item, "matched_location": self.matched_location, "matched_flavour":self.matched_flavour}
                if self.matched_item or self.matched_location else {}),
         }
 
@@ -482,6 +484,7 @@ def create_receipt_in_transaction(
     require_active_item: bool = True,
     sfda_status: str = SFDA_CLEARED,
     _released_production: bool = False,
+    flavour_id=None, preserve_unassigned=False, _flavour_choices=None,
 ) -> tuple[InventoryReceipt, list[NormalizedAllocation]]:
     """Build one Inventory receipt inside the caller's transaction.
 
@@ -494,7 +497,8 @@ def create_receipt_in_transaction(
     return _persist_validated_receipt(actor_id=actor_id, item_id=item_id, allocations=allocations,
         values=values, purchase_order_id=purchase_order_id, purchase_order_line_id=purchase_order_line_id,
         shipment_id=shipment_id, dispatch_id=dispatch_id, inventory_ref=inventory_ref,
-        require_active_item=require_active_item, sfda_status=sfda_status)
+        require_active_item=require_active_item, sfda_status=sfda_status, flavour_id=flavour_id,
+        preserve_unassigned=preserve_unassigned, _flavour_choices=_flavour_choices)
 
 
 def _expired_values(*, batch, received_qty, mfg_date, exp_date, _import=False):
@@ -517,16 +521,25 @@ def normalize_expired_return_values(*, batch, received_qty, mfg_date, exp_date):
     return _expired_values(batch=batch, received_qty=received_qty, mfg_date=mfg_date, exp_date=exp_date)
 
 
-def create_expired_return_receipt_in_transaction(*, actor_id, item_id, allocations, batch, received_qty, mfg_date, exp_date):
+def create_expired_return_receipt_in_transaction(*, actor_id, item_id, allocations, batch, received_qty, mfg_date, exp_date, flavour_id=None, preserve_unassigned=False, _flavour_choices=None):
     values = normalize_expired_return_values(batch=batch, received_qty=received_qty, mfg_date=mfg_date, exp_date=exp_date)
-    return _persist_validated_receipt(actor_id=actor_id, item_id=item_id, allocations=allocations, values=values)
+    return _persist_validated_receipt(actor_id=actor_id, item_id=item_id, allocations=allocations, values=values,
+        flavour_id=flavour_id, preserve_unassigned=preserve_unassigned, _flavour_choices=_flavour_choices)
 
 
 def _persist_validated_receipt(*, actor_id, item_id, allocations, values, purchase_order_id=None,
         purchase_order_line_id=None, shipment_id=None, dispatch_id=None, inventory_ref=None,
-        require_active_item=True, sfda_status=SFDA_CLEARED):
+        require_active_item=True, sfda_status=SFDA_CLEARED, flavour_id=None, preserve_unassigned=False, _flavour_choices=None):
     """Single canonical receipt/allocation writer, after workflow-specific validation."""
     item = _get_item(item_id, require_active=require_active_item)
+    if not (preserve_unassigned and flavour_id in (None,'')):
+        try:
+            options = _flavour_choices if _flavour_choices is not None else flavours.choices_for([item.id], active_only=False, lock=True)
+            selected = flavours.resolve_choice(options.get(item.id, ()), flavour_id)
+            if selected:
+                values = {**values, 'flavour_id':selected.id}
+        except ValueError as exc:
+            raise InventoryValidationError(str(exc)) from None
     normalized_allocations = normalize_allocations(allocations, received_qty=values["received_qty"])
     try:
         normalized_sfda_status = normalize_sfda_status(sfda_status)
@@ -754,7 +767,7 @@ def relocate_inventory_location(
         balances = inventory_location_balance_subquery("inventory_3d_relocation_balance")
         balance = db.session.execute(
             select(
-                balances.c.remaining_qty, balances.c.classified_qty,
+                balances.c.remaining_qty, balances.c.unavailable_shelf_qty,
                 balances.c.direct_allocated_qty,
                 balances.c.booking_allocated_qty,
                 balances.c.on_hold_qty,
@@ -764,8 +777,8 @@ def relocate_inventory_location(
         if balance is None or int(balance.remaining_qty or 0) <= 0:
             raise InventoryValidationError("Stock availability changed. Refresh and try again.")
         source_on_hand = int(balance.remaining_qty or 0)
-        if balance.classified_qty and moved_qty > source_on_hand - int(balance.classified_qty):
-            raise InventoryValidationError("Stock pending expiry clearance must stay at its recorded location.")
+        if moved_qty > source_on_hand - int(balance.unavailable_shelf_qty) and balance.unavailable_shelf_qty:
+            raise InventoryValidationError("Expired goods, damage and samples must stay at their recorded location.")
         if moved_qty > source_on_hand:
             raise InventoryValidationError(
                 f"Relocation Quantity exceeds the current physical source quantity ({source_on_hand:,}). Refresh and try again."
@@ -792,7 +805,11 @@ def relocate_inventory_location(
 
         internal_activity = None
         target_allocation = source_allocation
-        full_position_move = moved_qty == source_on_hand and destination_same_receipt is None
+        from ..damage_samples.models import ShelfPosition
+        # Even a fully delivered sample can be reversed to its original shelf.
+        full_position_move = (moved_qty == source_on_hand and destination_same_receipt is None
+            and not db.session.scalar(select(ShelfPosition.id).where(
+                ShelfPosition.position_id==allocation_id).limit(1)))
         if full_position_move:
             # Destination might contain other Items/Batches. Keep the existing
             # BIGINT allocation id so active reservation links remain canonical.
@@ -817,7 +834,7 @@ def relocate_inventory_location(
             try:
                 move_active_position_reservations(
                     source=source_allocation, destination=destination_same_receipt,
-                    move_qty=moved_qty, source_on_hand=source_on_hand,
+                    move_qty=moved_qty, source_on_hand=source_on_hand-int(balance.unavailable_shelf_qty),
                 )
             except PositionReservationError as exc:
                 raise InventoryValidationError(str(exc)) from exc
@@ -849,7 +866,7 @@ def relocate_inventory_location(
                 raise InventoryValidationError("Relocation safety check failed because reserved quantities changed. No changes were saved.")
         # Verify physical conservation at the EXACT positions, not just Item totals.
         after_positions = list(db.session.execute(
-            select(balances.c.allocation_id, balances.c.remaining_qty,
+            select(balances.c.allocation_id, balances.c.remaining_qty, balances.c.unavailable_shelf_qty,
                    balances.c.direct_allocated_qty,
                 balances.c.booking_allocated_qty, balances.c.on_hold_qty, balances.c.warehouse_held_qty, balances.c.direct_allocated_qty)
             .where(balances.c.allocation_id.in_({allocation_id, int(target_allocation.id)}))
@@ -860,7 +877,7 @@ def relocate_inventory_location(
         if actual_source != source_on_hand - moved_qty or actual_target != destination_before + moved_qty:
             raise InventoryValidationError("Relocation safety check failed for source/destination quantities. No changes were saved.")
         for row in after_positions:
-            if sum(int(getattr(row, key) or 0) for key in ("booking_allocated_qty", "on_hold_qty", "warehouse_held_qty", "direct_allocated_qty")) > int(row.remaining_qty or 0):
+            if int(row.unavailable_shelf_qty)+sum(int(getattr(row, key) or 0) for key in ("booking_allocated_qty", "on_hold_qty", "warehouse_held_qty", "direct_allocated_qty")) > int(row.remaining_qty or 0):
                 raise InventoryValidationError("Relocation safety check failed for reservation lineage. No changes were saved.")
 
         activity = internal_activity or record_stock_activity(
@@ -973,9 +990,11 @@ def create_receipt(
     received_qty,
     mfg_date,
     exp_date,
+    flavour_id=None,
 ) -> InventoryReceipt:
     try:
         receipt, _ = create_receipt_in_transaction(
+            flavour_id=flavour_id,
             actor_id=actor_id,
             item_id=item_id,
             allocations=allocations,
@@ -1277,7 +1296,7 @@ def create_direct_physical_receipt(
         raise
 
 
-def allocate_direct_batch(*, batch_id: int, actor_id: int | None, allocations: Iterable[dict]) -> tuple[InboundReceiptBatch, InventoryReceipt]:
+def allocate_direct_batch(*, batch_id: int, actor_id: int | None, allocations: Iterable[dict], flavour_id=None) -> tuple[InboundReceiptBatch, InventoryReceipt]:
     """Stage 2 direct stock allocation. Inventory is created only here."""
     try:
         batch = db.session.execute(select(InboundReceiptBatch).where(InboundReceiptBatch.id == int(batch_id)).with_for_update()).scalar_one_or_none()
@@ -1291,7 +1310,7 @@ def allocate_direct_batch(*, batch_id: int, actor_id: int | None, allocations: I
         if batch.inventory_receipt_id is not None:
             raise InventoryValidationError("This Direct receipt Batch has already been allocated.")
         receipt, normalized_allocations = create_receipt_in_transaction(
-            actor_id=actor_id, item_id=batch.line.item_id, allocations=list(allocations or []),
+            actor_id=actor_id, item_id=batch.line.item_id, allocations=list(allocations or []), flavour_id=flavour_id,
             batch=batch.batch, received_qty=batch.quantity, mfg_date=batch.mfg_date, exp_date=batch.exp_date,
             inventory_ref=next_serial_reference("INT", pad=6), require_active_item=True,
         )
@@ -1678,7 +1697,7 @@ def allocate_inbound_line(
                     # Already allocated batches are read-only history and do not
                     # need another allocation payload.
                     continue
-                specs.append({"batch_obj": batch_obj, "allocations": allocations})
+                specs.append({"batch_obj": batch_obj, "allocations": allocations, "flavour_id":row.get("flavour_id")})
                 continue
 
             qty = _parse_integer_quantity(row.get("quantity"), f"Batch {index} Quantity")
@@ -1690,7 +1709,7 @@ def allocate_inbound_line(
             )
             new_total += qty
             specs.append({
-                "batch_obj": None,
+                "batch_obj": None, "flavour_id":row.get("flavour_id"),
                 "lot": {**lot, "quantity": qty},
                 "allocations": allocations,
             })
@@ -1780,6 +1799,7 @@ def allocate_inbound_line(
         inventory_receipts: list[InventoryReceipt] = []
         batch_audit_rows: list[dict] = []
 
+        options = flavours.choices_for([line.item_id], active_only=False, lock=True)
         for spec in specs:
             batch_obj: InboundReceiptBatch = spec["batch_obj"]
             if batch_obj.inventory_receipt_id is not None:
@@ -1787,7 +1807,7 @@ def allocate_inbound_line(
             receipt, normalized_allocations = create_receipt_in_transaction(
                 actor_id=actor_id,
                 item_id=line.item_id,
-                allocations=spec["allocations"],
+                allocations=spec["allocations"], flavour_id=spec.get("flavour_id"), _flavour_choices=options,
                 batch=batch_obj.batch,
                 received_qty=int(batch_obj.quantity),
                 mfg_date=batch_obj.mfg_date,
@@ -1830,7 +1850,7 @@ def allocate_inbound_line(
             )
             db.session.flush()
             batch_audit_rows.append({
-                "inbound_batch_id": batch_obj.id,
+                "inbound_batch_id": batch_obj.id, "flavour_id":receipt.flavour_id,
                 "batch": batch_obj.batch,
                 "quantity": int(batch_obj.quantity),
                 "inventory_receipt_id": receipt.id,
@@ -2451,6 +2471,7 @@ def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason, commi
                 "remaining_qty": int(row.remaining_qty or 0),
                 "allocated_qty": int(row.allocated_qty or 0),
                 "warehouse_held_qty": int(row.warehouse_held_qty or 0),
+                "set_aside_qty": int(row.set_aside_qty or 0),
                 "available_qty": int(row.available_qty or 0),
             }
             for row in db.session.execute(
@@ -2460,11 +2481,13 @@ def remove_stock(*, receipt_id: int, actor_id: int | None, removal_reason, commi
                     current_balances.c.returned_qty,
                     current_balances.c.remaining_qty,
                     current_balances.c.allocated_qty,
-                    current_balances.c.warehouse_held_qty,
+                    current_balances.c.warehouse_held_qty, current_balances.c.set_aside_qty,
                     current_balances.c.available_qty,
                 ).where(current_balances.c.allocation_id.in_(allocation_ids))
             )
         } if allocation_ids else {}
+        if any(row["set_aside_qty"] for row in current_by_source.values()):
+            raise InventoryValidationError("Resolve remaining damage or samples before removing stock.")
         if any(current_by_source.get(row.id, {}).get("warehouse_held_qty", 0) > 0 for row in allocations):
             raise InventoryValidationError("This Inventory receipt has active Warehouse Holdings. Release or consume them before removing stock.")
         if any(current_by_source.get(row.id, {}).get("allocated_qty", 0) > 0 for row in allocations):
@@ -2588,14 +2611,26 @@ def _item_candidates_for_import(raw: list[dict]) -> list[Item]:
             names.add(selected)
     conditions = []
     if codes:
-        conditions.append(Item.item_code.in_(codes))
+        conditions.extend((Item.item_code.in_(codes),
+                           Item.id.in_(select(ItemFlavour.item_id).where(ItemFlavour.code.in_(codes)))))
     if nupcos:
         conditions.append(Item.nupco_code.in_(nupcos) | Item.nupco_shared_code.in_(nupcos))
     if names:
-        conditions.append(Item.item_name.in_(names))
+        conditions.extend((Item.item_name.in_(names),
+                           Item.flavours.any((Item.item_name + ' — ' + ItemFlavour.name).in_(names))))
     if not conditions:
         return []
-    return list(db.session.execute(select(Item).where(or_(*conditions))).scalars())
+    stmt = _stock_item_scope(select(Item).where(or_(*conditions))).options(joinedload(Item.flavours))
+    return list(db.session.execute(stmt).unique().scalars())
+
+
+def _stock_item_scope(stmt):
+    from flask import has_request_context
+    from flask_login import current_user
+    from ...core.delivery_cost_access import item_cost_visibility_predicate
+    if has_request_context() and current_user.is_authenticated:
+        return stmt.where(item_cost_visibility_predicate(current_user))
+    return stmt
 
 
 def _expired_import_dates(mfg, exp):
@@ -2609,17 +2644,17 @@ def _repeat_errors(rows):
     """Compare exact physical positions, including old cleared receipts, in one read."""
     lot, pos = InventoryReceipt, InventoryReceiptLocation
     keys = {r.excel_row: (int(r.matched_item), r.batch.strip().casefold(),
-                          r.mfg_date, r.exp_date, int(r.matched_location))
+                          r.mfg_date, r.exp_date, r.matched_flavour or "", int(r.matched_location))
             for r in rows if r.valid and r.matched_item and r.matched_location}
     if not keys:
         return {}
     result = db.session.execute(select(lot.item_id, lot.batch, lot.mfg_date, lot.exp_date,
-        pos.location_id, lot.inventory_ref).join(pos, pos.receipt_id == lot.id).where(
+        lot.flavour_id, pos.location_id, lot.inventory_ref).join(pos, pos.receipt_id == lot.id).where(
         lot.item_id.in_({k[0] for k in keys.values()}),
         lot.exp_date.in_({date.fromisoformat(k[3]) for k in keys.values()}),
         pos.location_id.in_({k[-1] for k in keys.values()})))
-    saved = {(i, b.strip().casefold(), m.isoformat(), e.isoformat(), loc): ref
-             for i, b, m, e, loc, ref in result if b and m and e}
+    saved = {(i, b.strip().casefold(), m.isoformat(), e.isoformat(), str(flavour or ""), loc): ref
+             for i, b, m, e, flavour, loc, ref in result if b and m and e}
     seen, errors = {}, {}
     for number, key in keys.items():
         if key in saved:
@@ -2714,14 +2749,19 @@ def validate_import_file(path: Path, *, expired=False) -> ImportPreview:
         wb.close()
 
     item_rows = _item_candidates_for_import(raw)
-    items_by_code = {item.item_code: item for item in item_rows}
+    options = {item.id:item.flavours for item in item_rows}
+    items_by_code = {item.item_code: (item,None) for item in item_rows}
     items_by_nupco = {}
     for product in item_rows:
         for code in {product.nupco_code,product.nupco_shared_code} - {None,''}:
             items_by_nupco.setdefault(code,[]).append(product)
-    items_by_name: dict[str, list[Item]] = defaultdict(list)
+    items_by_name = defaultdict(list)
     for item in item_rows:
-        items_by_name[item.item_name.casefold()].append(item)
+        items_by_name[item.item_name.casefold()].append((item,None))
+        for child in options.get(item.id, ()):
+            if child.is_active:
+                items_by_code[child.code] = (item, child)
+                items_by_name[flavours.stock_name(item,child).casefold()].append((item, child))
 
     racks = {row["rack"] for row in raw if row.get("rack")}
     root_locations = {
@@ -2734,7 +2774,7 @@ def validate_import_file(path: Path, *, expired=False) -> ImportPreview:
         location_conditions.append(Location.rack.in_(racks))
     if root_locations:
         location_conditions.append(Location.main_location.in_(root_locations))
-    location_rows = list(db.session.execute(select(Location).options(selectinload(Location.warehouse))
+    location_rows = list(db.session.execute(select(Location).options(joinedload(Location.warehouse))
         .where(or_(*location_conditions))).scalars()) if location_conditions else []
     locations_by_rack: dict[str, list[Location]] = defaultdict(list)
     locations_by_display: dict[str, list[Location]] = defaultdict(list)
@@ -2747,6 +2787,7 @@ def validate_import_file(path: Path, *, expired=False) -> ImportPreview:
         errors: list[str] = []
 
         item: Item | None = None
+        child = None
         if entry["format"] == "dynamic":
             mode = entry["select_item_by"]
             selected = entry["select_item"]
@@ -2755,7 +2796,7 @@ def validate_import_file(path: Path, *, expired=False) -> ImportPreview:
             if not selected:
                 errors.append("Select Item is required.")
             elif mode == "Item Code":
-                item = items_by_code.get(selected)
+                item, child = items_by_code.get(selected,(None,None))
             elif mode in ("NUPCO Code","NUPCO Trade Code"):
                 shared = two_codes and mode == "NUPCO Code"
                 matches=[p for p in items_by_nupco.get(selected,[])
@@ -2767,13 +2808,13 @@ def validate_import_file(path: Path, *, expired=False) -> ImportPreview:
             elif mode == "Item Name":
                 matches = items_by_name.get(selected.casefold(), [])
                 if len(matches) == 1:
-                    item = matches[0]
+                    item, child = matches[0]
                 elif len(matches) > 1:
                     errors.append(f'Item Name "{selected}" matches multiple Item Master records. Select by Item Code or NUPCO Code.')
             if selected and item is None and not any("matches multiple" in message for message in errors):
                 errors.append(f'Selected Item "{selected}" does not exist in Item Master.')
         else:
-            item = items_by_code.get(entry["item_code"])
+            item, child = items_by_code.get(entry["item_code"],(None,None))
             if not entry["item_code"]:
                 errors.append("Item Code is required.")
             elif item is None:
@@ -2782,21 +2823,23 @@ def validate_import_file(path: Path, *, expired=False) -> ImportPreview:
         if item is not None:
             if not item.is_active:
                 errors.append(f"Item {item.item_code} is Inactive.")
+            if not child and options.get(item.id):
+                errors.append("Choose a specific flavour using its Item Code or full Item Name.")
             if entry["format"] == "dynamic":
                 mismatches = []
-                if entry["item_code"] and entry["item_code"] != item.item_code:
+                if entry["item_code"] and entry["item_code"] != flavours.stock_code(item,child):
                     mismatches.append(f"Item Code: {entry['item_code']}")
                 if entry["nupco_code"] and entry["nupco_code"] != item.nupco_code:
                     mismatches.append(f"NUPCO: {entry['nupco_code']}")
-                if entry["item_name"] and entry["item_name"].casefold() != item.item_name.casefold():
+                if entry["item_name"] and entry["item_name"].casefold() != flavours.stock_name(item,child).casefold():
                     mismatches.append(f"Item Name: {entry['item_name']}")
                 if mismatches:
                     errors.append(
                         "Item identifiers do not match the same Item Master record. " + "; ".join(mismatches) + "."
                     )
-            item_code = item.item_code
-            nupco_code = item.nupco_code
-            item_name = item.item_name
+            item_code = flavours.stock_code(item,child)
+            nupco_code = item.nupco_code or ""
+            item_name = flavours.stock_name(item,child)
         else:
             item_code = entry["item_code"]
             nupco_code = entry["nupco_code"]
@@ -2895,8 +2938,9 @@ def validate_import_file(path: Path, *, expired=False) -> ImportPreview:
             nupco_code=nupco_code, item_name=item_name,
             batch=entry["batch"], received_qty="", mfg_date=mfg_text, exp_date=exp_text,
             main_location=main_location, rack=rack, location=location_label, location_qty=location_qty_text,
-            matched_item=str(item.id) if expired and item else "",
-            matched_location=str(location.id) if expired and location else "",
+            matched_item=str(item.id) if item else "",
+            matched_flavour=str(child.id) if child else "",
+            matched_location=str(location.id) if location else "",
             legacy_received_qty=legacy_qty_text,
             errors=tuple(dict.fromkeys(errors)),
         ))
@@ -2907,7 +2951,7 @@ def validate_import_file(path: Path, *, expired=False) -> ImportPreview:
     previous_identity = None
     internal_group_no = 0
     for index, row in enumerate(normalized_rows):
-        identity = (row.item_code, row.batch, row.mfg_date, row.exp_date)
+        identity = (row.matched_item, row.matched_flavour or "base", row.item_code, row.batch, row.mfg_date, row.exp_date)
         if identity != previous_identity or not all(identity):
             internal_group_no += 1
         normalized_rows[index] = replace(row, inventory_group=f"R{internal_group_no}")
@@ -2990,7 +3034,9 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None, expired_tok
         grouped[group].append(row)
 
     item_codes = {str(rows_for_group[0].get("item_code") or "").strip() for rows_for_group in grouped.values()}
-    item_query = select(Item).where(Item.item_code.in_(item_codes))
+    keys = {int(g[0]["matched_item"]) for g in grouped.values() if g[0].get("matched_item")}
+    item_query = _stock_item_scope(select(Item).where(Item.id.in_(keys) | Item.item_code.in_(item_codes)))
+    item_query = item_query.order_by(Item.id).with_for_update().execution_options(populate_existing=True)
     if expired_token:
         # A committed claim survives a lost response or subsequent stock correction.
         # Lock the affected masters in a consistent order across different previews.
@@ -3002,8 +3048,9 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None, expired_tok
         """), {"token": sha256(expired_token.encode()).hexdigest(), "actor": actor_id})
         if not claim:
             raise InventoryValidationError("This expired upload has already been posted. No quantities were added.")
-        item_query = item_query.order_by(Item.id).with_for_update().execution_options(populate_existing=True)
-    items_by_code = {item.item_code: item for item in db.session.scalars(item_query)}
+    by_id = {i.id:i for i in db.session.scalars(item_query)}
+    items_by_code = {item.item_code: item for item in by_id.values()}
+    options = flavours.choices_for(by_id,active_only=False)
 
     location_labels = {str(row.get("location") or "").strip() for row in rows if str(row.get("location") or "").strip()}
     racks = {_rack_from_location_display(label) for label in location_labels}
@@ -3016,18 +3063,18 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None, expired_tok
     if root_locations:
         location_conditions.append(Location.main_location.in_(root_locations))
     location_query = select(Location).where(or_(*location_conditions)) if location_conditions else None
+    if location_query is not None:
+        location_query = (location_query.options(joinedload(Location.warehouse))
+                          .order_by(Location.id).with_for_update(of=Location).execution_options(populate_existing=True))
     if expired_token:
         if location_query is None:
             raise InventoryValidationError("Missing upload locations.")
-        # Lock once per workbook, rather than upgrading shared locks per receipt.
-        location_query = (location_query.options(selectinload(Location.warehouse))
-                          .order_by(Location.id).with_for_update(of=Location).execution_options(populate_existing=True))
         repeats = _repeat_errors(ImportRow(**row) for row in rows)
         if repeats:
             number = next(iter(repeats))
             raise InventoryValidationError(f"Excel row {number} — {repeats[number]}")
     location_rows = list(db.session.scalars(location_query)) if location_query is not None else []
-    locked_locations = {loc.id: loc for loc in location_rows} if expired_token else None
+    locked_locations = {loc.id: loc for loc in location_rows}
     locations_by_display: dict[str, list[Location]] = defaultdict(list)
     locations_by_rack: dict[str, list[Location]] = defaultdict(list)
     for location in location_rows:
@@ -3037,20 +3084,26 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None, expired_tok
     normalized_groups: list[tuple[dict, Item, list[NormalizedAllocation], str]] = []
     for group, group_rows in grouped.items():
         first = group_rows[0]
-        shared = ("item_code", "batch", "received_qty", "mfg_date", "exp_date")
+        shared = ("matched_item","matched_flavour","item_code", "batch", "received_qty", "mfg_date", "exp_date")
         for field in shared:
             if any(str(row.get(field) or "").strip() != str(first.get(field) or "").strip() for row in group_rows[1:]):
                 raise InventoryValidationError(f"Inventory receipt {group} has inconsistent {field.replace('_', ' ').title()} values.")
 
         item_code = str(first.get("item_code") or "").strip()
-        item = items_by_code.get(item_code)
+        item = by_id.get(int(first["matched_item"])) if first.get("matched_item") else items_by_code.get(item_code)
         if item is None or not item.is_active:
             raise InventoryValidationError(f"Item Code {item_code} is no longer available for receipt.")
+        try:
+            child = flavours.resolve_choice(options.get(item.id, ()), first.get("matched_flavour"))
+        except ValueError as exc:
+            raise InventoryValidationError(f"Excel row {first['excel_row']} — {exc}") from None
+        if item_code != flavours.stock_code(item,child):
+            raise InventoryValidationError(f"Excel row {first['excel_row']} — Item Code changed. Preview again.")
         expected_nupco = str(first.get("nupco_code") or "").strip()
         expected_name = str(first.get("item_name") or "").strip()
         if expected_nupco and expected_nupco != item.nupco_code:
             raise InventoryValidationError(f"Inventory receipt {group}: Item identifiers no longer match the same Item Master record.")
-        if expected_name and expected_name.casefold() != item.item_name.casefold():
+        if expected_name and expected_name.casefold() != flavours.stock_name(item,child).casefold():
             raise InventoryValidationError(f"Inventory receipt {group}: Item identifiers no longer match the same Item Master record.")
 
         if expired_token:
@@ -3086,6 +3139,8 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None, expired_tok
                 raise InventoryValidationError(f'Location "{_location_display(location)}" is no longer active.')
             if str(location.rack or "").strip() and not str(location.level or "").strip():
                 raise InventoryValidationError(f'Location "{_location_display(location)}" is no longer valid for a new allocation.')
+            if row.get("matched_location") and str(location.id) != row["matched_location"]:
+                raise InventoryValidationError(f"Excel row {row['excel_row']} — location changed. Preview again.")
             if expired_token and (str(item.id) != row.get("matched_item")
                                   or str(location.id) != row.get("matched_location")
                                   or not location.warehouse or not location.warehouse.is_active):
@@ -3102,6 +3157,7 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None, expired_tok
             if expired_token:
                 raise InventoryValidationError(f"Excel row {first['excel_row']} — {exc}") from None
             raise
+        values["flavour_id"] = child.id if child else None
         normalized_groups.append((values, item, normalized_allocations, group))
 
     refs = reserve_serial_references("INT", len(normalized_groups), pad=6)
@@ -3139,7 +3195,7 @@ def import_valid_rows(rows: Iterable[dict], *, actor_id: int | None, expired_tok
                 entity_id=receipt.id,
                 reference=receipt.inventory_ref,
                 metadata={
-                    "import_receipt_block": group,
+                    "import_receipt_block": group, "flavour_id":receipt.flavour_id,
                     **({"expired_import_id": claim, "excel_rows": [r["excel_row"] for r in grouped[group]]}
                        if expired_token else {}),
                     "item_id": item.id,

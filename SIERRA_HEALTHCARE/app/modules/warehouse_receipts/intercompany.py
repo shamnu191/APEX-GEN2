@@ -5,6 +5,7 @@ the current Healthcare transaction; there is no Life engine or session here.
 """
 from __future__ import annotations
 
+from . import flavours as receipt_flavours
 from datetime import date
 from hashlib import sha256
 import json
@@ -955,7 +956,8 @@ def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected
             raise IntercompanyReceivingError('Enter a damage reason for every Damaged Quantity.')
         if reason and len(reason) > 2000:
             raise IntercompanyReceivingError('Damage reason must contain at most 2,000 characters.')
-        normalized.append({'batch_id': bid, 'good': good, 'damage': damage, 'missing': missing,
+        normalized.append({**receipt_flavours.selected(value, good, IntercompanyReceivingError),
+            'batch_id': bid, 'good': good, 'damage': damage, 'missing': missing,
             'reason': reason, 'allocations': sorted(placements, key=lambda entry: entry['location_id'])})
     if not normalized:
         raise IntercompanyReceivingError('Enter at least one positive Good, Damaged or Missing quantity.')
@@ -1001,6 +1003,7 @@ def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected
                 .where(Item.id.in_(item_ids)).order_by(Item.id).with_for_update(of=Item).execution_options(populate_existing=True))}
             profiles = {profile.item_id: profile for profile in db.session.scalars(select(ItemReceivingUnit).options(joinedload(ItemReceivingUnit.unit))
                 .where(ItemReceivingUnit.item_id.in_(item_ids)))}
+            choices = receipt_flavours.locked_choices(item_ids)
             for line in row.lines:
                 item = locked_items.get(line.destination_item_id)
                 if item is None:
@@ -1034,6 +1037,7 @@ def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected
                 db.session.add(inbound_line); db.session.flush()
                 if good:
                     inventory, _ = create_receipt_in_transaction(actor_id=actor_id, item_id=line.destination_item_id,
+                        flavour_id=value.get("flavour_id"), _flavour_choices=choices,
                         allocations=[{'location_id': unallocated.id, 'quantity': good}], batch=batch.batch_number,
                         received_qty=good, mfg_date=batch.mfg_date, exp_date=batch.exp_date, sfda_status=effective_sfda)
                     inventory.warehouse_receipt_id = receipt.id; receipt.inventory_receipt_id = inventory.id
@@ -1048,7 +1052,7 @@ def receive(*, handover_id, actor_id, lines, warehouse_id, sfda_status, expected
                         metadata={'source_workspace': 'life', 'source_instance': row.source_instance,
                             'source_shipment_id': row.source_shipment_id, 'source_shipment_line_id': line.source_line_id,
                             'source_batch_id': source_ids[batch.id], 'incoming_handover_id': row.id, 'incoming_batch_id': batch.id,
-                            'route_version': row.route_version, 'warehouse_receipt_id': receipt.id,
+                            'route_version': row.route_version, 'warehouse_receipt_id': receipt.id, 'flavour_id':inventory.flavour_id,
                             'inbound_receipt_id': inbound.id, 'inbound_batch_id': inbound_batch.id, 'warehouse_id': warehouse.id})
                 if damage:
                     report = WarehouseDamageReport(damage_ref=next_serial_reference('DMG', pad=6), warehouse_receipt_id=receipt.id,
@@ -1160,6 +1164,7 @@ def incoming_payload(handover_id, *, actor_id):
     if row.status != 'ACTIVE':
         status, label = 'WITHDRAWN', 'Receiving handover withdrawn'
     line_rows = []
+    choices = receipt_flavours.line_choices(line.destination_item_id for line in row.lines) if can_edit else {}
     for line in row.lines:
         local_receipts = by_line.get(line.id, []); line_accounted = sum(receipt.received_qty for receipt in local_receipts)
         snapshot = line.source_snapshot or {}
@@ -1170,6 +1175,7 @@ def incoming_payload(handover_id, *, actor_id):
             'source_purchase_order_id': str(line.source_purchase_order_id), 'source_purchase_order_line_id': str(line.source_purchase_order_line_id),
             'po_ref': line.source_po_reference, 'po_line': line.source_po_line,
             'item_id': str(line.destination_item_id) if line.destination_item_id else None,
+            'flavours': choices.get(line.destination_item_id),
             'source_item_id': str(line.source_item_id), 'item_code': line.item.item_code if line.item else snapshot.get('code', ''),
             'item_name': line.item.item_name if line.item else snapshot.get('name', ''),
             'nupco_code': line.item.nupco_code if line.item else snapshot.get('nupco_code', ''),

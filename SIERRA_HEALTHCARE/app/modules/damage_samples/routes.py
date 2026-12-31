@@ -1,5 +1,5 @@
 """Healthcare Damage and Samples register, split review and decisions."""
-from uuid import uuid4
+from functools import wraps
 
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -14,10 +14,9 @@ from ..items.models import Item
 from ..inventory.models import InventoryReceipt as Receipt, StockActivity
 from ..locations.models import Location
 from ..warehouses.models import Warehouse
-from ..stock_adjustment.routes import search
 from ..stock_adjustment import services as stock
 from .models import DamageSample as Record, DamageSampleLine as Line
-from . import services as service
+from . import services as service, shelf, shelf_reads
 
 bp = Blueprint('damage_samples', __name__, url_prefix='/inventory/damage-samples', template_folder='templates')
 
@@ -25,8 +24,10 @@ bp = Blueprint('damage_samples', __name__, url_prefix='/inventory/damage-samples
 @bp.before_request
 @login_required
 def protect():
-    capability = 'view' if request.endpoint in ('damage_samples.index', 'damage_samples.detail') else 'edit'
-    if not service.grants(current_user)[capability]:
+    capability = 'view' if request.endpoint in (
+        'damage_samples.index', 'damage_samples.detail', 'damage_samples.shelf_record', 'damage_samples.shelf_list') else 'edit'
+    grants = service.grants(current_user)
+    if not grants['view'] or not grants[capability]:
         abort(403)
 
 
@@ -41,85 +42,83 @@ def show(mode, **context):
         stamp=format_business_datetime, can_edit=service.grants(current_user)['edit'], **context)
 
 
-def page(query):
-    number = min(1000000, max(1, request.args.get('page', 1, type=int)))
-    rows = db.session.execute(query.limit(21).offset((number - 1) * 20)).all()
-    def link(delta):
-        return url_for('damage_samples.index', **{**request.args.to_dict(), 'page': number + delta})
-    return dict(rows=rows[:20], previous=link(-1) if number > 1 else None,
-                more=link(1) if len(rows)>20 else None, page=number)
-
-
-def entry(data, q=''):
-    if not service.grants(current_user)['edit']:
-        abort(403)
-    kind = data.get('kind')
-    if kind not in ('DAMAGE', 'SAMPLES'):
-        return show('choose')
-    eligible = stock.active_receipts()
-    if not data.get('item'):
-        query = (select(Item).where(stock.active_item(current_user),
-            select(Receipt.id).where(Receipt.item_id == Item.id, eligible).correlate(Item).exists())
-            .options(lazyload('*')))
-        query = search(query, q, Item.item_name, Item.item_code).order_by(Item.item_name, Item.id)
-        return show('items', q=q, kind=kind, **page(query))
-    item = service.item_for(current_user, data['item'])
-    token = data.get('token') or str(uuid4())
-    if not data.get('receipt'):
-        query = select(Receipt).options(lazyload('*')).where(Receipt.item_id == item.id, eligible)
-        query = search(query, q, Receipt.batch, Receipt.inventory_ref).order_by(Receipt.exp_date, Receipt.id)
-        return show('batches', item=item, q=q, kind=kind, **page(query))
-    rid = service.identifier(data['receipt'])
-    receipt = db.session.scalar(select(Receipt).options(lazyload('*')).where(
-        Receipt.id == rid, Receipt.item_id == item.id, eligible))
-    if not receipt:
-        raise service.Invalid('Select an eligible batch.')
-    rows = service.positions(current_user, item.id, [rid])
-    selected = None
-    if kind == 'SAMPLES' and str(data.get('approver_id','')).isdecimal():
-        selected = db.session.execute(service.editors(item).where(User.id != current_user.id,
-            User.id == service.identifier(data['approver_id']))).first()
-    return show('damage' if kind == 'DAMAGE' else 'sample', item=item, kind=kind, token=token,
-                receipt=receipt, selected=selected, unit=stock.unit_display(receipt, item),
-                positions=rows.values(), has_stock=any(row['available'] for row in rows.values()))
-
-
 @bp.get('/')
 def index():
-    q = request.args.get('q', '').strip()[:150]
     pending = request.args.get('action_required') == 'damage_samples.approval'
     if pending and not service.grants(current_user)['edit']:
         abort(403)
-    try:
-        if request.args.get('selected'):
+    if request.args.get('selected'):
+        try:
             return detail(service.identifier(request.args['selected']))
-        if request.args.get('new') and not pending:
-            return entry(request.args, q)
-    except service.Invalid:
-        abort(404)
-    status = 'PENDING' if pending else request.args.get('status', '')
-    scope = service.review_scope(current_user) if pending else service.scope(current_user)
-    query = (select(Record, Item.item_name, Item.item_code, User.username)
-        .join(Item, Item.id == Record.item_id).join(User, User.id == Record.requested_by).where(scope))
-    if status in service.LABELS:
-        query = query.where(Record.status == status)
-    query = search(query, q, Record.reference, Record.serial_number, Item.item_name, Item.item_code, User.username)
-    return show('register', status=status, q=q, pending=pending,
-        **page(query.order_by((Record.status == 'PENDING').desc(), Record.id.desc())))
+        except service.Invalid:
+            abort(404)
+    return show('shelf', pending=pending, q=_q(), kind=request.args.get('kind',''),
+                new=bool(request.args.get('new')) and not pending, status=request.args.get('status',''))
 
 
-@bp.get('/approvers')
-def approvers():
-    try:
-        item = service.item_for(current_user, request.args.get('item'))
-    except service.Invalid:
-        abort(404)
-    query = search(service.editors(item).where(User.id != current_user.id),
-                   request.args.get('q', '').strip()[:150], User.username)
-    return jsonify(users=[dict(id=str(row.id), username=row.username) for row in
-                          db.session.execute(query.order_by(User.username, User.id).limit(25))])
+def _q():
+    return request.args.get('q','').strip()[:150]
 
 
+def endpoint(fn):
+    @wraps(fn)
+    def run(*args,**kwargs):
+        try:
+            return jsonify(fn(*args,**kwargs))
+        except ValueError as exc:
+            db.session.rollback()
+            return jsonify(ok=False,message=str(exc),position=getattr(exc,'position',None)),409
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception('Unable to complete Damage and Samples operation')
+            return jsonify(ok=False,message='The operation could not be verified. Retry with the same details.'),409
+    return run
+
+
+@bp.get('/list')
+@endpoint
+def shelf_list():
+    return shelf_reads.register(current_user, request.args)
+
+
+@bp.get('/record')
+@endpoint
+def shelf_record():
+    return shelf_reads.detail(current_user, request.args.get('id'))
+
+
+@bp.get('/items')
+@endpoint
+def shelf_items():
+    return shelf_reads.products(current_user,_q(),request.args.get('page'))
+
+
+@bp.get('/batches')
+@endpoint
+def shelf_batches():
+    return shelf_reads.batches(current_user,request.args.get('item'),_q(),request.args.get('page'))
+
+
+@bp.get('/positions')
+@endpoint
+def shelf_positions():
+    return shelf_reads.positions(current_user,request.args.get('item'),request.args.get('receipt'))
+
+
+@bp.get('/staff')
+@endpoint
+def shelf_staff():
+    return shelf_reads.roster(_q(),request.args.get('page'))
+
+
+@bp.get('/customers')
+@endpoint
+def shelf_customers():
+    return shelf_reads.customers(current_user,_q(),request.args.get('page'))
+
+
+# Existing approval links and original evidence remain accessible only on
+# pre-upgrade requests. The legacy request creator is permanently retired.
 @bp.get('/<int:record_id>')
 def detail(record_id):
     if record_id>stock.MAX_ID:
@@ -131,9 +130,11 @@ def detail(record_id):
     item = db.session.get(Item, record.item_id)
     users = dict(db.session.execute(select(User.id, User.username).where(
         User.id.in_([record.requested_by, record.approver_id, record.decided_by]))).all())
-    details = list(db.session.execute(select(Line, Location, Warehouse, StockActivity, Receipt.inventory_ref)
+    from ..transfer_out.stock_labels import STOCK_NAME, STOCK_CODE, ItemFlavour, FLAVOUR_ON
+    details = list(db.session.execute(select(Line, Location, Warehouse, StockActivity, Receipt.inventory_ref, STOCK_NAME, STOCK_CODE)
         .options(lazyload('*')).join(Location, Location.id == Line.location_id)
         .join(Warehouse, Warehouse.id == Line.warehouse_id).join(Receipt, Receipt.id == Line.receipt_id)
+        .join(Item, Item.id == Receipt.item_id).outerjoin(ItemFlavour, FLAVOUR_ON)
         .outerjoin(StockActivity, StockActivity.id == Line.stock_activity_id)
         .where(Line.request_id == record.id).order_by(Line.id)))
     current = None
@@ -165,23 +166,23 @@ def failed(message, *, selected=None):
     flash(message, 'error')
     if selected:
         return redirect(url_for('damage_samples.detail', record_id=selected), code=303)
-    try:
-        return entry(request.form), 409
-    except service.Invalid:
-        return redirect(url_for('damage_samples.index', new=1), code=303)
+    return redirect(url_for('damage_samples.index'), code=303)
 
 
 @bp.post('/preview')
+@endpoint
 def preview():
-    try:
-        context = service.prepare(current_user, inputs())
-    except service.Invalid as exc:
-        return failed(str(exc))
-    if request.is_json:
-        return jsonify(ok=True, review=context['review'], rows=[dict(position=str(r['position_id']),
-            receipt=str(r['receipt'].id), batch=r['receipt'].batch, before=str(r['before']),
-            available=str(r['available']), qty=str(r['change']), after=str(r['after'])) for r in context['plan']])
-    return show('preview', **context)
+    return dict(ok=True, review=shelf.preview(current_user, inputs()))
+
+
+@bp.post('/submit')
+@endpoint
+def submit():
+    data = inputs()
+    record = shelf.post(current_user,data)
+    response = dict(ok=True,id=str(record.id),reference=record.reference,status=record.status)
+    db.session.commit()
+    return response
 
 
 def save(operation, selected=None):
@@ -201,17 +202,6 @@ def save(operation, selected=None):
     return redirect(url_for('damage_samples.detail', record_id=identity), code=303)
 
 
-@bp.post('/submit')
-def submit():
-    data = inputs()
-    if data.get('edit') and not request.is_json:
-        try:
-            return entry(data)
-        except service.Invalid as exc:
-            return failed(str(exc))
-    return save(lambda: service.prepare(current_user, data, confirm=True))
-
-
 @bp.post('/<int:record_id>/decision')
 def decide(record_id):
     data = inputs()
@@ -220,15 +210,7 @@ def decide(record_id):
 
 @bp.post('/evidence/<int:pk>')
 def damage_evidence(pk):
-    from ..warehouse_receipts.evidence import draft
-    try:
-        return jsonify(ok=True,id=draft(current_user,'issue',pk,inputs()))
-    except ValueError as exc:
-        db.session.rollback()
-        return jsonify(ok=False,message=str(exc)),400
+    return jsonify(ok=False,message='Open New Record to stage damage evidence.'),410
 
 
-@bp.context_processor
-def evidence_settings():
-    from ..warehouse_receipts.evidence import policy
-    return dict(proof_policy=policy(current_user))
+from . import proofs  # register the staged OneDrive proof endpoint after bp exists

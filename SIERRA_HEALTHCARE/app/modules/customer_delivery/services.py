@@ -382,7 +382,7 @@ def _public_stock(row):
     if 'warehouse_code' not in row:return dict(row)
     from SIERRA_HEALTHCARE.app.modules.locations.display import format_location_display
     return {'allocation_id':str(row['allocation_id']),'inventory_id':str(row['inventory_id']),'item_id':str(row['item_id']),
-        'item_name':row['item_name'],'item_code':row['item_code'],'nupco_code':row['nupco_code'] or '',
+        'item_name':row['item_name'],'item_code':row['item_code'],'flavour':row.get('flavour'),'nupco_code':row['nupco_code'] or '',
         'batch':row['batch'],'mfg_date':row['mfg_date'].isoformat() if row['mfg_date'] else None,
         'exp_date':row['exp_date'].isoformat() if row['exp_date'] else None,
         'warehouse_id':str(row['warehouse_id']) if row['warehouse_id'] else None,'warehouse':row['warehouse_code'],
@@ -617,7 +617,7 @@ def stock_data(user,payload):
     search=_text(payload.get('q'),'Search',180)
     if search:
         escaped=search.replace('\\','\\\\').replace('%','\\%').replace('_','\\_')
-        stmt=stmt.where(or_(*(c.ilike('%'+escaped+'%',escape='\\') for c in (Item.item_code,Item.item_name,Item.nupco_code,Item.nupco_shared_code,InventoryReceipt.batch))))
+        stmt=stmt.where(or_(*(c.ilike('%'+escaped+'%',escape='\\') for c in (Item.item_code,Item.item_name,Item.nupco_code,Item.nupco_shared_code,InventoryReceipt.batch,stmt.selected_columns.item_code,stmt.selected_columns.item_name))))
     scope=stmt.order_by(None).subquery('delivery_warehouses')
     warehouses=[{'id':str(i),'label':n} for i,n in db.session.execute(select(scope.c.warehouse_id,scope.c.warehouse_code).where(scope.c.warehouse_id.is_not(None)).distinct().order_by(scope.c.warehouse_code))]
     if payload.get('warehouse_id'):stmt=stmt.where(Location.warehouse_id==integer(payload['warehouse_id'],'Warehouse'))
@@ -792,7 +792,7 @@ def _prepare_delivery(user,payload,lock=False,physical_override=None):
             .where(InventoryReceiptLocation.id.in_(stock_ids),item_cost_visibility_predicate(user))))
         for position in positions:
             receipt=position.receipt;location=position.location;item=receipt.item
-            stock[position.id]={'allocation_id':str(position.id),'inventory_id':str(receipt.id),'item_id':str(item.id),'item_name':item.item_name,'item_code':item.item_code,'nupco_code':item.nupco_code or '',
+            stock[position.id]={'allocation_id':str(position.id),'inventory_id':str(receipt.id),'item_id':str(item.id),'item_name':receipt.stock_name,'item_code':receipt.stock_code,'nupco_code':item.nupco_code or '',
                 'batch':receipt.batch,'mfg_date':receipt.mfg_date.isoformat(),'exp_date':receipt.exp_date.isoformat(),'warehouse_id':str(location.warehouse_id),'warehouse':location.warehouse.warehouse_code,
                 'location_id':str(location.id),'location':location_display_name(location),'available_qty':str(physical_override.get(position.id,0))}
     elif context.get('holding'):

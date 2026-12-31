@@ -96,6 +96,15 @@ def stock_view(workspace, filters, *, size=10, receipt_scope=None):
         return jsonify(**data, missing=True, rows=[])
     details = item_data(selected)
     options = {k:v for k,v in filters.items() if k not in ('sort','direction','qty_metric','qty_compare','qty_value')}
+    if not life and summary and not focus:
+        from SIERRA_HEALTHCARE.app.modules.inventory.flavour_stock import describe
+        group_query={k:v for k,v in request.args.items()
+            if k in ('q','warehouse_id','supplier_id','item_type_id','batch','location','sfda_status','flag_status','expiry_operator','expiry_from','expiry_to')}
+        group_data=describe(session.get(item,which),group_query,options)
+        if group_data:
+            return jsonify(**data,**group_data,item=details,item_id=str(which),rows=[],page=1,
+                stock_url=url_for('inventory.inventory_summary_details',item_id=which,_stock='0',**group_query),
+                pages=1,total=details['count'],size=size)
     position_query = query.inventory_summary_detail_statement(which, **options,
         include_booked=show, booked_user=current_user if show else None,
         exact_positions=True, include_lot_references=False)
@@ -135,6 +144,11 @@ def stock_view(workspace, filters, *, size=10, receipt_scope=None):
         by_receipt[r.receipt_id]['positions'].append(dict(position=str(r.position_id),
             location=str(r.location_id), warehouse=r.warehouse_name or r.warehouse_code or r.main_location,
             path=loc, **values))
+    if not life and by_receipt:
+        from SIERRA_HEALTHCARE.app.modules.items.models import ItemFlavour
+        for rid,code,name in session.execute(select(receipt.id,ItemFlavour.code,ItemFlavour.name)
+                .join(ItemFlavour,ItemFlavour.id==receipt.flavour_id).where(receipt.id.in_(map(int,by_receipt)))):
+            by_receipt[(rid if rid in by_receipt else str(rid))].update(variant=details['name']+' — '+name,code=code)
     for lot in by_receipt.values():
         for key in keys:
             lot[key] = number(sum(Decimal(v[key]) for v in lot['positions']))

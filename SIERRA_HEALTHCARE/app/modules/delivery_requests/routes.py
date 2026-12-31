@@ -1577,7 +1577,7 @@ def lookup_offer_stock(request_id: int):
     results = [{
         "allocation_id": str(row.allocation_id), "inventory_id": str(row.inventory_id),
         "inventory_ref": row.inventory_ref, "item_id": str(row.item_id), "item_code": row.item_code,
-        "item_name": row.item_name, "batch": row.batch,
+        "item_name": row.item_name, "batch": row.batch, "flavour":getattr(row, "flavour", None),
         "mfg_date": row.mfg_date.isoformat() if row.mfg_date else None,
         "expiry": row.exp_date.isoformat() if row.exp_date else None,
         "location_id": str(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location,

@@ -10,16 +10,19 @@ from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.warehouses.models import Warehouse
 
 from ..hospital_return.models import ExpiryPortion
+from ..items.models import ItemFlavour as F
 
 
 def expired_positions(name, ids, include_held=True):
     physical = inventory_location_balance_subquery(name+'_all',receipt_ids=ids,include_reservations=include_held)
     dated = Lot.exp_date < business_today()
-    qty = case((dated,physical.c.remaining_qty),else_=func.least(physical.c.classified_qty,physical.c.remaining_qty))
+    free = func.greatest(0,physical.c.remaining_qty-physical.c.set_aside_qty)
+    qty = case((dated,free),else_=func.least(physical.c.classified_qty,free))
     # A past-dated lot supersedes the earlier classified portion, never adds to it.
     known = exists(select(ExpiryPortion.id).where(ExpiryPortion.position_id==physical.c.allocation_id))
     return (select(physical.c.receipt_id,physical.c.allocation_id,physical.c.location_id,
-                   qty.label('remaining_qty'),physical.c.allocated_qty,physical.c.held_stock_qty,
+                   qty.label('remaining_qty'),physical.c.allocated_qty,
+                   (physical.c.held_stock_qty-physical.c.set_aside_qty).label('held_stock_qty'),
                    (~dated).label('manual'))
             .join(Lot,Lot.id==physical.c.receipt_id).where(or_(dated,known)).subquery(name))
 
@@ -30,10 +33,12 @@ def lots(filters,*,status=True,receipt_ids=None,include_held=True):
     b=expired_positions('expired_lot_stock',expired_ids,include_held)
     totals=select(b.c.receipt_id,func.sum(b.c.remaining_qty).label('physical_qty'),func.sum(b.c.held_stock_qty).label('held_qty')).group_by(b.c.receipt_id).subquery()
     cleared=exists(select(StockActivity.id).where(StockActivity.inventory_receipt_id==Lot.id,StockActivity.activity_type=='EXPIRED_CLEARANCE'))
-    q=select(Lot.id,Lot.display_reference.label("inventory_ref"),Lot.batch,Lot.mfg_date,Lot.exp_date,Item.item_name,Item.item_code,Item.nupco_code,totals.c.physical_qty,totals.c.held_qty).join(Item,Item.id==Lot.item_id).join(totals,totals.c.receipt_id==Lot.id).where(or_(totals.c.physical_qty>0,cleared))
+    q=select(Lot.id,Lot.display_reference.label("inventory_ref"),Lot.batch,Lot.mfg_date,Lot.exp_date,
+        (Item.item_name+func.coalesce(' — '+F.name,'')).label('item_name'),
+        func.coalesce(F.code,Item.item_code).label('item_code'),Item.nupco_code,totals.c.physical_qty,totals.c.held_qty).join(Item,Item.id==Lot.item_id).outerjoin(F,F.id==Lot.flavour_id).join(totals,totals.c.receipt_id==Lot.id).where(or_(totals.c.physical_qty>0,cleared))
     if filters.get('q'):
         pat='%'+str(filters['q']).replace('%','\\%').replace('_','\\_')+'%'
-        q=q.where(or_(*[col.ilike(pat,escape='\\') for col in (Item.item_name,Item.item_code,Item.nupco_code,Item.nupco_shared_code,Lot.batch)], inventory_search(Lot.inventory_ref,pat,escape="\\")))
+        q=q.where(or_(*[col.ilike(pat,escape='\\') for col in (Item.item_name,Item.item_code,Item.nupco_code,Item.nupco_shared_code,Lot.batch,F.name,F.code)], inventory_search(Lot.inventory_ref,pat,escape="\\")))
     if filters.get('warehouse_id'):
         q=q.where(Lot.id.in_(select(b.c.receipt_id).join(Location,Location.id==b.c.location_id).where(Location.warehouse_id==int(filters['warehouse_id']))))
     from datetime import date

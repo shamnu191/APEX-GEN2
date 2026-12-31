@@ -109,12 +109,13 @@ def _load_preview(token: str) -> list[dict]:
     return rows
 
 
-from . import attributes
+from . import attributes, flavours
 
 def _item_payload(item: Item, *, can_edit: bool) -> dict:
     from apex_runtime.product_supplier import matches_catalog
     return {
         "id": str(item.id),
+        "flavours": [flavours.serial(row) for row in item.flavours],
         "item_version": unit_review.revision(item) if can_edit else None,
         "stock_uom": item.stock_uom, "stock_label": stock_label(item.stock_uom), "stock_confirmed":item.stock_confirmed,
         "factory_order_uom": item.factory_order_uom,
@@ -350,7 +351,7 @@ def update_item_popup(item_id: int):
             stock_uom=data.get("stock_uom"), factory_order_uom=data.get("factory_order_uom"),
             is_active=item.is_active if "is_active" not in data else _parse_boolean(data.get("is_active")),
             edit_reason=data.get("edit_reason"),
-            item_version=data.get("item_version"), stock_action=action, review_token=data.get("review_token"),
+            flavour_rows=data.get("flavours"), item_version=data.get("item_version"), stock_action=action, review_token=data.get("review_token"),
         )
         if image_changed:
             update_kwargs["product_image_path"] = new_image
@@ -599,26 +600,26 @@ def export_items():
         status_filter = ""
     stmt = item_list_statement(q, status=status_filter, user=current_user)
     custom_units=dict(db.session.execute(unit_query('SELECT code,name FROM stock_custom_units')).all())
-    result = db.session.execute(stmt.execution_options(stream_results=True, max_row_buffer=1000)).scalars().yield_per(1000)
-    rows = (
-        (
-            item.item_ref,
-            item.item_code,
-            item.nupco_shared_code,
-            item.nupco_code,
-            item.item_name,
-            item.item_type_master.code if item.item_type_master else item.item_type,
-            item.supplier.name if item.supplier else item.manufacturer,
-            item.pack_size, item.product_net_weight,
-            excel_units.display(item.stock_uom,custom_units) if item.stock_uom else None,
-            item.barcode,item.sfda,item.shelf_life_days,item.factory_order_uom,
-            item.supplier.email if item.supplier else item.email,
-            "Active" if item.is_active else "Inactive",
-            format_business_datetime(item.created_at),
-            format_business_datetime(item.updated_at),
-        )
-        for item in result
-    )
+    from sqlalchemy.orm import selectinload
+    result = db.session.scalars(stmt.options(selectinload(Item.flavours)).execution_options(
+        stream_results=True, max_row_buffer=500)).yield_per(500)
+    def rows():
+        for item in result:
+            yield (
+                item.item_ref,item.item_code,item.nupco_shared_code,item.nupco_code,item.item_name,
+                item.item_type_master.code if item.item_type_master else item.item_type,
+                item.supplier.name if item.supplier else item.manufacturer,
+                item.pack_size, item.product_net_weight,
+                excel_units.display(item.stock_uom,custom_units) if item.stock_uom else None,
+                item.barcode,item.sfda,item.shelf_life_days,item.factory_order_uom,
+                item.supplier.email if item.supplier else item.email,
+                "Active" if item.is_active else "Inactive",
+                format_business_datetime(item.created_at),format_business_datetime(item.updated_at),
+                None,None,None)
+            for child in item.flavours:
+                yield (None,child.code,None,None,flavours.stock_name(item,child),
+                       *([None]*10),"Active" if child.is_active else "Inactive",
+                       None,None,item.item_ref,str(child.id),child.name)
     output = xlsx_response_bytes(
         [
             "Item ID",
@@ -628,10 +629,10 @@ def export_items():
             "Supplier Email (Current)",
             "Status",
             "Created Date (Asia/Riyadh)",
-            "Updated Date (Asia/Riyadh)",
+            "Updated Date (Asia/Riyadh)", "Parent Item ID", "Flavour ID", "Flavour Name",
         ],
-        rows,
-        text_columns=("Item ID","Item Code","NUPCO Code","NUPCO Trade Code","Barcode","SFDA","Pack Size"),
+        rows(),
+        text_columns=("Item ID","Item Code","NUPCO Code","NUPCO Trade Code","Barcode","SFDA","Pack Size","Parent Item ID","Flavour ID"),
         report_name="Items Report",
         sheet_name="Items",
         filters={"Search": q or None, "Status": status_filter.title() if status_filter else None},

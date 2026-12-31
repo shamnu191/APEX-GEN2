@@ -2,6 +2,7 @@ from collections import defaultdict
 from datetime import date,datetime
 import re
 import unicodedata
+from ..inventory.models import InventoryReceipt
 from sqlalchemy import select,func,tuple_
 from sqlalchemy.orm import selectinload,joinedload
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -66,7 +67,7 @@ def visible_bookings(user,asn_id,*,fresh=False,booking_ids=None):
         selectinload(OperationsBooking.fulfillment_members).joinedload(OperationsBooking.operations_entry),
         selectinload(OperationsBooking.fulfillment_owner_booking).joinedload(OperationsBooking.operations_entry),
         selectinload(OperationsBooking.fulfillment_owner_booking).selectinload(OperationsBooking.fulfillment_members).joinedload(OperationsBooking.operations_entry),
-        selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.inventory_receipt),
+        selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.inventory_receipt).options(joinedload(InventoryReceipt.item),joinedload(InventoryReceipt.flavour)),
         selectinload(OperationsBooking.batch_allocations).selectinload(OperationsBatchAllocation.lines).joinedload(OperationsBatchAllocationLine.location).joinedload(Location.warehouse))
     return list(db.session.scalars(stmt.order_by(OperationsBooking.id).execution_options(populate_existing=fresh)))
 
@@ -180,7 +181,9 @@ def payload(user,asn,*,rows=None,totals=None,invoice_summaries=None,statuses=Non
     for b in rows:
         line=b.operations_entry;allocated=int(totals.get(b.id,0))
         sources=[{'allocation_line_id':str(l.id),'inventory_allocation_id':str(l.inventory_allocation_id),
-            'batch':l.inventory_receipt.batch,'mfg':l.inventory_receipt.mfg_date.isoformat(),'exp':l.inventory_receipt.exp_date.isoformat(),
+            'batch':l.inventory_receipt.batch,'inventory_id':str(l.inventory_receipt_id),
+            'item_name':l.inventory_receipt.stock_name,'item_code':l.inventory_receipt.stock_code,
+            'flavour':l.inventory_receipt.flavour.name if l.inventory_receipt.flavour else None,'mfg':l.inventory_receipt.mfg_date.isoformat(),'exp':l.inventory_receipt.exp_date.isoformat(),
             'location':l.location.display_name,'quantity':remaining_allocation(l) if a.status=='ACTIVE' else int(l.allocated_qty),
             'original_quantity':int(l.allocated_qty),'issued_quantity':int(l.issued_qty or 0),'status':a.status}
             for a in b.batch_allocations for l in a.lines if (remaining_allocation(l) if a.status=='ACTIVE' else int(l.allocated_qty)) > 0]

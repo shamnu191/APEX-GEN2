@@ -191,6 +191,7 @@
       return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(',', '');
     };
 
+    const batchLabel = row => (row.flavour ? [row.batch, row.flavour, row.physical_code || row.item_code].join(" · ") : row.batch);
     const groupsByItem = () => {
       const grouped = new Map();
       Array.from(cart.values()).forEach((group) => {
@@ -675,7 +676,7 @@
       const itemTotal = item.batches.reduce((sum, batch) => sum + intValue(batch.quantity), 0);
       const batches = item.batches.map((batch) => `
         <div class="transfer-final-batch-card">
-          <div class="transfer-final-batch-head"><span><small>BATCH</small><strong class="mono">${escapeHtml(batch.batch)}</strong></span><b>${formatQty(batch.quantity)} pcs</b></div>
+          <div class="transfer-final-batch-head"><span><small>BATCH</small><strong class="mono">${escapeHtml(batchLabel(batch))}</strong></span><b>${formatQty(batch.quantity)} pcs</b></div>
           <small class="transfer-batch-dates">MFG ${escapeHtml(batch.mfg_date || '—')} · EXP ${escapeHtml(batch.exp_date || '—')}</small><div class="transfer-final-location-list">${sourceRowsHtml(batch.sources)}</div>
         </div>`).join('');
       return `<article class="transfer-final-item-card"><div class="transfer-final-item-head"><div><span class="transfer-cart-label">ITEM</span><strong>${escapeHtml(item.item_name)}</strong><small>${escapeHtml(item.item_code)}${item.nupco_code ? ` · NUPCO ${escapeHtml(item.nupco_code)}` : ''}</small></div><div><span>Total</span><strong>${formatQty(itemTotal)} pcs</strong></div></div><div class="transfer-final-batch-grid">${batches}</div></article>`;
@@ -687,12 +688,12 @@
       if (step2Selected) step2Selected.hidden = items.length === 0;
       if (!step2CartBox) return;
       if (bookingPreallocated) {
-        step2CartBox.innerHTML = '<div class="table-wrap" tabindex="0" aria-label="Approved allocated stock"><table class="erp-table" data-layout-key="transfer_out.stock_review" data-layout-defaults="source" data-layout-module="Warehouse" data-layout-label="Transfer Out · Stock Review" data-layout-permissions="transfer_out" data-layout-workspaces="healthcare" data-layout-context="{&quot;kind&quot;:&quot;full-page&quot;,&quot;template&quot;:&quot;transfer_out/new.html&quot;,&quot;blueprint&quot;:&quot;transfer_out&quot;,&quot;endpoint&quot;:&quot;transfer_out.new_transfer&quot;,&quot;label&quot;:&quot;Operational table&quot;,&quot;mount&quot;:&quot;#transferStep2Cart&quot;}" data-layout-access-rules="[[&quot;transfer_out&quot;,&quot;edit&quot;]]"><thead><tr><th data-layout-column="item" data-layout-label="Item" data-layout-required="true" data-layout-fixed="true">Item</th><th data-layout-column="batch" data-layout-label="Batch" data-layout-required="true" data-layout-fixed="true">Batch</th><th data-layout-column="mfg" data-layout-label="MFG" data-layout-required="true" data-layout-fixed="true">MFG</th><th data-layout-column="exp" data-layout-label="EXP" data-layout-required="true" data-layout-fixed="true">EXP</th><th data-layout-column="warehouse" data-layout-label="Warehouse" data-layout-required="true" data-layout-fixed="true">Warehouse</th><th data-layout-column="location" data-layout-label="Location" data-layout-required="true" data-layout-fixed="true">Location</th><th class="numeric-cell" data-layout-column="qty" data-layout-label="Quantity" data-layout-required="true" data-layout-fixed="true">Quantity</th><th data-layout-column="approved_allocation" data-layout-label="Approved Allocation" data-layout-required="true" data-layout-fixed="true">Approved Allocation</th></tr></thead><tbody>' + items.map(item => item.batches.map(batch => batch.sources.map(source => `<tr data-approved-transfer-source="${escapeHtml(source.allocation_id)}"><td class="transfer-approved-item">${escapeHtml(item.item_name)} - ${escapeHtml(item.item_code)}</td><td>${escapeHtml(batch.batch)}</td><td>${escapeHtml(batch.mfg_date)}</td><td>${escapeHtml(batch.exp_date)}</td><td>${escapeHtml(source.warehouse_code || '—')}</td><td>${escapeHtml(source.location || source.main_location || '—')}</td><td class="numeric-cell">${formatQty(source.quantity)}</td><td class="transfer-approved-reference">${(source.allocation_references || []).map(ref => `${escapeHtml(ref.kind)} · ${escapeHtml(ref.booking_ref)} · ${formatQty(ref.quantity)}`).join('<br>') || 'Existing Booking Allocation'}</td></tr>`).join('')).join('')).join('') + '</tbody></table></div>';
+        step2CartBox.innerHTML = '<div class="table-wrap" tabindex="0" aria-label="Approved allocated stock"><table class="erp-table" data-layout-key="transfer_out.stock_review" data-layout-defaults="source" data-layout-module="Warehouse" data-layout-label="Transfer Out · Stock Review" data-layout-permissions="transfer_out" data-layout-workspaces="healthcare" data-layout-context="{&quot;kind&quot;:&quot;full-page&quot;,&quot;template&quot;:&quot;transfer_out/new.html&quot;,&quot;blueprint&quot;:&quot;transfer_out&quot;,&quot;endpoint&quot;:&quot;transfer_out.new_transfer&quot;,&quot;label&quot;:&quot;Operational table&quot;,&quot;mount&quot;:&quot;#transferStep2Cart&quot;}" data-layout-access-rules="[[&quot;transfer_out&quot;,&quot;edit&quot;]]"><thead><tr><th data-layout-column="item" data-layout-label="Item" data-layout-required="true" data-layout-fixed="true">Item</th><th data-layout-column="batch" data-layout-label="Batch" data-layout-required="true" data-layout-fixed="true">Batch</th><th data-layout-column="mfg" data-layout-label="MFG" data-layout-required="true" data-layout-fixed="true">MFG</th><th data-layout-column="exp" data-layout-label="EXP" data-layout-required="true" data-layout-fixed="true">EXP</th><th data-layout-column="warehouse" data-layout-label="Warehouse" data-layout-required="true" data-layout-fixed="true">Warehouse</th><th data-layout-column="location" data-layout-label="Location" data-layout-required="true" data-layout-fixed="true">Location</th><th class="numeric-cell" data-layout-column="qty" data-layout-label="Quantity" data-layout-required="true" data-layout-fixed="true">Quantity</th><th data-layout-column="approved_allocation" data-layout-label="Approved Allocation" data-layout-required="true" data-layout-fixed="true">Approved Allocation</th></tr></thead><tbody>' + items.map(item => item.batches.map(batch => batch.sources.map(source => `<tr data-approved-transfer-source="${escapeHtml(source.allocation_id)}"><td class="transfer-approved-item">${escapeHtml(item.item_name)} - ${escapeHtml(item.item_code)}</td><td>${escapeHtml(batchLabel(batch))}</td><td>${escapeHtml(batch.mfg_date)}</td><td>${escapeHtml(batch.exp_date)}</td><td>${escapeHtml(source.warehouse_code || '—')}</td><td>${escapeHtml(source.location || source.main_location || '—')}</td><td class="numeric-cell">${formatQty(source.quantity)}</td><td class="transfer-approved-reference">${(source.allocation_references || []).map(ref => `${escapeHtml(ref.kind)} · ${escapeHtml(ref.booking_ref)} · ${formatQty(ref.quantity)}`).join('<br>') || 'Existing Booking Allocation'}</td></tr>`).join('')).join('')).join('') + '</tbody></table></div>';
         return;
       }
       step2CartBox.innerHTML = items.map((item) => {
         const total = item.batches.reduce((sum, batch) => sum + intValue(batch.quantity), 0);
-        const batchSummary = item.batches.map((batch) => `<span><b class="mono">${escapeHtml(batch.batch)}</b> ${formatQty(batch.quantity)}</span>`).join('');
+        const batchSummary = item.batches.map((batch) => `<span><b class="mono">${escapeHtml(batchLabel(batch))}</b> ${formatQty(batch.quantity)}</span>`).join('');
         return `<article class="transfer-draft-item-card" data-draft-item="${escapeHtml(item.item_id)}">
           <div class="transfer-draft-item-main"><div><span class="transfer-cart-label">ITEM</span><strong>${escapeHtml(item.item_name)}</strong><small>${escapeHtml(item.item_code)} · ${item.batches.length} Batch${item.batches.length === 1 ? '' : 'es'}</small></div><div class="transfer-cart-qty"><span>Total Quantity</span><strong>${formatQty(total)} pcs</strong></div></div>
           <div class="transfer-draft-batch-chips">${batchSummary}</div>
@@ -934,7 +935,7 @@
         const card = document.createElement('button');
         card.type = 'button';
         card.className = `transfer-threecol-batch${selected ? ' selected' : ''}${batch.recommended ? ' recommended' : ''}`;
-        card.innerHTML = `<span class="transfer-threecol-batch-top"><strong class="mono">${escapeHtml(batch.batch)}</strong><span class="transfer-plus-action">${selected ? '✓' : '+'}</span></span><span class="transfer-threecol-batch-metrics"><b>Available ${formatQty(batch.available_qty)}</b><small>EXP ${escapeHtml(batch.exp_date || '—')}</small><small>MFG ${escapeHtml(batch.mfg_date || '—')}</small><em>Remaining ${formatQty(remaining)}</em></span>`;
+        card.innerHTML = `<span class="transfer-threecol-batch-top"><strong class="mono">${escapeHtml(batchLabel(batch))}</strong><span class="transfer-plus-action">${selected ? '✓' : '+'}</span></span><span class="transfer-threecol-batch-metrics"><b>Available ${formatQty(batch.available_qty)}</b><small>EXP ${escapeHtml(batch.exp_date || '—')}</small><small>MFG ${escapeHtml(batch.mfg_date || '—')}</small><em>Remaining ${formatQty(remaining)}</em></span>`;
         card.addEventListener('click', async () => {
           captureLocationInputs();
           if (selected) { selectedBatchIds.delete(key); tempSourceQtyByBatch.delete(key); locationRowsByBatch.delete(key); }
@@ -1068,7 +1069,7 @@
             <small class="quantity-overage-message" data-location-overage hidden></small>
           </div>`;
         }).join('');
-        section.innerHTML = `<div class="transfer-location-header"><div class="transfer-threecol-batch-location-head"><div><span>BATCH</span><strong class="mono">${escapeHtml(batch?.batch || '—')}</strong><small>EXP ${escapeHtml(batch?.exp_date || '—')} · MFG ${escapeHtml(batch?.mfg_date || '—')}</small></div><button type="button" class="btn btn-ghost transfer-remove-selected-batch">Remove</button></div>
+        section.innerHTML = `<div class="transfer-location-header"><div class="transfer-threecol-batch-location-head"><div><span>BATCH</span><strong class="mono">${escapeHtml(batch ? batchLabel(batch) : '—')}</strong><small>EXP ${escapeHtml(batch?.exp_date || '—')} · MFG ${escapeHtml(batch?.mfg_date || '—')}</small></div><button type="button" class="btn btn-ghost transfer-remove-selected-batch">Remove</button></div>
           <div class="transfer-threecol-batch-live"><div><span>Available</span><strong>${formatQty(batch?.available_qty || 0)}</strong></div><div><span>Selected</span><strong data-batch-selected-total>0</strong></div><div><span>Remaining</span><strong data-batch-remaining-total>${formatQty(batch?.available_qty || 0)}</strong></div><div><span>Locations</span><strong data-batch-location-count>0</strong></div></div>
           <div class="transfer-location-labels"><span>Location</span><span>Available</span><span>Quantity</span><span>Remaining</span></div>
           </div>
@@ -1193,9 +1194,10 @@
           inventory_id: batch.inventory_id,
           inventory_ref: batch.inventory_ref,
           item_id: batch.item_id,
-          item_code: batch.item_code,
+          item_code: selectedItem.item_code,
+          flavour: batch.flavour, physical_code: batch.item_code,
           nupco_code: batch.nupco_code,
-          item_name: batch.item_name,
+          item_name: selectedItem.item_name,
           item_available_qty: selectedItem.available_qty,
           batch: batch.batch,
           mfg_date: batch.mfg_date,
@@ -1224,7 +1226,7 @@
       }
     };
 
-    const reviewBatchCardsHtml = (item) => item.batches.map((batch) => `<article class="transfer-review-batch-card"><div class="transfer-review-batch-head"><span><small>BATCH</small><strong class="mono">${escapeHtml(batch.batch)}</strong></span><b>${formatQty(batch.quantity)} pcs</b></div><small class="transfer-batch-dates">MFG ${escapeHtml(batch.mfg_date || '—')} · EXP ${escapeHtml(batch.exp_date || '—')}</small><div class="transfer-review-location-list">${sourceRowsHtml(batch.sources)}</div></article>`).join('');
+    const reviewBatchCardsHtml = (item) => item.batches.map((batch) => `<article class="transfer-review-batch-card"><div class="transfer-review-batch-head"><span><small>BATCH</small><strong class="mono">${escapeHtml(batchLabel(batch))}</strong></span><b>${formatQty(batch.quantity)} pcs</b></div><small class="transfer-batch-dates">MFG ${escapeHtml(batch.mfg_date || '—')} · EXP ${escapeHtml(batch.exp_date || '—')}</small><div class="transfer-review-location-list">${sourceRowsHtml(batch.sources)}</div></article>`).join('');
 
     function renderReviewColumns() {
       if (!reviewItemList || !reviewDetail) return;
@@ -1284,9 +1286,10 @@
           inventory_id: row.inventory_id,
           inventory_ref: row.inventory_ref,
           item_id: row.item_id,
-          item_code: row.item_code,
+          item_code: row.base_code || row.item_code,
+          flavour: row.flavour, physical_code: row.item_code,
           nupco_code: row.nupco_code,
-          item_name: row.item_name,
+          item_name: row.base_name || row.item_name,
           item_available_qty: row.item_available_qty,
           batch: row.batch,
           mfg_date: row.mfg_date,
@@ -2374,7 +2377,7 @@
         setText('troReturnSectionNo', t.replacement_mode ? '04' : '03');
         const items = new Map();
         (t.batches || []).forEach(batch => {
-          const key = String(batch.item_id);
+          const key = JSON.stringify([String(batch.item_id),batch.item_code]);
           if (!items.has(key)) items.set(key, []);
           items.get(key).push(batch);
         });

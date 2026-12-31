@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import flavours as receipt_flavours
 from flask import Blueprint, abort, current_app, jsonify, render_template, request, send_file, url_for
 import re
 from flask_login import current_user, login_required
@@ -86,8 +87,7 @@ def _receipt_history(receipts, *, can_allocate: bool = False, live_unallocated=N
             "id": str(row.id) if row.incoming_batch_id else row.id,
             "receipt_ref": row.receipt_ref, "evidence":proofs.get(row.id),
             "po_ref": history_po_ref,
-            "item_code": history_item.item_code if history_item else None,
-            "item_name": history_item.item_name if history_item else None,
+            **receipt_flavours.labels(history_item, inv),
             "shipment_qty": history_shipment_qty,
             "inventory_ref": inv.display_reference if inv else None,
             "accounted_qty": int(row.received_qty),
@@ -160,6 +160,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
     ship_lines = list(shipment.lines or [])
     reference_map, reference_pairs, supplier_reference = shipment_references(shipment, ship_lines)
     receipt_units = _receipt_units(ship_lines)
+    choices = receipt_flavours.line_choices(line.item_id for line in ship_lines) if can_receive else {}
 
     po_refs: list[str] = []
     line_rows: list[dict] = []
@@ -181,6 +182,7 @@ def _shipment_payload(shipment, *, can_receive: bool) -> dict:
             "item_id": line.item_id,
             "item_code": line.item.item_code,
             "receipt_uom": receipt_units[line.id],
+            "flavours": choices.get(line.item_id),
             "item_name": line.item.item_name,
             "nupco_code": line.item.nupco_code or "",
             "shipment_qty": int(line.shipped_qty),
@@ -805,15 +807,17 @@ def receipt_evidence(kind,pk):
 def receiving_history():
     from .evidence import for_receipts
     from ..shipments.models import WarehouseReceipt as R
-    from ..inventory.models import InboundReceiptLine, InboundReceipt
-    from ..items.models import Item
+    from ..inventory.models import InboundReceiptLine, InboundReceipt, InventoryReceipt
+    from ..items.models import Item, ItemFlavour
     from sqlalchemy.orm import joinedload
     from ...core.pagination import paginate
     q = (request.args.get('q') or '').strip()[:140]
-    stmt = select(R).options(joinedload(R.damage_report))
+    stmt = select(R).options(joinedload(R.damage_report), joinedload(R.inventory_receipt).joinedload(InventoryReceipt.flavour))
     if q:
         pattern = f'%{q}%'
         stmt = stmt.where(or_(R.receipt_ref.ilike(pattern),R.batch.ilike(pattern),
+            R.inventory_receipt_id.in_(select(InventoryReceipt.id).join(ItemFlavour, ItemFlavour.id==InventoryReceipt.flavour_id)
+                .where(or_(ItemFlavour.code.ilike(pattern), ItemFlavour.name.ilike(pattern)))),
             R.id.in_(select(InboundReceiptLine.warehouse_receipt_id).join(InboundReceipt,
                 InboundReceipt.id==InboundReceiptLine.inbound_receipt_id).join(Item,Item.id==InboundReceiptLine.item_id)
                 .where(or_(InboundReceipt.receipt_ref.ilike(pattern), Item.item_code.ilike(pattern),Item.item_name.ilike(pattern))))))
@@ -822,6 +826,11 @@ def receiving_history():
         InboundReceipt.receipt_ref,Item.item_name,Item.item_code).join(InboundReceipt,
         InboundReceipt.id==InboundReceiptLine.inbound_receipt_id).join(Item,Item.id==InboundReceiptLine.item_id)
         .where(InboundReceiptLine.warehouse_receipt_id.in_([r.id for r in page.items])))}
+    for receipt in page.items:
+        detail = details.get(receipt.id)
+        if detail is not None:
+            labels = receipt_flavours.labels(detail, receipt.inventory_receipt)
+            details[receipt.id] = (detail[0], detail[1], labels["item_name"], labels["item_code"])
     return render_template('warehouse_receipts/history.html',history=page,q=q,
         evidence=for_receipts(current_user,page.items),details=details,stamp=format_business_datetime)
 

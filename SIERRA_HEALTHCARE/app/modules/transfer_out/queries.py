@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from SIERRA_HEALTHCARE.app.core.reference_presentation import reference_search
 from datetime import date
+from .stock_labels import STOCK_NAME, STOCK_CODE, FLAVOUR_ON, ItemFlavour
 
 from sqlalchemy import and_, case, exists, func, or_, select, union_all
 from sqlalchemy.orm import joinedload, selectinload
@@ -32,6 +33,7 @@ def _with_relations(stmt):
         joinedload(TransferOut.confirmer),
         selectinload(TransferOut.lines).joinedload(TransferOutLine.item),
         selectinload(TransferOut.lines).joinedload(TransferOutLine.location).joinedload(Location.warehouse),
+        selectinload(TransferOut.lines).joinedload(TransferOutLine.inventory_receipt).joinedload(InventoryReceipt.flavour),
         selectinload(TransferOut.lines).joinedload(TransferOutLine.inventory_receipt).joinedload(InventoryReceipt.purchase_order),
         selectinload(TransferOut.lines).joinedload(TransferOutLine.inventory_receipt).joinedload(InventoryReceipt.shipment),
         selectinload(TransferOut.lines).joinedload(TransferOutLine.inventory_receipt).joinedload(InventoryReceipt.warehouse_receipt),
@@ -44,7 +46,7 @@ def _with_relations(stmt):
         selectinload(TransferOut.returns).joinedload(TransferOutReturn.confirmer),
         selectinload(TransferOut.returns).selectinload(TransferOutReturn.lines).options(
             joinedload(TransferOutReturnLine.item),
-            joinedload(TransferOutReturnLine.inventory_receipt),
+            joinedload(TransferOutReturnLine.inventory_receipt).joinedload(InventoryReceipt.flavour),
             joinedload(TransferOutReturnLine.original_transfer_line),
             selectinload(TransferOutReturnLine.locations).joinedload(TransferOutReturnLocation.location).joinedload(Location.warehouse),
         ),
@@ -62,10 +64,12 @@ def _matching_transfer_ids(search: str = ""):
         .select_from(TransferOutLine)
         .join(Item, Item.id == TransferOutLine.item_id)
         .join(InventoryReceipt, InventoryReceipt.id == TransferOutLine.inventory_receipt_id)
+        .outerjoin(ItemFlavour, FLAVOUR_ON)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == InventoryReceipt.purchase_order_id)
         .where(
             TransferOutLine.transfer_out_id == TransferOut.id,
             or_(
+                ItemFlavour.name.ilike(pattern), ItemFlavour.code.ilike(pattern),
                 Item.item_code.ilike(pattern),
                 Item.item_name.ilike(pattern),
                 (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
@@ -204,9 +208,13 @@ def transfer_out_pdf_statement(transfer_id: int):
         .options(
             selectinload(TransferOut.lines).joinedload(TransferOutLine.item),
             selectinload(TransferOut.lines).joinedload(TransferOutLine.location).joinedload(Location.warehouse),
+            selectinload(TransferOut.lines).joinedload(TransferOutLine.inventory_receipt).joinedload(InventoryReceipt.flavour),
             selectinload(TransferOut.lines).joinedload(TransferOutLine.inventory_receipt).joinedload(InventoryReceipt.purchase_order),
             selectinload(TransferOut.lines).selectinload(TransferOutLine.return_lines).joinedload(TransferOutReturnLine.return_transaction),
-            selectinload(TransferOut.returns).selectinload(TransferOutReturn.lines).options(joinedload(TransferOutReturnLine.item), selectinload(TransferOutReturnLine.locations).joinedload(TransferOutReturnLocation.location).joinedload(Location.warehouse)),
+            selectinload(TransferOut.returns).selectinload(TransferOutReturn.lines).options(
+                joinedload(TransferOutReturnLine.item),
+                joinedload(TransferOutReturnLine.inventory_receipt).joinedload(InventoryReceipt.flavour),
+                selectinload(TransferOutReturnLine.locations).joinedload(TransferOutReturnLocation.location).joinedload(Location.warehouse)),
             selectinload(TransferOut.replacement_original_lines).options(
                 joinedload(TransferOutReplacementOriginalLine.item),
                 joinedload(TransferOutReplacementOriginalLine.replacement_item),
@@ -247,7 +255,7 @@ def _active_source_statement(*, today: date, allow_expired: bool = False, exclud
         available = case((and_(balances.c.allocation_id.in_(tuple(booked_holding_ids)),
             Location.location_kind == 'WAREHOUSE_HOLDING', InventoryReceipt.sfda_status == SFDA_CLEARED,
             InventoryReceipt.stock_issue_status != STOCK_ISSUE_ACTIVE),
-            func.greatest(0, balances.c.raw_remaining_qty-balances.c.allocated_qty-balances.c.warehouse_held_qty)),
+            func.greatest(0, balances.c.raw_remaining_qty-balances.c.unavailable_shelf_qty-balances.c.allocated_qty-balances.c.warehouse_held_qty)),
             else_=balances.c.available_qty)
     return (
         select(
@@ -256,9 +264,9 @@ def _active_source_statement(*, today: date, allow_expired: bool = False, exclud
             InventoryReceipt.display_reference.label("inventory_ref"),
             InventoryReceipt.inventory_ref.label("stored_inventory_ref"),
             InventoryReceipt.item_id,
-            Item.item_code,
-            Item.nupco_code,
-            Item.item_name,
+            STOCK_CODE, Item.nupco_code, STOCK_NAME,
+            Item.item_code.label('base_code'), Item.item_name.label('base_name'),
+            ItemFlavour.name.label('flavour'),
             Item.item_type,
             Item.item_type_id,
             Supplier.id.label("supplier_id"),
@@ -280,6 +288,7 @@ def _active_source_statement(*, today: date, allow_expired: bool = False, exclud
         .select_from(balances)
         .join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
         .join(Item, Item.id == InventoryReceipt.item_id)
+        .outerjoin(ItemFlavour, FLAVOUR_ON)
         .join(Supplier, Supplier.id == Item.supplier_id)
         .join(Location, Location.id == balances.c.location_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
@@ -310,7 +319,7 @@ def active_stock_lookup_statement(search: str, *, today: date | None = None, lim
         select(*active.c)
         .where(
             or_(
-                active.c.item_code.ilike(pattern),
+                active.c.base_code.ilike(pattern), active.c.item_code.ilike(pattern),
                 active.c.nupco_code.ilike(pattern),
                 active.c.item_name.ilike(pattern),
                 active.c.batch.ilike(pattern),
@@ -354,9 +363,9 @@ def active_item_lookup_statement(
     active = _active_source_statement(today=today, allow_expired=allow_expired).subquery("transfer_active_sources")
     stmt = select(
         active.c.item_id,
-        active.c.item_code,
+        active.c.base_code.label('item_code'),
         active.c.nupco_code,
-        active.c.item_name,
+        active.c.base_name.label('item_name'),
         active.c.item_type,
         active.c.item_type_id,
         active.c.supplier_id,
@@ -385,18 +394,18 @@ def active_item_lookup_statement(
         stmt = stmt.where(active.c.item_id.notin_(excluded))
     if q:
         pattern = f"%{q}%"
-        stmt = stmt.where(or_(
-            active.c.item_code.ilike(pattern),
+        stmt = stmt.having(func.bool_or(or_(
+            active.c.base_code.ilike(pattern), active.c.item_code.ilike(pattern),
             active.c.nupco_code.ilike(pattern),
             active.c.item_name.ilike(pattern),
-        ))
+        )))
     return (
         stmt
         .group_by(
-            active.c.item_id, active.c.item_code, active.c.nupco_code, active.c.item_name,
+            active.c.item_id, active.c.base_code, active.c.nupco_code, active.c.base_name,
             active.c.item_type, active.c.item_type_id, active.c.supplier_id, active.c.supplier_name, active.c.supplier_email,
         )
-        .order_by(active.c.item_name.asc(), active.c.item_code.asc(), active.c.item_id.asc())
+        .order_by(active.c.base_name.asc(), active.c.base_code.asc(), active.c.item_id.asc())
         .limit(per_page)
         .offset((page_number - 1) * per_page)
     )
@@ -464,7 +473,7 @@ def active_batches_for_item_statement(item_id: int, *, today: date, allow_expire
             active.c.item_id,
             active.c.item_code,
             active.c.nupco_code,
-            active.c.item_name,
+            active.c.item_name, active.c.flavour,
             active.c.batch,
             active.c.mfg_date,
             active.c.exp_date,
@@ -477,7 +486,7 @@ def active_batches_for_item_statement(item_id: int, *, today: date, allow_expire
             active.c.item_id,
             active.c.item_code,
             active.c.nupco_code,
-            active.c.item_name,
+            active.c.item_name, active.c.flavour,
             active.c.batch,
             active.c.mfg_date,
             active.c.exp_date,
@@ -498,7 +507,7 @@ def active_locations_for_inventory_statement(inventory_id: int, *, today: date, 
             active.c.item_id,
             active.c.item_code,
             active.c.nupco_code,
-            active.c.item_name,
+            active.c.item_name, active.c.flavour,
             active.c.batch,
             active.c.mfg_date,
             active.c.exp_date,
@@ -533,7 +542,7 @@ def active_locations_for_inventory_ids_statement(inventory_ids: list[int], *, to
             active.c.item_id,
             active.c.item_code,
             active.c.nupco_code,
-            active.c.item_name,
+            active.c.item_name, active.c.flavour,
             active.c.batch,
             active.c.mfg_date,
             active.c.exp_date,
@@ -578,9 +587,9 @@ def stock_sources_by_ids_statement(allocation_ids: list[int]):
             InventoryReceipt.display_reference.label("inventory_ref"),
             InventoryReceipt.inventory_ref.label("stored_inventory_ref"),
             InventoryReceipt.item_id,
-            Item.item_code,
-            Item.nupco_code,
-            Item.item_name,
+            STOCK_CODE, Item.nupco_code, STOCK_NAME,
+            Item.item_code.label('base_code'), Item.item_name.label('base_name'),
+            ItemFlavour.name.label('flavour'),
             Item.item_type,
             Item.item_type_id,
             Supplier.id.label("supplier_id"),
@@ -601,6 +610,7 @@ def stock_sources_by_ids_statement(allocation_ids: list[int]):
         .select_from(balances)
         .join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
         .join(Item, Item.id == InventoryReceipt.item_id)
+        .outerjoin(ItemFlavour, FLAVOUR_ON)
         .join(Supplier, Supplier.id == Item.supplier_id)
         .join(Location, Location.id == balances.c.location_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
@@ -670,9 +680,7 @@ def export_lines_statement(search: str = ""):
             TransferOut.destination_name,
             TransferOut.external_reference,
             TransferOut.transfer_date,
-            Item.item_code,
-            Item.nupco_code,
-            Item.item_name,
+            STOCK_CODE, Item.nupco_code, STOCK_NAME,
             TransferOutLine.batch,
             func.coalesce(Warehouse.warehouse_code, Location.main_location).label("warehouse_code"),
             Location.main_location,
@@ -694,6 +702,8 @@ def export_lines_statement(search: str = ""):
         .select_from(TransferOutLine)
         .join(TransferOut, TransferOut.id == TransferOutLine.transfer_out_id)
         .join(Item, Item.id == TransferOutLine.item_id)
+        .join(InventoryReceipt, InventoryReceipt.id == TransferOutLine.inventory_receipt_id)
+        .outerjoin(ItemFlavour, FLAVOUR_ON)
         .join(Location, Location.id == TransferOutLine.location_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
         .outerjoin(line_return_totals, line_return_totals.c.transfer_out_line_id == TransferOutLine.id)

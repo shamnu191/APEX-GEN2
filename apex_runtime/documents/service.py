@@ -66,6 +66,7 @@ REMOVAL_OWNERS = {
         'letters': ('guarantee_letters.index',),
         'asn': ('asn_booking.index',),
         'delivery_notes': ('delivery_notes.list_notes',),
+        'shelf': ('damage_samples.index',),
         'delivery': ('delivery_requests.list_requests', 'delivery_requests.operations_requests'),
         # The evidence resolver checks the receipt, damage report or direct issue separately.
         'transfer_verification': ('transfer_out.list_transfers',),
@@ -332,7 +333,10 @@ def file_for(actor,code,pk,file_id,*,lock=False):
     if row and code=='delivery_notes':
         required(one(db(),'SELECT id FROM delivery_note_proofs WHERE note_id=:pk AND file_id=:fid',
                      pk=pk, fid=row['id']), 'No matching proof for this Delivery Note.',404)
-    required(row and row['kind']==module.table and (code=='delivery_notes' or row[module.table+'_id']==pk),
+    if row and code=='shelf':
+        required(one(db(),'SELECT id FROM shelf_proof_files WHERE proof_id=:pk AND file_id=:fid',
+                     pk=pk, fid=row['id']), 'No matching evidence for this operation.',404)
+    required(row and row['kind']==module.table and (code in ('delivery_notes','shelf') or row[module.table+'_id']==pk),
              'No matching attachment in this workspace.',404)
     required(owner.permits_type(row['field'],row['choice']),'This document type is unavailable for this record.')
     access('view',actor,owner,row['policy'])
@@ -367,7 +371,15 @@ def transition(actor,row,state,*,detail=None,release=False,action=None):
         required(owner.ref==row['reference'] and policy['drive']==row['drive'] and
                  policy['folder']==row['folder'],'The note or destination changed. Review the proof.',409)
         validate_name(row['original'], row['media'], row['bytes'], policy['policy'])
-    unlink=', '+row['kind']+'_id=NULL' if release and not task and not proof else ''
+    shelf = row['kind']=='shelf_proofs'
+    if shelf and state=='active' and row['state']=='uploading':
+        link=one(db(),'SELECT proof_id FROM shelf_proof_files WHERE file_id=:id',id=pk)
+        required(link, 'Evidence link unavailable.',409)
+        _,owner,policy=slot(actor,'shelf',link['proof_id'],row['type_id'],True)
+        required(owner.ref==row['reference'] and policy['drive']==row['drive'] and
+                 policy['folder']==row['folder'],'The destination changed. Review the evidence.',409)
+        validate_name(row['original'], row['media'], row['bytes'], policy['policy'])
+    unlink=', '+row['kind']+'_id=NULL' if release and not task and not proof and not shelf else '' 
     # A timed-out document operation must not finish a later retry.
     claim=' AND modified=:claim' if 'claim' in row else ''
     updated=one(db(),"""UPDATE apex_doc_files SET state=:status,modified=clock_timestamp(),detail=:detail,
@@ -406,7 +418,7 @@ def reservation(actor,code,pk,tid,name,media,size,digest,request_id):
     # the actual record. One non-null occupancy value spans all pending states.
     # A dedicated immutable FK pair keeps old workers compatible without
     # altering the shared table. The owner/type/live uniqueness still applies.
-    ref_column,ref_value = ('','') if code=='delivery_notes' else (','+module.table+'_id',',:pk')
+    ref_column,ref_value = ('','') if code in ('delivery_notes','shelf') else (','+module.table+'_id',',:pk')
     row=one(db(),f"""INSERT INTO apex_doc_files(owner_id,type_id,live,state,request_id,actor_id,started,modified,
             provider,drive,folder,original,stored,media,bytes,digest,reference,label,lease,expires{ref_column})
         VALUES(:o,:t,1,'uploading',:key,:actor,now(),now(),'OneDrive',:drive,:folder,:name,:stored,:mime,
@@ -422,6 +434,10 @@ def reservation(actor,code,pk,tid,name,media,size,digest,request_id):
         if old and old['state']=='active':
             return None,None,old
         raise Problem('This upload was already submitted or the slot is occupied. Refresh Attachments.')
+    if code=='shelf':
+        one(db(),'INSERT INTO shelf_proof_files(proof_id,file_id) VALUES(:pk,:fid) RETURNING id',
+            pk=pk,fid=row['id'])
+        row.update(document_group=code,record_id=pk,field=t['field'],choice=t['code'])
     if code=='delivery_notes':
         one(db(),'INSERT INTO delivery_note_proofs(note_id,file_id) VALUES(:pk,:fid) RETURNING id',
             pk=pk,fid=row['id'])

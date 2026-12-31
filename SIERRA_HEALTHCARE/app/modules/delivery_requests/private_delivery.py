@@ -69,8 +69,8 @@ def private_stock_context(row, *, transfer_date=None, lock=False, error_type=Val
                  joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse))
         .execution_options(populate_existing=True)).unique()}
     balances = inventory_location_balance_subquery('private_delivery_sources', exclude_offer_id=offer.id)
-    available = {int(result.allocation_id): (max(0, int(result.raw_remaining_qty or 0)-int(result.allocated_qty or 0)-int(result.warehouse_held_qty or 0)) if sources[int(result.allocation_id)].location.location_kind == 'WAREHOUSE_HOLDING' else int(result.available_qty or 0))
-        for result in db.session.execute(select(balances.c.allocation_id, balances.c.available_qty, balances.c.raw_remaining_qty, balances.c.allocated_qty, balances.c.warehouse_held_qty)
+    available = {int(result.allocation_id): (max(0, int(result.raw_remaining_qty or 0)-int(result.unavailable_shelf_qty)-int(result.allocated_qty or 0)-int(result.warehouse_held_qty or 0)) if sources[int(result.allocation_id)].location.location_kind == 'WAREHOUSE_HOLDING' else int(result.available_qty or 0))
+        for result in db.session.execute(select(balances.c.allocation_id, balances.c.available_qty, balances.c.raw_remaining_qty, balances.c.allocated_qty, balances.c.warehouse_held_qty, balances.c.unavailable_shelf_qty)
             .where(balances.c.allocation_id.in_(totals)))}
     lines = []
     for identity, quantity in sorted(totals.items()):

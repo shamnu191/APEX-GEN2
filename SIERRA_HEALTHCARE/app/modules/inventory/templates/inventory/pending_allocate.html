@@ -20,6 +20,12 @@
   {{ placement_item(line, placement_details[line.id]) }}
 
   <div class="allocation-batch-toolbar"><div><h3>Batches</h3><p>{% if inbound.source_type=='PURCHASE' and existing_batches %}Batch details are preloaded. Place all or part of the received good stock. The original inventory receipt is retained.{% else %}Enter Batch, Quantity, MFG and EXP, then allocate each Batch to Location(s).{% endif %}</p></div><div class="allocation-toolbar-actions"><label><span class="field-label">Warehouse *</span><select id="pendingWarehouseFilter" data-warehouse-filter-select><option value="">Select Warehouse</option>{% for warehouse in warehouses %}<option value="{{ warehouse.id }}" {% if placement_warehouse_id and warehouse.id==placement_warehouse_id %}selected{% endif %}>{{ warehouse.warehouse_code }} — {{ warehouse.warehouse_name }}</option>{% endfor %}</select></label><label class="free-location-toggle"><input type="checkbox" id="pendingFreeLocationsOnly"><span>Free Locations Only</span></label><button class="btn btn-secondary" type="button" id="pendingAddBatch" {% if inbound.source_type=='PURCHASE' and existing_batches %}hidden{% endif %}>＋ Add Batch</button></div></div>
+  {% if batch_flavours %}<template id="pendingFlavourTemplate">
+    <label><span class="field-label">Flavour *</span><select required class="batch-flavour">
+      <option value="">Select flavour</option>
+      {% for flavour in batch_flavours if flavour.is_active %}<option value="{{flavour.id}}">{{line.item.item_name}} — {{flavour.name}} · {{flavour.code}}</option>{% else %}<option disabled>No active flavours</option>{% endfor %}
+    </select></label>
+  </template>{% endif %}
   <div id="pendingBatchRows" class="pending-batch-list">
     {% for lot in existing_batches %}
     {% set ps = placement_states.get(lot.id) if placement_states else none %}

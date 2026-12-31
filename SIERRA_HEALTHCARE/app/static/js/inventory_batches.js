@@ -43,6 +43,9 @@
         const accept = data => {
         if(String(data.item_id) !== String(options.itemId) || (options.batchId && String(data.batch_id) !== String(options.batchId))) throw Error('Stock does not match the selected record.');
         if(!active() || turn !== generation || controller.signal.aborted) return;
+        if(data.flavour_groups?.length && window.ApexFlavourGroups){
+          loaded=true;window.ApexFlavourGroups(host,data,options.signal);return;
+        }
         const locations = data.hierarchy === 'locations';
         if(locations !== Boolean(options.batchId)) throw Error('The stock view changed. Refresh the selected item.');
         currentURL = url; loaded = true;

@@ -50,7 +50,7 @@
   {% for row in receipts %}
     <article class="warehouse-history-card" id="wrLocalReceipt-{{ row.id }}">
     {% for label,value in [('Receipt',row.receipt_ref),('PO',row.po_ref),('Life Item Line',row.life_line_reference),
-        ('Dispatch',row.dispatch_ref),('Item',row.item_name),('Batch',row.batch),('MFG',row.mfg_date),('EXP',row.exp_date),
+        ('Dispatch',row.dispatch_ref),('Item',row.item_name),('Item Code',row.item_code),('Batch',row.batch),('MFG',row.mfg_date),('EXP',row.exp_date),
         ('UOM',row.uom),('Good',row.good_qty),('Damage',row.damage_qty),('Damage Ref',row.damage_ref),('Received',row.received_date),
         ('SFDA at Receipt',row.sfda_status_label)] %}
       <div><span>{{ label }}</span><strong>{{ value or '—' }}</strong></div>

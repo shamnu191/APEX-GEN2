@@ -1716,7 +1716,7 @@ def booking_draft_stock_sources(operations_entry_id: int, item_id: int):
     return jsonify({"ok": True, "results": [{
         "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
         "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
-        "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
+        "batch": row.batch, "flavour":getattr(row, "flavour", None), "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
         "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
         "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty),
     } for row in location_rows]})
@@ -2466,7 +2466,7 @@ def booking_stock_batches(booking_id: int, item_id: int):
     return jsonify({"ok": True, "results": [{
         "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
         "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
-        "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
+        "batch": row.batch, "flavour":getattr(row, "flavour", None), "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
         "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
         "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty), "recommended": idx == 0,
     } for idx, row in enumerate(rows) if int(row.item_id) == required_item_id and int(row.available_qty or 0) > 0]})
@@ -2483,7 +2483,7 @@ def booking_stock_locations(booking_id: int, inventory_id: int):
     return jsonify({"ok": True, "results": [{
         "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
         "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
-        "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
+        "batch": row.batch, "flavour":getattr(row, "flavour", None), "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
         "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
         "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty),
     } for row in rows]})
@@ -2513,7 +2513,7 @@ def booking_stock_batch_locations(booking_id: int):
         groups.setdefault(str(int(row.inventory_id)), []).append({
             "allocation_id": int(row.allocation_id), "inventory_id": int(row.inventory_id), "inventory_ref": row.inventory_ref,
             "item_id": int(row.item_id), "item_code": row.item_code, "nupco_code": row.nupco_code, "item_name": row.item_name,
-            "batch": row.batch, "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
+            "batch": row.batch, "flavour":getattr(row, "flavour", None), "mfg_date": format_business_date(row.mfg_date), "exp_date": format_business_date(row.exp_date),
             "location_id": int(row.location_id), "warehouse_code": row.warehouse_code, "main_location": row.main_location, "rack": row.rack, "level": row.level,
             "location": format_location_display(row.warehouse_code, row.rack, row.level, location_kind=getattr(row, "location_kind", None), aisle_name=getattr(row, "aisle_name", None)), "available_qty": int(row.available_qty),
         })

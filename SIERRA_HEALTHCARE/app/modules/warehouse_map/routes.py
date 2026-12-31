@@ -56,7 +56,7 @@ MW_WAREHOUSE_CODE = "MW"
 _RACK_RE = re.compile(r"^([A-Z]+?)(\d+)$")
 _NATURAL_RE = re.compile(r"(\d+)")
 _STOCK_QUANTITIES = ("remaining_qty", "current_stock_qty", "available_qty", "booking_allocated_qty",
-                     "on_hold_qty", "warehouse_held_qty", "direct_allocated_qty", "expired_qty")
+                     "on_hold_qty", "warehouse_held_qty", "direct_allocated_qty", "expired_qty", "damage_qty", "sample_qty")
 
 
 def _carton_state(physical_qty, expired_qty) -> str:
@@ -307,6 +307,7 @@ def location_report():
                 "Booked Quantity": int(row["booking_allocated_qty"] or 0),
                 "Sales On Hold Quantity": int(row["on_hold_qty"] or 0),
                 "Warehouse Held Quantity": int(row["warehouse_held_qty"] or 0),
+                "Pending Damage": int(row["damage_qty"] or 0), "Samples Set Aside": int(row["sample_qty"] or 0),
                 "Direct Allocation Quantity": int(row["direct_allocated_qty"] or 0),
                 "Expired Quantity": int(row["expired_qty"] or 0)})
     occupied_locations = sum(1 for row in all_location_rows if stock_by_location.get(int(row["location_id"]), 0) > 0)
@@ -477,13 +478,13 @@ def location_stock_api(location_id: int):
         total = int(stats["item_count"] or 0)
         pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
         page = min(page, pages)
-        grouped = (select(detail_rows.c.item_id, detail_rows.c.item_name,
-                          detail_rows.c.item_code, detail_rows.c.nupco_code,
+        grouped = (select(detail_rows.c.item_id, detail_rows.c.parent_name.label("item_name"),
+                          detail_rows.c.parent_code.label("item_code"), detail_rows.c.nupco_code,
                           func.min(detail_rows.c.stock_unit).label("unit_first"),
                           func.max(detail_rows.c.stock_unit).label("unit_last"),
                           *[func.coalesce(func.sum(detail_rows.c[key]), 0).label(key) for key in _STOCK_QUANTITIES])
-            .group_by(detail_rows.c.item_id, detail_rows.c.item_name, detail_rows.c.item_code, detail_rows.c.nupco_code)
-            .order_by(detail_rows.c.item_name, detail_rows.c.item_id))
+            .group_by(detail_rows.c.item_id, detail_rows.c.parent_name, detail_rows.c.parent_code, detail_rows.c.nupco_code)
+            .order_by(detail_rows.c.parent_name, detail_rows.c.item_id))
         rows = db.session.execute(grouped.limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)).mappings()
         response = jsonify(**common, item_count=total, total_rows=total,
             page=page, pages=pages, page_size=PAGE_SIZE,
@@ -501,6 +502,7 @@ def location_stock_api(location_id: int):
         "total_rows": total, "can_relocate": can_relocate, "rows": [{
             "inventory_allocation_id": str(row["inventory_allocation_id"]),
             "inventory_receipt_id": str(row["inventory_receipt_id"]), "inventory_ref": row["inventory_ref"],
+            "flavour": row["flavour"],
             "item_id": str(row["item_id"]), "item_code": row["item_code"], "nupco_code": row["nupco_code"],
             "item_name": row["item_name"],
             "product_image_url": (url_for("items.product_image_file", image_key=image_key(row["product_image_path"])) if image_key(row["product_image_path"]) else None),

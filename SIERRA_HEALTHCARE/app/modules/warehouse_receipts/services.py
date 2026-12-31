@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from . import flavours as receipt_flavours
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -543,7 +544,8 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
             total+=qty
             clean.append({"location_id":location_id,"quantity":qty})
         if total>good: raise WarehouseReceiptValidationError(f"Batch line {index}: Allocated Quantity exceeds Good Quantity. Please update the allocation.")
-        normalized.append({"shipment_line_batch_id":batch_id,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"damage_remarks":reason,"allocations":clean})
+        normalized.append({**receipt_flavours.selected(row, good, WarehouseReceiptValidationError),
+            "shipment_line_batch_id":batch_id,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"damage_remarks":reason,"allocations":clean})
     # The manifest version is an immutable precondition. Persist its exact
     # request digest on the existing status event in the same transaction.
     fingerprint = sha256(json.dumps(
@@ -606,6 +608,7 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
         unallocated_location=ensure_unallocated_location(warehouse_id=warehouse.id,actor_id=actor_id,lock=True)
         inbound=InboundReceipt(receipt_ref=next_serial_reference("INB",pad=6),source_type=INBOUND_SOURCE_PURCHASE,purchase_order_id=po_ids[0] if len(po_ids)==1 else None,shipment_id=shipment.id,dispatch_id=shipment.dispatch_id,status=INBOUND_AWAITING_ALLOCATION if any(int(r["good_qty"])>0 for r in normalized) else INBOUND_ALLOCATED,created_by=actor_id,created_at=utcnow(),updated_at=utcnow())
         db.session.add(inbound); db.session.flush()
+        choices = receipt_flavours.locked_choices(line.item_id for line in shipment_lines)
         created_receipts=[]; created_inbound_lines=[]; damage_reports=[]; audit_rows=[]; placement_rows=[]
         for b in pending:
             row=norm_by[int(b.id)]; line=line_map[int(b.shipment_line_id)]; good=int(row["good_qty"]); damage=int(row["damage_qty"]); missing=int(row["missing_qty"]); expected=int(b.qty)
@@ -619,6 +622,7 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
                 try:
                     inventory_receipt, normalized_allocations = create_receipt_in_transaction(
                         actor_id=actor_id,item_id=line.item_id,
+                        flavour_id=row.get("flavour_id"), _flavour_choices=choices,
                         allocations=[{"location_id":unallocated_location.id,"quantity":good}],
                         batch=b.batch_number,received_qty=good,mfg_date=b.mfg_date,exp_date=b.exp_date,
                         purchase_order_id=int(line.purchase_order_id),shipment_id=shipment.id,dispatch_id=shipment.dispatch_id,
@@ -636,7 +640,7 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
                     receipt=inventory_receipt,activity_type="WAREHOUSE_RECEIPT",
                     reason=f"Warehouse Receipt {receipt.receipt_ref} → {warehouse.warehouse_code} - Unallocated",actor_id=actor_id,
                     old_quantity=0,new_quantity=good,quantity_in=good,to_location_id=unallocated_location.id,
-                    metadata={"warehouse_receipt_id":receipt.id,"warehouse_receipt_ref":receipt.receipt_ref,"inbound_receipt_id":inbound.id,"inbound_receipt_ref":inbound.receipt_ref,"inbound_batch_id":inbound_batch.id,"warehouse_id":warehouse.id,"location_kind":"UNALLOCATED","batch":b.batch_number,"quantity":good},
+                    metadata={"warehouse_receipt_id":receipt.id,"warehouse_receipt_ref":receipt.receipt_ref,"inbound_receipt_id":inbound.id,"inbound_receipt_ref":inbound.receipt_ref,"inbound_batch_id":inbound_batch.id,"warehouse_id":warehouse.id,"location_kind":"UNALLOCATED","batch":b.batch_number,"quantity":good,"flavour_id":inventory_receipt.flavour_id},
                 )
             damage_report=None
             if damage>0:
@@ -646,7 +650,7 @@ def receive_shipment_batch_lines(*, shipment_id: int, actor_id: int, lines: Iter
             if missing>0:
                 shortage_report=WarehouseShortageReport(shortage_ref=next_serial_reference("SHR",pad=6),source_type=SHORTAGE_SOURCE_PURCHASE,purchase_order_id=int(line.purchase_order_id),purchase_order_line_id=int(line.purchase_order_line_id),dispatch_id=shipment.dispatch_id,shipment_id=shipment.id,shipment_line_id=line.id,warehouse_receipt_id=receipt.id,inbound_receipt_id=inbound.id,inbound_receipt_line_id=inbound_line.id,item_id=line.item_id,expected_qty=expected,good_qty=good,damage_qty=damage,missing_qty=missing,recorded_by=actor_id,recorded_at=utcnow(),created_at=utcnow()); db.session.add(shortage_report); db.session.flush()
                 add_audit_event(module="shortage_reports",action="purchase_shortage_report_created",summary=f"Shortage Report {shortage_report.shortage_ref} recorded {missing:,} missing units for Shipment {shipment.shipment_ref} Batch {b.batch_number}.",entity_type="warehouse_shortage_report",entity_id=shortage_report.id,reference=shortage_report.shortage_ref,metadata={"shipment_id":shipment.id,"shipment_line_id":line.id,"shipment_line_batch_id":b.id,"warehouse_receipt_id":receipt.id,"expected_qty":expected,"good_qty":good,"damage_qty":damage,"missing_qty":missing},actor_id=actor_id)
-            audit_rows.append({"shipment_line_id":line.id,"shipment_line_batch_id":b.id,"batch":b.batch_number,"expected_qty":expected,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"warehouse_receipt_id":receipt.id,"damage_ref":damage_report.damage_ref if damage_report else None,"shortage_ref":shortage_report.shortage_ref if shortage_report else None})
+            audit_rows.append({"shipment_line_id":line.id,"shipment_line_batch_id":b.id,"flavour_id":row.get("flavour_id"),"batch":b.batch_number,"expected_qty":expected,"good_qty":good,"damage_qty":damage,"missing_qty":missing,"warehouse_receipt_id":receipt.id,"damage_ref":damage_report.damage_ref if damage_report else None,"shortage_ref":shortage_report.shortage_ref if shortage_report else None})
         # Apply saved per-batch physical allocations BEFORE the one receipt commit.
         # Flush receipt/lot/source positions first: the placement service validates
         # these canonical BIGINT-linked rows, even on the very first receipt.
@@ -797,6 +801,7 @@ def allocate_receipt(
                 actor_id=actor_id,
                 item_id=item_id,
                 allocations=list(allocations or []),
+                preserve_unassigned=True,  # allocation of a pre-existing legacy receipt
                 batch=receipt.batch,
                 received_qty=int(receipt.accepted_qty),
                 mfg_date=receipt.mfg_date,

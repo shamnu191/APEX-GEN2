@@ -15,6 +15,8 @@ from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, Sto
 from SIERRA_HEALTHCARE.app.modules.inventory.balances import inventory_receipt_balance_subquery, load_current_inventory_snapshot
 from .models import ExpiredReturn, ExpiredReturnLine
 from . import services
+from ..items import flavours
+from ...core.delivery_cost_access import item_cost_visibility_predicate
 
 bp = Blueprint('expired_return', __name__, url_prefix='/inventory/expired-return', template_folder='templates')
 install_errors(bp)
@@ -78,9 +80,17 @@ def lookup():
     kind = request.args.get('kind')
     if kind == 'items':
         q = str(request.args.get('q') or '').strip()[:120]
-        stmt = select(Item).where(Item.is_active.is_(True))
-        if q: stmt = stmt.where(or_(Item.item_name.ilike(f'%{q}%'), Item.item_code.ilike(f'%{q}%'), (Item.nupco_code.ilike(f'%{q}%') | Item.nupco_shared_code.ilike(f'%{q}%'))))
-        return jsonify(ok=True, rows=[{'id':str(i.id), 'label':f'{i.item_name} - {i.item_code}'} for i in db.session.scalars(stmt.order_by(Item.item_name, Item.id).limit(40))])
+        F=flavours.ItemFlavour
+        stmt=select(Item,F).outerjoin(F, F.item_id==Item.id).where(
+            Item.is_active, item_cost_visibility_predicate(current_user), or_(F.id.is_(None),F.is_active))
+        if q:
+            pattern=f'%{q}%'
+            stmt=stmt.where(or_(Item.item_name.ilike(pattern),Item.item_code.ilike(pattern),
+                Item.nupco_code.ilike(pattern),Item.nupco_shared_code.ilike(pattern),
+                F.code.ilike(pattern),F.name.ilike(pattern)))
+        return jsonify(ok=True,rows=[{'id':str(i.id),'flavour_id':str(f.id) if f else '',
+            'label':f'{flavours.stock_name(i,f)} · {flavours.stock_code(i,f)}'}
+            for i,f in db.session.execute(stmt.order_by(Item.item_name,Item.id,F.id).limit(40))])
     if kind == 'warehouses':
         return jsonify(ok=True, rows=[{'id':str(w.id),'label':w.warehouse_code} for w in db.session.scalars(select(Warehouse).where(Warehouse.is_active.is_(True)).order_by(Warehouse.warehouse_code))])
     if kind == 'locations':
@@ -100,7 +110,9 @@ def confirm():
 
 @bp.get('/<int:return_id>')
 def detail(return_id):
-    parent = db.session.get(ExpiredReturn, return_id)
+    parent = db.session.get(ExpiredReturn, return_id, options=[
+        selectinload(ExpiredReturn.lines).joinedload(ExpiredReturnLine.receipt).joinedload(InventoryReceipt.flavour),
+        selectinload(ExpiredReturn.lines).joinedload(ExpiredReturnLine.receipt).joinedload(InventoryReceipt.item)])
     if parent is None: abort(404)
     from ..hospital_return.models import HospitalReturn
     linked=db.session.scalar(select(HospitalReturn.id).where(HospitalReturn.expired_return_id==return_id))

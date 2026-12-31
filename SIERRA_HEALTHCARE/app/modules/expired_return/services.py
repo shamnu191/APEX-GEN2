@@ -15,6 +15,8 @@ from SIERRA_HEALTHCARE.app.modules.inventory.services import (
 )
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceiptLocation
 from .models import ExpiredReturn, ExpiredReturnLine
+from ..items import flavours
+from ...core.delivery_cost_access import item_cost_visibility_predicate
 
 
 def _text(value, label, maximum, required=False):
@@ -24,7 +26,7 @@ def _text(value, label, maximum, required=False):
     return value
 
 
-def normalize(payload):
+def normalize(payload, user=None, lock=False):
     try:
         area_id = int(str(payload.get('area_id') or ''))
     except ValueError:
@@ -39,10 +41,24 @@ def normalize(payload):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 100:
         raise ValueError('Add between 1 and 100 item/batch lines.')
     lines = []
+    if any(not isinstance(row,dict) or not str(row.get('item_id','')).isdigit() for row in rows):
+        raise ValueError('Choose an item for every batch.')
+    ids = {int(row['item_id']) for row in rows}
+    if min(ids) < 1 or max(ids)>=2**63:
+        raise ValueError('Invalid item choice.')
+    I=flavours.Item
+    stmt = select(I).where(I.id.in_(ids),I.is_active).order_by(I.id)
+    if user is not None:
+        stmt = stmt.where(item_cost_visibility_predicate(user))
+    if lock:
+        stmt = stmt.with_for_update(read=True).execution_options(populate_existing=True)
+    items = {p.id:p for p in db.session.scalars(stmt)}
+    options = flavours.choices_for(items,active_only=False)
     for raw in rows:
-        if not isinstance(raw, dict):
-            raise ValueError('Invalid return line.')
-        item = _get_item(raw.get('item_id'), require_active=True)
+        item = items.get(int(raw['item_id']))
+        if not item:
+            raise ValueError('Select an active, accessible item for this batch.')
+        child=flavours.resolve_choice(options.get(item.id,()),raw.get('flavour_id'))
         values = normalize_expired_return_values(**{key: raw.get(key) for key in ('batch', 'received_qty', 'mfg_date', 'exp_date')})
         allocs = raw.get('allocations')
         if not isinstance(allocs, list) or not 1 <= len(allocs) <= 100 or any(not isinstance(a, dict) for a in allocs):
@@ -53,12 +69,14 @@ def normalize(payload):
             if loc.location_kind in ('UNALLOCATED', 'WAREHOUSE_HOLDING') or not loc.warehouse or not loc.warehouse.is_active:
                 raise ValueError('Choose an active Warehouse storage location. Pending Allocation and Holding Areas cannot receive expired returns.')
         lines.append({**values, 'mfg_date': values['mfg_date'].isoformat(), 'exp_date': values['exp_date'].isoformat(),
-            'item_id': str(item.id), 'item_label': f'{item.item_name} - {item.item_code}',
+            'item_id': str(item.id), 'item_label': f'{flavours.stock_name(item,child)} · {flavours.stock_code(item,child)}',
+            'flavour_id':str(child.id) if child else '',
             'allocations': [{'location_id': str(a.location.id), 'quantity': a.quantity,
                 'warehouse': a.location.warehouse.warehouse_code, 'location': a.location.display_name} for a in normalized]})
-    return {'area_id': str(area.id), 'area': area.name, 'customer_name': customer, 'po_number': po,
+    result = {'area_id': str(area.id), 'area': area.name, 'customer_name': customer, 'po_number': po,
         'operations_order_id': str(order_ids[0]) if len(order_ids) == 1 else None,
         'remarks': _text(payload.get('remarks'), 'Remarks', 2000), 'lines': lines}
+    return (result,options) if lock else result
 
 
 def _signer():
@@ -72,7 +90,7 @@ def _digest(data):
 def preview(user, payload):
     authorize(user, 'inventory_expired_return')
     authorize(user, 'inventory_expired_return_create', True)
-    data = normalize(payload)
+    data = normalize(payload,user)
     return {'review': data, 'review_token': _signer().dumps({'actor': str(user.id), 'digest': _digest(data)})}
 
 
@@ -89,7 +107,7 @@ def confirm(user, payload):
         signed = _signer().loads(str(payload.get('review_token') or ''), max_age=3600)
     except BadSignature:
         raise ValueError('This review expired or is invalid. Review the return again.') from None
-    data = normalize(payload)
+    data,options = normalize(payload,user,lock=True)
     if signed != {'actor': str(user.id), 'digest': _digest(data)}:
         raise ValueError('The return or its master data changed. Review again before confirmation.')
     parent = ExpiredReturn(return_ref=next_serial_reference('EXR', pad=6), area_id=int(data['area_id']),
@@ -99,7 +117,7 @@ def confirm(user, payload):
     db.session.add(parent); db.session.flush()
     receipt_ids = []
     for row in data['lines']:
-        receipt, allocations = create_expired_return_receipt_in_transaction(actor_id=user.id,
+        receipt, allocations = create_expired_return_receipt_in_transaction(actor_id=user.id,flavour_id=row["flavour_id"],_flavour_choices=options,
             **{key: row[key] for key in ('item_id', 'batch', 'received_qty', 'mfg_date', 'exp_date', 'allocations')})
         positions = {str(a.location_id): a.id for a in db.session.scalars(select(InventoryReceiptLocation).where(InventoryReceiptLocation.receipt_id == receipt.id))}
         original = [{**a, 'allocation_id': str(positions[a['location_id']])} for a in row['allocations']]

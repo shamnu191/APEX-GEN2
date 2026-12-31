@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..items.models import ItemFlavour as F
 from sqlalchemy import case, exists, func, or_, select
 
 from SIERRA_HEALTHCARE.app.core.timezone import business_today
@@ -97,18 +98,19 @@ def stock_details_statement(location_id: int, search_text: str | None = None, *,
         select(
             balances.c.allocation_id.label("inventory_allocation_id"),
             InventoryReceipt.id.label("inventory_receipt_id"),
+            Item.item_name.label("parent_name"), Item.item_code.label("parent_code"), F.name.label("flavour"),
             InventoryReceipt.display_reference.label("inventory_ref"),
             func.coalesce(Item.stock_uom, InventoryReceipt.stock_uom, "H87").label("stock_unit"),
             Item.id.label("item_id"),
-            Item.item_code,
+            func.coalesce(F.code,Item.item_code).label('item_code'),
             Item.nupco_code,
-            Item.item_name,
+            (Item.item_name+func.coalesce(' — '+F.name,'')).label('item_name'),
             Item.product_image_path,
             InventoryReceipt.batch,
             balances.c.remaining_qty.label("remaining_qty"),
             balances.c.booking_allocated_qty.label("booking_allocated_qty"),
             balances.c.on_hold_qty.label("on_hold_qty"),
-            balances.c.warehouse_held_qty.label("warehouse_held_qty"),
+            balances.c.warehouse_held_qty.label("warehouse_held_qty"), balances.c.damage_qty, balances.c.sample_qty,
             balances.c.direct_allocated_qty.label("direct_allocated_qty"),
             balances.c.available_qty.label("available_qty"),
             case((InventoryReceipt.exp_date < business_today(), balances.c.remaining_qty), else_=0).label("expired_qty"),
@@ -121,7 +123,7 @@ def stock_details_statement(location_id: int, search_text: str | None = None, *,
         )
         .select_from(balances)
         .join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
-        .join(Item, Item.id == InventoryReceipt.item_id)
+        .join(Item, Item.id == InventoryReceipt.item_id).outerjoin(F,F.id==InventoryReceipt.flavour_id)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == InventoryReceipt.purchase_order_id)
         .where(
             balances.c.location_id == int(location_id),
@@ -140,7 +142,7 @@ def stock_details_statement(location_id: int, search_text: str | None = None, *,
             (func.upper(func.btrim(Item.nupco_code)) == exact, 0),
             (func.upper(func.btrim(Item.item_name)) == exact, 0),
             (or_(
-                Item.item_code.ilike(pattern, escape="\\"),
+                F.code.ilike(pattern), F.name.ilike(pattern), Item.item_code.ilike(pattern, escape="\\"),
                 (Item.nupco_code.ilike(pattern, escape="\\") | Item.nupco_shared_code.ilike(pattern, escape="\\")),
                 Item.item_name.ilike(pattern, escape="\\"),
                 InventoryReceipt.batch.ilike(pattern, escape="\\"),
@@ -169,7 +171,7 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int | 
         Location.holding_name.ilike(pattern, escape="\\"),
     )
     stock_match = or_(
-        Item.item_code.ilike(pattern, escape="\\"),
+        F.code.ilike(pattern), F.name.ilike(pattern), Item.item_code.ilike(pattern, escape="\\"),
         (Item.nupco_code.ilike(pattern, escape="\\") | Item.nupco_shared_code.ilike(pattern, escape="\\")),
         Item.item_name.ilike(pattern, escape="\\"),
         InventoryReceipt.batch.ilike(pattern, escape="\\"),
@@ -187,7 +189,7 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int | 
     allocation_ids = (select(InventoryReceiptLocation.id)
         .join(Location, Location.id == InventoryReceiptLocation.location_id)
         .join(InventoryReceipt, InventoryReceipt.id == InventoryReceiptLocation.receipt_id)
-        .join(Item, Item.id == InventoryReceipt.item_id)
+        .join(Item, Item.id == InventoryReceipt.item_id).outerjoin(F,F.id==InventoryReceipt.flavour_id)
         .where(Location.warehouse_id == int(warehouse_id), Location.is_active.is_(True),
                Location.location_kind != LOCATION_KIND_HOLDING if not include_holding else True,
                or_(location_match, stock_match)))
@@ -197,7 +199,7 @@ def stock_search_statement(search_text: str, warehouse_id: int, *, limit: int | 
                       func.min(match_rank).label("match_rank"))
         .select_from(balances)
         .join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
-        .join(Item, Item.id == InventoryReceipt.item_id)
+        .join(Item, Item.id == InventoryReceipt.item_id).outerjoin(F,F.id==InventoryReceipt.flavour_id)
         .join(Location, Location.id == balances.c.location_id)
         .where(balances.c.remaining_qty > 0)
         .group_by(balances.c.location_id).subquery("warehouse_location_matches"))
@@ -249,15 +251,15 @@ def warehouse_location_report_stock_statement(warehouse_id: int, *, include_hold
             Location.rack,
             Location.level,
             Location.location_ref,
-            Item.item_code,
+            func.coalesce(F.code,Item.item_code).label('item_code'),
             Item.nupco_code,
-            Item.item_name,
+            (Item.item_name+func.coalesce(' — '+F.name,'')).label('item_name'),
             InventoryReceipt.batch,
             balances.c.remaining_qty.label("current_qty"),
             balances.c.available_qty,
             balances.c.booking_allocated_qty,
             balances.c.on_hold_qty,
-            balances.c.warehouse_held_qty,
+            balances.c.warehouse_held_qty, balances.c.damage_qty, balances.c.sample_qty,
             balances.c.direct_allocated_qty,
             case((InventoryReceipt.exp_date < business_today(), balances.c.remaining_qty), else_=0).label("expired_qty"),
             InventoryReceipt.mfg_date,
@@ -265,7 +267,7 @@ def warehouse_location_report_stock_statement(warehouse_id: int, *, include_hold
         )
         .select_from(balances)
         .join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
-        .join(Item, Item.id == InventoryReceipt.item_id)
+        .join(Item, Item.id == InventoryReceipt.item_id).outerjoin(F,F.id==InventoryReceipt.flavour_id)
         .join(Location, Location.id == balances.c.location_id)
         .where(
             ~removed,

@@ -108,7 +108,7 @@
       row.innerHTML = `
         <td><input type="checkbox" data-source-check ${quantity > 0 ? 'checked' : ''}></td>
         <td><strong>${esc(source.item_name)}</strong><small class="ops-entry-cell-meta">${esc(source.item_code || '')}</small></td>
-        <td><strong>${esc(source.batch)}</strong><small class="ops-entry-cell-meta">${esc(source.inventory_ref || '')}</small></td>
+        <td><strong>${esc((source.flavour ? [source.batch, source.flavour, source.item_code].join(" · ") : source.batch))}</strong><small class="ops-entry-cell-meta">${esc(source.inventory_ref || '')}</small></td>
         <td>${esc([source.main_location, source.rack].filter(Boolean).join(' — '))}</td>
         <td>${esc(source.exp_date || '—')}</td>
         <td class="numeric-cell"><strong>${fmt(source.available_qty)}</strong></td>
@@ -308,7 +308,7 @@
       item_code: row.item_code,
       nupco_code: row.nupco_code,
       item_name: row.item_name,
-      batch: row.batch,
+      batch: row.batch, flavour:row.flavour,
       mfg_date: row.mfg_date,
       exp_date: row.exp_date,
       location_id: Number(row.location_id),

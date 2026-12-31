@@ -290,7 +290,7 @@
       box.values=()=>{
         const selected=candidates.find(x=>x.id===item.value);
         if(!selected)throw new Error('Choose an item for each batch.');
-        return {item_id:selected.item_id||selected.id,receipt_id:selected.receipt_id||'',batch:batch.value,
+        return {item_id:selected.item_id||selected.id,flavour_id:selected.flavour_id||'',receipt_id:selected.receipt_id||'',batch:batch.value,
           mfg_date:mfg.value,exp_date:exp.value,expired:expired.checked,received_qty:whole(qty.value,'returned stock'),
           allocations:all('.hr-place',box).map(r=>({location_id:$('.place',r).value,
             quantity:whole($('.place-quantity',r).value,'each location')}))};

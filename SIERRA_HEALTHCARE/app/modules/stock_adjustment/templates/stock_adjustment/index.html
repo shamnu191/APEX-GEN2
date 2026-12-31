@@ -33,7 +33,7 @@
   </nav>
   {% endif %}
   {% if mode in ('locations','batches','detail') %}
-  <h2>{{ item.item_name }} <span class="wf-badge">{{ item.item_code }}</span></h2>
+  <h2>{{ item.item_name }}{% if receipt and receipt.flavour %} — {{ receipt.flavour.name }}{% endif %} <span class="wf-badge">{{ receipt.flavour.code if receipt and receipt.flavour else item.item_code }}</span></h2>
   {% endif %}
   {% if mode in ('register','items','batches') %}
   <form method="get" class="wf-fields" id="sa-search">
@@ -92,7 +92,7 @@
       <td>{{ record.item_code }}</td><td>{{ record.item_name }}</td>
       <td><a class="btn btn-row-action" href="{{ url_for(home, new=1, item=record.id) }}">Select</a></td>
       {% else %}
-      <td>{{ record.batch }}</td><td>{{ record.inventory_ref }}<small>Receipt #{{ record.id }}</small></td>
+      <td>{{ record.batch }}{% if record.flavour %}<small>{{ item.item_name }} — {{ record.flavour.name }} · {{ record.flavour.code }}</small>{% endif %}</td><td>{{ record.inventory_ref }}<small>Receipt #{{ record.id }}</small></td>
       <td>{{ record.mfg_date or '—' }}</td><td>{{ record.exp_date or '—' }}</td>
       <td><a class="btn btn-row-action" href="{{ url_for(home, new=1, item=item.id, receipt=record.id) }}">Review locations</a></td>
       {% endif %}

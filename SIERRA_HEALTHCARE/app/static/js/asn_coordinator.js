@@ -445,7 +445,8 @@
   };
 
   // Allocation identity is the receipt position. Labels are display data only.
-  const splitLabel=a=>[a.batch,a.location||a.warehouse_code,fmt(amount(a.quantity))].join(' · ');
+  const labelledBatch=row=>(row.flavour ? [row.batch, row.flavour, row.item_code].join(" · ") : row.batch);
+  const splitLabel=a=>[labelledBatch(a),a.location||a.warehouse_code,fmt(amount(a.quantity))].join(' · ');
   function pack(l,d) {
     const item={line_id:l.id,action:d.action};
     if(d.action==='REJECT')item.reason=d.reason;
@@ -557,7 +558,7 @@
       input.maxLength=19;
       input.setAttribute('aria-label','Allocate Qty for '+v.batch+' at '+v.location);
       cell(tr,check,'Select');
-      const label=raw('label',v.batch);
+      const label=raw('label',labelledBatch(v));
       label.htmlFor=check.id;
       cell(tr,label,'Batch');
       cell(tr,date(v.mfg_date),'MFG');

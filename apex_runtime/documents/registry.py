@@ -211,11 +211,27 @@ def reconcile(c,workspace,*,revision=None,spec=None):
 
     for key,label,table,fields in groups:
         mid=upsert('modules',None,key,title=label,kind=table)
+        # Reuse the approved Healthcare inventory damage destination on first
+        # installation only. Each action subsequently has independent settings.
+        shelf = workspace == 'healthcare' and key == 'shelf'
+        if shelf and ('modules',None,key) not in previous:
+            c.execute(text("""UPDATE apex_doc_modules m SET
+                base_id=o.base_id,base_path=o.base_path,drive=o.drive
+                FROM apex_doc_modules o WHERE m.id=:mid AND o.code='physical'"""),dict(mid=mid))
         for k,title,generic,choices in fields:
             fid=upsert('fields',mid,k,title=title,generic=generic)
             for choice,caption in choices:
                 new_issue = key=='physical' and k=='issue_damage' and ('types',fid,choice) not in previous
                 tid=upsert('types',fid,choice,title=caption)
+                if shelf and ('types',fid,choice) not in previous:
+                    seed=one(c,"""SELECT t.* FROM apex_doc_modules m
+                        JOIN apex_doc_fields f ON f.module_id=m.id JOIN apex_doc_types t ON t.field_id=f.id
+                        WHERE m.code='physical' AND f.code='issue_damage' AND t.code='file'""") or {}
+                    initial=dict(seed.get('policy') or DEFAULT,required=True,naming='reference_type')
+                    actual=one(c,"""UPDATE apex_doc_types SET required_since=now(),policy=CAST(:policy AS json),
+                        folder=:folder,path=:path,drive=:drive WHERE id=:tid RETURNING *""",
+                        tid=tid,policy=enc(initial),folder=seed.get('folder'),path=seed.get('path'),drive=seed.get('drive'))
+                    audit(c,None,'initial_policy','types',tid,after=actual)
                 if new_issue:
                     c.execute(text("""UPDATE apex_doc_types n SET
                         enabled=o.enabled,folder=o.folder,path=o.path,drive=o.drive,

@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from flask import current_app
 from itsdangerous import BadData, URLSafeTimedSerializer
+from ..transfer_out.stock_labels import FLAVOUR_ON, STOCK_NAME, STOCK_CODE, ItemFlavour
 from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.orm import lazyload, aliased
 
@@ -92,7 +93,9 @@ def _eligible(user, item='', batch='', ids=None):
         Receipt.stock_issue_status != STOCK_ISSUE_ACTIVE)
     positive = Source.allocated_qty > Source.issued_qty
     match = and_(positive,
-        or_(Item.item_name.ilike(_like(item), escape='\\'),
+        or_(ItemFlavour.code.ilike(_like(item), escape='\\'),
+            ItemFlavour.name.ilike(_like(item), escape='\\'),
+            Item.item_name.ilike(_like(item), escape='\\'),
             Item.item_code.ilike(_like(item), escape='\\')) if item else true(),
         Receipt.batch.ilike(_like(batch), escape='\\') if batch else true())
     # Work from the indexed active groups. A position reserved in full can
@@ -104,6 +107,7 @@ def _eligible(user, item='', batch='', ids=None):
         .outerjoin(Source, Source.allocation_id == Allocation.id)
         .outerjoin(Position, Position.id == Source.inventory_allocation_id)
         .outerjoin(Receipt, Receipt.id == Source.inventory_receipt_id)
+        .outerjoin(ItemFlavour, FLAVOUR_ON)
         .outerjoin(Item, Item.id == Allocation.item_id)
         .outerjoin(Location, Location.id == Source.location_id)
         .outerjoin(Warehouse, Warehouse.id == Location.warehouse_id)
@@ -134,7 +138,7 @@ def _facts(headers, batch):
         Source.allocated_qty, Source.issued_qty, Source.inventory_allocation_id.label('pid'),
         Source.inventory_receipt_id.label('rid'), Source.location_id, Location.warehouse_id,
         Receipt.inventory_ref, Receipt.batch, Receipt.mfg_date, Receipt.exp_date,
-        Receipt.stock_uom.label('receipt_unit'), Item.stock_uom, Item.item_name, Item.item_code,
+        Receipt.stock_uom.label('receipt_unit'), Item.stock_uom, STOCK_NAME, STOCK_CODE,
         func.coalesce(match, False).label('matched'))
         .select_from(ASN).join(headers, headers.c.id == ASN.id)
         .join(Booking, Booking.booking_header_id == ASN.id)
@@ -142,6 +146,7 @@ def _facts(headers, batch):
         .outerjoin(Allocation, and_(Allocation.operations_booking_id == Booking.id, Allocation.status == 'ACTIVE'))
         .outerjoin(Source, Source.allocation_id == Allocation.id)
         .outerjoin(Receipt, Receipt.id == Source.inventory_receipt_id)
+        .outerjoin(ItemFlavour, FLAVOUR_ON)
         .outerjoin(Location, Location.id == Source.location_id)
         .outerjoin(Item, Item.id == Allocation.item_id)
         .order_by(ASN.id.desc(), Booking.id, Allocation.id, Source.id))
@@ -186,7 +191,7 @@ def _describe(rows, *, detail=False):
         code = pos.receipt_unit or pos.stock_uom or 'H87'
         allocated[code] += remaining
         if detail:
-            items[pos.item_id] = {'name': pos.item_name, 'code': pos.item_code}
+            items[pos.item_id, pos.item_code] = {'name': pos.item_name, 'code': pos.item_code}
             lot = lots.setdefault(pos.rid, dict(receipt=str(pos.rid), reference=pos.inventory_ref,
                 batch=pos.batch, item=pos.item_code, mfg=pos.mfg_date.strftime('%d-%m-%Y') if pos.mfg_date else '',
                 exp=pos.exp_date.strftime('%d-%m-%Y') if pos.exp_date else '',
@@ -365,7 +370,7 @@ def _verify_positions(selected, rows, holdings, parts):
         pid = balance.allocation_id
         needed = reserved.pop(pid, 0)
         if (needed > balance.booking_allocated_qty or
-                balance.raw_remaining_qty < balance.allocated_qty + balance.warehouse_held_qty + balance.classified_qty):
+                balance.raw_remaining_qty < balance.allocated_qty + balance.warehouse_held_qty + balance.unavailable_shelf_qty):
             changed.update(affected[pid])
     for pid in reserved:
         changed.update(affected[pid])

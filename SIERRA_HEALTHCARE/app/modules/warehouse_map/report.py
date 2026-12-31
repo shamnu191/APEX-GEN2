@@ -124,7 +124,7 @@ def warehouse_location_report_bytes(*, warehouse: str, generated_date: date, sum
     detail_headers = ["Main Location", "Rack", "Level", "Combined Location", "Location Reference", "Location ID", "Location Type",
                       "Location Status", "Item Code", "NUPCO Code", "Item Name", "Batch", "Current Quantity", "MFG", "EXP",
                       "Available Quantity", "Booked Quantity", "Sales On Hold Quantity", "Warehouse Held Quantity",
-                      "Direct Allocation Quantity", "Expired Quantity"]
+                      "Direct Allocation Quantity", "Expired Quantity", "Pending Damage", "Samples Set Aside"]
     _title(detail, "LOCATION STOCK DETAILS", f"Physical stock by actual location; classifications may overlap and are not additional stock   |   {warehouse}", len(detail_headers))
     detail_header_row = 4
     _headers(detail, detail_header_row, detail_headers)
@@ -132,7 +132,7 @@ def warehouse_location_report_bytes(*, warehouse: str, generated_date: date, sum
     detail.freeze_panes = f"A{detail_header_row + 1}"
     if detail_rows:
         detail.auto_filter.ref = f"A{detail_header_row}:{get_column_letter(len(detail_headers))}{detail_last}"
-    _widths(detail, [16, 14, 12, 24, 22, 22, 22, 18, 16, 20, 34, 18, 18, 16, 16, 18, 18, 20, 20, 22, 18])
+    _widths(detail, [16, 14, 12, 24, 22, 22, 22, 18, 16, 20, 34, 18, 18, 16, 16, 18, 18, 20, 20, 22, 18, 18, 22])
     detail.sheet_view.showGridLines = False
     for row in detail.iter_rows(min_row=detail_header_row + 1, min_col=14, max_col=15):
         for cell in row:

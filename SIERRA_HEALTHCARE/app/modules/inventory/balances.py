@@ -146,7 +146,7 @@ def inventory_location_balance_subquery(name: str = "inventory_location_balance"
         rows = _ledger_location_balance_subquery(name + '_physical', **scope, exclude_offer_id=exclude_offer_id,
                                                 as_of=as_of, exclude_booking_ids=exclude_booking_ids)
     return classified_positions(name, rows, current_only=current_only, allocation_ids=allocation_ids,
-                                receipt_ids=receipt_ids, include_reservations=include_reservations)
+                                receipt_ids=receipt_ids, item_ids=item_ids, include_reservations=include_reservations)
 
 
 def classified_positions(name, rows, *, current_only=False, allocation_ids=None, receipt_ids=None,
@@ -162,21 +162,46 @@ def classified_positions(name, rows, *, current_only=False, allocation_ids=None,
         grouped = grouped.where(Portion.receipt_id.in_(receipt_ids))
     blocked = grouped.group_by(Portion.position_id).subquery()
     pending = func.coalesce(blocked.c.pending,0)
+    # Neither marking nor releasing goods modifies the physical ledger. Read
+    # exact open shelf balances on top of both live and verified positions.
+    from ..damage_samples.models import ShelfPosition as Shelf
+    held = select(Shelf.position_id,
+        func.sum(Shelf.remaining_qty).filter(Shelf.kind=='DAMAGE').label('damaged'),
+        func.sum(Shelf.remaining_qty).filter(Shelf.kind=='SAMPLES').label('samples')
+    ).where(Shelf.remaining_qty>0)
+    if isinstance(allocation_ids,(list,set,tuple)):
+        held = held.where(Shelf.position_id.in_(allocation_ids))
+    elif isinstance(receipt_ids,(list,set,tuple)):
+        held = held.where(Shelf.position_id.in_(select(InventoryReceiptLocation.id).where(
+            InventoryReceiptLocation.receipt_id.in_(receipt_ids))))
+    elif isinstance(item_ids,(list,set,tuple)):
+        held = held.where(Shelf.position_id.in_(select(InventoryReceiptLocation.id)
+            .join(InventoryReceipt,InventoryReceipt.id==InventoryReceiptLocation.receipt_id)
+            .where(InventoryReceipt.item_id.in_(item_ids))))
+    shelf = held.group_by(Shelf.position_id).subquery()
+    damaged = func.coalesce(shelf.c.damaged,0)
+    samples = func.coalesce(shelf.c.samples,0)
+    aside = damaged + samples
     fields = dict(rows.c.items())
+    fields.update(damage_qty=damaged.label('damage_qty'), sample_qty=samples.label('sample_qty'),
+        set_aside_qty=aside.label('set_aside_qty'),
+        unavailable_shelf_qty=(pending+aside).label('unavailable_shelf_qty'))
     if include_reservations:
-        fields['available_qty'] = func.greatest(0,rows.c.available_qty-pending).label('available_qty')
+        fields['held_stock_qty'] = (rows.c.held_stock_qty + aside).label('held_stock_qty')
+        fields['available_qty'] = func.greatest(0,rows.c.available_qty-pending-aside).label('available_qty')
     if current_only:
         # Operational inventory excludes expired units, just as it excludes
         # dated-out receipts. Physical reports and ledger retain every unit.
         fields['remaining_qty'] = func.greatest(0,rows.c.remaining_qty-pending).label('remaining_qty')
     fields['classified_qty'] = pending.label('classified_qty')
     return select(*fields.values()).select_from(rows.outerjoin(
-        blocked,blocked.c.position_id==rows.c.allocation_id)).subquery(name)
+        blocked,blocked.c.position_id==rows.c.allocation_id).outerjoin(shelf,shelf.c.position_id==rows.c.allocation_id)).subquery(name)
 
 
 def live_position_balances(name, **scope):
     return classified_positions(name, _ledger_location_balance_subquery(name+'_physical',**scope),
-                                allocation_ids=scope.get('allocation_ids'),receipt_ids=scope.get('receipt_ids'))
+                                allocation_ids=scope.get('allocation_ids'),receipt_ids=scope.get('receipt_ids'),item_ids=scope.get('item_ids'),
+                                include_reservations=scope.get('include_reservations',True),current_only=scope.get('current_only',False))
 
 
 def _ledger_location_balance_subquery(name: str = "inventory_location_balance", *, exclude_offer_id=None, as_of=None, exclude_booking_ids=(), receipt_ids=None, item_ids=None, allocation_ids=None, include_reservations=True, current_only=False):
@@ -343,6 +368,8 @@ def inventory_receipt_balance_subquery(name: str = "inventory_receipt_balance", 
     location_booking_allocated = func.coalesce(func.sum(locations.c.booking_allocated_qty), 0)
     location_on_hold = func.coalesce(func.sum(locations.c.on_hold_qty), 0)
     location_warehouse_held = func.coalesce(func.sum(locations.c.warehouse_held_qty), 0)
+    damage = func.coalesce(func.sum(locations.c.damage_qty), 0)
+    samples = func.coalesce(func.sum(locations.c.sample_qty), 0)
     location_allocated = func.coalesce(func.sum(locations.c.allocated_qty), 0)
     location_available = func.coalesce(func.sum(locations.c.available_qty), 0)
     removed_id = func.max(InventoryStockRemoval.id)
@@ -357,7 +384,8 @@ def inventory_receipt_balance_subquery(name: str = "inventory_receipt_balance", 
             reservation_value(case((removed_id.is_not(None), 0), else_=location_booking_allocated)).label("booking_allocated_qty"),
             reservation_value(case((removed_id.is_not(None), 0), else_=location_on_hold)).label("on_hold_qty"),
             reservation_value(case((removed_id.is_not(None), 0), else_=location_warehouse_held)).label("warehouse_held_qty"),
-            reservation_value(case((removed_id.is_not(None), 0), else_=location_warehouse_held + location_on_hold)).label('held_stock_qty'),
+            reservation_value(case((removed_id.is_not(None), 0), else_=location_warehouse_held + location_on_hold + damage + samples)).label('held_stock_qty'),
+            damage.label('damage_qty'),samples.label('sample_qty'),
             reservation_value(case((removed_id.is_not(None), 0), else_=func.coalesce(func.sum(locations.c.direct_allocated_qty), 0))).label("direct_allocated_qty"),
             reservation_value(case((removed_id.is_not(None), 0), else_=location_allocated)).label("allocated_qty"),
             reservation_value(case((removed_id.is_not(None), 0), else_=location_available)).label("available_qty"),

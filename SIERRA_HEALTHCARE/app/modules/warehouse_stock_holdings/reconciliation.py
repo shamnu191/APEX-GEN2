@@ -87,7 +87,7 @@ def reconcile_holding(holding_id, *, actor_id=None, apply=False, reason="Legacy 
                 or source.location.location_kind not in {"PHYSICAL", "AISLE"}):
                 raise ValueError("A source is missing, removed, already restricted, in another Warehouse, or has inconsistent Item/Batch/Location lineage.")
             balance = balances[int(source.id)]
-            if int(balance.raw_remaining_qty or 0) < int(balance.allocated_qty or 0) + int(balance.warehouse_held_qty or 0):
+            if int(balance.raw_remaining_qty or 0) < int(balance.allocated_qty or 0) + int(balance.warehouse_held_qty or 0) + int(balance.unavailable_shelf_qty):
                 raise ValueError("Current source stock is insufficient for all existing commitments; no negative or forced correction is permitted.")
             report["changes"].append({"position_id": str(pos.id), "holding_line_id": str(line.id),
                 "source_allocation_id": str(source.id), "source_location_id": str(source.location_id),

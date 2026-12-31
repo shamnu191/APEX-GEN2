@@ -202,6 +202,10 @@ def _assert_unique(item_code: str, nupco_code: str, *, exclude_item_id: int | No
 def _friendly_integrity_error(exc: IntegrityError) -> ItemDuplicateError:
     diag = getattr(getattr(exc, "orig", None), "diag", None)
     name = getattr(diag, "constraint_name", "") if diag else ""
+    if name in ("uq_flavour_code", "uq_flavour_code_folded"):
+        return ItemDuplicateError("Item or Flavour Code already exists.")
+    if name == "uq_flavour_name_folded":
+        return ItemDuplicateError("Flavour Name already exists for this item.")
     if name == "uq_items_item_code": return ItemDuplicateError("Item Code already exists.")
     if name == "uq_items_nupco_code": return ItemDuplicateError("NUPCO Trade Code already exists.")
     if name == "ck_items_nupco_digits": return ItemDuplicateError("NUPCO Trade Code must contain digits only.")
@@ -288,7 +292,7 @@ def create_item(*, actor_id: int | None, supplier_id, item_type_id=None, product
 
 
 def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, edit_reason=None, is_active: bool | None = None, product_image_path=_IMAGE_UNCHANGED,
-                item_version=None, stock_action=None, review_token=None, **raw_values) -> Item:
+                item_version=None, stock_action=None, review_token=None, flavour_rows=None, **raw_values) -> Item:
     from . import excel_units as units, unit_review
     stock = raw_values.pop("stock_uom",None)
     unit = raw_values.pop("factory_order_uom", None)
@@ -299,7 +303,7 @@ def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, 
             .with_for_update().execution_options(populate_existing=True))
         if not item:
             raise ItemValidationError('The item no longer exists.')
-        if item_version is not None or stock_action:
+        if item_version is not None or stock_action or flavour_rows is not None:
             unit_review.check_version(item, item_version)
         for name in ('item_code','nupco_code','item_name'):
             raw_values.setdefault(name,getattr(item,name))
@@ -336,9 +340,14 @@ def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, 
         if product_image_path is not _IMAGE_UNCHANGED and item.product_image_path != product_image_path:
             field_changes["product_image_path"] = {"old": item.product_image_path, "new": product_image_path}
         status_changed = bool(item.is_active) != desired_active
-        if not field_changes and not status_changed:
+        from . import flavours
+        try:
+            flavour_changes = flavours.prepare(item, flavour_rows, values['item_code'])
+        except ValueError as exc:
+            raise ItemValidationError(str(exc)) from None
+        if not field_changes and not status_changed and not flavour_changes:
             raise ItemValidationError("No changes to save.")
-        only_label = reviewed and not status_changed and not (field_changes.keys() - {'stock_uom', 'stock_confirmed'})
+        only_label = reviewed and not flavour_changes and not status_changed and not (field_changes.keys() - {'stock_uom', 'stock_confirmed'})
         if only_label:
             reason = units.AUTO_REASON
         else:
@@ -364,7 +373,10 @@ def update_item(item: Item, *, actor_id: int | None, supplier_id, item_type_id, 
             item.product_image_path = product_image_path
         item.is_active = desired_active
         item.updated_by = actor_id; item.updated_at = utcnow()
+        edited = flavours.apply(item, flavour_changes)
         db.session.flush()
+        if edited:
+            field_changes['flavours'] = [{'old':old,'new':flavours.serial(child)} for child,old in edited]
         units.verify_reviews(pending)
         audit = dict(changes=field_changes, changed_fields=list(field_changes), edit_reason=reason)
         if reviewed:

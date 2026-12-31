@@ -1,4 +1,5 @@
 from __future__ import annotations
+from . import flavours as receipt_flavours
 from uuid import uuid4
 from flask import g, Blueprint, abort, current_app, jsonify, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -317,8 +318,10 @@ def local_order_details(po_id):
         # this canonical dispatch's partial receiving history.
         history_stmt=history_stmt.where(WarehouseReceipt.dispatch_line_id.in_([r.dispatch_line_id for r in shipment.values()])
             if dispatch_only else WarehouseReceipt.dispatch_line_id==selected_dispatch_id)
+    from ..inventory.models import InventoryReceipt
     history=paginate(history_stmt
-        .options(joinedload(WarehouseReceipt.dispatch), joinedload(WarehouseReceipt.damage_report))
+        .options(joinedload(WarehouseReceipt.dispatch), joinedload(WarehouseReceipt.damage_report),
+                 joinedload(WarehouseReceipt.inventory_receipt).joinedload(InventoryReceipt.flavour))
         .order_by(WarehouseReceipt.created_at.desc(),WarehouseReceipt.id.desc()),
         request.args.get("history_page",1),per_page=10)
     receipt_lines = {row.receipt_id: row for row in db.session.execute(
@@ -337,7 +340,7 @@ def local_order_details(po_id):
         info = receipt_lines[r.id]
         receipts.append(dict(evidence=proofs.get(r.id),id=str(r.id), receipt_ref=r.receipt_ref, po_ref=po.po_ref,
             purchase_order_line_id=str(info.line_id), life_line_reference=refs.get(info.line_id),
-            item_name=info.item_name, item_code=info.item_code,
+            **receipt_flavours.labels(info, r.inventory_receipt),
             dispatch_id=str(r.dispatch_id) if r.dispatch_id else None,
             dispatch_line_id=str(r.dispatch_line_id) if r.dispatch_line_id else None,
             dispatch_ref=r.dispatch.dispatch_ref if r.dispatch else None,
@@ -351,6 +354,10 @@ def local_order_details(po_id):
     can_receive = (module_permissions(current_user,"warehouse_receipt").edit and po.status!="CANCELLED"
                    and any(int(row["remaining_qty"]) > 0 and (not dispatch_only or
                        dispatch_batches.get(int(row["selected_dispatch_id"]))) for row in rows))
+    if can_receive:
+        choices = receipt_flavours.line_choices(line.item_id for line in page.items)
+        for line, entry in zip(page.items, rows):
+            entry["flavours"] = choices.get(line.item_id)
     request_key = uuid4().hex
     history_url = url_for("local_factory_receiving.local_order_details",po_id=po.id,
         q=q or None,page=page.page,history_page=history.page,dispatch_line_id=selected_dispatch_id,

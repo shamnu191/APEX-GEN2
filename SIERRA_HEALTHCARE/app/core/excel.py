@@ -1120,7 +1120,7 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
     wb.properties.identifier = 'APEX-ITEMS-0373'
     headers = ["Item Code","NUPCO Code","NUPCO Trade Code","Item Name","Item Type","Supplier",
                "Pack Size","Product Net Weight","Stock UOM","Barcode","SFDA","Shelf Life (days)",
-               "Item ID","Factory Order UOM","Status"]
+               "Item ID","Factory Order UOM","Status","Parent Item ID","Flavour ID","Flavour Name"]
     _template_header(ws, headers)
 
     supplier_rows = [
@@ -1161,18 +1161,21 @@ def item_template_bytes(*, suppliers: Sequence[Mapping[str, object]] = (), item_
         "J":"Use text to preserve leading zeros.",
         "L":"Shelf life in whole days.",
         "M":"Permanent Item ID from export. Use it when changing both unique codes.",
-        "N":"Sierra Life order packaging only. Blank keeps the existing unit."
+        "N":"Sierra Life order packaging only. Blank keeps the existing unit.",
+        "P":"For a flavour row enter its parent Item ID, fill Item Code with the flavour code, and add the Flavour Name.",
+        "Q":"Keep the exported ID to amend this flavour. Leave blank for new flavours.",
+        "R":"Enter only the flavour on its own row, e.g. Vanilla. Leave these three columns blank for parent products."
     }.items():
         ws[col+"1"].comment=Comment(note,"APEX GEN2")
-    widths=dict(zip("ABCDEFGHIJKLMNO",(22,22,25,40,27,38,18,26,24,24,22,22,22,25,15)))
+    widths=dict(zip("ABCDEFGHIJKLMNOPQR",(22,22,25,40,27,38,18,26,24,24,22,22,22,25,15,24,24,36)))
     for col, width in widths.items():
         ws.column_dimensions[col].width = width
     for row in range(2, TEMPLATE_INPUT_ROWS + 2):
         ws.cell(row=row, column=1).number_format = "@"
         ws.cell(row=row, column=2).number_format = "@"
-        for col in (3,7,9,10,11,13,14):
+        for col in (3,7,9,10,11,13,14,16,17,18):
             ws.cell(row=row, column=col).number_format = "@"
-        for col in range(1, 16):
+        for col in range(1, 19):
             ws.cell(row=row, column=col).fill = TEMPLATE_INPUT_FILL
 
     _list_validation(
@@ -1206,7 +1209,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     item_rows = [
         [
             row.get("item_id", ""), row.get("item_code", ""), row.get("nupco_code", ""), row.get("item_name", ""),
-            row.get("supplier", ""), row.get("item_type", ""), row.get("nupco_shared_code") or "",
+            row.get("supplier", ""), row.get("item_type", ""), row.get("nupco_shared_code") or "", row.get("flavour_id") or "",
         ]
         for row in items
         if str(row.get("item_code", "") or "").strip()
@@ -1219,7 +1222,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
         if str(row.get("display", "") or "").strip()
     ]
     item_ws = _helper_sheet(
-        wb, "_ITEM_MASTER", ["Item ID", "Item Code", "NUPCO Trade Code", "Item Name", "Supplier", "Item Type", "NUPCO Code"], item_rows
+        wb, "_ITEM_MASTER", ["Item ID", "Item Code", "NUPCO Trade Code", "Item Name", "Supplier", "Item Type", "NUPCO Code","Flavour ID"], item_rows
     )
     location_ws = _helper_sheet(
         wb, "_LOCATIONS", ["Location ID", "Main Location", "Rack", "Level", "Display"], location_rows
@@ -1247,7 +1250,7 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
     )
     _list_validation(
         ws, f"B2:B{TEMPLATE_INPUT_ROWS + 1}", select_formula,
-        title="Select Item", message="Choose a current active Item using the selected identifier mode.",
+        title="Select Item", message="For a product with flavours, choose the flavour Item Code or the full name including its flavour.",
     )
     _list_validation(
         ws, f"I2:I{TEMPLATE_INPUT_ROWS + 1}", "=ACTIVE_LOCATIONS",
@@ -1291,6 +1294,10 @@ def inventory_template_bytes(*, items: Sequence[Mapping[str, object]] = (), loca
                 values = f'_ITEM_MASTER!${result}$2:${result}${last_item_row}'
                 match = f'INDEX({values},MATCH(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE($B{row},"~","~~"),"*","~*"),"?","~?"),{source},0))'
                 pick = f'IF(SUMPRODUCT(--({source}=$B{row}))=1,IFERROR({match}&"",""),"")'
+                if col in ('C','G'):
+                    # NUPCO identifies a parent even when it has just one child.
+                    child = f'_ITEM_MASTER!$H$2:$H${last_item_row}'
+                    pick = f'IF(SUMPRODUCT(--({source}=$B{row}),--({child}<>""))=0,{pick},"")'
                 expr = f'IF($A{row}="{mode}",{pick},{expr})'
             return f'=IF($B{row}="","",{expr})'
         code_formula, nupco_formula, name_formula = map(identifier_formula, "BCD")

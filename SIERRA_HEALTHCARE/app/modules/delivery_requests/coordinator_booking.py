@@ -137,6 +137,7 @@ def stock(row, line, actor, params):
             source = serialize_source(part)
             value = {key: source[key] for key in ('allocation_id', 'inventory_id', 'location_id',
                      'batch', 'mfg_date', 'exp_date', 'warehouse_code', 'location', 'available_qty')}
+            value.update({key: part.get(key) for key in ('item_code', 'item_name', 'flavour')})
             mfg, exp = part['mfg_date'], part['exp_date']
             value['shelf_life'] = (f'{100 * shelf_life_fraction(mfg, exp, today):.2f}%'
                                    if mfg and exp and mfg < exp else '—')

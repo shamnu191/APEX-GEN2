@@ -19,6 +19,11 @@ const shadow=host.attachShadow({mode:'open'});
 const style=document.createElement('link');
 style.rel='stylesheet';style.href=new URL('folio_panel.css',tag.src);
 shadow.append(style);
+if(!life&&origin==='summary'){
+  const groupsCSS=document.createElement('link');
+  groupsCSS.rel='stylesheet';groupsCSS.href=new URL('../css/flavour_groups.css',tag.src);
+  shadow.append(groupsCSS);
+}
 const root=document.createElement('div');
 root.id='folio';
 root.innerHTML='<div class="pageBar"></div><div id="viewport" tabindex="-1"></div>';
@@ -896,7 +901,7 @@ function balances(d,x){
 }
 function stockGroup(v,d,x,detail=false){
   const split=x.positions.length>1;
-  const name='<span class="grow"><b class="lotHeading">Batch '+esc(x.batch)+'</b><small>Expires '+formatDate(x.exp)+'</small></span>';
+  const name='<span class="grow"><b class="lotHeading">Batch '+esc(x.batch)+'</b>'+(x.variant?'<small>'+esc(x.variant)+' · '+esc(x.code)+'</small>':'')+'<small>Expires '+formatDate(x.exp)+'</small></span>';
   const right=allowed(amountKey)?side(qty(x[amountKey],d.item.unit),life?'stock quantity':split?'total available':'available'):'';
   const head=detail?'<div class="lotHead">'+name+right+'</div>':button('batch:'+x.id,name+right+chevron,'lotHead','Open batch '+x.batch+', '+x.ref);
   const positions=x.positions.map(bin=>{
@@ -960,6 +965,10 @@ function itemPage(v,d){
   const hero='<div class="hero inventoryHero">'+button('find',(allowed('item_name')?stockName(x):esc(x.code))+ico('chevron-down'),'ref','Choose item')+
     '<div class="sub">'+itemTag(x)+'</div>'+valueBlock([x])+measures([x],d)+
     duo(action('find','search','Find item','secondary'),related(d))+'</div>';
+  if(d.flavour_groups?.length && window.ApexFlavourGroups)
+    return hero+title('Batches & locations',action('warehouse','sliders-horizontal','Filter','textAction'))+
+      stockTools(v,d)+'<div data-folio-flavours></div>'+breakdown([x],d)+
+      disclosure('master','Item information','package',fact([allowed('item_code')&&['Item code',esc(x.code)],allowed('supplier')&&['Supplier',esc(x.supplier)],['Unit',esc(x.unit)]]));
   return hero+title('Batches & locations',action('warehouse','sliders-horizontal','Filter','textAction'))+
     stockTools(v,d)+pageBox(v,d)+group(d.rows.map(b=>stockGroup(v,d,b)).join('')+pager(d)+breakdown([x],d)+
     disclosure('master','Item information','package',fact([allowed('item_code')&&['Item code',esc(x.code)],allowed('nupco')&&['NUPCO Trade Code',esc(x.nupco)],
@@ -1070,6 +1079,8 @@ function render(restore=false){
     page.removeAttribute('role');page.removeAttribute('aria-labelledby');
   }
   page.innerHTML='<div class="'+(restore?'deckIn':'')+'">'+body+'</div>';
+  const flavourHost=page.querySelector('[data-folio-flavours]');
+  if(flavourHost)window.ApexFlavourGroups(flavourHost,d,controller?.signal);
   if(v.draft!=null){
     const query=page.querySelector('form[data-search="find"] input');
     if(query)query.value=v.draft;

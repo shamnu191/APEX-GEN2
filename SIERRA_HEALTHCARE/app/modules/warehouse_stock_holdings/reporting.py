@@ -3,6 +3,7 @@ from __future__ import annotations
 from SIERRA_HEALTHCARE.app.core.reference_presentation import holding_search
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
+from ..transfer_out.stock_labels import FLAVOUR_ON, STOCK_NAME, STOCK_CODE, ItemFlavour
 from sqlalchemy import String, cast, func, or_, select
 from SIERRA_HEALTHCARE.app.core.models import User
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -54,10 +55,10 @@ def apply_holding_filters(stmt, totals, filters, *, status_column=None):
         stmt = stmt.where(or_(holding_search(Holding, pattern), Holding.held_for.ilike(pattern),
                              Holding.remarks.ilike(pattern), _booking_reference_match(pattern),
                              select(Line.id).join(Item, Item.id == Line.item_id)
-                             .join(InventoryReceipt, InventoryReceipt.id == Line.inventory_receipt_id)
+                             .join(InventoryReceipt, InventoryReceipt.id == Line.inventory_receipt_id).outerjoin(ItemFlavour, FLAVOUR_ON)
                              .where(Line.holding_id == Holding.id,
                                     or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern),
-                                        InventoryReceipt.batch.ilike(pattern))).exists()))
+                                        ItemFlavour.name.ilike(pattern), ItemFlavour.code.ilike(pattern), InventoryReceipt.batch.ilike(pattern))).exists()))
     for key, column in (("reference", Holding.holding_ref), ("held_for", Holding.held_for)):
         if filters.get(key):
             stmt = stmt.where(holding_search(Holding, f"%{filters[key]}%") if key == "reference" else column.ilike(f"%{filters[key]}%"))
@@ -179,7 +180,7 @@ def holding_items_statement(filters, *, active_only=False, include_celiac=False)
     headers = holding_summary_statement(header_filters, include_celiac=include_celiac).order_by(None).subquery("whh_selected_headers")
     balances = line_balances_subquery("whh_report_line_balances", include_celiac=include_celiac)
     positions = active_positions_subquery(warehouse_id=filters.get("warehouse_id") if active_only else None)
-    stmt = (select(headers, Line.id.label("line_id"), Line.item_id, Item.item_code, Item.nupco_code, Item.item_name,
+    stmt = (select(headers, Line.id.label("line_id"), Line.item_id, STOCK_CODE, Item.nupco_code, STOCK_NAME,
                    Supplier.name.label("supplier"), InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
                    Location.main_location.label("original_main"), Location.rack.label("original_rack"),
                    Location.level.label("original_level"), Location.location_kind.label("original_kind"), Location.aisle_name.label("original_aisle_name"),
@@ -191,7 +192,7 @@ def holding_items_statement(filters, *, active_only=False, include_celiac=False)
             .select_from(headers).join(Line, Line.holding_id == headers.c.holding_id)
             .join(balances, balances.c.line_id == Line.id).join(Item, Item.id == Line.item_id)
             .outerjoin(Supplier, Supplier.id == Item.supplier_id)
-            .join(InventoryReceipt, InventoryReceipt.id == Line.inventory_receipt_id)
+            .join(InventoryReceipt, InventoryReceipt.id == Line.inventory_receipt_id).outerjoin(ItemFlavour, FLAVOUR_ON)
             .join(Location, Location.id == Line.original_location_id)
             .outerjoin(positions, positions.c.line_id == Line.id))
     if active_only:

@@ -27,14 +27,16 @@ from SIERRA_HEALTHCARE.app.modules.suppliers.models import Supplier
 from SIERRA_HEALTHCARE.app.modules.suppliers.services import supplier_identity_key
 from . import excel_units as units, attributes
 from sqlalchemy.orm import selectinload
-from .models import Item
+from .models import Item, ItemFlavour
+from . import flavours
 from .services import (ImportPreview, ImportRow, ItemValidationError, _cell_text, _factory_unit,
                        _friendly_integrity_error, _require_factory_editor, normalize_item_values)
 
 LABELS = {'item_ref': 'Item ID', 'item_code': 'Item Code', 'nupco_shared_code':'NUPCO Code','nupco_code': 'NUPCO Trade Code', **attributes.LABELS,
           'item_name': 'Item Name', 'supplier_id': 'Supplier', 'item_type_id': 'Item Type',
           'stock_uom': 'Stock UOM', 'factory_order_uom': 'Factory Order UOM', 'is_active': 'Status'}
-_KEYS = {label.casefold(): key for key, label in LABELS.items()}
+CHILD_LABELS = {'parent_ref':'Parent Item ID','flavour_id':'Flavour ID','flavour_name':'Flavour Name'}
+_KEYS = {label.casefold(): key for key, label in {**LABELS,**CHILD_LABELS}.items()}
 _KEYS.update({'uom':'stock_uom','item reference':'item_ref','item ref':'item_ref','supplier name': 'supplier_id', 'item_ref': 'item_ref'})
 _READ_ONLY = {'supplier email (current)', 'created date (asia/riyadh)', 'updated date (asia/riyadh)'}
 _IDENTIFIERS = ('item_ref', 'item_code', 'nupco_code')
@@ -47,7 +49,7 @@ def _cell(cell, key):
     if cell.data_type in ('b', 'e', 'd'):
         raise ValueError('Enter a text value or code.')
     value = cell.value
-    if key in (*_IDENTIFIERS,"nupco_shared_code","barcode","sfda") and isinstance(value, (float, int)):
+    if key in (*_IDENTIFIERS,"flavour_id","parent_ref","nupco_shared_code","barcode","sfda") and isinstance(value, (float, int)):
         if not 0 <= value < 10**15 or int(value) != value:
             raise ValueError('Enter the exact identifier as text to preserve all digits.')
         fmt = (cell.number_format or '').split(';')[0]
@@ -91,7 +93,7 @@ def read_workbook(path, *, meaning=None):
                 raise ItemValidationError('Split the file into sheets of at most 50,000 rows.')
             if columns is None:
                 labels = [' '.join(_cell_text(c.value).casefold().split()) for c in cells]
-                if not any(_KEYS.get(s) in (*_IDENTIFIERS,'nupco_shared_code') for s in labels):
+                if not any(_KEYS.get(s) in (*_IDENTIFIERS,'parent_ref','nupco_shared_code') for s in labels):
                     if number >= 15:
                         break
                     continue
@@ -112,11 +114,11 @@ def read_workbook(path, *, meaning=None):
                     if key is None:
                         raise ItemValidationError(f'Row {number} — Unsupported column "{label[:80]}".')
                     if key in columns.values():
-                        raise ItemValidationError(f'Row {number} — {LABELS[key]} appears more than once.')
+                        raise ItemValidationError(f'Row {number} — {label} appears more than once.')
                     columns[pos] = key
                 ignored = {i for i, s in enumerate(labels) if s in _READ_ONLY}
                 continue
-            raw = dict.fromkeys(LABELS, '')
+            raw = dict.fromkeys((*LABELS,*CHILD_LABELS), '')
             problems = []
             for pos, cell in enumerate(cells):
                 if cell.value is None or pos in ignored:
@@ -129,7 +131,7 @@ def read_workbook(path, *, meaning=None):
                 try:
                     raw[key] = _cell(cell, key)
                 except ValueError as exc:
-                    problems.append(f'{LABELS[key]} — {exc}')
+                    problems.append(f'{CHILD_LABELS.get(key) or LABELS[key]} — {exc}')
             if any(raw.values()) or problems:
                 rows.append(dict(raw, excel_row=number, problems=problems))
         if columns is None:
@@ -151,6 +153,7 @@ def read_workbook(path, *, meaning=None):
 def _load_items(rows, lock):
     # Bound IN lists for PostgreSQL and lock permanent IDs in one order.
     identifiers = {k: sorted({r[k] for r in rows if r[k]}) for k in _IDENTIFIERS}
+    identifiers['item_ref'] = sorted(set(identifiers['item_ref']) | {r['parent_ref'] for r in rows if r.get('parent_ref')})
     ids = {int(ref) for ref in identifiers['item_ref']
            if ref.isascii() and ref.isdigit() and len(ref)<=19 and 0<int(ref)<2**63}
     for start in range(0, max(map(len, identifiers.values())), 6000):
@@ -342,11 +345,103 @@ class Plan:
 
 
 
+@dataclass
+class FlavourPlan(Plan):
+    child: ItemFlavour | None = None
+
+    def describe(self, context):
+        item, child, values, raw = self.item, self.child, self.values, self.raw
+        changes = []
+        for field, caption in (('name','Flavour Name'), ('code','Flavour Code'), ('is_active','Status')):
+            if child and field in values and values[field] != getattr(child,field):
+                changes.append(dict(field=caption,old=context.display(field,getattr(child,field)),
+                                    new=context.display(field,values[field])))
+        action = 'error' if self.errors else 'new' if not child else 'updated' if changes else 'unchanged'
+        stamp = [context.actor_id, raw, action, values, changes,
+                 [item.id, item.item_ref, item.updated_at] if item else None,
+                 [child.id, child.updated_at] if child else None]
+        secret = current_app.secret_key
+        digest = json.dumps(stamp,sort_keys=True,default=str,ensure_ascii=False).encode()
+        signature = hmac.new(secret.encode() if isinstance(secret,str) else secret,digest,sha256).hexdigest()
+        return ImportRow(excel_row=raw['excel_row'], item_ref=item.item_ref if item else raw.get('parent_ref',''),
+            item_code=values.get('code') or raw['item_code'], nupco_code=item.nupco_code if item else '',
+            item_name=f"{item.item_name} — {values['name']}" if item and values else raw['item_name'],
+            item_type='Flavour', supplier_name=context.suppliers[item.supplier_id].name if item and item.supplier_id in context.suppliers else '',
+            active_display='Active' if values.get('is_active') else 'Inactive',
+            stock_display=context.display('stock_uom',item.stock_uom) if item else '',
+            status=action, errors=tuple(dict.fromkeys(self.errors)), changes=changes, submitted=raw,
+            notice=f"Linked to {item.item_ref} · {item.item_code}" if item else '',snapshot=signature)
+
+
+def _child_row(row):
+    return any(row.get(key) for key in CHILD_LABELS)
+
+
+def _flavour_plan(context, row, problems, registered, by_id, by_code, by_name):
+    # Parent identity is independent of the child code and of visible labels.
+    parent_ref = row.get('parent_ref','')
+    parent = context.by_key['item_ref'].get(parent_ref)
+    if not parent and parent_ref.isascii() and parent_ref.isdigit() and len(parent_ref)<=19:
+        parent = context.items.get(int(parent_ref))
+    if not parent or (is_delivery_cost_label(parent.item_name) and not context.cost_access):
+        problems.append('Parent Item ID — Enter the reference of an accessible existing item.')
+        return FlavourPlan(row, None, {}, problems)
+    if row.get('item_ref') and row['item_ref'] not in (parent.item_ref,str(parent.id)):
+        problems.append('Item ID does not match Parent Item ID.')
+    if row['nupco_code'] and row['nupco_code'] != parent.nupco_code:
+        problems.append('NUPCO Trade Code belongs to a different item.')
+    pk = row.get('flavour_id','')
+    child = by_id.get(pk) if pk else by_code.get((parent.id,row['item_code'].lower()))
+    if pk and (not child or child.item_id != parent.id):
+        problems.append('Flavour ID — No matching flavour for this parent.')
+        return FlavourPlan(row, parent, {}, problems)
+    values = {}
+    try:
+        name,code = flavours.clean_fields(row.get('flavour_name') or (child.name if child else ''),
+                                           row['item_code'] or (child.code if child else ''))
+        if registered.get(code.lower()) not in (None, child.id if child else None):
+            raise ValueError('Flavour Code is already assigned to another item or flavour.')
+        if by_name.get((parent.id,name.casefold())) not in (None, child):
+            raise ValueError('Flavour Name already exists. Supply Flavour ID to change its code.')
+        status = row['is_active'].lower()
+        if status not in ('','inactive','active'):
+            raise ValueError('Status — Use Active or Inactive.')
+        values = dict(code=code,name=name,is_active=(status=='active' if status else child.is_active if child else True))
+    except ValueError as exc:
+        problems.append(str(exc))
+    return FlavourPlan(row, parent, values, problems, child=child)
+
+
+def _child_indexes(rows, context, lock):
+    parent_keys = {r['parent_ref'] for r in rows if _child_row(r)}
+    ids = {item.id for item in context.items.values()
+           if item.item_ref in parent_keys or str(item.id) in parent_keys}
+    children = flavours.choices_for(ids, active_only=False, lock=lock)
+    by_id = {str(x.id):x for group in children.values() for x in group}
+    registered = flavours.code_owners(r['item_code'] for r in rows)
+    return (registered,by_id,{(x.item_id,x.code.lower()):x for x in by_id.values()},
+            {(x.item_id,x.name.casefold()):x for x in by_id.values()})
+
+
+
 def compare(rows, *, actor_id=None, lock=False):
     context = Catalog(rows, actor_id, lock)
     plans, grouped = [], defaultdict(list)
+    children = _child_indexes(rows,context,lock)
+    flavour_keys = defaultdict(list)
     for row in rows:
         problems = list(row['problems'])
+        if _child_row(row):
+            child = _flavour_plan(context,row,problems,*children)
+            plans.append(child)
+            if child.values:
+                flavour_keys['code',child.values['code'].lower()].append(child)
+                flavour_keys['name',child.item.id,child.values['name'].casefold()].append(child)
+                if child.child:
+                    flavour_keys['identity',child.child.id].append(child)
+            continue
+        if children[0].get(row['item_code'].lower()):
+            problems.append('Item Code belongs to a flavour. Include Parent Item ID and Flavour Name.')
         item = context.identify(row, problems)
         proposed = context.resolve_fields(row, item, problems) if not problems else {}
         plan = Plan(row, item, proposed, problems)
@@ -354,6 +449,7 @@ def compare(rows, *, actor_id=None, lock=False):
         if item:
             grouped[('item_ref', item.id)].append(plan)
         if proposed:
+            flavour_keys['code',proposed['item_code'].lower()].append(plan)
             for key in ('item_code', 'nupco_code'):
                 if proposed[key]:
                     grouped[(key, proposed[key])].append(plan)
@@ -366,12 +462,16 @@ def compare(rows, *, actor_id=None, lock=False):
             numbers += '…'
         for p in group:
             p.errors.append(f'{LABELS[key]} — Conflicting workbook rows {numbers}. Keep one row per item.')
+    for group in flavour_keys.values():
+        if len(group)>1 and any(isinstance(p, FlavourPlan) for p in group):
+            for p in group:
+                p.errors.append('Repeated item or flavour identity, code or name in this workbook.')
     targets = {p.item.id: p.item.stock_uom for p in plans
-               if p.item and not p.errors and p.item.stock_uom != p.values['stock_uom']}
+               if not isinstance(p, FlavourPlan) and p.item and not p.errors and p.item.stock_uom != p.values['stock_uom']}
     usage = units.impact(targets, lock=lock)
     scope = units.visible_scope(context.actor) if targets else None
     for p in plans:
-        if p.item and not p.errors and p.item.id in targets:
+        if not isinstance(p, FlavourPlan) and p.item and not p.errors and p.item.id in targets:
             p.usage = usage[p.item.id]
             try:
                 p.review, p.notice = units.review_unit(p.item, p.values['stock_uom'], p.usage, context.custom, scope)
@@ -400,6 +500,8 @@ def _unit_evidence(plans, actor_id, reason):
 
 def _store(plans, context, reason):
     actor_id = context.actor_id
+    child_plans = [p for p in plans if isinstance(p, FlavourPlan)]
+    plans = [p for p in plans if not isinstance(p, FlavourPlan)]
     new_count = sum(p.item is None for p in plans)
     refs = iter(reserve_serial_references('ITM', new_count, pad=6) if new_count else ())
     pending = _unit_evidence(plans, actor_id, reason)
@@ -439,7 +541,18 @@ def _store(plans, context, reason):
         saved.append(item)
         events.append((item, action, audit))
 
+    flavour_events = []
+    for p in child_plans:
+        child, previous = flavours.apply(p.item, [(p.child, p.values)])[0]
+        p.item.updated_at, p.item.updated_by = utcnow(), actor_id
+        flavour_events.append((child, previous, p))
+        saved.append(child)
     db.session.flush()
+    for child, previous, p in flavour_events:
+        add_audit_event(module='items', action='flavour_imported', entity_type='item', entity_id=p.item.id,
+            reference=p.item.item_ref,actor_id=actor_id,
+            metadata=dict(excel_row=p.raw['excel_row'], old=previous,new=flavours.serial(child),edit_reason=reason),
+            summary=f'Flavour {child.code} saved for {p.item.item_ref} from Excel.')
     units.verify_reviews(pending)
     for item, action, audit in events:
         verb = 'created' if action == 'item_imported' else 'updated'
@@ -453,8 +566,8 @@ def _store(plans, context, reason):
                 metadata=dict(old_status='Active' if status['old'] else 'Inactive',
                               new_status='Active' if status['new'] else 'Inactive', edit_reason=reason))
     add_audit_event(module='items', action='item_import_batch', entity_type='item_import', actor_id=actor_id,
-        summary=f'Item Excel import created {new_count} and updated {len(saved) - new_count} items.',
-        metadata=dict(imported_count=len(saved), created_count=new_count, updated_count=len(saved)-new_count))
+        summary=f'Item Excel import created {new_count} and updated {len(plans) - new_count} items and saved {len(flavour_events)} flavours.',
+        metadata=dict(imported_count=len(saved), created_count=new_count, updated_count=len(plans)-new_count, flavours=len(flavour_events)))
     # Ordinary item writes trigger the existing transactional dirty queues.
     # The signed worker can only read the resulting change set after commit.
     db.session.commit()

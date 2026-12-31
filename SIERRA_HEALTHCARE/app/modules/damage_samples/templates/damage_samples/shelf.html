@@ -1,0 +1,47 @@
+<section id="inventory-damage-samples" data-view="shelf" class="shelf" data-enter-managed data-am-exempt
+  data-base="{{ url_for(home) }}" data-edit="{{ '1' if can_edit else '0' }}"
+  data-pending="{{ '1' if pending else '0' }}" data-new="{{ '1' if new else '0' }}">
+  <header class="sh-bar">
+    <div><p class="eyebrow">Inventory</p><h1>Damage and Samples</h1></div>
+    {% if pending %}<a id="ds-back" class="btn btn-secondary" href="{{ url_for(home) }}">All records</a>
+    {% elif can_edit %}<button id="ds-new" type="button" class="btn btn-primary">+ New Record</button>{% endif %}
+  </header>
+  <p role="status" id="ds-message" hidden></p>
+  <section id="ds-list">
+    {% if pending %}<p>My pending approvals · Earlier sample requests only</p>{% endif %}
+    <div id="ds-search" class="sh-row">
+      <label class="sh-wide" for="ds-query">Search
+        <input id="ds-query" maxlength="150" placeholder="Reference, item or batch" type="search" value="{{ q or '' }}">
+      </label>
+      {% if not pending %}
+      <label for="ds-kind">Type
+        <select id="ds-kind">
+          <option value="">All types</option>
+          <option value="DAMAGE"{% if kind=='DAMAGE' %} selected{% endif %}>Damage</option>
+          <option value="SAMPLES"{% if kind=='SAMPLES' %} selected{% endif %}>Samples</option>
+        </select>
+      </label>
+      <label for="ds-status">Status
+        <select id="ds-status">
+          {% for key,title in [('ACTIVE','Active'),('ALL','All records'),('PENDING_CLEARANCE','Pending Clearance'),('RESERVED','Set Aside'),('DELIVERED','Delivered'),('RELEASED','Released'),('CLEARED','Cleared from Warehouse'),('PENDING','Earlier · Pending Approval'),('APPROVED','Earlier · Approved'),('POSTED','Earlier · Posted'),('REJECTED','Earlier · Rejected')] %}
+          <option value="{{ key }}"{% if status==key %} selected{% endif %}>{{ title }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% endif %}
+      <button id="ds-search-go" class="btn btn-primary" type="button">Search</button>
+      <button id="ds-reset" class="btn btn-secondary" type="button">Clear</button>
+    </div>
+    <div id="ds-results" aria-live="polite"></div>
+  </section>
+  <section id="ds-open" hidden></section>
+  <section id="ds-entry" hidden></section>
+  <dialog id="ds-popup" class="shelf" aria-labelledby="ds-title" data-enter-managed data-am-exempt>
+    <header class="sh-bar"><h2 id="ds-title"></h2><button class="btn btn-ghost" id="ds-close" type="button" aria-label="Close">✕</button></header>
+    <div id="ds-dialog-body" class="sh-body"></div>
+    <p role="alert" id="ds-error" hidden></p>
+    <footer class="sh-row"><button class="btn btn-secondary" type="button" id="ds-cancel">Cancel</button>
+      <button class="btn btn-primary" id="ds-confirm" type="button">Confirm</button>
+    </footer>
+  </dialog>
+</section>

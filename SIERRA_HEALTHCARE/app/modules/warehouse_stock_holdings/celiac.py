@@ -7,6 +7,7 @@ All mutating callers share the existing Healthcare transaction and receipt locks
 from collections import defaultdict
 from math import ceil
 
+from ..transfer_out.stock_labels import FLAVOUR_ON, STOCK_NAME, STOCK_CODE, ItemFlavour
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import joinedload, lazyload
 from apex_runtime.sql_cte import materialized_cte
@@ -65,7 +66,7 @@ def pool_positions_statement(*, item_id=None, warehouse_id=None, position_ids=No
     stmt = (select(Position.id.label('holding_position_id'), Line.id.label('holding_line_id'),
         Holding.id.label('holding_id'), Holding.display_reference.label('holding_reference'),
         Position.inventory_receipt_id.label('inventory_id'), Position.inventory_allocation_id.label('allocation_id'),
-        Position.location_id, Holding.warehouse_id, Item.id.label('item_id'), Item.item_code, Item.item_name,
+        Position.location_id, Holding.warehouse_id, Item.id.label('item_id'), STOCK_CODE, STOCK_NAME,
         Item.nupco_code, Item.item_type, InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
         Warehouse.warehouse_code, Location.rack, Location.level, Location.location_kind, Location.aisle_name,
         Position.allocated_qty.label('held_qty'), func.coalesce(claims.c.quantity, 0).label('pending_qty'),
@@ -74,6 +75,7 @@ def pool_positions_statement(*, item_id=None, warehouse_id=None, position_ids=No
         .join(Holding, Holding.id == Line.holding_id)
         .join(InventoryReceiptLocation, InventoryReceiptLocation.id == Position.inventory_allocation_id)
         .join(InventoryReceipt, InventoryReceipt.id == Position.inventory_receipt_id)
+        .outerjoin(ItemFlavour, FLAVOUR_ON)
         .join(Item, Item.id == Line.item_id).join(Location, Location.id == Position.location_id)
         .join(Warehouse, Warehouse.id == Holding.warehouse_id)
         .join(balances, balances.c.allocation_id == Position.inventory_allocation_id)

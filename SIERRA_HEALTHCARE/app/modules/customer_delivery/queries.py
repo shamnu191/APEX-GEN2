@@ -1,6 +1,8 @@
 """Bounded canonical coverage projections shared by every delivery entry point."""
 from collections import defaultdict
 from SIERRA_HEALTHCARE.app.modules.delivery_notes.po_links import active_predicate as active_po_link
+from ..transfer_out.stock_labels import FLAVOUR_ON, STOCK_NAME, STOCK_CODE, ItemFlavour
+from ..items.flavours import stock_code, stock_name
 from sqlalchemy import select, func, case, literal, union_all, and_, or_
 from sqlalchemy.orm import aliased, joinedload
 from SIERRA_HEALTHCARE.app.extensions import db
@@ -586,14 +588,14 @@ def note_physical_rows(user,note_ids):
             DeliveryReconciliationPhysical.reconciliation_id.in_(active_reconciliation_ids()))\
         .group_by(DeliveryReconciliationPhysical.delivery_physical_id).subquery('note_physical_assigned')
     q=select(physical,DeliveryPhysical.physical_ref,DeliveryArrangement.method,DeliveryArrangement.id.label('arrangement_id'),
-        DeliveryNote.note_ref,TransferOut.transfer_ref,TransferOut.transfer_date,Item.item_name,Item.item_code,Item.nupco_code,
+        DeliveryNote.note_ref,TransferOut.transfer_ref,TransferOut.transfer_date,STOCK_NAME,STOCK_CODE,Item.nupco_code,
         InventoryReceipt.batch,InventoryReceipt.mfg_date,InventoryReceipt.exp_date,TransferOutLine.location_id,
         func.coalesce(used.c.qty,0).label('assigned_qty'),func.greatest(0,physical.c.net_qty-func.coalesce(used.c.qty,0)).label('available_qty'))\
         .join(DeliveryPhysical,DeliveryPhysical.id==physical.c.physical_id).join(DeliveryShipment,DeliveryShipment.id==DeliveryPhysical.shipment_id)\
         .join(DeliveryArrangement,DeliveryArrangement.id==DeliveryShipment.arrangement_id)\
         .join(DeliveryNote,DeliveryNote.id==physical.c.delivery_note_id).join(TransferOut,TransferOut.id==physical.c.transfer_out_id)\
         .join(TransferOutLine,TransferOutLine.id==physical.c.transfer_out_line_id).join(Item,Item.id==physical.c.item_id)\
-        .join(InventoryReceipt,InventoryReceipt.id==TransferOutLine.inventory_receipt_id)\
+        .join(InventoryReceipt,InventoryReceipt.id==TransferOutLine.inventory_receipt_id).outerjoin(ItemFlavour,FLAVOUR_ON)\
         .outerjoin(used,used.c.delivery_physical_id==physical.c.physical_id).where(physical.c.delivery_note_id.in_(ids)).order_by(physical.c.physical_id)
     result=[]
     for row in db.session.execute(q).mappings():
@@ -808,7 +810,7 @@ def invoice_delivery_details(user,invoice_id,*,loaded=None,coverage_by_line=None
         transfer_line_ids.add(raw['transfer_out_line_id'])
         if raw['delivery_note_id']:note_ids.add(raw['delivery_note_id'])
     transfer_lines={row.id:row for row in db.session.scalars(select(TransferOutLine).where(TransferOutLine.id.in_(transfer_line_ids))
-        .options(joinedload(TransferOutLine.item),joinedload(TransferOutLine.location).joinedload(Location.warehouse)))} if transfer_line_ids else {}
+        .options(joinedload(TransferOutLine.inventory_receipt),joinedload(TransferOutLine.item),joinedload(TransferOutLine.location).joinedload(Location.warehouse)))} if transfer_line_ids else {}
     notes=dict(db.session.execute(select(DeliveryNote.id,DeliveryNote.note_ref).where(DeliveryNote.id.in_(note_ids))).all()) if note_ids else {}
     items={row.id:row for row in db.session.execute(select(Item.id,Item.item_name,Item.item_code).where(Item.id.in_({line.item_id for line in lines})))}
     returns_by_line=defaultdict(list)
@@ -846,7 +848,7 @@ def invoice_delivery_details(user,invoice_id,*,loaded=None,coverage_by_line=None
         for raw in physical_by_shipment[shipment.id]:
             transfer_line=transfer_lines[raw['transfer_out_line_id']];item=transfer_line.item
             note_id=raw['delivery_note_id']
-            itemrow={'physical_id':str(raw['physical_id']),'physical_ref':raw['physical_ref'],'item_id':str(item.id),'item_name':item.item_name,'item_code':item.item_code,
+            itemrow={'physical_id':str(raw['physical_id']),'physical_ref':raw['physical_ref'],'item_id':str(item.id),'item_name':stock_name(item,transfer_line.inventory_receipt.flavour),'item_code':stock_code(item,transfer_line.inventory_receipt.flavour),
                 'batch':transfer_line.batch,'mfg_date':transfer_line.mfg_date.isoformat() if transfer_line.mfg_date else None,
                 'exp_date':transfer_line.exp_date.isoformat() if transfer_line.exp_date else None,'location':location_display_name(transfer_line.location),
                 'physical_qty':str(raw['physical_qty']),'returned_qty':str(raw['physical_qty']-raw['net_qty']),'net_physical_qty':str(raw['net_qty']),

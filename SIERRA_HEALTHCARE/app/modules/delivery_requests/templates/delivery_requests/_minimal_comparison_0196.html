@@ -32,7 +32,7 @@
   <details class="drq-batch-details" data-comparison-batches>
     <summary>View Batches ({{ proposed.batch_details|length }})</summary>
     <div class="drq-batch-cards" aria-label="Selected batches for {{ proposed.item.item_name if proposed.item else 'proposed item' }}">
-      {% for batch in proposed.batch_details %}<div class="drq-batch-card"><strong>{{ batch.batch }}</strong><dl class="drq-batch-facts"><div><dt>MFG</dt><dd>{{ batch.mfg_date|business_date if batch.mfg_date else '—' }}</dd></div><div><dt>EXP</dt><dd>{{ batch.exp_date|business_date if batch.exp_date else '—' }}</dd></div><div><dt>Selected Quantity</dt><dd>{{ '{:,}'.format(batch.selected_qty) }}</dd></div>{% if not requester_view %}<div><dt>Warehouse</dt><dd>{{ batch.warehouse|default('—') }}</dd></div><div><dt>Location</dt><dd>{{ batch.location or '—' }}</dd></div>{% endif %}</dl></div>{% endfor %}
+      {% for batch in proposed.batch_details %}<div class="drq-batch-card"><strong>{{ batch.batch }}{% if batch.flavour %} · {{ batch.flavour }} · {{ batch.item_code }}{% endif %}</strong><dl class="drq-batch-facts"><div><dt>MFG</dt><dd>{{ batch.mfg_date|business_date if batch.mfg_date else '—' }}</dd></div><div><dt>EXP</dt><dd>{{ batch.exp_date|business_date if batch.exp_date else '—' }}</dd></div><div><dt>Selected Quantity</dt><dd>{{ '{:,}'.format(batch.selected_qty) }}</dd></div>{% if not requester_view %}<div><dt>Warehouse</dt><dd>{{ batch.warehouse|default('—') }}</dd></div><div><dt>Location</dt><dd>{{ batch.location or '—' }}</dd></div>{% endif %}</dl></div>{% endfor %}
     </div>
   </details>
   {% elif proposed and proposed.suggestion_only %}<small class="cell-secondary">No allocated batches</small>{% else %}<span class="cell-secondary">—</span>{% endif %}

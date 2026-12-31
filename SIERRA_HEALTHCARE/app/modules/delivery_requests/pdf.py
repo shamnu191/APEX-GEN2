@@ -212,6 +212,11 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
                         'Requested Item','Requested','Original Stock','Covered Qty' if preparation else 'Proposed Coverage','Uncovered'],original_rows,
                         [79,167,58,69,74,72],styles,num_cols={2,3,4,5}))
     _add_section(story, 'Warehouse proposal and selected batch details', styles, min_height=100)
+    def batch_label(batch):
+        text = _clean(batch.get('batch'))
+        if batch.get('flavour'):
+            text += ' · ' + _clean(batch['flavour']) + ' · ' + _clean(batch['item_code'])
+        return text
     proposal_rows, batch_rows, public_batches = [], [], []
     for index, group in enumerate(comparisons,1):
         for item in group['items']:
@@ -227,7 +232,7 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
             if details:
                 public_batches.append((f'{index} · {code} — {name}', details))
                 for batch in details:
-                    batch_rows.append([f'{index} · {code}',_clean(batch.get('batch')),_date(batch.get('mfg_date')),
+                    batch_rows.append([f'{index} · {code}',batch_label(batch),_date(batch.get('mfg_date')),
                         _date(batch.get('exp_date')),_clean(batch.get('location')),_qty(batch.get('selected_qty'))])
             elif item.get('suggestion_only'):
                 batch_rows.append([f'{index} · {code}','Not Allocated','—','—','No Batch Selected','—'])
@@ -239,7 +244,7 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
     if preparation:
         for label, details in public_batches:
             _add_section(story, label, styles, min_height=90)
-            rows = [[_clean(b.get('batch')), _date(b.get('mfg_date')), _date(b.get('exp_date')),
+            rows = [[batch_label(b), _date(b.get('mfg_date')), _date(b.get('exp_date')),
                      '\n'.join(dict.fromkeys((_clean(b.get('warehouse')), _clean(b.get('location'))))),
                      _qty(b.get('selected_qty'))] for b in details]
             rows.append(['Total Selected Quantity', '', '', '', _qty(sum(int(b['selected_qty']) for b in details))])
@@ -251,7 +256,7 @@ def render_delivery_response_pdf(*, request_ref, po_ref, requester, request_date
     else:
         for label, details in public_batches:
             _add_section(story, label, styles, min_height=90)
-            rows = [[_clean(b.get('batch')), _date(b.get('mfg_date')),
+            rows = [[batch_label(b), _date(b.get('mfg_date')),
                      _date(b.get('exp_date')), _qty(b.get('selected_qty'))] for b in details]
             rows.append(['Total Selected Quantity', '', '', _qty(sum(int(b['selected_qty']) for b in details))])
             story.append(_table(['Batch Number', 'MFG', 'EXP', 'Quantity'], rows,

@@ -4245,3 +4245,18 @@ body.module-inventory .inventory-table th:nth-child(13){width:8%!important;min-w
 .pagination-row.pagination-with-boundaries .pagination-numbers{flex:0 0 auto;flex-wrap:nowrap}
 .pagination-row.pagination-with-boundaries .pagination-nav,
 .pagination-row.pagination-with-boundaries .pagination-page{flex:0 0 auto}
+
+/* Receipt flavour choices stay reachable on narrow screens. */
+#warehouseReceiptModal .warehouse-receipt-item-cell [data-wr-flavour],
+#localFactoryReceiving [data-lr-flavour] {
+  display:block;width:100%;max-width:100%;min-width:0;min-height:34px;
+  margin-block:5px;padding-inline:7px;border:1px solid var(--line);
+  border-radius:8px;background:var(--surface);color:var(--text);text-overflow:ellipsis
+}
+#warehouseReceiptModal [data-wr-flavour][aria-invalid="true"]{border-color:var(--danger,#bf4b55)}
+@media (max-width:680px) {
+  #warehouseReceiptModal .warehouse-batch-receipt-table:has([data-wr-flavour]) :is(th,td):last-child {
+    position:static!important;box-shadow:none!important
+  }
+  #warehouseReceiptModal [data-wr-flavour],#localFactoryReceiving [data-lr-flavour] {min-height:42px;font-size:16px}
+}

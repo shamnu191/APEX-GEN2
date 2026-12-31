@@ -1,7 +1,6 @@
-"""Reviewed decreases from authoritative Healthcare positions, in one transaction."""
+"""Healthcare authorization, live positions and pre-0398 sample decisions."""
 from decimal import Decimal
 from hmac import compare_digest
-from uuid import UUID
 
 from flask import abort
 from sqlalchemy import and_, false, func, or_, select, text
@@ -43,6 +42,9 @@ def scope(user):
     if not grants(user)['view']:
         return false()
     condition = Record.item_id.in_(select(Item.id).where(stock.item_scope(user)).correlate(None))
+    if getattr(user,'warehouse_ids',None) is not None:
+        condition = and_(condition, ~select(Line.id).where(Line.request_id==Record.id,
+            Line.warehouse_id.not_in(user.warehouse_ids)).correlate(Record).exists())
     if not user.is_admin:
         condition = and_(condition, or_(Record.requested_by == user.id, Record.approver_id == user.id))
     return condition
@@ -105,6 +107,8 @@ def positions(user, item_id, receipt_ids=None, *, lock=False):
         .order_by(Receipt.exp_date.asc().nulls_last(), Receipt.batch, Receipt.mfg_date.asc().nulls_last(),
                   Receipt.id, Location.id, Position.id)
         .options(lazyload('*')).execution_options(populate_existing=True))
+    if getattr(user,'warehouse_ids',None) is not None:
+        query = query.where(Warehouse.id.in_(user.warehouse_ids))
     if receipt_ids is not None:
         query = query.where(Receipt.id.in_(receipt_ids))
     if lock:
@@ -135,63 +139,6 @@ def field(data, name, title, *, required=False, limit=2000):
     if required and not value.strip():
         raise Invalid(f'Enter {title}.')
     return value.strip() or None
-
-
-def normalize(data):
-    kind = data.get('kind')
-    if kind not in ('DAMAGE', 'SAMPLES'):
-        raise Invalid('Choose Damage or Samples.')
-    try:
-        token = str(UUID(str(data.get('token'))))
-    except ValueError:
-        raise Invalid('Start a new record to confirm this transaction.') from None
-    params = dict(kind=kind, request_token=token, item_id=identifier(data.get('item')),
-        remarks=field(data, 'remarks', 'Remarks', required=kind == 'SAMPLES'))
-    if data.get('qty') is not None:
-        raise Invalid('Select a batch and enter the quantity at each location.')
-    if kind == 'DAMAGE':
-        params['serial_number'] = field(data, 'serial_number', 'Destruction Form Serial Number', required=True, limit=120)
-        if data.get('approver_id'):
-            raise Invalid('Damage does not require approval.')
-    else:
-        if data.get('serial_number'):
-            raise Invalid('Samples do not require a destruction form.')
-        params['approver_id'] = identifier(data.get('approver_id'))
-    rid = identifier(data.get('receipt'))
-    changes = {}
-    for entry in data.get('changes', []):
-        if not isinstance(entry, dict):
-            raise Invalid('Invalid location.')
-        pid = identifier(entry.get('position'))
-        if pid in changes or entry.get('direction', 'DECREASE') != 'DECREASE':
-            raise Invalid(f'Position #{pid} may have only one decrease.')
-        try:
-            changes[pid] = whole(entry.get('quantity'))
-        except Invalid as exc:
-            raise Invalid(f'Position #{pid} · {exc}') from exc
-    if not changes or sum(changes.values()) > stock.MAX_ID:
-        raise Invalid('Enter a positive quantity at one or more locations within the supported range.')
-    params['qty'] = sum(changes.values())
-    return params, rid, changes
-
-
-def split(user, item, rid, changes, *, lock=False):
-    # Never redistribute a shortfall to a different position. A receipt is
-    # the immutable batch identity, even when two receipts share a batch label.
-    candidates = positions(user, item.id, [rid], lock=lock)
-    missing = changes.keys() - candidates.keys()
-    if missing:
-        raise Invalid(f'Position #{min(missing)} is unavailable for this batch. Review the selected locations.')
-    plan = []
-    for pid, row in candidates.items():
-        if pid not in changes:
-            continue
-        try:
-            after = int(stock.end_balance(row, 'DECREASE', Decimal(changes[pid])))
-        except Invalid as exc:
-            raise Invalid(f"{row['location'].display_name} · Position #{pid} · Available {row['available']:,}. {exc}") from exc
-        plan.append(dict(row, change=changes[pid], after=after))
-    return plan
 
 
 def review(user, record, *, lock=False):
@@ -268,58 +215,8 @@ def audit(user, record):
 
 
 def prepare(user, data, *, confirm=False):
-    params, rid, changes = normalize(data)
-    digest = fingerprint(user.id, params, rid, changes)
-    if confirm:
-        db.session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended('issue:' + params['request_token'], 0))))
-        previous = db.session.scalar(select(Record).where(Record.requested_by == user.id,
-            Record.request_token == params['request_token'], scope(user)))
-        if previous:
-            if previous.digest != digest:
-                raise Invalid('A different record has already been saved with this token.')
-            return previous
-    item = item_for(user, params['item_id'])
-    authorized(user, item, lock=confirm)
-    approver = None
-    immediate = params['kind'] == 'DAMAGE'
-    if not immediate:
-        selector = editors(item).where(User.id != user.id, User.id == params['approver_id'])
-        if confirm:
-            selector = selector.with_for_update(read=True, of=User)
-        approver = db.session.execute(selector).first()
-        if not approver:
-            raise Invalid('Choose another active user authorized to approve this item.')
-    plan = split(user, item, rid, changes, lock=confirm)
-    signature = fingerprint(digest, [(row['position_id'], row['snapshot'], row['change']) for row in plan])
-    if not confirm:
-        return dict(item=item, params=params, receipt_id=rid, plan=plan, approver=approver, review=signature)
-    if not compare_digest(str(data.get('review', '')).encode(), signature.encode()):
-        raise Invalid('The stock split or entry changed. Review the current split before confirming.')
-    if immediate:
-        from ..warehouse_receipts import evidence
-        try:
-            proof = evidence.claim('issue',item.id,user.id,data.get('evidence_id'),data,True)
-        except evidence.Invalid as exc:
-            raise Invalid(str(exc)) from exc
-    now = utcnow()
-    record = Record(**params, digest=digest, uom=plan[0]['unit'], requested_by=user.id,
-        status='POSTED' if immediate else 'PENDING', created_at=now, decided_by=user.id if immediate else None,
-        decided_at=now if immediate else None)
-    for row in plan:
-        record.lines.append(Line(receipt_id=row['receipt'].id, batch=row['receipt'].batch,
-            position_id=row['position_id'], warehouse_id=row['warehouse'].id, location_id=row['location'].id,
-            before_qty=row['before'], available_qty=row['available'], change_qty=row['change'], snapshot=row['snapshot']))
-    # A damage confirmation must match exactly what was reviewed. Sample
-    # submission is a proposal and never reserves stock.
-    authorized(user, item)
-    record.reference = next_serial_reference('DMG' if immediate else 'SMP', pad=7)
-    db.session.add(record)
-    db.session.flush()
-    if immediate:
-        post(user, record, {'rows': {row['position_id']: row for row in plan}})
-        evidence.link(proof,issue=record.id)
-    audit(user, record)
-    return record
+    # Retain the old call signature so a stale evidence request fails closed.
+    raise Invalid('Reopen Damage and Samples and choose New Record.')
 
 
 def decide(user, record_id, decision, token):

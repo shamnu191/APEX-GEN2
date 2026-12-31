@@ -152,10 +152,10 @@ def _physical_positions(session, *, item_ids=None):
         receipt, allocation, item, location, warehouse = row[:5]
         values = row._mapping
         raw = int(values["raw_remaining_qty"] or 0)
-        commitment = int(values["allocated_qty"] or 0) + int(values["warehouse_held_qty"] or 0)
+        commitment = int(values["allocated_qty"] or 0) + int(values["warehouse_held_qty"] or 0) + int(values["set_aside_qty"] or 0)
         if commitment > 0:
             blockers.append(_block("physical_stock_commitment", receipt.inventory_ref,
-                "This exact physical source still backs an active Booking, Warehouse response or Holding. Resolve its owning workflow before inventory-only reset.",
+                "This exact physical source still backs an active Booking, Warehouse response, Holding, damage or samples. Resolve its owning workflow before inventory-only reset.",
                 item=item.item_code, batch=receipt.batch, quantity=commitment, status="ACTIVE", source_id=allocation.id))
         if raw < 0:
             blockers.append(_block("ledger_inconsistency", receipt.inventory_ref, "The canonical physical balance is negative; reconcile this source before reset.", item=item.item_code, batch=receipt.batch, quantity=raw, source_id=allocation.id))
@@ -163,7 +163,7 @@ def _physical_positions(session, *, item_ids=None):
             blockers.append(_block("closed_source_inconsistency", receipt.inventory_ref, "A previously retired source has a nonzero physical ledger balance. Administrative reconciliation is required.", item=item.item_code, batch=receipt.batch, quantity=raw, source_id=allocation.id))
         if raw <= 0:
             continue
-        held = int(values["on_hold_qty"] or 0) + int(values["warehouse_held_qty"] or 0)
+        held = int(values["on_hold_qty"] or 0) + int(values["warehouse_held_qty"] or 0) + int(values["set_aside_qty"] or 0)
         positions.append({
             "source_kind": "ALLOCATION", "inventory_receipt_id": int(receipt.id), "inventory_ref": receipt.inventory_ref,
             "allocation_id": int(allocation.id), "inbound_line_id": None, "item_id": int(item.id), "item_code": item.item_code,

@@ -49,8 +49,18 @@ def incoming_shipment_statement(search='', *, status=''):
             or_(IncomingShipmentLine.source_po_reference.ilike(pattern),
                 IncomingShipmentLine.source_snapshot['code'].astext.ilike(pattern),
                 IncomingShipmentLine.source_snapshot['name'].astext.ilike(pattern))))
+        from ..inventory.models import InventoryReceipt
+        from ..items.models import ItemFlavour
+        flavour_match = exists(select(1).select_from(IncomingShipmentLine)
+            .join(IncomingShipmentBatch, IncomingShipmentBatch.line_id == IncomingShipmentLine.id)
+            .join(WarehouseReceipt, WarehouseReceipt.incoming_batch_id == IncomingShipmentBatch.id)
+            .join(InventoryReceipt, InventoryReceipt.id == WarehouseReceipt.inventory_receipt_id)
+            .join(ItemFlavour, ItemFlavour.id == InventoryReceipt.flavour_id)
+            .where(IncomingShipmentLine.handover_id == IncomingShipment.id,
+                   or_(ItemFlavour.code.ilike(pattern), ItemFlavour.name.ilike(pattern))))
         stmt = stmt.where(or_(IncomingShipment.source_reference.ilike(pattern),
-            IncomingShipment.dispatch_reference.ilike(pattern), IncomingShipment.bl_number.ilike(pattern), line_match))
+            IncomingShipment.dispatch_reference.ilike(pattern), IncomingShipment.bl_number.ilike(pattern),
+            line_match, flavour_match))
     return stmt
 
 
@@ -236,12 +246,16 @@ def receiving_export_rows(search, status):
                     accepted_qty=line.good, accounted_qty=line.received))
         if ids['intercompany']:
             cards = incoming_shipment_cards(ids['intercompany'])
-            lines = (select(IncomingShipmentLine, IncomingShipmentBatch, WarehouseReceipt)
+            from ..inventory.models import InventoryReceipt
+            from ..items.models import ItemFlavour
+            lines = (select(IncomingShipmentLine, IncomingShipmentBatch, WarehouseReceipt, ItemFlavour)
                 .outerjoin(IncomingShipmentBatch, IncomingShipmentBatch.line_id == IncomingShipmentLine.id)
                 .outerjoin(WarehouseReceipt, WarehouseReceipt.incoming_batch_id == IncomingShipmentBatch.id)
+                .outerjoin(InventoryReceipt, InventoryReceipt.id == WarehouseReceipt.inventory_receipt_id)
+                .outerjoin(ItemFlavour, ItemFlavour.id == InventoryReceipt.flavour_id)
                 .where(IncomingShipmentLine.handover_id.in_(ids['intercompany']))
                 .order_by(IncomingShipmentLine.id, IncomingShipmentBatch.id, WarehouseReceipt.id))
-            for line, batch, receipt in db.session.execute(lines):
+            for line, batch, receipt, flavour in db.session.execute(lines):
                 card = cards.get(line.handover_id)
                 if not card:
                     continue
@@ -249,7 +263,8 @@ def receiving_export_rows(search, status):
                 records['intercompany', line.handover_id].append(row(
                     po_ref=line.source_po_reference, dispatch_ref=card['dispatch_ref'],
                     shipment_ref=card['shipment_ref'], bl_number=card['bl_number'],
-                    item_name=item.get('name'), item_code=item.get('code'), nupco_code=item.get('nupco_code'),
+                    item_name=f"{item.get('name')} — {flavour.name}" if flavour else item.get('name'),
+                    item_code=flavour.code if flavour else item.get('code'), nupco_code=item.get('nupco_code'),
                     shipment_qty=batch.quantity if batch else line.quantity,
                     batch=batch.batch_number if batch else None, mfg_date=batch.mfg_date if batch else None,
                     exp_date=batch.exp_date if batch else None, receiving_status=card['receiving_status_label'],

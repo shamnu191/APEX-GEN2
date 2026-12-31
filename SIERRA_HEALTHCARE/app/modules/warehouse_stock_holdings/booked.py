@@ -11,6 +11,7 @@ from math import ceil
 from uuid import NAMESPACE_URL, uuid5
 
 from flask import url_for
+from ..transfer_out.stock_labels import FLAVOUR_ON, STOCK_NAME, STOCK_CODE, ItemFlavour
 from sqlalchemy import and_, func, literal, or_, select, union_all
 from sqlalchemy.orm import joinedload
 
@@ -102,7 +103,7 @@ def _stock_statement(user, kind, *, identity=None, warehouse_id=None):
             OperationsOrder.external_po_number.label('po_number'),
             func.coalesce(DeliveryRequest.hospital_name, OperationsOrderLine.facility_name,
                           OperationsOrderLine.hospital, OperationsOrderLine.delivery_location, '').label('customer'),
-            deadline.label('scheduled_date'), Item.id.label('item_id'), Item.item_name, Item.item_code,
+            deadline.label('scheduled_date'), Item.id.label('item_id'), STOCK_NAME, STOCK_CODE,
             Item.nupco_code, InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
             Location.warehouse_id)
             .select_from(BookingAllocation)
@@ -114,6 +115,7 @@ def _stock_statement(user, kind, *, identity=None, warehouse_id=None):
             .outerjoin(ASNBooking, ASNBooking.id == OperationsBookingHeader.id)
             .outerjoin(DeliveryRequest, DeliveryRequest.id == booking_request_id_expression())
             .join(InventoryReceipt, InventoryReceipt.id == BookingAllocation.inventory_receipt_id)
+            .outerjoin(ItemFlavour, FLAVOUR_ON)
             .join(InventoryReceiptLocation, InventoryReceiptLocation.id == BookingAllocation.inventory_allocation_id)
             .join(Location, Location.id == BookingAllocation.location_id)
             .join(Warehouse, Warehouse.id == Location.warehouse_id)
@@ -141,13 +143,14 @@ def _stock_statement(user, kind, *, identity=None, warehouse_id=None):
             literal(None).label('po_number'),
             func.coalesce(DeliveryRequest.hospital_name, DeliveryRequest.delivery_location, '').label('customer'),
             DeliveryRequestOffer.confirmed_delivery_to.label('scheduled_date'), Item.id.label('item_id'),
-            Item.item_name, Item.item_code, Item.nupco_code, InventoryReceipt.batch,
+            STOCK_NAME, STOCK_CODE, Item.nupco_code, InventoryReceipt.batch,
             InventoryReceipt.mfg_date, InventoryReceipt.exp_date, Location.warehouse_id)
             .select_from(OfferAllocation)
             .join(DeliveryRequestOfferLine, DeliveryRequestOfferLine.id == OfferAllocation.offer_line_id)
             .join(DeliveryRequestOffer, DeliveryRequestOffer.id == DeliveryRequestOfferLine.offer_id)
             .join(DeliveryRequest, DeliveryRequest.id == DeliveryRequestOffer.delivery_request_id)
             .join(InventoryReceipt, InventoryReceipt.id == OfferAllocation.inventory_receipt_id)
+            .outerjoin(ItemFlavour, FLAVOUR_ON)
             .join(InventoryReceiptLocation, InventoryReceiptLocation.id == OfferAllocation.inventory_allocation_id)
             .join(Location, Location.id == OfferAllocation.location_id)
             .join(Warehouse, Warehouse.id == Location.warehouse_id)

@@ -43,7 +43,7 @@ def _transfer(user, pk, lines=False):
     if lines:
         opts = selectinload(TransferOut.lines)
         stmt = stmt.options(opts.joinedload(TransferOutLine.location).joinedload(Location.warehouse),
-                            opts.joinedload(TransferOutLine.inventory_receipt), opts.joinedload(TransferOutLine.item))
+                            opts.joinedload(TransferOutLine.inventory_receipt).joinedload(InventoryReceipt.flavour), opts.joinedload(TransferOutLine.item))
     transfer = db.session.scalar(stmt)
     if not transfer:
         abort(404)
@@ -88,7 +88,8 @@ def owner(user, pk, lock=False):
 
 def _position(identity, receipt, item, location, batch, qty):
     return dict(position=str(identity), receipt=str(receipt.id), item=str(item.id),
-                location_id=str(location.id), code=item.item_code, name=item.item_name,
+                location_id=str(location.id), code=receipt.flavour.code if receipt.flavour else item.item_code,
+                name=f"{item.item_name} — {receipt.flavour.name}" if receipt.flavour else item.item_name,
                 location=location_display_name(location), batch=batch, qty=int(qty),
                 uom=label(receipt.stock_uom or item.stock_uom or 'H87'))
 
@@ -106,6 +107,7 @@ def _rows(stock, positions):
 def _positions(ids):
     return {p.id: p for p in db.session.scalars(select(Position).where(Position.id.in_(ids)).options(
         joinedload(Position.receipt).joinedload(InventoryReceipt.item),
+        joinedload(Position.receipt).joinedload(InventoryReceipt.flavour),
         joinedload(Position.location).joinedload(Location.warehouse)))}
 
 

@@ -27,6 +27,8 @@ def selected_batch_details(allocations):
         warehouse = getattr(location, 'warehouse', None) if location is not None else None
         records.append({
             'inventory_receipt_id': receipt_id,
+            'flavour': receipt.flavour.name if getattr(receipt, 'flavour', None) else '',
+            'item_code': receipt.flavour.code if getattr(receipt, 'flavour', None) else '',
             'inventory_allocation_id': source_id,
             'item_id': int(receipt.item_id),
             'location_id': location_id,

@@ -43,11 +43,21 @@
     return row;
   }
 
+  let flavourSequence = 0;
+  function flavourField(card) {
+    const template = document.getElementById('pendingFlavourTemplate');
+    if (!template || card.dataset.allocated==='1' || card.querySelector('.batch-flavour')) return;
+    const controls=template.content.cloneNode(true);
+    const field=controls.querySelector('select');
+    field.id='pendingFlavour-'+(card.dataset.batchId || 'draft-'+(++flavourSequence));
+    card.querySelector('.pending-batch-head').after(controls);
+  }
   function newBatchCard() {
     const card = document.createElement('article');
     card.className = 'pending-batch-card';
     card.dataset.fixed = '0'; card.dataset.allocated = '0';
     card.innerHTML = `<div class="pending-batch-head"><strong>New Batch</strong><button class="btn btn-ghost pending-remove-batch" type="button">Remove</button></div><div class="pending-batch-fields"><label><span>Batch Number *</span><input class="batch-code" type="text" maxlength="128"></label><label><span>Batch Quantity *</span><input class="batch-qty" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" data-no-wheel="1"></label><label><span>MFG *</span><input class="batch-mfg" type="date" max="${escapeHtml(page.dataset.mfgMax || '')}"></label><label><span>EXP *</span><input class="batch-exp" type="date" min="${escapeHtml(page.dataset.expMin || '')}"></label></div><div class="pending-location-area"><div class="pending-location-title"><span>Location Allocation</span><button class="btn btn-ghost add-batch-location" type="button">＋ Add Location</button></div><div class="pending-location-columns" aria-hidden="true"><span>Location *</span><span>Quantity *</span><span></span></div><div class="pending-location-rows"></div><div class="batch-location-counter"><span>Batch Remaining</span><strong class="batch-location-remaining">0</strong></div></div>`;
+    flavourField(card);
     batchBox.append(card);
     card.querySelectorAll('.batch-code,.batch-qty,.batch-mfg,.batch-exp').forEach(input => input.addEventListener('input', refresh));
     card.querySelector('.pending-remove-batch').addEventListener('click', () => { card.remove(); refresh(); });
@@ -99,9 +109,10 @@
         location_id: row.querySelector('.pending-location-id').value,
         quantity: row.querySelector('.pending-location-qty').value,
       })).filter(row => row.location_id || String(row.quantity || '').trim());
-      if (card.dataset.fixed === '1') return { batch_id: card.dataset.batchId, allocations };
+      const flavour_id=card.querySelector('.batch-flavour')?.value;
+      if (card.dataset.fixed === '1') return { batch_id: card.dataset.batchId, allocations, flavour_id };
       return {
-        batch: card.querySelector('.batch-code').value,
+        batch: card.querySelector('.batch-code').value, flavour_id,
         quantity: card.querySelector('.batch-qty').value,
         mfg_date: card.querySelector('.batch-mfg').value,
         exp_date: card.querySelector('.batch-exp').value,
@@ -113,6 +124,8 @@
     if (!warehouseFilter?.value) return 'Select a Warehouse.';
     const cards = [...batchBox.querySelectorAll('.pending-batch-card')];
     if (!cards.length) return 'Add at least one Batch.';
+    const missing=cards.findIndex(card=>card.querySelector('.batch-flavour')?.value==='');
+    if(missing!==-1)return 'Choose a flavour for batch '+(missing+1)+'.';
     const batchTotal = placementMode ? cards.reduce((sum, card) => sum + locationTotal(card), 0)
       : cards.reduce((sum, card) => sum + batchQty(card), 0);
     if (placementMode && (batchTotal <= 0 || batchTotal > goodQty)) return `Place a positive quantity not exceeding ${money(goodQty)} available units.`;
@@ -171,6 +184,7 @@
 
   addBatch?.addEventListener('click', newBatchCard);
   [...batchBox.querySelectorAll('.pending-batch-card')].forEach(card => {
+    flavourField(card);
     card.querySelector('.add-batch-location')?.addEventListener('click', () => { locationRow(card); refresh(); });
     if (card.dataset.allocated !== '1' && !card.querySelector('.pending-location-row')) locationRow(card);
   });

@@ -1,4 +1,5 @@
 """Pre-aggregated Holding balances. Never join raw reservation ledgers together."""
+from ..transfer_out.stock_labels import FLAVOUR_ON, STOCK_NAME, STOCK_CODE, ItemFlavour
 from sqlalchemy import case, func, select
 from SIERRA_HEALTHCARE.app.extensions import db
 from .models import (
@@ -166,8 +167,9 @@ def reconciliation_history(holding_ids, *, item_id=None, session=None):
     session = session if session is not None else db.session
     origin = aliased(Location)
     destination = aliased(Location)
-    stmt = (select(StockActivity, Item.item_code, InventoryReceipt.batch, origin, destination, User.username)
+    stmt = (select(StockActivity, STOCK_CODE, InventoryReceipt.batch, origin, destination, User.username)
         .join(InventoryReceipt, InventoryReceipt.id == StockActivity.inventory_receipt_id)
+        .outerjoin(ItemFlavour, FLAVOUR_ON)
         .join(Item, Item.id == StockActivity.item_id)
         .join(origin, origin.id == StockActivity.from_location_id)
         .join(destination, destination.id == StockActivity.to_location_id)

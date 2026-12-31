@@ -1,3 +1,9 @@
+# APEX GEN2 0398 · Damage, samples and item flavours
+
+Read the [0398 operating guide and verification notes](docs/RELEASE_0398.md). The existing paired PRE_DEPLOY job applies three Healthcare revisions. Keep the current DigitalOcean App Spec. Let older instances drain before using the new shelf and flavour actions. Check Damage Proof and Destruction Form in Document Storage Settings before marking or clearing damage.
+
+## Earlier releases
+
 # APEX GEN2 0397 · Full ASN request downloads and panel resizing
 
 See the [0397 guide and verification results](docs/RELEASE_0397.md). Keep the existing DigitalOcean App Spec and paired PRE_DEPLOY job. Healthcare adds one compatible revision. Life retains its current schema.

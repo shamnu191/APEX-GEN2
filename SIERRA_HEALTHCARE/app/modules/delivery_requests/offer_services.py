@@ -1352,7 +1352,7 @@ def _convert_offer_to_booking(*, request_row: DeliveryRequest, offer: DeliveryRe
 
     held_balance = inventory_location_balance_subquery("dr_accept_locked_balances")
     for balance in db.session.execute(select(held_balance).where(held_balance.c.allocation_id.in_(source_ids))):
-        if int(balance.raw_remaining_qty) < int(balance.allocated_qty) + int(balance.warehouse_held_qty):
+        if int(balance.raw_remaining_qty) < int(balance.allocated_qty) + int(balance.warehouse_held_qty) + int(balance.unavailable_shelf_qty):
             raise DeliveryRequestOfferError("An exact stock source is overcommitted. Request a Warehouse revision; no booking was created.")
 
     order_ids = {int(entries[entry_id].operations_order_id) for entry_id in entry_ids}

@@ -52,7 +52,7 @@ def customer_holding_context(user, holding_id, holding_scope='warehouse', lock=F
         try:ensure_receipt_eligible(receipt,location,today=business_today(),error_type=HoldingError)
         except HoldingError:continue
         stock.append({'allocation_id':str(aid),'inventory_id':str(receipt.id),'item_id':str(receipt.item_id),
-            'item_name':receipt.item.item_name,'item_code':receipt.item.item_code,'nupco_code':receipt.item.nupco_code or '',
+            'item_name':receipt.stock_name,'item_code':receipt.stock_code,'flavour':receipt.flavour.name if receipt.flavour else None,'nupco_code':receipt.item.nupco_code or '',
             'batch':receipt.batch,'mfg_date':receipt.mfg_date.isoformat() if receipt.mfg_date else None,
             'exp_date':receipt.exp_date.isoformat() if receipt.exp_date else None,
             'warehouse_id':str(location.warehouse_id),'warehouse':location.warehouse.warehouse_code,

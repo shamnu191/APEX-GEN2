@@ -1345,7 +1345,7 @@
         rows.forEach(row=>{
           row={...row,inventory_allocation_id:row.allocation_id_exact||String(row.inventory_allocation_id),inventory_receipt_id:row.receipt_id_exact||String(row.inventory_receipt_id),location_id:locationId,location_label:data.location?.label||''};
           const tr=document.createElement('tr');tr.id=`warehouse-batch-${locationId}-${row.inventory_allocation_id}`;tr.dataset.inventoryAllocationId=row.inventory_allocation_id;tr.dataset.inventoryReceiptId=row.inventory_receipt_id;
-          tr.innerHTML=`<td title="${escapeHtml(row.batch||'—')}">${escapeHtml(row.batch||'—')}</td><td>${batchDate(row.mfg_iso)}</td><td>${batchDate(row.exp_iso)}</td><td>${qty(row.remaining_qty)}</td>`;
+          tr.innerHTML=`<td title="${escapeHtml(row.batch||'—')}">${escapeHtml(row.batch||'—')}${row.flavour?'<br><small>'+escapeHtml(row.item_name+' · '+row.item_code)+'</small>':''}</td><td>${batchDate(row.mfg_iso)}</td><td>${batchDate(row.exp_iso)}</td><td>${qty(row.remaining_qty)}</td>`;
           if(canRelocate){tr.className='is-stock-selectable';tr.tabIndex=0;tr.setAttribute('role','button');tr.setAttribute('aria-label',`Select batch ${row.batch||'—'}, ${qty(row.remaining_qty)} ${row.stock_uom||'PCS'} for relocation`);tr.onclick=()=>setSelectedStock(row);tr.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();setSelectedStock(row);}};}
           batchRows.append(tr);
         });
@@ -2149,7 +2149,7 @@
     const renderClassifications = values => {
       const holder = byId('warehouseStockClassifications'); holder.replaceChildren();
       const total = BigInt(String(values.remaining_qty ?? values.physical_qty ?? values.current_stock_qty ?? 0));
-      const labels = [['available_qty','Available'],['booking_allocated_qty','Booked'],['on_hold_qty','Sales On Hold'],['warehouse_held_qty','Held Stock'],['direct_allocated_qty','Allocated Stock'],['expired_qty','Expired Stock']];
+      const labels = [['available_qty','Available'],['booking_allocated_qty','Booked'],['on_hold_qty','Sales On Hold'],['warehouse_held_qty','Held Stock'],['damage_qty','Damage'],['sample_qty','Samples'],['direct_allocated_qty','Allocated Stock'],['expired_qty','Expired Stock']];
       labels.forEach(([key,label]) => {
         if (values[key] == null) return;
         const value = BigInt(String(values[key] || 0)), percent = total > 0n ? Number((value * 10000n) / total) / 100 : 0;

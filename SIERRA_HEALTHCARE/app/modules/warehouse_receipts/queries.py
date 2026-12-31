@@ -9,7 +9,7 @@ from SIERRA_HEALTHCARE.app.core.workflow_actionability import filter_workflow_st
 from SIERRA_HEALTHCARE.app.core.models import User
 from SIERRA_HEALTHCARE.app.modules.damage_reports.models import WarehouseDamageReport
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceipt, InventoryReceiptLocation
-from SIERRA_HEALTHCARE.app.modules.items.models import Item
+from SIERRA_HEALTHCARE.app.modules.items.models import Item, ItemFlavour
 from SIERRA_HEALTHCARE.app.modules.locations.models import Location
 from SIERRA_HEALTHCARE.app.modules.procurement.models import PurchaseOrder, PurchaseOrderDispatch
 from ..shipments.queries import supplier_reference_match
@@ -94,11 +94,13 @@ def warehouse_receipt_queue_statement(search: str = "", *, status: str = "", inc
             select(1)
             .select_from(WarehouseReceipt)
             .outerjoin(InventoryReceipt, InventoryReceipt.id == WarehouseReceipt.inventory_receipt_id)
+            .outerjoin(ItemFlavour, ItemFlavour.id == InventoryReceipt.flavour_id)
             .outerjoin(WarehouseDamageReport, WarehouseDamageReport.warehouse_receipt_id == WarehouseReceipt.id)
             .where(
                 WarehouseReceipt.shipment_id == Shipment.id,
                 or_(
                     WarehouseReceipt.receipt_ref.ilike(pattern),
+                    ItemFlavour.code.ilike(pattern), ItemFlavour.name.ilike(pattern),
                     inventory_search(InventoryReceipt.inventory_ref, pattern),
                     WarehouseReceipt.batch.ilike(pattern),
                     WarehouseDamageReport.damage_ref.ilike(pattern),
@@ -204,9 +206,10 @@ def warehouse_receipt_export_statement(search: str = "", *, status: str = ""):
             Shipment.shipment_ref,
             Shipment.bl_number,
             Shipment.container_number,
-            Item.item_code,
+            func.coalesce(ItemFlavour.code, Item.item_code).label("item_code"),
             Item.nupco_code,
-            Item.item_name,
+            case((ItemFlavour.id.is_not(None), Item.item_name + " — " + ItemFlavour.name),
+                 else_=Item.item_name).label("item_name"),
             func.coalesce(ShipmentLine.shipped_qty, Shipment.shipped_qty).label("shipment_qty"),
             WarehouseReceipt.accepted_qty,
             (WarehouseReceipt.received_qty - WarehouseReceipt.accepted_qty - WarehouseReceipt.missing_qty).label("damage_qty"),
@@ -236,6 +239,7 @@ def warehouse_receipt_export_statement(search: str = "", *, status: str = ""):
         .outerjoin(PurchaseOrder, PurchaseOrder.id == func.coalesce(ShipmentLine.purchase_order_id, Shipment.purchase_order_id))
         .outerjoin(Item, Item.id == func.coalesce(ShipmentLine.item_id, Shipment.item_id))
         .outerjoin(InventoryReceipt, InventoryReceipt.id == WarehouseReceipt.inventory_receipt_id)
+        .outerjoin(ItemFlavour, ItemFlavour.id == InventoryReceipt.flavour_id)
         .outerjoin(WarehouseDamageReport, WarehouseDamageReport.warehouse_receipt_id == WarehouseReceipt.id)
         .outerjoin(User, User.id == WarehouseReceipt.created_by)
         .outerjoin(locations, locations.c.inventory_receipt_id == InventoryReceipt.id)
@@ -247,6 +251,7 @@ def warehouse_receipt_export_statement(search: str = "", *, status: str = ""):
         identifier_prefix = q.casefold() + "%"
         stmt = stmt.where(or_(
             WarehouseReceipt.receipt_ref.ilike(pattern),
+            ItemFlavour.code.ilike(pattern), ItemFlavour.name.ilike(pattern),
             WarehouseDamageReport.damage_ref.ilike(pattern),
             PurchaseOrder.po_ref.ilike(pattern), supplier_reference_match(pattern),
             PurchaseOrderDispatch.dispatch_ref.ilike(pattern),

@@ -66,7 +66,7 @@ PERMISSION_REGISTRY: tuple[PermissionDefinition, ...] = (
     PermissionDefinition("inventory", "Inventory", "WAREHOUSE"),
     PermissionDefinition("direct_stock_entry", "Direct Stock Entry", "WAREHOUSE"),
     PermissionDefinition("raw_material_request", "Raw Material Request", "WAREHOUSE"),
-    PermissionDefinition("damage_samples", "Damage and Samples", "WAREHOUSE", "Edit allows damage posting, sample requests and assigned sample decisions."),
+    PermissionDefinition("damage_samples", "Damage and Samples", "WAREHOUSE", "Edit allows shelf records, damage clearance, sample deliveries and reversals. Assigned reviews remain available for earlier requests."),
     PermissionDefinition("stock_adjustment", "Stock Adjustment", "WAREHOUSE"),
     PermissionDefinition("pending_allocation", "Pending Allocation", "WAREHOUSE"),
     PermissionDefinition("warehouse_stock_holdings", "Move to Holding Area", "WAREHOUSE"),
@@ -303,10 +303,13 @@ _policy("inventory.lookup_item_suppliers", get_edit=("direct_stock_entry", "inve
 _policy("inventory.lookup_picker_items", get_edit=("direct_stock_entry", "inventory"))
 _policy("raw.requests", view=("raw_material_request",), edit=("raw_material_request",))
 _policy("raw.detail", view=("raw_material_request",), edit=("raw_material_request",))
-for ep in ("damage_samples.index", "damage_samples.detail"):
+_policy("inventory.assign_flavour", get_edit=("inventory",), edit=("inventory",))
+for ep in ("shelf_items","shelf_batches","shelf_positions","shelf_staff","shelf_customers"):
+    _policy("damage_samples."+ep, get_edit=("damage_samples",))
+for ep in ("damage_samples.index", "damage_samples.detail", "damage_samples.shelf_list", "damage_samples.shelf_record"):
     _policy(ep, view=("damage_samples",))
 _policy("damage_samples.approvers", get_edit=("damage_samples",))
-for ep in ("damage_samples.damage_evidence", "damage_samples.preview", "damage_samples.submit", "damage_samples.decide"):
+for ep in ("damage_samples.proof_stage", "damage_samples.damage_evidence", "damage_samples.preview", "damage_samples.submit", "damage_samples.decide"):
     _policy(ep, edit=("damage_samples",))
 _policy("stock_adjustment.pending_review", get_edit=("stock_adjustment",))
 for ep in ("stock_adjustment.index", "stock_adjustment.detail", "stock_adjustment.export_excel"):

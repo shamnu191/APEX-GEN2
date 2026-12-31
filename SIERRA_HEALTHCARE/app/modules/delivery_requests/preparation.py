@@ -271,17 +271,17 @@ def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, searc
                 # eligibility. Group the matched items, never return their batches.
                 active = _active_source_statement(today=business_today(),
                     exclude_offer_id=retained_offer_edit_id(row), item_ids=item_scope).subquery()
-                results = select(active.c.item_id, active.c.item_name, active.c.item_code,
+                results = select(active.c.item_id, active.c.base_name.label("item_name"), active.c.base_code.label("item_code"),
                     active.c.nupco_code, func.sum(active.c.available_qty).label("available_qty"),
                     func.count().over().label("total_count")).group_by(active.c.item_id,
-                    active.c.item_name, active.c.item_code, active.c.nupco_code)
+                    active.c.base_name, active.c.base_code, active.c.nupco_code)
                 try:
                     page = max(1, min(MAX_BIGINT // 10, int(page or 1)))
                 except (ValueError, TypeError):
                     raise _error("The item search page is invalid.") from None
                 def get_page(number):
-                    return list(db.session.execute(results.order_by(active.c.item_name,
-                        active.c.item_code, active.c.item_id).limit(10).offset((number - 1) * 10)))
+                    return list(db.session.execute(results.order_by(active.c.base_name,
+                        active.c.base_code, active.c.item_id).limit(10).offset((number - 1) * 10)))
                 values = get_page(page)
                 if not values and page > 1:
                     page = 1
@@ -308,7 +308,7 @@ def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, searc
             text = str(search).strip()[:180].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             pattern = f"%{text}%"
             stmt = stmt.where(or_(*(column.ilike(pattern, escape="\\") for column in
-                (Item.item_name, Item.item_code, Item.nupco_code, InventoryReceipt.batch))))
+                (Item.item_name, Item.item_code, Item.nupco_code, InventoryReceipt.batch, stmt.selected_columns.item_name, stmt.selected_columns.item_code))))
         # Aggregate only warehouse identities; do not retrieve the inventory
         # register to populate one current stock-selection screen.
         warehouse_source = stmt.order_by(None).subquery("response_stock_warehouses")
@@ -338,7 +338,7 @@ def preparation_stock(request_id, actor, *, line_keys, method, po_id=None, searc
         result = []
         for value in values:
             result.append({"allocation_id": str(value["allocation_id"]), "inventory_id": str(value["inventory_id"]),
-                "item_id": str(value["item_id"]), "item_name": value["item_name"], "item_code": value["item_code"],
+                "item_id": str(value["item_id"]), "flavour":value.get("flavour"), "item_name": value["item_name"], "item_code": value["item_code"],
                 "nupco_code": value["nupco_code"] or "", "batch": value["batch"],
                 "mfg_date": value["mfg_date"].isoformat() if value["mfg_date"] else None,
                 "exp_date": value["exp_date"].isoformat() if value["exp_date"] else None,

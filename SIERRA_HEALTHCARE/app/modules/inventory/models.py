@@ -153,6 +153,17 @@ class InventoryReceipt(db.Model):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     inventory_ref: Mapped[str] = mapped_column(String(32), nullable=False)
+    flavour_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("item_flavours.id"), nullable=True)
+    flavour = relationship("ItemFlavour", foreign_keys=[flavour_id], lazy="selectin")
+
+    @property
+    def stock_name(self):
+        return f"{self.item.item_name} — {self.flavour.name}" if self.flavour_id else self.item.item_name
+
+    @property
+    def stock_code(self):
+        return self.flavour.code if self.flavour_id else self.item.item_code
+
     item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id", ondelete="RESTRICT"), nullable=False)
     batch: Mapped[str] = mapped_column(String(128), nullable=False)
     received_qty: Mapped[int] = mapped_column(BigInteger, nullable=False)

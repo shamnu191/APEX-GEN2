@@ -186,9 +186,9 @@ def _validate_physical_positions(holding, positions, allocations=None):
             or int(a.location.warehouse_id or 0) != int(holding.warehouse_id)):
             raise HoldingError("Holding position lineage is inconsistent. Admin review is required.")
     balances = inventory_location_balance_subquery("validate_physical_holding", allocation_ids=tuple(ids))
-    for b in db.session.execute(select(balances.c.raw_remaining_qty, balances.c.warehouse_held_qty,
+    for b in db.session.execute(select(balances.c.raw_remaining_qty, balances.c.warehouse_held_qty, balances.c.unavailable_shelf_qty,
             balances.c.allocated_qty).where(balances.c.allocation_id.in_(ids))):
-        if int(b.raw_remaining_qty or 0) < int(b.warehouse_held_qty or 0) + int(b.allocated_qty or 0):
+        if int(b.raw_remaining_qty or 0) < int(b.warehouse_held_qty or 0) + int(b.allocated_qty or 0) + int(b.unavailable_shelf_qty):
             raise HoldingError("Physical stock at the reserved location is below its commitments. Admin review is required.")
 
 

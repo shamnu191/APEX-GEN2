@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import OrderedDict
+from ..items.flavours import stock_code, stock_name
 from io import BytesIO
 from xml.sax.saxutils import escape
 
@@ -95,9 +96,9 @@ def _transferred_batch_rows(transfer) -> list[dict]:
         if receipt is not None and int(getattr(receipt, 'item_id')) != int(getattr(line, 'item_id')):
             raise ValueError('Transfer Out batch Item identity does not match the transferred Item.')
         rows.append({
-            'item_code': _text(getattr(item, 'item_code', None)),
+            'item_code': _text(stock_code(item, getattr(receipt, 'flavour', None)) if item else None),
             'nupco': _text(getattr(item, 'nupco_code', None)),
-            'item_name': _text(getattr(item, 'item_name', None)),
+            'item_name': _text(stock_name(item, getattr(receipt, 'flavour', None)) if item else None),
             'batch': _text(getattr(line, 'batch', None)),
             'mfg_date': _date_only(getattr(line, 'mfg_date', None)),
             'exp_date': _date_only(getattr(line, 'exp_date', None)),
@@ -144,8 +145,8 @@ def _return_rows(transfer) -> list[dict]:
             rows.append({
                 "return_ref": _text(getattr(txn, "return_ref", None)),
                 "date": _date_only(getattr(txn, "confirmed_at", None) or getattr(txn, "created_at", None)),
-                "item_name": _text(getattr(item, "item_name", None)),
-                "item_code": _text(getattr(item, "item_code", None)),
+                "item_name": _text(stock_name(item, getattr(getattr(line, "inventory_receipt", None), "flavour", None)) if item else None),
+                "item_code": _text(stock_code(item, getattr(getattr(line, "inventory_receipt", None), "flavour", None)) if item else None),
                 "batch": _text(getattr(line, "batch", None)),
                 "quantity": int(getattr(line, "return_qty", 0) or 0),
                 "location": location_text,

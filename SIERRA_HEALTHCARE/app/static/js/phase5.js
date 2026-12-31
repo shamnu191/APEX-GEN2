@@ -125,7 +125,10 @@
         else if(err.dataset.overage){delete err.dataset.overage;err.hidden=true;err.textContent='';}
       }
     };
-    popup.querySelector('[data-wrp-item]').textContent=`${line.item_name||line.item_code} / ${batch.batch_number||''}`;
+    const flavour=row.querySelector('[data-wr-flavour]');
+    if(flavour&&!flavour.value){showError('Select the received flavour before allocating this batch.');flavour.focus();return;}
+    const selectedName=flavour?.selectedOptions[0]?.textContent||line.item_name||line.item_code;
+    popup.querySelector('[data-wrp-item]').textContent=`${selectedName} / ${batch.batch_number||''}`;
     if(lifeReceipt)popup.querySelector('[data-wrp-item]').textContent+=' · MFG '+batch.mfg_date+' · EXP '+batch.exp_date;
     popup.querySelector('[data-wrp-good]').textContent=money(good);
     popup.querySelector('[data-wrp-warehouse]').textContent=receivingWarehouse.selectedOptions[0]?.textContent||'';
@@ -240,6 +243,13 @@
       if (!validWhole(missing)) { if (missingInput?.value.trim()) invalid=true; missing=zero(); }
       const placementTotal=(receiptPlacementDrafts.get(String(row.dataset.batchId))||[]).reduce((sum,item)=>sum+item.quantity,zero());
       if(placementTotal>good)invalid=true;
+      const flavour=row.querySelector('[data-wr-flavour]');
+      if(flavour){
+        const required=canReceive && good>0;
+        flavour.required=required;
+        flavour.setAttribute('aria-invalid',String(required&&!flavour.value));
+        if(required&&!flavour.value)invalid=true;
+      }
       const placementSummary=row.querySelector('[data-wr-placement-summary]');
       if(placementSummary && (isFactory()||isIncoming())){
         placementSummary.textContent=placementTotal>good?'Allocation exceeds Good Quantity':placementTotal?money(placementTotal)+' allocated':'';
@@ -272,6 +282,32 @@
         const disabled=!line.can_receive || Boolean(batch.received);
         const row=document.createElement('tr');row.className='wr-physical-line';row.dataset.lineId=line.id||'';row.dataset.batchId=batch.id||'';row.dataset.expected=(current?.allow_partial?batch.remaining_qty??batch.qty:batch.qty)||0;row.dataset.canReceive=disabled?'0':'1';
         row.innerHTML=`<td class="readonly-cell"><strong class="mono">${escapeHtml(line.po_ref||'—')}</strong></td><td class="readonly-cell warehouse-receipt-item-cell"><strong class="table-clamp" title="${escapeHtml(line.item_name||'—')}">${escapeHtml(line.item_name||'—')}</strong><small class="cell-secondary table-subline mono">${escapeHtml(line.item_code||'')}</small></td><td class="readonly-cell"><strong class="mono">${escapeHtml(batch.batch_number||'—')}</strong></td><td class="readonly-cell">${escapeHtml(dateOnly(batch.mfg_date)||'—')}</td><td class="readonly-cell">${escapeHtml(dateOnly(batch.exp_date)||'—')}</td><td class="readonly-cell numeric-cell"><strong>${money(batch.qty)}</strong></td><td><input class="wr-line-good numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.good_qty:0}" ${disabled?'disabled':''}></td><td><input class="wr-line-damage numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.damage_qty:0}" ${disabled?'disabled':''}></td><td><input class="wr-line-missing numeric-input" type="text" inputmode="numeric" pattern="[0-9]+" maxlength="19" value="${receipt?receipt.missing_qty:0}" ${disabled?'disabled':''}></td><td class="action-cell wr-sticky-actions">${disabled?'<span class="cell-secondary">Locked</span>':'<div class="wr-action-buttons"><button class="btn btn-row-action" type="button" data-wr-edit-batch>Edit Batch</button><button class="btn btn-row-action" type="button" data-wr-allocate>Allocate Stock</button></div><small class="cell-secondary table-subline" data-wr-placement-summary></small>'}</td>`;
+        const product=row.querySelector('.warehouse-receipt-item-cell');
+        if(receipt?.item_name){
+          product.querySelector('strong').textContent=receipt.item_name;
+          product.querySelector('strong').title=receipt.item_name;
+          product.querySelector('small').textContent=receipt.item_code||'';
+        }
+        if(!disabled && Array.isArray(line.flavours)){
+          const choice=document.createElement('select');
+          choice.id='wrReceiptFlavour-'+line.id+'-'+batch.id;
+          choice.dataset.wrFlavour='';
+          choice.setAttribute('aria-label','Flavour for '+line.item_name+' batch '+batch.batch_number);
+          choice.add(new Option(line.flavours.length?'Choose flavour for good stock':'No active flavour — check Items',''));
+          for(const flavour of line.flavours){
+            choice.add(new Option(line.item_name+' — '+flavour.name+' · '+flavour.code,flavour.id));
+          }
+          choice.addEventListener('change',()=>{
+            choice.title=choice.selectedOptions[0]?.textContent||'';
+            const child=line.flavours.find(f=>f.id===choice.value);
+            const name=child?line.item_name+' — '+child.name:line.item_name;
+            product.querySelector('strong').textContent=name;
+            product.querySelector('strong').title=name;
+            product.querySelector('small').textContent=child?.code||line.item_code||'';
+            refresh();
+          });
+          product.append(choice);
+        }
         const reasonRow=document.createElement('tr');reasonRow.className='wr-damage-reason-row';reasonRow.hidden=true;reasonRow.innerHTML=`<td colspan="10"><label class="wr-damage-reason-field"><span>Damage Reason <b>*</b></span><input class="wr-line-reason" type="text" maxlength="2000" placeholder="Describe the physical damage for this Batch" ${disabled?'disabled':''}></label></td>`;
         if(isFactory()||isIncoming()){
           row.querySelector('.numeric-cell strong').textContent=money(batch.qty)+' '+incomingUnit(line);
@@ -296,6 +332,8 @@
   function payload() {
     return [...linesBox.querySelectorAll('.wr-physical-line')].filter(row => row.dataset.canReceive==='1').map(row => ({
       shipment_line_batch_id: row.dataset.batchId,
+      ...(row.querySelector('[data-wr-flavour]')?.value && whole(row.querySelector('.wr-line-good').value)>0
+        ? {flavour_id:row.querySelector('[data-wr-flavour]').value} : {}),
       good_qty: row.querySelector('.wr-line-good').value || '0',
       damage_qty: row.querySelector('.wr-line-damage').value || '0',
       missing_qty: row.querySelector('.wr-line-missing').value || '0',
@@ -439,6 +477,7 @@
           const batch=line.batches.find(b=>String(b.id)===row.shipment_line_batch_id);
           return {purchase_order_line_id:line.id,dispatch_line_id:line.selected_dispatch_id||current.id,
             batch:batch.batch_number,mfg_date:batch.mfg_date,exp_date:batch.exp_date,
+            ...(row.flavour_id?{flavour_id:row.flavour_id}:{}),
             good_qty:row.good_qty,damage_qty:row.damage_qty,damage_remarks:row.damage_remarks,allocations:row.allocations};
         });
         return {warehouse_id:warehouseId,sfda_status:sfdaStatus,lines,request_key:current.request_key};

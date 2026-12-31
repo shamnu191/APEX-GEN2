@@ -445,6 +445,12 @@
         }
         if(config.kind==='summary'||config.kind==='analysis'){
           const itemId=rec.action.dataset.itemId;
+          if(config.kind==='summary' && previewData?.flavour_groups?.length && window.ApexFlavourGroups) {
+            host.innerHTML=rendered.summary;
+            const toggle=detail.querySelector('[data-stock-toggle]');
+            if(toggle)(toggle.closest('footer')||toggle).hidden=true;
+            window.ApexFlavourGroups(host.appendChild(document.createElement('div')),previewData,controller.signal);
+          } else {
           host.innerHTML=rendered.summary+`<details class="ar-stock-details" data-item-id="${esc(itemId)}"><summary id="arStockSummary-${esc(itemId)}">Stock details · ${esc(rec.val(config.name))}</summary><div data-stock-body></div><p data-stock-status role="status"></p><button id="arStockMore-${esc(itemId)}" type="button" class="btn btn-secondary" data-stock-more hidden>Load More</button></details>`;
           const section=host.querySelector('.ar-stock-details'),button=detail.querySelector('[data-stock-toggle]');
           section.id='arStockDetails-'+itemId;button.disabled=false;button.setAttribute('aria-controls',section.id);button.setAttribute('aria-expanded','false');
@@ -494,6 +500,7 @@
             button.textContent=section.open?'Collapse Stock Details':'Expand Stock Details';button.setAttribute('aria-expanded',String(section.open));
             if(section.open&&!stockLoaded)void loadStock(initialStockURL.href);else if(!section.open)cancelStock();
           });
+          }
           }
         }else host.innerHTML=rendered.summary+rendered.detail;
         if(rendered.workflow){host.querySelectorAll('.ar-timeline').forEach(n=>n.remove());window.ApexWorkflow?.mount(host,rendered.workflow);}

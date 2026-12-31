@@ -6,6 +6,7 @@ review digest and the user's verification of the real physical return.
 """
 import hashlib
 import json
+from ..items.flavours import stock_code, stock_name
 from sqlalchemy import select
 from SIERRA_HEALTHCARE.app.extensions import db
 from SIERRA_HEALTHCARE.app.modules.inventory.models import InventoryReceiptLocation,StockActivity
@@ -40,7 +41,7 @@ def reviewed_state(holding_id,actor_id):
         rows.append({'position_id':str(p.id),'line_id':str(line.id),'source_id':str(p.inventory_allocation_id),
             'return_source_id':str(source.id),'destination_id':str(destination.id),
             'movement_id':str(movement.id),'movement_reference':movement.activity_ref,
-            'quantity':int(p.allocated_qty),'batch':line.receipt.batch,'item':line.item.item_name+' - '+line.item.item_code,
+            'quantity':int(p.allocated_qty),'batch':line.receipt.batch,'item':stock_name(line.item,line.receipt.flavour)+' - '+stock_code(line.item,line.receipt.flavour),
             'current_location':p.location.display_name,'original_location':destination.display_name})
     if not rows:raise HoldingError('This Holding has no remaining physical stock to reconcile.')
     fingerprint=hashlib.sha256(json.dumps({'holding_id':str(holding.id),'rows':rows},sort_keys=True).encode()).hexdigest()

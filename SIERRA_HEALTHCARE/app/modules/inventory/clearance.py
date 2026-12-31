@@ -31,13 +31,14 @@ def clear_expired_stock(user,receipt_id,payload):
         if aid in seen or aid not in positions:raise ValueError('Duplicate or incorrect lot/location identity.')
         seen.add(aid);stock=current[aid]
         physical=int(stock.remaining_qty)
-        eligible=physical if dated else min(physical,int(stock.classified_qty))
+        free=max(0, physical-int(stock.set_aside_qty))
+        eligible=free if dated else min(free,int(stock.classified_qty))
         if int(row.get('expected_qty',-1)) != eligible:
             raise ValueError('Expired quantity changed. Refresh and verify the selected location.')
         if qty>eligible:
             raise ValueError('Clearance exceeds the expired quantity at this location.')
         protected=int(stock.warehouse_held_qty)+int(stock.allocated_qty)
-        if (dated and protected) or physical-protected < qty:
+        if (dated and protected) or free-protected < qty:
             raise ValueError('Reconcile the active holding or booking before clearing protected stock.')
         parsed.append((positions[aid],stock,qty))
     from ..hospital_return.models import ExpiryPortion

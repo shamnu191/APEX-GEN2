@@ -1,5 +1,7 @@
 from apex_runtime.action_registry import destination as action_destination
 from sqlalchemy import String, cast
+from .flavour_stock import match as flavour_match
+from ..items.models import ItemFlavour
 from SIERRA_HEALTHCARE.app.core.reference_presentation import inventory_search
 from sqlalchemy import and_, case, exists, func, or_, select, literal
 from sqlalchemy.orm import joinedload, selectinload
@@ -51,7 +53,7 @@ def incoming_inventory_sources(receipt_ids):
 
 def _with_relations(stmt):
     return stmt.options(
-        joinedload(InventoryReceipt.item),
+        joinedload(InventoryReceipt.item), joinedload(InventoryReceipt.flavour),
         joinedload(InventoryReceipt.creator),
         selectinload(InventoryReceipt.allocations).joinedload(InventoryReceiptLocation.location).joinedload(Location.warehouse),
         selectinload(InventoryReceipt.allocations).selectinload(InventoryReceiptLocation.transfer_out_lines),
@@ -66,7 +68,7 @@ def _with_relations(stmt):
 
 def _with_list_relations(stmt):
     return stmt.options(
-        joinedload(InventoryReceipt.item),
+        joinedload(InventoryReceipt.item), joinedload(InventoryReceipt.flavour),
         joinedload(InventoryReceipt.purchase_order),
     )
 
@@ -132,7 +134,7 @@ def inventory_list_statement(search: str = "", *, sfda_status: str = "", flag_st
             or_(
                 inventory_search(InventoryReceipt.inventory_ref, pattern),
                 InventoryReceipt.batch.ilike(pattern),
-                Item.item_code.ilike(pattern),
+                Item.item_code.ilike(pattern), flavour_match(pattern),
                 Item.item_name.ilike(pattern),
                 PurchaseOrder.po_ref.ilike(pattern),
                 WarehouseReceipt.receipt_ref.ilike(pattern),
@@ -160,14 +162,15 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
                 if physical_export else operational_location_balance_subquery("inventory_report_location_balance"))
     stmt = (
         select(
+            InventoryReceipt.id.label("source_receipt_id"),
             InventoryReceipt.purchase_order_id.label("purchase_order_id"),
             func.coalesce(PurchaseOrder.po_ref, IncomingShipmentLine.source_po_reference).label("po_ref"),
             IncomingShipmentLine.source_purchase_order_id.label("source_purchase_order_id"),
             IncomingShipment.source_instance.label("source_instance"),
             Item.id.label("item_id"),
-            Item.item_code.label("item_code"),
+            func.coalesce(ItemFlavour.code,Item.item_code).label("item_code"),
             Item.nupco_code.label("nupco_code"),
-            Item.item_name.label("item_name"),
+            (Item.item_name + func.coalesce(" — " + ItemFlavour.name,"")).label("item_name"),
             Item.item_type.label("item_type"),
             Supplier.name.label("supplier_name"),
             InventoryReceipt.batch.label("batch"),
@@ -193,6 +196,7 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
         )
         .select_from(InventoryReceipt)
         .join(Item, Item.id == InventoryReceipt.item_id)
+        .outerjoin(ItemFlavour,ItemFlavour.id==InventoryReceipt.flavour_id)
         .outerjoin(Supplier, Supplier.id == Item.supplier_id)
         .outerjoin(PurchaseOrder, PurchaseOrder.id == InventoryReceipt.purchase_order_id)
         .outerjoin(WarehouseReceipt, WarehouseReceipt.id == InventoryReceipt.warehouse_receipt_id)
@@ -231,11 +235,11 @@ def _stock_report_location_subquery(search: str = "", *, sfda_status: str = "", 
             visible = visible.where(InventoryReceipt.id == int(args['open_inventory']))
         stmt = stmt.where(InventoryReceipt.id.in_(visible.with_only_columns(InventoryReceipt.id).order_by(None)))
     return stmt.group_by(
-        InventoryReceipt.purchase_order_id,
+        InventoryReceipt.id, InventoryReceipt.purchase_order_id,
         PurchaseOrder.po_ref,
         IncomingShipmentLine.source_po_reference, IncomingShipmentLine.source_purchase_order_id, IncomingShipment.source_instance,
         Item.id,
-        Item.item_code,
+        Item.item_code,ItemFlavour.id,
         Item.nupco_code,
         Item.item_name,
         Item.item_type,
@@ -288,7 +292,7 @@ def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "",
             func.sum(by_location.c.available_qty).label("available_qty"),
         )
         .group_by(
-            by_location.c.purchase_order_id, by_location.c.po_ref,
+            by_location.c.source_receipt_id, by_location.c.purchase_order_id, by_location.c.po_ref,
             by_location.c.source_purchase_order_id, by_location.c.source_instance,
             by_location.c.item_id, by_location.c.item_code, by_location.c.nupco_code,
             by_location.c.item_name, by_location.c.item_type, by_location.c.supplier_name,
@@ -304,7 +308,7 @@ def inventory_stock_report_statement(search: str = "", *, sfda_status: str = "",
             by_location.c.mfg_date.asc(),
             by_location.c.exp_date.asc(),
             by_location.c.sfda_status.asc(),
-            by_location.c.stock_issue_status.asc(),
+            by_location.c.stock_issue_status.asc(),by_location.c.source_receipt_id.asc(),
         )
     )
 
@@ -321,7 +325,7 @@ def inventory_stock_report_location_statement(search: str = "", *, sfda_status: 
         by_location.c.warehouse_code.asc(),
         by_location.c.rack.asc().nullsfirst(),
         by_location.c.level.asc().nullsfirst(),
-        by_location.c.location_id.asc(),
+        by_location.c.location_id.asc(), by_location.c.source_receipt_id.asc(),
         by_location.c.po_ref.asc().nullsfirst(),
         by_location.c.purchase_order_id.asc().nullsfirst(),
         by_location.c.mfg_date.asc(),
@@ -379,7 +383,7 @@ def _inventory_summary_conditions(
         pattern = f"%{q}%"
         conditions.append(or_(
             inventory_search(InventoryReceipt.inventory_ref,pattern),
-            Item.item_code.ilike(pattern),
+            Item.item_code.ilike(pattern), flavour_match(pattern),
             (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             Item.item_name.ilike(pattern),
             Supplier.name.ilike(pattern),
@@ -653,6 +657,32 @@ def inventory_summary_statement(
     return stmt.order_by(order_fn(), stock.c.item_id.asc())
 
 
+def summary_receipts_for_export(parents, filters):
+    """A separate stream keeps the parent totals and quantity filter intact."""
+    balances = operational_location_balance_subquery('summary_export_positions')
+    scope = {k:v for k,v in filters.items()
+             if k not in {'qty_metric','qty_compare','qty_value','direction','sort'}}
+    conditions = _inventory_summary_conditions(balances, **scope)
+    if filters.get('qty_value') is not None:
+        accepted = parents.order_by(None).subquery()
+        conditions.append(Item.id.in_(select(accepted.c.item_id)))
+    configured = ItemFlavour.__table__.alias('configured')
+    conditions.append(exists(select(1).select_from(configured).where(configured.c.item_id==Item.id)))
+    return (select(Item.item_code, func.coalesce(ItemFlavour.code,Item.item_code),
+            Item.item_name+func.coalesce(' — '+ItemFlavour.name,''),
+            func.coalesce(ItemFlavour.name,'Unassigned Flavour'), InventoryReceipt.inventory_ref,
+            InventoryReceipt.batch,InventoryReceipt.mfg_date,InventoryReceipt.exp_date,
+            func.sum(balances.c.remaining_qty),func.sum(balances.c.available_qty))
+        .select_from(InventoryReceipt).join(Item,Item.id==InventoryReceipt.item_id)
+        .outerjoin(ItemFlavour,ItemFlavour.id==InventoryReceipt.flavour_id)
+        .join(Supplier,Supplier.id==Item.supplier_id).join(ItemType,ItemType.id==Item.item_type_id)
+        .join(balances,balances.c.receipt_id==InventoryReceipt.id)
+        .join(Location,Location.id==balances.c.location_id)
+        .outerjoin(Warehouse,Warehouse.id==Location.warehouse_id)
+        .where(*conditions).group_by(Item.id,ItemFlavour.id,InventoryReceipt.id)
+        .order_by(Item.item_name, Item.id, ItemFlavour.name, InventoryReceipt.exp_date, InventoryReceipt.id))
+
+
 def inventory_summary_detail_statement(
     item_id: int,
     search: str = "",
@@ -663,6 +693,7 @@ def inventory_summary_detail_statement(
     include_lot_references: bool = True,
     exact_positions: bool = False,
     group_batches: bool = False,
+    flavour_group=None, receipt_key=None,
     **filters,
 ):
     """Current Batch/Location detail for one Item; loaded only on Expand."""
@@ -676,6 +707,10 @@ def inventory_summary_detail_statement(
     balances = operational_location_balance_subquery("inventory_summary_detail_balance", item_ids=[item_id], receipt_ids=selected_receipts)
     conditions = _inventory_summary_conditions(balances, search=search, **filters)
     conditions.append(Item.id == int(item_id))
+    if receipt_key is not None:
+        conditions.append(InventoryReceipt.id == receipt_key)
+    if flavour_group is not None:
+        conditions.append(InventoryReceipt.flavour_id == (flavour_group or None))
     if batch_identity is not None:
         batch, manufactured, expiry = batch_identity
         conditions.extend(((InventoryReceipt.batch == batch),
@@ -744,7 +779,8 @@ def inventory_summary_detail_statement(
     if group_batches:
         # Group canonical positions directly. A location page is never used to
         # derive a batch total, and no preliminary location grouping is needed.
-        fields = [func.min(balances.c.allocation_id).label('position_id'),
+        fields = [func.min(InventoryReceipt.display_reference).label('reference'),
+                  func.min(balances.c.allocation_id).label('position_id'),
                   func.min(InventoryReceipt.id).label('receipt_id'),
                   InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
                   func.count(func.distinct(Location.id)).label('location_count'),
@@ -756,6 +792,8 @@ def inventory_summary_detail_statement(
                 .group_by(InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date)
                 .order_by(None).order_by(InventoryReceipt.exp_date.asc().nullslast(),
                     InventoryReceipt.batch, InventoryReceipt.mfg_date.asc().nullslast(), func.min(InventoryReceipt.id)))
+        if flavour_group is not None:
+            stmt = stmt.group_by(InventoryReceipt.id)
     return stmt
 
 
@@ -926,7 +964,7 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
                 .load_only(IncomingShipmentLine.id, IncomingShipmentLine.source_po_reference),
             joinedload(InboundReceiptLine.shipment_line).joinedload(ShipmentLine.purchase_order),
             joinedload(InboundReceiptLine.shipment_line).joinedload(ShipmentLine.shipment),
-            selectinload(InboundReceiptLine.batches).joinedload(InboundReceiptBatch.inventory_receipt),
+            selectinload(InboundReceiptLine.batches).joinedload(InboundReceiptBatch.inventory_receipt).joinedload(InventoryReceipt.flavour),
         )
     )
     if source_type in {"PURCHASE", "DIRECT"}:
@@ -958,6 +996,10 @@ def pending_allocation_lines_statement(search: str = "", *, source_type: str = "
             Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern)),
             PurchaseOrder.po_ref.ilike(pattern), Shipment.shipment_ref.ilike(pattern),
             incoming_source_match(InboundReceiptLine.warehouse_receipt_id, pattern),
+            InboundReceiptLine.id.in_(select(InboundReceiptBatch.inbound_receipt_line_id)
+                .join(InventoryReceipt, InventoryReceipt.id == InboundReceiptBatch.inventory_receipt_id)
+                .join(ItemFlavour, ItemFlavour.id == InventoryReceipt.flavour_id)
+                .where(or_(ItemFlavour.code.ilike(pattern), ItemFlavour.name.ilike(pattern)))),
             batch_search(pattern),
         ))
     return action_destination((stmt.order_by(InboundReceipt.created_at.desc(), InboundReceiptLine.id.desc())), 'inbound_receipt_line', InboundReceiptLine.id)

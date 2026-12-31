@@ -94,14 +94,18 @@ def lookup():
     if kind=='transfer':
         return jsonify(ok=True,transfer=services.transfer_sources(current_user,q))
     if kind=='items':
-        stmt=select(Item).options(lazyload('*')).where(services.active_item(current_user))
+        from ..items.models import ItemFlavour as F
+        stmt=select(Item,F).outerjoin(F,F.item_id==Item.id).options(lazyload('*')).where(
+            services.active_item(current_user),or_(F.is_active,F.id.is_(None)))
         if q:stmt=stmt.where(or_(*(col.icontains(q,autoescape=True) for col in
-            (Item.item_name,Item.item_code,Item.nupco_code,Item.nupco_shared_code))))
-        stmt=stmt.order_by(Item.item_name,Item.id)
+            (Item.item_name,Item.item_code,Item.nupco_code,Item.nupco_shared_code,F.name,F.code))))
+        stmt=stmt.order_by(Item.item_name,Item.id,F.name,F.id)
         page=min(100000,max(1,request.args.get('page',1,type=int) or 1))
-        items=list(db.session.scalars(stmt.offset((page-1)*40).limit(41)))
-        return jsonify(ok=True,more=len(items)>40,rows=[dict(id=str(i.id),label=f'{i.item_code} · {i.item_name}',
-            unit=label(i.stock_uom or 'H87') or i.stock_uom or 'PCS') for i in items[:40]])
+        items=db.session.execute(stmt.offset((page-1)*40).limit(41)).all()
+        return jsonify(ok=True,more=len(items)>40,rows=[dict(id=('f'+str(f.id)) if f else str(i.id),
+            item_id=str(i.id),flavour_id=str(f.id) if f else '',
+            label=f'{f.code} · {i.item_name} — {f.name}' if f else f'{i.item_code} · {i.item_name}',
+            unit=label(i.stock_uom or 'H87') or i.stock_uom or 'PCS') for i,f in items[:40]])
     if kind=='warehouses':
         return jsonify(ok=True,rows=[dict(id=str(w.id),label=w.warehouse_code) for w in
             db.session.scalars(select(Warehouse).where(Warehouse.is_active).order_by(Warehouse.warehouse_code))])

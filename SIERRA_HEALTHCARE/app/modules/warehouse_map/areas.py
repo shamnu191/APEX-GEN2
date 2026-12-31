@@ -1,5 +1,6 @@
 """Read-only actual Holding stock and separate recorded damage history."""
 from __future__ import annotations
+from ..items.models import ItemFlavour as F
 from sqlalchemy import select, func, cast, String, case, or_, literal, union
 from SIERRA_HEALTHCARE.app.core.models import User
 from SIERRA_HEALTHCARE.app.core.timezone import format_business_date
@@ -40,14 +41,16 @@ def holding_statement(warehouse_id: int):
                          Holding.status.in_(ACTIVE_STATUSES))
                   .group_by(HoldingPosition.inventory_allocation_id).subquery("warehouse_area_holding_references"))
     return (select(balances.c.allocation_id.label("line_id"), InventoryReceipt.item_id,
-                   Item.item_code, Item.nupco_code, Item.item_name, InventoryReceipt.batch,
+                   func.coalesce(F.code,Item.item_code).label('item_code'), Item.nupco_code,
+                   (Item.item_name+func.coalesce(' — '+F.name,'')).label('item_name'), InventoryReceipt.batch,
+                   balances.c.damage_qty,balances.c.sample_qty,
                    InventoryReceipt.mfg_date, InventoryReceipt.exp_date, InventoryReceipt.display_reference.label("inventory_ref"),
                    Location.id.label("location_id"), Location.location_ref, Location.holding_name,
                    Warehouse.warehouse_code, balances.c.remaining_qty.label("line_remaining"),
                    balances.c.booking_allocated_qty, balances.c.on_hold_qty, balances.c.warehouse_held_qty,
                    balances.c.available_qty, references.c.holding_refs)
             .select_from(balances).join(InventoryReceipt, InventoryReceipt.id == balances.c.receipt_id)
-            .join(Item, Item.id == InventoryReceipt.item_id).join(Location, Location.id == balances.c.location_id)
+            .join(Item, Item.id == InventoryReceipt.item_id).outerjoin(F,F.id==InventoryReceipt.flavour_id).join(Location, Location.id == balances.c.location_id)
             .join(Warehouse, Warehouse.id == Location.warehouse_id)
             .outerjoin(references, references.c.allocation_id == balances.c.allocation_id)
             .where(balances.c.remaining_qty > 0, Location.warehouse_id == int(warehouse_id)))
@@ -118,6 +121,8 @@ def serialize_area_row(row, kind):
     if kind=="holding":
         classifications = []
         if row["booking_allocated_qty"]: classifications.append("Booked stock in Holding Area")
+        if row["damage_qty"]: classifications.append(f'Damage · {int(row["damage_qty"])}')
+        if row["sample_qty"]: classifications.append(f'Samples · {int(row["sample_qty"])}')
         if row["warehouse_held_qty"]: classifications.append("Held Stock")
         if row["on_hold_qty"]: classifications.append("Sales On Hold")
         return {**common,"id":str(row["line_id"]),"reference":row["holding_refs"] or row["inventory_ref"],"batch":row["batch"],

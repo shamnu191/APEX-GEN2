@@ -4,6 +4,8 @@ from __future__ import annotations
 from math import ceil
 from flask import Blueprint, send_file, url_for, abort, jsonify, render_template, request, current_app
 from flask_login import current_user, login_required
+from ..transfer_out.stock_labels import FLAVOUR_ON, STOCK_NAME, STOCK_CODE, ItemFlavour
+from ..items.flavours import stock_code, stock_name
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload
 
@@ -142,7 +144,7 @@ def picking_pdf(holding_id):
                                 .options(joinedload(Holding.warehouse)))
     if holding is None:
         abort(404)
-    query = (select(Item.id.label('item_id'), Item.item_name, Item.item_code,
+    query = (select(Item.id.label('item_id'), STOCK_NAME, STOCK_CODE,
                     InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date,
                     Location.rack, Location.level, Location.location_kind, Location.aisle_name, Location.holding_name,
                     func.sum(Position.allocated_qty).label('quantity'))
@@ -150,9 +152,10 @@ def picking_pdf(holding_id):
              .join(Line, Line.id == Position.holding_line_id)
              .join(Item, Item.id == Line.item_id)
              .join(InventoryReceipt, InventoryReceipt.id == Position.inventory_receipt_id)
+             .outerjoin(ItemFlavour, FLAVOUR_ON)
              .join(Location, Location.id == Position.location_id)
              .where(Line.holding_id == holding_id, Position.allocated_qty > 0)
-             .group_by(Item.id, InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date, Location.id)
+             .group_by(Item.id, InventoryReceipt.id, ItemFlavour.id, InventoryReceipt.batch, InventoryReceipt.mfg_date, InventoryReceipt.exp_date, Location.id)
              .order_by(Item.item_name, Item.id, InventoryReceipt.batch, InventoryReceipt.exp_date, Location.id))
     warehouse = holding.warehouse.warehouse_code
     positions = [SimpleNamespace(**row, location=format_location_display(
@@ -233,12 +236,12 @@ def holding_details_response(holding_id, rights):
             valid, state = False, "REVIEW REQUIRED"
         for key in totals:
             totals[key] += values[key]
-        output.append({"id": _sid(line.id), "item_id": _sid(line.item_id), "item_code": line.item.item_code,
+        output.append({"id": _sid(line.id), "item_id": _sid(line.item_id), "item_code": stock_code(line.item, line.receipt.flavour),
                        "booking_line_id": _sid(line.operations_booking_id),
                        "offer_line_id": _sid(line.delivery_request_offer_line_id),
                        "inventory_receipt_id": _sid(line.inventory_receipt_id),
                        "original_allocation_id": _sid(line.original_allocation_id),
-                       "item_name": line.item.item_name, "nupco_code": line.item.nupco_code,
+                       "item_name": stock_name(line.item, line.receipt.flavour), "nupco_code": line.item.nupco_code,
                        "uom": getattr(line.item, 'uom', None) or getattr(line.item, 'unit', None) or 'PCS',
                        "batch": line.receipt.batch, "mfg_date": _date(line.receipt.mfg_date), "exp_date": _date(line.receipt.exp_date),
                        "original_location": location_display_name(line.original_location), "original_location_id": _sid(line.original_location_id),
@@ -322,12 +325,13 @@ def holding_history_response(holding_id):
         return jsonify(ok=False, message="Holding was not found."), 404
     if request.args.get("kind") == "transfers":
         # Build explicit joins rather than guessing text/batch lineage.
-        stmt = (select(TransferLink, TransferOut.transfer_ref, TransferOut.transfer_date, Item.item_code,
+        stmt = (select(TransferLink, TransferOut.transfer_ref, TransferOut.transfer_date, STOCK_CODE,
                        InventoryReceipt.batch, Location.rack, Location.level, Location.location_kind, Location.aisle_name, Location.holding_name, Warehouse.warehouse_code)
                 .join(Line, Line.id == TransferLink.holding_line_id)
                 .join(TransferOut, TransferOut.id == TransferLink.transfer_out_id)
                 .join(Item, Item.id == Line.item_id)
                 .join(InventoryReceipt, InventoryReceipt.id == Line.inventory_receipt_id)
+                .outerjoin(ItemFlavour, FLAVOUR_ON)
                 .join(TransferOutLine, TransferOutLine.id == TransferLink.transfer_out_line_id)
                 .join(Location, Location.id == TransferOutLine.location_id)
                 .join(Warehouse, Warehouse.id == Location.warehouse_id)
@@ -345,12 +349,13 @@ def holding_history_response(holding_id):
     actions = [r["WarehouseHoldingAction"] for r in page.items]
     action_ids = [a.id for a in actions]
     from SIERRA_HEALTHCARE.app.modules.inventory.models import StockActivity
-    event_rows = list(db.session.execute(select(ActionLine, Item.item_code, InventoryReceipt.batch,
+    event_rows = list(db.session.execute(select(ActionLine, STOCK_CODE, InventoryReceipt.batch,
         StockActivity.activity_metadata['movement_type'].astext.label('movement_type'),
         StockActivity.activity_metadata['delivery_request_id'].astext.label('request_identity'),
         Location.rack, Location.level, Location.location_kind, Location.aisle_name, Location.holding_name, Warehouse.warehouse_code)
         .join(Line, Line.id == ActionLine.holding_line_id).join(Item, Item.id == Line.item_id)
         .join(InventoryReceipt, InventoryReceipt.id == ActionLine.inventory_receipt_id)
+        .outerjoin(ItemFlavour, FLAVOUR_ON)
         .outerjoin(StockActivity, StockActivity.id == ActionLine.movement_activity_id)
         .join(Location, Location.id == ActionLine.location_id).join(Warehouse, Warehouse.id == Location.warehouse_id)
         .where(ActionLine.action_id.in_(action_ids)).order_by(ActionLine.id)).mappings()) if action_ids else []

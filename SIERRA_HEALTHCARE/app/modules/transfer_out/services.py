@@ -173,7 +173,7 @@ def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date
         # Its consumed reservation has been removed under the same root locks.
         from SIERRA_HEALTHCARE.app.modules.inventory.models import SFDA_CLEARED, STOCK_ISSUE_ACTIVE
         for row in db.session.execute(select(balances.c.allocation_id, balances.c.raw_remaining_qty,
-                balances.c.allocated_qty, balances.c.warehouse_held_qty)
+                balances.c.allocated_qty, balances.c.warehouse_held_qty, balances.c.unavailable_shelf_qty)
                 .where(balances.c.allocation_id.in_(source_ids))):
             source = sources[int(row.allocation_id)]
             if source.location.location_kind != "WAREHOUSE_HOLDING":
@@ -181,21 +181,21 @@ def _load_and_lock_sources(parsed: list[tuple[int, int]], *, transfer_date: date
             if source.receipt.sfda_status != SFDA_CLEARED or source.receipt.stock_issue_status == STOCK_ISSUE_ACTIVE:
                 raise TransferOutValidationError("Holding stock is blocked by SFDA or an active stock issue.")
             available_by_source[int(row.allocation_id)] = max(0, int(row.raw_remaining_qty or 0)
-                - int(row.allocated_qty or 0) - int(row.warehouse_held_qty or 0))
+                - int(row.allocated_qty or 0) - int(row.warehouse_held_qty or 0) - int(row.unavailable_shelf_qty))
 
     if _booked_sources is not None:
         # Exact source authority comes from the validated booked delivery, after
         # its selected allocation quantity was consumed in this transaction.
         from SIERRA_HEALTHCARE.app.modules.inventory.models import SFDA_CLEARED, STOCK_ISSUE_ACTIVE
         for row in db.session.execute(select(balances.c.allocation_id, balances.c.raw_remaining_qty,
-                balances.c.allocated_qty, balances.c.warehouse_held_qty)
+                balances.c.allocated_qty, balances.c.warehouse_held_qty, balances.c.unavailable_shelf_qty)
                 .where(balances.c.allocation_id.in_(_booked_sources))):
             source = sources[int(row.allocation_id)]
             if source.location.location_kind == 'WAREHOUSE_HOLDING':
                 if source.receipt.sfda_status != SFDA_CLEARED or source.receipt.stock_issue_status == STOCK_ISSUE_ACTIVE:
                     raise TransferOutValidationError('Booked Holding stock is blocked by SFDA or an active stock issue.')
                 available_by_source[int(row.allocation_id)] = max(0, int(row.raw_remaining_qty or 0)
-                    - int(row.allocated_qty or 0) - int(row.warehouse_held_qty or 0))
+                    - int(row.allocated_qty or 0) - int(row.warehouse_held_qty or 0) - int(row.unavailable_shelf_qty))
 
     requested_by_source = dict(parsed)
     validity_date = max(business_today(), transfer_date)

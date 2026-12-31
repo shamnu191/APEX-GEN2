@@ -50,21 +50,23 @@ def _shelf_display(lot, today):
 
 def sources(user, filters, ids=None, *, as_of=None):
     balance = inventory_location_balance_subquery('classify_balance', allocation_ids=ids)
+    from ..items.models import ItemFlavour as F
+    from sqlalchemy.orm import joinedload
     stmt = (select(Position,Receipt,Item,Location,Warehouse,balance.c.available_qty,
                    balance.c.remaining_qty,balance.c.allocated_qty,balance.c.warehouse_held_qty,
                    balance.c.classified_qty)
             .select_from(Position)
             .join(Receipt, Receipt.id==Position.receipt_id)
-            .join(Item, Item.id==Receipt.item_id)
+            .join(Item, Item.id==Receipt.item_id).outerjoin(F,F.id==Receipt.flavour_id)
             .join(Location,Location.id==Position.location_id)
             .join(Warehouse,Warehouse.id==Location.warehouse_id)
             .join(balance,balance.c.allocation_id==Position.id)
-            .options(lazyload('*'),contains_eager(Location.warehouse))
+            .options(lazyload('*'),joinedload(Receipt.flavour),contains_eager(Location.warehouse))
             .where(active_item(user), receipt_scope(), position_scope(), balance.c.available_qty>0)
             .order_by(Item.item_name,Receipt.exp_date,Receipt.id,Position.id))
     if ids is not None:
         return stmt.where(Position.id.in_(ids)).execution_options(populate_existing=True)
-    for key,columns in [('item',(Item.item_name,Item.item_code)),('batch',(Receipt.batch,))]:
+    for key,columns in [('item',(Item.item_name,Item.item_code,F.name,F.code)),('batch',(Receipt.batch,))]:
         value=str(filters.get(key) or '').strip()[:200]
         if value:
             stmt=stmt.where(or_(*(col.icontains(value,autoescape=True) for col in columns)))
@@ -87,7 +89,7 @@ def sources(user, filters, ids=None, *, as_of=None):
 def row_data(row):
     pos,lot,item,loc,wh,free,physical,booked,held,classified=row[:10]
     values=dict(id=str(pos.id), receipt=str(lot.id), ref=lot.display_reference,
-                item=str(item.id), name=item.item_name,code=item.item_code,unit=unit_display(lot,item),
+                item=str(item.id), name=(item.item_name+" — "+lot.flavour.name if lot.flavour else item.item_name),code=(lot.flavour.code if lot.flavour else item.item_code),unit=unit_display(lot,item),
                 batch=lot.batch,mfg=lot.mfg_date.isoformat() if lot.mfg_date else None,
                 exp=lot.exp_date.isoformat() if lot.exp_date else None,
                 warehouse=wh.warehouse_code,location=loc.display_name, location_id=str(loc.id),

@@ -125,7 +125,9 @@ def governed_action(code, field, choice, fallback):
         return 'Confirm documents at the saved '+choice.upper()+' stage'
     return {('physical','receipt'):'Confirm Receipt',
             ('physical','damage'):'Confirm Receipt with damage',
-            ('physical','issue_damage'):'Confirm inventory damage',
+            ('physical','issue_damage'):'Earlier inventory damage records',
+            ('shelf','proof'):'Mark as Damaged',
+            ('shelf','destruction'):'Clear from Warehouse',
             ('load','dispatch'):'Confirm dispatch',
             ('load','evidence'):'Record proof of delivery'}.get((code,field),fallback)
 

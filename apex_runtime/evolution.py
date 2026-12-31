@@ -221,7 +221,7 @@ def lineage(workspace, directory):
             changes[revision] = (frozenset(TABLES.get(revision,())),frozenset(COLUMNS[revision]),frozenset())
         else:
             _require(re.fullmatch('[A-Za-z0-9_]{1,32}',revision))
-            reviewed_sql = {'20261226_0378_checks': 'f8c37c7236dc8e582199bda6a3fb6a2f99417ce55d0e48c7dde13738d4a8b81a', '20261225_0374_warehouse': 'a7f8aa9bb96f2c6f46accff183b0f7711657d71a5da8e8373a094b63405e8ca7', '20261224_0373_evidence': '8869bdc09ceb39aee3885dd21b0ebbc5caa271aa98162c29b6f5a6a07ac4343e', GL_DELETE: _GL_DELETE_SOURCE, GL_HISTORY: _GL_SOURCE, UNIT_REVIEW: _UNIT_SOURCE}.get(revision)
+            reviewed_sql = {'20261231_0398_flavours': '0193418e95b12338e3856860665a6cbfdc075d24095f30947b85a1f59942765d', '20261226_0378_checks': 'f8c37c7236dc8e582199bda6a3fb6a2f99417ce55d0e48c7dde13738d4a8b81a', '20261225_0374_warehouse': 'a7f8aa9bb96f2c6f46accff183b0f7711657d71a5da8e8373a094b63405e8ca7', '20261224_0373_evidence': '8869bdc09ceb39aee3885dd21b0ebbc5caa271aa98162c29b6f5a6a07ac4343e', GL_DELETE: _GL_DELETE_SOURCE, GL_HISTORY: _GL_SOURCE, UNIT_REVIEW: _UNIT_SOURCE}.get(revision)
             if revision == ASN_REOPEN[0]:
                 _require(workspace == 'healthcare' and fingerprint == ASN_REOPEN[1])
                 reviewed_sql = ASN_REOPEN[1]

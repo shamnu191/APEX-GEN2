@@ -20,8 +20,9 @@
     {{ field('Dispatch', info.dispatch_ref, true) }}
     {{ field('Request', info.request_ref, true) }}
     {% if info.receipt_ref != line.receipt.receipt_ref %}{{ field('Warehouse Receipt', info.receipt_ref, true) }}{% endif %}
-    {{ field('Item', line.item.item_name) }}
-    {{ field('Item Code', line.item.item_code, true) }}
+    {% set child=line.batches[0].inventory_receipt.flavour if line.batches|length==1 and line.batches[0].inventory_receipt else none %}
+    {{ field('Item', line.item.item_name ~ ' — ' ~ child.name if child else line.item.item_name) }}
+    {{ field('Item Code', child.code if child else line.item.item_code, true) }}
     {{ field('Good Quantity', quantity(line.good_qty)) }}
     {{ field('Stock Unit', info.unit) }}
   </div>
@@ -29,6 +30,9 @@
 
 {% macro lot_fields(lot, physical, state) -%}
   <div class="pending-batch-fields">
+    {% if lot.inventory_receipt and lot.inventory_receipt.flavour %}
+      {{ field('Flavour', lot.inventory_receipt.flavour.name ~ ' · ' ~ lot.inventory_receipt.flavour.code) }}
+    {% endif %}
     <label><span>Batch Number</span><input class="readonly-input batch-code" type="text" value="{{ lot.batch }}" readonly></label>
     <label><span>Batch Quantity</span><input class="readonly-input batch-qty" type="text" value="{{ quantity(lot.quantity, false) }}" readonly></label>
     {% if physical %}

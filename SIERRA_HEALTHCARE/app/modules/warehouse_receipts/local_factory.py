@@ -6,6 +6,7 @@ without making a fake Dispatch or Shipment.
 """
 from __future__ import annotations
 
+from . import flavours as receipt_flavours
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -148,7 +149,8 @@ def _normalize_rows(rows, *, production=False):
             lot = normalize_receipt_values(batch=row.get("batch"), received_qty=good + damage,
                 mfg_date=row.get("mfg_date"), exp_date=row.get("exp_date"), _released_production=production)
         except InventoryValidationError as exc: raise WarehouseReceiptValidationError(str(exc)) from exc
-        lot_key = (line_id, dispatch_line_id, lot["batch"], lot["mfg_date"], lot["exp_date"])
+        flavour = receipt_flavours.selected(row, good, WarehouseReceiptValidationError)
+        lot_key = (line_id, dispatch_line_id, flavour.get("flavour_id"), lot["batch"], lot["mfg_date"], lot["exp_date"])
         if lot_key in seen: raise WarehouseReceiptValidationError("Combine duplicate Batch rows for the same PO line before receiving.")
         seen.add(lot_key)
         allocations = row.get("allocations") or []
@@ -164,7 +166,7 @@ def _normalize_rows(rows, *, production=False):
             destinations.add(location_id); total += qty
             clean.append({"location_id": location_id, "quantity": qty})
         if total > good: raise WarehouseReceiptValidationError("Allocated Quantity cannot exceed Good Quantity.")
-        normalized.append({"purchase_order_line_id": line_id, "dispatch_line_id": dispatch_line_id,
+        normalized.append({**flavour, "purchase_order_line_id": line_id, "dispatch_line_id": dispatch_line_id,
             "good_qty": good, "damage_qty": damage,
             "batch": lot["batch"], "mfg_date": lot["mfg_date"], "exp_date": lot["exp_date"],
             "damage_remarks": reason or None, "allocations": sorted(clean, key=lambda value: value["location_id"])})
@@ -212,6 +214,7 @@ def _validate_released_batches(rows, sources):
         key = (r["dispatch_line_id"],r["batch"],r["mfg_date"],r["exp_date"])
         if r["good_qty"] + r["damage_qty"] > balances.get(key,0):
             raise WarehouseReceiptValidationError("Check the original released batch, dates and remaining quantity for this dispatch.")
+        balances[key] -= r["good_qty"] + r["damage_qty"]
 
 
 def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, lines, request_key, evidence_id=None):
@@ -323,6 +326,7 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
             status=INBOUND_AWAITING_ALLOCATION if any(row["good_qty"] for row in normalized) else INBOUND_ALLOCATED,
             created_by=actor_id, created_at=now, updated_at=now)
         db.session.add(inbound); db.session.flush()
+        choices = receipt_flavours.locked_choices(line.item_id for line in po_lines)
         created = []; pending = []; placements = []; audit_rows = []
         for value in normalized:
             line = by_id[value["purchase_order_line_id"]]; good = value["good_qty"]; damage = value["damage_qty"]
@@ -346,6 +350,7 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
                     created_at=now, updated_at=now)
                 db.session.add(batch); db.session.flush()
                 inventory, _ = create_receipt_in_transaction(actor_id=actor_id, item_id=line.item_id,
+                    flavour_id=value.get("flavour_id"), _flavour_choices=choices,
                     allocations=[{"location_id": unallocated.id, "quantity": good}], batch=value["batch"], received_qty=good,
                     mfg_date=value["mfg_date"], exp_date=value["exp_date"], purchase_order_id=po.id,
                     purchase_order_line_id=line.id, shipment_id=None, dispatch_id=dispatch_id, sfda_status=sfda, _released_production=production)
@@ -358,7 +363,7 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
                         "warehouse_receipt_id": receipt.id, "inbound_receipt_id": inbound.id,
                         "dispatch_id": dispatch_id, "dispatch_line_id": value["dispatch_line_id"],
                         "inbound_receipt_line_id": inbound_line.id, "inbound_batch_id": batch.id,
-                        "warehouse_id": warehouse.id, "batch": value["batch"], "local_factory": True})
+                        "warehouse_id": warehouse.id, "batch": value["batch"], "flavour_id":inventory.flavour_id, "local_factory": True})
                 if value["allocations"]: placements.append((inbound_line, batch, value["allocations"]))
             if damage:
                 report = WarehouseDamageReport(damage_ref=next_serial_reference("DMG", pad=6), purchase_order_id=po.id,
@@ -373,7 +378,7 @@ def receive_local_factory_lines(*, po_id, actor_id, warehouse_id, sfda_status, l
                         "warehouse_receipt_id": receipt.id, "damage_qty": damage, "remarks": value["damage_remarks"]})
             audit_rows.append({"purchase_order_line_id": line.id, "warehouse_receipt_id": receipt.id,
                 "dispatch_id": dispatch_id, "dispatch_line_id": value["dispatch_line_id"],
-                "inbound_receipt_line_id": inbound_line.id, "batch": value["batch"],
+                "inbound_receipt_line_id": inbound_line.id, "batch": value["batch"], "flavour_id":value.get("flavour_id"),
                 "mfg_date": str(value["mfg_date"]), "exp_date": str(value["exp_date"]),
                 "good_qty": good, "damage_qty": damage, "allocations": value["allocations"]})
         db.session.flush()

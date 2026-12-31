@@ -3,6 +3,7 @@
   'use strict';
   const root = document.getElementById('oshApp');
   if (!root) return;
+  const batchLabel=row=>(row.flavour ? [row.batch, row.flavour, row.item_code].join(" · ") : row.batch);
   const cfg = JSON.parse(document.getElementById('oshConfig').textContent);
   const $ = id => document.getElementById(id);
   const MAX = 9223372036854775807n;
@@ -196,7 +197,7 @@
     function showSelected() {
       const item=current();$('oshSelected').replaceChildren();
       for(const row of item.sources.values()) {
-        const tr=node('tr');cell(tr,title(item),'osh-item-name');cell(tr,row.batch);cell(tr,row.location);cell(tr,row.mfg_date);cell(tr,row.exp_date);
+        const tr=node('tr');cell(tr,title(item),'osh-item-name');cell(tr,batchLabel(row));cell(tr,row.location);cell(tr,row.mfg_date);cell(tr,row.exp_date);
         const input=quantityInput(row.quantity,`Selected Quantity ${row.batch} ${row.location}`);
         input.oninput=()=>{
           if(state.busy||state.pending)return;
@@ -228,7 +229,7 @@
       $('oshSources').replaceChildren();
       for(const row of data.rows) {
         const existing=item.sources.get(row.allocation_id);if(existing)existing.available_qty=row.available_qty;
-        const tr=node('tr',null,existing?'is-selected':'');for(const value of [row.warehouse_code,row.location,row.batch,row.mfg_date,row.exp_date])cell(tr,value);
+        const tr=node('tr',null,existing?'is-selected':'');for(const value of [row.warehouse_code,row.location,batchLabel(row),row.mfg_date,row.exp_date])cell(tr,value);
         cell(tr,fmt(row.available_qty),'osh-number');
         const input=quantityInput(existing?.quantity || '',`Quantity to Hold ${row.batch} ${row.location}`); input.dataset.oshSourceQuantity=row.allocation_id; input.placeholder='0';input.disabled=!!existing;cell(tr,input,'osh-number');
         const add=button(existing?'Selected':'Add to Holding',()=>run(async()=>{
@@ -256,7 +257,7 @@
       for(const item of state.items.values()) {
         const box=node('section',null,'osh-review-item');box.append(node('h3',title(item)),node('p',`Required: ${fmt(item.required)} · Selected: ${fmt(selected(item))} · Remaining: ${fmt(target(item)-selected(item))} ${item.uom}`,'osh-review-metrics'));
         const t=table(['Batch','Location','MFG','EXP','Selected Quantity']);
-        for(const row of item.sources.values()){if(!digits(row.quantity,true))continue;const tr=node('tr');for(const v of [row.batch,row.location,row.mfg_date,row.exp_date])cell(tr,v);cell(tr,fmt(row.quantity),'osh-number');t.body.append(tr);}
+        for(const row of item.sources.values()){if(!digits(row.quantity,true))continue;const tr=node('tr');for(const v of [batchLabel(row),row.location,row.mfg_date,row.exp_date])cell(tr,v);cell(tr,fmt(row.quantity),'osh-number');t.body.append(tr);}
         box.append(t.wrap);$('oshReviewItems').append(box);
       }
       step(4);

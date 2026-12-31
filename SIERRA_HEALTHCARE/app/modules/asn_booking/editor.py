@@ -27,6 +27,8 @@ def sources(booking):
         'inventory_id':str(s.inventory_receipt_id),'location_id':str(s.location_id),'item_id':str(a.item_id),
         'warehouse_id':str(s.location.warehouse_id or ''),'warehouse':s.location.warehouse.warehouse_name if s.location.warehouse else s.location.warehouse_code,
         'warehouse_code':s.location.warehouse_code,'batch':s.inventory_receipt.batch,
+        'item_name':s.inventory_receipt.stock_name,'item_code':s.inventory_receipt.stock_code,
+        'flavour':s.inventory_receipt.flavour.name if s.inventory_receipt.flavour else None,
         'mfg':s.inventory_receipt.mfg_date.isoformat() if s.inventory_receipt.mfg_date else None,
         'exp':s.inventory_receipt.exp_date.isoformat() if s.inventory_receipt.exp_date else None,
         'location':s.location.display_name,'quantity':remaining_allocation(s) if a.status=='ACTIVE' else int(s.allocated_qty),
@@ -145,8 +147,8 @@ def view(user,asn,rights,*,line_page=1,line_size=100):
         line['active_sources']=[s for s in line['sources'] if s['status'] in ('ACTIVE','CONSUMED')]
         summary={}
         for source in line['active_sources']:
-            key=' '.join(source['batch'].split()).casefold()
-            entry=summary.setdefault(key,{'batch':source['batch'],'quantity':0})
+            key=source['inventory_id']
+            entry=summary.setdefault(key,{**{k:source[k] for k in ('inventory_id','batch','flavour','item_name','item_code')},'quantity':0})
             entry['quantity']+=source['quantity']
         line['batches']=[{**value,'quantity':str(value['quantity'])} for value in summary.values()]
         for key in ('asn_qty','physical_required_qty','physical_pending_qty','booked','allocated','remaining','issued','unallocated'):line[key]=str(line[key])
@@ -303,7 +305,7 @@ def preview_sources(user,asn_id,data):
         row['available_qty']=max(0,row['capacity_qty']-used[int(row['allocation_id'])])
     rows=[r for r in rows if r['available_qty']>0]
     search=str(data.get('q') or '').strip().casefold()[:160]
-    if search:rows=[r for r in rows if search in (' '.join(str(serialize_source(r).get(k) or '') for k in ('batch','location','warehouse_code'))).casefold()]
+    if search:rows=[r for r in rows if search in (' '.join(str(serialize_source(r).get(k) or '') for k in ('batch','location','warehouse_code','item_code','item_name'))).casefold()]
     remaining=booking_physical_outstanding(b)-(0 if bid in released else services.allocation_total(b))
     needed=max(0,remaining-other_warehouses)
     proposed,shortfall=fefo_proposal(rows,needed) if needed else ([],0)

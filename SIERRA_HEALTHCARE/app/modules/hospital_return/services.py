@@ -54,7 +54,7 @@ def transfer_sources(user, ref):
         if (receipt.item_id,receipt.batch,receipt.mfg_date,receipt.exp_date)!=(line.item_id,line.batch,line.mfg_date,line.exp_date):
             raise ValueError('The issued batch has changed. Review the Transfer Out history.')
         source=sources.setdefault(str(receipt.id),dict(receipt_id=str(receipt.id),ref=receipt.display_reference,
-            item_id=str(line.item_id),label=f'{line.item.item_code} · {line.item.item_name}',unit=unit_display(receipt,line.item),
+            item_id=str(line.item_id),flavour_id=str(receipt.flavour_id or ''),label=f'{receipt.stock_code} · {receipt.stock_name}',unit=unit_display(receipt,line.item),
             batch=line.batch,mfg_date=line.mfg_date.isoformat(),exp_date=line.exp_date.isoformat(),remaining=0))
         source['remaining']+=int(line.returnable_quantity)
     if not sources:raise ValueError('No authorized returnable quantity remains on this transfer.')
@@ -95,6 +95,8 @@ def normalize(user,payload,lock=False):
         items=items.with_for_update(read=True,of=Item)
         places=places.with_for_update(read=True,of=(Location,Warehouse))
     catalog={i.id:i for i in db.session.scalars(items.execution_options(populate_existing=True))}
+    from ..items.flavours import choices_for,resolve_choice,stock_name,stock_code
+    variants=choices_for(catalog,active_only=False,lock=lock)
     locations={l.id:l for l in db.session.scalars(places.execution_options(populate_existing=True))}
     seen=set()
     result=[]
@@ -122,7 +124,12 @@ def normalize(user,payload,lock=False):
         elif rid or payload.get('transfer_id'):
             raise ValueError('Reload the linked transfer before confirming.')
         allocations=stock.normalize_allocations(x['allocations'],received_qty=quantity,_locked_locations=locations)
-        result.append(dict(item_id=str(item.id),item_name=item.item_name,item_code=item.item_code,unit=unit,
+        if tro:
+            variant=next((v for v in variants[item.id] if str(v.id)==source['flavour_id']),None)
+        else:
+            variant=resolve_choice(variants[item.id],x.get('flavour_id'))
+        result.append(dict(item_id=str(item.id),item_name=stock_name(item,variant),item_code=stock_code(item,variant),unit=unit,
+            flavour_id=str(variant.id) if variant else '',
             receipt_id=rid, batch=batch,mfg_date=mfg.isoformat(),exp_date=exp.isoformat(),
             received_qty=str(quantity),classification=kind,
             allocations=[dict(location_id=str(a.location.id),warehouse=a.location.warehouse.warehouse_code,
@@ -181,12 +188,14 @@ def confirm(user,payload):
         expired_return_id=expired.id if expired else None,transfer_return_id=linked.id if linked else None)
     db.session.add(parent)
     db.session.flush()
+    from ..items.flavours import choices_for
+    definitions=choices_for([int(line['item_id']) for line in data['lines']],active_only=False,lock=True)
     posted=[]
     for line in data['lines']:
         if linked:
             receipt=db.session.get(Lot,int(line['receipt_id']))
         else:
-            receipt,_=stock._persist_validated_receipt(actor_id=user.id,item_id=int(line['item_id']),
+            receipt,_=stock._persist_validated_receipt(actor_id=user.id,item_id=int(line['item_id']),flavour_id=line['flavour_id'],_flavour_choices=definitions,
                 allocations=line['allocations'],values=dict(batch=line['batch'],received_qty=int(line['received_qty']),
                     mfg_date=date.fromisoformat(line['mfg_date']),exp_date=date.fromisoformat(line['exp_date'])))
         record=Batch(return_id=parent.id,receipt_id=receipt.id,item_id=receipt.item_id,item_name=line['item_name'],

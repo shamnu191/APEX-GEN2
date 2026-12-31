@@ -3,6 +3,9 @@ from uuid import uuid4
 
 from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
+from ..items.models import ItemFlavour as F
+from sqlalchemy import func as sqlfunc
+from sqlalchemy.orm import joinedload as join_one
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import lazyload, selectinload
@@ -69,8 +72,8 @@ def entry(q):
             service.active_item(current_user)))
         if not item:
             abort(404)
-        query = select(Receipt).options(lazyload('*')).where(Receipt.item_id == item.id, eligible)
-        query = search(query, q, Receipt.batch, Receipt.inventory_ref).order_by(Receipt.exp_date, Receipt.id)
+        query = select(Receipt).outerjoin(F,F.id==Receipt.flavour_id).options(lazyload('*'), join_one(Receipt.flavour)).where(Receipt.item_id == item.id, eligible)
+        query = search(query, q, Receipt.batch, Receipt.inventory_ref,F.name,F.code).order_by(Receipt.exp_date, Receipt.id)
         return show(mode='batches', item=item, q=q, **page(query))
     query = select(Item).where(service.active_item(current_user),
         select(Receipt.id).where(Receipt.item_id == Item.id, eligible).correlate(Item).exists())
@@ -102,12 +105,14 @@ def index():
 def register_query(q, pending):
     status = 'PENDING' if pending else request.args.get('status', '')
     scope = service.review_scope(current_user) if pending else service.request_scope(current_user)
-    query = (select(Adjustment, Item.item_name, Item.item_code, User.username)
+    query = (select(Adjustment,(Item.item_name+sqlfunc.coalesce(' — '+F.name,'')).label('item_name'),
+                    sqlfunc.coalesce(F.code,Item.item_code).label('item_code'), User.username)
+        .select_from(Adjustment).join(Receipt,Receipt.id==Adjustment.receipt_id).outerjoin(F,F.id==Receipt.flavour_id)
         .join(Item, Item.id == Adjustment.item_id).join(User, User.id == Adjustment.requested_by)
         .where(scope))
     if status in service.LABELS:
         query = query.where(Adjustment.status == status)
-    query = search(query, q, Adjustment.reference, Adjustment.batch, Item.item_name, Item.item_code, User.username)
+    query = search(query, q, Adjustment.reference, Adjustment.batch, Item.item_name, Item.item_code,F.name,F.code, User.username)
     return status, query.order_by((Adjustment.status == 'PENDING').desc(), Adjustment.id.desc())
 
 
@@ -133,12 +138,13 @@ def export_excel(adjustment_id=None):
         status, register = register_query(request.args.get('q', '').strip()[:150], pending)
         criteria = (Adjustment.id.in_(register.with_only_columns(Adjustment.id).order_by(None)),)
     line = AdjustmentLine
-    query = (select(Adjustment.status, Item.item_code, Item.item_name, Adjustment.batch,
+    query = (select(Adjustment.status,sqlfunc.coalesce(F.code,Item.item_code).label('item_code'),
+                    (Item.item_name+sqlfunc.coalesce(' — '+F.name,'')).label('item_name'), Adjustment.batch,
                     Receipt.mfg_date, Receipt.exp_date, line.before_qty, line.after_qty,
                     StockActivity.old_quantity, StockActivity.new_quantity, Location)
              .select_from(Adjustment)
              .join(Item, Item.id == Adjustment.item_id)
-             .join(Receipt, Receipt.id == Adjustment.receipt_id)
+             .join(Receipt, Receipt.id == Adjustment.receipt_id).outerjoin(F,F.id==Receipt.flavour_id)
              .join(line, line.adjustment_id == Adjustment.id)
              .join(Location, Location.id == line.location_id)
              .join(Warehouse, Warehouse.id == line.warehouse_id)
@@ -164,7 +170,8 @@ def detail(adjustment_id):
     if not proposal:
         abort(404)
     item = db.session.get(Item, proposal.item_id)
-    ref = db.session.scalar(select(Receipt.inventory_ref).where(Receipt.id == proposal.receipt_id))
+    receipt = db.session.scalar(select(Receipt).options(lazyload("*"), join_one(Receipt.flavour)).where(Receipt.id == proposal.receipt_id))
+    ref = receipt.inventory_ref
     users = dict(db.session.execute(select(User.id, User.username)
         .where(User.id.in_([proposal.requested_by, proposal.decided_by]))).all())
     details = list(db.session.execute(select(AdjustmentLine, Location, Warehouse, StockActivity)
@@ -175,7 +182,7 @@ def detail(adjustment_id):
     current = None
     if proposal.status == 'PENDING' and service.reviewer(current_user):
         current = service.review(current_user, proposal)
-    return show(mode='detail', proposal=proposal, item=item, users=users, reference=ref,
+    return show(mode='detail', proposal=proposal, item=item, users=users, reference=ref, receipt=receipt,
                 details=details, current=current)
 
 

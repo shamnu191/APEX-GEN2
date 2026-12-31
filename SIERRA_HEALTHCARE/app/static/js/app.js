@@ -136,7 +136,43 @@
       const opt=document.createElement('option'); opt.value=value; opt.textContent=`${item.item_type || ''} — ${item.item_type_name || item.item_type || 'Inactive'}`; opt.dataset.inactive='true'; itemTypeSelect.append(opt);
     }
   }
+  const flavours = byId('itemFlavourRows'), addFlavour = byId('itemAddFlavour');
+  let flavourSequence = 0;
+  function appendFlavour(row = {}) {
+    const block=document.createElement('div');
+    const id='itemFlavour-'+(row.id || 'draft-'+(++flavourSequence));
+    block.id=id;
+    block.dataset.flavour=row.id || '';
+    block.className='detail-grid';
+    block.innerHTML='<label class="detail-field"><span>Flavour Name</span><input type="text" required maxlength="150" data-name></label>'+
+        '<label class="detail-field"><span>Flavour Code</span><input type="text" required maxlength="100" data-code></label>'+
+        '<label class="detail-field"><span>Status</span><select><option value="active">Active</option><option value="inactive">Inactive</option></select></label>';
+    const name=block.querySelector('[data-name]'), code=block.querySelector('[data-code]'), state=block.querySelector('select');
+    name.id=id+'-name'; code.id=id+'-code'; state.id=id+'-active';
+    name.value=row.name||''; code.value=row.code||''; state.value=row.is_active===false?'inactive':'active';
+    if(!row.id){
+      const remove=document.createElement('button');
+      remove.id=id+'-remove';remove.type='button';remove.className='btn btn-ghost';remove.textContent='Remove row';
+      remove.onclick=()=>{block.remove();dirty=true;reasonVisibility()};
+      block.appendChild(remove);
+    }
+    flavours.appendChild(block);
+    if(!row.id)name.focus();
+  }
+  function readFlavours(){
+    return [...(flavours?.children || [])].map(el=>({id:el.dataset.flavour,
+      name:el.querySelector('[data-name]').value.trim(),code:el.querySelector('[data-code]').value.trim(),
+      is_active:el.querySelector('select').value==='active'}));
+  }
+  function flavoursChanged(){
+    const saved=originalItem?.flavours||[], draft=readFlavours();
+    return draft.length!==saved.length || draft.some((row,index)=>Object.keys(row).some(k=>row[k]!==saved[index][k]));
+  }
+  flavours?.addEventListener('input',()=>dirty=true);
+  flavours?.addEventListener('change',()=>dirty=true);
+  addFlavour?.addEventListener('click',()=>{if(enableEdit?.checked){appendFlavour();dirty=true;reasonVisibility()}});
   function fillItem(item){
+    if(flavours){flavours.replaceChildren();(item.flavours||[]).forEach(appendFlavour);}
     byId('modalItemRef').textContent=item.item_ref||'—'; byId('modalItemCode').value=item.item_code||''; byId('modalNupcoCode').value=item.nupco_code||''; byId('modalItemName').value=item.item_name||'';
     form.querySelectorAll('[data-item-detail]').forEach(node=>node.value=item[node.name]??'');
     const docs=byId('itemProductDocuments');
@@ -151,6 +187,11 @@
   function hideRemovalConfirm(){if(removalConfirm)removalConfirm.hidden=true;if(removalReason)removalReason.value='';if(removalPassword)removalPassword.value='';}
   function setEditMode(enabled){
     const editing=Boolean(originalItem?.can_edit&&enabled); if(enableEdit)enableEdit.checked=editing;
+    if(flavours){
+      byId('itemFlavours').hidden=!editing&&!flavours.children.length;
+      if(addFlavour)addFlavour.hidden=!editing;
+      flavours.querySelectorAll('input,select,button').forEach(el=>{el.disabled=!editing;el.classList.toggle('is-editable',editing)});
+    }
     editableInputs.forEach(input=>{input.readOnly=!editing;input.classList.toggle('is-editable',editing);});
     if(itemTypeSelect){itemTypeSelect.disabled=!editing;itemTypeSelect.classList.toggle('is-editable',editing);}
     if(byId('stockUnit'))byId('stockUnit').disabled=!editing;
@@ -209,7 +250,7 @@
   const proposedUnit = () => byId('stockSelected')?.value || '';
   const correctingUnit = () => Boolean(proposedUnit() && proposedUnit() !== originalItem?.stock_uom);
   function otherChanges() {
-    return editableInputs.some(el => el.value.trim() !== String(originalItem[el.name] ?? '')) ||
+    return flavoursChanged() || editableInputs.some(el => el.value.trim() !== String(originalItem[el.name] ?? '')) ||
       String(itemTypeSelect.value) !== String(originalItem.item_type_id) ||
       String(supplierIdInput.value) !== String(originalItem.supplier_id) ||
       Boolean(activeInput && activeInput.checked !== Boolean(originalItem.is_active)) ||
@@ -238,6 +279,7 @@
     }
     const payload=new FormData();
     editableInputs.forEach(input=>payload.set(input.name,input.value));
+    if(flavoursChanged()) payload.set('flavours',JSON.stringify(readFlavours()));
     payload.set('item_type_id',itemTypeSelect.value);
     payload.set('supplier_id',supplierIdInput.value);
     payload.set('is_active',String(activeInput?activeInput.checked:Boolean(originalItem.is_active)));

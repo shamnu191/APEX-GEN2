@@ -84,7 +84,7 @@ def post_internal_movement(*, source, destination, quantity, actor_id, reason, m
     if receipt.stock_removed:
         raise ValueError("Removed stock cannot be moved.")
     balances = inventory_location_balance_subquery("holding_internal_move_balances")
-    before, pending = db.session.execute(select(balances.c.raw_remaining_qty, balances.c.classified_qty)
+    before, pending = db.session.execute(select(balances.c.raw_remaining_qty, balances.c.unavailable_shelf_qty)
         .where(balances.c.allocation_id == source.id)).one()
     if before is None or int(before) - int(pending or 0) < quantity:
         raise ValueError("Physical source stock is insufficient. No quantities were changed.")

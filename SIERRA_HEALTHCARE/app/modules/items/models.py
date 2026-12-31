@@ -46,3 +46,22 @@ class Item(db.Model):
 
     supplier = relationship("Supplier", back_populates="items")
     item_type_master = relationship("ItemType", back_populates="items")
+
+    flavours = relationship("ItemFlavour", back_populates="item", order_by="ItemFlavour.id")
+
+
+class ItemFlavour(db.Model):
+    __tablename__ = "item_flavours"
+    __table_args__ = (
+        UniqueConstraint("item_id", "id", name="uq_flavour_owner"),
+        UniqueConstraint("code", name="uq_flavour_code"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    item_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("items.id"), nullable=False)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    code: Mapped[str] = mapped_column(String(100), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[object] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    item = relationship("Item", back_populates="flavours")
+

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .flavour_stock import match as flavour_match
 from sqlalchemy import String, cast
 from SIERRA_HEALTHCARE.app.modules.warehouse_stock_holdings.models import WarehouseStockHolding as Holding
 from SIERRA_HEALTHCARE.app.core.reference_presentation import linked_text, metadata_presentation, inventory_search
@@ -273,9 +274,9 @@ def movement_row(activity: StockActivity) -> dict:
         "inventory_id": int(receipt.id) if receipt is not None else None,
         "inventory_ref": receipt.display_reference if receipt is not None else (metadata.get("inbound_receipt_ref") or "Pending Allocation"),
         "item_id": int(activity.item_id),
-        "item_code": metadata.get("item_code") or item.item_code,
+        "item_code": receipt.stock_code if receipt and receipt.flavour_id else metadata.get("item_code") or item.item_code,
         "nupco": item.nupco_code or "",
-        "item_name": metadata.get("item_name") or item.item_name,
+        "item_name": receipt.stock_name if receipt and receipt.flavour_id else metadata.get("item_name") or item.item_name,
         "batch": metadata.get("batch") or (receipt.batch if receipt is not None else ""),
         "mfg": metadata.get("mfg") or (str(receipt.mfg_date) if receipt is not None else ""),
         "exp": metadata.get("exp") or (str(receipt.exp_date) if receipt is not None else ""),
@@ -367,7 +368,7 @@ def movement_statement(*, filters: dict | None = None,activity_ids=None,include_
     item = str(filters.get("item") or "").strip()
     if item:
         pattern = f"%{item}%"
-        stmt = stmt.where(or_(Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))))
+        stmt = stmt.where(or_(flavour_match(pattern), Item.item_code.ilike(pattern), Item.item_name.ilike(pattern), (Item.nupco_code.ilike(pattern) | Item.nupco_shared_code.ilike(pattern))))
     supplier_id = filters.get("supplier_id")
     if supplier_id:
         stmt = stmt.where(Item.supplier_id == int(supplier_id))

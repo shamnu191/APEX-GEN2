@@ -615,6 +615,7 @@ def update_allocation(request_id, actor, group_id, payload):
 
 
 def details(request_id, actor, group_id):
+    from ..transfer_out.stock_labels import FLAVOUR_ON, STOCK_NAME, STOCK_CODE, ItemFlavour
     row = _authorized_request(request_id, actor)
     prep = _prep(row)
     if prep is None:
@@ -623,11 +624,12 @@ def details(request_id, actor, group_id):
         WarehouseStockHoldingPosition as Position, WarehouseStockHoldingLine as HoldingLine,
         WarehouseStockHolding as Holding)
     values = db.session.execute(select(Claim.id, Claim.quantity, Claim.holding_position_id, Claim.inventory_receipt_id,
-        Claim.inventory_allocation_id, Claim.location_id, Claim.item_id, Item.item_name, InventoryReceipt.batch,
+        Claim.inventory_allocation_id, Claim.location_id, Claim.item_id, STOCK_NAME, STOCK_CODE, InventoryReceipt.batch,
         InventoryReceipt.mfg_date, InventoryReceipt.exp_date, Warehouse.warehouse_code, Location.rack,
         Location.level, Location.location_kind, Location.aisle_name, Holding.id.label('holding_id'),
         Holding.display_reference.label('holding_reference'))
         .join(Item, Item.id == Claim.item_id).join(InventoryReceipt, InventoryReceipt.id == Claim.inventory_receipt_id)
+        .outerjoin(ItemFlavour, FLAVOUR_ON)
         .join(Location, Location.id == Claim.location_id).join(Warehouse, Warehouse.id == Location.warehouse_id)
         .join(Position, Position.id == Claim.holding_position_id).join(HoldingLine, HoldingLine.id == Position.holding_line_id)
         .join(Holding, Holding.id == HoldingLine.holding_id)
